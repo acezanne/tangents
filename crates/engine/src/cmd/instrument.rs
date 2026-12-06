@@ -61,8 +61,12 @@ fn set_instrument(e: &mut Engine, p: &Value) -> Result<Value> {
         }
     }
     let mut ins = Insert::new(info.id);
-    for pi in info.params {
-        ins.params.insert(pi.id.to_string(), pi.default);
+    // A hosted plugin starts from its own defaults, as it does on `track.new`: writing the
+    // scanned defaults of every parameter back into it can leave it silent (Surge XT does).
+    if !soundcraft_mix::is_third_party(info.id) {
+        for pi in info.params {
+            ins.params.insert(pi.id.to_string(), pi.default);
+        }
     }
     for (k, v) in values {
         ins.params.insert(k, v);

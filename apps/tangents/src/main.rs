@@ -21,6 +21,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
         Some("--smoke") => smoke(),
+        Some("--probe") => probe(),
         Some("--screenshot") => match args.get(1) {
             Some(path) => window(Some(shot::Shot::new(path.into()))),
             None => usage(),
@@ -85,4 +86,48 @@ fn window(shot: Option<shot::Shot>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Live-playback probe (diagnostic): plays the bar through the real audio device and prints the
+/// peak the player's meters report, for the built-in synth, for Surge XT after a live switch,
+/// and for Surge XT set before the player exists.
+fn probe() -> ExitCode {
+    let measure = |label: &str, studio: &studio::Studio, player: &soundcraft_playback::Player| {
+        let Some((a, b)) = studio.clip_range() else { return };
+        let mut snap = soundcraft_playback::MeterSnapshot::default();
+        player.play(a, None, Some(soundcraft_time::Range::new(a, b)));
+        let (mut main, mut track) = (0.0_f32, 0.0_f32);
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let _ = player.idle();
+            if player.take_meters(&mut snap) {
+                main = main.max(snap.main.peak[0]).max(snap.main.peak[1]);
+                if let Some(t) = snap.tracks.get(&studio.track) {
+                    track = track.max(t.peak[0]).max(t.peak[1]);
+                }
+            }
+        }
+        player.stop();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        println!("probe {label}: main peak {main:.4}, track peak {track:.4}, instrument {:?}, trouble {:?}", studio.instrument(), player.trouble());
+    };
+    let Ok(mut studio) = studio::Studio::new() else { return ExitCode::FAILURE };
+    let player = soundcraft_playback::Player::new(studio.engine.session_arc());
+    measure("built-in synth", &studio, &player);
+    let Some(surge) = studio.find_surge_vst3() else {
+        println!("probe: no Surge XT VST3 found");
+        return ExitCode::SUCCESS;
+    };
+    if let Err(e) = studio.set_instrument(&surge) {
+        println!("probe: switch failed: {e}");
+    }
+    player.update_session(studio.engine.session_arc());
+    measure("surge after live switch", &studio, &player);
+    measure("surge after live switch, second play", &studio, &player);
+    drop(player);
+    let Ok(mut fresh) = studio::Studio::new() else { return ExitCode::FAILURE };
+    let _ = fresh.set_instrument(&surge);
+    let player = soundcraft_playback::Player::new(fresh.engine.session_arc());
+    measure("surge set before the player", &fresh, &player);
+    ExitCode::SUCCESS
 }
