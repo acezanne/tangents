@@ -32,6 +32,7 @@ use crate::ui::drums::DrumInput;
 use crate::ui::knob::KnobEvent;
 use crate::ui::lane::LaneInput;
 use crate::ui::piano_roll::RollInput;
+use crate::ui::scrollbar::ScrollInput;
 use crate::ui::{drums as drum_ui, piano_roll, theme};
 use audition::Audition;
 use iced::keyboard;
@@ -102,6 +103,8 @@ pub enum Message {
     Roll(RollInput),
     Drums(DrumInput),
     Lane(LaneInput),
+    /// The editors' shared horizontal scrollbar.
+    Scroll(ScrollInput),
     /// Fold or unfold the automation lane.
     ToggleLane,
     /// Show a parameter in the lane.
@@ -273,6 +276,7 @@ impl Tangents {
             Message::Roll(input) => self.roll_input(input),
             Message::Drums(input) => self.drum_input(input),
             Message::Lane(input) => self.lane_input(input),
+            Message::Scroll(input) => self.scroll_input(input),
             Message::Knob(k) => self.knob(k),
             Message::Key(event) => return keys::shortcut(&event).map_or_else(Task::none, |m| self.dispatch(m)),
             Message::Tick(now) => return self.tick(now),
@@ -341,13 +345,50 @@ impl Tangents {
 
     /// Keeps the shared viewport inside the arrangement after a size or length change.
     fn clamp_view(&mut self) {
-        let w = self.view.roll_size.width;
-        if w > 0.0 {
-            self.view.vp = self.view.vp.clamped(self.studio.total_ticks(), w);
+        if self.view.avail_w > 0.0 {
+            self.view.vp = self.view.vp.clamped(self.studio.total_ticks(), self.view.avail_w);
         }
         let h = self.view.roll_size.height;
         if h > 0.0 {
             self.view.scroll_y = self.view.scroll_y.clamp(0.0, self.view.roll().max_scroll_y(h));
+        }
+    }
+
+    /// Once the editor block's width is known after a project opens: the default zoom, or less
+    /// if the arrangement would overflow it.
+    fn fit_if_needed(&mut self) {
+        if self.view.needs_fit && self.view.avail_w > 0.0 {
+            self.view.vp = self.view.vp.fitting(self.studio.total_ticks(), self.studio.ticks_per_beat(), self.view.avail_w);
+            self.view.needs_fit = false;
+        }
+    }
+
+    /// The shared scrollbar: its strip's width is the editor block's space; a press on the
+    /// thumb grabs it, one beside it jumps the thumb there (centred), dragging moves it.
+    fn scroll_input(&mut self, input: ScrollInput) {
+        let total = self.studio.total_ticks();
+        let avail = self.view.avail_w;
+        let track_x = self.view.block(total).left + crate::model::viewport::GUTTER;
+        match input {
+            ScrollInput::Resized(size) => {
+                self.view.avail_w = size.width;
+                self.fit_if_needed();
+                self.clamp_view();
+            }
+            ScrollInput::Press { x } => {
+                let Some((at, len)) = self.view.vp.thumb(total, avail) else { return };
+                let on = x - track_x;
+                let grab = if (at..=at + len).contains(&on) { on - at } else { len / 2.0 };
+                self.view.thumb_grab = Some(grab);
+                self.view.vp = self.view.vp.with_thumb_at(on - grab, total, avail);
+            }
+            ScrollInput::Drag { x } => {
+                if let Some(grab) = self.view.thumb_grab {
+                    self.view.vp = self.view.vp.with_thumb_at(x - track_x - grab, total, avail);
+                }
+            }
+            ScrollInput::Release => self.view.thumb_grab = None,
+            ScrollInput::Wheel { dx } => self.view.vp = self.view.vp.scrolled(dx, total, avail),
         }
     }
 
@@ -403,8 +444,8 @@ impl Tangents {
             let r = self.projects.autosave(&mut self.studio, now, false).map(drop);
             self.report(r);
         }
-        if self.player.is_playing() && self.drag.is_none() && self.lane_drag.is_none() && self.view.roll_size.width > 0.0 {
-            self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.roll_size.width);
+        if self.player.is_playing() && self.drag.is_none() && self.lane_drag.is_none() && self.view.avail_w > 0.0 {
+            self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.avail_w);
         }
         shots::tick(self, now)
     }

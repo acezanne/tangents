@@ -103,7 +103,6 @@ impl DrumGrid<'_> {
                 }
             }
         });
-        timeline::tail(f, &self.time, 0.0, h, size.width);
         timeline::gutter(f, 0.0, h);
         for (row, name) in ROWS.iter().enumerate() {
             let y = row_top(row);
@@ -151,7 +150,6 @@ impl DrumGrid<'_> {
                 f.fill_rectangle(Point::new(x.round() + 1.0, 2.0), Size::new(2.0, size.height - 4.0), fade(theme::DRUM, a));
             }
         });
-        timeline::tail(f, &self.time, 0.0, size.height, size.width);
         timeline::gutter(f, 0.0, size.height);
     }
 
@@ -191,7 +189,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !self.collapsed => {
-                let at = at?;
+                let at = at.filter(|p| p.x <= timeline::right(size.width))?;
                 state.pressed = true;
                 Some(Action::publish(DrumInput::Press { at }).and_capture())
             }
@@ -204,7 +202,11 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 Some(Action::publish(DrumInput::Drag { at: Point::new(p.x - bounds.x, p.y - bounds.y) }).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
-                let hover = if self.collapsed { None } else { at.and_then(|p| row_at(p.y).map(|r| (r, gutter_zone(p.x)))) };
+                let hover = if self.collapsed {
+                    None
+                } else {
+                    at.filter(|p| p.x <= timeline::right(size.width)).and_then(|p| row_at(p.y).map(|r| (r, gutter_zone(p.x))))
+                };
                 (hover != state.hover).then(|| {
                     state.hover = hover;
                     Action::request_redraw()

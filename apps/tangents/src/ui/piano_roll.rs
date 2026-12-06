@@ -1,6 +1,6 @@
 //! The piano roll canvas: a bar ruler on top, a piano-key gutter with note names on the left,
 //! scale-aware pitch lanes, the shared time grid, the notes, the playhead, and the "+ bar" button
-//! after the last bar.
+//! right of the grid (after the last bar, or at the right edge while the grid scrolls).
 //!
 //! The canvas only draws and reports the pointer ([`RollInput`]); what a press or drag does is
 //! decided by the app (`app::roll`), so it can be tested without a window. Hover is the canvas's
@@ -127,13 +127,9 @@ fn hash_of(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
 }
 
 impl PianoRoll<'_> {
-    /// Centres of the tail buttons, if the tail is in view.
+    /// Centres of the tail buttons: just right of the visible grid.
     fn tail_buttons(&self, size: Size) -> Option<(Point, Option<Point>)> {
-        let end = self.time.vp.x_of(self.time.total);
-        if end > size.width - 8.0 {
-            return None;
-        }
-        let x = end + TAIL / 2.0;
+        let x = timeline::right(size.width) + TAIL / 2.0;
         let mid = RULER_H + (size.height - RULER_H) / 2.0;
         let remove = (self.bars > 1).then(|| Point::new(x, mid + ADD_D / 2.0 + 10.0 + REMOVE_D / 2.0));
         Some((Point::new(x, mid), remove))
@@ -147,6 +143,9 @@ impl PianoRoll<'_> {
             if remove.is_some_and(|r| p.distance(r) <= REMOVE_D / 2.0) {
                 return Hover::Remove;
             }
+        }
+        if p.x > timeline::right(size.width) {
+            return Hover::None;
         }
         if p.y < RULER_H {
             return if p.x >= GUTTER { Hover::Ruler } else { Hover::None };
@@ -210,8 +209,6 @@ impl PianoRoll<'_> {
     }
 
     fn draw_chrome(&self, f: &mut Frame, size: Size, sounding: Option<u8>, hovered: Option<u8>) {
-        let t = &self.time;
-        timeline::tail(f, t, RULER_H, size.height, size.width);
         timeline::gutter(f, RULER_H, size.height);
         let v = &self.view;
         let keys = Rectangle { x: 0.0, y: RULER_H, width: GUTTER, height: size.height - RULER_H };
@@ -246,9 +243,9 @@ impl PianoRoll<'_> {
 
     fn draw_ruler(&self, f: &mut Frame, size: Size) {
         let t = &self.time;
-        f.fill_rectangle(Point::ORIGIN, Size::new(size.width, RULER_H), theme::RULER_BG);
-        hline(f, RULER_H - 1.0, 0.0, size.width, theme::LINE);
-        let area = Rectangle { x: GUTTER, y: 0.0, width: (size.width - GUTTER).max(0.0), height: RULER_H };
+        let right = timeline::right(size.width);
+        hline(f, RULER_H - 1.0, 0.0, right, theme::LINE);
+        let area = Rectangle { x: GUTTER, y: 0.0, width: right - GUTTER, height: RULER_H };
         f.with_clip(area, |f| {
             let bar_px = t.vp.width_of(t.bar).max(0.01);
             let mut every = 1;
@@ -270,7 +267,6 @@ impl PianoRoll<'_> {
                 }
             }
         });
-        timeline::tail(f, t, 0.0, RULER_H, size.width);
     }
 
     fn draw_live(&self, f: &mut Frame, size: Size, hover: Hover) {
@@ -361,6 +357,8 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                 match self.hover_at(at, size) {
                     Hover::Add => return Some(Action::publish(RollInput::AddBar).and_capture()),
                     Hover::Remove => return Some(Action::publish(RollInput::RemoveBar).and_capture()),
+                    // The tail is outside the arrangement: nothing to press there.
+                    _ if at.x > timeline::right(size.width) => return None,
                     _ => {}
                 }
                 state.pressed = true;
@@ -438,6 +436,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             Hover::Note(_, Zone::End) => mouse::Interaction::ResizingHorizontally,
             Hover::Note(_, Zone::Body) if state.pressed => mouse::Interaction::Grabbing,
             Hover::Note(_, Zone::Body) => mouse::Interaction::Grab,
+            Hover::None if cursor.position_in(bounds).is_some_and(|p| p.x > timeline::right(bounds.width)) => mouse::Interaction::default(),
             Hover::None if self.tool == Tool::Draw => mouse::Interaction::Crosshair,
             Hover::None => mouse::Interaction::default(),
         }

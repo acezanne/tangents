@@ -21,6 +21,9 @@ pub enum Scene {
     Plain,
     /// Notes, drum hits, a selection, two bars, the synth pane open.
     Populated,
+    /// The populated project lengthened to eight bars: wider than the window, so the editors
+    /// scroll (scrolled part way, the scrollbar showing).
+    Scroll,
     /// The same with the drum grid collapsed and the synth pane folded away.
     Collapsed,
     /// The populated project with the mode list open and filtered.
@@ -47,6 +50,7 @@ impl Scene {
         Some(match s {
             "plain" => Scene::Plain,
             "populated" => Scene::Populated,
+            "scroll" => Scene::Scroll,
             "collapsed" => Scene::Collapsed,
             "menu" => Scene::Menu,
             "drum-menu" => Scene::DrumMenu,

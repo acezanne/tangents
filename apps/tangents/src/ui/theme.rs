@@ -1,9 +1,9 @@
 //! tangents' look: its design tokens and the styles the stock iced widgets are dressed in.
 //!
-//! Calm by default: deep space behind (near-black with indigo/violet depth and a few faint
-//! stars), the toolbar, tool rail, editor sheet and synth pane floating over it as separate
-//! translucent panels (hairline edge, soft shadow, even gaps), the editors drawn as fine
-//! luminous graph paper. Colours, sizes, spacing and fonts come from here only, so the look can
+//! Calm by default: deep space behind (all but black, a breath of indigo/violet and a few faint
+//! stars); the toolbar's controls and the editors' graph paper float straight on it, the tool
+//! rail and synth pane as translucent panels (hairline edge, soft shadow); the editors drawn as
+//! fine luminous graph paper only where the arrangement is. Colours, sizes, spacing and fonts come from here only, so the look can
 //! be tuned in one place.
 
 use iced::widget::{button, container, scrollable, text_input};
@@ -12,16 +12,17 @@ use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, font, theme};
 // ---- colours -------------------------------------------------------------------------------
 
 /// Deep space: the backdrop's gradient stops (top, bottom) and the window's clear colour.
-pub const BG_TOP: Color = Color::from_rgb8(0x08, 0x06, 0x17);
-pub const BG_MID: Color = Color::from_rgb8(0x04, 0x03, 0x0c);
-pub const BG_BOTTOM: Color = Color::from_rgb8(0x05, 0x04, 0x12);
-/// The nebulae: very soft, sparse glows of indigo, violet and a cold blue (centre colours; they
-/// fade to nothing).
-pub const NEBULA_INDIGO: Color = rgba(70, 52, 178, 44);
-pub const NEBULA_VIOLET: Color = rgba(122, 58, 196, 30);
-pub const NEBULA_BLUE: Color = rgba(36, 74, 168, 24);
+/// The tone of the editors' former unused field (about #03030d): the space everything floats on.
+pub const BG_TOP: Color = Color::from_rgb8(0x03, 0x03, 0x0d);
+pub const BG_MID: Color = Color::from_rgb8(0x02, 0x02, 0x09);
+pub const BG_BOTTOM: Color = Color::from_rgb8(0x03, 0x03, 0x0b);
+/// The nebulae: barely-there glows of indigo, violet and a cold blue (centre colours; they fade
+/// to nothing).
+pub const NEBULA_INDIGO: Color = rgba(70, 52, 178, 16);
+pub const NEBULA_VIOLET: Color = rgba(122, 58, 196, 11);
+pub const NEBULA_BLUE: Color = rgba(36, 74, 168, 9);
 /// Stars: a cool white, at most this alpha (most are far fainter).
-pub const STAR: Color = rgba(214, 222, 255, 120);
+pub const STAR: Color = rgba(214, 222, 255, 96);
 /// Stars per million square points of window.
 pub const STAR_DENSITY: f32 = 170.0;
 
@@ -39,8 +40,8 @@ pub const SURFACE_3: Color = white(38);
 pub const PANEL: Color = rgba(14, 11, 32, 188);
 pub const PANEL_EDGE: Color = rgba(196, 204, 255, 30);
 pub const PANEL_SHADOW: Color = rgba(0, 0, 4, 170);
-/// The editor sheet's field, under the graph paper: darker than the other panels.
-pub const SHEET: Color = rgba(5, 5, 16, 214);
+/// The grid's own field, where the arrangement is: a faint lift off the background.
+pub const GRID_FIELD: Color = rgba(130, 140, 255, 7);
 pub const POPOVER: Color = rgba(18, 14, 40, 248);
 pub const LINE: Color = white(18);
 pub const LINE_STRONG: Color = white(41);
@@ -63,11 +64,13 @@ pub const HAIR: f32 = 0.5;
 /// Engine errors.
 pub const ERROR: Color = Color::from_rgb8(0xff, 0xb4, 0xd2);
 
-/// The gutter (piano keys, drum names) and ruler backgrounds.
-pub const GUTTER_BG: Color = rgba(10, 9, 26, 200);
-pub const RULER_BG: Color = rgba(10, 9, 26, 170);
-/// Dims everything after the arrangement's end.
-pub const TAIL_SHADE: Color = rgba(0, 0, 6, 120);
+/// The scrollbar under the editors: its strip's height, the thumb's thickness (thicker while
+/// hovered or dragged) and colours.
+pub const SCROLLBAR_H: f32 = 12.0;
+pub const THUMB_H: f32 = 4.0;
+pub const THUMB_H_HOT: f32 = 6.0;
+pub const THUMB: Color = white(40);
+pub const THUMB_HOT: Color = white(80);
 
 // ---- sizes -----------------------------------------------------------------------------------
 
@@ -88,11 +91,13 @@ pub const RADIUS_PANEL: f32 = 16.0;
 pub const OUTER: f32 = 18.0;
 /// Space between the panels.
 pub const GAP: f32 = 12.0;
-/// Space inside a panel (synth pane, toolbar ends).
+/// Space inside a panel (synth pane).
 pub const PANEL_PAD: f32 = 16.0;
-/// The editor sheet's inset inside its panel: keeps the canvases' square corners inside the
-/// panel's rounded ones (anything over `RADIUS_PANEL * (1 - 1/√2)` does).
-pub const SHEET_INSET: f32 = 6.0;
+/// The toolbar's ends: its first and last controls' distance from the window's margin.
+pub const TOOLBAR_PAD: f32 = 4.0;
+/// From the bottom of the editors (drums) to the window's bottom edge: four times the former
+/// 24 (outer margin 18 + sheet inset 6). The scrollbar sits at its top.
+pub const BOTTOM_SPACE: f32 = 96.0;
 /// Space inside popovers.
 pub const POPOVER_PAD: f32 = 10.0;
 /// Between groups of toolbar controls, and between controls within one.
@@ -107,7 +112,7 @@ pub const TEXT_MD: f32 = 13.0;
 pub const TEXT_SM: f32 = 12.0;
 pub const CAPTION: f32 = 10.5;
 
-/// The wordmark's and light text's weights.
+/// The section titles' and light text's weights.
 pub const WORDMARK: Font = Font { weight: font::Weight::Semibold, ..Font::DEFAULT };
 pub const LIGHT: Font = Font { weight: font::Weight::Light, ..Font::DEFAULT };
 
@@ -257,14 +262,9 @@ pub fn segments(_theme: &Theme) -> container::Style {
     container::Style { background: Some(Background::Color(rgba(0, 0, 0, 41))), border: border(LINE, 1.0, RADIUS_SM), ..container::Style::default() }
 }
 
-/// A floating panel (toolbar, synth pane, closed pane handle).
+/// A floating panel (synth pane, closed pane handle).
 pub fn panel(_theme: &Theme) -> container::Style {
     floating(PANEL, RADIUS_PANEL)
-}
-
-/// The editor sheet: a panel with a darker field for the graph paper.
-pub fn sheet(_theme: &Theme) -> container::Style {
-    floating(SHEET, RADIUS_PANEL)
 }
 
 fn floating(fill: Color, radius: f32) -> container::Style {

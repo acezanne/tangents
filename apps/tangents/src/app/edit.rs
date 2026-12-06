@@ -68,9 +68,9 @@ impl Tangents {
             }
             Message::Nudge(n) => self.nudge(n),
             Message::Zoom(f) => {
-                let w = self.view.roll_size.width;
-                let centre = crate::model::viewport::GUTTER + (w - crate::model::viewport::GUTTER) / 2.0;
-                self.view.vp = self.view.vp.zoomed_at(centre, f, self.studio.total_ticks(), w);
+                let total = self.studio.total_ticks();
+                let centre = crate::model::viewport::GUTTER + self.view.block(total).grid_w / 2.0;
+                self.view.vp = self.view.vp.zoomed_at(centre, f, total, self.view.avail());
             }
             Message::SetTool(t) => self.view.tool = t,
             Message::Toggle(p) => return self.toggle_popup(p),
@@ -382,6 +382,7 @@ impl Tangents {
             synth_open: self.view.synth_open,
             lane_open: self.view.lane_open,
             roll_size: self.view.roll_size,
+            avail_w: self.view.avail_w,
             ..crate::state::View::default()
         };
         (self.drag, self.paint, self.knob, self.tempo_key, self.delete_armed) = (None, None, None, None, None);

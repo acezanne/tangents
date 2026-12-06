@@ -1,6 +1,10 @@
-//! Lays the window out: toolbar on top; under it the tool rail, the editors (piano roll, drum
-//! header, drum grid) sharing one time axis, and the synth pane; the status toast floats at the
-//! bottom.
+//! Lays the window out: toolbar on top; under it the tool rail, the editors (piano roll,
+//! automation lane, drum header, drum grid) sharing one time axis, and the synth pane; the status
+//! toast floats at the bottom.
+//!
+//! The editors form one block that does not stretch: as wide as the arrangement (see
+//! [`Viewport::block`](crate::model::viewport::Viewport::block)), centred in the space between
+//! the rail and the pane, floating straight on the background, the shared scrollbar under it.
 
 use super::lane::LaneParams;
 use super::{Message, Part, Tangents};
@@ -8,6 +12,7 @@ use crate::model::automation::LANE_H;
 use crate::model::drums::{DRUM_SYNTH, map_for};
 use crate::model::project::{self, meta_line};
 use crate::model::scales;
+use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::{Focus, Popup, TOOLS, Tool};
 use crate::studio::SYNTH;
 use crate::ui::backdrop::Backdrop;
@@ -18,12 +23,13 @@ use crate::ui::lane::Lane;
 use crate::ui::lane_header::Header as LaneHeader;
 use crate::ui::menu::{self, caption, item};
 use crate::ui::piano_roll::PianoRoll;
+use crate::ui::scrollbar::Scrollbar;
 use crate::ui::synth_pane::Pane;
 use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::timeline::{Head, Time};
 use crate::ui::toolbar::Toolbar;
 use iced::widget::{Column, button, canvas, column, container, row, scrollable, space, stack, text, text_input};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Padding};
 use soundcraft_dsp::ParamInfo;
 use soundcraft_mix::INSTRUMENT_SLOT;
 
@@ -33,14 +39,18 @@ pub const NAME_ID: &str = "tangents-name";
 impl Tangents {
     pub fn view(&self) -> Element<'_, Message> {
         let toolbar = self.toolbar();
-        let mut editors = column![self.roll(), self.lane_header()].width(Length::Fill).height(Length::Fill);
+        let block = self.view.block(self.studio.total_ticks());
+        // Headers span the gutter and grid; the canvases also the tail after them (bar buttons).
+        let mut editors = column![self.roll(), self.headed(self.lane_header(), block.unit())].width(block.width()).height(Length::Fill);
         if self.view.lane_open {
             editors = editors.push(self.lane());
         }
-        let editors = editors.push(self.drum_header()).push(self.drum_grid());
-        // The panels float over space: an outer margin, even gaps between them.
-        let sheet = container(editors).padding(theme::SHEET_INSET).width(Length::Fill).height(Length::Fill).style(theme::sheet);
-        let main = row![self.rail(), sheet, self.pane()].spacing(theme::GAP).height(Length::Fill);
+        let editors = editors.push(self.headed(self.drum_header(), block.unit())).push(self.drum_grid());
+        let left = if self.view.avail_w > 0.0 { block.left } else { 0.0 };
+        let placed = container(editors).padding(Padding { left, ..Padding::ZERO }).width(Length::Fill).height(Length::Fill);
+        let editors = column![placed, self.scrollbar(), space().height(theme::BOTTOM_SPACE - theme::OUTER - theme::SCROLLBAR_H)];
+        // The rail and pane float over space: an outer margin, even gaps between them.
+        let main = row![self.rail(), editors, self.pane()].spacing(theme::GAP).height(Length::Fill);
         let mut layers = stack![Backdrop, column![toolbar, main].spacing(theme::GAP).padding(theme::OUTER)];
         if let Some((s, _)) = &self.status {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
@@ -97,6 +107,24 @@ impl Tangents {
         container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
     }
 
+    /// A section header over the gutter and grid, then the tail's empty room.
+    fn headed<'a>(&self, header: Element<'a, Message>, unit: f32) -> Element<'a, Message> {
+        row![container(header).width(unit), space().width(TAIL)].into()
+    }
+
+    fn scrollbar(&self) -> Element<'_, Message> {
+        let total = self.studio.total_ticks();
+        let block = self.view.block(total);
+        let x0 = block.left + GUTTER;
+        let bar = Scrollbar {
+            track: (x0, block.grid_w),
+            thumb: self.view.vp.thumb(total, self.view.avail()).map(|(at, len)| (x0 + at, len)),
+            dragging: self.view.thumb_grab.is_some(),
+        };
+        let e: Element<'_, _> = canvas(bar).width(Length::Fill).height(theme::SCROLLBAR_H).into();
+        e.map(Message::Scroll)
+    }
+
     fn time(&self) -> Time {
         Time {
             vp: self.view.vp,
@@ -129,7 +157,8 @@ impl Tangents {
             focused: self.view.focus == Focus::Notes,
             caches: &self.roll_caches,
         };
-        let e: Element<'_, _> = canvas(roll).width(Length::Fill).height(Length::Fill).into();
+        let w = self.view.block(self.studio.total_ticks()).width();
+        let e: Element<'_, _> = canvas(roll).width(w).height(Length::Fill).into();
         e.map(Message::Roll)
     }
 
@@ -200,7 +229,8 @@ impl Tangents {
             muted: self.studio.muted(self.studio.synth),
             caches: &self.lane_caches,
         };
-        let e: Element<'_, _> = canvas(lane).width(Length::Fill).height(LANE_H).into();
+        let w = self.view.block(self.studio.total_ticks()).width();
+        let e: Element<'_, _> = canvas(lane).width(w).height(LANE_H).into();
         e.map(Message::Lane)
     }
 
@@ -242,7 +272,8 @@ impl Tangents {
             fake_hover: self.shot_hover,
             caches: &self.drum_caches,
         };
-        let e: Element<'_, _> = canvas(grid).width(Length::Fill).height(drum_ui::height(self.view.drums_collapsed)).into();
+        let w = self.view.block(self.studio.total_ticks()).width();
+        let e: Element<'_, _> = canvas(grid).width(w).height(drum_ui::height(self.view.drums_collapsed)).into();
         e.map(Message::Drums)
     }
 

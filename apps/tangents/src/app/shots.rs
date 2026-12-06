@@ -29,6 +29,14 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
             app.view.mode_filter = "min".into();
         }
         Scene::DrumMenu => app.view.popup = Some(Popup::DrumInstrument),
+        Scene::Scroll => {
+            let r = app.studio.action("bars", |s, k| s.set_bars(k, 8));
+            app.report(r);
+            app.sync();
+            // Opened at two bars: the default zoom, then lengthened, so it overflows.
+            app.view.needs_fit = false;
+            app.view.vp.scroll_x = 700.0;
+        }
         Scene::DrumMute => {
             // The clap and the closed hat muted; the pointer over the snare's name.
             for row in [3, 7] {

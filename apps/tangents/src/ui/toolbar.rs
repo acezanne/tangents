@@ -1,6 +1,6 @@
-//! The toolbar: the wordmark and the project (list, new) on the left, undo / play / redo in the
-//! middle, the musical settings (root, mode, time signature, tempo, grid) and the window controls
-//! (fullscreen, settings) on the right. Every control opens its popover in place.
+//! The toolbar, its controls floating straight on the background: the project (list, new) on the
+//! left, undo / play / redo in the middle, the musical settings (root, mode, time signature,
+//! tempo, grid) and the window controls (fullscreen, settings) on the right. Every control opens its popover in place.
 
 use crate::app::Message;
 use crate::model::grid::{GRIDS, Grid};
@@ -64,13 +64,12 @@ impl<'a> Toolbar<'a> {
             container(right).width(Length::Fill).align_right(Length::Fill),
         ]
         .align_y(Alignment::Center)
-        .padding([0.0, theme::PANEL_PAD + 4.0])
+        .padding([0.0, theme::TOOLBAR_PAD])
         .height(theme::TOOLBAR_H);
-        container(bar).style(theme::panel).into()
+        bar.into()
     }
 
     fn left(&mut self) -> Element<'a, Message> {
-        let wordmark = text("tangents").size(18).font(theme::WORDMARK).color(theme::TEXT);
         let open = self.open(Popup::Projects);
         let name = button(
             row![
@@ -85,7 +84,7 @@ impl<'a> Toolbar<'a> {
         .style(theme::trigger(open))
         .on_press(Message::Toggle(Popup::Projects));
         let projects = anchored(name, self.projects.take(), Align::Start, Message::Dismiss);
-        row![wordmark, space().width(theme::GROUP_GAP), projects, menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false)]
+        row![projects, menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false)]
             .spacing(theme::ITEM_GAP / 2.0)
             .align_y(Alignment::Center)
             .into()

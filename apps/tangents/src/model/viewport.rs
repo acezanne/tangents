@@ -1,17 +1,64 @@
 //! The horizontal time axis shared by the piano roll and the drum grid (and any lane under them):
 //! one zoom and one scroll, so their beats line up.
 //!
-//! `x = GUTTER + ticks / TICKS_PER_QUARTER * px_per_beat - scroll_x`, in the editor's own
+//! `x = GUTTER + ticks / TICKS_PER_QUARTER * px_per_beat - scroll_x`, in the editor block's own
 //! coordinates; the gutter (piano keys, drum names) is the same width in every editor.
+//!
+//! The editors do not stretch: together they form one block, as wide as the gutter plus the
+//! arrangement, with [`TAIL`] room after it for the "+ / − bar" buttons, set in the width
+//! available to it ([`Block`]). A short arrangement is centred with empty space around it; one
+//! wider than the room stops growing at the full width and scrolls instead.
 
 use soundcraft_time::TICKS_PER_QUARTER;
 
 /// Width of the left gutter: piano keys, drum row names. Time 0 starts right after it.
 pub const GUTTER: f32 = 64.0;
-/// Room after the last bar, where the "+ bar" button lives.
-pub const TAIL: f32 = 96.0;
+/// Room right of the grid, where the "+ bar" and "− bar" buttons live: after the last bar, or
+/// pinned at the right edge while the arrangement scrolls.
+pub const TAIL: f32 = 64.0;
 pub const MIN_PX_PER_BEAT: f32 = 40.0;
 pub const MAX_PX_PER_BEAT: f32 = 640.0;
+/// The opening zoom: a 4/4 bar is 512 points, comfortably wide without filling the window.
+pub const DEFAULT_PX_PER_BEAT: f32 = 128.0;
+/// The scrollbar thumb's shortest length.
+pub const MIN_THUMB: f32 = 28.0;
+
+/// Where the editor block sits in the width available to it (between the tool rail and the
+/// synth pane), in that space's coordinates. The block is the gutter and the visible grid
+/// ([`Block::unit`]: ruler, headers and grids span exactly this), then [`TAIL`] for the bar
+/// buttons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Block {
+    /// The gutter's left edge.
+    pub left: f32,
+    /// The visible grid's width: the whole arrangement, or the room it has when it scrolls.
+    pub grid_w: f32,
+}
+
+impl Block {
+    /// Gutter plus visible grid.
+    pub fn unit(&self) -> f32 {
+        GUTTER + self.grid_w
+    }
+
+    /// The editors' canvases: the unit and the tail after it.
+    pub fn width(&self) -> f32 {
+        self.unit() + TAIL
+    }
+
+    /// A position in the available space, in the block's own coordinates (as the editors'
+    /// canvases see it: iced hands them positions relative to their own bounds, which start at
+    /// `left`).
+    #[cfg(test)]
+    pub fn local(&self, x: f32) -> f32 {
+        x - self.left
+    }
+}
+
+/// The widest the grid can be in `avail`: all of it but the gutter and the tail.
+pub fn grid_room(avail: f32) -> f32 {
+    (avail - GUTTER - TAIL).max(0.0)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
@@ -23,7 +70,7 @@ pub struct Viewport {
 
 impl Default for Viewport {
     fn default() -> Self {
-        Viewport { px_per_beat: 160.0, scroll_x: 0.0 }
+        Viewport { px_per_beat: DEFAULT_PX_PER_BEAT, scroll_x: 0.0 }
     }
 }
 
@@ -46,47 +93,80 @@ impl Viewport {
         beats(ticks as f64) as f32 * self.px_per_beat
     }
 
-    /// Width of the scrollable content: the arrangement plus the tail.
-    pub fn content_width(&self, total_ticks: i64) -> f32 {
-        self.width_of(total_ticks) + TAIL
+    /// The editor block for an arrangement `total_ticks` long in `avail` points: centred while
+    /// it fits with room for the tail on both sides (so the grid itself sits in the middle), then
+    /// sliding left to keep its tail in view, then the full width (the grid scrolls).
+    pub fn block(&self, total_ticks: i64, avail: f32) -> Block {
+        let grid_w = self.width_of(total_ticks).min(grid_room(avail));
+        let unit = GUTTER + grid_w;
+        let centred = (avail - unit) / 2.0;
+        let left = if centred >= TAIL { centred } else { avail - TAIL - unit };
+        Block { left: left.max(0.0).floor(), grid_w }
     }
 
-    /// The largest scroll for an editor `view_w` wide (gutter included).
-    pub fn max_scroll(&self, total_ticks: i64, view_w: f32) -> f32 {
-        (self.content_width(total_ticks) - (view_w - GUTTER).max(0.0)).max(0.0)
+    /// Whether the arrangement is wider than the room it has in `avail` (and so scrolls).
+    pub fn scrolls(&self, total_ticks: i64, avail: f32) -> bool {
+        self.max_scroll(total_ticks, avail) > 0.5
+    }
+
+    /// The largest scroll for an editor block in `avail` points.
+    pub fn max_scroll(&self, total_ticks: i64, avail: f32) -> f32 {
+        (self.width_of(total_ticks) - grid_room(avail)).max(0.0)
     }
 
     /// Keeps the scroll inside the content.
-    pub fn clamped(self, total_ticks: i64, view_w: f32) -> Viewport {
-        Viewport { scroll_x: self.scroll_x.clamp(0.0, self.max_scroll(total_ticks, view_w)), ..self }
+    pub fn clamped(self, total_ticks: i64, avail: f32) -> Viewport {
+        Viewport { scroll_x: self.scroll_x.clamp(0.0, self.max_scroll(total_ticks, avail)), ..self }
     }
 
-    /// At most the default zoom, less if needed for the whole arrangement and the tail after it
-    /// (the "+ bar" control) to fit in `view_w`; scrolled to the start.
-    pub fn fitting(self, total_ticks: i64, ticks_per_beat: i64, view_w: f32) -> Viewport {
+    /// The default zoom, less if needed for the whole arrangement to fit in `avail` (with a
+    /// little air); scrolled to the start. Run when a project opens: it never zooms in past the
+    /// default to fill the width.
+    pub fn fitting(self, total_ticks: i64, ticks_per_beat: i64, avail: f32) -> Viewport {
         let beats = total_ticks as f32 / ticks_per_beat.max(1) as f32;
-        let room = view_w - GUTTER - TAIL - 8.0;
-        let ppb = if beats > 0.0 { (room / beats).min(Viewport::default().px_per_beat) } else { self.px_per_beat };
+        let room = grid_room(avail) - 8.0;
+        let ppb = if beats > 0.0 { (room / beats).min(DEFAULT_PX_PER_BEAT) } else { self.px_per_beat };
         Viewport { px_per_beat: ppb.clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT), scroll_x: 0.0 }
     }
 
     /// Scrolls by `dx` pixels.
-    pub fn scrolled(self, dx: f32, total_ticks: i64, view_w: f32) -> Viewport {
-        Viewport { scroll_x: self.scroll_x + dx, ..self }.clamped(total_ticks, view_w)
+    pub fn scrolled(self, dx: f32, total_ticks: i64, avail: f32) -> Viewport {
+        Viewport { scroll_x: self.scroll_x + dx, ..self }.clamped(total_ticks, avail)
     }
 
-    /// Zooms by `factor`, keeping the time under `x` where it is.
-    pub fn zoomed_at(self, x: f32, factor: f32, total_ticks: i64, view_w: f32) -> Viewport {
+    /// Zooms by `factor`, keeping the time under `x` (block coordinates) where it is while the
+    /// grid scrolls. While the block is centred there is nothing to scroll: it widens or narrows
+    /// around its centre instead, and starts to scroll once it fills the width.
+    pub fn zoomed_at(self, x: f32, factor: f32, total_ticks: i64, avail: f32) -> Viewport {
         let anchor = x.max(GUTTER);
         let beat = (anchor - GUTTER + self.scroll_x) / self.px_per_beat;
         let ppb = (self.px_per_beat * factor).clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT);
-        Viewport { px_per_beat: ppb, scroll_x: beat * ppb - (anchor - GUTTER) }.clamped(total_ticks, view_w)
+        Viewport { px_per_beat: ppb, scroll_x: beat * ppb - (anchor - GUTTER) }.clamped(total_ticks, avail)
+    }
+
+    /// The scrollbar thumb: its offset from the grid's left edge and its length, both within the
+    /// visible grid's width; `None` when there is nothing to scroll.
+    pub fn thumb(&self, total_ticks: i64, avail: f32) -> Option<(f32, f32)> {
+        if !self.scrolls(total_ticks, avail) {
+            return None;
+        }
+        let max = self.max_scroll(total_ticks, avail);
+        let track = grid_room(avail);
+        let len = (track * track / self.width_of(total_ticks)).clamp(MIN_THUMB.min(track), track);
+        Some(((track - len) * (self.scroll_x / max).clamp(0.0, 1.0), len))
+    }
+
+    /// The scroll that puts the thumb's left edge at `offset` from the grid's left edge.
+    pub fn with_thumb_at(self, offset: f32, total_ticks: i64, avail: f32) -> Viewport {
+        let Some((_, len)) = self.thumb(total_ticks, avail) else { return self };
+        let travel = (grid_room(avail) - len).max(1.0);
+        Viewport { scroll_x: offset / travel * self.max_scroll(total_ticks, avail), ..self }.clamped(total_ticks, avail)
     }
 
     /// Scrolls just enough that `ticks` is visible (page-wise to the right), as the playhead
     /// follows playback.
-    pub fn following(self, ticks: i64, total_ticks: i64, view_w: f32) -> Viewport {
-        let vis = view_w - GUTTER;
+    pub fn following(self, ticks: i64, total_ticks: i64, avail: f32) -> Viewport {
+        let vis = grid_room(avail);
         if vis <= 0.0 {
             return self;
         }
@@ -94,7 +174,7 @@ impl Viewport {
         if (0.0..=vis - 2.0).contains(&px) {
             return self;
         }
-        Viewport { scroll_x: (px + self.scroll_x - 8.0).max(0.0), ..self }.clamped(total_ticks, view_w)
+        Viewport { scroll_x: (px + self.scroll_x - 8.0).max(0.0), ..self }.clamped(total_ticks, avail)
     }
 
     /// First and last multiple of `unit` ticks visible between `x0` and `x1`, within the
@@ -111,7 +191,7 @@ impl Viewport {
 
 #[cfg(test)]
 mod tests {
-    use super::{GUTTER, MAX_PX_PER_BEAT, Viewport};
+    use super::{DEFAULT_PX_PER_BEAT, GUTTER, MAX_PX_PER_BEAT, MIN_THUMB, TAIL, Viewport, grid_room};
     use soundcraft_time::TICKS_PER_QUARTER as Q;
 
     #[test]
@@ -174,5 +254,116 @@ mod tests {
         let r = v.visible_lines(Q, GUTTER, GUTTER + 300.0, Q * 16);
         assert_eq!(*r.start(), 2);
         assert_eq!(*r.end(), 4);
+    }
+
+    const BAR: i64 = Q * 4;
+
+    #[test]
+    fn the_block_is_as_wide_as_the_arrangement_and_centred() {
+        let v = Viewport::default();
+        let b = v.block(BAR, 1000.0);
+        assert_eq!(b.grid_w, 4.0 * DEFAULT_PX_PER_BEAT);
+        assert_eq!(b.unit(), GUTTER + 512.0);
+        assert_eq!(b.width(), b.unit() + TAIL);
+        // Gutter and grid sit in the middle; the tail hangs into the right margin.
+        assert_eq!(b.left, ((1000.0 - b.unit()) / 2.0).floor());
+        assert!(!v.scrolls(BAR, 1000.0));
+        assert!(v.thumb(BAR, 1000.0).is_none());
+    }
+
+    #[test]
+    fn adding_a_bar_recentres_then_slides_then_scrolls() {
+        let v = Viewport::default();
+        let avail = 1400.0;
+        let one = v.block(BAR, avail);
+        let two = v.block(2 * BAR, avail);
+        assert!(two.left < one.left, "wider, so further left");
+        assert!((two.left + two.unit() / 2.0 - avail / 2.0).abs() <= 1.0, "still centred: {two:?}");
+        // Too wide to centre with the tail beside it: the tail stays in view.
+        let near = v.block(BAR * 2, 1180.0);
+        assert!(near.left + near.width() <= 1180.0 + 0.01 && near.left > 0.0);
+        // Wider than the room: full width, and it scrolls.
+        let wide = v.block(BAR * 3, avail);
+        assert_eq!((wide.left, wide.grid_w), (0.0, grid_room(avail)));
+        assert_eq!(wide.width(), avail);
+        assert!(v.scrolls(BAR * 3, avail));
+        assert_eq!(v.max_scroll(BAR * 3, avail), 3.0 * 512.0 - grid_room(avail));
+        // Removing the bar again: back to centred, the scroll clamped away.
+        let scrolled = v.scrolled(1e6, BAR * 3, avail);
+        assert_eq!(scrolled.clamped(BAR * 2, avail).scroll_x, 0.0);
+    }
+
+    #[test]
+    fn pointer_positions_map_to_time_through_the_offset() {
+        // The editors' canvases start at the block's left edge: a point in the available space
+        // is shifted by it before the viewport converts it to time.
+        for (total, avail, scroll) in [(BAR, 1000.0, 0.0), (BAR * 2, 1300.0, 0.0), (BAR * 8, 900.0, 300.0)] {
+            let v = Viewport { scroll_x: scroll, ..Viewport::default() }.clamped(total, avail);
+            let b = v.block(total, avail);
+            for t in [0, Q / 2, Q * 3, BAR - 1] {
+                let in_avail = b.left + v.x_of(t);
+                assert!((v.ticks_at(b.local(in_avail)) - t as f64).abs() < 0.01, "{total} {avail} {t}");
+            }
+            // The grid's left edge is time 0 at no scroll.
+            if v.scroll_x == 0.0 {
+                assert!(v.ticks_at(b.local(b.left + GUTTER)).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn the_thumb_reflects_and_sets_the_scroll() {
+        let avail = 900.0;
+        let total = BAR * 4;
+        let v = Viewport::default();
+        let track = grid_room(avail);
+        let (x, len) = v.thumb(total, avail).expect("scrolls");
+        assert_eq!(x, 0.0);
+        assert!((len - track * track / 2048.0).abs() < 0.01 && len >= MIN_THUMB);
+        let end = v.scrolled(1e6, total, avail);
+        let (x, len2) = end.thumb(total, avail).expect("scrolls");
+        assert!((x + len2 - track).abs() < 0.01, "at the end");
+        // Dragging the thumb to the middle scrolls halfway; past the ends clamps.
+        let mid = v.with_thumb_at((track - len) / 2.0, total, avail);
+        assert!((mid.scroll_x - v.max_scroll(total, avail) / 2.0).abs() < 0.5);
+        assert_eq!(v.with_thumb_at(-50.0, total, avail).scroll_x, 0.0);
+        assert_eq!(v.with_thumb_at(1e5, total, avail).scroll_x, v.max_scroll(total, avail));
+        // A tiny thumb keeps its minimum length.
+        let (_, tiny) = Viewport { px_per_beat: MAX_PX_PER_BEAT, scroll_x: 0.0 }.thumb(BAR * 64, avail).expect("scrolls");
+        assert_eq!(tiny, MIN_THUMB);
+    }
+
+    #[test]
+    fn zoom_widens_the_centred_block_until_it_scrolls() {
+        let avail = 1000.0;
+        let v = Viewport::default();
+        // Zooming in a little: still centred, wider, no scroll.
+        let a = v.zoomed_at(300.0, 1.2, BAR, avail);
+        assert_eq!(a.scroll_x, 0.0);
+        assert!(a.block(BAR, avail).unit() > v.block(BAR, avail).unit());
+        // Far in: full width, scrolling, and the time under the cursor stays put.
+        let b = v.zoomed_at(300.0, 3.0, BAR, avail);
+        assert!(b.scrolls(BAR, avail));
+        assert_eq!(b.block(BAR, avail).width(), avail);
+        let c = b.zoomed_at(400.0, 1.3, BAR, avail);
+        assert!((c.ticks_at(400.0) - b.ticks_at(400.0)).abs() < 1.0);
+        // Out again: narrower, centred, nothing to scroll.
+        let d = c.zoomed_at(400.0, 0.2, BAR, avail);
+        assert_eq!(d.scroll_x, 0.0);
+        let blk = d.block(BAR, avail);
+        assert!((blk.left + blk.unit() / 2.0 - avail / 2.0).abs() <= 1.0);
+    }
+
+    #[test]
+    fn fitting_never_zooms_in_past_the_default() {
+        // One bar in a wide editor area: the default zoom, centred with room around it.
+        let v = Viewport { px_per_beat: 300.0, scroll_x: 40.0 }.fitting(BAR, Q, 1200.0);
+        assert_eq!(v, Viewport::default());
+        // Four bars in the same width: zoomed out to fit, nothing to scroll.
+        let f = Viewport::default().fitting(BAR * 4, Q, 1200.0);
+        assert!(f.px_per_beat < DEFAULT_PX_PER_BEAT && !f.scrolls(BAR * 4, 1200.0));
+        // Too long to fit even at the widest zoom out: as far out as it goes, and it scrolls.
+        let g = Viewport::default().fitting(BAR * 64, Q, 1200.0);
+        assert!(g.px_per_beat == super::MIN_PX_PER_BEAT && g.scrolls(BAR * 64, 1200.0));
     }
 }

@@ -101,13 +101,12 @@ impl Lane<'_> {
             }
             timeline::grid(f, &self.time, 0.0, size.height, size.width);
         });
-        timeline::tail(f, &self.time, 0.0, size.height, size.width);
     }
 
     /// The curve's points on screen, every two pixels from the gutter to the arrangement's end.
     fn curve(&self, size: Size, info: &ParamInfo) -> Vec<Point> {
         let v = self.view(size);
-        let end = self.time.vp.x_of(self.time.total).min(size.width);
+        let end = self.time.vp.x_of(self.time.total).min(timeline::right(size.width));
         let mut out = Vec::new();
         let mut x = GUTTER;
         while x <= end {
@@ -141,7 +140,7 @@ impl Lane<'_> {
                 // The knob's value, dashed, and how to begin.
                 if let Some(s) = self.stored {
                     let y = v.y_of(info.to_normalized(s)).round() + 0.5;
-                    let end = self.time.vp.x_of(self.time.total).min(size.width);
+                    let end = self.time.vp.x_of(self.time.total).min(timeline::right(size.width));
                     let dash = canvas::LineDash { segments: &[3.0, 4.0], offset: 0 };
                     f.stroke(
                         &Path::line(Point::new(GUTTER, y), Point::new(end, y)),
@@ -214,7 +213,7 @@ impl Lane<'_> {
                     let text = readout(info, p.value);
                     let w = 8.0 + 6.2 * text.chars().count() as f32;
                     // Beside the point, flipped to stay inside the lane.
-                    let x = if c.x + 10.0 + w > size.width { c.x - 10.0 - w } else { c.x + 10.0 };
+                    let x = if c.x + 10.0 + w > timeline::right(size.width) { c.x - 10.0 - w } else { c.x + 10.0 };
                     let y = (c.y - 9.0).clamp(1.0, size.height - 19.0);
                     rounded(f, Rectangle { x, y, width: w, height: 18.0 }, 5.0, theme::POPOVER);
                     label(f, &text, Point::new(x + w / 2.0, y + 9.0), theme::CAPTION, theme::TEXT, Alignment::Center);
@@ -260,6 +259,9 @@ impl canvas::Program<LaneInput> for Lane<'_> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = at?;
+                if at.x > timeline::right(size.width) {
+                    return None;
+                }
                 if self.param.is_none() {
                     return Some(Action::capture());
                 }
@@ -330,7 +332,7 @@ impl canvas::Program<LaneInput> for Lane<'_> {
         let Some(p) = cursor.position_in(bounds) else {
             return if state.pressed { mouse::Interaction::Grabbing } else { mouse::Interaction::default() };
         };
-        if self.param.is_none() || p.x < GUTTER {
+        if self.param.is_none() || p.x < GUTTER || p.x > timeline::right(bounds.width) {
             return mouse::Interaction::default();
         }
         match state.hover {

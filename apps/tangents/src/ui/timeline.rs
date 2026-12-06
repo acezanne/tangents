@@ -1,9 +1,12 @@
 //! Drawing shared by the time-based editors (piano roll, automation lane, drum grid): the
-//! graph-paper lines (grid steps, beats, bars), the shade after the arrangement's end, the
-//! playhead and the gutter's background. All on the shared [`Viewport`], so the editors line up
-//! to the pixel and read as one sheet.
+//! graph-paper lines (grid steps, beats, bars), the playhead and the gutter's edge. All on the
+//! shared [`Viewport`], so the editors line up to the pixel and read as one sheet.
+//!
+//! Each editor's canvas is the editor block's width: the gutter, the visible grid, then the
+//! [`TAIL`] (bar buttons, else empty). Nothing is drawn for time outside the arrangement: the
+//! grid stops at its last bar, and outside it there is only the background.
 
-use crate::model::viewport::{GUTTER, Viewport};
+use crate::model::viewport::{GUTTER, TAIL, Viewport};
 use crate::ui::theme;
 use iced::widget::canvas::{Frame, Path};
 use iced::{Color, Point, Rectangle, Size};
@@ -53,10 +56,19 @@ pub fn hair_h(f: &mut Frame, y: f32, x0: f32, x1: f32, color: Color) {
     f.fill_rectangle(Point::new(x0, half(y)), Size::new(x1 - x0, theme::HAIR), color);
 }
 
-/// The time lines of the graph paper, by rank: grid steps barely there, beats, bars brightest;
-/// from the gutter to the end. Each line is drawn once, at its highest rank.
+/// The visible grid's right edge in a canvas `width` wide: the tail after it stays empty.
+pub fn right(width: f32) -> f32 {
+    (width - TAIL).max(GUTTER)
+}
+
+/// The time lines of the graph paper over its faint field, by rank: grid steps barely there,
+/// beats, bars brightest; from the gutter to the arrangement's end (or the visible grid's right
+/// edge, with a bar-rank edge there while it scrolls). Each line is drawn once, at its highest
+/// rank.
 pub fn grid(f: &mut Frame, t: &Time, y0: f32, y1: f32, width: f32) {
     let vp = &t.vp;
+    let width = right(width);
+    f.fill_rectangle(Point::new(GUTTER, y0), Size::new(width - GUTTER, y1 - y0), theme::GRID_FIELD);
     if vp.width_of(t.step) >= 6.0 {
         for i in vp.visible_lines(t.step, GUTTER, width, t.total) {
             let at = i * t.step;
@@ -76,13 +88,10 @@ pub fn grid(f: &mut Frame, t: &Time, y0: f32, y1: f32, width: f32) {
     for i in vp.visible_lines(t.bar, GUTTER, width, t.total) {
         hair_v(f, vp.x_of(i * t.bar), y0, y1, theme::GRID_BAR);
     }
-}
-
-/// Dims everything after the arrangement's end.
-pub fn tail(f: &mut Frame, t: &Time, y0: f32, y1: f32, width: f32) {
-    let end = t.vp.x_of(t.total).max(GUTTER);
-    if end < width {
-        f.fill_rectangle(Point::new(end, y0), Size::new(width - end, y1 - y0), theme::TAIL_SHADE);
+    // The end line, or the edge where the scrolled grid is cut off: kept inside the grid.
+    let end = vp.x_of(t.total);
+    if end > width - 1.0 {
+        hair_v(f, width - theme::HAIR, y0, y1, if end > width + 0.5 { theme::GRID_BEAT } else { theme::GRID_BAR });
     }
 }
 
@@ -96,10 +105,11 @@ pub struct Head {
 }
 
 /// The playhead: brighter while playing.
+/// Drawn only over the visible grid.
 pub fn playhead(f: &mut Frame, t: &Time, head: Head, (y0, y1): (f32, f32), width: f32) {
     let Head { ticks, playing, marker } = head;
     let x = t.vp.x_of(ticks);
-    if x < GUTTER - 1.0 || x > width + 1.0 {
+    if x < GUTTER - 0.5 || x > right(width) + 0.5 || ticks > t.total {
         return;
     }
     let c = theme::fade(Color::WHITE, if playing { 0.9 } else { 0.4 });
@@ -116,15 +126,14 @@ pub fn playhead(f: &mut Frame, t: &Time, head: Head, (y0, y1): (f32, f32), width
     }
 }
 
-/// The gutter's background and its hairline edge.
+/// The gutter's hairline edge (the gutter itself is the background).
 pub fn gutter(f: &mut Frame, y0: f32, y1: f32) {
-    f.fill_rectangle(Point::new(0.0, y0), Size::new(GUTTER, y1 - y0), theme::GUTTER_BG);
     hair_v(f, GUTTER - theme::HAIR, y0, y1, theme::GRID_BAR);
 }
 
-/// The area right of the gutter.
+/// The visible grid: right of the gutter, left of the tail.
 pub fn body(width: f32, y0: f32, y1: f32) -> Rectangle {
-    Rectangle { x: GUTTER, y: y0, width: (width - GUTTER).max(0.0), height: (y1 - y0).max(0.0) }
+    Rectangle { x: GUTTER, y: y0, width: right(width) - GUTTER, height: (y1 - y0).max(0.0) }
 }
 
 /// A rounded rectangle.

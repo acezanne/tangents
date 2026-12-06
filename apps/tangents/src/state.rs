@@ -49,14 +49,19 @@ pub struct View {
     /// The piano roll's vertical scroll and row height.
     pub scroll_y: f32,
     pub row_h: f32,
-    /// Last known editor sizes (for scroll limits).
+    /// Last known piano roll size (for its vertical scroll).
     pub roll_size: Size,
+    /// The width the editor block is laid out in (between the tool rail and the synth pane);
+    /// 0 until the first layout.
+    pub avail_w: f32,
+    /// While the scrollbar thumb is dragged: where on it it was grabbed.
+    pub thumb_grab: Option<f32>,
     pub drums_collapsed: bool,
     pub synth_open: bool,
     pub popup: Option<Popup>,
     /// Centre the piano roll on the notes at the next resize (a new or loaded project).
     pub needs_centre: bool,
-    /// Zoom so the whole arrangement and its "+ bar" control fit, at the first layout.
+    /// At the first layout: the default zoom, less if the arrangement would not fit.
     pub needs_fit: bool,
     pub mode_filter: String,
     pub grid: Grid,
@@ -78,6 +83,8 @@ impl Default for View {
             scroll_y: 0.0,
             row_h: 18.0,
             roll_size: Size::ZERO,
+            avail_w: 0.0,
+            thumb_grab: None,
             drums_collapsed: false,
             synth_open: true,
             popup: None,
@@ -95,6 +102,16 @@ impl Default for View {
 }
 
 impl View {
+    /// Where the editor block sits now (see [`Viewport::block`]).
+    pub fn block(&self, total_ticks: i64) -> crate::model::viewport::Block {
+        self.vp.block(total_ticks, self.avail())
+    }
+
+    /// The width the block is laid out in; before the first layout, as much as it wants.
+    pub fn avail(&self) -> f32 {
+        if self.avail_w > 0.0 { self.avail_w } else { f32::MAX / 4.0 }
+    }
+
     pub fn roll(&self) -> RollView {
         RollView { vp: self.vp, scroll_y: self.scroll_y, row_h: self.row_h }
     }

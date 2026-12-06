@@ -11,6 +11,7 @@ pub mod lane_header;
 pub mod menu;
 pub mod piano_roll;
 pub mod popover;
+pub mod scrollbar;
 pub mod synth_pane;
 pub mod theme;
 pub mod timeline;
