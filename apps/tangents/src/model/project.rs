@@ -2,7 +2,7 @@
 //! (`~/Library/Application Support/tangents/projects/<id>/` on macOS) holding the engine's
 //! session (`session.scraft`: tracks, notes, drum hits, tempo, meter, key, instruments and their
 //! settings) and a small tangents file (`tangents.json`) with what the engine does not store:
-//! the name, the grid, timestamps, and a summary for the project list.
+//! the name, the grid, the muted drum rows, timestamps, and a summary for the project list.
 
 use crate::model::grid::Grid;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,10 @@ pub struct ProjectFile {
     pub synth_instrument: String,
     #[serde(default)]
     pub drum_instrument: String,
+    /// Muted drum rows, by name ("bd", "hh"): a performance toggle kept out of the session and
+    /// its undo history (see `model::drums`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muted_rows: Vec<String>,
 }
 
 impl ProjectFile {
@@ -47,6 +51,7 @@ impl ProjectFile {
             bpm: 120.0,
             synth_instrument: String::new(),
             drum_instrument: String::new(),
+            muted_rows: Vec::new(),
         }
     }
 
@@ -211,6 +216,7 @@ mod tests {
         let mut a = ProjectFile::new("a1".into(), 100);
         a.name = "first".into();
         a.grid = "1/8t".into();
+        a.muted_rows = vec!["bd".into(), "hh".into()];
         let mut b = ProjectFile::new("b2".into(), 200);
         b.name = "second".into();
         for m in [&a, &b] {
@@ -219,6 +225,7 @@ mod tests {
         }
         assert_eq!(store.read("a1").unwrap(), a);
         assert_eq!(store.read("a1").unwrap().grid().label(), "1/8t");
+        assert!(store.read("b2").unwrap().muted_rows.is_empty());
         let names: Vec<String> = store.list().into_iter().map(|m| m.name).collect();
         assert_eq!(names, ["second", "first"]);
         assert_eq!(store.last().as_deref(), Some("b2"), "the last written is the last opened");

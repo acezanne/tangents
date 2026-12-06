@@ -133,6 +133,8 @@ enum Cmd {
     OldSessions(SyncSender<Arc<Session>>),
     Input(Arc<record::InputRing>),
     Midi(Arc<midi::MidiFeed>),
+    /// Muted pitches per track (tangents fork, see `soundcraft_mix::NoteMutes`).
+    NoteMutes(Arc<soundcraft_mix::NoteMutes>),
     /// Recording on or off. Switching it off carries the number of the pass that ends
     /// (`MidiFeed::end_pass`; 0: nobody waits for it), which the callback acknowledges.
     Recording(bool, u64),
@@ -521,6 +523,13 @@ impl Player {
     /// Play MIDI devices through record-enabled and input-monitored MIDI and instrument tracks.
     pub fn set_midi(&self, feed: Arc<midi::MidiFeed>) {
         let _ = self.tx.send(Cmd::Midi(feed));
+    }
+
+    /// tangents fork: clip notes on the pitches muted in `mutes` are not struck. The set is
+    /// shared: change it in place (any thread) and the next block follows. Set it once; a
+    /// replaced set is dropped on the audio thread.
+    pub fn set_note_mutes(&self, mutes: Arc<soundcraft_mix::NoteMutes>) {
+        let _ = self.tx.send(Cmd::NoteMutes(mutes));
     }
 
     pub fn set_recording(&self, on: bool) {

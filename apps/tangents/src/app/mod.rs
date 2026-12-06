@@ -90,6 +90,8 @@ pub enum Message {
     SetInstrument(Part, String),
     OpenEditor(Part),
     ToggleMute(Part),
+    /// Mute or unmute a drum row (its name, or keys 1…0). Not an undo step.
+    ToggleRowMute(usize),
     /// The drum instrument's `kit` choice.
     DrumKit(f32),
     ToggleSynthPane,
@@ -156,6 +158,8 @@ pub struct Tangents {
     /// The key held on the gutter, the drum row being previewed.
     held_key: Option<u8>,
     held_row: Option<usize>,
+    /// Screenshots only: the drum gutter cell drawn as if the pointer were over it.
+    shot_hover: Option<(usize, crate::model::drums::GutterZone)>,
     /// Plugins whose state changed in their editor and is still to be stored (see `poll_editor`).
     pending_states: Vec<(TrackId, usize)>,
     roll_caches: piano_roll::Caches,
@@ -212,6 +216,8 @@ impl Tangents {
 
     pub fn with(mut studio: Studio, projects: Projects) -> Tangents {
         let player = Player::new(studio.engine.session_arc());
+        // The drum row mutes: one shared pitch filter for the app's life (see `Studio`).
+        player.set_note_mutes(studio.note_mutes());
         let audition = Audition::new(&player);
         let hosted = studio.hosted_instruments();
         let builtin = studio.builtin_instruments();
@@ -242,6 +248,7 @@ impl Tangents {
             builtin,
             held_key: None,
             held_row: None,
+            shot_hover: None,
             pending_states: Vec::new(),
             roll_caches: piano_roll::Caches::default(),
             drum_caches: drum_ui::Caches::default(),

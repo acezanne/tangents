@@ -3,6 +3,7 @@
 //! last change (and when switching projects or quitting). Without a store (screenshots, tests)
 //! nothing is ever written.
 
+use crate::model::drums;
 use crate::model::grid::Grid;
 use crate::model::project::{self, ProjectFile, Store};
 use crate::studio::{Res, Studio};
@@ -54,7 +55,8 @@ impl Projects {
 
     pub fn load(store: &Store, id: &str) -> Res<(Studio, ProjectFile)> {
         let meta = store.read(id)?;
-        let studio = Studio::open(&store.session_path(id))?;
+        let mut studio = Studio::open(&store.session_path(id))?;
+        studio.set_row_mutes(drums::mutes_from_names(&meta.muted_rows));
         Ok((studio, meta))
     }
 
@@ -64,6 +66,12 @@ impl Projects {
 
     pub fn set_grid(&mut self, g: Grid) {
         self.meta.grid = g.label();
+        self.meta_dirty = true;
+    }
+
+    /// The drum row mutes changed (they are saved in the tangents file).
+    pub fn note_row_mutes(&mut self, studio: &Studio) {
+        self.meta.muted_rows = drums::names_of(&studio.row_mutes());
         self.meta_dirty = true;
     }
 
@@ -110,6 +118,7 @@ impl Projects {
         m.bpm = studio.bpm();
         m.synth_instrument = studio.instrument(studio.synth).unwrap_or_default();
         m.drum_instrument = studio.instrument(studio.drums).unwrap_or_default();
+        m.muted_rows = drums::names_of(&studio.row_mutes());
         store.write(m)?;
         self.saved_rev = studio.engine.revision;
         self.changed_at = None;
@@ -136,6 +145,8 @@ mod tests {
         let (mut studio, mut p, note) = Projects::boot(Some(store));
         assert!(note.is_none());
         p.rename("night drive");
+        studio.toggle_row_mute(7);
+        p.note_row_mutes(&studio);
         let n = NoteKey { pitch: 63, start: 240, length: 480 };
         studio.action("add", |s, k| s.add_note(k, &n)).unwrap();
         let t0 = Instant::now();
@@ -150,6 +161,8 @@ mod tests {
         assert_eq!(p2.meta.id, id, "the last project opens again");
         assert_eq!(p2.meta.name, "night drive");
         assert_eq!(again.notes(), vec![n]);
+        assert!(again.row_mutes()[7] && again.row_mutes().iter().filter(|m| **m).count() == 1, "the muted row stays muted");
+        assert_ne!(again.muted_pitches(), 0, "and reaches the pitch filter");
         let _ = std::fs::remove_dir_all(root);
     }
 

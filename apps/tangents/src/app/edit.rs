@@ -130,6 +130,12 @@ impl Tangents {
                 let r = self.studio.action("mute", |s, k| s.set_mute(k, t, on));
                 self.report(r);
             }
+            Message::ToggleRowMute(row) => {
+                // A performance toggle, like a fader move on a desk: kept in the tangents file,
+                // not in the session's undo history, and heard from the next audio block.
+                self.studio.toggle_row_mute(row);
+                self.projects.note_row_mutes(&self.studio);
+            }
             Message::DrumKit(v) => {
                 let r = self.studio.action("kit", |s, k| s.set_drum_param(k, "kit", v));
                 self.report(r);
@@ -362,7 +368,8 @@ impl Tangents {
     }
 
     /// Makes `studio` the open project (the player, window and tools stay).
-    fn install(&mut self, studio: Studio, projects: Projects) {
+    fn install(&mut self, mut studio: Studio, projects: Projects) {
+        studio.share_note_mutes(self.studio.note_mutes());
         self.player.stop();
         self.player.close_editors();
         self.pending_states.clear();

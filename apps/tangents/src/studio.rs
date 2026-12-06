@@ -8,16 +8,21 @@
 //! ("C minor"). Drum hits are notes in the drum clip, on the notes of the drum instrument's map
 //! ([`crate::model::drums`]).
 //!
+//! Drum row mutes are not in the session: they are a runtime pitch filter on the drum track
+//! (`soundcraft_mix::NoteMutes`, shared with the player), worked out from the muted rows and the
+//! current drum map; a bounce leaves the muted rows' hits out of a copy of the session.
+//!
 //! Undo: every user action is one undo step. An action of several commands runs them as one
 //! merged gesture under a fresh key ([`Studio::gesture`]); a drag keeps its key until release.
 
 use crate::model::automation::LanePoint;
-use crate::model::drums::{self, DRUM_SYNTH, DrumMap};
+use crate::model::drums::{self, DRUM_SYNTH, DrumMap, RowMutes};
 use crate::model::notes::NoteKey;
 use crate::model::scales;
 use serde_json::{Value, json};
 use soundcraft_engine::Engine;
 use soundcraft_engine::model::{ClipContent, ClipId, TrackId, b64};
+use soundcraft_mix::NoteMutes;
 use std::sync::Arc;
 
 /// The built-in instrument the synth track starts with.
@@ -52,6 +57,9 @@ pub struct Studio {
     pub drums: TrackId,
     pub drum_clip: ClipId,
     gestures: u64,
+    /// Muted drum rows, and the pitch filter the player (and nothing in the session) reads.
+    row_mutes: RowMutes,
+    note_mutes: Arc<NoteMutes>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -126,7 +134,7 @@ impl Studio {
         let (drums, drum_clip) = by_name(DRUM_TRACK, 1).ok_or("the session has no drum track")?;
         let synth_clip = synth_clip.ok_or("the synth track has no clip")?;
         let drum_clip = drum_clip.ok_or("the drum track has no clip")?;
-        Ok(Studio { engine, synth, synth_clip, drums, drum_clip, gestures: 0 })
+        Ok(Studio { engine, synth, synth_clip, drums, drum_clip, gestures: 0, row_mutes: [false; 14], note_mutes: Arc::default() })
     }
 
     /// Both tracks play live MIDI (auditions) on their own channel. A runtime flag, not part of
@@ -143,7 +151,16 @@ impl Studio {
     /// one is not at hand: iced's boot function is `Fn`, so the studio built in `main` is handed
     /// over through an `Option` that could, in principle, already be empty.
     pub fn empty() -> Studio {
-        Studio { engine: Engine::default(), synth: TrackId(0), synth_clip: ClipId(0), drums: TrackId(0), drum_clip: ClipId(0), gestures: 0 }
+        Studio {
+            engine: Engine::default(),
+            synth: TrackId(0),
+            synth_clip: ClipId(0),
+            drums: TrackId(0),
+            drum_clip: ClipId(0),
+            gestures: 0,
+            row_mutes: [false; 14],
+            note_mutes: Arc::default(),
+        }
     }
 
     // ---- reading ---------------------------------------------------------------------------
@@ -352,6 +369,50 @@ impl Studio {
         }
     }
 
+    // ---- drum row mutes ----------------------------------------------------------------------
+
+    pub fn row_mutes(&self) -> RowMutes {
+        self.row_mutes
+    }
+
+    pub fn set_row_mutes(&mut self, mutes: RowMutes) {
+        self.row_mutes = mutes;
+        self.apply_row_mutes();
+    }
+
+    /// Mutes or unmutes a row; returns whether it is muted now. Not an undo step.
+    pub fn toggle_row_mute(&mut self, row: usize) -> bool {
+        let Some(m) = self.row_mutes.get_mut(row) else { return false };
+        *m = !*m;
+        let on = *m;
+        self.apply_row_mutes();
+        on
+    }
+
+    /// The pitches the drum instrument must not strike: the muted rows' notes in its map.
+    pub fn muted_pitches(&self) -> u128 {
+        drums::muted_pitches(self.drum_map(), &self.row_mutes)
+    }
+
+    /// Hands the filter the muted rows' pitches in the current map (after a mute, an instrument
+    /// switch, an undo of one). Lock-free; the player hears it from its next block.
+    pub fn apply_row_mutes(&self) {
+        if !self.note_mutes.set(self.drums, self.muted_pitches()) {
+            log_note("no room for the drum row mutes");
+        }
+    }
+
+    /// The pitch filter, for the player.
+    pub fn note_mutes(&self) -> Arc<NoteMutes> {
+        Arc::clone(&self.note_mutes)
+    }
+
+    /// Uses `mutes` as the filter (one filter for the app's life, whichever project is open).
+    pub fn share_note_mutes(&mut self, mutes: Arc<NoteMutes>) {
+        self.note_mutes = mutes;
+        self.apply_row_mutes();
+    }
+
     // ---- arrangement -----------------------------------------------------------------------------
 
     /// Sets both clips to `ticks` long.
@@ -460,7 +521,9 @@ impl Studio {
             .into_iter()
             .filter_map(|r| moves.iter().find(|(a, _)| *a == r.key.pitch).map(|(_, b)| (r.key, NoteKey { pitch: *b, ..r.key })))
             .collect();
-        self.edit_in(key, self.drum_clip, &pairs)
+        let r = self.edit_in(key, self.drum_clip, &pairs);
+        self.apply_row_mutes();
+        r
     }
 
     pub fn undo(&mut self) -> Res<()> {
@@ -468,7 +531,10 @@ impl Studio {
         if !self.engine.can_undo() {
             return Ok(());
         }
-        run(&mut self.engine, "edit.undo", &json!({})).map(drop)
+        let r = run(&mut self.engine, "edit.undo", &json!({})).map(drop);
+        // It may have switched the drum instrument back or forth.
+        self.apply_row_mutes();
+        r
     }
 
     pub fn redo(&mut self) -> Res<()> {
@@ -476,7 +542,10 @@ impl Studio {
         if !self.engine.can_redo() {
             return Ok(());
         }
-        run(&mut self.engine, "edit.redo", &json!({})).map(drop)
+        let r = run(&mut self.engine, "edit.redo", &json!({})).map(drop);
+        // It may have switched the drum instrument back or forth.
+        self.apply_row_mutes();
+        r
     }
 
     // ---- automation -------------------------------------------------------------------------
@@ -627,10 +696,22 @@ impl Studio {
     }
 
     /// Renders the arrangement offline through the engine to `path`; returns the peak in dBFS.
+    /// Muted drum rows stay silent: their hits are left out of a copy of the session, which is
+    /// bounced instead (the open document and its history stay as they are).
     pub fn bounce(&mut self, path: &std::path::Path) -> Res<f64> {
         let (start, end) = self.loop_range();
         let path = path.to_str().ok_or("the bounce path is not Unicode")?;
-        let v = run(&mut self.engine, "file.bounce_mix", &json!({"path": path, "start": start, "end": end}))?;
+        let p = json!({"path": path, "start": start, "end": end});
+        let muted = self.muted_pitches();
+        let v = if muted == 0 {
+            run(&mut self.engine, "file.bounce_mix", &p)?
+        } else {
+            let mut session = self.engine.session().clone();
+            if let Some(ClipContent::Midi { sequence }) = session.find_clip_mut(self.drum_clip).map(|c| &mut c.content) {
+                sequence.notes.retain(|n| !NoteMutes::muted(muted, n.pitch));
+            }
+            run(&mut Engine::new(session), "file.bounce_mix", &p)?
+        };
         Ok(v["peak_db"].as_f64().unwrap_or(f64::NEG_INFINITY))
     }
 }

@@ -645,6 +645,38 @@ fn real_time_properties_reach_the_instrument() {
     assert_eq!(*heard.lock().unwrap(), vec![(72, 80)]);
 }
 
+#[test]
+fn muted_pitches_are_not_struck_and_unmuting_brings_them_back() {
+    // tangents fork: `NoteMutes`.
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+    s.track_mut(t).unwrap().instrument = Some(Insert::new("clap:test.keys"));
+    let mut seq = soundcraft_midi::Sequence::default();
+    for (pitch, start) in [(36, 0), (38, 0), (36, 960)] {
+        seq.notes.push(soundcraft_midi::Note { pitch, velocity: 100, release_velocity: 64, channel: 0, start, length: 240 });
+    }
+    let cid = s.new_clip_id();
+    s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::midi(cid, "m", 0, 48_000 * 8, seq));
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keys = Keys { inner: soundcraft_dsp::create("gain").unwrap(), heard: Arc::clone(&heard) };
+    let mutes = Arc::new(NoteMutes::new());
+    let mut eng = MixEngine::new(48_000.0, 512);
+    eng.set_external_instances(true);
+    eng.note_mutes = Some(Arc::clone(&mutes));
+    eng.adopt(vec![PreparedInstance { track: t, slot: INSTRUMENT_SLOT, id: "clap:test.keys".into(), ch: 2, plugin: Box::new(keys) }]);
+    assert!(mutes.set(t, 1u128 << 36));
+    render_block(&mut eng, &s, 0);
+    assert_eq!(heard.lock().unwrap().iter().map(|h| h.0).collect::<Vec<_>>(), vec![38], "the muted pitch is left out");
+    // Unmuted while playing: the next kick sounds (the second beat at 120 bpm is sample 24 000).
+    assert!(mutes.set(t, 0));
+    let mut pos = 512;
+    while pos < 30_000 {
+        render_block(&mut eng, &s, pos);
+        pos += 512;
+    }
+    assert_eq!(heard.lock().unwrap().iter().map(|h| h.0).collect::<Vec<_>>(), vec![38, 36]);
+}
+
 fn render_block(eng: &mut MixEngine, s: &Session, pos: i64) -> f32 {
     let mut out = vec![vec![0.0f32; 512]; 2];
     eng.render(s, pos, 512, &mut out);

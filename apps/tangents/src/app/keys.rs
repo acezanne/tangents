@@ -3,11 +3,12 @@
 //!
 //! space play/pause · cmd z undo · shift cmd z / ctrl y redo · d draw · v select · cmd a select
 //! all · delete/backspace delete · escape close/clear · ←/→ move by a grid step (shift: a beat) ·
-//! ↑/↓ a semitone (shift: an octave) · cmd +/− zoom.
+//! ↑/↓ a semitone (shift: an octave) · cmd +/− zoom · 1…9, 0 mute or unmute drum rows 1…10
+//! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt).
 
 use super::Message;
 use crate::state::TOOLS;
-use iced::keyboard::{self, Key, key::Named};
+use iced::keyboard::{self, Key, key::Code, key::Named, key::Physical};
 
 /// A nudge of the selected notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,11 +43,22 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         _ if cmd && matches!(key.as_ref(), Key::Character("=" | "+")) => Some(Message::Zoom(1.25)),
         _ if cmd && matches!(key.as_ref(), Key::Character("-")) => Some(Message::Zoom(0.8)),
         _ if !cmd && !modifiers.control() && !modifiers.alt() => {
+            if let Some(row) = digit(physical_key).and_then(crate::model::drums::row_for_digit) {
+                return Some(Message::ToggleRowMute(row));
+            }
             let c = latin?;
             TOOLS.iter().find(|t| t.2 == c).map(|t| Message::SetTool(t.0))
         }
         _ => None,
     }
+}
+
+/// The digit on a key of the number row.
+fn digit(key: &Physical) -> Option<u8> {
+    let Physical::Code(code) = key else { return None };
+    let codes =
+        [Code::Digit0, Code::Digit1, Code::Digit2, Code::Digit3, Code::Digit4, Code::Digit5, Code::Digit6, Code::Digit7, Code::Digit8, Code::Digit9];
+    codes.iter().position(|c| c == code).and_then(|d| u8::try_from(d).ok())
 }
 
 #[cfg(test)]
@@ -97,5 +109,22 @@ mod tests {
         assert_eq!(n(Modifiers::SHIFT), Nudge { steps: 0, beats: 0, semitones: 12 });
         let left = named(key::Named::ArrowLeft, Code::ArrowLeft, Modifiers::SHIFT);
         assert!(matches!(left, Some(Message::Nudge(Nudge { steps: 0, beats: -1, semitones: 0 }))));
+    }
+
+    #[test]
+    fn number_keys_mute_drum_rows_but_not_with_cmd() {
+        use key::Code;
+        assert!(matches!(ch("1", Code::Digit1, Modifiers::empty()), Some(Message::ToggleRowMute(0))), "1: the kick");
+        assert!(matches!(ch("2", Code::Digit2, Modifiers::empty()), Some(Message::ToggleRowMute(1))));
+        assert!(matches!(ch("0", Code::Digit0, Modifiers::empty()), Some(Message::ToggleRowMute(9))), "0: the tenth row");
+        assert!(matches!(ch("&", Code::Digit1, Modifiers::empty()), Some(Message::ToggleRowMute(0))), "AZERTY: the key's place counts");
+        for m in [Modifiers::COMMAND, Modifiers::CTRL, Modifiers::ALT] {
+            assert!(!matches!(ch("0", Code::Digit0, m), Some(Message::ToggleRowMute(_))));
+        }
+        let mut held = press(Key::Character("1".into()), Code::Digit1, Modifiers::empty());
+        if let keyboard::Event::KeyPressed { repeat, .. } = &mut held {
+            *repeat = true;
+        }
+        assert!(shortcut(&held).is_none(), "a held key toggles once");
     }
 }

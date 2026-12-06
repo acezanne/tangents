@@ -12,6 +12,15 @@
 //!
 //! Switching the drum instrument moves every hit from one map's note to the other's
 //! ([`remap`]), so a pattern keeps its rows.
+//!
+//! Rows can be muted (a performance toggle, saved in the tangents file, not in the session or
+//! its undo history): a muted row's notes are not struck, whatever the instrument
+//! ([`muted_pitches`], handed to the engine's per-track pitch filter). Keys 1…9 and 0 toggle
+//! the first ten rows ([`row_for_digit`]). The row's name in the gutter toggles it too; the
+//! speaker at the gutter's right edge plays the row ([`gutter_zone`]).
+
+/// Whether each row is muted, bottom to top.
+pub type RowMutes = [bool; ROWS.len()];
 
 /// Rows, bottom to top as displayed.
 pub const ROWS: [&str; 14] = ["bd", "sd", "rim", "cp", "lt", "mt", "ht", "hh", "oh", "rd", "cr", "tb", "sh", "cb"];
@@ -82,6 +91,58 @@ impl DrumMap {
     }
 }
 
+/// The row a digit key toggles: 1 the kick (row 0) … 9 the open hat, 0 the ride (row 9).
+pub fn row_for_digit(digit: u8) -> Option<usize> {
+    match digit {
+        1..=9 => Some(usize::from(digit) - 1),
+        0 => Some(9),
+        _ => None,
+    }
+}
+
+/// The pitches a drum instrument with `map` must not strike for `mutes` (bit `n`: pitch `n`).
+pub fn muted_pitches(map: &DrumMap, mutes: &RowMutes) -> u128 {
+    mutes.iter().zip(map.notes.iter()).filter(|(m, _)| **m).fold(0u128, |acc, (_, &n)| acc | (1u128 << (n & 0x7f)))
+}
+
+/// Row mutes from the names saved in the tangents file (unknown names are ignored).
+pub fn mutes_from_names(names: &[String]) -> RowMutes {
+    let mut out = [false; ROWS.len()];
+    for (m, row) in out.iter_mut().zip(ROWS) {
+        *m = names.iter().any(|n| n == row);
+    }
+    out
+}
+
+/// The names of the muted rows, bottom to top.
+pub fn names_of(mutes: &RowMutes) -> Vec<String> {
+    ROWS.iter().zip(mutes).filter(|(_, m)| **m).map(|(r, _)| (*r).to_string()).collect()
+}
+
+/// The parts of a row's gutter cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GutterZone {
+    /// The name: toggles the row's mute.
+    Name,
+    /// The speaker at the right edge: plays the row.
+    Audition,
+}
+
+/// Width of the speaker's part of the gutter, at its right edge.
+pub const AUDITION_W: f32 = 20.0;
+
+/// Which part of the gutter `x` (grid coordinates) is in; none right of the gutter.
+pub fn gutter_zone(x: f32) -> Option<GutterZone> {
+    use crate::model::viewport::GUTTER;
+    if !(0.0..GUTTER).contains(&x) {
+        None
+    } else if x >= GUTTER - AUDITION_W {
+        Some(GutterZone::Audition)
+    } else {
+        Some(GutterZone::Name)
+    }
+}
+
 /// For a switch from map `from` to map `to`: each pitch that changes, old to new.
 pub fn remap(from: &DrumMap, to: &DrumMap) -> Vec<(u8, u8)> {
     from.notes.iter().zip(to.notes.iter()).filter(|(a, b)| a != b).map(|(a, b)| (*a, *b)).collect()
@@ -143,6 +204,45 @@ mod tests {
             assert!(!DRUM_SYNTH_MAP.notes.contains(to) || remap(&DRUM_SYNTH_MAP, &GM_MAP).iter().any(|(a, _)| a == to));
         }
         assert!(remap(&GM_MAP, &GM_MAP).is_empty());
+    }
+
+    #[test]
+    fn digit_keys_count_rows_up_from_the_kick() {
+        use super::row_for_digit;
+        let named: Vec<&str> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0].iter().map(|&d| ROWS[row_for_digit(d).unwrap()]).collect();
+        assert_eq!(named, ["bd", "sd", "rim", "cp", "lt", "mt", "ht", "hh", "oh", "rd"]);
+        assert_eq!(row_for_digit(10), None);
+    }
+
+    #[test]
+    fn muted_rows_become_the_current_maps_pitches() {
+        use super::{muted_pitches, mutes_from_names, names_of};
+        let mut m = [false; 14];
+        m[0] = true;
+        m[2] = true;
+        // The rim moves with the instrument: 37 on General MIDI, 31 on the drum synth.
+        for map in [&GM_MAP, &DRUM_SYNTH_MAP] {
+            let bits = muted_pitches(map, &m);
+            let pitches: Vec<u8> = (0..128u8).filter(|p| bits & (1u128 << p) != 0).collect();
+            let mut want = vec![map.note(0), map.note(2)];
+            want.sort_unstable();
+            assert_eq!(pitches, want, "{}", map.name);
+        }
+        assert_ne!(muted_pitches(&GM_MAP, &m), muted_pitches(&DRUM_SYNTH_MAP, &m));
+        assert_eq!(muted_pitches(&GM_MAP, &[false; 14]), 0);
+        assert_eq!(mutes_from_names(&names_of(&m)), m);
+        assert_eq!(mutes_from_names(&["bd".into(), "nope".into()])[..1], [true]);
+    }
+
+    #[test]
+    fn the_speaker_sits_at_the_gutters_right_edge() {
+        use super::{GutterZone, gutter_zone};
+        use crate::model::viewport::GUTTER;
+        assert_eq!(gutter_zone(14.0), Some(GutterZone::Name), "on the name");
+        assert_eq!(gutter_zone(GUTTER - 4.0), Some(GutterZone::Audition));
+        assert_eq!(gutter_zone(GUTTER + 1.0), None, "the grid");
+        // The name (drawn from x 12, three letters at most) stays clear of the speaker.
+        assert_eq!(gutter_zone(36.0), Some(GutterZone::Name));
     }
 
     #[test]

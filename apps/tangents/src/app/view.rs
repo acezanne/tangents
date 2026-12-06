@@ -238,6 +238,8 @@ impl Tangents {
             collapsed: self.view.drums_collapsed,
             muted: self.studio.muted(self.studio.drums),
             sounding: self.held_row,
+            row_mutes: self.studio.row_mutes(),
+            fake_hover: self.shot_hover,
             caches: &self.drum_caches,
         };
         let e: Element<'_, _> = canvas(grid).width(Length::Fill).height(drum_ui::height(self.view.drums_collapsed)).into();

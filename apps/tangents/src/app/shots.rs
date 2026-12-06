@@ -29,6 +29,13 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
             app.view.mode_filter = "min".into();
         }
         Scene::DrumMenu => app.view.popup = Some(Popup::DrumInstrument),
+        Scene::DrumMute => {
+            // The clap and the closed hat muted; the pointer over the snare's name.
+            for row in [3, 7] {
+                let _ = app.dispatch(Message::ToggleRowMute(row));
+            }
+            app.shot_hover = Some((1, crate::model::drums::GutterZone::Name));
+        }
         Scene::Typing => app.view.popup = Some(Popup::Projects),
         Scene::Automation | Scene::AutomationCollapsed => automate(app, plan.scene == Scene::AutomationCollapsed),
         _ => {}

@@ -69,6 +69,8 @@ mod instrument_automation;
 mod live_midi;
 mod meter;
 mod midi;
+// tangents fork: muted pitches per track (drum row mutes).
+mod note_mutes;
 mod offline;
 mod pan;
 mod routing;
@@ -82,6 +84,7 @@ pub use instrument_automation::{INSTRUMENT_LANE_SLOT, driving_lane, instrument_l
 pub use live_midi::{LiveMidi, MAX_MIDI_PORTS, MAX_OWNERS, MidiPorts, midi_port_bit, midi_thru};
 pub use meter::StripMeter;
 use midi::sync_sample;
+pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
 pub use offline::{
     MAX_RENDER_SAMPLES, RangeRender, fold_down_stereo, render_bus, render_clips, render_range, render_track_pre_fader, source_channels,
 };
@@ -158,6 +161,8 @@ pub struct MixEngine {
     /// Mix the metronome (Options > Click) into the output. Playback turns this on; offline renders
     /// (bounces, stems, exports) leave it off so the click is never printed into a file.
     pub metronome: bool,
+    /// Pitches whose clip notes are not struck, per track (tangents fork, see `note_mutes`).
+    pub note_mutes: Option<Arc<NoteMutes>>,
     /// Third-party instances come from [`MixEngine::adopt`] instead of being created in `sync`.
     external: bool,
     /// An offline render: the plugins `sync` creates are told so ([`Plugin::set_offline`]).
@@ -197,6 +202,7 @@ impl MixEngine {
             monitor_only: false,
             recording: false,
             metronome: false,
+            note_mutes: None,
             external: false,
             offline: false,
             adopt: HashMap::new(),
@@ -465,6 +471,7 @@ impl MixEngine {
             midi_lost: self.midi_lost,
             monitor_only: self.monitor_only,
             recording: self.recording,
+            note_mutes: self.note_mutes.as_deref(),
         }
     }
 

@@ -37,7 +37,7 @@ pub(crate) fn schedule_notes(
     inst: &mut PluginSlot,
     held: &mut Vec<u8>,
     live: &mut LiveNotes,
-    chase: bool,
+    (chase, muted): (bool, u128),
 ) {
     let sr = s.sample_rate;
     // MIDI Track Offsets: the track's notes sound `offset` samples later (earlier if negative), so
@@ -87,7 +87,7 @@ pub(crate) fn schedule_notes(
             if on >= clip.end() {
                 continue;
             }
-            if (on >= pos && on < end) || (chase && on < pos && off > pos) {
+            if ((on >= pos && on < end) || (chase && on < pos && off > pos)) && !super::NoteMutes::muted(muted, n0.pitch) {
                 inst.plugin.note_on(usize::try_from(on - pos).unwrap_or(0), n.pitch, n.velocity);
                 if !held.contains(&n.pitch) && held.len() < 128 {
                     held.push(n.pitch);

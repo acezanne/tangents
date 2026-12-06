@@ -23,6 +23,8 @@ pub enum Icon {
     ChevronLeft,
     Speaker,
     SpeakerOff,
+    /// A small plain speaker with one wave: "play this sound" (the drum rows' audition).
+    Audition,
     Window,
     Saw,
     Square,
@@ -150,6 +152,11 @@ fn shape(icon: Icon) -> (Path, bool) {
                 poly(b, &[(21.0, 9.5), (16.0, 14.5)]);
             }
         }
+        Icon::Audition => {
+            poly(b, &[(5.0, 10.0), (8.0, 10.0), (11.5, 7.0), (11.5, 17.0), (8.0, 14.0), (5.0, 14.0)]);
+            b.close();
+            arc(b, (12.5, 12.0), 6.0, -42.0, 42.0);
+        }
         Icon::Window => {
             b.rectangle(p(4.0, 5.0), Size::new(16.0, 14.0));
             poly(b, &[(4.0, 9.0), (20.0, 9.0)]);
@@ -167,21 +174,30 @@ fn shape(icon: Icon) -> (Path, bool) {
     (path, fill)
 }
 
+/// Draws `which` `size` pixels square into a canvas frame, centred on `at` (for canvases that
+/// show icons themselves, such as the drum gutter).
+pub fn draw(f: &mut Frame, which: Icon, at: Point, size: f32, color: Color) {
+    f.with_save(|f| {
+        let scale = size / 24.0;
+        f.translate(Vector::new(at.x - size / 2.0, at.y - size / 2.0));
+        f.scale(scale);
+        let (path, fill) = shape(which);
+        if fill {
+            f.fill(&path, color);
+        } else {
+            let stroke = Stroke { width: 1.5 / scale.max(0.1), line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
+            f.stroke(&path, stroke.with_color(color));
+        }
+    });
+}
+
 impl<M> canvas::Program<M> for Glyph {
     type State = ();
 
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        let scale = bounds.width.min(bounds.height) / 24.0;
-        let (path, fill) = shape(self.icon);
-        f.translate(Vector::new((bounds.width - 24.0 * scale) / 2.0, (bounds.height - 24.0 * scale) / 2.0));
-        f.scale(scale);
-        if fill {
-            f.fill(&path, self.color);
-        } else {
-            let stroke = Stroke { width: 1.5 / scale.max(0.1), line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
-            f.stroke(&path, stroke.with_color(self.color));
-        }
+        let size = bounds.width.min(bounds.height);
+        draw(&mut f, self.icon, Point::new(bounds.width / 2.0, bounds.height / 2.0), size, self.color);
         vec![f.into_geometry()]
     }
 }

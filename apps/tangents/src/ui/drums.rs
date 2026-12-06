@@ -1,16 +1,20 @@
 //! The drum grid canvas: fourteen rows (kick at the bottom) on the shared time axis, row names in
 //! the gutter, hits as small pink pills. Rows the current drum instrument cannot play yet are
-//! drawn faint, with a dash after their name. Collapsed, it is a thin overview strip.
+//! drawn faint, with a dash after their name. A muted row has its name faint and struck through
+//! and its hits drawn hollow. While the pointer is over a row's name, a small speaker at the
+//! gutter's right edge plays the row. Collapsed, it is a thin overview strip.
 //!
 //! Like the piano roll it only draws and reports the pointer ([`DrumInput`]); the app decides.
 
-use crate::model::drums::{DrumMap, OVERVIEW_H, ROW_H, ROWS, body_h, row_at, row_top};
+use crate::model::drums::{AUDITION_W, DrumMap, GutterZone, OVERVIEW_H, ROW_H, ROWS, RowMutes, body_h, gutter_zone, row_at, row_top};
 use crate::model::viewport::GUTTER;
+use crate::ui::icons::{self, Icon};
 use crate::ui::piano_roll::{Layer, label};
 use crate::ui::theme::{self, fade, white};
 use crate::ui::timeline::{self, Head, Time, hair_h, rounded};
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry};
+use iced::widget::canvas::{Path, Stroke};
 use iced::widget::text::Alignment;
 use iced::{Point, Rectangle, Renderer, Size, Theme, mouse};
 use std::collections::hash_map::DefaultHasher;
@@ -40,19 +44,25 @@ pub struct DrumGrid<'a> {
     pub muted: bool,
     /// The row being played from the gutter.
     pub sounding: Option<usize>,
+    pub row_mutes: RowMutes,
+    /// Screenshots only: a gutter cell drawn as if the pointer were over it.
+    pub fake_hover: Option<(usize, GutterZone)>,
     pub caches: &'a Caches,
 }
+
+/// The row under the pointer and the part of its gutter cell (none: on the grid).
+type Hover = (usize, Option<GutterZone>);
 
 #[derive(Default)]
 pub struct Pointer {
     pressed: bool,
-    hover: Option<(usize, bool)>,
+    hover: Option<Hover>,
     zoom: bool,
     size: Size,
 }
 
 impl DrumGrid<'_> {
-    fn draw_grid(&self, f: &mut Frame, size: Size, hover: Option<(usize, bool)>) {
+    fn draw_grid(&self, f: &mut Frame, size: Size, hover: Option<Hover>) {
         let h = size.height.min(body_h());
         let area = timeline::body(size.width, 0.0, h);
         f.with_clip(area, |f| {
@@ -82,7 +92,15 @@ impl DrumGrid<'_> {
                     continue;
                 }
                 let alpha = if self.muted { 0.4 } else { 0.9 } * if self.map.sounds(row) { 1.0 } else { 0.45 };
-                rounded(f, Rectangle { x, y: row_top(row) + 2.5, width: w, height: ROW_H - 5.0 }, 3.0, fade(theme::DRUM, alpha));
+                let pill = Rectangle { x, y: row_top(row) + 2.5, width: w, height: ROW_H - 5.0 };
+                if self.row_muted(row) {
+                    // Muted: an outline, still there to edit.
+                    let r = Rectangle { x: pill.x + 0.5, y: pill.y + 0.5, width: pill.width - 1.0, height: pill.height - 1.0 };
+                    let path = Path::rounded_rectangle(r.position(), r.size(), 2.5.into());
+                    f.stroke(&path, Stroke::default().with_width(1.0).with_color(fade(theme::DRUM, alpha * 0.6)));
+                } else {
+                    rounded(f, pill, 3.0, fade(theme::DRUM, alpha));
+                }
             }
         });
         timeline::tail(f, &self.time, 0.0, h, size.width);
@@ -93,7 +111,10 @@ impl DrumGrid<'_> {
                 f.fill_rectangle(Point::new(0.0, y), Size::new(GUTTER - 1.0, ROW_H), theme::rgba(255, 158, 214, 46));
             }
             let sounds = self.map.sounds(row);
-            let color = if self.sounding == Some(row) {
+            let muted = self.row_muted(row);
+            let color = if muted {
+                white(80)
+            } else if self.sounding == Some(row) {
                 theme::TEXT
             } else if sounds {
                 theme::TEXT_DIM
@@ -101,6 +122,11 @@ impl DrumGrid<'_> {
                 white(80)
             };
             label(f, name, Point::new(12.0, y + ROW_H / 2.0 + 0.5), 10.5, color, Alignment::Left);
+            if muted {
+                // Struck through: about the name's width (two or three lowercase letters).
+                let w = name.len() as f32 * 5.5 + 2.0;
+                f.fill_rectangle(Point::new(11.0, (y + ROW_H / 2.0).round()), Size::new(w, 1.0), theme::TEXT_FAINT);
+            }
             if !sounds {
                 // "no sound yet": a short dash after the name.
                 f.fill_rectangle(Point::new(36.0, (y + ROW_H / 2.0).round()), Size::new(8.0, 1.0), white(80));
@@ -118,13 +144,34 @@ impl DrumGrid<'_> {
                 if x < GUTTER - 2.0 || x > size.width {
                     continue;
                 }
-                // The low rows (kick, snare) carry the rhythm: brighter.
-                let a = if self.muted { 0.35 } else { 0.85 } * (1.0 - row as f32 / ROWS.len() as f32 * 0.6);
+                // The low rows (kick, snare) carry the rhythm: brighter. Muted rows barely show.
+                let a = if self.muted { 0.35 } else { 0.85 }
+                    * (1.0 - row as f32 / ROWS.len() as f32 * 0.6)
+                    * if self.row_muted(row) { 0.25 } else { 1.0 };
                 f.fill_rectangle(Point::new(x.round() + 1.0, 2.0), Size::new(2.0, size.height - 4.0), fade(theme::DRUM, a));
             }
         });
         timeline::tail(f, &self.time, 0.0, size.height, size.width);
         timeline::gutter(f, 0.0, size.height);
+    }
+
+    fn row_muted(&self, row: usize) -> bool {
+        self.row_mutes.get(row).copied().unwrap_or(false)
+    }
+
+    /// The speaker of the row whose gutter cell the pointer is over (or that is being played),
+    /// right-aligned in the gutter: brighter over the speaker itself.
+    fn draw_audition(&self, f: &mut Frame, hover: Option<Hover>) {
+        let (row, lit) = match (self.sounding, hover) {
+            (Some(r), _) => (r, true),
+            (None, Some((r, Some(zone)))) => (r, zone == GutterZone::Audition),
+            _ => return,
+        };
+        let at = Point::new(GUTTER - AUDITION_W / 2.0, row_top(row) + ROW_H / 2.0);
+        if lit {
+            f.fill_rectangle(Point::new(GUTTER - AUDITION_W, row_top(row) + 1.0), Size::new(AUDITION_W - 1.0, ROW_H - 2.0), white(14));
+        }
+        icons::draw(f, Icon::Audition, at, 15.0, if lit { theme::TEXT } else { theme::TEXT_DIM });
     }
 }
 
@@ -157,7 +204,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 Some(Action::publish(DrumInput::Drag { at: Point::new(p.x - bounds.x, p.y - bounds.y) }).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
-                let hover = if self.collapsed { None } else { at.and_then(|p| row_at(p.y).map(|r| (r, p.x < GUTTER))) };
+                let hover = if self.collapsed { None } else { at.and_then(|p| row_at(p.y).map(|r| (r, gutter_zone(p.x)))) };
                 (hover != state.hover).then(|| {
                     state.hover = hover;
                     Action::request_redraw()
@@ -186,15 +233,24 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             extra(&mut h);
             h.finish()
         };
-        let hover = if state.pressed { None } else { state.hover };
+        let hover = self.fake_hover.map(|(r, z)| (r, Some(z))).or(if state.pressed { None } else { state.hover });
         let mut out = Vec::with_capacity(3);
         if self.collapsed {
-            out.push(self.caches.hits.draw(renderer, size, key(&|h| (self.hits, self.muted).hash(h)), |f| self.draw_overview(f, size)));
+            out.push(
+                self.caches.hits.draw(renderer, size, key(&|h| (self.hits, self.muted, self.row_mutes).hash(h)), |f| self.draw_overview(f, size)),
+            );
         } else {
             out.push(self.caches.grid.draw(renderer, size, key(&|h| hover.hash(h)), |f| self.draw_grid(f, size, hover)));
-            out.push(self.caches.hits.draw(renderer, size, key(&|h| (self.hits, self.muted, self.sounding).hash(h)), |f| self.draw_hits(f, size)));
+            out.push(
+                self.caches
+                    .hits
+                    .draw(renderer, size, key(&|h| (self.hits, self.muted, self.sounding, self.row_mutes).hash(h)), |f| self.draw_hits(f, size)),
+            );
         }
         let mut live = Frame::new(renderer, size);
+        if !self.collapsed {
+            self.draw_audition(&mut live, hover);
+        }
         let h = if self.collapsed { size.height } else { size.height.min(body_h()) };
         timeline::playhead(&mut live, &self.time, Head { marker: false, ..self.head }, (0.0, h), size.width);
         out.push(live.into_geometry());
@@ -206,8 +262,8 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             return mouse::Interaction::default();
         }
         match state.hover {
-            Some((_, true)) => mouse::Interaction::Pointer,
-            Some((_, false)) => mouse::Interaction::Crosshair,
+            Some((_, Some(_))) => mouse::Interaction::Pointer,
+            Some((_, None)) => mouse::Interaction::Crosshair,
             None => mouse::Interaction::default(),
         }
     }

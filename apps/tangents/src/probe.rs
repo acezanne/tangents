@@ -138,8 +138,72 @@ fn smoke_automation() -> Res<String> {
     Ok(format!("cutoff lane brightness {first:.3} -> {last:.3} (plain {plo:.3}..{phi:.3}), undo/redo, reopen, tempo ok"))
 }
 
+/// Drum row mutes: a muted kick leaves a kick-only bounce silent while its hits stay in the
+/// document (and no undo step is made), unmuting brings it back, other rows still sound with the
+/// kick muted, and the mutes survive save and reopen of the project. For each built-in kit.
+fn smoke_row_mutes() -> Res<String> {
+    let mut out = Vec::new();
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-mutes-{}", std::process::id()));
+    let r = (|| -> Res<()> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for kit in [crate::model::drums::DRUM_SAMPLER, crate::model::drums::DRUM_SYNTH] {
+            // A new project is one bar of kicks and nothing else.
+            let mut s = Studio::new()?;
+            if s.instrument(s.drums).as_deref() != Some(kit) {
+                s.action("kit", |s, k| s.set_drum_instrument(k, kit))?;
+            }
+            let undo_before = s.engine.can_undo();
+            let wav = dir.join(format!("{kit}.wav"));
+            let on = s.bounce(&wav)?;
+            s.toggle_row_mute(0);
+            let off = s.bounce(&wav)?;
+            check(
+                &format!("{kit}: muting the kick leaves the hits and makes no undo step"),
+                s.drum_hits().len() == 4 && s.engine.can_undo() == undo_before,
+            )?;
+            s.toggle_row_mute(0);
+            let back = s.bounce(&wav)?;
+            check(
+                &format!("{kit}: a kick-only bounce sounds ({on:.1} dBFS), muted is silent ({off:.1}), unmuted again sounds ({back:.1})"),
+                on > SILENT_DB && off <= SILENT_DB && (back - on).abs() < 0.5,
+            )?;
+            // Other rows still sound with the kick muted.
+            s.toggle_row_mute(0);
+            s.action("hats", |s, k| {
+                for i in 0..4 {
+                    s.set_drum_hit(k, 7, i * 960 + 480, 240, true)?;
+                }
+                Ok(())
+            })?;
+            let hats = s.bounce(&wav)?;
+            check(&format!("{kit}: the hats sound with the kick muted ({hats:.1} dBFS)"), hats > SILENT_DB)?;
+            // Saved with the project, restored on load.
+            let store = crate::model::project::Store::new(dir.join(kit));
+            let meta = crate::model::project::ProjectFile::new(crate::model::project::new_id(), crate::model::project::now());
+            let id = meta.id.clone();
+            let mut p = crate::app::Projects::new(Some(store.clone()), meta, s.engine.revision);
+            p.note_row_mutes(&s);
+            p.save(&mut s)?;
+            let (mut o, m) = crate::app::Projects::load(&store, &id)?;
+            check(
+                &format!("{kit}: the mutes reopen ({:?})", m.muted_rows),
+                o.row_mutes() == s.row_mutes() && o.muted_pitches() == s.muted_pitches(),
+            )?;
+            let reopened = o.bounce(&wav)?;
+            check(
+                &format!("{kit}: the reopened project bounces with the kick muted ({reopened:.1} vs {hats:.1} dBFS)"),
+                (reopened - hats).abs() < 0.5,
+            )?;
+            out.push(format!("{kit}: kick {on:.1} / muted {off:.1} / back {back:.1} dBFS, hats with kick muted {hats:.1}"));
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r.map(|()| format!("row mutes: {}, reopened equal", out.join("; ")))
+}
+
 pub fn smoke() -> ExitCode {
-    match smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}"))) {
+    match smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}"))).and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}"))) {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
             ExitCode::SUCCESS
@@ -287,6 +351,49 @@ fn hosted_lane(player: &Player, studio: &mut Studio, surge: &str) -> bool {
     ok
 }
 
+/// Drum row mutes while playing: muting every row with hits silences the drum track's meter and
+/// unmuting the kick brings it back, without stopping or restarting playback. The player must
+/// have the studio's pitch filter (`Player::set_note_mutes`).
+fn row_mutes_live(player: &Player, studio: &mut Studio, label: &str) -> bool {
+    let rows: Vec<usize> = {
+        let mut r: Vec<usize> = studio.drum_hits().iter().map(|h| h.0).collect();
+        r.sort_unstable();
+        r.dedup();
+        r
+    };
+    let (a, b) = studio.loop_range();
+    player.update_session(studio.engine.session_arc());
+    player.play(a, None, Some(soundcraft_time::Range::new(a, b)));
+    // Warm up (a hosted plugin loads), then measure.
+    let _ = listen(player, studio, 1500);
+    let (_, all, _) = listen(player, studio, 1500);
+    let set = |studio: &mut Studio, on: bool| {
+        for &r in &rows {
+            if studio.row_mutes()[r] != on {
+                studio.toggle_row_mute(r);
+            }
+        }
+    };
+    set(studio, true);
+    // Let what was already struck ring out.
+    let _ = listen(player, studio, 600);
+    let (_, muted, _) = listen(player, studio, 1500);
+    let mid = player.position();
+    studio.toggle_row_mute(0);
+    let (_, kick, _) = listen(player, studio, 1500);
+    let playing = player.is_playing();
+    let moved = player.position() != mid;
+    player.stop();
+    std::thread::sleep(Duration::from_millis(300));
+    set(studio, false);
+    let ok = all > 0.0 && muted < all * 0.01 && kick > all * 0.1 && playing && moved;
+    println!(
+        "probe row mutes (live, {label}): rows {rows:?} -> drum peak {all:.4}; all muted {muted:.4}; kick unmuted {kick:.4}; still playing {playing}: {}",
+        if ok { "applied" } else { "NOT applied" }
+    );
+    ok
+}
+
 pub fn probe() -> ExitCode {
     let mut studio = match Studio::new().and_then(|mut s| crate::demo::fill(&mut s).map(|()| s)) {
         Ok(s) => s,
@@ -296,11 +403,16 @@ pub fn probe() -> ExitCode {
         }
     };
     let player = Player::new(studio.engine.session_arc());
+    player.set_note_mutes(studio.note_mutes());
     println!("probe: output {:?} at {} Hz (silent clock: {})", player.device_name, player.device_rate, player.silent);
     let (synth, drums) = play(&player, &studio, "built-in synth and drum synth");
     let (a_synth, a_drums) = audition(&player, &studio);
     let lane = lane_live(&player, &mut studio);
-    let mut ok = synth > 0.0 && drums > 0.0 && a_synth > 0.0 && a_drums > 0.0 && lane;
+    // Row mutes on the built-in sampled kit, the synth track out of the way.
+    let _ = studio.action("mute", |s, k| s.set_mute(k, s.synth, true));
+    let sampler = crate::model::drums::DRUM_SAMPLER;
+    let mutes = studio.action("kit", |s, k| s.set_drum_instrument(k, sampler)).is_ok() && row_mutes_live(&player, &mut studio, sampler);
+    let mut ok = synth > 0.0 && drums > 0.0 && a_synth > 0.0 && a_drums > 0.0 && lane && mutes;
     // A hosted plugin as the drum instrument: the hits (on the General MIDI map) reach it.
     let hosted = studio.hosted_instruments();
     println!("probe: {} hosted instruments: {:?}", hosted.len(), hosted.iter().map(|p| p.name.as_str()).collect::<Vec<_>>());
@@ -325,6 +437,11 @@ pub fn probe() -> ExitCode {
         any |= d > 0.0;
     }
     ok &= any;
+    // Row mutes on a hosted drum instrument (Surge XT plays the hits as notes).
+    if let Some(surge) = &surge {
+        let id = surge.clone();
+        ok &= studio.action("drums", |s, k| s.set_drum_instrument(k, &id)).is_ok() && row_mutes_live(&player, &mut studio, "Surge XT");
+    }
     if let Some(surge) = surge {
         ok &= hosted_lane(&player, &mut studio, &surge);
     }

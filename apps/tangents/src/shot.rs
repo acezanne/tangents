@@ -27,6 +27,9 @@ pub enum Scene {
     Menu,
     /// The drum instrument list open.
     DrumMenu,
+    /// The populated project with two drum rows muted and the pointer (simulated) over a row's
+    /// name, so its speaker shows.
+    DrumMute,
     /// The populated project with automation on the synth's cutoff (and resonance), the lane
     /// showing the cutoff with a point selected and the keyboard on the lane.
     Automation,
@@ -47,6 +50,7 @@ impl Scene {
             "collapsed" => Scene::Collapsed,
             "menu" => Scene::Menu,
             "drum-menu" => Scene::DrumMenu,
+            "drum-mute" => Scene::DrumMute,
             "automation" => Scene::Automation,
             "automation-collapsed" => Scene::AutomationCollapsed,
             "typing" => Scene::Typing,

@@ -254,6 +254,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) midi_lost: u64,
     pub(crate) monitor_only: bool,
     pub(crate) recording: bool,
+    /// Pitches whose clip notes are not struck (tangents fork, see `note_mutes`).
+    pub(crate) note_mutes: Option<&'a super::NoteMutes>,
 }
 
 /// The block being rendered: where it starts, its length, and whether any track is soloed.
@@ -384,7 +386,8 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             chased = true;
         }
         if !live.monitor_only {
-            schedule_notes(s, t, pos, frames, inst, &mut strip.held, &mut strip.live, chase);
+            let muted = live.note_mutes.map_or(0, |m| m.get(t.id));
+            schedule_notes(s, t, pos, frames, inst, &mut strip.held, &mut strip.live, (chase, muted));
             strip.clips_played = true;
         } else {
             // Stopped: the clips are silent, only live MIDI input plays. Playback that ran to its
