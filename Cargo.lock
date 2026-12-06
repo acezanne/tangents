@@ -6656,6 +6656,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tangents"
+version = "0.21.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "image",
+ "serde_json",
+ "soundcraft-engine",
+ "soundcraft-mix",
+ "soundcraft-playback",
+ "soundcraft-time",
+]
+
+[[package]]
 name = "tar"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
