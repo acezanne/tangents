@@ -1,27 +1,59 @@
-//! The tangents window: top bar, note grid, playhead and status line, all hand-painted. Every
-//! edit is an engine command; the player gets the new session after each one.
+//! The tangents application, Elm style: state, [`Message`], `update`, `view`, `subscription`.
+//!
+//! The engine is the only copy of the document: `view` reads the notes from the studio every time,
+//! every edit is an engine command, and the player is handed the session whenever the engine's
+//! revision moves. `update` (and so every tick of player upkeep) runs on the main thread: iced's
+//! winit shell polls the application future from the event loop's callbacks, and subscriptions only
+//! produce messages that are fed back there.
 
-use crate::paint::{self, white};
-use crate::shot::Shot;
-use crate::studio::{self, HIGH_PITCH, LOW_PITCH, Note, STEP_TICKS, Studio};
-use egui::{Align2, Color32, Key, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use crate::shot::{self, Plan, Shot};
+use crate::studio::{self, STEP_TICKS, Studio};
+use crate::ui::piano_roll::{self, GridInput, PianoRoll};
+use crate::ui::toolbar::Toolbar;
+use crate::ui::{self, backdrop::Backdrop, theme};
+use iced::keyboard::{self, Key, key::Named};
+use iced::widget::{canvas, column, space, stack};
+use iced::{Element, Length, Size, Subscription, Task, Theme, time, window};
 use soundcraft_engine::model::TrackId;
 use soundcraft_mix::INSTRUMENT_SLOT;
-use soundcraft_playback::Player;
+use soundcraft_playback::{MeterSnapshot, Player};
+use std::time::{Duration, Instant};
 
+/// Space around everything.
 const MARGIN: f32 = 28.0;
-const BAR_H: f32 = 56.0;
-const LABELS_W: f32 = 40.0;
-const HINT: &str = "click a cell to add or remove a note  ·  drag to paint  ·  space plays  ·  cmd z undo  ·  shift cmd z redo";
+/// Upkeep tick while an editor window is open (and nothing plays).
+const EDITOR_TICK: Duration = Duration::from_millis(30);
+/// Upkeep tick while playing, next to the per-frame one (frames stop when the window is hidden).
+const PLAY_TICK: Duration = Duration::from_millis(33);
+/// Upkeep tick when idle: only stores late plugin states and notices trouble.
+const IDLE_TICK: Duration = Duration::from_millis(500);
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    TogglePlay,
+    Undo,
+    Redo,
+    /// Switch the track's instrument to this plugin id.
+    SetInstrument(String),
+    /// Open the instrument's own editor window.
+    OpenEditor,
+    Grid(GridInput),
+    Key(keyboard::Event),
+    /// Player upkeep (and the screenshot modes' clock).
+    Tick(Instant),
+    /// The window's close button: editors go first, then the app.
+    CloseRequested,
+    Screenshot(window::Screenshot),
+}
 
 /// One press-drag-release on the grid: adds notes, or (when it began on a note) removes them.
+/// `key` names the engine's merged undo step, so a whole drag is one undo.
 struct Gesture {
     erase: bool,
     key: String,
-    last: Option<(u8, i64)>,
 }
 
-pub struct TangentsApp {
+pub struct Tangents {
     studio: Studio,
     player: Player,
     surge: Option<String>,
@@ -31,15 +63,144 @@ pub struct TangentsApp {
     gestures: u64,
     /// Plugins whose state changed in their editor and is still to be stored (see `poll_editor`).
     pending_states: Vec<(TrackId, usize)>,
+    roll: piano_roll::Caches,
+    theme: Theme,
     shot: Option<Shot>,
+    /// Stays true while every `update` so far ran on the thread named "main".
+    on_main_thread: bool,
 }
 
-impl TangentsApp {
-    pub fn new(mut studio: Studio, shot: Option<Shot>) -> TangentsApp {
+/// Opens the window and runs until it closes.
+pub fn run(studio: Studio, plan: Option<Plan>) -> iced::Result {
+    let studio = std::cell::Cell::new(Some(studio));
+    let boot = move || Tangents::new(studio.take().unwrap_or_else(Studio::empty), plan.clone().map(Shot::new));
+    iced::application(boot, Tangents::update, Tangents::view)
+        .title("tangents")
+        .theme(|t: &Tangents| t.theme.clone())
+        .style(|_: &Tangents, t| theme::base(t))
+        .subscription(Tangents::subscription)
+        .window(window::Settings {
+            size: Size::new(1120.0, 720.0),
+            min_size: Some(Size::new(760.0, 480.0)),
+            // Editors are closed before the window goes (see `Message::CloseRequested`).
+            exit_on_close_request: false,
+            ..window::Settings::default()
+        })
+        .run()
+}
+
+/// The shortcut a key press stands for. Letters are matched by their Latin key, so cmd z works on
+/// non-Latin layouts too.
+pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, physical_key, modifiers, repeat: false, .. } = event else { return None };
+    match key.as_ref() {
+        Key::Named(Named::Space) if !modifiers.command() => Some(Message::TogglePlay),
+        _ if modifiers.command() && key.to_latin(*physical_key).map(|c| c.to_ascii_lowercase()) == Some('z') => {
+            Some(if modifiers.shift() { Message::Redo } else { Message::Undo })
+        }
+        _ => None,
+    }
+}
+
+impl Tangents {
+    pub fn new(mut studio: Studio, shot: Option<Shot>) -> Tangents {
         let player = Player::new(studio.engine.session_arc());
         let surge = studio.find_surge_vst3();
         let last_rev = studio.engine.revision;
-        TangentsApp { studio, player, surge, last_rev, status: None, gesture: None, gestures: 0, pending_states: Vec::new(), shot }
+        Tangents {
+            studio,
+            player,
+            surge,
+            last_rev,
+            status: None,
+            gesture: None,
+            gestures: 0,
+            pending_states: Vec::new(),
+            roll: piano_roll::Caches::default(),
+            theme: theme::theme(),
+            shot,
+            on_main_thread: true,
+        }
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        self.on_main_thread &= std::thread::current().name() == Some("main");
+        match message {
+            Message::TogglePlay => self.toggle_play(),
+            Message::Undo => {
+                let r = self.studio.undo();
+                self.report(r);
+            }
+            Message::Redo => {
+                let r = self.studio.redo();
+                self.report(r);
+            }
+            Message::SetInstrument(id) => self.switch_instrument(&id),
+            Message::OpenEditor => {
+                let r = self.open_editor();
+                self.report(r);
+            }
+            Message::Grid(input) => self.grid(input),
+            Message::Key(event) => return shortcut(&event).map_or_else(Task::none, |m| self.update(m)),
+            Message::Tick(now) => return self.tick(now),
+            Message::CloseRequested => {
+                self.player.close_editors();
+                return iced::exit();
+            }
+            Message::Screenshot(s) => return self.screenshot_taken(&s),
+        }
+        self.sync();
+        Task::none()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let upkeep = if self.player.is_playing() || self.shot.is_some() {
+            // Every frame for a smooth playhead, plus a timer for when frames stop coming.
+            Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Tick)])
+        } else if self.player.any_editor_open() || !self.pending_states.is_empty() {
+            time::every(EDITOR_TICK).map(Message::Tick)
+        } else {
+            time::every(IDLE_TICK).map(Message::Tick)
+        };
+        Subscription::batch([upkeep, keyboard::listen().map(Message::Key), window::close_requests().map(|_| Message::CloseRequested)])
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let toolbar =
+            Toolbar { playing: self.player.is_playing(), bpm: self.studio.bpm(), instrument: self.studio.instrument(), surge: self.surge.as_deref() };
+        let roll: Element<'_, GridInput> =
+            canvas(PianoRoll { notes: self.studio.notes(), steps: self.steps(), playhead: self.playhead(), caches: &self.roll })
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
+        let content = column![
+            toolbar.view(),
+            space().height(24),
+            roll.map(Message::Grid),
+            space().height(14),
+            ui::status_line(self.status.as_deref(), self.instrument_name())
+        ]
+        .padding(MARGIN);
+        stack![Backdrop, content].into()
+    }
+
+    fn steps(&self) -> i64 {
+        (self.studio.ticks_per_bar() / STEP_TICKS).max(1)
+    }
+
+    /// The playhead across the clip, 0..=1.
+    fn playhead(&self) -> f32 {
+        let Some((start, end)) = self.studio.clip_range() else { return 0.0 };
+        ((self.player.position() - start) as f32 / (end - start).max(1) as f32).clamp(0.0, 1.0)
+    }
+
+    fn instrument_name(&self) -> &'static str {
+        match self.studio.instrument().as_deref() {
+            Some(studio::SYNTH) => "subtractive synth",
+            Some(i) if Some(i) == self.surge.as_deref() => "surge xt  ·  vst3",
+            Some(_) => "plugin",
+            None => "no instrument",
+        }
     }
 
     fn report(&mut self, r: Result<(), String>) {
@@ -48,12 +209,12 @@ impl TangentsApp {
         }
     }
 
-    /// Hands the player the engine's session whenever it changed.
-    fn sync(&mut self, ctx: &egui::Context) {
+    /// Hands the player the engine's session whenever it changed, and lets the notes be redrawn.
+    fn sync(&mut self) {
         if self.studio.engine.revision != self.last_rev {
             self.last_rev = self.studio.engine.revision;
             self.player.update_session(self.studio.engine.session_arc());
-            ctx.request_repaint();
+            self.roll.notes.clear();
         }
     }
 
@@ -72,20 +233,63 @@ impl TangentsApp {
         self.player.play(from, None, Some(soundcraft_time::Range::new(start, end)));
     }
 
-    fn keys(&mut self, ctx: &egui::Context) {
-        let (space, z, cmd, shift) = ctx.input(|i| (i.key_pressed(Key::Space), i.key_pressed(Key::Z), i.modifiers.command, i.modifiers.shift));
-        if space {
-            self.toggle_play();
-        }
-        if z && cmd {
-            let r = if shift { self.studio.redo() } else { self.studio.undo() };
-            self.report(r);
+    /// Click toggles a cell; a drag paints (or, begun on a note, erases) across cells. A gesture
+    /// is one undo step.
+    fn grid(&mut self, input: GridInput) {
+        match input {
+            GridInput::Press(cell) => {
+                if self.gesture.take().is_some() {
+                    self.studio.end_gesture();
+                }
+                let erase = studio::note_at(&self.studio.notes(), cell.0, cell.1).is_some();
+                self.gestures += 1;
+                self.gesture = Some(Gesture { erase, key: format!("tangents-grid-{}", self.gestures) });
+                self.paint(cell);
+            }
+            GridInput::Drag(cell) => self.paint(cell),
+            GridInput::Release => {
+                if self.gesture.take().is_some() {
+                    self.studio.end_gesture();
+                }
+            }
         }
     }
 
-    /// Services plugin editor windows every frame, as SoundCraft's own UI does: `idle` keeps them
+    /// Applies the current gesture to one cell: adds a note there, or removes the one there.
+    fn paint(&mut self, (pitch, step): piano_roll::Cell) {
+        let Some(g) = &self.gesture else { return };
+        let (erase, key) = (g.erase, g.key.clone());
+        let r = match (erase, studio::note_at(&self.studio.notes(), pitch, step)) {
+            (true, Some(n)) => self.studio.delete_note(n.index, &key),
+            (false, None) => self.studio.add_note(pitch, step, &key),
+            _ => Ok(()),
+        };
+        self.report(r);
+    }
+
+    fn switch_instrument(&mut self, plugin: &str) {
+        if self.studio.instrument().as_deref() == Some(plugin) {
+            return;
+        }
+        self.player.close_editor(self.studio.track, INSTRUMENT_SLOT);
+        let r = self.studio.set_instrument(plugin);
+        self.report(r);
+        // The player makes the plugin's instance (and its editor) when it gets the session.
+        self.last_rev = self.studio.engine.revision;
+        self.player.update_session(self.studio.engine.session_arc());
+    }
+
+    fn open_editor(&mut self) -> Result<(), String> {
+        let t = self.studio.track;
+        if !self.player.has_editor(t, INSTRUMENT_SLOT) {
+            return Err("this instrument has no window of its own here".into());
+        }
+        self.player.open_editor(t, INSTRUMENT_SLOT).map_err(|e| format!("editor: {e}"))
+    }
+
+    /// Services plugin editor windows, as SoundCraft's own UI does every frame: `idle` keeps them
     /// responsive, and a plugin's state is stored in the session once a change in its window
-    /// settles (the first frame it reports none) or the window closes.
+    /// settles (the first tick it reports none) or the window closes.
     fn poll_editor(&mut self) {
         let edits = self.player.idle();
         let reported: Vec<(TrackId, usize)> =
@@ -106,351 +310,189 @@ impl TangentsApp {
         }
     }
 
-    fn switch_instrument(&mut self, plugin: &str) {
-        if self.studio.instrument().as_deref() == Some(plugin) {
-            return;
-        }
-        self.player.close_editor(self.studio.track, INSTRUMENT_SLOT);
-        let r = self.studio.set_instrument(plugin);
-        self.report(r);
-        // The player makes the plugin's instance (and its editor) when it gets the session.
-        self.last_rev = self.studio.engine.revision;
-        self.player.update_session(self.studio.engine.session_arc());
-    }
-
-    fn open_editor(&mut self) {
-        let t = self.studio.track;
-        if !self.player.has_editor(t, INSTRUMENT_SLOT) {
-            self.status = Some("this instrument has no window of its own here".into());
-            return;
-        }
-        if let Err(e) = self.player.open_editor(t, INSTRUMENT_SLOT) {
-            self.status = Some(format!("editor: {e}"));
-        }
-    }
-
-    fn top_bar(&mut self, ui: &Ui, r: Rect) {
-        let p = ui.painter().clone();
-        let mid = r.center().y;
-        let word = paint::text(&p, pos2(r.left(), mid), Align2::LEFT_CENTER, "tangents", 30.0, Color32::WHITE);
-        let c = pos2(word.right() + 44.0, mid);
-        let play = ui.interact(Rect::from_center_size(c, vec2(44.0, 44.0)), ui.scope_id().with("play"), Sense::click());
-        paint::play_button(&p, c, 19.0, self.player.is_playing(), play.hovered());
-        if play.clicked() {
-            self.toggle_play();
-        }
-        let bpm = paint::text(&p, pos2(c.x + 40.0, mid + 1.0), Align2::LEFT_CENTER, &format!("{:.0}", self.studio.bpm()), 22.0, Color32::WHITE);
-        paint::text(&p, pos2(bpm.right() + 5.0, mid + 3.0), Align2::LEFT_CENTER, "bpm", 13.0, white(150));
-        let mut right = r.right();
-        if self.surge.is_some() {
-            right = self.editor_button(ui, &p, right, mid) - 12.0;
-        }
-        self.switcher(ui, &p, right, mid);
-    }
-
-    /// The "editor" pill, right-aligned at `right`; returns its left edge.
-    fn editor_button(&mut self, ui: &Ui, p: &Painter, right: f32, mid: f32) -> f32 {
-        let enabled = self.studio.instrument().is_some_and(|i| i.starts_with("vst3:"));
-        let w = paint::text_width(p, "editor", 14.0) + 48.0;
-        let r = Rect::from_min_max(pos2(right - w, mid - 16.0), pos2(right, mid + 16.0));
-        let resp = ui.interact(r, ui.scope_id().with("editor"), Sense::click());
-        let hover = enabled && resp.hovered();
-        paint::pill(p, r, if hover { 34 } else { 14 }, if enabled { 70 } else { 30 });
-        let a = if enabled { 255 } else { 90 };
-        paint::window_icon(p, pos2(r.left() + 20.0, mid), a);
-        paint::text(p, pos2(r.left() + 32.0, mid), Align2::LEFT_CENTER, "editor", 14.0, white(a));
-        if enabled && resp.clicked() {
-            self.open_editor();
-        }
-        r.left()
-    }
-
-    /// The instrument switcher: a segmented pill ending at `right`.
-    fn switcher(&mut self, ui: &Ui, p: &Painter, right: f32, mid: f32) {
-        let mut options = vec![("synth", studio::SYNTH.to_string())];
-        if let Some(id) = &self.surge {
-            options.push(("surge xt", id.clone()));
-        }
-        let widths: Vec<f32> = options.iter().map(|(l, _)| paint::text_width(p, l, 14.0) + 30.0).collect();
-        let total: f32 = widths.iter().sum::<f32>() + 8.0;
-        let outer = Rect::from_min_max(pos2(right - total, mid - 18.0), pos2(right, mid + 18.0));
-        paint::pill(p, outer, 12, 50);
-        let current = self.studio.instrument();
-        let mut x = outer.left() + 4.0;
-        let mut pick = None;
-        for ((label, id), w) in options.iter().zip(widths) {
-            let seg = Rect::from_min_max(pos2(x, mid - 14.0), pos2(x + w, mid + 14.0));
-            let resp = ui.interact(seg, ui.scope_id().with(("instrument", label)), Sense::click());
-            let on = current.as_deref() == Some(id.as_str());
-            if on || resp.hovered() {
-                p.rect_filled(seg, 14.0, white(if on { 48 } else { 18 }));
-            }
-            paint::text(p, seg.center(), Align2::CENTER_CENTER, label, 14.0, white(if on { 255 } else { 170 }));
-            if resp.clicked() {
-                pick = Some(id.clone());
-            }
-            x += w;
-        }
-        if let Some(id) = pick {
-            self.switch_instrument(&id);
-        }
-    }
-
-    /// The cell under `pos`: (pitch, step).
-    fn cell_at(grid: Rect, steps: i64, pos: Pos2) -> Option<(u8, i64)> {
-        if !grid.contains(pos) {
-            return None;
-        }
-        let rows = f32::from(HIGH_PITCH - LOW_PITCH + 1);
-        let row = ((pos.y - grid.top()) / grid.height() * rows).floor().clamp(0.0, rows - 1.0) as u8;
-        let step = ((pos.x - grid.left()) / grid.width() * steps as f32).floor().clamp(0.0, steps as f32 - 1.0) as i64;
-        Some((HIGH_PITCH - row, step))
-    }
-
-    /// Click toggles a cell; a drag paints (or, begun on a note, erases) across cells. A gesture
-    /// is one undo step.
-    fn grid_input(&mut self, ui: &Ui, grid: Rect, steps: i64) {
-        let resp = ui.interact(grid, ui.scope_id().with("grid"), Sense::click_and_drag());
-        if !resp.is_pointer_button_down_on() {
-            if self.gesture.take().is_some() {
-                self.studio.end_gesture();
-            }
-            return;
-        }
-        let Some(cell) = ui.ctx().pointer_interact_pos().and_then(|p| Self::cell_at(grid, steps, p)) else { return };
-        let notes = self.studio.notes();
-        let hit = studio::note_at(&notes, cell.0, cell.1);
-        let g = self.gesture.get_or_insert_with(|| {
-            self.gestures += 1;
-            Gesture { erase: hit.is_some(), key: format!("tangents-grid-{}", self.gestures), last: None }
-        });
-        if g.last == Some(cell) {
-            return;
-        }
-        g.last = Some(cell);
-        let (erase, key) = (g.erase, g.key.clone());
-        let r = match (erase, hit) {
-            (true, Some(n)) => self.studio.delete_note(n.index, &key),
-            (false, None) => self.studio.add_note(cell.0, cell.1, &key),
-            _ => Ok(()),
-        };
-        self.report(r);
-    }
-
-    fn draw_grid(&self, p: &Painter, grid: Rect, steps: i64, hover: Option<(u8, i64)>) {
-        p.rect_filled(grid.expand(12.0), 20.0, white(7));
-        p.rect_stroke(grid.expand(12.0), 20.0, Stroke::new(1.0, white(22)), egui::StrokeKind::Inside);
-        let rows = usize::from(HIGH_PITCH - LOW_PITCH + 1);
-        let row_h = grid.height() / rows as f32;
-        let col_w = grid.width() / steps as f32;
-        for (row, pitch) in (LOW_PITCH..=HIGH_PITCH).rev().enumerate() {
-            let y = grid.top() + row as f32 * row_h;
-            let lane = Rect::from_min_size(pos2(grid.left(), y), vec2(grid.width(), row_h));
-            if pitch % 12 == 0 {
-                p.rect_filled(lane, 0.0, white(12));
-                paint::text(p, pos2(grid.left() - 16.0, lane.center().y), Align2::RIGHT_CENTER, &format!("C{}", pitch / 12 - 1), 11.0, white(150));
-            } else if matches!(pitch % 12, 1 | 3 | 6 | 8 | 10) {
-                p.rect_filled(lane, 0.0, Color32::from_black_alpha(28));
-            }
-            if row > 0 {
-                p.hline(grid.x_range(), y, Stroke::new(1.0, white(if pitch % 12 == 11 { 22 } else { 7 })));
-            }
-        }
-        for s in 1..steps {
-            let a = if s * STEP_TICKS % soundcraft_time::TICKS_PER_QUARTER == 0 { 30 } else { 9 };
-            p.vline(grid.left() + s as f32 * col_w, grid.y_range(), Stroke::new(1.0, white(a)));
-        }
-        if let Some((pitch, step)) = hover {
-            let row = f32::from(HIGH_PITCH - pitch);
-            let r = Rect::from_min_size(pos2(grid.left() + step as f32 * col_w, grid.top() + row * row_h), vec2(col_w, row_h));
-            p.rect_filled(r.shrink2(vec2(1.5, 1.0)), row_h / 2.0, white(22));
-        }
-        let tick_w = col_w / STEP_TICKS as f32;
-        for n in self.studio.notes().iter().filter(|n| (LOW_PITCH..=HIGH_PITCH).contains(&n.pitch)) {
-            paint::note(p, note_rect(grid, row_h, tick_w, n));
-        }
-    }
-
-    fn draw_playhead(&self, p: &Painter, grid: Rect) {
-        let Some((start, end)) = self.studio.clip_range() else { return };
-        let frac = ((self.player.position() - start) as f32 / (end - start).max(1) as f32).clamp(0.0, 1.0);
-        let x = grid.left() + frac * grid.width();
-        p.vline(x, grid.y_range(), Stroke::new(1.5, Color32::WHITE));
-        p.circle_filled(pos2(x, grid.top() - 4.0), 4.0, Color32::WHITE);
-    }
-
-    fn status_line(&self, p: &Painter, r: Rect) {
-        let (msg, color) = match &self.status {
-            Some(e) => (e.as_str(), paint::ERROR),
-            None => (HINT, white(120)),
-        };
-        paint::text(p, pos2(r.left(), r.bottom() - 18.0), Align2::LEFT_CENTER, msg, 12.0, color);
-        let name = match self.studio.instrument().as_deref() {
-            Some(studio::SYNTH) => "subtractive synth",
-            Some(i) if Some(i) == self.surge.as_deref() => "surge xt  ·  vst3",
-            Some(_) => "plugin",
-            None => "no instrument",
-        };
-        paint::text(p, pos2(r.right(), r.bottom() - 18.0), Align2::RIGHT_CENTER, &format!("{name}  ·  1 bar  ·  4/4"), 12.0, white(120));
-    }
-}
-
-fn note_rect(grid: Rect, row_h: f32, tick_w: f32, n: &Note) -> Rect {
-    let y = grid.top() + f32::from(HIGH_PITCH - n.pitch) * row_h;
-    let x0 = grid.left() + n.start as f32 * tick_w;
-    let x1 = (grid.left() + (n.start + n.length) as f32 * tick_w).min(grid.right());
-    Rect::from_min_max(pos2(x0 + 2.0, y + 1.5), pos2(x1 - 2.0, y + row_h - 1.5))
-}
-
-/// Where the note grid sits in a window of `full`.
-fn grid_rect(full: Rect) -> Rect {
-    let inner = full.shrink(MARGIN);
-    Rect::from_min_max(pos2(inner.left() + LABELS_W, inner.top() + BAR_H + 36.0), pos2(inner.right() - 12.0, inner.bottom() - 40.0))
-}
-
-impl eframe::App for TangentsApp {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        self.frame(ui);
-    }
-
-    fn on_exit(&mut self) {
-        self.player.close_editors();
-    }
-}
-
-impl TangentsApp {
-    /// One frame of the whole window.
-    fn frame(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
+    /// Player upkeep, then whatever a screenshot mode has to do at this moment.
+    fn tick(&mut self, now: Instant) -> Task<Message> {
         self.poll_editor();
-        self.keys(&ctx);
-        let full = ui.max_rect();
-        paint::background(ui.painter(), full);
-        let inner = full.shrink(MARGIN);
-        self.top_bar(ui, Rect::from_min_size(inner.left_top(), vec2(inner.width(), BAR_H)));
-        let steps = (self.studio.ticks_per_bar() / STEP_TICKS).max(1);
-        let grid = grid_rect(full);
-        self.grid_input(ui, grid, steps);
-        self.sync(&ctx);
-        let hover = ctx.pointer_hover_pos().and_then(|p| Self::cell_at(grid, steps, p));
-        let p = ui.painter().clone();
-        self.draw_grid(&p, grid, steps, hover);
-        self.draw_playhead(&p, grid);
-        self.status_line(&p, inner);
-        if self.player.is_playing() {
-            ctx.request_repaint();
-        } else if self.player.any_editor_open() {
-            // Editor windows are native windows egui never hears from: keep polling them.
-            ctx.request_repaint_after_secs(0.03);
+        self.sync();
+        let Some(shot) = &self.shot else { return Task::none() };
+        let (setup, running, due) = (shot.surge_due(now), shot.is_surge() && shot.surge_started, shot.due(now));
+        if setup {
+            self.start_surge();
+        }
+        if running {
+            let mut snap = MeterSnapshot::default();
+            if self.player.take_meters(&mut snap)
+                && let (Some(t), Some(shot)) = (snap.tracks.get(&self.studio.track), &mut self.shot)
+            {
+                shot.peak = shot.peak.max(t.peak[0]).max(t.peak[1]);
+            }
+        }
+        if !due {
+            return Task::none();
         }
         if let Some(shot) = &mut self.shot {
-            shot.frame(&ctx);
+            shot.requested = true;
         }
+        window::latest().and_then(window::screenshot).map(Message::Screenshot)
+    }
+
+    /// `--screenshot-surge`: Surge XT as the instrument, playing, its editor open.
+    fn start_surge(&mut self) {
+        let result = match self.surge.clone() {
+            Some(surge) => {
+                self.switch_instrument(&surge);
+                if !self.player.is_playing() {
+                    self.toggle_play();
+                }
+                self.open_editor()
+            }
+            None => Err("no Surge XT VST3 found".into()),
+        };
+        if let Some(shot) = &mut self.shot {
+            shot.surge_started = true;
+            shot.editor = Some(result);
+        }
+    }
+
+    fn screenshot_taken(&mut self, s: &window::Screenshot) -> Task<Message> {
+        let Some(shot) = self.shot.take() else { return Task::none() };
+        if shot.is_surge() {
+            let editor = match &shot.editor {
+                Some(Ok(())) => "Ok".to_string(),
+                Some(Err(e)) => format!("Err({e})"),
+                None => "not tried".to_string(),
+            };
+            let open = self.player.editor_open(self.studio.track, INSTRUMENT_SLOT);
+            println!(
+                "tangents --screenshot-surge: open_editor {editor}, editor_open {open}, track peak {:.4}, update on main thread {}, status {:?}",
+                shot.peak, self.on_main_thread, self.status
+            );
+        }
+        match shot::save(shot.path(), s) {
+            Ok(()) => println!("screenshot: {} ({}x{} px, scale {})", shot.path().display(), s.size.width, s.size.height, s.scale_factor),
+            Err(e) => eprintln!("screenshot: {e}"),
+        }
+        self.player.close_editors();
+        self.player.stop();
+        iced::exit()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TangentsApp, grid_rect};
+    use super::{Message, Tangents, shortcut};
     use crate::studio::{STEP_TICKS, Studio};
-    use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+    use crate::ui::piano_roll::GridInput;
+    use iced::keyboard::{self, Key, Location, Modifiers, key};
 
-    const SCREEN: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1120.0, 720.0));
-
-    /// Drives the real frame function with synthetic input, as the window would.
-    struct Harness {
-        ctx: egui::Context,
-        app: TangentsApp,
+    fn app() -> Tangents {
+        Tangents::new(Studio::new().unwrap(), None)
     }
 
-    impl Harness {
-        fn new() -> Harness {
-            let studio = Studio::new().unwrap();
-            Harness { ctx: egui::Context::default(), app: TangentsApp::new(studio, None) }
-        }
-
-        fn run(&mut self, events: Vec<Event>) {
-            let raw = RawInput { screen_rect: Some(SCREEN), events, ..Default::default() };
-            let app = &mut self.app;
-            let _ = self.ctx.run_ui(raw, |ui| app.frame(ui));
-        }
-
-        fn pointer(&mut self, at: Pos2, pressed: Option<bool>) {
-            let mut ev = vec![Event::PointerMoved(at)];
-            if let Some(pressed) = pressed {
-                ev.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-            }
-            self.run(ev);
-        }
-
-        fn click(&mut self, at: Pos2) {
-            self.pointer(at, None);
-            self.pointer(at, Some(true));
-            self.pointer(at, Some(false));
-            self.pointer(at, None);
-        }
-
-        fn drag(&mut self, path: &[Pos2]) {
-            self.pointer(path[0], None);
-            self.pointer(path[0], Some(true));
-            for p in &path[1..] {
-                self.pointer(*p, None);
-            }
-            self.pointer(path[path.len() - 1], Some(false));
-            self.pointer(path[path.len() - 1], None);
-        }
-
-        fn key(&mut self, key: Key, modifiers: Modifiers) {
-            let ev = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
-            self.run(vec![Event::ModifiersChanged(modifiers), ev(true), ev(false)]);
-            self.run(vec![Event::ModifiersChanged(Modifiers::NONE)]);
-        }
-
-        fn has(&self, pitch: u8, step: i64) -> bool {
-            self.app.studio.notes().iter().any(|n| n.pitch == pitch && n.start == step * STEP_TICKS)
-        }
+    fn has(app: &Tangents, pitch: u8, step: i64) -> bool {
+        app.studio.notes().iter().any(|n| n.pitch == pitch && n.start == step * STEP_TICKS)
     }
 
-    /// The centre of the cell for `pitch` at `step`.
-    fn cell(pitch: u8, step: i64) -> Pos2 {
-        let g = grid_rect(SCREEN);
-        let rows = f32::from(super::HIGH_PITCH - super::LOW_PITCH + 1);
-        let row = f32::from(super::HIGH_PITCH - pitch);
-        g.left_top() + vec2((step as f32 + 0.5) * g.width() / 16.0, (row + 0.5) * g.height() / rows)
+    fn press(key: Key, code: key::Code, modifiers: Modifiers) -> Message {
+        Message::Key(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: key::Physical::Code(code),
+            location: Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        })
+    }
+
+    fn z(modifiers: Modifiers) -> Message {
+        press(Key::Character("z".into()), key::Code::KeyZ, modifiers)
+    }
+
+    fn click(app: &mut Tangents, cell: (u8, i64)) {
+        let _ = app.update(Message::Grid(GridInput::Press(cell)));
+        let _ = app.update(Message::Grid(GridInput::Release));
     }
 
     #[test]
     fn clicks_drags_and_undo_go_through_the_engine() {
-        let mut h = Harness::new();
-        h.run(vec![]);
-        let seeded = h.app.studio.notes().len();
-        assert!(!h.has(40, 3));
-        h.click(cell(40, 3));
-        assert!(h.has(40, 3), "a click on an empty cell adds a note");
-        assert_eq!(h.app.studio.notes().len(), seeded + 1);
-        h.click(cell(40, 3));
-        assert!(!h.has(40, 3), "a click on a note removes it");
-        h.drag(&[cell(44, 1), cell(44, 2), cell(44, 3), cell(44, 4)]);
-        assert!((1..=4).all(|s| h.has(44, s)), "a drag paints every cell it crosses");
-        h.key(Key::Z, Modifiers::COMMAND);
-        assert!((1..=4).all(|s| !h.has(44, s)), "one undo takes the whole drag back");
-        h.key(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
-        assert!((1..=4).all(|s| h.has(44, s)), "redo brings it back");
+        let mut app = app();
+        let seeded = app.studio.notes().len();
+        assert!(!has(&app, 40, 3));
+        click(&mut app, (40, 3));
+        assert!(has(&app, 40, 3), "a click on an empty cell adds a note");
+        assert_eq!(app.studio.notes().len(), seeded + 1);
+        click(&mut app, (40, 3));
+        assert!(!has(&app, 40, 3), "a click on a note removes it");
+
+        let _ = app.update(Message::Grid(GridInput::Press((44, 1))));
+        for s in 2..=4 {
+            let _ = app.update(Message::Grid(GridInput::Drag((44, s))));
+        }
+        let _ = app.update(Message::Grid(GridInput::Release));
+        assert!((1..=4).all(|s| has(&app, 44, s)), "a drag paints every cell it crosses");
+        // A drag that starts on a note erases.
+        let _ = app.update(Message::Grid(GridInput::Press((44, 3))));
+        let _ = app.update(Message::Grid(GridInput::Drag((44, 4))));
+        let _ = app.update(Message::Grid(GridInput::Drag((45, 4))));
+        let _ = app.update(Message::Grid(GridInput::Release));
+        assert!(has(&app, 44, 2) && !has(&app, 44, 3) && !has(&app, 44, 4) && !has(&app, 45, 4));
+
+        let _ = app.update(z(Modifiers::COMMAND));
+        assert!((1..=4).all(|s| has(&app, 44, s)), "one undo takes the whole erasing drag back");
+        let _ = app.update(z(Modifiers::COMMAND));
+        assert!((1..=4).all(|s| !has(&app, 44, s)), "and the next the whole painting drag");
+        let _ = app.update(z(Modifiers::COMMAND | Modifiers::SHIFT));
+        assert!((1..=4).all(|s| has(&app, 44, s)), "redo brings it back");
         // The player was handed the edited session.
-        assert_eq!(h.app.last_rev, h.app.studio.engine.revision);
+        assert_eq!(app.last_rev, app.studio.engine.revision);
+        assert_eq!(app.status, None);
+    }
+
+    #[test]
+    fn keys_map_to_shortcuts() {
+        let ev = |m: Message| {
+            let Message::Key(e) = m else { panic!("not a key") };
+            e
+        };
+        assert!(matches!(shortcut(&ev(z(Modifiers::COMMAND))), Some(Message::Undo)));
+        assert!(matches!(shortcut(&ev(z(Modifiers::COMMAND | Modifiers::SHIFT))), Some(Message::Redo)));
+        assert!(shortcut(&ev(z(Modifiers::empty()))).is_none(), "a bare z does nothing");
+        // Cyrillic layout: the logical key is "я", the physical key is Z.
+        let cyr = press(Key::Character("я".into()), key::Code::KeyZ, Modifiers::COMMAND);
+        assert!(matches!(shortcut(&ev(cyr)), Some(Message::Undo)));
+        let space = press(Key::Named(key::Named::Space), key::Code::Space, Modifiers::empty());
+        assert!(matches!(shortcut(&ev(space)), Some(Message::TogglePlay)));
+    }
+
+    #[test]
+    fn space_toggles_playback() {
+        let mut app = app();
+        let space = press(Key::Named(key::Named::Space), key::Code::Space, Modifiers::empty());
+        let _ = app.update(space.clone());
+        assert!(app.player.is_playing());
+        let _ = app.update(space);
+        assert!(!app.player.is_playing());
     }
 
     /// With Surge XT installed, switching hands the player a hosted VST3 instance that has its own
     /// editor; switching back restores the built-in synth. Passes trivially where Surge XT is absent.
     #[test]
     fn switching_to_surge_hosts_a_vst3_with_an_editor() {
-        let mut h = Harness::new();
-        let Some(surge) = h.app.surge.clone() else { return };
-        h.app.switch_instrument(&surge);
-        assert_eq!(h.app.studio.instrument().as_deref(), Some(surge.as_str()));
-        assert!(h.app.player.has_editor(h.app.studio.track, soundcraft_mix::INSTRUMENT_SLOT));
-        h.app.switch_instrument(crate::studio::SYNTH);
-        assert_eq!(h.app.studio.instrument().as_deref(), Some(crate::studio::SYNTH));
-        assert_eq!(h.app.status, None);
+        let mut app = app();
+        let Some(surge) = app.surge.clone() else { return };
+        let _ = app.update(Message::SetInstrument(surge.clone()));
+        assert_eq!(app.studio.instrument().as_deref(), Some(surge.as_str()));
+        assert!(app.player.has_editor(app.studio.track, soundcraft_mix::INSTRUMENT_SLOT));
+        let _ = app.update(Message::SetInstrument(crate::studio::SYNTH.into()));
+        assert_eq!(app.studio.instrument().as_deref(), Some(crate::studio::SYNTH));
+        assert_eq!(app.status, None);
+    }
+
+    #[test]
+    fn the_editor_button_reports_a_builtin_instrument_has_no_window() {
+        let mut app = app();
+        let _ = app.update(Message::OpenEditor);
+        assert!(app.status.is_some());
     }
 }

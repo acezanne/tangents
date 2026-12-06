@@ -1,53 +1,68 @@
-//! `--screenshot <file.png>`: the window captures one of its first frames to a PNG and closes.
-//! A way to check the look without any outside tool.
+//! `--screenshot <file.png>` and `--screenshot-surge <file.png>`: the window captures itself with
+//! iced's `window::screenshot`, writes a PNG and closes. A way to check the look, and plugin hosting
+//! under iced's event loop, without any outside tool.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use iced::window::Screenshot;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-/// Frames to let pass before the capture, so fonts and layout have settled.
-const SETTLE_FRAMES: u32 = 10;
+/// How long the plain capture waits for the window, fonts and layout to settle.
+const SETTLE: Duration = Duration::from_millis(800);
+/// How long the Surge capture plays with the editor open before it captures.
+const SURGE_RUN: Duration = Duration::from_secs(2);
 
+/// Which capture to make.
+#[derive(Clone, Debug)]
+pub enum Plan {
+    Window(PathBuf),
+    /// Switch to Surge XT, play, open its editor, run the tick loop a while, report, capture.
+    Surge(PathBuf),
+}
+
+/// A capture in progress.
+#[derive(Debug)]
 pub struct Shot {
-    path: PathBuf,
-    frames: u32,
-    requested: bool,
-    done: Arc<AtomicBool>,
+    pub plan: Plan,
+    /// The screenshot task is out.
+    pub requested: bool,
+    pub started: Instant,
+    /// Surge capture: whether the setup ran, what `open_editor` returned, the loudest track meter
+    /// peak seen so far.
+    pub surge_started: bool,
+    pub editor: Option<Result<(), String>>,
+    pub peak: f32,
 }
 
 impl Shot {
-    pub fn new(path: PathBuf) -> Shot {
-        Shot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }
+    pub fn new(plan: Plan) -> Shot {
+        Shot { plan, requested: false, started: Instant::now(), surge_started: false, editor: None, peak: 0.0 }
     }
 
-    /// Call once per frame.
-    pub fn frame(&mut self, ctx: &egui::Context) {
-        self.frames += 1;
-        if self.done.load(Ordering::Relaxed) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
+    pub fn path(&self) -> &Path {
+        match &self.plan {
+            Plan::Window(p) | Plan::Surge(p) => p,
         }
-        if !self.requested && self.frames >= SETTLE_FRAMES {
-            self.requested = true;
-            let (path, done, repaint) = (self.path.clone(), Arc::clone(&self.done), ctx.clone());
-            let cb = egui::ScreenshotCallback::new(move |img| {
-                match save(&path, &img) {
-                    Ok(()) => println!("screenshot: {}", path.display()),
-                    Err(e) => eprintln!("screenshot: {e}"),
-                }
-                done.store(true, Ordering::Relaxed);
-                repaint.request_repaint();
-            });
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(cb));
-        }
-        ctx.request_repaint();
+    }
+
+    pub fn is_surge(&self) -> bool {
+        matches!(self.plan, Plan::Surge(_))
+    }
+
+    /// Whether the Surge setup should run now (once, after the window has settled).
+    pub fn surge_due(&self, now: Instant) -> bool {
+        self.is_surge() && !self.surge_started && now.duration_since(self.started) >= SETTLE
+    }
+
+    /// Whether it is time to ask for the screenshot.
+    pub fn due(&self, now: Instant) -> bool {
+        let wait = if self.is_surge() { SETTLE + SURGE_RUN } else { SETTLE };
+        !self.requested && now.duration_since(self.started) >= wait
     }
 }
 
-fn save(path: &std::path::Path, img: &egui::ColorImage) -> Result<(), String> {
-    let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
-    let [w, h] = img.size;
-    let (w, h) = (u32::try_from(w).map_err(|e| e.to_string())?, u32::try_from(h).map_err(|e| e.to_string())?);
-    let buf = image::RgbaImage::from_raw(w, h, bytes).ok_or("screenshot size does not match its pixels")?;
+/// Writes the window's pixels to a PNG at full (physical) resolution.
+pub fn save(path: &Path, shot: &Screenshot) -> Result<(), String> {
+    let (w, h) = (shot.size.width, shot.size.height);
+    let buf = image::RgbaImage::from_raw(w, h, shot.rgba.to_vec()).ok_or("screenshot size does not match its pixels")?;
     buf.save(path).map_err(|e| e.to_string())
 }

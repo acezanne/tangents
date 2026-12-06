@@ -17,7 +17,10 @@ soundcraft-time.workspace = true
 # Only for `INSTRUMENT_SLOT`, the slot number the player gives an instrument track's instrument.
 soundcraft-mix.workspace = true
 serde_json.workspace = true
-eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11"] }
-egui = { workspace = true, features = ["default_fonts"] }
+# The UI. Lean feature set: the wgpu renderer only (no tiny-skia fallback), `canvas` for the piano
+# roll, `advanced` for the backdrop's custom mesh widget, `smol` for `time::every` (the player
+# upkeep tick), `crisp` to snap quads to pixels, `web-colors` to blend in sRGB space as browsers
+# (and egui) do, so translucent white surfaces stay subtle, and the Linux windowing backends.
+iced = { version = "0.14", default-features = false, features = ["wgpu", "canvas", "advanced", "smol", "crisp", "web-colors", "x11", "wayland"] }
 # PNG output for the `--screenshot` self-capture.
 image.workspace = true

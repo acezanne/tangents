@@ -1,16 +1,19 @@
 //! tangents: a proof-of-concept UI layer on the SoundCraft engine. It depends on
-//! `soundcraft-engine` and `soundcraft-playback` only (not on SoundCraft's own UI) and paints its
-//! interface itself.
+//! `soundcraft-engine` and `soundcraft-playback` only (not on SoundCraft's own UI); its interface
+//! is an iced application.
 //!
 //! Usage: `tangents` opens the window; `tangents --smoke` builds the same session, bounces it
-//! offline through the engine and fails when the result is silent; `tangents --screenshot out.png`
-//! opens the window, saves one of its first frames and closes.
+//! offline through the engine and fails when the result is silent; `tangents --probe` plays the bar
+//! through the audio device and prints meter peaks; `tangents --screenshot out.png` opens the
+//! window, saves it once it has settled and closes; `tangents --screenshot-surge out.png` does the
+//! same after switching to Surge XT, playing and opening its editor for two seconds, and prints
+//! whether the editor opened and the track's meter peak.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod app;
-mod paint;
 mod shot;
 mod studio;
+mod ui;
 
 use std::process::ExitCode;
 
@@ -23,7 +26,11 @@ fn main() -> ExitCode {
         Some("--smoke") => smoke(),
         Some("--probe") => probe(),
         Some("--screenshot") => match args.get(1) {
-            Some(path) => window(Some(shot::Shot::new(path.into()))),
+            Some(path) => window(Some(shot::Plan::Window(path.into()))),
+            None => usage(),
+        },
+        Some("--screenshot-surge") => match args.get(1) {
+            Some(path) => window(Some(shot::Plan::Surge(path.into()))),
             None => usage(),
         },
         None => window(None),
@@ -34,7 +41,7 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: tangents [--smoke | --screenshot <file.png>]");
+    eprintln!("usage: tangents [--smoke | --probe | --screenshot <file.png> | --screenshot-surge <file.png>]");
     ExitCode::from(2)
 }
 
@@ -66,7 +73,7 @@ fn smoke() -> ExitCode {
     }
 }
 
-fn window(shot: Option<shot::Shot>) -> ExitCode {
+fn window(plan: Option<shot::Plan>) -> ExitCode {
     let studio = match studio::Studio::new() {
         Ok(s) => s,
         Err(e) => {
@@ -74,13 +81,19 @@ fn window(shot: Option<shot::Shot>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("tangents").with_inner_size([1120.0, 720.0]).with_min_inner_size([760.0, 480.0]),
-        ..Default::default()
-    };
-    let result = eframe::run_native("tangents", options, Box::new(move |_cc| Ok(Box::new(app::TangentsApp::new(studio, shot)))));
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
+    // A screenshot run fails unless it left a fresh PNG behind.
+    let target = plan.as_ref().map(|p| match p {
+        shot::Plan::Window(path) | shot::Plan::Surge(path) => path.clone(),
+    });
+    if let Some(path) = &target {
+        let _ = std::fs::remove_file(path);
+    }
+    match app::run(studio, plan) {
+        Ok(()) if target.as_ref().is_none_or(|p| p.exists()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            eprintln!("tangents: no screenshot was written");
+            ExitCode::FAILURE
+        }
         Err(e) => {
             eprintln!("tangents: {e}");
             ExitCode::FAILURE

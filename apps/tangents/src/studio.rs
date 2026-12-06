@@ -65,6 +65,13 @@ impl Studio {
         Ok(Studio { engine, track: TrackId(track), clip: ClipId(clip) })
     }
 
+    /// An empty session (no track, no clip), on which every edit reports an error. Only a stand-in
+    /// for when the real one is not at hand: iced's boot function is `Fn`, so the studio built in
+    /// `main` is handed over through an `Option` that could, in principle, already be empty.
+    pub fn empty() -> Studio {
+        Studio { engine: Engine::default(), track: TrackId(0), clip: ClipId(0) }
+    }
+
     /// The clip's notes, read from the session.
     pub fn notes(&self) -> Vec<Note> {
         match self.engine.session().find_clip(self.clip).map(|(_, c)| &c.content) {
