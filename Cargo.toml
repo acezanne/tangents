@@ -29,6 +29,7 @@ soundcraft-engine = { path = "crates/engine" }
 soundcraft-playback = { path = "crates/playback" }
 soundcraft-automation = { path = "crates/automation" }
 soundcraft-ui-egui = { path = "crates/ui-egui" }
+tangents-llm = { path = "crates/tangents-llm" }
 
 # foundation
 thiserror = "2"

@@ -36,9 +36,11 @@ const LAYERS: &[(&str, u8)] = &[
     ("playback", 4),
     ("automation", 5),
     ("ui-egui", 6),
+    // The tangents app's model-call library: a leaf that depends on no workspace crate.
+    ("tangents-llm", 0),
 ];
 /// Standalone format crates: no workspace dependencies at all (publishable on their own).
-const STANDALONE: &[&str] = &["time", "midi", "video", "dsp"];
+const STANDALONE: &[&str] = &["time", "midi", "video", "dsp", "tangents-llm"];
 const UI_CRATES: &[&str] = &["craft-ui", "egui", "eframe", "winit", "egui_kittest", "rfd", "egui-wgpu", "egui_glow"];
 const EXEMPT: &[&str] = &["soundcraft", "soundcraft-cli", "soundcraft-web", "tangents", "xtask"];
 

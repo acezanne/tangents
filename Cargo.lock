@@ -7440,6 +7440,17 @@ dependencies = [
  "soundcraft-mix",
  "soundcraft-playback",
  "soundcraft-time",
+ "soundcraft-vst3-host",
+ "tangents-llm",
+]
+
+[[package]]
+name = "tangents-llm"
+version = "0.21.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

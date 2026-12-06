@@ -7,10 +7,13 @@
 //! through the audio device and prints meter peaks; `tangents --screenshot out.png` opens the
 //! window, saves it once it has settled and closes; `tangents --screenshot-surge out.png` does the
 //! same after switching to Surge XT, playing and opening its editor for two seconds, and prints
-//! whether the editor opened and the track's meter peak.
+//! whether the editor opened and the track's meter peak. `tangents --llm-demo [--list] [intent]`
+//! asks the configured model to map the instrument's parameters onto eight macro knobs and prints
+//! the mapping (see `llm_demo`; no window, nothing applied).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod app;
+mod llm_demo;
 mod shot;
 mod studio;
 mod ui;
@@ -25,6 +28,7 @@ fn main() -> ExitCode {
     let code = match args.first().map(String::as_str) {
         Some("--smoke") => smoke(),
         Some("--probe") => probe(),
+        Some("--llm-demo") => llm_demo::run(args.get(1..).unwrap_or(&[])),
         Some("--screenshot") => match args.get(1) {
             Some(path) => window(Some(shot::Plan::Window(path.into()))),
             None => usage(),
@@ -41,7 +45,7 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: tangents [--smoke | --probe | --screenshot <file.png> | --screenshot-surge <file.png>]");
+    eprintln!("usage: tangents [--smoke | --probe | --llm-demo [--list] [intent] | --screenshot <file.png> | --screenshot-surge <file.png>]");
     ExitCode::from(2)
 }
 

@@ -1,0 +1,18 @@
+[package]
+name = "tangents-llm"
+description = "tangents: narrow, schema-in / schema-out model calls (Anthropic, OpenAI, OpenRouter or a local OpenAI-compatible server)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# Blocking HTTPS. The same major and the same feature set the workspace already builds for
+# craft-update (rustls on ring, the OS certificate verifier, gzip), so Cargo.lock gains no crate.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "_ring", "gzip", "platform-verifier"] }

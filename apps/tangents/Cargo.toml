@@ -17,6 +17,10 @@ soundcraft-time.workspace = true
 # Only for `INSTRUMENT_SLOT`, the slot number the player gives an instrument track's instrument.
 soundcraft-mix.workspace = true
 serde_json.workspace = true
+# `--llm-demo`: the model-call library, and the VST3 host for a hosted instrument's parameter
+# list (the engine resolves plugin descriptions internally but does not export that lookup).
+tangents-llm.workspace = true
+soundcraft-vst3-host.workspace = true
 # The UI. Lean feature set: the wgpu renderer only (no tiny-skia fallback), `canvas` for the piano
 # roll, `advanced` for the backdrop's custom mesh widget, `smol` for `time::every` (the player
 # upkeep tick), `crisp` to snap quads to pixels, `web-colors` to blend in sRGB space as browsers
