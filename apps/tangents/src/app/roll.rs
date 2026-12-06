@@ -11,7 +11,7 @@
 use super::{Part, Tangents};
 use crate::model::grid::{step_index, steps_crossed};
 use crate::model::notes::{self, DRAG_THRESHOLD, NoteKey, PITCH_MAX, PITCH_MIN, RULER_H, Zone};
-use crate::model::viewport::GUTTER;
+use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::Tool;
 use crate::studio::{SYNTH_CHANNEL, VELOCITY};
 use crate::ui::piano_roll::RollInput;
@@ -75,6 +75,10 @@ impl Tangents {
             RollInput::RemoveBar => self.add_bars(-1),
             RollInput::Resized(size) => {
                 self.view.roll_size = size;
+                if self.view.needs_fit && size.width > GUTTER + TAIL {
+                    self.view.vp = self.view.vp.fitting(self.studio.total_ticks(), self.studio.ticks_per_beat(), size.width);
+                    self.view.needs_fit = false;
+                }
                 if self.view.needs_centre && size.height > RULER_H {
                     let (lo, hi) = notes::initial_range(&self.notes);
                     self.view.scroll_y = self.view.roll().centred_on(lo, hi, size.height);
@@ -107,6 +111,7 @@ impl Tangents {
 
     fn press(&mut self, at: Point, shift: bool) {
         self.view.popup = None;
+        self.view.focus = crate::state::Focus::Notes;
         if at.y < RULER_H {
             if at.x >= GUTTER {
                 self.drag = Some(Drag::Ruler);

@@ -1,54 +1,106 @@
-//! tangents' look: the design tokens of the web prototype (`tokens.css`) and the styles the stock
-//! iced widgets are dressed in. Everything translucent is white at some alpha over the purple
-//! backdrop, so surfaces read as frosted glass. Colours, sizes and fonts come from here only.
+//! tangents' look: its design tokens and the styles the stock iced widgets are dressed in.
+//!
+//! Calm by default: deep space behind (near-black with indigo/violet depth and a few faint
+//! stars), the toolbar, tool rail, editor sheet and synth pane floating over it as separate
+//! translucent panels (hairline edge, soft shadow, even gaps), the editors drawn as fine
+//! luminous graph paper. Colours, sizes, spacing and fonts come from here only, so the look can
+//! be tuned in one place.
 
 use iced::widget::{button, container, scrollable, text_input};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, font, theme};
 
 // ---- colours -------------------------------------------------------------------------------
 
-/// Backdrop gradient stops (top-left to bottom-right).
-pub const BG_TOP: Color = Color::from_rgb8(0x15, 0x0a, 0x33);
-pub const BG_MID: Color = Color::from_rgb8(0x0d, 0x06, 0x20);
-pub const BG_BOTTOM: Color = Color::from_rgb8(0x12, 0x07, 0x2b);
+/// Deep space: the backdrop's gradient stops (top, bottom) and the window's clear colour.
+pub const BG_TOP: Color = Color::from_rgb8(0x08, 0x06, 0x17);
+pub const BG_MID: Color = Color::from_rgb8(0x04, 0x03, 0x0c);
+pub const BG_BOTTOM: Color = Color::from_rgb8(0x05, 0x04, 0x12);
+/// The nebulae: very soft, sparse glows of indigo, violet and a cold blue (centre colours; they
+/// fade to nothing).
+pub const NEBULA_INDIGO: Color = rgba(70, 52, 178, 44);
+pub const NEBULA_VIOLET: Color = rgba(122, 58, 196, 30);
+pub const NEBULA_BLUE: Color = rgba(36, 74, 168, 24);
+/// Stars: a cool white, at most this alpha (most are far fainter).
+pub const STAR: Color = rgba(214, 222, 255, 120);
+/// Stars per million square points of window.
+pub const STAR_DENSITY: f32 = 170.0;
 
 pub const TEXT: Color = Color::WHITE;
-/// `--tg-text-dim`: secondary text.
-pub const TEXT_DIM: Color = white(158);
-/// `--tg-text-faint`: captions, disabled.
-pub const TEXT_FAINT: Color = white(100);
+/// Secondary text.
+pub const TEXT_DIM: Color = white(166);
+/// Captions, disabled.
+pub const TEXT_FAINT: Color = white(112);
 
 pub const SURFACE: Color = white(13);
 pub const SURFACE_2: Color = white(23);
 pub const SURFACE_3: Color = white(38);
-/// Opaque-ish panels (synth pane, popovers).
-pub const PANEL: Color = rgba(22, 12, 44, 158);
-pub const POPOVER: Color = rgba(30, 18, 58, 250);
+/// The floating panels: a translucent dark surface (a hint of space shows through), a hairline
+/// light edge, a soft shadow beneath.
+pub const PANEL: Color = rgba(14, 11, 32, 188);
+pub const PANEL_EDGE: Color = rgba(196, 204, 255, 30);
+pub const PANEL_SHADOW: Color = rgba(0, 0, 4, 170);
+/// The editor sheet's field, under the graph paper: darker than the other panels.
+pub const SHEET: Color = rgba(5, 5, 16, 214);
+pub const POPOVER: Color = rgba(18, 14, 40, 248);
 pub const LINE: Color = white(18);
 pub const LINE_STRONG: Color = white(41);
 
 pub const ACCENT: Color = Color::from_rgb8(0xc9, 0xa2, 0xff);
 pub const NOTE: Color = Color::from_rgb8(0xd2, 0xb0, 0xff);
 pub const DRUM: Color = Color::from_rgb8(0xff, 0x9e, 0xd6);
-pub const ROOT_LANE: Color = rgba(201, 162, 255, 28);
-pub const SCALE_LANE: Color = white(7);
+/// Graph paper: thin luminous lines in a cool cyan-violet, by rank. Bars and octave (C)
+/// boundaries are the brightest; grid steps and pitch rows barely there.
+pub const GRID_STEP: Color = rgba(150, 180, 255, 26);
+pub const GRID_BEAT: Color = rgba(150, 180, 255, 52);
+pub const GRID_BAR: Color = rgba(170, 196, 255, 120);
+pub const GRID_ROW: Color = rgba(150, 180, 255, 22);
+pub const GRID_OCTAVE: Color = rgba(170, 196, 255, 80);
+/// Pitch rows in the scale, and the root's: a faint tint of the same ink.
+pub const SCALE_LANE: Color = rgba(150, 180, 255, 9);
+pub const ROOT_LANE: Color = rgba(160, 170, 255, 20);
+/// The grid's line width: half a point, one physical pixel on a 2× screen.
+pub const HAIR: f32 = 0.5;
 /// Engine errors.
 pub const ERROR: Color = Color::from_rgb8(0xff, 0xb4, 0xd2);
 
 /// The gutter (piano keys, drum names) and ruler backgrounds.
-pub const GUTTER_BG: Color = rgba(14, 7, 32, 184);
-pub const RULER_BG: Color = rgba(14, 7, 32, 153);
+pub const GUTTER_BG: Color = rgba(10, 9, 26, 200);
+pub const RULER_BG: Color = rgba(10, 9, 26, 170);
 /// Dims everything after the arrangement's end.
-pub const TAIL_SHADE: Color = rgba(8, 3, 20, 87);
+pub const TAIL_SHADE: Color = rgba(0, 0, 6, 120);
 
 // ---- sizes -----------------------------------------------------------------------------------
 
-pub const TOOLBAR_H: f32 = 56.0;
+pub const TOOLBAR_H: f32 = 54.0;
 pub const PANE_W: f32 = 320.0;
-pub const PANE_HANDLE_W: f32 = 18.0;
-pub const RAIL_W: f32 = 54.0;
-pub const RADIUS: f32 = 10.0;
+pub const PANE_HANDLE_W: f32 = 24.0;
+/// The tool rail: its buttons and its width (buttons plus its padding).
+pub const RAIL_BUTTON: f32 = 34.0;
+pub const RAIL_W: f32 = RAIL_BUTTON + 2.0 * 6.0;
+pub const RADIUS: f32 = 12.0;
 pub const RADIUS_SM: f32 = 6.0;
+/// The floating panels' corners.
+pub const RADIUS_PANEL: f32 = 16.0;
+
+// ---- spacing -----------------------------------------------------------------------------------
+
+/// Space around the whole window content.
+pub const OUTER: f32 = 18.0;
+/// Space between the panels.
+pub const GAP: f32 = 12.0;
+/// Space inside a panel (synth pane, toolbar ends).
+pub const PANEL_PAD: f32 = 16.0;
+/// The editor sheet's inset inside its panel: keeps the canvases' square corners inside the
+/// panel's rounded ones (anything over `RADIUS_PANEL * (1 - 1/√2)` does).
+pub const SHEET_INSET: f32 = 6.0;
+/// Space inside popovers.
+pub const POPOVER_PAD: f32 = 10.0;
+/// Between groups of toolbar controls, and between controls within one.
+pub const GROUP_GAP: f32 = 16.0;
+pub const ITEM_GAP: f32 = 8.0;
+/// Between the synth pane's cards, and inside them.
+pub const CARD_GAP: f32 = 12.0;
+pub const CARD_PAD: f32 = 12.0;
 
 /// Text sizes: body, small, caption.
 pub const TEXT_MD: f32 = 13.0;
@@ -205,9 +257,24 @@ pub fn segments(_theme: &Theme) -> container::Style {
     container::Style { background: Some(Background::Color(rgba(0, 0, 0, 41))), border: border(LINE, 1.0, RADIUS_SM), ..container::Style::default() }
 }
 
-/// The toolbar: a faint frosted band.
-pub fn toolbar(_theme: &Theme) -> container::Style {
-    container::Style { background: Some(Background::Color(white(6))), ..container::Style::default() }
+/// A floating panel (toolbar, synth pane, closed pane handle).
+pub fn panel(_theme: &Theme) -> container::Style {
+    floating(PANEL, RADIUS_PANEL)
+}
+
+/// The editor sheet: a panel with a darker field for the graph paper.
+pub fn sheet(_theme: &Theme) -> container::Style {
+    floating(SHEET, RADIUS_PANEL)
+}
+
+fn floating(fill: Color, radius: f32) -> container::Style {
+    container::Style {
+        text_color: Some(TEXT),
+        background: Some(Background::Color(fill)),
+        border: border(PANEL_EDGE, 1.0, radius),
+        shadow: Shadow { color: PANEL_SHADOW, offset: Vector::new(0.0, 10.0), blur_radius: 34.0 },
+        snap: true,
+    }
 }
 
 /// A hairline (a 1 px container).
@@ -215,14 +282,9 @@ pub fn hairline(color: Color) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style { background: Some(Background::Color(color)), ..container::Style::default() }
 }
 
-/// The tool rail's pill.
+/// The tool rail: a floating pill.
 pub fn rail(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(rgba(30, 18, 58, 128))),
-        border: border(LINE_STRONG, 1.0, 999.0),
-        shadow: Shadow { color: rgba(5, 0, 20, 140), offset: Vector::new(0.0, 10.0), blur_radius: 30.0 },
-        ..container::Style::default()
-    }
+    floating(PANEL, 999.0)
 }
 
 /// A popover's surface.
@@ -230,25 +292,15 @@ pub fn popover(_theme: &Theme) -> container::Style {
     container::Style {
         text_color: Some(TEXT),
         background: Some(Background::Color(POPOVER)),
-        border: border(LINE_STRONG, 1.0, RADIUS),
-        shadow: Shadow { color: rgba(5, 0, 20, 180), offset: Vector::new(0.0, 18.0), blur_radius: 48.0 },
+        border: border(PANEL_EDGE, 1.0, RADIUS),
+        shadow: Shadow { color: PANEL_SHADOW, offset: Vector::new(0.0, 18.0), blur_radius: 48.0 },
         snap: true,
     }
 }
 
-/// The synth pane.
-pub fn pane(open: bool) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style { background: Some(Background::Color(if open { PANEL } else { rgba(22, 12, 44, 77) })), ..container::Style::default() }
-}
-
-/// A module card in the synth pane.
+/// A module card in the synth pane: barely there, a hairline grouping.
 pub fn card(_theme: &Theme) -> container::Style {
-    container::Style { background: Some(Background::Color(SURFACE)), border: border(LINE, 1.0, RADIUS), ..container::Style::default() }
-}
-
-/// The drum area's band.
-pub fn drum_area(_theme: &Theme) -> container::Style {
-    container::Style { background: Some(Background::Color(rgba(14, 7, 32, 97))), ..container::Style::default() }
+    container::Style { background: Some(Background::Color(white(6))), border: border(LINE, 1.0, RADIUS), ..container::Style::default() }
 }
 
 /// The status toast.

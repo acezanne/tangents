@@ -13,13 +13,16 @@ mod audition;
 mod drums;
 mod edit;
 pub mod keys;
+mod lane;
 mod projects;
 mod roll;
 mod shots;
 mod view;
 
+pub use lane::lane_params;
 pub use projects::Projects;
 
+use crate::model::automation::LanePoint;
 use crate::model::notes::{self, NoteKey};
 use crate::model::project::Store;
 use crate::shot::{Plan, Shot};
@@ -27,6 +30,7 @@ use crate::state::{Popup, Tool, View};
 use crate::studio::{Plugin, Studio};
 use crate::ui::drums::DrumInput;
 use crate::ui::knob::KnobEvent;
+use crate::ui::lane::LaneInput;
 use crate::ui::piano_roll::RollInput;
 use crate::ui::{drums as drum_ui, piano_roll, theme};
 use audition::Audition;
@@ -95,6 +99,14 @@ pub enum Message {
     Choice(&'static str, f32),
     Roll(RollInput),
     Drums(DrumInput),
+    Lane(LaneInput),
+    /// Fold or unfold the automation lane.
+    ToggleLane,
+    /// Show a parameter in the lane.
+    LaneParam(String),
+    LaneFilter(String),
+    /// Remove every point of the lane's parameter.
+    ClearLane,
     Key(keyboard::Event),
     /// Player upkeep (and the screenshot modes' clock).
     Tick(Instant),
@@ -107,6 +119,8 @@ pub enum Message {
 struct KnobTurn {
     n: f32,
     key: String,
+    /// On an automated parameter: the last point this turn wrote (it writes at the playhead).
+    last: Option<i64>,
 }
 
 pub struct Tangents {
@@ -123,6 +137,13 @@ pub struct Tangents {
     drag: Option<roll::Drag>,
     paint: Option<drums::Paint>,
     knob: Option<KnobTurn>,
+    lane_drag: Option<lane::LaneDrag>,
+    /// The synth instrument's automatable parameters, the ones with automation, and the points of
+    /// the lane's parameter (read at every revision).
+    lane_params: lane::LaneParams,
+    automated: Vec<String>,
+    lane_points: Vec<LanePoint>,
+    lane_caches: crate::ui::lane::Caches,
     /// The tempo field's text and its typing's undo key.
     tempo_text: String,
     tempo_key: Option<String>,
@@ -195,7 +216,7 @@ impl Tangents {
         let hosted = studio.hosted_instruments();
         let builtin = studio.builtin_instruments();
         let view = View { grid: projects.grid(), ..View::default() };
-        Tangents {
+        let mut app = Tangents {
             last_rev: studio.engine.revision,
             notes: studio.notes(),
             hits: studio.drum_hits(),
@@ -210,6 +231,11 @@ impl Tangents {
             drag: None,
             paint: None,
             knob: None,
+            lane_drag: None,
+            lane_params: lane::LaneParams::Unavailable(String::new()),
+            automated: Vec::new(),
+            lane_points: Vec::new(),
+            lane_caches: crate::ui::lane::Caches::default(),
             tempo_key: None,
             delete_armed: None,
             hosted,
@@ -223,7 +249,9 @@ impl Tangents {
             fullscreen: false,
             shot: None,
             on_main_thread: true,
-        }
+        };
+        app.refresh_lane();
+        app
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -237,6 +265,7 @@ impl Tangents {
         match message {
             Message::Roll(input) => self.roll_input(input),
             Message::Drums(input) => self.drum_input(input),
+            Message::Lane(input) => self.lane_input(input),
             Message::Knob(k) => self.knob(k),
             Message::Key(event) => return keys::shortcut(&event).map_or_else(Task::none, |m| self.dispatch(m)),
             Message::Tick(now) => return self.tick(now),
@@ -294,6 +323,7 @@ impl Tangents {
         self.notes = self.studio.notes();
         self.hits = self.studio.drum_hits();
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
+        self.refresh_lane();
         self.player.update_session(self.studio.engine.session_arc());
         if self.tempo_key.is_none() {
             self.tempo_text = fmt_bpm(self.studio.bpm());
@@ -362,11 +392,11 @@ impl Tangents {
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }
-        if self.drag.is_none() && self.paint.is_none() && self.knob.is_none() && self.tempo_key.is_none() {
+        if self.drag.is_none() && self.paint.is_none() && self.knob.is_none() && self.lane_drag.is_none() && self.tempo_key.is_none() {
             let r = self.projects.autosave(&mut self.studio, now, false).map(drop);
             self.report(r);
         }
-        if self.player.is_playing() && self.drag.is_none() && self.view.roll_size.width > 0.0 {
+        if self.player.is_playing() && self.drag.is_none() && self.lane_drag.is_none() && self.view.roll_size.width > 0.0 {
             self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.roll_size.width);
         }
         shots::tick(self, now)

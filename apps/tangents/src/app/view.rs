@@ -2,16 +2,20 @@
 //! header, drum grid) sharing one time axis, and the synth pane; the status toast floats at the
 //! bottom.
 
+use super::lane::LaneParams;
 use super::{Message, Part, Tangents};
+use crate::model::automation::LANE_H;
 use crate::model::drums::{DRUM_SYNTH, map_for};
 use crate::model::project::{self, meta_line};
 use crate::model::scales;
-use crate::state::{Popup, TOOLS, Tool};
+use crate::state::{Focus, Popup, TOOLS, Tool};
 use crate::studio::SYNTH;
 use crate::ui::backdrop::Backdrop;
 use crate::ui::drum_header::Header;
 use crate::ui::drums::{self as drum_ui, DrumGrid};
 use crate::ui::icons::{Icon, icon};
+use crate::ui::lane::Lane;
+use crate::ui::lane_header::Header as LaneHeader;
 use crate::ui::menu::{self, caption, item};
 use crate::ui::piano_roll::PianoRoll;
 use crate::ui::synth_pane::Pane;
@@ -20,6 +24,7 @@ use crate::ui::timeline::{Head, Time};
 use crate::ui::toolbar::Toolbar;
 use iced::widget::{Column, button, canvas, column, container, row, scrollable, space, stack, text, text_input};
 use iced::{Alignment, Element, Length};
+use soundcraft_dsp::ParamInfo;
 use soundcraft_mix::INSTRUMENT_SLOT;
 
 /// Id of the project name field.
@@ -28,9 +33,15 @@ pub const NAME_ID: &str = "tangents-name";
 impl Tangents {
     pub fn view(&self) -> Element<'_, Message> {
         let toolbar = self.toolbar();
-        let editors = column![self.roll(), self.drum_header(), self.drum_grid()].width(Length::Fill).height(Length::Fill);
-        let main = row![self.rail(), editors, self.pane()].height(Length::Fill);
-        let mut layers = stack![Backdrop, column![toolbar, main]];
+        let mut editors = column![self.roll(), self.lane_header()].width(Length::Fill).height(Length::Fill);
+        if self.view.lane_open {
+            editors = editors.push(self.lane());
+        }
+        let editors = editors.push(self.drum_header()).push(self.drum_grid());
+        // The panels float over space: an outer margin, even gaps between them.
+        let sheet = container(editors).padding(theme::SHEET_INSET).width(Length::Fill).height(Length::Fill).style(theme::sheet);
+        let main = row![self.rail(), sheet, self.pane()].spacing(theme::GAP).height(Length::Fill);
+        let mut layers = stack![Backdrop, column![toolbar, main].spacing(theme::GAP).padding(theme::OUTER)];
         if let Some((s, _)) = &self.status {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
@@ -69,20 +80,21 @@ impl Tangents {
     }
 
     fn rail(&self) -> Element<'_, Message> {
-        let mut col = Column::new().spacing(2).padding(4);
+        let mut col = Column::new().spacing(4).padding(6);
         for (tool, label, key) in TOOLS {
             let on = self.view.tool == tool;
             let glyph = if tool == Tool::Draw { Icon::Pencil } else { Icon::Cursor };
             let b = button(container(icon(glyph, 17.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
-                .width(34)
-                .height(34)
+                .width(theme::RAIL_BUTTON)
+                .height(theme::RAIL_BUTTON)
                 .padding(0)
                 .style(theme::tool_button(on))
                 .on_press(Message::SetTool(tool));
             let tip = container(text(format!("{label}  {key}")).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-            col = col.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Right).gap(8));
+            col = col.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Right).gap(theme::GAP));
         }
-        container(container(col).style(theme::rail)).padding([34, 6]).width(theme::RAIL_W).height(Length::Fill).into()
+        // A pill at the top, level with the editor sheet.
+        container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
     }
 
     fn time(&self) -> Time {
@@ -114,10 +126,82 @@ impl Tangents {
             marquee: self.drag.as_ref().and_then(super::roll::Drag::marquee),
             sounding: self.held_key,
             muted: self.studio.muted(self.studio.synth),
+            focused: self.view.focus == Focus::Notes,
             caches: &self.roll_caches,
         };
         let e: Element<'_, _> = canvas(roll).width(Length::Fill).height(Length::Fill).into();
         e.map(Message::Roll)
+    }
+
+    /// The lane parameter's label: the synth pane's short name with its group, else the
+    /// descriptor's name.
+    fn lane_label(&self, p: &ParamInfo) -> String {
+        match (&self.lane_params, crate::ui::synth_pane::param_label(p.id)) {
+            (LaneParams::Builtin(i), Some((group, label))) if i.id == SYNTH => format!("{group} · {label}"),
+            _ => p.name.trim().to_lowercase(),
+        }
+    }
+
+    fn lane_header(&self) -> Element<'_, Message> {
+        let info = self.lane_info();
+        LaneHeader {
+            open: self.view.lane_open,
+            popup: self.view.popup,
+            param: info.map(|p| (self.lane_label(p), self.automated.iter().any(|a| a == p.id))),
+            has_points: !self.lane_points.is_empty(),
+            focused: self.view.focus == Focus::Lane,
+            choices: (self.view.popup == Some(Popup::LaneParam) && info.is_some()).then(|| self.lane_param_list()),
+        }
+        .view()
+    }
+
+    /// The lane's parameter list: automated ones marked; a filter field for hosted instruments'
+    /// long lists.
+    fn lane_param_list(&self) -> Element<'_, Message> {
+        let all = self.lane_params.all();
+        let labels: Vec<String> = all.iter().map(|p| self.lane_label(p)).collect();
+        let hosted = matches!(self.lane_params, LaneParams::Hosted(..));
+        let shown: Vec<usize> = if hosted {
+            let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            menu::filter_labels(&refs, &self.view.lane_filter).into_iter().filter_map(|l| labels.iter().position(|x| x == l)).take(200).collect()
+        } else {
+            (0..all.len()).collect()
+        };
+        let items = shown
+            .into_iter()
+            .filter_map(|i| {
+                let p = all.get(i)?;
+                let mark = if self.automated.iter().any(|a| a == p.id) { format!("  {}", crate::ui::lane_header::MARK) } else { String::new() };
+                Some(item(format!("{}{mark}", labels.get(i)?), Message::LaneParam(p.id.to_string()), p.id == self.view.lane_param))
+            })
+            .collect();
+        let list = menu::list(items, None, 240.0, 360.0);
+        if hosted { menu::panel(menu::filtered(&self.view.lane_filter, Message::LaneFilter, list)) } else { menu::panel(list) }
+    }
+
+    fn lane(&self) -> Element<'_, Message> {
+        let unavailable = match &self.lane_params {
+            LaneParams::Unavailable(why) => Some(why.as_str()),
+            _ => None,
+        };
+        let param = self.lane_info();
+        let lane = Lane {
+            points: &self.lane_points,
+            selection: &self.view.lane_selection,
+            param: param.map(|p| (p, crate::ui::synth_pane::param_label(p.id).map_or(p.name, |l| l.1))),
+            stored: param.and_then(|p| self.studio.param(p.id)),
+            time: self.time(),
+            head: self.head(),
+            tool: self.view.tool,
+            focused: self.view.focus == Focus::Lane,
+            marquee: self.lane_drag.as_ref().and_then(super::lane::LaneDrag::marquee),
+            dragging: self.lane_drag.as_ref().and_then(super::lane::LaneDrag::dragging),
+            unavailable,
+            muted: self.studio.muted(self.studio.synth),
+            caches: &self.lane_caches,
+        };
+        let e: Element<'_, _> = canvas(lane).width(Length::Fill).height(LANE_H).into();
+        e.map(Message::Lane)
     }
 
     fn drum_header(&self) -> Element<'_, Message> {
@@ -157,7 +241,7 @@ impl Tangents {
             caches: &self.drum_caches,
         };
         let e: Element<'_, _> = canvas(grid).width(Length::Fill).height(drum_ui::height(self.view.drums_collapsed)).into();
-        container(e.map(Message::Drums)).style(theme::drum_area).into()
+        e.map(Message::Drums)
     }
 
     fn pane(&self) -> Element<'_, Message> {
@@ -172,6 +256,9 @@ impl Tangents {
             muted: self.studio.muted(self.studio.synth),
             has_editor: builtin.is_none() && self.player.has_editor(self.studio.synth, INSTRUMENT_SLOT),
             choices: (self.view.popup == Some(Popup::SynthInstrument)).then(|| self.instrument_list(Part::Synth)),
+            automated: &self.automated,
+            lane_param: &self.view.lane_param,
+            head: self.player.position(),
         }
         .view()
     }
@@ -274,6 +361,9 @@ impl Tangents {
             ("⌫", "delete"),
             ("← →", "move by grid (⇧ beat)"),
             ("↑ ↓", "semitone (⇧ octave)"),
+            ("", "lane points: value (⇧ ×10)"),
+            ("click", "keys follow the editor clicked last"),
+            ("⌥ drag", "lane points off the grid"),
             ("⌘ + wheel", "zoom"),
         ];
         let keys = keys.iter().fold(Column::new().spacing(2), |c, (k, what)| {
@@ -291,9 +381,9 @@ impl Tangents {
             container(
                 column![caption("audio"), lines, space().height(4), caption("instruments"), inst, switch, space().height(4), caption("keys"), keys]
                     .spacing(6)
-                    .padding(8),
+                    .padding(4),
             )
-            .width(290),
+            .width(300),
         )
     }
 }

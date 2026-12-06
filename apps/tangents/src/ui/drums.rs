@@ -8,7 +8,7 @@ use crate::model::drums::{DrumMap, OVERVIEW_H, ROW_H, ROWS, body_h, row_at, row_
 use crate::model::viewport::GUTTER;
 use crate::ui::piano_roll::{Layer, label};
 use crate::ui::theme::{self, fade, white};
-use crate::ui::timeline::{self, Head, Time, hline, rounded};
+use crate::ui::timeline::{self, Head, Time, hair_h, rounded};
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry};
 use iced::widget::text::Alignment;
@@ -64,7 +64,7 @@ impl DrumGrid<'_> {
                 if hover.is_some_and(|(r, _)| r == row) {
                     f.fill_rectangle(Point::new(GUTTER, y), Size::new(area.width, ROW_H), white(8));
                 }
-                hline(f, y + ROW_H, GUTTER, size.width, white(8));
+                hair_h(f, y + ROW_H, GUTTER, size.width, theme::GRID_ROW);
             }
             timeline::grid(f, &self.time, 0.0, h, size.width);
         });

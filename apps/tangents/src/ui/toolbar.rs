@@ -55,7 +55,7 @@ impl<'a> Toolbar<'a> {
                 .on_press(Message::TogglePlay),
             menu::icon_button(Icon::Redo, 18.0, self.can_redo.then_some(Message::Redo), false),
         ]
-        .spacing(10)
+        .spacing(theme::ITEM_GAP + 4.0)
         .align_y(Alignment::Center);
         let right = self.right();
         let bar = row![
@@ -64,9 +64,9 @@ impl<'a> Toolbar<'a> {
             container(right).width(Length::Fill).align_right(Length::Fill),
         ]
         .align_y(Alignment::Center)
-        .padding([0, 14])
+        .padding([0.0, theme::PANEL_PAD + 4.0])
         .height(theme::TOOLBAR_H);
-        column![container(bar).style(theme::toolbar), container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE))].into()
+        container(bar).style(theme::panel).into()
     }
 
     fn left(&mut self) -> Element<'a, Message> {
@@ -85,8 +85,8 @@ impl<'a> Toolbar<'a> {
         .style(theme::trigger(open))
         .on_press(Message::Toggle(Popup::Projects));
         let projects = anchored(name, self.projects.take(), Align::Start, Message::Dismiss);
-        row![wordmark, space().width(10), projects, menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false)]
-            .spacing(4)
+        row![wordmark, space().width(theme::GROUP_GAP), projects, menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false)]
+            .spacing(theme::ITEM_GAP / 2.0)
             .align_y(Alignment::Center)
             .into()
     }
@@ -141,7 +141,12 @@ impl<'a> Toolbar<'a> {
             Align::End,
             Message::Dismiss,
         );
-        row![root, mode, sep(), sig, tempo, sep(), grid, sep(), full, gear].spacing(6).align_y(Alignment::Center).into()
+        // Groups (key, metre and tempo, grid, window) set apart by a hairline with room around it.
+        let group = |items: Vec<Element<'a, Message>>| Row::from_vec(items).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
+        row![group(vec![root.into(), mode.into()]), sep(), group(vec![sig.into(), tempo.into()]), sep(), grid, sep(), group(vec![full, gear.into()])]
+            .spacing(theme::GROUP_GAP / 2.0 + 2.0)
+            .align_y(Alignment::Center)
+            .into()
     }
 
     fn roots(&self) -> Element<'a, Message> {

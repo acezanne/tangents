@@ -248,7 +248,7 @@ fn family(name: &str, keep_digits: bool) -> String {
 
 /// Hosts expose a parameter per MIDI controller (`MIDI CC 74`, `CC 1 [Mod Wheel]`, pitch bend,
 /// aftertouch) so plugins can be automated through them; they are not the instrument's own.
-fn is_midi_proxy(name: &str) -> bool {
+pub(crate) fn is_midi_proxy(name: &str) -> bool {
     let n = family(name, true);
     n.starts_with("midi cc")
         || n.starts_with("cc ")

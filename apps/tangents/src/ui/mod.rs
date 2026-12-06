@@ -6,6 +6,8 @@ pub mod drum_header;
 pub mod drums;
 pub mod icons;
 pub mod knob;
+pub mod lane;
+pub mod lane_header;
 pub mod menu;
 pub mod piano_roll;
 pub mod popover;

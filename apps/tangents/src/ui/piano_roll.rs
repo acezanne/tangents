@@ -11,7 +11,7 @@ use crate::model::notes::{self, NoteKey, PITCH_MAX, PITCH_MIN, RULER_H, RollView
 use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::Tool;
 use crate::ui::theme::{self, fade, white};
-use crate::ui::timeline::{self, Head, Time, hline, rounded, vline};
+use crate::ui::timeline::{self, Head, Time, hair_h, hline, rounded, vline};
 use iced::alignment::Vertical;
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Cache, Event, Frame, Geometry, Path, Stroke, Text};
@@ -93,6 +93,9 @@ pub struct PianoRoll<'a> {
     pub sounding: Option<u8>,
     /// Notes drawn faded (the track is muted).
     pub muted: bool,
+    /// The keyboard acts on the notes (else on the automation lane): selected notes get their
+    /// white edge only then.
+    pub focused: bool,
     pub caches: &'a Caches,
 }
 
@@ -161,7 +164,8 @@ impl PianoRoll<'_> {
         u8::try_from(bottom).unwrap_or(PITCH_MIN)..=u8::try_from(top).unwrap_or(PITCH_MAX)
     }
 
-    /// Lanes (root, in scale), row lines, the time grid.
+    /// The graph paper: pitch rows in the scale faintly tinted (the root's a little more), row
+    /// lines with brighter octave (C) boundaries, then the time lines over them.
     fn draw_lanes(&self, f: &mut Frame, size: Size) {
         let v = &self.view;
         let area = timeline::body(size.width, RULER_H, size.height);
@@ -179,7 +183,7 @@ impl PianoRoll<'_> {
                 if let Some(c) = lane {
                     f.fill_rectangle(Point::new(GUTTER, y), Size::new(area.width, v.row_h), c);
                 }
-                hline(f, y + v.row_h, GUTTER, size.width, white(if pc == 0 { 16 } else { 5 }));
+                hair_h(f, y + v.row_h, GUTTER, size.width, if pc == 0 { theme::GRID_OCTAVE } else { theme::GRID_ROW });
             }
         });
         // The time grid draws in the canvas' own coordinates; clip it the same way.
@@ -200,7 +204,7 @@ impl PianoRoll<'_> {
                     continue;
                 }
                 let selected = sel.iter().position(|s| s == n).map(|i| sel.swap_remove(i)).is_some();
-                note(f, r, selected, false, alpha);
+                note(f, r, selected, false, alpha, self.focused);
             }
         });
     }
@@ -273,7 +277,7 @@ impl PianoRoll<'_> {
         if let Hover::Note(n, _) = hover {
             let area = timeline::body(size.width, RULER_H, size.height);
             f.with_clip(area, |f| {
-                note(f, self.view.note_rect(&n), self.selection.contains(&n), true, if self.muted { 0.5 } else { 1.0 });
+                note(f, self.view.note_rect(&n), self.selection.contains(&n), true, if self.muted { 0.5 } else { 1.0 }, self.focused);
             });
         }
         if let Some(r) = self.marquee {
@@ -293,7 +297,7 @@ impl PianoRoll<'_> {
 }
 
 /// One note: a soft violet pill; selected ones brighter with a white edge.
-fn note(f: &mut Frame, r: Rectangle, selected: bool, hovered: bool, alpha: f32) {
+fn note(f: &mut Frame, r: Rectangle, selected: bool, hovered: bool, alpha: f32, focused: bool) {
     let x = r.x + 0.5;
     let y = r.y + 1.5;
     let w = (r.width - 1.0).max(3.0);
@@ -304,7 +308,7 @@ fn note(f: &mut Frame, r: Rectangle, selected: bool, hovered: bool, alpha: f32) 
     if selected || hovered {
         rounded(f, rr, radius, fade(Color::WHITE, alpha * if selected { 0.38 } else { 0.18 }));
     }
-    if selected {
+    if selected && focused {
         let edge = Path::rounded_rectangle(Point::new(x + 0.5, y + 0.5), Size::new(w - 1.0, h - 1.0), radius.into());
         f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, alpha)));
     }
@@ -407,7 +411,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
         });
         let notes_key = hash_of(|h| {
             view_key(h);
-            (self.notes, self.selection, self.muted).hash(h);
+            (self.notes, self.selection, self.muted, self.focused).hash(h);
         });
         let hovered_key = match state.hover {
             Hover::Key(p) => Some(p),

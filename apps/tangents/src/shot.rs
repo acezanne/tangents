@@ -27,6 +27,11 @@ pub enum Scene {
     Menu,
     /// The drum instrument list open.
     DrumMenu,
+    /// The populated project with automation on the synth's cutoff (and resonance), the lane
+    /// showing the cutoff with a point selected and the keyboard on the lane.
+    Automation,
+    /// The same with the lane folded to its header.
+    AutomationCollapsed,
     /// The project list open with its name field focused, held for a few seconds so keys can be
     /// typed into the window from outside (checks that text fields take typing).
     Typing,
@@ -42,6 +47,8 @@ impl Scene {
             "collapsed" => Scene::Collapsed,
             "menu" => Scene::Menu,
             "drum-menu" => Scene::DrumMenu,
+            "automation" => Scene::Automation,
+            "automation-collapsed" => Scene::AutomationCollapsed,
             "typing" => Scene::Typing,
             _ => return None,
         })

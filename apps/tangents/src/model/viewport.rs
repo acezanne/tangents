@@ -61,6 +61,15 @@ impl Viewport {
         Viewport { scroll_x: self.scroll_x.clamp(0.0, self.max_scroll(total_ticks, view_w)), ..self }
     }
 
+    /// At most the default zoom, less if needed for the whole arrangement and the tail after it
+    /// (the "+ bar" control) to fit in `view_w`; scrolled to the start.
+    pub fn fitting(self, total_ticks: i64, ticks_per_beat: i64, view_w: f32) -> Viewport {
+        let beats = total_ticks as f32 / ticks_per_beat.max(1) as f32;
+        let room = view_w - GUTTER - TAIL - 8.0;
+        let ppb = if beats > 0.0 { (room / beats).min(Viewport::default().px_per_beat) } else { self.px_per_beat };
+        Viewport { px_per_beat: ppb.clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT), scroll_x: 0.0 }
+    }
+
     /// Scrolls by `dx` pixels.
     pub fn scrolled(self, dx: f32, total_ticks: i64, view_w: f32) -> Viewport {
         Viewport { scroll_x: self.scroll_x + dx, ..self }.clamped(total_ticks, view_w)
@@ -104,6 +113,16 @@ impl Viewport {
 mod tests {
     use super::{GUTTER, MAX_PX_PER_BEAT, Viewport};
     use soundcraft_time::TICKS_PER_QUARTER as Q;
+
+    #[test]
+    fn fitting_shows_the_whole_arrangement_and_its_tail() {
+        // Two 4/4 bars at 960 ticks a beat in an 840-point sheet.
+        let v = Viewport::default().fitting(8 * 960, 960, 840.0);
+        assert!(v.x_of(8 * 960) + super::TAIL <= 840.0);
+        assert!(v.px_per_beat > 80.0);
+        // A wide window keeps the default zoom.
+        assert_eq!(Viewport::default().fitting(8 * 960, 960, 4000.0).px_per_beat, Viewport::default().px_per_beat);
+    }
 
     #[test]
     fn x_and_ticks_are_inverse() {

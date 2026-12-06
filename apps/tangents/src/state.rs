@@ -27,6 +27,16 @@ pub enum Popup {
     Grid,
     SynthInstrument,
     DrumInstrument,
+    /// The automation lane's parameter list.
+    LaneParam,
+}
+
+/// Which editor the keyboard's edits (delete, arrows, select all) act on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Focus {
+    #[default]
+    Notes,
+    Lane,
 }
 
 #[derive(Debug, Clone)]
@@ -46,8 +56,17 @@ pub struct View {
     pub popup: Option<Popup>,
     /// Centre the piano roll on the notes at the next resize (a new or loaded project).
     pub needs_centre: bool,
+    /// Zoom so the whole arrangement and its "+ bar" control fit, at the first layout.
+    pub needs_fit: bool,
     pub mode_filter: String,
     pub grid: Grid,
+    /// The automation lane: open (or folded to its header), the parameter it shows, its selected
+    /// points (by position in samples), the filter of its parameter list.
+    pub lane_open: bool,
+    pub lane_param: String,
+    pub lane_selection: Vec<i64>,
+    pub lane_filter: String,
+    pub focus: Focus,
 }
 
 impl Default for View {
@@ -63,8 +82,14 @@ impl Default for View {
             synth_open: true,
             popup: None,
             needs_centre: true,
+            needs_fit: true,
             mode_filter: String::new(),
             grid: Grid::default(),
+            lane_open: true,
+            lane_param: String::from("cutoff"),
+            lane_selection: Vec::new(),
+            lane_filter: String::new(),
+            focus: Focus::Notes,
         }
     }
 }
@@ -79,6 +104,9 @@ impl View {
         self.popup = if self.popup == Some(p) { None } else { Some(p) };
         if self.popup == Some(Popup::Mode) {
             self.mode_filter.clear();
+        }
+        if self.popup == Some(Popup::LaneParam) {
+            self.lane_filter.clear();
         }
     }
 }

@@ -1,5 +1,6 @@
 //! A compact rotary knob for one instrument parameter: drag up/down to turn (shift for fine),
-//! scroll to step, double-click to reset. It works in normalised 0..1 travel (so log parameters
+//! scroll to step, double-click to reset; a click on its label shows the parameter in the
+//! automation lane, and a small dot marks a parameter that has automation. It works in normalised 0..1 travel (so log parameters
 //! feel even); the app maps that through the parameter's descriptor.
 
 use crate::ui::piano_roll::label;
@@ -36,6 +37,8 @@ pub enum KnobInput {
         dir: i8,
         fine: bool,
     },
+    /// The label was clicked: show the parameter in the automation lane.
+    Lane,
 }
 
 /// A knob event for parameter `id`.
@@ -62,6 +65,9 @@ pub struct Knob {
     pub value: f32,
     pub origin: f32,
     pub readout: String,
+    /// The parameter has automation (its value follows the lane), and it is the lane's.
+    pub automated: bool,
+    pub in_lane: bool,
 }
 
 #[derive(Default)]
@@ -105,6 +111,11 @@ impl canvas::Program<KnobEvent> for Knob {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.shift = m.shift();
                 None
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if cursor.is_over(Rectangle { y: bounds.y + DIAL, height: HEIGHT - DIAL, ..bounds }) =>
+            {
+                publish(KnobInput::Lane)
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if cursor.is_over(dial) => {
                 let now = Instant::now();
@@ -165,8 +176,19 @@ impl canvas::Program<KnobEvent> for Knob {
             f.stroke(&arc(c, R, a0, a1), round(2.5, theme::ACCENT));
         }
         f.stroke(&Path::line(ray(c, 3.0, a1), ray(c, R - 5.0, a1)), round(1.5, theme::TEXT));
-        let (text, color) = if hot { (self.readout.as_str(), theme::TEXT) } else { (self.label.as_str(), theme::TEXT_DIM) };
+        let color = if hot {
+            theme::TEXT
+        } else if self.in_lane {
+            theme::ACCENT
+        } else {
+            theme::TEXT_DIM
+        };
+        let text = if hot { self.readout.as_str() } else { self.label.as_str() };
         label(&mut f, text, Point::new(WIDTH / 2.0, DIAL + 3.0 + 7.0), theme::CAPTION, color, Alignment::Center);
+        if self.automated {
+            // Automated: a small accent dot at the dial's shoulder.
+            f.fill(&Path::circle(Point::new(c.x + R + 3.0, c.y - R + 1.0), 2.2), theme::ACCENT);
+        }
         vec![f.into_geometry()]
     }
 

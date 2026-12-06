@@ -23,7 +23,7 @@ pub fn item(label: impl Into<String>, on: Message, selected: bool) -> Item {
 
 /// A frosted popover panel around `content`.
 pub fn panel<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    container(content).padding(6).style(theme::popover).into()
+    container(content).padding(theme::POPOVER_PAD).style(theme::popover).into()
 }
 
 /// A small dim caption.

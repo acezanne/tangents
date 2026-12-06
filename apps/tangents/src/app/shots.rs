@@ -30,8 +30,32 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
         }
         Scene::DrumMenu => app.view.popup = Some(Popup::DrumInstrument),
         Scene::Typing => app.view.popup = Some(Popup::Projects),
+        Scene::Automation | Scene::AutomationCollapsed => automate(app, plan.scene == Scene::AutomationCollapsed),
         _ => {}
     }
+}
+
+/// A cutoff sweep over the two bars and a resonance swell, the lane on the cutoff.
+fn automate(app: &mut Tangents, folded: bool) {
+    let bar = app.studio.ticks_per_bar();
+    let q = bar / 4;
+    let r = app.studio.action("automation", |s, k| {
+        for (t, v) in [(0, 320.0), (2 * q, 1400.0), (bar, 5200.0), (bar + 2 * q, 900.0), (2 * bar - q, 7800.0)] {
+            s.add_point(k, "cutoff", t, v)?;
+        }
+        for (t, v) in [(0, 20.0), (2 * bar, 70.0)] {
+            s.add_point(k, "resonance", t, v)?;
+        }
+        Ok(())
+    });
+    app.report(r);
+    app.sync();
+    app.show_in_lane("cutoff");
+    app.view.lane_selection = app.lane_points.get(2).map(|p| vec![p.at]).unwrap_or_default();
+    app.view.focus = if folded { crate::state::Focus::Notes } else { crate::state::Focus::Lane };
+    app.view.selection.clear();
+    app.view.lane_open = !folded;
+    app.player.locate(app.studio.samples_at(bar + q));
 }
 
 /// The screenshot clock, run from the upkeep tick.

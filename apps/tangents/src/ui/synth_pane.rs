@@ -38,6 +38,19 @@ pub struct Pane<'a> {
     pub muted: bool,
     pub has_editor: bool,
     pub choices: Option<Element<'a, Message>>,
+    /// Parameters with automation (their knobs show the value at `head`, in samples) and the
+    /// one the lane shows.
+    pub automated: &'a [String],
+    pub lane_param: &'a str,
+    pub head: i64,
+}
+
+/// The group and short knob label of a subtractive-synth parameter.
+pub fn param_label(id: &str) -> Option<(&'static str, &'static str)> {
+    GROUPS
+        .iter()
+        .find_map(|(g, ks)| ks.iter().find(|k| k.0 == id).map(|k| (*g, k.1)))
+        .or_else(|| WAVES.iter().find(|w| w.0 == id).map(|w| ("oscillators", w.1)))
 }
 
 /// A value as the knob shows it, lowercase and short.
@@ -62,17 +75,18 @@ impl<'a> Pane<'a> {
                 .padding(0)
                 .style(theme::icon_button(false))
                 .on_press(Message::ToggleSynthPane);
-            return container(handle).width(theme::PANE_HANDLE_W).height(Length::Fill).style(theme::pane(false)).into();
+            return container(handle).width(theme::PANE_HANDLE_W).height(Length::Fill).style(theme::panel).into();
         }
         let header = self.header();
         let body: Element<'a, Message> = match self.builtin {
             Some(info) => scrollable(self.knobs(info)).style(theme::scroller).height(Length::Fill).into(),
             None => self.hosted(),
         };
-        let edge = container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::LINE));
-        row![edge, container(column![header, body].spacing(12)).padding([14, 16]).width(Length::Fill).height(Length::Fill)]
+        container(column![header, body].spacing(theme::CARD_GAP + 4.0))
+            .padding(iced::Padding { right: theme::PANEL_PAD - 6.0, ..iced::Padding::new(theme::PANEL_PAD) })
             .width(theme::PANE_W)
             .height(Length::Fill)
+            .style(theme::panel)
             .into()
     }
 
@@ -118,9 +132,10 @@ impl<'a> Pane<'a> {
     }
 
     fn knobs(&self, info: &'static PluginInfo) -> Element<'a, Message> {
-        let mut col = Column::new().spacing(10).padding(iced::Padding { bottom: 12.0, ..iced::Padding::ZERO });
+        // Room on the right for the scrollbar, so it never covers a card.
+        let mut col = Column::new().spacing(theme::CARD_GAP).padding(iced::Padding { bottom: 4.0, right: 10.0, ..iced::Padding::ZERO });
         for (title, knobs) in GROUPS {
-            let mut card = Column::new().spacing(8);
+            let mut card = Column::new().spacing(theme::ITEM_GAP + 2.0);
             card = card.push(caption(title));
             if title == "oscillators" {
                 for (id, label) in WAVES {
@@ -132,13 +147,23 @@ impl<'a> Pane<'a> {
             let mut r = Row::new().spacing(0);
             for (id, label) in knobs {
                 let Some(p) = info.param(id) else { continue };
-                let v = self.studio.param(id).unwrap_or(p.default);
+                let automated = self.automated.iter().any(|a| a == id);
+                // An automated knob shows what sounds at the playhead (it follows playback).
+                let v = if automated { self.studio.sounding(self.studio.synth, id, self.head) } else { self.studio.param(id) }.unwrap_or(p.default);
                 let origin = if p.min < 0.0 && p.max > 0.0 { p.to_normalized(0.0) } else { 0.0 };
-                let k = Knob { id: p.id, label: (*label).to_string(), value: p.to_normalized(v), origin, readout: readout(p, v) };
+                let k = Knob {
+                    id: p.id,
+                    label: (*label).to_string(),
+                    value: p.to_normalized(v),
+                    origin,
+                    readout: readout(p, v),
+                    automated,
+                    in_lane: self.lane_param == *id,
+                };
                 r = r.push(knob::view(k).map(Message::Knob));
             }
             card = card.push(r);
-            col = col.push(container(card).padding([10, 10]).width(Length::Fill).style(theme::card));
+            col = col.push(container(card).padding(theme::CARD_PAD).width(Length::Fill).style(theme::card));
         }
         col.into()
     }

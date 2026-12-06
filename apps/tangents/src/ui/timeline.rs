@@ -1,9 +1,10 @@
-//! Drawing shared by the time-based editors (piano roll, drum grid): the step/beat/bar lines, the
-//! shade after the arrangement's end, the playhead and the gutter's background. All on the shared
-//! [`Viewport`], so the editors line up to the pixel.
+//! Drawing shared by the time-based editors (piano roll, automation lane, drum grid): the
+//! graph-paper lines (grid steps, beats, bars), the shade after the arrangement's end, the
+//! playhead and the gutter's background. All on the shared [`Viewport`], so the editors line up
+//! to the pixel and read as one sheet.
 
 use crate::model::viewport::{GUTTER, Viewport};
-use crate::ui::theme::{self, white};
+use crate::ui::theme;
 use iced::widget::canvas::{Frame, Path};
 use iced::{Color, Point, Rectangle, Size};
 use std::hash::{Hash, Hasher};
@@ -36,14 +37,31 @@ pub fn hline(f: &mut Frame, y: f32, x0: f32, x1: f32, color: Color) {
     f.fill_rectangle(Point::new(x0, y.round()), Size::new(x1 - x0, 1.0), color);
 }
 
-/// Faint step lines, stronger beat lines, strong bar lines, from the gutter to the end.
+/// `v` on the half-point grid, where a [`theme::HAIR`] line covers exactly one pixel of a 2×
+/// screen.
+fn half(v: f32) -> f32 {
+    (v * 2.0).round() / 2.0
+}
+
+/// A graph-paper line: vertical, [`theme::HAIR`] wide.
+pub fn hair_v(f: &mut Frame, x: f32, y0: f32, y1: f32, color: Color) {
+    f.fill_rectangle(Point::new(half(x), y0), Size::new(theme::HAIR, y1 - y0), color);
+}
+
+/// A graph-paper line: horizontal, [`theme::HAIR`] wide.
+pub fn hair_h(f: &mut Frame, y: f32, x0: f32, x1: f32, color: Color) {
+    f.fill_rectangle(Point::new(x0, half(y)), Size::new(x1 - x0, theme::HAIR), color);
+}
+
+/// The time lines of the graph paper, by rank: grid steps barely there, beats, bars brightest;
+/// from the gutter to the end. Each line is drawn once, at its highest rank.
 pub fn grid(f: &mut Frame, t: &Time, y0: f32, y1: f32, width: f32) {
     let vp = &t.vp;
     if vp.width_of(t.step) >= 6.0 {
         for i in vp.visible_lines(t.step, GUTTER, width, t.total) {
             let at = i * t.step;
             if at % t.beat != 0 {
-                vline(f, vp.x_of(at), y0, y1, white(8));
+                hair_v(f, vp.x_of(at), y0, y1, theme::GRID_STEP);
             }
         }
     }
@@ -51,12 +69,12 @@ pub fn grid(f: &mut Frame, t: &Time, y0: f32, y1: f32, width: f32) {
         for i in vp.visible_lines(t.beat, GUTTER, width, t.total) {
             let at = i * t.beat;
             if at % t.bar != 0 {
-                vline(f, vp.x_of(at), y0, y1, white(17));
+                hair_v(f, vp.x_of(at), y0, y1, theme::GRID_BEAT);
             }
         }
     }
     for i in vp.visible_lines(t.bar, GUTTER, width, t.total) {
-        vline(f, vp.x_of(i * t.bar), y0, y1, white(38));
+        hair_v(f, vp.x_of(i * t.bar), y0, y1, theme::GRID_BAR);
     }
 }
 
@@ -101,7 +119,7 @@ pub fn playhead(f: &mut Frame, t: &Time, head: Head, (y0, y1): (f32, f32), width
 /// The gutter's background and its hairline edge.
 pub fn gutter(f: &mut Frame, y0: f32, y1: f32) {
     f.fill_rectangle(Point::new(0.0, y0), Size::new(GUTTER, y1 - y0), theme::GUTTER_BG);
-    vline(f, GUTTER - 1.0, y0, y1, theme::LINE);
+    hair_v(f, GUTTER - theme::HAIR, y0, y1, theme::GRID_BAR);
 }
 
 /// The area right of the gutter.

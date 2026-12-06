@@ -3,7 +3,7 @@
 use super::{KnobTurn, Message, Part, Projects, Tangents, fmt_bpm};
 use crate::model::notes::{self, NoteKey};
 use crate::model::project::{self, ProjectFile};
-use crate::state::Popup;
+use crate::state::{Focus, Popup};
 use crate::studio::{SYNTH, Studio};
 use crate::ui::knob::{self, KnobEvent, KnobInput};
 use crate::ui::menu::FILTER_ID;
@@ -38,10 +38,26 @@ impl Tangents {
             Message::Undo | Message::Redo => self.history(matches!(message, Message::Redo)),
             Message::Escape => {
                 if self.view.popup.take().is_none() {
-                    self.view.selection.clear();
+                    match self.view.focus {
+                        Focus::Lane => self.view.lane_selection.clear(),
+                        Focus::Notes => self.view.selection.clear(),
+                    }
                 }
             }
+            Message::SelectAll if self.view.focus == Focus::Lane => self.view.lane_selection = self.lane_points.iter().map(|p| p.at).collect(),
             Message::SelectAll => self.view.selection = self.notes.clone(),
+            Message::DeleteSelection if self.view.focus == Focus::Lane => self.delete_lane_selection(),
+            Message::Nudge(n) if self.view.focus == Focus::Lane => self.nudge_lane(n),
+            Message::ToggleLane => {
+                self.view.lane_open = !self.view.lane_open;
+                // A folded lane's points are out of sight: the keys go back to the notes.
+                if !self.view.lane_open {
+                    self.view.focus = Focus::Notes;
+                }
+            }
+            Message::LaneParam(id) => self.show_in_lane(&id),
+            Message::LaneFilter(f) => self.view.lane_filter = f,
+            Message::ClearLane => self.clear_lane(),
             Message::DeleteSelection => {
                 let sel = notes::resolve(&self.view.selection, &self.notes);
                 if !sel.is_empty() {
@@ -152,7 +168,9 @@ impl Tangents {
         if p == Popup::Projects {
             self.name_text = self.projects.meta.name.clone();
         }
-        if self.view.popup == Some(Popup::Mode) {
+        if self.view.popup == Some(Popup::Mode)
+            || (self.view.popup == Some(Popup::LaneParam) && matches!(self.lane_params, super::lane::LaneParams::Hosted(..)))
+        {
             return operation::focus(FILTER_ID);
         }
         Task::none()
@@ -223,8 +241,78 @@ impl Tangents {
     }
 
     /// A knob: drags and wheel steps through the parameter's normalised travel.
+    /// Where an automated knob writes: the playhead while playing, else the playhead snapped to
+    /// the grid.
+    fn write_at(&self) -> i64 {
+        let pos = self.player.position();
+        if self.player.is_playing() {
+            return pos;
+        }
+        let t = crate::model::grid::snap_round(self.studio.ticks_at(pos), self.view.grid.ticks().max(1)).clamp(0, self.studio.total_ticks());
+        self.studio.samples_at(t)
+    }
+
+    /// A knob: drags and wheel steps through the parameter's normalised travel. On a parameter
+    /// with automation the lane wins over the stored value (as the engine plays it), so the knob
+    /// writes lane points at the playhead instead (replacing what it passes while playing), and
+    /// shows that parameter in the lane. One turn is one undo step either way.
     pub(super) fn knob(&mut self, KnobEvent { id, input }: KnobEvent) {
+        if input == KnobInput::Lane {
+            self.show_in_lane(id);
+            return;
+        }
         let Some(info) = soundcraft_dsp::plugin_info(SYNTH).and_then(|p| p.param(id)) else { return };
+        let writes = self.automated.iter().any(|a| a == id);
+        if writes {
+            if self.view.lane_param != id {
+                self.show_in_lane(id);
+            }
+            self.view.lane_open = true;
+            let current = self.studio.sounding(self.studio.synth, id, self.player.position()).unwrap_or(info.default);
+            let write = |app: &mut Tangents, key: &str, v: f32, from: Option<i64>| -> Option<i64> {
+                let at = app.write_at();
+                let r = app.studio.write_point(key, id, at, v, from).map(drop);
+                let ok = r.is_ok();
+                app.report(r);
+                ok.then_some(at)
+            };
+            match input {
+                KnobInput::Begin => {
+                    let key = self.studio.gesture("knob-write");
+                    self.knob = Some(KnobTurn { n: info.to_normalized(current), key, last: None });
+                }
+                KnobInput::Drag { dy, fine } => {
+                    let Some(t) = &mut self.knob else { return };
+                    t.n = knob::dragged(t.n, dy, fine);
+                    let (n, key, last) = (t.n, t.key.clone(), t.last);
+                    let from = if self.player.is_playing() { last } else { None };
+                    let at = write(self, &key, info.from_normalized(n), from);
+                    if let Some(t) = &mut self.knob {
+                        t.last = at.or(t.last);
+                    }
+                }
+                KnobInput::End => {
+                    if self.knob.take().is_some() {
+                        self.studio.end_gesture();
+                    }
+                }
+                KnobInput::Reset | KnobInput::Step { .. } => {
+                    self.knob = None;
+                    self.studio.end_gesture();
+                    let v = match input {
+                        KnobInput::Step { dir, fine } => {
+                            info.from_normalized(info.to_normalized(current) + f32::from(dir) * if fine { 0.002 } else { 0.02 })
+                        }
+                        _ => info.default,
+                    };
+                    let key = self.studio.gesture("knob-write");
+                    let _ = write(self, &key, v, None);
+                    self.studio.end_gesture();
+                }
+                KnobInput::Lane => {}
+            }
+            return;
+        }
         let current = self.studio.param(id).unwrap_or(info.default);
         let set = |app: &mut Tangents, key: &str, n: f32| {
             let v = info.from_normalized(n);
@@ -234,7 +322,7 @@ impl Tangents {
         match input {
             KnobInput::Begin => {
                 let key = self.studio.gesture("knob");
-                self.knob = Some(KnobTurn { n: info.to_normalized(current), key });
+                self.knob = Some(KnobTurn { n: info.to_normalized(current), key, last: None });
             }
             KnobInput::Drag { dy, fine } => {
                 let Some(t) = &mut self.knob else { return };
@@ -259,6 +347,7 @@ impl Tangents {
                 let r = self.studio.action("knob", |s, k| s.set_param(k, id, info.from_normalized(n)));
                 self.report(r);
             }
+            KnobInput::Lane => {}
         }
     }
 
@@ -284,12 +373,19 @@ impl Tangents {
             tool: self.view.tool,
             drums_collapsed: self.view.drums_collapsed,
             synth_open: self.view.synth_open,
+            lane_open: self.view.lane_open,
             roll_size: self.view.roll_size,
             ..crate::state::View::default()
         };
         (self.drag, self.paint, self.knob, self.tempo_key, self.delete_armed) = (None, None, None, None, None);
+        self.lane_drag = None;
+        self.refresh_lane();
         self.notes = self.studio.notes();
         self.hits = self.studio.drum_hits();
+        if self.view.roll_size.width > 0.0 {
+            // Laid out already: fit and centre the opened arrangement now, as the first layout does.
+            let _ = self.update(Message::Roll(crate::ui::piano_roll::RollInput::Resized(self.view.roll_size)));
+        }
         self.tempo_text = fmt_bpm(self.studio.bpm());
         self.name_text = self.projects.meta.name.clone();
         self.last_rev = self.studio.engine.revision;

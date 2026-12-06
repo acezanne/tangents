@@ -11,6 +11,7 @@
 //! Undo: every user action is one undo step. An action of several commands runs them as one
 //! merged gesture under a fresh key ([`Studio::gesture`]); a drag keeps its key until release.
 
+use crate::model::automation::LanePoint;
 use crate::model::drums::{self, DRUM_SYNTH, DrumMap};
 use crate::model::notes::NoteKey;
 use crate::model::scales;
@@ -376,14 +377,40 @@ impl Studio {
             self.edit_in(key, self.synth_clip, &cut)?;
             let hits: Vec<NoteKey> = self.raw(self.drum_clip).into_iter().map(|r| r.key).filter(|k| k.start >= end).collect();
             self.delete_in(key, self.drum_clip, &hits)?;
+            // Automation points past the new end go too (the last one inside holds).
+            let from = self.samples_at(end) + 1;
+            for t in [self.synth, self.drums] {
+                for param in self.automated(t) {
+                    if self.lane_points(t, &param).iter().any(|p| p.at >= from) {
+                        let p = json!({"track": t.0, "param": lane_id(&param), "start": from, "end": i64::MAX / 2});
+                        self.merged(key, "automation.clear", &p)?;
+                    }
+                }
+            }
         }
         self.fit_clips(key, end)
     }
 
-    /// Tempo at the start; the clips are kept the same number of bars long.
+    /// Tempo at the start; the clips are kept the same number of bars long, and automation
+    /// points (kept in samples by the engine) stay on their beats.
     pub fn set_tempo(&mut self, key: &str, bpm: f64) -> Res<()> {
         let ticks = self.total_ticks();
+        let lanes: Vec<(TrackId, String, Vec<LanePoint>)> = [self.synth, self.drums]
+            .into_iter()
+            .flat_map(|t| self.automated(t).into_iter().map(move |p| (t, p)))
+            .map(|(t, p)| {
+                let pts = self.lane_points(t, &p);
+                (t, p, pts)
+            })
+            .collect();
         self.merged(key, "event.tempo", &json!({"bpm": bpm, "at": 0}))?;
+        for (t, param, pts) in lanes {
+            self.clear_lane_of(key, t, &param)?;
+            for p in pts {
+                let at = self.samples_at(p.ticks);
+                self.merged(key, "automation.set_point", &json!({"track": t.0, "param": lane_id(&param), "at": at, "value": p.value}))?;
+            }
+        }
         self.fit_clips(key, ticks)
     }
 
@@ -452,6 +479,94 @@ impl Studio {
         run(&mut self.engine, "edit.redo", &json!({})).map(drop)
     }
 
+    // ---- automation -------------------------------------------------------------------------
+
+    /// The points of the lane on instrument parameter `param` of `track`, in time order.
+    pub fn lane_points(&self, track: TrackId, param: &str) -> Vec<LanePoint> {
+        let Some(tr) = self.engine.session().track(track) else { return Vec::new() };
+        let Some(lane) = tr.lane(&soundcraft_mix::instrument_param(param)) else { return Vec::new() };
+        lane.points.iter().map(|p| LanePoint { at: p.at, ticks: self.ticks_at(p.at), value: p.value }).collect()
+    }
+
+    /// The instrument parameters of `track` that have automation (a lane with points).
+    pub fn automated(&self, track: TrackId) -> Vec<String> {
+        let Some(tr) = self.engine.session().track(track) else { return Vec::new() };
+        let mut out: Vec<String> = tr
+            .automation
+            .iter()
+            .filter(|l| !l.points.is_empty())
+            .filter_map(|l| soundcraft_mix::instrument_lane_param(&l.param).map(str::to_string))
+            .collect();
+        out.dedup();
+        out
+    }
+
+    /// What instrument parameter `param` of `track` sounds like at `at` (samples): its lane's
+    /// value there, else the stored value, else the descriptor's default.
+    pub fn sounding(&self, track: TrackId, param: &str, at: i64) -> Option<f32> {
+        let tr = self.engine.session().track(track)?;
+        soundcraft_mix::instrument_value(tr, param, at).or_else(|| self.param_of(track, param))
+    }
+
+    /// Moves points: each `(old, new)` pair; `new.ticks` is where it goes. Removed first, then
+    /// written, so points shifted onto each other's old places stay.
+    /// Returns where they are now (samples), in order.
+    pub fn move_points(&mut self, key: &str, param: &str, changes: &[(LanePoint, LanePoint)]) -> Res<Vec<i64>> {
+        let t = self.synth;
+        let ats: Vec<i64> = changes.iter().map(|(o, _)| o.at).collect();
+        self.delete_points_of(key, t, param, &ats)?;
+        let mut out = Vec::with_capacity(changes.len());
+        for (o, n) in changes {
+            let at = if n.ticks == o.ticks { o.at } else { self.samples_at(n.ticks) };
+            self.write_point_of(key, t, param, at, n.value, None)?;
+            out.push(at);
+        }
+        Ok(out)
+    }
+
+    /// Adds (or replaces) the point at `ticks`; returns its position in samples.
+    pub fn add_point(&mut self, key: &str, param: &str, ticks: i64, value: f32) -> Res<i64> {
+        let at = self.samples_at(ticks);
+        self.write_point_of(key, self.synth, param, at, value, None)?;
+        Ok(at)
+    }
+
+    /// Writes a point at `at` samples (a knob turned on an automated parameter). With `from` (the
+    /// previous point of the same pass, while playing), the points between are replaced.
+    pub fn write_point(&mut self, key: &str, param: &str, at: i64, value: f32, from: Option<i64>) -> Res<f32> {
+        self.write_point_of(key, self.synth, param, at, value, from)
+    }
+
+    fn write_point_of(&mut self, key: &str, t: TrackId, param: &str, at: i64, value: f32, from: Option<i64>) -> Res<f32> {
+        let mut p = json!({"track": t.0, "param": lane_id(param), "at": at.max(0), "value": value});
+        if let Some(from) = from.filter(|f| *f < at) {
+            p["from"] = json!(from);
+        }
+        let r = self.merged(key, "automation.set_point", &p)?;
+        Ok(r["value"].as_f64().unwrap_or(f64::from(value)) as f32)
+    }
+
+    pub fn delete_points(&mut self, key: &str, param: &str, ats: &[i64]) -> Res<()> {
+        self.delete_points_of(key, self.synth, param, ats)
+    }
+
+    fn delete_points_of(&mut self, key: &str, t: TrackId, param: &str, ats: &[i64]) -> Res<()> {
+        for at in ats {
+            self.merged(key, "automation.clear", &json!({"track": t.0, "param": lane_id(param), "start": at, "end": at + 1}))?;
+        }
+        Ok(())
+    }
+
+    /// Removes every point of the synth's lane on `param`.
+    pub fn clear_lane(&mut self, key: &str, param: &str) -> Res<()> {
+        self.clear_lane_of(key, self.synth, param)
+    }
+
+    fn clear_lane_of(&mut self, key: &str, t: TrackId, param: &str) -> Res<()> {
+        // An explicit range: without one the engine would clear only its edit selection.
+        self.merged(key, "automation.clear", &json!({"track": t.0, "param": lane_id(param), "start": 0, "end": i64::MAX / 2})).map(drop)
+    }
+
     // ---- plugins ----------------------------------------------------------------------------
 
     /// Hosted instrument plugins (VST3 and CLAP), by name.
@@ -518,6 +633,11 @@ impl Studio {
         let v = run(&mut self.engine, "file.bounce_mix", &json!({"path": path, "start": start, "end": end}))?;
         Ok(v["peak_db"].as_f64().unwrap_or(f64::NEG_INFINITY))
     }
+}
+
+/// The automation commands' name for the lane on instrument parameter `param`.
+fn lane_id(param: &str) -> String {
+    format!("instrument:{param}")
 }
 
 fn log_note(e: &str) {

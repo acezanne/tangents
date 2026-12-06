@@ -73,8 +73,73 @@ fn smoke_steps() -> Res<String> {
     ))
 }
 
+/// Brightness (RMS of the first difference over the RMS) of each `w`-sample window of `x`: it
+/// rises as a low-pass filter opens.
+fn brightness(x: &[f32], w: usize) -> Vec<f32> {
+    x.chunks(w)
+        .filter(|c| c.len() == w)
+        .map(|c| {
+            let rms = (c.iter().map(|v| v * v).sum::<f32>() / w as f32).sqrt();
+            let d = (c.windows(2).map(|p| (p[1] - p[0]).powi(2)).sum::<f32>() / w as f32).sqrt();
+            if rms > 1e-6 { d / rms } else { 0.0 }
+        })
+        .collect()
+}
+
+/// The automation part of the smoke run: a cutoff ramp across one held note must sweep it
+/// (against the same passage without the lane), be one undo step, survive save and reopen, and
+/// stay on its beats through a tempo change.
+fn smoke_automation() -> Res<String> {
+    let mut s = Studio::new()?;
+    let held = NoteKey { pitch: 48, start: 0, length: 2 * s.ticks_per_bar() };
+    s.action("setup", |s, k| {
+        s.set_bars(k, 2)?;
+        s.set_mute(k, s.drums, true)?;
+        // One plain saw, its filter envelope out of the way, so only the lane moves the filter.
+        for (p, v) in [("filter_env_amount", 0.0), ("osc_mix", 0.0), ("osc2_detune", 0.0), ("cutoff", 2000.0)] {
+            s.set_param(k, p, v)?;
+        }
+        s.add_note(k, &held)
+    })?;
+    let (start, end) = s.loop_range();
+    let range = soundcraft_time::Range::new(start, end);
+    let w = 24_000;
+    let plain = brightness(soundcraft_mix::render_range(s.engine.session(), range, 1024).first().map_or(&[][..], |c| &c[..]), w);
+    s.action("lane", |s, k| {
+        s.add_point(k, "cutoff", 0, 100.0)?;
+        s.add_point(k, "cutoff", held.length, 8000.0).map(drop)
+    })?;
+    let swept = brightness(soundcraft_mix::render_range(s.engine.session(), range, 1024).first().map_or(&[][..], |c| &c[..]), w);
+    let span = |v: &[f32]| v.iter().skip(1).fold((f32::MAX, 0.0f32), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
+    let (plo, phi) = span(&plain);
+    check(&format!("the plain note keeps its timbre ({plo:.3}..{phi:.3})"), phi < plo * 1.2)?;
+    let rising = swept.windows(2).skip(1).all(|p| p[1] > p[0]);
+    let (first, last) = (swept.get(1).copied().unwrap_or(0.0), swept.last().copied().unwrap_or(0.0));
+    check(&format!("the cutoff lane sweeps the held note ({first:.3} -> {last:.3})"), rising && last > first * 1.5)?;
+    let lane = s.lane_points(s.synth, "cutoff");
+    s.undo()?;
+    check("undo removes the lane in one step", s.lane_points(s.synth, "cutoff").is_empty())?;
+    s.redo()?;
+    check("redo brings it back", s.lane_points(s.synth, "cutoff") == lane)?;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-lane-{}", std::process::id()));
+    let path = dir.join(crate::model::project::SESSION_FILE);
+    s.save(&path)?;
+    let o = Studio::open(&path);
+    let wav = dir.join("lane.wav");
+    let peak = s.bounce(&wav);
+    let _ = std::fs::remove_dir_all(&dir);
+    let o = o?;
+    check("the lane reopens equal", o.lane_points(o.synth, "cutoff") == lane && o.automated(o.synth) == vec!["cutoff".to_string()])?;
+    let peak = peak?;
+    check(&format!("a non-silent bounce with the lane (peak {peak:.1} dBFS)"), peak > SILENT_DB)?;
+    s.action("tempo", |s, k| s.set_tempo(k, 100.0))?;
+    let ticks: Vec<i64> = s.lane_points(s.synth, "cutoff").iter().map(|p| p.ticks).collect();
+    check(&format!("a tempo change keeps the points on their beats ({ticks:?})"), ticks == lane.iter().map(|p| p.ticks).collect::<Vec<_>>())?;
+    Ok(format!("cutoff lane brightness {first:.3} -> {last:.3} (plain {plo:.3}..{phi:.3}), undo/redo, reopen, tempo ok"))
+}
+
 pub fn smoke() -> ExitCode {
-    match smoke_steps() {
+    match smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}"))) {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
             ExitCode::SUCCESS
@@ -146,6 +211,82 @@ fn audition(player: &Player, studio: &Studio) -> (f32, f32) {
     (synth, drums)
 }
 
+/// Live playback reads instrument automation: a level lane quiet in the first bar and full in the
+/// second shows on the synth track's meter. The lane is undone afterwards.
+fn lane_live(player: &Player, studio: &mut Studio) -> bool {
+    let bar = studio.ticks_per_bar();
+    let r = studio.action("lane", |s, k| {
+        s.add_point(k, "level", 0, -46.0)?;
+        s.add_point(k, "level", bar - 1, -46.0)?;
+        s.add_point(k, "level", bar, 0.0).map(drop)
+    });
+    if let Err(e) = r {
+        println!("probe lane: {e}");
+        return false;
+    }
+    let (a, b) = studio.loop_range();
+    player.update_session(studio.engine.session_arc());
+    player.play(a, None, Some(soundcraft_time::Range::new(a, b)));
+    let bar_ms = (studio.samples_at(bar) * 1000 / 48_000).max(1) as u64;
+    // Past the start, where the level is still gliding from its last value.
+    let _ = listen(player, studio, 250);
+    let (quiet, _, _) = listen(player, studio, bar_ms / 2);
+    let _ = listen(player, studio, bar_ms.saturating_sub(250 + bar_ms / 2) + 150);
+    let (loud, _, _) = listen(player, studio, bar_ms / 2);
+    player.stop();
+    std::thread::sleep(Duration::from_millis(300));
+    let _ = studio.undo();
+    player.update_session(studio.engine.session_arc());
+    let ok = loud > quiet * 5.0 && loud > 0.0;
+    println!(
+        "probe lane (live): synth level lane -46 dB then 0 dB -> bar 1 peak {quiet:.4}, bar 2 peak {loud:.4}: {}",
+        if ok { "applied" } else { "NOT applied" }
+    );
+    ok
+}
+
+/// A lane on a hosted instrument's parameter (Surge XT's global volume, by name) reaches it live.
+fn hosted_lane(player: &Player, studio: &mut Studio, surge: &str) -> bool {
+    let params = crate::app::lane_params(Some(surge));
+    let Some(p) = params
+        .iter()
+        .find(|p| p.name.to_lowercase().contains("global volume"))
+        .or_else(|| params.iter().find(|p| p.name.to_lowercase().contains("volume")))
+    else {
+        println!("probe hosted lane: no volume parameter among {} parameters", params.len());
+        return false;
+    };
+    println!("probe hosted lane: {} of {} parameters listed; automating `{}` (id {}, {}..{})", surge, params.len(), p.name, p.id, p.min, p.max);
+    let (id, lo, hi) = (p.id.to_string(), p.min, p.default.max(p.min + (p.max - p.min) * 0.7));
+    let bar = studio.ticks_per_bar();
+    let r = studio.action("hosted", |s, k| {
+        s.set_mute(k, s.drums, true)?;
+        s.set_mute(k, s.synth, false)?;
+        s.set_synth_instrument(k, surge)?;
+        s.add_point(k, &id, 0, lo)?;
+        s.add_point(k, &id, bar - 1, lo)?;
+        s.add_point(k, &id, bar, hi).map(drop)
+    });
+    if let Err(e) = r {
+        println!("probe hosted lane: {e}");
+        return false;
+    }
+    let (a, b) = studio.loop_range();
+    player.update_session(studio.engine.session_arc());
+    // A hosted plugin loads first: one pass to warm up, then measure the next.
+    player.play(a, None, Some(soundcraft_time::Range::new(a, b)));
+    let bar_ms = (studio.samples_at(bar) * 1000 / 48_000).max(1) as u64;
+    let _ = listen(player, studio, bar_ms * 2 + 250);
+    let (quiet, _, _) = listen(player, studio, bar_ms / 2);
+    let _ = listen(player, studio, bar_ms.saturating_sub(250 + bar_ms / 2) + 150);
+    let (loud, _, _) = listen(player, studio, bar_ms / 2);
+    player.stop();
+    std::thread::sleep(Duration::from_millis(300));
+    let ok = loud > quiet * 2.0 && loud > 0.0;
+    println!("probe hosted lane (live): bar 1 peak {quiet:.4}, bar 2 peak {loud:.4}: {}", if ok { "applied" } else { "NOT applied" });
+    ok
+}
+
 pub fn probe() -> ExitCode {
     let mut studio = match Studio::new().and_then(|mut s| crate::demo::fill(&mut s).map(|()| s)) {
         Ok(s) => s,
@@ -158,7 +299,8 @@ pub fn probe() -> ExitCode {
     println!("probe: output {:?} at {} Hz (silent clock: {})", player.device_name, player.device_rate, player.silent);
     let (synth, drums) = play(&player, &studio, "built-in synth and drum synth");
     let (a_synth, a_drums) = audition(&player, &studio);
-    let mut ok = synth > 0.0 && drums > 0.0 && a_synth > 0.0 && a_drums > 0.0;
+    let lane = lane_live(&player, &mut studio);
+    let mut ok = synth > 0.0 && drums > 0.0 && a_synth > 0.0 && a_drums > 0.0 && lane;
     // A hosted plugin as the drum instrument: the hits (on the General MIDI map) reach it.
     let hosted = studio.hosted_instruments();
     println!("probe: {} hosted instruments: {:?}", hosted.len(), hosted.iter().map(|p| p.name.as_str()).collect::<Vec<_>>());
@@ -183,6 +325,9 @@ pub fn probe() -> ExitCode {
         any |= d > 0.0;
     }
     ok &= any;
+    if let Some(surge) = surge {
+        ok &= hosted_lane(&player, &mut studio, &surge);
+    }
     drop(player);
     println!("probe: {}", if ok { "ok" } else { "SILENT somewhere (see above)" });
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
