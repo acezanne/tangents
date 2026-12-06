@@ -10,7 +10,9 @@ pub const LM_STUDIO_URL: &str = "http://localhost:1234/v1";
 /// Ollama's OpenAI-compatible endpoint.
 pub const OLLAMA_URL: &str = "http://localhost:11434/v1";
 /// The model used for Anthropic when none is named.
-pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-opus-5-5";
+pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-haiku-5-5";
+/// The model used for OpenRouter when none is named: the same one, under OpenRouter's id.
+pub const OPENROUTER_DEFAULT_MODEL: &str = "anthropic/claude-haiku-5.5";
 
 pub(crate) const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1";
 pub(crate) const OPENAI_URL: &str = "https://api.openai.com/v1";
@@ -129,8 +131,10 @@ pub struct LlmConfig {
 }
 
 impl LlmConfig {
-    /// The defaults for a provider: Anthropic gets effort `medium` and refusal fallbacks; the
-    /// others get no effort (the model's own default). 16 000 output tokens, 10 minutes.
+    /// The defaults for a provider: Anthropic gets effort `medium`; the others get no effort
+    /// (the model's own default). 16 000 output tokens, 10 minutes. Refusal fallbacks are off:
+    /// the default model (Claude Haiku 5.5) has no server-side fallback. Turn them on together
+    /// with a model that supports them (Claude Opus 5.5, Claude Sonnet 5.5, Claude Fable).
     pub fn new(provider: Provider) -> LlmConfig {
         let anthropic = provider == Provider::Anthropic;
         LlmConfig {
@@ -139,7 +143,7 @@ impl LlmConfig {
             effort: anthropic.then_some(Effort::Medium),
             max_output_tokens: 16_000,
             timeout_secs: 600,
-            refusal_fallback: anthropic,
+            refusal_fallback: false,
             base_url_override: None,
         }
     }
@@ -149,11 +153,13 @@ impl LlmConfig {
         self
     }
 
-    /// The model to call: the configured one, else Anthropic's default, else `None`.
+    /// The model to call: the configured one, else the provider's default (Anthropic and
+    /// OpenRouter have one), else `None`.
     pub fn resolved_model(&self) -> Option<&str> {
         match self.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
             Some(m) => Some(m),
             None if self.provider == Provider::Anthropic => Some(ANTHROPIC_DEFAULT_MODEL),
+            None if self.provider == Provider::OpenRouter => Some(OPENROUTER_DEFAULT_MODEL),
             None => None,
         }
     }

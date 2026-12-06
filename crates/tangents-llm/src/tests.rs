@@ -174,7 +174,9 @@ fn anthropic_error(kind: &str, message: &str) -> String {
 #[test]
 fn anthropic_request_shape() {
     let mock = Mock::new(vec![(200, anthropic_text(r#"{"answer": 7}"#))]);
-    let c = cfg(Provider::Anthropic, &mock);
+    let mut c = cfg(Provider::Anthropic, &mock);
+    c.model = Some("claude-opus-5-5".into());
+    c.refusal_fallback = true;
     let done = run_detailed(&c, Some(&key()), &small()).unwrap();
     assert_eq!(done.output, SmallOut { answer: 7 });
     assert_eq!(done.model, "claude-opus-5-5");
@@ -211,7 +213,7 @@ fn anthropic_request_shape() {
 fn anthropic_without_fallback_or_effort() {
     let mock = Mock::new(vec![(200, anthropic_text(r#"{"answer": 1}"#))]);
     let mut c = cfg(Provider::Anthropic, &mock);
-    c.refusal_fallback = false;
+    assert!(!c.refusal_fallback, "off by default: the default model has no server-side fallback");
     c.effort = None;
     c.model = Some("claude-sonnet-5-5".into());
     run(&c, Some(&key()), &small()).unwrap();
@@ -336,11 +338,12 @@ fn missing_key_and_model() {
     let c = LlmConfig::new(Provider::Anthropic);
     assert_eq!(run(&c, None, &small()), Err(LlmError::MissingKey { provider: "anthropic", env_var: "ANTHROPIC_API_KEY" }));
     assert_eq!(run(&c, Some(&Secret::new("  ")), &small()), Err(LlmError::MissingKey { provider: "anthropic", env_var: "ANTHROPIC_API_KEY" }));
-    for p in [Provider::OpenAi, Provider::OpenRouter, Provider::Local { base_url: LM_STUDIO_URL.into() }] {
+    for p in [Provider::OpenAi, Provider::Local { base_url: LM_STUDIO_URL.into() }] {
         let label = p.label();
         assert_eq!(run(&LlmConfig::new(p), Some(&key()), &small()), Err(LlmError::MissingModel { provider: label }));
     }
-    assert_eq!(LlmConfig::new(Provider::Anthropic).resolved_model(), Some("claude-opus-5-5"));
+    assert_eq!(LlmConfig::new(Provider::Anthropic).resolved_model(), Some("claude-haiku-5-5"));
+    assert_eq!(LlmConfig::new(Provider::OpenRouter).resolved_model(), Some("anthropic/claude-haiku-5.5"));
 }
 
 #[test]

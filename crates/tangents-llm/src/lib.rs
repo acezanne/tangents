@@ -29,7 +29,7 @@ mod openai;
 pub mod schema;
 pub mod tasks;
 
-pub use config::{ANTHROPIC_DEFAULT_MODEL, Effort, LM_STUDIO_URL, LlmConfig, OLLAMA_URL, Provider, Secret, key_from_env};
+pub use config::{ANTHROPIC_DEFAULT_MODEL, Effort, LM_STUDIO_URL, LlmConfig, OLLAMA_URL, OPENROUTER_DEFAULT_MODEL, Provider, Secret, key_from_env};
 pub use error::LlmError;
 
 use serde::Serialize;

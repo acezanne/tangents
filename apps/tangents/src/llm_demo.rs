@@ -21,7 +21,7 @@ const MAX_PARAMS: usize = 40;
 
 const HELP: &str = "tangents --llm-demo needs a model. Set:
   TANGENTS_LLM_PROVIDER   anthropic | openai | openrouter | local
-  TANGENTS_LLM_MODEL      the model id (optional for anthropic: claude-opus-5-5)
+  TANGENTS_LLM_MODEL      the model id (default for anthropic and openrouter: claude haiku 5.5)
   TANGENTS_LLM_BASE_URL   for local: the server's OpenAI-compatible URL
                           (LM Studio http://localhost:1234/v1, Ollama http://localhost:11434/v1)
   and the key: ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY (local needs none)";
