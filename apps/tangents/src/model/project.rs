@@ -1,0 +1,250 @@
+//! Projects on disk. Each project is a folder under the tangents data folder
+//! (`~/Library/Application Support/tangents/projects/<id>/` on macOS) holding the engine's
+//! session (`session.scraft`: tracks, notes, drum hits, tempo, meter, key, instruments and their
+//! settings) and a small tangents file (`tangents.json`) with what the engine does not store:
+//! the name, the grid, timestamps, and a summary for the project list.
+
+use crate::model::grid::Grid;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+pub const META_FILE: &str = "tangents.json";
+pub const SESSION_FILE: &str = "session.scraft";
+const LAST_FILE: &str = "last";
+const VERSION: u32 = 1;
+
+/// The tangents file of a project.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectFile {
+    pub version: u32,
+    pub id: String,
+    pub name: String,
+    /// Unix seconds.
+    pub created: i64,
+    pub updated: i64,
+    /// Grid label, e.g. "1/16".
+    pub grid: String,
+    /// Summary for the list (the session is the authority).
+    pub bars: i64,
+    pub bpm: f64,
+    /// The instruments' plugin ids, for the list and as a record; the session holds the real ones.
+    #[serde(default)]
+    pub synth_instrument: String,
+    #[serde(default)]
+    pub drum_instrument: String,
+}
+
+impl ProjectFile {
+    pub fn new(id: String, now: i64) -> ProjectFile {
+        ProjectFile {
+            version: VERSION,
+            id,
+            name: "untitled".into(),
+            created: now,
+            updated: now,
+            grid: Grid::default().label(),
+            bars: 1,
+            bpm: 120.0,
+            synth_instrument: String::new(),
+            drum_instrument: String::new(),
+        }
+    }
+
+    pub fn grid(&self) -> Grid {
+        Grid::parse(&self.grid).unwrap_or_default()
+    }
+}
+
+/// Unix seconds now.
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+/// A fresh project id: the time in nanoseconds and the process, in base 36.
+pub fn new_id() -> String {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let mut n = nanos ^ (u128::from(std::process::id()) << 64);
+    let mut s = String::new();
+    while n > 0 {
+        let d = (n % 36) as u32;
+        s.push(char::from_digit(d, 36).unwrap_or('0'));
+        n /= 36;
+    }
+    s.chars().rev().collect()
+}
+
+/// The tangents data folder for this system.
+pub fn default_root() -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        env("HOME").map(|h| h.join("Library/Application Support/tangents"))
+    } else if cfg!(windows) {
+        env("APPDATA").map(|a| a.join("tangents"))
+    } else {
+        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share"))).map(|d| d.join("tangents"))
+    }
+}
+
+/// The projects folder.
+#[derive(Debug, Clone)]
+pub struct Store {
+    root: PathBuf,
+}
+
+fn io_err(path: &Path, e: impl std::fmt::Display) -> String {
+    format!("{}: {e}", path.display())
+}
+
+impl Store {
+    pub fn new(root: PathBuf) -> Store {
+        Store { root }
+    }
+
+    #[cfg(test)]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn dir(&self, id: &str) -> PathBuf {
+        self.root.join("projects").join(id)
+    }
+
+    pub fn session_path(&self, id: &str) -> PathBuf {
+        self.dir(id).join(SESSION_FILE)
+    }
+
+    /// Writes the tangents file (through a temporary file, so a crash never leaves half of one).
+    pub fn write(&self, meta: &ProjectFile) -> Result<(), String> {
+        let dir = self.dir(&meta.id);
+        std::fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
+        let path = dir.join(META_FILE);
+        let text = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
+        let tmp = dir.join("tangents.json.tmp");
+        std::fs::write(&tmp, text).map_err(|e| io_err(&tmp, e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| io_err(&path, e))?;
+        self.set_last(&meta.id)
+    }
+
+    pub fn read(&self, id: &str) -> Result<ProjectFile, String> {
+        let path = self.dir(id).join(META_FILE);
+        let text = std::fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
+        let meta: ProjectFile = serde_json::from_str(&text).map_err(|e| io_err(&path, e))?;
+        if meta.id != id {
+            return Err(io_err(&path, "names another project"));
+        }
+        Ok(meta)
+    }
+
+    /// Every project with a readable tangents file and a session, most recently changed first.
+    pub fn list(&self) -> Vec<ProjectFile> {
+        let Ok(entries) = std::fs::read_dir(self.root.join("projects")) else { return Vec::new() };
+        let mut out: Vec<ProjectFile> = entries
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+            .filter(|id| self.session_path(id).is_file())
+            .filter_map(|id| self.read(&id).ok())
+            .collect();
+        out.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.name.cmp(&b.name)));
+        out
+    }
+
+    pub fn delete(&self, id: &str) -> Result<(), String> {
+        let dir = self.dir(id);
+        if id.is_empty() || id.contains(['/', '\\', '.']) {
+            return Err(format!("not a project id: {id}"));
+        }
+        std::fs::remove_dir_all(&dir).map_err(|e| io_err(&dir, e))
+    }
+
+    /// The project opened last, if it is still there.
+    pub fn last(&self) -> Option<String> {
+        let id = std::fs::read_to_string(self.root.join(LAST_FILE)).ok()?.trim().to_string();
+        self.session_path(&id).is_file().then_some(id)
+    }
+
+    fn set_last(&self, id: &str) -> Result<(), String> {
+        let path = self.root.join(LAST_FILE);
+        std::fs::write(&path, id).map_err(|e| io_err(&path, e))
+    }
+}
+
+const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/// Short lowercase relative time: "just now", "5 min ago", "yesterday", "3 mar".
+pub fn relative_time(ts: i64, now: i64) -> String {
+    use chrono::Datelike;
+    let s = (now - ts).max(0);
+    match s {
+        0..45 => "just now".into(),
+        45..3600 => format!("{} min ago", (s / 60).max(1)),
+        3600..86_400 => format!("{} h ago", s / 3600),
+        86_400..172_800 => "yesterday".into(),
+        172_800..604_800 => format!("{} days ago", s / 86_400),
+        _ => {
+            let (Some(d), Some(n)) = (chrono::DateTime::from_timestamp(ts, 0), chrono::DateTime::from_timestamp(now, 0)) else {
+                return String::new();
+            };
+            let month = MONTHS.get(d.month0() as usize).copied().unwrap_or("");
+            if d.year() == n.year() { format!("{} {month}", d.day()) } else { format!("{} {month} {}", d.day(), d.year()) }
+        }
+    }
+}
+
+/// The list's second line: "5 min ago · 4 bars · 128 bpm".
+pub fn meta_line(m: &ProjectFile, now: i64) -> String {
+    let bpm = if m.bpm.fract().abs() < 1e-6 { format!("{:.0}", m.bpm) } else { format!("{:.1}", m.bpm) };
+    format!("{} · {} {} · {bpm} bpm", relative_time(m.updated, now), m.bars, if m.bars == 1 { "bar" } else { "bars" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProjectFile, Store, meta_line, new_id, relative_time};
+
+    fn temp_store() -> Store {
+        let dir = std::env::temp_dir().join(format!("tangents-test-{}", new_id()));
+        Store::new(dir)
+    }
+
+    #[test]
+    fn the_tangents_file_round_trips_and_lists_newest_first() {
+        let store = temp_store();
+        let mut a = ProjectFile::new("a1".into(), 100);
+        a.name = "first".into();
+        a.grid = "1/8t".into();
+        let mut b = ProjectFile::new("b2".into(), 200);
+        b.name = "second".into();
+        for m in [&a, &b] {
+            store.write(m).unwrap();
+            std::fs::write(store.session_path(&m.id), "{}").unwrap();
+        }
+        assert_eq!(store.read("a1").unwrap(), a);
+        assert_eq!(store.read("a1").unwrap().grid().label(), "1/8t");
+        let names: Vec<String> = store.list().into_iter().map(|m| m.name).collect();
+        assert_eq!(names, ["second", "first"]);
+        assert_eq!(store.last().as_deref(), Some("b2"), "the last written is the last opened");
+        store.delete("b2").unwrap();
+        assert_eq!(store.list().len(), 1);
+        assert_eq!(store.last(), None, "a deleted project is not reopened");
+        assert!(store.delete("../x").is_err());
+        let _ = std::fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn a_project_without_its_session_is_not_listed() {
+        let store = temp_store();
+        store.write(&ProjectFile::new("lonely".into(), 1)).unwrap();
+        assert!(store.list().is_empty());
+        let _ = std::fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn times_read_as_people_say_them() {
+        let now = 1_700_000_000;
+        assert_eq!(relative_time(now - 10, now), "just now");
+        assert_eq!(relative_time(now - 300, now), "5 min ago");
+        assert_eq!(relative_time(now - 90_000, now), "yesterday");
+        assert!(relative_time(now - 40 * 86_400, now).split(' ').count() >= 2);
+        let m = ProjectFile { bars: 4, bpm: 128.0, updated: now, ..ProjectFile::new("x".into(), now) };
+        assert_eq!(meta_line(&m, now), "just now · 4 bars · 128 bpm");
+    }
+}

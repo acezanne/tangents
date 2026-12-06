@@ -1,0 +1,365 @@
+//! The toolbar's, the synth pane's and the drum header's actions, and the keyboard's edits.
+
+use super::{KnobTurn, Message, Part, Projects, Tangents, fmt_bpm};
+use crate::model::notes::{self, NoteKey};
+use crate::model::project::{self, ProjectFile};
+use crate::state::Popup;
+use crate::studio::{SYNTH, Studio};
+use crate::ui::knob::{self, KnobEvent, KnobInput};
+use crate::ui::menu::FILTER_ID;
+use iced::widget::operation;
+use iced::{Task, window};
+use soundcraft_mix::INSTRUMENT_SLOT;
+
+/// Tempo limits.
+pub const BPM_MIN: f64 = 40.0;
+pub const BPM_MAX: f64 = 240.0;
+
+/// The notes in `after` that are not in `before` (as a multiset).
+fn appeared(before: &[NoteKey], after: &[NoteKey]) -> Vec<NoteKey> {
+    let mut pool = before.to_vec();
+    after
+        .iter()
+        .filter(|n| match pool.iter().position(|p| p == *n) {
+            Some(i) => {
+                pool.swap_remove(i);
+                false
+            }
+            None => true,
+        })
+        .copied()
+        .collect()
+}
+
+impl Tangents {
+    pub(super) fn edit(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::TogglePlay => self.toggle_play(),
+            Message::Undo | Message::Redo => self.history(matches!(message, Message::Redo)),
+            Message::Escape => {
+                if self.view.popup.take().is_none() {
+                    self.view.selection.clear();
+                }
+            }
+            Message::SelectAll => self.view.selection = self.notes.clone(),
+            Message::DeleteSelection => {
+                let sel = notes::resolve(&self.view.selection, &self.notes);
+                if !sel.is_empty() {
+                    let r = self.studio.action("delete", |s, k| s.delete_notes(k, &sel));
+                    self.report(r);
+                    self.view.selection.clear();
+                }
+            }
+            Message::Nudge(n) => self.nudge(n),
+            Message::Zoom(f) => {
+                let w = self.view.roll_size.width;
+                let centre = crate::model::viewport::GUTTER + (w - crate::model::viewport::GUTTER) / 2.0;
+                self.view.vp = self.view.vp.zoomed_at(centre, f, self.studio.total_ticks(), w);
+            }
+            Message::SetTool(t) => self.view.tool = t,
+            Message::Toggle(p) => return self.toggle_popup(p),
+            Message::Dismiss => {
+                self.view.popup = None;
+                self.delete_armed = None;
+                self.finish_typing();
+            }
+            Message::NewProject => self.new_project(),
+            Message::OpenProject(id) => self.open_project(&id),
+            Message::DeleteProject(id) => self.delete_project(id),
+            Message::NameInput(s) => self.name_text = s,
+            Message::NameDone => {
+                self.projects.rename(&self.name_text);
+                self.name_text = self.projects.meta.name.clone();
+            }
+            Message::SetRoot(r) => self.set_key(Some(r), None),
+            Message::SetMode(m) => {
+                self.set_key(None, Some(m));
+                self.view.popup = None;
+            }
+            Message::ModeFilter(s) => self.view.mode_filter = s,
+            Message::SetMeter(n, d) => {
+                let r = self.studio.action("meter", |s, k| s.set_meter(k, n, d));
+                self.report(r);
+                self.view.popup = None;
+            }
+            Message::TempoInput(s) => self.tempo_input(s),
+            Message::TempoDone => self.finish_typing(),
+            Message::TempoStep(d) => {
+                let bpm = (self.studio.bpm().round() + d).clamp(BPM_MIN, BPM_MAX);
+                // Wheel steps in a row merge into one undo step.
+                let key = self.tempo_key.get_or_insert_with(|| String::from("tangents-tempo-wheel")).clone();
+                let r = self.studio.set_tempo(&key, bpm);
+                self.report(r);
+                self.tempo_key = None;
+                self.tempo_text = fmt_bpm(bpm);
+            }
+            Message::SetGrid(g) => {
+                self.view.grid = g;
+                self.projects.set_grid(g);
+                self.view.popup = None;
+            }
+            Message::Fullscreen => {
+                let mode = if self.fullscreen { window::Mode::Windowed } else { window::Mode::Fullscreen };
+                self.fullscreen = !self.fullscreen;
+                return window::latest().and_then(move |id| window::set_mode(id, mode));
+            }
+            Message::SetInstrument(part, id) => self.set_instrument(part, &id),
+            Message::OpenEditor(part) => {
+                let r = self.open_editor(part);
+                self.report(r);
+            }
+            Message::ToggleMute(part) => {
+                let t = self.track(part);
+                let on = !self.studio.muted(t);
+                let r = self.studio.action("mute", |s, k| s.set_mute(k, t, on));
+                self.report(r);
+            }
+            Message::DrumKit(v) => {
+                let r = self.studio.action("kit", |s, k| s.set_drum_param(k, "kit", v));
+                self.report(r);
+            }
+            Message::ToggleSynthPane => self.view.synth_open = !self.view.synth_open,
+            Message::ToggleDrums => self.view.drums_collapsed = !self.view.drums_collapsed,
+            Message::Choice(id, v) => {
+                let r = self.studio.action("param", |s, k| s.set_param(k, id, v));
+                self.report(r);
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// Undo or redo; the selection moves to the notes that came back or changed.
+    fn history(&mut self, redo: bool) {
+        self.finish_typing();
+        let before = self.notes.clone();
+        let r = if redo { self.studio.redo() } else { self.studio.undo() };
+        self.report(r);
+        let after = self.studio.notes();
+        let back = appeared(&before, &after);
+        if !back.is_empty() {
+            self.view.selection = back;
+        }
+    }
+
+    fn toggle_popup(&mut self, p: Popup) -> Task<Message> {
+        self.delete_armed = None;
+        if p == Popup::SynthInstrument {
+            self.view.synth_open = true;
+        }
+        self.finish_typing();
+        self.view.toggle(p);
+        if p == Popup::Projects {
+            self.name_text = self.projects.meta.name.clone();
+        }
+        if self.view.popup == Some(Popup::Mode) {
+            return operation::focus(FILTER_ID);
+        }
+        Task::none()
+    }
+
+    /// Ends a typing session in the tempo or name field.
+    fn finish_typing(&mut self) {
+        if self.tempo_key.take().is_some() {
+            self.studio.end_gesture();
+        }
+        self.tempo_text = fmt_bpm(self.studio.bpm());
+        if self.name_text.trim() != self.projects.meta.name {
+            self.projects.rename(&self.name_text);
+        }
+        self.name_text = self.projects.meta.name.clone();
+    }
+
+    /// Typing in the tempo field: every valid value is applied at once; the whole typing is one
+    /// undo step.
+    fn tempo_input(&mut self, s: String) {
+        let clean: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '.').take(6).collect();
+        self.tempo_text = clean.clone();
+        let Ok(bpm) = clean.parse::<f64>() else { return };
+        if !(BPM_MIN..=BPM_MAX).contains(&bpm) || (bpm - self.studio.bpm()).abs() < 1e-6 {
+            return;
+        }
+        let key = match &self.tempo_key {
+            Some(k) => k.clone(),
+            None => {
+                let k = self.studio.gesture("tempo");
+                self.tempo_key = Some(k.clone());
+                k
+            }
+        };
+        let r = self.studio.set_tempo(&key, bpm);
+        self.report(r);
+    }
+
+    fn set_key(&mut self, root: Option<u8>, mode: Option<String>) {
+        let (r0, m0) = self.studio.key();
+        let (root, mode) = (root.unwrap_or(r0), mode.unwrap_or(m0));
+        let r = self.studio.action("key", |s, k| s.set_key(k, root, &mode));
+        self.report(r);
+    }
+
+    fn set_instrument(&mut self, part: Part, plugin: &str) {
+        self.view.popup = None;
+        let t = self.track(part);
+        if self.studio.instrument(t).as_deref() == Some(plugin) {
+            return;
+        }
+        self.player.close_editor(t, INSTRUMENT_SLOT);
+        let r = self.studio.action("instrument", |s, k| match part {
+            Part::Synth => s.set_synth_instrument(k, plugin),
+            Part::Drums => s.set_drum_instrument(k, plugin),
+        });
+        self.report(r);
+    }
+
+    fn open_editor(&mut self, part: Part) -> Result<(), String> {
+        let t = self.track(part);
+        // The player makes the plugin's instance when it gets the session.
+        self.player.update_session(self.studio.engine.session_arc());
+        if !self.player.has_editor(t, INSTRUMENT_SLOT) {
+            return Err("this instrument has no window of its own".into());
+        }
+        self.player.open_editor(t, INSTRUMENT_SLOT).map_err(|e| format!("editor: {e}"))
+    }
+
+    /// A knob: drags and wheel steps through the parameter's normalised travel.
+    pub(super) fn knob(&mut self, KnobEvent { id, input }: KnobEvent) {
+        let Some(info) = soundcraft_dsp::plugin_info(SYNTH).and_then(|p| p.param(id)) else { return };
+        let current = self.studio.param(id).unwrap_or(info.default);
+        let set = |app: &mut Tangents, key: &str, n: f32| {
+            let v = info.from_normalized(n);
+            let r = app.studio.set_param(key, id, v);
+            app.report(r);
+        };
+        match input {
+            KnobInput::Begin => {
+                let key = self.studio.gesture("knob");
+                self.knob = Some(KnobTurn { n: info.to_normalized(current), key });
+            }
+            KnobInput::Drag { dy, fine } => {
+                let Some(t) = &mut self.knob else { return };
+                t.n = knob::dragged(t.n, dy, fine);
+                let (n, key) = (t.n, t.key.clone());
+                set(self, &key, n);
+            }
+            KnobInput::End => {
+                if self.knob.take().is_some() {
+                    self.studio.end_gesture();
+                }
+            }
+            KnobInput::Reset => {
+                self.knob = None;
+                self.studio.end_gesture();
+                let r = self.studio.action("knob", |s, k| s.set_param(k, id, info.default));
+                self.report(r);
+            }
+            KnobInput::Step { dir, fine } => {
+                let step = if fine { 0.002 } else { 0.02 };
+                let n = (info.to_normalized(current) + f32::from(dir) * step).clamp(0.0, 1.0);
+                let r = self.studio.action("knob", |s, k| s.set_param(k, id, info.from_normalized(n)));
+                self.report(r);
+            }
+        }
+    }
+
+    // ---- projects ---------------------------------------------------------------------------
+
+    fn leave_current(&mut self) -> bool {
+        self.finish_typing();
+        let r = self.projects.save(&mut self.studio);
+        let ok = r.is_ok();
+        self.report(r);
+        ok
+    }
+
+    /// Makes `studio` the open project (the player, window and tools stay).
+    fn install(&mut self, studio: Studio, projects: Projects) {
+        self.player.stop();
+        self.player.close_editors();
+        self.pending_states.clear();
+        self.studio = studio;
+        self.projects = projects;
+        self.view = crate::state::View {
+            grid: self.projects.grid(),
+            tool: self.view.tool,
+            drums_collapsed: self.view.drums_collapsed,
+            synth_open: self.view.synth_open,
+            roll_size: self.view.roll_size,
+            ..crate::state::View::default()
+        };
+        (self.drag, self.paint, self.knob, self.tempo_key, self.delete_armed) = (None, None, None, None, None);
+        self.notes = self.studio.notes();
+        self.hits = self.studio.drum_hits();
+        self.tempo_text = fmt_bpm(self.studio.bpm());
+        self.name_text = self.projects.meta.name.clone();
+        self.last_rev = self.studio.engine.revision;
+        self.player.update_session(self.studio.engine.session_arc());
+        self.player.locate(0);
+        // Centre the roll on the new notes.
+        let size = self.view.roll_size;
+        self.roll_input(crate::ui::piano_roll::RollInput::Resized(size));
+        // A new project is written at once, so it is in the list.
+        let r = self.projects.save(&mut self.studio);
+        self.report(r);
+    }
+
+    fn new_project(&mut self) {
+        self.view.popup = None;
+        if !self.leave_current() {
+            return;
+        }
+        let studio = match Studio::new() {
+            Ok(s) => s,
+            Err(e) => return self.report(Err(e)),
+        };
+        let store = self.projects.store.take();
+        let meta = ProjectFile::new(project::new_id(), project::now());
+        let rev = studio.engine.revision;
+        self.install(studio, Projects::new(store, meta, rev));
+    }
+
+    fn open_project(&mut self, id: &str) {
+        self.view.popup = None;
+        if id == self.projects.meta.id || !self.leave_current() {
+            return;
+        }
+        let Some(store) = self.projects.store.take() else { return };
+        match Projects::load(&store, id) {
+            Ok((studio, meta)) => {
+                let rev = studio.engine.revision;
+                self.install(studio, Projects::new(Some(store), meta, rev));
+            }
+            Err(e) => {
+                self.projects.store = Some(store);
+                self.report(Err(format!("could not open that project: {e}")));
+            }
+        }
+    }
+
+    fn delete_project(&mut self, id: String) {
+        if self.delete_armed.as_deref() != Some(id.as_str()) {
+            self.delete_armed = Some(id);
+            return;
+        }
+        self.delete_armed = None;
+        if id == self.projects.meta.id {
+            return;
+        }
+        let r = self.projects.store.as_ref().map_or(Ok(()), |s| s.delete(&id));
+        self.report(r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::appeared;
+    use crate::model::notes::NoteKey;
+
+    #[test]
+    fn appeared_is_a_multiset_difference() {
+        let a = NoteKey { pitch: 60, start: 0, length: 1 };
+        let b = NoteKey { pitch: 62, start: 0, length: 1 };
+        assert_eq!(appeared(&[a], &[a, a, b]), vec![a, b]);
+        assert!(appeared(&[a, b], &[b]).is_empty());
+    }
+}

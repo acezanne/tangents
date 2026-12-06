@@ -7433,9 +7433,12 @@ dependencies = [
 name = "tangents"
 version = "0.21.0"
 dependencies = [
+ "chrono",
  "iced",
  "image",
+ "serde",
  "serde_json",
+ "soundcraft-dsp",
  "soundcraft-engine",
  "soundcraft-mix",
  "soundcraft-playback",

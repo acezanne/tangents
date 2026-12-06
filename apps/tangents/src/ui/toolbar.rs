@@ -1,100 +1,210 @@
-//! The top bar, built from stock iced widgets in tangents' styles: wordmark, play button, tempo,
-//! the instrument switch and the editor button.
+//! The toolbar: the wordmark and the project (list, new) on the left, undo / play / redo in the
+//! middle, the musical settings (root, mode, time signature, tempo, grid) and the window controls
+//! (fullscreen, settings) on the right. Every control opens its popover in place.
 
 use crate::app::Message;
-use crate::ui::theme::{self, white};
-use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
-use iced::widget::{button, canvas as canvas_widget, container, row, space, text};
-use iced::{Alignment, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme, mouse};
+use crate::model::grid::{GRIDS, Grid};
+use crate::model::scales::{COMMON_COUNT, NOTE_NAMES, mode_names};
+use crate::state::Popup;
+use crate::ui::icons::{Icon, icon};
+use crate::ui::menu::{self, caption, item};
+use crate::ui::popover::{Align, anchored};
+use crate::ui::theme::{self, TEXT_SM};
+use iced::widget::{Row, button, column, container, mouse_area, row, space, text, text_input};
+use iced::{Alignment, Element, Length, mouse};
 
-/// Height of the bar.
-pub const HEIGHT: f32 = 56.0;
+/// Id of the tempo field.
+pub const TEMPO_ID: &str = "tangents-tempo";
 
-/// What the bar shows; read from the app state each `view`.
 pub struct Toolbar<'a> {
+    pub popup: Option<Popup>,
     pub playing: bool,
-    pub bpm: f64,
-    /// The track's instrument plugin id.
-    pub instrument: Option<String>,
-    /// Surge XT's plugin id, when its VST3 is installed.
-    pub surge: Option<&'a str>,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub name: &'a str,
+    pub root: u8,
+    pub mode: &'a str,
+    pub mode_filter: &'a str,
+    pub meter: (u32, u32),
+    pub tempo_text: &'a str,
+    pub grid: Grid,
+    pub fullscreen: bool,
+    /// The projects and settings panels (built by the app).
+    pub projects: Option<Element<'a, Message>>,
+    pub settings: Option<Element<'a, Message>>,
+}
+
+fn sep<'a>() -> Element<'a, Message> {
+    container(space()).width(1).height(18).style(theme::hairline(theme::LINE_STRONG)).into()
 }
 
 impl<'a> Toolbar<'a> {
-    pub fn view(self) -> Element<'a, Message> {
-        let wordmark = text("tangents").size(30).font(theme::WORDMARK).color(Color::WHITE);
-        let play = button(canvas_widget(Glyph::Play { playing: self.playing }).width(44).height(44))
-            .padding(0)
-            .width(44)
-            .height(44)
-            .style(theme::play_button)
-            .on_press(Message::TogglePlay);
-        // Bottom-aligned boxes put the small label's baseline a little low; lift it onto the number's.
-        let unit = container(text("bpm").size(13).color(white(150))).padding(Padding::ZERO.bottom(2));
-        let tempo = row![text(format!("{:.0}", self.bpm)).size(22), unit].spacing(5).align_y(Alignment::End);
-        let mut bar = row![wordmark, space().width(22), play, space().width(18), tempo, space().width(Length::Fill)].align_y(Alignment::Center);
-        if let Some(surge) = self.surge {
-            bar = bar.push(self.switch(surge)).push(space().width(12)).push(self.editor_button());
+    fn open(&self, p: Popup) -> bool {
+        self.popup == Some(p)
+    }
+
+    pub fn view(mut self) -> Element<'a, Message> {
+        let left = self.left();
+        let centre = row![
+            menu::icon_button(Icon::Undo, 18.0, self.can_undo.then_some(Message::Undo), false),
+            button(container(icon(if self.playing { Icon::Pause } else { Icon::Play }, 20.0, theme::TEXT)).center(Length::Fill))
+                .width(42)
+                .height(42)
+                .padding(0)
+                .style(theme::play_button(self.playing))
+                .on_press(Message::TogglePlay),
+            menu::icon_button(Icon::Redo, 18.0, self.can_redo.then_some(Message::Redo), false),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let right = self.right();
+        let bar = row![
+            container(left).width(Length::Fill).align_left(Length::Fill),
+            centre,
+            container(right).width(Length::Fill).align_right(Length::Fill),
+        ]
+        .align_y(Alignment::Center)
+        .padding([0, 14])
+        .height(theme::TOOLBAR_H);
+        column![container(bar).style(theme::toolbar), container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE))].into()
+    }
+
+    fn left(&mut self) -> Element<'a, Message> {
+        let wordmark = text("tangents").size(18).font(theme::WORDMARK).color(theme::TEXT);
+        let open = self.open(Popup::Projects);
+        let name = button(
+            row![
+                icon(Icon::Folder, 16.0, if open { theme::TEXT } else { theme::TEXT_DIM }),
+                text(self.name.to_string()).size(theme::TEXT_MD).color(theme::TEXT_DIM).wrapping(text::Wrapping::None)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 10])
+        .height(30)
+        .style(theme::trigger(open))
+        .on_press(Message::Toggle(Popup::Projects));
+        let projects = anchored(name, self.projects.take(), Align::Start, Message::Dismiss);
+        row![wordmark, space().width(10), projects, menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false)]
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .into()
+    }
+
+    fn right(&mut self) -> Element<'a, Message> {
+        let root = anchored(
+            menu::trigger(Some("key"), NOTE_NAMES[usize::from(self.root % 12)].to_lowercase(), self.open(Popup::Root), Message::Toggle(Popup::Root)),
+            self.open(Popup::Root).then(|| self.roots()),
+            Align::Start,
+            Message::Dismiss,
+        );
+        let mode = anchored(
+            menu::trigger(None, self.mode.to_string(), self.open(Popup::Mode), Message::Toggle(Popup::Mode)),
+            self.open(Popup::Mode).then(|| self.modes()),
+            Align::Start,
+            Message::Dismiss,
+        );
+        let (n, d) = self.meter;
+        let sig = anchored(
+            menu::trigger(None, format!("{n}/{d}"), self.open(Popup::SigNum), Message::Toggle(Popup::SigNum)),
+            self.open(Popup::SigNum).then(|| self.meters()),
+            Align::End,
+            Message::Dismiss,
+        );
+        let tempo_field = text_input("120", self.tempo_text)
+            .id(TEMPO_ID)
+            .on_input(Message::TempoInput)
+            .on_submit(Message::TempoDone)
+            .size(theme::TEXT_MD)
+            .width(54)
+            .padding([5, 8])
+            .style(theme::field);
+        let tempo = mouse_area(row![tempo_field, caption("bpm")].spacing(6).align_y(Alignment::Center))
+            .on_scroll(|d| {
+                let y = match d {
+                    mouse::ScrollDelta::Lines { y, .. } => y,
+                    mouse::ScrollDelta::Pixels { y, .. } => y / 8.0,
+                };
+                Message::TempoStep(if y > 0.0 { 1.0 } else { -1.0 })
+            })
+            .interaction(mouse::Interaction::ResizingVertically);
+        let grid = anchored(
+            menu::trigger(Some("grid"), self.grid.label(), self.open(Popup::Grid), Message::Toggle(Popup::Grid)),
+            self.open(Popup::Grid).then(|| self.grids()),
+            Align::End,
+            Message::Dismiss,
+        );
+        let full = menu::icon_button(if self.fullscreen { Icon::Shrink } else { Icon::Expand }, 16.0, Some(Message::Fullscreen), false);
+        let gear = anchored(
+            menu::icon_button(Icon::Gear, 17.0, Some(Message::Toggle(Popup::Settings)), self.open(Popup::Settings)),
+            self.settings.take(),
+            Align::End,
+            Message::Dismiss,
+        );
+        row![root, mode, sep(), sig, tempo, sep(), grid, sep(), full, gear].spacing(6).align_y(Alignment::Center).into()
+    }
+
+    fn roots(&self) -> Element<'a, Message> {
+        let mut rows = column![].spacing(4);
+        for chunk in (0..12u8).collect::<Vec<_>>().chunks(4) {
+            let mut r = Row::new().spacing(4);
+            for &i in chunk {
+                let on = i == self.root % 12;
+                r = r.push(
+                    button(container(text(NOTE_NAMES[usize::from(i)].to_lowercase()).size(TEXT_SM)).center_x(Length::Fill))
+                        .width(44)
+                        .padding([6, 0])
+                        .style(theme::segment(on))
+                        .on_press(Message::SetRoot(i)),
+                );
+            }
+            rows = rows.push(r);
         }
-        container(bar).height(HEIGHT).align_y(Alignment::Center).into()
+        menu::panel(column![caption("root"), rows].spacing(8).padding(6))
     }
 
-    /// "synth | surge xt": a segmented switch, the current instrument lit.
-    fn switch(&self, surge: &'a str) -> Element<'a, Message> {
-        let options = [("synth", crate::studio::SYNTH), ("surge xt", surge)];
-        let segments = options.into_iter().map(|(label, id)| {
-            let on = self.instrument.as_deref() == Some(id);
-            button(text(label).size(14)).padding([6, 15]).style(theme::segment(on)).on_press(Message::SetInstrument(id.to_string())).into()
-        });
-        container(row(segments).spacing(0)).padding(4).style(theme::segmented_track).into()
+    fn modes(&self) -> Element<'a, Message> {
+        let names = mode_names();
+        let shown = menu::filter_labels(&names, self.mode_filter);
+        let filtering = !self.mode_filter.trim().is_empty();
+        let items = shown.iter().map(|m| item(*m, Message::SetMode((*m).to_string()), *m == self.mode)).collect();
+        let list = menu::list(items, (!filtering).then_some(COMMON_COUNT), 240.0, 360.0);
+        menu::panel(menu::filtered(self.mode_filter, Message::ModeFilter, list))
     }
 
-    /// Opens the plugin's own window; enabled only for a VST3 instrument.
-    fn editor_button(&self) -> Element<'a, Message> {
-        let enabled = self.instrument.as_deref().is_some_and(|i| i.starts_with("vst3:"));
-        let label =
-            row![canvas_widget(Glyph::Window { enabled }).width(12).height(10), text("editor").size(14)].spacing(8).align_y(Alignment::Center);
-        button(label).padding([8, 18]).style(theme::pill_button).on_press_maybe(enabled.then_some(Message::OpenEditor)).into()
+    fn meters(&self) -> Element<'a, Message> {
+        let (n, d) = self.meter;
+        let chips = |values: &[u32], current: u32, make: &dyn Fn(u32) -> Message| {
+            let mut r = Row::new().spacing(3);
+            for &v in values {
+                r = r.push(
+                    button(container(text(v.to_string()).size(TEXT_SM)).center_x(Length::Fill))
+                        .width(30)
+                        .padding([5, 0])
+                        .style(theme::segment(v == current))
+                        .on_press(make(v)),
+                );
+            }
+            r
+        };
+        let nums: Vec<u32> = (1..=8).collect();
+        let more: Vec<u32> = (9..=16).collect();
+        menu::panel(
+            column![
+                caption("beats per bar"),
+                chips(&nums, n, &|v| Message::SetMeter(v, d)),
+                chips(&more, n, &|v| Message::SetMeter(v, d)),
+                space().height(4),
+                caption("beat"),
+                chips(&[2, 4, 8, 16], d, &|v| Message::SetMeter(n, v)),
+            ]
+            .spacing(6)
+            .padding(6),
+        )
     }
-}
 
-/// Small vector glyphs drawn in place rather than taken from a font.
-#[derive(Clone, Copy)]
-enum Glyph {
-    Play { playing: bool },
-    Window { enabled: bool },
-}
-
-impl<M> canvas::Program<M> for Glyph {
-    type State = ();
-
-    fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
-        let mut f = Frame::new(renderer, bounds.size());
-        let c = f.center();
-        match *self {
-            Glyph::Play { playing: true } => {
-                for dx in [-4.5, 4.5] {
-                    let r = Rectangle::new(Point::new(c.x + dx - 2.0, c.y - 7.0), Size::new(4.0, 14.0));
-                    f.fill(&Path::rounded_rectangle(r.position(), r.size(), 2.0.into()), Color::WHITE);
-                }
-            }
-            Glyph::Play { playing: false } => {
-                let tri = Path::new(|p| {
-                    p.move_to(Point::new(c.x - 4.5, c.y - 8.0));
-                    p.line_to(Point::new(c.x + 8.5, c.y));
-                    p.line_to(Point::new(c.x - 4.5, c.y + 8.0));
-                    p.close();
-                });
-                f.fill(&tri, Color::WHITE);
-            }
-            Glyph::Window { enabled } => {
-                let color = white(if enabled { 255 } else { 90 });
-                let stroke = Stroke::default().with_width(1.2).with_color(color);
-                let r = Rectangle::new(Point::new(0.6, 0.6), Size::new(bounds.width - 1.2, bounds.height - 1.2));
-                f.stroke(&Path::rounded_rectangle(r.position(), r.size(), 2.0.into()), stroke);
-                f.stroke(&Path::line(Point::new(r.x, r.y + 3.0), Point::new(r.x + r.width, r.y + 3.0)), stroke);
-            }
-        }
-        vec![f.into_geometry()]
+    fn grids(&self) -> Element<'a, Message> {
+        let items = GRIDS.iter().map(|g| item(g.label(), Message::SetGrid(*g), *g == self.grid)).collect();
+        menu::panel(menu::list(items, Some(6), 120.0, 400.0))
     }
 }

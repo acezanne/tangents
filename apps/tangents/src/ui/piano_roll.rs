@@ -1,191 +1,392 @@
-//! The note grid: C2–C5 against the clip's sixteenths, drawn on an iced canvas in three layers.
-//! The static grid (lanes, lines, labels) is cached and only redrawn when the size changes; the
-//! notes are cached and cleared by the app when the engine's revision moves; the playhead and the
-//! hovered cell are drawn fresh every frame.
+//! The piano roll canvas: a bar ruler on top, a piano-key gutter with note names on the left,
+//! scale-aware pitch lanes, the shared time grid, the notes, the playhead, and the "+ bar" button
+//! after the last bar.
 //!
-//! The canvas turns the mouse into [`GridInput`] messages; what they do to the session is decided by
-//! the app's `update`, so the reducer can be tested without a window.
+//! The canvas only draws and reports the pointer ([`RollInput`]); what a press or drag does is
+//! decided by the app (`app::roll`), so it can be tested without a window. Hover is the canvas's
+//! own state. Three cached layers (lanes and lines, notes, gutter and ruler) are redrawn only when
+//! what they show changes; the rest is cheap and drawn every frame.
 
-use crate::studio::{HIGH_PITCH, LOW_PITCH, Note, STEP_TICKS};
-use crate::ui::theme::{self, rgba, white};
+use crate::model::notes::{self, NoteKey, PITCH_MAX, PITCH_MIN, RULER_H, RollView, Zone};
+use crate::model::viewport::{GUTTER, TAIL};
+use crate::state::Tool;
+use crate::ui::theme::{self, fade, white};
+use crate::ui::timeline::{self, Head, Time, hline, rounded, vline};
 use iced::alignment::Vertical;
+use iced::keyboard;
 use iced::widget::canvas::{self, Action, Cache, Event, Frame, Geometry, Path, Stroke, Text};
-use iced::widget::text;
+use iced::widget::text::Alignment;
 use iced::{Color, Pixels, Point, Rectangle, Renderer, Size, Theme, mouse};
+use std::cell::Cell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
-/// Room for the C labels left of the panel.
-pub const LABELS_W: f32 = 40.0;
-/// Inset of the grid inside its frosted panel.
-pub const PAD: f32 = 12.0;
+/// The add-bar and remove-bar buttons' sizes.
+const ADD_D: f32 = 36.0;
+const REMOVE_D: f32 = 22.0;
+const BLACK: [bool; 12] = [false, true, false, true, false, false, true, false, true, false, true, false];
 
-/// A grid cell: (pitch, step).
-pub type Cell = (u8, i64);
-
-/// What the pointer did on the grid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GridInput {
-    /// The button went down on a cell: a gesture starts there.
-    Press(Cell),
-    /// With the button held, the pointer reached another cell.
-    Drag(Cell),
-    /// The button came up: the gesture ends.
-    Release,
+/// What the pointer did; positions are canvas-local.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RollInput {
+    Press {
+        at: Point,
+        shift: bool,
+    },
+    Drag {
+        at: Point,
+        shift: bool,
+    },
+    Release {
+        at: Point,
+    },
+    /// Wheel or trackpad: `zoom` with cmd/ctrl held; `dx`/`dy` in pixels.
+    Wheel {
+        at: Point,
+        dx: f32,
+        dy: f32,
+        zoom: bool,
+    },
+    AddBar,
+    RemoveBar,
+    /// The canvas has a new size.
+    Resized(Size),
 }
 
-/// The cached layers; they live in the app state so they survive `view`.
+/// A cached layer and the fingerprint of what it shows.
+#[derive(Default)]
+pub struct Layer {
+    cache: Cache,
+    key: Cell<u64>,
+}
+
+impl Layer {
+    pub fn draw(&self, renderer: &Renderer, size: Size, key: u64, f: impl FnOnce(&mut Frame)) -> Geometry {
+        if self.key.get() != key {
+            self.cache.clear();
+            self.key.set(key);
+        }
+        self.cache.draw(renderer, size, f)
+    }
+}
+
 #[derive(Default)]
 pub struct Caches {
-    pub grid: Cache,
-    pub notes: Cache,
+    pub lanes: Layer,
+    pub notes: Layer,
+    pub chrome: Layer,
 }
 
 pub struct PianoRoll<'a> {
-    pub notes: Vec<Note>,
-    /// Sixteenths in the clip.
-    pub steps: i64,
-    /// Where the playhead is, 0..=1 across the clip.
-    pub playhead: f32,
+    pub notes: &'a [NoteKey],
+    pub selection: &'a [NoteKey],
+    pub view: RollView,
+    pub time: Time,
+    pub bars: i64,
+    /// Pitch classes in the scale, and the root.
+    pub scale: [bool; 12],
+    pub root: u8,
+    pub head: Head,
+    pub tool: Tool,
+    pub marquee: Option<Rectangle>,
+    /// The key being played from the gutter.
+    pub sounding: Option<u8>,
+    /// Notes drawn faded (the track is muted).
+    pub muted: bool,
     pub caches: &'a Caches,
 }
 
-/// Pointer state the canvas keeps between events.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+enum Hover {
+    #[default]
+    None,
+    Note(NoteKey, Zone),
+    Key(u8),
+    Ruler,
+    Add,
+    Remove,
+}
+
 #[derive(Default)]
 pub struct Pointer {
     pressed: bool,
-    last: Option<Cell>,
-    hover: Option<Cell>,
+    hover: Hover,
+    shift: bool,
+    /// cmd or ctrl held: the wheel zooms.
+    zoom: bool,
+    size: Size,
 }
 
-/// Where the grid sits in a canvas of `size` (canvas-local coordinates).
-pub fn grid_rect(size: Size) -> Rectangle {
-    let x = LABELS_W + PAD;
-    Rectangle { x, y: PAD, width: (size.width - x - PAD).max(1.0), height: (size.height - 2.0 * PAD).max(1.0) }
-}
-
-fn rows() -> f32 {
-    f32::from(HIGH_PITCH - LOW_PITCH + 1)
-}
-
-/// The cell under `pos` (canvas-local), if it is on the grid.
-pub fn cell_at(grid: Rectangle, steps: i64, pos: Point) -> Option<Cell> {
-    if !grid.contains(pos) || steps < 1 {
-        return None;
-    }
-    let rows = rows();
-    let row = ((pos.y - grid.y) / grid.height * rows).floor().clamp(0.0, rows - 1.0) as u8;
-    let step = ((pos.x - grid.x) / grid.width * steps as f32).floor().clamp(0.0, steps as f32 - 1.0) as i64;
-    Some((HIGH_PITCH - row, step))
-}
-
-/// The rectangle of a cell.
-pub fn cell_rect(grid: Rectangle, steps: i64, (pitch, step): Cell) -> Rectangle {
-    let (row_h, col_w) = (grid.height / rows(), grid.width / steps.max(1) as f32);
-    Rectangle { x: grid.x + step as f32 * col_w, y: grid.y + f32::from(HIGH_PITCH - pitch) * row_h, width: col_w, height: row_h }
-}
-
-/// A note's pill, inset from its lane.
-fn note_rect(grid: Rectangle, steps: i64, n: &Note) -> Rectangle {
-    let row_h = grid.height / rows();
-    let tick_w = grid.width / (steps.max(1) * STEP_TICKS) as f32;
-    let y = grid.y + f32::from(HIGH_PITCH - n.pitch) * row_h;
-    let x0 = grid.x + n.start as f32 * tick_w;
-    let x1 = (grid.x + (n.start + n.length) as f32 * tick_w).min(grid.x + grid.width);
-    Rectangle { x: x0 + 2.0, y: y + 1.5, width: (x1 - x0 - 4.0).max(1.0), height: (row_h - 3.0).max(1.0) }
-}
-
-fn rounded(frame: &mut Frame, r: Rectangle, radius: f32, color: Color) {
-    frame.fill(&Path::rounded_rectangle(r.position(), r.size(), radius.min(r.height / 2.0).min(r.width / 2.0).into()), color);
-}
-
-fn hline(frame: &mut Frame, x0: f32, x1: f32, y: f32, color: Color) {
-    frame.stroke(&Path::line(Point::new(x0, y), Point::new(x1, y)), Stroke::default().with_width(1.0).with_color(color));
-}
-
-fn vline(frame: &mut Frame, x: f32, y0: f32, y1: f32, width: f32, color: Color) {
-    frame.stroke(&Path::line(Point::new(x, y0), Point::new(x, y1)), Stroke::default().with_width(width).with_color(color));
-}
-
-/// Panel, lanes, lines and C labels.
-fn draw_grid(frame: &mut Frame, grid: Rectangle, steps: i64) {
-    let panel = grid.expand(PAD);
-    rounded(frame, panel, 20.0, white(7));
-    frame.stroke(&Path::rounded_rectangle(panel.position(), panel.size(), 20.0.into()), Stroke::default().with_width(1.0).with_color(white(22)));
-    let row_h = grid.height / rows();
-    let right = grid.x + grid.width;
-    for (row, pitch) in (LOW_PITCH..=HIGH_PITCH).rev().enumerate() {
-        let y = grid.y + row as f32 * row_h;
-        if pitch % 12 == 0 {
-            frame.fill_rectangle(Point::new(grid.x, y), Size::new(grid.width, row_h), white(12));
-            frame.fill_text(Text {
-                content: format!("C{}", i32::from(pitch / 12) - 1),
-                position: Point::new(grid.x - PAD - 16.0, y + row_h / 2.0),
-                color: white(150),
-                size: Pixels(11.0),
-                align_x: text::Alignment::Right,
-                align_y: Vertical::Center,
-                ..Text::default()
-            });
-        } else if matches!(pitch % 12, 1 | 3 | 6 | 8 | 10) {
-            frame.fill_rectangle(Point::new(grid.x, y), Size::new(grid.width, row_h), Color { a: 28.0 / 255.0, ..Color::BLACK });
-        }
-        if row > 0 {
-            // B/C boundaries are the octave lines.
-            hline(frame, grid.x, right, y, white(if pitch % 12 == 11 { 22 } else { 7 }));
-        }
-    }
-    let col_w = grid.width / steps as f32;
-    for s in 1..steps {
-        let beat = s * STEP_TICKS % soundcraft_time::TICKS_PER_QUARTER == 0;
-        vline(frame, grid.x + s as f32 * col_w, grid.y, grid.y + grid.height, 1.0, white(if beat { 30 } else { 9 }));
-    }
-}
-
-/// A note: a soft violet pill with a faint glow and a highlight along its top.
-fn draw_note(frame: &mut Frame, r: Rectangle) {
-    rounded(frame, r.expand(2.5), (r.height + 5.0) / 2.0, rgba(192, 132, 252, 46));
-    rounded(frame, r, r.height / 2.0, theme::NOTE);
-    let inset = r.height * 0.4;
-    let shine = Rectangle { x: r.x + inset, y: r.y + 1.5, width: r.width - 2.0 * inset, height: 1.5 };
-    if shine.width > 0.0 {
-        rounded(frame, shine, 0.75, white(90));
-    }
+fn hash_of(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
+    let mut h = DefaultHasher::new();
+    f(&mut h);
+    h.finish()
 }
 
 impl PianoRoll<'_> {
-    fn grid(&self, bounds: Rectangle) -> Rectangle {
-        grid_rect(bounds.size())
+    /// Centres of the tail buttons, if the tail is in view.
+    fn tail_buttons(&self, size: Size) -> Option<(Point, Option<Point>)> {
+        let end = self.time.vp.x_of(self.time.total);
+        if end > size.width - 8.0 {
+            return None;
+        }
+        let x = end + TAIL / 2.0;
+        let mid = RULER_H + (size.height - RULER_H) / 2.0;
+        let remove = (self.bars > 1).then(|| Point::new(x, mid + ADD_D / 2.0 + 10.0 + REMOVE_D / 2.0));
+        Some((Point::new(x, mid), remove))
+    }
+
+    fn hover_at(&self, p: Point, size: Size) -> Hover {
+        if let Some((add, remove)) = self.tail_buttons(size) {
+            if p.distance(add) <= ADD_D / 2.0 {
+                return Hover::Add;
+            }
+            if remove.is_some_and(|r| p.distance(r) <= REMOVE_D / 2.0) {
+                return Hover::Remove;
+            }
+        }
+        if p.y < RULER_H {
+            return if p.x >= GUTTER { Hover::Ruler } else { Hover::None };
+        }
+        if p.x < GUTTER {
+            let pitch = self.view.pitch_at(p.y);
+            return u8::try_from(pitch).ok().filter(|p| (PITCH_MIN..=PITCH_MAX).contains(p)).map_or(Hover::None, Hover::Key);
+        }
+        notes::hit_test(self.notes, p, &self.view).map_or(Hover::None, |(n, z)| Hover::Note(n, z))
+    }
+
+    fn visible_pitches(&self, height: f32) -> std::ops::RangeInclusive<u8> {
+        let top = self.view.pitch_at(RULER_H).clamp(i32::from(PITCH_MIN), i32::from(PITCH_MAX));
+        let bottom = self.view.pitch_at(height - 1.0).clamp(i32::from(PITCH_MIN), i32::from(PITCH_MAX));
+        u8::try_from(bottom).unwrap_or(PITCH_MIN)..=u8::try_from(top).unwrap_or(PITCH_MAX)
+    }
+
+    /// Lanes (root, in scale), row lines, the time grid.
+    fn draw_lanes(&self, f: &mut Frame, size: Size) {
+        let v = &self.view;
+        let area = timeline::body(size.width, RULER_H, size.height);
+        f.with_clip(area, |f| {
+            for pitch in self.visible_pitches(size.height) {
+                let pc = usize::from(pitch % 12);
+                let y = v.y_of(pitch);
+                let lane = if pc == usize::from(self.root % 12) {
+                    Some(theme::ROOT_LANE)
+                } else if self.scale[pc] {
+                    Some(theme::SCALE_LANE)
+                } else {
+                    None
+                };
+                if let Some(c) = lane {
+                    f.fill_rectangle(Point::new(GUTTER, y), Size::new(area.width, v.row_h), c);
+                }
+                hline(f, y + v.row_h, GUTTER, size.width, white(if pc == 0 { 16 } else { 5 }));
+            }
+        });
+        // The time grid draws in the canvas' own coordinates; clip it the same way.
+        f.with_clip(area, |f| {
+            timeline::grid(f, &self.time, area.y, size.height, size.width);
+        });
+    }
+
+    fn draw_notes(&self, f: &mut Frame, size: Size) {
+        let area = timeline::body(size.width, RULER_H, size.height);
+        let alpha = if self.muted { 0.5 } else { 1.0 };
+        f.with_clip(area, |f| {
+            let range = self.visible_pitches(size.height);
+            let mut sel: Vec<NoteKey> = self.selection.to_vec();
+            for n in self.notes.iter().filter(|n| range.contains(&n.pitch)) {
+                let r = self.view.note_rect(n);
+                if r.x > size.width || r.x + r.width < GUTTER {
+                    continue;
+                }
+                let selected = sel.iter().position(|s| s == n).map(|i| sel.swap_remove(i)).is_some();
+                note(f, r, selected, false, alpha);
+            }
+        });
+    }
+
+    fn draw_chrome(&self, f: &mut Frame, size: Size, sounding: Option<u8>, hovered: Option<u8>) {
+        let t = &self.time;
+        timeline::tail(f, t, RULER_H, size.height, size.width);
+        timeline::gutter(f, RULER_H, size.height);
+        let v = &self.view;
+        let keys = Rectangle { x: 0.0, y: RULER_H, width: GUTTER, height: size.height - RULER_H };
+        f.with_clip(keys, |f| {
+            let key_w = GUTTER - 4.0;
+            for pitch in self.visible_pitches(size.height) {
+                let pc = usize::from(pitch % 12);
+                let black = BLACK[pc];
+                let y = v.y_of(pitch);
+                let r = Rectangle { x: 2.0, y: y + 0.5, width: if black { key_w * 0.58 } else { key_w }, height: v.row_h - 1.0 };
+                rounded(f, r, 2.5, if black { theme::rgba(10, 4, 24, 217) } else { white(30) });
+                if Some(pitch) == sounding {
+                    rounded(f, r, 2.5, fade(theme::ACCENT, 0.75));
+                } else if Some(pitch) == hovered {
+                    rounded(f, r, 2.5, white(36));
+                }
+                if pc == 0 && v.row_h >= 9.0 {
+                    let name = crate::model::scales::pitch_name(pitch);
+                    label(
+                        f,
+                        &name,
+                        Point::new(GUTTER - 8.0, y + v.row_h / 2.0),
+                        9.5,
+                        if Some(pitch) == sounding { theme::TEXT } else { theme::TEXT_DIM },
+                        Alignment::Right,
+                    );
+                }
+            }
+        });
+        self.draw_ruler(f, size);
+    }
+
+    fn draw_ruler(&self, f: &mut Frame, size: Size) {
+        let t = &self.time;
+        f.fill_rectangle(Point::ORIGIN, Size::new(size.width, RULER_H), theme::RULER_BG);
+        hline(f, RULER_H - 1.0, 0.0, size.width, theme::LINE);
+        let area = Rectangle { x: GUTTER, y: 0.0, width: (size.width - GUTTER).max(0.0), height: RULER_H };
+        f.with_clip(area, |f| {
+            let bar_px = t.vp.width_of(t.bar).max(0.01);
+            let mut every = 1;
+            while bar_px * every as f32 <= 28.0 && every < 1 << 20 {
+                every *= 2;
+            }
+            for i in t.vp.visible_lines(t.bar, GUTTER - bar_px, size.width, t.total) {
+                let x = t.vp.x_of(i * t.bar);
+                vline(f, x, RULER_H - 8.0, RULER_H - 1.0, white(56));
+                if i < self.bars && i % every == 0 {
+                    label(f, &(i + 1).to_string(), Point::new(x + 5.0, RULER_H / 2.0), 10.5, theme::TEXT_DIM, Alignment::Left);
+                }
+            }
+            if t.vp.width_of(t.beat) >= 12.0 {
+                for i in t.vp.visible_lines(t.beat, GUTTER, size.width, t.total) {
+                    if (i * t.beat) % t.bar != 0 {
+                        vline(f, t.vp.x_of(i * t.beat), RULER_H - 4.0, RULER_H - 1.0, white(31));
+                    }
+                }
+            }
+        });
+        timeline::tail(f, t, 0.0, RULER_H, size.width);
+    }
+
+    fn draw_live(&self, f: &mut Frame, size: Size, hover: Hover) {
+        if let Hover::Note(n, _) = hover {
+            let area = timeline::body(size.width, RULER_H, size.height);
+            f.with_clip(area, |f| {
+                note(f, self.view.note_rect(&n), self.selection.contains(&n), true, if self.muted { 0.5 } else { 1.0 });
+            });
+        }
+        if let Some(r) = self.marquee {
+            f.fill_rectangle(r.position(), r.size(), theme::rgba(201, 162, 255, 20));
+            let dash = canvas::LineDash { segments: &[4.0, 3.0], offset: 0 };
+            let rect = Path::rectangle(Point::new(r.x.round() + 0.5, r.y.round() + 0.5), Size::new(r.width.round(), r.height.round()));
+            f.stroke(&rect, Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(white(140)) });
+        }
+        if let Some((add, remove)) = self.tail_buttons(size) {
+            round_button(f, add, ADD_D, hover == Hover::Add, true);
+            if let Some(r) = remove {
+                round_button(f, r, REMOVE_D, hover == Hover::Remove, false);
+            }
+        }
+        timeline::playhead(f, &self.time, self.head, (0.0, size.height), size.width);
     }
 }
 
-impl canvas::Program<GridInput> for PianoRoll<'_> {
+/// One note: a soft violet pill; selected ones brighter with a white edge.
+fn note(f: &mut Frame, r: Rectangle, selected: bool, hovered: bool, alpha: f32) {
+    let x = r.x + 0.5;
+    let y = r.y + 1.5;
+    let w = (r.width - 1.0).max(3.0);
+    let h = (r.height - 3.0).max(2.0);
+    let rr = Rectangle { x, y, width: w, height: h };
+    let radius = 5.0_f32.min(h / 2.0);
+    rounded(f, rr, radius, fade(theme::NOTE, alpha * if selected { 1.0 } else { 0.82 }));
+    if selected || hovered {
+        rounded(f, rr, radius, fade(Color::WHITE, alpha * if selected { 0.38 } else { 0.18 }));
+    }
+    if selected {
+        let edge = Path::rounded_rectangle(Point::new(x + 0.5, y + 0.5), Size::new(w - 1.0, h - 1.0), radius.into());
+        f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, alpha)));
+    }
+}
+
+/// The "+" (or "−") button in the tail.
+fn round_button(f: &mut Frame, c: Point, d: f32, hot: bool, plus: bool) {
+    let disc = Path::circle(c, d / 2.0);
+    f.fill(&disc, if hot { theme::SURFACE_3 } else { theme::SURFACE });
+    f.stroke(&disc, Stroke::default().with_width(1.0).with_color(theme::LINE_STRONG));
+    let arm = if plus { 5.0 } else { 3.5 };
+    let color = if hot { theme::TEXT } else { theme::TEXT_DIM };
+    let s = Stroke { line_cap: canvas::LineCap::Round, ..Stroke::default().with_width(1.6).with_color(color) };
+    f.stroke(&Path::line(Point::new(c.x - arm, c.y), Point::new(c.x + arm, c.y)), s);
+    if plus {
+        f.stroke(&Path::line(Point::new(c.x, c.y - arm), Point::new(c.x, c.y + arm)), s);
+    }
+}
+
+pub fn label(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: Alignment) {
+    f.fill_text(Text {
+        content: s.to_string(),
+        position: at,
+        color,
+        size: Pixels(size),
+        align_x: align,
+        align_y: Vertical::Center,
+        ..Text::default()
+    });
+}
+
+impl canvas::Program<RollInput> for PianoRoll<'_> {
     type State = Pointer;
 
-    fn update(&self, state: &mut Pointer, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<GridInput>> {
-        let grid = self.grid(bounds);
-        let cell = cursor.position_in(bounds).and_then(|p| cell_at(grid, self.steps, p));
+    fn update(&self, state: &mut Pointer, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<RollInput>> {
+        let size = bounds.size();
+        if state.size != size {
+            state.size = size;
+            return Some(Action::publish(RollInput::Resized(size)));
+        }
+        let at = cursor.position_in(bounds);
         match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                state.shift = m.shift();
+                state.zoom = m.command() || m.control();
+                None
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let cell = cell?;
+                let at = at?;
+                match self.hover_at(at, size) {
+                    Hover::Add => return Some(Action::publish(RollInput::AddBar).and_capture()),
+                    Hover::Remove => return Some(Action::publish(RollInput::RemoveBar).and_capture()),
+                    _ => {}
+                }
                 state.pressed = true;
-                state.last = Some(cell);
-                Some(Action::publish(GridInput::Press(cell)).and_capture())
+                Some(Action::publish(RollInput::Press { at, shift: state.shift }).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
-                state.last = None;
-                Some(Action::publish(GridInput::Release).and_capture())
+                let at = cursor.position().map_or(Point::ORIGIN, |p| Point::new(p.x - bounds.x, p.y - bounds.y));
+                state.hover = cursor.position_in(bounds).map_or(Hover::None, |p| self.hover_at(p, size));
+                Some(Action::publish(RollInput::Release { at }).and_capture())
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
+                let p = cursor.position()?;
+                Some(Action::publish(RollInput::Drag { at: Point::new(p.x - bounds.x, p.y - bounds.y), shift: state.shift }).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
-                let hover_changed = state.hover != cell;
-                state.hover = cell;
-                match cell {
-                    Some(c) if state.pressed && state.last != Some(c) => {
-                        state.last = Some(c);
-                        Some(Action::publish(GridInput::Drag(c)).and_capture())
-                    }
-                    _ if hover_changed => Some(Action::request_redraw()),
-                    _ => None,
-                }
+                let hover = at.map_or(Hover::None, |p| self.hover_at(p, size));
+                (hover != state.hover).then(|| {
+                    state.hover = hover;
+                    Action::request_redraw()
+                })
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let at = at?;
+                let (dx, dy) = match *delta {
+                    mouse::ScrollDelta::Lines { x, y } => (-x * 16.0, -y * 16.0),
+                    mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
+                };
+                let zoom = state.zoom;
+                Some(Action::publish(RollInput::Wheel { at, dx, dy, zoom }).and_capture())
             }
             _ => None,
         }
@@ -193,75 +394,48 @@ impl canvas::Program<GridInput> for PianoRoll<'_> {
 
     fn draw(&self, state: &Pointer, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
-        let grid = self.grid(bounds);
-        let steps = self.steps.max(1);
-        let lines = self.caches.grid.draw(renderer, size, |f| draw_grid(f, grid, steps));
-        let notes = self.caches.notes.draw(renderer, size, |f| {
-            for n in self.notes.iter().filter(|n| (LOW_PITCH..=HIGH_PITCH).contains(&n.pitch)) {
-                draw_note(f, note_rect(grid, steps, n));
-            }
-        });
-        // The live layers are cheap: one pill, one line, one dot. The hover pill goes under the notes.
-        let mut hover = Frame::new(renderer, size);
-        if let Some(c) = state.hover {
-            let r = cell_rect(grid, steps, c);
-            let r = Rectangle { x: r.x + 1.5, y: r.y + 1.0, width: r.width - 3.0, height: r.height - 2.0 };
-            rounded(&mut hover, r, r.height / 2.0, white(22));
-        }
-        let mut head = Frame::new(renderer, size);
-        let x = grid.x + self.playhead.clamp(0.0, 1.0) * grid.width;
-        vline(&mut head, x, grid.y, grid.y + grid.height, 1.5, Color::WHITE);
-        head.fill(&Path::circle(Point::new(x, grid.y - 4.0), 4.0), Color::WHITE);
-        vec![lines, hover.into_geometry(), notes, head.into_geometry()]
-    }
-
-    fn mouse_interaction(&self, _state: &Pointer, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        match cursor.position_in(bounds) {
-            Some(p) if self.grid(bounds).contains(p) => mouse::Interaction::Pointer,
-            _ => mouse::Interaction::default(),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Caches, GridInput, PianoRoll, cell_at, cell_rect, grid_rect};
-    use crate::studio::{HIGH_PITCH, LOW_PITCH};
-    use iced::widget::canvas::{Event, Program};
-    use iced::{Point, Rectangle, Size, mouse};
-
-    const SIZE: Size = Size::new(1000.0, 500.0);
-
-    #[test]
-    fn cells_map_both_ways_and_the_edges_clamp() {
-        let g = grid_rect(SIZE);
-        assert_eq!(cell_at(g, 16, Point::new(g.x + 0.5, g.y + 0.5)), Some((HIGH_PITCH, 0)));
-        assert_eq!(cell_at(g, 16, Point::new(g.x + g.width - 0.01, g.y + g.height - 0.01)), Some((LOW_PITCH, 15)));
-        assert_eq!(cell_at(g, 16, Point::new(g.x - 1.0, g.y + 5.0)), None, "the label column is not the grid");
-        assert_eq!(cell_at(g, 16, Point::new(g.x + 5.0, g.y + g.height + 1.0)), None);
-        for cell in [(60, 0), (48, 7), (LOW_PITCH, 15), (HIGH_PITCH, 3)] {
-            assert_eq!(cell_at(g, 16, cell_rect(g, 16, cell).center()), Some(cell), "{cell:?}");
-        }
-    }
-
-    #[test]
-    fn the_canvas_turns_press_drag_release_into_grid_input() {
-        let caches = Caches::default();
-        let roll = PianoRoll { notes: Vec::new(), steps: 16, playhead: 0.0, caches: &caches };
-        let bounds = Rectangle { x: 30.0, y: 100.0, width: SIZE.width, height: SIZE.height };
-        let g = grid_rect(SIZE);
-        let at = |cell| {
-            let c = cell_rect(g, 16, cell).center();
-            mouse::Cursor::Available(Point::new(c.x + bounds.x, c.y + bounds.y))
+        let view_key = |h: &mut DefaultHasher| {
+            size.width.to_bits().hash(h);
+            size.height.to_bits().hash(h);
+            self.view.scroll_y.to_bits().hash(h);
+            self.view.row_h.to_bits().hash(h);
+            self.time.hash_into(h);
         };
-        let mut state = super::Pointer::default();
-        let mut send = |event: mouse::Event, cursor| roll.update(&mut state, &Event::Mouse(event), bounds, cursor).and_then(|a| a.into_inner().0);
-        let moved = |c: mouse::Cursor| mouse::Event::CursorMoved { position: c.position().unwrap_or(Point::ORIGIN) };
-        assert_eq!(send(moved(at((50, 2))), at((50, 2))), None);
-        assert_eq!(send(mouse::Event::ButtonPressed(mouse::Button::Left), at((50, 2))), Some(GridInput::Press((50, 2))));
-        assert_eq!(send(moved(at((50, 2))), at((50, 2))), None, "no repeat on the same cell");
-        assert_eq!(send(moved(at((50, 3))), at((50, 3))), Some(GridInput::Drag((50, 3))));
-        assert_eq!(send(mouse::Event::ButtonReleased(mouse::Button::Left), at((50, 3))), Some(GridInput::Release));
-        assert_eq!(send(moved(at((50, 4))), at((50, 4))), None, "no drag after release");
+        let lanes_key = hash_of(|h| {
+            view_key(h);
+            (self.scale, self.root).hash(h);
+        });
+        let notes_key = hash_of(|h| {
+            view_key(h);
+            (self.notes, self.selection, self.muted).hash(h);
+        });
+        let hovered_key = match state.hover {
+            Hover::Key(p) => Some(p),
+            _ => None,
+        };
+        let chrome_key = hash_of(|h| {
+            view_key(h);
+            (self.bars, self.sounding, hovered_key).hash(h);
+        });
+        let lanes = self.caches.lanes.draw(renderer, size, lanes_key, |f| self.draw_lanes(f, size));
+        let notes = self.caches.notes.draw(renderer, size, notes_key, |f| self.draw_notes(f, size));
+        let chrome = self.caches.chrome.draw(renderer, size, chrome_key, |f| self.draw_chrome(f, size, self.sounding, hovered_key));
+        let mut live = Frame::new(renderer, size);
+        self.draw_live(&mut live, size, if state.pressed { Hover::None } else { state.hover });
+        vec![lanes, notes, chrome, live.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, state: &Pointer, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        if cursor.position_in(bounds).is_none() && !state.pressed {
+            return mouse::Interaction::default();
+        }
+        match state.hover {
+            Hover::Add | Hover::Remove | Hover::Ruler | Hover::Key(_) => mouse::Interaction::Pointer,
+            Hover::Note(_, Zone::End) => mouse::Interaction::ResizingHorizontally,
+            Hover::Note(_, Zone::Body) if state.pressed => mouse::Interaction::Grabbing,
+            Hover::Note(_, Zone::Body) => mouse::Interaction::Grab,
+            Hover::None if self.tool == Tool::Draw => mouse::Interaction::Crosshair,
+            Hover::None => mouse::Interaction::default(),
+        }
     }
 }

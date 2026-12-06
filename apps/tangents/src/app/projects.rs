@@ -1,0 +1,163 @@
+//! The open project on disk: which one it is, its tangents file, and autosave. The session is
+//! written through the engine (`Studio::save`) next to the tangents file, a short while after the
+//! last change (and when switching projects or quitting). Without a store (screenshots, tests)
+//! nothing is ever written.
+
+use crate::model::grid::Grid;
+use crate::model::project::{self, ProjectFile, Store};
+use crate::studio::{Res, Studio};
+use std::time::{Duration, Instant};
+
+/// Quiet time after the last change before an autosave.
+pub const AUTOSAVE_AFTER: Duration = Duration::from_millis(1500);
+
+pub struct Projects {
+    pub store: Option<Store>,
+    pub meta: ProjectFile,
+    /// The engine revision last written, and when a later one was first seen.
+    saved_rev: u64,
+    changed_at: Option<Instant>,
+    /// The tangents file changed (name, grid) without an engine edit.
+    meta_dirty: bool,
+}
+
+impl Projects {
+    pub fn new(store: Option<Store>, meta: ProjectFile, rev: u64) -> Projects {
+        Projects { store, meta, saved_rev: rev, changed_at: None, meta_dirty: false }
+    }
+
+    /// Opens the last project of `store`, or makes a new one. Falls back to a new project when
+    /// the last one cannot be read (and says why).
+    pub fn boot(store: Option<Store>) -> (Studio, Projects, Option<String>) {
+        let mut note = None;
+        if let Some(s) = &store
+            && let Some(id) = s.last()
+        {
+            match Self::load(s, &id) {
+                Ok((studio, meta)) => {
+                    let rev = studio.engine.revision;
+                    return (studio, Projects::new(store, meta, rev), None);
+                }
+                Err(e) => note = Some(format!("could not open the last project: {e}")),
+            }
+        }
+        let studio = Studio::new().unwrap_or_else(|e| {
+            note = Some(e);
+            Studio::empty()
+        });
+        let meta = ProjectFile::new(project::new_id(), project::now());
+        let rev = studio.engine.revision;
+        let mut p = Projects::new(store, meta, rev);
+        p.meta_dirty = p.store.is_some();
+        (studio, p, note)
+    }
+
+    pub fn load(store: &Store, id: &str) -> Res<(Studio, ProjectFile)> {
+        let meta = store.read(id)?;
+        let studio = Studio::open(&store.session_path(id))?;
+        Ok((studio, meta))
+    }
+
+    pub fn grid(&self) -> Grid {
+        self.meta.grid()
+    }
+
+    pub fn set_grid(&mut self, g: Grid) {
+        self.meta.grid = g.label();
+        self.meta_dirty = true;
+    }
+
+    pub fn rename(&mut self, name: &str) {
+        let name = name.trim();
+        let name = if name.is_empty() { "untitled" } else { name };
+        if self.meta.name != name {
+            self.meta.name = name.to_string();
+            self.meta_dirty = true;
+        }
+    }
+
+    /// Notes an engine revision; true when there is something to save.
+    pub fn note(&mut self, rev: u64, now: Instant) -> bool {
+        if rev != self.saved_rev && self.changed_at.is_none() {
+            self.changed_at = Some(now);
+        }
+        self.pending()
+    }
+
+    pub fn pending(&self) -> bool {
+        self.store.is_some() && (self.changed_at.is_some() || self.meta_dirty)
+    }
+
+    /// Saves when the last change has settled (or at once with `force`).
+    pub fn autosave(&mut self, studio: &mut Studio, now: Instant, force: bool) -> Res<bool> {
+        if !self.pending() {
+            return Ok(false);
+        }
+        let settled = self.changed_at.is_none_or(|t| now.duration_since(t) >= AUTOSAVE_AFTER);
+        if !force && !settled {
+            return Ok(false);
+        }
+        self.save(studio).map(|()| true)
+    }
+
+    /// Writes session and tangents file now.
+    pub fn save(&mut self, studio: &mut Studio) -> Res<()> {
+        let Some(store) = &self.store else { return Ok(()) };
+        studio.save(&store.session_path(&self.meta.id))?;
+        let m = &mut self.meta;
+        m.updated = project::now();
+        m.bars = studio.bars();
+        m.bpm = studio.bpm();
+        m.synth_instrument = studio.instrument(studio.synth).unwrap_or_default();
+        m.drum_instrument = studio.instrument(studio.drums).unwrap_or_default();
+        store.write(m)?;
+        self.saved_rev = studio.engine.revision;
+        self.changed_at = None;
+        self.meta_dirty = false;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Projects;
+    use crate::model::notes::NoteKey;
+    use crate::model::project::Store;
+    use std::time::{Duration, Instant};
+
+    fn temp_store() -> Store {
+        Store::new(std::env::temp_dir().join(format!("tangents-projects-{}", crate::model::project::new_id())))
+    }
+
+    #[test]
+    fn autosave_waits_for_quiet_then_round_trips() {
+        let store = temp_store();
+        let root = store.root().to_path_buf();
+        let (mut studio, mut p, note) = Projects::boot(Some(store));
+        assert!(note.is_none());
+        p.rename("night drive");
+        let n = NoteKey { pitch: 63, start: 240, length: 480 };
+        studio.action("add", |s, k| s.add_note(k, &n)).unwrap();
+        let t0 = Instant::now();
+        assert!(p.note(studio.engine.revision, t0));
+        assert!(!p.autosave(&mut studio, t0, false).unwrap(), "not before things settle");
+        assert!(p.autosave(&mut studio, t0 + Duration::from_secs(2), false).unwrap());
+        assert!(!p.pending());
+        let id = p.meta.id.clone();
+
+        let (again, p2, note) = Projects::boot(Some(Store::new(root.clone())));
+        assert!(note.is_none());
+        assert_eq!(p2.meta.id, id, "the last project opens again");
+        assert_eq!(p2.meta.name, "night drive");
+        assert_eq!(again.notes(), vec![n]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn without_a_store_nothing_is_written() {
+        let (mut studio, mut p, _) = Projects::boot(None);
+        studio.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
+        assert!(!p.note(studio.engine.revision, Instant::now()));
+        assert!(!p.autosave(&mut studio, Instant::now(), true).unwrap());
+    }
+}

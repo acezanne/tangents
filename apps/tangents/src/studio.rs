@@ -1,130 +1,484 @@
-//! The engine side of tangents: builds the one-track, one-bar session and turns every edit into
-//! an engine command. Nothing here knows about the window; the engine's session is the only copy
-//! of the document, and everything shown is read back from it.
+//! The engine side of tangents: builds and opens sessions and turns every edit into engine
+//! commands. Nothing here knows about the window; the engine's session is the only copy of the
+//! document, and everything shown is read back from it.
+//!
+//! A tangents session has two instrument tracks, "synth" and "drums", each with one MIDI clip that
+//! starts at 0 and is as long as the arrangement (so the bar count is the clips' length). Tempo
+//! and meter are the engine's tempo map at tick 0, root and mode its key signature at 0
+//! ("C minor"). Drum hits are notes in the drum clip, on the notes of the drum instrument's map
+//! ([`crate::model::drums`]).
+//!
+//! Undo: every user action is one undo step. An action of several commands runs them as one
+//! merged gesture under a fresh key ([`Studio::gesture`]); a drag keeps its key until release.
 
+use crate::model::drums::{self, DRUM_SYNTH, DrumMap};
+use crate::model::notes::NoteKey;
+use crate::model::scales;
 use serde_json::{Value, json};
 use soundcraft_engine::Engine;
 use soundcraft_engine::model::{ClipContent, ClipId, TrackId, b64};
-use soundcraft_time::TICKS_PER_QUARTER;
+use std::sync::Arc;
 
-/// The built-in instrument the session starts with.
+/// The built-in instrument the synth track starts with.
 pub const SYNTH: &str = "subtractive_synth";
-/// One grid step: a sixteenth note.
-pub const STEP_TICKS: i64 = TICKS_PER_QUARTER / 4;
-/// Lowest and highest pitch in the note grid: C2..C5, with C4 = MIDI 60.
-pub const LOW_PITCH: u8 = 36;
-pub const HIGH_PITCH: u8 = 72;
-
-/// The notes the session is seeded with: (pitch, step, steps long). A C minor figure.
-const SEED: [(u8, i64, i64); 10] =
-    [(48, 0, 2), (60, 0, 1), (63, 2, 1), (67, 4, 2), (55, 6, 1), (70, 8, 2), (67, 10, 1), (63, 12, 2), (60, 14, 1), (51, 14, 2)];
+pub const SYNTH_TRACK: &str = "synth";
+pub const DRUM_TRACK: &str = "drums";
+/// MIDI channels (1-based) the tracks listen to, so auditions reach only their own track.
+pub const SYNTH_CHANNEL: u8 = 1;
+pub const DRUM_CHANNEL: u8 = 10;
+/// Velocity of drawn notes and hits.
+pub const VELOCITY: u8 = 100;
 
 pub type Res<T> = Result<T, String>;
 
-/// One note of the clip as the session holds it; `index` is its position in the clip's sequence,
-/// which `midi.note_delete` takes.
+/// A hosted instrument plugin the engine found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plugin {
+    pub id: String,
+    pub name: String,
+}
+
+/// A note of a clip as the session holds it.
 #[derive(Clone, Copy, Debug)]
-pub struct Note {
-    pub index: usize,
-    pub pitch: u8,
-    pub start: i64,
-    pub length: i64,
+struct Raw {
+    key: NoteKey,
 }
 
 pub struct Studio {
     pub engine: Engine,
-    pub track: TrackId,
-    pub clip: ClipId,
+    pub synth: TrackId,
+    pub synth_clip: ClipId,
+    pub drums: TrackId,
+    pub drum_clip: ClipId,
+    gestures: u64,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
     e.execute(id, params).map_err(|err| format!("{id}: {err}"))
 }
 
+fn add_track(e: &mut Engine, name: &str, instrument: &str, channel: u8) -> Res<u64> {
+    let t = run(e, "track.new", &json!({"kind": "instrument", "format": "stereo", "name": name, "instrument": instrument}))?;
+    let track = t["tracks"][0].as_u64().ok_or("track.new returned no track")?;
+    run(e, "track.input", &json!({"tracks": [track], "input": format!("MIDI:{channel}:*")}))?;
+    Ok(track)
+}
+
+/// The engine's own instruments (`engine.plugins`), as it lists them at run time.
+fn builtin_instruments(e: &mut Engine) -> Vec<Plugin> {
+    let Ok(list) = run(e, "engine.plugins", &json!({})) else { return Vec::new() };
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["instrument"].as_bool() == Some(true))
+        .filter_map(|p| Some(Plugin { id: p["id"].as_str()?.to_string(), name: p["name"].as_str()?.to_lowercase() }))
+        .collect()
+}
+
 impl Studio {
-    /// One stereo instrument track with the built-in synth, 120 bpm in 4/4, and one MIDI clip a bar
-    /// long seeded with a few notes. The session is then handed to a fresh engine so its undo
-    /// history starts empty: undo can never take the track or the clip away.
+    /// A new project: 120 bpm in 4/4, C minor, one bar, the subtractive synth (empty) and the
+    /// built-in drum kit with a kick on every beat. The session is then handed to a fresh engine
+    /// so its undo history starts empty: undo can never take the tracks or clips away.
     pub fn new() -> Res<Studio> {
         let mut e = Engine::default();
         run(&mut e, "event.tempo", &json!({"bpm": 120}))?;
         run(&mut e, "event.meter", &json!({"numerator": 4, "denominator": 4}))?;
-        let t = run(&mut e, "track.new", &json!({"kind": "instrument", "format": "stereo", "name": "tangents", "instrument": SYNTH}))?;
-        let track = t["tracks"][0].as_u64().ok_or("track.new returned no track")?;
+        run(&mut e, "event.add_key_change", &json!({"key": scales::key_text(0, "minor"), "at": 0}))?;
+        let builtin = builtin_instruments(&mut e);
+        let kit = drums::default_instrument(builtin.iter().map(|p| p.id.as_str()));
+        let synth = add_track(&mut e, SYNTH_TRACK, SYNTH, SYNTH_CHANNEL)?;
+        let drums = add_track(&mut e, DRUM_TRACK, kit, DRUM_CHANNEL)?;
         let bar = {
             let s = e.session();
             s.tempo.tick_to_samples(s.tempo.meter_at_tick(0).ticks_per_bar(), s.sample_rate)
         };
-        let c = run(&mut e, "midi.new_clip", &json!({"track": track, "start": 0, "length": bar}))?;
-        let clip = c["clip"].as_u64().ok_or("midi.new_clip returned no clip")?;
-        for (pitch, step, steps) in SEED {
-            let p = json!({"clip": clip, "pitch": pitch, "start_ticks": step * STEP_TICKS, "length_ticks": steps * STEP_TICKS, "velocity": 100});
-            run(&mut e, "midi.note_add", &p)?;
+        for t in [synth, drums] {
+            run(&mut e, "midi.new_clip", &json!({"track": t, "start": 0, "length": bar}))?;
         }
-        let engine = Engine::new(e.session().clone());
-        Ok(Studio { engine, track: TrackId(track), clip: ClipId(clip) })
+        let mut studio = Studio::from_engine(Engine::new(e.session().clone()))?;
+        let kick = drums::map_for(kit).note(0);
+        let tpb = studio.ticks_per_bar();
+        let beat = studio.engine.session().tempo.meter_at_tick(0).ticks_per_beat();
+        for start in (0..tpb).step_by(usize::try_from(beat).unwrap_or(960)) {
+            let p = json!({"clip": studio.drum_clip.0, "pitch": kick, "start_ticks": start, "length_ticks": beat / 4, "velocity": VELOCITY});
+            run(&mut studio.engine, "midi.note_add", &p)?;
+        }
+        Ok(Studio::from_engine(Engine::new(studio.engine.session().clone()))?.monitored())
     }
 
-    /// An empty session (no track, no clip), on which every edit reports an error. Only a stand-in
-    /// for when the real one is not at hand: iced's boot function is `Fn`, so the studio built in
-    /// `main` is handed over through an `Option` that could, in principle, already be empty.
+    /// Opens a saved session (see [`Studio::save`]).
+    pub fn open(path: &std::path::Path) -> Res<Studio> {
+        let mut e = Engine::default();
+        let path = path.to_str().ok_or("the project path is not Unicode")?;
+        run(&mut e, "session.open", &json!({"path": path}))?;
+        Ok(Studio::from_engine(e)?.monitored())
+    }
+
+    /// Finds the two tracks (by name, else the first two instrument tracks) and their clips.
+    fn from_engine(engine: Engine) -> Res<Studio> {
+        let s = engine.session();
+        let instruments: Vec<_> = s.tracks.iter().filter(|t| t.instrument.is_some()).collect();
+        let by_name = |name: &str, fallback: usize| {
+            instruments.iter().find(|t| t.name == name).or_else(|| instruments.get(fallback)).map(|t| (t.id, t.clips().first().map(|c| c.id)))
+        };
+        let (synth, synth_clip) = by_name(SYNTH_TRACK, 0).ok_or("the session has no synth track")?;
+        let (drums, drum_clip) = by_name(DRUM_TRACK, 1).ok_or("the session has no drum track")?;
+        let synth_clip = synth_clip.ok_or("the synth track has no clip")?;
+        let drum_clip = drum_clip.ok_or("the drum track has no clip")?;
+        Ok(Studio { engine, synth, synth_clip, drums, drum_clip, gestures: 0 })
+    }
+
+    /// Both tracks play live MIDI (auditions) on their own channel. A runtime flag, not part of
+    /// the document or its undo history.
+    fn monitored(mut self) -> Studio {
+        let tracks = [self.synth.0, self.drums.0];
+        if let Err(e) = run(&mut self.engine, "mix.input_monitor", &json!({"tracks": tracks, "value": true})) {
+            log_note(&e);
+        }
+        self
+    }
+
+    /// An empty stand-in (no tracks), on which every edit reports an error. Only for when the real
+    /// one is not at hand: iced's boot function is `Fn`, so the studio built in `main` is handed
+    /// over through an `Option` that could, in principle, already be empty.
     pub fn empty() -> Studio {
-        Studio { engine: Engine::default(), track: TrackId(0), clip: ClipId(0) }
+        Studio { engine: Engine::default(), synth: TrackId(0), synth_clip: ClipId(0), drums: TrackId(0), drum_clip: ClipId(0), gestures: 0 }
     }
 
-    /// The clip's notes, read from the session.
-    pub fn notes(&self) -> Vec<Note> {
-        match self.engine.session().find_clip(self.clip).map(|(_, c)| &c.content) {
+    // ---- reading ---------------------------------------------------------------------------
+
+    fn raw(&self, clip: ClipId) -> Vec<Raw> {
+        match self.engine.session().find_clip(clip).map(|(_, c)| &c.content) {
             Some(ClipContent::Midi { sequence }) => {
-                sequence.notes.iter().enumerate().map(|(index, n)| Note { index, pitch: n.pitch, start: n.start, length: n.length }).collect()
+                sequence.notes.iter().map(|n| Raw { key: NoteKey { pitch: n.pitch, start: n.start, length: n.length } }).collect()
             }
             _ => Vec::new(),
         }
     }
 
-    /// The clip's span on the timeline in samples (the loop range).
-    pub fn clip_range(&self) -> Option<(i64, i64)> {
-        self.engine.session().find_clip(self.clip).map(|(_, c)| (c.start, c.start.saturating_add(c.length)))
+    /// The synth clip's notes.
+    pub fn notes(&self) -> Vec<NoteKey> {
+        self.raw(self.synth_clip).into_iter().map(|r| r.key).collect()
+    }
+
+    /// The drum hits: (row, start tick). Notes that are no row's note in the current map are
+    /// left out.
+    pub fn drum_hits(&self) -> Vec<(usize, i64)> {
+        let map = self.drum_map();
+        self.raw(self.drum_clip).into_iter().filter_map(|r| map.row_of(r.key.pitch).map(|row| (row, r.key.start))).collect()
+    }
+
+    pub fn drum_map(&self) -> &'static DrumMap {
+        drums::map_for(self.instrument(self.drums).as_deref().unwrap_or(DRUM_SYNTH))
     }
 
     pub fn bpm(&self) -> f64 {
         self.engine.session().tempo.tempo_at_tick(0)
     }
 
+    /// Time signature (numerator, denominator).
+    pub fn meter(&self) -> (u32, u32) {
+        let m = self.engine.session().tempo.meter_at_tick(0);
+        (m.numerator, m.denominator)
+    }
+
     pub fn ticks_per_bar(&self) -> i64 {
-        self.engine.session().tempo.meter_at_tick(0).ticks_per_bar()
+        self.engine.session().tempo.meter_at_tick(0).ticks_per_bar().max(1)
     }
 
-    /// The plugin id of the track's instrument.
-    pub fn instrument(&self) -> Option<String> {
-        self.engine.session().track(self.track)?.instrument.as_ref().map(|i| i.plugin.clone())
+    pub fn ticks_per_beat(&self) -> i64 {
+        self.engine.session().tempo.meter_at_tick(0).ticks_per_beat().max(1)
     }
 
-    /// Adds a one-step note. `gesture` keys the undo step: every edit of one drag is one undo.
-    pub fn add_note(&mut self, pitch: u8, step: i64, gesture: &str) -> Res<()> {
-        let p = json!({"clip": self.clip.0, "pitch": pitch, "start_ticks": step * STEP_TICKS, "length_ticks": STEP_TICKS, "velocity": 100});
-        self.engine.execute_merged("midi.note_add", &p, gesture).map(drop).map_err(|e| format!("midi.note_add: {e}"))
+    /// Length of the synth clip in ticks.
+    fn clip_ticks(&self) -> i64 {
+        let s = self.engine.session();
+        s.find_clip(self.synth_clip).map_or(0, |(_, c)| {
+            s.tempo.samples_to_ticks(c.start.saturating_add(c.length), s.sample_rate) - s.tempo.samples_to_ticks(c.start, s.sample_rate)
+        })
     }
 
-    pub fn delete_note(&mut self, index: usize, gesture: &str) -> Res<()> {
-        let p = json!({"clip": self.clip.0, "indices": [index]});
-        self.engine.execute_merged("midi.note_delete", &p, gesture).map(drop).map_err(|e| format!("midi.note_delete: {e}"))
+    /// The arrangement's length in bars.
+    pub fn bars(&self) -> i64 {
+        ((self.clip_ticks() as f64 / self.ticks_per_bar() as f64).round() as i64).max(1)
+    }
+
+    pub fn total_ticks(&self) -> i64 {
+        self.bars() * self.ticks_per_bar()
+    }
+
+    /// Root pitch class and mode, from the key signature at 0 (C minor without one).
+    pub fn key(&self) -> (u8, String) {
+        self.engine.session().key_signatures.iter().find(|(at, _)| *at == 0).and_then(|(_, k)| scales::parse_key(k)).unwrap_or((0, "minor".into()))
+    }
+
+    /// A track's instrument plugin id.
+    pub fn instrument(&self, track: TrackId) -> Option<String> {
+        self.engine.session().track(track)?.instrument.as_ref().map(|i| i.plugin.clone())
+    }
+
+    /// A synth parameter's stored value (its default if unset).
+    pub fn param(&self, id: &str) -> Option<f32> {
+        self.param_of(self.synth, id)
+    }
+
+    /// A built-in instrument parameter's stored value on `track` (its default if unset).
+    pub fn param_of(&self, track: TrackId, id: &str) -> Option<f32> {
+        let ins = self.engine.session().track(track)?.instrument.as_ref()?;
+        let info = soundcraft_dsp::plugin_info(&ins.plugin)?.param(id)?;
+        Some(ins.params.get(id).copied().unwrap_or(info.default))
+    }
+
+    pub fn muted(&self, track: TrackId) -> bool {
+        self.engine.session().track(track).is_some_and(|t| t.mixer.mute)
+    }
+
+    /// The arrangement on the timeline in samples (the loop).
+    pub fn loop_range(&self) -> (i64, i64) {
+        let s = self.engine.session();
+        (0, s.tempo.tick_to_samples(self.total_ticks(), s.sample_rate))
+    }
+
+    pub fn ticks_at(&self, samples: i64) -> i64 {
+        let s = self.engine.session();
+        s.tempo.samples_to_ticks(samples, s.sample_rate)
+    }
+
+    pub fn samples_at(&self, ticks: i64) -> i64 {
+        let s = self.engine.session();
+        s.tempo.tick_to_samples(ticks, s.sample_rate)
+    }
+
+    // ---- gestures --------------------------------------------------------------------------
+
+    /// A fresh undo key: every command run with it (until [`Studio::end_gesture`]) is one undo step.
+    pub fn gesture(&mut self, what: &str) -> String {
+        self.gestures += 1;
+        format!("tangents-{what}-{}", self.gestures)
     }
 
     pub fn end_gesture(&mut self) {
         self.engine.end_merge();
     }
 
-    pub fn set_instrument(&mut self, plugin: &str) -> Res<()> {
-        run(&mut self.engine, "mix.instrument", &json!({"track": self.track.0, "plugin": plugin})).map(drop)
+    /// Runs `f` as one undo step.
+    pub fn action<T>(&mut self, what: &str, f: impl FnOnce(&mut Studio, &str) -> Res<T>) -> Res<T> {
+        let key = self.gesture(what);
+        let r = f(self, &key);
+        self.end_gesture();
+        r
+    }
+
+    /// One command of gesture `key`. A first command that changed nothing must not open the
+    /// gesture: the next one would then fold into the previous, unrelated undo step.
+    fn merged(&mut self, key: &str, id: &str, params: &Value) -> Res<Value> {
+        let starting = self.engine.merge_key() != Some(key);
+        let before = self.engine.session_arc();
+        let r = self.engine.execute_merged(id, params, key).map_err(|err| format!("{id}: {err}"));
+        if starting && Arc::ptr_eq(&before, &self.engine.session_arc()) {
+            self.engine.end_merge();
+        }
+        r
+    }
+
+    // ---- notes -------------------------------------------------------------------------------
+
+    fn index_of(&self, clip: ClipId, k: &NoteKey) -> Option<usize> {
+        self.raw(clip).iter().position(|r| r.key == *k)
+    }
+
+    fn add_in(&mut self, key: &str, clip: ClipId, n: &NoteKey, velocity: u8) -> Res<()> {
+        let p = json!({"clip": clip.0, "pitch": n.pitch, "start_ticks": n.start, "length_ticks": n.length.max(1), "velocity": velocity});
+        self.merged(key, "midi.note_add", &p).map(drop)
+    }
+
+    fn delete_in(&mut self, key: &str, clip: ClipId, keys: &[NoteKey]) -> Res<()> {
+        let mut pool: Vec<Option<NoteKey>> = self.raw(clip).into_iter().map(|r| Some(r.key)).collect();
+        let mut indices = Vec::new();
+        for k in keys {
+            if let Some(i) = pool.iter().position(|p| p.as_ref() == Some(k)) {
+                pool[i] = None;
+                indices.push(i);
+            }
+        }
+        if indices.is_empty() {
+            return Ok(());
+        }
+        self.merged(key, "midi.note_delete", &json!({"clip": clip.0, "indices": indices})).map(drop)
+    }
+
+    /// Changes notes in place: each `(old, new)` pair, keeping its velocity.
+    fn edit_in(&mut self, key: &str, clip: ClipId, pairs: &[(NoteKey, NoteKey)]) -> Res<()> {
+        for (old, new) in pairs.iter().filter(|(a, b)| a != b) {
+            let i = self.index_of(clip, old).ok_or("a note being edited is gone")?;
+            let p = json!({"clip": clip.0, "index": i, "pitch": new.pitch, "start_ticks": new.start, "length_ticks": new.length.max(1)});
+            self.merged(key, "midi.note_edit", &p)?;
+        }
+        Ok(())
+    }
+
+    pub fn add_note(&mut self, key: &str, n: &NoteKey) -> Res<()> {
+        self.add_in(key, self.synth_clip, n, VELOCITY)
+    }
+
+    pub fn delete_notes(&mut self, key: &str, keys: &[NoteKey]) -> Res<()> {
+        self.delete_in(key, self.synth_clip, keys)
+    }
+
+    /// Moves or resizes notes: `old[i]` becomes `new[i]`.
+    pub fn change_notes(&mut self, key: &str, old: &[NoteKey], new: &[NoteKey]) -> Res<()> {
+        let pairs: Vec<(NoteKey, NoteKey)> = old.iter().copied().zip(new.iter().copied()).collect();
+        self.edit_in(key, self.synth_clip, &pairs)
+    }
+
+    // ---- drums ---------------------------------------------------------------------------------
+
+    /// The hit of `row` inside the cell `start..start + step`, if any.
+    pub fn drum_hit_in(&self, row: usize, start: i64, step: i64) -> Option<NoteKey> {
+        let note = self.drum_map().note(row);
+        self.raw(self.drum_clip).into_iter().map(|r| r.key).find(|k| k.pitch == note && k.start >= start && k.start < start + step)
+    }
+
+    /// Puts a hit in a cell (`on`) or takes the one there away.
+    pub fn set_drum_hit(&mut self, key: &str, row: usize, start: i64, step: i64, on: bool) -> Res<bool> {
+        match (on, self.drum_hit_in(row, start, step)) {
+            (true, None) => {
+                let n = NoteKey { pitch: self.drum_map().note(row), start, length: step.max(1) };
+                self.add_in(key, self.drum_clip, &n, VELOCITY).map(|()| true)
+            }
+            (false, Some(k)) => self.delete_in(key, self.drum_clip, &[k]).map(|()| true),
+            _ => Ok(false),
+        }
+    }
+
+    // ---- arrangement -----------------------------------------------------------------------------
+
+    /// Sets both clips to `ticks` long.
+    fn fit_clips(&mut self, key: &str, ticks: i64) -> Res<()> {
+        let end = self.samples_at(ticks);
+        for clip in [self.synth_clip, self.drum_clip] {
+            self.merged(key, "edit.trim_clip", &json!({"clip": clip.0, "end": end}))?;
+        }
+        Ok(())
+    }
+
+    /// Makes the arrangement `bars` long. Shortening drops notes and hits that start after the new
+    /// end and shortens notes that reach past it.
+    pub fn set_bars(&mut self, key: &str, bars: i64) -> Res<()> {
+        let bars = bars.clamp(1, 999);
+        let end = bars * self.ticks_per_bar();
+        if bars < self.bars() {
+            let notes = self.notes();
+            let gone: Vec<NoteKey> = notes.iter().copied().filter(|n| n.start >= end).collect();
+            self.delete_notes(key, &gone)?;
+            let cut: Vec<(NoteKey, NoteKey)> =
+                notes.iter().filter(|n| n.start < end && n.end() > end).map(|n| (*n, NoteKey { length: end - n.start, ..*n })).collect();
+            self.edit_in(key, self.synth_clip, &cut)?;
+            let hits: Vec<NoteKey> = self.raw(self.drum_clip).into_iter().map(|r| r.key).filter(|k| k.start >= end).collect();
+            self.delete_in(key, self.drum_clip, &hits)?;
+        }
+        self.fit_clips(key, end)
+    }
+
+    /// Tempo at the start; the clips are kept the same number of bars long.
+    pub fn set_tempo(&mut self, key: &str, bpm: f64) -> Res<()> {
+        let ticks = self.total_ticks();
+        self.merged(key, "event.tempo", &json!({"bpm": bpm, "at": 0}))?;
+        self.fit_clips(key, ticks)
+    }
+
+    /// Time signature; the arrangement keeps its number of bars.
+    pub fn set_meter(&mut self, key: &str, num: u32, den: u32) -> Res<()> {
+        let bars = self.bars();
+        self.merged(key, "event.meter", &json!({"numerator": num, "denominator": den, "at": 0}))?;
+        let ticks = bars * self.ticks_per_bar();
+        self.fit_clips(key, ticks)
+    }
+
+    pub fn set_key(&mut self, key: &str, root: u8, mode: &str) -> Res<()> {
+        self.merged(key, "event.add_key_change", &json!({"key": scales::key_text(root, mode), "at": 0})).map(drop)
+    }
+
+    // ---- sound ----------------------------------------------------------------------------------
+
+    pub fn set_param(&mut self, key: &str, id: &str, value: f32) -> Res<()> {
+        self.merged(key, "mix.instrument_param", &json!({"track": self.synth.0, "param": id, "value": value})).map(drop)
+    }
+
+    /// A parameter of the drum track's (built-in) instrument, such as its `kit`.
+    pub fn set_drum_param(&mut self, key: &str, id: &str, value: f32) -> Res<()> {
+        self.merged(key, "mix.instrument_param", &json!({"track": self.drums.0, "param": id, "value": value})).map(drop)
+    }
+
+    /// The engine's own instruments.
+    pub fn builtin_instruments(&mut self) -> Vec<Plugin> {
+        builtin_instruments(&mut self.engine)
+    }
+
+    pub fn set_mute(&mut self, key: &str, track: TrackId, on: bool) -> Res<()> {
+        self.merged(key, "mix.mute", &json!({"tracks": [track.0], "value": on})).map(drop)
+    }
+
+    pub fn set_synth_instrument(&mut self, key: &str, plugin: &str) -> Res<()> {
+        self.merged(key, "mix.instrument", &json!({"track": self.synth.0, "plugin": plugin})).map(drop)
+    }
+
+    /// Switches the drum instrument and moves the hits onto its map's notes.
+    pub fn set_drum_instrument(&mut self, key: &str, plugin: &str) -> Res<()> {
+        let from = self.drum_map();
+        self.merged(key, "mix.instrument", &json!({"track": self.drums.0, "plugin": plugin}))?;
+        let moves = drums::remap(from, self.drum_map());
+        let pairs: Vec<(NoteKey, NoteKey)> = self
+            .raw(self.drum_clip)
+            .into_iter()
+            .filter_map(|r| moves.iter().find(|(a, _)| *a == r.key.pitch).map(|(_, b)| (r.key, NoteKey { pitch: *b, ..r.key })))
+            .collect();
+        self.edit_in(key, self.drum_clip, &pairs)
     }
 
     pub fn undo(&mut self) -> Res<()> {
+        self.engine.end_merge();
+        if !self.engine.can_undo() {
+            return Ok(());
+        }
         run(&mut self.engine, "edit.undo", &json!({})).map(drop)
     }
 
     pub fn redo(&mut self) -> Res<()> {
+        self.engine.end_merge();
+        if !self.engine.can_redo() {
+            return Ok(());
+        }
         run(&mut self.engine, "edit.redo", &json!({})).map(drop)
+    }
+
+    // ---- plugins ----------------------------------------------------------------------------
+
+    /// Hosted instrument plugins (VST3 and CLAP), by name.
+    pub fn hosted_instruments(&mut self) -> Vec<Plugin> {
+        let mut out = Vec::new();
+        for cmd in ["engine.vst3_plugins", "engine.clap_plugins"] {
+            let Ok(list) = run(&mut self.engine, cmd, &json!({})) else { continue };
+            for p in list.as_array().into_iter().flatten() {
+                if p["is_instrument"].as_bool() == Some(true)
+                    && let (Some(id), Some(name)) = (p["id"].as_str(), p["name"].as_str())
+                {
+                    out.push(Plugin { id: id.to_string(), name: name.to_string() });
+                }
+            }
+        }
+        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+        out.dedup_by(|a, b| a.id == b.id);
+        // The same plugin in two formats: say which is which.
+        let names: Vec<String> = out.iter().map(|p| p.name.clone()).collect();
+        for p in &mut out {
+            if names.iter().filter(|n| **n == p.name).count() > 1
+                && let Some((format, _)) = p.id.split_once(':')
+            {
+                p.name = format!("{} · {format}", p.name);
+            }
+        }
+        out
     }
 
     /// The id of an installed Surge XT VST3 instrument, from the engine's VST3 scan.
@@ -146,17 +500,171 @@ impl Studio {
         Ok(())
     }
 
-    /// Renders the clip's bar offline through the engine to `path`; returns the peak in dBFS.
+    // ---- files ------------------------------------------------------------------------------------
+
+    /// Writes the session to `path` without changing the open document or its history.
+    pub fn save(&mut self, path: &std::path::Path) -> Res<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        let path = path.to_str().ok_or("the project path is not Unicode")?;
+        run(&mut self.engine, "session.save_copy", &json!({"path": path, "replace": true})).map(drop)
+    }
+
+    /// Renders the arrangement offline through the engine to `path`; returns the peak in dBFS.
     pub fn bounce(&mut self, path: &std::path::Path) -> Res<f64> {
-        let (start, end) = self.clip_range().ok_or("the clip is gone")?;
+        let (start, end) = self.loop_range();
         let path = path.to_str().ok_or("the bounce path is not Unicode")?;
         let v = run(&mut self.engine, "file.bounce_mix", &json!({"path": path, "start": start, "end": end}))?;
         Ok(v["peak_db"].as_f64().unwrap_or(f64::NEG_INFINITY))
     }
 }
 
-/// The note under a grid cell, if any: one of that pitch overlapping the step.
-pub fn note_at(notes: &[Note], pitch: u8, step: i64) -> Option<Note> {
-    let (a, b) = (step * STEP_TICKS, (step + 1) * STEP_TICKS);
-    notes.iter().copied().find(|n| n.pitch == pitch && n.start < b && n.start.saturating_add(n.length) > a)
+fn log_note(e: &str) {
+    eprintln!("tangents: {e}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Studio, VELOCITY};
+    use crate::model::drums::{DRUM_SYNTH_MAP, GM_MAP};
+    use crate::model::notes::NoteKey;
+
+    const Q: i64 = 960;
+
+    #[test]
+    fn a_new_project_is_one_bar_of_kicks_at_120_in_4_4() {
+        let s = Studio::new().unwrap();
+        assert_eq!(s.bars(), 1);
+        assert_eq!(s.meter(), (4, 4));
+        assert!((s.bpm() - 120.0).abs() < 1e-9);
+        assert!(s.notes().is_empty());
+        let hits = s.drum_hits();
+        assert_eq!(hits, vec![(0, 0), (0, Q), (0, 2 * Q), (0, 3 * Q)]);
+        assert_eq!(s.key(), (0, "minor".to_string()));
+        assert!(!s.engine.can_undo(), "setup is not undoable");
+        assert_eq!(s.loop_range().1, 96_000, "one bar at 120 bpm and 48 kHz");
+    }
+
+    #[test]
+    fn bars_tempo_and_meter_keep_the_clips_in_step() {
+        let mut s = Studio::new().unwrap();
+        s.action("bar", |s, k| s.set_bars(k, 3)).unwrap();
+        assert_eq!(s.bars(), 3);
+        s.action("tempo", |s, k| s.set_tempo(k, 140.0)).unwrap();
+        assert_eq!(s.bars(), 3, "a tempo change keeps the bars");
+        assert!(s.loop_range().1 < 3 * 96_000);
+        s.action("meter", |s, k| s.set_meter(k, 7, 8)).unwrap();
+        assert_eq!(s.bars(), 3);
+        assert_eq!(s.total_ticks(), 3 * 7 * Q / 2);
+        s.undo().unwrap();
+        assert_eq!(s.meter(), (4, 4), "one undo per action");
+        s.undo().unwrap();
+        assert!((s.bpm() - 120.0).abs() < 1e-9);
+        assert_eq!(s.bars(), 3);
+        s.undo().unwrap();
+        assert_eq!(s.bars(), 1);
+    }
+
+    #[test]
+    fn shortening_drops_what_lies_beyond() {
+        let mut s = Studio::new().unwrap();
+        s.action("bar", |s, k| s.set_bars(k, 2)).unwrap();
+        let late = NoteKey { pitch: 60, start: 5 * Q, length: Q };
+        let across = NoteKey { pitch: 62, start: 3 * Q, length: 2 * Q };
+        s.action("add", |s, k| s.add_note(k, &late).and_then(|()| s.add_note(k, &across))).unwrap();
+        s.action("hit", |s, k| s.set_drum_hit(k, 1, 6 * Q, Q / 4, true)).unwrap();
+        s.action("cut", |s, k| s.set_bars(k, 1)).unwrap();
+        assert_eq!(s.notes(), vec![NoteKey { length: Q, ..across }]);
+        assert!(s.drum_hits().iter().all(|h| h.1 < 4 * Q));
+        s.undo().unwrap();
+        assert_eq!(s.notes().len(), 2, "undo brings them back");
+    }
+
+    #[test]
+    fn note_changes_are_one_undo_step_each() {
+        let mut s = Studio::new().unwrap();
+        let a = NoteKey { pitch: 60, start: 0, length: 240 };
+        let b = NoteKey { pitch: 64, start: 480, length: 240 };
+        s.action("add", |s, k| s.add_note(k, &a).and_then(|()| s.add_note(k, &b))).unwrap();
+        let moved = [NoteKey { pitch: 62, start: 240, ..a }, NoteKey { pitch: 66, start: 720, ..b }];
+        s.action("move", |s, k| s.change_notes(k, &[a, b], &moved)).unwrap();
+        assert_eq!(s.notes(), moved.to_vec());
+        s.action("resize", |s, k| s.change_notes(k, &moved[..1], &[NoteKey { length: 720, ..moved[0] }])).unwrap();
+        assert_eq!(s.notes()[0].length, 720);
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert_eq!(s.notes(), vec![a, b]);
+        s.undo().unwrap();
+        assert!(s.notes().is_empty());
+        s.redo().unwrap();
+        assert_eq!(s.notes(), vec![a, b]);
+    }
+
+    #[test]
+    fn drum_hits_toggle_and_follow_the_instrument_map() {
+        let mut s = Studio::new().unwrap();
+        // Whatever the default kit, start from the synthesised one.
+        s.action("inst", |s, k| s.set_drum_instrument(k, crate::model::drums::DRUM_SYNTH)).unwrap();
+        let rim = 2;
+        assert!(s.action("hit", |s, k| s.set_drum_hit(k, rim, 0, 240, true)).unwrap());
+        assert!(!s.action("hit", |s, k| s.set_drum_hit(k, rim, 0, 240, true)).unwrap(), "already there");
+        assert!(s.drum_hits().contains(&(rim, 0)));
+        assert_eq!(s.drum_map(), &DRUM_SYNTH_MAP);
+        // A hosted kit: the rim moves to GM 37, the row stays.
+        let Some(other) = s.hosted_instruments().into_iter().next() else { return };
+        s.action("inst", |s, k| s.set_drum_instrument(k, &other.id)).unwrap();
+        assert_eq!(s.drum_map(), &GM_MAP);
+        assert!(s.drum_hits().contains(&(rim, 0)));
+        assert!(s.drum_hit_in(rim, 0, 240).is_some_and(|k| k.pitch == 37));
+        s.undo().unwrap();
+        assert_eq!(s.drum_map(), &DRUM_SYNTH_MAP);
+        assert!(s.drum_hits().contains(&(rim, 0)));
+        let _ = VELOCITY;
+    }
+
+    #[test]
+    fn key_and_params_are_undoable() {
+        let mut s = Studio::new().unwrap();
+        s.action("key", |s, k| s.set_key(k, 7, "dorian")).unwrap();
+        assert_eq!(s.key(), (7, "dorian".to_string()));
+        let before = s.param("cutoff").unwrap();
+        let key = s.gesture("knob");
+        for v in [500.0, 800.0, 1200.0] {
+            s.set_param(&key, "cutoff", v).unwrap();
+        }
+        s.end_gesture();
+        assert!((s.param("cutoff").unwrap() - 1200.0).abs() < 1e-3);
+        s.undo().unwrap();
+        assert!((s.param("cutoff").unwrap() - before).abs() < 1e-3, "a knob turn is one undo step");
+        s.undo().unwrap();
+        assert_eq!(s.key().0, 0);
+    }
+
+    #[test]
+    fn save_and_open_round_trip() {
+        let mut s = Studio::new().unwrap();
+        let n = NoteKey { pitch: 67, start: 480, length: 960 };
+        s.action("edit", |s, k| {
+            s.add_note(k, &n)?;
+            s.set_bars(k, 2)?;
+            s.set_tempo(k, 128.0)?;
+            s.set_meter(k, 3, 4)?;
+            s.set_key(k, 2, "phrygian")?;
+            s.set_param(k, "resonance", 55.0)?;
+            s.set_drum_hit(k, 7, 240, 240, true).map(drop)
+        })
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("tangents-studio-{}", crate::model::project::new_id()));
+        let path = dir.join("session.scraft");
+        s.save(&path).unwrap();
+        let o = Studio::open(&path).unwrap();
+        assert_eq!(o.notes(), s.notes());
+        assert_eq!(o.drum_hits(), s.drum_hits());
+        assert_eq!((o.bars(), o.meter(), o.key()), (2, (3, 4), (2, "phrygian".to_string())));
+        assert!((o.bpm() - 128.0).abs() < 1e-9);
+        assert!((o.param("resonance").unwrap() - 55.0).abs() < 1e-3);
+        assert!(!o.engine.can_undo());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

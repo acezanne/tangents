@@ -54,11 +54,11 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
     if let Some(surge) = studio.find_surge_vst3()
-        && let Err(e) = studio.set_instrument(&surge)
+        && let Err(e) = studio.action("instrument", |s, k| s.set_synth_instrument(k, &surge))
     {
         eprintln!("tangents --llm-demo: switching to Surge XT failed ({e}); using the built-in synth");
     }
-    let Some(plugin_id) = studio.instrument() else {
+    let Some(plugin_id) = studio.instrument(studio.synth) else {
         eprintln!("tangents --llm-demo: the track has no instrument");
         return ExitCode::FAILURE;
     };

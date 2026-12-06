@@ -16,6 +16,11 @@ soundcraft-playback.workspace = true
 soundcraft-time.workspace = true
 # Only for `INSTRUMENT_SLOT`, the slot number the player gives an instrument track's instrument.
 soundcraft-mix.workspace = true
+# The built-in instruments' parameter descriptors (ranges, tapers, units) for the synth pane.
+soundcraft-dsp.workspace = true
+# The tangents project file next to the engine session, and its timestamps.
+serde.workspace = true
+chrono.workspace = true
 serde_json.workspace = true
 # `--llm-demo`: the model-call library, and the VST3 host for a hosted instrument's parameter
 # list (the engine resolves plugin descriptions internally but does not export that lookup).

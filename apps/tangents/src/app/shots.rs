@@ -1,0 +1,106 @@
+//! The screenshot modes inside the app: setting the scene, waiting for it to settle, capturing.
+
+use super::{Message, Part, Tangents};
+use crate::shot::{self, Plan, Scene};
+use crate::state::Popup;
+use iced::{Task, window};
+use soundcraft_mix::INSTRUMENT_SLOT;
+use soundcraft_playback::MeterSnapshot;
+use std::time::Instant;
+
+/// Puts the scene on screen (before the first frame).
+pub fn stage(app: &mut Tangents, plan: &Plan) {
+    if matches!(plan.scene, Scene::Plain | Scene::Surge) {
+        return;
+    }
+    let r = crate::demo::fill(&mut app.studio);
+    app.report(r);
+    app.sync();
+    // A selection, to show what selected notes look like.
+    app.view.selection = app.notes.iter().copied().filter(|n| n.pitch >= 72).collect();
+    app.view.needs_centre = true;
+    match plan.scene {
+        Scene::Collapsed => {
+            app.view.drums_collapsed = true;
+            app.view.synth_open = false;
+        }
+        Scene::Menu => {
+            app.view.popup = Some(Popup::Mode);
+            app.view.mode_filter = "min".into();
+        }
+        Scene::DrumMenu => app.view.popup = Some(Popup::DrumInstrument),
+        Scene::Typing => app.view.popup = Some(Popup::Projects),
+        _ => {}
+    }
+}
+
+/// The screenshot clock, run from the upkeep tick.
+pub fn tick(app: &mut Tangents, now: Instant) -> Task<Message> {
+    let Some(shot) = &app.shot else { return Task::none() };
+    let (setup, running, due) = (shot.surge_due(now), shot.is_surge() && shot.surge_started, shot.due(now));
+    if setup {
+        start_surge(app);
+    }
+    if running {
+        let mut snap = MeterSnapshot::default();
+        if app.player.take_meters(&mut snap)
+            && let (Some(t), Some(shot)) = (snap.tracks.get(&app.studio.synth), &mut app.shot)
+        {
+            shot.peak = shot.peak.max(t.peak[0]).max(t.peak[1]);
+        }
+    }
+    if !due {
+        return Task::none();
+    }
+    if let Some(shot) = &mut app.shot {
+        shot.requested = true;
+    }
+    window::latest().and_then(window::screenshot).map(Message::Screenshot)
+}
+
+/// `--screenshot-surge`: Surge XT as the synth, playing, its editor open.
+fn start_surge(app: &mut Tangents) {
+    let surge = app.studio.find_surge_vst3();
+    let result = match surge {
+        Some(surge) => {
+            let _ = crate::demo::fill(&mut app.studio);
+            let _ = app.dispatch(Message::SetInstrument(Part::Synth, surge));
+            app.sync();
+            if !app.player.is_playing() {
+                app.toggle_play();
+            }
+            let _ = app.dispatch(Message::OpenEditor(Part::Synth));
+            if app.status.is_some() { Err(app.status.clone().map(|s| s.0).unwrap_or_default()) } else { Ok(()) }
+        }
+        None => Err("no Surge XT VST3 found".into()),
+    };
+    if let Some(shot) = &mut app.shot {
+        shot.surge_started = true;
+        shot.editor = Some(result);
+    }
+}
+
+pub fn taken(app: &mut Tangents, s: &window::Screenshot) -> Task<Message> {
+    let Some(shot) = app.shot.take() else { return Task::none() };
+    if shot.is_surge() {
+        let editor = match &shot.editor {
+            Some(Ok(())) => "Ok".to_string(),
+            Some(Err(e)) => format!("Err({e})"),
+            None => "not tried".to_string(),
+        };
+        let open = app.player.editor_open(app.studio.synth, INSTRUMENT_SLOT);
+        println!(
+            "tangents --screenshot-surge: open_editor {editor}, editor_open {open}, track peak {:.4}, update on main thread {}, status {:?}",
+            shot.peak,
+            app.on_main_thread,
+            app.status.as_ref().map(|s| &s.0)
+        );
+    }
+    match shot::save(shot.path(), s) {
+        Ok(()) => println!("screenshot: {} ({}x{} px, scale {})", shot.path().display(), s.size.width, s.size.height, s.scale_factor),
+        Err(e) => eprintln!("screenshot: {e}"),
+    }
+    app.player.close_editors();
+    app.player.stop();
+    iced::exit()
+}

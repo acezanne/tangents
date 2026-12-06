@@ -1,0 +1,471 @@
+//! What pointer input on the piano roll does (the canvas only reports it):
+//!
+//! - on a note: select it (shift: add/remove), then drag its body to move the selection or its
+//!   right end to resize it; with the draw tool a click (no drag) on a note removes it;
+//! - on empty space, draw tool: paint a note on every grid step crossed; select tool: marquee;
+//! - on the ruler: put the playhead there (drag scrubs); on the keys: play the key;
+//! - wheel: scroll (shift or a sideways swipe: horizontally), cmd/ctrl: zoom around the pointer.
+//!
+//! A drag is one undo step (one merged gesture), however many engine edits it makes.
+
+use super::{Part, Tangents};
+use crate::model::grid::{step_index, steps_crossed};
+use crate::model::notes::{self, DRAG_THRESHOLD, NoteKey, PITCH_MAX, PITCH_MIN, RULER_H, Zone};
+use crate::model::viewport::GUTTER;
+use crate::state::Tool;
+use crate::studio::{SYNTH_CHANNEL, VELOCITY};
+use crate::ui::piano_roll::RollInput;
+use iced::{Point, Rectangle};
+
+#[derive(Debug, Clone)]
+pub enum Drag {
+    /// Moving or resizing `origs` by the grabbed note; `now` is where they are.
+    Notes {
+        resize: bool,
+        at: Point,
+        started: bool,
+        origs: Vec<NoteKey>,
+        grabbed: NoteKey,
+        now: Vec<NoteKey>,
+        key: String,
+        remove_on_click: bool,
+    },
+    /// Painting with the draw tool: the last step and the notes made so far.
+    Paint {
+        step: i64,
+        made: Vec<NoteKey>,
+        key: String,
+    },
+    Marquee {
+        from: Point,
+        to: Point,
+        base: Vec<NoteKey>,
+        shift: bool,
+    },
+    Ruler,
+    Keys,
+}
+
+impl Drag {
+    /// The marquee's rectangle, for drawing.
+    pub fn marquee(&self) -> Option<Rectangle> {
+        match self {
+            Drag::Marquee { from, to, .. } => Some(notes::rect_from(*from, *to)),
+            _ => None,
+        }
+    }
+}
+
+fn clamp_pitch(p: i32) -> u8 {
+    u8::try_from(p.clamp(i32::from(PITCH_MIN), i32::from(PITCH_MAX))).unwrap_or(60)
+}
+
+impl Tangents {
+    fn step(&self) -> i64 {
+        self.view.grid.ticks().max(1)
+    }
+
+    pub(super) fn roll_input(&mut self, input: RollInput) {
+        match input {
+            RollInput::Press { at, shift } => self.press(at, shift),
+            RollInput::Drag { at, shift } => self.drag_to(at, shift),
+            RollInput::Release { at } => self.release(at),
+            RollInput::Wheel { at, dx, dy, zoom } => self.wheel(at, dx, dy, zoom),
+            RollInput::AddBar => self.add_bars(1),
+            RollInput::RemoveBar => self.add_bars(-1),
+            RollInput::Resized(size) => {
+                self.view.roll_size = size;
+                if self.view.needs_centre && size.height > RULER_H {
+                    let (lo, hi) = notes::initial_range(&self.notes);
+                    self.view.scroll_y = self.view.roll().centred_on(lo, hi, size.height);
+                    self.view.needs_centre = false;
+                }
+                self.clamp_view();
+            }
+        }
+    }
+
+    fn add_bars(&mut self, d: i64) {
+        let bars = self.studio.bars() + d;
+        let r = self.studio.action("bars", |s, k| s.set_bars(k, bars));
+        self.report(r);
+    }
+
+    pub(super) fn wheel(&mut self, at: Point, dx: f32, dy: f32, zoom: bool) {
+        let total = self.studio.total_ticks();
+        let w = self.view.roll_size.width;
+        if zoom {
+            let factor = (1.0 - dy * 0.0025).clamp(0.5, 2.0);
+            self.view.vp = self.view.vp.zoomed_at(at.x, factor, total, w);
+            return;
+        }
+        let (h, v) = if dx.abs() > dy.abs() { (dx, 0.0) } else { (0.0, dy) };
+        self.view.vp = self.view.vp.scrolled(h, total, w);
+        let max = self.view.roll().max_scroll_y(self.view.roll_size.height);
+        self.view.scroll_y = (self.view.scroll_y + v).clamp(0.0, max);
+    }
+
+    fn press(&mut self, at: Point, shift: bool) {
+        self.view.popup = None;
+        if at.y < RULER_H {
+            if at.x >= GUTTER {
+                self.drag = Some(Drag::Ruler);
+                self.seek(at.x);
+            }
+            return;
+        }
+        let v = self.view.roll();
+        if at.x < GUTTER {
+            let p = v.pitch_at(at.y);
+            if (i32::from(PITCH_MIN)..=i32::from(PITCH_MAX)).contains(&p) {
+                self.drag = Some(Drag::Keys);
+                self.hold_key(Some(clamp_pitch(p)));
+            }
+            return;
+        }
+        if let Some((n, zone)) = notes::hit_test(&self.notes, at, &v) {
+            self.press_note(n, zone, at, shift);
+            return;
+        }
+        match self.view.tool {
+            Tool::Select => {
+                let base = if shift { self.view.selection.clone() } else { Vec::new() };
+                self.drag = Some(Drag::Marquee { from: at, to: at, base, shift });
+            }
+            Tool::Draw => {
+                let total = self.studio.total_ticks();
+                let t = v.vp.ticks_at(at.x);
+                let pitch = v.pitch_at(at.y);
+                if t < 0.0 || t >= total as f64 || !(i32::from(PITCH_MIN)..=i32::from(PITCH_MAX)).contains(&pitch) {
+                    return;
+                }
+                let step = step_index(t as i64, self.step());
+                let key = self.studio.gesture("draw");
+                self.drag = Some(Drag::Paint { step, made: Vec::new(), key });
+                self.paint_at(step, clamp_pitch(pitch));
+            }
+        }
+    }
+
+    fn press_note(&mut self, n: NoteKey, zone: Zone, at: Point, shift: bool) {
+        let selected = self.view.selection.contains(&n);
+        let mut remove_on_click = false;
+        if self.view.tool == Tool::Draw {
+            if !selected {
+                self.view.selection = vec![n];
+            }
+            remove_on_click = true;
+        } else if shift {
+            if selected {
+                if let Some(i) = self.view.selection.iter().position(|s| *s == n) {
+                    self.view.selection.remove(i);
+                }
+                return;
+            }
+            self.view.selection.push(n);
+        } else if !selected {
+            self.view.selection = vec![n];
+        }
+        let origs = notes::resolve(&self.view.selection, &self.notes);
+        let origs = if origs.is_empty() { vec![n] } else { origs };
+        self.audition(Part::Synth, n.pitch);
+        let key = self.studio.gesture(if zone == Zone::End { "resize" } else { "move" });
+        self.drag = Some(Drag::Notes { resize: zone == Zone::End, at, started: false, now: origs.clone(), origs, grabbed: n, key, remove_on_click });
+    }
+
+    /// Adds a note at grid step `s` unless one starts there.
+    fn paint_at(&mut self, s: i64, pitch: u8) {
+        let step = self.step();
+        let total = self.studio.total_ticks();
+        let start = s * step;
+        if start < 0 || start >= total || notes::has_note_at(&self.notes, pitch, start) {
+            return;
+        }
+        let Some(Drag::Paint { key, .. }) = &self.drag else { return };
+        let key = key.clone();
+        let n = NoteKey { pitch, start, length: step.min(total - start) };
+        let r = self.studio.add_note(&key, &n);
+        if r.is_ok() {
+            self.notes.push(n);
+            if let Some(Drag::Paint { made, .. }) = &mut self.drag {
+                made.push(n);
+                self.view.selection = made.clone();
+            }
+            self.audition(Part::Synth, pitch);
+        }
+        self.report(r);
+    }
+
+    fn drag_to(&mut self, at: Point, _shift: bool) {
+        let v = self.view.roll();
+        match self.drag.take() {
+            Some(Drag::Ruler) => {
+                self.seek(at.x);
+                self.drag = Some(Drag::Ruler);
+            }
+            Some(Drag::Keys) => {
+                let p = clamp_pitch(v.pitch_at(at.y));
+                if self.held_key != Some(p) {
+                    self.hold_key(Some(p));
+                }
+                self.drag = Some(Drag::Keys);
+            }
+            Some(Drag::Marquee { from, base, shift, .. }) => {
+                let hits = notes::notes_in(&self.notes, &notes::rect_from(from, at), &v);
+                let mut sel = if shift { base.clone() } else { Vec::new() };
+                for h in hits {
+                    if !sel.contains(&h) {
+                        sel.push(h);
+                    }
+                }
+                self.view.selection = sel;
+                self.drag = Some(Drag::Marquee { from, to: at, base, shift });
+            }
+            Some(Drag::Paint { step, made, key }) => {
+                let total = self.studio.total_ticks();
+                let t = v.vp.ticks_at(at.x).clamp(0.0, (total - 1) as f64);
+                let s = step_index(t as i64, self.step());
+                let pitch = clamp_pitch(v.pitch_at(at.y));
+                self.drag = Some(Drag::Paint { step: s, made, key });
+                if s != step {
+                    for c in steps_crossed(step, s) {
+                        self.paint_at(c, pitch);
+                    }
+                }
+            }
+            Some(Drag::Notes { resize, at: from, started, origs, grabbed, now, key, remove_on_click }) => {
+                let started = started || at.distance(from) >= DRAG_THRESHOLD;
+                let now = if started { self.drag_notes(resize, from, at, &origs, &grabbed, &now, &key) } else { now };
+                self.drag = Some(Drag::Notes { resize, at: from, started, origs, grabbed, now, key, remove_on_click });
+            }
+            None => {}
+        }
+    }
+
+    /// One step of a move or resize drag; returns where the notes are now.
+    #[allow(clippy::too_many_arguments)]
+    fn drag_notes(&mut self, resize: bool, from: Point, at: Point, origs: &[NoteKey], grabbed: &NoteKey, now: &[NoteKey], key: &str) -> Vec<NoteKey> {
+        let v = self.view.roll();
+        let step = self.step();
+        let total = self.studio.total_ticks();
+        let raw = v.vp.ticks_at(at.x) - v.vp.ticks_at(from.x);
+        let target = if resize {
+            notes::resized(origs, notes::resize_delta(origs, grabbed, raw, step, total))
+        } else {
+            let (dt, dp) = notes::move_delta(origs, grabbed, raw, v.pitch_at(at.y) - v.pitch_at(from.y), step, total);
+            notes::shifted(origs, dt, dp)
+        };
+        if target == now {
+            return now.to_vec();
+        }
+        let r = self.studio.change_notes(key, now, &target);
+        if r.is_err() {
+            self.report(r);
+            return now.to_vec();
+        }
+        if !resize {
+            let i = origs.iter().position(|o| o == grabbed).unwrap_or(0);
+            if let (Some(a), Some(b)) = (now.get(i), target.get(i))
+                && a.pitch != b.pitch
+            {
+                self.audition(Part::Synth, b.pitch);
+            }
+        }
+        // Keep the selection on the moved notes.
+        self.view.selection = target.clone();
+        self.notes = self.studio.notes();
+        target
+    }
+
+    fn release(&mut self, _at: Point) {
+        match self.drag.take() {
+            Some(Drag::Keys) => self.hold_key(None),
+            Some(Drag::Marquee { from, to, shift, .. }) if !shift && from.distance(to) < DRAG_THRESHOLD => self.view.selection.clear(),
+            Some(Drag::Paint { .. }) => self.studio.end_gesture(),
+            Some(Drag::Notes { started, grabbed, remove_on_click, .. }) => {
+                self.studio.end_gesture();
+                if !started && remove_on_click {
+                    let r = self.studio.action("delete", |s, k| s.delete_notes(k, &[grabbed]));
+                    self.report(r);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Puts the playhead under `x` (snapped to the grid).
+    fn seek(&mut self, x: f32) {
+        let total = self.studio.total_ticks();
+        let t = (self.view.vp.ticks_at(x).max(0.0) as i64).min(total - 1);
+        let t = crate::model::grid::snap_round(t, self.step()).clamp(0, total - 1);
+        self.player.locate(self.studio.samples_at(t));
+    }
+
+    /// Holds a key of the gutter (or lets go).
+    fn hold_key(&mut self, pitch: Option<u8>) {
+        if let Some(p) = self.held_key.take() {
+            self.audition.release(SYNTH_CHANNEL, p);
+        }
+        if let Some(p) = pitch {
+            self.audition.hold(SYNTH_CHANNEL, p, VELOCITY);
+            self.held_key = Some(p);
+        }
+    }
+
+    /// Briefly sounds a pitch on a track.
+    pub(super) fn audition(&mut self, part: Part, pitch: u8) {
+        let ch = match part {
+            Part::Synth => SYNTH_CHANNEL,
+            Part::Drums => crate::studio::DRUM_CHANNEL,
+        };
+        self.audition.play(ch, pitch, VELOCITY, super::audition::LENGTH);
+    }
+
+    /// Arrow keys: move the selection by grid steps or beats, or by semitones.
+    pub(super) fn nudge(&mut self, n: super::keys::Nudge) {
+        if self.view.selection.is_empty() {
+            return;
+        }
+        let dt = n.steps * self.step() + n.beats * self.studio.ticks_per_beat();
+        let sel = notes::resolve(&self.view.selection, &self.notes);
+        let Some(moved) = notes::nudge(&sel, dt, n.semitones, self.studio.total_ticks()) else { return };
+        let r = self.studio.action("nudge", |s, k| s.change_notes(k, &sel, &moved));
+        if r.is_ok() {
+            self.view.selection = moved.clone();
+            if n.semitones != 0
+                && let Some(top) = moved.iter().map(|m| m.pitch).max()
+            {
+                self.audition(Part::Synth, top);
+            }
+        }
+        self.report(r);
+    }
+}
+
+#[cfg(test)]
+pub mod tests_support {
+    use crate::app::{Message, Projects, Tangents};
+    use crate::ui::piano_roll::RollInput;
+    use iced::Size;
+
+    /// An app on a new project (no store), its editors 1000×600.
+    pub fn app() -> Tangents {
+        let (studio, projects, _) = Projects::boot(None);
+        let mut app = Tangents::with(studio, projects);
+        let _ = app.update(Message::Roll(RollInput::Resized(Size::new(1000.0, 600.0))));
+        app
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tests_support::app;
+    use crate::app::{Message, Tangents};
+    use crate::model::notes::{NoteKey, RULER_H};
+    use crate::model::viewport::GUTTER;
+    use crate::state::Tool;
+    use crate::ui::piano_roll::RollInput;
+    use iced::Point;
+
+    /// The point of `pitch` at tick `t` (row middle).
+    fn at(app: &Tangents, pitch: u8, t: i64) -> Point {
+        let v = app.view.roll();
+        Point::new(v.vp.x_of(t) + 1.0, v.y_of(pitch) + v.row_h / 2.0)
+    }
+
+    fn click(app: &mut Tangents, p: Point, shift: bool) {
+        let _ = app.update(Message::Roll(RollInput::Press { at: p, shift }));
+        let _ = app.update(Message::Roll(RollInput::Release { at: p }));
+    }
+
+    fn drag(app: &mut Tangents, a: Point, b: Point) {
+        let _ = app.update(Message::Roll(RollInput::Press { at: a, shift: false }));
+        let mid = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        let _ = app.update(Message::Roll(RollInput::Drag { at: mid, shift: false }));
+        let _ = app.update(Message::Roll(RollInput::Drag { at: b, shift: false }));
+        let _ = app.update(Message::Roll(RollInput::Release { at: b }));
+    }
+
+    const S: i64 = 240;
+
+    #[test]
+    fn draw_move_resize_delete_and_undo() {
+        let mut a = app();
+        assert!(a.studio.notes().is_empty());
+        // Draw: a click makes one grid-step note, selected.
+        let p0 = at(&a, 60, 2 * S + 10);
+        click(&mut a, p0, false);
+        let n = NoteKey { pitch: 60, start: 2 * S, length: S };
+        assert_eq!(a.studio.notes(), vec![n]);
+        assert_eq!(a.view.selection, vec![n]);
+        // Move it right two steps and up a semitone.
+        let (p0, p1) = (at(&a, 60, 2 * S + 20), at(&a, 61, 4 * S + 20));
+        drag(&mut a, p0, p1);
+        let moved = NoteKey { pitch: 61, start: 4 * S, length: S };
+        assert_eq!(a.studio.notes(), vec![moved]);
+        // Resize by its end.
+        let v = a.view.roll();
+        let end = Point::new(v.vp.x_of(moved.end()) - 1.0, v.y_of(61) + v.row_h / 2.0);
+        drag(&mut a, end, Point::new(end.x + v.vp.width_of(2 * S), end.y));
+        assert_eq!(a.studio.notes(), vec![NoteKey { length: 3 * S, ..moved }]);
+        // Each gesture is one undo step.
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.studio.notes(), vec![moved]);
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.studio.notes(), vec![n]);
+        assert_eq!(a.view.selection, vec![n], "the selection follows the note through undo");
+        // A click on a note with the draw tool removes it.
+        let p0 = at(&a, 60, 2 * S + 30);
+        click(&mut a, p0, false);
+        assert!(a.studio.notes().is_empty());
+        assert!(a.status.is_none(), "{:?}", a.status);
+    }
+
+    #[test]
+    fn painting_a_drag_is_one_step_and_select_tool_marquees() {
+        let mut a = app();
+        let (p0, p1) = (at(&a, 64, 10), at(&a, 64, 3 * S + 10));
+        drag(&mut a, p0, p1);
+        assert_eq!(a.studio.notes().len(), 4, "one note per step crossed");
+        let _ = a.update(Message::SetTool(Tool::Select));
+        // Click on empty space clears; marquee picks.
+        let p0 = at(&a, 40, 10);
+        click(&mut a, p0, false);
+        assert!(a.view.selection.is_empty());
+        let v = a.view.roll();
+        drag(&mut a, Point::new(GUTTER + 2.0, v.y_of(66)), Point::new(v.vp.x_of(2 * S) - 4.0, v.y_of(63)));
+        assert_eq!(a.view.selection.len(), 2);
+        // Shift-click adds, delete removes the selection.
+        let p0 = at(&a, 64, 3 * S + 10);
+        click(&mut a, p0, true);
+        assert_eq!(a.view.selection.len(), 3);
+        let _ = a.update(Message::DeleteSelection);
+        assert_eq!(a.studio.notes().len(), 1);
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.studio.notes().len(), 4);
+        let _ = a.update(Message::Undo);
+        assert!(a.studio.notes().is_empty(), "the whole painted drag goes in one undo");
+    }
+
+    #[test]
+    fn arrows_nudge_and_bars_grow_from_the_tail() {
+        let mut a = app();
+        let p0 = at(&a, 60, 0);
+        click(&mut a, p0, false);
+        let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 1, beats: 0, semitones: 0 }));
+        let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 0, beats: 0, semitones: 12 }));
+        assert_eq!(a.studio.notes(), vec![NoteKey { pitch: 72, start: S, length: S }]);
+        // Out of range: refused, nothing changes.
+        let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: -5, beats: 0, semitones: 0 }));
+        assert_eq!(a.studio.notes()[0].start, S);
+        let _ = a.update(Message::Roll(RollInput::AddBar));
+        assert_eq!(a.studio.bars(), 2);
+        let _ = a.update(Message::Roll(RollInput::RemoveBar));
+        assert_eq!(a.studio.bars(), 1);
+        // The ruler moves the playhead.
+        let x = a.view.vp.x_of(960);
+        let _ = a.update(Message::Roll(RollInput::Press { at: Point::new(x, RULER_H / 2.0), shift: false }));
+        let _ = a.update(Message::Roll(RollInput::Release { at: Point::new(x, RULER_H / 2.0) }));
+        assert_eq!(a.studio.ticks_at(a.player.position()), 960);
+    }
+}

@@ -1,0 +1,378 @@
+//! The tangents application, Elm style: state, [`Message`], `update`, `view`, `subscription`.
+//!
+//! The engine is the only copy of the document. After every change of its revision, `sync`
+//! re-reads notes and hits, re-resolves the selection, hands the player the new session and
+//! schedules an autosave. `update` (and so player upkeep) runs on the main thread: iced's winit
+//! shell polls the application from the event loop, subscriptions only feed messages back there.
+//!
+//! The pieces: `roll` and `drums` decide what pointer input on the editors does, `keys` maps the
+//! keyboard, `edit` holds the toolbar and pane actions, `audition` plays notes briefly,
+//! `projects` keeps the project on disk, `shots` runs the screenshot modes, `view` lays it out.
+
+mod audition;
+mod drums;
+mod edit;
+pub mod keys;
+mod projects;
+mod roll;
+mod shots;
+mod view;
+
+pub use projects::Projects;
+
+use crate::model::notes::{self, NoteKey};
+use crate::model::project::Store;
+use crate::shot::{Plan, Shot};
+use crate::state::{Popup, Tool, View};
+use crate::studio::{Plugin, Studio};
+use crate::ui::drums::DrumInput;
+use crate::ui::knob::KnobEvent;
+use crate::ui::piano_roll::RollInput;
+use crate::ui::{drums as drum_ui, piano_roll, theme};
+use audition::Audition;
+use iced::keyboard;
+use iced::{Size, Subscription, Task, Theme, time, window};
+use soundcraft_engine::model::TrackId;
+use soundcraft_mix::INSTRUMENT_SLOT;
+use soundcraft_playback::Player;
+use std::time::{Duration, Instant};
+
+/// Upkeep tick while something needs servicing (an editor window, auditions, a pending save).
+const BUSY_TICK: Duration = Duration::from_millis(30);
+/// Upkeep tick while playing, next to the per-frame one (frames stop when the window is hidden).
+const PLAY_TICK: Duration = Duration::from_millis(33);
+/// Upkeep tick when idle: stores late plugin states, notices trouble.
+const IDLE_TICK: Duration = Duration::from_millis(500);
+/// How long an error stays in the toast.
+const STATUS_FOR: Duration = Duration::from_secs(6);
+
+/// One of the two tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Synth,
+    Drums,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    TogglePlay,
+    Undo,
+    Redo,
+    Escape,
+    SelectAll,
+    DeleteSelection,
+    Nudge(keys::Nudge),
+    Zoom(f32),
+    SetTool(Tool),
+    /// Open (or close) a popover; `Dismiss` closes whichever is open.
+    Toggle(Popup),
+    Dismiss,
+    NewProject,
+    OpenProject(String),
+    /// First press arms, second deletes.
+    DeleteProject(String),
+    NameInput(String),
+    NameDone,
+    SetRoot(u8),
+    SetMode(String),
+    ModeFilter(String),
+    SetMeter(u32, u32),
+    TempoInput(String),
+    TempoDone,
+    /// Wheel over the tempo: +1 / -1 bpm.
+    TempoStep(f64),
+    SetGrid(crate::model::grid::Grid),
+    Fullscreen,
+    SetInstrument(Part, String),
+    OpenEditor(Part),
+    ToggleMute(Part),
+    /// The drum instrument's `kit` choice.
+    DrumKit(f32),
+    ToggleSynthPane,
+    ToggleDrums,
+    Knob(KnobEvent),
+    /// A choice parameter (wave shape) set to an index.
+    Choice(&'static str, f32),
+    Roll(RollInput),
+    Drums(DrumInput),
+    Key(keyboard::Event),
+    /// Player upkeep (and the screenshot modes' clock).
+    Tick(Instant),
+    /// The window's close button: editors and a last save go first.
+    CloseRequested,
+    Screenshot(window::Screenshot),
+}
+
+/// A knob being turned: its normalised travel and undo key.
+struct KnobTurn {
+    n: f32,
+    key: String,
+}
+
+pub struct Tangents {
+    pub studio: Studio,
+    pub player: Player,
+    audition: Audition,
+    pub view: View,
+    pub projects: Projects,
+    last_rev: u64,
+    /// Read from the studio at every revision.
+    notes: Vec<NoteKey>,
+    hits: Vec<(usize, i64)>,
+    pub status: Option<(String, Instant)>,
+    drag: Option<roll::Drag>,
+    paint: Option<drums::Paint>,
+    knob: Option<KnobTurn>,
+    /// The tempo field's text and its typing's undo key.
+    tempo_text: String,
+    tempo_key: Option<String>,
+    name_text: String,
+    /// A project whose delete button was pressed once.
+    delete_armed: Option<String>,
+    hosted: Vec<Plugin>,
+    /// The engine's own instruments.
+    builtin: Vec<Plugin>,
+    /// The key held on the gutter, the drum row being previewed.
+    held_key: Option<u8>,
+    held_row: Option<usize>,
+    /// Plugins whose state changed in their editor and is still to be stored (see `poll_editor`).
+    pending_states: Vec<(TrackId, usize)>,
+    roll_caches: piano_roll::Caches,
+    drum_caches: drum_ui::Caches,
+    theme: Theme,
+    fullscreen: bool,
+    shot: Option<Shot>,
+    /// Stays true while every `update` so far ran on the thread named "main".
+    on_main_thread: bool,
+}
+
+/// Opens the window and runs until it closes. `store`: where projects live (none: nothing is
+/// read or written).
+pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
+    let store = std::cell::Cell::new(Some(store));
+    let boot = move || {
+        let shot = plan.clone().map(Shot::new);
+        let mut app = Tangents::boot(store.take().flatten());
+        app.shot = shot;
+        let mut task = Task::none();
+        if let Some(plan) = app.shot.as_ref().map(|s| s.plan.clone()) {
+            shots::stage(&mut app, &plan);
+            if plan.scene == crate::shot::Scene::Typing {
+                task = iced::widget::operation::focus(view::NAME_ID);
+            }
+        }
+        (app, task)
+    };
+    iced::application(boot, Tangents::update, Tangents::view)
+        .title("tangents")
+        .theme(|t: &Tangents| t.theme.clone())
+        .style(|_: &Tangents, t| theme::base(t))
+        .subscription(Tangents::subscription)
+        .window(window::Settings {
+            size: Size::new(1280.0, 800.0),
+            min_size: Some(Size::new(900.0, 560.0)),
+            // Editors are closed and the project saved before the window goes.
+            exit_on_close_request: false,
+            ..window::Settings::default()
+        })
+        .run()
+}
+
+impl Tangents {
+    /// The app on the last project of `store` (or a new one).
+    pub fn boot(store: Option<Store>) -> Tangents {
+        let (studio, projects, note) = Projects::boot(store);
+        let mut app = Tangents::with(studio, projects);
+        if let Some(n) = note {
+            app.status = Some((n, Instant::now()));
+        }
+        app
+    }
+
+    pub fn with(mut studio: Studio, projects: Projects) -> Tangents {
+        let player = Player::new(studio.engine.session_arc());
+        let audition = Audition::new(&player);
+        let hosted = studio.hosted_instruments();
+        let builtin = studio.builtin_instruments();
+        let view = View { grid: projects.grid(), ..View::default() };
+        Tangents {
+            last_rev: studio.engine.revision,
+            notes: studio.notes(),
+            hits: studio.drum_hits(),
+            tempo_text: fmt_bpm(studio.bpm()),
+            name_text: projects.meta.name.clone(),
+            studio,
+            player,
+            audition,
+            view,
+            projects,
+            status: None,
+            drag: None,
+            paint: None,
+            knob: None,
+            tempo_key: None,
+            delete_armed: None,
+            hosted,
+            builtin,
+            held_key: None,
+            held_row: None,
+            pending_states: Vec::new(),
+            roll_caches: piano_roll::Caches::default(),
+            drum_caches: drum_ui::Caches::default(),
+            theme: theme::theme(),
+            fullscreen: false,
+            shot: None,
+            on_main_thread: true,
+        }
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        self.on_main_thread &= std::thread::current().name() == Some("main");
+        let task = self.dispatch(message);
+        self.sync();
+        task
+    }
+
+    fn dispatch(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Roll(input) => self.roll_input(input),
+            Message::Drums(input) => self.drum_input(input),
+            Message::Knob(k) => self.knob(k),
+            Message::Key(event) => return keys::shortcut(&event).map_or_else(Task::none, |m| self.dispatch(m)),
+            Message::Tick(now) => return self.tick(now),
+            Message::CloseRequested => {
+                self.player.close_editors();
+                self.poll_editor();
+                let r = self.projects.save(&mut self.studio);
+                self.report(r);
+                return iced::exit();
+            }
+            Message::Screenshot(s) => return shots::taken(self, &s),
+            other => return self.edit(other),
+        }
+        Task::none()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let upkeep = if self.player.is_playing() || self.shot.is_some() {
+            // Every frame for a smooth playhead, plus a timer for when frames stop coming.
+            Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Tick)])
+        } else if self.player.any_editor_open()
+            || !self.pending_states.is_empty()
+            || self.audition.busy()
+            || self.projects.pending()
+            || self.status.is_some()
+        {
+            time::every(BUSY_TICK).map(Message::Tick)
+        } else {
+            time::every(IDLE_TICK).map(Message::Tick)
+        };
+        Subscription::batch([upkeep, keyboard::listen().map(Message::Key), window::close_requests().map(|_| Message::CloseRequested)])
+    }
+
+    pub fn report(&mut self, r: Result<(), String>) {
+        if let Err(e) = r {
+            eprintln!("tangents: {e}");
+            self.status = Some((e, Instant::now()));
+        }
+    }
+
+    pub fn track(&self, part: Part) -> TrackId {
+        match part {
+            Part::Synth => self.studio.synth,
+            Part::Drums => self.studio.drums,
+        }
+    }
+
+    /// After any change of the engine's document: read it back, keep the selection on the same
+    /// notes, hand the player the session, note it for autosave.
+    fn sync(&mut self) {
+        if self.studio.engine.revision == self.last_rev {
+            return;
+        }
+        self.last_rev = self.studio.engine.revision;
+        self.notes = self.studio.notes();
+        self.hits = self.studio.drum_hits();
+        self.view.selection = notes::resolve(&self.view.selection, &self.notes);
+        self.player.update_session(self.studio.engine.session_arc());
+        if self.tempo_key.is_none() {
+            self.tempo_text = fmt_bpm(self.studio.bpm());
+        }
+        self.projects.note(self.last_rev, Instant::now());
+        self.clamp_view();
+    }
+
+    /// Keeps the shared viewport inside the arrangement after a size or length change.
+    fn clamp_view(&mut self) {
+        let w = self.view.roll_size.width;
+        if w > 0.0 {
+            self.view.vp = self.view.vp.clamped(self.studio.total_ticks(), w);
+        }
+        let h = self.view.roll_size.height;
+        if h > 0.0 {
+            self.view.scroll_y = self.view.scroll_y.clamp(0.0, self.view.roll().max_scroll_y(h));
+        }
+    }
+
+    /// The playhead in ticks.
+    fn head_ticks(&self) -> i64 {
+        self.studio.ticks_at(self.player.position())
+    }
+
+    fn toggle_play(&mut self) {
+        if self.player.is_playing() {
+            self.player.stop();
+            return;
+        }
+        let (start, end) = self.studio.loop_range();
+        let pos = self.player.position();
+        let from = if (start..end).contains(&pos) { pos } else { start };
+        self.player.update_session(self.studio.engine.session_arc());
+        self.player.play(from, None, Some(soundcraft_time::Range::new(start, end)));
+    }
+
+    /// Services plugin editor windows, as SoundCraft's own UI does every frame: `idle` keeps them
+    /// responsive, and a plugin's state is stored in the session once a change in its window
+    /// settles (the first tick it reports none) or the window closes.
+    fn poll_editor(&mut self) {
+        let edits = self.player.idle();
+        let reported: Vec<(TrackId, usize)> =
+            edits.iter().filter(|e| e.1 == INSTRUMENT_SLOT).map(|e| (e.0, e.1)).chain(self.player.changed_states()).collect();
+        for k in &reported {
+            if !self.pending_states.contains(k) {
+                self.pending_states.push(*k);
+            }
+        }
+        let player = &self.player;
+        let (due, rest): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.pending_states).into_iter().partition(|&(t, s)| !reported.contains(&(t, s)) || !player.editor_open(t, s));
+        self.pending_states = rest;
+        if !due.is_empty() {
+            let states = self.player.capture_states_of(&due);
+            let r = self.studio.store_plugin_states(states);
+            self.report(r);
+        }
+    }
+
+    /// Player upkeep, auditions, autosave, following the playhead, then the screenshot modes.
+    fn tick(&mut self, now: Instant) -> Task<Message> {
+        self.poll_editor();
+        self.audition.tick(now);
+        self.sync();
+        if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
+            self.status = None;
+        }
+        if self.drag.is_none() && self.paint.is_none() && self.knob.is_none() && self.tempo_key.is_none() {
+            let r = self.projects.autosave(&mut self.studio, now, false).map(drop);
+            self.report(r);
+        }
+        if self.player.is_playing() && self.drag.is_none() && self.view.roll_size.width > 0.0 {
+            self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.roll_size.width);
+        }
+        shots::tick(self, now)
+    }
+}
+
+pub fn fmt_bpm(bpm: f64) -> String {
+    if (bpm - bpm.round()).abs() < 0.05 { format!("{:.0}", bpm.round()) } else { format!("{bpm:.1}") }
+}

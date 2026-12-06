@@ -121,8 +121,12 @@ impl Builder {
 /// The whole backdrop for a window of `size`.
 fn backdrop(size: Size) -> Mesh {
     let mut m = Builder::default();
-    let corners =
-        [(0.0, 0.0, theme::TOP), (size.width, 0.0, theme::TOP), (size.width, size.height, theme::BOTTOM), (0.0, size.height, theme::BOTTOM)];
+    let corners = [
+        (0.0, 0.0, theme::BG_TOP),
+        (size.width, 0.0, theme::BG_TOP),
+        (size.width, size.height, theme::BG_BOTTOM),
+        (0.0, size.height, theme::BG_BOTTOM),
+    ];
     let ids: Vec<u32> = corners.iter().map(|&(x, y, c)| m.vertex(Point::new(x, y), c)).collect();
     if let [a, b, c, d] = ids[..] {
         m.triangle(a, b, c);

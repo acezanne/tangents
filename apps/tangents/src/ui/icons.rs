@@ -1,0 +1,187 @@
+//! Simple line icons drawn in code, on the web prototype's 24×24 grid with 1.5 px strokes and
+//! round caps, in one colour. `icon(Icon::Play, 18, color)` is an element of that size.
+
+use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Stroke, path::Builder};
+use iced::{Color, Element, Point, Radians, Rectangle, Renderer, Size, Theme, Vector, mouse};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Play,
+    Pause,
+    Undo,
+    Redo,
+    Folder,
+    Plus,
+    Expand,
+    Shrink,
+    Gear,
+    Pencil,
+    Cursor,
+    Trash,
+    ChevronDown,
+    ChevronRight,
+    ChevronLeft,
+    Speaker,
+    SpeakerOff,
+    Window,
+    Saw,
+    Square,
+    Triangle,
+    Sine,
+}
+
+#[derive(Clone, Copy)]
+struct Glyph {
+    icon: Icon,
+    color: Color,
+}
+
+/// An icon `size` pixels square.
+pub fn icon<'a, M: 'a>(which: Icon, size: f32, color: Color) -> Element<'a, M> {
+    canvas::Canvas::new(Glyph { icon: which, color }).width(size).height(size).into()
+}
+
+fn p(x: f32, y: f32) -> Point {
+    Point::new(x, y)
+}
+
+fn poly(b: &mut Builder, pts: &[(f32, f32)]) {
+    for (i, &(x, y)) in pts.iter().enumerate() {
+        if i == 0 {
+            b.move_to(p(x, y));
+        } else {
+            b.line_to(p(x, y));
+        }
+    }
+}
+
+/// An open arc, from `from_deg` to `to_deg` (clockwise on screen when increasing).
+fn arc(b: &mut Builder, c: (f32, f32), r: f32, from_deg: f32, to_deg: f32) {
+    let (s, co) = from_deg.to_radians().sin_cos();
+    b.move_to(p(c.0 + co * r, c.1 + s * r));
+    b.arc(canvas::path::Arc { center: p(c.0, c.1), radius: r, start_angle: Radians(from_deg.to_radians()), end_angle: Radians(to_deg.to_radians()) });
+}
+
+/// The icon's outline on the 24-unit grid; `fill` for the solid ones.
+fn shape(icon: Icon) -> (Path, bool) {
+    let mut fill = false;
+    let path = Path::new(|b| match icon {
+        Icon::Play => {
+            poly(b, &[(8.0, 5.5), (8.0, 18.5), (18.5, 12.0)]);
+            b.close();
+            fill = true;
+        }
+        Icon::Pause => {
+            poly(b, &[(9.0, 5.5), (9.0, 18.5)]);
+            poly(b, &[(15.0, 5.5), (15.0, 18.5)]);
+        }
+        Icon::Undo => {
+            poly(b, &[(9.0, 8.5), (5.0, 8.5), (5.0, 4.5)]);
+            arc(b, (12.8, 12.6), 7.6, 210.0, 497.0);
+        }
+        Icon::Redo => {
+            poly(b, &[(15.0, 8.5), (19.0, 8.5), (19.0, 4.5)]);
+            arc(b, (11.2, 12.6), 7.6, -30.0, -317.0);
+        }
+        Icon::Folder => {
+            poly(b, &[(3.5, 7.5), (3.5, 6.0), (5.0, 4.5), (9.0, 4.5), (11.0, 6.5), (19.0, 6.5), (20.5, 8.0), (20.5, 9.0)]);
+            poly(b, &[(3.5, 9.0), (20.5, 9.0), (19.0, 18.5), (5.0, 18.5)]);
+            b.close();
+        }
+        Icon::Plus => {
+            poly(b, &[(12.0, 5.0), (12.0, 19.0)]);
+            poly(b, &[(5.0, 12.0), (19.0, 12.0)]);
+        }
+        Icon::Expand => {
+            for (a, c, d) in [
+                ((4.0, 9.0), (4.0, 4.0), (9.0, 4.0)),
+                ((20.0, 9.0), (20.0, 4.0), (15.0, 4.0)),
+                ((4.0, 15.0), (4.0, 20.0), (9.0, 20.0)),
+                ((20.0, 15.0), (20.0, 20.0), (15.0, 20.0)),
+            ] {
+                poly(b, &[a, c, d]);
+            }
+        }
+        Icon::Shrink => {
+            for (a, c, d) in [
+                ((9.0, 4.0), (9.0, 9.0), (4.0, 9.0)),
+                ((15.0, 4.0), (15.0, 9.0), (20.0, 9.0)),
+                ((9.0, 20.0), (9.0, 15.0), (4.0, 15.0)),
+                ((15.0, 20.0), (15.0, 15.0), (20.0, 15.0)),
+            ] {
+                poly(b, &[a, c, d]);
+            }
+        }
+        Icon::Gear => {
+            b.circle(p(12.0, 12.0), 3.0);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (s, c) = a.sin_cos();
+                let (r0, r1) = if i % 2 == 0 { (6.8, 9.2) } else { (6.3, 8.7) };
+                poly(b, &[(12.0 + c * r0, 12.0 + s * r0), (12.0 + c * r1, 12.0 + s * r1)]);
+            }
+            b.circle(p(12.0, 12.0), 6.3);
+        }
+        Icon::Pencil => {
+            poly(b, &[(4.5, 19.5), (5.5, 15.0), (15.5, 5.0), (18.5, 8.0), (8.5, 18.0)]);
+            b.close();
+            poly(b, &[(13.5, 7.0), (16.5, 10.0)]);
+        }
+        Icon::Cursor => {
+            poly(b, &[(6.0, 4.0), (18.5, 11.0), (13.0, 12.5), (10.0, 18.0)]);
+            b.close();
+        }
+        Icon::Trash => {
+            poly(b, &[(5.0, 7.0), (19.0, 7.0)]);
+            poly(b, &[(10.0, 7.0), (10.0, 5.0), (14.0, 5.0), (14.0, 7.0)]);
+            poly(b, &[(7.0, 7.0), (8.0, 19.0), (16.0, 19.0), (17.0, 7.0)]);
+        }
+        Icon::ChevronDown => poly(b, &[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)]),
+        Icon::ChevronRight => poly(b, &[(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)]),
+        Icon::ChevronLeft => poly(b, &[(14.5, 6.0), (8.5, 12.0), (14.5, 18.0)]),
+        Icon::Speaker | Icon::SpeakerOff => {
+            poly(b, &[(4.0, 9.5), (7.5, 9.5), (12.0, 5.5), (12.0, 18.5), (7.5, 14.5), (4.0, 14.5)]);
+            b.close();
+            if icon == Icon::Speaker {
+                arc(b, (13.0, 12.0), 3.5, -55.0, 55.0);
+                arc(b, (13.0, 12.0), 6.5, -55.0, 55.0);
+            } else {
+                poly(b, &[(16.0, 9.5), (21.0, 14.5)]);
+                poly(b, &[(21.0, 9.5), (16.0, 14.5)]);
+            }
+        }
+        Icon::Window => {
+            b.rectangle(p(4.0, 5.0), Size::new(16.0, 14.0));
+            poly(b, &[(4.0, 9.0), (20.0, 9.0)]);
+        }
+        Icon::Saw => poly(b, &[(3.0, 16.0), (11.0, 7.0), (11.0, 16.0), (19.0, 7.0), (19.0, 16.0)]),
+        Icon::Square => poly(b, &[(3.0, 16.0), (7.0, 16.0), (7.0, 8.0), (13.0, 8.0), (13.0, 16.0), (19.0, 16.0), (19.0, 8.0), (21.0, 8.0)]),
+        Icon::Triangle => poly(b, &[(3.0, 15.0), (8.0, 8.0), (14.0, 17.0), (19.0, 10.0), (21.0, 13.0)]),
+        Icon::Sine => {
+            b.move_to(p(3.0, 12.0));
+            b.bezier_curve_to(p(5.0, 6.0), p(8.0, 6.0), p(10.0, 12.0));
+            b.bezier_curve_to(p(12.0, 18.0), p(15.0, 18.0), p(17.0, 12.0));
+            b.bezier_curve_to(p(18.0, 9.0), p(20.0, 8.0), p(21.0, 10.0));
+        }
+    });
+    (path, fill)
+}
+
+impl<M> canvas::Program<M> for Glyph {
+    type State = ();
+
+    fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let scale = bounds.width.min(bounds.height) / 24.0;
+        let (path, fill) = shape(self.icon);
+        f.translate(Vector::new((bounds.width - 24.0 * scale) / 2.0, (bounds.height - 24.0 * scale) / 2.0));
+        f.scale(scale);
+        if fill {
+            f.fill(&path, self.color);
+        } else {
+            let stroke = Stroke { width: 1.5 / scale.max(0.1), line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
+            f.stroke(&path, stroke.with_color(self.color));
+        }
+        vec![f.into_geometry()]
+    }
+}

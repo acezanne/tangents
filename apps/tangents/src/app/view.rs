@@ -1,0 +1,299 @@
+//! Lays the window out: toolbar on top; under it the tool rail, the editors (piano roll, drum
+//! header, drum grid) sharing one time axis, and the synth pane; the status toast floats at the
+//! bottom.
+
+use super::{Message, Part, Tangents};
+use crate::model::drums::{DRUM_SYNTH, map_for};
+use crate::model::project::{self, meta_line};
+use crate::model::scales;
+use crate::state::{Popup, TOOLS, Tool};
+use crate::studio::SYNTH;
+use crate::ui::backdrop::Backdrop;
+use crate::ui::drum_header::Header;
+use crate::ui::drums::{self as drum_ui, DrumGrid};
+use crate::ui::icons::{Icon, icon};
+use crate::ui::menu::{self, caption, item};
+use crate::ui::piano_roll::PianoRoll;
+use crate::ui::synth_pane::Pane;
+use crate::ui::theme::{self, TEXT_SM};
+use crate::ui::timeline::{Head, Time};
+use crate::ui::toolbar::Toolbar;
+use iced::widget::{Column, button, canvas, column, container, row, scrollable, space, stack, text, text_input};
+use iced::{Alignment, Element, Length};
+use soundcraft_mix::INSTRUMENT_SLOT;
+
+/// Id of the project name field.
+pub const NAME_ID: &str = "tangents-name";
+
+impl Tangents {
+    pub fn view(&self) -> Element<'_, Message> {
+        let toolbar = self.toolbar();
+        let editors = column![self.roll(), self.drum_header(), self.drum_grid()].width(Length::Fill).height(Length::Fill);
+        let main = row![self.rail(), editors, self.pane()].height(Length::Fill);
+        let mut layers = stack![Backdrop, column![toolbar, main]];
+        if let Some((s, _)) = &self.status {
+            let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
+            layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
+        }
+        layers.into()
+    }
+
+    /// The name of a plugin id, as the lists show it.
+    fn instrument_name(&self, id: Option<&str>) -> String {
+        match id {
+            Some(id) => self.builtin.iter().chain(&self.hosted).find(|p| p.id == id).map_or_else(|| "plugin".into(), |p| p.name.clone()),
+            None => "no instrument".into(),
+        }
+    }
+
+    fn toolbar(&self) -> Element<'_, Message> {
+        let (root, mode) = self.studio.key();
+        let mode: &str = scales::mode_names().into_iter().find(|m| *m == mode).unwrap_or("minor");
+        Toolbar {
+            popup: self.view.popup,
+            playing: self.player.is_playing(),
+            can_undo: self.studio.engine.can_undo(),
+            can_redo: self.studio.engine.can_redo(),
+            name: &self.projects.meta.name,
+            root,
+            mode,
+            mode_filter: &self.view.mode_filter,
+            meter: self.studio.meter(),
+            tempo_text: &self.tempo_text,
+            grid: self.view.grid,
+            fullscreen: self.fullscreen,
+            projects: (self.view.popup == Some(Popup::Projects)).then(|| self.projects_panel()),
+            settings: (self.view.popup == Some(Popup::Settings)).then(|| self.settings_panel()),
+        }
+        .view()
+    }
+
+    fn rail(&self) -> Element<'_, Message> {
+        let mut col = Column::new().spacing(2).padding(4);
+        for (tool, label, key) in TOOLS {
+            let on = self.view.tool == tool;
+            let glyph = if tool == Tool::Draw { Icon::Pencil } else { Icon::Cursor };
+            let b = button(container(icon(glyph, 17.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
+                .width(34)
+                .height(34)
+                .padding(0)
+                .style(theme::tool_button(on))
+                .on_press(Message::SetTool(tool));
+            let tip = container(text(format!("{label}  {key}")).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            col = col.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Right).gap(8));
+        }
+        container(container(col).style(theme::rail)).padding([34, 6]).width(theme::RAIL_W).height(Length::Fill).into()
+    }
+
+    fn time(&self) -> Time {
+        Time {
+            vp: self.view.vp,
+            step: self.view.grid.ticks(),
+            beat: self.studio.ticks_per_beat(),
+            bar: self.studio.ticks_per_bar(),
+            total: self.studio.total_ticks(),
+        }
+    }
+
+    fn head(&self) -> Head {
+        Head { ticks: self.head_ticks(), playing: self.player.is_playing(), marker: true }
+    }
+
+    fn roll(&self) -> Element<'_, Message> {
+        let (root, mode) = self.studio.key();
+        let roll = PianoRoll {
+            notes: &self.notes,
+            selection: &self.view.selection,
+            view: self.view.roll(),
+            time: self.time(),
+            bars: self.studio.bars(),
+            scale: scales::pitch_classes(root, &mode),
+            root,
+            head: self.head(),
+            tool: self.view.tool,
+            marquee: self.drag.as_ref().and_then(super::roll::Drag::marquee),
+            sounding: self.held_key,
+            muted: self.studio.muted(self.studio.synth),
+            caches: &self.roll_caches,
+        };
+        let e: Element<'_, _> = canvas(roll).width(Length::Fill).height(Length::Fill).into();
+        e.map(Message::Roll)
+    }
+
+    fn drum_header(&self) -> Element<'_, Message> {
+        let id = self.studio.instrument(self.studio.drums);
+        let builtin = id.as_deref().is_none_or(|i| soundcraft_dsp::plugin_info(i).is_some());
+        // A kit switcher when the instrument has a choice parameter called `kit`; its labels
+        // come from the descriptor.
+        let kit =
+            id.as_deref().and_then(soundcraft_dsp::plugin_info).and_then(|p| p.param("kit")).filter(|p| p.unit == soundcraft_dsp::Unit::Choice).map(
+                |p| {
+                    let at = self.studio.param_of(self.studio.drums, "kit").unwrap_or(p.default).round().max(0.0) as usize;
+                    (p.choices.iter().map(|c| c.to_lowercase()).collect(), at)
+                },
+            );
+        Header {
+            collapsed: self.view.drums_collapsed,
+            popup: self.view.popup,
+            instrument: self.instrument_name(id.as_deref()),
+            kit,
+            has_editor: !builtin && self.player.has_editor(self.studio.drums, INSTRUMENT_SLOT),
+            missing: (0..crate::model::drums::ROWS.len()).any(|r| !map_for(id.as_deref().unwrap_or(DRUM_SYNTH)).sounds(r)),
+            muted: self.studio.muted(self.studio.drums),
+            choices: (self.view.popup == Some(Popup::DrumInstrument)).then(|| self.instrument_list(Part::Drums)),
+        }
+        .view()
+    }
+
+    fn drum_grid(&self) -> Element<'_, Message> {
+        let grid = DrumGrid {
+            hits: &self.hits,
+            map: self.studio.drum_map(),
+            time: self.time(),
+            head: self.head(),
+            collapsed: self.view.drums_collapsed,
+            muted: self.studio.muted(self.studio.drums),
+            sounding: self.held_row,
+            caches: &self.drum_caches,
+        };
+        let e: Element<'_, _> = canvas(grid).width(Length::Fill).height(drum_ui::height(self.view.drums_collapsed)).into();
+        container(e.map(Message::Drums)).style(theme::drum_area).into()
+    }
+
+    fn pane(&self) -> Element<'_, Message> {
+        let id = self.studio.instrument(self.studio.synth);
+        let builtin = id.as_deref().and_then(soundcraft_dsp::plugin_info).filter(|_| id.as_deref() == Some(SYNTH));
+        Pane {
+            open: self.view.synth_open,
+            popup: self.view.popup,
+            instrument: self.instrument_name(id.as_deref()),
+            builtin,
+            studio: &self.studio,
+            muted: self.studio.muted(self.studio.synth),
+            has_editor: builtin.is_none() && self.player.has_editor(self.studio.synth, INSTRUMENT_SLOT),
+            choices: (self.view.popup == Some(Popup::SynthInstrument)).then(|| self.instrument_list(Part::Synth)),
+        }
+        .view()
+    }
+
+    /// The instruments a track can have: its built-in one, then the hosted plugins.
+    fn instrument_list(&self, part: Part) -> Element<'_, Message> {
+        let current = self.studio.instrument(self.track(part));
+        let ours = self.builtin.iter().filter(|p| crate::model::drums::is_drum_kit(&p.id) == (part == Part::Drums));
+        let mut items: Vec<_> = ours
+            .map(|p| item(format!("{} (built in)", p.name), Message::SetInstrument(part, p.id.clone()), current.as_deref() == Some(p.id.as_str())))
+            .collect();
+        let divider = items.len();
+        for p in &self.hosted {
+            items.push(item(p.name.clone(), Message::SetInstrument(part, p.id.clone()), current.as_deref() == Some(p.id.as_str())));
+        }
+        let list = menu::list(items, Some(divider), 260.0, 320.0);
+        let mut col = column![list].spacing(6);
+        if self.hosted.is_empty() {
+            col = col.push(container(caption("no plugin instruments found")).padding([0, 10]));
+        }
+        menu::panel(col)
+    }
+
+    fn projects_panel(&self) -> Element<'_, Message> {
+        let name = text_input("untitled", &self.name_text)
+            .id(NAME_ID)
+            .on_input(Message::NameInput)
+            .on_submit(Message::NameDone)
+            .size(theme::TEXT_MD)
+            .padding([6, 10])
+            .style(theme::field);
+        let mut list = Column::new().spacing(2);
+        let now = project::now();
+        let store = self.projects.store.as_ref();
+        let all = store.map(crate::model::project::Store::list).unwrap_or_default();
+        for p in &all {
+            let current = p.id == self.projects.meta.id;
+            let label = column![
+                text(p.name.clone()).size(TEXT_SM).color(if current { theme::ACCENT } else { theme::TEXT }),
+                text(meta_line(p, now)).size(theme::CAPTION).color(theme::TEXT_FAINT)
+            ]
+            .spacing(2);
+            let open =
+                button(label).padding([5, 10]).width(Length::Fill).style(theme::menu_item(current)).on_press(Message::OpenProject(p.id.clone()));
+            let armed = self.delete_armed.as_deref() == Some(p.id.as_str());
+            let del: Element<'_, Message> = if current {
+                space().width(0).into()
+            } else if armed {
+                button(text("delete?").size(theme::CAPTION)).padding([3, 8]).style(theme::pill).on_press(Message::DeleteProject(p.id.clone())).into()
+            } else {
+                menu::icon_button(Icon::Trash, 13.0, Some(Message::DeleteProject(p.id.clone())), false)
+            };
+            list = list.push(row![open, del].spacing(4).align_y(Alignment::Center));
+        }
+        let body: Element<'_, Message> = if store.is_none() {
+            caption("projects are not saved in this mode")
+        } else if all.is_empty() {
+            caption("no saved projects yet")
+        } else {
+            scrollable(list).style(theme::scroller).height(Length::Shrink).into()
+        };
+        let new = button(row![icon(Icon::Plus, 13.0, theme::TEXT_DIM), text("new project").size(TEXT_SM)].spacing(6).align_y(Alignment::Center))
+            .padding([5, 10])
+            .width(Length::Fill)
+            .style(theme::menu_item(false))
+            .on_press(Message::NewProject);
+        menu::panel(
+            container(column![caption("name"), name, space().height(4), caption("projects"), body, new].spacing(6).padding(6))
+                .width(300)
+                .max_height(460),
+        )
+    }
+
+    fn settings_panel(&self) -> Element<'_, Message> {
+        let p = &self.player;
+        let mut audio = vec![format!("output  {}", if p.silent { "none (silent clock)".to_string() } else { p.device_name.clone() })];
+        audio.push(format!("sample rate  {} hz", p.device_rate));
+        if p.device_channels > 0 {
+            audio.push(format!("channels  {}", p.device_channels));
+        }
+        if let Some(b) = p.device_buffer_running.or(p.device_buffer) {
+            audio.push(format!("buffer  {b} frames"));
+        }
+        let lines = audio.into_iter().fold(Column::new().spacing(3), |c, l| c.push(text(l).size(TEXT_SM).color(theme::TEXT_DIM)));
+        let inst = column![
+            text(format!("synth  {}", self.instrument_name(self.studio.instrument(self.studio.synth).as_deref())))
+                .size(TEXT_SM)
+                .color(theme::TEXT_DIM),
+            text(format!("drums  {}", self.instrument_name(self.studio.instrument(self.studio.drums).as_deref())))
+                .size(TEXT_SM)
+                .color(theme::TEXT_DIM),
+            text(format!("{} plugin instruments found", self.hosted.len())).size(theme::CAPTION).color(theme::TEXT_FAINT),
+        ]
+        .spacing(3);
+        let keys = [
+            ("space", "play / pause"),
+            ("d  v", "draw / select"),
+            ("⌘z  ⇧⌘z", "undo / redo"),
+            ("⌘a", "select all"),
+            ("⌫", "delete"),
+            ("← →", "move by grid (⇧ beat)"),
+            ("↑ ↓", "semitone (⇧ octave)"),
+            ("⌘ + wheel", "zoom"),
+        ];
+        let keys = keys.iter().fold(Column::new().spacing(2), |c, (k, what)| {
+            c.push(row![
+                container(text(*k).size(theme::CAPTION).color(theme::TEXT)).width(86),
+                text(*what).size(theme::CAPTION).color(theme::TEXT_DIM)
+            ])
+        });
+        let switch = row![
+            button(text("synth instrument…").size(TEXT_SM)).padding([4, 10]).style(theme::pill).on_press(Message::Toggle(Popup::SynthInstrument)),
+            button(text("drum instrument…").size(TEXT_SM)).padding([4, 10]).style(theme::pill).on_press(Message::Toggle(Popup::DrumInstrument)),
+        ]
+        .spacing(6);
+        menu::panel(
+            container(
+                column![caption("audio"), lines, space().height(4), caption("instruments"), inst, switch, space().height(4), caption("keys"), keys]
+                    .spacing(6)
+                    .padding(8),
+            )
+            .width(290),
+        )
+    }
+}

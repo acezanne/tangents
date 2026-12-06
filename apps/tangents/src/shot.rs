@@ -1,22 +1,57 @@
-//! `--screenshot <file.png>` and `--screenshot-surge <file.png>`: the window captures itself with
-//! iced's `window::screenshot`, writes a PNG and closes. A way to check the look, and plugin hosting
-//! under iced's event loop, without any outside tool.
+//! `--screenshot <file.png> [scene]` and `--screenshot-surge <file.png>`: the window captures
+//! itself with iced's `window::screenshot`, writes a PNG and closes. A way to check the look, and
+//! plugin hosting under iced's event loop, without any outside tool. Nothing is read from or
+//! written to the user's projects.
 
 use iced::window::Screenshot;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// How long the plain capture waits for the window, fonts and layout to settle.
-const SETTLE: Duration = Duration::from_millis(800);
+/// How long the capture waits for the window, fonts and layout to settle.
+const SETTLE: Duration = Duration::from_millis(900);
 /// How long the Surge capture plays with the editor open before it captures.
 const SURGE_RUN: Duration = Duration::from_secs(2);
+/// How long the typing scene waits for keys from outside.
+const TYPING: Duration = Duration::from_secs(5);
 
-/// Which capture to make.
+/// What is on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scene {
+    /// A new project, as the app opens without saved projects.
+    Plain,
+    /// Notes, drum hits, a selection, two bars, the synth pane open.
+    Populated,
+    /// The same with the drum grid collapsed and the synth pane folded away.
+    Collapsed,
+    /// The populated project with the mode list open and filtered.
+    Menu,
+    /// The drum instrument list open.
+    DrumMenu,
+    /// The project list open with its name field focused, held for a few seconds so keys can be
+    /// typed into the window from outside (checks that text fields take typing).
+    Typing,
+    /// Surge XT as the synth: playing, its editor open; reports whether it worked.
+    Surge,
+}
+
+impl Scene {
+    pub fn parse(s: &str) -> Option<Scene> {
+        Some(match s {
+            "plain" => Scene::Plain,
+            "populated" => Scene::Populated,
+            "collapsed" => Scene::Collapsed,
+            "menu" => Scene::Menu,
+            "drum-menu" => Scene::DrumMenu,
+            "typing" => Scene::Typing,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
-pub enum Plan {
-    Window(PathBuf),
-    /// Switch to Surge XT, play, open its editor, run the tick loop a while, report, capture.
-    Surge(PathBuf),
+pub struct Plan {
+    pub path: PathBuf,
+    pub scene: Scene,
 }
 
 /// A capture in progress.
@@ -39,13 +74,11 @@ impl Shot {
     }
 
     pub fn path(&self) -> &Path {
-        match &self.plan {
-            Plan::Window(p) | Plan::Surge(p) => p,
-        }
+        &self.plan.path
     }
 
     pub fn is_surge(&self) -> bool {
-        matches!(self.plan, Plan::Surge(_))
+        self.plan.scene == Scene::Surge
     }
 
     /// Whether the Surge setup should run now (once, after the window has settled).
@@ -55,7 +88,11 @@ impl Shot {
 
     /// Whether it is time to ask for the screenshot.
     pub fn due(&self, now: Instant) -> bool {
-        let wait = if self.is_surge() { SETTLE + SURGE_RUN } else { SETTLE };
+        let wait = match self.plan.scene {
+            Scene::Surge => SETTLE + SURGE_RUN,
+            Scene::Typing => SETTLE + TYPING,
+            _ => SETTLE,
+        };
         !self.requested && now.duration_since(self.started) >= wait
     }
 }

@@ -1,40 +1,47 @@
-//! tangents: a proof-of-concept UI layer on the SoundCraft engine. It depends on
-//! `soundcraft-engine` and `soundcraft-playback` only (not on SoundCraft's own UI); its interface
-//! is an iced application.
+//! tangents: a small sketchpad for electronic dance music on the SoundCraft engine. It depends on
+//! the engine and playback crates only (not on SoundCraft's own UI); its interface is an iced
+//! application.
 //!
-//! Usage: `tangents` opens the window; `tangents --smoke` builds the same session, bounces it
-//! offline through the engine and fails when the result is silent; `tangents --probe` plays the bar
-//! through the audio device and prints meter peaks; `tangents --screenshot out.png` opens the
-//! window, saves it once it has settled and closes; `tangents --screenshot-surge out.png` does the
-//! same after switching to Surge XT, playing and opening its editor for two seconds, and prints
-//! whether the editor opened and the track's meter peak. `tangents --llm-demo [--list] [intent]`
-//! asks the configured model to map the instrument's parameters onto eight macro knobs and prints
-//! the mapping (see `llm_demo`; no window, nothing applied).
+//! Usage: `tangents` opens the window (projects live in the platform's data folder, e.g.
+//! `~/Library/Application Support/tangents`). Diagnostics, none of which touch saved projects:
+//! - `--smoke`: edits a project through the studio (notes, drums, tempo, meter, bars, undo/redo),
+//!   saves and reopens it, bounces it offline and fails on any mismatch or a silent bounce;
+//! - `--probe`: plays through the audio device and prints the synth and drum tracks' meter peaks,
+//!   for the built-in instruments, a live audition, and Surge XT as the drum instrument;
+//! - `--screenshot <file.png> [plain|populated|collapsed|menu|drum-menu]`: opens the window on a
+//!   scene, saves it once settled, closes; `--screenshot-surge <file.png>`: Surge XT as the synth,
+//!   playing, its editor open, reporting whether that worked;
+//! - `--llm-demo [--list] [intent]`: asks the configured model to map the instrument's parameters
+//!   onto eight macro knobs and prints the mapping (see `llm_demo`; nothing applied).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod app;
+mod demo;
 mod llm_demo;
+mod model;
+mod probe;
 mod shot;
+mod state;
 mod studio;
 mod ui;
 
 use std::process::ExitCode;
 
-/// Below this peak (dBFS) the smoke bounce counts as silent.
-const SILENT_DB: f64 = -90.0;
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
-        Some("--smoke") => smoke(),
-        Some("--probe") => probe(),
+        Some("--smoke") => probe::smoke(),
+        Some("--probe") => probe::probe(),
         Some("--llm-demo") => llm_demo::run(args.get(1..).unwrap_or(&[])),
-        Some("--screenshot") => match args.get(1) {
-            Some(path) => window(Some(shot::Plan::Window(path.into()))),
-            None => usage(),
-        },
+        Some("--screenshot") => {
+            let scene = args.get(2).map_or(Some(shot::Scene::Plain), |s| shot::Scene::parse(s));
+            match (args.get(1), scene) {
+                (Some(path), Some(scene)) => window(Some(shot::Plan { path: path.into(), scene })),
+                _ => usage(),
+            }
+        }
         Some("--screenshot-surge") => match args.get(1) {
-            Some(path) => window(Some(shot::Plan::Surge(path.into()))),
+            Some(path) => window(Some(shot::Plan { path: path.into(), scene: shot::Scene::Surge })),
             None => usage(),
         },
         None => window(None),
@@ -45,54 +52,21 @@ fn main() -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: tangents [--smoke | --probe | --llm-demo [--list] [intent] | --screenshot <file.png> | --screenshot-surge <file.png>]");
+    eprintln!(
+        "usage: tangents [--smoke | --probe | --llm-demo [--list] [intent] | --screenshot <file.png> [plain|populated|collapsed|menu|drum-menu] | --screenshot-surge <file.png>]"
+    );
     ExitCode::from(2)
 }
 
-fn smoke() -> ExitCode {
-    let mut studio = match studio::Studio::new() {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("tangents --smoke: building the session failed: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let notes = studio.notes().len();
-    let path = std::env::temp_dir().join(format!("tangents-smoke-{}.wav", std::process::id()));
-    let result = studio.bounce(&path);
-    let _ = std::fs::remove_file(&path);
-    match result {
-        Ok(peak) if peak > SILENT_DB => {
-            println!("tangents --smoke: {notes} notes, {:.0} bpm, one bar bounced, peak {peak:.1} dBFS", studio.bpm());
-            ExitCode::SUCCESS
-        }
-        Ok(peak) => {
-            eprintln!("tangents --smoke: the bounce is silent (peak {peak:.1} dBFS)");
-            ExitCode::FAILURE
-        }
-        Err(e) => {
-            eprintln!("tangents --smoke: bounce failed: {e}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
 fn window(plan: Option<shot::Plan>) -> ExitCode {
-    let studio = match studio::Studio::new() {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("tangents: building the session failed: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
+    // Screenshots never read or write the user's projects.
+    let store = if plan.is_some() { None } else { model::project::default_root().map(model::project::Store::new) };
     // A screenshot run fails unless it left a fresh PNG behind.
-    let target = plan.as_ref().map(|p| match p {
-        shot::Plan::Window(path) | shot::Plan::Surge(path) => path.clone(),
-    });
+    let target = plan.as_ref().map(|p| p.path.clone());
     if let Some(path) = &target {
         let _ = std::fs::remove_file(path);
     }
-    match app::run(studio, plan) {
+    match app::run(store, plan) {
         Ok(()) if target.as_ref().is_none_or(|p| p.exists()) => ExitCode::SUCCESS,
         Ok(()) => {
             eprintln!("tangents: no screenshot was written");
@@ -103,48 +77,4 @@ fn window(plan: Option<shot::Plan>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// Live-playback probe (diagnostic): plays the bar through the real audio device and prints the
-/// peak the player's meters report, for the built-in synth, for Surge XT after a live switch,
-/// and for Surge XT set before the player exists.
-fn probe() -> ExitCode {
-    let measure = |label: &str, studio: &studio::Studio, player: &soundcraft_playback::Player| {
-        let Some((a, b)) = studio.clip_range() else { return };
-        let mut snap = soundcraft_playback::MeterSnapshot::default();
-        player.play(a, None, Some(soundcraft_time::Range::new(a, b)));
-        let (mut main, mut track) = (0.0_f32, 0.0_f32);
-        for _ in 0..40 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            let _ = player.idle();
-            if player.take_meters(&mut snap) {
-                main = main.max(snap.main.peak[0]).max(snap.main.peak[1]);
-                if let Some(t) = snap.tracks.get(&studio.track) {
-                    track = track.max(t.peak[0]).max(t.peak[1]);
-                }
-            }
-        }
-        player.stop();
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        println!("probe {label}: main peak {main:.4}, track peak {track:.4}, instrument {:?}, trouble {:?}", studio.instrument(), player.trouble());
-    };
-    let Ok(mut studio) = studio::Studio::new() else { return ExitCode::FAILURE };
-    let player = soundcraft_playback::Player::new(studio.engine.session_arc());
-    measure("built-in synth", &studio, &player);
-    let Some(surge) = studio.find_surge_vst3() else {
-        println!("probe: no Surge XT VST3 found");
-        return ExitCode::SUCCESS;
-    };
-    if let Err(e) = studio.set_instrument(&surge) {
-        println!("probe: switch failed: {e}");
-    }
-    player.update_session(studio.engine.session_arc());
-    measure("surge after live switch", &studio, &player);
-    measure("surge after live switch, second play", &studio, &player);
-    drop(player);
-    let Ok(mut fresh) = studio::Studio::new() else { return ExitCode::FAILURE };
-    let _ = fresh.set_instrument(&surge);
-    let player = soundcraft_playback::Player::new(fresh.engine.session_arc());
-    measure("surge set before the player", &fresh, &player);
-    ExitCode::SUCCESS
 }

@@ -1,0 +1,189 @@
+//! `--smoke` (offline, no window, no audio device) and `--probe` (live, through the audio
+//! device): checks that the document edits and the sound work end to end.
+
+use crate::model::notes::NoteKey;
+use crate::studio::{DRUM_CHANNEL, Res, SYNTH_CHANNEL, Studio};
+use soundcraft_engine::model::TrackId;
+use soundcraft_playback::{MeterSnapshot, Player};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Below this peak (dBFS) a bounce counts as silent.
+const SILENT_DB: f64 = -90.0;
+
+fn check(what: &str, ok: bool) -> Res<()> {
+    if ok { Ok(()) } else { Err(format!("{what} did not hold")) }
+}
+
+/// The smoke run's steps; the first failure ends it.
+fn smoke_steps() -> Res<String> {
+    let mut s = Studio::new()?;
+    check("a new project is one bar of four kicks", s.bars() == 1 && s.drum_hits().len() == 4 && s.notes().is_empty())?;
+    crate::demo::fill(&mut s)?;
+    let notes = s.notes();
+    check("the demo notes are in", notes.len() == crate::demo::notes().len())?;
+    // Move and resize a note, each one undo step.
+    let a = notes[0];
+    let moved = NoteKey { pitch: a.pitch + 2, start: a.start + 240, ..a };
+    s.action("move", |s, k| s.change_notes(k, &[a], &[moved]))?;
+    let resized = NoteKey { length: moved.length + 480, ..moved };
+    s.action("resize", |s, k| s.change_notes(k, &[moved], &[resized]))?;
+    check("move and resize", s.notes().contains(&resized) && !s.notes().contains(&a))?;
+    s.undo()?;
+    s.undo()?;
+    check("undo of move and resize", s.notes().contains(&a))?;
+    s.redo()?;
+    check("redo", s.notes().contains(&moved))?;
+    // Drum hits on and off.
+    let before = s.drum_hits().len();
+    s.action("hit", |s, k| s.set_drum_hit(k, 5, 240, 240, true).map(drop))?;
+    check("a drum hit goes in", s.drum_hits().len() == before + 1)?;
+    s.action("hit", |s, k| s.set_drum_hit(k, 5, 240, 240, false).map(drop))?;
+    check("and out", s.drum_hits().len() == before)?;
+    // Tempo, meter, bars.
+    s.action("tempo", |s, k| s.set_tempo(k, 132.0))?;
+    s.action("meter", |s, k| s.set_meter(k, 7, 8))?;
+    s.action("bars", |s, k| s.set_bars(k, 3))?;
+    check("tempo, meter and bars", (s.bpm() - 132.0).abs() < 1e-9 && s.meter() == (7, 8) && s.bars() == 3)?;
+    s.undo()?;
+    check("undo of add bar", s.bars() == 2)?;
+    s.action("meter", |s, k| s.set_meter(k, 4, 4))?;
+    // Save, reopen, compare.
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-{}", std::process::id()));
+    let path = dir.join(crate::model::project::SESSION_FILE);
+    s.save(&path)?;
+    let o = Studio::open(&path)?;
+    let same = o.notes() == s.notes() && o.drum_hits() == s.drum_hits() && o.bars() == s.bars() && o.meter() == s.meter() && o.key() == s.key();
+    check("save and reopen", same && (o.bpm() - s.bpm()).abs() < 1e-9)?;
+    // Bounce.
+    let wav = dir.join("bounce.wav");
+    let peak = s.bounce(&wav);
+    let _ = std::fs::remove_dir_all(&dir);
+    let peak = peak?;
+    check(&format!("a non-silent bounce (peak {peak:.1} dBFS)"), peak > SILENT_DB)?;
+    Ok(format!(
+        "{} notes, {} hits, {} bars at {:.0} bpm in {}/{}, reopened equal, bounce peak {peak:.1} dBFS",
+        s.notes().len(),
+        s.drum_hits().len(),
+        s.bars(),
+        s.bpm(),
+        s.meter().0,
+        s.meter().1
+    ))
+}
+
+pub fn smoke() -> ExitCode {
+    match smoke_steps() {
+        Ok(summary) => {
+            println!("tangents --smoke: ok: {summary}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("tangents --smoke: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The loudest peaks (synth track, drum track, main) over `ms` milliseconds.
+fn listen(player: &Player, studio: &Studio, ms: u64) -> (f32, f32, f32) {
+    let mut snap = MeterSnapshot::default();
+    let (mut synth, mut drums, mut main) = (0.0_f32, 0.0_f32, 0.0_f32);
+    let peak = |snap: &MeterSnapshot, t: TrackId| snap.tracks.get(&t).map_or(0.0, |m| m.peak[0].max(m.peak[1]));
+    for _ in 0..ms / 50 {
+        std::thread::sleep(Duration::from_millis(50));
+        let _ = player.idle();
+        if player.take_meters(&mut snap) {
+            synth = synth.max(peak(&snap, studio.synth));
+            drums = drums.max(peak(&snap, studio.drums));
+            main = main.max(snap.main.peak[0]).max(snap.main.peak[1]);
+        }
+    }
+    (synth, drums, main)
+}
+
+fn play(player: &Player, studio: &Studio, label: &str) -> (f32, f32) {
+    let (a, b) = studio.loop_range();
+    player.update_session(studio.engine.session_arc());
+    player.play(a, None, Some(soundcraft_time::Range::new(a, b)));
+    // The first second warms up (a hosted plugin may load its samples); the second is measured.
+    let _ = listen(player, studio, 1000);
+    let (synth, drums, main) = listen(player, studio, 2000);
+    player.stop();
+    std::thread::sleep(Duration::from_millis(300));
+    println!(
+        "probe {label}: synth track peak {synth:.4}, drum track peak {drums:.4}, main {main:.4}, instruments {:?} / {:?}, trouble {:?}",
+        studio.instrument(studio.synth),
+        studio.instrument(studio.drums),
+        player.trouble()
+    );
+    (synth, drums)
+}
+
+/// Live MIDI into a stopped player (what auditions do): the synth plays a note, the drum track a
+/// snare, each on its own channel.
+fn audition(player: &Player, studio: &Studio) -> (f32, f32) {
+    // As the app's auditions do (see `app::audition`): one stand-in input port.
+    let inputs = soundcraft_playback::midi::MidiInputs::with_port_names(Vec::new(), vec!["tangents probe".into()]);
+    let feed = Arc::clone(inputs.feed());
+    let port = feed.ports().assign("tangents probe");
+    player.set_midi(Arc::clone(&feed));
+    player.update_session(studio.engine.session_arc());
+    std::thread::sleep(Duration::from_millis(100));
+    feed.receive(port, &[0x90 | (SYNTH_CHANNEL - 1), 60, 100]);
+    let (synth, _, _) = listen(player, studio, 400);
+    feed.receive(port, &[0x80 | (SYNTH_CHANNEL - 1), 60, 0]);
+    std::thread::sleep(Duration::from_millis(400));
+    let _ = listen(player, studio, 100);
+    let snare = studio.drum_map().note(1);
+    feed.receive(port, &[0x90 | (DRUM_CHANNEL - 1), snare, 100]);
+    let (synth_during_drum, drums, _) = listen(player, studio, 400);
+    feed.receive(port, &[0x80 | (DRUM_CHANNEL - 1), snare, 0]);
+    println!(
+        "probe audition (stopped, live MIDI): synth note -> synth peak {synth:.4}; snare -> drum peak {drums:.4}, synth peak meanwhile {synth_during_drum:.4}"
+    );
+    (synth, drums)
+}
+
+pub fn probe() -> ExitCode {
+    let mut studio = match Studio::new().and_then(|mut s| crate::demo::fill(&mut s).map(|()| s)) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("probe: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let player = Player::new(studio.engine.session_arc());
+    println!("probe: output {:?} at {} Hz (silent clock: {})", player.device_name, player.device_rate, player.silent);
+    let (synth, drums) = play(&player, &studio, "built-in synth and drum synth");
+    let (a_synth, a_drums) = audition(&player, &studio);
+    let mut ok = synth > 0.0 && drums > 0.0 && a_synth > 0.0 && a_drums > 0.0;
+    // A hosted plugin as the drum instrument: the hits (on the General MIDI map) reach it.
+    let hosted = studio.hosted_instruments();
+    println!("probe: {} hosted instruments: {:?}", hosted.len(), hosted.iter().map(|p| p.name.as_str()).collect::<Vec<_>>());
+    // Drum plugins (by name), and Surge XT, which is not one: it only proves the routing.
+    let drummy = |n: &str| ["drum", "sitala", "kit", "808", "909", "beat"].iter().any(|w| n.to_lowercase().contains(w));
+    let mut tried: Vec<&crate::studio::Plugin> = hosted.iter().filter(|p| drummy(&p.name)).collect();
+    let surge = studio.find_surge_vst3();
+    tried.extend(hosted.iter().find(|p| Some(&p.id) == surge.as_ref()));
+    if tried.is_empty() {
+        println!("probe: no hosted instrument installed: the hosted drum path was not tried");
+    }
+    // Only the drums, so the drum track's meter is the plugin's own output.
+    let _ = studio.action("mute", |s, k| s.set_mute(k, s.synth, true));
+    let mut any = tried.is_empty();
+    for p in tried {
+        let id = p.id.clone();
+        if let Err(e) = studio.action("drums", |s, k| s.set_drum_instrument(k, &id)) {
+            println!("probe: switching the drum instrument to {} failed: {e}", p.name);
+            continue;
+        }
+        let (_, d) = play(&player, &studio, &format!("{} as the drum instrument", p.name));
+        any |= d > 0.0;
+    }
+    ok &= any;
+    drop(player);
+    println!("probe: {}", if ok { "ok" } else { "SILENT somewhere (see above)" });
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
