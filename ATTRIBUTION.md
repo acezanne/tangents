@@ -19,6 +19,12 @@ The demo session's audio (drums, bass, pad) and its MIDI parts are synthesised i
 `crates/engine/src/demo.rs` by the SoundCraft contributors (MIT OR Apache-2.0). No sample files
 are bundled.
 
+The Drum Sampler's four kits (`crates/dsp/assets/drum_kits/`, compiled into `soundcraft-dsp`) are
+one-shot recordings by MckAudio of their own drum machine, from
+https://github.com/MckAudio/MckSamplePacks (folder `TR8`), released under CC0-1.0. They were
+trimmed and converted by `crates/dsp/tools/prepare_drum_kits.py`; the kit README lists the source
+commit, processing and every file used. They are listed under Files below.
+
 ## Fonts
 
 SoundCraft ships one font file, for the web build only. Everything else is the default fonts
@@ -69,4 +75,5 @@ here. The subset uses default_fonts; the parent face uses monochrome_emoji_fonts
 | `assets/app-icon/soundcraft-nightly-macos-512.png` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
 | `assets/app-icon/soundcraft-nightly.icns` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
 | `assets/app-icon/soundcraft-nightly.ico` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
+| `crates/dsp/assets/drum_kits/` | MckAudio (recordings); trimmed and converted by SoundCraft contributors | https://github.com/MckAudio/MckSamplePacks `TR8` at `5db40e8fe26785c256845a5bb38921b2654a887f` (see `crates/dsp/assets/drum_kits/README.md`) | CC0-1.0 (`crates/dsp/assets/drum_kits/LICENSE`) |
 | `docs/images/` | SoundCraft contributors | screenshots of SoundCraft rendered from the synthesised demo session | MIT OR Apache-2.0 |
