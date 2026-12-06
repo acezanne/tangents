@@ -64,6 +64,8 @@ use std::sync::Arc;
 mod automation;
 mod clips;
 mod instances;
+// tangents fork: instrument parameter automation.
+mod instrument_automation;
 mod live_midi;
 mod meter;
 mod midi;
@@ -76,6 +78,7 @@ mod threads;
 
 use automation::{copy_with_gain, pan_at, pan_segment, send_level, transport_at, volume_level};
 pub use instances::{INSTRUMENT_SLOT, InstanceSpec, NewInstance, PluginFailures, PreparedInstance, create_instance, instance_specs, is_third_party};
+pub use instrument_automation::{INSTRUMENT_LANE_SLOT, driving_lane, instrument_lane_param, instrument_param, instrument_value};
 pub use live_midi::{LiveMidi, MAX_MIDI_PORTS, MAX_OWNERS, MidiPorts, midi_port_bit, midi_thru};
 pub use meter::StripMeter;
 use midi::sync_sample;

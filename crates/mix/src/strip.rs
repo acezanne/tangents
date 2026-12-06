@@ -1,6 +1,7 @@
 use super::automation::{Level, apply_gain, transport_at, volume_level};
 use super::clips::{ClipFx, clip_fx_params, render_clip};
 use super::instances::{INSTRUMENT_SLOT, PluginFailures, PreparedInstance, create_instance_for, is_third_party};
+use super::instrument_automation::{INSTRUMENT_LANE_SLOT, apply_unmapped};
 use super::live_midi::{LiveMidi, LiveNotes, MidiPorts, midi_thru};
 use super::midi::{chase_controllers, schedule_notes};
 use super::pan::{PanSpec, apply_matrix, build_matrix, identity_matrix};
@@ -31,6 +32,9 @@ pub(crate) struct PluginSlot {
     /// Scratch for `apply_params`: indexes of the track's automation lanes for this slot, kept
     /// so the audio thread reuses its allocation.
     lanes: Vec<usize>,
+    /// Instrument lanes on parameters missing from the stored map: (lane index, value bits) last
+    /// sent (tangents fork, see `instrument_automation`).
+    pub(crate) unmapped: Vec<(usize, u32)>,
     pub(crate) failed: bool,
     /// A failed plugin is retried once on the next reset; a second failure keeps it out for the
     /// rest of the session, so a plugin that always fails stops oscillating the track's latency
@@ -41,7 +45,7 @@ pub(crate) struct PluginSlot {
 #[cfg(test)]
 impl PluginSlot {
     pub(crate) fn test_instance(id: String, ch: usize, plugin: Box<dyn Plugin>) -> Self {
-        Self { id, ch, plugin, applied: Vec::new(), lanes: Vec::new(), failed: false, retried: false }
+        Self { id, ch, plugin, applied: Vec::new(), lanes: Vec::new(), unmapped: Vec::new(), failed: false, retried: false }
     }
 }
 
@@ -226,7 +230,16 @@ impl SlotCtx<'_> {
             let state = if third { ins.state_bytes() } else { None };
             create_instance_for(&ins.plugin, state.as_deref(), self.sr, self.mb, ch, self.offline).map(|n| n.plugin)
         }?;
-        Some(PluginSlot { id: ins.plugin.clone(), ch, plugin, applied: Vec::new(), lanes: Vec::new(), failed: false, retried: false })
+        Some(PluginSlot {
+            id: ins.plugin.clone(),
+            ch,
+            plugin,
+            applied: Vec::new(),
+            lanes: Vec::new(),
+            unmapped: Vec::new(),
+            failed: false,
+            retried: false,
+        })
     }
 }
 
@@ -576,10 +589,16 @@ pub(crate) fn note_insert_latency(t: &Track, strip: &mut Strip, pos: Samples) {
 }
 
 pub(crate) fn apply_params(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, t: &Track, i: usize, pos: Samples) {
-    // Automation lanes address insert slots; the instrument (`INSTRUMENT_SLOT`) has none, so it
+    // Automation lanes address insert slots. The instrument (`INSTRUMENT_SLOT`) reads the lanes
+    // of the reserved slot `INSTRUMENT_LANE_SLOT` (tangents fork; upstream gives it none), and
     // must not pick up slot A's lanes.
-    let Ok(slot_u8) = u8::try_from(i) else {
-        return apply_values(slot, ins, |_, v| v);
+    let slot_u8 = if i == INSTRUMENT_SLOT {
+        INSTRUMENT_LANE_SLOT
+    } else {
+        let Ok(s) = u8::try_from(i) else {
+            return apply_values(slot, ins, |_, v| v);
+        };
+        s
     };
     let lanes = &t.automation;
     let name = |j: usize| match lanes.get(j).map(|l| &l.param) {
@@ -610,6 +629,9 @@ pub(crate) fn apply_params(slot: &mut PluginSlot, ins: &soundcraft_model::Insert
         }
         val
     });
+    if i == INSTRUMENT_SLOT {
+        apply_unmapped(slot, ins, lanes, &order, pos);
+    }
     slot.lanes = order;
 }
 
@@ -664,7 +686,19 @@ mod apply_params_tests {
     fn recorder() -> (PluginSlot, Arc<Mutex<Vec<(String, f32)>>>) {
         let sets = Arc::new(Mutex::new(Vec::new()));
         let plugin = Box::new(Recorder { inner: soundcraft_dsp::create("gain").unwrap(), sets: Arc::clone(&sets) });
-        (PluginSlot { id: "gain".into(), ch: 2, plugin, applied: Vec::new(), lanes: Vec::new(), failed: false, retried: false }, sets)
+        (
+            PluginSlot {
+                id: "gain".into(),
+                ch: 2,
+                plugin,
+                applied: Vec::new(),
+                lanes: Vec::new(),
+                unmapped: Vec::new(),
+                failed: false,
+                retried: false,
+            },
+            sets,
+        )
     }
 
     fn lane(slot: u8, param: &str, point: Option<f32>) -> AutomationLane {

@@ -21,6 +21,8 @@ mod event_more;
 mod file;
 mod health;
 mod instrument;
+// tangents fork: automation lanes on instrument parameters.
+mod instrument_lanes;
 mod midi;
 mod mix;
 mod more_util;

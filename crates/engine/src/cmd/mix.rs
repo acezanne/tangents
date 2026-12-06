@@ -139,7 +139,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Automation Breakpoint",
             [],
             None,
-            "{track?, param: volume|pan|mute|send_a_level|plugin:a:<id>, at, value, from?}",
+            "{track?, param: volume|pan|mute|send_a_level|plugin:a:<id>|instrument:<id>, at, value, from?}",
             has_selection,
             set_point
         ),
@@ -533,7 +533,9 @@ fn send_level(e: &mut Engine, p: &Value) -> Result<Value> {
 }
 
 fn lane_param(p: &Value, cmd: &str) -> Result<AutoParam> {
-    str_param(p, "param").map_or(Ok(AutoParam::Volume), |s| AutoParam::parse(s).ok_or_else(|| bad(cmd, format!("unknown automation param `{s}`"))))
+    // tangents fork: `instrument:<param>` lanes (see `instrument_lanes`).
+    str_param(p, "param")
+        .map_or(Ok(AutoParam::Volume), |s| super::instrument_lanes::parse(s).ok_or_else(|| bad(cmd, format!("unknown automation param `{s}`"))))
 }
 
 /// With `from` (a write pass's previous point), the points between `from` and `at` are removed first.
@@ -543,9 +545,11 @@ fn set_point(e: &mut Engine, p: &Value) -> Result<Value> {
     let at = position_param(e, "automation.set_point", p, "at")?.unwrap_or(e.session().edit.selection.start).max(0);
     let from = position_param(e, "automation.set_point", p, "from")?;
     let v = p.get("value").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| bad("automation.set_point", "`value` required"))? as f32;
+    let v = instrument_value(e, &tracks, &param, v, "automation.set_point")?;
     let s = e.session_mut();
     for t in &tracks {
         if let Some(tr) = s.track_mut(*t) {
+            super::instrument_lanes::keep_stored(tr, &param);
             let lane = tr.lane_mut(&param);
             if let Some(from) = from {
                 lane.clear_range(from.saturating_add(1), at);
@@ -561,14 +565,30 @@ fn write_range(e: &mut Engine, p: &Value) -> Result<Value> {
     let param = lane_param(p, "automation.write_range")?;
     let r = range_param(e, "automation.write_range", p)?;
     let v = p.get("value").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| bad("automation.write_range", "`value` required"))? as f32;
+    let v = instrument_value(e, &tracks, &param, v, "automation.write_range")?;
     let s = e.session_mut();
     for t in &tracks {
         if let Some(tr) = s.track_mut(*t) {
+            super::instrument_lanes::keep_stored(tr, &param);
             let def = current_value(tr, &param);
             tr.lane_mut(&param).write_range(r.start, r.end, v, def);
         }
     }
     Ok(json!({}))
+}
+
+/// tangents fork: a value for an instrument lane, checked (and clamped) against every track's
+/// instrument before anything is written; other lanes' values pass unchanged.
+fn instrument_value(e: &Engine, tracks: &[TrackId], param: &AutoParam, v: f32, cmd: &str) -> Result<f32> {
+    let mut out = v;
+    for t in tracks {
+        if let Some(tr) = e.session().track(*t)
+            && let Some(x) = super::instrument_lanes::check(tr, param, v, cmd)?
+        {
+            out = x;
+        }
+    }
+    Ok(out)
 }
 
 /// The static (non-automated) value of a parameter on a track.
@@ -580,6 +600,8 @@ pub(crate) fn current_value(tr: &soundcraft_model::Track, param: &AutoParam) -> 
         AutoParam::SendLevel(i) => tr.mixer.sends.get(usize::from(*i)).and_then(Option::as_ref).map_or(-144.0, |s| s.level_db),
         AutoParam::SendPan(i) => tr.mixer.sends.get(usize::from(*i)).and_then(Option::as_ref).map_or(0.0, |s| s.pan),
         AutoParam::SendMute(i) => tr.mixer.sends.get(usize::from(*i)).and_then(Option::as_ref).map_or(0.0, |s| f32::from(u8::from(s.mute))),
+        // tangents fork: the instrument's lanes (see `instrument_lanes`).
+        AutoParam::Plugin { slot: soundcraft_mix::INSTRUMENT_LANE_SLOT, param } => super::instrument_lanes::stored(tr, param),
         AutoParam::Plugin { slot, param } => {
             tr.mixer.inserts.get(usize::from(*slot)).and_then(Option::as_ref).and_then(|i| i.params.get(param).copied()).unwrap_or(0.0)
         }

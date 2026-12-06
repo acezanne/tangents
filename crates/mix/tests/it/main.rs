@@ -8,3 +8,6 @@ mod bus_aux_interval;
 mod master_insert_latency;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod strip_mute_automation;
+// tangents fork: instrument parameter automation.
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod instrument_automation;
