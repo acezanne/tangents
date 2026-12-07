@@ -1,0 +1,326 @@
+//! The mixer on the engine: each channel's track, its volume, pan, mute and solo, and its effects
+//! (the track's insert chain), read from the session and changed through the engine's `mix.*`
+//! commands, so every change is in the document and its undo history.
+//!
+//! The main channel is a master-fader track (`TrackKind::Master`), which the engine runs over the
+//! whole main mix (its volume, then its inserts). A new project has none: the first edit of the
+//! main channel makes it, in the same undo step. Until then the main output plays at 0 dB.
+//!
+//! Two aux returns carry send effects (typically a reverb and a delay). Each is the engine's own
+//! send/return: a bus ("aux 1", "aux 2"), and an aux track of the same name that takes the bus as
+//! its input, runs the slot's effect as its insert and plays into main. Every track's send slot
+//! 1 and 2 feed the buses, post-fader. They are made on first use, in that edit's undo step, and
+//! found again by name in a saved project. An aux with no effect is muted, so its sends are
+//! silent rather than doubling the dry sound; an effect put in an aux is set fully wet.
+
+use crate::model::mix::{Channel, DB_OFF, pan_of, pans_for};
+use crate::studio::{Res, Studio};
+use serde_json::json;
+use soundcraft_engine::model::{Insert, Route, TrackId, TrackKind};
+
+/// The aux returns' names (their bus's and their track's).
+pub const AUX: [&str; 2] = ["aux 1", "aux 2"];
+
+/// One effect of a track's chain: its slot, plugin id and whether it is bypassed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fx {
+    pub slot: usize,
+    pub plugin: String,
+    pub bypass: bool,
+}
+
+impl Studio {
+    /// The main channel's track, if it has been made.
+    pub fn main_track(&self) -> Option<TrackId> {
+        self.engine.session().tracks.iter().find(|t| t.kind == TrackKind::Master).map(|t| t.id)
+    }
+
+    /// The track of `ch` (the main channel's only once made).
+    pub fn channel_track(&self, ch: Channel) -> Option<TrackId> {
+        match ch {
+            Channel::Inst(i) => self.instruments().get(i).map(|i| i.track),
+            Channel::Drums => Some(self.drums),
+            Channel::Main => self.main_track(),
+            Channel::Aux(n) => self.aux_track(n),
+        }
+    }
+
+    /// Aux return `n`'s track, if it has been made.
+    pub fn aux_track(&self, n: usize) -> Option<TrackId> {
+        let name = AUX.get(n)?;
+        self.engine.session().tracks.iter().find(|t| t.kind == TrackKind::Aux && t.name == *name).map(|t| t.id)
+    }
+
+    /// Aux return `n`'s track for an edit: made (with its bus, muted while it has no effect) if
+    /// need be, in gesture `key`. A bus of that name already there is taken, not doubled.
+    fn aux_for_edit(&mut self, key: &str, n: usize) -> Res<TrackId> {
+        if let Some(t) = self.aux_track(n) {
+            return Ok(t);
+        }
+        let name = AUX.get(n).ok_or_else(|| "no such aux".to_string())?;
+        let v = self.merged(key, "track.new", &json!({"kind": "aux", "name": name}))?;
+        let t = v["tracks"][0].as_u64().ok_or_else(|| "track.new: no track".to_string())?;
+        self.merged(key, "track.input", &json!({"tracks": [t], "input": name}))?;
+        self.merged(key, "mix.mute", &json!({"tracks": [t], "value": true}))?;
+        Ok(TrackId(t))
+    }
+
+    /// Aux return `n`'s effect: its plugin id (an aux holds one).
+    pub fn aux_effect(&self, n: usize) -> Option<String> {
+        self.effects(Channel::Aux(n)).into_iter().next().map(|f| f.plugin)
+    }
+
+    /// Puts `plugin` in aux return `n` (in place of what was there), fully wet, and unmutes it.
+    pub fn set_aux_effect(&mut self, key: &str, n: usize, plugin: &str) -> Res<()> {
+        let t = self.aux_for_edit(key, n)?;
+        for fx in self.effects(Channel::Aux(n)) {
+            self.merged(key, "mix.insert_remove", &json!({"track": t.0, "slot": fx.slot}))?;
+        }
+        self.merged(key, "mix.insert", &json!({"track": t.0, "slot": 0, "plugin": plugin}))?;
+        // A return carries only the effect: the dry sound is already in main.
+        if let Some(mix) = soundcraft_dsp::plugin_info(plugin).and_then(|i| i.param("mix")) {
+            self.merged(key, "mix.insert_param", &json!({"track": t.0, "slot": 0, "param": "mix", "value": mix.max}))?;
+        }
+        self.merged(key, "mix.mute", &json!({"tracks": [t.0], "value": false})).map(drop)
+    }
+
+    /// Empties aux return `n` (and mutes it, so its sends fall silent).
+    pub fn clear_aux(&mut self, key: &str, n: usize) -> Res<()> {
+        let Some(t) = self.aux_track(n) else { return Ok(()) };
+        for fx in self.effects(Channel::Aux(n)) {
+            self.merged(key, "mix.insert_remove", &json!({"track": t.0, "slot": fx.slot}))?;
+        }
+        self.merged(key, "mix.mute", &json!({"tracks": [t.0], "value": true})).map(drop)
+    }
+
+    /// `ch`'s send to aux `n` in dB (off if it has none).
+    pub fn send(&self, ch: Channel, n: usize) -> f32 {
+        let bus = AUX.get(n).and_then(|name| self.engine.session().bus_by_name(name)).map(|b| b.id);
+        let Some(bus) = bus else { return DB_OFF };
+        let track = self.channel_track(ch).and_then(|t| self.engine.session().track(t));
+        track.and_then(|t| t.mixer.sends.get(n)).and_then(Option::as_ref).filter(|s| s.target == Route::Bus(bus)).map_or(DB_OFF, |s| s.level_db)
+    }
+
+    /// Sets `ch`'s send to aux `n` (making the aux and the send if need be), post-fader.
+    pub fn set_send(&mut self, key: &str, ch: Channel, n: usize, db: f32) -> Res<()> {
+        if !matches!(ch, Channel::Inst(_) | Channel::Drums) {
+            return Err("only a track sends to an aux".into());
+        }
+        self.aux_for_edit(key, n)?;
+        let t = self.track_for_edit(key, ch)?;
+        let name = AUX.get(n).ok_or_else(|| "no such aux".to_string())?;
+        self.merged(key, "mix.send", &json!({"track": t.0, "slot": n, "bus": name, "level_db": db})).map(drop)
+    }
+
+    /// The track of `ch` for an edit: the main channel's is made first if need be (in gesture `key`).
+    fn track_for_edit(&mut self, key: &str, ch: Channel) -> Res<TrackId> {
+        if let Channel::Aux(n) = ch {
+            return self.aux_for_edit(key, n);
+        }
+        if ch == Channel::Main && self.main_track().is_none() {
+            self.merged(key, "track.new", &json!({"kind": "master", "name": "main"}))?;
+        }
+        self.channel_track(ch).ok_or_else(|| "no such channel".to_string())
+    }
+
+    /// `ch`'s volume in dB (0 for a main channel not made yet).
+    pub fn volume(&self, ch: Channel) -> f32 {
+        self.channel_track(ch).and_then(|t| self.engine.session().track(t)).map_or(0.0, |t| t.mixer.volume_db)
+    }
+
+    pub fn set_volume(&mut self, key: &str, ch: Channel, db: f32) -> Res<()> {
+        let t = self.track_for_edit(key, ch)?;
+        self.merged(key, "mix.volume", &json!({"tracks": [t.0], "db": db})).map(drop)
+    }
+
+    /// `ch`'s pan, -1 (left) to 1 (right), from its panners (see [`pans_for`]).
+    pub fn pan(&self, ch: Channel) -> f32 {
+        self.channel_track(ch).and_then(|t| self.engine.session().track(t)).map_or(0.0, |t| pan_of(&t.mixer.pan))
+    }
+
+    pub fn set_pan(&mut self, key: &str, ch: Channel, pan: f32) -> Res<()> {
+        let t = self.track_for_edit(key, ch)?;
+        let panners = self.engine.session().track(t).map_or(0, |t| t.mixer.pan.len());
+        if panners == 1 {
+            return self.merged(key, "mix.pan", &json!({"tracks": [t.0], "pan": pan})).map(drop);
+        }
+        let (l, r) = pans_for(pan);
+        self.merged(key, "mix.pan", &json!({"tracks": [t.0], "pan": l, "index": 0}))?;
+        self.merged(key, "mix.pan", &json!({"tracks": [t.0], "pan": r, "index": 1})).map(drop)
+    }
+
+    pub fn soloed(&self, track: TrackId) -> bool {
+        self.engine.session().track(track).is_some_and(|t| t.mixer.solo)
+    }
+
+    /// Solo on or off (not exclusive: several channels can be soloed together).
+    pub fn set_solo(&mut self, key: &str, track: TrackId, on: bool) -> Res<()> {
+        self.merged(key, "mix.solo", &json!({"tracks": [track.0], "value": on, "exclusive": false})).map(drop)
+    }
+
+    /// Whether a track other than the instruments (the drums) is soloed.
+    pub fn solo_outside_instruments(&self) -> bool {
+        self.soloed(self.drums)
+    }
+
+    /// The effects of `ch`'s track, in chain order.
+    pub fn effects(&self, ch: Channel) -> Vec<Fx> {
+        let Some(t) = self.channel_track(ch).and_then(|t| self.engine.session().track(t)) else { return Vec::new() };
+        t.mixer.inserts.iter().enumerate().filter_map(|(slot, i)| i.as_ref().map(|i| Fx { slot, plugin: i.plugin.clone(), bypass: i.bypass })).collect()
+    }
+
+    /// The insert in `slot` of `ch`'s track.
+    pub fn insert(&self, ch: Channel, slot: usize) -> Option<Insert> {
+        let t = self.channel_track(ch)?;
+        self.engine.session().track(t)?.mixer.inserts.get(slot)?.clone()
+    }
+
+    /// A built-in effect parameter's value (its default if unset).
+    pub fn fx_param(&self, ch: Channel, slot: usize, id: &str) -> Option<f32> {
+        let ins = self.insert(ch, slot)?;
+        let info = soundcraft_dsp::plugin_info(&ins.plugin)?.param(id)?;
+        Some(ins.params.get(id).copied().unwrap_or(info.default))
+    }
+
+    /// Appends `plugin` to `ch`'s chain (the first free slot); returns the slot.
+    pub fn add_effect(&mut self, key: &str, ch: Channel, plugin: &str) -> Res<usize> {
+        let t = self.track_for_edit(key, ch)?;
+        let v = self.merged(key, "mix.insert", &json!({"track": t.0, "plugin": plugin}))?;
+        v["slot"].as_u64().and_then(|s| usize::try_from(s).ok()).ok_or_else(|| "mix.insert: no slot".to_string())
+    }
+
+    pub fn remove_effect(&mut self, key: &str, ch: Channel, slot: usize) -> Res<()> {
+        let t = self.track_for_edit(key, ch)?;
+        self.merged(key, "mix.insert_remove", &json!({"track": t.0, "slot": slot})).map(drop)
+    }
+
+    /// Bypass on or off (the mixer skips a bypassed insert).
+    pub fn set_bypass(&mut self, key: &str, ch: Channel, slot: usize, on: bool) -> Res<()> {
+        let t = self.track_for_edit(key, ch)?;
+        self.merged(key, "mix.insert_bypass", &json!({"track": t.0, "slot": slot, "value": on})).map(drop)
+    }
+
+    pub fn set_fx_param(&mut self, key: &str, ch: Channel, slot: usize, id: &str, value: f32) -> Res<()> {
+        let t = self.track_for_edit(key, ch)?;
+        self.merged(key, "mix.insert_param", &json!({"track": t.0, "slot": slot, "param": id, "value": value})).map(drop)
+    }
+
+    /// A drum instrument parameter on the drum track (pads: "bd_level", "sd_tune"...).
+    pub fn drum_param(&self, id: &str) -> Option<f32> {
+        self.param_of(self.drums, id)
+    }
+
+    /// The scanned third-party effects (VST3, CLAP), by name.
+    pub fn hosted_effects(&mut self) -> Vec<crate::studio::Plugin> {
+        self.hosted_plugins(false)
+    }
+}
+
+/// The built-in effects: everything of the engine's own that is not an instrument.
+pub fn builtin_effects() -> Vec<crate::studio::Plugin> {
+    let mut out: Vec<_> = soundcraft_dsp::plugins()
+        .iter()
+        .filter(|p| !p.is_instrument)
+        .map(|p| crate::studio::Plugin { id: p.id.to_string(), name: p.name.to_lowercase() })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AUX, builtin_effects};
+    use crate::model::mix::DB_OFF;
+    use crate::model::mix::Channel;
+    use crate::studio::Studio;
+
+    #[test]
+    fn volume_pan_mute_and_solo_are_undo_steps_and_main_is_made_when_first_used() {
+        let mut s = Studio::new().unwrap();
+        assert!(s.main_track().is_none());
+        assert_eq!(s.volume(Channel::Main), 0.0);
+        let key = s.gesture("fader");
+        s.set_volume(&key, Channel::Main, -3.0).unwrap();
+        s.set_volume(&key, Channel::Main, -6.0).unwrap();
+        s.end_gesture();
+        assert_eq!(s.volume(Channel::Main), -6.0);
+        assert!(s.main_track().is_some());
+        s.undo().unwrap();
+        assert!(s.main_track().is_none(), "one step, which made it");
+        s.action("pan", |s, k| s.set_pan(k, Channel::Inst(0), 0.5)).unwrap();
+        assert!((s.pan(Channel::Inst(0)) - 0.5).abs() < 1e-6);
+        let drums = s.drums;
+        s.action("solo", |s, k| s.set_solo(k, drums, true)).unwrap();
+        assert!(s.soloed(drums) && s.solo_outside_instruments());
+        s.undo().unwrap();
+        assert!(!s.soloed(drums));
+    }
+
+    #[test]
+    fn sends_make_their_aux_once_in_the_same_step_and_an_empty_aux_is_silent() {
+        let mut s = Studio::new().unwrap();
+        assert!(s.aux_track(0).is_none());
+        assert_eq!(s.send(Channel::Drums, 0), DB_OFF);
+        let key = s.gesture("sends");
+        s.set_send(&key, Channel::Drums, 0, -20.0).unwrap();
+        s.set_send(&key, Channel::Drums, 1, -30.0).unwrap();
+        s.set_send(&key, Channel::Drums, 0, -12.0).unwrap();
+        s.end_gesture();
+        assert_eq!((s.send(Channel::Drums, 0), s.send(Channel::Drums, 1)), (-12.0, -30.0));
+        let aux = s.aux_track(0).unwrap();
+        assert!(s.muted(aux), "no effect yet: the return is muted");
+        let session = s.engine.session();
+        assert_eq!(session.busses.iter().filter(|b| b.name == AUX[0]).count(), 1);
+        assert_eq!(session.tracks.iter().filter(|t| t.name == AUX[0]).count(), 1);
+        s.undo().unwrap();
+        assert!(s.aux_track(0).is_none() && s.aux_track(1).is_none(), "one step, which made them");
+        assert_eq!(s.send(Channel::Drums, 0), DB_OFF);
+        assert!(s.action("x", |s, k| s.set_send(k, Channel::Main, 0, -6.0)).is_err(), "main does not send");
+    }
+
+    #[test]
+    fn an_aux_takes_one_effect_fully_wet_and_is_found_again_after_saving() {
+        let mut s = Studio::new().unwrap();
+        s.action("aux", |s, k| s.set_aux_effect(k, 0, "mod_delay")).unwrap();
+        s.action("aux", |s, k| s.set_aux_effect(k, 0, "room_reverb")).unwrap();
+        assert_eq!(s.aux_effect(0).as_deref(), Some("room_reverb"), "replaced, not chained");
+        assert_eq!(s.effects(Channel::Aux(0)).len(), 1);
+        assert_eq!(s.fx_param(Channel::Aux(0), 0, "mix"), Some(100.0), "fully wet");
+        let aux = s.aux_track(0).unwrap();
+        assert!(!s.muted(aux));
+        // A saved project: the aux and its bus are taken again, not made twice.
+        let dir = std::env::temp_dir().join(format!("tangents-aux-{}", crate::model::project::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.scraft");
+        s.save(&path).unwrap();
+        let mut back = Studio::open(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(back.aux_track(0), Some(aux));
+        back.action("send", |s, k| s.set_send(k, Channel::Inst(0), 0, -10.0)).unwrap();
+        let session = back.engine.session();
+        assert_eq!((session.tracks.iter().filter(|t| t.name == AUX[0]).count(), session.busses.iter().filter(|b| b.name == AUX[0]).count()), (1, 1));
+        back.action("clear", |s, k| s.clear_aux(k, 0)).unwrap();
+        assert!(back.aux_effect(0).is_none() && back.muted(aux));
+    }
+
+    #[test]
+    fn effects_are_added_set_bypassed_and_removed() {
+        let mut s = Studio::new().unwrap();
+        let fx = builtin_effects();
+        assert!(fx.len() > 3 && fx.iter().all(|p| soundcraft_dsp::plugin_info(&p.id).is_some_and(|i| !i.is_instrument)));
+        let id = fx[0].id.clone();
+        let slot = s.action("fx", |s, k| s.add_effect(k, Channel::Inst(0), &id)).unwrap();
+        let slot2 = s.action("fx", |s, k| s.add_effect(k, Channel::Inst(0), &id)).unwrap();
+        assert_eq!((slot, slot2), (0, 1), "appended");
+        assert_eq!(s.effects(Channel::Inst(0)).len(), 2);
+        let p = &soundcraft_dsp::plugin_info(&id).unwrap().params[0];
+        s.action("p", |s, k| s.set_fx_param(k, Channel::Inst(0), 1, p.id, p.max)).unwrap();
+        assert_eq!(s.fx_param(Channel::Inst(0), 1, p.id), Some(p.max));
+        s.action("b", |s, k| s.set_bypass(k, Channel::Inst(0), 0, true)).unwrap();
+        assert!(s.effects(Channel::Inst(0))[0].bypass);
+        s.action("rm", |s, k| s.remove_effect(k, Channel::Inst(0), 0)).unwrap();
+        assert_eq!(s.effects(Channel::Inst(0)).iter().map(|f| f.slot).collect::<Vec<_>>(), vec![1]);
+        let main = s.action("fx", |s, k| s.add_effect(k, Channel::Main, &id)).unwrap();
+        assert_eq!((main, s.effects(Channel::Main).len()), (0, 1), "the main channel takes effects too");
+    }
+}

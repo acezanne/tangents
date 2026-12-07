@@ -60,6 +60,22 @@ pub enum Scene {
     /// The populated project with the spectrum showing a test signal (bass, a chord of saws, a
     /// little noise) and some shuffle.
     Spectrum,
+    /// The panel on the drums' tab: the pad mixer, a pad chosen, two pads muted.
+    PanelDrums,
+    /// The panel on the main output's tab: the aux returns (a reverb, opened; a delay) and an
+    /// insert.
+    PanelMain,
+    /// The synth's tab with its sends set: the xy pad in the head.
+    PanelXy,
+    /// The effect chooser open on the drums' tab.
+    PanelFxMenu,
+    /// The main tab with two inserts, one opened to its parameters.
+    PanelFx,
+    /// Three instruments with shapes on the canvas, the mixer's meters lit (fixed readings), some
+    /// strips panned and set.
+    PanelMeters,
+    /// Three instruments on the canvas, the second soloed: the others recede.
+    SoloDim,
 }
 
 impl Scene {
@@ -83,6 +99,13 @@ impl Scene {
             "canvas-box" => Scene::CanvasBox,
             "canvas-transformed" => Scene::CanvasTransformed,
             "spectrum" => Scene::Spectrum,
+            "panel-drums" => Scene::PanelDrums,
+            "panel-main" => Scene::PanelMain,
+            "panel-xy" => Scene::PanelXy,
+            "panel-fx-menu" => Scene::PanelFxMenu,
+            "panel-fx" => Scene::PanelFx,
+            "panel-meters" => Scene::PanelMeters,
+            "solo-dim" => Scene::SoloDim,
             _ => return None,
         })
     }

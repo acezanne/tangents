@@ -85,6 +85,13 @@ impl Projects {
         }
     }
 
+    pub fn set_tab(&mut self, ch: crate::model::mix::Channel) {
+        if self.meta.tab != ch.name() {
+            self.meta.tab = ch.name().to_string();
+            self.meta_dirty = true;
+        }
+    }
+
     /// The shuffle amount changed (saved in the tangents file; not an undo step).
     pub fn set_swing(&mut self, amount: f32) {
         let a = f64::from(amount);

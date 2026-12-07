@@ -399,10 +399,12 @@ impl Tangents {
         let head = self.head_ticks();
         let scale = self.scale_map();
         let q = TICKS_PER_QUARTER as f64;
+        // What is not heard does not glow.
+        let quiet = self.quiet();
         self.canvas
             .rendered
             .iter()
-            .filter(|n| n.key.start <= head && head < n.key.end())
+            .filter(|n| n.key.start <= head && head < n.key.end() && !quiet.get(n.inst).copied().unwrap_or(false))
             .filter_map(|n| {
                 let degree = scale.degree_of(n.key.pitch)?;
                 Some(Sounding { inst: n.inst, from: n.key.start as f64 / q, to: n.key.end() as f64 / q, degree })
@@ -449,6 +451,9 @@ impl Tangents {
     pub(super) fn set_active(&mut self, i: usize) {
         self.studio.set_active(i);
         self.projects.set_active(self.studio.active);
+        // The panel inspects the active instrument.
+        self.view.tab = crate::model::mix::Channel::Inst(self.studio.active);
+        self.projects.set_tab(self.view.tab);
         self.view.selection.clear();
         self.view.lane_selection.clear();
         self.notes = self.studio.notes();
@@ -631,7 +636,7 @@ mod tests {
         assert_eq!(a.canvas.shapes[0].inst, 1);
         assert_eq!(a.studio.rendered()[0].inst, 1);
         assert_eq!(a.studio.ghosts().len(), 1);
-        let _ = a.update(Message::SetActive(0));
+        let _ = a.update(Message::Mix(crate::app::mixer::MixMsg::Tab(crate::model::mix::Channel::Inst(0))));
         assert!(a.studio.ghosts().is_empty(), "the first instrument has none");
         // Undo the line and the instrument.
         let _ = a.update(Message::Undo);

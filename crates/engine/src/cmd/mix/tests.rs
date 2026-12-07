@@ -550,3 +550,30 @@ fn live_input_states_of_restored_tracks_start_disabled() {
     assert!(!mixer.record_arm && !mixer.input_monitor);
     assert!(e.session().track(b).unwrap().mixer.input_monitor);
 }
+
+#[test]
+fn a_new_insert_writes_built_in_defaults_but_leaves_a_hosted_plugin_its_own() {
+    // tangents fork: the `mix.instrument` fix, for inserts.
+    static PARAMS: [soundcraft_dsp::ParamInfo; 1] = [soundcraft_dsp::ParamInfo {
+        id: "gain",
+        name: "Gain",
+        min: -24.0,
+        max: 24.0,
+        default: 0.0,
+        unit: soundcraft_dsp::Unit::Db,
+        taper: soundcraft_dsp::Taper::Linear,
+        choices: &[],
+    }];
+    static HOSTED: soundcraft_dsp::PluginInfo = soundcraft_dsp::PluginInfo {
+        id: "vst3:fake.effect",
+        name: "Fake",
+        short_name: "Fake",
+        category: soundcraft_dsp::Category::Other,
+        params: &PARAMS,
+        is_instrument: false,
+        audiosuite: false,
+    };
+    assert!(super::fresh_insert(&HOSTED).params.is_empty());
+    let eq = soundcraft_dsp::plugins().iter().find(|p| !p.is_instrument && !p.params.is_empty()).unwrap();
+    assert_eq!(super::fresh_insert(eq).params.len(), eq.params.len());
+}

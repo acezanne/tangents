@@ -14,7 +14,7 @@ use crate::model::project::{self, meta_line};
 use crate::model::scales;
 use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::{Axis, CANVAS_TOOLS, CanvasTool, Editor, Focus, Popup, TOOLS, Tool};
-use crate::studio::{MAX_INSTRUMENTS, SYNTH};
+use crate::studio::SYNTH;
 use crate::ui::canvas::Canvas;
 use crate::ui::backdrop::Backdrop;
 use crate::ui::drum_header::Header;
@@ -25,7 +25,6 @@ use crate::ui::lane_header::Header as LaneHeader;
 use crate::ui::menu::{self, caption, item};
 use crate::ui::piano_roll::PianoRoll;
 use crate::ui::scrollbar::Scrollbar;
-use crate::ui::synth_pane::Pane;
 use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::timeline::{Head, Time};
 use crate::ui::toolbar::Toolbar;
@@ -57,7 +56,7 @@ impl Tangents {
         let placed = container(editors).padding(Padding { left, ..Padding::ZERO }).width(Length::Fill).height(Length::Fill);
         let editors = column![placed, self.scrollbar(), space().height(theme::BOTTOM_SPACE - theme::OUTER - theme::SCROLLBAR_H)];
         // The rail and pane float over space: an outer margin, even gaps between them.
-        let main = row![self.rail(), editors, self.pane()].spacing(theme::GAP).height(Length::Fill);
+        let main = row![self.rail(), editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
         let content = column![toolbar, main].spacing(theme::GAP).padding(Padding { top: theme::TOOLBAR_TOP, ..Padding::new(theme::OUTER) });
         // The window's own title bar is transparent, its title hidden, and the toolbar sits in it
         // (macOS). Under the content, the whole toolbar band drags the window: a press where no
@@ -77,7 +76,7 @@ impl Tangents {
     }
 
     /// The name of a plugin id, as the lists show it.
-    fn instrument_name(&self, id: Option<&str>) -> String {
+    pub(super) fn instrument_name(&self, id: Option<&str>) -> String {
         match id {
             Some(id) => self.builtin.iter().chain(&self.hosted).find(|p| p.id == id).map_or_else(|| "plugin".into(), |p| p.name.clone()),
             None => "no instrument".into(),
@@ -108,7 +107,7 @@ impl Tangents {
     }
 
     /// The rail: the editor switch (piano roll, canvas), the tools of the editor shown (and snap
-    /// on the canvas), then a swatch per instrument and "+" to add one.
+    /// on the canvas), and what acts on selected shapes. (The instruments are the panel's tabs.)
     fn rail(&self) -> Element<'_, Message> {
         let tipped = |b: Element<'static, Message>, tip: String| -> Element<'static, Message> {
             let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
@@ -146,28 +145,6 @@ impl Tangents {
                 let glyph = if t == Tool::Draw { Icon::Pencil } else { Icon::Cursor };
                 col = col.push(tool(glyph, self.view.tool == t, Message::SetTool(t), format!("{label}  {key}"), false));
             }
-        }
-        col = col.push(divider());
-        let instruments = self.studio.instruments();
-        for (i, inst) in instruments.iter().enumerate() {
-            let c = theme::instrument(i);
-            let name = self.studio.engine.session().track(inst.track).map_or_else(String::new, |t| t.name.clone());
-            let b = button(container(theme::dot(c, 9.0)).center(Length::Fill))
-                .width(theme::RAIL_BUTTON)
-                .height(26)
-                .padding(0)
-                .style(theme::swatch(c, i == self.studio.active))
-                .on_press(Message::SetActive(i));
-            col = col.push(tipped(b.into(), name));
-        }
-        if instruments.len() < MAX_INSTRUMENTS {
-            let b = button(container(icon(Icon::Plus, 13.0, theme::TEXT_FAINT)).center(Length::Fill))
-                .width(theme::RAIL_BUTTON)
-                .height(26)
-                .padding(0)
-                .style(theme::icon_button(false))
-                .on_press(Message::AddInstrument);
-            col = col.push(tipped(b.into(), "add instrument".into()));
         }
         // With shapes selected on the canvas: what acts on them, last so nothing above moves.
         if canvas && !self.view.shape_sel.is_empty() {
@@ -228,7 +205,7 @@ impl Tangents {
             tool: self.view.tool,
             marquee: self.drag.as_ref().and_then(super::roll::Drag::marquee),
             sounding: self.held_key,
-            muted: self.studio.muted(self.studio.synth),
+            muted: self.quiet().get(self.studio.active).copied().unwrap_or(false),
             focused: self.view.focus == Focus::Notes,
             caches: &self.roll_caches,
         };
@@ -239,7 +216,8 @@ impl Tangents {
 
     fn canvas_editor(&self) -> Element<'_, Message> {
         let scale = self.scale_map();
-        let muted: Vec<bool> = self.studio.instruments().iter().map(|i| self.studio.muted(i.track)).collect();
+        // Muted instruments, and the others while some are soloed, recede.
+        let muted = self.quiet();
         let c = Canvas {
             shapes: &self.canvas.shapes,
             selected: &self.view.shape_sel,
@@ -382,29 +360,8 @@ impl Tangents {
         e.map(Message::Drums)
     }
 
-    fn pane(&self) -> Element<'_, Message> {
-        let id = self.studio.instrument(self.studio.synth);
-        let builtin = id.as_deref().and_then(soundcraft_dsp::plugin_info).filter(|_| id.as_deref() == Some(SYNTH));
-        Pane {
-            open: self.view.synth_open,
-            title: self.studio.engine.session().track(self.studio.synth).map_or_else(|| "synth".into(), |t| t.name.clone()),
-            color: theme::instrument(self.studio.active),
-            popup: self.view.popup,
-            instrument: self.instrument_name(id.as_deref()),
-            builtin,
-            studio: &self.studio,
-            muted: self.studio.muted(self.studio.synth),
-            has_editor: builtin.is_none() && self.player.has_editor(self.studio.synth, INSTRUMENT_SLOT),
-            choices: (self.view.popup == Some(Popup::SynthInstrument)).then(|| self.instrument_list(Part::Synth)),
-            automated: &self.automated,
-            lane_param: &self.view.lane_param,
-            head: self.player.position(),
-        }
-        .view()
-    }
-
     /// The instruments a track can have: its built-in one, then the hosted plugins.
-    fn instrument_list(&self, part: Part) -> Element<'_, Message> {
+    pub(super) fn instrument_list(&self, part: Part) -> Element<'_, Message> {
         let current = self.studio.instrument(self.track(part));
         let ours = self.builtin.iter().filter(|p| crate::model::drums::is_drum_kit(&p.id) == (part == Part::Drums));
         let mut items: Vec<_> = ours

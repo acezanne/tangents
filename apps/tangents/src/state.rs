@@ -65,6 +65,14 @@ pub enum Popup {
     DrumInstrument,
     /// The automation lane's parameter list.
     LaneParam,
+    /// A mixer strip's pan, full size.
+    Pan(crate::model::mix::Channel),
+    /// The effect chooser of the inspected channel.
+    Fx,
+    /// The effect chooser of aux return 1 or 2 (0-based).
+    AuxFx(usize),
+    /// The drum instrument chooser in the panel's drums tab (the drum editor's header has its own).
+    PanelDrumInstrument,
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.
@@ -127,6 +135,14 @@ pub struct View {
     pub canvas_row_h: f32,
     /// Centre the canvas on its shapes at the next resize.
     pub canvas_centre: bool,
+    /// The panel: the channel inspected (its tab), the drum pad shown, the effect opened (its
+    /// slot), the effect chooser's filter.
+    pub tab: crate::model::mix::Channel,
+    pub pad: usize,
+    pub fx_open: Option<usize>,
+    pub fx_filter: String,
+    /// The aux return whose effect's parameters show (main tab).
+    pub aux_open: Option<usize>,
 }
 
 impl Default for View {
@@ -160,6 +176,11 @@ impl Default for View {
             canvas_scroll_y: 0.0,
             canvas_row_h: 12.0,
             canvas_centre: true,
+            tab: crate::model::mix::Channel::Inst(0),
+            pad: 0,
+            fx_open: None,
+            fx_filter: String::new(),
+            aux_open: None,
         }
     }
 }

@@ -1,0 +1,197 @@
+//! A small xy pad for a track's two aux sends: across is the send to aux 1, up the send to aux 2,
+//! the bottom-left corner is both off. The track's colour dot is the puck.
+//!
+//! A thin outline, a faint crosshair and edge ticks (an oscilloscope's graticule, Vectrex-like).
+//! Press on the pad to put the puck there (on the puck itself: pick it up where it is), drag to
+//! move it (shift: ten times finer), double-click to send nothing. While hovered or dragged the
+//! two levels show quietly at the top.
+
+use crate::ui::knob::FINE;
+use crate::ui::piano_roll::label;
+use crate::ui::theme::{self, white};
+use iced::keyboard;
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineDash, Path, Stroke};
+use iced::widget::text::Alignment;
+use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
+use std::time::{Duration, Instant};
+
+/// The pad's size (about four of the wave buttons, two by two).
+pub const WIDTH: f32 = 76.0;
+pub const HEIGHT: f32 = 52.0;
+/// Inset of the field from the outline (the puck's room).
+const INSET: f32 = 7.0;
+const PUCK_R: f32 = 4.0;
+const DOUBLE_CLICK: Duration = Duration::from_millis(350);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum XyInput {
+    /// Pressed: at this point of the field (0..1 each way), or on the puck (`None`).
+    Begin(Option<(f32, f32)>),
+    /// Moved by this much of the field (down positive) while held; shift held: `fine`.
+    Drag { dx: f32, dy: f32, fine: bool },
+    End,
+    Reset,
+}
+
+pub struct Xy {
+    /// The sends' travel, 0..1 each.
+    pub x: f32,
+    pub y: f32,
+    pub color: Color,
+    /// What the two levels read ("off", "-12 db").
+    pub readout: (String, String),
+    pub dim: bool,
+}
+
+#[derive(Default)]
+pub struct State {
+    pressed: bool,
+    hovered: bool,
+    last: Point,
+    last_press: Option<Instant>,
+    shift: bool,
+}
+
+pub fn view<'a, M: 'a>(xy: Xy, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
+    let e: Element<'a, XyInput> = canvas::Canvas::new(xy).width(WIDTH).height(HEIGHT).into();
+    e.map(on)
+}
+
+/// The field (where the puck's centre can be) in the pad's own coordinates.
+fn field() -> Rectangle {
+    Rectangle::new(Point::new(INSET, INSET), Size::new(WIDTH - 2.0 * INSET, HEIGHT - 2.0 * INSET))
+}
+
+/// Travel (0..1 each, up positive) for a point of the pad.
+pub fn travel_at(p: Point) -> (f32, f32) {
+    let f = field();
+    (((p.x - f.x) / f.width).clamp(0.0, 1.0), (1.0 - (p.y - f.y) / f.height).clamp(0.0, 1.0))
+}
+
+/// Travel after a drag of (`dx`, `dy`) of the field (screen direction: down positive).
+pub fn dragged((x, y): (f32, f32), dx: f32, dy: f32, fine: bool) -> (f32, f32) {
+    let k = if fine { 1.0 / FINE } else { 1.0 };
+    ((x + dx * k).clamp(0.0, 1.0), (y - dy * k).clamp(0.0, 1.0))
+}
+
+impl Xy {
+    fn puck(&self) -> Point {
+        let f = field();
+        Point::new(f.x + self.x.clamp(0.0, 1.0) * f.width, f.y + (1.0 - self.y.clamp(0.0, 1.0)) * f.height)
+    }
+}
+
+impl canvas::Program<XyInput> for Xy {
+    type State = State;
+
+    fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<XyInput>> {
+        let publish = |input| Some(Action::publish(input).and_capture());
+        match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                state.shift = m.shift();
+                None
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let p = cursor.position_in(bounds)?;
+                let now = Instant::now();
+                if state.last_press.is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK) {
+                    state.last_press = None;
+                    return publish(XyInput::Reset);
+                }
+                state.last_press = Some(now);
+                state.pressed = true;
+                state.last = p;
+                let on_puck = p.distance(self.puck()) <= PUCK_R + 4.0;
+                publish(XyInput::Begin((!on_puck).then(|| travel_at(p))))
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
+                let p = cursor.position_from(bounds.position())?;
+                let (dx, dy) = (p.x - state.last.x, p.y - state.last.y);
+                state.last = p;
+                if dx == 0.0 && dy == 0.0 {
+                    return None;
+                }
+                let f = field();
+                publish(XyInput::Drag { dx: dx / f.width, dy: dy / f.height, fine: state.shift })
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
+                state.pressed = false;
+                publish(XyInput::End)
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                let hovered = cursor.is_over(bounds);
+                (hovered != state.hovered).then(|| {
+                    state.hovered = hovered;
+                    Action::request_redraw()
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let hot = state.hovered || state.pressed;
+        let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
+        let fl = field();
+        // The outline and graticule.
+        let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(WIDTH - 1.0, HEIGHT - 1.0), 4.0.into());
+        f.fill(&outline, white(if hot { 8 } else { 4 }));
+        f.stroke(&outline, line(1.0, white(if hot { 60 } else { 38 })));
+        let (cx, cy) = ((fl.x + fl.width / 2.0).round() + 0.5, (fl.y + fl.height / 2.0).round() + 0.5);
+        let dash = Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..line(1.0, white(26)) };
+        f.stroke(&Path::line(Point::new(cx, fl.y), Point::new(cx, fl.y + fl.height)), dash);
+        f.stroke(&Path::line(Point::new(fl.x, cy), Point::new(fl.x + fl.width, cy)), dash);
+        for i in 1..4 {
+            let t = i as f32 / 4.0;
+            let x = (fl.x + t * fl.width).round() + 0.5;
+            let y = (fl.y + t * fl.height).round() + 0.5;
+            f.stroke(&Path::line(Point::new(x, HEIGHT - 1.0), Point::new(x, HEIGHT - 3.5)), line(1.0, white(46)));
+            f.stroke(&Path::line(Point::new(1.0, y), Point::new(3.5, y)), line(1.0, white(46)));
+        }
+        // Lines from the axes to the puck while it sends anything.
+        let p = self.puck();
+        let a = if self.dim { 0.45 } else { 1.0 };
+        if self.x > 0.0 || self.y > 0.0 {
+            let c = theme::fade(self.color, 0.35 * a);
+            f.stroke(&Path::line(Point::new(p.x, fl.y + fl.height), p), line(1.0, c));
+            f.stroke(&Path::line(Point::new(fl.x, p.y), p), line(1.0, c));
+        }
+        // The puck: the track's dot, with a little glow.
+        f.fill(&Path::circle(p, PUCK_R + 3.0), theme::fade(self.color, 0.18 * a));
+        f.fill(&Path::circle(p, if state.pressed { PUCK_R + 0.75 } else { PUCK_R }), theme::fade(self.color, a));
+        if hot {
+            let (one, two) = &self.readout;
+            label(&mut f, &format!("1 {one}"), Point::new(fl.x + 1.0, 9.0), theme::CAPTION - 2.0, theme::TEXT, Alignment::Left);
+            label(&mut f, &format!("2 {two}"), Point::new(fl.x + fl.width - 1.0, 9.0), theme::CAPTION - 2.0, theme::TEXT, Alignment::Right);
+        }
+        vec![f.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        if state.pressed {
+            mouse::Interaction::Grabbing
+        } else if cursor.is_over(bounds) {
+            mouse::Interaction::Crosshair
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HEIGHT, INSET, WIDTH, dragged, travel_at};
+    use iced::Point;
+
+    #[test]
+    fn the_bottom_left_is_off_and_up_is_aux_two() {
+        assert_eq!(travel_at(Point::new(INSET, HEIGHT - INSET)), (0.0, 0.0));
+        assert_eq!(travel_at(Point::new(WIDTH, 0.0)), (1.0, 1.0));
+        assert_eq!(travel_at(Point::new(-5.0, HEIGHT + 5.0)), (0.0, 0.0), "clamped");
+        let (x, y) = dragged((0.5, 0.5), 0.1, -0.2, false);
+        assert!((x - 0.6).abs() < 1e-6 && (y - 0.7).abs() < 1e-6, "right and up");
+        let (x, _) = dragged((0.5, 0.5), 0.1, 0.0, true);
+        assert!((x - 0.51).abs() < 1e-6, "shift is finer");
+    }
+}

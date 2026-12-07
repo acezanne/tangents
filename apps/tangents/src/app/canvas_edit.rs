@@ -480,7 +480,7 @@ mod tests {
         let _ = a.update(Message::AddInstrument);
         let on = |inst, a0: (f64, f64), b0: (f64, f64)| Shape { inst, ..line(a0, b0) };
         a.edit_shapes("setup", vec![on(1, (0.0, 0.0), (1.0, 0.0)), on(2, (0.0, 4.0), (1.0, 4.0)), on(2, (2.0, 8.0), (3.0, 8.0))]);
-        let _ = a.update(Message::SetActive(0));
+        let _ = a.update(Message::Mix(crate::app::mixer::MixMsg::Tab(crate::model::mix::Channel::Inst(0))));
         let p0 = at(&a, 0.5, 0.0);
         click(&mut a, p0, Mods::default());
         assert_eq!(a.studio.active, 1, "a click: the shape's instrument");
@@ -488,7 +488,7 @@ mod tests {
         click(&mut a, p1, shift());
         assert_eq!((a.view.shape_sel.clone(), a.studio.active), (vec![0, 1], 2), "the shape clicked last decides");
         // A marquee over shapes of two instruments leaves the active one alone; over one, takes it.
-        let _ = a.update(Message::SetActive(0));
+        let _ = a.update(Message::Mix(crate::app::mixer::MixMsg::Tab(crate::model::mix::Channel::Inst(0))));
         let (m0, m1) = (at(&a, 0.3, 5.0), at(&a, 0.6, -1.0));
         drag(&mut a, &[m0, Point::new(m0.x + 10.0, m0.y + 10.0), m1], Mods::default());
         assert_eq!((a.view.shape_sel.clone(), a.studio.active), (vec![0, 1], 0));

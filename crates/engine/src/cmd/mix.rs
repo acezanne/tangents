@@ -377,10 +377,7 @@ fn insert(e: &mut Engine, p: &Value) -> Result<Value> {
     let tr = s.track_mut(t).ok_or_else(|| bad("mix.insert", "no track"))?;
     let slot =
         explicit.or_else(|| tr.mixer.inserts.iter().position(Option::is_none)).ok_or_else(|| bad("mix.insert", "all insert slots are in use"))?;
-    let mut ins = Insert::new(info.id);
-    for pi in info.params {
-        ins.params.insert(pi.id.to_string(), pi.default);
-    }
+    let mut ins = fresh_insert(info);
     if let Some(obj) = p.get("params").and_then(Value::as_object) {
         for (k, v) in obj {
             let Some(pi) = info.params.iter().find(|x| x.id == k) else {
@@ -394,6 +391,19 @@ fn insert(e: &mut Engine, p: &Value) -> Result<Value> {
         *sl = Some(ins);
     }
     Ok(json!({"track": t, "slot": slot, "plugin": info.id}))
+}
+
+/// A new insert of `info`. A built-in effect gets every parameter at its default; a hosted plugin
+/// starts from its own defaults, as `mix.instrument` does (fork fix): writing the scanned defaults
+/// of every parameter back into it can leave it silent or mistuned.
+fn fresh_insert(info: &soundcraft_dsp::PluginInfo) -> Insert {
+    let mut ins = Insert::new(info.id);
+    if !soundcraft_mix::is_third_party(info.id) {
+        for pi in info.params {
+            ins.params.insert(pi.id.to_string(), pi.default);
+        }
+    }
+    ins
 }
 
 fn insert_remove(e: &mut Engine, p: &Value) -> Result<Value> {

@@ -91,6 +91,14 @@ impl CanvasView {
         (self.content_h() - (view_h - RULER_H).max(0.0)).max(0.0)
     }
 
+    /// The scroll that brings degrees `lo..=hi` into a canvas `view_h` tall, if they are not all
+    /// in view (see [`crate::model::mix::scroll_to_show`]).
+    pub fn showing(&self, lo: f64, hi: f64, view_h: f32) -> Option<f32> {
+        let vis = (view_h - RULER_H).max(0.0);
+        let y = |d: f64| (self.top() as f64 - d) as f32 * self.row_h + PAD;
+        crate::model::mix::scroll_to_show(y(hi), y(lo), self.scroll_y, vis).map(|s| s.clamp(0.0, self.max_scroll_y(view_h)))
+    }
+
     /// The scroll that centres degrees `lo..=hi` in a canvas `view_h` tall.
     pub fn centred_on(&self, lo: f64, hi: f64, view_h: f32) -> f32 {
         let vis = (view_h - RULER_H).max(0.0);

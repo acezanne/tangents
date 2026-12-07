@@ -5,7 +5,8 @@ use crate::model::notes::{self, NoteKey};
 use crate::model::project::{self, ProjectFile};
 use crate::state::{CanvasTool, Editor, Focus, Popup, Tool};
 use crate::studio::{SYNTH, Studio};
-use crate::ui::knob::{self, KnobEvent, KnobInput};
+use crate::ui::fader;
+use crate::ui::knob::{KnobEvent, KnobInput};
 use crate::ui::menu::FILTER_ID;
 use iced::widget::operation;
 use iced::{Task, window};
@@ -50,7 +51,6 @@ impl Tangents {
             Message::ToggleEditor => self.set_editor(if self.view.editor == Editor::Canvas { Editor::Roll } else { Editor::Canvas }),
             Message::SetCanvasTool(t) => self.set_canvas_tool(t),
             Message::ToggleSnap => self.view.snap = !self.view.snap,
-            Message::SetActive(i) => self.set_active(i),
             Message::AddInstrument => self.add_instrument(),
             Message::SetTool(t) if self.view.editor == Editor::Canvas => {
                 self.view.tool = t;
@@ -335,7 +335,7 @@ impl Tangents {
                 }
                 KnobInput::Drag { dy, fine } => {
                     let Some(t) = &mut self.knob else { return };
-                    t.n = knob::dragged(t.n, dy, fine);
+                    t.n = fader::dragged(t.n, dy, fine);
                     let (n, key, last) = (t.n, t.key.clone(), t.last);
                     let from = if self.player.is_playing() { last } else { None };
                     let at = write(self, &key, info.from_normalized(n), from);
@@ -378,7 +378,7 @@ impl Tangents {
             }
             KnobInput::Drag { dy, fine } => {
                 let Some(t) = &mut self.knob else { return };
-                t.n = knob::dragged(t.n, dy, fine);
+                t.n = fader::dragged(t.n, dy, fine);
                 let (n, key) = (t.n, t.key.clone());
                 set(self, &key, n);
             }
@@ -436,6 +436,7 @@ impl Tangents {
             lane_open: self.view.lane_open,
             roll_size: self.view.roll_size,
             avail_w: self.view.avail_w,
+            tab: crate::model::mix::Channel::parse(&self.projects.meta.tab, self.studio.active),
             ..crate::state::View::default()
         };
         (self.drag, self.paint, self.knob, self.tempo_key, self.delete_armed) = (None, None, None, None, None);

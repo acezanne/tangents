@@ -1,0 +1,535 @@
+//! The panel's mixer and inspector, on the app side: the tabs (which channel is inspected; an
+//! instrument's tab is also the active instrument), the strips' faders, pans, mutes and solos,
+//! drum pads, effects, the aux sends' xy pad and the aux returns' effects, and the meters read
+//! from the player.
+//!
+//! Every fader drag, pan drag and parameter turn is one undo step (a gesture from press to
+//! release); a click (mute, solo, add or remove an effect) is one step of its own.
+
+use super::{Message, Tangents};
+use crate::model::mix::{Channel, Meter, db_to_pos, gain_db, pos_to_db, send_db, send_pos};
+use crate::state::{Editor, Popup};
+use crate::ui::knob::{KnobInput, step_of};
+use crate::ui::xy::{self, XyInput};
+use crate::ui::{fader, pan};
+use soundcraft_engine::model::TrackId;
+use soundcraft_playback::MeterSnapshot;
+use std::collections::HashMap;
+use std::time::Instant;
+
+/// Whose parameters a fader turns: the drum instrument's, or an effect's (channel and slot).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Drums,
+    Fx(Channel, usize),
+}
+
+#[derive(Clone, Debug)]
+pub enum MixMsg {
+    Tab(Channel),
+    Volume(Channel, KnobInput),
+    /// The strip's small pan.
+    Pan(Channel, KnobInput),
+    /// The full-size pan in its popover, and its release.
+    PanSet(Channel, f32),
+    PanRelease,
+    Mute(Channel),
+    Solo(Channel),
+    Param(Target, &'static str, KnobInput),
+    /// A drum pad's mute (its row's).
+    PadMute(usize),
+    AddFx(String),
+    RemoveFx(usize),
+    Bypass(usize),
+    /// Show or hide an effect's parameters.
+    Expand(usize),
+    FxFilter(String),
+    FxEditor(usize),
+    /// The track's xy pad: its sends to aux 1 (across) and aux 2 (up).
+    Sends(Channel, XyInput),
+    /// Put an effect in aux return `n`, empty it, show its parameters.
+    SetAux(usize, String),
+    ClearAux(usize),
+    ExpandAux(usize),
+}
+
+/// The meters as drawn: one per track, one for the main output.
+#[derive(Default)]
+pub struct Meters {
+    pub tracks: HashMap<TrackId, Meter>,
+    pub main: Meter,
+    snap: MeterSnapshot,
+    last: Option<Instant>,
+    /// Fixed readings (screenshots): the player is not read.
+    pub frozen: bool,
+}
+
+impl Meters {
+    /// Reads what played since the last tick and moves the meters on.
+    pub fn tick(&mut self, player: &soundcraft_playback::Player, now: Instant) {
+        let dt = self.last.map_or(0.0, |t| now.duration_since(t).as_secs_f32()).min(0.25);
+        self.last = Some(now);
+        if self.frozen {
+            return;
+        }
+        let fresh = player.take_meters(&mut self.snap);
+        let peak = |m: &soundcraft_mix::StripMeter| m.peak.iter().copied().fold(0.0f32, f32::max);
+        let main = fresh.then(|| gain_db(peak(&self.snap.main)));
+        self.main.step(main, dt);
+        for (id, m) in &self.snap.tracks {
+            let p = fresh.then(|| gain_db(peak(m)));
+            self.tracks.entry(*id).or_default().step(p, dt);
+        }
+    }
+
+    /// Fixed readings (screenshots): `t`'s meter (the main one for none) at `level` dB, its peak
+    /// at `peak` dB, a hit's flash of `flash`.
+    pub fn show(&mut self, t: Option<TrackId>, level: f32, peak: f32, flash: f32) {
+        let m = Meter::fixed(db_to_pos(level), db_to_pos(peak), flash);
+        match t {
+            Some(t) => {
+                self.tracks.insert(t, m);
+            }
+            None => self.main = m,
+        }
+    }
+
+    pub fn of(&self, t: Option<TrackId>) -> Meter {
+        t.and_then(|t| self.tracks.get(&t)).copied().unwrap_or_default()
+    }
+
+    /// Anything still moving (frames are needed).
+    pub fn live(&self) -> bool {
+        !self.frozen && (self.main.live() || self.tracks.values().any(Meter::live))
+    }
+}
+
+impl Tangents {
+    pub(super) fn mix(&mut self, m: MixMsg) {
+        match m {
+            MixMsg::Tab(ch) => self.set_tab(ch),
+            MixMsg::Volume(ch, input) => self.volume_input(ch, input),
+            MixMsg::Pan(ch, input) => self.pan_input(ch, input),
+            MixMsg::PanSet(ch, v) => {
+                let key = match &self.fader {
+                    Some((k, _)) => k.clone(),
+                    None => self.studio.gesture("pan"),
+                };
+                self.fader = Some((key.clone(), v));
+                let r = self.studio.set_pan(&key, ch, v);
+                self.report(r);
+            }
+            MixMsg::PanRelease => self.end_fader(),
+            MixMsg::Mute(ch) => {
+                let Some(t) = self.studio.channel_track(ch) else { return };
+                let on = !self.studio.muted(t);
+                let r = self.studio.action("mute", |s, k| s.set_mute(k, t, on));
+                self.report(r);
+            }
+            MixMsg::Solo(ch) => {
+                let Some(t) = self.studio.channel_track(ch) else { return };
+                let on = !self.studio.soloed(t);
+                let r = self.studio.action("solo", |s, k| s.set_solo(k, t, on));
+                self.report(r);
+                if on && let Channel::Inst(i) = ch {
+                    self.show_instrument(i);
+                }
+            }
+            MixMsg::Param(target, id, input) => self.param_input(target, id, input),
+            MixMsg::PadMute(row) => {
+                self.studio.toggle_row_mute(row);
+                self.projects.note_row_mutes(&self.studio);
+            }
+            MixMsg::AddFx(plugin) => {
+                let ch = self.tab();
+                self.view.popup = None;
+                match self.studio.action("fx-add", |s, k| s.add_effect(k, ch, &plugin)) {
+                    Ok(slot) => self.view.fx_open = Some(slot),
+                    Err(e) => self.report(Err(e)),
+                }
+            }
+            MixMsg::RemoveFx(slot) => {
+                let ch = self.tab();
+                let r = self.studio.action("fx-remove", |s, k| s.remove_effect(k, ch, slot));
+                self.report(r);
+                if self.view.fx_open == Some(slot) {
+                    self.view.fx_open = None;
+                }
+            }
+            MixMsg::Bypass(slot) => {
+                let ch = self.tab();
+                let on = !self.studio.insert(ch, slot).is_some_and(|i| i.bypass);
+                let r = self.studio.action("fx-bypass", |s, k| s.set_bypass(k, ch, slot, on));
+                self.report(r);
+            }
+            MixMsg::Expand(slot) => self.view.fx_open = if self.view.fx_open == Some(slot) { None } else { Some(slot) },
+            MixMsg::FxFilter(s) => self.view.fx_filter = s,
+            MixMsg::FxEditor(slot) => {
+                let r = self.open_fx_editor(slot);
+                self.report(r);
+            }
+            MixMsg::Sends(ch, input) => self.sends_input(ch, input),
+            MixMsg::SetAux(n, plugin) => {
+                self.view.popup = None;
+                let r = self.studio.action("aux", |s, k| s.set_aux_effect(k, n, &plugin));
+                self.report(r);
+            }
+            MixMsg::ClearAux(n) => {
+                let r = self.studio.action("aux", |s, k| s.clear_aux(k, n));
+                self.report(r);
+                if self.view.aux_open == Some(n) {
+                    self.view.aux_open = None;
+                }
+            }
+            MixMsg::ExpandAux(n) => self.view.aux_open = if self.view.aux_open == Some(n) { None } else { Some(n) },
+        }
+    }
+
+    /// Where `ch`'s puck sits on its xy pad (its sends' travel).
+    pub(super) fn sends_at(&self, ch: Channel) -> (f32, f32) {
+        match &self.xy {
+            Some((_, at)) => *at,
+            None => (send_pos(self.studio.send(ch, 0)), send_pos(self.studio.send(ch, 1))),
+        }
+    }
+
+    /// The xy pad: a press puts the puck there (or picks it up), a drag moves it, both sends in
+    /// one undo step; a double-click sends nothing.
+    fn sends_input(&mut self, ch: Channel, input: XyInput) {
+        let set = |app: &mut Tangents, key: &str, (x, y): (f32, f32)| {
+            let r = app.studio.set_send(key, ch, 0, send_db(x)).and_then(|()| app.studio.set_send(key, ch, 1, send_db(y)));
+            app.report(r);
+        };
+        match input {
+            XyInput::Begin(at) => {
+                self.end_xy();
+                let key = self.studio.gesture("sends");
+                let from = self.sends_at(ch);
+                self.xy = Some((key.clone(), at.unwrap_or(from)));
+                if let Some(at) = at {
+                    set(self, &key, at);
+                }
+            }
+            XyInput::Drag { dx, dy, fine } => {
+                let Some((key, at)) = &mut self.xy else { return };
+                *at = xy::dragged(*at, dx, dy, fine);
+                let (key, at) = (key.clone(), *at);
+                set(self, &key, at);
+            }
+            XyInput::End => self.end_xy(),
+            XyInput::Reset => {
+                self.end_xy();
+                let key = self.studio.gesture("sends");
+                set(self, &key, (0.0, 0.0));
+                self.studio.end_gesture();
+            }
+        }
+    }
+
+    fn end_xy(&mut self) {
+        if self.xy.take().is_some() {
+            self.studio.end_gesture();
+        }
+    }
+
+    /// The channel inspected (an instrument's tab is always the active instrument's).
+    pub(super) fn tab(&self) -> Channel {
+        match self.view.tab {
+            Channel::Inst(_) => Channel::Inst(self.studio.active),
+            c => c,
+        }
+    }
+
+    /// Inspects `ch`; an instrument's tab also makes it the active instrument.
+    pub(super) fn set_tab(&mut self, ch: Channel) {
+        if self.view.tab != ch {
+            self.view.fx_open = None;
+        }
+        match ch {
+            Channel::Inst(i) => self.set_active(i),
+            _ => {
+                self.view.tab = ch;
+                self.projects.set_tab(ch);
+            }
+        }
+    }
+
+    fn end_fader(&mut self) {
+        if self.fader.take().is_some() {
+            self.studio.end_gesture();
+        }
+    }
+
+    fn volume_input(&mut self, ch: Channel, input: KnobInput) {
+        let set = |app: &mut Tangents, key: &str, db: f32| {
+            let r = app.studio.set_volume(key, ch, db);
+            app.report(r);
+        };
+        match input {
+            KnobInput::Begin => {
+                let key = self.studio.gesture("volume");
+                self.fader = Some((key, db_to_pos(self.studio.volume(ch))));
+            }
+            KnobInput::Drag { dy, fine } => {
+                let Some((key, n)) = &mut self.fader else { return };
+                *n = fader::dragged(*n, dy, fine);
+                let (key, db) = (key.clone(), pos_to_db(*n));
+                set(self, &key, db);
+            }
+            KnobInput::End => self.end_fader(),
+            KnobInput::Reset => {
+                self.end_fader();
+                let r = self.studio.action("volume", |s, k| s.set_volume(k, ch, 0.0));
+                self.report(r);
+            }
+            KnobInput::Step { dir, fine } => {
+                let db = (self.studio.volume(ch).max(crate::model::mix::DB_LOW) + f32::from(dir) * if fine { 0.1 } else { 1.0 }).min(crate::model::mix::DB_HIGH);
+                let r = self.studio.action("volume", |s, k| s.set_volume(k, ch, db));
+                self.report(r);
+            }
+            KnobInput::Lane => {}
+        }
+    }
+
+    fn pan_input(&mut self, ch: Channel, input: KnobInput) {
+        match input {
+            KnobInput::Begin => {
+                self.end_fader();
+                let key = self.studio.gesture("pan");
+                self.fader = Some((key, self.studio.pan(ch)));
+                self.view.popup = Some(Popup::Pan(ch));
+            }
+            KnobInput::Drag { dy, fine } => {
+                let Some((key, v)) = &mut self.fader else { return };
+                *v = pan::dragged(*v, -dy, fine);
+                let (key, v) = (key.clone(), *v);
+                let r = self.studio.set_pan(&key, ch, v);
+                self.report(r);
+            }
+            // A drag ends with its popover; a click keeps it open for the full-size pan.
+            KnobInput::End => {
+                self.end_fader();
+                self.view.popup = None;
+            }
+            KnobInput::Lane => self.end_fader(),
+            KnobInput::Reset => {
+                self.end_fader();
+                self.view.popup = None;
+                let r = self.studio.action("pan", |s, k| s.set_pan(k, ch, 0.0));
+                self.report(r);
+            }
+            KnobInput::Step { .. } => {}
+        }
+    }
+
+    /// A drum or effect parameter fader. A click on a pad level's label picks the pad.
+    fn param_input(&mut self, target: Target, id: &'static str, input: KnobInput) {
+        let info = match target {
+            Target::Drums => self.studio.instrument(self.studio.drums),
+            Target::Fx(ch, slot) => self.studio.insert(ch, slot).map(|i| i.plugin),
+        }
+        .and_then(|p| soundcraft_dsp::plugin_info(&p))
+        .and_then(|p| p.param(id));
+        let Some(info) = info else { return };
+        let current = match target {
+            Target::Drums => self.studio.drum_param(id),
+            Target::Fx(ch, slot) => self.studio.fx_param(ch, slot, id),
+        }
+        .unwrap_or(info.default);
+        let set = |app: &mut Tangents, key: &str, v: f32| {
+            let r = match target {
+                Target::Drums => app.studio.set_drum_param(key, id, v),
+                Target::Fx(ch, slot) => app.studio.set_fx_param(key, ch, slot, id, v),
+            };
+            app.report(r);
+        };
+        match input {
+            KnobInput::Begin => {
+                let key = self.studio.gesture("param");
+                self.fader = Some((key, info.to_normalized(current)));
+            }
+            KnobInput::Drag { dy, fine } => {
+                let Some((key, n)) = &mut self.fader else { return };
+                *n = fader::dragged(*n, dy, fine);
+                let (key, v) = (key.clone(), info.from_normalized(*n));
+                set(self, &key, v);
+            }
+            KnobInput::End => self.end_fader(),
+            KnobInput::Reset | KnobInput::Step { .. } => {
+                self.end_fader();
+                let v = match input {
+                    KnobInput::Step { dir, fine } => info.from_normalized(step_of(info.to_normalized(current), dir, fine)),
+                    _ => info.default,
+                };
+                let key = self.studio.gesture("param");
+                set(self, &key, v);
+                self.studio.end_gesture();
+            }
+            KnobInput::Lane => {
+                if target == Target::Drums
+                    && let Some(row) = crate::model::drums::ROWS.iter().position(|r| id.strip_suffix("_level") == Some(*r))
+                {
+                    self.view.pad = row;
+                }
+            }
+        }
+    }
+
+    fn open_fx_editor(&mut self, slot: usize) -> Result<(), String> {
+        let t = self.studio.channel_track(self.tab()).ok_or("no such channel")?;
+        // The player makes the plugin's instance when it gets the session.
+        self.player.update_session(self.studio.engine.session_arc());
+        if !self.player.has_editor(t, slot) {
+            return Err("this effect has no window of its own".into());
+        }
+        self.player.open_editor(t, slot).map_err(|e| format!("editor: {e}"))
+    }
+
+    /// Which instruments are not heard (muted, or not soloed while something is).
+    pub(super) fn quiet(&self) -> Vec<bool> {
+        let insts = self.studio.instruments();
+        let mutes: Vec<bool> = insts.iter().map(|i| self.studio.muted(i.track)).collect();
+        let solos: Vec<bool> = insts.iter().map(|i| self.studio.soloed(i.track)).collect();
+        crate::model::mix::quiet(&mutes, &solos, self.studio.solo_outside_instruments())
+    }
+
+    /// Scrolls the canvas so instrument `i`'s shapes show (nothing if they do, or it has none).
+    fn show_instrument(&mut self, i: usize) {
+        if self.view.editor != Editor::Canvas {
+            return;
+        }
+        let range = self
+            .canvas
+            .shapes
+            .iter()
+            .filter(|s| s.inst == i)
+            .filter_map(crate::model::shapes::Shape::bounds)
+            .fold(None, |acc: Option<(f64, f64)>, (_, _, lo, hi)| Some(acc.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi)))));
+        let Some((lo, hi)) = range else { return };
+        if let Some(y) = self.canvas_view().showing(lo - 1.0, hi + 1.0, self.view.roll_size.height) {
+            self.view.canvas_scroll_y = y;
+        }
+    }
+}
+
+impl From<MixMsg> for Message {
+    fn from(m: MixMsg) -> Message {
+        Message::Mix(m)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MixMsg;
+    use crate::app::Message;
+    use crate::app::roll::tests_support::app;
+    use crate::model::mix::Channel;
+    use crate::ui::knob::KnobInput;
+
+    fn drag(a: &mut crate::app::Tangents, m: impl Fn(KnobInput) -> MixMsg, dys: &[f32]) {
+        let _ = a.update(Message::Mix(m(KnobInput::Begin)));
+        for dy in dys {
+            let _ = a.update(Message::Mix(m(KnobInput::Drag { dy: *dy, fine: false })));
+        }
+        let _ = a.update(Message::Mix(m(KnobInput::End)));
+    }
+
+    #[test]
+    fn a_fader_drag_is_one_undo_step_and_double_click_resets() {
+        let mut a = app();
+        let ch = Channel::Inst(0);
+        drag(&mut a, |i| MixMsg::Volume(ch, i), &[10.0, 10.0, 6.0]);
+        let db = a.studio.volume(ch);
+        assert!(db < -5.0 && db > -15.0, "{db}");
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.studio.volume(ch), 0.0);
+        assert!(!a.studio.engine.can_undo(), "one step");
+        drag(&mut a, |i| MixMsg::Volume(Channel::Main, i), &[-20.0]);
+        assert!(a.studio.volume(Channel::Main) > 0.0 && a.studio.main_track().is_some());
+        let _ = a.update(Message::Mix(MixMsg::Volume(Channel::Main, KnobInput::Reset)));
+        assert_eq!(a.studio.volume(Channel::Main), 0.0);
+    }
+
+    #[test]
+    fn the_small_pan_opens_the_big_one_on_a_click_and_drags_in_one_step() {
+        let mut a = app();
+        let ch = Channel::Drums;
+        let _ = a.update(Message::Mix(MixMsg::Pan(ch, KnobInput::Begin)));
+        let _ = a.update(Message::Mix(MixMsg::Pan(ch, KnobInput::Lane)));
+        assert_eq!(a.view.popup, Some(crate::state::Popup::Pan(ch)), "a click: the full-size pan");
+        assert!(!a.studio.engine.can_undo(), "a click changes nothing");
+        for v in [0.1, 0.2, 0.3] {
+            let _ = a.update(Message::Mix(MixMsg::PanSet(ch, v)));
+        }
+        let _ = a.update(Message::Mix(MixMsg::PanRelease));
+        assert!((a.studio.pan(ch) - 0.3).abs() < 1e-6);
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.studio.pan(ch), 0.0, "one step");
+        drag(&mut a, |i| MixMsg::Pan(ch, i), &[-12.0]);
+        assert!(a.studio.pan(ch) > 0.1 && a.view.popup.is_none(), "dragged right; the popover goes with the drag");
+    }
+
+    #[test]
+    fn tabs_follow_instruments_and_mute_solo_dim_them() {
+        let mut a = app();
+        let _ = a.update(Message::AddInstrument);
+        let _ = a.update(Message::AddInstrument);
+        assert_eq!(a.view.tab, Channel::Inst(2));
+        let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Drums)));
+        assert_eq!((a.view.tab, a.studio.active), (Channel::Drums, 2), "the drums' tab keeps the active instrument");
+        let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Inst(1))));
+        assert_eq!((a.view.tab, a.studio.active), (Channel::Inst(1), 1));
+        assert_eq!(a.projects.meta.tab, "inst");
+        assert_eq!(a.quiet(), vec![false; 3]);
+        let _ = a.update(Message::Mix(MixMsg::Mute(Channel::Inst(0))));
+        assert_eq!(a.quiet(), vec![true, false, false]);
+        let _ = a.update(Message::Mix(MixMsg::Solo(Channel::Inst(2))));
+        assert_eq!(a.quiet(), vec![true, true, false]);
+        let _ = a.update(Message::Mix(MixMsg::Solo(Channel::Drums)));
+        assert_eq!(a.quiet(), vec![true, true, false], "two solos: the soloed instrument still sounds");
+        let _ = a.update(Message::Mix(MixMsg::Solo(Channel::Inst(2))));
+        assert_eq!(a.quiet(), vec![true, true, true], "only the drums soloed");
+    }
+
+    #[test]
+    fn the_xy_pad_sets_both_sends_in_one_step_and_a_double_click_clears_them() {
+        use crate::ui::xy::XyInput;
+        let mut a = app();
+        let ch = Channel::Inst(0);
+        let send = |a: &crate::app::Tangents| (a.studio.send(ch, 0), a.studio.send(ch, 1));
+        let _ = a.update(Message::Mix(MixMsg::Sends(ch, XyInput::Begin(Some((0.5, 0.25))))));
+        let _ = a.update(Message::Mix(MixMsg::Sends(ch, XyInput::Drag { dx: 0.25, dy: -0.25, fine: false })));
+        let _ = a.update(Message::Mix(MixMsg::Sends(ch, XyInput::End)));
+        assert_eq!(send(&a), (-12.0, -24.0), "across: aux 1; up: aux 2");
+        assert_eq!(a.sends_at(ch), (0.75, 0.5));
+        let _ = a.update(Message::Undo);
+        assert_eq!(send(&a), (-144.0, -144.0));
+        assert!(!a.studio.engine.can_undo() && a.studio.aux_track(0).is_none(), "one step, the auxes' making with it");
+        let _ = a.update(Message::Mix(MixMsg::Sends(ch, XyInput::Begin(Some((1.0, 1.0))))));
+        let _ = a.update(Message::Mix(MixMsg::Sends(ch, XyInput::End)));
+        let _ = a.update(Message::Mix(MixMsg::Sends(ch, XyInput::Reset)));
+        assert_eq!(send(&a), (-144.0, -144.0));
+        let _ = a.update(Message::Mix(MixMsg::SetAux(0, "plate_reverb".into())));
+        assert_eq!(a.studio.aux_effect(0).as_deref(), Some("plate_reverb"));
+        let _ = a.update(Message::Mix(MixMsg::ClearAux(0)));
+        assert!(a.studio.aux_effect(0).is_none());
+    }
+
+    #[test]
+    fn drum_pads_and_effects_take_their_parameters() {
+        let mut a = app();
+        let id = crate::model::drums::ROWS[1];
+        let level: &'static str = soundcraft_dsp::plugin_info("drum_sampler").unwrap().params.iter().find(|p| p.id == format!("{id}_level")).unwrap().id;
+        let _ = a.update(Message::Mix(MixMsg::Param(super::Target::Drums, level, KnobInput::Lane)));
+        assert_eq!(a.view.pad, 1, "the label picks the pad");
+        drag(&mut a, |i| MixMsg::Param(super::Target::Drums, level, i), &[30.0]);
+        assert!(a.studio.drum_param(level).unwrap() < -1.0);
+        let fx = crate::mixer::builtin_effects()[0].id.clone();
+        let _ = a.update(Message::Mix(MixMsg::AddFx(fx)));
+        assert_eq!((a.studio.effects(a.tab()).len(), a.view.fx_open), (1, Some(0)));
+        let _ = a.update(Message::Mix(MixMsg::Bypass(0)));
+        assert!(a.studio.effects(a.tab())[0].bypass);
+        let _ = a.update(Message::Mix(MixMsg::RemoveFx(0)));
+        assert!(a.studio.effects(a.tab()).is_empty() && a.view.fx_open.is_none());
+    }
+}

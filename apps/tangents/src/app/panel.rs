@@ -1,0 +1,515 @@
+//! The panel on the right: a compact mixer on top, the inspector of one channel under it.
+//!
+//! The mixer: a strip per instrument (arrangement order), then the drums, then the main output.
+//! Each strip is, top to bottom: mute and solo (tiny letters; the main output has neither), a
+//! tiny pan (a click opens it full size), a thin fader whose track carries the channel's meter,
+//! and the channel's colour dot. The dots are the inspector's tabs; "+" after the instruments'
+//! adds one. The mixer stays put; the inspector scrolls under it.
+//!
+//! The inspector: an instrument's sound (its chooser, the built-in synth's parameters as faders in
+//! its sections, or a hosted plugin's window), the drum pads (a level fader per pad with its mute;
+//! the chosen pad's tune, decay and pan), or the main output; and under each, its effects.
+
+use super::Tangents;
+use super::mixer::{MixMsg, Target};
+use crate::app::{Message, Part};
+use crate::model::drums::{DRUM_SAMPLER, ROWS};
+use crate::model::mix::{Channel, db_text, db_to_pos, pan_text, send_db, send_text};
+use crate::state::Popup;
+use crate::studio::{MAX_INSTRUMENTS, SYNTH};
+use crate::ui::fader::{self, Fader};
+use crate::ui::icons::{Icon, icon};
+use crate::ui::knob::KnobEvent;
+use crate::ui::menu::{self, caption, item};
+use crate::ui::pan::{self, Pan};
+use crate::ui::popover::{Align, anchored};
+use crate::ui::synth_pane::{GROUPS, WAVES, readout};
+use crate::ui::theme::{self, TEXT_SM};
+use crate::ui::xy::{self, Xy};
+use iced::widget::{Column, Row, button, column, container, row, scrollable, slider, space, text};
+use iced::{Alignment, Color, Element, Length, Padding};
+use soundcraft_dsp::{ParamInfo, PluginInfo};
+
+/// A mixer strip's width, and its fader's height.
+const STRIP_W: f32 = 32.0;
+const STRIP_FADER_H: f32 = 86.0;
+/// A parameter fader in the inspector.
+const PARAM_W: f32 = 52.0;
+const PARAM_H: f32 = 90.0;
+/// Columns of the inspector's fader grid (so faders line up from card to card).
+const COLUMNS: usize = 4;
+/// A drum pad's level fader.
+const PAD_W: f32 = 18.0;
+
+fn mix(m: MixMsg) -> Message {
+    Message::Mix(m)
+}
+
+fn fx_filter(s: String) -> Message {
+    Message::Mix(MixMsg::FxFilter(s))
+}
+
+/// A parameter's fader: its travel, zero, label and readout.
+fn param_fader(p: &ParamInfo, v: f32, label: &str) -> Fader {
+    let mut f = Fader::new(p.to_normalized(v), readout(p, v));
+    f.origin = if p.min < 0.0 && p.max > 0.0 { p.to_normalized(0.0) } else { 0.0 };
+    f.label = Some(label.to_string());
+    f.width = PARAM_W;
+    f.height = PARAM_H;
+    f
+}
+
+/// A card: a caption and what is under it.
+fn card<'a>(title: String, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(column![caption(title), body.into()].spacing(theme::ITEM_GAP))
+        .padding(theme::CARD_PAD)
+        .width(Length::Fill)
+        .style(theme::card)
+        .into()
+}
+
+impl Tangents {
+    pub(super) fn panel(&self) -> Element<'_, Message> {
+        if !self.view.synth_open {
+            let handle = button(container(icon(Icon::ChevronLeft, 14.0, theme::TEXT_DIM)).center(Length::Fill))
+                .width(theme::PANE_HANDLE_W)
+                .height(Length::Fill)
+                .padding(0)
+                .style(theme::icon_button(false))
+                .on_press(Message::ToggleSynthPane);
+            return container(handle).width(theme::PANE_HANDLE_W).height(Length::Fill).style(theme::panel).into();
+        }
+        let inspector = column![self.inspector(), self.effects()].spacing(theme::CARD_GAP).padding(Padding { bottom: 4.0, right: 10.0, ..Padding::ZERO });
+        let body = column![
+            self.mixer(),
+            container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)),
+            self.inspector_head(),
+            scrollable(inspector).style(theme::scroller).height(Length::Fill),
+        ]
+        .spacing(theme::CARD_GAP);
+        container(body)
+            .padding(Padding { right: theme::PANEL_PAD - 6.0, top: theme::PANEL_PAD - 4.0, ..Padding::new(theme::PANEL_PAD) })
+            .width(theme::PANE_W)
+            .height(Length::Fill)
+            .style(theme::panel)
+            .into()
+    }
+
+    // ---- mixer ----------------------------------------------------------------------------
+
+    fn channel_color(&self, ch: Channel) -> Color {
+        match ch {
+            Channel::Inst(i) => theme::instrument(i),
+            Channel::Drums => theme::DRUM,
+            Channel::Main | Channel::Aux(_) => theme::MAIN,
+        }
+    }
+
+    fn channel_name(&self, ch: Channel) -> String {
+        match ch {
+            Channel::Inst(i) => self.studio.channel_track(ch).and_then(|t| self.studio.engine.session().track(t)).map_or_else(|| format!("synth {}", i + 1), |t| t.name.clone()),
+            Channel::Drums => "drums".into(),
+            Channel::Main => "main".into(),
+            Channel::Aux(n) => crate::mixer::AUX.get(n).copied().unwrap_or("aux").into(),
+        }
+    }
+
+    fn mixer(&self) -> Element<'_, Message> {
+        let n = self.studio.instruments().len();
+        let quiet = self.quiet();
+        let mut strips = Row::new().spacing(0).align_y(Alignment::End);
+        for i in 0..n {
+            strips = strips.push(self.strip(Channel::Inst(i), quiet.get(i).copied().unwrap_or(false)));
+        }
+        if n < MAX_INSTRUMENTS {
+            let add = button(container(icon(Icon::Plus, 11.0, theme::TEXT_FAINT)).center(Length::Fill))
+                .width(20)
+                .height(20)
+                .padding(0)
+                .style(theme::icon_button(false))
+                .on_press(Message::AddInstrument);
+            strips = strips.push(container(add).width(24).center_x(24));
+        }
+        let drums_quiet = self.studio.muted(self.studio.drums) || (self.any_solo() && !self.studio.soloed(self.studio.drums));
+        strips = strips.push(container(container(space()).width(1).height(STRIP_FADER_H - 16.0).style(theme::hairline(theme::LINE))).padding([0, 5]).align_bottom(STRIP_FADER_H + 24.0));
+        strips = strips.push(self.strip(Channel::Drums, drums_quiet));
+        strips = strips.push(self.strip(Channel::Main, false));
+        container(strips).width(Length::Fill).center_x(Length::Fill).into()
+    }
+
+    fn any_solo(&self) -> bool {
+        self.studio.soloed(self.studio.drums) || self.studio.instruments().iter().any(|i| self.studio.soloed(i.track))
+    }
+
+    /// One strip: mute and solo, pan, fader with meter, the tab's dot.
+    fn strip(&self, ch: Channel, quiet: bool) -> Element<'_, Message> {
+        let color = self.channel_color(ch);
+        let track = self.studio.channel_track(ch);
+        let toggles: Element<'_, Message> = match (ch, track) {
+            (Channel::Main, _) | (_, None) => space().height(14).into(),
+            (_, Some(t)) => {
+                let tiny = |letter: &'static str, on: bool, c: Color, m: MixMsg| {
+                    button(container(text(letter).size(9.5).line_height(1.0)).center(Length::Fill))
+                        .width(13)
+                        .height(13)
+                        .padding(0)
+                        .style(theme::tiny_toggle(on, c))
+                        .on_press(mix(m))
+                };
+                row![tiny("m", self.studio.muted(t), theme::MUTE, MixMsg::Mute(ch)), tiny("s", self.studio.soloed(t), theme::SOLO, MixMsg::Solo(ch))]
+                    .spacing(2)
+                    .into()
+            }
+        };
+        let pan: Element<'_, Message> = if ch == Channel::Main {
+            space().height(pan::HEIGHT).into()
+        } else {
+            let v = self.studio.pan(ch);
+            let small = pan::view(Pan { value: v, dim: quiet }, move |i| mix(MixMsg::Pan(ch, i)));
+            let open = self.view.popup == Some(Popup::Pan(ch));
+            let big = open.then(|| {
+                let s = slider(-1.0..=1.0, v, move |x| mix(MixMsg::PanSet(ch, x)))
+                    .step(0.01_f32)
+                    .width(150)
+                    .on_release(mix(MixMsg::PanRelease))
+                    .style(theme::thin_slider);
+                menu::panel(column![row![caption(format!("{} · pan", self.channel_name(ch))), space().width(Length::Fill), caption(pan_text(v))], s].spacing(8).width(150))
+            });
+            anchored(small, big, Align::Start, Message::Dismiss).into()
+        };
+        let db = self.studio.volume(ch);
+        let mut f = Fader::new(db_to_pos(db), db_text(db));
+        f.color = color;
+        f.meter = Some(if ch == Channel::Main { self.meters.main } else { self.meters.of(track) });
+        f.marks = vec![db_to_pos(0.0)];
+        f.dim = quiet;
+        f.top_readout = true;
+        f.width = STRIP_W;
+        f.height = STRIP_FADER_H;
+        let fader = fader::view(f, move |i| mix(MixMsg::Volume(ch, i)));
+        let on = self.tab() == ch;
+        let dot = button(container(theme::dot(if quiet { theme::fade(color, 0.45) } else { color }, 7.0)).center(Length::Fill))
+            .width(24)
+            .height(18)
+            .padding(0)
+            .style(theme::swatch(color, on))
+            .on_press(mix(MixMsg::Tab(ch)));
+        let tip = container(text(self.channel_name(ch)).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+        let dot = iced::widget::tooltip(dot, tip, iced::widget::tooltip::Position::Bottom).gap(4);
+        column![toggles, pan, fader, dot].spacing(3).width(STRIP_W).align_x(Alignment::Center).into()
+    }
+
+    // ---- inspector ------------------------------------------------------------------------
+
+    /// The inspected channel's head. A track's: its xy pad of aux sends (its colour dot is the
+    /// puck), then its name over its instrument chooser. The main output's: its name. And the
+    /// fold arrow.
+    fn inspector_head(&self) -> Element<'_, Message> {
+        let ch = self.tab();
+        let color = self.channel_color(ch);
+        let fold = menu::icon_button(Icon::ChevronRight, 14.0, Some(Message::ToggleSynthPane), false);
+        let readouts = match ch {
+            Channel::Main | Channel::Aux(_) => db_text(self.studio.volume(ch)),
+            _ => format!("{}  ·  pan {}", db_text(self.studio.volume(ch)), pan_text(self.studio.pan(ch))),
+        };
+        let name = row![text(self.channel_name(ch)).size(15).font(theme::WORDMARK), text(readouts).size(theme::CAPTION).color(theme::TEXT_FAINT)]
+            .spacing(8)
+            .align_y(Alignment::Center);
+        let (popup, part) = match ch {
+            Channel::Inst(_) => (Popup::SynthInstrument, Part::Synth),
+            Channel::Drums => (Popup::PanelDrumInstrument, Part::Drums),
+            Channel::Main | Channel::Aux(_) => {
+                let head = row![theme::dot(color, 7.0), name, space().width(Length::Fill), fold].spacing(8).align_y(Alignment::Center);
+                return head.into();
+            }
+        };
+        let (x, y) = self.sends_at(ch);
+        let quiet = match ch {
+            Channel::Inst(i) => self.quiet().get(i).copied().unwrap_or(false),
+            _ => self.studio.muted(self.studio.drums),
+        };
+        let pad = xy::view(
+            Xy { x, y, color, readout: (send_text(send_db(x)), send_text(send_db(y))), dim: quiet },
+            move |i| mix(MixMsg::Sends(ch, i)),
+        );
+        let pad = iced::widget::tooltip(pad, container(text("sends: across aux 1, up aux 2").size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Bottom).gap(4);
+        let id = self.studio.instrument(self.track(part));
+        let open = self.view.popup == Some(popup);
+        let trigger = button(
+            row![text(self.instrument_name(id.as_deref())).size(TEXT_SM).color(theme::TEXT_DIM).wrapping(text::Wrapping::None), icon(Icon::ChevronDown, 11.0, theme::TEXT_FAINT)]
+                .spacing(5)
+                .align_y(Alignment::Center),
+        )
+        .padding([3, 6])
+        .style(theme::trigger(open))
+        .on_press(Message::Toggle(popup));
+        let pick = anchored(trigger, open.then(|| self.instrument_list(part)), Align::Start, Message::Dismiss);
+        let words = column![container(name).padding(Padding { left: 6.0, ..Padding::ZERO }), pick].spacing(2);
+        row![pad, words, space().width(Length::Fill), fold].spacing(10).align_y(Alignment::Center).into()
+    }
+
+    fn inspector(&self) -> Element<'_, Message> {
+        match self.tab() {
+            Channel::Inst(_) => {
+                let id = self.studio.instrument(self.studio.synth);
+                match id.as_deref().filter(|id| *id == SYNTH).and_then(soundcraft_dsp::plugin_info) {
+                    Some(info) => self.synth_faders(info),
+                    None => self.hosted_note(Part::Synth),
+                }
+            }
+            Channel::Drums => match self.studio.instrument(self.studio.drums).as_deref() {
+                Some(DRUM_SAMPLER) => self.pads(),
+                Some(id) => match soundcraft_dsp::plugin_info(id) {
+                    Some(info) => self.generic(info, |p| self.studio.drum_param(p.id), Target::Drums),
+                    None => self.hosted_note(Part::Drums),
+                },
+                None => space().into(),
+            },
+            Channel::Main | Channel::Aux(_) => self.auxes(),
+        }
+    }
+
+    /// The built-in synth: its sections, a fader per parameter, the waves as segmented choices.
+    fn synth_faders(&self, info: &'static PluginInfo) -> Element<'_, Message> {
+        let head = self.player.position();
+        let mut col = Column::new().spacing(theme::CARD_GAP);
+        for (title, params) in GROUPS {
+            let mut body = Column::new().spacing(theme::ITEM_GAP + 2.0);
+            if title == "oscillators" {
+                for (id, label) in WAVES {
+                    if let Some(p) = info.param(id) {
+                        body = body.push(self.waves(p, label));
+                    }
+                }
+            }
+            let mut r = Row::new();
+            for (id, label) in params {
+                let Some(p) = info.param(id) else { continue };
+                let automated = self.automated.iter().any(|a| a == id);
+                // An automated fader shows what sounds at the playhead (it follows playback).
+                let v = if automated { self.studio.sounding(self.studio.synth, id, head) } else { self.studio.param(id) }.unwrap_or(p.default);
+                let mut f = param_fader(p, v, label);
+                f.automated = automated;
+                f.in_lane = self.view.lane_param == *id;
+                let pid = p.id;
+                r = r.push(container(fader::view(f, move |input| Message::Knob(KnobEvent { id: pid, input }))).width(Length::FillPortion(1)).center_x(Length::FillPortion(1)));
+            }
+            for _ in params.len()..COLUMNS {
+                r = r.push(space().width(Length::FillPortion(1)));
+            }
+            body = body.push(r);
+            col = col.push(container(column![caption(title), body].spacing(theme::ITEM_GAP)).padding(theme::CARD_PAD).width(Length::Fill).style(theme::card));
+        }
+        col.into()
+    }
+
+    fn waves(&self, p: &'static ParamInfo, label: &'static str) -> Element<'_, Message> {
+        let current = self.studio.param(p.id).unwrap_or(p.default).round() as usize;
+        let mut seg = Row::new().spacing(2).padding(2);
+        for (i, name) in p.choices.iter().enumerate() {
+            let shape = match name.to_lowercase().as_str() {
+                "square" => Icon::Square,
+                "sine" => Icon::Sine,
+                "triangle" => Icon::Triangle,
+                _ => Icon::Saw,
+            };
+            let on = i == current;
+            seg = seg.push(
+                button(container(icon(shape, 16.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
+                    .width(36)
+                    .height(24)
+                    .padding(0)
+                    .style(theme::segment(on))
+                    .on_press(Message::Choice(p.id, i as f32)),
+            );
+        }
+        row![container(text(label).size(TEXT_SM).color(theme::TEXT_DIM)).width(48), container(seg).style(theme::segments)]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
+    }
+
+    fn hosted_note(&self, part: Part) -> Element<'_, Message> {
+        let t = self.track(part);
+        let has_editor = self.player.has_editor(t, soundcraft_mix::INSTRUMENT_SLOT);
+        let mut col = Column::new().spacing(12);
+        if has_editor {
+            col = col.push(
+                button(row![icon(Icon::Window, 14.0, theme::TEXT_DIM), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
+                    .padding([6, 14])
+                    .style(theme::pill)
+                    .on_press(Message::OpenEditor(part)),
+            );
+        }
+        let note = if has_editor {
+            "this plugin is shaped in its own window. what you change there is kept with the project."
+        } else {
+            "this plugin has no window here, so it plays with its own sound."
+        };
+        col.push(text(note).size(TEXT_SM).color(theme::TEXT_DIM)).into()
+    }
+
+    /// The drum sampler's pads: a level fader per pad under its mute, then the chosen pad's
+    /// tune, decay and pan.
+    fn pads(&self) -> Element<'_, Message> {
+        let Some(info) = soundcraft_dsp::plugin_info(DRUM_SAMPLER) else { return space().into() };
+        let mutes = self.studio.row_mutes();
+        let mut r = Row::new().spacing(0);
+        for (row_i, name) in ROWS.iter().enumerate() {
+            let Some(p) = info.param(&format!("{name}_level")) else { continue };
+            let muted = mutes.get(row_i).copied().unwrap_or(false);
+            let v = self.studio.drum_param(p.id).unwrap_or(p.default);
+            let mut f = param_fader(p, v, name);
+            f.color = theme::DRUM;
+            f.width = PAD_W;
+            f.height = 92.0;
+            f.dim = muted;
+            f.chosen = self.view.pad == row_i;
+            f.readout = format!("{v:+.0}");
+            let id = p.id;
+            let fader = fader::view(f, move |i| mix(MixMsg::Param(Target::Drums, id, i)));
+            let dot = button(container(theme::dot(if muted { theme::fade(theme::DRUM, 0.25) } else { theme::fade(theme::DRUM, 0.8) }, 5.0)).center(Length::Fill))
+                .width(PAD_W)
+                .height(14)
+                .padding(0)
+                .style(theme::icon_button(false))
+                .on_press(mix(MixMsg::PadMute(row_i)));
+            r = r.push(column![dot, fader].align_x(Alignment::Center));
+        }
+        let pads = card("pads · level, mute above".into(), r);
+        let pad = ROWS.get(self.view.pad).copied().unwrap_or("bd");
+        let full = info.param(&format!("{pad}_level")).map_or(pad, |p| p.name.trim_end_matches(" Level"));
+        let mut sel = Row::new();
+        for (suffix, label) in [("tune", "tune"), ("decay", "decay"), ("pan", "pan"), ("level", "level")] {
+            let Some(p) = info.param(&format!("{pad}_{suffix}")) else { continue };
+            let v = self.studio.drum_param(p.id).unwrap_or(p.default);
+            let mut f = param_fader(p, v, label);
+            f.color = theme::DRUM;
+            let id = p.id;
+            sel = sel.push(container(fader::view(f, move |i| mix(MixMsg::Param(Target::Drums, id, i)))).width(Length::FillPortion(1)).center_x(Length::FillPortion(1)));
+        }
+        let chosen = card(format!("{pad} · {}", full.to_lowercase()), sel);
+        column![pads, chosen].spacing(theme::CARD_GAP).into()
+    }
+
+    /// Every number parameter of a built-in plugin as faders, wrapping.
+    fn generic(&self, info: &'static PluginInfo, value: impl Fn(&ParamInfo) -> Option<f32>, target: Target) -> Element<'_, Message> {
+        let mut r = Row::new().spacing(4);
+        for p in info.params.iter().filter(|p| p.choices.is_empty()) {
+            let v = value(p).unwrap_or(p.default);
+            let short: String = p.name.to_lowercase().chars().take(9).collect();
+            let id = p.id;
+            r = r.push(fader::view(param_fader(p, v, &short), move |i| mix(MixMsg::Param(target, id, i))));
+        }
+        r.wrap().vertical_spacing(8).into()
+    }
+
+    // ---- effects --------------------------------------------------------------------------
+
+    fn effects(&self) -> Element<'_, Message> {
+        let ch = self.tab();
+        let open = self.view.popup == Some(Popup::Fx);
+        let add = button(row![icon(Icon::Plus, 11.0, theme::TEXT_DIM), text("fx").size(TEXT_SM)].spacing(4).align_y(Alignment::Center))
+            .padding([3, 10])
+            .style(theme::pill)
+            .on_press(Message::Toggle(Popup::Fx));
+        let add = anchored(add, open.then(|| self.fx_list(|id| mix(MixMsg::AddFx(id)))), Align::End, Message::Dismiss);
+        let mut col = Column::new().spacing(6);
+        let title = if ch == Channel::Main { "main inserts" } else { "fx" };
+        col = col.push(row![caption(title), space().width(Length::Fill), add].align_y(Alignment::Center));
+        let chain = self.studio.effects(ch);
+        if chain.is_empty() {
+            col = col.push(text("no effects. add one to shape this channel's sound.").size(theme::CAPTION).color(theme::TEXT_FAINT));
+        }
+        for fx in chain {
+            let info = soundcraft_dsp::plugin_info(&fx.plugin);
+            let name = info.map_or_else(|| self.hosted_fx.iter().find(|p| p.id == fx.plugin).map_or_else(|| "plugin".into(), |p| p.name.to_lowercase()), |i| i.name.to_lowercase());
+            let expanded = self.view.fx_open == Some(fx.slot);
+            let chevron = button(icon(if expanded { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_DIM)).padding(4).style(theme::icon_button(false)).on_press(mix(MixMsg::Expand(fx.slot)));
+            let title = button(text(name).size(TEXT_SM).color(if fx.bypass { theme::TEXT_FAINT } else { theme::TEXT })).padding([2, 0]).style(theme::icon_button(false)).on_press(mix(MixMsg::Expand(fx.slot)));
+            let bypass = button(container(text(if fx.bypass { "off" } else { "on" }).size(9.5)).center(Length::Fill))
+                .width(26)
+                .height(15)
+                .padding(0)
+                .style(theme::tiny_toggle(!fx.bypass, theme::ACCENT))
+                .on_press(mix(MixMsg::Bypass(fx.slot)));
+            let remove = button(icon(Icon::Trash, 12.0, theme::TEXT_FAINT)).padding(4).style(theme::icon_button(false)).on_press(mix(MixMsg::RemoveFx(fx.slot)));
+            let head = row![chevron, title, space().width(Length::Fill), bypass, remove].spacing(4).align_y(Alignment::Center);
+            let mut entry = Column::new().push(head).spacing(6);
+            if expanded {
+                let slot = fx.slot;
+                entry = entry.push(match info {
+                    Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)),
+                    None => button(row![icon(Icon::Window, 14.0, theme::TEXT_DIM), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
+                        .padding([5, 12])
+                        .style(theme::pill)
+                        .on_press(mix(MixMsg::FxEditor(slot)))
+                        .into(),
+                });
+            }
+            col = col.push(container(entry).padding([6, 8]).width(Length::Fill).style(theme::card));
+        }
+        col.into()
+    }
+
+    /// The main tab's aux returns: a slot each for one send effect (chosen like an insert),
+    /// fed by the tracks' sends (their xy pads) and returned into main.
+    fn auxes(&self) -> Element<'_, Message> {
+        let mut col = Column::new().spacing(6);
+        col = col.push(row![caption("aux sends"), space().width(Length::Fill), caption("fed by each track's xy pad")].align_y(Alignment::Center));
+        for n in 0..crate::mixer::AUX.len() {
+            let label = text(format!("aux {}", n + 1)).size(TEXT_SM).color(theme::TEXT_DIM);
+            let open = self.view.popup == Some(Popup::AuxFx(n));
+            let effect = self.studio.aux_effect(n);
+            let mut head = row![container(label).width(44)].spacing(4).align_y(Alignment::Center);
+            let expanded = effect.is_some() && self.view.aux_open == Some(n);
+            match &effect {
+                Some(id) => {
+                    let name = soundcraft_dsp::plugin_info(id).map_or_else(|| self.hosted_fx.iter().find(|p| p.id == *id).map_or_else(|| "plugin".into(), |p| p.name.to_lowercase()), |i| i.name.to_lowercase());
+                    let pick = button(row![text(name).size(TEXT_SM), icon(Icon::ChevronDown, 11.0, theme::TEXT_FAINT)].spacing(5).align_y(Alignment::Center))
+                        .padding([3, 6])
+                        .style(theme::trigger(open))
+                        .on_press(Message::Toggle(Popup::AuxFx(n)));
+                    head = head.push(anchored(pick, open.then(|| self.fx_list(move |id| mix(MixMsg::SetAux(n, id)))), Align::Start, Message::Dismiss));
+                    head = head.push(space().width(Length::Fill));
+                    let chevron = icon(if expanded { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_DIM);
+                    head = head.push(button(chevron).padding(4).style(theme::icon_button(false)).on_press(mix(MixMsg::ExpandAux(n))));
+                    head = head.push(button(icon(Icon::Trash, 12.0, theme::TEXT_FAINT)).padding(4).style(theme::icon_button(false)).on_press(mix(MixMsg::ClearAux(n))));
+                }
+                None => {
+                    let pick = button(row![icon(Icon::Plus, 10.0, theme::TEXT_FAINT), text("choose effect").size(TEXT_SM).color(theme::TEXT_FAINT)].spacing(5).align_y(Alignment::Center))
+                        .padding([3, 6])
+                        .style(theme::trigger(open))
+                        .on_press(Message::Toggle(Popup::AuxFx(n)));
+                    head = head.push(anchored(pick, open.then(|| self.fx_list(move |id| mix(MixMsg::SetAux(n, id)))), Align::Start, Message::Dismiss));
+                }
+            }
+            let mut entry = Column::new().push(head).spacing(6);
+            if expanded && let Some(id) = &effect {
+                let ch = Channel::Aux(n);
+                entry = entry.push(match soundcraft_dsp::plugin_info(id) {
+                    Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0)),
+                    None => text("this plugin is shaped in its own window (open it from a track's chain).").size(theme::CAPTION).color(theme::TEXT_FAINT).into(),
+                });
+            }
+            col = col.push(container(entry).padding([6, 8]).width(Length::Fill).style(theme::card));
+        }
+        col.into()
+    }
+
+    /// The effect chooser: the built-in effects, then the scanned plugins; a pick sends `on`.
+    fn fx_list(&self, on: impl Fn(String) -> Message) -> Element<'_, Message> {
+        let builtin = crate::mixer::builtin_effects();
+        let labels: Vec<String> = builtin.iter().map(|p| p.name.clone()).chain(self.hosted_fx.iter().map(|p| p.name.clone())).collect();
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let shown = menu::filter_labels(&refs, &self.view.fx_filter);
+        let filtering = !self.view.fx_filter.trim().is_empty();
+        let ids: Vec<(&str, &str)> = builtin.iter().map(|p| (p.name.as_str(), p.id.as_str())).chain(self.hosted_fx.iter().map(|p| (p.name.as_str(), p.id.as_str()))).collect();
+        let items = shown
+            .iter()
+            .filter_map(|label| ids.iter().find(|(n, _)| n == label).map(|(n, id)| item(*n, on((*id).to_string()), false)))
+            .collect();
+        let list = menu::list(items, (!filtering && !self.hosted_fx.is_empty()).then_some(builtin.len()), 240.0, 320.0);
+        menu::panel(menu::filtered(&self.view.fx_filter, fx_filter, list))
+    }
+}

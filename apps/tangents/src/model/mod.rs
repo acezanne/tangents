@@ -5,6 +5,7 @@ pub mod automation;
 pub mod canvas;
 pub mod drums;
 pub mod grid;
+pub mod mix;
 pub mod notes;
 pub mod project;
 pub mod render;

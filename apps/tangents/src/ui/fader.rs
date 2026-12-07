@@ -1,0 +1,253 @@
+//! A thin vertical fader, in the shuffle slider's style: a hairline track, the value lit along it
+//! from its zero, a small round thumb. It works in normalised 0..1 travel (the app maps that
+//! through the parameter or the dB taper) and speaks the knob's language (`KnobInput`): drag up
+//! or down anywhere on it (shift: ten times finer), the wheel steps, a double-click resets, and
+//! a click on its label shows the parameter in the automation lane (where that applies).
+//!
+//! A mixer fader also carries its channel's meter in the track itself ("disco ink" kept to the
+//! data): the level lights the track in the channel's colour, a short tick holds the peak and
+//! sinks, a new hit flashes the lit part brighter for a moment. Nothing extra while silent.
+
+use crate::model::mix::Meter;
+use crate::ui::knob::{FINE, KnobInput};
+use crate::ui::piano_roll::label;
+use crate::ui::theme::{self, white};
+use iced::keyboard;
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, Path, Stroke};
+use iced::widget::text::Alignment;
+use iced::{Color, Element, Point, Rectangle, Renderer, Theme, mouse};
+use std::time::{Duration, Instant};
+
+/// Points of drag for the whole travel (shift: ten times as many).
+pub const DRAG_RANGE_PX: f32 = 160.0;
+/// Room under the track for the label.
+const LABEL_H: f32 = 16.0;
+/// Room above the track for a readout.
+const TOP_H: f32 = 12.0;
+/// Space above and below the track (the thumb's radius and a little).
+const PAD: f32 = 6.0;
+const DOUBLE_CLICK: Duration = Duration::from_millis(350);
+
+/// New travel after a drag of `dy` points (down positive).
+pub fn dragged(n: f32, dy: f32, fine: bool) -> f32 {
+    (n - dy / (DRAG_RANGE_PX * if fine { FINE } else { 1.0 })).clamp(0.0, 1.0)
+}
+
+#[derive(Clone, Debug)]
+pub struct Fader {
+    /// Travel 0..1, and where the lit part starts (the zero of a bipolar range).
+    pub value: f32,
+    pub origin: f32,
+    /// Under the track (none: no label row), and what it says while hovered or dragged.
+    pub label: Option<String>,
+    pub readout: String,
+    /// The lit part's colour (the channel's, or the accent).
+    pub color: Color,
+    pub meter: Option<Meter>,
+    /// Small ticks beside the track (0 dB on a volume fader).
+    pub marks: Vec<f32>,
+    pub automated: bool,
+    pub in_lane: bool,
+    /// The label stands for something chosen (a selected pad).
+    pub chosen: bool,
+    /// Drawn receded (a muted channel or pad).
+    pub dim: bool,
+    /// No label: the readout shows above the track while hovered or dragged (room kept for it).
+    pub top_readout: bool,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Fader {
+    pub fn new(value: f32, readout: String) -> Fader {
+        Fader {
+            value,
+            origin: 0.0,
+            label: None,
+            readout,
+            color: theme::ACCENT,
+            meter: None,
+            marks: Vec::new(),
+            automated: false,
+            in_lane: false,
+            chosen: false,
+            dim: false,
+            top_readout: false,
+            width: 44.0,
+            height: 96.0,
+        }
+    }
+
+    fn track(&self) -> (f32, f32) {
+        let bottom = self.height - PAD - if self.label.is_some() { LABEL_H } else { 0.0 };
+        let top = PAD + if self.top_readout { TOP_H } else { 0.0 };
+        (top, bottom.max(top + 1.0))
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    pressed: bool,
+    hovered: bool,
+    last_y: f32,
+    last_press: Option<Instant>,
+    shift: bool,
+}
+
+/// The fader as an element of size `width` × `height`, its input mapped by `on`.
+pub fn view<'a, M: 'a>(f: Fader, on: impl Fn(KnobInput) -> M + 'a) -> Element<'a, M> {
+    let (w, h) = (f.width, f.height);
+    let e: Element<'a, KnobInput> = canvas::Canvas::new(f).width(w).height(h).into();
+    e.map(on)
+}
+
+impl canvas::Program<KnobInput> for Fader {
+    type State = State;
+
+    fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<KnobInput>> {
+        let publish = |input| Some(Action::publish(input).and_capture());
+        let (_, bottom) = self.track();
+        let body = Rectangle { height: bottom + PAD, ..bounds };
+        match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                state.shift = m.shift();
+                None
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if self.label.is_some() && cursor.is_over(Rectangle { y: bounds.y + bottom + PAD, height: bounds.height - bottom - PAD, ..bounds }) =>
+            {
+                publish(KnobInput::Lane)
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if cursor.is_over(body) => {
+                let now = Instant::now();
+                if state.last_press.is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK) {
+                    state.last_press = None;
+                    return publish(KnobInput::Reset);
+                }
+                state.last_press = Some(now);
+                state.pressed = true;
+                state.last_y = cursor.position().map_or(0.0, |p| p.y);
+                publish(KnobInput::Begin)
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) if state.pressed => {
+                let dy = position.y - state.last_y;
+                state.last_y = position.y;
+                if dy == 0.0 {
+                    return None;
+                }
+                publish(KnobInput::Drag { dy, fine: state.shift })
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
+                state.pressed = false;
+                publish(KnobInput::End)
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                let hovered = cursor.is_over(bounds);
+                (hovered != state.hovered).then(|| {
+                    state.hovered = hovered;
+                    Action::request_redraw()
+                })
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(body) => {
+                let d = match *delta {
+                    mouse::ScrollDelta::Lines { y, .. } => y,
+                    mouse::ScrollDelta::Pixels { y, .. } => y / 16.0,
+                };
+                if d.abs() < 0.2 {
+                    return Some(Action::capture());
+                }
+                publish(KnobInput::Step { dir: if d > 0.0 { 1 } else { -1 }, fine: state.shift })
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let hot = state.hovered || state.pressed;
+        let (top, bottom) = self.track();
+        let x = (self.width / 2.0).round() + 0.5;
+        let y_of = |n: f32| bottom - n.clamp(0.0, 1.0) * (bottom - top);
+        let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
+        let fade = |c: Color, a: f32| theme::fade(c, if self.dim { a * 0.45 } else { a });
+        f.stroke(&Path::line(Point::new(x, top), Point::new(x, bottom)), line(1.5, white(if hot { 48 } else { 34 })));
+        for m in &self.marks {
+            let y = y_of(*m).round() + 0.5;
+            f.stroke(&Path::line(Point::new(x - 6.0, y), Point::new(x - 3.5, y)), line(1.0, white(70)));
+        }
+        let (y0, y1) = (y_of(self.origin), y_of(self.value));
+        if (y0 - y1).abs() > 0.5 {
+            f.stroke(&Path::line(Point::new(x, y0), Point::new(x, y1)), line(1.5, fade(self.color, 0.55)));
+        }
+        if let Some(m) = &self.meter
+            && m.live()
+        {
+            // The level lights the track in the channel's colour; a hit flashes it brighter.
+            let ym = y_of(m.level);
+            if m.level > 0.0 {
+                let glow = fade(self.color, 0.14 + 0.2 * m.flash);
+                f.stroke(&Path::line(Point::new(x, bottom), Point::new(x, ym)), line(5.0, glow));
+                let core = Color { a: 1.0, ..mix(self.color, Color::WHITE, 0.45 * m.flash) };
+                f.stroke(&Path::line(Point::new(x, bottom), Point::new(x, ym)), line(2.0, fade(core, 0.95)));
+            }
+            if m.peak > 0.0 {
+                let yp = y_of(m.peak).round() + 0.5;
+                f.stroke(&Path::line(Point::new(x + 3.0, yp), Point::new(x + 7.0, yp)), line(1.0, fade(self.color, 0.9)));
+            }
+        }
+        let r = if state.pressed { 5.0 } else if hot { 4.5 } else { 3.75 };
+        f.fill(&Path::circle(Point::new(x, y1), r + 1.5), theme::BG_TOP);
+        f.fill(&Path::circle(Point::new(x, y1), r), if hot { theme::TEXT } else { fade(theme::TEXT, 0.82) });
+        if self.automated {
+            f.fill(&Path::circle(Point::new(x + 7.0, top + 1.0), 2.0), theme::ACCENT);
+        }
+        if self.top_readout && hot {
+            label(&mut f, &self.readout, Point::new(self.width / 2.0, TOP_H / 2.0 + 1.0), theme::CAPTION - 1.0, theme::TEXT, Alignment::Center);
+        }
+        if let Some(text) = &self.label {
+            let color = if hot {
+                theme::TEXT
+            } else if self.in_lane || self.chosen {
+                theme::ACCENT
+            } else if self.dim {
+                theme::TEXT_FAINT
+            } else {
+                theme::TEXT_DIM
+            };
+            let shown = if hot { self.readout.as_str() } else { text.as_str() };
+            label(&mut f, shown, Point::new(self.width / 2.0, bottom + PAD + LABEL_H / 2.0 - 1.0), theme::CAPTION, color, Alignment::Center);
+        }
+        vec![f.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        if state.pressed {
+            return mouse::Interaction::ResizingVertically;
+        }
+        let (_, bottom) = self.track();
+        match cursor.position_in(bounds) {
+            Some(p) if p.y > bottom + PAD && self.label.is_some() => mouse::Interaction::Pointer,
+            Some(_) => mouse::Interaction::ResizingVertically,
+            None => mouse::Interaction::default(),
+        }
+    }
+}
+
+/// `a` towards `b` by `t`.
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    Color { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DRAG_RANGE_PX, dragged};
+
+    #[test]
+    fn dragging_up_raises_it_and_shift_is_finer() {
+        assert!(dragged(0.5, -10.0, false) > 0.5);
+        assert!(dragged(0.5, 10.0, false) < 0.5);
+        assert!(dragged(0.5, -10.0, true) - 0.5 < (dragged(0.5, -10.0, false) - 0.5) / 5.0);
+        assert_eq!(dragged(0.0, -DRAG_RANGE_PX, false), 1.0, "the whole travel in one sweep");
+        assert_eq!(dragged(0.2, 1000.0, false), 0.0);
+    }
+}

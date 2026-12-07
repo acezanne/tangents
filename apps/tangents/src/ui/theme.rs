@@ -82,6 +82,11 @@ pub const CANVAS_FIFTH: Color = rgba(150, 180, 255, 28);
 pub const CANVAS_HOVER: Color = white(46);
 /// The grid's line width: half a point, one physical pixel on a 2× screen.
 pub const HAIR: f32 = 0.5;
+/// The main channel's colour in the mixer: a cold white.
+pub const MAIN: Color = rgba(214, 222, 255, 230);
+/// A mute's colour (a warm, quiet red-pink) and a solo's (a pale yellow).
+pub const MUTE: Color = Color::from_rgb8(0xff, 0x8a, 0xa8);
+pub const SOLO: Color = Color::from_rgb8(0xf2, 0xe0, 0x8a);
 /// The spectrum's trace: a cold phosphor white (drawn faint, see `spectrum`).
 pub const SPECTRUM: Color = Color::from_rgb8(0xc8, 0xd4, 0xff);
 /// Engine errors.
@@ -301,6 +306,20 @@ pub fn thin_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
             border_width: 0.0,
             border_color: Color::TRANSPARENT,
         },
+    }
+}
+
+/// A tiny text toggle (a mixer strip's mute and solo): a letter, lit in `color` when on.
+pub fn tiny_toggle(on: bool, color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let text = if on { TEXT } else if hot(status) { TEXT_DIM } else { TEXT_FAINT };
+        button::Style {
+            background: Some(Background::Color(if on { fade(color, 0.28) } else if hot(status) { white(14) } else { Color::TRANSPARENT })),
+            text_color: text,
+            border: border(if on { fade(color, 0.7) } else { Color::TRANSPARENT }, 1.0, 3.0),
+            shadow: if on { Shadow { color: fade(color, 0.45), offset: Vector::ZERO, blur_radius: 6.0 } } else { Shadow::default() },
+            snap: true,
+        }
     }
 }
 

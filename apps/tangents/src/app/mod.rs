@@ -17,6 +17,8 @@ mod drums;
 mod edit;
 pub mod keys;
 mod lane;
+mod panel;
+pub mod mixer;
 mod projects;
 mod roll;
 mod shots;
@@ -107,6 +109,8 @@ pub enum Message {
     ToggleSynthPane,
     ToggleDrums,
     Knob(KnobEvent),
+    /// The panel's mixer and inspector.
+    Mix(mixer::MixMsg),
     /// A choice parameter (wave shape) set to an index.
     Choice(&'static str, f32),
     Roll(RollInput),
@@ -127,8 +131,7 @@ pub enum Message {
     ToggleEditor,
     SetCanvasTool(CanvasTool),
     ToggleSnap,
-    /// Make an instrument active (its swatch); add one.
-    SetActive(usize),
+    /// Add an instrument (and make it active).
     AddInstrument,
     /// Return: finishes a curve being placed.
     Enter,
@@ -173,6 +176,12 @@ pub struct Tangents {
     drag: Option<roll::Drag>,
     paint: Option<drums::Paint>,
     knob: Option<KnobTurn>,
+    /// A mixer fader, pan or panel parameter being moved: its undo key and value (travel, or pan).
+    fader: Option<(String, f32)>,
+    /// The xy pad being dragged: its gesture's key and where the puck is (the sends' travel).
+    xy: Option<(String, (f32, f32))>,
+    /// The meters in the mixer's faders.
+    meters: mixer::Meters,
     lane_drag: Option<lane::LaneDrag>,
     /// The synth instrument's automatable parameters, the ones with automation, and the points of
     /// the lane's parameter (read at every revision).
@@ -189,6 +198,8 @@ pub struct Tangents {
     /// A project whose delete button was pressed once.
     delete_armed: Option<String>,
     hosted: Vec<Plugin>,
+    /// The scanned effect plugins (the effect chooser's second part).
+    hosted_fx: Vec<Plugin>,
     /// The engine's own instruments.
     builtin: Vec<Plugin>,
     /// The key held on the gutter, the drum row being previewed.
@@ -268,9 +279,11 @@ impl Tangents {
         let audition = Audition::new(&player);
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
         let hosted = studio.hosted_instruments();
+        let hosted_fx = studio.hosted_effects();
         let builtin = studio.builtin_instruments();
         studio.set_active(projects.meta.active);
-        let view = View { grid: projects.grid(), editor: Editor::parse(&projects.meta.editor), ..View::default() };
+        let tab = crate::model::mix::Channel::parse(&projects.meta.tab, studio.active);
+        let view = View { grid: projects.grid(), editor: Editor::parse(&projects.meta.editor), tab, ..View::default() };
         let canvas = canvas::CanvasState::new(projects.meta.shapes.clone(), studio.canvas_mark(), projects.grid());
         let mut app = Tangents {
             last_rev: studio.engine.revision,
@@ -289,6 +302,9 @@ impl Tangents {
             drag: None,
             paint: None,
             knob: None,
+            fader: None,
+            xy: None,
+            meters: mixer::Meters::default(),
             lane_drag: None,
             lane_params: lane::LaneParams::Unavailable(String::new()),
             automated: Vec::new(),
@@ -298,6 +314,7 @@ impl Tangents {
             tempo_drag: None,
             delete_armed: None,
             hosted,
+            hosted_fx,
             builtin,
             held_key: None,
             held_row: None,
@@ -332,6 +349,7 @@ impl Tangents {
             Message::Lane(input) => self.lane_input(input),
             Message::Scroll(input) => self.scroll_input(input),
             Message::Knob(k) => self.knob(k),
+            Message::Mix(m) => self.mix(m),
             Message::Key(event) => {
                 return match keys::shortcut(&event) {
                     // Keys a text field lets through (tab, cmd d) act only when none has focus.
@@ -357,7 +375,7 @@ impl Tangents {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let upkeep = if self.player.is_playing() || self.shot.is_some() || self.spectrum.live() {
+        let upkeep = if self.player.is_playing() || self.shot.is_some() || self.spectrum.live() || self.meters.live() {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Tick)])
         } else if self.player.any_editor_open()
@@ -512,6 +530,7 @@ impl Tangents {
         self.audition.tick(now);
         self.sync();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);
+        self.meters.tick(&self.player, now);
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

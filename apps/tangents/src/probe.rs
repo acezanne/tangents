@@ -317,10 +317,99 @@ fn smoke_swing() -> Res<String> {
     Ok(format!("shuffle: {} samples per half 16th; {}; bounce differs; reopens", half, out.join(", ")))
 }
 
+/// The energy (sum of squares) of each channel of `s` rendered offline (the bounce's path), over
+/// the project and then `tail` samples past its end: (left, right, past the end).
+fn energy(s: &Studio, tail: i64) -> (f64, f64, f64) {
+    let (start, end) = s.loop_range();
+    let session = s.engine.session();
+    let mut r = soundcraft_mix::RangeRender::new(session, None, soundcraft_time::Range::new(start, end + tail), 512);
+    let (mut l, mut rr, mut after, mut at) = (0.0, 0.0, 0.0, 0i64);
+    while let Some((block, n)) = r.next_block(session) {
+        for i in 0..n {
+            let x = |c: usize| block.get(c).and_then(|ch| ch.get(i)).map_or(0.0, |v| f64::from(*v));
+            let (a, b) = (x(0), x(1));
+            if at + i as i64 >= end - start {
+                after += a * a + b * b;
+            } else {
+                l += a * a;
+                rr += b * b;
+            }
+        }
+        at += n as i64;
+    }
+    (l, rr, after)
+}
+
+/// The mixer through the panel's paths (the studio calls the panel makes): a track's volume, pan
+/// and mute change the bounce; an effect added changes it and removed restores it; the main
+/// output's fader turns everything down; a send to aux 1 with a reverb in it leaves a tail past
+/// the end, and an aux without an effect adds nothing.
+fn smoke_mixer() -> Res<String> {
+    use crate::model::mix::Channel;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-mixer-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let wav = dir.join("mix.wav");
+        // A new project: a bar of kicks on the drums.
+        let mut s = Studio::new()?;
+        let ch = Channel::Drums;
+        let full = s.bounce(&wav)?;
+        s.action("volume", |s, k| s.set_volume(k, ch, -12.0))?;
+        let quieter = s.bounce(&wav)?;
+        check(&format!("the drums' fader at -12 db lowers the bounce by 12 db ({full:.1} -> {quieter:.1} dBFS)"), (full - quieter - 12.0).abs() < 0.6)?;
+        s.undo()?;
+        let (l0, r0, _) = energy(&s, 0);
+        s.action("pan", |s, k| s.set_pan(k, ch, -1.0))?;
+        let (l1, r1, _) = energy(&s, 0);
+        check(&format!("panned hard left, the right channel empties ({r0:.2} -> {r1:.4}), the left keeps sounding ({l1:.2})"), r1 < r0 * 0.01 && l1 > l0 * 0.5)?;
+        s.undo()?;
+        let drums = s.drums;
+        s.action("mute", |s, k| s.set_mute(k, drums, true))?;
+        let muted = s.bounce(&wav)?;
+        check(&format!("the drums muted: a silent bounce ({muted:.1} dBFS)"), muted <= SILENT_DB)?;
+        s.undo()?;
+        s.action("main", |s, k| s.set_volume(k, Channel::Main, -6.0))?;
+        let main = s.bounce(&wav)?;
+        check(&format!("the main fader at -6 db ({full:.1} -> {main:.1} dBFS)"), (full - main - 6.0).abs() < 0.6)?;
+        s.undo()?;
+        let read = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        s.bounce(&wav)?;
+        let dry = read(&wav)?;
+        let slot = s.action("fx", |s, k| s.add_effect(k, ch, "saturator"))?;
+        s.action("drive", |s, k| s.set_fx_param(k, ch, slot, "drive", 30.0).or(Ok(())))?;
+        s.bounce(&wav)?;
+        let wet = read(&wav)?;
+        s.action("fx", |s, k| s.remove_effect(k, ch, slot))?;
+        s.bounce(&wav)?;
+        let back = read(&wav)?;
+        check("an effect on the drums changes the bounce; removed, it is as before", wet != dry && back == dry)?;
+        // Aux 1: a send alone adds nothing (the aux is empty); with a reverb in it, a tail.
+        let tail = i64::from(s.engine.session().sample_rate.as_f64() as i32);
+        let (_, _, before) = energy(&s, tail);
+        s.action("send", |s, k| s.set_send(k, ch, 0, -6.0))?;
+        let (_, _, empty) = energy(&s, tail);
+        check(&format!("a send to an empty aux adds nothing ({before:.4} -> {empty:.4})"), (empty - before).abs() < 1e-6)?;
+        s.action("aux", |s, k| s.set_aux_effect(k, 0, "plate_reverb"))?;
+        let (_, _, verb) = energy(&s, tail);
+        s.bounce(&wav)?;
+        let sent = read(&wav)?;
+        check(&format!("a send to aux 1 with a plate reverb rings past the end ({before:.4} -> {verb:.4}) and changes the bounce"), verb > before * 2.0 + 1e-3 && sent != dry)?;
+        s.action("send", |s, k| s.set_send(k, ch, 0, crate::model::mix::DB_OFF))?;
+        let (_, _, unsent) = energy(&s, tail);
+        check(&format!("the send off: no tail again ({unsent:.4})"), (unsent - before).abs() < 1e-3)?;
+        Ok(format!(
+            "mixer: drums {full:.1} -> {quieter:.1} dBFS at -12 db, pan left empties the right, mute silent, main -6 db {main:.1}, saturator changes and goes, aux 1 reverb tail {before:.3} -> {verb:.3}"
+        ))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
 pub fn smoke() -> ExitCode {
     let steps = smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}")));
     match steps.and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}"))).and_then(|a| smoke_canvas().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_swing().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

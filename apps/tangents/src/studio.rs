@@ -462,7 +462,7 @@ impl Studio {
 
     /// One command of gesture `key`. A first command that changed nothing must not open the
     /// gesture: the next one would then fold into the previous, unrelated undo step.
-    fn merged(&mut self, key: &str, id: &str, params: &Value) -> Res<Value> {
+    pub(crate) fn merged(&mut self, key: &str, id: &str, params: &Value) -> Res<Value> {
         let starting = self.engine.merge_key() != Some(key);
         let before = self.engine.session_arc();
         let r = self.engine.execute_merged(id, params, key).map_err(|err| format!("{id}: {err}"));
@@ -853,11 +853,16 @@ impl Studio {
 
     /// Hosted instrument plugins (VST3 and CLAP), by name.
     pub fn hosted_instruments(&mut self) -> Vec<Plugin> {
+        self.hosted_plugins(true)
+    }
+
+    /// The scanned third-party plugins (VST3, CLAP) that are instruments, or effects.
+    pub fn hosted_plugins(&mut self, instruments: bool) -> Vec<Plugin> {
         let mut out = Vec::new();
         for cmd in ["engine.vst3_plugins", "engine.clap_plugins"] {
             let Ok(list) = run(&mut self.engine, cmd, &json!({})) else { continue };
             for p in list.as_array().into_iter().flatten() {
-                if p["is_instrument"].as_bool() == Some(true)
+                if p["is_instrument"].as_bool() == Some(instruments)
                     && let (Some(id), Some(name)) = (p["id"].as_str(), p["name"].as_str())
                 {
                     out.push(Plugin { id: id.to_string(), name: name.to_string() });

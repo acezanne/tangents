@@ -49,6 +49,12 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
             app.shot_hover = Some((1, crate::model::drums::GutterZone::Name));
         }
         Scene::Typing => app.view.popup = Some(Popup::Projects),
+        Scene::PanelDrums | Scene::PanelMain | Scene::PanelFxMenu | Scene::PanelFx | Scene::PanelXy => panel(app, plan.scene),
+        Scene::PanelMeters | Scene::SoloDim => {
+            shapes(app, Scene::CanvasShapes);
+            app.view.shape_sel.clear();
+            mixed(app, plan.scene);
+        }
         Scene::Spectrum => {
             let rate = app.studio.engine.session().sample_rate.as_f64() as f32;
             app.spectrum.on = true;
@@ -131,6 +137,89 @@ fn edited(app: &mut Tangents, scene: Scene) {
             app.view.shape_sel = vec![3];
         }
     }
+}
+
+/// The panel's tabs and effects on the populated project.
+fn panel(app: &mut Tangents, scene: Scene) {
+    use crate::app::mixer::MixMsg;
+    use crate::model::mix::Channel;
+    let fx = |name: &str| crate::mixer::builtin_effects().into_iter().find(|p| p.name.contains(name)).map(|p| p.id);
+    match scene {
+        Scene::PanelDrums => {
+            for row in [5, 12] {
+                let _ = app.dispatch(Message::ToggleRowMute(row));
+            }
+            let _ = app.dispatch(Message::Mix(MixMsg::Tab(Channel::Drums)));
+            app.view.pad = 1;
+            let r = app.studio.action("pads", |s, k| {
+                for (id, v) in [("sd_tune", 3.0), ("sd_decay", 62.0), ("sd_pan", -20.0), ("hh_level", -9.0), ("oh_level", -12.0), ("cp_level", -4.0)] {
+                    s.set_drum_param(k, id, v)?;
+                }
+                Ok(())
+            });
+            app.report(r);
+        }
+        Scene::PanelXy => {
+            let r = app.studio.action("sends", |s, k| {
+                s.set_send(k, Channel::Inst(0), 0, -14.0)?;
+                s.set_send(k, Channel::Inst(0), 1, -31.0)
+            });
+            app.report(r);
+        }
+        Scene::PanelMain => {
+            let _ = app.dispatch(Message::Mix(MixMsg::Tab(Channel::Main)));
+            let _ = app.dispatch(Message::Mix(MixMsg::SetAux(0, "plate_reverb".into())));
+            let _ = app.dispatch(Message::Mix(MixMsg::SetAux(1, "mod_delay".into())));
+            app.view.aux_open = Some(0);
+            if let Some(id) = fx("limit").or_else(|| fx("comp")) {
+                let _ = app.dispatch(Message::Mix(MixMsg::AddFx(id)));
+            }
+            app.view.fx_open = None;
+        }
+        Scene::PanelFxMenu => {
+            let _ = app.dispatch(Message::Mix(MixMsg::Tab(Channel::Drums)));
+            app.view.popup = Some(Popup::Fx);
+        }
+        _ => {
+            let _ = app.dispatch(Message::Mix(MixMsg::Tab(Channel::Main)));
+            for name in ["eq", "reverb"] {
+                if let Some(id) = fx(name) {
+                    let _ = app.dispatch(Message::Mix(MixMsg::AddFx(id)));
+                }
+            }
+            app.view.fx_open = Some(1);
+            app.view.synth_open = true;
+        }
+    }
+    app.sync();
+}
+
+/// Volumes, pans, meters (fixed readings) on three instruments; for `SoloDim`, the second soloed.
+fn mixed(app: &mut Tangents, scene: Scene) {
+    use crate::app::mixer::MixMsg;
+    use crate::model::mix::Channel;
+    let r = app.studio.action("mix", |s, k| {
+        for (ch, db, pan) in [(Channel::Inst(0), -2.0, -0.3), (Channel::Inst(1), -6.5, 0.4), (Channel::Inst(2), -4.0, 0.0), (Channel::Drums, -1.5, 0.0), (Channel::Main, -3.0, 0.0)] {
+            s.set_volume(k, ch, db)?;
+            if ch != Channel::Main {
+                s.set_pan(k, ch, pan)?;
+            }
+        }
+        Ok(())
+    });
+    app.report(r);
+    if scene == Scene::SoloDim {
+        let _ = app.dispatch(Message::Mix(MixMsg::Solo(Channel::Inst(1))));
+        let _ = app.dispatch(Message::Mix(MixMsg::Tab(Channel::Inst(1))));
+    } else {
+        let tracks: Vec<_> = app.studio.instruments().iter().map(|i| i.track).chain([app.studio.drums]).collect();
+        for (t, (level, peak, flash)) in tracks.into_iter().zip([(-9.0, -5.0, 0.0), (-14.0, -11.0, 0.0), (-7.0, -6.5, 0.9), (-4.0, -1.5, 0.4)]) {
+            app.meters.show(Some(t), level, peak, flash);
+        }
+        app.meters.show(None, -5.0, -2.5, 0.2);
+        app.meters.frozen = true;
+    }
+    app.sync();
 }
 
 /// A cutoff sweep over the two bars and a resonance swell, the lane on the cutoff.
