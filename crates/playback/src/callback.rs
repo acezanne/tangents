@@ -269,6 +269,7 @@ impl AudioState {
             match c {
                 Cmd::Input(r) => self.input = Some(r),
                 Cmd::NoteMutes(m) => self.mix.note_mutes = Some(m),
+                Cmd::Swing(s) => self.mix.swing = Some(s),
                 Cmd::Midi(f) => {
                     self.mix.midi_ports = Some(Arc::clone(f.ports()));
                     self.midi = Some(f);
@@ -310,6 +311,7 @@ impl AudioState {
                         let mut old = std::mem::replace(&mut self.mix, new_engine(s.sample_rate.as_f64() as f32));
                         let _ = self.garbage.send(old.drain_plugins());
                         self.mix.note_mutes = old.note_mutes.take();
+                        self.mix.swing = old.swing.take();
                         self.mix.midi_ports = self.midi.as_ref().map(|f| Arc::clone(f.ports()));
                     }
                     self.mix.adopt(instances);
@@ -659,6 +661,7 @@ impl AudioState {
         self.mix.monitor_only = !self.playing;
         self.mix.recording = self.recording;
         self.mix.render(&self.session, self.pos, n, &mut self.pending);
+        self.shared.scope.write(&self.pending, n);
         self.send_garbage();
         self.pending_len = n;
         self.publish_meters();

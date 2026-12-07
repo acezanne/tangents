@@ -71,6 +71,8 @@ mod meter;
 mod midi;
 // tangents fork: muted pitches per track (drum row mutes).
 mod note_mutes;
+// tangents fork: global swing of clip notes.
+mod swing;
 mod offline;
 mod pan;
 mod routing;
@@ -85,6 +87,7 @@ pub use live_midi::{LiveMidi, MAX_MIDI_PORTS, MAX_OWNERS, MidiPorts, midi_port_b
 pub use meter::StripMeter;
 use midi::sync_sample;
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
+pub use swing::{Swing, swung_tick};
 pub use offline::{
     MAX_RENDER_SAMPLES, RangeRender, fold_down_stereo, render_bus, render_clips, render_range, render_track_pre_fader, source_channels,
 };
@@ -163,6 +166,8 @@ pub struct MixEngine {
     pub metronome: bool,
     /// Pitches whose clip notes are not struck, per track (tangents fork, see `note_mutes`).
     pub note_mutes: Option<Arc<NoteMutes>>,
+    /// Swing of clip notes (tangents fork, see `swing`).
+    pub swing: Option<Arc<Swing>>,
     /// Third-party instances come from [`MixEngine::adopt`] instead of being created in `sync`.
     external: bool,
     /// An offline render: the plugins `sync` creates are told so ([`Plugin::set_offline`]).
@@ -203,6 +208,7 @@ impl MixEngine {
             recording: false,
             metronome: false,
             note_mutes: None,
+            swing: None,
             external: false,
             offline: false,
             adopt: HashMap::new(),
@@ -472,6 +478,7 @@ impl MixEngine {
             monitor_only: self.monitor_only,
             recording: self.recording,
             note_mutes: self.note_mutes.as_deref(),
+            swing: self.swing.as_ref().map_or(0.0, |s| f64::from(s.get())),
         }
     }
 

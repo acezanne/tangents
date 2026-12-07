@@ -126,6 +126,12 @@ impl Tangents {
                 self.tempo_key = None;
                 self.tempo_text = fmt_bpm(bpm);
             }
+            Message::TempoDrag(dy, fine) => self.tempo_drag(dy, fine),
+            Message::TempoDragEnd => self.finish_typing(),
+            Message::SetSwing(v) => {
+                self.studio.set_swing(v);
+                self.projects.set_swing(self.studio.swing());
+            }
             Message::SetGrid(g) => {
                 self.set_grid(g);
                 self.view.popup = None;
@@ -200,6 +206,7 @@ impl Tangents {
 
     /// Ends a typing session in the tempo or name field.
     fn finish_typing(&mut self) {
+        self.tempo_drag = None;
         if self.tempo_key.take().is_some() {
             self.studio.end_gesture();
         }
@@ -229,6 +236,30 @@ impl Tangents {
         };
         let r = self.studio.set_tempo(&key, bpm);
         self.report(r);
+    }
+
+    /// A drag on the tempo: about one bpm per 4 points (a tenth per 2 with shift), up faster.
+    /// The whole drag is one undo step.
+    fn tempo_drag(&mut self, dy: f32, fine: bool) {
+        let start = match self.tempo_drag {
+            Some(v) => v,
+            None => {
+                self.finish_typing();
+                self.tempo_key = Some(self.studio.gesture("tempo"));
+                self.studio.bpm()
+            }
+        };
+        let per_point = if fine { 0.05 } else { 0.25 };
+        let v = (start - f64::from(dy) * per_point).clamp(BPM_MIN, BPM_MAX);
+        self.tempo_drag = Some(v);
+        let bpm = if fine { (v * 10.0).round() / 10.0 } else { v.round() };
+        self.tempo_text = fmt_bpm(bpm);
+        if let Some(key) = self.tempo_key.clone()
+            && (bpm - self.studio.bpm()).abs() > 1e-6
+        {
+            let r = self.studio.set_tempo(&key, bpm);
+            self.report(r);
+        }
     }
 
     fn set_key(&mut self, root: Option<u8>, mode: Option<String>) {
@@ -385,6 +416,7 @@ impl Tangents {
     /// Makes `studio` the open project (the player, window and tools stay).
     fn install(&mut self, mut studio: Studio, projects: Projects) {
         studio.share_note_mutes(self.studio.note_mutes());
+        studio.share_swing(self.studio.swing_arc());
         self.player.stop();
         self.player.close_editors();
         self.pending_states.clear();
@@ -489,5 +521,46 @@ mod tests {
         let b = NoteKey { pitch: 62, start: 0, length: 1 };
         assert_eq!(appeared(&[a], &[a, a, b]), vec![a, b]);
         assert!(appeared(&[a, b], &[b]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tempo_tests {
+    use crate::app::Message;
+    use crate::app::roll::tests_support::app;
+
+    #[test]
+    fn a_drag_on_the_tempo_changes_it_in_one_undo_step() {
+        let mut a = app();
+        assert_eq!(a.studio.bpm(), 120.0);
+        // Up 20 points in small moves: 5 bpm faster.
+        for _ in 0..10 {
+            let _ = a.update(Message::TempoDrag(-2.0, false));
+        }
+        assert_eq!(a.studio.bpm(), 125.0);
+        assert_eq!(a.tempo_text, "125");
+        // Shift: finely, a tenth per two points.
+        let _ = a.update(Message::TempoDrag(4.0, true));
+        assert!((a.studio.bpm() - 124.8).abs() < 1e-9, "{}", a.studio.bpm());
+        let _ = a.update(Message::TempoDragEnd);
+        assert!(a.tempo_drag.is_none() && a.tempo_key.is_none());
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.studio.bpm(), 120.0, "the whole drag is one step");
+        assert!(!a.studio.engine.can_undo());
+        // Held in range.
+        let _ = a.update(Message::TempoDrag(10_000.0, false));
+        let _ = a.update(Message::TempoDragEnd);
+        assert_eq!(a.studio.bpm(), super::BPM_MIN);
+    }
+
+    #[test]
+    fn the_shuffle_is_kept_with_the_project_and_not_an_undo_step() {
+        let mut a = app();
+        let _ = a.update(Message::SetSwing(0.5));
+        assert_eq!(a.studio.swing(), 0.5);
+        assert_eq!(a.projects.meta.swing, 0.5);
+        assert!(!a.studio.engine.can_undo());
+        let _ = a.update(Message::SetSwing(3.0));
+        assert_eq!(a.studio.swing(), 1.0, "clamped");
     }
 }

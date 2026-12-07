@@ -67,6 +67,11 @@ impl RangeRender {
         RangeRender { eng, bus, tmp, start: range.start, done: 0, total: len, latency: 0 }
     }
 
+    /// Plays clip notes with `swing` (tangents fork, see `swing`).
+    pub fn set_swing(&mut self, swing: Option<std::sync::Arc<super::Swing>>) {
+        self.eng.swing = swing;
+    }
+
     /// The engine, for tests that hand it fake hosted plugins.
     #[cfg(test)]
     pub(crate) fn engine(&mut self) -> &mut MixEngine {

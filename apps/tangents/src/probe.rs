@@ -244,9 +244,84 @@ fn smoke_canvas() -> Res<String> {
     Ok(format!("canvas: {} rendered notes in 3 instruments, bounce {peak:.1} dBFS, undo/redo, reopen ok", notes.len()))
 }
 
+/// The first sample of `s` above silence, rendered offline (the bounce's path) with `swing`.
+fn onset(s: &Studio, swing: f32) -> Option<usize> {
+    let (start, end) = s.loop_range();
+    let session = s.engine.session();
+    let mut r = soundcraft_mix::RangeRender::new(session, None, soundcraft_time::Range::new(start, end), 512);
+    r.set_swing(Some(std::sync::Arc::new(soundcraft_mix::Swing::new(swing))));
+    let mut at = 0;
+    while let Some((block, n)) = r.next_block(session) {
+        if let Some(i) = (0..n).find(|i| block.iter().any(|c| c.get(*i).is_some_and(|x| x.abs() > 1e-4))) {
+            return Some(at + i);
+        }
+        at += n;
+    }
+    None
+}
+
+/// The shuffle: a hat and then a synth note on the second 16th sound half a 16th later at full
+/// shuffle (a quarter at half), the notes staying on the grid; a swung bounce differs from a
+/// straight one; the amount survives a save.
+fn smoke_swing() -> Res<String> {
+    let mut s = Studio::new()?;
+    let sixteenth = soundcraft_time::TICKS_PER_QUARTER / 4;
+    s.action("setup", |s, k| {
+        for i in 0..4 {
+            s.set_drum_hit(k, 0, i * 4 * sixteenth, sixteenth, false)?;
+        }
+        s.set_drum_hit(k, 7, sixteenth, sixteenth, true).map(drop)
+    })?;
+    let rate = s.engine.session().sample_rate.as_f64();
+    // Half a 16th at this tempo, in samples.
+    let half = (rate * 60.0 / s.bpm() / 8.0).round() as i64;
+    let mut out = Vec::new();
+    for what in ["hat", "synth note"] {
+        if what == "synth note" {
+            let note = NoteKey { pitch: 60, start: sixteenth, length: sixteenth };
+            s.action("note", |s, k| {
+                s.set_drum_hit(k, 7, sixteenth, sixteenth, false)?;
+                s.add_note(k, &note)
+            })?;
+        }
+        let at = |swing| onset(&s, swing).map_or(-1, |i| i as i64);
+        let (straight, half_way, full) = (at(0.0), at(0.5), at(1.0));
+        check(
+            &format!("{what}: on the second 16th at {straight}, {half_way} at 50 % shuffle, {full} at 100 % ({half} samples later)"),
+            straight > 0 && (full - straight - half).abs() <= 1 && (half_way - straight - half / 2).abs() <= 1,
+        )?;
+        out.push(format!("{what} {straight} -> {full}"));
+    }
+    check("the notes stay on the grid", s.notes().iter().all(|n| n.start % sixteenth == 0))?;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-swing-{}", std::process::id()));
+    let r = (|| -> Res<()> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let (a, b) = (dir.join("straight.wav"), dir.join("swung.wav"));
+        s.bounce(&a)?;
+        s.set_swing(1.0);
+        s.bounce(&b)?;
+        let read = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        let (a, b) = (read(&a)?, read(&b)?);
+        check("a swung bounce differs from a straight one, at the same length", a.len() == b.len() && a != b)?;
+        let store = crate::model::project::Store::new(dir.join("store"));
+        let meta = crate::model::project::ProjectFile::new(crate::model::project::new_id(), crate::model::project::now());
+        let id = meta.id.clone();
+        let mut p = crate::app::Projects::new(Some(store.clone()), meta, s.engine.revision);
+        p.set_swing(s.swing());
+        p.save(&mut s)?;
+        let (o, _) = crate::app::Projects::load(&store, &id)?;
+        check("the shuffle reopens", (o.swing() - 1.0).abs() < 1e-6)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r?;
+    Ok(format!("shuffle: {} samples per half 16th; {}; bounce differs; reopens", half, out.join(", ")))
+}
+
 pub fn smoke() -> ExitCode {
     let steps = smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}")));
-    match steps.and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}"))).and_then(|a| smoke_canvas().map(|b| format!("{a}; {b}"))) {
+    match steps.and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}"))).and_then(|a| smoke_canvas().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_swing().map(|b| format!("{a}; {b}")))
+    {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
             ExitCode::SUCCESS

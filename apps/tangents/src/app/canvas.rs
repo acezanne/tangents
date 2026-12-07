@@ -426,6 +426,9 @@ impl Tangents {
         self.view.editor = e;
         self.projects.set_editor(e);
         if e == Editor::Canvas {
+            // The lane is hidden there: the keys go back to the notes.
+            self.view.focus = Focus::Notes;
+            self.lane_drag = None;
             self.view.canvas_centre = true;
             self.centre_canvas();
         }

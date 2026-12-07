@@ -31,6 +31,8 @@ pub fn loops(range: Range) -> bool {
 pub mod devices;
 pub mod midi;
 pub mod record;
+// tangents fork: the latest samples of the main output.
+pub mod scope;
 
 pub use devices::AudioConfig;
 
@@ -135,6 +137,8 @@ enum Cmd {
     Midi(Arc<midi::MidiFeed>),
     /// Muted pitches per track (tangents fork, see `soundcraft_mix::NoteMutes`).
     NoteMutes(Arc<soundcraft_mix::NoteMutes>),
+    /// Swing of clip notes (tangents fork, see `soundcraft_mix::Swing`).
+    Swing(Arc<soundcraft_mix::Swing>),
     /// Recording on or off. Switching it off carries the number of the pass that ends
     /// (`MidiFeed::end_pass`; 0: nobody waits for it), which the callback acknowledges.
     Recording(bool, u64),
@@ -155,6 +159,8 @@ struct Shared {
     /// Speed × 1000.
     speed: AtomicU32,
     meters: Mutex<MeterSnapshot>,
+    /// The main output's latest samples (tangents fork, see `scope`).
+    scope: Arc<scope::Scope>,
 }
 
 /// What stopped the audio output.
@@ -250,6 +256,7 @@ impl Player {
             playing: AtomicBool::new(false),
             speed: AtomicU32::new(1000),
             meters: Mutex::new(MeterSnapshot::default()),
+            scope: Arc::new(scope::Scope::new()),
         });
         let want = session.sample_rate.hz();
         let want_ch = u16::try_from(main_channels(&session)).unwrap_or(2);
@@ -530,6 +537,18 @@ impl Player {
     /// replaced set is dropped on the audio thread.
     pub fn set_note_mutes(&self, mutes: Arc<soundcraft_mix::NoteMutes>) {
         let _ = self.tx.send(Cmd::NoteMutes(mutes));
+    }
+
+    /// tangents fork: clip notes swing by `swing` (see `soundcraft_mix::Swing`). Shared like
+    /// [`Player::set_note_mutes`]: change it in place and the next block follows.
+    pub fn set_swing(&self, swing: Arc<soundcraft_mix::Swing>) {
+        let _ = self.tx.send(Cmd::Swing(swing));
+    }
+
+    /// tangents fork: the main output's latest samples (see [`scope::Scope`]), at the session's
+    /// rate, written while anything sounds.
+    pub fn scope(&self) -> Arc<scope::Scope> {
+        Arc::clone(&self.shared.scope)
     }
 
     pub fn set_recording(&self, on: bool) {

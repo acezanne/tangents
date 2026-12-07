@@ -5,8 +5,11 @@
 //! the name, the grid, the muted drum rows, the canvas (its shapes and whether the editor shows
 //! it), timestamps, and a summary for the project list.
 //!
-//! Versions: 1 had no canvas; 2 adds `shapes`, `editor` and `active`. Every addition has a
-//! default, so a version 1 file opens with no shapes in the piano roll.
+//! Versions: 1 had no canvas; 2 adds `shapes`, `editor` and `active` (and later `swing`). Every
+//! addition has a default, so a version 1 file opens with no shapes in the piano roll.
+//!
+//! Beside the projects, `prefs.json` keeps the app's own settings (`Prefs`): whether the
+//! spectrum shows.
 
 use crate::model::grid::Grid;
 use crate::model::shapes::Shape;
@@ -16,6 +19,25 @@ use std::path::{Path, PathBuf};
 pub const META_FILE: &str = "tangents.json";
 pub const SESSION_FILE: &str = "session.scraft";
 const LAST_FILE: &str = "last";
+const PREFS_FILE: &str = "prefs.json";
+
+/// The app's settings, the same whichever project is open.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Prefs {
+    /// The spectrum behind the window.
+    #[serde(default = "yes")]
+    pub spectrum: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs { spectrum: true }
+    }
+}
 const VERSION: u32 = 2;
 
 /// The tangents file of a project.
@@ -50,6 +72,9 @@ pub struct ProjectFile {
     /// The active instrument (its place in the list).
     #[serde(default)]
     pub active: usize,
+    /// The shuffle (swing), 0 (straight) to 1: a playing warp, kept out of the session.
+    #[serde(default)]
+    pub swing: f64,
 }
 
 fn roll() -> String {
@@ -73,6 +98,7 @@ impl ProjectFile {
             shapes: Vec::new(),
             editor: roll(),
             active: 0,
+            swing: 0.0,
         }
     }
 
@@ -191,6 +217,18 @@ impl Store {
         self.session_path(&id).is_file().then_some(id)
     }
 
+    /// The app's settings (the defaults when there are none or they cannot be read).
+    pub fn prefs(&self) -> Prefs {
+        std::fs::read_to_string(self.root.join(PREFS_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    pub fn write_prefs(&self, prefs: &Prefs) -> Result<(), String> {
+        std::fs::create_dir_all(&self.root).map_err(|e| io_err(&self.root, e))?;
+        let path = self.root.join(PREFS_FILE);
+        let text = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
+        std::fs::write(&path, text).map_err(|e| io_err(&path, e))
+    }
+
     fn set_last(&self, id: &str) -> Result<(), String> {
         let path = self.root.join(LAST_FILE);
         std::fs::write(&path, id).map_err(|e| io_err(&path, e))
@@ -232,6 +270,15 @@ mod tests {
     fn temp_store() -> Store {
         let dir = std::env::temp_dir().join(format!("tangents-test-{}", new_id()));
         Store::new(dir)
+    }
+
+    #[test]
+    fn prefs_default_to_the_spectrum_on_and_round_trip() {
+        let store = temp_store();
+        assert!(store.prefs().spectrum);
+        store.write_prefs(&super::Prefs { spectrum: false }).unwrap();
+        assert!(!store.prefs().spectrum);
+        let _ = std::fs::remove_dir_all(store.root());
     }
 
     #[test]

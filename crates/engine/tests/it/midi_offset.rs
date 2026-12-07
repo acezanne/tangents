@@ -96,3 +96,32 @@ fn export_midi_keeps_the_notes_of_a_clip_trimmed_at_both_ends_in_place() {
     // The note cut by the start trim is gone; the others keep their place and the last stops at the end.
     assert_eq!(notes, vec![(62, 1000, 960), (64, 2000, 880)]);
 }
+
+#[test]
+fn a_bounce_swings_the_off_beat_sixteenths_when_asked() {
+    // tangents fork: `file.bounce_mix` `swing`. One note on the second 16th (tick 240): 6000
+    // samples in at 120 bpm, half a 16th (3000 samples) later at full swing.
+    let mut e = Engine::default();
+    let r = e.execute("track.new", &json!({"kind": "instrument", "name": "Swing", "instrument": "subtractive_synth"})).unwrap();
+    let track = r["tracks"][0].as_u64().unwrap();
+    let r = e.execute("midi.new_clip", &json!({"track": track, "start": 0, "length": 48_000})).unwrap();
+    let clip = r["clip"].as_u64().unwrap();
+    e.execute("midi.note_add", &json!({"clip": clip, "pitch": 60, "start_ticks": 240, "length_ticks": 240, "velocity": 100})).unwrap();
+    let dir = std::env::temp_dir().join(format!("soundcraft-swing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let onset = |e: &mut Engine, swing: Option<f64>| {
+        let path = dir.join("b.wav");
+        let mut p = json!({"path": path.to_string_lossy(), "start": 0, "end": 24_000, "bit_depth": "32f", "dither": false});
+        if let Some(s) = swing {
+            p["swing"] = json!(s);
+        }
+        e.execute("file.bounce_mix", &p).unwrap();
+        let (_, buf) = craft_audio::decode(&std::fs::read(&path).unwrap(), Some("wav")).unwrap();
+        buf.channels[0].iter().position(|x| x.abs() > 1e-5).unwrap()
+    };
+    let straight = onset(&mut e, None);
+    assert!((6000..6010).contains(&straight), "{straight}");
+    assert_eq!(onset(&mut e, Some(0.0)), straight);
+    assert_eq!(onset(&mut e, Some(1.0)), straight + 3000);
+    let _ = std::fs::remove_dir_all(dir);
+}

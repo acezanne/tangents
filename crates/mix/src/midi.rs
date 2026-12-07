@@ -1,7 +1,7 @@
 use super::clips::Key;
 use super::live_midi::LiveNotes;
 use super::strip::{PluginSlot, Strip};
-use super::{ClipContent, CtrlKind, Range, SampleSource, Samples, Session, SourceAudio, Track};
+use super::{ClipContent, CtrlKind, Range, SampleSource, Samples, Session, SourceAudio, TICKS_PER_QUARTER, Track};
 use std::sync::Arc;
 
 /// The track's MIDI Track Offset (`midi.offset.<id>` in the edit values), in samples. Looked up
@@ -22,6 +22,8 @@ fn midi_offset(s: &Session, t: &Track) -> i64 {
 /// first block after a start or seek), notes already sounding at `pos` are struck at the block
 /// start too, so a chord that began before a seek is heard rather than skipped until the next one.
 ///
+/// With `swing` above 0 (tangents fork, see `swing`), note-ons and offs are played on swung time.
+///
 /// `live` holds the notes played live on the same instrument. Instruments end notes by pitch, so
 /// a clip note-off is not sent while a live key holds that pitch: the key's own release ends it.
 /// A note-off held back that way is told to `live`: when the key goes up earlier in the same
@@ -37,7 +39,7 @@ pub(crate) fn schedule_notes(
     inst: &mut PluginSlot,
     held: &mut Vec<u8>,
     live: &mut LiveNotes,
-    (chase, muted): (bool, u128),
+    (chase, muted, swing): (bool, u128, f64),
 ) {
     let sr = s.sample_rate;
     // MIDI Track Offsets: the track's notes sound `offset` samples later (earlier if negative), so
@@ -68,8 +70,10 @@ pub(crate) fn schedule_notes(
                 rtp("delay", 0.0).clamp(-1e7, 1e7) as i64,
             )
         };
-        // The block in clip ticks, one tick wider on each side so rounding never drops an event.
-        let near = s.tempo.samples_to_ticks(pos, sr).saturating_sub(base).saturating_sub(1)
+        // The block in clip ticks, one tick wider on each side so rounding never drops an event
+        // (and before it as far as swing can delay a note).
+        let early = if swing > 0.0 { TICKS_PER_QUARTER / 8 } else { 0 };
+        let near = s.tempo.samples_to_ticks(pos, sr).saturating_sub(base).saturating_sub(1 + early)
             ..=s.tempo.samples_to_ticks(end, sr).saturating_sub(base).saturating_add(1);
         for n0 in &sequence.notes {
             let mut n = *n0;
@@ -82,8 +86,14 @@ pub(crate) fn schedule_notes(
             if n.start > *near.end() || n.start.saturating_add(n.length) < *near.start() {
                 continue;
             }
-            let on = s.tempo.tick_to_samples(base.saturating_add(n.start), sr);
-            let off = s.tempo.tick_to_samples(base.saturating_add(n.start).saturating_add(n.length), sr).min(clip.end());
+            let on_tick = base.saturating_add(n.start);
+            let off_tick = on_tick.saturating_add(n.length);
+            let (on, off) = if swing > 0.0 {
+                (swung_samples(s, on_tick, swing), swung_samples(s, off_tick, swing))
+            } else {
+                (s.tempo.tick_to_samples(on_tick, sr), s.tempo.tick_to_samples(off_tick, sr))
+            };
+            let off = off.min(clip.end());
             if on >= clip.end() {
                 continue;
             }
@@ -115,6 +125,20 @@ pub(crate) fn schedule_notes(
             }
         }
     }
+}
+
+/// Where timeline tick `tick` sounds with swing `amount`, in samples (between whole ticks by
+/// linear interpolation, so swing does not round to the tick grid).
+fn swung_samples(s: &Session, tick: i64, amount: f64) -> Samples {
+    let t = super::swung_tick(tick as f64, amount);
+    let whole = t.floor();
+    let a = s.tempo.tick_to_samples(whole as i64, s.sample_rate);
+    let frac = t - whole;
+    if frac <= 0.0 {
+        return a;
+    }
+    let b = s.tempo.tick_to_samples(whole as i64 + 1, s.sample_rate);
+    a + ((b - a) as f64 * frac).round() as i64
 }
 
 /// A controller event as a MIDI 1.0 message on channel 1 (where the notes go), with `transpose`

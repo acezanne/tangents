@@ -1,6 +1,6 @@
 //! The toolbar, its controls floating straight on the background: the project (list, new) on the
 //! left, undo / play / redo in the middle, the musical settings (root, mode, time signature,
-//! tempo, grid) and the window controls (fullscreen, settings) on the right. Every control opens its popover in place.
+//! tempo, grid, shuffle) and the window controls (fullscreen, settings) on the right. Every control opens its popover in place.
 
 use crate::app::Message;
 use crate::model::grid::{GRIDS, Grid};
@@ -10,7 +10,8 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption, item};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, TEXT_SM};
-use iced::widget::{Row, button, column, container, mouse_area, row, space, text, text_input};
+use crate::ui::drag_value::drag_value;
+use iced::widget::{Row, button, column, container, mouse_area, row, slider, space, text, text_input};
 use iced::{Alignment, Element, Length, mouse};
 
 /// Id of the tempo field.
@@ -28,6 +29,8 @@ pub struct Toolbar<'a> {
     pub meter: (u32, u32),
     pub tempo_text: &'a str,
     pub grid: Grid,
+    /// The shuffle, 0 to 1.
+    pub swing: f32,
     pub fullscreen: bool,
     /// The projects and settings panels (built by the app).
     pub projects: Option<Element<'a, Message>>,
@@ -84,7 +87,8 @@ impl<'a> Toolbar<'a> {
         .style(theme::trigger(open))
         .on_press(Message::Toggle(Popup::Projects));
         let projects = anchored(name, self.projects.take(), Align::Start, Message::Dismiss);
-        row![projects, menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false)]
+        // Clear of the macOS traffic lights, which share the row.
+        row![space().width((theme::TRAFFIC_LIGHTS_W - theme::ITEM_GAP / 2.0).max(0.0)), projects, menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false)]
             .spacing(theme::ITEM_GAP / 2.0)
             .align_y(Alignment::Center)
             .into()
@@ -118,7 +122,9 @@ impl<'a> Toolbar<'a> {
             .width(54)
             .padding([5, 8])
             .style(theme::field);
-        let tempo = mouse_area(row![tempo_field, caption("bpm")].spacing(6).align_y(Alignment::Center))
+        // Drag up or down on the tempo to change it (shift: finely); a click types.
+        let tempo_drag = drag_value(row![tempo_field, caption("bpm")].spacing(6).align_y(Alignment::Center), Message::TempoDrag, Message::TempoDragEnd);
+        let tempo = mouse_area(tempo_drag)
             .on_scroll(|d| {
                 let y = match d {
                     mouse::ScrollDelta::Lines { y, .. } => y,
@@ -133,6 +139,13 @@ impl<'a> Toolbar<'a> {
             Align::End,
             Message::Dismiss,
         );
+        let shuffle = row![
+            caption("shuffle"),
+            slider(0.0..=1.0, self.swing, Message::SetSwing).step(0.01_f32).width(64).style(theme::thin_slider),
+            container(text(format!("{:.0}%", self.swing * 100.0)).size(TEXT_SM).color(theme::TEXT_DIM)).width(32),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
         let full = menu::icon_button(if self.fullscreen { Icon::Shrink } else { Icon::Expand }, 16.0, Some(Message::Fullscreen), false);
         let gear = anchored(
             menu::icon_button(Icon::Gear, 17.0, Some(Message::Toggle(Popup::Settings)), self.open(Popup::Settings)),
@@ -142,7 +155,7 @@ impl<'a> Toolbar<'a> {
         );
         // Groups (key, metre and tempo, grid, window) set apart by a hairline with room around it.
         let group = |items: Vec<Element<'a, Message>>| Row::from_vec(items).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
-        row![group(vec![root.into(), mode.into()]), sep(), group(vec![sig.into(), tempo.into()]), sep(), grid, sep(), group(vec![full, gear.into()])]
+        row![group(vec![root.into(), mode.into()]), sep(), group(vec![sig.into(), tempo.into()]), sep(), group(vec![grid.into(), shuffle.into()]), sep(), group(vec![full, gear.into()])]
             .spacing(theme::GROUP_GAP / 2.0 + 2.0)
             .align_y(Alignment::Center)
             .into()

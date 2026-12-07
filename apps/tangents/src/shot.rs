@@ -57,6 +57,9 @@ pub enum Scene {
     CanvasBox,
     /// Shape editing: shapes rotated, skewed and mirrored, the rotated one selected.
     CanvasTransformed,
+    /// The populated project with the spectrum showing a test signal (bass, a chord of saws, a
+    /// little noise) and some shuffle.
+    Spectrum,
 }
 
 impl Scene {
@@ -79,6 +82,7 @@ impl Scene {
             "canvas-anchors" => Scene::CanvasAnchors,
             "canvas-box" => Scene::CanvasBox,
             "canvas-transformed" => Scene::CanvasTransformed,
+            "spectrum" => Scene::Spectrum,
             _ => return None,
         })
     }

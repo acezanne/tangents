@@ -61,6 +61,7 @@ impl Projects {
         let mut studio = Studio::open(&store.session_path(id))?;
         studio.set_row_mutes(drums::mutes_from_names(&meta.muted_rows));
         studio.set_active(meta.active);
+        studio.set_swing(meta.swing as f32);
         let want = super::canvas::render_for(&studio, &meta.shapes, meta.grid());
         if want != studio.rendered() {
             studio.action("repair", |s, k| s.replace_rendered(k, &want))?;
@@ -80,6 +81,15 @@ impl Projects {
     pub fn set_editor(&mut self, e: crate::state::Editor) {
         if self.meta.editor != e.name() {
             self.meta.editor = e.name().to_string();
+            self.meta_dirty = true;
+        }
+    }
+
+    /// The shuffle amount changed (saved in the tangents file; not an undo step).
+    pub fn set_swing(&mut self, amount: f32) {
+        let a = f64::from(amount);
+        if (self.meta.swing - a).abs() > 1e-6 {
+            self.meta.swing = a;
             self.meta_dirty = true;
         }
     }
@@ -151,6 +161,7 @@ impl Projects {
         m.drum_instrument = studio.instrument(studio.drums).unwrap_or_default();
         m.muted_rows = drums::names_of(&studio.row_mutes());
         m.active = studio.active;
+        m.swing = f64::from(studio.swing());
         store.write(m)?;
         self.saved_rev = studio.engine.revision;
         self.changed_at = None;
@@ -179,6 +190,8 @@ mod tests {
         p.rename("night drive");
         studio.toggle_row_mute(7);
         p.note_row_mutes(&studio);
+        studio.set_swing(0.25);
+        p.set_swing(studio.swing());
         let n = NoteKey { pitch: 63, start: 240, length: 480 };
         studio.action("add", |s, k| s.add_note(k, &n)).unwrap();
         let t0 = Instant::now();
@@ -195,6 +208,7 @@ mod tests {
         assert_eq!(again.notes(), vec![n]);
         assert!(again.row_mutes()[7] && again.row_mutes().iter().filter(|m| **m).count() == 1, "the muted row stays muted");
         assert_ne!(again.muted_pitches(), 0, "and reaches the pitch filter");
+        assert_eq!((p2.meta.swing, again.swing()), (0.25, 0.25), "the shuffle comes back");
         let _ = std::fs::remove_dir_all(root);
     }
 

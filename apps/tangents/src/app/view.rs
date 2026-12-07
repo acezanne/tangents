@@ -42,10 +42,15 @@ impl Tangents {
         let toolbar = self.toolbar();
         let block = self.view.block(self.studio.total_ticks());
         // Headers span the gutter and grid; the canvases also the tail after them (bar buttons).
-        let top = if self.view.editor == Editor::Canvas { self.canvas_editor() } else { self.roll() };
-        let mut editors = column![top, self.headed(self.lane_header(), block.unit())].width(block.width()).height(Length::Fill);
-        if self.view.lane_open {
-            editors = editors.push(self.lane());
+        // The automation lane belongs to the piano roll: the canvas takes its height.
+        let canvas = self.view.editor == Editor::Canvas;
+        let top = if canvas { self.canvas_editor() } else { self.roll() };
+        let mut editors = column![top].width(block.width()).height(Length::Fill);
+        if !canvas {
+            editors = editors.push(self.headed(self.lane_header(), block.unit()));
+            if self.view.lane_open {
+                editors = editors.push(self.lane());
+            }
         }
         let editors = editors.push(self.headed(self.drum_header(), block.unit())).push(self.drum_grid());
         let left = if self.view.avail_w > 0.0 { block.left } else { 0.0 };
@@ -53,11 +58,17 @@ impl Tangents {
         let editors = column![placed, self.scrollbar(), space().height(theme::BOTTOM_SPACE - theme::OUTER - theme::SCROLLBAR_H)];
         // The rail and pane float over space: an outer margin, even gaps between them.
         let main = row![self.rail(), editors, self.pane()].spacing(theme::GAP).height(Length::Fill);
-        let content = column![toolbar, main].spacing(theme::GAP).padding(Padding { top: theme::OUTER - theme::TITLE_OVERLAP, ..Padding::new(theme::OUTER) });
-        // The title strip: the window's own title bar is transparent and our space runs under it
-        // (macOS); the strip keeps the toolbar clear of the traffic lights and drags the window.
-        let strip = iced::widget::mouse_area(space().width(Length::Fill).height(theme::TITLE_H)).on_press(Message::DragWindow);
-        let mut layers = stack![Backdrop, column![strip, content]];
+        let content = column![toolbar, main].spacing(theme::GAP).padding(Padding { top: theme::TOOLBAR_TOP, ..Padding::new(theme::OUTER) });
+        // The window's own title bar is transparent, its title hidden, and the toolbar sits in it
+        // (macOS). Under the content, the whole toolbar band drags the window: a press where no
+        // control is falls through to it (`stack` hands on what the layer above ignores).
+        let strip = iced::widget::mouse_area(space().width(Length::Fill).height(theme::TOOLBAR_TOP + theme::TOOLBAR_H)).on_press(Message::DragWindow);
+        // The spectrum over the backdrop, under everything else; its switch in the bottom-left
+        // corner (in the space under the rail).
+        let levels: &[f32] = if self.spectrum.on { self.spectrum.analyzer.levels() } else { &[] };
+        let switch = menu::icon_button(Icon::Spectrum, 15.0, Some(Message::ToggleSpectrum), self.spectrum.on);
+        let corner = container(switch).align_left(Length::Fill).align_bottom(Length::Fill).padding(Padding { left: theme::OUTER + 6.0, bottom: theme::OUTER, ..Padding::ZERO });
+        let mut layers = stack![Backdrop, crate::ui::spectrum::trace(levels), strip, content, corner];
         if let Some((s, _)) = &self.status {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
@@ -88,6 +99,7 @@ impl Tangents {
             meter: self.studio.meter(),
             tempo_text: &self.tempo_text,
             grid: self.view.grid,
+            swing: self.studio.swing(),
             fullscreen: self.fullscreen,
             projects: (self.view.popup == Some(Popup::Projects)).then(|| self.projects_panel()),
             settings: (self.view.popup == Some(Popup::Settings)).then(|| self.settings_panel()),

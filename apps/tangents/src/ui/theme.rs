@@ -6,7 +6,7 @@
 //! fine luminous graph paper only where the arrangement is. Colours, sizes, spacing and fonts come from here only, so the look can
 //! be tuned in one place.
 
-use iced::widget::{button, container, scrollable, text_input};
+use iced::widget::{button, container, scrollable, slider, text_input};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, font, theme};
 
 // ---- colours -------------------------------------------------------------------------------
@@ -82,6 +82,8 @@ pub const CANVAS_FIFTH: Color = rgba(150, 180, 255, 28);
 pub const CANVAS_HOVER: Color = white(46);
 /// The grid's line width: half a point, one physical pixel on a 2× screen.
 pub const HAIR: f32 = 0.5;
+/// The spectrum's trace: a cold phosphor white (drawn faint, see `spectrum`).
+pub const SPECTRUM: Color = Color::from_rgb8(0xc8, 0xd4, 0xff);
 /// Engine errors.
 pub const ERROR: Color = Color::from_rgb8(0xff, 0xb4, 0xd2);
 
@@ -110,10 +112,12 @@ pub const RADIUS_PANEL: f32 = 16.0;
 
 /// Space around the whole window content.
 pub const OUTER: f32 = 18.0;
-/// The title strip over the toolbar, where the (transparent) macOS title bar with its traffic
-/// lights and title sits; none elsewhere. The toolbar tucks this much of its top margin into it.
-pub const TITLE_H: f32 = if cfg!(target_os = "macos") { 28.0 } else { 0.0 };
-pub const TITLE_OVERLAP: f32 = if cfg!(target_os = "macos") { 12.0 } else { 0.0 };
+/// The toolbar row's top: its tallest control (the play button) then starts `OUTER` from the
+/// window's top, as the rail does from its left. On macOS the row sits in the (transparent) title
+/// bar, beside the traffic lights.
+pub const TOOLBAR_TOP: f32 = OUTER - (TOOLBAR_H - 42.0) / 2.0;
+/// Room kept left of the toolbar for the macOS traffic lights (none elsewhere).
+pub const TRAFFIC_LIGHTS_W: f32 = if cfg!(target_os = "macos") { 62.0 } else { 0.0 };
 /// Space between the panels.
 pub const GAP: f32 = 12.0;
 /// Space inside a panel (synth pane).
@@ -279,6 +283,24 @@ pub fn segment(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
             s.shadow = Shadow { color: fade(ACCENT, 0.5), offset: Vector::ZERO, blur_radius: 8.0 };
         }
         s
+    }
+}
+
+/// A thin slider: a hairline rail lit up to the value, a small round handle.
+pub fn thin_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
+    let hot = !matches!(status, slider::Status::Active);
+    slider::Style {
+        rail: slider::Rail {
+            backgrounds: (Background::Color(fade(ACCENT, if hot { 0.9 } else { 0.7 })), Background::Color(LINE_STRONG)),
+            width: 2.0,
+            border: border(Color::TRANSPARENT, 0.0, 1.0),
+        },
+        handle: slider::Handle {
+            shape: slider::HandleShape::Circle { radius: if hot { 5.0 } else { 4.0 } },
+            background: Background::Color(if hot { TEXT } else { TEXT_DIM }),
+            border_width: 0.0,
+            border_color: Color::TRANSPARENT,
+        },
     }
 }
 

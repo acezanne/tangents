@@ -3,6 +3,7 @@
 
 pub mod backdrop;
 pub mod canvas;
+pub mod drag_value;
 pub mod drum_header;
 pub mod drums;
 pub mod icons;
@@ -13,6 +14,7 @@ pub mod menu;
 pub mod piano_roll;
 pub mod popover;
 pub mod scrollbar;
+pub mod spectrum;
 pub mod synth_pane;
 pub mod theme;
 pub mod timeline;

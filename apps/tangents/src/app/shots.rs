@@ -49,6 +49,12 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
             app.shot_hover = Some((1, crate::model::drums::GutterZone::Name));
         }
         Scene::Typing => app.view.popup = Some(Popup::Projects),
+        Scene::Spectrum => {
+            let rate = app.studio.engine.session().sample_rate.as_f64() as f32;
+            app.spectrum.on = true;
+            app.spectrum.show(&crate::ui::spectrum::demo_signal(rate, crate::ui::spectrum::FFT_N), rate);
+            let _ = app.dispatch(Message::SetSwing(0.54));
+        }
         Scene::Automation | Scene::AutomationCollapsed => automate(app, plan.scene == Scene::AutomationCollapsed),
         Scene::CanvasShapes | Scene::CanvasPlaying | Scene::RollGhosts => shapes(app, plan.scene),
         Scene::CanvasAnchors | Scene::CanvasBox | Scene::CanvasTransformed => {

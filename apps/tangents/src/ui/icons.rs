@@ -45,6 +45,8 @@ pub enum Icon {
     MirrorPitch,
     /// Duplicate: two overlapping frames.
     Duplicate,
+    /// The spectrum behind the window: a peaked trace over a baseline.
+    Spectrum,
 }
 
 #[derive(Clone, Copy)]
@@ -233,6 +235,10 @@ fn shape(icon: Icon) -> (Path, bool) {
             b.rounded_rectangle(p(4.5, 8.5), Size::new(11.0, 11.0), 2.0.into());
             // The copy behind shows only its top and right edges.
             poly(b, &[(8.5, 6.5), (8.5, 4.5), (19.5, 4.5), (19.5, 15.5), (17.5, 15.5)]);
+        }
+        Icon::Spectrum => {
+            poly(b, &[(3.5, 16.0), (8.0, 9.0), (11.5, 13.5), (15.0, 7.0), (20.5, 16.0)]);
+            poly(b, &[(3.5, 19.5), (20.5, 19.5)]);
         }
         Icon::Magnet => {
             poly(b, &[(6.0, 5.0), (6.0, 12.0)]);

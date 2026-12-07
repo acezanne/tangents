@@ -338,6 +338,8 @@ pub struct Bounce {
     /// The file has an integer bit depth, so the encoder clips to full scale (a float file keeps its headroom).
     integer: bool,
     enc: Option<craft_audio::FileEncoder<Out>>,
+    /// Swing of clip notes (tangents fork, see `soundcraft_mix::Swing`).
+    swing: Option<Arc<soundcraft_mix::Swing>>,
 }
 
 /// The Broadcast Wave stamp of timeline position `at`: the session's timecode start plus `at`, in
@@ -412,7 +414,17 @@ impl Bounce {
             meter,
             enc: Some(enc),
             integer: opts.bit_depth != craft_audio::BitDepth::Float32,
+            swing: None,
         })
+    }
+
+    /// tangents fork: the bounce plays clip notes with swing `amount` (0 to 1, see
+    /// `soundcraft_mix::Swing`), as playback does.
+    pub fn with_swing(mut self, amount: f64) -> Bounce {
+        let swing = (amount > 0.0).then(|| Arc::new(soundcraft_mix::Swing::new(amount as f32)));
+        self.render.set_swing(swing.clone());
+        self.swing = swing;
+        self
     }
 
     pub fn path(&self) -> &Path {
@@ -468,6 +480,7 @@ impl Bounce {
                     self.done = 0;
                     self.measuring = false;
                     self.render = soundcraft_mix::RangeRender::new(&self.session, self.bus, self.range, 1024);
+                    self.render.set_swing(self.swing.clone());
                 }
                 None => return self.finish().map(Some),
             }

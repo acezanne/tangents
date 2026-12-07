@@ -81,6 +81,7 @@ impl Tangents {
                 } else {
                     self.view.shape_sel.push(i);
                     self.view.shape_sel.sort_unstable();
+                    self.follow_shapes(&[i]);
                 }
                 self.view.anchor_sel = None;
             }
@@ -88,6 +89,8 @@ impl Tangents {
                 if !sel.contains(&i) {
                     self.view.shape_sel = vec![i];
                 }
+                // The shape clicked last decides the active instrument.
+                self.follow_shapes(&[i]);
                 self.view.anchor_sel = None;
                 let all = self.view.shape_sel.clone();
                 self.begin_edit(Grip::Move { grab: i }, &all, at, "move-shape");
@@ -216,7 +219,21 @@ impl Tangents {
             }
         }
         sel.sort_unstable();
+        // The marquee changes the active instrument only when everything in it shares one.
+        if sel != self.view.shape_sel {
+            self.follow_shapes(&sel);
+        }
         self.view.shape_sel = sel;
+    }
+
+    /// Makes the instrument of `shapes` the active one (swatch, synth pane), when they all have
+    /// the same one.
+    fn follow_shapes(&mut self, shapes: &[usize]) {
+        let mut insts = shapes.iter().filter_map(|i| self.canvas.shapes.get(*i)).map(|s| s.inst);
+        let Some(first) = insts.next() else { return };
+        if insts.all(|i| i == first) && first != self.studio.active && first < self.studio.instruments().len() {
+            self.set_active(first);
+        }
     }
 
     /// Selected shapes, in range.
@@ -454,6 +471,30 @@ mod tests {
         let _ = a.update(Message::Escape);
         assert!(a.view.shape_sel.is_empty());
         assert!(!a.studio.engine.can_undo(), "selecting is not an edit");
+    }
+
+    #[test]
+    fn selecting_shapes_makes_their_instrument_the_active_one() {
+        let mut a = canvas_app(vec![]);
+        let _ = a.update(Message::AddInstrument);
+        let _ = a.update(Message::AddInstrument);
+        let on = |inst, a0: (f64, f64), b0: (f64, f64)| Shape { inst, ..line(a0, b0) };
+        a.edit_shapes("setup", vec![on(1, (0.0, 0.0), (1.0, 0.0)), on(2, (0.0, 4.0), (1.0, 4.0)), on(2, (2.0, 8.0), (3.0, 8.0))]);
+        let _ = a.update(Message::SetActive(0));
+        let p0 = at(&a, 0.5, 0.0);
+        click(&mut a, p0, Mods::default());
+        assert_eq!(a.studio.active, 1, "a click: the shape's instrument");
+        let p1 = at(&a, 0.5, 4.0);
+        click(&mut a, p1, shift());
+        assert_eq!((a.view.shape_sel.clone(), a.studio.active), (vec![0, 1], 2), "the shape clicked last decides");
+        // A marquee over shapes of two instruments leaves the active one alone; over one, takes it.
+        let _ = a.update(Message::SetActive(0));
+        let (m0, m1) = (at(&a, 0.3, 5.0), at(&a, 0.6, -1.0));
+        drag(&mut a, &[m0, Point::new(m0.x + 10.0, m0.y + 10.0), m1], Mods::default());
+        assert_eq!((a.view.shape_sel.clone(), a.studio.active), (vec![0, 1], 0));
+        let (m0, m1) = (at(&a, 0.3, 9.0), at(&a, 2.6, 3.0));
+        drag(&mut a, &[m0, Point::new(m0.x + 10.0, m0.y + 10.0), m1], Mods::default());
+        assert_eq!((a.view.shape_sel.clone(), a.studio.active), (vec![1, 2], 2));
     }
 
     #[test]

@@ -20,6 +20,7 @@ mod lane;
 mod projects;
 mod roll;
 mod shots;
+mod spectrum;
 mod view;
 
 pub use lane::lane_params;
@@ -89,6 +90,11 @@ pub enum Message {
     TempoDone,
     /// Wheel over the tempo: +1 / -1 bpm.
     TempoStep(f64),
+    /// A drag on the tempo: points moved (down positive), and whether finely (shift).
+    TempoDrag(f32, bool),
+    TempoDragEnd,
+    /// The shuffle amount, 0 to 1 (saved with the project; not an undo step).
+    SetSwing(f32),
     SetGrid(crate::model::grid::Grid),
     Fullscreen,
     SetInstrument(Part, String),
@@ -134,6 +140,8 @@ pub enum Message {
     Tick(Instant),
     /// A press on the title strip: move the window.
     DragWindow,
+    /// The spectrum behind the window on or off (kept app-wide).
+    ToggleSpectrum,
     /// The window's close button: editors and a last save go first.
     CloseRequested,
     Screenshot(window::Screenshot),
@@ -175,6 +183,8 @@ pub struct Tangents {
     /// The tempo field's text and its typing's undo key.
     tempo_text: String,
     tempo_key: Option<String>,
+    /// The unrounded tempo of a drag on the tempo field (its undo key is `tempo_key`).
+    tempo_drag: Option<f64>,
     name_text: String,
     /// A project whose delete button was pressed once.
     delete_armed: Option<String>,
@@ -195,6 +205,8 @@ pub struct Tangents {
     theme: Theme,
     fullscreen: bool,
     shot: Option<Shot>,
+    /// The spectrum of the main output behind the window.
+    spectrum: spectrum::Spectrum,
     /// Stays true while every `update` so far ran on the thread named "main".
     on_main_thread: bool,
 }
@@ -226,10 +238,11 @@ pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
             min_size: Some(Size::new(900.0, 560.0)),
             // Editors are closed and the project saved before the window goes.
             exit_on_close_request: false,
-            // No grey title bar: deep space runs under the traffic lights and the title (light
-            // text: the dark theme gives the window a dark appearance). See `theme::TITLE_H`.
+            // No grey title bar: deep space runs under the traffic lights, and the toolbar sits
+            // beside them (`theme::TOOLBAR_TOP`). The title is hidden: it would sit on the
+            // transport, and the toolbar shows the project's name.
             #[cfg(target_os = "macos")]
-            platform_specific: window::settings::PlatformSpecific { title_hidden: false, titlebar_transparent: true, fullsize_content_view: true },
+            platform_specific: window::settings::PlatformSpecific { title_hidden: true, titlebar_transparent: true, fullsize_content_view: true },
             ..window::Settings::default()
         })
         .run()
@@ -250,7 +263,10 @@ impl Tangents {
         let player = Player::new(studio.engine.session_arc());
         // The drum row mutes: one shared pitch filter for the app's life (see `Studio`).
         player.set_note_mutes(studio.note_mutes());
+        // The shuffle: one shared amount too.
+        player.set_swing(studio.swing_arc());
         let audition = Audition::new(&player);
+        let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
         let hosted = studio.hosted_instruments();
         let builtin = studio.builtin_instruments();
         studio.set_active(projects.meta.active);
@@ -279,6 +295,7 @@ impl Tangents {
             lane_points: Vec::new(),
             lane_caches: crate::ui::lane::Caches::default(),
             tempo_key: None,
+            tempo_drag: None,
             delete_armed: None,
             hosted,
             builtin,
@@ -292,6 +309,7 @@ impl Tangents {
             theme: theme::theme(),
             fullscreen: false,
             shot: None,
+            spectrum,
             on_main_thread: true,
         };
         app.canvas.rendered = app.studio.rendered();
@@ -332,13 +350,14 @@ impl Tangents {
             }
             Message::Screenshot(s) => return shots::taken(self, &s),
             Message::DragWindow => return window::latest().and_then(window::drag),
+            Message::ToggleSpectrum => self.toggle_spectrum(),
             other => return self.edit(other),
         }
         Task::none()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let upkeep = if self.player.is_playing() || self.shot.is_some() {
+        let upkeep = if self.player.is_playing() || self.shot.is_some() || self.spectrum.live() {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Tick)])
         } else if self.player.any_editor_open()
@@ -492,6 +511,7 @@ impl Tangents {
         self.poll_editor();
         self.audition.tick(now);
         self.sync();
+        self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

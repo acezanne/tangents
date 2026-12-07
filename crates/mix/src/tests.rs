@@ -2516,3 +2516,93 @@ fn a_clip_volume_moved_earlier_by_the_track_delay_counts_as_set_when_a_device_go
     render_block(&mut eng, &s, 1024);
     assert_eq!(std::mem::take(&mut *heard.lock().unwrap()), vec![(0, [0xB0, 121, 0]), (0, [0xB0, 7, 80])], "the clip's volume, not the default");
 }
+
+/// Notes as they reach the instrument: (sample, pitch, on), counting the samples it has
+/// processed (tangents fork: swing tests).
+struct Timed {
+    inner: Box<dyn Plugin>,
+    elapsed: usize,
+    heard: Arc<std::sync::Mutex<Vec<(usize, u8, bool)>>>,
+}
+
+impl Plugin for Timed {
+    fn info(&self) -> &'static soundcraft_dsp::PluginInfo {
+        self.inner.info()
+    }
+    fn prepare(&mut self, sr: f32, mb: usize, ch: usize) {
+        self.inner.prepare(sr, mb, ch);
+    }
+    fn reset(&mut self) {
+        self.inner.reset();
+    }
+    fn set_param(&mut self, id: &str, v: f32) -> bool {
+        self.inner.set_param(id, v)
+    }
+    fn param(&self, id: &str) -> Option<f32> {
+        self.inner.param(id)
+    }
+    fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
+        self.inner.process(io, frames);
+        self.elapsed += frames;
+    }
+    fn note_on(&mut self, offset: usize, note: u8, _velocity: u8) {
+        self.heard.lock().unwrap().push((self.elapsed + offset, note, true));
+    }
+    fn note_off(&mut self, offset: usize, note: u8) {
+        self.heard.lock().unwrap().push((self.elapsed + offset, note, false));
+    }
+}
+
+#[test]
+fn swing_delays_the_off_beat_sixteenths_live_and_offline_alike() {
+    // tangents fork: `Swing`. Four 16ths, 120 bpm at 48 kHz: a tick is 25 samples.
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+    s.track_mut(t).unwrap().instrument = Some(Insert::new("clap:test.timed"));
+    let mut seq = soundcraft_midi::Sequence::default();
+    for (i, pitch) in [60u8, 62, 64, 65].into_iter().enumerate() {
+        seq.notes.push(soundcraft_midi::Note { pitch, velocity: 100, release_velocity: 64, channel: 0, start: 240 * i as i64, length: 240 });
+    }
+    let cid = s.new_clip_id();
+    s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::midi(cid, "m", 0, 48_000 * 2, seq));
+    let n = 36_000;
+    let timed = || {
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let plugin = Timed { inner: soundcraft_dsp::create("gain").unwrap(), elapsed: 0, heard: Arc::clone(&heard) };
+        (PreparedInstance { track: t, slot: INSTRUMENT_SLOT, id: "clap:test.timed".into(), ch: 2, plugin: Box::new(plugin) }, heard)
+    };
+    let live = |amount: f32| {
+        let (inst, heard) = timed();
+        let mut eng = MixEngine::new(48_000.0, 512);
+        eng.set_external_instances(true);
+        eng.swing = Some(Arc::new(Swing::new(amount)));
+        eng.adopt(vec![inst]);
+        let mut pos = 0;
+        while pos < n {
+            render_block(&mut eng, &s, pos as i64);
+            pos += 512;
+        }
+        heard.lock().unwrap().clone()
+    };
+    let ons = |h: &[(usize, u8, bool)]| h.iter().filter(|e| e.2).map(|e| e.0).collect::<Vec<_>>();
+    assert_eq!(ons(&live(0.0)), vec![0, 6000, 12_000, 18_000], "straight");
+    let full = live(1.0);
+    assert_eq!(ons(&full), vec![0, 9000, 12_000, 21_000], "the off-beat 16ths half a 16th (3000 samples) late");
+    // Each note ends before the next begins: nothing overlaps or comes out of order.
+    let mut last_on = 0;
+    for p in [60u8, 62, 64, 65] {
+        let on = full.iter().find(|e| e.1 == p && e.2).unwrap().0;
+        let off = full.iter().find(|e| e.1 == p && !e.2).unwrap().0;
+        assert!(last_on <= on && on < off, "{p}: {on}..{off}");
+        last_on = on;
+    }
+    assert_eq!(ons(&live(0.5)), vec![0, 7500, 12_000, 19_500]);
+    // Offline (a bounce) plays the same.
+    let (inst, heard) = timed();
+    let mut r = RangeRender::new(&s, None, Range::new(0, n as i64), 512);
+    r.engine().set_external_instances(true);
+    r.engine().adopt(vec![inst]);
+    r.set_swing(Some(Arc::new(Swing::new(1.0))));
+    while r.next_block(&s).is_some() {}
+    assert_eq!(*heard.lock().unwrap(), full, "offline as live");
+}

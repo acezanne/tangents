@@ -36,7 +36,7 @@ use crate::model::scales;
 use serde_json::{Value, json};
 use soundcraft_engine::Engine;
 use soundcraft_engine::model::{ClipContent, ClipId, TrackId, b64};
-use soundcraft_mix::NoteMutes;
+use soundcraft_mix::{NoteMutes, Swing};
 use std::sync::Arc;
 
 /// The built-in instrument the synth track starts with.
@@ -100,6 +100,9 @@ pub struct Studio {
     /// Muted drum rows, and the pitch filter the player (and nothing in the session) reads.
     row_mutes: RowMutes,
     note_mutes: Arc<NoteMutes>,
+    /// The shuffle (swing) amount, 0 to 1, shared with the player: a playing warp of time, kept
+    /// out of the session (notes stay on the grid) and saved in the tangents file.
+    swing: Arc<Swing>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -180,6 +183,7 @@ impl Studio {
             gestures: 0,
             row_mutes: [false; 14],
             note_mutes: Arc::default(),
+            swing: Arc::default(),
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -276,6 +280,7 @@ impl Studio {
             gestures: 0,
             row_mutes: [false; 14],
             note_mutes: Arc::default(),
+            swing: Arc::default(),
         }
     }
 
@@ -584,6 +589,26 @@ impl Studio {
         self.apply_row_mutes();
     }
 
+    /// The shuffle amount, 0 (straight) to 1 (the off-beat 16ths half a 16th late).
+    pub fn swing(&self) -> f32 {
+        self.swing.get()
+    }
+
+    pub fn set_swing(&self, amount: f32) {
+        self.swing.set(amount);
+    }
+
+    /// The shared amount, for the player.
+    pub fn swing_arc(&self) -> Arc<Swing> {
+        Arc::clone(&self.swing)
+    }
+
+    /// Uses `swing` (one for the app's life, like the row mutes), set to this project's amount.
+    pub fn share_swing(&mut self, swing: Arc<Swing>) {
+        swing.set(self.swing.get());
+        self.swing = swing;
+    }
+
     // ---- arrangement -----------------------------------------------------------------------------
 
     /// Every clip (instruments and drums).
@@ -889,7 +914,8 @@ impl Studio {
     pub fn bounce(&mut self, path: &std::path::Path) -> Res<f64> {
         let (start, end) = self.loop_range();
         let path = path.to_str().ok_or("the bounce path is not Unicode")?;
-        let p = json!({"path": path, "start": start, "end": end});
+        // The shuffle plays in the bounce as it does live (the engine's `swing`, tangents fork).
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing())});
         let muted = self.muted_pitches();
         let v = if muted == 0 {
             run(&mut self.engine, "file.bounce_mix", &p)?
