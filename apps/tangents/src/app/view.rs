@@ -413,7 +413,7 @@ impl Tangents {
             row_mutes: self.studio.row_mutes_of(t),
             fake_hover: self.shot_hover.filter(|_| t == self.studio.base_drums),
             fake_point: self.shot_point.filter(|(st, _)| *st == t).map(|(_, p)| p),
-            caches: self.drum_caches.get(&t).unwrap_or(&self.spare_caches),
+            caches: self.drum_caches.get(&t),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(grid).width(w).height(drum_ui::height(folded, n)).into();

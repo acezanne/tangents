@@ -32,6 +32,18 @@ pub enum DrumInput {
     Resized(Size),
 }
 
+/// One layer of a grid: through its cache, or (no cache of its own) drawn afresh.
+fn layer(renderer: &Renderer, size: Size, cache: Option<&Layer>, key: u64, draw: impl FnOnce(&mut Frame)) -> Geometry {
+    match cache {
+        Some(c) => c.draw(renderer, size, key, draw),
+        None => {
+            let mut f = Frame::new(renderer, size);
+            draw(&mut f);
+            f.into_geometry()
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Caches {
     pub grid: Layer,
@@ -56,7 +68,8 @@ pub struct DrumGrid<'a> {
     pub fake_hover: Option<(usize, GutterZone)>,
     /// Screenshots only: the pointer as if over this point of the grid (the ghost hit).
     pub fake_point: Option<Point>,
-    pub caches: &'a Caches,
+    /// The track's own layers; none yet: drawn afresh (a grid never shares another's).
+    pub caches: Option<&'a Caches>,
 }
 
 /// The row under the pointer and the part of its gutter cell (none: on the grid).
@@ -295,17 +308,12 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
         };
         let hover = self.fake_hover.map(|(r, z)| (r, Some(z))).or(if state.pressed { None } else { state.hover });
         let mut out = Vec::with_capacity(3);
+        let (grid, hits) = (self.caches.map(|c| &c.grid), self.caches.map(|c| &c.hits));
         if self.collapsed {
-            out.push(
-                self.caches.hits.draw(renderer, size, key(&|h| (self.hits, self.muted, self.row_mutes).hash(h)), |f| self.draw_overview(f, size)),
-            );
+            out.push(layer(renderer, size, hits, key(&|h| (self.hits, self.muted, self.row_mutes).hash(h)), |f| self.draw_overview(f, size)));
         } else {
-            out.push(self.caches.grid.draw(renderer, size, key(&|h| hover.hash(h)), |f| self.draw_grid(f, size, hover)));
-            out.push(
-                self.caches
-                    .hits
-                    .draw(renderer, size, key(&|h| (self.hits, self.muted, self.sounding, self.row_mutes).hash(h)), |f| self.draw_hits(f, size)),
-            );
+            out.push(layer(renderer, size, grid, key(&|h| hover.hash(h)), |f| self.draw_grid(f, size, hover)));
+            out.push(layer(renderer, size, hits, key(&|h| (self.hits, self.muted, self.sounding, self.row_mutes).hash(h)), |f| self.draw_hits(f, size)));
         }
         let mut live = Frame::new(renderer, size);
         if !self.collapsed {

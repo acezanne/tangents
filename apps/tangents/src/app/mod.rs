@@ -239,8 +239,6 @@ pub struct Tangents {
     /// Each drum track's grid layers, and its hits (the edited one's are also `hits`).
     drum_caches: std::collections::HashMap<TrackId, drum_ui::Caches>,
     all_hits: std::collections::HashMap<TrackId, Vec<(usize, i64)>>,
-    /// Layers for a drum grid drawn before its own exist (never, in practice).
-    spare_caches: drum_ui::Caches,
     /// Screenshots only: the pointer as if over this point of a drum track's grid.
     shot_point: Option<(TrackId, iced::Point)>,
     theme: Theme,
@@ -356,7 +354,6 @@ impl Tangents {
             roll_caches: piano_roll::Caches::default(),
             drum_caches: std::collections::HashMap::new(),
             all_hits: std::collections::HashMap::new(),
-            spare_caches: drum_ui::Caches::default(),
             shot_point: None,
             theme: theme::theme(),
             fullscreen: false,
@@ -366,6 +363,7 @@ impl Tangents {
             on_main_thread: true,
         };
         app.canvas.rendered = app.studio.rendered();
+        app.read_drum_tracks();
         app.refresh_lane();
         app
     }
@@ -446,6 +444,18 @@ impl Tangents {
         }
     }
 
+    /// Every drum track's hits, and its own grid layers. A grid never borrows another's layers:
+    /// two grids drawing one cached layer (with its row names) in the same frame make iced's
+    /// text renderer recycle a staging buffer the frame still uses, and wgpu aborts the app.
+    fn read_drum_tracks(&mut self) {
+        let tracks = self.studio.drum_tracks();
+        self.all_hits = tracks.iter().map(|d| (d.track, self.studio.drum_hits_of(d.track))).collect();
+        self.drum_caches.retain(|t, _| tracks.iter().any(|d| d.track == *t));
+        for d in &tracks {
+            self.drum_caches.entry(d.track).or_default();
+        }
+    }
+
     /// After any change of the engine's document: read it back, keep the selection on the same
     /// notes, hand the player the session, note it for autosave.
     fn sync(&mut self) {
@@ -459,10 +469,7 @@ impl Tangents {
         self.ghosts = self.studio.ghosts();
         self.notes = self.studio.notes();
         self.hits = self.studio.drum_hits();
-        self.all_hits = self.studio.drum_tracks().iter().map(|d| (d.track, self.studio.drum_hits_of(d.track))).collect();
-        for d in self.studio.drum_tracks() {
-            self.drum_caches.entry(d.track).or_default();
-        }
+        self.read_drum_tracks();
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
         self.refresh_lane();
         self.player.update_session(self.studio.engine.session_arc());

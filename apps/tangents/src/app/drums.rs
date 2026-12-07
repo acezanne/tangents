@@ -281,4 +281,21 @@ mod tests {
         assert_eq!(after, 1u128 << a.studio.drum_map().note(2));
         assert_eq!(a.studio.note_mutes().get(a.studio.drums), after, "the player's filter follows");
     }
+
+    #[test]
+    fn every_drum_track_has_its_own_layers_and_hits_from_the_first_frame() {
+        // Grids sharing one cached layer crashed wgpu at the first frame of a reopened project.
+        use crate::app::Tangents;
+        let mut a = crate::app::roll::tests_support::app();
+        let _ = a.update(Message::AddDrumTrack);
+        let _ = a.update(Message::AddDrumTrack);
+        let reopened = Tangents::with(a.studio, a.projects);
+        let tracks = reopened.studio.drum_tracks();
+        assert_eq!(tracks.len(), 3);
+        for d in &tracks {
+            assert!(reopened.drum_caches.contains_key(&d.track), "layers of their own before any edit");
+            assert_eq!(reopened.all_hits.get(&d.track), Some(&reopened.studio.drum_hits_of(d.track)));
+        }
+        assert_eq!(reopened.drum_caches.len(), 3);
+    }
 }
