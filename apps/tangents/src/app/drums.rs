@@ -7,7 +7,7 @@
 
 use super::{Part, Tangents};
 use crate::model::drums::{GutterZone, gutter_zone, row_at_in};
-use crate::model::grid::{step_index, steps_crossed};
+use crate::model::grid::steps_crossed;
 use crate::ui::drums::DrumInput;
 use iced::Point;
 
@@ -39,8 +39,9 @@ impl Tangents {
         }
     }
 
-    fn drum_step(&self) -> i64 {
-        self.view.grid.ticks().max(1)
+    /// The edited drum track's grid steps (its own grid, or the global one).
+    fn drum_steps(&self) -> crate::model::grid::Steps {
+        self.grid_of(self.studio.drums).steps_in(self.studio.ticks_per_bar())
     }
 
     /// The rows drum track `t` shows (its used ones, if it hides the others).
@@ -98,8 +99,9 @@ impl Tangents {
         if t < 0.0 || t >= total as f64 {
             return;
         }
-        let step = step_index(t as i64, self.drum_step());
-        let on = self.studio.drum_hit_in(row, step * self.drum_step(), self.drum_step()).is_none();
+        let steps = self.drum_steps();
+        let step = steps.index(t as i64);
+        let on = self.studio.drum_hit_in(row, steps.at(step), steps.len(step)).is_none();
         let key = self.studio.gesture("drums");
         self.paint = Some(Paint { row, step, on, key });
         self.drum_cell(step);
@@ -112,7 +114,7 @@ impl Tangents {
         let Some(p) = &self.paint else { return };
         let total = self.studio.total_ticks();
         let t = self.view.vp.ticks_at(at.x).clamp(0.0, (total - 1).max(0) as f64);
-        let s = step_index(t as i64, self.drum_step());
+        let s = self.drum_steps().index(t as i64);
         let from = p.step;
         if s == from {
             return;
@@ -128,11 +130,11 @@ impl Tangents {
     /// Applies the paint to the cell at step `s` of its row.
     fn drum_cell(&mut self, s: i64) {
         let Some(Paint { row, on, key, .. }) = self.paint.clone() else { return };
-        let step = self.drum_step();
-        if s < 0 || s * step >= self.studio.total_ticks() {
+        let steps = self.drum_steps();
+        if s < 0 || steps.at(s) >= self.studio.total_ticks() {
             return;
         }
-        let r = self.studio.set_drum_hit(&key, row, s * step, step, on).map(drop);
+        let r = self.studio.set_drum_hit(&key, row, steps.at(s), steps.len(s), on).map(drop);
         self.report(r);
     }
 }

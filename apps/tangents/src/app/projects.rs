@@ -68,7 +68,8 @@ impl Projects {
         }
         studio.set_active(meta.active);
         studio.set_swing(meta.swing as f32);
-        let want = super::canvas::render_for(&studio, &meta.shapes, meta.grid());
+        super::settings::apply_swings(&mut studio, &meta.tracks);
+        let want = super::canvas::render_for(&studio, &meta.shapes, meta.grid(), &meta.tracks);
         if want != studio.rendered() {
             studio.action("repair", |s, k| s.replace_rendered(k, &want))?;
             studio.reset_history();
@@ -105,6 +106,24 @@ impl Projects {
             self.meta.swing = a;
             self.meta_dirty = true;
         }
+    }
+
+    /// Tracks' own settings changed (see `model::settings`).
+    pub fn set_tracks(&mut self, tracks: crate::model::settings::Tracks) {
+        if self.meta.tracks != tracks {
+            self.meta.tracks = tracks;
+            self.meta_dirty = true;
+        }
+    }
+
+    /// Track `id` gets colour `hex` ("#rrggbb"), or its default again (`None`).
+    pub fn set_color(&mut self, id: u64, hex: Option<String>) {
+        let k = id.to_string();
+        let changed = match hex {
+            Some(h) => self.meta.colors.insert(k, h.clone()).as_ref() != Some(&h),
+            None => self.meta.colors.remove(&k).is_some(),
+        };
+        self.meta_dirty |= changed;
     }
 
     pub fn set_active(&mut self, i: usize) {
@@ -248,6 +267,40 @@ mod tests {
         assert!(again.row_mutes()[7] && again.row_mutes().iter().filter(|m| **m).count() == 1, "the muted row stays muted");
         assert_ne!(again.muted_pitches(), 0, "and reaches the pitch filter");
         assert_eq!((p2.meta.swing, again.swing()), (0.25, 0.25), "the shuffle comes back");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn overrides_colours_and_odd_grids_round_trip_and_old_files_open() {
+        use crate::model::settings::{TrackSettings, put};
+        let store = temp_store();
+        let root = store.root().to_path_buf();
+        let (mut studio, mut p, _) = Projects::boot(Some(store));
+        let (synth, drums) = (studio.synth, studio.base_drums);
+        p.set_grid(crate::model::grid::Grid { den: 7, triplet: false });
+        let mut tracks = p.meta.tracks.clone();
+        put(&mut tracks, synth.0, TrackSettings { root: Some(2), mode: Some("dorian".into()), ..TrackSettings::default() });
+        put(&mut tracks, drums.0, TrackSettings { grid: Some("1/13".into()), swing: Some(0.5), ..TrackSettings::default() });
+        p.set_tracks(tracks.clone());
+        p.set_color(drums.0, Some("#7fe3ff".into()));
+        // An old project in 3/4 (from before the metre control went away): it keeps its metre.
+        studio.action("metre", |s, k| s.set_meter(k, 3, 4)).unwrap();
+        p.save(&mut studio).unwrap();
+        let (again, p2, note) = Projects::boot(Some(Store::new(root.clone())));
+        assert!(note.is_none());
+        assert_eq!((p2.meta.tracks.clone(), p2.grid().label()), (tracks, "1/7".to_string()));
+        assert_eq!(p2.meta.colors.get(&drums.0.to_string()).map(String::as_str), Some("#7fe3ff"));
+        assert_eq!(again.track_swing(drums), Some(0.5), "the drum track's own shuffle reaches the player");
+        assert_eq!(again.meter(), (3, 4));
+        let steps = p2.grid().steps_in(again.ticks_per_bar());
+        assert_eq!(steps.at(7), 2880, "its grid divides its own bars");
+        // A tangents file from before (no overrides, no colours) reads as none.
+        let text = std::fs::read_to_string(root.join("projects").join(&p2.meta.id).join(crate::model::project::META_FILE)).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v.as_object_mut().unwrap().remove("tracks");
+        v.as_object_mut().unwrap().remove("colors");
+        let old: crate::model::project::ProjectFile = serde_json::from_value(v).unwrap();
+        assert!(old.tracks.is_empty() && old.colors.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -40,6 +40,9 @@ const MIN_EDITOR_H: f32 = 200.0;
 /// Id of the project name field.
 pub const NAME_ID: &str = "tangents-name";
 
+/// The least a section header needs for its controls (the drum header's are the most).
+const HEADER_MIN_W: f32 = 600.0;
+
 impl Tangents {
     pub fn view(&self) -> Element<'_, Message> {
         let toolbar = self.toolbar();
@@ -91,9 +94,9 @@ impl Tangents {
             root,
             mode,
             mode_filter: &self.view.mode_filter,
-            meter: self.studio.meter(),
             tempo_text: &self.tempo_text,
             grid: self.view.grid,
+            grid_text: &self.view.grid_text,
             swing: self.studio.swing(),
             fullscreen: self.fullscreen,
             projects: (self.view.popup == Some(Popup::Projects)).then(|| self.projects_panel()),
@@ -153,9 +156,12 @@ impl Tangents {
         container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
     }
 
-    /// A section header over the gutter and grid, then the tail's empty room.
+    /// A section header over the gutter and grid, then the tail's empty room. When the grid is
+    /// short (one bar, zoomed out) the header may reach into the tail, so its controls are never
+    /// cut off.
     fn headed<'a>(&self, header: Element<'a, Message>, unit: f32) -> Element<'a, Message> {
-        row![container(header).width(unit), space().width(TAIL)].into()
+        let w = unit.max(HEADER_MIN_W).min(unit + TAIL);
+        row![container(header).width(w), space().width(unit + TAIL - w)].into()
     }
 
     fn scrollbar(&self) -> Element<'_, Message> {
@@ -171,10 +177,11 @@ impl Tangents {
         e.map(Message::Scroll)
     }
 
-    fn time(&self) -> Time {
+    /// The time frame of the editors of track `t` (its grid's lines).
+    fn time_of(&self, t: TrackId) -> Time {
         Time {
             vp: self.view.vp,
-            step: self.view.grid.ticks(),
+            steps: self.steps_of(self.grid_of(t)),
             beat: self.studio.ticks_per_beat(),
             bar: self.studio.ticks_per_bar(),
             total: self.studio.total_ticks(),
@@ -186,14 +193,15 @@ impl Tangents {
     }
 
     fn roll(&self) -> Element<'_, Message> {
-        let (root, mode) = self.studio.key();
+        // The scale hints follow the active instrument's own key, if it has one.
+        let (root, mode) = self.key_of_active();
         let roll = PianoRoll {
             notes: &self.notes,
             ghosts: &self.ghosts,
-            color: theme::instrument(self.studio.active),
+            color: self.inst_color(self.studio.active),
             selection: &self.view.selection,
             view: self.view.roll(),
-            time: self.time(),
+            time: self.time_of(self.studio.synth),
             bars: self.studio.bars(),
             scale: scales::pitch_classes(root, &mode),
             root,
@@ -225,15 +233,16 @@ impl Tangents {
             draft: self.draft(),
             curve_open: self.canvas.curve.is_some(),
             view: self.view.canvas(scale.len()),
-            time: self.time(),
+            time: self.time_of(self.studio.synth),
             bars: self.studio.bars(),
             scale,
             head: self.head(),
             sounding: self.sounding(),
             muted,
+            colors: self.inst_colors(),
             active: self.studio.active,
             tool: self.view.canvas_tool,
-            snap: self.view.snap.then(|| super::canvas::step_beats(self.view.grid)),
+            snap: self.view.snap.then(|| self.steps().beats()),
             caches: &self.canvas.caches,
         };
         let w = self.view.block(self.studio.total_ticks()).width();
@@ -298,7 +307,7 @@ impl Tangents {
             selection: &self.view.lane_selection,
             param: param.map(|p| (p, crate::ui::synth_pane::param_label(p.id).map_or(p.name, |l| l.1))),
             stored: param.and_then(|p| self.studio.param(p.id)),
-            time: self.time(),
+            time: self.time_of(self.studio.synth),
             head: self.head(),
             tool: self.view.tool,
             focused: self.view.focus == Focus::Lane,
@@ -371,7 +380,7 @@ impl Tangents {
         let mine = t == self.studio.drums;
         Header {
             name: self.studio.engine.session().track(t).map_or_else(|| "drums".into(), |t| t.name.clone()),
-            color: theme::drum(self.studio.drum_number(t)),
+            color: self.drum_color(t),
             collapsed: self.view.folded_drums.contains(&t.0),
             hide_unused: self.projects.hides_unused(t),
             removable: t != self.studio.base_drums,
@@ -394,9 +403,9 @@ impl Tangents {
         let grid = DrumGrid {
             hits: self.all_hits.get(&t).map_or(&[], Vec::as_slice),
             rows,
-            color: theme::drum(self.studio.drum_number(t)),
+            color: self.drum_color(t),
             map: self.studio.drum_map_of(t),
-            time: self.time(),
+            time: self.time_of(t),
             head: self.head(),
             collapsed: folded,
             muted: self.studio.muted(t),

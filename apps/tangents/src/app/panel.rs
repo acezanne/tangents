@@ -84,13 +84,16 @@ impl Tangents {
             return container(handle).width(theme::PANE_HANDLE_W).height(Length::Fill).style(theme::panel).into();
         }
         let inspector = column![self.inspector(), self.effects()].spacing(theme::CARD_GAP).padding(Padding { bottom: 4.0, right: 10.0, ..Padding::ZERO });
-        let body = column![
+        let mut body = column![
             self.mixer(),
             container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)),
             self.inspector_head(),
-            scrollable(inspector).style(theme::scroller).height(Length::Fill),
         ]
         .spacing(theme::CARD_GAP);
+        if let Some(o) = self.overrides() {
+            body = body.push(container(o).padding(Padding { right: 10.0, top: -4.0, ..Padding::ZERO }));
+        }
+        let body = body.push(scrollable(inspector).style(theme::scroller).height(Length::Fill));
         container(body)
             .padding(Padding { right: theme::PANEL_PAD - 6.0, top: theme::PANEL_PAD - 4.0, ..Padding::new(theme::PANEL_PAD) })
             .width(theme::PANE_W)
@@ -103,9 +106,10 @@ impl Tangents {
 
     fn channel_color(&self, ch: Channel) -> Color {
         match ch {
-            Channel::Inst(i) => theme::instrument(i),
-            Channel::Drums | Channel::DrumTrack(_) => self.studio.channel_track(ch).map_or(theme::DRUM, |t| theme::drum(self.studio.drum_number(t))),
-            Channel::Main | Channel::Aux(_) => theme::MAIN,
+            Channel::Inst(i) => self.inst_color(i),
+            Channel::Drums | Channel::DrumTrack(_) => self.studio.channel_track(ch).map_or(theme::DRUM, |t| self.drum_color(t)),
+            Channel::Main => self.main_color(),
+            Channel::Aux(_) => theme::MAIN,
         }
     }
 
@@ -226,9 +230,11 @@ impl Tangents {
             Channel::Main | Channel::Aux(_) => db_text(self.studio.volume(ch)),
             _ => format!("{}  ·  pan {}", db_text(self.studio.volume(ch)), pan_text(self.studio.pan(ch))),
         };
-        let name = row![text(self.channel_name(ch)).size(15).font(theme::WORDMARK), text(readouts).size(theme::CAPTION).color(theme::TEXT_FAINT)]
-            .spacing(8)
-            .align_y(Alignment::Center);
+        let mut name = row![text(self.channel_name(ch)).size(15).font(theme::WORDMARK)].spacing(8).align_y(Alignment::Center);
+        if let Some(t) = self.studio.channel_track(ch).filter(|_| !matches!(ch, Channel::Aux(_))) {
+            name = name.push(self.colour_trigger(t, color));
+        }
+        let name = name.push(text(readouts).size(theme::CAPTION).color(theme::TEXT_FAINT));
         let (popup, part) = match ch {
             Channel::Inst(_) => (Popup::SynthInstrument, Part::Synth),
             Channel::Drums | Channel::DrumTrack(_) => (Popup::PanelDrumInstrument, Part::Drums),
@@ -368,7 +374,7 @@ impl Tangents {
     fn pads(&self) -> Element<'_, Message> {
         let Some(info) = soundcraft_dsp::plugin_info(DRUM_SAMPLER) else { return space().into() };
         let mutes = self.studio.row_mutes();
-        let pink = theme::drum(self.studio.drum_number(self.studio.drums));
+        let pink = self.drum_color(self.studio.drums);
         let mut r = Row::new().spacing(0);
         for (row_i, name) in ROWS.iter().enumerate() {
             let Some(p) = info.param(&format!("{name}_level")) else { continue };

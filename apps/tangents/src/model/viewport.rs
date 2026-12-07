@@ -96,12 +96,18 @@ impl Viewport {
     /// The editor block for an arrangement `total_ticks` long in `avail` points: centred while
     /// it fits with room for the tail on both sides (so the grid itself sits in the middle), then
     /// sliding left to keep its tail in view, then the full width (the grid scrolls).
-    pub fn block(&self, total_ticks: i64, avail: f32) -> Block {
+    ///
+    /// The middle of the drawing area (the grid, without the gutter) goes under the window's
+    /// centre, where the play button is: `shift` is how far that centre is right of the middle of
+    /// `avail` (the rail on the left and the panel on the right differ in width). Where that
+    /// would run into the rail or the panel (the tail with the bar buttons included), the block
+    /// moves just enough to fit; once it does not fit at all it fills the room and scrolls.
+    pub fn block(&self, total_ticks: i64, avail: f32, shift: f32) -> Block {
         let grid_w = self.width_of(total_ticks).min(grid_room(avail));
         let unit = GUTTER + grid_w;
-        let centred = (avail - unit) / 2.0;
-        let left = if centred >= TAIL { centred } else { avail - TAIL - unit };
-        Block { left: left.max(0.0).floor(), grid_w }
+        let centred = avail / 2.0 + shift - GUTTER - grid_w / 2.0;
+        let left = centred.min(avail - TAIL - unit).max(0.0);
+        Block { left: left.floor(), grid_w }
     }
 
     /// Whether the arrangement is wider than the room it has in `avail` (and so scrolls).
@@ -261,12 +267,12 @@ mod tests {
     #[test]
     fn the_block_is_as_wide_as_the_arrangement_and_centred() {
         let v = Viewport::default();
-        let b = v.block(BAR, 1000.0);
+        let b = v.block(BAR, 1000.0, 0.0);
         assert_eq!(b.grid_w, 4.0 * DEFAULT_PX_PER_BEAT);
         assert_eq!(b.unit(), GUTTER + 512.0);
         assert_eq!(b.width(), b.unit() + TAIL);
-        // Gutter and grid sit in the middle; the tail hangs into the right margin.
-        assert_eq!(b.left, ((1000.0 - b.unit()) / 2.0).floor());
+        // The grid sits in the middle; gutter and tail hang into the margins.
+        assert_eq!(b.left, (500.0 - GUTTER - b.grid_w / 2.0).floor());
         assert!(!v.scrolls(BAR, 1000.0));
         assert!(v.thumb(BAR, 1000.0).is_none());
     }
@@ -275,15 +281,15 @@ mod tests {
     fn adding_a_bar_recentres_then_slides_then_scrolls() {
         let v = Viewport::default();
         let avail = 1400.0;
-        let one = v.block(BAR, avail);
-        let two = v.block(2 * BAR, avail);
+        let one = v.block(BAR, avail, 0.0);
+        let two = v.block(2 * BAR, avail, 0.0);
         assert!(two.left < one.left, "wider, so further left");
-        assert!((two.left + two.unit() / 2.0 - avail / 2.0).abs() <= 1.0, "still centred: {two:?}");
+        assert!((two.left + GUTTER + two.grid_w / 2.0 - avail / 2.0).abs() <= 1.0, "still centred: {two:?}");
         // Too wide to centre with the tail beside it: the tail stays in view.
-        let near = v.block(BAR * 2, 1180.0);
+        let near = v.block(BAR * 2, 1180.0, 0.0);
         assert!(near.left + near.width() <= 1180.0 + 0.01 && near.left > 0.0);
         // Wider than the room: full width, and it scrolls.
-        let wide = v.block(BAR * 3, avail);
+        let wide = v.block(BAR * 3, avail, 0.0);
         assert_eq!((wide.left, wide.grid_w), (0.0, grid_room(avail)));
         assert_eq!(wide.width(), avail);
         assert!(v.scrolls(BAR * 3, avail));
@@ -294,12 +300,32 @@ mod tests {
     }
 
     #[test]
+    fn the_grid_centres_under_the_window_centre_unless_it_would_collide() {
+        let v = Viewport::default();
+        let avail = 1200.0;
+        // The panel open (wider than the rail): the window's centre is right of the room's.
+        for shift in [137.0, -11.0] {
+            let b = v.block(BAR, avail, shift);
+            let mid = b.left + GUTTER + b.grid_w / 2.0;
+            assert!((mid - (avail / 2.0 + shift)).abs() <= 1.0, "{shift}: {b:?}");
+        }
+        // Too far right: it stops with its tail at the panel; too far left: at the rail.
+        let right = v.block(BAR, avail, 500.0);
+        assert_eq!(right.left + right.width(), avail);
+        let left = v.block(BAR, avail, -500.0);
+        assert_eq!(left.left, 0.0);
+        // Wider than the room: it fills it and scrolls, whatever the shift.
+        let wide = v.block(BAR * 4, avail, 137.0);
+        assert_eq!((wide.left, wide.width()), (0.0, avail));
+    }
+
+    #[test]
     fn pointer_positions_map_to_time_through_the_offset() {
         // The editors' canvases start at the block's left edge: a point in the available space
         // is shifted by it before the viewport converts it to time.
         for (total, avail, scroll) in [(BAR, 1000.0, 0.0), (BAR * 2, 1300.0, 0.0), (BAR * 8, 900.0, 300.0)] {
             let v = Viewport { scroll_x: scroll, ..Viewport::default() }.clamped(total, avail);
-            let b = v.block(total, avail);
+            let b = v.block(total, avail, 0.0);
             for t in [0, Q / 2, Q * 3, BAR - 1] {
                 let in_avail = b.left + v.x_of(t);
                 assert!((v.ticks_at(b.local(in_avail)) - t as f64).abs() < 0.01, "{total} {avail} {t}");
@@ -340,18 +366,18 @@ mod tests {
         // Zooming in a little: still centred, wider, no scroll.
         let a = v.zoomed_at(300.0, 1.2, BAR, avail);
         assert_eq!(a.scroll_x, 0.0);
-        assert!(a.block(BAR, avail).unit() > v.block(BAR, avail).unit());
+        assert!(a.block(BAR, avail, 0.0).unit() > v.block(BAR, avail, 0.0).unit());
         // Far in: full width, scrolling, and the time under the cursor stays put.
         let b = v.zoomed_at(300.0, 3.0, BAR, avail);
         assert!(b.scrolls(BAR, avail));
-        assert_eq!(b.block(BAR, avail).width(), avail);
+        assert_eq!(b.block(BAR, avail, 0.0).width(), avail);
         let c = b.zoomed_at(400.0, 1.3, BAR, avail);
         assert!((c.ticks_at(400.0) - b.ticks_at(400.0)).abs() < 1.0);
         // Out again: narrower, centred, nothing to scroll.
         let d = c.zoomed_at(400.0, 0.2, BAR, avail);
         assert_eq!(d.scroll_x, 0.0);
-        let blk = d.block(BAR, avail);
-        assert!((blk.left + blk.unit() / 2.0 - avail / 2.0).abs() <= 1.0);
+        let blk = d.block(BAR, avail, 0.0);
+        assert!((blk.left + GUTTER + blk.grid_w / 2.0 - avail / 2.0).abs() <= 1.0);
     }
 
     #[test]

@@ -33,3 +33,9 @@ soundcraft-vst3-host.workspace = true
 iced = { version = "0.14", default-features = false, features = ["wgpu", "canvas", "advanced", "smol", "crisp", "web-colors", "x11", "wayland"] }
 # PNG output for the `--screenshot` self-capture.
 image.workspace = true
+
+# The system colour panel for a track's custom colour (macOS; safe bindings, the same crates the
+# main app and the VST3 host already use).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSWindow", "NSPanel", "NSColorPanel", "NSColor", "NSColorSpace"] }

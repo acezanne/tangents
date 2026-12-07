@@ -111,10 +111,6 @@ impl Tangents {
                 self.view.popup = None;
             }
             Message::ModeFilter(s) => self.view.mode_filter = s,
-            Message::SetMeter(n, d) => {
-                self.rendered_action("meter", |s, k| s.set_meter(k, n, d));
-                self.view.popup = None;
-            }
             Message::TempoInput(s) => self.tempo_input(s),
             Message::TempoDone => self.finish_typing(),
             Message::TempoStep(d) => {
@@ -135,6 +131,22 @@ impl Tangents {
             Message::SetGrid(g) => {
                 self.set_grid(g);
                 self.view.popup = None;
+            }
+            Message::GridText(s) => self.view.grid_text = s,
+            Message::GridTyped => {
+                // Invalid input is left in the field, quietly.
+                if let Some(g) = crate::model::grid::typed(&self.view.grid_text) {
+                    match (self.view.popup, self.override_track()) {
+                        (Some(Popup::OvGrid), Some((t, _))) => self.set_override(t, super::settings::Ov::Grid(Some(g))),
+                        _ => {
+                            self.set_grid(g);
+                            self.view.popup = None;
+                        }
+                    }
+                }
+            }
+            m @ (Message::ToggleOverrides | Message::Override(..) | Message::SetColor(..) | Message::ColorText(_) | Message::ColorTyped(_) | Message::SystemColor(_)) => {
+                self.settings_message(m);
             }
             Message::Fullscreen => {
                 let mode = if self.fullscreen { window::Mode::Windowed } else { window::Mode::Fullscreen };
@@ -315,7 +327,7 @@ impl Tangents {
         if self.player.is_playing() {
             return pos;
         }
-        let t = crate::model::grid::snap_round(self.studio.ticks_at(pos), self.view.grid.ticks().max(1)).clamp(0, self.studio.total_ticks());
+        let t = self.steps().snap(self.studio.ticks_at(pos)).clamp(0, self.studio.total_ticks());
         self.studio.samples_at(t)
     }
 
@@ -438,7 +450,7 @@ impl Tangents {
         self.studio = studio;
         self.projects = projects;
         self.studio.set_active(self.projects.meta.active);
-        self.canvas = super::canvas::CanvasState::new(self.projects.meta.shapes.clone(), self.studio.canvas_mark(), self.projects.grid());
+        self.canvas = super::canvas::CanvasState::new(self.projects.meta.shapes.clone(), self.studio.canvas_mark(), self.projects.grid(), self.projects.meta.tracks.clone());
         self.canvas.rendered = self.studio.rendered();
         self.view = crate::state::View {
             grid: self.projects.grid(),

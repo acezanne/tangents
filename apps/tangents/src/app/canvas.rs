@@ -28,6 +28,7 @@ use crate::model::canvas::{self, snapped};
 use crate::model::grid::Grid;
 use crate::model::notes::{DRAG_THRESHOLD, RULER_H};
 use crate::model::render::{self, Rendered, ScaleMap};
+use crate::model::settings::{self, Global, Tracks};
 use crate::model::shapes::{self, Anchor, Pt, Shape};
 use crate::model::transform::Mods;
 use crate::model::viewport::GUTTER;
@@ -41,11 +42,13 @@ use std::collections::HashMap;
 /// How far (points) a simplified brush stroke may stray from the pointer's path.
 const BRUSH_TOLERANCE: f32 = 2.5;
 
-/// Shapes as they were at one canvas mark, and the grid they were rendered on.
+/// Shapes as they were at one canvas mark, and the grid and tracks' own settings they were
+/// rendered with.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub shapes: Vec<Shape>,
     pub grid: Grid,
+    pub tracks: Tracks,
 }
 
 #[derive(Clone, Debug)]
@@ -80,30 +83,43 @@ pub struct CanvasState {
 
 impl CanvasState {
     /// The canvas of a project just opened: its shapes, under the session's mark.
-    pub fn new(shapes: Vec<Shape>, mark: u64, grid: Grid) -> CanvasState {
+    pub fn new(shapes: Vec<Shape>, mark: u64, grid: Grid, tracks: Tracks) -> CanvasState {
         let mut history = HashMap::new();
-        history.insert(mark, Snapshot { shapes: shapes.clone(), grid });
+        history.insert(mark, Snapshot { shapes: shapes.clone(), grid, tracks });
         CanvasState { shapes, history, mark, next_mark: mark, ..CanvasState::default() }
     }
 }
 
-/// Grid step in beats.
-pub fn step_beats(g: Grid) -> f64 {
-    g.ticks() as f64 / TICKS_PER_QUARTER as f64
-}
 
-/// The notes `shapes` render to in `studio`'s key and length on grid `g`.
-pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid) -> Vec<Rendered> {
+/// The notes `shapes` render to in `studio`'s length: each instrument's in its own key, scale
+/// and grid (`tracks`' overrides, else the project's key and grid `g`).
+pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tracks: &Tracks) -> Vec<Rendered> {
     let (root, mode) = studio.key();
-    let count = studio.instruments().len();
-    let shapes: Vec<Shape> = shapes.iter().filter(|s| s.inst < count).cloned().collect();
-    render::render(&shapes, &ScaleMap::new(root, &mode), g.ticks(), studio.total_ticks())
+    let global = Global { root, mode, grid: g, swing: 0.0 };
+    let (bar, total) = (studio.ticks_per_bar(), studio.total_ticks());
+    let mut out = Vec::new();
+    for (i, inst) in studio.instruments().iter().enumerate() {
+        let mine: Vec<Shape> = shapes.iter().filter(|s| s.inst == i).cloned().collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let e = settings::of(tracks, inst.track.0).effective(&global);
+        out.extend(render::render(&mine, &ScaleMap::new(e.root, &e.mode), e.grid.steps_in(bar), total));
+    }
+    out.sort();
+    out
 }
 
 impl Tangents {
+    /// The active instrument's scale (the canvas' pitch lines follow it).
     pub(super) fn scale_map(&self) -> ScaleMap {
-        let (root, mode) = self.studio.key();
+        let (root, mode) = self.key_of_active();
         ScaleMap::new(root, &mode)
+    }
+
+    /// Grid `g`'s steps in this project's bars.
+    pub(super) fn steps_of(&self, g: Grid) -> crate::model::grid::Steps {
+        g.steps_in(self.studio.ticks_per_bar())
     }
 
     pub(super) fn canvas_view(&self) -> canvas::CanvasView {
@@ -111,7 +127,7 @@ impl Tangents {
     }
 
     pub(super) fn snap(&self, p: Pt) -> Pt {
-        if self.view.snap { snapped(p, step_beats(self.view.grid)) } else { p }
+        if self.view.snap { snapped(p, self.steps().beats()) } else { p }
     }
 
     pub(super) fn canvas_input(&mut self, input: CanvasInput) {
@@ -315,7 +331,7 @@ impl Tangents {
     /// Within gesture `key`: shows `shapes`, keeps them under `mark`, renders them into the
     /// engine and writes the mark (see the module notes).
     pub(super) fn commit(&mut self, key: &str, mark: u64, shapes: Vec<Shape>) -> Res<()> {
-        self.canvas.history.insert(mark, Snapshot { shapes: shapes.clone(), grid: self.view.grid });
+        self.canvas.history.insert(mark, Snapshot { shapes: shapes.clone(), grid: self.view.grid, tracks: self.projects.meta.tracks.clone() });
         self.canvas.shapes = shapes;
         self.canvas.mark = mark;
         self.projects.set_shapes(&self.canvas.shapes);
@@ -326,7 +342,7 @@ impl Tangents {
     /// Within gesture `key`: renders the shapes into the engine again (after a change of key,
     /// metre, bars or grid).
     pub(super) fn rerender(&mut self, key: &str) -> Res<()> {
-        let notes = render_for(&self.studio, &self.canvas.shapes, self.view.grid);
+        let notes = render_for(&self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks);
         self.studio.replace_rendered(key, &notes)
     }
 
@@ -363,6 +379,8 @@ impl Tangents {
                 self.view.grid = snap.grid;
                 self.projects.set_grid(snap.grid);
             }
+            let tracks = settings::restored(&snap.tracks, &self.projects.meta.tracks);
+            self.projects.set_tracks(tracks);
             self.projects.set_shapes(&self.canvas.shapes);
         }
         self.canvas.curve = None;
@@ -397,7 +415,7 @@ impl Tangents {
             return Vec::new();
         }
         let head = self.head_ticks();
-        let scale = self.scale_map();
+        let scales: Vec<ScaleMap> = (0..self.studio.instruments().len()).map(|i| self.inst_scale(i)).collect();
         let q = TICKS_PER_QUARTER as f64;
         // What is not heard does not glow.
         let quiet = self.quiet();
@@ -406,7 +424,7 @@ impl Tangents {
             .iter()
             .filter(|n| n.key.start <= head && head < n.key.end() && !quiet.get(n.inst).copied().unwrap_or(false))
             .filter_map(|n| {
-                let degree = scale.degree_of(n.key.pitch)?;
+                let degree = scales.get(n.inst)?.degree_of(n.key.pitch)?;
                 Some(Sounding { inst: n.inst, from: n.key.start as f64 / q, to: n.key.end() as f64 / q, degree })
             })
             .collect()
@@ -414,7 +432,7 @@ impl Tangents {
 
     /// Briefly plays the first note a shape renders to.
     pub(super) fn audition_shape(&mut self, shape: &Shape) {
-        let notes = render_for(&self.studio, std::slice::from_ref(shape), self.view.grid);
+        let notes = render_for(&self.studio, std::slice::from_ref(shape), self.view.grid, &self.projects.meta.tracks);
         if let Some(n) = notes.first() {
             self.audition.play(channel_for(shape.inst), n.key.pitch, VELOCITY, super::audition::LENGTH);
         }
@@ -459,6 +477,8 @@ impl Tangents {
         self.notes = self.studio.notes();
         self.ghosts = self.studio.ghosts();
         self.refresh_lane();
+        // Its key may have another number of degrees: the canvas rows fit again.
+        self.clamp_view();
     }
 
     /// Adds an instrument (the built-in synth) and makes it active. One undo step.

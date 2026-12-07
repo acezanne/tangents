@@ -1,0 +1,149 @@
+//! A track's own settings: key, scale, grid and shuffle that override the project's (the global
+//! ones in the toolbar), each on its own. Unset, a setting follows the global one.
+//!
+//! Instruments can override all four; drum tracks grid and shuffle only (a drum row is not a
+//! pitch of a scale, so a key would mean nothing there). They are kept in the tangents file by
+//! track id ([`Tracks`]).
+
+use crate::model::grid::Grid;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Every track's own settings, by track id (as text, for the JSON file). Tracks without any are
+/// left out.
+pub type Tracks = BTreeMap<String, TrackSettings>;
+
+/// Track `id`'s own settings (none if it has none).
+pub fn of(tracks: &Tracks, id: u64) -> TrackSettings {
+    tracks.get(&id.to_string()).cloned().unwrap_or_default()
+}
+
+/// Gives track `id` the settings `s` (or takes them away, when it overrides nothing).
+pub fn put(tracks: &mut Tracks, id: u64, s: TrackSettings) {
+    if s.overrides() {
+        tracks.insert(id.to_string(), s);
+    } else {
+        tracks.remove(&id.to_string());
+    }
+}
+
+/// `snapshot`'s settings (as an undo or redo brings them back) with the shuffle amounts of
+/// `current`: the shuffle is a playing control like the global one, not an undo step, so undo
+/// leaves it as it is.
+pub fn restored(snapshot: &Tracks, current: &Tracks) -> Tracks {
+    let mut out = Tracks::new();
+    let ids: std::collections::BTreeSet<&String> = snapshot.keys().chain(current.keys()).collect();
+    for id in ids {
+        let mut s = snapshot.get(id).cloned().unwrap_or_default();
+        s.swing = current.get(id).and_then(|c| c.swing);
+        if s.overrides() {
+            out.insert(id.clone(), s);
+        }
+    }
+    out
+}
+
+/// What one track overrides (none: everything follows the project).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TrackSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// A grid label ("1/16", "1/7").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<String>,
+    /// Shuffle, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swing: Option<f64>,
+}
+
+/// The project's own settings, which tracks follow unless they override them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Global {
+    pub root: u8,
+    pub mode: String,
+    pub grid: Grid,
+    pub swing: f32,
+}
+
+/// The settings a track plays and draws with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Effective {
+    pub root: u8,
+    pub mode: String,
+    pub grid: Grid,
+    pub swing: f32,
+}
+
+impl TrackSettings {
+    /// Whether any of key, scale, grid or shuffle is overridden.
+    pub fn overrides(&self) -> bool {
+        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some()
+    }
+
+    /// The overridden grid, if it reads as one.
+    pub fn grid(&self) -> Option<Grid> {
+        self.grid.as_deref().and_then(Grid::parse)
+    }
+
+    /// This track's settings: its own where it has them, else `global`'s.
+    pub fn effective(&self, global: &Global) -> Effective {
+        Effective {
+            root: self.root.map_or(global.root, |r| r % 12),
+            mode: self.mode.clone().unwrap_or_else(|| global.mode.clone()),
+            grid: self.grid().unwrap_or(global.grid),
+            swing: self.swing.map_or(global.swing, |s| s.clamp(0.0, 1.0) as f32),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Global, TrackSettings, Tracks, of, put, restored};
+    use crate::model::grid::Grid;
+
+    fn global() -> Global {
+        Global { root: 0, mode: "minor".into(), grid: Grid::default(), swing: 0.3 }
+    }
+
+    #[test]
+    fn each_setting_follows_the_global_one_unless_overridden() {
+        let none = TrackSettings::default();
+        let e = none.effective(&global());
+        assert_eq!((e.root, e.mode.as_str(), e.grid, e.swing), (0, "minor", Grid::default(), 0.3));
+        assert!(!none.overrides());
+        let some = TrackSettings { root: Some(7), grid: Some("1/7".into()), swing: Some(0.0), ..TrackSettings::default() };
+        let e = some.effective(&global());
+        assert_eq!((e.root, e.mode.as_str(), e.grid.steps().n, e.swing), (7, "minor", 7, 0.0), "the scale still follows");
+        assert!(some.overrides());
+        let junk = TrackSettings { grid: Some("1/99".into()), ..TrackSettings::default() };
+        assert_eq!(junk.effective(&global()).grid, Grid::default(), "an unreadable grid follows");
+    }
+
+    #[test]
+    fn a_file_without_them_reads_as_none() {
+        let s: TrackSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s, TrackSettings::default());
+        assert_eq!(serde_json::to_string(&TrackSettings::default()).unwrap(), "{}");
+        let mut t = Tracks::new();
+        put(&mut t, 5, TrackSettings { swing: Some(0.5), ..TrackSettings::default() });
+        assert_eq!(serde_json::to_string(&t).unwrap(), r#"{"5":{"swing":0.5}}"#);
+        assert_eq!(of(&t, 5).swing, Some(0.5));
+        put(&mut t, 5, TrackSettings::default());
+        assert!(t.is_empty(), "a track that overrides nothing is left out");
+    }
+
+    #[test]
+    fn undo_brings_back_key_scale_and_grid_but_leaves_the_shuffle() {
+        let mut before = Tracks::new();
+        put(&mut before, 1, TrackSettings { grid: Some("1/7".into()), ..TrackSettings::default() });
+        let mut now = Tracks::new();
+        put(&mut now, 1, TrackSettings { root: Some(2), swing: Some(0.4), ..TrackSettings::default() });
+        put(&mut now, 2, TrackSettings { swing: Some(0.1), ..TrackSettings::default() });
+        let r = restored(&before, &now);
+        assert_eq!(of(&r, 1), TrackSettings { grid: Some("1/7".into()), swing: Some(0.4), ..TrackSettings::default() });
+        assert_eq!(of(&r, 2).swing, Some(0.1));
+        assert_eq!(r.len(), 2);
+    }
+}

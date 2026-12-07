@@ -15,7 +15,6 @@
 
 use super::Tangents;
 use crate::model::automation::{self, LanePoint, LaneView, VALUE_STEP};
-use crate::model::grid::snap_round;
 use crate::model::notes::{DRAG_THRESHOLD, rect_from};
 use crate::model::viewport::GUTTER;
 use crate::state::{Focus, Tool};
@@ -185,7 +184,7 @@ impl Tangents {
     fn snapped(&self, ticks: f64, free: bool) -> i64 {
         let total = self.studio.total_ticks();
         let t = ticks.round() as i64;
-        let t = if free { t } else { snap_round(t, self.view.grid.ticks().max(1)) };
+        let t = if free { t } else { self.steps().snap(t) };
         t.clamp(0, total)
     }
 
@@ -342,7 +341,9 @@ impl Tangents {
     /// Arrow keys with the lane focused: time by grid steps or beats, value by small steps.
     pub(super) fn nudge_lane(&mut self, n: super::keys::Nudge) {
         let Some(info) = self.lane_info() else { return };
-        let dt = n.steps * self.view.grid.ticks().max(1) + n.beats * self.studio.ticks_per_beat();
+        let steps = self.steps();
+        let shift = |t: i64| steps.shift(t, n.steps) + n.beats * self.studio.ticks_per_beat() - t;
+        let dt = self.view.lane_selection.first().map_or(0, |at| shift(self.studio.ticks_at(*at)));
         let dn = match n.semitones {
             0 => 0.0,
             s if s.abs() >= 12 => s.signum() as f32 * VALUE_STEP * 10.0,

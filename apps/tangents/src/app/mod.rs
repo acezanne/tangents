@@ -21,6 +21,9 @@ mod panel;
 pub mod mixer;
 mod projects;
 mod roll;
+mod os_color;
+mod settings;
+mod settings_view;
 mod shots;
 mod spectrum;
 mod view;
@@ -87,7 +90,6 @@ pub enum Message {
     SetRoot(u8),
     SetMode(String),
     ModeFilter(String),
-    SetMeter(u32, u32),
     TempoInput(String),
     TempoDone,
     /// Wheel over the tempo: +1 / -1 bpm.
@@ -98,6 +100,20 @@ pub enum Message {
     /// The shuffle amount, 0 to 1 (saved with the project; not an undo step).
     SetSwing(f32),
     SetGrid(crate::model::grid::Grid),
+    /// The grid menu's number field: its text, and return (a grid of that many steps a cycle,
+    /// for the global grid or the inspected track's, whichever menu is open).
+    GridText(String),
+    GridTyped,
+    /// The panel's "override global settings" section: open or fold it; change one of a track's
+    /// overrides (by track id).
+    ToggleOverrides,
+    Override(u64, settings::Ov),
+    /// A track's colour (by track id): a picked one, or its default again; the hex field's text
+    /// and return; the system colour panel.
+    SetColor(u64, Option<iced::Color>),
+    ColorText(String),
+    ColorTyped(u64),
+    SystemColor(u64),
     Fullscreen,
     SetInstrument(Part, String),
     OpenEditor(Part),
@@ -234,6 +250,8 @@ pub struct Tangents {
     spectrum: spectrum::Spectrum,
     /// Stays true while every `update` so far ran on the thread named "main".
     on_main_thread: bool,
+    /// While the system colour panel is open: the track it colours, and the colour last taken.
+    color_panel: Option<(TrackId, String)>,
 }
 
 /// Opens the window and runs until it closes. `store`: where projects live (none: nothing is
@@ -298,7 +316,7 @@ impl Tangents {
         studio.set_active(projects.meta.active);
         let tab = crate::model::mix::Channel::parse(&projects.meta.tab, studio.active);
         let view = View { grid: projects.grid(), editor: Editor::parse(&projects.meta.editor), tab, ..View::default() };
-        let canvas = canvas::CanvasState::new(projects.meta.shapes.clone(), studio.canvas_mark(), projects.grid());
+        let canvas = canvas::CanvasState::new(projects.meta.shapes.clone(), studio.canvas_mark(), projects.grid(), projects.meta.tracks.clone());
         let mut app = Tangents {
             last_rev: studio.engine.revision,
             notes: studio.notes(),
@@ -343,6 +361,7 @@ impl Tangents {
             theme: theme::theme(),
             fullscreen: false,
             shot: None,
+            color_panel: None,
             spectrum,
             on_main_thread: true,
         };
@@ -400,6 +419,7 @@ impl Tangents {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Tick)])
         } else if self.player.any_editor_open()
+            || self.color_panel.is_some()
             || !self.pending_states.is_empty()
             || self.audition.busy()
             || self.projects.pending()
@@ -552,6 +572,7 @@ impl Tangents {
     /// Player upkeep, auditions, autosave, following the playhead, then the screenshot modes.
     fn tick(&mut self, now: Instant) -> Task<Message> {
         self.poll_editor();
+        self.poll_system_colors();
         self.audition.tick(now);
         self.sync();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);

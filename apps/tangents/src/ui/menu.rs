@@ -2,6 +2,8 @@
 //! small shared bits (captions, triggers).
 
 use crate::app::Message;
+use crate::model::grid::{GRIDS, Grid};
+use crate::model::scales::{COMMON_COUNT, NOTE_NAMES, mode_names};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
 use iced::widget::{Column, button, column, container, row, scrollable, space, text, text_input};
@@ -93,6 +95,54 @@ pub fn filter_labels<'s>(labels: &[&'s str], query: &str) -> Vec<&'s str> {
         .collect();
     ranked.sort_by_key(|r| (r.0, r.1));
     ranked.into_iter().map(|r| r.2).collect()
+}
+
+/// The root menu: the twelve notes in rows of four; `pick` makes the message of a choice.
+pub fn roots_menu<'a>(current: u8, pick: impl Fn(u8) -> Message) -> Element<'a, Message> {
+    let mut rows = column![].spacing(4);
+    for chunk in (0..12u8).collect::<Vec<_>>().chunks(4) {
+        let mut r = iced::widget::Row::new().spacing(4);
+        for &i in chunk {
+            r = r.push(
+                button(container(text(NOTE_NAMES[usize::from(i)].to_lowercase()).size(TEXT_SM)).center_x(Length::Fill))
+                    .width(44)
+                    .padding([6, 0])
+                    .style(theme::segment(i == current % 12))
+                    .on_press(pick(i)),
+            );
+        }
+        rows = rows.push(r);
+    }
+    panel(column![caption("root"), rows].spacing(8).padding(6))
+}
+
+/// The scale menu: the common modes, then the rest, with a filter field.
+pub fn modes_menu<'a>(current: &str, filter: &str, pick: impl Fn(String) -> Message) -> Element<'a, Message> {
+    let names = mode_names();
+    let shown = filter_labels(&names, filter);
+    let filtering = !filter.trim().is_empty();
+    let items = shown.iter().map(|m| item(*m, pick((*m).to_string()), *m == current)).collect();
+    let l = list(items, (!filtering).then_some(COMMON_COUNT), 240.0, 360.0);
+    panel(filtered(filter, Message::ModeFilter, l))
+}
+
+/// Id of the grid menu's number field.
+pub const GRID_FIELD_ID: &str = "tangents-grid-steps";
+
+/// The grid menu: the usual grids, then a field to type any number of steps a cycle (1 to 67),
+/// which return applies (see `model::grid`). `pick` makes the message of a choice.
+pub fn grid_menu<'a>(current: Grid, typed: &str, pick: impl Fn(Grid) -> Message) -> Element<'a, Message> {
+    let mut items: Vec<Item> = GRIDS.iter().map(|g| item(g.label(), pick(*g), *g == current)).collect();
+    let custom = !GRIDS.contains(&current);
+    if custom {
+        items.push(item(current.label(), pick(current), true));
+    }
+    let list = list(items, Some(6), 150.0, 420.0);
+    let field = text_input("1 – 67", typed).id(GRID_FIELD_ID).on_input(Message::GridText).on_submit(Message::GridTyped).size(TEXT_SM).padding([5, 8]).width(64).style(theme::field);
+    let typed_row = row![field, text("steps a cycle").size(CAPTION).color(theme::TEXT_FAINT)].spacing(8).align_y(Alignment::Center);
+    let hint = text("for euclidean rhythms and other experiments").size(CAPTION).color(theme::TEXT_FAINT).width(150);
+    let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1);
+    panel(column![list, rule, column![typed_row, hint].spacing(4).padding([2, 4])].spacing(8).width(150))
 }
 
 /// A quiet trigger: optional caption, then the value; `open` while its popover is.

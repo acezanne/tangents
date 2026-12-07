@@ -84,6 +84,8 @@ pub struct Canvas<'a> {
     pub sounding: Vec<Sounding>,
     /// Per instrument: muted (its shapes drawn faded).
     pub muted: Vec<bool>,
+    /// Per instrument: its colour.
+    pub colors: Vec<Color>,
     pub active: usize,
     pub tool: CanvasTool,
     /// The grid step in beats while snapping is on.
@@ -183,6 +185,11 @@ fn glow(f: &mut Frame, pts: &[Point], color: Color, level: f32, alpha: f32) {
 }
 
 impl Canvas<'_> {
+    /// Instrument `i`'s colour.
+    fn color(&self, i: usize) -> Color {
+        self.colors.get(i).copied().unwrap_or_else(|| theme::instrument(i))
+    }
+
     fn screen(&self, shape: &Shape) -> Vec<Point> {
         shape.flatten().into_iter().map(|p| self.at(p)).collect()
     }
@@ -265,11 +272,11 @@ impl Canvas<'_> {
         f.with_clip(area, |f| {
             for (i, s) in self.shapes.iter().enumerate() {
                 if !self.selected.contains(&i) {
-                    glow(f, &self.screen(s), theme::instrument(s.inst), 1.0, self.alpha_of(s.inst));
+                    glow(f, &self.screen(s), self.color(s.inst), 1.0, self.alpha_of(s.inst));
                 }
             }
             for s in self.selected.iter().filter_map(|i| self.shapes.get(*i)) {
-                glow(f, &self.screen(s), theme::instrument(s.inst), 1.7, self.alpha_of(s.inst));
+                glow(f, &self.screen(s), self.color(s.inst), 1.7, self.alpha_of(s.inst));
             }
             if let Some(s) = self.lone() {
                 self.draw_anchors(f, s, None);
@@ -347,7 +354,7 @@ impl Canvas<'_> {
                 let (x0, x1) = (self.view.x_of(n.from), self.view.x_of(n.to));
                 let y = self.view.y_of(n.degree as f64);
                 let r = Rectangle { x: x0 + 0.5, y: y - h / 2.0, width: (x1 - x0 - 1.0).max(3.0), height: h };
-                let c = theme::instrument(n.inst);
+                let c = self.color(n.inst);
                 let a = self.alpha_of(n.inst);
                 rounded(f, r, h / 2.0, fade(c, 0.22 * a));
                 let edge = Path::rounded_rectangle(r.position(), r.size(), (h / 2.0).into());
@@ -368,7 +375,7 @@ impl Canvas<'_> {
                 && self.tool == CanvasTool::Select
                 && let Some(s) = self.shapes.get(i)
             {
-                glow(f, &self.screen(s), theme::instrument(s.inst), 1.4, self.alpha_of(s.inst));
+                glow(f, &self.screen(s), self.color(s.inst), 1.4, self.alpha_of(s.inst));
             }
             self.draw_draft(f, state);
         });
@@ -422,7 +429,7 @@ impl Canvas<'_> {
         let x = self.view.x_of(t);
         for s in self.shapes {
             let Some(d) = degree_on(s, t) else { continue };
-            let c = theme::instrument(s.inst);
+            let c = self.color(s.inst);
             let a = self.alpha_of(s.inst);
             let pts = self.screen(s);
             for (half, level) in [(26.0, 1.4), (12.0, 2.0)] {
@@ -438,7 +445,7 @@ impl Canvas<'_> {
     /// The shape being drawn, its anchors, and a curve's rubber band to the pointer.
     fn draw_draft(&self, f: &mut Frame, state: &Pointer) {
         let Some(d) = &self.draft else { return };
-        let c = theme::instrument(self.active);
+        let c = self.color(self.active);
         let pts = self.screen(d);
         glow(f, &pts, c, 1.3, 1.0);
         if self.tool == CanvasTool::Curve {
@@ -554,6 +561,9 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             view_key(h);
             hash_shapes(self.shapes, h);
             (self.selected, self.anchor, self.tool == CanvasTool::Select, &self.muted).hash(h);
+            for c in &self.colors {
+                [c.r, c.g, c.b].map(f32::to_bits).hash(h);
+            }
         });
         let paper = self.caches.paper.draw(renderer, size, paper_key, |f| self.draw_paper(f, size));
         let mut under = Frame::new(renderer, size);

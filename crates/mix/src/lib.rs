@@ -87,7 +87,7 @@ pub use live_midi::{LiveMidi, MAX_MIDI_PORTS, MAX_OWNERS, MidiPorts, midi_port_b
 pub use meter::StripMeter;
 use midi::sync_sample;
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
-pub use swing::{Swing, swung_tick};
+pub use swing::{SWING_TRACKS, Swing, swung_tick};
 pub use offline::{
     MAX_RENDER_SAMPLES, RangeRender, fold_down_stereo, render_bus, render_clips, render_range, render_track_pre_fader, source_channels,
 };
@@ -478,7 +478,7 @@ impl MixEngine {
             monitor_only: self.monitor_only,
             recording: self.recording,
             note_mutes: self.note_mutes.as_deref(),
-            swing: self.swing.as_ref().map_or(0.0, |s| f64::from(s.get())),
+            swing: self.swing.as_deref(),
         }
     }
 

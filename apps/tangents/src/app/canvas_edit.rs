@@ -22,7 +22,7 @@
 //! the notes re-render as it goes; a click that does not move changes nothing.
 
 use super::Tangents;
-use super::canvas::{CanvasDrag, step_beats};
+use super::canvas::CanvasDrag;
 use super::keys::Nudge;
 use crate::model::canvas::{CanvasView, Pick, pick};
 use crate::model::notes::DRAG_THRESHOLD;
@@ -164,7 +164,7 @@ impl Tangents {
         let (a, b) = (v.to_pt(d.from.x, d.from.y), v.to_pt(at.x, at.y));
         let (mut dt, mut dd) = (b.t - a.t, b.d - a.d);
         if self.view.snap {
-            let step = step_beats(self.view.grid);
+            let step = self.steps().beats();
             if let Some((t0, ..)) = transform::bounds(d.orig.iter().map(|(_, s)| s)) {
                 dt = ((t0 + dt) / step).round() * step - t0;
             }
@@ -284,7 +284,7 @@ impl Tangents {
     /// Arrows: a scale degree (shift: an octave) up or down, a grid step (shift: a beat) along;
     /// the selected anchor, else the selected shapes.
     pub(super) fn nudge_selection(&mut self, n: Nudge) {
-        let dt = n.steps as f64 * step_beats(self.view.grid) + n.beats as f64 * self.studio.ticks_per_beat() as f64 / TICKS_PER_QUARTER as f64;
+        let dt = n.steps as f64 * self.steps().beats() + n.beats as f64 * self.studio.ticks_per_beat() as f64 / TICKS_PER_QUARTER as f64;
         let dd = if n.semitones.abs() == 12 { n.semitones.signum() as f64 * self.scale_map().len() as f64 } else { f64::from(n.semitones) };
         let mut all = self.canvas.shapes.clone();
         if let Some((s, a)) = self.sel_anchor() {
@@ -315,7 +315,7 @@ impl Tangents {
         let q = TICKS_PER_QUARTER as f64;
         let bar = self.studio.ticks_per_bar() as f64 / q;
         let end = self.studio.total_ticks() as f64 / q;
-        let dt = if t1 + bar <= end + 1e-9 { bar } else { step_beats(self.view.grid) };
+        let dt = if t1 + bar <= end + 1e-9 { bar } else { self.steps().beats() };
         let mut all = self.canvas.shapes.clone();
         let first = all.len();
         all.extend(sel.iter().map(|i| self.canvas.shapes[*i].shifted(dt, 0.0)));
@@ -511,15 +511,18 @@ mod tests {
         assert!(!a.studio.engine.can_undo(), "one step");
         let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 0, beats: 0, semitones: 12 }));
         assert_eq!(a.canvas.shapes[1].anchors[0].at, Pt::new(0.0, 11.0), "shift up: an octave of c minor");
+        // "+" copies the last bar, its shapes with it.
         let _ = a.update(Message::Canvas(CanvasInput::AddBar));
+        assert_eq!(a.canvas.shapes.len(), 4);
+        assert_eq!(a.canvas.shapes[3].anchors[0].at, Pt::new(4.0, 11.0), "the bar's copy");
         let _ = a.update(Message::Duplicate);
-        assert_eq!(a.canvas.shapes.len(), 4);
-        assert_eq!(a.view.shape_sel, vec![2, 3]);
-        assert_eq!(a.canvas.shapes[3].anchors[0].at, Pt::new(4.0, 11.0), "a bar later");
+        assert_eq!(a.canvas.shapes.len(), 6);
+        assert_eq!(a.view.shape_sel, vec![4, 5]);
+        assert_eq!(a.canvas.shapes[5].anchors[0].at, Pt::new(4.0, 11.0), "a bar later");
         let _ = a.update(Message::DeleteSelection);
-        assert_eq!(a.canvas.shapes.len(), 2);
-        let _ = a.update(Message::Undo);
         assert_eq!(a.canvas.shapes.len(), 4);
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.canvas.shapes.len(), 6);
         assert!(a.status.is_none(), "{:?}", a.status);
     }
 

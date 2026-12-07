@@ -355,7 +355,7 @@ mod tests {
         // A step up: a beat on c, then a beat on e (degrees 0 and 2 of c major).
         let scale = ScaleMap::new(0, "major");
         let step = Shape { inst: 0, anchors: [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (2.0, 2.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect() };
-        let notes = |s: &[Shape]| render(s, &scale, 240, 4 * 960).iter().map(|n| (n.key.pitch, n.key.start, n.key.length)).collect::<Vec<_>>();
+        let notes = |s: &[Shape]| render(s, &scale, crate::model::grid::Steps::per_cycle(16), 4 * 960).iter().map(|n| (n.key.pitch, n.key.start, n.key.length)).collect::<Vec<_>>();
         assert_eq!(notes(std::slice::from_ref(&step)), vec![(48, 0, 960), (52, 960, 960)]);
         let mut back = notes(&mirror_time(std::slice::from_ref(&step)));
         back.sort_by_key(|n| n.1);

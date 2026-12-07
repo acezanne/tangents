@@ -84,6 +84,18 @@ pub enum Scene {
     Drums2Ghost,
     /// Three instruments on the canvas, the second soloed: the others recede.
     SoloDim,
+    /// A one-bar project, its grid centred under the play button: with the panel open, and
+    /// folded.
+    CyclesCentred,
+    CyclesCentredFolded,
+    /// The synth's override section open, its key overridden.
+    CyclesOverride,
+    /// The grid menu open, a number typed in its field.
+    CyclesGridMenu,
+    /// Two drum tracks, the added one on 1/7, the default on 1/16.
+    CyclesDrumsOdd,
+    /// The colour picker open on the synth's tab.
+    CyclesColour,
 }
 
 impl Scene {
@@ -118,6 +130,12 @@ impl Scene {
             "drums2-hide" => Scene::Drums2Hide,
             "drums2-ghost" => Scene::Drums2Ghost,
             "solo-dim" => Scene::SoloDim,
+            "cycles-centred" => Scene::CyclesCentred,
+            "cycles-centred-folded" => Scene::CyclesCentredFolded,
+            "cycles-override" => Scene::CyclesOverride,
+            "cycles-grid-menu" => Scene::CyclesGridMenu,
+            "cycles-drums-odd" => Scene::CyclesDrumsOdd,
+            "cycles-colour" => Scene::CyclesColour,
             _ => return None,
         })
     }

@@ -420,8 +420,20 @@ impl Bounce {
 
     /// tangents fork: the bounce plays clip notes with swing `amount` (0 to 1, see
     /// `soundcraft_mix::Swing`), as playback does.
-    pub fn with_swing(mut self, amount: f64) -> Bounce {
-        let swing = (amount > 0.0).then(|| Arc::new(soundcraft_mix::Swing::new(amount as f32)));
+    pub fn with_swing(self, amount: f64) -> Bounce {
+        self.with_swings(amount, &[])
+    }
+
+    /// [`Bounce::with_swing`] with tracks' own amounts (tangents fork).
+    pub fn with_swings(mut self, amount: f64, tracks: &[(soundcraft_model::TrackId, f64)]) -> Bounce {
+        let any = amount > 0.0 || tracks.iter().any(|(_, a)| *a > 0.0);
+        let swing = any.then(|| {
+            let s = soundcraft_mix::Swing::new(amount as f32);
+            for (t, a) in tracks {
+                s.set_track(*t, Some(*a as f32));
+            }
+            Arc::new(s)
+        });
         self.render.set_swing(swing.clone());
         self.swing = swing;
         self

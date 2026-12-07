@@ -99,6 +99,24 @@ pub struct Shape {
     pub anchors: Vec<Anchor>,
 }
 
+/// The shapes after "+" on the bars, which copies the last bar (`from` to `from + bar`, in
+/// beats): each shape that starts in it is copied a bar later, whole. Shapes that start earlier
+/// and reach into it are left as they are: copying only their part in the bar would cut them
+/// into new shapes.
+pub fn with_last_bar_copied(shapes: &[Shape], end: f64, bar: f64) -> Vec<Shape> {
+    let from = end - bar;
+    let mut out = shapes.to_vec();
+    for s in shapes {
+        if let Some((t0, ..)) = s.bounds()
+            && t0 >= from - 1e-9
+            && t0 < end - 1e-9
+        {
+            out.push(s.shifted(bar, 0.0));
+        }
+    }
+    out
+}
+
 /// Points per bezier segment when flattening (straight segments need only their ends).
 pub const CURVE_STEPS: usize = 24;
 
@@ -348,6 +366,17 @@ pub fn smooth(pts: &[Pt]) -> Vec<Anchor> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_last_bar_copied_takes_the_shapes_starting_in_it() {
+        let line = |t0: f64, t1: f64| Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(t0, 1.0)), Anchor::corner(Pt::new(t1, 2.0))] };
+        // Two bars (8 beats): one shape in the first, one starting in the last, one crossing in.
+        let shapes = vec![line(0.0, 2.0), line(4.0, 7.5), line(3.0, 5.0)];
+        let out = super::with_last_bar_copied(&shapes, 8.0, 4.0);
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[3], line(8.0, 11.5), "copied whole, a bar later");
+        assert_eq!(&out[..3], &shapes[..], "the others stay");
+    }
+
     use super::{Anchor, Pt, Shape, Side, hit_anchor, hit_handle, hit_test, meets_rect, nearest, simplify, smooth};
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {

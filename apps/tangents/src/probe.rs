@@ -215,7 +215,7 @@ fn smoke_canvas() -> Res<String> {
         s.add_instrument(k).map(drop)
     })?;
     let (root, mode) = s.key();
-    let notes = render(&crate::demo::shapes(), &ScaleMap::new(root, &mode), s.ticks_per_beat() / 4, s.total_ticks());
+    let notes = render(&crate::demo::shapes(), &ScaleMap::new(root, &mode), crate::model::grid::Steps::per_cycle(16), s.total_ticks());
     let insts = (0..3).filter(|i| notes.iter().any(|n| n.inst == *i)).count();
     check(&format!("the shapes render to notes in three instruments ({} notes)", notes.len()), insts == 3)?;
     let dir = std::env::temp_dir().join(format!("tangents-smoke-canvas-{}", std::process::id()));
@@ -315,6 +315,47 @@ fn smoke_swing() -> Res<String> {
     let _ = std::fs::remove_dir_all(&dir);
     r?;
     Ok(format!("shuffle: {} samples per half 16th; {}; bounce differs; reopens", half, out.join(", ")))
+}
+
+/// Cycles: an odd grid renders shapes onto exact 1/7 steps; a drum track's own shuffle changes
+/// the bounce (the global one straight); "+" on the bars copies the last bar, doubling the hits.
+fn smoke_cycles() -> Res<String> {
+    use crate::model::grid::{CYCLE, Grid};
+    use crate::model::render::{ScaleMap, render};
+    let mut s = Studio::new()?;
+    let seven = Grid { den: 7, triplet: false }.steps_in(s.ticks_per_bar());
+    let (root, mode) = s.key();
+    let notes = render(&crate::demo::shapes(), &ScaleMap::new(root, &mode), seven, s.total_ticks());
+    let on_grid = notes.iter().all(|n| (0..=7).any(|k| seven.at(k) == n.key.start));
+    check(&format!("shapes render onto a 1/7 grid ({} notes, steps of {}..{} ticks)", notes.len(), seven.len(0), seven.len(1)), !notes.is_empty() && on_grid && seven.at(7) == CYCLE)?;
+    let sixteenth = soundcraft_time::TICKS_PER_QUARTER / 4;
+    s.action("hats", |s, k| {
+        for i in 0..16 {
+            s.set_drum_hit(k, 7, i * sixteenth, sixteenth, true)?;
+        }
+        Ok(())
+    })?;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-cycles-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let (a, b) = (dir.join("straight.wav"), dir.join("own.wav"));
+        s.bounce(&a)?;
+        let drums = s.base_drums;
+        s.set_track_swing(drums, Some(1.0));
+        s.bounce(&b)?;
+        let read = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        check("a drum track's own shuffle changes the bounce, the global one straight", read(&a)? != read(&b)? && s.swing() == 0.0)?;
+        s.set_track_swing(drums, None);
+        check("back to the global: the bounce is straight again", { s.bounce(&b)?; read(&a)? == read(&b)? })?;
+        let hits = s.drum_hits().len();
+        s.action("duplicate-bar", |s, k| s.duplicate_last_bar(k).map(drop))?;
+        check(&format!("\"+\" copies the last bar: {hits} hits become {}", s.drum_hits().len()), s.bars() == 2 && s.drum_hits().len() == 2 * hits)?;
+        s.undo()?;
+        check("and its undo is one step", s.bars() == 1 && s.drum_hits().len() == hits)?;
+        Ok(format!("cycles: {} notes on 1/7, own shuffle bounces differently, + doubles {hits} hits", notes.len()))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
 }
 
 /// The energy (sum of squares) of each channel of `s` rendered offline (the bounce's path), over
@@ -466,6 +507,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_swing().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_cycles().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

@@ -84,6 +84,12 @@ pub struct ProjectFile {
     /// The drum tracks that show only their used rows (track ids).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hide_unused: Vec<u64>,
+    /// Tracks' own key, scale, grid and shuffle, by track id (see `model::settings`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tracks: crate::model::settings::Tracks,
+    /// Tracks' colours changed from their default, by track id: "#rrggbb".
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub colors: std::collections::BTreeMap<String, String>,
 }
 
 fn roll() -> String {
@@ -111,6 +117,8 @@ impl ProjectFile {
             tab: String::new(),
             drum_mutes: std::collections::BTreeMap::new(),
             hide_unused: Vec::new(),
+            tracks: std::collections::BTreeMap::new(),
+            colors: std::collections::BTreeMap::new(),
         }
     }
 

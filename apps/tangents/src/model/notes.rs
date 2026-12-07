@@ -5,7 +5,7 @@
 //! tangents identifies a note by what it is: pitch, start and length ([`NoteKey`]). The selection
 //! is a list of keys; after any change (an edit, undo, redo) it keeps only the keys still present.
 
-use crate::model::grid::snap_round;
+use crate::model::grid::Steps;
 use crate::model::viewport::Viewport;
 use iced::{Point, Rectangle};
 
@@ -121,8 +121,8 @@ pub fn notes_in(notes: &[NoteKey], rect: &Rectangle, v: &RollView) -> Vec<NoteKe
 
 /// The snapped move of `origs` dragged by `grabbed`: its start snaps to the grid (keeping where it
 /// was grabbed), then the move is held so every note stays inside `0..total` and the pitch range.
-pub fn move_delta(origs: &[NoteKey], grabbed: &NoteKey, raw_ticks: f64, raw_pitch: i32, step: i64, total: i64) -> (i64, i32) {
-    let target = snap_round(grabbed.start + raw_ticks.round() as i64, step);
+pub fn move_delta(origs: &[NoteKey], grabbed: &NoteKey, raw_ticks: f64, raw_pitch: i32, steps: Steps, total: i64) -> (i64, i32) {
+    let target = steps.snap(grabbed.start + raw_ticks.round() as i64);
     let mut dt = target - grabbed.start;
     let min_start = origs.iter().map(|n| n.start).min().unwrap_or(0);
     let max_end = origs.iter().map(NoteKey::end).max().unwrap_or(0);
@@ -135,9 +135,10 @@ pub fn move_delta(origs: &[NoteKey], grabbed: &NoteKey, raw_ticks: f64, raw_pitc
 
 /// The snapped resize of `origs` (the same for each) by the end of `grabbed`. Each note keeps at
 /// least one step (or its own length if shorter) and ends by `total`.
-pub fn resize_delta(origs: &[NoteKey], grabbed: &NoteKey, raw_ticks: f64, step: i64, total: i64) -> i64 {
+pub fn resize_delta(origs: &[NoteKey], grabbed: &NoteKey, raw_ticks: f64, steps: Steps, total: i64) -> i64 {
     let end = grabbed.end();
-    let d = snap_round(end + raw_ticks.round() as i64, step) - end;
+    let d = steps.snap(end + raw_ticks.round() as i64) - end;
+    let step = steps.nominal();
     let lo = origs.iter().map(|n| n.length.min(step) - n.length).max().unwrap_or(0);
     let hi = origs.iter().map(|n| total - n.end()).min().unwrap_or(0);
     d.clamp(lo, hi.max(lo))
@@ -232,22 +233,22 @@ mod tests {
     #[test]
     fn moves_snap_and_stay_inside() {
         let origs = [n(60, S, S), n(72, Q, S)];
-        let (dt, dp) = move_delta(&origs, &origs[0], 130.0, 2, S, Q * 4);
+        let (dt, dp) = move_delta(&origs, &origs[0], 130.0, 2, crate::model::grid::Steps::per_cycle(16), Q * 4);
         assert_eq!((dt, dp), (S, 2), "snaps to the grid");
-        let (dt, _) = move_delta(&origs, &origs[0], -10_000.0, 0, S, Q * 4);
+        let (dt, _) = move_delta(&origs, &origs[0], -10_000.0, 0, crate::model::grid::Steps::per_cycle(16), Q * 4);
         assert_eq!(dt, -S, "the earliest note stops at 0");
-        let (dt, _) = move_delta(&origs, &origs[0], 1e6, 0, S, Q * 4);
+        let (dt, _) = move_delta(&origs, &origs[0], 1e6, 0, crate::model::grid::Steps::per_cycle(16), Q * 4);
         assert_eq!(origs[1].end() + dt, Q * 4, "the latest stops at the end");
-        let (_, dp) = move_delta(&origs, &origs[0], 0.0, 100, S, Q * 4);
+        let (_, dp) = move_delta(&origs, &origs[0], 0.0, 100, crate::model::grid::Steps::per_cycle(16), Q * 4);
         assert_eq!(i32::from(origs[1].pitch) + dp, i32::from(PITCH_MAX));
     }
 
     #[test]
     fn resizes_keep_a_step_and_the_end() {
         let origs = [n(60, 0, Q)];
-        assert_eq!(resize_delta(&origs, &origs[0], 250.0, S, Q * 4), S);
-        assert_eq!(resize_delta(&origs, &origs[0], -1e6, S, Q * 4), S - Q, "one step is left");
-        assert_eq!(resize_delta(&origs, &origs[0], 1e6, S, Q * 4), Q * 3);
+        assert_eq!(resize_delta(&origs, &origs[0], 250.0, crate::model::grid::Steps::per_cycle(16), Q * 4), S);
+        assert_eq!(resize_delta(&origs, &origs[0], -1e6, crate::model::grid::Steps::per_cycle(16), Q * 4), S - Q, "one step is left");
+        assert_eq!(resize_delta(&origs, &origs[0], 1e6, crate::model::grid::Steps::per_cycle(16), Q * 4), Q * 3);
     }
 
     #[test]

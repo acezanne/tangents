@@ -20,6 +20,9 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
     let r = crate::demo::fill(&mut app.studio);
     app.report(r);
     app.sync();
+    if cycles(app, plan.scene) {
+        return;
+    }
     // A selection, to show what selected notes look like.
     app.view.selection = app.notes.iter().copied().filter(|n| n.pitch >= 72).collect();
     app.view.needs_centre = true;
@@ -98,6 +101,59 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
         }
         _ => {}
     }
+}
+
+/// The cycles scenes (on the populated project); false for the others.
+fn cycles(app: &mut Tangents, scene: Scene) -> bool {
+    use super::settings::Ov;
+    use crate::model::grid::Grid;
+    match scene {
+        Scene::CyclesCentred | Scene::CyclesCentredFolded => {
+            let r = app.studio.action("bars", |s, k| s.set_bars(k, 1));
+            app.report(r);
+            app.sync();
+            app.view.synth_open = scene == Scene::CyclesCentred;
+            // A little under the default zoom, so the bar (and its "+") fits centred beside the
+            // open panel in the 1280-point window; at the default it slides left just enough.
+            app.view.needs_fit = false;
+            app.view.vp.px_per_beat = 112.0;
+        }
+        Scene::CyclesOverride => {
+            let t = app.studio.synth;
+            let _ = app.dispatch(Message::Override(t.0, Ov::Root(Some(2))));
+            app.view.overrides_open = true;
+        }
+        Scene::CyclesGridMenu => {
+            app.view.popup = Some(Popup::Grid);
+            app.view.grid_text = "13".into();
+        }
+        Scene::CyclesDrumsOdd => {
+            let t = second_drums(app);
+            let seven = Grid { den: 7, triplet: false };
+            let _ = app.dispatch(Message::Override(t.0, Ov::Grid(Some(seven))));
+            let steps = seven.steps_in(app.studio.ticks_per_bar());
+            let r = app.studio.action("odd", |s, k| {
+                for row in [4, 7, 10] {
+                    for i in 0..16 {
+                        s.set_drum_hit(k, row, i * 240, 240, false)?;
+                    }
+                }
+                for k7 in 0..14 {
+                    let row = if k7 % 7 == 0 || k7 % 7 == 3 { 4 } else { 7 };
+                    s.set_drum_hit(k, row, steps.at(k7), steps.len(k7), true)?;
+                }
+                Ok(())
+            });
+            app.report(r);
+            app.view.lane_open = false;
+            app.sync();
+        }
+        Scene::CyclesColour => {
+            app.view.popup = Some(Popup::Colour);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// The demo's shapes in three instruments; the canvas shown (one shape selected, or playing

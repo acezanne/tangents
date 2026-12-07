@@ -1,17 +1,19 @@
 //! The toolbar, its controls floating straight on the background: the project (list, new) on the
-//! left, undo / play / redo in the middle, the musical settings (root, mode, time signature,
-//! tempo, grid, shuffle) and the window controls (fullscreen, settings) on the right. Every control opens its popover in place.
+//! left, undo / play / redo in the middle, the musical settings (root, mode, tempo, grid,
+//! shuffle) and the window controls (fullscreen, settings) on the right. Every control opens its
+//! popover in place. There is no metre: a bar is a cycle of four beats, and the grid alone says
+//! how it is divided.
 
 use crate::app::Message;
-use crate::model::grid::{GRIDS, Grid};
-use crate::model::scales::{COMMON_COUNT, NOTE_NAMES, mode_names};
+use crate::model::grid::Grid;
+use crate::model::scales::NOTE_NAMES;
 use crate::state::Popup;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::menu::{self, caption, item};
+use crate::ui::menu::{self, caption};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::drag_value::drag_value;
-use iced::widget::{Row, button, column, container, mouse_area, row, slider, space, text, text_input};
+use iced::widget::{Row, button, container, mouse_area, row, slider, space, text, text_input};
 use iced::{Alignment, Element, Length, mouse};
 
 /// Id of the tempo field.
@@ -26,9 +28,10 @@ pub struct Toolbar<'a> {
     pub root: u8,
     pub mode: &'a str,
     pub mode_filter: &'a str,
-    pub meter: (u32, u32),
     pub tempo_text: &'a str,
     pub grid: Grid,
+    /// The grid menu's number field.
+    pub grid_text: &'a str,
     /// The shuffle, 0 to 1.
     pub swing: f32,
     pub fullscreen: bool,
@@ -97,21 +100,14 @@ impl<'a> Toolbar<'a> {
     fn right(&mut self) -> Element<'a, Message> {
         let root = anchored(
             menu::trigger(Some("key"), NOTE_NAMES[usize::from(self.root % 12)].to_lowercase(), self.open(Popup::Root), Message::Toggle(Popup::Root)),
-            self.open(Popup::Root).then(|| self.roots()),
+            self.open(Popup::Root).then(|| menu::roots_menu(self.root, Message::SetRoot)),
             Align::Start,
             Message::Dismiss,
         );
         let mode = anchored(
             menu::trigger(None, self.mode.to_string(), self.open(Popup::Mode), Message::Toggle(Popup::Mode)),
-            self.open(Popup::Mode).then(|| self.modes()),
+            self.open(Popup::Mode).then(|| menu::modes_menu(self.mode, self.mode_filter, Message::SetMode)),
             Align::Start,
-            Message::Dismiss,
-        );
-        let (n, d) = self.meter;
-        let sig = anchored(
-            menu::trigger(None, format!("{n}/{d}"), self.open(Popup::SigNum), Message::Toggle(Popup::SigNum)),
-            self.open(Popup::SigNum).then(|| self.meters()),
-            Align::End,
             Message::Dismiss,
         );
         let tempo_field = text_input("120", self.tempo_text)
@@ -135,7 +131,7 @@ impl<'a> Toolbar<'a> {
             .interaction(mouse::Interaction::ResizingVertically);
         let grid = anchored(
             menu::trigger(Some("grid"), self.grid.label(), self.open(Popup::Grid), Message::Toggle(Popup::Grid)),
-            self.open(Popup::Grid).then(|| self.grids()),
+            self.open(Popup::Grid).then(|| menu::grid_menu(self.grid, self.grid_text, Message::SetGrid)),
             Align::End,
             Message::Dismiss,
         );
@@ -153,75 +149,12 @@ impl<'a> Toolbar<'a> {
             Align::End,
             Message::Dismiss,
         );
-        // Groups (key, metre and tempo, grid, window) set apart by a hairline with room around it.
+        // Groups (key, time: tempo, grid and shuffle, window) set apart by a hairline with room
+        // around it.
         let group = |items: Vec<Element<'a, Message>>| Row::from_vec(items).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
-        row![group(vec![root.into(), mode.into()]), sep(), group(vec![sig.into(), tempo.into()]), sep(), group(vec![grid.into(), shuffle.into()]), sep(), group(vec![full, gear.into()])]
+        row![group(vec![root.into(), mode.into()]), sep(), group(vec![tempo.into(), grid.into(), shuffle.into()]), sep(), group(vec![full, gear.into()])]
             .spacing(theme::GROUP_GAP / 2.0 + 2.0)
             .align_y(Alignment::Center)
             .into()
-    }
-
-    fn roots(&self) -> Element<'a, Message> {
-        let mut rows = column![].spacing(4);
-        for chunk in (0..12u8).collect::<Vec<_>>().chunks(4) {
-            let mut r = Row::new().spacing(4);
-            for &i in chunk {
-                let on = i == self.root % 12;
-                r = r.push(
-                    button(container(text(NOTE_NAMES[usize::from(i)].to_lowercase()).size(TEXT_SM)).center_x(Length::Fill))
-                        .width(44)
-                        .padding([6, 0])
-                        .style(theme::segment(on))
-                        .on_press(Message::SetRoot(i)),
-                );
-            }
-            rows = rows.push(r);
-        }
-        menu::panel(column![caption("root"), rows].spacing(8).padding(6))
-    }
-
-    fn modes(&self) -> Element<'a, Message> {
-        let names = mode_names();
-        let shown = menu::filter_labels(&names, self.mode_filter);
-        let filtering = !self.mode_filter.trim().is_empty();
-        let items = shown.iter().map(|m| item(*m, Message::SetMode((*m).to_string()), *m == self.mode)).collect();
-        let list = menu::list(items, (!filtering).then_some(COMMON_COUNT), 240.0, 360.0);
-        menu::panel(menu::filtered(self.mode_filter, Message::ModeFilter, list))
-    }
-
-    fn meters(&self) -> Element<'a, Message> {
-        let (n, d) = self.meter;
-        let chips = |values: &[u32], current: u32, make: &dyn Fn(u32) -> Message| {
-            let mut r = Row::new().spacing(3);
-            for &v in values {
-                r = r.push(
-                    button(container(text(v.to_string()).size(TEXT_SM)).center_x(Length::Fill))
-                        .width(30)
-                        .padding([5, 0])
-                        .style(theme::segment(v == current))
-                        .on_press(make(v)),
-                );
-            }
-            r
-        };
-        let nums: Vec<u32> = (1..=8).collect();
-        let more: Vec<u32> = (9..=16).collect();
-        menu::panel(
-            column![
-                caption("beats per bar"),
-                chips(&nums, n, &|v| Message::SetMeter(v, d)),
-                chips(&more, n, &|v| Message::SetMeter(v, d)),
-                space().height(4),
-                caption("beat"),
-                chips(&[2, 4, 8, 16], d, &|v| Message::SetMeter(n, v)),
-            ]
-            .spacing(6)
-            .padding(6),
-        )
-    }
-
-    fn grids(&self) -> Element<'a, Message> {
-        let items = GRIDS.iter().map(|g| item(g.label(), Message::SetGrid(*g), *g == self.grid)).collect();
-        menu::panel(menu::list(items, Some(6), 120.0, 400.0))
     }
 }

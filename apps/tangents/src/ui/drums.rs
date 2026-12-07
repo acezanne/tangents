@@ -103,9 +103,11 @@ impl DrumGrid<'_> {
         let h = size.height.min(self.body_h());
         let area = timeline::body(size.width, 0.0, h);
         let vp = &self.time.vp;
-        let w = (vp.width_of(self.time.step) - 2.0).max(3.0);
+        let steps = self.time.steps;
         f.with_clip(area, |f| {
             for &(row, start) in self.hits {
+                // A hit is drawn where it is, as wide as the step it starts in (off-grid hits too).
+                let w = (vp.width_of(steps.len(steps.index(start))) - 2.0).max(3.0);
                 let x = vp.x_of(start) + 1.0;
                 let Some(top) = self.top(row) else { continue };
                 if x > size.width || x + w < GUTTER {
@@ -202,12 +204,13 @@ impl DrumGrid<'_> {
             return;
         }
         let vp = &self.time.vp;
-        let step = self.time.step.max(1);
+        let steps = self.time.steps;
         let t = vp.ticks_at(at.x);
         if t < 0.0 || t >= self.time.total as f64 {
             return;
         }
-        let cell = (t as i64).div_euclid(step) * step;
+        let k = steps.index(t as i64);
+        let (cell, step) = (steps.at(k), steps.len(k));
         let w = (vp.width_of(step) - 2.0).max(3.0);
         let over = self.hits.iter().find(|(r, s)| *r == row && *s >= cell && *s < cell + step);
         let x = vp.x_of(over.map_or(cell, |h| h.1)) + 1.0;
@@ -258,7 +261,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 };
                 let on_grid = at.filter(|_| matches!(hover, Some((_, None))));
                 // The ghost follows the pointer cell by cell: redraw when the cell changes.
-                let cell = |p: Option<Point>| p.map(|p| (self.time.vp.ticks_at(p.x) as i64).div_euclid(self.time.step.max(1)));
+                let cell = |p: Option<Point>| p.map(|p| self.time.steps.index(self.time.vp.ticks_at(p.x) as i64));
                 let moved = cell(on_grid) != cell(state.at);
                 state.at = on_grid;
                 (hover != state.hover || moved).then(|| {

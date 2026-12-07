@@ -112,6 +112,9 @@ pub struct Studio {
     /// The shuffle (swing) amount, 0 to 1, shared with the player: a playing warp of time, kept
     /// out of the session (notes stay on the grid) and saved in the tangents file.
     swing: Arc<Swing>,
+    /// Tracks with their own shuffle (also in `swing`, kept here to move it to a shared one and
+    /// to bounce).
+    track_swing: HashMap<TrackId, f32>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -194,6 +197,7 @@ impl Studio {
             row_mutes: HashMap::new(),
             note_mutes: Arc::default(),
             swing: Arc::default(),
+            track_swing: HashMap::new(),
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -295,6 +299,7 @@ impl Studio {
             row_mutes: HashMap::new(),
             note_mutes: Arc::default(),
             swing: Arc::default(),
+            track_swing: HashMap::new(),
         }
     }
 
@@ -644,10 +649,34 @@ impl Studio {
         Arc::clone(&self.swing)
     }
 
-    /// Uses `swing` (one for the app's life, like the row mutes), set to this project's amount.
+    /// Uses `swing` (one for the app's life, like the row mutes), set to this project's amounts.
     pub fn share_swing(&mut self, swing: Arc<Swing>) {
         swing.set(self.swing.get());
+        swing.clear_tracks();
+        for (t, a) in &self.track_swing {
+            swing.set_track(*t, Some(*a));
+        }
         self.swing = swing;
+    }
+
+    /// Gives track `t` its own shuffle, or lets it follow the global one (`None`).
+    pub fn set_track_swing(&mut self, t: TrackId, amount: Option<f32>) {
+        match amount {
+            Some(a) => self.track_swing.insert(t, a.clamp(0.0, 1.0)),
+            None => self.track_swing.remove(&t),
+        };
+        self.swing.set_track(t, amount);
+    }
+
+    /// The tracks with their own shuffle.
+    pub fn tracks_with_swing(&self) -> Vec<TrackId> {
+        self.track_swing.keys().copied().collect()
+    }
+
+    /// Track `t`'s own shuffle, if it has one.
+    #[cfg(test)]
+    pub fn track_swing(&self, t: TrackId) -> Option<f32> {
+        self.track_swing.get(&t).copied()
     }
 
     // ---- arrangement -----------------------------------------------------------------------------
@@ -703,6 +732,45 @@ impl Studio {
             }
         }
         self.fit_clips(key, end)
+    }
+
+    /// "+" on the bars: one bar more, a copy of the last. Every hand-drawn note and drum hit that
+    /// starts in the last bar is copied a bar later (with its velocity; a copy reaching past the
+    /// new end is cut there), and so is every automation point in it. The rendered notes are left
+    /// to the canvas (its shapes are copied by the app, which renders them again). Returns the
+    /// start of the copied bar (ticks).
+    pub fn duplicate_last_bar(&mut self, key: &str) -> Res<i64> {
+        let bar = self.ticks_per_bar();
+        let end = self.total_ticks();
+        let from = end - bar;
+        let new_end = end + bar;
+        self.fit_clips(key, new_end)?;
+        for clip in self.clips() {
+            let Some(ClipContent::Midi { sequence }) = self.engine.session().find_clip(clip).map(|(_, c)| &c.content) else { continue };
+            let copies: Vec<(u8, u8, u8, i64, i64)> = sequence
+                .notes
+                .iter()
+                .filter(|n| n.channel != RENDER_CHANNEL && n.start >= from && n.start < end)
+                .map(|n| (n.pitch, n.velocity, n.channel, n.start, n.length))
+                .collect();
+            for (pitch, velocity, channel, start, length) in copies {
+                let start = start + bar;
+                let length = length.min(new_end - start).max(1);
+                let p = json!({"clip": clip.0, "pitch": pitch, "start_ticks": start, "length_ticks": length, "velocity": velocity, "channel": channel});
+                self.merged(key, "midi.note_add", &p)?;
+            }
+        }
+        let (a, b) = (self.samples_at(from), self.samples_at(end));
+        for t in self.tracks() {
+            for param in self.automated(t) {
+                let points: Vec<LanePoint> = self.lane_points(t, &param).into_iter().filter(|p| p.at >= a && p.at < b).collect();
+                for p in points {
+                    let at = self.samples_at(p.ticks + bar);
+                    self.write_point_of(key, t, &param, at, p.value, None)?;
+                }
+            }
+        }
+        Ok(end)
     }
 
     /// Tempo at the start; the clips are kept the same number of bars long, and automation
@@ -963,7 +1031,8 @@ impl Studio {
         let (start, end) = self.loop_range();
         let path = path.to_str().ok_or("the bounce path is not Unicode")?;
         // The shuffle plays in the bounce as it does live (the engine's `swing`, tangents fork).
-        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing())});
+        let tracks: serde_json::Map<String, Value> = self.track_swing.iter().map(|(t, a)| (t.0.to_string(), json!(f64::from(*a)))).collect();
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks});
         let muted: Vec<(ClipId, u128)> = self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
         let v = if muted.is_empty() {
             run(&mut self.engine, "file.bounce_mix", &p)?

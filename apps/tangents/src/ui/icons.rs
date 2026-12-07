@@ -49,6 +49,8 @@ pub enum Icon {
     Spectrum,
     /// Hide unused rows: two rows kept, the empty one between them dotted away.
     Rows,
+    /// Back to the global setting (or the default): a small cross.
+    Reset,
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +114,10 @@ fn shape(icon: Icon) -> (Path, bool) {
         Icon::Plus => {
             poly(b, &[(12.0, 5.0), (12.0, 19.0)]);
             poly(b, &[(5.0, 12.0), (19.0, 12.0)]);
+        }
+        Icon::Reset => {
+            poly(b, &[(7.0, 7.0), (17.0, 17.0)]);
+            poly(b, &[(17.0, 7.0), (7.0, 17.0)]);
         }
         Icon::Expand => {
             for (a, c, d) in [

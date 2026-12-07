@@ -2605,4 +2605,47 @@ fn swing_delays_the_off_beat_sixteenths_live_and_offline_alike() {
     r.set_swing(Some(Arc::new(Swing::new(1.0))));
     while r.next_block(&s).is_some() {}
     assert_eq!(*heard.lock().unwrap(), full, "offline as live");
+    // A track's own amount wins over the global one, live and offline alike.
+    let own = |offline: bool| {
+        let sw = Swing::new(0.0);
+        sw.set_track(t, Some(1.0));
+        sw.set_track(soundcraft_model::TrackId(t.0 + 1000), Some(0.5));
+        let (inst, heard) = timed();
+        if offline {
+            let mut r = RangeRender::new(&s, None, Range::new(0, n as i64), 512);
+            r.engine().set_external_instances(true);
+            r.engine().adopt(vec![inst]);
+            r.set_swing(Some(Arc::new(sw)));
+            while r.next_block(&s).is_some() {}
+        } else {
+            let mut eng = MixEngine::new(48_000.0, 512);
+            eng.set_external_instances(true);
+            eng.swing = Some(Arc::new(sw));
+            eng.adopt(vec![inst]);
+            let mut pos = 0;
+            while pos < n {
+                render_block(&mut eng, &s, pos as i64);
+                pos += 512;
+            }
+        }
+        heard.lock().unwrap().clone()
+    };
+    assert_eq!(own(false), full, "the track's own full swing over a straight global");
+    assert_eq!(own(true), full, "offline as live");
+    let global_only = {
+        let sw = Swing::new(1.0);
+        sw.set_track(t, Some(0.0));
+        let (inst, heard) = timed();
+        let mut eng = MixEngine::new(48_000.0, 512);
+        eng.set_external_instances(true);
+        eng.swing = Some(Arc::new(sw));
+        eng.adopt(vec![inst]);
+        let mut pos = 0;
+        while pos < n {
+            render_block(&mut eng, &s, pos as i64);
+            pos += 512;
+        }
+        heard.lock().unwrap().clone()
+    };
+    assert_eq!(ons(&global_only), vec![0, 6000, 12_000, 18_000], "its own straight over a full global");
 }

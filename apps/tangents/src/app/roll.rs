@@ -9,7 +9,7 @@
 //! A drag is one undo step (one merged gesture), however many engine edits it makes.
 
 use super::{Part, Tangents};
-use crate::model::grid::{step_index, steps_crossed};
+use crate::model::grid::steps_crossed;
 use crate::model::notes::{self, DRAG_THRESHOLD, NoteKey, PITCH_MAX, PITCH_MIN, RULER_H, Zone};
 use crate::model::viewport::GUTTER;
 use crate::state::Tool;
@@ -61,8 +61,9 @@ fn clamp_pitch(p: i32) -> u8 {
 }
 
 impl Tangents {
-    fn step(&self) -> i64 {
-        self.view.grid.ticks().max(1)
+    /// The active instrument's grid (its own, or the global one).
+    pub(super) fn steps(&self) -> crate::model::grid::Steps {
+        self.grid_of_active().steps_in(self.studio.ticks_per_bar())
     }
 
     pub(super) fn roll_input(&mut self, input: RollInput) {
@@ -89,9 +90,28 @@ impl Tangents {
     }
 
     /// Adds (or removes) bars; canvas shapes render into the new length in the same undo step.
+    /// "+" adds a bar that copies the last one (see `Studio::duplicate_last_bar`; the canvas
+    /// shapes starting in the last bar are copied too, whole); "−" takes the last bar away. Each
+    /// is one undo step.
     pub(super) fn add_bars(&mut self, d: i64) {
-        let bars = self.studio.bars() + d;
-        self.rendered_action("bars", |s, k| s.set_bars(k, bars));
+        if d <= 0 {
+            let bars = self.studio.bars() + d;
+            self.rendered_action("bars", |s, k| s.set_bars(k, bars));
+            return;
+        }
+        if self.studio.bars() >= 999 {
+            return;
+        }
+        let key = self.studio.gesture("duplicate-bar");
+        let r = self.studio.duplicate_last_bar(&key).and_then(|end| {
+            let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+            let shapes = crate::model::shapes::with_last_bar_copied(&self.canvas.shapes, end as f64 / q, self.studio.ticks_per_bar() as f64 / q);
+            // A fresh mark: undo takes the copied shapes away with the bar.
+            let mark = self.new_mark();
+            self.commit(&key, mark, shapes)
+        });
+        self.studio.end_gesture();
+        self.report(r);
     }
 
     pub(super) fn wheel(&mut self, at: Point, dx: f32, dy: f32, zoom: bool) {
@@ -143,7 +163,7 @@ impl Tangents {
                 if t < 0.0 || t >= total as f64 || !(i32::from(PITCH_MIN)..=i32::from(PITCH_MAX)).contains(&pitch) {
                     return;
                 }
-                let step = step_index(t as i64, self.step());
+                let step = self.steps().index(t as i64);
                 let key = self.studio.gesture("draw");
                 self.drag = Some(Drag::Paint { step, made: Vec::new(), key });
                 self.paint_at(step, clamp_pitch(pitch));
@@ -179,9 +199,10 @@ impl Tangents {
 
     /// Adds a note at grid step `s` unless one starts there.
     fn paint_at(&mut self, s: i64, pitch: u8) {
-        let step = self.step();
+        let steps = self.steps();
         let total = self.studio.total_ticks();
-        let start = s * step;
+        let start = steps.at(s);
+        let step = steps.len(s);
         if start < 0 || start >= total || notes::has_note_at(&self.notes, pitch, start) {
             return;
         }
@@ -228,7 +249,7 @@ impl Tangents {
             Some(Drag::Paint { step, made, key }) => {
                 let total = self.studio.total_ticks();
                 let t = v.vp.ticks_at(at.x).clamp(0.0, (total - 1) as f64);
-                let s = step_index(t as i64, self.step());
+                let s = self.steps().index(t as i64);
                 let pitch = clamp_pitch(v.pitch_at(at.y));
                 self.drag = Some(Drag::Paint { step: s, made, key });
                 if s != step {
@@ -250,7 +271,7 @@ impl Tangents {
     #[allow(clippy::too_many_arguments)]
     fn drag_notes(&mut self, resize: bool, from: Point, at: Point, origs: &[NoteKey], grabbed: &NoteKey, now: &[NoteKey], key: &str) -> Vec<NoteKey> {
         let v = self.view.roll();
-        let step = self.step();
+        let step = self.steps();
         let total = self.studio.total_ticks();
         let raw = v.vp.ticks_at(at.x) - v.vp.ticks_at(from.x);
         let target = if resize {
@@ -301,7 +322,7 @@ impl Tangents {
     pub(super) fn seek(&mut self, x: f32) {
         let total = self.studio.total_ticks();
         let t = (self.view.vp.ticks_at(x).max(0.0) as i64).min(total - 1);
-        let t = crate::model::grid::snap_round(t, self.step()).clamp(0, total - 1);
+        let t = self.steps().snap(t).clamp(0, total - 1);
         self.player.locate(self.studio.samples_at(t));
     }
 
@@ -331,8 +352,9 @@ impl Tangents {
         if self.view.selection.is_empty() {
             return;
         }
-        let dt = n.steps * self.step() + n.beats * self.studio.ticks_per_beat();
         let sel = notes::resolve(&self.view.selection, &self.notes);
+        let from = sel.iter().map(|n| n.start).min().unwrap_or(0);
+        let dt = self.steps().shift(from, n.steps) - from + n.beats * self.studio.ticks_per_beat();
         let Some(moved) = notes::nudge(&sel, dt, n.semitones, self.studio.total_ticks()) else { return };
         let r = self.studio.action("nudge", |s, k| s.change_notes(k, &sel, &moved));
         if r.is_ok() {

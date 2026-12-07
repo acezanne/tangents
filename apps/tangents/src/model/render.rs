@@ -31,10 +31,10 @@
 //! (the default, [`Open`]), retrigger (start a fresh note even on the same pitch) or rest. Groove
 //! masks per instrument or per shape plug in there.
 
+use crate::model::grid::Steps;
 use crate::model::notes::NoteKey;
 use crate::model::scales;
 use crate::model::shapes::{Pt, Shape};
-use soundcraft_time::TICKS_PER_QUARTER;
 
 /// MIDI pitch of degree 0 for root C: c3. Other roots sit above it (degree 0 of G is g3).
 pub const BASE_PITCH: i64 = 48;
@@ -188,23 +188,24 @@ fn degree_at(segs: &[(Pt, Pt)], u: f64) -> Option<f64> {
 
 /// The notes of `shapes` in `scale` on a grid of `step_ticks`, for an arrangement `total_ticks`
 /// long. See the module notes for the rule.
-pub fn render(shapes: &[Shape], scale: &ScaleMap, step_ticks: i64, total_ticks: i64) -> Vec<Rendered> {
-    render_with(shapes, scale, step_ticks, total_ticks, &Open)
+pub fn render(shapes: &[Shape], scale: &ScaleMap, steps: Steps, total_ticks: i64) -> Vec<Rendered> {
+    render_with(shapes, scale, steps, total_ticks, &Open)
 }
 
 /// [`render`] with a groove mask.
-pub fn render_with(shapes: &[Shape], scale: &ScaleMap, step_ticks: i64, total_ticks: i64, mask: &impl Mask) -> Vec<Rendered> {
-    let step_ticks = step_ticks.max(1);
-    let cells = (total_ticks + step_ticks - 1) / step_ticks;
-    let step = step_ticks as f64 / TICKS_PER_QUARTER as f64;
+pub fn render_with(shapes: &[Shape], scale: &ScaleMap, steps: Steps, total_ticks: i64, mask: &impl Mask) -> Vec<Rendered> {
+    // Cells are the grid's steps: found in beats (an exact fraction of a cycle), placed in ticks
+    // exactly (see `grid`), so an odd grid neither drifts nor gaps.
+    let cells = if total_ticks > 0 { steps.index(total_ticks - 1) + 1 } else { 0 };
+    let step = steps.beats();
     let mut out = Vec::new();
     for (si, shape) in shapes.iter().enumerate() {
         // (pitch, first cell, cell after the last)
         let mut run: Option<(u8, i64, i64)> = None;
         let mut flush = |run: &mut Option<(u8, i64, i64)>| {
             if let Some((pitch, a, b)) = run.take() {
-                let start = a * step_ticks;
-                let end = (b * step_ticks).min(total_ticks);
+                let start = steps.at(a);
+                let end = steps.at(b).min(total_ticks);
                 if end > start {
                     out.push(Rendered { inst: shape.inst, key: NoteKey { pitch, start, length: end - start } });
                 }
@@ -234,10 +235,14 @@ pub fn render_with(shapes: &[Shape], scale: &ScaleMap, step_ticks: i64, total_ti
 #[cfg(test)]
 mod tests {
     use super::{Gate, Mask, Rendered, ScaleMap, render, render_with};
-    use crate::model::notes::NoteKey;
+use crate::model::notes::NoteKey;
     use crate::model::shapes::{Anchor, Pt, Shape, smooth};
 
     const Q: i64 = 960;
+
+    fn every(ticks: i64) -> crate::model::grid::Steps {
+        crate::model::grid::Steps::per_cycle(crate::model::grid::CYCLE / ticks)
+    }
     const S: i64 = Q / 4;
     const BAR: i64 = 4 * Q;
 
@@ -279,33 +284,33 @@ mod tests {
 
     #[test]
     fn a_horizontal_line_is_one_held_note() {
-        let r = render(&[poly(&[(0.0, 2.0), (1.0, 2.0)])], &c_major(), S, BAR);
+        let r = render(&[poly(&[(0.0, 2.0), (1.0, 2.0)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&r), vec![n(52, 0, Q)]);
         // Ending a hair past a grid line adds nothing; starting mid-cell still plays that cell.
-        let r = render(&[poly(&[(0.1, 2.0), (1.02, 2.0)])], &c_major(), S, BAR);
+        let r = render(&[poly(&[(0.1, 2.0), (1.02, 2.0)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&r), vec![n(52, 0, Q)]);
     }
 
     #[test]
     fn a_diagonal_is_a_run_one_note_per_pitch() {
-        let r = render(&[poly(&[(0.0, 0.0), (1.0, 4.0)])], &c_major(), S, BAR);
+        let r = render(&[poly(&[(0.0, 0.0), (1.0, 4.0)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&r), vec![n(48, 0, S), n(50, S, S), n(52, 2 * S, S), n(53, 3 * S, S)]);
         // Drawn the other way round: the same notes.
-        let back = render(&[poly(&[(1.0, 4.0), (0.0, 0.0)])], &c_major(), S, BAR);
+        let back = render(&[poly(&[(1.0, 4.0), (0.0, 0.0)])], &c_major(), every(S), BAR);
         assert_eq!(back, r);
         // A gentle slope holds each pitch for a while.
-        let slow = render(&[poly(&[(0.0, 0.0), (2.0, 1.0)])], &c_major(), S, BAR);
+        let slow = render(&[poly(&[(0.0, 0.0), (2.0, 1.0)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&slow), vec![n(48, 0, 4 * S), n(50, 4 * S, 4 * S)]);
     }
 
     #[test]
     fn a_vertical_line_is_a_single_note_where_the_stroke_ended() {
-        let up = render(&[poly(&[(1.0, 0.0), (1.0, 4.0)])], &c_major(), S, BAR);
+        let up = render(&[poly(&[(1.0, 0.0), (1.0, 4.0)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&up), vec![n(55, Q, S)], "one note, the top: reached last");
-        let down = render(&[poly(&[(1.0, 4.0), (1.0, 0.0)])], &c_major(), S, BAR);
+        let down = render(&[poly(&[(1.0, 4.0), (1.0, 0.0)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&down), vec![n(48, Q, S)]);
         // A dot plays one step too.
-        let dot = render(&[poly(&[(0.5, 1.0)])], &c_major(), S, BAR);
+        let dot = render(&[poly(&[(0.5, 1.0)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&dot), vec![n(50, 2 * S, S)]);
     }
 
@@ -313,46 +318,46 @@ mod tests {
     fn a_curve_that_doubles_back_never_plays_two_notes_at_once() {
         // Out along degree 0, up, back along degree 4, up, out again along degree 7.
         let z = poly(&[(0.0, 0.0), (2.0, 0.0), (2.0, 4.0), (1.0, 4.0), (1.0, 7.0), (3.0, 7.0)]);
-        let r = render(std::slice::from_ref(&z), &c_major(), S, BAR);
+        let r = render(std::slice::from_ref(&z), &c_major(), every(S), BAR);
         assert!(monophonic(&r), "{r:?}");
         // The latest pass wins where the path overlaps itself: beat 1..3 plays degree 7.
         assert_eq!(keys(&r), vec![n(48, 0, Q), n(60, Q, 2 * Q)]);
         // A smooth loop too.
         let lp = Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(2.0, 2.0), Pt::new(1.0, 5.0), Pt::new(0.5, 2.0), Pt::new(3.0, 1.0)]) };
-        assert!(monophonic(&render(&[lp], &c_major(), S, BAR)));
+        assert!(monophonic(&render(&[lp], &c_major(), every(S), BAR)));
     }
 
     #[test]
     fn shapes_partly_outside_the_arrangement_are_clipped() {
-        let r = render(&[poly(&[(-1.0, 0.0), (5.0, 0.0)])], &c_major(), S, BAR);
+        let r = render(&[poly(&[(-1.0, 0.0), (5.0, 0.0)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&r), vec![n(48, 0, BAR)]);
-        assert!(render(&[poly(&[(4.0, 0.0), (6.0, 0.0)])], &c_major(), S, BAR).is_empty(), "after the end");
-        assert!(render(&[poly(&[(-2.0, 0.0), (-1.0, 0.0)])], &c_major(), S, BAR).is_empty(), "before the start");
-        assert!(render(&[poly(&[(0.0, 60.0), (1.0, 60.0)])], &c_major(), S, BAR).is_empty(), "above MIDI");
+        assert!(render(&[poly(&[(4.0, 0.0), (6.0, 0.0)])], &c_major(), every(S), BAR).is_empty(), "after the end");
+        assert!(render(&[poly(&[(-2.0, 0.0), (-1.0, 0.0)])], &c_major(), every(S), BAR).is_empty(), "before the start");
+        assert!(render(&[poly(&[(0.0, 60.0), (1.0, 60.0)])], &c_major(), every(S), BAR).is_empty(), "above MIDI");
     }
 
     #[test]
     fn unsnapped_shapes_are_quantised_to_grid_and_scale() {
         // Off the lines and off the grid: degree 1.3 plays degree 1; the first cell plays because
         // the stroke starts in it, the second is covered, the third only a little (0.11 of 0.25).
-        let r = render(&[poly(&[(0.13, 1.3), (0.61, 1.45)])], &c_major(), S, BAR);
+        let r = render(&[poly(&[(0.13, 1.3), (0.61, 1.45)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&r), vec![n(50, 0, 2 * S)]);
-        let r = render(&[poly(&[(0.13, 1.3), (0.63, 1.45)])], &c_major(), S, BAR);
+        let r = render(&[poly(&[(0.13, 1.3), (0.63, 1.45)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&r), vec![n(50, 0, 3 * S)], "half the third cell covered: it plays");
-        let r = render(&[poly(&[(0.0, 1.6), (0.5, 1.6)])], &c_major(), S, BAR);
+        let r = render(&[poly(&[(0.0, 1.6), (0.5, 1.6)])], &c_major(), every(S), BAR);
         assert_eq!(keys(&r), vec![n(52, 0, 2 * S)], "nearest line up");
     }
 
     #[test]
     fn the_grid_and_the_scale_change_the_notes_not_the_shape() {
         let diag = [poly(&[(0.0, 0.0), (1.0, 4.0)])];
-        let eighths = render(&diag, &c_major(), 2 * S, BAR);
+        let eighths = render(&diag, &c_major(), every(2 * S), BAR);
         assert_eq!(keys(&eighths), vec![n(48, 0, 2 * S), n(52, 2 * S, 2 * S)]);
-        let triplets = render(&diag, &c_major(), Q / 3, BAR);
+        let triplets = render(&diag, &c_major(), every(Q / 3), BAR);
         assert_eq!(triplets.len(), 3);
-        let minor = render(&diag, &ScaleMap::new(0, "minor"), S, BAR);
+        let minor = render(&diag, &ScaleMap::new(0, "minor"), every(S), BAR);
         assert_eq!(keys(&minor).iter().map(|k| k.pitch).collect::<Vec<_>>(), vec![48, 50, 51, 53]);
-        let d_root = render(&diag, &ScaleMap::new(2, "major"), S, BAR);
+        let d_root = render(&diag, &ScaleMap::new(2, "major"), every(S), BAR);
         assert_eq!(d_root[0].key.pitch, 50);
     }
 
@@ -360,7 +365,7 @@ mod tests {
     fn shapes_render_separately_per_instrument() {
         let a = poly(&[(0.0, 0.0), (1.0, 0.0)]);
         let b = Shape { inst: 1, ..poly(&[(0.0, 2.0), (1.0, 2.0)]) };
-        let r = render(&[a.clone(), b, a], &c_major(), S, BAR);
+        let r = render(&[a.clone(), b, a], &c_major(), every(S), BAR);
         assert_eq!(r.len(), 2, "duplicates go, overlaps between shapes stay");
         assert_eq!((r[0].inst, r[1].inst), (0, 1));
     }
@@ -374,7 +379,7 @@ mod tests {
 
     #[test]
     fn a_mask_can_gate_and_retrigger() {
-        let r = render_with(&[poly(&[(0.0, 0.0), (1.0, 0.0)])], &c_major(), S, BAR, &EveryOther);
+        let r = render_with(&[poly(&[(0.0, 0.0), (1.0, 0.0)])], &c_major(), every(S), BAR, &EveryOther);
         assert_eq!(keys(&r), vec![n(48, 0, S), n(48, 2 * S, S)]);
     }
 }

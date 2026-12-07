@@ -59,7 +59,6 @@ pub enum Popup {
     Settings,
     Root,
     Mode,
-    SigNum,
     Grid,
     SynthInstrument,
     DrumInstrument,
@@ -73,6 +72,12 @@ pub enum Popup {
     AuxFx(usize),
     /// The drum instrument chooser in the panel's drums tab (the drum editor's header has its own).
     PanelDrumInstrument,
+    /// The inspected track's own key, scale and grid menus (override section).
+    OvRoot,
+    OvMode,
+    OvGrid,
+    /// The inspected track's colour picker.
+    Colour,
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.
@@ -144,6 +149,11 @@ pub struct View {
     pub fx_filter: String,
     /// The aux return whose effect's parameters show (main tab).
     pub aux_open: Option<usize>,
+    /// The panel's override section is open; the grid menu's number field; the colour picker's
+    /// hex field.
+    pub overrides_open: bool,
+    pub grid_text: String,
+    pub color_text: String,
 }
 
 impl Default for View {
@@ -182,6 +192,9 @@ impl Default for View {
             fx_open: None,
             fx_filter: String::new(),
             aux_open: None,
+            overrides_open: false,
+            grid_text: String::new(),
+            color_text: String::new(),
         }
     }
 }
@@ -189,7 +202,15 @@ impl Default for View {
 impl View {
     /// Where the editor block sits now (see [`Viewport::block`]).
     pub fn block(&self, total_ticks: i64) -> crate::model::viewport::Block {
-        self.vp.block(total_ticks, self.avail())
+        self.vp.block(total_ticks, self.avail(), self.centre_shift())
+    }
+
+    /// How far right of the middle of the editors' room the window's centre (the play button) is:
+    /// the room runs from the rail to the panel, and the panel (open or folded to its handle) is
+    /// not as wide as the rail.
+    pub fn centre_shift(&self) -> f32 {
+        let panel = if self.synth_open { crate::ui::theme::PANE_W } else { crate::ui::theme::PANE_HANDLE_W };
+        (panel - crate::ui::theme::RAIL_W) / 2.0
     }
 
     /// The width the block is laid out in; before the first layout, as much as it wants.
@@ -209,7 +230,13 @@ impl View {
     /// Opens `p`, or closes it when it is already open.
     pub fn toggle(&mut self, p: Popup) {
         self.popup = if self.popup == Some(p) { None } else { Some(p) };
-        if self.popup == Some(Popup::Mode) {
+        if self.popup == Some(Popup::Colour) {
+            self.color_text.clear();
+        }
+        if matches!(self.popup, Some(Popup::Grid | Popup::OvGrid)) {
+            self.grid_text.clear();
+        }
+        if matches!(self.popup, Some(Popup::Mode | Popup::OvMode)) {
             self.mode_filter.clear();
         }
         if self.popup == Some(Popup::LaneParam) {

@@ -6,6 +6,7 @@
 //! [`TAIL`] (bar buttons, else empty). Nothing is drawn for time outside the arrangement: the
 //! grid stops at its last bar, and outside it there is only the background.
 
+use crate::model::grid::Steps;
 use crate::model::viewport::{GUTTER, TAIL, Viewport};
 use crate::ui::theme;
 use iced::widget::canvas::{Frame, Path};
@@ -16,8 +17,8 @@ use std::hash::{Hash, Hasher};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Time {
     pub vp: Viewport,
-    /// Grid step, beat and bar, in ticks.
-    pub step: i64,
+    /// The grid's steps (see `model::grid`); beat and bar in ticks.
+    pub steps: Steps,
     pub beat: i64,
     pub bar: i64,
     pub total: i64,
@@ -27,7 +28,7 @@ impl Time {
     pub fn hash_into(&self, h: &mut impl Hasher) {
         self.vp.px_per_beat.to_bits().hash(h);
         self.vp.scroll_x.to_bits().hash(h);
-        (self.step, self.beat, self.bar, self.total).hash(h);
+        (self.steps, self.beat, self.bar, self.total).hash(h);
     }
 }
 
@@ -69,9 +70,16 @@ pub fn grid(f: &mut Frame, t: &Time, y0: f32, y1: f32, width: f32) {
     let vp = &t.vp;
     let width = right(width);
     f.fill_rectangle(Point::new(GUTTER, y0), Size::new(width - GUTTER, y1 - y0), theme::GRID_FIELD);
-    if vp.width_of(t.step) >= 6.0 {
-        for i in vp.visible_lines(t.step, GUTTER, width, t.total) {
-            let at = i * t.step;
+    // Step lines only while they are a few points apart (too dense, they would be a grey wash;
+    // snapping stays exact either way). Each is placed exactly, never by adding steps up.
+    if vp.width_of(t.steps.nominal()) >= 6.0 {
+        let a = t.steps.index(vp.ticks_at(GUTTER).max(0.0) as i64);
+        let b = t.steps.index((vp.ticks_at(width).min(t.total as f64)) as i64) + 1;
+        for k in a..=b {
+            let at = t.steps.at(k);
+            if at > t.total {
+                break;
+            }
             if at % t.beat != 0 {
                 hair_v(f, vp.x_of(at), y0, y1, theme::GRID_STEP);
             }
