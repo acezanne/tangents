@@ -29,6 +29,9 @@ const WAVES: [(&str, &str); 2] = [("osc1_wave", "osc 1"), ("osc2_wave", "osc 2")
 
 pub struct Pane<'a> {
     pub open: bool,
+    /// The active instrument's track name ("synth", "synth 2") and colour.
+    pub title: String,
+    pub color: iced::Color,
     pub popup: Option<Popup>,
     /// The instrument's display name and, for the built-in synth, its descriptors.
     pub instrument: String,
@@ -105,7 +108,14 @@ impl<'a> Pane<'a> {
             menu::icon_button(if self.muted { Icon::SpeakerOff } else { Icon::Speaker }, 15.0, Some(Message::ToggleMute(Part::Synth)), self.muted);
         let fold = menu::icon_button(Icon::ChevronRight, 14.0, Some(Message::ToggleSynthPane), false);
         column![
-            row![text("synth").size(15).font(theme::WORDMARK), space().width(Length::Fill), mute, fold].spacing(2).align_y(Alignment::Center),
+            row![
+                row![theme::dot(self.color, 7.0), text(self.title.clone()).size(15).font(theme::WORDMARK)].spacing(8).align_y(Alignment::Center),
+                space().width(Length::Fill),
+                mute,
+                fold
+            ]
+            .spacing(2)
+            .align_y(Alignment::Center),
             row![caption("instrument"), pick].spacing(8).align_y(Alignment::Center),
         ]
         .spacing(6)

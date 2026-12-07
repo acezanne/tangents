@@ -5,9 +5,13 @@
 //! all · delete/backspace delete · escape close/clear · ←/→ move by a grid step (shift: a beat) ·
 //! ↑/↓ a semitone (shift: an octave) · cmd +/− zoom · 1…9, 0 mute or unmute drum rows 1…10
 //! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt).
+//!
+//! The canvas: tab piano roll / canvas · b brush · l line · c curve (b, l, c open the canvas;
+//! d and v pick brush and select there) · s snap on/off · return finish a curve · escape cancel
+//! it · ←/→ a grid step · ↑/↓ a scale degree (shift: an octave) for the selected shape.
 
 use super::Message;
-use crate::state::TOOLS;
+use crate::state::{CANVAS_TOOLS, CanvasTool, TOOLS};
 use iced::keyboard::{self, Key, key::Code, key::Named, key::Physical};
 
 /// A nudge of the selected notes.
@@ -30,6 +34,8 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
     match key.as_ref() {
         Key::Named(Named::Space) if !cmd && !*repeat => Some(Message::TogglePlay),
         Key::Named(Named::Escape) => Some(Message::Escape),
+        Key::Named(Named::Tab) if !cmd && !modifiers.control() && !modifiers.alt() && !*repeat => Some(Message::ToggleEditor),
+        Key::Named(Named::Enter) if !*repeat => Some(Message::Enter),
         Key::Named(Named::Delete | Named::Backspace) => Some(Message::DeleteSelection),
         Key::Named(Named::ArrowLeft) if !cmd => nudge(-1, 0),
         Key::Named(Named::ArrowRight) if !cmd => nudge(1, 0),
@@ -47,7 +53,13 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
                 return Some(Message::ToggleRowMute(row));
             }
             let c = latin?;
-            TOOLS.iter().find(|t| t.2 == c).map(|t| Message::SetTool(t.0))
+            if c == 's' {
+                return Some(Message::ToggleSnap);
+            }
+            if let Some(t) = TOOLS.iter().find(|t| t.2 == c) {
+                return Some(Message::SetTool(t.0));
+            }
+            CANVAS_TOOLS.iter().find(|t| t.2 == c && t.0 != CanvasTool::Select).map(|t| Message::SetCanvasTool(t.0))
         }
         _ => None,
     }
@@ -109,6 +121,18 @@ mod tests {
         assert_eq!(n(Modifiers::SHIFT), Nudge { steps: 0, beats: 0, semitones: 12 });
         let left = named(key::Named::ArrowLeft, Code::ArrowLeft, Modifiers::SHIFT);
         assert!(matches!(left, Some(Message::Nudge(Nudge { steps: 0, beats: -1, semitones: 0 }))));
+    }
+
+    #[test]
+    fn canvas_keys_pick_tools_snap_and_the_editor() {
+        use key::Code;
+        assert!(matches!(ch("b", Code::KeyB, Modifiers::empty()), Some(Message::SetCanvasTool(crate::state::CanvasTool::Brush))));
+        assert!(matches!(ch("l", Code::KeyL, Modifiers::empty()), Some(Message::SetCanvasTool(crate::state::CanvasTool::Line))));
+        assert!(matches!(ch("c", Code::KeyC, Modifiers::empty()), Some(Message::SetCanvasTool(crate::state::CanvasTool::Curve))));
+        assert!(!matches!(ch("c", Code::KeyC, Modifiers::COMMAND), Some(Message::SetCanvasTool(_))), "cmd c is not the curve");
+        assert!(matches!(ch("s", Code::KeyS, Modifiers::empty()), Some(Message::ToggleSnap)));
+        assert!(matches!(named(key::Named::Tab, Code::Tab, Modifiers::empty()), Some(Message::ToggleEditor)));
+        assert!(matches!(named(key::Named::Enter, Code::Enter, Modifiers::empty()), Some(Message::Enter)));
     }
 
     #[test]

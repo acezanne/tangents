@@ -5,11 +5,13 @@
 //! schedules an autosave. `update` (and so player upkeep) runs on the main thread: iced's winit
 //! shell polls the application from the event loop, subscriptions only feed messages back there.
 //!
-//! The pieces: `roll` and `drums` decide what pointer input on the editors does, `keys` maps the
+//! The pieces: `roll`, `canvas` and `drums` decide what pointer input on the editors does
+//! (`canvas` also keeps canvas shapes and their rendered notes in step), `keys` maps the
 //! keyboard, `edit` holds the toolbar and pane actions, `audition` plays notes briefly,
 //! `projects` keeps the project on disk, `shots` runs the screenshot modes, `view` lays it out.
 
 mod audition;
+mod canvas;
 mod drums;
 mod edit;
 pub mod keys;
@@ -26,7 +28,7 @@ use crate::model::automation::LanePoint;
 use crate::model::notes::{self, NoteKey};
 use crate::model::project::Store;
 use crate::shot::{Plan, Shot};
-use crate::state::{Popup, Tool, View};
+use crate::state::{CanvasTool, Editor, Popup, Tool, View};
 use crate::studio::{Plugin, Studio};
 use crate::ui::drums::DrumInput;
 use crate::ui::knob::KnobEvent;
@@ -101,6 +103,7 @@ pub enum Message {
     /// A choice parameter (wave shape) set to an index.
     Choice(&'static str, f32),
     Roll(RollInput),
+    Canvas(crate::ui::canvas::CanvasInput),
     Drums(DrumInput),
     Lane(LaneInput),
     /// The editors' shared horizontal scrollbar.
@@ -112,9 +115,21 @@ pub enum Message {
     LaneFilter(String),
     /// Remove every point of the lane's parameter.
     ClearLane,
+    /// Piano roll or canvas (tab toggles).
+    SetEditor(Editor),
+    ToggleEditor,
+    SetCanvasTool(CanvasTool),
+    ToggleSnap,
+    /// Make an instrument active (its swatch); add one.
+    SetActive(usize),
+    AddInstrument,
+    /// Return: finishes a curve being placed.
+    Enter,
     Key(keyboard::Event),
     /// Player upkeep (and the screenshot modes' clock).
     Tick(Instant),
+    /// A press on the title strip: move the window.
+    DragWindow,
     /// The window's close button: editors and a last save go first.
     CloseRequested,
     Screenshot(window::Screenshot),
@@ -135,8 +150,12 @@ pub struct Tangents {
     pub view: View,
     pub projects: Projects,
     last_rev: u64,
-    /// Read from the studio at every revision.
+    /// Read from the studio at every revision: the active instrument's hand-drawn notes and its
+    /// rendered ones (the piano roll's ghosts).
     notes: Vec<NoteKey>,
+    ghosts: Vec<NoteKey>,
+    /// The canvas: shapes, what is being drawn, their history.
+    canvas: canvas::CanvasState,
     hits: Vec<(usize, i64)>,
     pub status: Option<(String, Instant)>,
     drag: Option<roll::Drag>,
@@ -161,6 +180,8 @@ pub struct Tangents {
     /// The key held on the gutter, the drum row being previewed.
     held_key: Option<u8>,
     held_row: Option<usize>,
+    /// Screenshots only: the playhead drawn as if playing there (ticks).
+    shot_play: Option<i64>,
     /// Screenshots only: the drum gutter cell drawn as if the pointer were over it.
     shot_hover: Option<(usize, crate::model::drums::GutterZone)>,
     /// Plugins whose state changed in their editor and is still to be stored (see `poll_editor`).
@@ -201,6 +222,10 @@ pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
             min_size: Some(Size::new(900.0, 560.0)),
             // Editors are closed and the project saved before the window goes.
             exit_on_close_request: false,
+            // No grey title bar: deep space runs under the traffic lights and the title (light
+            // text: the dark theme gives the window a dark appearance). See `theme::TITLE_H`.
+            #[cfg(target_os = "macos")]
+            platform_specific: window::settings::PlatformSpecific { title_hidden: false, titlebar_transparent: true, fullsize_content_view: true },
             ..window::Settings::default()
         })
         .run()
@@ -224,10 +249,14 @@ impl Tangents {
         let audition = Audition::new(&player);
         let hosted = studio.hosted_instruments();
         let builtin = studio.builtin_instruments();
-        let view = View { grid: projects.grid(), ..View::default() };
+        studio.set_active(projects.meta.active);
+        let view = View { grid: projects.grid(), editor: Editor::parse(&projects.meta.editor), ..View::default() };
+        let canvas = canvas::CanvasState::new(projects.meta.shapes.clone(), studio.canvas_mark(), projects.grid());
         let mut app = Tangents {
             last_rev: studio.engine.revision,
             notes: studio.notes(),
+            ghosts: studio.ghosts(),
+            canvas,
             hits: studio.drum_hits(),
             tempo_text: fmt_bpm(studio.bpm()),
             name_text: projects.meta.name.clone(),
@@ -252,6 +281,7 @@ impl Tangents {
             held_key: None,
             held_row: None,
             shot_hover: None,
+            shot_play: None,
             pending_states: Vec::new(),
             roll_caches: piano_roll::Caches::default(),
             drum_caches: drum_ui::Caches::default(),
@@ -260,6 +290,7 @@ impl Tangents {
             shot: None,
             on_main_thread: true,
         };
+        app.canvas.rendered = app.studio.rendered();
         app.refresh_lane();
         app
     }
@@ -274,6 +305,7 @@ impl Tangents {
     fn dispatch(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Roll(input) => self.roll_input(input),
+            Message::Canvas(input) => self.canvas_input(input),
             Message::Drums(input) => self.drum_input(input),
             Message::Lane(input) => self.lane_input(input),
             Message::Scroll(input) => self.scroll_input(input),
@@ -288,6 +320,7 @@ impl Tangents {
                 return iced::exit();
             }
             Message::Screenshot(s) => return shots::taken(self, &s),
+            Message::DragWindow => return window::latest().and_then(window::drag),
             other => return self.edit(other),
         }
         Task::none()
@@ -331,6 +364,10 @@ impl Tangents {
             return;
         }
         self.last_rev = self.studio.engine.revision;
+        self.studio.refresh_active();
+        self.adopt_canvas_mark();
+        self.canvas.rendered = self.studio.rendered();
+        self.ghosts = self.studio.ghosts();
         self.notes = self.studio.notes();
         self.hits = self.studio.drum_hits();
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
@@ -351,6 +388,8 @@ impl Tangents {
         let h = self.view.roll_size.height;
         if h > 0.0 {
             self.view.scroll_y = self.view.scroll_y.clamp(0.0, self.view.roll().max_scroll_y(h));
+            self.view.canvas_row_h = crate::model::canvas::row_h_for(h, self.scale_map().len());
+            self.view.canvas_scroll_y = self.view.canvas_scroll_y.clamp(0.0, self.canvas_view().max_scroll_y(h));
         }
     }
 
@@ -394,7 +433,12 @@ impl Tangents {
 
     /// The playhead in ticks.
     fn head_ticks(&self) -> i64 {
-        self.studio.ticks_at(self.player.position())
+        self.shot_play.unwrap_or_else(|| self.studio.ticks_at(self.player.position()))
+    }
+
+    /// Whether the transport runs (or a screenshot shows it running).
+    fn playing(&self) -> bool {
+        self.player.is_playing() || self.shot_play.is_some()
     }
 
     fn toggle_play(&mut self) {
@@ -440,11 +484,17 @@ impl Tangents {
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }
-        if self.drag.is_none() && self.paint.is_none() && self.knob.is_none() && self.lane_drag.is_none() && self.tempo_key.is_none() {
+        if self.drag.is_none()
+            && self.canvas.drag.is_none()
+            && self.paint.is_none()
+            && self.knob.is_none()
+            && self.lane_drag.is_none()
+            && self.tempo_key.is_none()
+        {
             let r = self.projects.autosave(&mut self.studio, now, false).map(drop);
             self.report(r);
         }
-        if self.player.is_playing() && self.drag.is_none() && self.lane_drag.is_none() && self.view.avail_w > 0.0 {
+        if self.player.is_playing() && self.drag.is_none() && self.canvas.drag.is_none() && self.lane_drag.is_none() && self.view.avail_w > 0.0 {
             self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.avail_w);
         }
         shots::tick(self, now)

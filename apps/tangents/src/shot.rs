@@ -43,6 +43,14 @@ pub enum Scene {
     Typing,
     /// Surge XT as the synth: playing, its editor open; reports whether it worked.
     Surge,
+    /// A new project with the canvas shown, empty.
+    Canvas,
+    /// The demo with shapes in three instruments on the canvas, one selected.
+    CanvasShapes,
+    /// The same while playing, the playhead mid-arrangement (fixed, not running).
+    CanvasPlaying,
+    /// The demo and shapes with the piano roll shown: the shapes' notes as ghosts.
+    RollGhosts,
 }
 
 impl Scene {
@@ -58,6 +66,10 @@ impl Scene {
             "automation" => Scene::Automation,
             "automation-collapsed" => Scene::AutomationCollapsed,
             "typing" => Scene::Typing,
+            "canvas" => Scene::Canvas,
+            "canvas-shapes" => Scene::CanvasShapes,
+            "canvas-playing" => Scene::CanvasPlaying,
+            "roll-ghosts" => Scene::RollGhosts,
             _ => return None,
         })
     }

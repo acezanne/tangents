@@ -13,6 +13,10 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
     if matches!(plan.scene, Scene::Plain | Scene::Surge) {
         return;
     }
+    if plan.scene == Scene::Canvas {
+        let _ = app.dispatch(Message::SetEditor(crate::state::Editor::Canvas));
+        return;
+    }
     let r = crate::demo::fill(&mut app.studio);
     app.report(r);
     app.sync();
@@ -46,7 +50,39 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
         }
         Scene::Typing => app.view.popup = Some(Popup::Projects),
         Scene::Automation | Scene::AutomationCollapsed => automate(app, plan.scene == Scene::AutomationCollapsed),
+        Scene::CanvasShapes | Scene::CanvasPlaying | Scene::RollGhosts => shapes(app, plan.scene),
         _ => {}
+    }
+}
+
+/// The demo's shapes in three instruments; the canvas shown (one shape selected, or playing
+/// mid-arrangement), or the piano roll with the first instrument's shapes as ghosts.
+fn shapes(app: &mut Tangents, scene: Scene) {
+    for _ in 0..2 {
+        let _ = app.dispatch(Message::AddInstrument);
+    }
+    app.edit_shapes("demo", crate::demo::shapes());
+    app.set_active(0);
+    app.view.selection.clear();
+    app.sync();
+    match scene {
+        Scene::RollGhosts => {
+            // Only the hand-drawn bass, so the roll centres where the ghosts are.
+            let melody: Vec<_> = app.notes.iter().copied().filter(|n| n.pitch >= 60).collect();
+            let r = app.studio.action("melody", |s, k| s.delete_notes(k, &melody));
+            app.report(r);
+            app.sync();
+            app.view.needs_centre = true;
+        }
+        Scene::CanvasPlaying => {
+            let _ = app.dispatch(Message::SetEditor(crate::state::Editor::Canvas));
+            app.shot_play = Some(app.studio.ticks_per_bar() + app.studio.ticks_per_beat() * 3 / 2);
+        }
+        _ => {
+            let _ = app.dispatch(Message::SetEditor(crate::state::Editor::Canvas));
+            app.view.canvas_tool = crate::state::CanvasTool::Select;
+            app.view.shape_sel = Some(5);
+        }
     }
 }
 

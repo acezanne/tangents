@@ -1,6 +1,7 @@
 //! The view state: everything tangents shows that is not the document (which lives in the
 //! engine) — tool, selection, zoom and scroll, what is open. Not saved, not undoable.
 
+use crate::model::canvas::CanvasView;
 use crate::model::grid::Grid;
 use crate::model::notes::{NoteKey, RollView};
 use crate::model::viewport::Viewport;
@@ -15,6 +16,41 @@ pub enum Tool {
 
 /// The tools in the rail: tool, label, key.
 pub const TOOLS: [(Tool, &str, char); 2] = [(Tool::Draw, "draw", 'd'), (Tool::Select, "select", 'v')];
+
+/// What the editor above the drums shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Editor {
+    #[default]
+    Roll,
+    Canvas,
+}
+
+impl Editor {
+    pub fn name(self) -> &'static str {
+        match self {
+            Editor::Roll => "roll",
+            Editor::Canvas => "canvas",
+        }
+    }
+
+    pub fn parse(s: &str) -> Editor {
+        if s == "canvas" { Editor::Canvas } else { Editor::Roll }
+    }
+}
+
+/// The canvas' tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CanvasTool {
+    Select,
+    #[default]
+    Brush,
+    Line,
+    Curve,
+}
+
+/// The canvas tools in the rail: tool, label, key. (`d` and `v` also pick brush and select.)
+pub const CANVAS_TOOLS: [(CanvasTool, &str, char); 4] =
+    [(CanvasTool::Select, "select · move", 'v'), (CanvasTool::Brush, "brush", 'b'), (CanvasTool::Line, "line", 'l'), (CanvasTool::Curve, "curve", 'c')];
 
 /// The popovers; at most one is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +108,16 @@ pub struct View {
     pub lane_selection: Vec<i64>,
     pub lane_filter: String,
     pub focus: Focus,
+    /// The canvas: shown instead of the piano roll; its tool; snapping while drawing and moving;
+    /// the selected shape; its vertical scroll and row spacing.
+    pub editor: Editor,
+    pub canvas_tool: CanvasTool,
+    pub snap: bool,
+    pub shape_sel: Option<usize>,
+    pub canvas_scroll_y: f32,
+    pub canvas_row_h: f32,
+    /// Centre the canvas on its shapes at the next resize.
+    pub canvas_centre: bool,
 }
 
 impl Default for View {
@@ -97,6 +143,13 @@ impl Default for View {
             lane_selection: Vec::new(),
             lane_filter: String::new(),
             focus: Focus::Notes,
+            editor: Editor::Roll,
+            canvas_tool: CanvasTool::Brush,
+            snap: true,
+            shape_sel: None,
+            canvas_scroll_y: 0.0,
+            canvas_row_h: 12.0,
+            canvas_centre: true,
         }
     }
 }
@@ -114,6 +167,11 @@ impl View {
 
     pub fn roll(&self) -> RollView {
         RollView { vp: self.vp, scroll_y: self.scroll_y, row_h: self.row_h }
+    }
+
+    /// Where the canvas is looking, for a scale of `degrees` notes an octave.
+    pub fn canvas(&self, degrees: i64) -> CanvasView {
+        CanvasView { vp: self.vp, scroll_y: self.canvas_scroll_y, row_h: self.canvas_row_h, degrees }
     }
 
     /// Opens `p`, or closes it when it is already open.

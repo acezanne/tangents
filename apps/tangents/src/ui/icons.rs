@@ -30,6 +30,15 @@ pub enum Icon {
     Square,
     Triangle,
     Sine,
+    /// The piano-roll mode: a few keys.
+    Keys,
+    /// The canvas mode: a free vector stroke.
+    Canvas,
+    Brush,
+    Line,
+    Curve,
+    /// Snapping: a magnet.
+    Magnet,
 }
 
 #[derive(Clone, Copy)]
@@ -169,6 +178,46 @@ fn shape(icon: Icon) -> (Path, bool) {
             b.bezier_curve_to(p(5.0, 6.0), p(8.0, 6.0), p(10.0, 12.0));
             b.bezier_curve_to(p(12.0, 18.0), p(15.0, 18.0), p(17.0, 12.0));
             b.bezier_curve_to(p(18.0, 9.0), p(20.0, 8.0), p(21.0, 10.0));
+        }
+        Icon::Keys => {
+            b.rectangle(p(4.5, 5.5), Size::new(15.0, 13.0));
+            poly(b, &[(9.5, 5.5), (9.5, 18.5)]);
+            poly(b, &[(14.5, 5.5), (14.5, 18.5)]);
+            poly(b, &[(7.0, 5.5), (7.0, 12.0)]);
+            poly(b, &[(12.0, 5.5), (12.0, 12.0)]);
+            poly(b, &[(17.0, 5.5), (17.0, 12.0)]);
+        }
+        Icon::Canvas => {
+            b.rounded_rectangle(p(4.0, 5.0), Size::new(16.0, 14.0), 2.5.into());
+            b.move_to(p(7.0, 15.5));
+            b.bezier_curve_to(p(9.5, 7.0), p(13.0, 16.0), p(17.0, 8.5));
+        }
+        Icon::Brush => {
+            b.move_to(p(4.0, 15.0));
+            b.bezier_curve_to(p(6.5, 7.0), p(9.5, 7.5), p(11.5, 12.5));
+            b.bezier_curve_to(p(13.5, 17.5), p(17.5, 16.5), p(20.0, 8.0));
+        }
+        Icon::Line => {
+            poly(b, &[(6.5, 17.5), (17.5, 6.5)]);
+            b.circle(p(5.5, 18.5), 1.5);
+            b.circle(p(18.5, 5.5), 1.5);
+        }
+        Icon::Curve => {
+            b.move_to(p(4.5, 18.0));
+            b.bezier_curve_to(p(6.0, 8.0), p(14.0, 5.5), p(19.5, 6.0));
+            poly(b, &[(4.5, 18.0), (4.5, 10.0)]);
+            b.circle(p(4.5, 9.0), 1.0);
+            b.rectangle(p(18.0, 4.5), Size::new(3.0, 3.0));
+        }
+        Icon::Magnet => {
+            poly(b, &[(6.0, 5.0), (6.0, 12.0)]);
+            poly(b, &[(18.0, 5.0), (18.0, 12.0)]);
+            arc(b, (12.0, 12.0), 6.0, 0.0, 180.0);
+            poly(b, &[(6.0, 8.0), (9.5, 8.0)]);
+            poly(b, &[(14.5, 8.0), (18.0, 8.0)]);
+            arc(b, (12.0, 12.0), 2.5, 0.0, 180.0);
+            poly(b, &[(9.5, 5.0), (9.5, 12.0)]);
+            poly(b, &[(14.5, 5.0), (14.5, 12.0)]);
         }
     });
     (path, fill)

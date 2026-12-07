@@ -3,7 +3,7 @@
 use super::{KnobTurn, Message, Part, Projects, Tangents, fmt_bpm};
 use crate::model::notes::{self, NoteKey};
 use crate::model::project::{self, ProjectFile};
-use crate::state::{Focus, Popup};
+use crate::state::{CanvasTool, Editor, Focus, Popup, Tool};
 use crate::studio::{SYNTH, Studio};
 use crate::ui::knob::{self, KnobEvent, KnobInput};
 use crate::ui::menu::FILTER_ID;
@@ -40,10 +40,25 @@ impl Tangents {
                 if self.view.popup.take().is_none() {
                     match self.view.focus {
                         Focus::Lane => self.view.lane_selection.clear(),
+                        Focus::Notes if self.view.editor == Editor::Canvas => self.canvas_escape(),
                         Focus::Notes => self.view.selection.clear(),
                     }
                 }
             }
+            Message::Enter if self.view.editor == Editor::Canvas => self.finish_curve(),
+            Message::SetEditor(e) => self.set_editor(e),
+            Message::ToggleEditor => self.set_editor(if self.view.editor == Editor::Canvas { Editor::Roll } else { Editor::Canvas }),
+            Message::SetCanvasTool(t) => self.set_canvas_tool(t),
+            Message::ToggleSnap => self.view.snap = !self.view.snap,
+            Message::SetActive(i) => self.set_active(i),
+            Message::AddInstrument => self.add_instrument(),
+            Message::SetTool(t) if self.view.editor == Editor::Canvas => {
+                self.view.tool = t;
+                self.set_canvas_tool(if t == Tool::Draw { CanvasTool::Brush } else { CanvasTool::Select });
+            }
+            Message::SelectAll if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => {}
+            Message::DeleteSelection if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.delete_shape(),
+            Message::Nudge(n) if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.nudge_shape(n),
             Message::SelectAll if self.view.focus == Focus::Lane => self.view.lane_selection = self.lane_points.iter().map(|p| p.at).collect(),
             Message::SelectAll => self.view.selection = self.notes.clone(),
             Message::DeleteSelection if self.view.focus == Focus::Lane => self.delete_lane_selection(),
@@ -94,8 +109,7 @@ impl Tangents {
             }
             Message::ModeFilter(s) => self.view.mode_filter = s,
             Message::SetMeter(n, d) => {
-                let r = self.studio.action("meter", |s, k| s.set_meter(k, n, d));
-                self.report(r);
+                self.rendered_action("meter", |s, k| s.set_meter(k, n, d));
                 self.view.popup = None;
             }
             Message::TempoInput(s) => self.tempo_input(s),
@@ -110,8 +124,7 @@ impl Tangents {
                 self.tempo_text = fmt_bpm(bpm);
             }
             Message::SetGrid(g) => {
-                self.view.grid = g;
-                self.projects.set_grid(g);
+                self.set_grid(g);
                 self.view.popup = None;
             }
             Message::Fullscreen => {
@@ -218,8 +231,7 @@ impl Tangents {
     fn set_key(&mut self, root: Option<u8>, mode: Option<String>) {
         let (r0, m0) = self.studio.key();
         let (root, mode) = (root.unwrap_or(r0), mode.unwrap_or(m0));
-        let r = self.studio.action("key", |s, k| s.set_key(k, root, &mode));
-        self.report(r);
+        self.rendered_action("key", |s, k| s.set_key(k, root, &mode));
     }
 
     fn set_instrument(&mut self, part: Part, plugin: &str) {
@@ -375,8 +387,14 @@ impl Tangents {
         self.pending_states.clear();
         self.studio = studio;
         self.projects = projects;
+        self.studio.set_active(self.projects.meta.active);
+        self.canvas = super::canvas::CanvasState::new(self.projects.meta.shapes.clone(), self.studio.canvas_mark(), self.projects.grid());
+        self.canvas.rendered = self.studio.rendered();
         self.view = crate::state::View {
             grid: self.projects.grid(),
+            editor: Editor::parse(&self.projects.meta.editor),
+            canvas_tool: self.view.canvas_tool,
+            snap: self.view.snap,
             tool: self.view.tool,
             drums_collapsed: self.view.drums_collapsed,
             synth_open: self.view.synth_open,
@@ -389,6 +407,7 @@ impl Tangents {
         self.lane_drag = None;
         self.refresh_lane();
         self.notes = self.studio.notes();
+        self.ghosts = self.studio.ghosts();
         self.hits = self.studio.drum_hits();
         if self.view.roll_size.width > 0.0 {
             // Laid out already: fit and centre the opened arrangement now, as the first layout does.
@@ -399,9 +418,11 @@ impl Tangents {
         self.last_rev = self.studio.engine.revision;
         self.player.update_session(self.studio.engine.session_arc());
         self.player.locate(0);
-        // Centre the roll on the new notes.
+        // Centre the roll on the new notes, the canvas on its shapes.
         let size = self.view.roll_size;
         self.roll_input(crate::ui::piano_roll::RollInput::Resized(size));
+        self.view.canvas_centre = true;
+        self.centre_canvas();
         // A new project is written at once, so it is in the list.
         let r = self.projects.save(&mut self.studio);
         self.report(r);

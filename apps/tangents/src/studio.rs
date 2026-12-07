@@ -2,8 +2,10 @@
 //! commands. Nothing here knows about the window; the engine's session is the only copy of the
 //! document, and everything shown is read back from it.
 //!
-//! A tangents session has two instrument tracks, "synth" and "drums", each with one MIDI clip that
-//! starts at 0 and is as long as the arrangement (so the bar count is the clips' length). Tempo
+//! A tangents session has instrument tracks "synth" (then "synth 2", "synth 3"... added from the
+//! canvas' swatches) and "drums", each with one MIDI clip that starts at 0 and is as long as the
+//! arrangement (so the bar count is the clips' length). One instrument is *active*: `synth` and
+//! `synth_clip` name it, and the piano roll, synth pane and automation lane work on it. Tempo
 //! and meter are the engine's tempo map at tick 0, root and mode its key signature at 0
 //! ("C minor"). Drum hits are notes in the drum clip, on the notes of the drum instrument's map
 //! ([`crate::model::drums`]).
@@ -12,12 +14,24 @@
 //! (`soundcraft_mix::NoteMutes`, shared with the player), worked out from the muted rows and the
 //! current drum map; a bounce leaves the muted rows' hits out of a copy of the session.
 //!
+//! Two layers of notes share each instrument clip: notes drawn by hand in the piano roll, and
+//! notes rendered from canvas shapes ([`crate::model::render`]). Engine notes have no ids, so
+//! the layer is kept in the note itself: rendered notes carry MIDI channel [`RENDER_CHANNEL`]
+//! (the instruments ignore a clip note's channel: every note plays on channel 1), hand-drawn
+//! ones channel 0. Every hand edit looks only at its own layer; a re-render replaces only the
+//! rendered layer (by difference, so unchanged notes stay put). Being in the session, both layers
+//! save, play, bounce and undo together. The canvas shapes themselves live in the tangents file;
+//! the session only holds a *canvas mark* (the first instrument track's comment) that names the
+//! shape snapshot the rendered notes belong to, so an undo or redo tells the app which shapes to
+//! show (see `app::canvas`).
+//!
 //! Undo: every user action is one undo step. An action of several commands runs them as one
 //! merged gesture under a fresh key ([`Studio::gesture`]); a drag keeps its key until release.
 
 use crate::model::automation::LanePoint;
 use crate::model::drums::{self, DRUM_SYNTH, DrumMap, RowMutes};
 use crate::model::notes::NoteKey;
+use crate::model::render::Rendered;
 use crate::model::scales;
 use serde_json::{Value, json};
 use soundcraft_engine::Engine;
@@ -29,9 +43,16 @@ use std::sync::Arc;
 pub const SYNTH: &str = "subtractive_synth";
 pub const SYNTH_TRACK: &str = "synth";
 pub const DRUM_TRACK: &str = "drums";
-/// MIDI channels (1-based) the tracks listen to, so auditions reach only their own track.
+/// MIDI channels (1-based) the tracks listen to, so auditions reach only their own track: the
+/// instruments 1, 2, 3... in order, the drums 10.
 pub const SYNTH_CHANNEL: u8 = 1;
 pub const DRUM_CHANNEL: u8 = 10;
+/// The most instrument tracks (one per canvas colour).
+pub const MAX_INSTRUMENTS: usize = 6;
+/// The note channel (0-based, as clip notes store it) that marks a rendered note.
+pub const RENDER_CHANNEL: u8 = 15;
+/// The canvas mark's prefix in the first instrument track's comment.
+const MARK_PREFIX: &str = "tangents canvas ";
 /// Velocity of drawn notes and hits.
 pub const VELOCITY: u8 = 100;
 
@@ -48,12 +69,31 @@ pub struct Plugin {
 #[derive(Clone, Copy, Debug)]
 struct Raw {
     key: NoteKey,
+    /// From a canvas shape (else drawn by hand).
+    rendered: bool,
+}
+
+/// An instrument track and its clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inst {
+    pub track: TrackId,
+    pub clip: ClipId,
+    /// The MIDI channel (1-based) it listens to.
+    pub channel: u8,
+}
+
+/// The channel the `i`th instrument listens to.
+pub fn channel_for(i: usize) -> u8 {
+    u8::try_from(i + 1).unwrap_or(1).min(9)
 }
 
 pub struct Studio {
     pub engine: Engine,
+    /// The active instrument's track and clip.
     pub synth: TrackId,
     pub synth_clip: ClipId,
+    /// The active instrument's place in [`Studio::instruments`].
+    pub active: usize,
     pub drums: TrackId,
     pub drum_clip: ClipId,
     gestures: u64,
@@ -123,28 +163,103 @@ impl Studio {
         Ok(Studio::from_engine(e)?.monitored())
     }
 
-    /// Finds the two tracks (by name, else the first two instrument tracks) and their clips.
+    /// Finds the drum track (by name, else the second instrument track) and the instruments (the
+    /// other instrument tracks, in order; the first is active) and their clips.
     fn from_engine(engine: Engine) -> Res<Studio> {
         let s = engine.session();
         let instruments: Vec<_> = s.tracks.iter().filter(|t| t.instrument.is_some()).collect();
-        let by_name = |name: &str, fallback: usize| {
-            instruments.iter().find(|t| t.name == name).or_else(|| instruments.get(fallback)).map(|t| (t.id, t.clips().first().map(|c| c.id)))
+        let drum_track = instruments.iter().find(|t| t.name == DRUM_TRACK).or_else(|| instruments.get(1)).ok_or("the session has no drum track")?;
+        let (drums, drum_clip) = (drum_track.id, drum_track.clips().first().map(|c| c.id).ok_or("the drum track has no clip")?);
+        let mut studio = Studio {
+            engine,
+            synth: TrackId(0),
+            synth_clip: ClipId(0),
+            active: 0,
+            drums,
+            drum_clip,
+            gestures: 0,
+            row_mutes: [false; 14],
+            note_mutes: Arc::default(),
         };
-        let (synth, synth_clip) = by_name(SYNTH_TRACK, 0).ok_or("the session has no synth track")?;
-        let (drums, drum_clip) = by_name(DRUM_TRACK, 1).ok_or("the session has no drum track")?;
-        let synth_clip = synth_clip.ok_or("the synth track has no clip")?;
-        let drum_clip = drum_clip.ok_or("the drum track has no clip")?;
-        Ok(Studio { engine, synth, synth_clip, drums, drum_clip, gestures: 0, row_mutes: [false; 14], note_mutes: Arc::default() })
+        let first = *studio.instruments().first().ok_or("the session has no synth track")?;
+        (studio.synth, studio.synth_clip) = (first.track, first.clip);
+        Ok(studio)
     }
 
-    /// Both tracks play live MIDI (auditions) on their own channel. A runtime flag, not part of
+    /// Every track plays live MIDI (auditions) on its own channel. A runtime flag, not part of
     /// the document or its undo history.
     fn monitored(mut self) -> Studio {
-        let tracks = [self.synth.0, self.drums.0];
+        self.monitor_all();
+        self
+    }
+
+    /// Turns input monitoring on for every instrument (after one is added).
+    pub fn monitor_all(&mut self) {
+        let mut tracks: Vec<u64> = self.instruments().iter().map(|i| i.track.0).collect();
+        tracks.push(self.drums.0);
         if let Err(e) = run(&mut self.engine, "mix.input_monitor", &json!({"tracks": tracks, "value": true})) {
             log_note(&e);
         }
-        self
+    }
+
+    /// The instruments: every instrument track but the drums that has a clip, in session order.
+    pub fn instruments(&self) -> Vec<Inst> {
+        let s = self.engine.session();
+        s.tracks
+            .iter()
+            .filter(|t| t.instrument.is_some() && t.id != self.drums)
+            .filter_map(|t| t.clips().first().map(|c| (t.id, c.id)))
+            .enumerate()
+            .map(|(i, (track, clip))| Inst { track, clip, channel: channel_for(i) })
+            .collect()
+    }
+
+    /// Makes the `i`th instrument active (the first if there is no such one).
+    pub fn set_active(&mut self, i: usize) {
+        let all = self.instruments();
+        let i = if i < all.len() { i } else { 0 };
+        if let Some(inst) = all.get(i) {
+            (self.active, self.synth, self.synth_clip) = (i, inst.track, inst.clip);
+        }
+    }
+
+    /// Re-finds the active instrument after an undo or redo (one may have come or gone).
+    pub fn refresh_active(&mut self) {
+        let all = self.instruments();
+        match all.iter().position(|i| i.track == self.synth) {
+            Some(i) => (self.active, self.synth_clip) = (i, all[i].clip),
+            None => self.set_active(0),
+        }
+    }
+
+    /// The MIDI channel (1-based) the active instrument listens to.
+    pub fn channel(&self) -> u8 {
+        channel_for(self.active)
+    }
+
+    /// Adds an instrument track ("synth 2", ...) with the built-in synth and an empty clip as long
+    /// as the arrangement; returns its place in the list. Monitor it after the gesture
+    /// ([`Studio::monitor_all`]).
+    pub fn add_instrument(&mut self, key: &str) -> Res<usize> {
+        let n = self.instruments().len();
+        if n >= MAX_INSTRUMENTS {
+            return Err(format!("at most {MAX_INSTRUMENTS} instruments"));
+        }
+        let name = format!("{SYNTH_TRACK} {}", n + 1);
+        let p = json!({"kind": "instrument", "format": "stereo", "name": name, "instrument": SYNTH});
+        let t = self.merged(key, "track.new", &p)?;
+        let track = t["tracks"][0].as_u64().ok_or("track.new returned no track")?;
+        self.merged(key, "track.input", &json!({"tracks": [track], "input": format!("MIDI:{}:*", channel_for(n))}))?;
+        let end = self.samples_at(self.total_ticks());
+        self.merged(key, "midi.new_clip", &json!({"track": track, "start": 0, "length": end}))?;
+        Ok(n)
+    }
+
+    /// Starts a fresh undo history on the same document (after a project was repaired on open).
+    pub fn reset_history(&mut self) {
+        let session = self.engine.session().clone();
+        self.engine = Engine::new(session);
+        self.monitor_all();
     }
 
     /// An empty stand-in (no tracks), on which every edit reports an error. Only for when the real
@@ -155,6 +270,7 @@ impl Studio {
             engine: Engine::default(),
             synth: TrackId(0),
             synth_clip: ClipId(0),
+            active: 0,
             drums: TrackId(0),
             drum_clip: ClipId(0),
             gestures: 0,
@@ -168,15 +284,67 @@ impl Studio {
     fn raw(&self, clip: ClipId) -> Vec<Raw> {
         match self.engine.session().find_clip(clip).map(|(_, c)| &c.content) {
             Some(ClipContent::Midi { sequence }) => {
-                sequence.notes.iter().map(|n| Raw { key: NoteKey { pitch: n.pitch, start: n.start, length: n.length } }).collect()
+                sequence.notes.iter().map(|n| Raw { key: NoteKey { pitch: n.pitch, start: n.start, length: n.length }, rendered: n.channel == RENDER_CHANNEL }).collect()
             }
             _ => Vec::new(),
         }
     }
 
-    /// The synth clip's notes.
+    /// The active instrument's hand-drawn notes.
     pub fn notes(&self) -> Vec<NoteKey> {
-        self.raw(self.synth_clip).into_iter().map(|r| r.key).collect()
+        self.raw(self.synth_clip).into_iter().filter(|r| !r.rendered).map(|r| r.key).collect()
+    }
+
+    /// The active instrument's notes rendered from canvas shapes.
+    pub fn ghosts(&self) -> Vec<NoteKey> {
+        self.layer(self.synth_clip, true)
+    }
+
+    fn layer(&self, clip: ClipId, rendered: bool) -> Vec<NoteKey> {
+        self.raw(clip).into_iter().filter(|r| r.rendered == rendered).map(|r| r.key).collect()
+    }
+
+    /// Every instrument's rendered notes, sorted.
+    pub fn rendered(&self) -> Vec<Rendered> {
+        let mut out: Vec<Rendered> = self
+            .instruments()
+            .iter()
+            .enumerate()
+            .flat_map(|(i, inst)| self.layer(inst.clip, true).into_iter().map(move |key| Rendered { inst: i, key }))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// The canvas mark in the session (0 if none).
+    pub fn canvas_mark(&self) -> u64 {
+        let Some(first) = self.instruments().first().copied() else { return 0 };
+        let comment = self.engine.session().track(first.track).map(|t| t.comments.as_str()).unwrap_or("");
+        comment.strip_prefix(MARK_PREFIX).and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+    }
+
+    pub fn set_canvas_mark(&mut self, key: &str, mark: u64) -> Res<()> {
+        if self.canvas_mark() == mark {
+            return Ok(());
+        }
+        let first = *self.instruments().first().ok_or("no instrument")?;
+        self.merged(key, "track.comments", &json!({"track": first.track.0, "comments": format!("{MARK_PREFIX}{mark}")})).map(drop)
+    }
+
+    /// Makes the rendered layer of every instrument `notes`: removes what is not wanted, adds what
+    /// is missing (each as a multiset), leaving the hand-drawn notes alone.
+    pub fn replace_rendered(&mut self, key: &str, notes: &[Rendered]) -> Res<()> {
+        for (i, inst) in self.instruments().into_iter().enumerate() {
+            let want: Vec<NoteKey> = notes.iter().filter(|n| n.inst == i).map(|n| n.key).collect();
+            let have = self.layer(inst.clip, true);
+            let gone = multiset_minus(&have, &want);
+            let new = multiset_minus(&want, &have);
+            self.delete_in(key, inst.clip, &gone, true)?;
+            for n in &new {
+                self.add_in(key, inst.clip, n, VELOCITY, RENDER_CHANNEL)?;
+            }
+        }
+        Ok(())
     }
 
     /// The drum hits: (row, start tick). Notes that are no row's note in the current map are
@@ -301,17 +469,19 @@ impl Studio {
 
     // ---- notes -------------------------------------------------------------------------------
 
-    fn index_of(&self, clip: ClipId, k: &NoteKey) -> Option<usize> {
-        self.raw(clip).iter().position(|r| r.key == *k)
+    fn index_of(&self, clip: ClipId, k: &NoteKey, rendered: bool) -> Option<usize> {
+        self.raw(clip).iter().position(|r| r.key == *k && r.rendered == rendered)
     }
 
-    fn add_in(&mut self, key: &str, clip: ClipId, n: &NoteKey, velocity: u8) -> Res<()> {
-        let p = json!({"clip": clip.0, "pitch": n.pitch, "start_ticks": n.start, "length_ticks": n.length.max(1), "velocity": velocity});
+    /// Adds a note; `channel` 0 for a hand-drawn one, [`RENDER_CHANNEL`] for a rendered one.
+    fn add_in(&mut self, key: &str, clip: ClipId, n: &NoteKey, velocity: u8, channel: u8) -> Res<()> {
+        let p = json!({"clip": clip.0, "pitch": n.pitch, "start_ticks": n.start, "length_ticks": n.length.max(1), "velocity": velocity, "channel": channel});
         self.merged(key, "midi.note_add", &p).map(drop)
     }
 
-    fn delete_in(&mut self, key: &str, clip: ClipId, keys: &[NoteKey]) -> Res<()> {
-        let mut pool: Vec<Option<NoteKey>> = self.raw(clip).into_iter().map(|r| Some(r.key)).collect();
+    /// Deletes notes of one layer (`rendered` or hand-drawn).
+    fn delete_in(&mut self, key: &str, clip: ClipId, keys: &[NoteKey], rendered: bool) -> Res<()> {
+        let mut pool: Vec<Option<NoteKey>> = self.raw(clip).into_iter().map(|r| (r.rendered == rendered).then_some(r.key)).collect();
         let mut indices = Vec::new();
         for k in keys {
             if let Some(i) = pool.iter().position(|p| p.as_ref() == Some(k)) {
@@ -325,10 +495,11 @@ impl Studio {
         self.merged(key, "midi.note_delete", &json!({"clip": clip.0, "indices": indices})).map(drop)
     }
 
-    /// Changes notes in place: each `(old, new)` pair, keeping its velocity.
-    fn edit_in(&mut self, key: &str, clip: ClipId, pairs: &[(NoteKey, NoteKey)]) -> Res<()> {
+    /// Changes notes of one layer in place: each `(old, new)` pair, keeping its velocity (and
+    /// channel, so its layer).
+    fn edit_in(&mut self, key: &str, clip: ClipId, pairs: &[(NoteKey, NoteKey)], rendered: bool) -> Res<()> {
         for (old, new) in pairs.iter().filter(|(a, b)| a != b) {
-            let i = self.index_of(clip, old).ok_or("a note being edited is gone")?;
+            let i = self.index_of(clip, old, rendered).ok_or("a note being edited is gone")?;
             let p = json!({"clip": clip.0, "index": i, "pitch": new.pitch, "start_ticks": new.start, "length_ticks": new.length.max(1)});
             self.merged(key, "midi.note_edit", &p)?;
         }
@@ -336,17 +507,17 @@ impl Studio {
     }
 
     pub fn add_note(&mut self, key: &str, n: &NoteKey) -> Res<()> {
-        self.add_in(key, self.synth_clip, n, VELOCITY)
+        self.add_in(key, self.synth_clip, n, VELOCITY, 0)
     }
 
     pub fn delete_notes(&mut self, key: &str, keys: &[NoteKey]) -> Res<()> {
-        self.delete_in(key, self.synth_clip, keys)
+        self.delete_in(key, self.synth_clip, keys, false)
     }
 
     /// Moves or resizes notes: `old[i]` becomes `new[i]`.
     pub fn change_notes(&mut self, key: &str, old: &[NoteKey], new: &[NoteKey]) -> Res<()> {
         let pairs: Vec<(NoteKey, NoteKey)> = old.iter().copied().zip(new.iter().copied()).collect();
-        self.edit_in(key, self.synth_clip, &pairs)
+        self.edit_in(key, self.synth_clip, &pairs, false)
     }
 
     // ---- drums ---------------------------------------------------------------------------------
@@ -362,9 +533,9 @@ impl Studio {
         match (on, self.drum_hit_in(row, start, step)) {
             (true, None) => {
                 let n = NoteKey { pitch: self.drum_map().note(row), start, length: step.max(1) };
-                self.add_in(key, self.drum_clip, &n, VELOCITY).map(|()| true)
+                self.add_in(key, self.drum_clip, &n, VELOCITY, 0).map(|()| true)
             }
-            (false, Some(k)) => self.delete_in(key, self.drum_clip, &[k]).map(|()| true),
+            (false, Some(k)) => self.delete_in(key, self.drum_clip, &[k], false).map(|()| true),
             _ => Ok(false),
         }
     }
@@ -415,10 +586,20 @@ impl Studio {
 
     // ---- arrangement -----------------------------------------------------------------------------
 
-    /// Sets both clips to `ticks` long.
+    /// Every clip (instruments and drums).
+    fn clips(&self) -> Vec<ClipId> {
+        self.instruments().iter().map(|i| i.clip).chain([self.drum_clip]).collect()
+    }
+
+    /// Every track (instruments and drums).
+    fn tracks(&self) -> Vec<TrackId> {
+        self.instruments().iter().map(|i| i.track).chain([self.drums]).collect()
+    }
+
+    /// Sets every clip to `ticks` long.
     fn fit_clips(&mut self, key: &str, ticks: i64) -> Res<()> {
         let end = self.samples_at(ticks);
-        for clip in [self.synth_clip, self.drum_clip] {
+        for clip in self.clips() {
             self.merged(key, "edit.trim_clip", &json!({"clip": clip.0, "end": end}))?;
         }
         Ok(())
@@ -430,17 +611,21 @@ impl Studio {
         let bars = bars.clamp(1, 999);
         let end = bars * self.ticks_per_bar();
         if bars < self.bars() {
-            let notes = self.notes();
-            let gone: Vec<NoteKey> = notes.iter().copied().filter(|n| n.start >= end).collect();
-            self.delete_notes(key, &gone)?;
-            let cut: Vec<(NoteKey, NoteKey)> =
-                notes.iter().filter(|n| n.start < end && n.end() > end).map(|n| (*n, NoteKey { length: end - n.start, ..*n })).collect();
-            self.edit_in(key, self.synth_clip, &cut)?;
-            let hits: Vec<NoteKey> = self.raw(self.drum_clip).into_iter().map(|r| r.key).filter(|k| k.start >= end).collect();
-            self.delete_in(key, self.drum_clip, &hits)?;
+            for clip in self.instruments().iter().map(|i| i.clip) {
+                for rendered in [false, true] {
+                    let notes = self.layer(clip, rendered);
+                    let gone: Vec<NoteKey> = notes.iter().copied().filter(|n| n.start >= end).collect();
+                    self.delete_in(key, clip, &gone, rendered)?;
+                    let cut: Vec<(NoteKey, NoteKey)> =
+                        notes.iter().filter(|n| n.start < end && n.end() > end).map(|n| (*n, NoteKey { length: end - n.start, ..*n })).collect();
+                    self.edit_in(key, clip, &cut, rendered)?;
+                }
+            }
+            let hits: Vec<NoteKey> = self.layer(self.drum_clip, false).into_iter().filter(|k| k.start >= end).collect();
+            self.delete_in(key, self.drum_clip, &hits, false)?;
             // Automation points past the new end go too (the last one inside holds).
             let from = self.samples_at(end) + 1;
-            for t in [self.synth, self.drums] {
+            for t in self.tracks() {
                 for param in self.automated(t) {
                     if self.lane_points(t, &param).iter().any(|p| p.at >= from) {
                         let p = json!({"track": t.0, "param": lane_id(&param), "start": from, "end": i64::MAX / 2});
@@ -456,7 +641,8 @@ impl Studio {
     /// points (kept in samples by the engine) stay on their beats.
     pub fn set_tempo(&mut self, key: &str, bpm: f64) -> Res<()> {
         let ticks = self.total_ticks();
-        let lanes: Vec<(TrackId, String, Vec<LanePoint>)> = [self.synth, self.drums]
+        let lanes: Vec<(TrackId, String, Vec<LanePoint>)> = self
+            .tracks()
             .into_iter()
             .flat_map(|t| self.automated(t).into_iter().map(move |p| (t, p)))
             .map(|(t, p)| {
@@ -521,7 +707,7 @@ impl Studio {
             .into_iter()
             .filter_map(|r| moves.iter().find(|(a, _)| *a == r.key.pitch).map(|(_, b)| (r.key, NoteKey { pitch: *b, ..r.key })))
             .collect();
-        let r = self.edit_in(key, self.drum_clip, &pairs);
+        let r = self.edit_in(key, self.drum_clip, &pairs, false);
         self.apply_row_mutes();
         r
     }
@@ -532,8 +718,9 @@ impl Studio {
             return Ok(());
         }
         let r = run(&mut self.engine, "edit.undo", &json!({})).map(drop);
-        // It may have switched the drum instrument back or forth.
+        // It may have switched the drum instrument back or forth, or taken an instrument away.
         self.apply_row_mutes();
+        self.refresh_active();
         r
     }
 
@@ -543,8 +730,9 @@ impl Studio {
             return Ok(());
         }
         let r = run(&mut self.engine, "edit.redo", &json!({})).map(drop);
-        // It may have switched the drum instrument back or forth.
+        // It may have switched the drum instrument back or forth, or brought an instrument back.
         self.apply_row_mutes();
+        self.refresh_active();
         r
     }
 
@@ -716,6 +904,21 @@ impl Studio {
     }
 }
 
+/// `a` without the notes of `b` (each note of `b` takes away one equal note of `a`).
+fn multiset_minus(a: &[NoteKey], b: &[NoteKey]) -> Vec<NoteKey> {
+    let mut pool: Vec<Option<&NoteKey>> = b.iter().map(Some).collect();
+    a.iter()
+        .filter(|n| match pool.iter().position(|p| *p == Some(*n)) {
+            Some(i) => {
+                pool[i] = None;
+                false
+            }
+            None => true,
+        })
+        .copied()
+        .collect()
+}
+
 /// The automation commands' name for the lane on instrument parameter `param`.
 fn lane_id(param: &str) -> String {
     format!("instrument:{param}")
@@ -840,6 +1043,48 @@ mod tests {
         assert!((s.param("cutoff").unwrap() - before).abs() < 1e-3, "a knob turn is one undo step");
         s.undo().unwrap();
         assert_eq!(s.key().0, 0);
+    }
+
+    #[test]
+    fn rendered_notes_are_a_layer_of_their_own_and_survive_a_reopen() {
+        use crate::model::render::Rendered;
+        let mut s = Studio::new().unwrap();
+        let hand = NoteKey { pitch: 60, start: 0, length: 240 };
+        s.action("hand", |s, k| s.add_note(k, &hand)).unwrap();
+        let i = s.action("inst", |s, k| s.add_instrument(k)).unwrap();
+        assert_eq!((i, s.instruments().len()), (1, 2));
+        assert_eq!(s.instruments()[1].channel, 2);
+        // The same note on both layers of the first instrument, one on the second.
+        let notes = [Rendered { inst: 0, key: hand }, Rendered { inst: 1, key: NoteKey { pitch: 67, start: 480, length: 480 } }];
+        s.action("render", |s, k| {
+            s.replace_rendered(k, &notes)?;
+            s.set_canvas_mark(k, 7)
+        })
+        .unwrap();
+        assert_eq!(s.notes(), vec![hand], "the hand-drawn layer is unchanged");
+        assert_eq!(s.rendered(), notes.to_vec());
+        assert_eq!(s.canvas_mark(), 7);
+        // Deleting the hand-drawn note leaves the rendered twin.
+        s.action("del", |s, k| s.delete_notes(k, &[hand])).unwrap();
+        assert!(s.notes().is_empty() && s.ghosts() == vec![hand]);
+        // A re-render by difference: the unchanged note stays, the other goes.
+        s.action("render", |s, k| s.replace_rendered(k, &notes[..1])).unwrap();
+        assert_eq!(s.rendered(), notes[..1].to_vec());
+        s.undo().unwrap();
+        let dir = std::env::temp_dir().join(format!("tangents-layers-{}", crate::model::project::new_id()));
+        let path = dir.join("session.scraft");
+        s.save(&path).unwrap();
+        let o = Studio::open(&path).unwrap();
+        assert_eq!(o.rendered(), notes.to_vec(), "the layer mark (the note channel) is saved");
+        assert!(o.notes().is_empty());
+        assert_eq!((o.instruments().len(), o.canvas_mark()), (2, 7));
+        let _ = std::fs::remove_dir_all(dir);
+        // Undoing the instrument takes it away and the first becomes active again.
+        let mut u = Studio::new().unwrap();
+        u.action("inst", |s, k| s.add_instrument(k)).unwrap();
+        u.set_active(1);
+        u.undo().unwrap();
+        assert_eq!((u.instruments().len(), u.active, u.synth), (1, 0, u.instruments()[0].track));
     }
 
     #[test]

@@ -2,16 +2,21 @@
 //! (`~/Library/Application Support/tangents/projects/<id>/` on macOS) holding the engine's
 //! session (`session.scraft`: tracks, notes, drum hits, tempo, meter, key, instruments and their
 //! settings) and a small tangents file (`tangents.json`) with what the engine does not store:
-//! the name, the grid, the muted drum rows, timestamps, and a summary for the project list.
+//! the name, the grid, the muted drum rows, the canvas (its shapes and whether the editor shows
+//! it), timestamps, and a summary for the project list.
+//!
+//! Versions: 1 had no canvas; 2 adds `shapes`, `editor` and `active`. Every addition has a
+//! default, so a version 1 file opens with no shapes in the piano roll.
 
 use crate::model::grid::Grid;
+use crate::model::shapes::Shape;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const META_FILE: &str = "tangents.json";
 pub const SESSION_FILE: &str = "session.scraft";
 const LAST_FILE: &str = "last";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// The tangents file of a project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,6 +41,19 @@ pub struct ProjectFile {
     /// its undo history (see `model::drums`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muted_rows: Vec<String>,
+    /// The canvas shapes (their notes are in the session, rendered).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<Shape>,
+    /// The editor shown above the drums: "roll" or "canvas".
+    #[serde(default = "roll")]
+    pub editor: String,
+    /// The active instrument (its place in the list).
+    #[serde(default)]
+    pub active: usize,
+}
+
+fn roll() -> String {
+    "roll".into()
 }
 
 impl ProjectFile {
@@ -52,6 +70,9 @@ impl ProjectFile {
             synth_instrument: String::new(),
             drum_instrument: String::new(),
             muted_rows: Vec::new(),
+            shapes: Vec::new(),
+            editor: roll(),
+            active: 0,
         }
     }
 
@@ -233,6 +254,26 @@ mod tests {
         assert_eq!(store.list().len(), 1);
         assert_eq!(store.last(), None, "a deleted project is not reopened");
         assert!(store.delete("../x").is_err());
+        let _ = std::fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn shapes_round_trip_and_version_1_files_open_without_them() {
+        use crate::model::shapes::{Anchor, Pt, Shape};
+        let store = temp_store();
+        let mut a = ProjectFile::new("c3".into(), 100);
+        a.shapes = vec![Shape { inst: 1, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 2.5))] }];
+        a.editor = "canvas".into();
+        a.active = 1;
+        store.write(&a).unwrap();
+        assert_eq!(store.read("c3").unwrap(), a);
+        // A file written before the canvas existed.
+        let old = r#"{"version":1,"id":"old","name":"before","created":1,"updated":2,"grid":"1/8","bars":2,"bpm":120.0,
+            "synth_instrument":"subtractive_synth","drum_instrument":"drum_sampler"}"#;
+        std::fs::create_dir_all(store.dir("old")).unwrap();
+        std::fs::write(store.dir("old").join(super::META_FILE), old).unwrap();
+        let m = store.read("old").unwrap();
+        assert!(m.shapes.is_empty() && m.editor == "roll" && m.active == 0 && m.grid == "1/8");
         let _ = std::fs::remove_dir_all(store.root());
     }
 

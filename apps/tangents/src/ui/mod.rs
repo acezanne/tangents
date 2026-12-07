@@ -2,6 +2,7 @@
 //! input; the rest are stock iced widgets in tangents' styles (`theme`).
 
 pub mod backdrop;
+pub mod canvas;
 pub mod drum_header;
 pub mod drums;
 pub mod icons;

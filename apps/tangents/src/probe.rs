@@ -202,8 +202,51 @@ fn smoke_row_mutes() -> Res<String> {
     r.map(|()| format!("row mutes: {}, reopened equal", out.join("; ")))
 }
 
+/// Canvas shapes: the demo's shapes (three instruments) render to notes on the rendered layer,
+/// which sound with the hand-drawn layer empty and the drums muted, leave in one undo step and
+/// come back on redo, and reopen on their layer.
+fn smoke_canvas() -> Res<String> {
+    use crate::model::render::{ScaleMap, render};
+    let mut s = Studio::new()?;
+    s.action("setup", |s, k| {
+        s.set_bars(k, 2)?;
+        s.set_mute(k, s.drums, true)?;
+        s.add_instrument(k)?;
+        s.add_instrument(k).map(drop)
+    })?;
+    let (root, mode) = s.key();
+    let notes = render(&crate::demo::shapes(), &ScaleMap::new(root, &mode), s.ticks_per_beat() / 4, s.total_ticks());
+    let insts = (0..3).filter(|i| notes.iter().any(|n| n.inst == *i)).count();
+    check(&format!("the shapes render to notes in three instruments ({} notes)", notes.len()), insts == 3)?;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-canvas-{}", std::process::id()));
+    let wav = dir.join("canvas.wav");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let silent = s.bounce(&wav)?;
+    s.action("render", |s, k| {
+        s.replace_rendered(k, &notes)?;
+        s.set_canvas_mark(k, 1)
+    })?;
+    let r = (|| -> Res<f64> {
+        check("the rendered notes sit on their own layer", s.rendered() == notes && s.notes().is_empty())?;
+        let peak = s.bounce(&wav)?;
+        check(&format!("rendered notes sound (peak {peak:.1} dBFS, {silent:.1} before)"), peak > SILENT_DB && silent <= SILENT_DB)?;
+        s.undo()?;
+        check("undo takes the rendered notes in one step", s.rendered().is_empty() && s.canvas_mark() == 0)?;
+        s.redo()?;
+        let path = dir.join(crate::model::project::SESSION_FILE);
+        s.save(&path)?;
+        let o = Studio::open(&path)?;
+        check("the rendered layer reopens", o.rendered() == notes && o.notes().is_empty() && o.canvas_mark() == 1)?;
+        Ok(peak)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let peak = r?;
+    Ok(format!("canvas: {} rendered notes in 3 instruments, bounce {peak:.1} dBFS, undo/redo, reopen ok", notes.len()))
+}
+
 pub fn smoke() -> ExitCode {
-    match smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}"))).and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}"))) {
+    let steps = smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}")));
+    match steps.and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}"))).and_then(|a| smoke_canvas().map(|b| format!("{a}; {b}"))) {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
             ExitCode::SUCCESS

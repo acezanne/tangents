@@ -1,0 +1,380 @@
+//! Rendering canvas shapes into notes: the vector-to-bitmap step of the canvas. Shapes live in
+//! (beats, scale degrees); the notes they play are worked out from them, the current scale and
+//! the grid, every time any of those changes. Pure and unit tested.
+//!
+//! # The rule
+//!
+//! Time is cut into grid cells: cell `k` is `[k·step, (k+1)·step)`, and a note in it starts on the
+//! grid line `k·step` (notes sit on the vertical grid lines). Each shape is rendered on its own and
+//! is monophonic: **at most one note per shape at any time**.
+//!
+//! 1. *Is the cell played?* Yes if the path covers at least half of the cell's time (the union
+//!    of the path's time spans inside it, so a curve that doubles back is not counted twice), or
+//!    if the shape's earliest point lies in it (every shape plays at least once, a dot or a
+//!    vertical stroke too). A stroke ending a hair past a grid line does not add a note.
+//! 2. *Which pitch?* The path's degree at the first moment it is present in the cell: the cell's
+//!    grid line, or where the path starts if that is later. Where the path has several degrees at
+//!    that moment (a vertical stroke, a curve that doubles back), the point reached **latest
+//!    along the path** wins: a stroke drawn upwards plays its top. The degree is rounded to the
+//!    nearest pitch line (halves go up) and mapped to a MIDI pitch through the scale
+//!    ([`ScaleMap`]); degrees off the MIDI range are rests.
+//! 3. *Held notes.* Consecutive played cells on the same pitch are one held note; a pitch change
+//!    (or an unplayed cell) ends it. So a horizontal line is one long note, a diagonal a run.
+//!    Notes end at the arrangement's end; cells outside `0..total` are never played.
+//!
+//! Different shapes may overlap in time (on one instrument or several); exact duplicates are
+//! dropped.
+//!
+//! # The groove seam
+//!
+//! [`render_with`] asks a [`Mask`] about every played cell of every shape before step 3: hold
+//! (the default, [`Open`]), retrigger (start a fresh note even on the same pitch) or rest. Groove
+//! masks per instrument or per shape plug in there.
+
+use crate::model::notes::NoteKey;
+use crate::model::scales;
+use crate::model::shapes::{Pt, Shape};
+use soundcraft_time::TICKS_PER_QUARTER;
+
+/// MIDI pitch of degree 0 for root C: c3. Other roots sit above it (degree 0 of G is g3).
+pub const BASE_PITCH: i64 = 48;
+
+/// How a scale's degrees map to pitches: the root and the scale's notes as semitones above it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ScaleMap {
+    pub root: u8,
+    /// Ascending, starting with 0; never empty.
+    pub steps: Vec<u8>,
+}
+
+impl ScaleMap {
+    pub fn new(root: u8, mode: &str) -> ScaleMap {
+        let pcs = scales::pitch_classes(root, mode);
+        let r = usize::from(root % 12);
+        let steps: Vec<u8> = (0..12u8).filter(|i| pcs[(r + usize::from(*i)) % 12]).collect();
+        ScaleMap { root: root % 12, steps: if steps.first() == Some(&0) { steps } else { (0..12).collect() } }
+    }
+
+    /// Degrees per octave.
+    pub fn len(&self) -> i64 {
+        self.steps.len() as i64
+    }
+
+    /// Semitones above the root (within the octave) of `degree`.
+    pub fn interval(&self, degree: i64) -> u8 {
+        self.steps.get(degree.rem_euclid(self.len()) as usize).copied().unwrap_or(0)
+    }
+
+    /// The MIDI pitch of a whole degree, if it is one.
+    pub fn pitch(&self, degree: i64) -> Option<u8> {
+        let p = BASE_PITCH + i64::from(self.root) + 12 * degree.div_euclid(self.len()) + i64::from(self.interval(degree));
+        u8::try_from(p).ok().filter(|p| *p <= 127)
+    }
+
+    /// The degree that plays `pitch`, if it is in the scale.
+    pub fn degree_of(&self, pitch: u8) -> Option<i64> {
+        let rel = i64::from(pitch) - BASE_PITCH - i64::from(self.root);
+        let idx = self.steps.iter().position(|s| i64::from(*s) == rel.rem_euclid(12))?;
+        Some(rel.div_euclid(12) * self.len() + idx as i64)
+    }
+
+    /// Whether `degree` is a root, the fifth or the fourth: (root, fifth or fourth).
+    pub fn rank(&self, degree: i64) -> (bool, bool) {
+        let i = self.interval(degree);
+        (i == 0, i == 7 || i == 5)
+    }
+}
+
+/// The pitch line nearest to a degree (halves go up).
+pub fn line_of(d: f64) -> i64 {
+    (d + 0.5).floor() as i64
+}
+
+/// What a groove mask says about one played cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gate {
+    /// Play, holding on from the previous cell if the pitch is the same.
+    Hold,
+    /// Play a fresh note here even if the previous cell had the same pitch. (No mask makes it
+    /// yet: groove masks are the next step.)
+    #[cfg_attr(not(test), allow(dead_code))]
+    Retrigger,
+    /// Silence this cell.
+    Rest,
+}
+
+/// A rhythm mask over the rendered cells (see the module notes).
+pub trait Mask {
+    fn gate(&self, shape: usize, inst: usize, step: i64) -> Gate;
+}
+
+/// No mask: every played cell holds.
+pub struct Open;
+
+impl Mask for Open {
+    fn gate(&self, _shape: usize, _inst: usize, _step: i64) -> Gate {
+        Gate::Hold
+    }
+}
+
+/// A note rendered from a shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Rendered {
+    pub inst: usize,
+    pub key: NoteKey,
+}
+
+/// The played cells of one shape and the degree it has in each (rules 1 and 2), for cells
+/// `0..cells`; `step` is the cell width in beats.
+pub fn cells_of(shape: &Shape, step: f64, cells: i64) -> Vec<(i64, f64)> {
+    let step = if step > 0.0 { step } else { 1.0 };
+    // In cell units, with grid-line positions made exact (snapped points must not slip a cell).
+    let pts: Vec<Pt> = shape
+        .flatten()
+        .into_iter()
+        .map(|p| {
+            let u = p.t / step;
+            Pt::new(if (u - u.round()).abs() < 1e-6 { u.round() } else { u }, p.d)
+        })
+        .collect();
+    let Some(first) = pts.first() else { return Vec::new() };
+    let segs: Vec<(Pt, Pt)> = if pts.len() == 1 { vec![(*first, *first)] } else { pts.windows(2).map(|w| (w[0], w[1])).collect() };
+    let (u_min, u_max) = pts.iter().fold((first.t, first.t), |(a, b), p| (a.min(p.t), b.max(p.t)));
+    let k0 = (u_min.floor() as i64).max(0);
+    let k1 = (u_max.floor() as i64).min(cells - 1);
+    let mut out = Vec::new();
+    for k in k0..=k1 {
+        let (c0, c1) = (k as f64, k as f64 + 1.0);
+        let present: Vec<&(Pt, Pt)> = segs.iter().filter(|(a, b)| a.t.min(b.t) < c1 && a.t.max(b.t) >= c0).collect();
+        let earliest_here = (c0..c1).contains(&u_min);
+        if present.is_empty() || (coverage(&present, c0, c1) < 0.5 - 1e-9 && !earliest_here) {
+            continue;
+        }
+        let tau = present.iter().map(|(a, b)| a.t.min(b.t).max(c0)).fold(f64::INFINITY, f64::min);
+        if let Some(d) = degree_at(&segs, tau) {
+            out.push((k, d));
+        }
+    }
+    out
+}
+
+/// The length of the union of the segments' time spans inside `[c0, c1)`.
+fn coverage(segs: &[&(Pt, Pt)], c0: f64, c1: f64) -> f64 {
+    let mut spans: Vec<(f64, f64)> =
+        segs.iter().map(|(a, b)| (a.t.min(b.t).max(c0), a.t.max(b.t).min(c1))).filter(|(lo, hi)| hi > lo).collect();
+    spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut total = 0.0;
+    let mut cur: Option<(f64, f64)> = None;
+    for (lo, hi) in spans {
+        cur = match cur {
+            Some((a, b)) if lo <= b => Some((a, b.max(hi))),
+            Some((a, b)) => {
+                total += b - a;
+                Some((lo, hi))
+            }
+            None => Some((lo, hi)),
+        };
+    }
+    total + cur.map_or(0.0, |(a, b)| b - a)
+}
+
+/// The degree at time `u` reached latest along the path (rule 2).
+fn degree_at(segs: &[(Pt, Pt)], u: f64) -> Option<f64> {
+    segs.iter().rev().find(|(a, b)| a.t.min(b.t) <= u && u <= a.t.max(b.t)).map(|(a, b)| {
+        let dt = b.t - a.t;
+        if dt.abs() < 1e-12 { b.d } else { a.d + (b.d - a.d) * (u - a.t) / dt }
+    })
+}
+
+/// The notes of `shapes` in `scale` on a grid of `step_ticks`, for an arrangement `total_ticks`
+/// long. See the module notes for the rule.
+pub fn render(shapes: &[Shape], scale: &ScaleMap, step_ticks: i64, total_ticks: i64) -> Vec<Rendered> {
+    render_with(shapes, scale, step_ticks, total_ticks, &Open)
+}
+
+/// [`render`] with a groove mask.
+pub fn render_with(shapes: &[Shape], scale: &ScaleMap, step_ticks: i64, total_ticks: i64, mask: &impl Mask) -> Vec<Rendered> {
+    let step_ticks = step_ticks.max(1);
+    let cells = (total_ticks + step_ticks - 1) / step_ticks;
+    let step = step_ticks as f64 / TICKS_PER_QUARTER as f64;
+    let mut out = Vec::new();
+    for (si, shape) in shapes.iter().enumerate() {
+        // (pitch, first cell, cell after the last)
+        let mut run: Option<(u8, i64, i64)> = None;
+        let mut flush = |run: &mut Option<(u8, i64, i64)>| {
+            if let Some((pitch, a, b)) = run.take() {
+                let start = a * step_ticks;
+                let end = (b * step_ticks).min(total_ticks);
+                if end > start {
+                    out.push(Rendered { inst: shape.inst, key: NoteKey { pitch, start, length: end - start } });
+                }
+            }
+        };
+        for (k, d) in cells_of(shape, step, cells) {
+            let gate = mask.gate(si, shape.inst, k);
+            let Some(pitch) = scale.pitch(line_of(d)).filter(|_| gate != Gate::Rest) else {
+                flush(&mut run);
+                continue;
+            };
+            match &mut run {
+                Some((p, _, end)) if *p == pitch && *end == k && gate == Gate::Hold => *end = k + 1,
+                _ => {
+                    flush(&mut run);
+                    run = Some((pitch, k, k + 1));
+                }
+            }
+        }
+        flush(&mut run);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Gate, Mask, Rendered, ScaleMap, render, render_with};
+    use crate::model::notes::NoteKey;
+    use crate::model::shapes::{Anchor, Pt, Shape, smooth};
+
+    const Q: i64 = 960;
+    const S: i64 = Q / 4;
+    const BAR: i64 = 4 * Q;
+
+    fn poly(pts: &[(f64, f64)]) -> Shape {
+        Shape { inst: 0, anchors: pts.iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect() }
+    }
+
+    fn c_major() -> ScaleMap {
+        ScaleMap::new(0, "major")
+    }
+
+    fn keys(r: &[Rendered]) -> Vec<NoteKey> {
+        r.iter().map(|n| n.key).collect()
+    }
+
+    fn n(pitch: u8, start: i64, length: i64) -> NoteKey {
+        NoteKey { pitch, start, length }
+    }
+
+    /// No shape plays two notes at once.
+    fn monophonic(r: &[Rendered]) -> bool {
+        r.iter().all(|a| r.iter().filter(|b| b.key.start < a.key.end() && a.key.start < b.key.end()).count() == 1)
+    }
+
+    #[test]
+    fn the_scale_maps_degrees_to_pitches() {
+        let m = c_major();
+        assert_eq!((m.pitch(0), m.pitch(1), m.pitch(4), m.pitch(7), m.pitch(-1)), (Some(48), Some(50), Some(55), Some(60), Some(47)));
+        let g = ScaleMap::new(7, "minor pentatonic");
+        assert_eq!(g.len(), 5);
+        assert_eq!((g.pitch(0), g.pitch(1), g.pitch(5)), (Some(55), Some(58), Some(67)));
+        assert_eq!(c_major().pitch(100), None, "off the top of MIDI");
+        for d in [-9, -1, 0, 3, 11] {
+            assert_eq!(g.degree_of(g.pitch(d).unwrap()), Some(d));
+        }
+        assert_eq!(c_major().degree_of(49), None, "c# is not in c major");
+        assert_eq!((c_major().rank(7), c_major().rank(4), c_major().rank(3), c_major().rank(2)), ((true, false), (false, true), (false, true), (false, false)));
+    }
+
+    #[test]
+    fn a_horizontal_line_is_one_held_note() {
+        let r = render(&[poly(&[(0.0, 2.0), (1.0, 2.0)])], &c_major(), S, BAR);
+        assert_eq!(keys(&r), vec![n(52, 0, Q)]);
+        // Ending a hair past a grid line adds nothing; starting mid-cell still plays that cell.
+        let r = render(&[poly(&[(0.1, 2.0), (1.02, 2.0)])], &c_major(), S, BAR);
+        assert_eq!(keys(&r), vec![n(52, 0, Q)]);
+    }
+
+    #[test]
+    fn a_diagonal_is_a_run_one_note_per_pitch() {
+        let r = render(&[poly(&[(0.0, 0.0), (1.0, 4.0)])], &c_major(), S, BAR);
+        assert_eq!(keys(&r), vec![n(48, 0, S), n(50, S, S), n(52, 2 * S, S), n(53, 3 * S, S)]);
+        // Drawn the other way round: the same notes.
+        let back = render(&[poly(&[(1.0, 4.0), (0.0, 0.0)])], &c_major(), S, BAR);
+        assert_eq!(back, r);
+        // A gentle slope holds each pitch for a while.
+        let slow = render(&[poly(&[(0.0, 0.0), (2.0, 1.0)])], &c_major(), S, BAR);
+        assert_eq!(keys(&slow), vec![n(48, 0, 4 * S), n(50, 4 * S, 4 * S)]);
+    }
+
+    #[test]
+    fn a_vertical_line_is_a_single_note_where_the_stroke_ended() {
+        let up = render(&[poly(&[(1.0, 0.0), (1.0, 4.0)])], &c_major(), S, BAR);
+        assert_eq!(keys(&up), vec![n(55, Q, S)], "one note, the top: reached last");
+        let down = render(&[poly(&[(1.0, 4.0), (1.0, 0.0)])], &c_major(), S, BAR);
+        assert_eq!(keys(&down), vec![n(48, Q, S)]);
+        // A dot plays one step too.
+        let dot = render(&[poly(&[(0.5, 1.0)])], &c_major(), S, BAR);
+        assert_eq!(keys(&dot), vec![n(50, 2 * S, S)]);
+    }
+
+    #[test]
+    fn a_curve_that_doubles_back_never_plays_two_notes_at_once() {
+        // Out along degree 0, up, back along degree 4, up, out again along degree 7.
+        let z = poly(&[(0.0, 0.0), (2.0, 0.0), (2.0, 4.0), (1.0, 4.0), (1.0, 7.0), (3.0, 7.0)]);
+        let r = render(std::slice::from_ref(&z), &c_major(), S, BAR);
+        assert!(monophonic(&r), "{r:?}");
+        // The latest pass wins where the path overlaps itself: beat 1..3 plays degree 7.
+        assert_eq!(keys(&r), vec![n(48, 0, Q), n(60, Q, 2 * Q)]);
+        // A smooth loop too.
+        let lp = Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(2.0, 2.0), Pt::new(1.0, 5.0), Pt::new(0.5, 2.0), Pt::new(3.0, 1.0)]) };
+        assert!(monophonic(&render(&[lp], &c_major(), S, BAR)));
+    }
+
+    #[test]
+    fn shapes_partly_outside_the_arrangement_are_clipped() {
+        let r = render(&[poly(&[(-1.0, 0.0), (5.0, 0.0)])], &c_major(), S, BAR);
+        assert_eq!(keys(&r), vec![n(48, 0, BAR)]);
+        assert!(render(&[poly(&[(4.0, 0.0), (6.0, 0.0)])], &c_major(), S, BAR).is_empty(), "after the end");
+        assert!(render(&[poly(&[(-2.0, 0.0), (-1.0, 0.0)])], &c_major(), S, BAR).is_empty(), "before the start");
+        assert!(render(&[poly(&[(0.0, 60.0), (1.0, 60.0)])], &c_major(), S, BAR).is_empty(), "above MIDI");
+    }
+
+    #[test]
+    fn unsnapped_shapes_are_quantised_to_grid_and_scale() {
+        // Off the lines and off the grid: degree 1.3 plays degree 1; the first cell plays because
+        // the stroke starts in it, the second is covered, the third only a little (0.11 of 0.25).
+        let r = render(&[poly(&[(0.13, 1.3), (0.61, 1.45)])], &c_major(), S, BAR);
+        assert_eq!(keys(&r), vec![n(50, 0, 2 * S)]);
+        let r = render(&[poly(&[(0.13, 1.3), (0.63, 1.45)])], &c_major(), S, BAR);
+        assert_eq!(keys(&r), vec![n(50, 0, 3 * S)], "half the third cell covered: it plays");
+        let r = render(&[poly(&[(0.0, 1.6), (0.5, 1.6)])], &c_major(), S, BAR);
+        assert_eq!(keys(&r), vec![n(52, 0, 2 * S)], "nearest line up");
+    }
+
+    #[test]
+    fn the_grid_and_the_scale_change_the_notes_not_the_shape() {
+        let diag = [poly(&[(0.0, 0.0), (1.0, 4.0)])];
+        let eighths = render(&diag, &c_major(), 2 * S, BAR);
+        assert_eq!(keys(&eighths), vec![n(48, 0, 2 * S), n(52, 2 * S, 2 * S)]);
+        let triplets = render(&diag, &c_major(), Q / 3, BAR);
+        assert_eq!(triplets.len(), 3);
+        let minor = render(&diag, &ScaleMap::new(0, "minor"), S, BAR);
+        assert_eq!(keys(&minor).iter().map(|k| k.pitch).collect::<Vec<_>>(), vec![48, 50, 51, 53]);
+        let d_root = render(&diag, &ScaleMap::new(2, "major"), S, BAR);
+        assert_eq!(d_root[0].key.pitch, 50);
+    }
+
+    #[test]
+    fn shapes_render_separately_per_instrument() {
+        let a = poly(&[(0.0, 0.0), (1.0, 0.0)]);
+        let b = Shape { inst: 1, ..poly(&[(0.0, 2.0), (1.0, 2.0)]) };
+        let r = render(&[a.clone(), b, a], &c_major(), S, BAR);
+        assert_eq!(r.len(), 2, "duplicates go, overlaps between shapes stay");
+        assert_eq!((r[0].inst, r[1].inst), (0, 1));
+    }
+
+    struct EveryOther;
+    impl Mask for EveryOther {
+        fn gate(&self, _: usize, _: usize, step: i64) -> Gate {
+            if step % 2 == 0 { Gate::Retrigger } else { Gate::Rest }
+        }
+    }
+
+    #[test]
+    fn a_mask_can_gate_and_retrigger() {
+        let r = render_with(&[poly(&[(0.0, 0.0), (1.0, 0.0)])], &c_major(), S, BAR, &EveryOther);
+        assert_eq!(keys(&r), vec![n(48, 0, S), n(48, 2 * S, S)]);
+    }
+}

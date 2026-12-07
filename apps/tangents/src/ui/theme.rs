@@ -59,6 +59,27 @@ pub const GRID_OCTAVE: Color = rgba(170, 196, 255, 80);
 /// Pitch rows in the scale, and the root's: a faint tint of the same ink.
 pub const SCALE_LANE: Color = rgba(150, 180, 255, 9);
 pub const ROOT_LANE: Color = rgba(160, 170, 255, 20);
+/// The instruments' colours, in order: vector-display inks that sit calmly on deep space. The
+/// first is the piano roll's own violet.
+pub const INSTRUMENTS: [Color; 6] = [
+    NOTE,
+    Color::from_rgb8(0x7f, 0xe3, 0xff),
+    Color::from_rgb8(0xff, 0xc4, 0x7a),
+    Color::from_rgb8(0xff, 0x8f, 0xd8),
+    Color::from_rgb8(0x93, 0xef, 0xb2),
+    Color::from_rgb8(0xd4, 0xe0, 0xff),
+];
+
+/// The colour of instrument `i`.
+pub fn instrument(i: usize) -> Color {
+    INSTRUMENTS[i % INSTRUMENTS.len()]
+}
+
+/// The canvas' pitch lines: roots with a hint of colour, fifths and fourths fainter, the line
+/// under the pointer.
+pub const CANVAS_ROOT: Color = rgba(150, 196, 255, 64);
+pub const CANVAS_FIFTH: Color = rgba(150, 180, 255, 28);
+pub const CANVAS_HOVER: Color = white(46);
 /// The grid's line width: half a point, one physical pixel on a 2× screen.
 pub const HAIR: f32 = 0.5;
 /// Engine errors.
@@ -89,6 +110,10 @@ pub const RADIUS_PANEL: f32 = 16.0;
 
 /// Space around the whole window content.
 pub const OUTER: f32 = 18.0;
+/// The title strip over the toolbar, where the (transparent) macOS title bar with its traffic
+/// lights and title sits; none elsewhere. The toolbar tucks this much of its top margin into it.
+pub const TITLE_H: f32 = if cfg!(target_os = "macos") { 28.0 } else { 0.0 };
+pub const TITLE_OVERLAP: f32 = if cfg!(target_os = "macos") { 12.0 } else { 0.0 };
 /// Space between the panels.
 pub const GAP: f32 = 12.0;
 /// Space inside a panel (synth pane).
@@ -274,6 +299,34 @@ fn floating(fill: Color, radius: f32) -> container::Style {
         border: border(PANEL_EDGE, 1.0, radius),
         shadow: Shadow { color: PANEL_SHADOW, offset: Vector::new(0.0, 10.0), blur_radius: 34.0 },
         snap: true,
+    }
+}
+
+/// A small round colour dot (an instrument's colour).
+pub fn dot<'a, M: 'a>(color: Color, d: f32) -> iced::Element<'a, M> {
+    container(iced::widget::space())
+        .width(d)
+        .height(d)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: border(Color::TRANSPARENT, 0.0, 999.0),
+            shadow: Shadow { color: fade(color, 0.7), offset: Vector::ZERO, blur_radius: 6.0 },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// An instrument swatch in the rail: a dot in its colour, ringed when it is the active one.
+pub fn swatch(color: Color, on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let edge = if on { fade(color, 0.85) } else if hot(status) { fade(color, 0.45) } else { Color::TRANSPARENT };
+        button::Style {
+            background: Some(Background::Color(if on { fade(color, 0.16) } else { Color::TRANSPARENT })),
+            text_color: TEXT,
+            border: border(edge, 1.0, 999.0),
+            shadow: Shadow::default(),
+            snap: true,
+        }
     }
 }
 

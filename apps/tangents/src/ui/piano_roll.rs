@@ -1,5 +1,6 @@
 //! The piano roll canvas: a bar ruler on top, a piano-key gutter with note names on the left,
-//! scale-aware pitch lanes, the shared time grid, the notes, the playhead, and the "+ bar" button
+//! scale-aware pitch lanes, the shared time grid, the notes (in the active instrument's colour;
+//! the notes its canvas shapes render shown as dim read-only ghosts), the playhead, and the "+ bar" button
 //! right of the grid (after the last bar, or at the right edge while the grid scrolls).
 //!
 //! The canvas only draws and reports the pointer ([`RollInput`]); what a press or drag does is
@@ -79,6 +80,10 @@ pub struct Caches {
 
 pub struct PianoRoll<'a> {
     pub notes: &'a [NoteKey],
+    /// Notes rendered from canvas shapes: drawn faint, not editable here.
+    pub ghosts: &'a [NoteKey],
+    /// The active instrument's colour.
+    pub color: Color,
     pub selection: &'a [NoteKey],
     pub view: RollView,
     pub time: Time,
@@ -126,23 +131,42 @@ fn hash_of(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
     h.finish()
 }
 
-impl PianoRoll<'_> {
-    /// Centres of the tail buttons: just right of the visible grid.
-    fn tail_buttons(&self, size: Size) -> Option<(Point, Option<Point>)> {
-        let x = timeline::right(size.width) + TAIL / 2.0;
-        let mid = RULER_H + (size.height - RULER_H) / 2.0;
-        let remove = (self.bars > 1).then(|| Point::new(x, mid + ADD_D / 2.0 + 10.0 + REMOVE_D / 2.0));
-        Some((Point::new(x, mid), remove))
-    }
+/// Centres of the tail buttons ("+ bar", and "− bar" when there is more than one): just right
+/// of the visible grid, in an editor with a ruler.
+pub fn tail_buttons(bars: i64, size: Size) -> (Point, Option<Point>) {
+    let x = timeline::right(size.width) + TAIL / 2.0;
+    let mid = RULER_H + (size.height - RULER_H) / 2.0;
+    let remove = (bars > 1).then(|| Point::new(x, mid + ADD_D / 2.0 + 10.0 + REMOVE_D / 2.0));
+    (Point::new(x, mid), remove)
+}
 
+/// Which tail button `p` is on: `Some(true)` add, `Some(false)` remove.
+pub fn tail_button_at(bars: i64, size: Size, p: Point) -> Option<bool> {
+    let (add, remove) = tail_buttons(bars, size);
+    if p.distance(add) <= ADD_D / 2.0 {
+        Some(true)
+    } else if remove.is_some_and(|r| p.distance(r) <= REMOVE_D / 2.0) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Draws the tail buttons; `hot`: the one under the pointer.
+pub fn draw_tail_buttons(f: &mut Frame, bars: i64, size: Size, hot: Option<bool>) {
+    let (add, remove) = tail_buttons(bars, size);
+    round_button(f, add, ADD_D, hot == Some(true), true);
+    if let Some(r) = remove {
+        round_button(f, r, REMOVE_D, hot == Some(false), false);
+    }
+}
+
+impl PianoRoll<'_> {
     fn hover_at(&self, p: Point, size: Size) -> Hover {
-        if let Some((add, remove)) = self.tail_buttons(size) {
-            if p.distance(add) <= ADD_D / 2.0 {
-                return Hover::Add;
-            }
-            if remove.is_some_and(|r| p.distance(r) <= REMOVE_D / 2.0) {
-                return Hover::Remove;
-            }
+        match tail_button_at(self.bars, size, p) {
+            Some(true) => return Hover::Add,
+            Some(false) => return Hover::Remove,
+            None => {}
         }
         if p.x > timeline::right(size.width) {
             return Hover::None;
@@ -196,6 +220,13 @@ impl PianoRoll<'_> {
         let alpha = if self.muted { 0.5 } else { 1.0 };
         f.with_clip(area, |f| {
             let range = self.visible_pitches(size.height);
+            for n in self.ghosts.iter().filter(|n| range.contains(&n.pitch)) {
+                let r = self.view.note_rect(n);
+                if r.x > size.width || r.x + r.width < GUTTER {
+                    continue;
+                }
+                ghost(f, r, self.color, alpha);
+            }
             let mut sel: Vec<NoteKey> = self.selection.to_vec();
             for n in self.notes.iter().filter(|n| range.contains(&n.pitch)) {
                 let r = self.view.note_rect(n);
@@ -203,7 +234,7 @@ impl PianoRoll<'_> {
                     continue;
                 }
                 let selected = sel.iter().position(|s| s == n).map(|i| sel.swap_remove(i)).is_some();
-                note(f, r, selected, false, alpha, self.focused);
+                note(f, r, self.color, selected, false, alpha, self.focused);
             }
         });
     }
@@ -238,11 +269,13 @@ impl PianoRoll<'_> {
                 }
             }
         });
-        self.draw_ruler(f, size);
+        ruler(f, &self.time, self.bars, size);
     }
+}
 
-    fn draw_ruler(&self, f: &mut Frame, size: Size) {
-        let t = &self.time;
+/// The bar ruler on top of an editor: bar numbers and ticks, beat ticks when there is room.
+pub fn ruler(f: &mut Frame, t: &Time, bars: i64, size: Size) {
+    {
         let right = timeline::right(size.width);
         hline(f, RULER_H - 1.0, 0.0, right, theme::LINE);
         let area = Rectangle { x: GUTTER, y: 0.0, width: right - GUTTER, height: RULER_H };
@@ -255,7 +288,7 @@ impl PianoRoll<'_> {
             for i in t.vp.visible_lines(t.bar, GUTTER - bar_px, size.width, t.total) {
                 let x = t.vp.x_of(i * t.bar);
                 vline(f, x, RULER_H - 8.0, RULER_H - 1.0, white(56));
-                if i < self.bars && i % every == 0 {
+                if i < bars && i % every == 0 {
                     label(f, &(i + 1).to_string(), Point::new(x + 5.0, RULER_H / 2.0), 10.5, theme::TEXT_DIM, Alignment::Left);
                 }
             }
@@ -268,12 +301,14 @@ impl PianoRoll<'_> {
             }
         });
     }
+}
 
+impl PianoRoll<'_> {
     fn draw_live(&self, f: &mut Frame, size: Size, hover: Hover) {
         if let Hover::Note(n, _) = hover {
             let area = timeline::body(size.width, RULER_H, size.height);
             f.with_clip(area, |f| {
-                note(f, self.view.note_rect(&n), self.selection.contains(&n), true, if self.muted { 0.5 } else { 1.0 }, self.focused);
+                note(f, self.view.note_rect(&n), self.color, self.selection.contains(&n), true, if self.muted { 0.5 } else { 1.0 }, self.focused);
             });
         }
         if let Some(r) = self.marquee {
@@ -282,25 +317,34 @@ impl PianoRoll<'_> {
             let rect = Path::rectangle(Point::new(r.x.round() + 0.5, r.y.round() + 0.5), Size::new(r.width.round(), r.height.round()));
             f.stroke(&rect, Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(white(140)) });
         }
-        if let Some((add, remove)) = self.tail_buttons(size) {
-            round_button(f, add, ADD_D, hover == Hover::Add, true);
-            if let Some(r) = remove {
-                round_button(f, r, REMOVE_D, hover == Hover::Remove, false);
-            }
-        }
+        let hot = match hover {
+            Hover::Add => Some(true),
+            Hover::Remove => Some(false),
+            _ => None,
+        };
+        draw_tail_buttons(f, self.bars, size, hot);
         timeline::playhead(f, &self.time, self.head, (0.0, size.height), size.width);
     }
 }
 
-/// One note: a soft violet pill; selected ones brighter with a white edge.
-fn note(f: &mut Frame, r: Rectangle, selected: bool, hovered: bool, alpha: f32, focused: bool) {
+/// A note rendered from a canvas shape: a faint pill with a hairline edge, read only.
+fn ghost(f: &mut Frame, r: Rectangle, color: Color, alpha: f32) {
+    let rr = Rectangle { x: r.x + 0.5, y: r.y + 1.5, width: (r.width - 1.0).max(3.0), height: (r.height - 3.0).max(2.0) };
+    let radius = 5.0_f32.min(rr.height / 2.0);
+    rounded(f, rr, radius, fade(color, alpha * 0.12));
+    let edge = Path::rounded_rectangle(Point::new(rr.x + 0.5, rr.y + 0.5), Size::new(rr.width - 1.0, rr.height - 1.0), radius.into());
+    f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(color, alpha * 0.35)));
+}
+
+/// One note: a soft pill in the instrument's colour; selected ones brighter with a white edge.
+fn note(f: &mut Frame, r: Rectangle, color: Color, selected: bool, hovered: bool, alpha: f32, focused: bool) {
     let x = r.x + 0.5;
     let y = r.y + 1.5;
     let w = (r.width - 1.0).max(3.0);
     let h = (r.height - 3.0).max(2.0);
     let rr = Rectangle { x, y, width: w, height: h };
     let radius = 5.0_f32.min(h / 2.0);
-    rounded(f, rr, radius, fade(theme::NOTE, alpha * if selected { 1.0 } else { 0.82 }));
+    rounded(f, rr, radius, fade(color, alpha * if selected { 1.0 } else { 0.82 }));
     if selected || hovered {
         rounded(f, rr, radius, fade(Color::WHITE, alpha * if selected { 0.38 } else { 0.18 }));
     }
@@ -311,7 +355,7 @@ fn note(f: &mut Frame, r: Rectangle, selected: bool, hovered: bool, alpha: f32, 
 }
 
 /// The "+" (or "−") button in the tail.
-fn round_button(f: &mut Frame, c: Point, d: f32, hot: bool, plus: bool) {
+pub fn round_button(f: &mut Frame, c: Point, d: f32, hot: bool, plus: bool) {
     let disc = Path::circle(c, d / 2.0);
     f.fill(&disc, if hot { theme::SURFACE_3 } else { theme::SURFACE });
     f.stroke(&disc, Stroke::default().with_width(1.0).with_color(theme::LINE_STRONG));
@@ -409,7 +453,8 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
         });
         let notes_key = hash_of(|h| {
             view_key(h);
-            (self.notes, self.selection, self.muted, self.focused).hash(h);
+            (self.notes, self.ghosts, self.selection, self.muted, self.focused).hash(h);
+            [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
         });
         let hovered_key = match state.hover {
             Hover::Key(p) => Some(p),

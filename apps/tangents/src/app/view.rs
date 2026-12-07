@@ -1,6 +1,6 @@
-//! Lays the window out: toolbar on top; under it the tool rail, the editors (piano roll,
-//! automation lane, drum header, drum grid) sharing one time axis, and the synth pane; the status
-//! toast floats at the bottom.
+//! Lays the window out: toolbar on top; under it the tool rail (editor switch, tools, snap, the
+//! instruments' swatches), the editors (piano roll or canvas, automation lane, drum header, drum
+//! grid) sharing one time axis, and the synth pane; the status toast floats at the bottom.
 //!
 //! The editors form one block that does not stretch: as wide as the arrangement (see
 //! [`Viewport::block`](crate::model::viewport::Viewport::block)), centred in the space between
@@ -13,8 +13,9 @@ use crate::model::drums::{DRUM_SYNTH, map_for};
 use crate::model::project::{self, meta_line};
 use crate::model::scales;
 use crate::model::viewport::{GUTTER, TAIL};
-use crate::state::{Focus, Popup, TOOLS, Tool};
-use crate::studio::SYNTH;
+use crate::state::{CANVAS_TOOLS, CanvasTool, Editor, Focus, Popup, TOOLS, Tool};
+use crate::studio::{MAX_INSTRUMENTS, SYNTH};
+use crate::ui::canvas::Canvas;
 use crate::ui::backdrop::Backdrop;
 use crate::ui::drum_header::Header;
 use crate::ui::drums::{self as drum_ui, DrumGrid};
@@ -41,7 +42,8 @@ impl Tangents {
         let toolbar = self.toolbar();
         let block = self.view.block(self.studio.total_ticks());
         // Headers span the gutter and grid; the canvases also the tail after them (bar buttons).
-        let mut editors = column![self.roll(), self.headed(self.lane_header(), block.unit())].width(block.width()).height(Length::Fill);
+        let top = if self.view.editor == Editor::Canvas { self.canvas_editor() } else { self.roll() };
+        let mut editors = column![top, self.headed(self.lane_header(), block.unit())].width(block.width()).height(Length::Fill);
         if self.view.lane_open {
             editors = editors.push(self.lane());
         }
@@ -51,7 +53,11 @@ impl Tangents {
         let editors = column![placed, self.scrollbar(), space().height(theme::BOTTOM_SPACE - theme::OUTER - theme::SCROLLBAR_H)];
         // The rail and pane float over space: an outer margin, even gaps between them.
         let main = row![self.rail(), editors, self.pane()].spacing(theme::GAP).height(Length::Fill);
-        let mut layers = stack![Backdrop, column![toolbar, main].spacing(theme::GAP).padding(theme::OUTER)];
+        let content = column![toolbar, main].spacing(theme::GAP).padding(Padding { top: theme::OUTER - theme::TITLE_OVERLAP, ..Padding::new(theme::OUTER) });
+        // The title strip: the window's own title bar is transparent and our space runs under it
+        // (macOS); the strip keeps the toolbar clear of the traffic lights and drags the window.
+        let strip = iced::widget::mouse_area(space().width(Length::Fill).height(theme::TITLE_H)).on_press(Message::DragWindow);
+        let mut layers = stack![Backdrop, column![strip, content]];
         if let Some((s, _)) = &self.status {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
@@ -89,19 +95,67 @@ impl Tangents {
         .view()
     }
 
+    /// The rail: the editor switch (piano roll, canvas), the tools of the editor shown (and snap
+    /// on the canvas), then a swatch per instrument and "+" to add one.
     fn rail(&self) -> Element<'_, Message> {
-        let mut col = Column::new().spacing(4).padding(6);
-        for (tool, label, key) in TOOLS {
-            let on = self.view.tool == tool;
-            let glyph = if tool == Tool::Draw { Icon::Pencil } else { Icon::Cursor };
+        let tipped = |b: Element<'static, Message>, tip: String| -> Element<'static, Message> {
+            let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Right).gap(theme::GAP).into()
+        };
+        let tool = |glyph: Icon, on: bool, msg: Message, tip: String, quiet: bool| {
             let b = button(container(icon(glyph, 17.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
                 .width(theme::RAIL_BUTTON)
                 .height(theme::RAIL_BUTTON)
                 .padding(0)
-                .style(theme::tool_button(on))
-                .on_press(Message::SetTool(tool));
-            let tip = container(text(format!("{label}  {key}")).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-            col = col.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Right).gap(theme::GAP));
+                .style(move |t, st| if quiet { theme::icon_button(on)(t, st) } else { theme::tool_button(on)(t, st) })
+                .on_press(msg);
+            tipped(b.into(), tip)
+        };
+        let divider = || container(container(space()).width(18).height(1).style(theme::hairline(theme::LINE_STRONG))).center_x(theme::RAIL_BUTTON).padding([4, 0]);
+        let canvas = self.view.editor == Editor::Canvas;
+        let mut col = Column::new().spacing(4).padding(6);
+        col = col.push(tool(Icon::Keys, !canvas, Message::SetEditor(Editor::Roll), "piano roll  tab".into(), true));
+        col = col.push(tool(Icon::Canvas, canvas, Message::SetEditor(Editor::Canvas), "canvas  tab".into(), true));
+        col = col.push(divider());
+        if canvas {
+            for (t, label, key) in CANVAS_TOOLS {
+                let glyph = match t {
+                    CanvasTool::Select => Icon::Cursor,
+                    CanvasTool::Brush => Icon::Brush,
+                    CanvasTool::Line => Icon::Line,
+                    CanvasTool::Curve => Icon::Curve,
+                };
+                col = col.push(tool(glyph, self.view.canvas_tool == t, Message::SetCanvasTool(t), format!("{label}  {key}"), false));
+            }
+            let snap = if self.view.snap { "snap on  s" } else { "snap off  s" };
+            col = col.push(tool(Icon::Magnet, self.view.snap, Message::ToggleSnap, snap.into(), true));
+        } else {
+            for (t, label, key) in TOOLS {
+                let glyph = if t == Tool::Draw { Icon::Pencil } else { Icon::Cursor };
+                col = col.push(tool(glyph, self.view.tool == t, Message::SetTool(t), format!("{label}  {key}"), false));
+            }
+        }
+        col = col.push(divider());
+        let instruments = self.studio.instruments();
+        for (i, inst) in instruments.iter().enumerate() {
+            let c = theme::instrument(i);
+            let name = self.studio.engine.session().track(inst.track).map_or_else(String::new, |t| t.name.clone());
+            let b = button(container(theme::dot(c, 9.0)).center(Length::Fill))
+                .width(theme::RAIL_BUTTON)
+                .height(26)
+                .padding(0)
+                .style(theme::swatch(c, i == self.studio.active))
+                .on_press(Message::SetActive(i));
+            col = col.push(tipped(b.into(), name));
+        }
+        if instruments.len() < MAX_INSTRUMENTS {
+            let b = button(container(icon(Icon::Plus, 13.0, theme::TEXT_FAINT)).center(Length::Fill))
+                .width(theme::RAIL_BUTTON)
+                .height(26)
+                .padding(0)
+                .style(theme::icon_button(false))
+                .on_press(Message::AddInstrument);
+            col = col.push(tipped(b.into(), "add instrument".into()));
         }
         // A pill at the top, level with the editor sheet.
         container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
@@ -136,13 +190,15 @@ impl Tangents {
     }
 
     fn head(&self) -> Head {
-        Head { ticks: self.head_ticks(), playing: self.player.is_playing(), marker: true }
+        Head { ticks: self.head_ticks(), playing: self.playing(), marker: true }
     }
 
     fn roll(&self) -> Element<'_, Message> {
         let (root, mode) = self.studio.key();
         let roll = PianoRoll {
             notes: &self.notes,
+            ghosts: &self.ghosts,
+            color: theme::instrument(self.studio.active),
             selection: &self.view.selection,
             view: self.view.roll(),
             time: self.time(),
@@ -160,6 +216,31 @@ impl Tangents {
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(roll).width(w).height(Length::Fill).into();
         e.map(Message::Roll)
+    }
+
+    fn canvas_editor(&self) -> Element<'_, Message> {
+        let scale = self.scale_map();
+        let muted: Vec<bool> = self.studio.instruments().iter().map(|i| self.studio.muted(i.track)).collect();
+        let c = Canvas {
+            shapes: &self.canvas.shapes,
+            selected: self.view.shape_sel,
+            draft: self.draft(),
+            curve_open: self.canvas.curve.is_some(),
+            view: self.view.canvas(scale.len()),
+            time: self.time(),
+            bars: self.studio.bars(),
+            scale,
+            head: self.head(),
+            sounding: self.sounding(),
+            muted,
+            active: self.studio.active,
+            tool: self.view.canvas_tool,
+            snap: self.view.snap.then(|| super::canvas::step_beats(self.view.grid)),
+            caches: &self.canvas.caches,
+        };
+        let w = self.view.block(self.studio.total_ticks()).width();
+        let e: Element<'_, _> = canvas(c).width(w).height(Length::Fill).into();
+        e.map(Message::Canvas)
     }
 
     /// The lane parameter's label: the synth pane's short name with its group, else the
@@ -282,6 +363,8 @@ impl Tangents {
         let builtin = id.as_deref().and_then(soundcraft_dsp::plugin_info).filter(|_| id.as_deref() == Some(SYNTH));
         Pane {
             open: self.view.synth_open,
+            title: self.studio.engine.session().track(self.studio.synth).map_or_else(|| "synth".into(), |t| t.name.clone()),
+            color: theme::instrument(self.studio.active),
             popup: self.view.popup,
             instrument: self.instrument_name(id.as_deref()),
             builtin,
@@ -398,6 +481,10 @@ impl Tangents {
             ("click", "keys follow the editor clicked last"),
             ("⌥ drag", "lane points off the grid"),
             ("⌘ + wheel", "zoom"),
+            ("tab", "piano roll / canvas"),
+            ("b  l  c", "brush / line / curve"),
+            ("s", "snap"),
+            ("↩  esc", "finish / cancel a curve"),
         ];
         let keys = keys.iter().fold(Column::new().spacing(2), |c, (k, what)| {
             c.push(row![

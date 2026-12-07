@@ -58,3 +58,31 @@ pub fn fill(studio: &mut Studio) -> Res<()> {
         Ok(())
     })
 }
+
+/// Canvas shapes for the canvas screenshots, over two bars in three instruments (0 the synth, 1
+/// and 2 added): a smooth bass wave, a held pad that steps up, an arpeggio of rising lines and a
+/// curve. Degrees: 0 is c3 in C minor.
+pub fn shapes() -> Vec<crate::model::shapes::Shape> {
+    use crate::model::shapes::{Anchor, Pt, Shape, smooth};
+    let line = |inst: usize, a: (f64, f64), b: (f64, f64)| Shape { inst, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] };
+    let wave: Vec<Pt> = [(0.0, -3.0), (1.0, -1.0), (2.0, -3.0), (3.0, 0.0), (4.0, -3.0), (5.0, -1.0), (6.0, 1.0), (7.0, -2.0), (8.0, -3.0)]
+        .iter()
+        .map(|&(t, d)| Pt::new(t, d))
+        .collect();
+    let curve = Shape {
+        inst: 2,
+        anchors: vec![
+            Anchor { at: Pt::new(4.0, 8.0), h_in: None, h_out: Some(Pt::new(0.8, 4.0)) },
+            Anchor { at: Pt::new(6.0, 11.0), h_in: Some(Pt::new(-0.8, 0.0)), h_out: Some(Pt::new(0.8, 0.0)) },
+            Anchor { at: Pt::new(7.75, 7.0), h_in: Some(Pt::new(-0.6, 2.0)), h_out: None },
+        ],
+    };
+    vec![
+        Shape { inst: 0, anchors: smooth(&wave) },
+        line(1, (0.0, 4.0), (4.0, 4.0)),
+        line(1, (4.0, 5.0), (8.0, 5.0)),
+        line(2, (0.5, 7.0), (1.5, 11.0)),
+        line(2, (2.0, 9.0), (3.0, 13.0)),
+        curve,
+    ]
+}

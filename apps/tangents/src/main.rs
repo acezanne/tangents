@@ -8,7 +8,7 @@
 //!   saves and reopens it, bounces it offline and fails on any mismatch or a silent bounce;
 //! - `--probe`: plays through the audio device and prints the synth and drum tracks' meter peaks,
 //!   for the built-in instruments, a live audition, and Surge XT as the drum instrument;
-//! - `--screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed]`: opens the window on a
+//! - `--screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed|canvas|canvas-shapes|canvas-playing|roll-ghosts]`: opens the window on a
 //!   scene, saves it once settled, closes; `--screenshot-surge <file.png>`: Surge XT as the synth,
 //!   playing, its editor open, reporting whether that worked;
 //! - `--llm-demo [--list] [intent]`: asks the configured model to map the instrument's parameters
@@ -53,7 +53,7 @@ fn main() -> ExitCode {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: tangents [--smoke | --probe | --llm-demo [--list] [intent] | --screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed] | --screenshot-surge <file.png>]"
+        "usage: tangents [--smoke | --probe | --llm-demo [--list] [intent] | --screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed|canvas|canvas-shapes|canvas-playing|roll-ghosts] | --screenshot-surge <file.png>]"
     );
     ExitCode::from(2)
 }

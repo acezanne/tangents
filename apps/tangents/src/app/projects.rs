@@ -53,11 +53,42 @@ impl Projects {
         (studio, p, note)
     }
 
+    /// Opens a project. Should the rendered notes in the session not be what its shapes render
+    /// to (a session saved without its tangents file, say), they are rendered again, and the
+    /// history starts after that repair.
     pub fn load(store: &Store, id: &str) -> Res<(Studio, ProjectFile)> {
         let meta = store.read(id)?;
         let mut studio = Studio::open(&store.session_path(id))?;
         studio.set_row_mutes(drums::mutes_from_names(&meta.muted_rows));
+        studio.set_active(meta.active);
+        let want = super::canvas::render_for(&studio, &meta.shapes, meta.grid());
+        if want != studio.rendered() {
+            studio.action("repair", |s, k| s.replace_rendered(k, &want))?;
+            studio.reset_history();
+        }
         Ok((studio, meta))
+    }
+
+    /// The canvas shapes changed (they are saved in the tangents file).
+    pub fn set_shapes(&mut self, shapes: &[crate::model::shapes::Shape]) {
+        if self.meta.shapes != shapes {
+            self.meta.shapes = shapes.to_vec();
+            self.meta_dirty = true;
+        }
+    }
+
+    pub fn set_editor(&mut self, e: crate::state::Editor) {
+        if self.meta.editor != e.name() {
+            self.meta.editor = e.name().to_string();
+            self.meta_dirty = true;
+        }
+    }
+
+    pub fn set_active(&mut self, i: usize) {
+        if self.meta.active != i {
+            self.meta.active = i;
+            self.meta_dirty = true;
+        }
     }
 
     pub fn grid(&self) -> Grid {
@@ -119,6 +150,7 @@ impl Projects {
         m.synth_instrument = studio.instrument(studio.synth).unwrap_or_default();
         m.drum_instrument = studio.instrument(studio.drums).unwrap_or_default();
         m.muted_rows = drums::names_of(&studio.row_mutes());
+        m.active = studio.active;
         store.write(m)?;
         self.saved_rev = studio.engine.revision;
         self.changed_at = None;

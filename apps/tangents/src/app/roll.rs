@@ -13,7 +13,7 @@ use crate::model::grid::{step_index, steps_crossed};
 use crate::model::notes::{self, DRAG_THRESHOLD, NoteKey, PITCH_MAX, PITCH_MIN, RULER_H, Zone};
 use crate::model::viewport::GUTTER;
 use crate::state::Tool;
-use crate::studio::{SYNTH_CHANNEL, VELOCITY};
+use crate::studio::VELOCITY;
 use crate::ui::piano_roll::RollInput;
 use iced::{Point, Rectangle};
 
@@ -75,9 +75,11 @@ impl Tangents {
             RollInput::RemoveBar => self.add_bars(-1),
             RollInput::Resized(size) => {
                 self.view.roll_size = size;
+                self.view.canvas_row_h = crate::model::canvas::row_h_for(size.height, self.scale_map().len());
                 self.fit_if_needed();
                 if self.view.needs_centre && size.height > RULER_H {
-                    let (lo, hi) = notes::initial_range(&self.notes);
+                    let all: Vec<NoteKey> = self.notes.iter().chain(&self.ghosts).copied().collect();
+                    let (lo, hi) = notes::initial_range(&all);
                     self.view.scroll_y = self.view.roll().centred_on(lo, hi, size.height);
                     self.view.needs_centre = false;
                 }
@@ -86,10 +88,10 @@ impl Tangents {
         }
     }
 
-    fn add_bars(&mut self, d: i64) {
+    /// Adds (or removes) bars; canvas shapes render into the new length in the same undo step.
+    pub(super) fn add_bars(&mut self, d: i64) {
         let bars = self.studio.bars() + d;
-        let r = self.studio.action("bars", |s, k| s.set_bars(k, bars));
-        self.report(r);
+        self.rendered_action("bars", |s, k| s.set_bars(k, bars));
     }
 
     pub(super) fn wheel(&mut self, at: Point, dx: f32, dy: f32, zoom: bool) {
@@ -296,7 +298,7 @@ impl Tangents {
     }
 
     /// Puts the playhead under `x` (snapped to the grid).
-    fn seek(&mut self, x: f32) {
+    pub(super) fn seek(&mut self, x: f32) {
         let total = self.studio.total_ticks();
         let t = (self.view.vp.ticks_at(x).max(0.0) as i64).min(total - 1);
         let t = crate::model::grid::snap_round(t, self.step()).clamp(0, total - 1);
@@ -305,11 +307,12 @@ impl Tangents {
 
     /// Holds a key of the gutter (or lets go).
     fn hold_key(&mut self, pitch: Option<u8>) {
+        let ch = self.studio.channel();
         if let Some(p) = self.held_key.take() {
-            self.audition.release(SYNTH_CHANNEL, p);
+            self.audition.release(ch, p);
         }
         if let Some(p) = pitch {
-            self.audition.hold(SYNTH_CHANNEL, p, VELOCITY);
+            self.audition.hold(ch, p, VELOCITY);
             self.held_key = Some(p);
         }
     }
@@ -317,7 +320,7 @@ impl Tangents {
     /// Briefly sounds a pitch on a track.
     pub(super) fn audition(&mut self, part: Part, pitch: u8) {
         let ch = match part {
-            Part::Synth => SYNTH_CHANNEL,
+            Part::Synth => self.studio.channel(),
             Part::Drums => crate::studio::DRUM_CHANNEL,
         };
         self.audition.play(ch, pitch, VELOCITY, super::audition::LENGTH);
