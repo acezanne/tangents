@@ -74,6 +74,14 @@ pub enum Scene {
     /// Three instruments with shapes on the canvas, the mixer's meters lit (fixed readings), some
     /// strips panned and set.
     PanelMeters,
+    /// Several drum tracks: the meters scene with a second drum track (the mixer's strips).
+    Drums2Mixer,
+    /// Two drum tracks stacked, each its own kit and hits.
+    Drums2Stacked,
+    /// The same, the top one showing only its used rows.
+    Drums2Hide,
+    /// The same, the pointer over an empty cell of the default grid (the ghost hit).
+    Drums2Ghost,
     /// Three instruments on the canvas, the second soloed: the others recede.
     SoloDim,
 }
@@ -105,6 +113,10 @@ impl Scene {
             "panel-fx-menu" => Scene::PanelFxMenu,
             "panel-fx" => Scene::PanelFx,
             "panel-meters" => Scene::PanelMeters,
+            "drums2-mixer" => Scene::Drums2Mixer,
+            "drums2-stacked" => Scene::Drums2Stacked,
+            "drums2-hide" => Scene::Drums2Hide,
+            "drums2-ghost" => Scene::Drums2Ghost,
             "solo-dim" => Scene::SoloDim,
             _ => return None,
         })

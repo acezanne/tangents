@@ -2,10 +2,11 @@
 //! along the row does the same to every cell crossed (all on, or all off, as the first). A press
 //! on a row's name mutes or unmutes it (not an undo step); one on the speaker at the gutter's
 //! right edge plays it, muted or not. The grid is the piano roll's grid step. One drag, one undo
-//! step.
+//! step. Each drum track has its grid; its input arrives through `Message::OnDrums`, which makes
+//! it the edited drum track first. Adding and removing drum tracks is here too.
 
 use super::{Part, Tangents};
-use crate::model::drums::{GutterZone, gutter_zone, row_at};
+use crate::model::drums::{GutterZone, gutter_zone, row_at_in};
 use crate::model::grid::{step_index, steps_crossed};
 use crate::ui::drums::DrumInput;
 use iced::Point;
@@ -42,9 +43,41 @@ impl Tangents {
         self.view.grid.ticks().max(1)
     }
 
+    /// The rows drum track `t` shows (its used ones, if it hides the others).
+    pub(super) fn drum_rows(&self, t: soundcraft_engine::model::TrackId) -> Vec<usize> {
+        self.studio.shown_rows(t, self.projects.hides_unused(t))
+    }
+
+    pub(super) fn add_drum_track(&mut self) {
+        let kit = crate::model::drums::default_instrument(self.builtin.iter().map(|p| p.id.as_str()));
+        match self.studio.action("drums-add", |s, k| s.add_drum_track(k, kit)) {
+            Ok(t) => {
+                self.studio.monitor_all();
+                self.player.update_session(self.studio.engine.session_arc());
+                self.focus_drums(t);
+            }
+            Err(e) => self.report(Err(e)),
+        }
+    }
+
+    /// Removes the edited drum track (an undo step: an undo brings it back with its hits).
+    pub(super) fn remove_drum_track(&mut self) {
+        let t = self.studio.drums;
+        let name = self.studio.engine.session().track(t).map(|t| t.name.clone()).unwrap_or_default();
+        let r = self.studio.action("drums-remove", |s, k| s.remove_drum_track(k, t));
+        match r {
+            Ok(()) => {
+                self.focus_drums(self.studio.drums);
+                self.status = Some((format!("{name} removed  ·  ⌘z brings it back"), std::time::Instant::now()));
+            }
+            Err(e) => self.report(Err(e)),
+        }
+    }
+
     fn drum_press(&mut self, at: Point) {
         self.view.popup = None;
-        let Some(row) = row_at(at.y) else { return };
+        let rows = self.drum_rows(self.studio.drums);
+        let Some(row) = row_at_in(&rows, at.y) else { return };
         let note = self.studio.drum_map().note(row);
         match gutter_zone(at.x) {
             Some(GutterZone::Audition) => {
@@ -54,7 +87,8 @@ impl Tangents {
                 return;
             }
             Some(GutterZone::Name) => {
-                let _ = self.edit(super::Message::ToggleRowMute(row));
+                self.studio.toggle_row_mute(row);
+                self.projects.note_row_mutes(&self.studio);
                 return;
             }
             None => {}
@@ -156,6 +190,80 @@ mod tests {
         let _ = a.update(Message::Drums(DrumInput::Release));
         assert!(!a.studio.row_mutes()[0]);
         assert_eq!(a.studio.muted_pitches(), 0);
+    }
+
+    #[test]
+    fn several_drum_tracks_each_take_their_own_hits_mutes_and_rows_and_reopen() {
+        use crate::app::mixer::MixMsg;
+        use crate::model::mix::Channel;
+        let mut a = crate::app::roll::tests_support::app();
+        let base = a.studio.base_drums;
+        let _ = a.update(Message::AddDrumTrack);
+        let tracks = a.studio.drum_tracks();
+        assert_eq!(tracks.len(), 2);
+        let t = tracks[0].track;
+        assert_eq!((tracks[1].track, a.studio.drums), (base, t), "on top of the default, and edited");
+        // Its grid: a press there puts a hit on it, not on the default.
+        let x = a.view.vp.x_of(0) + 2.0;
+        let rows = a.drum_rows(t);
+        let y = crate::model::drums::row_top_in(&rows, 1).unwrap() + 4.0;
+        let base_hits = a.studio.drum_hits_of(base);
+        let _ = a.update(Message::OnDrums(base.0, Box::new(Message::Drums(DrumInput::Release))));
+        assert_eq!(a.studio.drums, base, "a message through a grid edits its track");
+        let _ = a.update(Message::OnDrums(t.0, Box::new(Message::Drums(DrumInput::Press { at: Point::new(x, y) }))));
+        let _ = a.update(Message::OnDrums(t.0, Box::new(Message::Drums(DrumInput::Release))));
+        assert_eq!((a.studio.drum_hits_of(t), a.studio.drum_hits_of(base)), (vec![(1, 0)], base_hits));
+        // Its own row mutes; the keys keep to the default's pads.
+        let _ = a.update(Message::OnDrums(t.0, Box::new(Message::Drums(DrumInput::Press { at: Point::new(14.0, y) }))));
+        let _ = a.update(Message::OnDrums(t.0, Box::new(Message::Drums(DrumInput::Release))));
+        assert!(a.studio.row_mutes_of(t)[1] && !a.studio.row_mutes_of(base)[1]);
+        let _ = a.update(Message::ToggleRowMute(0));
+        assert!(a.studio.row_mutes_of(base)[0] && !a.studio.row_mutes_of(t)[0], "key 1: the default's kick");
+        // Hide unused: the hit's row and the muted one.
+        let _ = a.update(Message::OnDrums(t.0, Box::new(Message::ToggleHideUnused)));
+        assert_eq!(a.drum_rows(t), vec![1], "the snare: hit and muted");
+        assert_eq!(a.drum_rows(base).len(), 14, "per track");
+        // The mixer: instruments, the drum tracks top to bottom (the default last), main.
+        assert_eq!(a.studio.drum_channels(), vec![Channel::DrumTrack(t.0), Channel::Drums]);
+        let _ = a.update(Message::Mix(MixMsg::Tab(Channel::DrumTrack(t.0))));
+        assert_eq!((a.studio.drums, a.tab()), (t, Channel::DrumTrack(t.0)));
+        let _ = a.update(Message::OnDrums(base.0, Box::new(Message::ToggleDrums)));
+        assert_eq!(a.tab(), Channel::Drums, "the drum tab follows the drum track touched");
+        // Saved and opened again.
+        let dir = std::env::temp_dir().join(format!("tangents-drums2-{}", crate::model::project::new_id()));
+        let store = crate::model::project::Store::new(dir.clone());
+        let meta = crate::model::project::ProjectFile::new(crate::model::project::new_id(), crate::model::project::now());
+        let id = meta.id.clone();
+        a.projects = crate::app::Projects::new(Some(store.clone()), meta, a.studio.engine.revision);
+        a.projects.note_row_mutes(&a.studio);
+        a.projects.toggle_hide_unused(t);
+        a.projects.save(&mut a.studio).unwrap();
+        let (o, m) = crate::app::Projects::load(&store, &id).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(o.drum_tracks().iter().map(|d| d.track).collect::<Vec<_>>(), vec![t, base]);
+        assert_eq!((o.drum_hits_of(t), o.drum_hits_of(base)), (a.studio.drum_hits_of(t), a.studio.drum_hits_of(base)));
+        assert_eq!((o.row_mutes_of(t), o.row_mutes_of(base)), (a.studio.row_mutes_of(t), a.studio.row_mutes_of(base)));
+        assert_eq!(m.hide_unused, vec![t.0]);
+        // Removing it is one undo step.
+        let _ = a.update(Message::OnDrums(t.0, Box::new(Message::RemoveDrumTrack)));
+        assert_eq!((a.studio.drum_tracks().len(), a.studio.drums), (1, base));
+        let _ = a.update(Message::OnDrums(base.0, Box::new(Message::RemoveDrumTrack)));
+        assert_eq!(a.studio.drum_tracks().len(), 1, "the default stays");
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.studio.drum_hits_of(t), vec![(1, 0)], "back, with its hit");
+    }
+
+    #[test]
+    fn a_tangents_file_from_before_has_one_drum_track_and_no_hidden_rows() {
+        let m = crate::model::project::ProjectFile::new("x".into(), 0);
+        let mut v = serde_json::to_value(&m).unwrap();
+        let o = v.as_object_mut().unwrap();
+        o.remove("drum_mutes");
+        o.remove("hide_unused");
+        let back: crate::model::project::ProjectFile = serde_json::from_value(v).unwrap();
+        assert!(back.drum_mutes.is_empty() && back.hide_unused.is_empty());
+        let a = crate::app::roll::tests_support::app();
+        assert_eq!(a.studio.drum_tracks().len(), 1);
     }
 
     #[test]

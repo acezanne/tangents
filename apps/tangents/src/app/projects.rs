@@ -59,7 +59,13 @@ impl Projects {
     pub fn load(store: &Store, id: &str) -> Res<(Studio, ProjectFile)> {
         let meta = store.read(id)?;
         let mut studio = Studio::open(&store.session_path(id))?;
-        studio.set_row_mutes(drums::mutes_from_names(&meta.muted_rows));
+        let base = studio.base_drums;
+        studio.set_row_mutes_of(base, drums::mutes_from_names(&meta.muted_rows));
+        for d in studio.drum_tracks() {
+            if let Some(names) = meta.drum_mutes.get(&d.track.0.to_string()) {
+                studio.set_row_mutes_of(d.track, drums::mutes_from_names(names));
+            }
+        }
         studio.set_active(meta.active);
         studio.set_swing(meta.swing as f32);
         let want = super::canvas::render_for(&studio, &meta.shapes, meta.grid());
@@ -119,7 +125,32 @@ impl Projects {
 
     /// The drum row mutes changed (they are saved in the tangents file).
     pub fn note_row_mutes(&mut self, studio: &Studio) {
-        self.meta.muted_rows = drums::names_of(&studio.row_mutes());
+        self.write_row_mutes(studio);
+        self.meta_dirty = true;
+    }
+
+    fn write_row_mutes(&mut self, studio: &Studio) {
+        self.meta.muted_rows = drums::names_of(&studio.row_mutes_of(studio.base_drums));
+        self.meta.drum_mutes = studio
+            .all_row_mutes()
+            .into_iter()
+            .filter(|(t, names)| *t != studio.base_drums && !names.is_empty())
+            .map(|(t, names)| (t.0.to_string(), names))
+            .collect();
+    }
+
+    pub fn hides_unused(&self, t: soundcraft_engine::model::TrackId) -> bool {
+        self.meta.hide_unused.contains(&t.0)
+    }
+
+    /// Drum track `t` shows only its used rows, or every row again (saved in the tangents file).
+    pub fn toggle_hide_unused(&mut self, t: soundcraft_engine::model::TrackId) {
+        match self.meta.hide_unused.iter().position(|x| *x == t.0) {
+            Some(i) => {
+                self.meta.hide_unused.remove(i);
+            }
+            None => self.meta.hide_unused.push(t.0),
+        }
         self.meta_dirty = true;
     }
 
@@ -158,15 +189,16 @@ impl Projects {
 
     /// Writes session and tangents file now.
     pub fn save(&mut self, studio: &mut Studio) -> Res<()> {
-        let Some(store) = &self.store else { return Ok(()) };
+        let Some(store) = self.store.clone() else { return Ok(()) };
         studio.save(&store.session_path(&self.meta.id))?;
         let m = &mut self.meta;
         m.updated = project::now();
         m.bars = studio.bars();
         m.bpm = studio.bpm();
         m.synth_instrument = studio.instrument(studio.synth).unwrap_or_default();
-        m.drum_instrument = studio.instrument(studio.drums).unwrap_or_default();
-        m.muted_rows = drums::names_of(&studio.row_mutes());
+        m.drum_instrument = studio.instrument(studio.base_drums).unwrap_or_default();
+        self.write_row_mutes(studio);
+        let m = &mut self.meta;
         m.active = studio.active;
         m.swing = f64::from(studio.swing());
         store.write(m)?;

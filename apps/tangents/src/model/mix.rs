@@ -8,8 +8,11 @@
 pub enum Channel {
     /// The `i`th instrument (arrangement order).
     Inst(usize),
+    /// The default drum track.
     #[default]
     Drums,
+    /// An added drum track ("drums 2"...), by its track id.
+    DrumTrack(u64),
     Main,
     /// Aux return 1 or 2 (0-based): a send effect, fed by every track's send and returned into
     /// main. Not a strip or a tab of its own: it shows on the main tab.
@@ -21,7 +24,7 @@ impl Channel {
     pub fn name(self) -> &'static str {
         match self {
             Channel::Inst(_) => "inst",
-            Channel::Drums => "drums",
+            Channel::Drums | Channel::DrumTrack(_) => "drums",
             Channel::Main | Channel::Aux(_) => "main",
         }
     }

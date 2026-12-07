@@ -30,11 +30,6 @@ pub const HEADER_H: f32 = 30.0;
 /// Height of the collapsed overview strip.
 pub const OVERVIEW_H: f32 = 10.0;
 
-/// The rows' total height.
-pub fn body_h() -> f32 {
-    ROWS.len() as f32 * ROW_H
-}
-
 /// The notes a drum instrument plays per row, and whether each row sounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DrumMap {
@@ -148,15 +143,32 @@ pub fn remap(from: &DrumMap, to: &DrumMap) -> Vec<(u8, u8)> {
     from.notes.iter().zip(to.notes.iter()).filter(|(a, b)| a != b).map(|(a, b)| (*a, *b)).collect()
 }
 
-/// Top of a row's band (row 0, the kick, is at the bottom).
+/// Top of a row's band (row 0, the kick, is at the bottom), every row shown.
+#[cfg(test)]
 pub fn row_top(row: usize) -> f32 {
     (ROWS.len().saturating_sub(1 + row)) as f32 * ROW_H
 }
 
-/// The row under `y` (grid coordinates), if any.
+/// The row under `y` (grid coordinates), if any, every row shown.
+#[cfg(test)]
 pub fn row_at(y: f32) -> Option<usize> {
     let k = (y / ROW_H).floor();
     (k >= 0.0 && (k as usize) < ROWS.len()).then(|| ROWS.len() - 1 - k as usize)
+}
+
+/// Top of a row's band when only `rows` show (bottom to top); none if it is hidden.
+pub fn row_top_in(rows: &[usize], row: usize) -> Option<f32> {
+    let i = rows.iter().position(|r| *r == row)?;
+    Some((rows.len() - 1 - i) as f32 * ROW_H)
+}
+
+/// The row under `y` when only `rows` show (bottom to top).
+pub fn row_at_in(rows: &[usize], y: f32) -> Option<usize> {
+    let k = (y / ROW_H).floor();
+    if k < 0.0 || k as usize >= rows.len() {
+        return None;
+    }
+    rows.get(rows.len() - 1 - k as usize).copied()
 }
 
 #[cfg(test)]
@@ -243,6 +255,18 @@ mod tests {
         assert_eq!(gutter_zone(GUTTER + 1.0), None, "the grid");
         // The name (drawn from x 12, three letters at most) stays clear of the speaker.
         assert_eq!(gutter_zone(36.0), Some(GutterZone::Name));
+    }
+
+    #[test]
+    fn hidden_rows_close_up() {
+        use super::{row_at_in, row_top_in};
+        let rows = [0, 7, 9];
+        assert_eq!((row_top_in(&rows, 9), row_top_in(&rows, 7), row_top_in(&rows, 0)), (Some(0.0), Some(ROW_H), Some(2.0 * ROW_H)));
+        assert_eq!(row_top_in(&rows, 1), None, "hidden");
+        assert_eq!(row_at_in(&rows, ROW_H * 1.5), Some(7));
+        assert_eq!(row_at_in(&rows, ROW_H * 3.5), None);
+        let all: Vec<usize> = (0..ROWS.len()).collect();
+        assert_eq!(row_at_in(&all, 4.0), row_at(4.0), "every row: as before");
     }
 
     #[test]

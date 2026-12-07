@@ -78,6 +78,12 @@ pub struct ProjectFile {
     /// The panel's tab: "inst" (the active instrument), "drums" or "main".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tab: String,
+    /// The added drum tracks' muted rows, by track id (the default's are `muted_rows`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub drum_mutes: std::collections::BTreeMap<String, Vec<String>>,
+    /// The drum tracks that show only their used rows (track ids).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hide_unused: Vec<u64>,
 }
 
 fn roll() -> String {
@@ -103,6 +109,8 @@ impl ProjectFile {
             active: 0,
             swing: 0.0,
             tab: String::new(),
+            drum_mutes: std::collections::BTreeMap::new(),
+            hide_unused: Vec::new(),
         }
     }
 

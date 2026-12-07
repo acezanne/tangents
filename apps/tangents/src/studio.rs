@@ -10,6 +10,11 @@
 //! ("C minor"). Drum hits are notes in the drum clip, on the notes of the drum instrument's map
 //! ([`crate::model::drums`]).
 //!
+//! There can be several drum tracks (see `drum_tracks`): the *default* one ("drums",
+//! [`Studio::base_drums`]) and up to three more ("drums 2"...). `drums` and `drum_clip` name the
+//! one being edited (the drum grid last touched, or the drum tab inspected), like `synth` names the
+//! active instrument; every drum edit works on it.
+//!
 //! Drum row mutes are not in the session: they are a runtime pitch filter on the drum track
 //! (`soundcraft_mix::NoteMutes`, shared with the player), worked out from the muted rows and the
 //! current drum map; a bounce leaves the muted rows' hits out of a copy of the session.
@@ -37,6 +42,7 @@ use serde_json::{Value, json};
 use soundcraft_engine::Engine;
 use soundcraft_engine::model::{ClipContent, ClipId, TrackId, b64};
 use soundcraft_mix::{NoteMutes, Swing};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The built-in instrument the synth track starts with.
@@ -94,11 +100,14 @@ pub struct Studio {
     pub synth_clip: ClipId,
     /// The active instrument's place in [`Studio::instruments`].
     pub active: usize,
+    /// The drum track being edited and its clip (see the module text), and the default drum track.
     pub drums: TrackId,
     pub drum_clip: ClipId,
+    pub base_drums: TrackId,
     gestures: u64,
-    /// Muted drum rows, and the pitch filter the player (and nothing in the session) reads.
-    row_mutes: RowMutes,
+    /// Muted drum rows per drum track, and the pitch filter the player (and nothing in the
+    /// session) reads.
+    pub(crate) row_mutes: HashMap<TrackId, RowMutes>,
     note_mutes: Arc<NoteMutes>,
     /// The shuffle (swing) amount, 0 to 1, shared with the player: a playing warp of time, kept
     /// out of the session (notes stay on the grid) and saved in the tangents file.
@@ -180,8 +189,9 @@ impl Studio {
             active: 0,
             drums,
             drum_clip,
+            base_drums: drums,
             gestures: 0,
-            row_mutes: [false; 14],
+            row_mutes: HashMap::new(),
             note_mutes: Arc::default(),
             swing: Arc::default(),
         };
@@ -200,18 +210,18 @@ impl Studio {
     /// Turns input monitoring on for every instrument (after one is added).
     pub fn monitor_all(&mut self) {
         let mut tracks: Vec<u64> = self.instruments().iter().map(|i| i.track.0).collect();
-        tracks.push(self.drums.0);
+        tracks.extend(self.drum_tracks().iter().map(|d| d.track.0));
         if let Err(e) = run(&mut self.engine, "mix.input_monitor", &json!({"tracks": tracks, "value": true})) {
             log_note(&e);
         }
     }
 
-    /// The instruments: every instrument track but the drums that has a clip, in session order.
+    /// The instruments: every instrument track but the drum tracks that has a clip, in session order.
     pub fn instruments(&self) -> Vec<Inst> {
         let s = self.engine.session();
         s.tracks
             .iter()
-            .filter(|t| t.instrument.is_some() && t.id != self.drums)
+            .filter(|t| t.instrument.is_some() && t.id != self.base_drums && !crate::drum_tracks::is_extra_name(&t.name))
             .filter_map(|t| t.clips().first().map(|c| (t.id, c.id)))
             .enumerate()
             .map(|(i, (track, clip))| Inst { track, clip, channel: channel_for(i) })
@@ -229,6 +239,9 @@ impl Studio {
 
     /// Re-finds the active instrument after an undo or redo (one may have come or gone).
     pub fn refresh_active(&mut self) {
+        if !self.drum_tracks().iter().any(|d| d.track == self.drums) {
+            self.focus_drums(self.base_drums);
+        }
         let all = self.instruments();
         match all.iter().position(|i| i.track == self.synth) {
             Some(i) => (self.active, self.synth_clip) = (i, all[i].clip),
@@ -277,8 +290,9 @@ impl Studio {
             active: 0,
             drums: TrackId(0),
             drum_clip: ClipId(0),
+            base_drums: TrackId(0),
             gestures: 0,
-            row_mutes: [false; 14],
+            row_mutes: HashMap::new(),
             note_mutes: Arc::default(),
             swing: Arc::default(),
         }
@@ -355,12 +369,22 @@ impl Studio {
     /// The drum hits: (row, start tick). Notes that are no row's note in the current map are
     /// left out.
     pub fn drum_hits(&self) -> Vec<(usize, i64)> {
-        let map = self.drum_map();
-        self.raw(self.drum_clip).into_iter().filter_map(|r| map.row_of(r.key.pitch).map(|row| (row, r.key.start))).collect()
+        self.drum_hits_of(self.drums)
+    }
+
+    /// A drum track's hits (see [`Studio::drum_hits`]).
+    pub fn drum_hits_of(&self, t: TrackId) -> Vec<(usize, i64)> {
+        let map = self.drum_map_of(t);
+        let Some(clip) = self.drum_tracks().into_iter().find(|d| d.track == t).map(|d| d.clip) else { return Vec::new() };
+        self.raw(clip).into_iter().filter_map(|r| map.row_of(r.key.pitch).map(|row| (row, r.key.start))).collect()
     }
 
     pub fn drum_map(&self) -> &'static DrumMap {
-        drums::map_for(self.instrument(self.drums).as_deref().unwrap_or(DRUM_SYNTH))
+        self.drum_map_of(self.drums)
+    }
+
+    pub fn drum_map_of(&self, t: TrackId) -> &'static DrumMap {
+        drums::map_for(self.instrument(t).as_deref().unwrap_or(DRUM_SYNTH))
     }
 
     pub fn bpm(&self) -> f64 {
@@ -547,34 +571,51 @@ impl Studio {
 
     // ---- drum row mutes ----------------------------------------------------------------------
 
+    /// The edited drum track's row mutes.
     pub fn row_mutes(&self) -> RowMutes {
-        self.row_mutes
+        self.row_mutes_of(self.drums)
     }
 
-    pub fn set_row_mutes(&mut self, mutes: RowMutes) {
-        self.row_mutes = mutes;
+    pub fn row_mutes_of(&self, t: TrackId) -> RowMutes {
+        self.row_mutes.get(&t).copied().unwrap_or_default()
+    }
+
+    pub fn set_row_mutes_of(&mut self, t: TrackId, mutes: RowMutes) {
+        self.row_mutes.insert(t, mutes);
         self.apply_row_mutes();
     }
 
-    /// Mutes or unmutes a row; returns whether it is muted now. Not an undo step.
+    /// Mutes or unmutes a row of the edited drum track; returns whether it is muted now. Not an
+    /// undo step.
     pub fn toggle_row_mute(&mut self, row: usize) -> bool {
-        let Some(m) = self.row_mutes.get_mut(row) else { return false };
+        self.toggle_row_mute_of(self.drums, row)
+    }
+
+    pub fn toggle_row_mute_of(&mut self, t: TrackId, row: usize) -> bool {
+        let m = self.row_mutes.entry(t).or_default();
+        let Some(m) = m.get_mut(row) else { return false };
         *m = !*m;
         let on = *m;
         self.apply_row_mutes();
         on
     }
 
-    /// The pitches the drum instrument must not strike: the muted rows' notes in its map.
+    /// The pitches the edited drum track must not strike: the muted rows' notes in its map.
     pub fn muted_pitches(&self) -> u128 {
-        drums::muted_pitches(self.drum_map(), &self.row_mutes)
+        self.muted_pitches_of(self.drums)
     }
 
-    /// Hands the filter the muted rows' pitches in the current map (after a mute, an instrument
-    /// switch, an undo of one). Lock-free; the player hears it from its next block.
+    pub fn muted_pitches_of(&self, t: TrackId) -> u128 {
+        drums::muted_pitches(self.drum_map_of(t), &self.row_mutes_of(t))
+    }
+
+    /// Hands the filter every drum track's muted pitches in its current map (after a mute, an
+    /// instrument switch, an undo of one). Lock-free; the player hears it from its next block.
     pub fn apply_row_mutes(&self) {
-        if !self.note_mutes.set(self.drums, self.muted_pitches()) {
-            log_note("no room for the drum row mutes");
+        for d in self.drum_tracks() {
+            if !self.note_mutes.set(d.track, self.muted_pitches_of(d.track)) {
+                log_note("no room for the drum row mutes");
+            }
         }
     }
 
@@ -611,14 +652,14 @@ impl Studio {
 
     // ---- arrangement -----------------------------------------------------------------------------
 
-    /// Every clip (instruments and drums).
+    /// Every clip (instruments and drum tracks).
     fn clips(&self) -> Vec<ClipId> {
-        self.instruments().iter().map(|i| i.clip).chain([self.drum_clip]).collect()
+        self.instruments().iter().map(|i| i.clip).chain(self.drum_tracks().iter().map(|d| d.clip)).collect()
     }
 
-    /// Every track (instruments and drums).
+    /// Every track (instruments and drum tracks).
     fn tracks(&self) -> Vec<TrackId> {
-        self.instruments().iter().map(|i| i.track).chain([self.drums]).collect()
+        self.instruments().iter().map(|i| i.track).chain(self.drum_tracks().iter().map(|d| d.track)).collect()
     }
 
     /// Sets every clip to `ticks` long.
@@ -646,8 +687,10 @@ impl Studio {
                     self.edit_in(key, clip, &cut, rendered)?;
                 }
             }
-            let hits: Vec<NoteKey> = self.layer(self.drum_clip, false).into_iter().filter(|k| k.start >= end).collect();
-            self.delete_in(key, self.drum_clip, &hits, false)?;
+            for clip in self.drum_tracks().iter().map(|d| d.clip) {
+                let hits: Vec<NoteKey> = self.layer(clip, false).into_iter().filter(|k| k.start >= end).collect();
+                self.delete_in(key, clip, &hits, false)?;
+            }
             // Automation points past the new end go too (the last one inside holds).
             let from = self.samples_at(end) + 1;
             for t in self.tracks() {
@@ -921,13 +964,15 @@ impl Studio {
         let path = path.to_str().ok_or("the bounce path is not Unicode")?;
         // The shuffle plays in the bounce as it does live (the engine's `swing`, tangents fork).
         let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing())});
-        let muted = self.muted_pitches();
-        let v = if muted == 0 {
+        let muted: Vec<(ClipId, u128)> = self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
+        let v = if muted.is_empty() {
             run(&mut self.engine, "file.bounce_mix", &p)?
         } else {
             let mut session = self.engine.session().clone();
-            if let Some(ClipContent::Midi { sequence }) = session.find_clip_mut(self.drum_clip).map(|c| &mut c.content) {
-                sequence.notes.retain(|n| !NoteMutes::muted(muted, n.pitch));
+            for (clip, muted) in muted {
+                if let Some(ClipContent::Midi { sequence }) = session.find_clip_mut(clip).map(|c| &mut c.content) {
+                    sequence.notes.retain(|n| !NoteMutes::muted(muted, n.pitch));
+                }
             }
             run(&mut Engine::new(session), "file.bounce_mix", &p)?
         };

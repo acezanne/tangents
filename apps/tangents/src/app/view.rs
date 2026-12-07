@@ -11,6 +11,7 @@ use super::{Message, Part, Tangents};
 use crate::model::automation::LANE_H;
 use crate::model::drums::{DRUM_SYNTH, map_for};
 use crate::model::project::{self, meta_line};
+use soundcraft_engine::model::TrackId;
 use crate::model::scales;
 use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::{Axis, CANVAS_TOOLS, CanvasTool, Editor, Focus, Popup, TOOLS, Tool};
@@ -33,6 +34,9 @@ use iced::{Alignment, Element, Length, Padding};
 use soundcraft_dsp::ParamInfo;
 use soundcraft_mix::INSTRUMENT_SLOT;
 
+/// The least height the piano roll or canvas keeps above the drums (they scroll instead).
+const MIN_EDITOR_H: f32 = 200.0;
+
 /// Id of the project name field.
 pub const NAME_ID: &str = "tangents-name";
 
@@ -42,16 +46,8 @@ impl Tangents {
         let block = self.view.block(self.studio.total_ticks());
         // Headers span the gutter and grid; the canvases also the tail after them (bar buttons).
         // The automation lane belongs to the piano roll: the canvas takes its height.
-        let canvas = self.view.editor == Editor::Canvas;
-        let top = if canvas { self.canvas_editor() } else { self.roll() };
-        let mut editors = column![top].width(block.width()).height(Length::Fill);
-        if !canvas {
-            editors = editors.push(self.headed(self.lane_header(), block.unit()));
-            if self.view.lane_open {
-                editors = editors.push(self.lane());
-            }
-        }
-        let editors = editors.push(self.headed(self.drum_header(), block.unit())).push(self.drum_grid());
+        // Laid out in the height there is, so the drum area knows how much it may take.
+        let editors = iced::widget::responsive(move |size| self.editors(size.height)).width(block.width());
         let left = if self.view.avail_w > 0.0 { block.left } else { 0.0 };
         let placed = container(editors).padding(Padding { left, ..Padding::ZERO }).width(Length::Fill).height(Length::Fill);
         let editors = column![placed, self.scrollbar(), space().height(theme::BOTTOM_SPACE - theme::OUTER - theme::SCROLLBAR_H)];
@@ -317,46 +313,101 @@ impl Tangents {
         e.map(Message::Lane)
     }
 
-    fn drum_header(&self) -> Element<'_, Message> {
-        let id = self.studio.instrument(self.studio.drums);
+    /// The editor (piano roll and its lane, or canvas) over the drum area, in height `h`.
+    fn editors(&self, h: f32) -> Element<'_, Message> {
+        let block = self.view.block(self.studio.total_ticks());
+        let canvas = self.view.editor == Editor::Canvas;
+        let top = if canvas { self.canvas_editor() } else { self.roll() };
+        let mut editors = column![top].width(block.width()).height(Length::Fill);
+        let mut used = MIN_EDITOR_H;
+        if !canvas {
+            editors = editors.push(self.headed(self.lane_header(), block.unit()));
+            used += crate::model::automation::HEADER_H;
+            if self.view.lane_open {
+                editors = editors.push(self.lane());
+                used += LANE_H;
+            }
+        }
+        editors.push(self.drum_area(block.unit(), h - used)).into()
+    }
+
+    /// The drum tracks, top to bottom (the default last), each its header over its grid. Taller
+    /// than `room` (what the editor above leaves), the area scrolls.
+    fn drum_area(&self, unit: f32, room: f32) -> Element<'_, Message> {
+        let tracks = self.studio.drum_tracks();
+        let can_add = tracks.len() < crate::drum_tracks::MAX_DRUM_TRACKS;
+        let mut col = Column::new();
+        let mut natural = 0.0;
+        for (i, d) in tracks.iter().enumerate() {
+            let t = d.track;
+            let folded = self.view.folded_drums.contains(&t.0);
+            let rows = self.drum_rows(t);
+            natural += crate::model::drums::HEADER_H + drum_ui::height(folded, rows.len());
+            let head = self.headed(self.drum_header(t, i == 0 && can_add), unit);
+            col = col.push(head.map(move |m| Message::OnDrums(t.0, Box::new(m))));
+            col = col.push(self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
+        }
+        // At least a header and a few rows, so a crowded window still shows some drums.
+        let room = room.max(crate::model::drums::HEADER_H + 6.0 * crate::model::drums::ROW_H);
+        if natural <= room {
+            return col.into();
+        }
+        scrollable(col).style(theme::scroller).height(room).into()
+    }
+
+    fn drum_header(&self, t: TrackId, can_add: bool) -> Element<'_, Message> {
+        let id = self.studio.instrument(t);
         let builtin = id.as_deref().is_none_or(|i| soundcraft_dsp::plugin_info(i).is_some());
         // A kit switcher when the instrument has a choice parameter called `kit`; its labels
         // come from the descriptor.
         let kit =
             id.as_deref().and_then(soundcraft_dsp::plugin_info).and_then(|p| p.param("kit")).filter(|p| p.unit == soundcraft_dsp::Unit::Choice).map(
                 |p| {
-                    let at = self.studio.param_of(self.studio.drums, "kit").unwrap_or(p.default).round().max(0.0) as usize;
+                    let at = self.studio.param_of(t, "kit").unwrap_or(p.default).round().max(0.0) as usize;
                     (p.choices.iter().map(|c| c.to_lowercase()).collect(), at)
                 },
             );
+        // Only the edited track's header opens its chooser (each header has one).
+        let mine = t == self.studio.drums;
         Header {
-            collapsed: self.view.drums_collapsed,
-            popup: self.view.popup,
+            name: self.studio.engine.session().track(t).map_or_else(|| "drums".into(), |t| t.name.clone()),
+            color: theme::drum(self.studio.drum_number(t)),
+            collapsed: self.view.folded_drums.contains(&t.0),
+            hide_unused: self.projects.hides_unused(t),
+            removable: t != self.studio.base_drums,
+            can_add,
+            popup: self.view.popup.filter(|_| mine),
             instrument: self.instrument_name(id.as_deref()),
             kit,
-            has_editor: !builtin && self.player.has_editor(self.studio.drums, INSTRUMENT_SLOT),
+            has_editor: !builtin && self.player.has_editor(t, INSTRUMENT_SLOT),
             missing: (0..crate::model::drums::ROWS.len()).any(|r| !map_for(id.as_deref().unwrap_or(DRUM_SYNTH)).sounds(r)),
-            muted: self.studio.muted(self.studio.drums),
-            choices: (self.view.popup == Some(Popup::DrumInstrument)).then(|| self.instrument_list(Part::Drums)),
+            muted: self.studio.muted(t),
+            choices: (mine && self.view.popup == Some(Popup::DrumInstrument)).then(|| self.instrument_list(Part::Drums)),
         }
         .view()
     }
 
-    fn drum_grid(&self) -> Element<'_, Message> {
+    fn drum_grid(&self, t: TrackId, rows: Vec<usize>) -> Element<'_, Message> {
+        let mine = t == self.studio.drums;
+        let folded = self.view.folded_drums.contains(&t.0);
+        let n = rows.len();
         let grid = DrumGrid {
-            hits: &self.hits,
-            map: self.studio.drum_map(),
+            hits: self.all_hits.get(&t).map_or(&[], Vec::as_slice),
+            rows,
+            color: theme::drum(self.studio.drum_number(t)),
+            map: self.studio.drum_map_of(t),
             time: self.time(),
             head: self.head(),
-            collapsed: self.view.drums_collapsed,
-            muted: self.studio.muted(self.studio.drums),
-            sounding: self.held_row,
-            row_mutes: self.studio.row_mutes(),
-            fake_hover: self.shot_hover,
-            caches: &self.drum_caches,
+            collapsed: folded,
+            muted: self.studio.muted(t),
+            sounding: self.held_row.filter(|_| mine),
+            row_mutes: self.studio.row_mutes_of(t),
+            fake_hover: self.shot_hover.filter(|_| t == self.studio.base_drums),
+            fake_point: self.shot_point.filter(|(st, _)| *st == t).map(|(_, p)| p),
+            caches: self.drum_caches.get(&t).unwrap_or(&self.spare_caches),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
-        let e: Element<'_, _> = canvas(grid).width(w).height(drum_ui::height(self.view.drums_collapsed)).into();
+        let e: Element<'_, _> = canvas(grid).width(w).height(drum_ui::height(folded, n)).into();
         e.map(Message::Drums)
     }
 

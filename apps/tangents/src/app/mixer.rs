@@ -236,7 +236,17 @@ impl Tangents {
     pub(super) fn tab(&self) -> Channel {
         match self.view.tab {
             Channel::Inst(_) => Channel::Inst(self.studio.active),
+            // A drum tab is always the edited drum track's.
+            Channel::Drums | Channel::DrumTrack(_) => self.studio.drum_channel(self.studio.drums),
             c => c,
+        }
+    }
+
+    /// Edits drum track `t` (its grid was touched); a drum tab follows it.
+    pub(super) fn focus_drums(&mut self, t: TrackId) {
+        self.studio.focus_drums(t);
+        if matches!(self.view.tab, Channel::Drums | Channel::DrumTrack(_)) {
+            self.view.tab = self.studio.drum_channel(t);
         }
     }
 
@@ -247,6 +257,13 @@ impl Tangents {
         }
         match ch {
             Channel::Inst(i) => self.set_active(i),
+            Channel::Drums | Channel::DrumTrack(_) => {
+                if let Some(t) = self.studio.channel_track(ch) {
+                    self.studio.focus_drums(t);
+                }
+                self.view.tab = ch;
+                self.projects.set_tab(ch);
+            }
             _ => {
                 self.view.tab = ch;
                 self.projects.set_tab(ch);

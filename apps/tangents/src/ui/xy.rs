@@ -15,8 +15,8 @@ use iced::widget::text::Alignment;
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 use std::time::{Duration, Instant};
 
-/// The pad's size (about four of the wave buttons, two by two).
-pub const WIDTH: f32 = 76.0;
+/// The pad's size: square, about four of the wave buttons' area (two by two).
+pub const WIDTH: f32 = 52.0;
 pub const HEIGHT: f32 = 52.0;
 /// Inset of the field from the outline (the puck's room).
 const INSET: f32 = 7.0;
@@ -162,8 +162,9 @@ impl canvas::Program<XyInput> for Xy {
         f.fill(&Path::circle(p, if state.pressed { PUCK_R + 0.75 } else { PUCK_R }), theme::fade(self.color, a));
         if hot {
             let (one, two) = &self.readout;
-            label(&mut f, &format!("1 {one}"), Point::new(fl.x + 1.0, 9.0), theme::CAPTION - 2.0, theme::TEXT, Alignment::Left);
-            label(&mut f, &format!("2 {two}"), Point::new(fl.x + fl.width - 1.0, 9.0), theme::CAPTION - 2.0, theme::TEXT, Alignment::Right);
+            // Small: aux 1 along the bottom edge, aux 2 up the left, inside the outline.
+            label(&mut f, &format!("1 {one}"), Point::new(WIDTH - 4.0, HEIGHT - 9.0), theme::CAPTION - 2.5, theme::TEXT, Alignment::Right);
+            label(&mut f, &format!("2 {two}"), Point::new(4.0, 8.0), theme::CAPTION - 2.5, theme::TEXT, Alignment::Left);
         }
         vec![f.into_geometry()]
     }

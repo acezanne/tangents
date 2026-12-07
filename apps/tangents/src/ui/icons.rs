@@ -47,6 +47,8 @@ pub enum Icon {
     Duplicate,
     /// The spectrum behind the window: a peaked trace over a baseline.
     Spectrum,
+    /// Hide unused rows: two rows kept, the empty one between them dotted away.
+    Rows,
 }
 
 #[derive(Clone, Copy)]
@@ -149,6 +151,13 @@ fn shape(icon: Icon) -> (Path, bool) {
         Icon::Cursor => {
             poly(b, &[(6.0, 4.0), (18.5, 11.0), (13.0, 12.5), (10.0, 18.0)]);
             b.close();
+        }
+        Icon::Rows => {
+            poly(b, &[(5.0, 7.0), (19.0, 7.0)]);
+            poly(b, &[(5.0, 17.0), (19.0, 17.0)]);
+            for x in [6.0, 10.5, 15.0] {
+                poly(b, &[(x, 12.0), (x + 2.5, 12.0)]);
+            }
         }
         Icon::Trash => {
             poly(b, &[(5.0, 7.0), (19.0, 7.0)]);

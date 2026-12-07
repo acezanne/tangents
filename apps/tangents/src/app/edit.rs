@@ -154,16 +154,31 @@ impl Tangents {
             }
             Message::ToggleRowMute(row) => {
                 // A performance toggle, like a fader move on a desk: kept in the tangents file,
-                // not in the session's undo history, and heard from the next audio block.
-                self.studio.toggle_row_mute(row);
+                // not in the session's undo history, and heard from the next audio block. The
+                // keys always mean the default drum track's pads.
+                let base = self.studio.base_drums;
+                self.studio.toggle_row_mute_of(base, row);
                 self.projects.note_row_mutes(&self.studio);
+            }
+            Message::AddDrumTrack => self.add_drum_track(),
+            Message::RemoveDrumTrack => self.remove_drum_track(),
+            Message::ToggleHideUnused => {
+                let t = self.studio.drums;
+                self.projects.toggle_hide_unused(t);
             }
             Message::DrumKit(v) => {
                 let r = self.studio.action("kit", |s, k| s.set_drum_param(k, "kit", v));
                 self.report(r);
             }
             Message::ToggleSynthPane => self.view.synth_open = !self.view.synth_open,
-            Message::ToggleDrums => self.view.drums_collapsed = !self.view.drums_collapsed,
+            Message::ToggleDrums => {
+                let t = self.studio.drums.0;
+                if let Some(i) = self.view.folded_drums.iter().position(|x| *x == t) {
+                    self.view.folded_drums.remove(i);
+                } else {
+                    self.view.folded_drums.push(t);
+                }
+            }
             Message::Choice(id, v) => {
                 let r = self.studio.action("param", |s, k| s.set_param(k, id, v));
                 self.report(r);
@@ -431,7 +446,7 @@ impl Tangents {
             canvas_tool: self.view.canvas_tool,
             snap: self.view.snap,
             tool: self.view.tool,
-            drums_collapsed: self.view.drums_collapsed,
+            folded_drums: self.view.folded_drums.clone(),
             synth_open: self.view.synth_open,
             lane_open: self.view.lane_open,
             roll_size: self.view.roll_size,

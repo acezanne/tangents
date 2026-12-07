@@ -39,7 +39,8 @@ impl Studio {
     pub fn channel_track(&self, ch: Channel) -> Option<TrackId> {
         match ch {
             Channel::Inst(i) => self.instruments().get(i).map(|i| i.track),
-            Channel::Drums => Some(self.drums),
+            Channel::Drums => Some(self.base_drums),
+            Channel::DrumTrack(t) => Some(TrackId(t)).filter(|t| self.is_drum_track(*t)),
             Channel::Main => self.main_track(),
             Channel::Aux(n) => self.aux_track(n),
         }
@@ -103,7 +104,7 @@ impl Studio {
 
     /// Sets `ch`'s send to aux `n` (making the aux and the send if need be), post-fader.
     pub fn set_send(&mut self, key: &str, ch: Channel, n: usize, db: f32) -> Res<()> {
-        if !matches!(ch, Channel::Inst(_) | Channel::Drums) {
+        if !matches!(ch, Channel::Inst(_) | Channel::Drums | Channel::DrumTrack(_)) {
             return Err("only a track sends to an aux".into());
         }
         self.aux_for_edit(key, n)?;
@@ -158,9 +159,26 @@ impl Studio {
         self.merged(key, "mix.solo", &json!({"tracks": [track.0], "value": on, "exclusive": false})).map(drop)
     }
 
-    /// Whether a track other than the instruments (the drums) is soloed.
+    /// Whether a track other than the instruments (a drum track) is soloed.
     pub fn solo_outside_instruments(&self) -> bool {
-        self.soloed(self.drums)
+        self.drum_tracks().iter().any(|d| self.soloed(d.track))
+    }
+
+    /// The mixer channel of drum track `t`.
+    pub fn drum_channel(&self, t: TrackId) -> Channel {
+        if t == self.base_drums { Channel::Drums } else { Channel::DrumTrack(t.0) }
+    }
+
+    /// The drum tracks' channels, top to bottom (the default last).
+    pub fn drum_channels(&self) -> Vec<Channel> {
+        self.drum_tracks().iter().map(|d| self.drum_channel(d.track)).collect()
+    }
+
+    /// A drum track's place among the added ones by its name ("drums 2" is 1), 0 for the default:
+    /// its tint of the drum colour.
+    pub fn drum_number(&self, t: TrackId) -> usize {
+        let name = self.engine.session().track(t).map(|t| t.name.clone()).unwrap_or_default();
+        name.strip_prefix("drums ").and_then(|n| n.parse::<usize>().ok()).map_or(0, |n| n.saturating_sub(1))
     }
 
     /// The effects of `ch`'s track, in chain order.

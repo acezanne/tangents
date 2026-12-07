@@ -25,7 +25,7 @@ const LABEL_H: f32 = 16.0;
 /// Room above the track for a readout.
 const TOP_H: f32 = 12.0;
 /// Space above and below the track (the thumb's radius and a little).
-const PAD: f32 = 6.0;
+const PAD: f32 = 8.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 
 /// New travel after a drag of `dy` points (down positive).
@@ -54,6 +54,9 @@ pub struct Fader {
     pub dim: bool,
     /// No label: the readout shows above the track while hovered or dragged (room kept for it).
     pub top_readout: bool,
+    /// A mixer strip's: a heavier track and a cap-shaped thumb (the parameter faders share the
+    /// cap, a size smaller).
+    pub sturdy: bool,
     pub width: f32,
     pub height: f32,
 }
@@ -73,6 +76,7 @@ impl Fader {
             chosen: false,
             dim: false,
             top_readout: false,
+            sturdy: false,
             width: 44.0,
             height: 96.0,
         }
@@ -170,14 +174,15 @@ impl canvas::Program<KnobInput> for Fader {
         let y_of = |n: f32| bottom - n.clamp(0.0, 1.0) * (bottom - top);
         let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
         let fade = |c: Color, a: f32| theme::fade(c, if self.dim { a * 0.45 } else { a });
-        f.stroke(&Path::line(Point::new(x, top), Point::new(x, bottom)), line(1.5, white(if hot { 48 } else { 34 })));
+        let track_w = if self.sturdy { 3.0 } else { 2.0 };
+        f.stroke(&Path::line(Point::new(x, top), Point::new(x, bottom)), line(track_w, white(if hot { 46 } else { 30 })));
         for m in &self.marks {
             let y = y_of(*m).round() + 0.5;
             f.stroke(&Path::line(Point::new(x - 6.0, y), Point::new(x - 3.5, y)), line(1.0, white(70)));
         }
         let (y0, y1) = (y_of(self.origin), y_of(self.value));
         if (y0 - y1).abs() > 0.5 {
-            f.stroke(&Path::line(Point::new(x, y0), Point::new(x, y1)), line(1.5, fade(self.color, 0.55)));
+            f.stroke(&Path::line(Point::new(x, y0), Point::new(x, y1)), line(track_w, fade(self.color, 0.55)));
         }
         if let Some(m) = &self.meter
             && m.live()
@@ -186,18 +191,23 @@ impl canvas::Program<KnobInput> for Fader {
             let ym = y_of(m.level);
             if m.level > 0.0 {
                 let glow = fade(self.color, 0.14 + 0.2 * m.flash);
-                f.stroke(&Path::line(Point::new(x, bottom), Point::new(x, ym)), line(5.0, glow));
+                f.stroke(&Path::line(Point::new(x, bottom), Point::new(x, ym)), line(track_w + 4.0, glow));
                 let core = Color { a: 1.0, ..mix(self.color, Color::WHITE, 0.45 * m.flash) };
-                f.stroke(&Path::line(Point::new(x, bottom), Point::new(x, ym)), line(2.0, fade(core, 0.95)));
+                f.stroke(&Path::line(Point::new(x, bottom), Point::new(x, ym)), line(track_w + 0.5, fade(core, 0.95)));
             }
             if m.peak > 0.0 {
                 let yp = y_of(m.peak).round() + 0.5;
                 f.stroke(&Path::line(Point::new(x + 3.0, yp), Point::new(x + 7.0, yp)), line(1.0, fade(self.color, 0.9)));
             }
         }
-        let r = if state.pressed { 5.0 } else if hot { 4.5 } else { 3.75 };
-        f.fill(&Path::circle(Point::new(x, y1), r + 1.5), theme::BG_TOP);
-        f.fill(&Path::circle(Point::new(x, y1), r), if hot { theme::TEXT } else { fade(theme::TEXT, 0.82) });
+        // The thumb: a small cap, wider than tall, with a hairline across its middle.
+        let (cw, ch) = if self.sturdy { ((self.width - 10.0).clamp(12.0, 18.0), 9.0) } else { (14.0, 8.0) };
+        let (cw, ch) = if state.pressed { (cw + 2.0, ch + 1.0) } else { (cw, ch) };
+        let cap = |pad: f32| Path::rounded_rectangle(Point::new(x - cw / 2.0 - pad, y1 - ch / 2.0 - pad), iced::Size::new(cw + 2.0 * pad, ch + 2.0 * pad), (ch / 2.0 + pad).into());
+        f.fill(&cap(1.5), theme::BG_TOP);
+        f.fill(&cap(0.0), if hot { theme::TEXT } else { fade(theme::TEXT, 0.85) });
+        let mid = y1.round() + 0.5;
+        f.stroke(&Path::line(Point::new(x - cw / 2.0 + 3.0, mid), Point::new(x + cw / 2.0 - 3.0, mid)), line(1.0, theme::fade(theme::BG_TOP, 0.55)));
         if self.automated {
             f.fill(&Path::circle(Point::new(x + 7.0, top + 1.0), 2.0), theme::ACCENT);
         }

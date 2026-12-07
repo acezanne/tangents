@@ -405,11 +405,67 @@ fn smoke_mixer() -> Res<String> {
     r
 }
 
+/// Several drum tracks: a second one with the other kit and its own hits changes the bounce;
+/// its row mutes are its own; removed it is gone from the bounce, an undo brings it back; it
+/// reopens with its hits and mutes.
+fn smoke_drum_tracks() -> Res<String> {
+    use crate::model::drums::{DRUM_SAMPLER, DRUM_SYNTH};
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-drums2-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let wav = dir.join("d.wav");
+        let read = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        let mut s = Studio::new()?;
+        let base = s.base_drums;
+        let other = if s.instrument(base).as_deref() == Some(DRUM_SAMPLER) { DRUM_SYNTH } else { DRUM_SAMPLER };
+        s.bounce(&wav)?;
+        let one = read(&wav)?;
+        let t = s.action("add", |s, k| s.add_drum_track(k, other))?;
+        s.focus_drums(t);
+        s.action("hats", |s, k| {
+            for i in 0..8 {
+                s.set_drum_hit(k, 7, i * 480 + 240, 240, true)?;
+            }
+            Ok(())
+        })?;
+        let peak = s.bounce(&wav)?;
+        let two = read(&wav)?;
+        check(&format!("a second drum track ({other}) with hats changes the bounce ({peak:.1} dBFS)"), two != one && s.instrument(t).as_deref() == Some(other))?;
+        s.toggle_row_mute(7);
+        s.bounce(&wav)?;
+        check("muting its hats (its own row mute) leaves the default's kicks as they were", read(&wav)? == one)?;
+        s.toggle_row_mute(7);
+        s.action("rm", |s, k| s.remove_drum_track(k, t))?;
+        s.bounce(&wav)?;
+        check("removed, the bounce is the default drums alone", read(&wav)? == one && s.drum_tracks().len() == 1)?;
+        s.undo()?;
+        s.bounce(&wav)?;
+        check("an undo brings it back, hits and all", read(&wav)? == two && s.drum_hits_of(t).len() == 8)?;
+        s.toggle_row_mute_of(t, 3);
+        let store = crate::model::project::Store::new(dir.join("store"));
+        let meta = crate::model::project::ProjectFile::new(crate::model::project::new_id(), crate::model::project::now());
+        let id = meta.id.clone();
+        let mut p = crate::app::Projects::new(Some(store.clone()), meta, s.engine.revision);
+        p.note_row_mutes(&s);
+        p.save(&mut s)?;
+        let (mut o, _) = crate::app::Projects::load(&store, &id)?;
+        let same = o.drum_tracks() == s.drum_tracks() && o.drum_hits_of(t) == s.drum_hits_of(t) && o.row_mutes_of(t) == s.row_mutes_of(t) && o.instrument(t) == s.instrument(t);
+        o.bounce(&wav)?;
+        let reopened = read(&wav)?;
+        s.bounce(&wav)?;
+        check("it reopens equal (tracks, hits, kit, mutes, bounce)", same && reopened == read(&wav)?)?;
+        Ok(format!("drum tracks: a second ({other}) changes the bounce, its mutes are its own, remove/undo, reopens equal"))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
 pub fn smoke() -> ExitCode {
     let steps = smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}")));
     match steps.and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}"))).and_then(|a| smoke_canvas().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_swing().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

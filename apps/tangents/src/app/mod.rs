@@ -102,8 +102,16 @@ pub enum Message {
     SetInstrument(Part, String),
     OpenEditor(Part),
     ToggleMute(Part),
-    /// Mute or unmute a drum row (its name, or keys 1…0). Not an undo step.
+    /// Mute or unmute a row of the default drum track (keys 1…0). Not an undo step.
     ToggleRowMute(usize),
+    /// A drum track's message: edit that drum track (`studio.drums`), then do it. Each drum
+    /// track's header and grid send theirs through this.
+    OnDrums(u64, Box<Message>),
+    /// Add a drum track (on top); remove the edited one (not the default; an undo step).
+    AddDrumTrack,
+    RemoveDrumTrack,
+    /// Show only the edited drum track's used rows, or every row.
+    ToggleHideUnused,
     /// The drum instrument's `kit` choice.
     DrumKit(f32),
     ToggleSynthPane,
@@ -212,7 +220,13 @@ pub struct Tangents {
     /// Plugins whose state changed in their editor and is still to be stored (see `poll_editor`).
     pending_states: Vec<(TrackId, usize)>,
     roll_caches: piano_roll::Caches,
-    drum_caches: drum_ui::Caches,
+    /// Each drum track's grid layers, and its hits (the edited one's are also `hits`).
+    drum_caches: std::collections::HashMap<TrackId, drum_ui::Caches>,
+    all_hits: std::collections::HashMap<TrackId, Vec<(usize, i64)>>,
+    /// Layers for a drum grid drawn before its own exist (never, in practice).
+    spare_caches: drum_ui::Caches,
+    /// Screenshots only: the pointer as if over this point of a drum track's grid.
+    shot_point: Option<(TrackId, iced::Point)>,
     theme: Theme,
     fullscreen: bool,
     shot: Option<Shot>,
@@ -322,7 +336,10 @@ impl Tangents {
             shot_play: None,
             pending_states: Vec::new(),
             roll_caches: piano_roll::Caches::default(),
-            drum_caches: drum_ui::Caches::default(),
+            drum_caches: std::collections::HashMap::new(),
+            all_hits: std::collections::HashMap::new(),
+            spare_caches: drum_ui::Caches::default(),
+            shot_point: None,
             theme: theme::theme(),
             fullscreen: false,
             shot: None,
@@ -350,6 +367,10 @@ impl Tangents {
             Message::Scroll(input) => self.scroll_input(input),
             Message::Knob(k) => self.knob(k),
             Message::Mix(m) => self.mix(m),
+            Message::OnDrums(t, m) => {
+                self.focus_drums(soundcraft_engine::model::TrackId(t));
+                return self.dispatch(*m);
+            }
             Message::Key(event) => {
                 return match keys::shortcut(&event) {
                     // Keys a text field lets through (tab, cmd d) act only when none has focus.
@@ -418,6 +439,10 @@ impl Tangents {
         self.ghosts = self.studio.ghosts();
         self.notes = self.studio.notes();
         self.hits = self.studio.drum_hits();
+        self.all_hits = self.studio.drum_tracks().iter().map(|d| (d.track, self.studio.drum_hits_of(d.track))).collect();
+        for d in self.studio.drum_tracks() {
+            self.drum_caches.entry(d.track).or_default();
+        }
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
         self.refresh_lane();
         self.player.update_session(self.studio.engine.session_arc());

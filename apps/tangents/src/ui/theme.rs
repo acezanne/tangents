@@ -49,6 +49,15 @@ pub const LINE_STRONG: Color = white(41);
 pub const ACCENT: Color = Color::from_rgb8(0xc9, 0xa2, 0xff);
 pub const NOTE: Color = Color::from_rgb8(0xd2, 0xb0, 0xff);
 pub const DRUM: Color = Color::from_rgb8(0xff, 0x9e, 0xd6);
+
+/// The drum tracks' colours: the default's pink, then tints of it (a rose, an orchid, a coral)
+/// for the added ones, by number (`drums 2` is 1).
+pub fn drum(n: usize) -> Color {
+    match n {
+        0 => DRUM,
+        n => [Color::from_rgb8(0xff, 0x7a, 0xa8), Color::from_rgb8(0xe2, 0x9a, 0xff), Color::from_rgb8(0xff, 0xae, 0x9a)][(n - 1) % 3],
+    }
+}
 /// Graph paper: thin luminous lines in a cool cyan-violet, by rank. Bars and octave (C)
 /// boundaries are the brightest; grid steps and pitch rows barely there.
 pub const GRID_STEP: Color = rgba(150, 180, 255, 26);
@@ -301,7 +310,7 @@ pub fn thin_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
             border: border(Color::TRANSPARENT, 0.0, 1.0),
         },
         handle: slider::Handle {
-            shape: slider::HandleShape::Circle { radius: if hot { 5.0 } else { 4.0 } },
+            shape: slider::HandleShape::Circle { radius: if hot { 6.0 } else { 5.0 } },
             background: Background::Color(if hot { TEXT } else { TEXT_DIM }),
             border_width: 0.0,
             border_color: Color::TRANSPARENT,
@@ -316,7 +325,7 @@ pub fn tiny_toggle(on: bool, color: Color) -> impl Fn(&Theme, button::Status) ->
         button::Style {
             background: Some(Background::Color(if on { fade(color, 0.28) } else if hot(status) { white(14) } else { Color::TRANSPARENT })),
             text_color: text,
-            border: border(if on { fade(color, 0.7) } else { Color::TRANSPARENT }, 1.0, 3.0),
+            border: border(if on { fade(color, 0.7) } else { white(if hot(status) { 40 } else { 20 }) }, 1.0, 3.0),
             shadow: if on { Shadow { color: fade(color, 0.45), offset: Vector::ZERO, blur_radius: 6.0 } } else { Shadow::default() },
             snap: true,
         }

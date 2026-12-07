@@ -107,7 +107,8 @@ pub struct View {
     pub avail_w: f32,
     /// While the scrollbar thumb is dragged: where on it it was grabbed.
     pub thumb_grab: Option<f32>,
-    pub drums_collapsed: bool,
+    /// The folded drum tracks (track ids).
+    pub folded_drums: Vec<u64>,
     pub synth_open: bool,
     pub popup: Option<Popup>,
     /// Centre the piano roll on the notes at the next resize (a new or loaded project).
@@ -156,7 +157,7 @@ impl Default for View {
             roll_size: Size::ZERO,
             avail_w: 0.0,
             thumb_grab: None,
-            drums_collapsed: false,
+            folded_drums: Vec::new(),
             synth_open: true,
             popup: None,
             needs_centre: true,

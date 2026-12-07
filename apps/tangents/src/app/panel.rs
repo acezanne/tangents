@@ -30,9 +30,13 @@ use iced::widget::{Column, Row, button, column, container, row, scrollable, slid
 use iced::{Alignment, Color, Element, Length, Padding};
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 
-/// A mixer strip's width, and its fader's height.
-const STRIP_W: f32 = 32.0;
-const STRIP_FADER_H: f32 = 86.0;
+/// A mixer strip's width (narrower, down to the least, when there are many), its fader's
+/// height, a mute or solo button's height, and the room the strips share.
+const STRIP_W: f32 = 34.0;
+const STRIP_MIN_W: f32 = 22.0;
+const STRIP_FADER_H: f32 = 124.0;
+const TOGGLE_H: f32 = 15.0;
+const STRIPS_ROOM: f32 = 250.0;
 /// A parameter fader in the inspector.
 const PARAM_W: f32 = 52.0;
 const PARAM_H: f32 = 90.0;
@@ -100,7 +104,7 @@ impl Tangents {
     fn channel_color(&self, ch: Channel) -> Color {
         match ch {
             Channel::Inst(i) => theme::instrument(i),
-            Channel::Drums => theme::DRUM,
+            Channel::Drums | Channel::DrumTrack(_) => self.studio.channel_track(ch).map_or(theme::DRUM, |t| theme::drum(self.studio.drum_number(t))),
             Channel::Main | Channel::Aux(_) => theme::MAIN,
         }
     }
@@ -109,6 +113,7 @@ impl Tangents {
         match ch {
             Channel::Inst(i) => self.studio.channel_track(ch).and_then(|t| self.studio.engine.session().track(t)).map_or_else(|| format!("synth {}", i + 1), |t| t.name.clone()),
             Channel::Drums => "drums".into(),
+            Channel::DrumTrack(t) => self.studio.engine.session().track(soundcraft_engine::model::TrackId(t)).map_or_else(|| "drums".into(), |t| t.name.clone()),
             Channel::Main => "main".into(),
             Channel::Aux(n) => crate::mixer::AUX.get(n).copied().unwrap_or("aux").into(),
         }
@@ -117,9 +122,12 @@ impl Tangents {
     fn mixer(&self) -> Element<'_, Message> {
         let n = self.studio.instruments().len();
         let quiet = self.quiet();
+        let drums = self.studio.drum_channels();
+        // Strips narrow a little when there are many (six instruments, four drum tracks, main).
+        let w = (STRIPS_ROOM / (n + drums.len() + 1) as f32).clamp(STRIP_MIN_W, STRIP_W).floor();
         let mut strips = Row::new().spacing(0).align_y(Alignment::End);
         for i in 0..n {
-            strips = strips.push(self.strip(Channel::Inst(i), quiet.get(i).copied().unwrap_or(false)));
+            strips = strips.push(self.strip(Channel::Inst(i), quiet.get(i).copied().unwrap_or(false), w));
         }
         if n < MAX_INSTRUMENTS {
             let add = button(container(icon(Icon::Plus, 11.0, theme::TEXT_FAINT)).center(Length::Fill))
@@ -130,34 +138,39 @@ impl Tangents {
                 .on_press(Message::AddInstrument);
             strips = strips.push(container(add).width(24).center_x(24));
         }
-        let drums_quiet = self.studio.muted(self.studio.drums) || (self.any_solo() && !self.studio.soloed(self.studio.drums));
-        strips = strips.push(container(container(space()).width(1).height(STRIP_FADER_H - 16.0).style(theme::hairline(theme::LINE))).padding([0, 5]).align_bottom(STRIP_FADER_H + 24.0));
-        strips = strips.push(self.strip(Channel::Drums, drums_quiet));
-        strips = strips.push(self.strip(Channel::Main, false));
+        strips = strips.push(container(container(space()).width(1).height(STRIP_FADER_H - 16.0).style(theme::hairline(theme::LINE))).padding([0, 4]).align_bottom(STRIP_FADER_H + 24.0));
+        for ch in drums {
+            let t = self.studio.channel_track(ch);
+            let quiet = t.is_some_and(|t| self.studio.muted(t) || (self.any_solo() && !self.studio.soloed(t)));
+            strips = strips.push(self.strip(ch, quiet, w));
+        }
+        strips = strips.push(self.strip(Channel::Main, false, w));
         container(strips).width(Length::Fill).center_x(Length::Fill).into()
     }
 
     fn any_solo(&self) -> bool {
-        self.studio.soloed(self.studio.drums) || self.studio.instruments().iter().any(|i| self.studio.soloed(i.track))
+        self.studio.solo_outside_instruments() || self.studio.instruments().iter().any(|i| self.studio.soloed(i.track))
     }
 
     /// One strip: mute and solo, pan, fader with meter, the tab's dot.
-    fn strip(&self, ch: Channel, quiet: bool) -> Element<'_, Message> {
+    fn strip(&self, ch: Channel, quiet: bool, w: f32) -> Element<'_, Message> {
         let color = self.channel_color(ch);
         let track = self.studio.channel_track(ch);
         let toggles: Element<'_, Message> = match (ch, track) {
-            (Channel::Main, _) | (_, None) => space().height(14).into(),
+            (Channel::Main, _) | (_, None) => space().height(TOGGLE_H * 2.0 + 2.0).into(),
             (_, Some(t)) => {
+                // Stacked, mute over solo; each the strip's width, a comfortable hit.
                 let tiny = |letter: &'static str, on: bool, c: Color, m: MixMsg| {
-                    button(container(text(letter).size(9.5).line_height(1.0)).center(Length::Fill))
-                        .width(13)
-                        .height(13)
+                    button(container(text(letter).size(10).line_height(1.0)).center(Length::Fill))
+                        .width((w - 6.0).min(22.0))
+                        .height(TOGGLE_H)
                         .padding(0)
                         .style(theme::tiny_toggle(on, c))
                         .on_press(mix(m))
                 };
-                row![tiny("m", self.studio.muted(t), theme::MUTE, MixMsg::Mute(ch)), tiny("s", self.studio.soloed(t), theme::SOLO, MixMsg::Solo(ch))]
+                column![tiny("m", self.studio.muted(t), theme::MUTE, MixMsg::Mute(ch)), tiny("s", self.studio.soloed(t), theme::SOLO, MixMsg::Solo(ch))]
                     .spacing(2)
+                    .align_x(Alignment::Center)
                     .into()
             }
         };
@@ -184,8 +197,9 @@ impl Tangents {
         f.marks = vec![db_to_pos(0.0)];
         f.dim = quiet;
         f.top_readout = true;
-        f.width = STRIP_W;
+        f.width = w;
         f.height = STRIP_FADER_H;
+        f.sturdy = true;
         let fader = fader::view(f, move |i| mix(MixMsg::Volume(ch, i)));
         let on = self.tab() == ch;
         let dot = button(container(theme::dot(if quiet { theme::fade(color, 0.45) } else { color }, 7.0)).center(Length::Fill))
@@ -196,7 +210,7 @@ impl Tangents {
             .on_press(mix(MixMsg::Tab(ch)));
         let tip = container(text(self.channel_name(ch)).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
         let dot = iced::widget::tooltip(dot, tip, iced::widget::tooltip::Position::Bottom).gap(4);
-        column![toggles, pan, fader, dot].spacing(3).width(STRIP_W).align_x(Alignment::Center).into()
+        column![toggles, pan, fader, dot].spacing(4).width(w).align_x(Alignment::Center).into()
     }
 
     // ---- inspector ------------------------------------------------------------------------
@@ -217,7 +231,7 @@ impl Tangents {
             .align_y(Alignment::Center);
         let (popup, part) = match ch {
             Channel::Inst(_) => (Popup::SynthInstrument, Part::Synth),
-            Channel::Drums => (Popup::PanelDrumInstrument, Part::Drums),
+            Channel::Drums | Channel::DrumTrack(_) => (Popup::PanelDrumInstrument, Part::Drums),
             Channel::Main | Channel::Aux(_) => {
                 let head = row![theme::dot(color, 7.0), name, space().width(Length::Fill), fold].spacing(8).align_y(Alignment::Center);
                 return head.into();
@@ -257,7 +271,7 @@ impl Tangents {
                     None => self.hosted_note(Part::Synth),
                 }
             }
-            Channel::Drums => match self.studio.instrument(self.studio.drums).as_deref() {
+            Channel::Drums | Channel::DrumTrack(_) => match self.studio.instrument(self.studio.drums).as_deref() {
                 Some(DRUM_SAMPLER) => self.pads(),
                 Some(id) => match soundcraft_dsp::plugin_info(id) {
                     Some(info) => self.generic(info, |p| self.studio.drum_param(p.id), Target::Drums),
@@ -354,13 +368,14 @@ impl Tangents {
     fn pads(&self) -> Element<'_, Message> {
         let Some(info) = soundcraft_dsp::plugin_info(DRUM_SAMPLER) else { return space().into() };
         let mutes = self.studio.row_mutes();
+        let pink = theme::drum(self.studio.drum_number(self.studio.drums));
         let mut r = Row::new().spacing(0);
         for (row_i, name) in ROWS.iter().enumerate() {
             let Some(p) = info.param(&format!("{name}_level")) else { continue };
             let muted = mutes.get(row_i).copied().unwrap_or(false);
             let v = self.studio.drum_param(p.id).unwrap_or(p.default);
             let mut f = param_fader(p, v, name);
-            f.color = theme::DRUM;
+            f.color = pink;
             f.width = PAD_W;
             f.height = 92.0;
             f.dim = muted;
@@ -368,7 +383,7 @@ impl Tangents {
             f.readout = format!("{v:+.0}");
             let id = p.id;
             let fader = fader::view(f, move |i| mix(MixMsg::Param(Target::Drums, id, i)));
-            let dot = button(container(theme::dot(if muted { theme::fade(theme::DRUM, 0.25) } else { theme::fade(theme::DRUM, 0.8) }, 5.0)).center(Length::Fill))
+            let dot = button(container(theme::dot(if muted { theme::fade(pink, 0.25) } else { theme::fade(pink, 0.8) }, 5.0)).center(Length::Fill))
                 .width(PAD_W)
                 .height(14)
                 .padding(0)
@@ -384,7 +399,7 @@ impl Tangents {
             let Some(p) = info.param(&format!("{pad}_{suffix}")) else { continue };
             let v = self.studio.drum_param(p.id).unwrap_or(p.default);
             let mut f = param_fader(p, v, label);
-            f.color = theme::DRUM;
+            f.color = pink;
             let id = p.id;
             sel = sel.push(container(fader::view(f, move |i| mix(MixMsg::Param(Target::Drums, id, i)))).width(Length::FillPortion(1)).center_x(Length::FillPortion(1)));
         }

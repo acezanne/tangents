@@ -25,7 +25,7 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
     app.view.needs_centre = true;
     match plan.scene {
         Scene::Collapsed => {
-            app.view.drums_collapsed = true;
+            app.view.folded_drums.push(app.studio.base_drums.0);
             app.view.synth_open = false;
         }
         Scene::Menu => {
@@ -54,6 +54,35 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
             shapes(app, Scene::CanvasShapes);
             app.view.shape_sel.clear();
             mixed(app, plan.scene);
+        }
+        Scene::Drums2Mixer => {
+            shapes(app, Scene::CanvasShapes);
+            app.view.shape_sel.clear();
+            second_drums(app);
+            mixed(app, Scene::PanelMeters);
+            let t = app.studio.drum_tracks()[0].track;
+            app.meters.show(Some(t), -11.0, -6.0, 0.6);
+            let r = app.studio.action("sends", |s, k| {
+                s.set_send(k, crate::model::mix::Channel::Inst(0), 0, -14.0)?;
+                s.set_send(k, crate::model::mix::Channel::Inst(0), 1, -26.0)
+            });
+            app.report(r);
+            app.sync();
+        }
+        Scene::Drums2Stacked | Scene::Drums2Hide | Scene::Drums2Ghost => {
+            let t = second_drums(app);
+            if plan.scene != Scene::Drums2Stacked {
+                app.projects.toggle_hide_unused(t);
+                app.view.lane_open = false;
+            }
+            if plan.scene == Scene::Drums2Ghost {
+                // Over the default grid's snare row, on the third 16th (empty).
+                let base = app.studio.base_drums;
+                let rows = app.drum_rows(base);
+                let y = crate::model::drums::row_top_in(&rows, 1).unwrap_or(0.0) + 8.0;
+                let x = app.view.vp.x_of(480) + 6.0;
+                app.shot_point = Some((base, iced::Point::new(x, y)));
+            }
         }
         Scene::Spectrum => {
             let rate = app.studio.engine.session().sample_rate.as_f64() as f32;
@@ -137,6 +166,31 @@ fn edited(app: &mut Tangents, scene: Scene) {
             app.view.shape_sel = vec![3];
         }
     }
+}
+
+/// Adds a second drum track (the other kit) with a hat and rim pattern; returns it.
+fn second_drums(app: &mut Tangents) -> soundcraft_engine::model::TrackId {
+    use crate::model::drums::{DRUM_SAMPLER, DRUM_SYNTH};
+    let other = if app.studio.instrument(app.studio.base_drums).as_deref() == Some(DRUM_SAMPLER) { DRUM_SYNTH } else { DRUM_SAMPLER };
+    let r = app.studio.action("drums", |s, k| s.add_drum_track(k, other));
+    let Ok(t) = r else {
+        app.report(r.map(drop));
+        return app.studio.base_drums;
+    };
+    app.studio.focus_drums(t);
+    let r = app.studio.action("hits", |s, k| {
+        for i in 0..16 {
+            s.set_drum_hit(k, 7, i * 240, 240, i % 2 == 0)?;
+        }
+        for i in [3, 7, 11, 15] {
+            s.set_drum_hit(k, 4, i * 240, 240, true)?;
+        }
+        s.set_drum_hit(k, 10, 0, 240, true).map(drop)
+    });
+    app.report(r);
+    app.studio.toggle_row_mute(5);
+    app.sync();
+    t
 }
 
 /// The panel's tabs and effects on the populated project.

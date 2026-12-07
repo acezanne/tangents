@@ -321,7 +321,7 @@ impl Tangents {
     pub(super) fn audition(&mut self, part: Part, pitch: u8) {
         let ch = match part {
             Part::Synth => self.studio.channel(),
-            Part::Drums => crate::studio::DRUM_CHANNEL,
+            Part::Drums => self.studio.drum_midi_channel(self.studio.drums),
         };
         self.audition.play(ch, pitch, VELOCITY, super::audition::LENGTH);
     }
