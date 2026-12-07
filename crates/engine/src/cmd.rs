@@ -14,6 +14,7 @@ mod clap;
 mod clip;
 mod clip_list;
 mod clip_more;
+mod lay_out;
 mod edit;
 mod edit_more;
 mod event;
@@ -156,6 +157,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(view_more::specs());
         v.extend(track_more::specs());
         v.extend(clip_more::specs());
+        v.extend(lay_out::specs());
         v.extend(clip_list::specs());
         v.extend(auto_rename::specs());
         v.extend(event_more::specs());

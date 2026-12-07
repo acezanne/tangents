@@ -1,0 +1,180 @@
+//! The audio tracks' views: their headers and lanes (above the drum tracks), the inspector's
+//! playback section and summary, and the highlight while a file is dragged over the window.
+
+use super::audio::AudioMsg;
+use super::{Message, Tangents};
+use crate::audio_tracks::AudioTrack;
+use crate::model::audio::{self, Mode};
+use crate::ui::audio_header::Header;
+use crate::ui::audio_lane::{self, AudioLane};
+use crate::ui::icons::{Icon, icon};
+use crate::ui::menu::caption;
+use crate::ui::theme::{self, TEXT_SM};
+use iced::widget::{Column, Row, button, canvas, column, container, row, space, text};
+use iced::{Alignment, Border, Element, Length};
+use soundcraft_engine::model::TrackId;
+
+fn msg(m: AudioMsg) -> Message {
+    Message::Audio(m)
+}
+
+impl Tangents {
+    /// "loop · 2 bars", "one-shot · 7.3 s".
+    fn audio_what(&self, a: &AudioTrack) -> String {
+        match a.layout.mode {
+            Mode::Loop => format!("loop · {}", audio::bars_text(a.layout.bars)),
+            Mode::OneShot => {
+                let rate = f64::from(self.studio.engine.session().sample_rate.hz().max(1));
+                let secs = a.frames as f64 * audio::stretch_for(a.layout.semitones) / rate;
+                let pitch = if a.layout.semitones.abs() < 0.05 { String::new() } else { format!(" · {}", audio::pitch_text(a.layout.semitones)) };
+                format!("one-shot · {secs:.1} s{pitch}")
+            }
+        }
+    }
+
+    /// The audio tracks' headers and lanes, top to bottom, and their height together. The first
+    /// header has "+ audio".
+    pub(super) fn audio_rows(&self, unit: f32) -> (Vec<Element<'_, Message>>, f32) {
+        let mut out = Vec::new();
+        let mut natural = 0.0;
+        for (i, a) in self.audio.iter().enumerate() {
+            let t = a.track;
+            let folded = self.view.folded_audio.contains(&t.0);
+            natural += crate::model::drums::HEADER_H + audio_lane::height(folded);
+            let header = Header {
+                track: t.0,
+                name: self.studio.engine.session().track(t).map_or_else(|| "audio".into(), |x| x.name.to_lowercase()),
+                color: self.audio_color(t),
+                collapsed: folded,
+                what: self.audio_what(a),
+                missing: a.missing,
+                muted: self.studio.muted(t),
+                can_add: i == 0,
+            };
+            out.push(self.headed(header.view(), unit));
+            out.push(self.audio_lane(a, folded));
+        }
+        (out, natural)
+    }
+
+    fn audio_lane<'a>(&'a self, a: &'a AudioTrack, folded: bool) -> Element<'a, Message> {
+        let t = a.track;
+        let s = self.studio.engine.session();
+        let audio = a.source.and_then(|id| s.pool.get(id)).cloned();
+        let tpb = self.studio.ticks_per_bar();
+        // The ticks the whole file spans as it plays: a loop's length, or the one-shot's clip.
+        let span = match a.layout.mode {
+            Mode::Loop => (a.layout.bars * tpb as f64).round() as i64,
+            Mode::OneShot => a.clips.first().map_or(0, |c| c.1),
+        };
+        let lane = AudioLane {
+            audio,
+            frames: a.frames,
+            clips: &a.clips,
+            span,
+            looped: a.layout.mode == Mode::Loop,
+            onsets: a.source.and_then(|id| self.onsets.get(&id)).map_or(&[], Vec::as_slice),
+            color: self.audio_color(t),
+            muted: self.studio.muted(t),
+            time: self.time_of(t),
+            head: self.head(),
+            collapsed: folded,
+            caches: self.audio_caches.get(&t),
+        };
+        let w = self.view.block(self.studio.total_ticks()).width();
+        let e: Element<'_, _> = canvas(lane).width(w).height(audio_lane::height(folded)).into();
+        e.map(move |i| msg(AudioMsg::Lane(t.0, i)))
+    }
+
+    /// Under an audio track's name in the inspector: what it is and its file.
+    pub(super) fn audio_summary(&self, t: TrackId) -> Element<'_, Message> {
+        let Some(a) = self.audio_of(t) else { return space().into() };
+        let mut r = row![caption(self.audio_what(a))].spacing(8).align_y(Alignment::Center);
+        if a.missing {
+            r = r.push(text("file missing").size(theme::CAPTION).color(theme::MUTE));
+        }
+        r.into()
+    }
+
+    /// The inspector's playback section: loop or one-shot; a loop's length in cycles, or a
+    /// one-shot's pitch.
+    pub(super) fn playback(&self, t: TrackId) -> Element<'_, Message> {
+        let Some(a) = self.audio_of(t) else { return space().into() };
+        let id = t.0;
+        let mode = a.layout.mode;
+        let mut seg = Row::new().spacing(2).padding(2);
+        for m in [Mode::Loop, Mode::OneShot] {
+            seg = seg.push(button(text(m.label()).size(theme::CAPTION)).padding([3, 12]).style(theme::segment(m == mode)).on_press(msg(AudioMsg::SetMode(id, m))));
+        }
+        let mut body = Column::new().spacing(theme::ITEM_GAP + 2.0);
+        body = body.push(row![label("plays as"), container(seg).style(theme::segments)].spacing(8).align_y(Alignment::Center));
+        let step = |m: AudioMsg, i: Icon| {
+            button(container(icon(i, 11.0, theme::TEXT_DIM)).center(Length::Fill)).width(22).height(22).padding(0).style(theme::icon_button(false)).on_press(msg(m))
+        };
+        match mode {
+            Mode::Loop => {
+                let bars = a.layout.bars;
+                let mut choices = Row::new().spacing(2).padding(2);
+                for b in audio::LOOP_CHOICES {
+                    let text_of = if (b - 0.5).abs() < 1e-6 { "½".to_string() } else { format!("{b}") };
+                    choices = choices.push(button(text(text_of).size(theme::CAPTION)).padding([3, 9]).style(theme::segment((b - bars).abs() < 1e-6)).on_press(msg(AudioMsg::SetBars(id, b))));
+                }
+                let value = row![
+                    step(AudioMsg::StepBars(id, false), Icon::ChevronLeft),
+                    container(text(audio::bars_text(bars)).size(TEXT_SM)).width(62).center_x(62),
+                    step(AudioMsg::StepBars(id, true), Icon::ChevronRight)
+                ]
+                .align_y(Alignment::Center);
+                body = body.push(row![label("length"), value].spacing(8).align_y(Alignment::Center));
+                body = body.push(row![label("bars"), container(choices).style(theme::segments)].spacing(8).align_y(Alignment::Center));
+                body = body.push(note("fitted to the tempo by speed: its pitch follows the tempo. it repeats to the end."));
+            }
+            Mode::OneShot => {
+                let st = a.layout.semitones;
+                let value = row![
+                    step(AudioMsg::Pitch(id, -1.0), Icon::ChevronLeft),
+                    container(text(audio::pitch_text(st)).size(TEXT_SM)).width(62).center_x(62),
+                    step(AudioMsg::Pitch(id, 1.0), Icon::ChevronRight)
+                ]
+                .align_y(Alignment::Center);
+                let mut r = row![label("pitch"), value].spacing(8).align_y(Alignment::Center);
+                if st.abs() >= 0.05 {
+                    r = r.push(button(text("reset").size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(msg(AudioMsg::PitchReset(id))));
+                }
+                body = body.push(r);
+                body = body.push(note("plays once at its own speed, off the grid. pitch changes its speed too: higher is shorter. drag it along time; alt places it freely."));
+            }
+        }
+        container(column![caption("playback"), body].spacing(theme::ITEM_GAP)).padding(theme::CARD_PAD).width(Length::Fill).style(theme::card).into()
+    }
+
+    /// While a file is over the window: a thin luminous frame and a quiet line.
+    pub(super) fn drop_highlight(&self) -> Option<Element<'_, Message>> {
+        if !self.drop_hover {
+            return None;
+        }
+        let ink = theme::audio(self.audio.len());
+        let words = column![
+            text("drop audio to add a track").size(theme::TEXT_MD).font(theme::WORDMARK).color(ink),
+            text("loops fit the tempo · longer files play once").size(theme::CAPTION).color(theme::TEXT_DIM)
+        ]
+        .spacing(6)
+        .align_x(Alignment::Center);
+        let words = container(words).padding([18, 28]).style(theme::popover);
+        let frame = container(container(words).center(Length::Fill)).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
+            // A veil of deep space over the window, so the words read over the lanes.
+            background: Some(iced::Color { r: 0.02, g: 0.02, b: 0.06, a: 0.62 }.into()),
+            border: Border { color: theme::fade(ink, 0.55), width: 1.0, radius: 14.0.into() },
+            ..container::Style::default()
+        });
+        Some(container(frame).padding(theme::OUTER + 4.0).width(Length::Fill).height(Length::Fill).into())
+    }
+}
+
+fn label<'a>(s: &'static str) -> Element<'a, Message> {
+    container(text(s).size(TEXT_SM).color(theme::TEXT_DIM)).width(64).into()
+}
+
+fn note<'a>(s: &'static str) -> Element<'a, Message> {
+    text(s).size(theme::CAPTION).color(theme::TEXT_FAINT).into()
+}

@@ -31,6 +31,8 @@ soundcraft-vst3-host.workspace = true
 # upkeep tick), `crisp` to snap quads to pixels, `web-colors` to blend in sRGB space as browsers
 # (and egui) do, so translucent white surfaces stay subtle, and the Linux windowing backends.
 iced = { version = "0.14", default-features = false, features = ["wgpu", "canvas", "advanced", "smol", "crisp", "web-colors", "x11", "wayland"] }
+# "+ audio": the system file dialog (already the main app's; async, so it runs from a task).
+rfd.workspace = true
 # PNG output for the `--screenshot` self-capture.
 image.workspace = true
 

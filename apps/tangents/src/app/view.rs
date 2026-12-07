@@ -67,6 +67,9 @@ impl Tangents {
         let switch = menu::icon_button(Icon::Spectrum, 15.0, Some(Message::ToggleSpectrum), self.spectrum.on);
         let corner = container(switch).align_left(Length::Fill).align_bottom(Length::Fill).padding(Padding { left: theme::OUTER + 6.0, bottom: theme::OUTER, ..Padding::ZERO });
         let mut layers = stack![Backdrop, crate::ui::spectrum::trace(levels), strip, content, corner];
+        if let Some(h) = self.drop_highlight() {
+            layers = layers.push(h);
+        }
         if let Some((s, _)) = &self.status {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
@@ -159,7 +162,7 @@ impl Tangents {
     /// A section header over the gutter and grid, then the tail's empty room. When the grid is
     /// short (one bar, zoomed out) the header may reach into the tail, so its controls are never
     /// cut off.
-    fn headed<'a>(&self, header: Element<'a, Message>, unit: f32) -> Element<'a, Message> {
+    pub(super) fn headed<'a>(&self, header: Element<'a, Message>, unit: f32) -> Element<'a, Message> {
         let w = unit.max(HEADER_MIN_W).min(unit + TAIL);
         row![container(header).width(w), space().width(unit + TAIL - w)].into()
     }
@@ -178,7 +181,7 @@ impl Tangents {
     }
 
     /// The time frame of the editors of track `t` (its grid's lines).
-    fn time_of(&self, t: TrackId) -> Time {
+    pub(super) fn time_of(&self, t: TrackId) -> Time {
         Time {
             vp: self.view.vp,
             steps: self.steps_of(self.grid_of(t)),
@@ -188,7 +191,7 @@ impl Tangents {
         }
     }
 
-    fn head(&self) -> Head {
+    pub(super) fn head(&self) -> Head {
         Head { ticks: self.head_ticks(), playing: self.playing(), marker: true }
     }
 
@@ -340,19 +343,20 @@ impl Tangents {
         editors.push(self.drum_area(block.unit(), h - used)).into()
     }
 
-    /// The drum tracks, top to bottom (the default last), each its header over its grid. Taller
-    /// than `room` (what the editor above leaves), the area scrolls.
+    /// The audio tracks (newest on top), then the drum tracks, top to bottom (the default last),
+    /// each its header over its lane or grid. Taller than `room` (what the editor above leaves),
+    /// the area scrolls.
     fn drum_area(&self, unit: f32, room: f32) -> Element<'_, Message> {
         let tracks = self.studio.drum_tracks();
         let can_add = tracks.len() < crate::drum_tracks::MAX_DRUM_TRACKS;
-        let mut col = Column::new();
-        let mut natural = 0.0;
+        let (audio, mut natural) = self.audio_rows(unit);
+        let mut col = Column::with_children(audio);
         for (i, d) in tracks.iter().enumerate() {
             let t = d.track;
             let folded = self.view.folded_drums.contains(&t.0);
             let rows = self.drum_rows(t);
             natural += crate::model::drums::HEADER_H + drum_ui::height(folded, rows.len());
-            let head = self.headed(self.drum_header(t, i == 0 && can_add), unit);
+            let head = self.headed(self.drum_header(t, i == 0 && can_add, i == 0 && self.audio.is_empty()), unit);
             col = col.push(head.map(move |m| Message::OnDrums(t.0, Box::new(m))));
             col = col.push(self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
         }
@@ -364,7 +368,7 @@ impl Tangents {
         scrollable(col).style(theme::scroller).height(room).into()
     }
 
-    fn drum_header(&self, t: TrackId, can_add: bool) -> Element<'_, Message> {
+    fn drum_header(&self, t: TrackId, can_add: bool, add_audio: bool) -> Element<'_, Message> {
         let id = self.studio.instrument(t);
         let builtin = id.as_deref().is_none_or(|i| soundcraft_dsp::plugin_info(i).is_some());
         // A kit switcher when the instrument has a choice parameter called `kit`; its labels
@@ -385,6 +389,7 @@ impl Tangents {
             hide_unused: self.projects.hides_unused(t),
             removable: t != self.studio.base_drums,
             can_add,
+            add_audio,
             popup: self.view.popup.filter(|_| mine),
             instrument: self.instrument_name(id.as_deref()),
             kit,

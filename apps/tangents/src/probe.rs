@@ -501,6 +501,104 @@ fn smoke_drum_tracks() -> Res<String> {
     r
 }
 
+/// Audio tracks: a made-up one-bar beat and a longer field recording are dropped in. The beat is
+/// a loop over every bar, the recording a one-shot; both are in the bounce; the loop follows a
+/// tempo change, the one-shot keeps its speed; mute, remove and undo; the project reopens equal,
+/// its files copied into it; without them it still opens, the tracks saying so.
+fn smoke_audio() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    use crate::model::audio::Mode;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-audio-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let wav = dir.join("bounce.wav");
+        let read = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        let mut s = Studio::new()?;
+        s.action("bars", |s, k| s.set_bars(k, 4))?;
+        let rate = s.engine.session().sample_rate.hz();
+        let (beat, field) = (dir.join("beat.wav"), dir.join("field.wav"));
+        fixtures::write_wav(&beat, &fixtures::beat(s.bar_seconds(), rate, s.bpm()), rate)?;
+        fixtures::write_wav(&field, &fixtures::field(9.5, rate), rate)?;
+        let l = s.action("drop", |s, k| s.import_audio(k, &beat.to_string_lossy()))?;
+        let o = s.action("drop", |s, k| s.import_audio(k, &field.to_string_lossy()))?;
+        let (la, oa) = (s.audio_track(l).ok_or("no loop")?, s.audio_track(o).ok_or("no one-shot")?);
+        check(
+            &format!("a bar of beat is a one-bar loop over the 4 bars ({:?}, {} tiles), 9.5 s of field a one-shot", la.layout.mode, la.clips.len()),
+            la.layout.mode == Mode::Loop && la.layout.bars == 1.0 && la.clips.len() == 4 && oa.layout.mode == Mode::OneShot,
+        )?;
+        check("newest on top", s.audio_tracks().iter().map(|a| a.track).collect::<Vec<_>>() == vec![o, l])?;
+        let drums = s.drums;
+        s.action("quiet drums", |s, k| s.set_mute(k, drums, true))?;
+        let both = s.bounce(&wav)?;
+        let with_both = read(&wav)?;
+        s.action("m", |s, k| s.set_mute(k, l, true))?;
+        let field_only = s.bounce(&wav)?;
+        s.action("m", |s, k| s.set_mute(k, o, true))?;
+        let none = s.bounce(&wav)?;
+        check(&format!("both in the bounce ({both:.1} dBFS), the one-shot alone ({field_only:.1}), muted silent ({none:.1})"), both > -20.0 && field_only > -40.0 && none <= SILENT_DB && read(&wav)? != with_both)?;
+        s.undo()?;
+        s.undo()?;
+        s.action("tempo", |s, k| s.set_tempo(k, 100.0))?;
+        let bar = s.samples_at(s.ticks_per_bar());
+        let tile = s.engine.session().track(l).and_then(|t| t.clips().first().cloned()).ok_or("no tile")?;
+        let shot = s.engine.session().track(o).and_then(|t| t.clips().first().cloned()).ok_or("no clip")?;
+        check(
+            &format!("at 100 bpm the loop still fills a bar a tile (stretch {:.3}), the one-shot keeps its speed", tile.stretch),
+            (tile.length - bar).abs() <= 1 && (tile.stretch - 1.2).abs() < 1e-3 && s.audio_track(l).map(|a| a.clips.len()) == Some(4) && shot.stretch == 1.0,
+        )?;
+        s.action("rm", |s, k| s.remove_audio_track(k, l))?;
+        check("removed", s.audio_tracks().len() == 1)?;
+        s.undo()?;
+        check("an undo brings it back", s.audio_track(l).is_some_and(|a| a.layout.mode == Mode::Loop && a.clips.len() == 4))?;
+        let store = crate::model::project::Store::new(dir.join("store"));
+        let meta = crate::model::project::ProjectFile::new(crate::model::project::new_id(), crate::model::project::now());
+        let id = meta.id.clone();
+        let mut p = crate::app::Projects::new(Some(store.clone()), meta, s.engine.revision);
+        p.save(&mut s)?;
+        let (mut back, _) = crate::app::Projects::load(&store, &id)?;
+        back.bounce(&wav)?;
+        let reopened = read(&wav)?;
+        s.bounce(&wav)?;
+        check("it reopens equal (tracks, layouts, bounce)", back.audio_tracks() == s.audio_tracks() && reopened == read(&wav)?)?;
+        // The copies in the project, not the dropped files, are what it plays: both gone.
+        let _ = std::fs::remove_file(&beat);
+        let _ = std::fs::remove_file(&field);
+        let copies = find_dirs(&dir.join("store"), "Audio Files");
+        check(&format!("the files are copied into the project ({} folder)", copies.len()), !copies.is_empty())?;
+        let (still, _) = crate::app::Projects::load(&store, &id)?;
+        check("with the dropped files gone it still plays its own copies", still.audio_tracks().iter().all(|a| !a.missing))?;
+        for c in &copies {
+            std::fs::remove_dir_all(c).map_err(|e| format!("{}: {e}", c.display()))?;
+        }
+        let (gone, _) = crate::app::Projects::load(&store, &id)?;
+        let tracks = gone.audio_tracks();
+        check("without its audio it opens, the tracks kept and marked missing", tracks.len() == 2 && tracks.iter().all(|a| a.missing && !a.clips.is_empty()))?;
+        Ok(format!("audio: a one-bar loop and a 9.5 s one-shot, bounced ({both:.1} dBFS), loop follows 100 bpm, remove/undo, reopens equal, copied, missing file tolerated"))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+/// Every folder called `name` under `root`.
+fn find_dirs(root: &std::path::Path, name: &str) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut todo = vec![root.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n == name) {
+                    out.push(p);
+                } else {
+                    todo.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn smoke() -> ExitCode {
     let steps = smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}")));
     match steps.and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}"))).and_then(|a| smoke_canvas().map(|b| format!("{a}; {b}")))
@@ -508,6 +606,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_cycles().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_audio().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

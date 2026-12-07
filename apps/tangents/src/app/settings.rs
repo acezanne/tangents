@@ -133,6 +133,11 @@ impl Tangents {
         self.picked(t).unwrap_or_else(|| theme::drum(self.studio.drum_number(t)))
     }
 
+    /// Audio track `t`'s colour.
+    pub(super) fn audio_color(&self, t: TrackId) -> Color {
+        self.picked(t).unwrap_or_else(|| theme::audio(self.studio.audio_number(t)))
+    }
+
     /// Main's colour (main can have its own too).
     pub(super) fn main_color(&self) -> Color {
         self.studio.channel_track(crate::model::mix::Channel::Main).and_then(|t| self.picked(t)).unwrap_or(theme::MAIN)
@@ -194,6 +199,9 @@ impl Tangents {
     pub(super) fn track_color(&self, t: TrackId) -> Color {
         if self.studio.is_drum_track(t) {
             return self.drum_color(t);
+        }
+        if self.studio.is_audio_track(t) {
+            return self.audio_color(t);
         }
         match self.studio.instruments().iter().position(|i| i.track == t) {
             Some(i) => self.inst_color(i),

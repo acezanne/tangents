@@ -1,6 +1,7 @@
 //! The panel on the right: a compact mixer on top, the inspector of one channel under it.
 //!
-//! The mixer: a strip per instrument (arrangement order), then the drums, then the main output.
+//! The mixer: a strip per instrument (arrangement order), then the audio tracks (top to bottom as
+//! in the editor), then the drums, then the main output.
 //! Each strip is, top to bottom: mute and solo (tiny letters; the main output has neither), a
 //! tiny pan (a click opens it full size), a thin fader whose track carries the channel's meter,
 //! and the channel's colour dot. The dots are the inspector's tabs; "+" after the instruments'
@@ -8,7 +9,8 @@
 //!
 //! The inspector: an instrument's sound (its chooser, the built-in synth's parameters as faders in
 //! its sections, or a hosted plugin's window), the drum pads (a level fader per pad with its mute;
-//! the chosen pad's tune, decay and pan), or the main output; and under each, its effects.
+//! the chosen pad's tune, decay and pan), an audio track's playback (loop or one-shot, its loop
+//! length or its pitch), or the main output; and under each, its effects.
 
 use super::Tangents;
 use super::mixer::{MixMsg, Target};
@@ -108,6 +110,7 @@ impl Tangents {
         match ch {
             Channel::Inst(i) => self.inst_color(i),
             Channel::Drums | Channel::DrumTrack(_) => self.studio.channel_track(ch).map_or(theme::DRUM, |t| self.drum_color(t)),
+            Channel::Audio(t) => self.audio_color(soundcraft_engine::model::TrackId(t)),
             Channel::Main => self.main_color(),
             Channel::Aux(_) => theme::MAIN,
         }
@@ -118,6 +121,7 @@ impl Tangents {
             Channel::Inst(i) => self.studio.channel_track(ch).and_then(|t| self.studio.engine.session().track(t)).map_or_else(|| format!("synth {}", i + 1), |t| t.name.clone()),
             Channel::Drums => "drums".into(),
             Channel::DrumTrack(t) => self.studio.engine.session().track(soundcraft_engine::model::TrackId(t)).map_or_else(|| "drums".into(), |t| t.name.clone()),
+            Channel::Audio(t) => self.studio.engine.session().track(soundcraft_engine::model::TrackId(t)).map_or_else(|| "audio".into(), |t| t.name.to_lowercase()),
             Channel::Main => "main".into(),
             Channel::Aux(n) => crate::mixer::AUX.get(n).copied().unwrap_or("aux").into(),
         }
@@ -126,7 +130,8 @@ impl Tangents {
     fn mixer(&self) -> Element<'_, Message> {
         let n = self.studio.instruments().len();
         let quiet = self.quiet();
-        let drums = self.studio.drum_channels();
+        let mut drums = self.studio.audio_channels();
+        drums.extend(self.studio.drum_channels());
         // Strips narrow a little when there are many (six instruments, four drum tracks, main).
         let w = (STRIPS_ROOM / (n + drums.len() + 1) as f32).clamp(STRIP_MIN_W, STRIP_W).floor();
         let mut strips = Row::new().spacing(0).align_y(Alignment::End);
@@ -238,21 +243,18 @@ impl Tangents {
         let (popup, part) = match ch {
             Channel::Inst(_) => (Popup::SynthInstrument, Part::Synth),
             Channel::Drums | Channel::DrumTrack(_) => (Popup::PanelDrumInstrument, Part::Drums),
+            // An audio track: no instrument; what it is (loop or one-shot) under its name.
+            Channel::Audio(t) => {
+                let pad = self.sends_pad(ch, color);
+                let words = column![container(name).padding(Padding { left: 6.0, ..Padding::ZERO }), container(self.audio_summary(soundcraft_engine::model::TrackId(t))).padding(Padding { left: 6.0, ..Padding::ZERO })].spacing(4);
+                return row![pad, words, space().width(Length::Fill), fold].spacing(10).align_y(Alignment::Center).into();
+            }
             Channel::Main | Channel::Aux(_) => {
                 let head = row![theme::dot(color, 7.0), name, space().width(Length::Fill), fold].spacing(8).align_y(Alignment::Center);
                 return head.into();
             }
         };
-        let (x, y) = self.sends_at(ch);
-        let quiet = match ch {
-            Channel::Inst(i) => self.quiet().get(i).copied().unwrap_or(false),
-            _ => self.studio.muted(self.studio.drums),
-        };
-        let pad = xy::view(
-            Xy { x, y, color, readout: (send_text(send_db(x)), send_text(send_db(y))), dim: quiet },
-            move |i| mix(MixMsg::Sends(ch, i)),
-        );
-        let pad = iced::widget::tooltip(pad, container(text("sends: across aux 1, up aux 2").size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Bottom).gap(4);
+        let pad = self.sends_pad(ch, color);
         let id = self.studio.instrument(self.track(part));
         let open = self.view.popup == Some(popup);
         let trigger = button(
@@ -266,6 +268,23 @@ impl Tangents {
         let pick = anchored(trigger, open.then(|| self.instrument_list(part)), Align::Start, Message::Dismiss);
         let words = column![container(name).padding(Padding { left: 6.0, ..Padding::ZERO }), pick].spacing(2);
         row![pad, words, space().width(Length::Fill), fold].spacing(10).align_y(Alignment::Center).into()
+    }
+
+    /// A track's xy pad of aux sends, its colour dot the puck.
+    fn sends_pad(&self, ch: Channel, color: Color) -> Element<'_, Message> {
+        let (x, y) = self.sends_at(ch);
+        let quiet = match ch {
+            Channel::Inst(i) => self.quiet().get(i).copied().unwrap_or(false),
+            Channel::Audio(t) => self.studio.muted(soundcraft_engine::model::TrackId(t)),
+            _ => self.studio.muted(self.studio.drums),
+        };
+        let pad = xy::view(
+            Xy { x, y, color, readout: (send_text(send_db(x)), send_text(send_db(y))), dim: quiet },
+            move |i| mix(MixMsg::Sends(ch, i)),
+        );
+        iced::widget::tooltip(pad, container(text("sends: across aux 1, up aux 2").size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Bottom)
+            .gap(4)
+            .into()
     }
 
     fn inspector(&self) -> Element<'_, Message> {
@@ -285,6 +304,7 @@ impl Tangents {
                 },
                 None => space().into(),
             },
+            Channel::Audio(t) => self.playback(soundcraft_engine::model::TrackId(t)),
             Channel::Main | Channel::Aux(_) => self.auxes(),
         }
     }

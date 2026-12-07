@@ -13,6 +13,8 @@ pub enum Channel {
     Drums,
     /// An added drum track ("drums 2"...), by its track id.
     DrumTrack(u64),
+    /// An audio track (a dropped file), by its track id.
+    Audio(u64),
     Main,
     /// Aux return 1 or 2 (0-based): a send effect, fed by every track's send and returned into
     /// main. Not a strip or a tab of its own: it shows on the main tab.
@@ -25,6 +27,7 @@ impl Channel {
         match self {
             Channel::Inst(_) => "inst",
             Channel::Drums | Channel::DrumTrack(_) => "drums",
+            Channel::Audio(_) => "audio",
             Channel::Main | Channel::Aux(_) => "main",
         }
     }

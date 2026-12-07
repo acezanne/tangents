@@ -41,6 +41,7 @@ impl Studio {
             Channel::Inst(i) => self.instruments().get(i).map(|i| i.track),
             Channel::Drums => Some(self.base_drums),
             Channel::DrumTrack(t) => Some(TrackId(t)).filter(|t| self.is_drum_track(*t)),
+            Channel::Audio(t) => Some(TrackId(t)).filter(|t| self.is_audio_track(*t)),
             Channel::Main => self.main_track(),
             Channel::Aux(n) => self.aux_track(n),
         }
@@ -104,7 +105,7 @@ impl Studio {
 
     /// Sets `ch`'s send to aux `n` (making the aux and the send if need be), post-fader.
     pub fn set_send(&mut self, key: &str, ch: Channel, n: usize, db: f32) -> Res<()> {
-        if !matches!(ch, Channel::Inst(_) | Channel::Drums | Channel::DrumTrack(_)) {
+        if !matches!(ch, Channel::Inst(_) | Channel::Drums | Channel::DrumTrack(_) | Channel::Audio(_)) {
             return Err("only a track sends to an aux".into());
         }
         self.aux_for_edit(key, n)?;
@@ -159,9 +160,20 @@ impl Studio {
         self.merged(key, "mix.solo", &json!({"tracks": [track.0], "value": on, "exclusive": false})).map(drop)
     }
 
-    /// Whether a track other than the instruments (a drum track) is soloed.
+    /// Whether a track other than the instruments (a drum or an audio track) is soloed.
     pub fn solo_outside_instruments(&self) -> bool {
-        self.drum_tracks().iter().any(|d| self.soloed(d.track))
+        self.drum_tracks().iter().any(|d| self.soloed(d.track)) || self.audio_tracks().iter().any(|a| self.soloed(a.track))
+    }
+
+    /// The audio tracks' channels, top to bottom (the newest first).
+    pub fn audio_channels(&self) -> Vec<Channel> {
+        self.audio_tracks().iter().map(|a| Channel::Audio(a.track.0)).collect()
+    }
+
+    /// An audio track's number among the audio tracks, in the order they were added: its colour.
+    pub fn audio_number(&self, t: TrackId) -> usize {
+        let s = self.engine.session();
+        s.tracks.iter().filter(|x| x.kind == TrackKind::Audio).position(|x| x.id == t).unwrap_or(0)
     }
 
     /// The mixer channel of drum track `t`.

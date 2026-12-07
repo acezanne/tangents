@@ -96,6 +96,15 @@ pub enum Scene {
     CyclesDrumsOdd,
     /// The colour picker open on the synth's tab.
     CyclesColour,
+    /// Audio tracks (made-up audio) above the drums: a one-bar loop over four bars and a
+    /// field recording as a one-shot from bar 2, running past the end; the loop inspected.
+    AudioLanes,
+    /// The same, the one-shot inspected (its pitch shifted).
+    AudioOneShot,
+    /// The same with the meters lit: the audio tracks' strips in the mixer.
+    AudioMixer,
+    /// A file dragged over the window: the drop highlight.
+    AudioDrop,
 }
 
 impl Scene {
@@ -136,6 +145,10 @@ impl Scene {
             "cycles-grid-menu" => Scene::CyclesGridMenu,
             "cycles-drums-odd" => Scene::CyclesDrumsOdd,
             "cycles-colour" => Scene::CyclesColour,
+            "audio-lanes" => Scene::AudioLanes,
+            "audio-one-shot" => Scene::AudioOneShot,
+            "audio-mixer" => Scene::AudioMixer,
+            "audio-drop" => Scene::AudioDrop,
             _ => return None,
         })
     }

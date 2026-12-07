@@ -114,6 +114,8 @@ pub struct View {
     pub thumb_grab: Option<f32>,
     /// The folded drum tracks (track ids).
     pub folded_drums: Vec<u64>,
+    /// The folded audio tracks (track ids).
+    pub folded_audio: Vec<u64>,
     pub synth_open: bool,
     pub popup: Option<Popup>,
     /// Centre the piano roll on the notes at the next resize (a new or loaded project).
@@ -168,6 +170,7 @@ impl Default for View {
             avail_w: 0.0,
             thumb_grab: None,
             folded_drums: Vec::new(),
+            folded_audio: Vec::new(),
             synth_open: true,
             popup: None,
             needs_centre: true,

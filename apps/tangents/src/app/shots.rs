@@ -20,7 +20,7 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
     let r = crate::demo::fill(&mut app.studio);
     app.report(r);
     app.sync();
-    if cycles(app, plan.scene) {
+    if cycles(app, plan.scene) || audio(app, plan.scene) {
         return;
     }
     // A selection, to show what selected notes look like.
@@ -101,6 +101,55 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
         }
         _ => {}
     }
+}
+
+/// The audio scenes (on the populated project); false for the others.
+fn audio(app: &mut Tangents, scene: Scene) -> bool {
+    use crate::audio_tracks::fixtures;
+    use crate::model::mix::Channel;
+    if !matches!(scene, Scene::AudioLanes | Scene::AudioOneShot | Scene::AudioMixer | Scene::AudioDrop) {
+        return false;
+    }
+    let dir = std::env::temp_dir().join(format!("tangents-shot-audio-{}", std::process::id()));
+    let r = (|| -> Result<(soundcraft_engine::model::TrackId, soundcraft_engine::model::TrackId), String> {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let s = &mut app.studio;
+        s.action("bars", |s, k| s.set_bars(k, 4))?;
+        let rate = s.engine.session().sample_rate.hz();
+        let (beat, field) = (dir.join("break.wav"), dir.join("harbour at dusk.wav"));
+        fixtures::write_wav(&beat, &fixtures::beat(s.bar_seconds(), rate, s.bpm()), rate)?;
+        fixtures::write_wav(&field, &fixtures::field(9.0, rate), rate)?;
+        let l = s.action("drop", |s, k| s.import_audio(k, &beat.to_string_lossy()))?;
+        let o = s.action("drop", |s, k| s.import_audio(k, &field.to_string_lossy()))?;
+        s.action("move", |s, k| s.change_audio(k, o, |l| l.start = 1.0))?;
+        if scene == Scene::AudioOneShot {
+            s.action("pitch", |s, k| s.change_audio(k, o, |l| l.semitones = -3.0))?;
+        }
+        Ok((l, o))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (l, o) = match r {
+        Ok(x) => x,
+        Err(e) => {
+            app.report(Err(e));
+            return true;
+        }
+    };
+    app.sync();
+    app.view.lane_open = false;
+    app.view.needs_centre = true;
+    let ch = if scene == Scene::AudioOneShot { Channel::Audio(o.0) } else { Channel::Audio(l.0) };
+    app.set_tab(ch);
+    match scene {
+        Scene::AudioMixer => {
+            app.meters.show(Some(l), -9.0, -4.0, 0.6);
+            app.meters.show(Some(o), -18.0, -12.0, 0.2);
+            app.meters.show(Some(app.studio.base_drums), -10.0, -6.0, 0.5);
+        }
+        Scene::AudioDrop => app.drop_hover = true,
+        _ => {}
+    }
+    true
 }
 
 /// The cycles scenes (on the populated project); false for the others.

@@ -10,6 +10,8 @@
 //! keyboard, `edit` holds the toolbar and pane actions, `audition` plays notes briefly,
 //! `projects` keeps the project on disk, `shots` runs the screenshot modes, `view` lays it out.
 
+pub mod audio;
+mod audio_view;
 mod audition;
 mod canvas;
 mod canvas_edit;
@@ -172,6 +174,8 @@ pub enum Message {
     /// The window's close button: editors and a last save go first.
     CloseRequested,
     Screenshot(window::Screenshot),
+    /// Audio tracks: files dropped or chosen, their headers, lanes and playback settings.
+    Audio(audio::AudioMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -239,6 +243,13 @@ pub struct Tangents {
     /// Each drum track's grid layers, and its hits (the edited one's are also `hits`).
     drum_caches: std::collections::HashMap<TrackId, drum_ui::Caches>,
     all_hits: std::collections::HashMap<TrackId, Vec<(usize, i64)>>,
+    /// The audio tracks (read at every revision), each lane's own layers, their files' onsets.
+    audio: Vec<crate::audio_tracks::AudioTrack>,
+    audio_caches: std::collections::HashMap<TrackId, crate::ui::audio_lane::Caches>,
+    onsets: std::collections::HashMap<soundcraft_engine::model::SourceId, Vec<usize>>,
+    audio_drag: Option<audio::AudioDrag>,
+    /// A file is being dragged over the window.
+    drop_hover: bool,
     /// Screenshots only: the pointer as if over this point of a drum track's grid.
     shot_point: Option<(TrackId, iced::Point)>,
     theme: Theme,
@@ -250,6 +261,16 @@ pub struct Tangents {
     on_main_thread: bool,
     /// While the system colour panel is open: the track it colours, and the colour last taken.
     color_panel: Option<(TrackId, String)>,
+}
+
+/// Files dragged over the window and dropped on it (they become audio tracks).
+fn file_drop(e: iced::Event, _: iced::event::Status, _: window::Id) -> Option<Message> {
+    match e {
+        iced::Event::Window(window::Event::FileHovered(_)) => Some(Message::Audio(audio::AudioMsg::Hover(true))),
+        iced::Event::Window(window::Event::FilesHoveredLeft) => Some(Message::Audio(audio::AudioMsg::Hover(false))),
+        iced::Event::Window(window::Event::FileDropped(p)) => Some(Message::Audio(audio::AudioMsg::Dropped(p))),
+        _ => None,
+    }
 }
 
 /// Opens the window and runs until it closes. `store`: where projects live (none: nothing is
@@ -354,6 +375,11 @@ impl Tangents {
             roll_caches: piano_roll::Caches::default(),
             drum_caches: std::collections::HashMap::new(),
             all_hits: std::collections::HashMap::new(),
+            audio: Vec::new(),
+            audio_caches: std::collections::HashMap::new(),
+            onsets: std::collections::HashMap::new(),
+            audio_drag: None,
+            drop_hover: false,
             shot_point: None,
             theme: theme::theme(),
             fullscreen: false,
@@ -364,6 +390,7 @@ impl Tangents {
         };
         app.canvas.rendered = app.studio.rendered();
         app.read_drum_tracks();
+        app.read_audio_tracks();
         app.refresh_lane();
         app
     }
@@ -405,6 +432,11 @@ impl Tangents {
                 return iced::exit();
             }
             Message::Screenshot(s) => return shots::taken(self, &s),
+            Message::Audio(m) => {
+                let task = self.audio(m);
+                self.sync();
+                return task;
+            }
             Message::DragWindow => return window::latest().and_then(window::drag),
             Message::ToggleSpectrum => self.toggle_spectrum(),
             other => return self.edit(other),
@@ -427,7 +459,7 @@ impl Tangents {
         } else {
             time::every(IDLE_TICK).map(Message::Tick)
         };
-        Subscription::batch([upkeep, keyboard::listen().map(Message::Key), window::close_requests().map(|_| Message::CloseRequested)])
+        Subscription::batch([upkeep, keyboard::listen().map(Message::Key), window::close_requests().map(|_| Message::CloseRequested), iced::event::listen_with(file_drop)])
     }
 
     pub fn report(&mut self, r: Result<(), String>) {
@@ -470,6 +502,7 @@ impl Tangents {
         self.notes = self.studio.notes();
         self.hits = self.studio.drum_hits();
         self.read_drum_tracks();
+        self.read_audio_tracks();
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
         self.refresh_lane();
         self.player.update_session(self.studio.engine.session_arc());

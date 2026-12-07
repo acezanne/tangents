@@ -703,6 +703,12 @@ impl Studio {
     /// Makes the arrangement `bars` long. Shortening drops notes and hits that start after the new
     /// end and shortens notes that reach past it.
     pub fn set_bars(&mut self, key: &str, bars: i64) -> Res<()> {
+        let audio = self.audio_layouts();
+        self.set_bars_of_clips(key, bars)?;
+        self.lay_out_all(key, &audio)
+    }
+
+    fn set_bars_of_clips(&mut self, key: &str, bars: i64) -> Res<()> {
         let bars = bars.clamp(1, 999);
         let end = bars * self.ticks_per_bar();
         if bars < self.bars() {
@@ -744,7 +750,10 @@ impl Studio {
         let end = self.total_ticks();
         let from = end - bar;
         let new_end = end + bar;
+        let audio = self.audio_layouts();
         self.fit_clips(key, new_end)?;
+        // Loops go on into the new bar; one-shots stay where they are (not copied).
+        self.lay_out_all(key, &audio)?;
         for clip in self.clips() {
             let Some(ClipContent::Midi { sequence }) = self.engine.session().find_clip(clip).map(|(_, c)| &c.content) else { continue };
             let copies: Vec<(u8, u8, u8, i64, i64)> = sequence
@@ -776,6 +785,13 @@ impl Studio {
     /// Tempo at the start; the clips are kept the same number of bars long, and automation
     /// points (kept in samples by the engine) stay on their beats.
     pub fn set_tempo(&mut self, key: &str, bpm: f64) -> Res<()> {
+        let audio = self.audio_layouts();
+        self.set_tempo_of_clips(key, bpm)?;
+        // Loops fit the new tempo; one-shots keep their speed and their bar.
+        self.lay_out_all(key, &audio)
+    }
+
+    fn set_tempo_of_clips(&mut self, key: &str, bpm: f64) -> Res<()> {
         let ticks = self.total_ticks();
         let lanes: Vec<(TrackId, String, Vec<LanePoint>)> = self
             .tracks()
@@ -800,9 +816,11 @@ impl Studio {
     /// Time signature; the arrangement keeps its number of bars.
     pub fn set_meter(&mut self, key: &str, num: u32, den: u32) -> Res<()> {
         let bars = self.bars();
+        let audio = self.audio_layouts();
         self.merged(key, "event.meter", &json!({"numerator": num, "denominator": den, "at": 0}))?;
         let ticks = bars * self.ticks_per_bar();
-        self.fit_clips(key, ticks)
+        self.fit_clips(key, ticks)?;
+        self.lay_out_all(key, &audio)
     }
 
     pub fn set_key(&mut self, key: &str, root: u8, mode: &str) -> Res<()> {

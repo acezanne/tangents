@@ -459,6 +459,7 @@ impl Tangents {
             snap: self.view.snap,
             tool: self.view.tool,
             folded_drums: self.view.folded_drums.clone(),
+            folded_audio: self.view.folded_audio.clone(),
             synth_open: self.view.synth_open,
             lane_open: self.view.lane_open,
             roll_size: self.view.roll_size,
@@ -473,6 +474,7 @@ impl Tangents {
         self.ghosts = self.studio.ghosts();
         self.hits = self.studio.drum_hits();
         self.read_drum_tracks();
+        self.read_audio_tracks();
         if self.view.roll_size.width > 0.0 {
             // Laid out already: fit and centre the opened arrangement now, as the first layout does.
             let _ = self.update(Message::Roll(crate::ui::piano_roll::RollInput::Resized(self.view.roll_size)));

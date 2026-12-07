@@ -58,6 +58,19 @@ pub fn drum(n: usize) -> Color {
         n => [Color::from_rgb8(0xff, 0x7a, 0xa8), Color::from_rgb8(0xe2, 0x9a, 0xff), Color::from_rgb8(0xff, 0xae, 0x9a)][(n - 1) % 3],
     }
 }
+/// The audio tracks' colours, by number (the first added is 0): sea-glass inks, quieter than the
+/// instruments' and apart from the drums' pinks.
+pub const AUDIO: [Color; 4] = [
+    Color::from_rgb8(0x86, 0xe8, 0xd2),
+    Color::from_rgb8(0x9c, 0xcf, 0xe6),
+    Color::from_rgb8(0xb6, 0xdc, 0xb4),
+    Color::from_rgb8(0xa8, 0xc4, 0xd8),
+];
+
+pub fn audio(n: usize) -> Color {
+    AUDIO[n % AUDIO.len()]
+}
+
 /// Graph paper: thin luminous lines in a cool cyan-violet, by rank. Bars and octave (C)
 /// boundaries are the brightest; grid steps and pitch rows barely there.
 pub const GRID_STEP: Color = rgba(150, 180, 255, 26);

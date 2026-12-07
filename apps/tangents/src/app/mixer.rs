@@ -238,6 +238,8 @@ impl Tangents {
             Channel::Inst(_) => Channel::Inst(self.studio.active),
             // A drum tab is always the edited drum track's.
             Channel::Drums | Channel::DrumTrack(_) => self.studio.drum_channel(self.studio.drums),
+            // A removed audio track's tab (an undo took it away): the active instrument's.
+            Channel::Audio(t) if !self.studio.is_audio_track(TrackId(t)) => Channel::Inst(self.studio.active),
             c => c,
         }
     }
