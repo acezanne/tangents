@@ -1,0 +1,572 @@
+//! Editing shapes with the select tool, like vector graphics.
+//!
+//! - **Selecting:** click a shape to select it (shift-click adds or removes it), drag on empty
+//!   canvas for a marquee (shift adds to the selection), cmd a selects every shape, escape drops
+//!   the selected anchor, then the selection.
+//! - **Moving:** drag a selected shape to move the whole selection; arrows move it by a scale
+//!   degree (shift: an octave) or a grid step (shift: a beat); cmd d duplicates it a bar later
+//!   (a grid step when a bar does not fit); delete removes it.
+//! - **Anchors and handles** (one shape selected): its anchors show; click one to select it and
+//!   show its handles. Drag an anchor to move it (snapped with snap on), drag a handle to bend
+//!   the curve; the opposite handle turns with it (smooth) unless alt is held (a corner).
+//!   Double-click a path to add an anchor there (the curve does not change), double-click an
+//!   anchor to switch it between smooth and corner, delete removes the selected anchor (a shape
+//!   left with one anchor goes), arrows move it.
+//! - **The box** around the selection: corners scale, edges stretch time or pitch, the knob
+//!   above (or below, near the top) rotates; shift keeps proportions (or turns in 15° steps), alt works about the centre,
+//!   cmd on an edge skews. Mirror in time or in pitch with the rail's buttons, shift h, shift v.
+//!   The geometry is in `model::transform`; rotate and skew happen on the screen, so they look
+//!   like the drag (see there).
+//!
+//! Every drag is one undo step (one engine gesture under one canvas mark, see `app::canvas`), and
+//! the notes re-render as it goes; a click that does not move changes nothing.
+
+use super::Tangents;
+use super::canvas::{CanvasDrag, step_beats};
+use super::keys::Nudge;
+use crate::model::canvas::{CanvasView, Pick, pick};
+use crate::model::notes::DRAG_THRESHOLD;
+use crate::model::shapes::{self, Pt, Shape, Side};
+use crate::model::transform::{self, BoxHandle, Mods, Rect};
+use crate::state::Axis;
+use iced::Point;
+use soundcraft_time::TICKS_PER_QUARTER;
+
+/// A drag that edits shapes: what it holds, the shapes as they were when it began, and, once
+/// the pointer has really moved, the engine gesture and canvas mark it commits under.
+#[derive(Clone, Debug)]
+pub struct EditDrag {
+    pub what: Grip,
+    pub orig: Vec<(usize, Shape)>,
+    pub from: Point,
+    pub name: &'static str,
+    pub gesture: Option<(String, u64)>,
+}
+
+/// What an edit drag holds.
+#[derive(Clone, Copy, Debug)]
+pub enum Grip {
+    /// The selection, by shape `grab` (whose first anchor snaps to a line).
+    Move { grab: usize },
+    Anchor { anchor: usize },
+    Handle { anchor: usize, side: Side },
+    Box { handle: BoxHandle, rect: Rect },
+}
+
+impl Tangents {
+    /// A press with the select tool.
+    pub(super) fn select_press(&mut self, at: Point, mods: Mods, double: bool) {
+        let v = self.canvas_view();
+        let p = (at.x, at.y);
+        let sel = self.view.shape_sel.clone();
+        match pick(v, &self.canvas.shapes, &sel, self.view.anchor_sel, p) {
+            Pick::Handle(anchor, side) => {
+                let shape = sel[0];
+                self.begin_edit(Grip::Handle { anchor, side }, &[shape], at, "bend");
+            }
+            Pick::Anchor(anchor) if double => self.toggle_anchor(sel[0], anchor),
+            Pick::Anchor(anchor) => {
+                self.view.anchor_sel = Some(anchor);
+                let shape = sel[0];
+                self.begin_edit(Grip::Anchor { anchor }, &[shape], at, "move-anchor");
+            }
+            Pick::Box(handle) => {
+                let Some(rect) = v.sel_rect(&self.canvas.shapes, &sel) else { return };
+                self.begin_edit(Grip::Box { handle, rect }, &sel, at, "transform");
+            }
+            Pick::Shape(i) if double => self.insert_anchor(i, p),
+            Pick::Shape(i) if mods.shift => {
+                if let Some(k) = sel.iter().position(|s| *s == i) {
+                    self.view.shape_sel.remove(k);
+                } else {
+                    self.view.shape_sel.push(i);
+                    self.view.shape_sel.sort_unstable();
+                }
+                self.view.anchor_sel = None;
+            }
+            Pick::Shape(i) => {
+                if !sel.contains(&i) {
+                    self.view.shape_sel = vec![i];
+                }
+                self.view.anchor_sel = None;
+                let all = self.view.shape_sel.clone();
+                self.begin_edit(Grip::Move { grab: i }, &all, at, "move-shape");
+            }
+            Pick::Empty => {
+                let base = if mods.shift { sel } else { Vec::new() };
+                if !mods.shift {
+                    self.view.shape_sel.clear();
+                }
+                self.view.anchor_sel = None;
+                self.canvas.drag = Some(CanvasDrag::Marquee { from: at, to: at, base });
+            }
+        }
+    }
+
+    fn begin_edit(&mut self, what: Grip, indices: &[usize], from: Point, name: &'static str) {
+        let orig = indices.iter().filter_map(|i| self.canvas.shapes.get(*i).map(|s| (*i, s.clone()))).collect();
+        self.canvas.drag = Some(CanvasDrag::Edit(EditDrag { what, orig, from, name, gesture: None }));
+    }
+
+    /// One step of an edit drag: the shapes as the pointer has them now, rendered.
+    pub(super) fn edit_drag(&mut self, mut d: EditDrag, at: Point, mods: Mods) -> EditDrag {
+        if d.gesture.is_none() {
+            if d.from.distance(at) < DRAG_THRESHOLD {
+                return d;
+            }
+            d.gesture = Some((self.studio.gesture(d.name), self.new_mark()));
+        }
+        let Some((key, mark)) = d.gesture.clone() else { return d };
+        let v = self.canvas_view();
+        let changed: Vec<(usize, Shape)> = match d.what {
+            Grip::Move { grab } => self.moved(&d, grab, at),
+            Grip::Anchor { anchor } => self.anchor_moved(&d, anchor, at),
+            Grip::Handle { anchor, side } => d.orig.iter().map(|(i, s)| (*i, bend(v, s, anchor, side, v.to_pt(at.x, at.y), mods.alt))).collect(),
+            Grip::Box { handle, rect } => {
+                let snap = |p: (f64, f64)| self.snap_screen(v, p);
+                let screen = transform::drag_map(handle, &rect, (f64::from(d.from.x), f64::from(d.from.y)), (f64::from(at.x), f64::from(at.y)), mods, snap);
+                let m = screen.conjugate(&v.affine());
+                d.orig.iter().map(|(i, s)| (*i, transform::transformed(s, &m))).collect()
+            }
+        };
+        let before: Vec<Option<i64>> = changed.iter().map(|(i, _)| self.first_line(*i)).collect();
+        if self.replace(&key, mark, &changed) {
+            // A note sounds when a shape's first note changes line.
+            let moved = changed.iter().zip(before).find(|((i, _), b)| self.first_line(*i) != *b).map(|((_, s), _)| s.clone());
+            if let Some(s) = moved {
+                self.audition_shape(&s);
+            }
+        }
+        d
+    }
+
+    fn first_line(&self, i: usize) -> Option<i64> {
+        self.canvas.shapes.get(i).and_then(|s| s.anchors.first()).map(|a| crate::model::render::line_of(a.at.d))
+    }
+
+    /// Where snapping puts a screen point (on a grid line and a pitch line), or the point.
+    fn snap_screen(&self, v: CanvasView, p: (f64, f64)) -> (f64, f64) {
+        if !self.view.snap {
+            return p;
+        }
+        let q = self.snap(v.to_pt(p.0 as f32, p.1 as f32));
+        let (x, y) = v.to_screen(q);
+        (f64::from(x), f64::from(y))
+    }
+
+    /// The selection moved by the drag; with snap on, its start lands on the grid and the
+    /// grabbed shape's first anchor on a line.
+    fn moved(&self, d: &EditDrag, grab: usize, at: Point) -> Vec<(usize, Shape)> {
+        let v = self.canvas_view();
+        let (a, b) = (v.to_pt(d.from.x, d.from.y), v.to_pt(at.x, at.y));
+        let (mut dt, mut dd) = (b.t - a.t, b.d - a.d);
+        if self.view.snap {
+            let step = step_beats(self.view.grid);
+            if let Some((t0, ..)) = transform::bounds(d.orig.iter().map(|(_, s)| s)) {
+                dt = ((t0 + dt) / step).round() * step - t0;
+            }
+            if let Some(first) = d.orig.iter().find(|(i, _)| *i == grab).and_then(|(_, s)| s.anchors.first()) {
+                dd = (first.at.d + dd).round() - first.at.d;
+            }
+        }
+        d.orig.iter().map(|(i, s)| (*i, s.shifted(dt, dd))).collect()
+    }
+
+    fn anchor_moved(&self, d: &EditDrag, anchor: usize, at: Point) -> Vec<(usize, Shape)> {
+        let v = self.canvas_view();
+        let (a, b) = (v.to_pt(d.from.x, d.from.y), v.to_pt(at.x, at.y));
+        d.orig
+            .iter()
+            .map(|(i, s)| {
+                let mut s = s.clone();
+                if let Some(an) = s.anchors.get_mut(anchor) {
+                    an.at = self.snap(an.at.add(b.sub(a)));
+                }
+                (*i, s)
+            })
+            .collect()
+    }
+
+    /// Within gesture `key`: shapes `changed` (by index) replace theirs. False if nothing
+    /// changed.
+    fn replace(&mut self, key: &str, mark: u64, changed: &[(usize, Shape)]) -> bool {
+        let mut all = self.canvas.shapes.clone();
+        for (i, s) in changed {
+            if let Some(t) = all.get_mut(*i) {
+                *t = s.clone();
+            }
+        }
+        if all == self.canvas.shapes {
+            return false;
+        }
+        let r = self.commit(key, mark, all);
+        self.report(r);
+        true
+    }
+
+    /// The marquee's selection: the base and the shapes it touches.
+    pub(super) fn marquee_to(&mut self, from: Point, to: Point, base: &[usize]) {
+        let v = self.canvas_view();
+        let mut sel = base.to_vec();
+        if from.distance(to) >= DRAG_THRESHOLD {
+            for (i, s) in self.canvas.shapes.iter().enumerate() {
+                if !sel.contains(&i) && shapes::meets_rect(s, (from.x, from.y), (to.x, to.y), move |q| v.to_screen(q)) {
+                    sel.push(i);
+                }
+            }
+        }
+        sel.sort_unstable();
+        self.view.shape_sel = sel;
+    }
+
+    /// Selected shapes, in range.
+    fn selected(&self) -> Vec<usize> {
+        self.view.shape_sel.iter().copied().filter(|i| *i < self.canvas.shapes.len()).collect()
+    }
+
+    /// The one selected shape and its selected anchor.
+    fn sel_anchor(&self) -> Option<(usize, usize)> {
+        match (self.selected().as_slice(), self.view.anchor_sel) {
+            ([s], Some(a)) if self.canvas.shapes[*s].anchors.len() > a => Some((*s, a)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn select_all_shapes(&mut self) {
+        self.view.shape_sel = (0..self.canvas.shapes.len()).collect();
+        self.view.anchor_sel = None;
+    }
+
+    /// Delete: the selected anchor if there is one (its shape too if one anchor would be left),
+    /// else the selected shapes.
+    pub(super) fn delete_selection(&mut self) {
+        let mut all = self.canvas.shapes.clone();
+        if let Some((s, a)) = self.sel_anchor() {
+            match all[s].without_anchor(a) {
+                Some(t) => all[s] = t,
+                None => {
+                    all.remove(s);
+                    self.view.shape_sel.clear();
+                }
+            }
+            self.view.anchor_sel = None;
+            self.edit_shapes("delete-anchor", all);
+            return;
+        }
+        let sel = self.selected();
+        if sel.is_empty() {
+            return;
+        }
+        for i in sel.iter().rev() {
+            all.remove(*i);
+        }
+        self.view.shape_sel.clear();
+        self.edit_shapes("delete-shape", all);
+    }
+
+    /// Arrows: a scale degree (shift: an octave) up or down, a grid step (shift: a beat) along;
+    /// the selected anchor, else the selected shapes.
+    pub(super) fn nudge_selection(&mut self, n: Nudge) {
+        let dt = n.steps as f64 * step_beats(self.view.grid) + n.beats as f64 * self.studio.ticks_per_beat() as f64 / TICKS_PER_QUARTER as f64;
+        let dd = if n.semitones.abs() == 12 { n.semitones.signum() as f64 * self.scale_map().len() as f64 } else { f64::from(n.semitones) };
+        let mut all = self.canvas.shapes.clone();
+        if let Some((s, a)) = self.sel_anchor() {
+            all[s].anchors[a].at = all[s].anchors[a].at.add(Pt::new(dt, dd));
+            self.edit_shapes("nudge-anchor", all);
+            return;
+        }
+        let sel = self.selected();
+        if sel.is_empty() {
+            return;
+        }
+        for i in &sel {
+            all[*i] = all[*i].shifted(dt, dd);
+        }
+        self.edit_shapes("nudge-shape", all);
+        if dd != 0.0
+            && let Some(s) = sel.first().map(|i| self.canvas.shapes[*i].clone())
+        {
+            self.audition_shape(&s);
+        }
+    }
+
+    /// Cmd d: copies of the selected shapes a bar later, or a grid step when that would run past
+    /// the end; the copies become the selection.
+    pub(super) fn duplicate(&mut self) {
+        let sel = self.selected();
+        let Some((_, t1, ..)) = transform::bounds(sel.iter().map(|i| &self.canvas.shapes[*i])) else { return };
+        let q = TICKS_PER_QUARTER as f64;
+        let bar = self.studio.ticks_per_bar() as f64 / q;
+        let end = self.studio.total_ticks() as f64 / q;
+        let dt = if t1 + bar <= end + 1e-9 { bar } else { step_beats(self.view.grid) };
+        let mut all = self.canvas.shapes.clone();
+        let first = all.len();
+        all.extend(sel.iter().map(|i| self.canvas.shapes[*i].shifted(dt, 0.0)));
+        self.view.shape_sel = (first..all.len()).collect();
+        self.view.anchor_sel = None;
+        self.edit_shapes("duplicate", all);
+    }
+
+    /// Mirrors the selected shapes together: in time (reversed, last note first) or in pitch
+    /// (upside down), in place.
+    pub(super) fn mirror(&mut self, axis: Axis) {
+        let sel = self.selected();
+        if sel.is_empty() {
+            return;
+        }
+        let picked: Vec<Shape> = sel.iter().map(|i| self.canvas.shapes[*i].clone()).collect();
+        let flipped = match axis {
+            Axis::Time => transform::mirror_time(&picked),
+            Axis::Pitch => transform::mirror_pitch(&picked),
+        };
+        let mut all = self.canvas.shapes.clone();
+        for (i, s) in sel.iter().zip(flipped) {
+            all[*i] = s;
+        }
+        // A mirrored path runs the other way: its anchors are counted from the other end.
+        self.view.anchor_sel = None;
+        self.edit_shapes(if axis == Axis::Time { "mirror-time" } else { "mirror-pitch" }, all);
+    }
+
+    /// Double-click on an anchor: smooth ↔ corner.
+    fn toggle_anchor(&mut self, shape: usize, anchor: usize) {
+        let mut all = self.canvas.shapes.clone();
+        all[shape] = all[shape].toggled_smooth(anchor);
+        self.view.anchor_sel = Some(anchor);
+        self.edit_shapes("anchor-smooth", all);
+    }
+
+    /// Double-click on a path: an anchor there, the curve unchanged; it becomes the selection.
+    fn insert_anchor(&mut self, shape: usize, p: (f32, f32)) {
+        let v = self.canvas_view();
+        let Some(on) = shapes::nearest(&self.canvas.shapes[shape], p, move |q| v.to_screen(q)) else { return };
+        let mut all = self.canvas.shapes.clone();
+        all[shape] = all[shape].split(on.seg, on.u);
+        self.view.shape_sel = vec![shape];
+        self.view.anchor_sel = Some(on.seg + 1);
+        self.edit_shapes("add-anchor", all);
+    }
+}
+
+/// Handle `side` of anchor `anchor` pulled to `to` (canvas space). The opposite handle turns to
+/// stay in line (keeping its length on the screen) unless `corner`; an inner anchor without one
+/// gets a mirror image.
+fn bend(v: CanvasView, s: &Shape, anchor: usize, side: Side, to: Pt, corner: bool) -> Shape {
+    let mut s = s.clone();
+    let inner = anchor > 0 && anchor + 1 < s.anchors.len();
+    let Some(a) = s.anchors.get_mut(anchor) else { return s };
+    let h = to.sub(a.at);
+    let (this, other) = match side {
+        Side::In => (&mut a.h_in, &mut a.h_out),
+        Side::Out => (&mut a.h_out, &mut a.h_in),
+    };
+    *this = Some(h);
+    if corner {
+        return s;
+    }
+    // Screen lengths: beats and degrees are scaled differently.
+    let sx = f64::from(v.vp.px_per_beat);
+    let sy = f64::from(v.row_h);
+    let on_screen = |p: Pt| (p.t * sx).hypot(p.d * sy);
+    let len_h = on_screen(h);
+    if len_h < 1e-9 {
+        return s;
+    }
+    match *other {
+        Some(o) => *other = Some(h.scale(-on_screen(o) / len_h)),
+        None if inner => *other = Some(h.neg()),
+        None => {}
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::roll::tests_support::app;
+    use crate::app::{Message, Tangents};
+    use crate::model::shapes::{Anchor, Pt, Shape, smooth};
+    use crate::model::transform::{BoxHandle, Mods};
+    use crate::state::{Axis, CanvasTool, Editor};
+    use crate::ui::canvas::CanvasInput;
+    use iced::Point;
+
+    fn canvas_app(shapes: Vec<Shape>) -> Tangents {
+        let mut a = app();
+        let _ = a.update(Message::SetEditor(Editor::Canvas));
+        let _ = a.update(Message::Canvas(CanvasInput::Resized(iced::Size::new(1000.0, 600.0))));
+        let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
+        a.edit_shapes("setup", shapes);
+        a.studio.reset_history();
+        a
+    }
+
+    fn at(a: &Tangents, t: f64, d: f64) -> Point {
+        let (x, y) = a.canvas_view().to_screen(Pt::new(t, d));
+        Point::new(x, y)
+    }
+
+    fn drag(a: &mut Tangents, pts: &[Point], mods: Mods) {
+        let _ = a.update(Message::Canvas(CanvasInput::Press { at: pts[0], mods, double: false }));
+        for p in &pts[1..] {
+            let _ = a.update(Message::Canvas(CanvasInput::Drag { at: *p, mods }));
+        }
+        let _ = a.update(Message::Canvas(CanvasInput::Release { at: pts[pts.len() - 1] }));
+    }
+
+    fn click(a: &mut Tangents, p: Point, mods: Mods) {
+        drag(a, &[p], mods);
+    }
+
+    fn double(a: &mut Tangents, p: Point) {
+        click(a, p, Mods::default());
+        let _ = a.update(Message::Canvas(CanvasInput::Press { at: p, mods: Mods::default(), double: true }));
+        let _ = a.update(Message::Canvas(CanvasInput::Release { at: p }));
+    }
+
+    fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
+        Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] }
+    }
+
+    fn shift() -> Mods {
+        Mods { shift: true, ..Mods::default() }
+    }
+
+    #[test]
+    fn clicks_shift_clicks_marquees_and_select_all() {
+        let mut a = canvas_app(vec![line((0.0, 0.0), (1.0, 0.0)), line((0.0, 4.0), (1.0, 4.0)), line((2.0, 8.0), (3.0, 8.0))]);
+        let p0 = at(&a, 0.5, 0.0);
+        click(&mut a, p0, Mods::default());
+        assert_eq!(a.view.shape_sel, vec![0]);
+        let p2 = at(&a, 2.5, 8.0);
+        click(&mut a, p2, shift());
+        assert_eq!(a.view.shape_sel, vec![0, 2]);
+        click(&mut a, p0, shift());
+        assert_eq!(a.view.shape_sel, vec![2], "shift-click takes it out again");
+        // A marquee over the first two lines' left halves.
+        let (m0, m1) = (at(&a, 0.3, 5.0), at(&a, 0.6, -1.0));
+        drag(&mut a, &[m0, Point::new(m0.x + 10.0, m0.y + 10.0), m1], Mods::default());
+        assert_eq!(a.view.shape_sel, vec![0, 1]);
+        let empty = at(&a, 3.5, -3.0);
+        click(&mut a, empty, Mods::default());
+        assert!(a.view.shape_sel.is_empty(), "a click on nothing deselects");
+        let _ = a.update(Message::SelectAll);
+        assert_eq!(a.view.shape_sel, vec![0, 1, 2]);
+        let _ = a.update(Message::Escape);
+        assert!(a.view.shape_sel.is_empty());
+        assert!(!a.studio.engine.can_undo(), "selecting is not an edit");
+    }
+
+    #[test]
+    fn the_selection_moves_nudges_duplicates_and_goes_together() {
+        let mut a = canvas_app(vec![line((0.0, 0.0), (1.0, 0.0)), line((0.0, 4.0), (1.0, 4.0))]);
+        let _ = a.update(Message::SelectAll);
+        // Drag one: both move, two degrees up and a beat on, in one undo step.
+        let grab = at(&a, 0.5, 0.0);
+        let path = [grab, at(&a, 1.0, 1.0), at(&a, 1.5, 2.1)];
+        drag(&mut a, &path, Mods::default());
+        assert_eq!((a.canvas.shapes[0].anchors[0].at, a.canvas.shapes[1].anchors[0].at), (Pt::new(1.0, 2.0), Pt::new(1.0, 6.0)));
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.canvas.shapes[1].anchors[0].at, Pt::new(0.0, 4.0));
+        assert!(!a.studio.engine.can_undo(), "one step");
+        let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 0, beats: 0, semitones: 12 }));
+        assert_eq!(a.canvas.shapes[1].anchors[0].at, Pt::new(0.0, 11.0), "shift up: an octave of c minor");
+        let _ = a.update(Message::Canvas(CanvasInput::AddBar));
+        let _ = a.update(Message::Duplicate);
+        assert_eq!(a.canvas.shapes.len(), 4);
+        assert_eq!(a.view.shape_sel, vec![2, 3]);
+        assert_eq!(a.canvas.shapes[3].anchors[0].at, Pt::new(4.0, 11.0), "a bar later");
+        let _ = a.update(Message::DeleteSelection);
+        assert_eq!(a.canvas.shapes.len(), 2);
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.canvas.shapes.len(), 4);
+        assert!(a.status.is_none(), "{:?}", a.status);
+    }
+
+    #[test]
+    fn anchors_move_bend_split_toggle_and_go() {
+        let curve = Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]) };
+        let mut a = canvas_app(vec![curve.clone()]);
+        let p = at(&a, 0.0, 0.0);
+        click(&mut a, p, Mods::default());
+        assert_eq!(a.view.shape_sel, vec![0], "a click on the path's end selects the shape");
+        // Its middle anchor: drag it a degree up (snapped to the line).
+        let mid = at(&a, 1.0, 3.0);
+        let path = [mid, at(&a, 1.02, 3.6), at(&a, 1.01, 3.9)];
+        drag(&mut a, &path, Mods::default());
+        assert_eq!(a.view.anchor_sel, Some(1));
+        assert_eq!(a.canvas.shapes[0].anchors[1].at, Pt::new(1.0, 4.0));
+        assert_eq!(a.canvas.shapes[0].anchors[1].h_out, curve.anchors[1].h_out, "handles move with it");
+        // Bend the out handle; the in handle turns with it, unless alt.
+        let anchor = a.canvas.shapes[0].anchors[1];
+        let h = at(&a, anchor.at.t + anchor.h_out.unwrap().t, anchor.at.d + anchor.h_out.unwrap().d);
+        let to = at(&a, 1.3, 5.0);
+        drag(&mut a, &[h, to], Mods::default());
+        let b = a.canvas.shapes[0].anchors[1];
+        let (hi, ho) = (b.h_in.unwrap(), b.h_out.unwrap());
+        assert!((ho.t - 0.3).abs() < 0.02 && (ho.d - 1.0).abs() < 0.05, "{ho:?}");
+        assert!((hi.t * ho.d - hi.d * ho.t).abs() < 1e-6 && hi.t < 0.0, "smooth: still in line");
+        let h2 = at(&a, b.at.t + ho.t, b.at.d + ho.d);
+        let to2 = at(&a, 1.5, 4.0);
+        drag(&mut a, &[h2, to2], Mods { alt: true, ..Mods::default() });
+        assert_eq!(a.canvas.shapes[0].anchors[1].h_in, Some(hi), "alt: a corner, the other handle stays");
+        // Double-click the path between anchors 1 and 2: a new anchor, same curve.
+        let before = a.canvas.shapes[0].clone();
+        let q = before.point_at(1, 0.5).unwrap();
+        let qs = at(&a, q.t, q.d);
+        double(&mut a, qs);
+        assert_eq!(a.canvas.shapes[0].anchors.len(), 4);
+        assert_eq!(a.view.anchor_sel, Some(2));
+        // Double-click an anchor: corner and back; delete it.
+        let c = a.canvas.shapes[0].anchors[2].at;
+        let cs = at(&a, c.t, c.d);
+        double(&mut a, cs);
+        assert!(!a.canvas.shapes[0].anchors[2].has_handles());
+        let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 1, beats: 0, semitones: 0 }));
+        assert_eq!(a.canvas.shapes[0].anchors[2].at, c.add(Pt::new(0.25, 0.0)), "arrows move the anchor");
+        let _ = a.update(Message::DeleteSelection);
+        assert_eq!(a.canvas.shapes[0].anchors.len(), 3);
+        assert_eq!(a.canvas.shapes.len(), 1, "the shape stays");
+        assert!(a.status.is_none(), "{:?}", a.status);
+    }
+
+    #[test]
+    fn the_box_scales_rotates_skews_and_mirrors_in_one_step_each() {
+        let mut a = canvas_app(vec![line((0.0, 0.0), (1.0, 2.0))]);
+        let _ = a.update(Message::SelectAll);
+        let v = a.canvas_view();
+        let r = v.sel_rect(&a.canvas.shapes, &[0]).unwrap();
+        // The right edge's handle, dragged a beat right: twice as long in time (snapped).
+        let e = Point::new((r.x1 + 8.0) as f32, ((r.y0 + r.y1) / 2.0) as f32);
+        let w = v.vp.px_per_beat;
+        drag(&mut a, &[e, Point::new(e.x + w * 0.6, e.y), Point::new(e.x + w * 1.02, e.y)], Mods::default());
+        assert_eq!(a.canvas.shapes[0].anchors[1].at, Pt::new(2.0, 2.0));
+        assert_eq!(a.canvas.shapes[0].anchors[0].at, Pt::new(0.0, 0.0), "the left edge stays");
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.canvas.shapes[0].anchors[1].at, Pt::new(1.0, 2.0), "one undo step");
+        // Rotate by the knob, half a turn with 15° steps: the line ends swap places.
+        let (cx, cy) = r.centre();
+        let knob = Point::new(cx as f32, crate::model::transform::knob_y(&r, f64::from(crate::model::canvas::KNOB_TOP)) as f32);
+        let below = Point::new(cx as f32, (2.0 * cy) as f32 - knob.y);
+        let side = Point::new((cx + 60.0) as f32, cy as f32);
+        drag(&mut a, &[knob, side, below], shift());
+        let s = &a.canvas.shapes[0];
+        assert!((s.anchors[0].at.t - 1.0).abs() < 1e-6 && (s.anchors[0].at.d - 2.0).abs() < 1e-6, "{s:?}");
+        let _ = a.update(Message::Undo);
+        // Cmd on the top edge skews: the top slides right, the bottom stays.
+        let top = Point::new(cx as f32, (r.y0 - 8.0) as f32);
+        drag(&mut a, &[top, Point::new(top.x + w, top.y)], Mods { cmd: true, ..Mods::default() });
+        let s = &a.canvas.shapes[0];
+        assert!((s.anchors[1].at.t - 2.0).abs() < 1e-4 && (s.anchors[1].at.d - 2.0).abs() < 1e-4 && s.anchors[0].at == Pt::new(0.0, 0.0), "{s:?}");
+        let _ = a.update(Message::Undo);
+        // Mirror in time: the line falls instead; twice: as it was.
+        let _ = a.update(Message::Mirror(Axis::Time));
+        assert_eq!(a.canvas.shapes[0].anchors[0].at, Pt::new(0.0, 2.0));
+        assert_eq!(a.studio.rendered().iter().find(|n| n.key.start == 0).map(|n| n.key.pitch), Some(51), "the top note first");
+        let _ = a.update(Message::Mirror(Axis::Time));
+        assert_eq!(a.canvas.shapes[0], line((0.0, 0.0), (1.0, 2.0)));
+        let _ = a.update(Message::Mirror(Axis::Pitch));
+        assert_eq!(a.canvas.shapes[0], line((0.0, 2.0), (1.0, 0.0)));
+        assert!(a.status.is_none(), "{:?}", a.status);
+        let _ = BoxHandle::Rotate;
+    }
+}

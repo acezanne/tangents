@@ -13,7 +13,7 @@ use crate::model::drums::{DRUM_SYNTH, map_for};
 use crate::model::project::{self, meta_line};
 use crate::model::scales;
 use crate::model::viewport::{GUTTER, TAIL};
-use crate::state::{CANVAS_TOOLS, CanvasTool, Editor, Focus, Popup, TOOLS, Tool};
+use crate::state::{Axis, CANVAS_TOOLS, CanvasTool, Editor, Focus, Popup, TOOLS, Tool};
 use crate::studio::{MAX_INSTRUMENTS, SYNTH};
 use crate::ui::canvas::Canvas;
 use crate::ui::backdrop::Backdrop;
@@ -157,6 +157,13 @@ impl Tangents {
                 .on_press(Message::AddInstrument);
             col = col.push(tipped(b.into(), "add instrument".into()));
         }
+        // With shapes selected on the canvas: what acts on them, last so nothing above moves.
+        if canvas && !self.view.shape_sel.is_empty() {
+            col = col.push(divider());
+            col = col.push(tool(Icon::MirrorTime, false, Message::Mirror(Axis::Time), "mirror in time  ⇧h".into(), true));
+            col = col.push(tool(Icon::MirrorPitch, false, Message::Mirror(Axis::Pitch), "mirror in pitch  ⇧v".into(), true));
+            col = col.push(tool(Icon::Duplicate, false, Message::Duplicate, "duplicate  ⌘d".into(), true));
+        }
         // A pill at the top, level with the editor sheet.
         container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
     }
@@ -223,7 +230,12 @@ impl Tangents {
         let muted: Vec<bool> = self.studio.instruments().iter().map(|i| self.studio.muted(i.track)).collect();
         let c = Canvas {
             shapes: &self.canvas.shapes,
-            selected: self.view.shape_sel,
+            selected: &self.view.shape_sel,
+            anchor: self.view.anchor_sel,
+            marquee: match &self.canvas.drag {
+                Some(super::canvas::CanvasDrag::Marquee { from, to, .. }) => Some((*from, *to)),
+                _ => None,
+            },
             draft: self.draft(),
             curve_open: self.canvas.curve.is_some(),
             view: self.view.canvas(scale.len()),

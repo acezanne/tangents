@@ -88,8 +88,11 @@ pub fn now() -> i64 {
 
 /// A fresh project id: the time in nanoseconds and the process, in base 36.
 pub fn new_id() -> String {
+    // The clock may tick in microseconds: a counter keeps ids made in the same tick apart.
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let mut n = nanos ^ (u128::from(std::process::id()) << 64);
+    let mut n = (nanos + u128::from(count % 1000)) ^ (u128::from(std::process::id()) << 64);
     let mut s = String::new();
     while n > 0 {
         let d = (n % 36) as u32;

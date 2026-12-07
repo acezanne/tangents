@@ -51,6 +51,10 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
         Scene::Typing => app.view.popup = Some(Popup::Projects),
         Scene::Automation | Scene::AutomationCollapsed => automate(app, plan.scene == Scene::AutomationCollapsed),
         Scene::CanvasShapes | Scene::CanvasPlaying | Scene::RollGhosts => shapes(app, plan.scene),
+        Scene::CanvasAnchors | Scene::CanvasBox | Scene::CanvasTransformed => {
+            shapes(app, Scene::CanvasShapes);
+            edited(app, plan.scene);
+        }
         _ => {}
     }
 }
@@ -81,7 +85,44 @@ fn shapes(app: &mut Tangents, scene: Scene) {
         _ => {
             let _ = app.dispatch(Message::SetEditor(crate::state::Editor::Canvas));
             app.view.canvas_tool = crate::state::CanvasTool::Select;
-            app.view.shape_sel = Some(5);
+            app.view.shape_sel = vec![5];
+        }
+    }
+}
+
+/// Shape editing on the demo's shapes: an anchor's handles, a box around a selection, and
+/// shapes transformed through the box's maths.
+fn edited(app: &mut Tangents, scene: Scene) {
+    use crate::model::transform::{Affine, mirror_pitch, transformed};
+    match scene {
+        Scene::CanvasAnchors => {
+            app.view.shape_sel = vec![5];
+            app.view.anchor_sel = Some(1);
+        }
+        Scene::CanvasBox => {
+            app.view.shape_sel = vec![1, 2, 3, 4];
+            app.view.anchor_sel = None;
+        }
+        _ => {
+            // On the screen, as a drag on the box would do it: the arpeggio lines turned a
+            // little, the second pad line skewed, the curve upside down.
+            let v = app.canvas_view();
+            let mut all = app.canvas.shapes.clone();
+            let turn = |i: usize, deg: f64, all: &[crate::model::shapes::Shape]| {
+                let r = v.sel_rect(all, &[i]).map_or((0.0, 0.0), |r| r.centre());
+                Affine::rotate_about(deg.to_radians(), r.0, r.1).conjugate(&v.affine())
+            };
+            for (i, deg) in [(3, -35.0), (4, 25.0)] {
+                let m = turn(i, deg, &all);
+                all[i] = transformed(&all[i], &m);
+            }
+            if let Some(r) = v.sel_rect(&all, &[2]) {
+                let m = Affine::skew_y(0.12, r.x0).conjugate(&v.affine());
+                all[2] = transformed(&all[2], &m);
+            }
+            all[5] = mirror_pitch(std::slice::from_ref(&all[5])).remove(0);
+            app.edit_shapes("demo-transform", all);
+            app.view.shape_sel = vec![3];
         }
     }
 }

@@ -39,6 +39,12 @@ pub enum Icon {
     Curve,
     /// Snapping: a magnet.
     Magnet,
+    /// Mirror in time: chevrons pointing away from an upright axis.
+    MirrorTime,
+    /// Mirror in pitch: chevrons pointing away from a level axis.
+    MirrorPitch,
+    /// Duplicate: two overlapping frames.
+    Duplicate,
 }
 
 #[derive(Clone, Copy)]
@@ -208,6 +214,25 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(4.5, 18.0), (4.5, 10.0)]);
             b.circle(p(4.5, 9.0), 1.0);
             b.rectangle(p(18.0, 4.5), Size::new(3.0, 3.0));
+        }
+        Icon::MirrorTime => {
+            poly(b, &[(8.5, 7.5), (4.0, 12.0), (8.5, 16.5)]);
+            poly(b, &[(15.5, 7.5), (20.0, 12.0), (15.5, 16.5)]);
+            for y in [4.0, 9.0, 14.0, 19.0] {
+                poly(b, &[(12.0, y), (12.0, y + 1.5)]);
+            }
+        }
+        Icon::MirrorPitch => {
+            poly(b, &[(7.5, 8.5), (12.0, 4.0), (16.5, 8.5)]);
+            poly(b, &[(7.5, 15.5), (12.0, 20.0), (16.5, 15.5)]);
+            for x in [4.0, 9.0, 14.0, 19.0] {
+                poly(b, &[(x, 12.0), (x + 1.5, 12.0)]);
+            }
+        }
+        Icon::Duplicate => {
+            b.rounded_rectangle(p(4.5, 8.5), Size::new(11.0, 11.0), 2.0.into());
+            // The copy behind shows only its top and right edges.
+            poly(b, &[(8.5, 6.5), (8.5, 4.5), (19.5, 4.5), (19.5, 15.5), (17.5, 15.5)]);
         }
         Icon::Magnet => {
             poly(b, &[(6.0, 5.0), (6.0, 12.0)]);

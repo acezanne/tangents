@@ -3,11 +3,11 @@
 //!
 //! Tools: *brush* (freehand; the stroke is simplified with Ramer–Douglas–Peucker and smoothed
 //! into bezier anchors), *line* (press, drag, release), *curve* (click to place anchors, drag to
-//! pull smooth handles, enter or double-click to finish, escape to cancel) and *select* (click a
-//! shape to select it, drag to move it; delete removes it; arrows move it by a degree, an octave
-//! with shift, a grid step left and right). With snap on, anchors (a brush stroke's ends) land on
-//! grid and pitch lines, and moves keep the shape's start on the grid and its first anchor on a
-//! line; with snap off shapes are free, and only their notes are quantised.
+//! pull smooth handles, enter or double-click to finish, escape to cancel) and *select* (select,
+//! move, edit anchors and handles, scale, rotate, skew, mirror: see `app::canvas_edit`). With
+//! snap on, anchors (a brush stroke's ends) land on grid and pitch lines, and moves keep the
+//! selection's start on the grid and the grabbed shape's first anchor on a line; with snap off
+//! shapes are free, and only their notes are quantised.
 //!
 //! # Shapes, notes and undo
 //!
@@ -23,11 +23,13 @@
 //! its undo brings the old grid back with the old notes.
 
 use super::Tangents;
+use super::canvas_edit::EditDrag;
 use crate::model::canvas::{self, snapped};
 use crate::model::grid::Grid;
 use crate::model::notes::{DRAG_THRESHOLD, RULER_H};
-use crate::model::render::{self, Rendered, ScaleMap, line_of};
+use crate::model::render::{self, Rendered, ScaleMap};
 use crate::model::shapes::{self, Anchor, Pt, Shape};
+use crate::model::transform::Mods;
 use crate::model::viewport::GUTTER;
 use crate::state::{CanvasTool, Editor, Focus};
 use crate::studio::{Res, VELOCITY, channel_for};
@@ -52,8 +54,11 @@ pub enum CanvasDrag {
     Brush { pts: Vec<Point> },
     Line { from: Pt, to: Pt },
     /// Curve tool: pulling the handles of the anchor just placed.
-    Handle { at: Point },
-    Move { index: usize, orig: Shape, from: Point, key: String, mark: u64, started: bool },
+    Pull { at: Point },
+    /// Select tool: moving, bending or transforming shapes.
+    Edit(EditDrag),
+    /// Select tool: a marquee from `from` to `to`, adding to the shapes in `base`.
+    Marquee { from: Point, to: Point, base: Vec<usize> },
     Ruler,
 }
 
@@ -105,14 +110,14 @@ impl Tangents {
         self.view.canvas(self.scale_map().len())
     }
 
-    fn snap(&self, p: Pt) -> Pt {
+    pub(super) fn snap(&self, p: Pt) -> Pt {
         if self.view.snap { snapped(p, step_beats(self.view.grid)) } else { p }
     }
 
     pub(super) fn canvas_input(&mut self, input: CanvasInput) {
         match input {
-            CanvasInput::Press { at, shift: _, double } => self.canvas_press(at, double),
-            CanvasInput::Drag { at } => self.canvas_drag(at),
+            CanvasInput::Press { at, mods, double } => self.canvas_press(at, mods, double),
+            CanvasInput::Drag { at, mods } => self.canvas_drag(at, mods),
             CanvasInput::Release { at } => self.canvas_release(at),
             CanvasInput::Wheel { at, dx, dy, zoom } => {
                 if zoom || dx.abs() > dy.abs() {
@@ -157,7 +162,7 @@ impl Tangents {
         self.view.canvas_centre = false;
     }
 
-    fn canvas_press(&mut self, at: Point, double: bool) {
+    fn canvas_press(&mut self, at: Point, mods: Mods, double: bool) {
         self.view.popup = None;
         self.view.focus = Focus::Notes;
         if at.y < RULER_H {
@@ -173,16 +178,7 @@ impl Tangents {
         let v = self.canvas_view();
         let pt = v.to_pt(at.x, at.y);
         match self.view.canvas_tool {
-            CanvasTool::Select => {
-                let hit = shapes::hit_test(&self.canvas.shapes, (at.x, at.y), canvas::HIT_TOL, move |q| v.to_screen(q));
-                self.view.shape_sel = hit;
-                if let Some(index) = hit {
-                    let orig = self.canvas.shapes[index].clone();
-                    let key = self.studio.gesture("move-shape");
-                    let mark = self.new_mark();
-                    self.canvas.drag = Some(CanvasDrag::Move { index, orig, from: at, key, mark, started: false });
-                }
-            }
+            CanvasTool::Select => self.select_press(at, mods, double),
             CanvasTool::Brush => self.canvas.drag = Some(CanvasDrag::Brush { pts: vec![at] }),
             CanvasTool::Line => {
                 let p = self.snap(pt);
@@ -195,12 +191,12 @@ impl Tangents {
                 }
                 let a = Anchor::corner(self.snap(pt));
                 self.canvas.curve.get_or_insert_with(Vec::new).push(a);
-                self.canvas.drag = Some(CanvasDrag::Handle { at });
+                self.canvas.drag = Some(CanvasDrag::Pull { at });
             }
         }
     }
 
-    fn canvas_drag(&mut self, at: Point) {
+    fn canvas_drag(&mut self, at: Point, mods: Mods) {
         let v = self.canvas_view();
         let pt = v.to_pt(at.x, at.y);
         match self.canvas.drag.take() {
@@ -215,7 +211,7 @@ impl Tangents {
                 self.canvas.drag = Some(CanvasDrag::Brush { pts });
             }
             Some(CanvasDrag::Line { from, .. }) => self.canvas.drag = Some(CanvasDrag::Line { from, to: self.snap(pt) }),
-            Some(CanvasDrag::Handle { at: from }) => {
+            Some(CanvasDrag::Pull { at: from }) => {
                 if from.distance(at) >= DRAG_THRESHOLD
                     && let Some(last) = self.canvas.curve.as_mut().and_then(|c| c.last_mut())
                 {
@@ -223,44 +219,14 @@ impl Tangents {
                     last.h_out = Some(h);
                     last.h_in = Some(Pt::new(-h.t, -h.d));
                 }
-                self.canvas.drag = Some(CanvasDrag::Handle { at: from });
+                self.canvas.drag = Some(CanvasDrag::Pull { at: from });
             }
-            Some(CanvasDrag::Move { index, orig, from, key, mark, started }) => {
-                let started = started || from.distance(at) >= DRAG_THRESHOLD;
-                if started {
-                    self.move_shape(index, &orig, from, at, &key, mark);
-                }
-                self.canvas.drag = Some(CanvasDrag::Move { index, orig, from, key, mark, started });
+            Some(CanvasDrag::Edit(d)) => self.canvas.drag = Some(CanvasDrag::Edit(self.edit_drag(d, at, mods))),
+            Some(CanvasDrag::Marquee { from, base, .. }) => {
+                self.marquee_to(from, at, &base);
+                self.canvas.drag = Some(CanvasDrag::Marquee { from, to: at, base });
             }
             None => {}
-        }
-    }
-
-    /// One step of a move drag: the shape where the pointer has taken it (snapped), re-rendered.
-    fn move_shape(&mut self, index: usize, orig: &Shape, from: Point, at: Point, key: &str, mark: u64) {
-        let v = self.canvas_view();
-        let (a, b) = (v.to_pt(from.x, from.y), v.to_pt(at.x, at.y));
-        let (mut dt, mut dd) = (b.t - a.t, b.d - a.d);
-        if self.view.snap
-            && let (Some((t0, ..)), Some(first)) = (orig.bounds(), orig.anchors.first())
-        {
-            let step = step_beats(self.view.grid);
-            dt = ((t0 + dt) / step).round() * step - t0;
-            dd = (first.at.d + dd).round() - first.at.d;
-        }
-        let moved = orig.shifted(dt, dd);
-        if self.canvas.shapes.get(index) == Some(&moved) {
-            return;
-        }
-        let before = self.canvas.shapes.get(index).and_then(|s| s.anchors.first()).map(|a| line_of(a.at.d));
-        let mut all = self.canvas.shapes.clone();
-        if let Some(s) = all.get_mut(index) {
-            *s = moved.clone();
-        }
-        let r = self.commit(key, mark, all);
-        self.report(r);
-        if moved.anchors.first().map(|a| line_of(a.at.d)) != before {
-            self.audition_shape(&moved);
         }
     }
 
@@ -274,7 +240,7 @@ impl Tangents {
                     self.add_shape(vec![Anchor::corner(from), Anchor::corner(to)]);
                 }
             }
-            Some(CanvasDrag::Move { .. }) => self.studio.end_gesture(),
+            Some(CanvasDrag::Edit(d)) if d.gesture.is_some() => self.studio.end_gesture(),
             _ => {}
         }
     }
@@ -301,7 +267,7 @@ impl Tangents {
 
     /// Ends the curve being placed: a shape if it has two anchors or more.
     pub(super) fn finish_curve(&mut self) {
-        if matches!(self.canvas.drag, Some(CanvasDrag::Handle { .. })) {
+        if matches!(self.canvas.drag, Some(CanvasDrag::Pull { .. })) {
             self.canvas.drag = None;
         }
         if let Some(anchors) = self.canvas.curve.take()
@@ -311,10 +277,14 @@ impl Tangents {
         }
     }
 
-    /// Escape on the canvas: drops the curve being placed, else the selection.
+    /// Escape on the canvas: drops the curve being placed, else the selected anchor, else the
+    /// selection.
     pub(super) fn canvas_escape(&mut self) {
-        if self.canvas.curve.take().is_none() {
-            self.view.shape_sel = None;
+        if self.canvas.curve.take().is_some() {
+            return;
+        }
+        if self.view.anchor_sel.take().is_none() {
+            self.view.shape_sel.clear();
         }
     }
 
@@ -323,30 +293,9 @@ impl Tangents {
         let mut all = self.canvas.shapes.clone();
         all.push(shape.clone());
         self.edit_shapes("draw-shape", all);
-        self.view.shape_sel = Some(self.canvas.shapes.len() - 1);
+        self.view.shape_sel = vec![self.canvas.shapes.len() - 1];
+        self.view.anchor_sel = None;
         self.audition_shape(&shape);
-    }
-
-    pub(super) fn delete_shape(&mut self) {
-        let Some(i) = self.view.shape_sel.filter(|i| *i < self.canvas.shapes.len()) else { return };
-        let mut all = self.canvas.shapes.clone();
-        all.remove(i);
-        self.edit_shapes("delete-shape", all);
-        self.view.shape_sel = None;
-    }
-
-    /// Arrows: a scale degree (shift: an octave) up or down, a grid step (shift: a beat) along.
-    pub(super) fn nudge_shape(&mut self, n: super::keys::Nudge) {
-        let Some(i) = self.view.shape_sel.filter(|i| *i < self.canvas.shapes.len()) else { return };
-        let dt = n.steps as f64 * step_beats(self.view.grid) + n.beats as f64 * self.studio.ticks_per_beat() as f64 / TICKS_PER_QUARTER as f64;
-        let dd = if n.semitones.abs() == 12 { n.semitones.signum() as f64 * self.scale_map().len() as f64 } else { f64::from(n.semitones) };
-        let moved = self.canvas.shapes[i].shifted(dt, dd);
-        let mut all = self.canvas.shapes.clone();
-        all[i] = moved.clone();
-        self.edit_shapes("nudge-shape", all);
-        if dd != 0.0 {
-            self.audition_shape(&moved);
-        }
     }
 
     /// The canvas' shapes become `shapes`: one undo step.
@@ -358,14 +307,14 @@ impl Tangents {
         self.report(r);
     }
 
-    fn new_mark(&mut self) -> u64 {
+    pub(super) fn new_mark(&mut self) -> u64 {
         self.canvas.next_mark += 1;
         self.canvas.next_mark
     }
 
     /// Within gesture `key`: shows `shapes`, keeps them under `mark`, renders them into the
     /// engine and writes the mark (see the module notes).
-    fn commit(&mut self, key: &str, mark: u64, shapes: Vec<Shape>) -> Res<()> {
+    pub(super) fn commit(&mut self, key: &str, mark: u64, shapes: Vec<Shape>) -> Res<()> {
         self.canvas.history.insert(mark, Snapshot { shapes: shapes.clone(), grid: self.view.grid });
         self.canvas.shapes = shapes;
         self.canvas.mark = mark;
@@ -417,9 +366,14 @@ impl Tangents {
             self.projects.set_shapes(&self.canvas.shapes);
         }
         self.canvas.curve = None;
-        if self.view.shape_sel.is_some_and(|i| i >= self.canvas.shapes.len()) {
-            self.view.shape_sel = None;
+        let n = self.canvas.shapes.len();
+        self.view.shape_sel.retain(|i| *i < n);
+        if let [s] = self.view.shape_sel.as_slice()
+            && self.view.anchor_sel.is_some_and(|a| a < self.canvas.shapes[*s].anchors.len())
+        {
+            return;
         }
+        self.view.anchor_sel = None;
     }
 
     /// The shape being drawn, for the canvas to show.
@@ -457,7 +411,7 @@ impl Tangents {
     }
 
     /// Briefly plays the first note a shape renders to.
-    fn audition_shape(&mut self, shape: &Shape) {
+    pub(super) fn audition_shape(&mut self, shape: &Shape) {
         let notes = render_for(&self.studio, std::slice::from_ref(shape), self.view.grid);
         if let Some(n) = notes.first() {
             self.audition.play(channel_for(shape.inst), n.key.pitch, VELOCITY, super::audition::LENGTH);
@@ -520,6 +474,7 @@ mod tests {
     use crate::model::grid::Grid;
     use crate::model::notes::NoteKey;
     use crate::model::shapes::Pt;
+    use crate::model::transform::Mods;
     use crate::state::{CanvasTool, Editor};
     use crate::ui::canvas::CanvasInput;
     use iced::Point;
@@ -539,9 +494,9 @@ mod tests {
     }
 
     fn stroke(a: &mut Tangents, pts: &[Point]) {
-        let _ = a.update(Message::Canvas(CanvasInput::Press { at: pts[0], shift: false, double: false }));
+        let _ = a.update(Message::Canvas(CanvasInput::Press { at: pts[0], mods: Mods::default(), double: false }));
         for p in &pts[1..] {
-            let _ = a.update(Message::Canvas(CanvasInput::Drag { at: *p }));
+            let _ = a.update(Message::Canvas(CanvasInput::Drag { at: *p, mods: Mods::default() }));
         }
         let _ = a.update(Message::Canvas(CanvasInput::Release { at: pts[pts.len() - 1] }));
     }
@@ -616,7 +571,7 @@ mod tests {
         stroke(&mut a, &[c1, Point::new(c1.x + 30.0, c1.y)]);
         let c2 = at(&a, 2.0, 5.0);
         stroke(&mut a, &[c2]);
-        let _ = a.update(Message::Canvas(CanvasInput::Press { at: c2, shift: false, double: true }));
+        let _ = a.update(Message::Canvas(CanvasInput::Press { at: c2, mods: Mods::default(), double: true }));
         let _ = a.update(Message::Canvas(CanvasInput::Release { at: c2 }));
         assert_eq!(a.canvas.shapes.len(), 2);
         assert_eq!(a.canvas.shapes[1].anchors.len(), 3);
@@ -633,9 +588,9 @@ mod tests {
         let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
         let off = at(&a, 3.5, -10.0);
         stroke(&mut a, &[off]);
-        assert_eq!(a.view.shape_sel, None);
+        assert!(a.view.shape_sel.is_empty());
         stroke(&mut a, &[c1]);
-        assert_eq!(a.view.shape_sel, Some(1));
+        assert_eq!(a.view.shape_sel, vec![1]);
     }
 
     #[test]

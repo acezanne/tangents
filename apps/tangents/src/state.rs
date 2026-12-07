@@ -75,6 +75,13 @@ pub enum Focus {
     Lane,
 }
 
+/// A mirror's axis: time (reversed, last note first) or pitch (upside down).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    Time,
+    Pitch,
+}
+
 #[derive(Debug, Clone)]
 pub struct View {
     pub tool: Tool,
@@ -109,11 +116,13 @@ pub struct View {
     pub lane_filter: String,
     pub focus: Focus,
     /// The canvas: shown instead of the piano roll; its tool; snapping while drawing and moving;
-    /// the selected shape; its vertical scroll and row spacing.
+    /// the selected shapes (indices, ascending) and the selected anchor of a lone selected
+    /// shape; its vertical scroll and row spacing.
     pub editor: Editor,
     pub canvas_tool: CanvasTool,
     pub snap: bool,
-    pub shape_sel: Option<usize>,
+    pub shape_sel: Vec<usize>,
+    pub anchor_sel: Option<usize>,
     pub canvas_scroll_y: f32,
     pub canvas_row_h: f32,
     /// Centre the canvas on its shapes at the next resize.
@@ -146,7 +155,8 @@ impl Default for View {
             editor: Editor::Roll,
             canvas_tool: CanvasTool::Brush,
             snap: true,
-            shape_sel: None,
+            shape_sel: Vec::new(),
+            anchor_sel: None,
             canvas_scroll_y: 0.0,
             canvas_row_h: 12.0,
             canvas_centre: true,

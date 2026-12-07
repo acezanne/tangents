@@ -8,10 +8,18 @@
 //!
 //! The canvas: tab piano roll / canvas · b brush · l line · c curve (b, l, c open the canvas;
 //! d and v pick brush and select there) · s snap on/off · return finish a curve · escape cancel
-//! it · ←/→ a grid step · ↑/↓ a scale degree (shift: an octave) for the selected shape.
+//! it, else drop the selected anchor, else the selection · ←/→ a grid step (shift: a beat) ·
+//! ↑/↓ a scale degree (shift: an octave) for the selected shapes, or the selected anchor ·
+//! cmd a select all shapes · cmd d duplicate · shift h mirror in time · shift v mirror in pitch.
+//!
+//! Text fields: a focused field takes the keys it types or edits with (letters, digits, space,
+//! arrows, delete, escape, cmd a/c/x/v), so those never reach here while typing. Tab and cmd d it
+//! lets through; those wait for a check that no field has focus ([`unless_typing`]).
 
 use super::Message;
-use crate::state::{CANVAS_TOOLS, CanvasTool, TOOLS};
+use crate::state::{Axis, CANVAS_TOOLS, CanvasTool, TOOLS};
+use iced::Task;
+use iced::advanced::widget::operation::focusable;
 use iced::keyboard::{self, Key, key::Code, key::Named, key::Physical};
 
 /// A nudge of the selected notes.
@@ -46,6 +54,7 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         _ if cmd && latin == Some('z') => Some(if shift { Message::Redo } else { Message::Undo }),
         _ if modifiers.control() && latin == Some('y') => Some(Message::Redo),
         _ if cmd && latin == Some('a') => Some(Message::SelectAll),
+        _ if cmd && !shift && latin == Some('d') => Some(Message::Duplicate),
         _ if cmd && matches!(key.as_ref(), Key::Character("=" | "+")) => Some(Message::Zoom(1.25)),
         _ if cmd && matches!(key.as_ref(), Key::Character("-")) => Some(Message::Zoom(0.8)),
         _ if !cmd && !modifiers.control() && !modifiers.alt() => {
@@ -53,6 +62,9 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
                 return Some(Message::ToggleRowMute(row));
             }
             let c = latin?;
+            if shift && matches!(c, 'h' | 'v') {
+                return Some(Message::Mirror(if c == 'h' { Axis::Time } else { Axis::Pitch }));
+            }
             if c == 's' {
                 return Some(Message::ToggleSnap);
             }
@@ -63,6 +75,16 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         }
         _ => None,
     }
+}
+
+/// Whether a focused text field lets the key for `m` through (it does not type or edit with it).
+pub fn passes_text_fields(m: &Message) -> bool {
+    matches!(m, Message::ToggleEditor | Message::Duplicate)
+}
+
+/// `m`, once it is clear that no text field has focus (a widget query, answered at once).
+pub fn unless_typing(m: Message) -> Task<Message> {
+    iced::advanced::widget::operate(focusable::count()).then(move |c| if c.focused.is_none() { Task::done(m.clone()) } else { Task::none() })
 }
 
 /// The digit on a key of the number row.
@@ -133,6 +155,11 @@ mod tests {
         assert!(matches!(ch("s", Code::KeyS, Modifiers::empty()), Some(Message::ToggleSnap)));
         assert!(matches!(named(key::Named::Tab, Code::Tab, Modifiers::empty()), Some(Message::ToggleEditor)));
         assert!(matches!(named(key::Named::Enter, Code::Enter, Modifiers::empty()), Some(Message::Enter)));
+        assert!(matches!(ch("d", Code::KeyD, Modifiers::COMMAND), Some(Message::Duplicate)));
+        assert!(matches!(ch("h", Code::KeyH, Modifiers::SHIFT), Some(Message::Mirror(crate::state::Axis::Time))));
+        assert!(matches!(ch("v", Code::KeyV, Modifiers::SHIFT), Some(Message::Mirror(crate::state::Axis::Pitch))));
+        assert!(matches!(ch("v", Code::KeyV, Modifiers::empty()), Some(Message::SetTool(Tool::Select))));
+        assert!(super::passes_text_fields(&Message::ToggleEditor) && !super::passes_text_fields(&Message::ToggleSnap));
     }
 
     #[test]

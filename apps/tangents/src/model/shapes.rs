@@ -9,10 +9,11 @@
 //! from the anchor, in the same units); the segment between two anchors is a cubic bezier through
 //! the first anchor's outgoing handle and the second's incoming one, a straight line when both are
 //! missing. Brush strokes are simplified (Ramer–Douglas–Peucker) and smoothed into such anchors;
-//! line and curve tools make them directly. Handles are not editable yet, but the model already
-//! carries them, so handle editing and transforms can come without a format change.
+//! line and curve tools make them directly; the select tool edits anchors and handles.
 //!
-//! Everything here is pure: flattening into polylines, hit testing, moving, simplifying.
+//! Everything here is pure: flattening into polylines, hit testing (paths, anchors, handles, a
+//! marquee), moving, simplifying, splitting a segment exactly, smooth/corner anchors, reversing.
+//! Affine transforms (scale, rotate, skew, mirror) are in [`crate::model::transform`].
 
 use serde::{Deserialize, Serialize};
 
@@ -28,11 +29,27 @@ impl Pt {
         Pt { t, d }
     }
 
-    fn add(self, o: Pt) -> Pt {
+    pub fn add(self, o: Pt) -> Pt {
         Pt::new(self.t + o.t, self.d + o.d)
     }
 
-    fn lerp(self, o: Pt, u: f64) -> Pt {
+    pub fn sub(self, o: Pt) -> Pt {
+        Pt::new(self.t - o.t, self.d - o.d)
+    }
+
+    pub fn neg(self) -> Pt {
+        Pt::new(-self.t, -self.d)
+    }
+
+    pub fn scale(self, k: f64) -> Pt {
+        Pt::new(self.t * k, self.d * k)
+    }
+
+    pub fn len(self) -> f64 {
+        self.t.hypot(self.d)
+    }
+
+    pub fn lerp(self, o: Pt, u: f64) -> Pt {
         Pt::new(self.t + (o.t - self.t) * u, self.d + (o.d - self.d) * u)
     }
 }
@@ -51,6 +68,27 @@ impl Anchor {
     pub fn corner(at: Pt) -> Anchor {
         Anchor { at, h_in: None, h_out: None }
     }
+
+    /// Whether the anchor carries a handle (a smooth or bent anchor); a corner has none.
+    pub fn has_handles(&self) -> bool {
+        self.h_in.is_some() || self.h_out.is_some()
+    }
+}
+
+/// One of an anchor's two handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    In,
+    Out,
+}
+
+/// Where a point lies on a path: segment `seg` (from anchor `seg` to `seg + 1`) at curve
+/// parameter `u` (0 to 1), `dist` screen units from the point asked about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OnPath {
+    pub seg: usize,
+    pub u: f64,
+    pub dist: f32,
 }
 
 /// An open stroke in one instrument's colour.
@@ -92,6 +130,80 @@ impl Shape {
         out
     }
 
+    /// The four control points of segment `seg` (a straight segment's handles sit on its ends).
+    fn controls(&self, seg: usize) -> Option<[Pt; 4]> {
+        let (a, b) = (self.anchors.get(seg)?, self.anchors.get(seg + 1)?);
+        Some([a.at, a.at.add(a.h_out.unwrap_or_default()), b.at.add(b.h_in.unwrap_or_default()), b.at])
+    }
+
+    fn is_straight(&self, seg: usize) -> bool {
+        self.anchors.get(seg).is_some_and(|a| a.h_out.is_none()) && self.anchors.get(seg + 1).is_some_and(|b| b.h_in.is_none())
+    }
+
+    /// The point at parameter `u` of segment `seg`.
+    pub fn point_at(&self, seg: usize, u: f64) -> Option<Pt> {
+        let [p0, p1, p2, p3] = self.controls(seg)?;
+        Some(cubic(p0, p1, p2, p3, u))
+    }
+
+    /// The same path with an anchor inserted at parameter `u` of segment `seg` (de Casteljau):
+    /// the curve does not change. A straight segment stays two straight ones.
+    pub fn split(&self, seg: usize, u: f64) -> Shape {
+        let Some([p0, p1, p2, p3]) = self.controls(seg) else { return self.clone() };
+        let mut anchors = self.anchors.clone();
+        if self.is_straight(seg) {
+            anchors.insert(seg + 1, Anchor::corner(p0.lerp(p3, u)));
+            return Shape { inst: self.inst, anchors };
+        }
+        let (a, b, c) = (p0.lerp(p1, u), p1.lerp(p2, u), p2.lerp(p3, u));
+        let (ab, bc) = (a.lerp(b, u), b.lerp(c, u));
+        let m = ab.lerp(bc, u);
+        anchors[seg].h_out = Some(a.sub(p0));
+        anchors[seg + 1].h_in = Some(c.sub(p3));
+        anchors.insert(seg + 1, Anchor { at: m, h_in: Some(ab.sub(m)), h_out: Some(bc.sub(m)) });
+        Shape { inst: self.inst, anchors }
+    }
+
+    /// The same path drawn the other way round (anchors reversed, in and out handles swapped).
+    pub fn reversed(&self) -> Shape {
+        let anchors = self.anchors.iter().rev().map(|a| Anchor { at: a.at, h_in: a.h_out, h_out: a.h_in }).collect();
+        Shape { inst: self.inst, anchors }
+    }
+
+    /// Anchor `i` toggled between a corner (no handles) and a smooth anchor (handles along the
+    /// line between its neighbours, a third of the way to each; an end gets one handle).
+    pub fn toggled_smooth(&self, i: usize) -> Shape {
+        let mut s = self.clone();
+        let Some(a) = s.anchors.get(i).copied() else { return s };
+        if a.has_handles() {
+            s.anchors[i] = Anchor::corner(a.at);
+            return s;
+        }
+        let prev = i.checked_sub(1).and_then(|j| self.anchors.get(j)).map(|p| p.at);
+        let next = self.anchors.get(i + 1).map(|n| n.at);
+        let dir = match (prev, next) {
+            (Some(p), Some(n)) => n.sub(p).scale(0.5),
+            (None, Some(n)) => n.sub(a.at),
+            (Some(p), None) => a.at.sub(p),
+            (None, None) => return s,
+        };
+        let reach = |o: Option<Pt>| o.map(|o| o.sub(a.at).len() / 3.0);
+        let unit = dir.scale(1.0 / dir.len().max(1e-12));
+        s.anchors[i].h_in = reach(prev).map(|r| unit.scale(-r));
+        s.anchors[i].h_out = reach(next).map(|r| unit.scale(r));
+        s
+    }
+
+    /// The shape without anchor `i`, or none when fewer than two anchors would be left.
+    pub fn without_anchor(&self, i: usize) -> Option<Shape> {
+        if self.anchors.len() <= 2 || i >= self.anchors.len() {
+            return None;
+        }
+        let mut s = self.clone();
+        s.anchors.remove(i);
+        Some(s)
+    }
+
     /// Moved by `dt` beats and `dd` degrees (handles are relative and stay).
     pub fn shifted(&self, dt: f64, dd: f64) -> Shape {
         let anchors = self.anchors.iter().map(|a| Anchor { at: Pt::new(a.at.t + dt, a.at.d + dd), ..*a }).collect();
@@ -124,6 +236,63 @@ pub fn hits(shape: &Shape, p: (f32, f32), tol: f32, to_screen: impl Fn(Pt) -> (f
         [only] => dist_to_segment(p, *only, *only) <= tol,
         _ => pts.windows(2).any(|w| dist_to_segment(p, w[0], w[1]) <= tol),
     }
+}
+
+/// The point of the path nearest to `p` (screen units).
+pub fn nearest(shape: &Shape, p: (f32, f32), to_screen: impl Fn(Pt) -> (f32, f32)) -> Option<OnPath> {
+    let mut best: Option<OnPath> = None;
+    for seg in 0..shape.anchors.len().saturating_sub(1) {
+        let steps = if shape.is_straight(seg) { 1 } else { CURVE_STEPS };
+        let pts: Vec<(f32, f32)> = (0..=steps).filter_map(|k| shape.point_at(seg, k as f64 / steps as f64)).map(&to_screen).collect();
+        for (k, w) in pts.windows(2).enumerate() {
+            let dist = dist_to_segment(p, w[0], w[1]);
+            if best.is_none_or(|b| dist < b.dist) {
+                // Where along this piece, by projection; then in curve parameter terms.
+                let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+                let len2 = dx * dx + dy * dy;
+                let f = if len2 > 0.0 { (((p.0 - w[0].0) * dx + (p.1 - w[0].1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                let u = (k as f64 + f64::from(f)) / steps as f64;
+                best = Some(OnPath { seg, u, dist });
+            }
+        }
+    }
+    best
+}
+
+fn near(a: (f32, f32), b: (f32, f32), tol: f32) -> bool {
+    (a.0 - b.0).hypot(a.1 - b.1) <= tol
+}
+
+/// The anchor of `shape` within `tol` of `p` (the last one when several are).
+pub fn hit_anchor(shape: &Shape, p: (f32, f32), tol: f32, to_screen: impl Fn(Pt) -> (f32, f32)) -> Option<usize> {
+    shape.anchors.iter().rposition(|a| near(to_screen(a.at), p, tol))
+}
+
+/// The handle of anchor `i` within `tol` of `p`.
+pub fn hit_handle(shape: &Shape, i: usize, p: (f32, f32), tol: f32, to_screen: impl Fn(Pt) -> (f32, f32)) -> Option<Side> {
+    let a = shape.anchors.get(i)?;
+    let at = |h: Option<Pt>| h.map(|h| to_screen(a.at.add(h)));
+    [(Side::Out, at(a.h_out)), (Side::In, at(a.h_in))].into_iter().find(|(_, q)| q.is_some_and(|q| near(q, p, tol))).map(|(s, _)| s)
+}
+
+fn crosses(a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32)) -> bool {
+    let side = |p: (f32, f32), q: (f32, f32), r: (f32, f32)| (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0);
+    let (d1, d2) = (side(c, d, a), side(c, d, b));
+    let (d3, d4) = (side(a, b, c), side(a, b, d));
+    d1 * d2 <= 0.0 && d3 * d4 <= 0.0
+}
+
+/// Whether the path touches the screen rectangle from `r0` to `r1` (corners in any order): a
+/// marquee picks the shapes it touches.
+pub fn meets_rect(shape: &Shape, r0: (f32, f32), r1: (f32, f32), to_screen: impl Fn(Pt) -> (f32, f32)) -> bool {
+    let (x0, x1, y0, y1) = (r0.0.min(r1.0), r0.0.max(r1.0), r0.1.min(r1.1), r0.1.max(r1.1));
+    let inside = |p: (f32, f32)| (x0..=x1).contains(&p.0) && (y0..=y1).contains(&p.1);
+    let pts: Vec<(f32, f32)> = shape.flatten().into_iter().map(to_screen).collect();
+    if pts.iter().any(|p| inside(*p)) {
+        return true;
+    }
+    let edges = [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))];
+    pts.windows(2).any(|w| edges.iter().any(|(c, d)| crosses(w[0], w[1], *c, *d)))
 }
 
 /// The topmost shape (last drawn) the point `p` is on, if any.
@@ -179,7 +348,7 @@ pub fn smooth(pts: &[Pt]) -> Vec<Anchor> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Anchor, Pt, Shape, hit_test, simplify, smooth};
+    use super::{Anchor, Pt, Shape, Side, hit_anchor, hit_handle, hit_test, meets_rect, nearest, simplify, smooth};
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
         Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] }
@@ -225,6 +394,79 @@ mod tests {
         assert_eq!(m.anchors[1].at, Pt::new(1.5, -1.0));
         assert_eq!(m.anchors[1].h_out, s.anchors[1].h_out);
         assert_eq!(m.bounds().map(|b| b.0), Some(0.5));
+    }
+
+    fn close(a: Pt, b: Pt) -> bool {
+        (a.t - b.t).abs() < 1e-9 && (a.d - b.d).abs() < 1e-9
+    }
+
+    fn curve() -> Shape {
+        Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 0.0)]) }
+    }
+
+    #[test]
+    fn splitting_a_segment_keeps_the_curve() {
+        let s = curve();
+        for (seg, u) in [(0, 0.5), (1, 0.3), (2, 0.9)] {
+            let split = s.split(seg, u);
+            assert_eq!(split.anchors.len(), s.anchors.len() + 1);
+            assert!(close(split.anchors[seg + 1].at, s.point_at(seg, u).unwrap()), "the new anchor is on the curve");
+            // Both halves trace the original segment.
+            for k in 0..=20 {
+                let v = f64::from(k) / 20.0;
+                assert!(close(split.point_at(seg, v).unwrap(), s.point_at(seg, u * v).unwrap()));
+                assert!(close(split.point_at(seg + 1, v).unwrap(), s.point_at(seg, u + (1.0 - u) * v).unwrap()));
+            }
+            // The other segments are untouched.
+            let other = if seg == 0 { 1 } else { 0 };
+            let shifted = if other > seg { other + 1 } else { other };
+            assert!(close(split.point_at(shifted, 0.4).unwrap(), s.point_at(other, 0.4).unwrap()));
+        }
+        let l = line((0.0, 0.0), (2.0, 4.0)).split(0, 0.25);
+        assert_eq!(l.anchors[1], Anchor::corner(Pt::new(0.5, 1.0)));
+        assert!(l.anchors.iter().all(|a| !a.has_handles()), "a straight segment stays straight");
+    }
+
+    #[test]
+    fn reversing_twice_is_the_same_path_and_once_is_the_path_backwards() {
+        let s = curve();
+        assert_eq!(s.reversed().reversed(), s);
+        let r = s.reversed();
+        for k in 0..=10 {
+            let u = f64::from(k) / 10.0;
+            assert!(close(r.point_at(0, u).unwrap(), s.point_at(2, 1.0 - u).unwrap()));
+        }
+    }
+
+    #[test]
+    fn anchors_toggle_between_smooth_and_corner_and_can_be_deleted() {
+        let l = Shape { inst: 0, anchors: [(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect() };
+        let smooth = l.toggled_smooth(1);
+        let a = smooth.anchors[1];
+        let (hi, ho) = (a.h_in.unwrap(), a.h_out.unwrap());
+        assert!((hi.t * ho.d - hi.d * ho.t).abs() < 1e-9 && hi.t < 0.0 && ho.t > 0.0, "handles in a line, opposite");
+        assert_eq!(smooth.toggled_smooth(1), l, "and back to a corner");
+        let end = l.toggled_smooth(0).anchors[0];
+        assert!(end.h_in.is_none() && end.h_out.is_some(), "an end gets one handle");
+        assert_eq!(l.without_anchor(1).map(|s| s.anchors.len()), Some(2));
+        assert!(line((0.0, 0.0), (1.0, 0.0)).without_anchor(0).is_none(), "two anchors are the least");
+    }
+
+    #[test]
+    fn anchors_handles_nearest_points_and_marquees_are_found_on_screen() {
+        let s = curve();
+        let a1 = screen(s.anchors[1].at);
+        assert_eq!(hit_anchor(&s, (a1.0 + 2.0, a1.1), 5.0, screen), Some(1));
+        assert_eq!(hit_anchor(&s, (a1.0 + 20.0, a1.1), 5.0, screen), None);
+        let h = screen(s.anchors[1].at.add(s.anchors[1].h_out.unwrap()));
+        assert_eq!(hit_handle(&s, 1, h, 5.0, screen), Some(Side::Out));
+        let mid = s.point_at(1, 0.4).unwrap();
+        let on = nearest(&s, screen(mid), screen).unwrap();
+        assert_eq!(on.seg, 1);
+        assert!((on.u - 0.4).abs() < 0.03 && on.dist < 0.5, "{on:?}");
+        let flat = line((0.0, 0.0), (4.0, 0.0));
+        assert!(meets_rect(&flat, (150.0, -10.0), (250.0, 10.0), screen), "crossed without an end inside");
+        assert!(!meets_rect(&flat, (150.0, -30.0), (250.0, -10.0), screen));
     }
 
     #[test]

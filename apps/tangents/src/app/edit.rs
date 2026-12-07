@@ -56,9 +56,12 @@ impl Tangents {
                 self.view.tool = t;
                 self.set_canvas_tool(if t == Tool::Draw { CanvasTool::Brush } else { CanvasTool::Select });
             }
-            Message::SelectAll if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => {}
-            Message::DeleteSelection if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.delete_shape(),
-            Message::Nudge(n) if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.nudge_shape(n),
+            Message::SelectAll if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.select_all_shapes(),
+            Message::DeleteSelection if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.delete_selection(),
+            Message::Nudge(n) if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.nudge_selection(n),
+            Message::Duplicate if self.view.editor == Editor::Canvas => self.duplicate(),
+            Message::Mirror(axis) if self.view.editor == Editor::Canvas => self.mirror(axis),
+            Message::Duplicate | Message::Mirror(_) => {}
             Message::SelectAll if self.view.focus == Focus::Lane => self.view.lane_selection = self.lane_points.iter().map(|p| p.at).collect(),
             Message::SelectAll => self.view.selection = self.notes.clone(),
             Message::DeleteSelection if self.view.focus == Focus::Lane => self.delete_lane_selection(),

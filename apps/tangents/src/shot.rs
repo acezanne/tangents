@@ -51,6 +51,12 @@ pub enum Scene {
     CanvasPlaying,
     /// The demo and shapes with the piano roll shown: the shapes' notes as ghosts.
     RollGhosts,
+    /// Shape editing: the curve selected, an anchor of it selected with its handles out.
+    CanvasAnchors,
+    /// Shape editing: several shapes selected, the transform box around them.
+    CanvasBox,
+    /// Shape editing: shapes rotated, skewed and mirrored, the rotated one selected.
+    CanvasTransformed,
 }
 
 impl Scene {
@@ -70,6 +76,9 @@ impl Scene {
             "canvas-shapes" => Scene::CanvasShapes,
             "canvas-playing" => Scene::CanvasPlaying,
             "roll-ghosts" => Scene::RollGhosts,
+            "canvas-anchors" => Scene::CanvasAnchors,
+            "canvas-box" => Scene::CanvasBox,
+            "canvas-transformed" => Scene::CanvasTransformed,
             _ => return None,
         })
     }

@@ -12,6 +12,7 @@
 
 mod audition;
 mod canvas;
+mod canvas_edit;
 mod drums;
 mod edit;
 pub mod keys;
@@ -125,6 +126,9 @@ pub enum Message {
     AddInstrument,
     /// Return: finishes a curve being placed.
     Enter,
+    /// The canvas: duplicate the selected shapes; mirror them in time or in pitch.
+    Duplicate,
+    Mirror(crate::state::Axis),
     Key(keyboard::Event),
     /// Player upkeep (and the screenshot modes' clock).
     Tick(Instant),
@@ -310,7 +314,14 @@ impl Tangents {
             Message::Lane(input) => self.lane_input(input),
             Message::Scroll(input) => self.scroll_input(input),
             Message::Knob(k) => self.knob(k),
-            Message::Key(event) => return keys::shortcut(&event).map_or_else(Task::none, |m| self.dispatch(m)),
+            Message::Key(event) => {
+                return match keys::shortcut(&event) {
+                    // Keys a text field lets through (tab, cmd d) act only when none has focus.
+                    Some(m) if keys::passes_text_fields(&m) => keys::unless_typing(m),
+                    Some(m) => self.dispatch(m),
+                    None => Task::none(),
+                };
+            }
             Message::Tick(now) => return self.tick(now),
             Message::CloseRequested => {
                 self.player.close_editors();

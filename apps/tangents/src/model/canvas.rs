@@ -4,9 +4,14 @@
 //! pitch is one evenly spaced horizontal line per scale degree, higher degrees higher up. The
 //! canvas spans [`OCTAVES_BELOW`] octaves under degree 0 (the root in octave 3) to
 //! [`OCTAVES_ABOVE`] over it and scrolls vertically; the bar ruler sits on top as in the piano roll.
+//!
+//! [`pick`] says what the select tool would take hold of under the pointer (a handle, an
+//! anchor, a box handle, a shape or nothing): the canvas uses it for hover feedback and the app for
+//! presses, so both always agree.
 
 use crate::model::notes::RULER_H;
-use crate::model::shapes::Pt;
+use crate::model::shapes::{self, Pt, Shape, Side};
+use crate::model::transform::{self, Affine, BoxHandle, Rect};
 use crate::model::viewport::{GUTTER, Viewport};
 
 pub const OCTAVES_BELOW: i64 = 3;
@@ -15,6 +20,10 @@ pub const OCTAVES_ABOVE: i64 = 4;
 pub const PAD: f32 = 10.0;
 /// How near (points) the pointer must be to a shape's path to pick it.
 pub const HIT_TOL: f32 = 6.0;
+/// How near to an anchor, a handle or a box handle.
+pub const GRIP_TOL: f32 = 7.0;
+/// The rotate knob stays below this (clear of the ruler), else it goes under the box.
+pub const KNOB_TOP: f32 = RULER_H + 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasView {
@@ -59,6 +68,21 @@ impl CanvasView {
         Pt::new(self.t_at(x), self.d_at(y))
     }
 
+    /// The canvas-to-screen map as an affine map (for transforms worked out on the screen).
+    pub fn affine(self) -> Affine {
+        let x0 = f64::from(GUTTER - self.vp.scroll_x);
+        let y0 = f64::from(RULER_H + PAD - self.scroll_y) + self.top() as f64 * f64::from(self.row_h);
+        Affine { a: f64::from(self.vp.px_per_beat), b: 0.0, c: 0.0, d: -f64::from(self.row_h), e: x0, f: y0 }
+    }
+
+    /// The screen box around the paths of the selected shapes.
+    pub fn sel_rect(self, shapes: &[Shape], sel: &[usize]) -> Option<Rect> {
+        let (t0, t1, d0, d1) = transform::bounds(sel.iter().filter_map(|i| shapes.get(*i)))?;
+        let (x0, y1) = self.to_screen(Pt::new(t0, d0));
+        let (x1, y0) = self.to_screen(Pt::new(t1, d1));
+        Some(Rect { x0: f64::from(x0), y0: f64::from(y0), x1: f64::from(x1), y1: f64::from(y1) })
+    }
+
     fn content_h(&self) -> f32 {
         (self.top() - self.bottom()) as f32 * self.row_h + 2.0 * PAD
     }
@@ -73,6 +97,45 @@ impl CanvasView {
         let mid = (self.top() as f64 - (lo + hi) / 2.0) as f32 * self.row_h + PAD;
         (mid - vis / 2.0).clamp(0.0, self.max_scroll_y(view_h))
     }
+}
+
+/// What the select tool would take hold of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Pick {
+    /// A handle of the selected anchor (of the one selected shape).
+    Handle(usize, Side),
+    /// An anchor of the one selected shape.
+    Anchor(usize),
+    /// A handle of the selection box.
+    Box(BoxHandle),
+    /// A shape's path.
+    Shape(usize),
+    #[default]
+    Empty,
+}
+
+/// What is under the pointer at `p`, nearest the user's attention first: the selected anchor's
+/// handles, the selected shape's anchors, the box handles, then any shape (the topmost).
+pub fn pick(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize>, p: (f32, f32)) -> Pick {
+    let to = move |q: Pt| v.to_screen(q);
+    if let [only] = sel
+        && let Some(s) = shapes.get(*only)
+    {
+        if let Some(a) = anchor
+            && let Some(side) = shapes::hit_handle(s, a, p, GRIP_TOL, to)
+        {
+            return Pick::Handle(a, side);
+        }
+        if let Some(a) = shapes::hit_anchor(s, p, GRIP_TOL, to) {
+            return Pick::Anchor(a);
+        }
+    }
+    if let Some(r) = v.sel_rect(shapes, sel)
+        && let Some(h) = transform::hit_box(&r, (f64::from(p.0), f64::from(p.1)), f64::from(GRIP_TOL), f64::from(KNOB_TOP))
+    {
+        return Pick::Box(h);
+    }
+    shapes::hit_test(shapes, p, HIT_TOL, to).map_or(Pick::Empty, Pick::Shape)
 }
 
 /// The line spacing: about three octaves of the scale in the visible height (only roots, fifths
@@ -90,8 +153,9 @@ pub fn snapped(p: Pt, step: f64) -> Pt {
 
 #[cfg(test)]
 mod tests {
-    use super::{CanvasView, row_h_for, snapped};
-    use crate::model::shapes::Pt;
+    use super::{CanvasView, Pick, pick, row_h_for, snapped};
+    use crate::model::shapes::{Anchor, Pt, Shape, Side, smooth};
+    use crate::model::transform::BoxHandle;
     use crate::model::viewport::Viewport;
 
     fn view() -> CanvasView {
@@ -119,6 +183,36 @@ mod tests {
         let centred = CanvasView { scroll_y: c, ..v };
         assert!((centred.y_of(3.5) - (22.0 + (200.0 - 22.0) / 2.0)).abs() < 1.0);
         assert!(row_h_for(200.0, 7) >= 6.0 && row_h_for(2000.0, 5) <= 24.0);
+    }
+
+    #[test]
+    fn the_affine_map_is_the_views_map() {
+        let v = view();
+        let m = v.affine();
+        for p in [Pt::new(0.0, 0.0), Pt::new(1.5, -3.25), Pt::new(7.0, 20.0)] {
+            let (x, y) = v.to_screen(p);
+            let (ax, ay) = m.apply(p.t, p.d);
+            assert!((f64::from(x) - ax).abs() < 1e-3 && (f64::from(y) - ay).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn picking_prefers_handles_then_anchors_then_the_box_then_shapes() {
+        let v = view();
+        let curve = Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]) };
+        let line = Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 6.0)), Anchor::corner(Pt::new(2.0, 6.0))] };
+        let shapes = [curve.clone(), line];
+        let s = |p: Pt| v.to_screen(p);
+        assert_eq!(pick(v, &shapes, &[], None, s(Pt::new(1.0, 6.0))), Pick::Shape(1));
+        assert_eq!(pick(v, &shapes, &[], None, s(Pt::new(1.0, 5.0))), Pick::Empty);
+        assert_eq!(pick(v, &shapes, &[0], None, s(Pt::new(1.0, 3.0))), Pick::Anchor(1));
+        let h = curve.anchors[1].at.add(curve.anchors[1].h_out.unwrap_or_default());
+        assert_eq!(pick(v, &shapes, &[0], Some(1), s(h)), Pick::Handle(1, Side::Out));
+        // Box corner: the box stands off the shapes, up and left of their start.
+        let r = v.sel_rect(&shapes, &[0, 1]).unwrap();
+        let corner = ((r.x0 - 8.0) as f32, (r.y0 - 8.0) as f32);
+        assert_eq!(pick(v, &shapes, &[0, 1], None, corner), Pick::Box(BoxHandle::Scale { x: -1, y: -1 }));
+        assert_eq!(pick(v, &shapes, &[0, 1], None, s(Pt::new(1.0, 3.0))), Pick::Shape(0), "anchors only for one shape");
     }
 
     #[test]

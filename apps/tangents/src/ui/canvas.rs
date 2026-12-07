@@ -8,14 +8,20 @@
 //! - while playing, the notes sounding right now are drawn as soft blocks on their lines behind
 //!   the shapes, and each shape glows where the playhead crosses it; stopped, there are no blocks.
 //!
+//! With the select tool the selected shapes are brighter; a lone selected shape shows its anchors
+//! (and the selected anchor its handles), and a thin box with eight square handles and a round
+//! rotate knob stands off the selection. Whatever the pointer would take hold of brightens, and
+//! the cursor says what a drag will do ([`pick`] decides, as it does for the app's presses).
+//!
 //! The glow is faked with layered translucent strokes (iced's canvas has no blur). Like the
 //! piano roll it only draws and reports the pointer ([`CanvasInput`]); the app decides
 //! (`app::canvas`). Layers: graph paper and the shapes are cached; the rest is drawn per frame.
 
-use crate::model::canvas::{CanvasView, HIT_TOL, snapped};
+use crate::model::canvas::{CanvasView, HIT_TOL, KNOB_TOP, Pick, pick, snapped};
 use crate::model::notes::RULER_H;
 use crate::model::render::{ScaleMap, line_of};
-use crate::model::shapes::{self, Pt, Shape};
+use crate::model::shapes::{self, Pt, Shape, Side};
+use crate::model::transform::{BOX_PAD, BoxHandle, Mods, Rect, box_handles, knob_y};
 use crate::model::viewport::GUTTER;
 use crate::state::CanvasTool;
 use crate::ui::piano_roll::{Layer, draw_tail_buttons, label, ruler, tail_button_at};
@@ -35,8 +41,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 /// What the pointer did; positions are canvas-local.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CanvasInput {
-    Press { at: Point, shift: bool, double: bool },
-    Drag { at: Point },
+    Press { at: Point, mods: Mods, double: bool },
+    Drag { at: Point, mods: Mods },
     Release { at: Point },
     Wheel { at: Point, dx: f32, dy: f32, zoom: bool },
     AddBar,
@@ -62,7 +68,11 @@ pub struct Caches {
 
 pub struct Canvas<'a> {
     pub shapes: &'a [Shape],
-    pub selected: Option<usize>,
+    /// The selected shapes, and the selected anchor of a lone selected shape.
+    pub selected: &'a [usize],
+    pub anchor: Option<usize>,
+    /// A marquee being dragged (corners).
+    pub marquee: Option<(Point, Point)>,
     /// The shape being drawn, and whether a curve is open (a rubber band follows the pointer).
     pub draft: Option<Shape>,
     pub curve_open: bool,
@@ -88,8 +98,8 @@ enum Hover {
     Ruler,
     Add,
     Remove,
-    /// On the grid; the shape under the pointer, if any.
-    Grid(Option<usize>),
+    /// On the grid; what the select tool would take hold of there.
+    Grid(Pick),
 }
 
 #[derive(Default)]
@@ -97,8 +107,10 @@ pub struct Pointer {
     pressed: bool,
     hover: Hover,
     at: Option<Point>,
-    shift: bool,
+    mods: Mods,
     zoom: bool,
+    /// What the press in progress took hold of.
+    grip: Pick,
     size: Size,
     last_press: Option<(Instant, Point)>,
 }
@@ -193,7 +205,18 @@ impl Canvas<'_> {
             return Hover::Ruler;
         }
         let v = self.view;
-        Hover::Grid(shapes::hit_test(self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q)))
+        if self.tool == CanvasTool::Select {
+            return Hover::Grid(pick(v, self.shapes, self.selected, self.anchor, (p.x, p.y)));
+        }
+        Hover::Grid(shapes::hit_test(self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q)).map_or(Pick::Empty, Pick::Shape))
+    }
+
+    /// The lone selected shape (its anchors are shown).
+    fn lone(&self) -> Option<&Shape> {
+        match self.selected {
+            [i] if self.tool == CanvasTool::Select => self.shapes.get(*i),
+            _ => None,
+        }
     }
 
     fn alpha_of(&self, inst: usize) -> f32 {
@@ -241,20 +264,78 @@ impl Canvas<'_> {
         let area = timeline::body(size.width, RULER_H, size.height);
         f.with_clip(area, |f| {
             for (i, s) in self.shapes.iter().enumerate() {
-                if Some(i) != self.selected {
+                if !self.selected.contains(&i) {
                     glow(f, &self.screen(s), theme::instrument(s.inst), 1.0, self.alpha_of(s.inst));
                 }
             }
-            if let Some(s) = self.selected.and_then(|i| self.shapes.get(i)) {
-                let alpha = self.alpha_of(s.inst);
-                glow(f, &self.screen(s), theme::instrument(s.inst), 1.7, alpha);
-                for a in &s.anchors {
-                    let p = self.at(a.at);
-                    f.fill(&Path::circle(p, 2.6), theme::BG_MID);
-                    f.stroke(&Path::circle(p, 2.6), Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, 0.85 * alpha)));
-                }
+            for s in self.selected.iter().filter_map(|i| self.shapes.get(*i)) {
+                glow(f, &self.screen(s), theme::instrument(s.inst), 1.7, self.alpha_of(s.inst));
+            }
+            if let Some(s) = self.lone() {
+                self.draw_anchors(f, s, None);
             }
         });
+    }
+
+    /// A lone selected shape's anchors, and the selected anchor's handles; `hot` brightens what
+    /// the pointer is on.
+    fn draw_anchors(&self, f: &mut Frame, s: &Shape, hot: Option<Pick>) {
+        let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, a));
+        if let Some(a) = self.anchor.and_then(|i| s.anchors.get(i)) {
+            let p = self.at(a.at);
+            for (side, h) in [(Side::In, a.h_in), (Side::Out, a.h_out)] {
+                let Some(h) = h else { continue };
+                let q = self.at(a.at.add(h));
+                let on = hot == Some(Pick::Handle(self.anchor.unwrap_or(0), side));
+                f.stroke(&Path::line(p, q), line(if on { 0.7 } else { 0.38 }));
+                f.fill(&Path::circle(q, if on { 3.4 } else { 2.6 }), if on { Color::WHITE } else { fade(Color::WHITE, 0.8) });
+            }
+        }
+        for (i, a) in s.anchors.iter().enumerate() {
+            let p = self.at(a.at);
+            let on = hot == Some(Pick::Anchor(i));
+            let chosen = self.anchor == Some(i);
+            let r = if on { 3.6 } else { 2.8 };
+            // A square for a corner, a circle for a smooth anchor, as in drawing programs.
+            let mark = if a.has_handles() { Path::circle(p, r) } else { Path::rectangle(Point::new(p.x - r, p.y - r), Size::new(2.0 * r, 2.0 * r)) };
+            f.fill(&mark, if chosen { Color::WHITE } else { theme::BG_MID });
+            f.stroke(&mark, line(if on || chosen { 1.0 } else { 0.8 }));
+        }
+    }
+
+    /// The selection's box: a thin frame standing off the shapes, square handles on its corners
+    /// and edges, a round knob above for rotating.
+    fn draw_box(&self, f: &mut Frame, r: &Rect, hot: Option<BoxHandle>) {
+        let g = r.grown(BOX_PAD);
+        let (x0, y0, x1, y1) = (g.x0 as f32, g.y0 as f32, g.x1 as f32, g.y1 as f32);
+        let thin = |a: f32| Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, a));
+        let frame = Path::rectangle(Point::new(x0.round() + 0.5, y0.round() + 0.5), Size::new((x1 - x0).round(), (y1 - y0).round()));
+        f.stroke(&frame, thin(0.22));
+        let cx = ((x0 + x1) / 2.0).round() + 0.5;
+        let ky = knob_y(r, f64::from(KNOB_TOP)) as f32;
+        let (from, to) = if ky < y0 { (y0, ky + 3.5) } else { (y1, ky - 3.5) };
+        f.stroke(&Path::line(Point::new(cx, from), Point::new(cx, to)), thin(0.22));
+        for (h, (x, y)) in box_handles(r, f64::from(KNOB_TOP)) {
+            let p = Point::new(x as f32, y as f32);
+            let on = hot == Some(h);
+            let a = if on { 1.0 } else { 0.62 };
+            let mark = if h == BoxHandle::Rotate {
+                Path::circle(p, if on { 4.2 } else { 3.4 })
+            } else {
+                let r = if on { 3.6 } else { 2.8 };
+                Path::rectangle(Point::new(p.x - r, p.y - r), Size::new(2.0 * r, 2.0 * r))
+            };
+            f.fill(&mark, theme::BG_MID);
+            f.stroke(&mark, thin(a));
+        }
+    }
+
+    fn draw_marquee(&self, f: &mut Frame) {
+        let Some((a, b)) = self.marquee else { return };
+        let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
+        let r = Path::rectangle(Point::new(x0.round() + 0.5, y0.round() + 0.5), Size::new((a.x - b.x).abs().round(), (a.y - b.y).abs().round()));
+        f.fill(&r, white(8));
+        f.stroke(&r, Stroke::default().with_width(1.0).with_color(white(70)));
     }
 
     /// The notes sounding now, as soft blocks on their lines (under the shapes).
@@ -282,8 +363,8 @@ impl Canvas<'_> {
             if self.head.playing {
                 self.draw_head_glow(f);
             }
-            if let (Hover::Grid(Some(i)), false) = (state.hover, state.pressed)
-                && Some(i) != self.selected
+            if let (Hover::Grid(Pick::Shape(i)), false) = (state.hover, state.pressed)
+                && !self.selected.contains(&i)
                 && self.tool == CanvasTool::Select
                 && let Some(s) = self.shapes.get(i)
             {
@@ -291,6 +372,8 @@ impl Canvas<'_> {
             }
             self.draw_draft(f, state);
         });
+        // The box may stand out past the grid's ends; it stays below the ruler.
+        f.with_clip(Rectangle { x: 0.0, y: RULER_H, width: size.width, height: size.height - RULER_H }, |f| self.draw_selection(f, state));
         let hot = match state.hover {
             Hover::Add => Some(true),
             Hover::Remove => Some(false),
@@ -298,6 +381,23 @@ impl Canvas<'_> {
         };
         draw_tail_buttons(f, self.bars, size, hot);
         self.draw_playhead(f, size);
+    }
+
+    /// The box, and the anchors and handles again when one is hot (over the cached ones).
+    fn draw_selection(&self, f: &mut Frame, state: &Pointer) {
+        if self.tool != CanvasTool::Select {
+            return;
+        }
+        let hot = if state.pressed { state.grip } else if let Hover::Grid(p) = state.hover { p } else { Pick::Empty };
+        if let Some(r) = self.view.sel_rect(self.shapes, self.selected) {
+            self.draw_box(f, &r, if let Pick::Box(h) = hot { Some(h) } else { None });
+        }
+        if let Some(s) = self.lone()
+            && matches!(hot, Pick::Anchor(_) | Pick::Handle(..))
+        {
+            self.draw_anchors(f, s, Some(hot));
+        }
+        self.draw_marquee(f);
     }
 
     /// The pitch line under the pointer, its name in the gutter.
@@ -391,7 +491,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         let local = cursor.position().map(|p| Point::new(p.x - bounds.x, p.y - bounds.y));
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                state.shift = m.shift();
+                state.mods = Mods { shift: m.shift(), alt: m.alt(), cmd: m.command() };
                 state.zoom = m.command() || m.control();
                 None
             }
@@ -407,7 +507,8 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 let double = state.last_press.is_some_and(|(t, p)| now.duration_since(t) <= DOUBLE_CLICK && p.distance(at) <= 6.0);
                 state.last_press = if double { None } else { Some((now, at)) };
                 state.pressed = true;
-                Some(Action::publish(CanvasInput::Press { at, shift: state.shift, double }).and_capture())
+                state.grip = if let Hover::Grid(p) = self.hover_at(at, size) { p } else { Pick::Empty };
+                Some(Action::publish(CanvasInput::Press { at, mods: state.mods, double }).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
@@ -416,7 +517,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
                 state.at = local;
-                Some(Action::publish(CanvasInput::Drag { at: local? }).and_capture())
+                Some(Action::publish(CanvasInput::Drag { at: local?, mods: state.mods }).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
                 state.at = at;
@@ -452,7 +553,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         let shapes_key = hash_of(|h| {
             view_key(h);
             hash_shapes(self.shapes, h);
-            (self.selected, &self.muted).hash(h);
+            (self.selected, self.anchor, self.tool == CanvasTool::Select, &self.muted).hash(h);
         });
         let paper = self.caches.paper.draw(renderer, size, paper_key, |f| self.draw_paper(f, size));
         let mut under = Frame::new(renderer, size);
@@ -467,13 +568,32 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         if cursor.position_in(bounds).is_none() && !state.pressed {
             return mouse::Interaction::default();
         }
+        let grip = if state.pressed { state.grip } else if let Hover::Grid(p) = state.hover { p } else { Pick::Empty };
         match state.hover {
             Hover::Add | Hover::Remove | Hover::Ruler => mouse::Interaction::Pointer,
             Hover::Grid(_) if self.tool != CanvasTool::Select => mouse::Interaction::Crosshair,
-            Hover::Grid(Some(_)) if state.pressed => mouse::Interaction::Grabbing,
-            Hover::Grid(Some(_)) => mouse::Interaction::Grab,
+            Hover::Grid(_) => cursor_for(grip, state.pressed, state.mods),
+            _ if state.pressed => cursor_for(grip, true, state.mods),
             _ => mouse::Interaction::default(),
         }
+    }
+}
+
+/// The cursor for what the select tool would hold: resizing arrows on the box (pointing the way
+/// the handle pulls; a skew with cmd on an edge, a pointing hand on the rotate knob), the move
+/// cross on anchors and handles, a hand on shapes.
+fn cursor_for(grip: Pick, pressed: bool, mods: Mods) -> mouse::Interaction {
+    use mouse::Interaction as I;
+    match grip {
+        Pick::Box(BoxHandle::Rotate) => if pressed { I::Grabbing } else { I::Pointer },
+        Pick::Box(BoxHandle::Scale { x, y }) if x != 0 && y != 0 => if x == y { I::ResizingDiagonallyDown } else { I::ResizingDiagonallyUp },
+        // Cmd on an edge skews: the edge slides along itself.
+        Pick::Box(BoxHandle::Scale { x: 0, .. }) => if mods.cmd { I::ResizingHorizontally } else { I::ResizingVertically },
+        Pick::Box(BoxHandle::Scale { .. }) => if mods.cmd { I::ResizingVertically } else { I::ResizingHorizontally },
+        Pick::Anchor(_) | Pick::Handle(..) => I::Move,
+        Pick::Shape(_) if pressed => I::Grabbing,
+        Pick::Shape(_) => I::Grab,
+        Pick::Empty => I::default(),
     }
 }
 
