@@ -51,6 +51,10 @@ pub enum Icon {
     Rows,
     /// Back to the global setting (or the default): a small cross.
     Reset,
+    /// Drums: four pads.
+    Pads,
+    /// Audio: a short waveform of upright strokes.
+    Wave,
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +118,16 @@ fn shape(icon: Icon) -> (Path, bool) {
         Icon::Plus => {
             poly(b, &[(12.0, 5.0), (12.0, 19.0)]);
             poly(b, &[(5.0, 12.0), (19.0, 12.0)]);
+        }
+        Icon::Pads => {
+            for (x, y) in [(5.0, 5.0), (13.0, 5.0), (5.0, 13.0), (13.0, 13.0)] {
+                b.rounded_rectangle(p(x, y), Size::new(6.0, 6.0), 1.5.into());
+            }
+        }
+        Icon::Wave => {
+            for (x, h) in [(4.0, 3.0), (7.0, 8.0), (10.0, 13.0), (13.0, 6.0), (16.0, 10.0), (19.0, 4.0)] {
+                poly(b, &[(x, 12.0 - h / 2.0), (x, 12.0 + h / 2.0)]);
+            }
         }
         Icon::Reset => {
             poly(b, &[(7.0, 7.0), (17.0, 17.0)]);

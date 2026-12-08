@@ -18,6 +18,8 @@ use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vect
 pub enum Align {
     Start,
     End,
+    /// To the right of the trigger, bottom edges level (a menu from a corner button).
+    Beside,
 }
 
 /// Gap between trigger and panel, and the margin kept from the window's edges.
@@ -147,6 +149,11 @@ pub fn place(anchor: Rectangle, size: Size, window: Size, align: Align) -> Point
     let x = match align {
         Align::Start => anchor.x,
         Align::End => anchor.x + anchor.width - size.width,
+        Align::Beside => {
+            let x = anchor.x + anchor.width + GAP;
+            let y = (anchor.y + anchor.height - size.height).min(window.height - size.height - MARGIN);
+            return Point::new(x.clamp(MARGIN, (window.width - size.width - MARGIN).max(MARGIN)), y.max(MARGIN));
+        }
     };
     let below = anchor.y + anchor.height + GAP;
     let y = if below + size.height > window.height - MARGIN && anchor.y - GAP - size.height >= MARGIN { anchor.y - GAP - size.height } else { below };
@@ -155,7 +162,11 @@ pub fn place(anchor: Rectangle, size: Size, window: Size, align: Align) -> Point
 
 impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Panel<'_, '_, M> {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
-        let below = (bounds.height - (self.anchor.y + self.anchor.height + GAP) - MARGIN).max(self.anchor.y - GAP - MARGIN).max(80.0);
+        let below = if self.align == Align::Beside {
+            bounds.height - 2.0 * MARGIN
+        } else {
+            (bounds.height - (self.anchor.y + self.anchor.height + GAP) - MARGIN).max(self.anchor.y - GAP - MARGIN).max(80.0)
+        };
         let limits = layout::Limits::new(Size::ZERO, Size::new(bounds.width - 2.0 * MARGIN, below));
         let node = self.panel.as_widget_mut().layout(self.tree, renderer, &limits);
         let at = place(self.anchor, node.size(), bounds, self.align);

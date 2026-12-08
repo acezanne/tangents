@@ -157,8 +157,11 @@ pub enum Message {
     ToggleEditor,
     SetCanvasTool(CanvasTool),
     ToggleSnap,
-    /// Add an instrument (and make it active).
+    /// Add an instrument (and make it active). With [`Message::AddDrumTrack`] and
+    /// [`Message::AddAudio`], the choices of the rail's add menu.
     AddInstrument,
+    /// Add an empty audio track (on top), for a file to be dropped or chosen into.
+    AddAudio,
     /// Return: finishes a curve being placed.
     Enter,
     /// The canvas: duplicate the selected shapes; mirror them in time or in pitch.

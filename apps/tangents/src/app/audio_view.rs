@@ -25,6 +25,9 @@ fn msg(m: AudioMsg) -> Message {
 impl Tangents {
     /// "loop · 2 bars", "one-shot · 7.3 s".
     fn audio_what(&self, a: &AudioTrack) -> String {
+        if a.source.is_none() {
+            return "empty".into();
+        }
         match a.layout.mode {
             Mode::Loop => format!("loop · {}", audio::bars_text(a.layout.bars)),
             Mode::OneShot => {
@@ -42,7 +45,7 @@ impl Tangents {
     pub(super) fn audio_rows(&self, unit: f32) -> (Vec<Element<'_, Message>>, f32) {
         let mut out = Vec::new();
         let mut natural = 0.0;
-        for (i, a) in self.audio.iter().enumerate() {
+        for a in &self.audio {
             let t = a.track;
             let folded = self.view.folded_audio.contains(&t.0);
             natural += crate::model::drums::HEADER_H + audio_lane::height(folded);
@@ -54,7 +57,7 @@ impl Tangents {
                 what: self.audio_what(a),
                 missing: a.missing,
                 muted: self.studio.muted(t),
-                can_add: i == 0,
+                empty: a.source.is_none(),
             };
             out.push(self.headed(header.view(), unit));
             out.push(self.audio_lane(a, folded));
@@ -97,8 +100,15 @@ impl Tangents {
             caches: self.audio_caches.get(&t),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
-        let e: Element<'_, _> = canvas(lane).width(w).height(audio_lane::height(folded)).into();
-        e.map(move |i| msg(AudioMsg::Lane(t.0, i)))
+        let h = audio_lane::height(folded);
+        let e: Element<'_, _> = canvas(lane).width(w).height(h).into();
+        let e = e.map(move |i| msg(AudioMsg::Lane(t.0, i)));
+        if a.source.is_some() || folded {
+            return e;
+        }
+        // Empty (from the add menu): what it waits for, quietly in the lane.
+        let words = container(note("drop an audio file on the window, or choose one above")).center_x(w).center_y(h);
+        iced::widget::stack![e, words].into()
     }
 
     /// Under an audio track's name in the inspector: what it is and its file.
@@ -114,7 +124,7 @@ impl Tangents {
     /// The inspector's playback section: loop or one-shot; a loop's length in cycles, or a
     /// one-shot's pitch.
     pub(super) fn playback(&self, t: TrackId) -> Element<'_, Message> {
-        let Some(a) = self.audio_of(t) else { return space().into() };
+        let Some(a) = self.audio_of(t).filter(|a| a.source.is_some()) else { return space().into() };
         let id = t.0;
         let mode = a.layout.mode;
         let mut seg = Row::new().spacing(2).padding(2);

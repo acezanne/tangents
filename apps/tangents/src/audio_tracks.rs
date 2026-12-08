@@ -176,11 +176,28 @@ impl Studio {
     /// Audio decoded off the UI thread for this file can be handed over first
     /// (`Engine::offer_import`). Returns the track.
     pub fn import_audio(&mut self, key: &str, path: &str) -> Res<TrackId> {
-        let v = self.merged(key, "file.import_audio", &json!({"path": path, "at": 0}))?;
+        self.import_audio_into(key, path, None)
+    }
+
+    /// [`Studio::import_audio`] into audio track `into` if given (an empty one, from the add
+    /// menu: it takes the file's name), else a new track.
+    pub fn import_audio_into(&mut self, key: &str, path: &str, into: Option<TrackId>) -> Res<TrackId> {
+        let mut p = json!({"path": path, "at": 0});
+        if let Some(t) = into {
+            if self.audio_track(t).is_none_or(|a| a.source.is_some()) {
+                return Err("that audio track has a file already".into());
+            }
+            p["track"] = json!(t.0);
+        }
+        let v = self.merged(key, "file.import_audio", &p)?;
         let first = v["imported"].get(0).cloned().unwrap_or(Value::Null);
         let t = TrackId(first["track"].as_u64().ok_or("file.import_audio placed no track")?);
         let frames = first["frames"].as_f64().unwrap_or(0.0);
         let seconds = frames / f64::from(self.engine.session().sample_rate.hz().max(1));
+        if into.is_some() {
+            let stem = std::path::Path::new(path).file_stem().and_then(std::ffi::OsStr::to_str).unwrap_or("audio").to_string();
+            self.merged(key, "track.rename", &json!({"track": t.0, "name": stem}))?;
+        }
         // A new track listens to nothing (a dropped file is not an input to monitor).
         self.merged(key, "mix.input_monitor", &json!({"tracks": [t.0], "value": false}))?;
         let layout = match audio::loop_bars(seconds, self.bar_seconds()) {
@@ -218,6 +235,19 @@ impl Studio {
                 }
             }
         })
+    }
+
+    /// A new audio track without a file (on top), to drop or choose one into, or record into.
+    pub fn add_audio_track(&mut self, key: &str) -> Res<TrackId> {
+        let v = self.merged(key, "track.new", &json!({"kind": "audio", "format": "stereo", "name": "audio"}))?;
+        let t = TrackId(v["tracks"][0].as_u64().ok_or("track.new returned no track")?);
+        self.merged(key, "mix.input_monitor", &json!({"tracks": [t.0], "value": false}))?;
+        Ok(t)
+    }
+
+    /// The newest audio track without a file, if any: where a dropped file goes.
+    pub fn empty_audio_track(&self) -> Option<TrackId> {
+        self.audio_tracks().into_iter().find(|a| a.source.is_none()).map(|a| a.track)
     }
 
     pub fn remove_audio_track(&mut self, key: &str, t: TrackId) -> Res<()> {

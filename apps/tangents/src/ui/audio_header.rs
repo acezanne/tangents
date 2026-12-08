@@ -1,6 +1,7 @@
 //! An audio track's header: fold chevron, colour dot and name (the file's), what it is ("loop ·
-//! 2 bars", "one-shot"), "file missing" when its audio is not there, then mute and remove. The
-//! top one also has "+ audio" (the file dialog; files can also be dropped on the window).
+//! 2 bars", "one-shot"), "file missing" when its audio is not there, then mute and remove. An
+//! empty one (from the add menu) has "choose" (the file dialog; a file dropped on the window
+//! goes into it too).
 
 use crate::app::Message;
 use crate::app::audio::AudioMsg;
@@ -20,8 +21,8 @@ pub struct Header {
     pub what: String,
     pub missing: bool,
     pub muted: bool,
-    /// The top header: "+ audio" shows here.
-    pub can_add: bool,
+    /// It has no file yet: "choose" shows.
+    pub empty: bool,
 }
 
 fn msg(m: AudioMsg) -> Message {
@@ -33,13 +34,13 @@ pub fn tip<'a>(e: Element<'a, Message>, s: &'static str) -> Element<'a, Message>
     tooltip(e, container(text(s).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Top).gap(4).into()
 }
 
-/// "+ audio": the file dialog.
-pub fn add_button<'a>() -> Element<'a, Message> {
-    let b = button(row![icon(Icon::Plus, 11.0, theme::TEXT_DIM), text("audio").size(theme::CAPTION)].spacing(4).align_y(Alignment::Center))
+/// "choose": the file dialog, into empty track `t`.
+fn choose_button<'a>(t: u64) -> Element<'a, Message> {
+    let b = button(row![icon(Icon::Folder, 11.0, theme::TEXT_DIM), text("choose").size(theme::CAPTION)].spacing(4).align_y(Alignment::Center))
         .padding([2, 8])
         .style(theme::pill)
-        .on_press(msg(AudioMsg::Open));
-    tip(b.into(), "add audio files (or drop them on the window)")
+        .on_press(msg(AudioMsg::Open(t)));
+    tip(b.into(), "choose an audio file for this track (or drop one on the window)")
 }
 
 impl Header {
@@ -64,11 +65,11 @@ impl Header {
             );
         }
         r = r.push(space().width(Length::Fill));
+        if self.empty {
+            r = r.push(choose_button(t));
+        }
         r = r.push(menu::icon_button(if self.muted { Icon::SpeakerOff } else { Icon::Speaker }, 14.0, Some(msg(AudioMsg::Mute(t))), self.muted));
         r = r.push(tip(menu::icon_button(Icon::Trash, 13.0, Some(msg(AudioMsg::Remove(t))), false), "remove this audio track (undo brings it back)"));
-        if self.can_add {
-            r = r.push(add_button());
-        }
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
         iced::widget::column![line, container(r).padding([0, 8]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
     }

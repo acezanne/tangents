@@ -755,6 +755,34 @@ fn smoke_stretch() -> Res<String> {
     r
 }
 
+/// The add menu's audio choice: an empty audio track, which saves and reopens empty, then takes
+/// a file (one undo step) without a new track.
+fn smoke_add() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-add-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut s = Studio::new()?;
+        let rate = s.engine.session().sample_rate.hz();
+        let t = s.action("add", |s, k| s.add_audio_track(k))?;
+        check("an empty audio track", s.audio_track(t).is_some_and(|a| a.source.is_none()) && s.empty_audio_track() == Some(t))?;
+        let path = dir.join("session.scraft");
+        s.save(&path)?;
+        let mut back = Studio::open(&path)?;
+        check("it reopens, still empty", back.audio_track(t).is_some_and(|a| a.source.is_none()))?;
+        let wav = dir.join("field.wav");
+        fixtures::write_wav(&wav, &fixtures::field(2.5, rate), rate)?;
+        let n = back.engine.session().tracks.len();
+        let got = back.action("fill", |s, k| s.import_audio_into(k, &wav.to_string_lossy(), Some(t)))?;
+        check("a file goes into it, no new track", got == t && back.engine.session().tracks.len() == n && back.audio_track(t).is_some_and(|a| a.source.is_some()))?;
+        back.undo()?;
+        check("one undo empties it again", back.audio_track(t).is_some_and(|a| a.source.is_none()))?;
+        Ok("add: an empty audio track saves, reopens, takes a file and undoes".into())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
 /// The median rising-zero-crossing period's frequency: the pitch within grains.
 fn pitch_of(x: &[f32], sr: f64) -> f64 {
     let ups: Vec<f64> = x.windows(2).enumerate().filter(|(_, w)| w[0] < 0.0 && w[1] >= 0.0).map(|(i, w)| i as f64 + f64::from(w[0] / (w[0] - w[1]))).collect();
@@ -837,6 +865,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_audio().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_keep().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_stretch().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_add().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

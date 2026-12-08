@@ -18,7 +18,7 @@ use crate::app::{Message, Part};
 use crate::model::drums::{DRUM_SAMPLER, ROWS};
 use crate::model::mix::{Channel, db_text, db_to_pos, pan_text, send_db, send_text};
 use crate::state::Popup;
-use crate::studio::{MAX_INSTRUMENTS, SYNTH};
+use crate::studio::SYNTH;
 use crate::ui::fader::{self, Fader};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::knob::KnobEvent;
@@ -137,15 +137,6 @@ impl Tangents {
         let mut strips = Row::new().spacing(0).align_y(Alignment::End);
         for i in 0..n {
             strips = strips.push(self.strip(Channel::Inst(i), quiet.get(i).copied().unwrap_or(false), w));
-        }
-        if n < MAX_INSTRUMENTS {
-            let add = button(container(icon(Icon::Plus, 11.0, theme::TEXT_FAINT)).center(Length::Fill))
-                .width(20)
-                .height(20)
-                .padding(0)
-                .style(theme::icon_button(false))
-                .on_press(Message::AddInstrument);
-            strips = strips.push(container(add).width(24).center_x(24));
         }
         strips = strips.push(container(container(space()).width(1).height(STRIP_FADER_H - 16.0).style(theme::hairline(theme::LINE))).padding([0, 4]).align_bottom(STRIP_FADER_H + 24.0));
         for ch in drums {

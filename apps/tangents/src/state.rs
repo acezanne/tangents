@@ -78,6 +78,8 @@ pub enum Popup {
     OvGrid,
     /// The inspected track's colour picker.
     Colour,
+    /// The add menu of the "+" at the bottom of the rail: instrument, drums, audio.
+    Add,
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.

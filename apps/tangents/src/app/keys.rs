@@ -1,7 +1,7 @@
 //! Keyboard shortcuts. Only key presses no widget took reach here (a focused text field keeps its
 //! typing). Letters are matched by their Latin key, so cmd z works on other layouts too.
 //!
-//! space play/pause · cmd z undo · shift cmd z / ctrl y redo · d draw · v select · cmd a select
+//! space play/pause · a the add menu (instrument, drums, audio) · cmd z undo · shift cmd z / ctrl y redo · d draw · v select · cmd a select
 //! all · delete/backspace delete · escape close/clear · ←/→ move by a grid step (shift: a beat) ·
 //! ↑/↓ a semitone (shift: an octave) · cmd +/− zoom · 1…9, 0 mute or unmute drum rows 1…10
 //! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt).
@@ -68,6 +68,9 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
             if c == 's' {
                 return Some(Message::ToggleSnap);
             }
+            if c == 'a' && !shift {
+                return Some(Message::Toggle(crate::state::Popup::Add));
+            }
             if let Some(t) = TOOLS.iter().find(|t| t.2 == c) {
                 return Some(Message::SetTool(t.0));
             }
@@ -130,6 +133,8 @@ mod tests {
         assert!(matches!(ch("y", Code::KeyY, Modifiers::CTRL), Some(Message::Redo)));
         assert!(matches!(ch("я", Code::KeyZ, Modifiers::COMMAND), Some(Message::Undo)), "Cyrillic layout, physical Z");
         assert!(ch("z", Code::KeyZ, Modifiers::empty()).is_none());
+        assert!(matches!(ch("a", Code::KeyA, Modifiers::empty()), Some(Message::Toggle(crate::state::Popup::Add))), "a: the add menu");
+        assert!(matches!(ch("a", Code::KeyA, Modifiers::COMMAND), Some(Message::SelectAll)));
         assert!(matches!(ch("d", Code::KeyD, Modifiers::empty()), Some(Message::SetTool(Tool::Draw))));
         assert!(matches!(ch("v", Code::KeyV, Modifiers::empty()), Some(Message::SetTool(Tool::Select))));
         assert!(matches!(ch("a", Code::KeyA, Modifiers::COMMAND), Some(Message::SelectAll)));

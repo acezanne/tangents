@@ -21,12 +21,8 @@ pub struct Header<'a> {
     pub collapsed: bool,
     /// Showing only the used rows.
     pub hide_unused: bool,
-    /// An added track (the default one cannot go), and whether "+" shows here (the top header,
-    /// with room for another track).
+    /// An added track (the default one cannot go). Tracks are added from the rail's "+".
     pub removable: bool,
-    pub can_add: bool,
-    /// "+ audio" shows here (the top header when there are no audio tracks).
-    pub add_audio: bool,
     pub popup: Option<Popup>,
     pub instrument: String,
     /// The kit choices of a built-in kit instrument (labels, current), if it has a `kit`.
@@ -106,12 +102,6 @@ impl<'a> Header<'a> {
         ));
         if self.removable {
             r = r.push(tip(menu::icon_button(Icon::Trash, 13.0, Some(Message::RemoveDrumTrack), false), "remove this drum track (undo brings it back)"));
-        }
-        if self.can_add {
-            r = r.push(tip(menu::icon_button(Icon::Plus, 13.0, Some(Message::AddDrumTrack), false), "add a drum track"));
-        }
-        if self.add_audio {
-            r = r.push(crate::ui::audio_header::add_button());
         }
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
         iced::widget::column![line, container(r).padding([0, 8]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()

@@ -51,7 +51,14 @@ impl Tangents {
             Message::ToggleEditor => self.set_editor(if self.view.editor == Editor::Canvas { Editor::Roll } else { Editor::Canvas }),
             Message::SetCanvasTool(t) => self.set_canvas_tool(t),
             Message::ToggleSnap => self.view.snap = !self.view.snap,
-            Message::AddInstrument => self.add_instrument(),
+            Message::AddInstrument => {
+                self.view.popup = None;
+                self.add_instrument();
+            }
+            Message::AddAudio => {
+                self.view.popup = None;
+                self.add_audio_track();
+            }
             Message::SetTool(t) if self.view.editor == Editor::Canvas => {
                 self.view.tool = t;
                 self.set_canvas_tool(if t == Tool::Draw { CanvasTool::Brush } else { CanvasTool::Select });
@@ -172,7 +179,10 @@ impl Tangents {
                 self.studio.toggle_row_mute_of(base, row);
                 self.projects.note_row_mutes(&self.studio);
             }
-            Message::AddDrumTrack => self.add_drum_track(),
+            Message::AddDrumTrack => {
+                self.view.popup = None;
+                self.add_drum_track();
+            }
             Message::RemoveDrumTrack => self.remove_drum_track(),
             Message::ToggleHideUnused => {
                 let t = self.studio.drums;

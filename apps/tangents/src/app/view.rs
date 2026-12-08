@@ -65,7 +65,9 @@ impl Tangents {
         // corner (in the space under the rail).
         let levels: &[f32] = if self.spectrum.on { self.spectrum.analyzer.levels() } else { &[] };
         let switch = menu::icon_button(Icon::Spectrum, 15.0, Some(Message::ToggleSpectrum), self.spectrum.on);
-        let corner = container(switch).align_left(Length::Fill).align_bottom(Length::Fill).padding(Padding { left: theme::OUTER + 6.0, bottom: theme::OUTER, ..Padding::ZERO });
+        // Over it, the one way to add anything: "+" and its menu.
+        let corner = column![self.add_button(), switch].spacing(10).align_x(Alignment::Center).width(theme::RAIL_BUTTON);
+        let corner = container(corner).align_left(Length::Fill).align_bottom(Length::Fill).padding(Padding { left: theme::OUTER + 6.0, bottom: theme::OUTER, ..Padding::ZERO });
         let mut layers = stack![Backdrop, crate::ui::spectrum::trace(levels), strip, content, corner];
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
@@ -157,6 +159,51 @@ impl Tangents {
         }
         // A pill at the top, level with the editor sheet.
         container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
+    }
+
+    /// The rail's "+": the only filled accent control there, small; its menu opens beside it.
+    fn add_button(&self) -> Element<'_, Message> {
+        let open = self.view.popup == Some(Popup::Add);
+        let b = button(container(icon(Icon::Plus, 14.0, theme::TEXT)).center(Length::Fill))
+            .width(24)
+            .height(24)
+            .padding(0)
+            .style(move |_, status| {
+                let hot = open || matches!(status, iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed);
+                iced::widget::button::Style {
+                    background: Some(iced::Background::Color(theme::fade(theme::ACCENT, if hot { 0.95 } else { 0.72 }))),
+                    border: iced::Border { radius: 12.0.into(), ..iced::Border::default() },
+                    ..iced::widget::button::Style::default()
+                }
+            })
+            .on_press(Message::Toggle(Popup::Add));
+        let tip = container(text("add  a").size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+        let b: Element<'_, Message> = if open { b.into() } else { iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Right).gap(theme::GAP).into() };
+        crate::ui::popover::anchored(b, open.then(|| self.add_menu()), crate::ui::popover::Align::Beside, Message::Dismiss).into()
+    }
+
+    /// The add menu: instrument, drums, audio, each with its glyph; one at its limit is dimmed
+    /// and says why.
+    fn add_menu(&self) -> Element<'_, Message> {
+        let instruments = self.studio.instruments().len();
+        let drums = self.studio.drum_tracks().len();
+        let rows = [
+            (Icon::Keys, "instrument", Message::AddInstrument, (instruments >= crate::studio::MAX_INSTRUMENTS).then(|| format!("{} at most", crate::studio::MAX_INSTRUMENTS))),
+            (Icon::Pads, "drums", Message::AddDrumTrack, (drums >= crate::drum_tracks::MAX_DRUM_TRACKS).then(|| format!("{} at most", crate::drum_tracks::MAX_DRUM_TRACKS))),
+            (Icon::Wave, "audio", Message::AddAudio, None),
+        ];
+        let mut col = Column::new().spacing(1).width(Length::Fill);
+        for (glyph, label, on, full) in rows {
+            let at_limit = full.is_some();
+            let ink = if full.is_some() { theme::TEXT_FAINT } else { theme::TEXT };
+            let mut line = row![icon(glyph, 14.0, if full.is_some() { theme::TEXT_FAINT } else { theme::TEXT_DIM }), text(label).size(TEXT_SM).color(ink)].spacing(10).align_y(Alignment::Center);
+            if let Some(why) = full {
+                line = line.push(space().width(Length::Fill)).push(text(why).size(theme::CAPTION).color(theme::TEXT_FAINT));
+            }
+            let b = button(line).padding([5, 10]).width(Length::Fill).style(theme::menu_item(false));
+            col = col.push(if at_limit { b } else { b.on_press(on) });
+        }
+        menu::panel(container(column![caption("add"), col].spacing(4)).width(168))
     }
 
     /// A section header over the gutter and grid, then the tail's empty room. When the grid is
@@ -348,15 +395,14 @@ impl Tangents {
     /// the area scrolls.
     fn drum_area(&self, unit: f32, room: f32) -> Element<'_, Message> {
         let tracks = self.studio.drum_tracks();
-        let can_add = tracks.len() < crate::drum_tracks::MAX_DRUM_TRACKS;
         let (audio, mut natural) = self.audio_rows(unit);
         let mut col = Column::with_children(audio);
-        for (i, d) in tracks.iter().enumerate() {
+        for d in &tracks {
             let t = d.track;
             let folded = self.view.folded_drums.contains(&t.0);
             let rows = self.drum_rows(t);
             natural += crate::model::drums::HEADER_H + drum_ui::height(folded, rows.len());
-            let head = self.headed(self.drum_header(t, i == 0 && can_add, i == 0 && self.audio.is_empty()), unit);
+            let head = self.headed(self.drum_header(t), unit);
             col = col.push(head.map(move |m| Message::OnDrums(t.0, Box::new(m))));
             col = col.push(self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
         }
@@ -368,7 +414,7 @@ impl Tangents {
         scrollable(col).style(theme::scroller).height(room).into()
     }
 
-    fn drum_header(&self, t: TrackId, can_add: bool, add_audio: bool) -> Element<'_, Message> {
+    fn drum_header(&self, t: TrackId) -> Element<'_, Message> {
         let id = self.studio.instrument(t);
         let builtin = id.as_deref().is_none_or(|i| soundcraft_dsp::plugin_info(i).is_some());
         // A kit switcher when the instrument has a choice parameter called `kit`; its labels
@@ -388,8 +434,6 @@ impl Tangents {
             collapsed: self.view.folded_drums.contains(&t.0),
             hide_unused: self.projects.hides_unused(t),
             removable: t != self.studio.base_drums,
-            can_add,
-            add_audio,
             popup: self.view.popup.filter(|_| mine),
             instrument: self.instrument_name(id.as_deref()),
             kit,

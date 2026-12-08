@@ -46,11 +46,13 @@ pub enum AudioMsg {
     /// A file is over the window (or none any more).
     Hover(bool),
     Dropped(PathBuf),
-    /// "+ audio": the file dialog, and what it gave.
-    Open,
-    Picked(Vec<PathBuf>),
-    /// A file decoded on a worker (or why not).
-    Decoded(PathBuf, Result<Parcel, String>),
+    /// An empty audio track's "choose": the file dialog, and what it gave (the first file goes
+    /// into that track, any others onto tracks of their own).
+    Open(u64),
+    Picked(u64, Vec<PathBuf>),
+    /// A file decoded on a worker (or why not), for track `Some(t)` if it is still empty, else
+    /// for the newest empty audio track, else a new one.
+    Decoded(PathBuf, Option<u64>, Result<Parcel, String>),
     Fold(u64),
     Mute(u64),
     Remove(u64),
@@ -87,17 +89,17 @@ impl Tangents {
             AudioMsg::Hover(on) => self.drop_hover = on,
             AudioMsg::Dropped(path) => {
                 self.drop_hover = false;
-                return self.decode(path);
+                return self.decode(path, None);
             }
-            AudioMsg::Open => {
-                let dialog = rfd::AsyncFileDialog::new().set_title("add audio").add_filter("audio", EXTENSIONS);
-                return Task::perform(dialog.pick_files(), |files| {
-                    Message::Audio(AudioMsg::Picked(files.unwrap_or_default().iter().map(|f| f.path().to_path_buf()).collect()))
+            AudioMsg::Open(t) => {
+                let dialog = rfd::AsyncFileDialog::new().set_title("choose audio").add_filter("audio", EXTENSIONS);
+                return Task::perform(dialog.pick_files(), move |files| {
+                    Message::Audio(AudioMsg::Picked(t, files.unwrap_or_default().iter().map(|f| f.path().to_path_buf()).collect()))
                 });
             }
-            AudioMsg::Picked(paths) => return Task::batch(paths.into_iter().map(|p| self.decode(p))),
-            AudioMsg::Decoded(path, got) => match got {
-                Ok(parcel) => self.place(&path, parcel.take()),
+            AudioMsg::Picked(t, paths) => return Task::batch(paths.into_iter().enumerate().map(|(i, p)| self.decode(p, (i == 0).then_some(t)))),
+            AudioMsg::Decoded(path, into, got) => match got {
+                Ok(parcel) => self.place(&path, parcel.take(), into.map(TrackId)),
                 Err(e) => self.report(Err(e)),
             },
             AudioMsg::Fold(t) => {
@@ -222,13 +224,24 @@ impl Tangents {
         self.studio.lay_out(key, t, layout)
     }
 
+    /// The add menu's "audio": an empty audio track on top, inspected, waiting for a file.
+    pub(super) fn add_audio_track(&mut self) {
+        match self.studio.action("audio-add", |s, k| s.add_audio_track(k)) {
+            Ok(t) => {
+                self.sync();
+                self.set_tab(Channel::Audio(t.0));
+            }
+            Err(e) => self.report(Err(e)),
+        }
+    }
+
     fn change_audio(&mut self, what: &str, t: u64, f: impl FnOnce(&mut Layout)) {
         let r = self.studio.action(what, |s, k| s.change_audio(k, TrackId(t), f));
         self.report(r);
     }
 
     /// Decodes the file at `path` on a worker for the session's rate; then it is placed.
-    fn decode(&self, path: PathBuf) -> Task<Message> {
+    fn decode(&self, path: PathBuf, into: Option<u64>) -> Task<Message> {
         let rate = self.studio.engine.session().sample_rate.hz();
         let p = path.clone();
         Task::perform(
@@ -236,17 +249,20 @@ impl Tangents {
                 let Some(s) = p.to_str() else { return Err(format!("{}: the file's name is not text", p.display())) };
                 soundcraft_engine::io::decode_import(s, rate).map(|d| Parcel(Arc::new(Mutex::new(Some(d))))).map_err(|e| format!("couldn't read {}: {e}", short(&p)))
             },
-            move |r| Message::Audio(AudioMsg::Decoded(path.clone(), r)),
+            move |r| Message::Audio(AudioMsg::Decoded(path.clone(), into, r)),
         )
     }
 
-    /// Places decoded audio as a new audio track (on top), and inspects it.
-    fn place(&mut self, path: &std::path::Path, decoded: Option<DecodedImport>) {
+    /// Places decoded audio on audio track `into` if it is still empty, else on the newest empty
+    /// audio track, else on a new one (on top); and inspects it.
+    pub(super) fn place(&mut self, path: &std::path::Path, decoded: Option<DecodedImport>, into: Option<TrackId>) {
         let Some(s) = path.to_str() else { return };
         if let Some(d) = decoded {
             self.studio.engine.offer_import(d);
         }
-        let r = self.studio.action("audio", |st, k| st.import_audio(k, s));
+        let empty = |t: TrackId| self.audio_of(t).is_some_and(|a| a.source.is_none());
+        let into = into.filter(|t| empty(*t)).or_else(|| self.studio.empty_audio_track());
+        let r = self.studio.action("audio", |st, k| st.import_audio_into(k, s, into));
         self.studio.engine.drop_offered_imports();
         match r {
             Ok(t) => {
@@ -385,8 +401,53 @@ mod tests {
     fn add(app: &mut Tangents, seconds: f64) -> TrackId {
         let rate = app.studio.engine.session().sample_rate.hz();
         let path = crate::audio_tracks::tests::wav("x.wav", seconds, rate);
-        app.place(&path, None);
+        app.place(&path, None, None);
         app.audio.first().map(|a| a.track).unwrap_or(TrackId(0))
+    }
+
+    #[test]
+    fn the_add_menu_adds_each_kind_and_an_empty_audio_track_takes_a_dropped_or_chosen_file() {
+        use crate::state::Popup;
+        let mut a = app();
+        let names = |a: &Tangents| a.studio.engine.session().tracks.len();
+        let _ = a.update(Message::Toggle(Popup::Add));
+        assert_eq!(a.view.popup, Some(Popup::Add));
+        let n = names(&a);
+        let _ = a.update(Message::AddInstrument);
+        assert_eq!((a.view.popup, a.studio.instruments().len(), names(&a)), (None, 2, n + 1), "instrument: added, the menu closes");
+        let _ = a.update(Message::Toggle(Popup::Add));
+        let _ = a.update(Message::AddDrumTrack);
+        assert_eq!((a.view.popup, a.studio.drum_tracks().len()), (None, 2));
+        let _ = a.update(Message::Toggle(Popup::Add));
+        let _ = a.update(Message::AddAudio);
+        assert_eq!(a.view.popup, None);
+        let t = a.audio.first().map(|x| x.track).unwrap();
+        let empty = a.audio_of(t).unwrap();
+        assert!(empty.source.is_none() && empty.clips.is_empty(), "an empty audio track");
+        assert_eq!(a.view.tab, Channel::Audio(t.0), "inspected");
+        assert_eq!(a.studio.empty_audio_track(), Some(t));
+        // A dropped file goes into it (no new track), named after the file.
+        let rate = a.studio.engine.session().sample_rate.hz();
+        let path = crate::audio_tracks::tests::wav("take.wav", 3.3, rate);
+        let before = names(&a);
+        a.place(&path, None, None);
+        assert_eq!(names(&a), before, "no new track");
+        let filled = a.audio_of(t).unwrap();
+        assert!(filled.source.is_some() && filled.layout.mode == Mode::OneShot);
+        assert_eq!(a.studio.engine.session().track(t).unwrap().name, "take");
+        // A second drop, with no empty track left: a track of its own.
+        a.place(&path, None, None);
+        assert_eq!(names(&a), before + 1);
+        // Undo: the second goes, then the file leaves the empty track (still there, empty).
+        let _ = a.update(Message::Undo);
+        let _ = a.update(Message::Undo);
+        assert!(a.audio_of(t).is_some_and(|x| x.source.is_none()), "empty again");
+        // "choose" in its header: the chosen file goes into that track, even with another empty one newer.
+        let _ = a.update(Message::AddAudio);
+        let newer = a.audio.first().map(|x| x.track).unwrap();
+        assert_ne!(newer, t);
+        a.place(&path, None, Some(t));
+        assert!(a.audio_of(t).is_some_and(|x| x.source.is_some()) && a.audio_of(newer).is_some_and(|x| x.source.is_none()));
     }
 
     #[test]
