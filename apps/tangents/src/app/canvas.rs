@@ -33,7 +33,7 @@ use crate::model::shapes::{self, Anchor, Pt, Shape};
 use crate::model::transform::Mods;
 use crate::model::viewport::GUTTER;
 use crate::state::{CanvasTool, Editor, Focus};
-use crate::studio::{Res, VELOCITY, channel_for};
+use crate::studio::{Res, VELOCITY};
 use crate::ui::canvas::{CanvasInput, Caches, Sounding};
 use iced::Point;
 use soundcraft_time::TICKS_PER_QUARTER;
@@ -441,8 +441,11 @@ impl Tangents {
     /// Briefly plays the first note a shape renders to.
     pub(super) fn audition_shape(&mut self, shape: &Shape) {
         let notes = render_for(&self.studio, std::slice::from_ref(shape), self.view.grid, &self.projects.meta.tracks);
-        if let Some(n) = notes.first() {
-            self.audition.play(channel_for(shape.inst), n.key.pitch, VELOCITY, super::audition::LENGTH);
+        if let Some(n) = notes.first()
+            && let Some(inst) = self.studio.instruments().get(shape.inst)
+        {
+            let ch = self.studio.audition_channel(inst.track);
+            self.audition.play(ch, n.key.pitch, VELOCITY, super::audition::LENGTH);
         }
     }
 

@@ -230,6 +230,8 @@ impl Studio {
                 return Err("that audio track has a file already".into());
             }
             p["track"] = json!(t.0);
+        } else {
+            self.room_for_a_track()?;
         }
         let v = self.merged(key, "file.import_audio", &p)?;
         let first = v["imported"].get(0).cloned().unwrap_or(Value::Null);
@@ -281,6 +283,7 @@ impl Studio {
 
     /// A new audio track without a file (on top), to drop or choose one into, or record into.
     pub fn add_audio_track(&mut self, key: &str) -> Res<TrackId> {
+        self.room_for_a_track()?;
         let v = self.merged(key, "track.new", &json!({"kind": "audio", "format": "stereo", "name": "audio"}))?;
         let t = TrackId(v["tracks"][0].as_u64().ok_or("track.new returned no track")?);
         self.merged(key, "mix.input_monitor", &json!({"tracks": [t.0], "value": false}))?;

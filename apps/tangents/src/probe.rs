@@ -2,7 +2,7 @@
 //! device): checks that the document edits and the sound work end to end.
 
 use crate::model::notes::NoteKey;
-use crate::studio::{DRUM_CHANNEL, Res, SYNTH_CHANNEL, Studio};
+use crate::studio::{Res, Studio};
 use soundcraft_engine::model::TrackId;
 use soundcraft_playback::{MeterSnapshot, Player};
 use std::process::ExitCode;
@@ -843,6 +843,56 @@ fn smoke_record() -> Res<String> {
     r
 }
 
+/// Sixteen tracks of all kinds: each reached by an audition of its own, the seventeenth
+/// refused (every kind), saved, reopened and bounced; the hits of the last drum track sound.
+fn smoke_sixteen() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    use crate::studio::MAX_TRACKS;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-sixteen-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut s = Studio::new()?;
+        let rate = s.engine.session().sample_rate.hz();
+        let wav = dir.join("loop.wav");
+        fixtures::write_wav(&wav, &fixtures::field(s.bar_seconds(), rate), rate)?;
+        let mut k = 0;
+        while s.track_count() < MAX_TRACKS {
+            match k % 3 {
+                0 => s.action("i", |s, key| s.add_instrument(key).map(drop))?,
+                1 => s.action("d", |s, key| s.add_drum_track(key, "drum_synth").map(drop))?,
+                _ => s.action("a", |s, key| s.import_audio(key, &wav.to_string_lossy()).map(drop))?,
+            }
+            k += 1;
+        }
+        s.monitor_all();
+        let last = s.drum_tracks().first().map(|d| d.track).ok_or("no drum track")?;
+        s.focus_drums(last);
+        s.action("hit", |s, key| s.set_drum_hit(key, 0, 0, 240, true).map(drop))?;
+        let (i, d, a) = (s.instruments().len(), s.drum_tracks().len(), s.audio_tracks().len());
+        check("sixteen tracks of three kinds", i + d + a == MAX_TRACKS && i > 2 && d > 2 && a > 2)?;
+        let mut tracks: Vec<_> = s.instruments().iter().map(|x| x.track).collect();
+        tracks.extend(s.drum_tracks().iter().map(|x| x.track));
+        let chans: std::collections::BTreeSet<u8> = tracks.iter().map(|t| s.audition_channel(*t)).collect();
+        check("every instrument and drum track has an audition channel of its own", chans.len() == tracks.len())?;
+        let refused = [
+            s.action("i", |s, key| s.add_instrument(key).map(drop)).is_err(),
+            s.action("d", |s, key| s.add_drum_track(key, "drum_synth").map(drop)).is_err(),
+            s.action("a", |s, key| s.add_audio_track(key).map(drop)).is_err(),
+            s.action("a", |s, key| s.import_audio(key, &wav.to_string_lossy()).map(drop)).is_err(),
+        ];
+        check("the seventeenth is refused, of every kind", refused.iter().all(|r| *r) && s.track_count() == MAX_TRACKS)?;
+        let session = dir.join("session.scraft");
+        s.save(&session)?;
+        let mut back = Studio::open(&session)?;
+        check("it reopens with sixteen", back.track_count() == MAX_TRACKS && back.drum_tracks().len() == d && back.instruments().len() == i)?;
+        let peak = back.bounce(&dir.join("b.wav"))?;
+        check(&format!("it bounces ({peak:.1} dBFS)"), peak.is_finite() && peak > -60.0)?;
+        Ok(format!("sixteen: {i} instruments, {d} drum tracks, {a} audio, each auditioned on its own, the 17th refused, reopened, bounced ({peak:.1} dBFS)"))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
 /// The median rising-zero-crossing period's frequency: the pitch within grains.
 fn pitch_of(x: &[f32], sr: f64) -> f64 {
     let ups: Vec<f64> = x.windows(2).enumerate().filter(|(_, w)| w[0] < 0.0 && w[1] >= 0.0).map(|(i, w)| i as f64 + f64::from(w[0] / (w[0] - w[1]))).collect();
@@ -927,6 +977,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_stretch().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_add().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_record().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_sixteen().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
@@ -978,21 +1029,24 @@ fn play(player: &Player, studio: &Studio, label: &str) -> (f32, f32) {
 /// snare, each on its own channel.
 fn audition(player: &Player, studio: &Studio) -> (f32, f32) {
     // As the app's auditions do (see `app::audition`): one stand-in input port.
-    let inputs = soundcraft_playback::midi::MidiInputs::with_port_names(Vec::new(), vec!["tangents probe".into()]);
+    let port_name = crate::studio::AUDITION_PORT;
+    let inputs = soundcraft_playback::midi::MidiInputs::with_port_names(Vec::new(), vec![port_name.into()]);
     let feed = Arc::clone(inputs.feed());
-    let port = feed.ports().assign("tangents probe");
+    let port = feed.ports().assign(port_name);
     player.set_midi(Arc::clone(&feed));
+    player.set_live_targets(studio.live_targets());
+    let (synth_ch, drum_ch) = (studio.audition_channel(studio.synth), studio.audition_channel(studio.drums));
     player.update_session(studio.engine.session_arc());
     std::thread::sleep(Duration::from_millis(100));
-    feed.receive(port, &[0x90 | (SYNTH_CHANNEL - 1), 60, 100]);
+    feed.receive(port, &[0x90 | (synth_ch - 1), 60, 100]);
     let (synth, _, _) = listen(player, studio, 400);
-    feed.receive(port, &[0x80 | (SYNTH_CHANNEL - 1), 60, 0]);
+    feed.receive(port, &[0x80 | (synth_ch - 1), 60, 0]);
     std::thread::sleep(Duration::from_millis(400));
     let _ = listen(player, studio, 100);
     let snare = studio.drum_map().note(1);
-    feed.receive(port, &[0x90 | (DRUM_CHANNEL - 1), snare, 100]);
+    feed.receive(port, &[0x90 | (drum_ch - 1), snare, 100]);
     let (synth_during_drum, drums, _) = listen(player, studio, 400);
-    feed.receive(port, &[0x80 | (DRUM_CHANNEL - 1), snare, 0]);
+    feed.receive(port, &[0x80 | (drum_ch - 1), snare, 0]);
     println!(
         "probe audition (stopped, live MIDI): synth note -> synth peak {synth:.4}; snare -> drum peak {drums:.4}, synth peak meanwhile {synth_during_drum:.4}"
     );

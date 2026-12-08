@@ -274,6 +274,7 @@ impl AudioState {
                 Cmd::Input(r) => self.input = Some(r),
                 Cmd::NoteMutes(m) => self.mix.note_mutes = Some(m),
                 Cmd::Swing(s) => self.mix.swing = Some(s),
+                Cmd::LiveTargets(t) => self.mix.live_targets = Some(t),
                 Cmd::FreeRun(f) => self.mix.free_run = Some(f),
                 Cmd::Grains(g) => self.mix.grains = Some(g),
                 Cmd::Midi(f) => {
@@ -318,6 +319,7 @@ impl AudioState {
                         let _ = self.garbage.send(old.drain_plugins());
                         self.mix.note_mutes = old.note_mutes.take();
                         self.mix.swing = old.swing.take();
+                        self.mix.live_targets = old.live_targets.take();
                         self.mix.free_run = old.free_run.take();
                         self.mix.grains = old.grains.take();
                         self.mix.midi_ports = self.midi.as_ref().map(|f| Arc::clone(f.ports()));

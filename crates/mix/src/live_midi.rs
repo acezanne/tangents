@@ -55,7 +55,8 @@
 //! what was lost. A key that is still down stays silent until it is played again.
 
 use soundcraft_dsp::Plugin;
-use soundcraft_model::{MidiInput, Track};
+use crate::live_targets::{Listen, LiveTargets};
+use soundcraft_model::Track;
 use std::sync::OnceLock;
 
 /// Most input ports one engine tells apart; later ones still reach tracks that listen to all.
@@ -183,7 +184,7 @@ fn bit_port(bit: u8) -> u8 {
 
 /// Whether `input` takes every pairing of the ports in `port_bits` ([`midi_port_bit`]) with the
 /// channels in `channel_bits` (bit `n` for channel `n`).
-fn all_accepted(port_bits: u64, channel_bits: u16, input: &MidiInput<'_>, ports: Option<&MidiPorts>) -> bool {
+fn all_accepted(port_bits: u64, channel_bits: u16, input: &Listen<'_>, ports: Option<&MidiPorts>) -> bool {
     (0..64u8).filter(|b| port_bits & (1u64 << b) != 0).all(|b| {
         let name = ports.and_then(|p| p.name(bit_port(b)));
         (0..16u8).filter(|c| channel_bits & (1u16 << c) != 0).all(|c| input.accepts(name, c))
@@ -205,7 +206,7 @@ impl Owner {
 
     /// Whether `input` takes every owner that may hold something in this place. A shared place
     /// does not know which of its ports played on which of its channels, so each pairing counts.
-    fn accepted(&self, input: &MidiInput<'_>, ports: Option<&MidiPorts>) -> bool {
+    fn accepted(&self, input: &Listen<'_>, ports: Option<&MidiPorts>) -> bool {
         all_accepted(self.ports, self.channels, input, ports)
     }
 
@@ -496,7 +497,7 @@ impl LiveNotes {
     /// what they hold ends now. Owners it still takes stay. The shared place goes when the input
     /// no longer takes any one of the owners in it. True when a controller one of them set was
     /// forgotten ([`Self::forget_controllers`]).
-    fn drop_unaccepted(&mut self, input: &MidiInput<'_>, ports: Option<&MidiPorts>, inst: &mut dyn Plugin) -> bool {
+    fn drop_unaccepted(&mut self, input: &Listen<'_>, ports: Option<&MidiPorts>, inst: &mut dyn Plugin) -> bool {
         if self.active() {
             self.drop_owners(inst, 0, |o| !o.accepted(input, ports));
         }
@@ -556,9 +557,15 @@ impl LiveNotes {
     /// Before the block's events are played: let go of what the ports in `lost` hold
     /// ([`Self::release_ports`]) and of the owners `t` no longer listens to. True when the
     /// instrument's controllers have to be set again, as one of those sources had set some.
+    #[cfg(test)]
     pub(crate) fn reconcile(&mut self, t: &Track, lost: u64, ports: Option<&MidiPorts>, inst: &mut dyn Plugin) -> bool {
+        self.reconcile_to(t, None, lost, ports, inst)
+    }
+
+    /// [`Self::reconcile`], with the app's own port addressed by `targets` ([`LiveTargets`]).
+    pub(crate) fn reconcile_to(&mut self, t: &Track, targets: Option<&LiveTargets>, lost: u64, ports: Option<&MidiPorts>, inst: &mut dyn Plugin) -> bool {
         let lost = self.release_ports(lost, inst);
-        let stale = self.drop_unaccepted(&MidiInput::of(&t.mixer.input), ports, inst) || lost;
+        let stale = self.drop_unaccepted(&Listen::of(t, targets), ports, inst) || lost;
         if stale {
             // The caller resets the instrument's controllers: no forgotten value is left on it,
             // but for the volume and the pan, which the reset does not touch (`kept_last` goes
@@ -651,8 +658,14 @@ impl LiveNotes {
     }
 
     /// Play the block's events that `t` listens to, after [`Self::reconcile`].
+    #[cfg(test)]
     pub(crate) fn play(&mut self, t: &Track, inst: &mut dyn Plugin, events: &[LiveMidi], ports: Option<&MidiPorts>, frames: usize) {
-        let input = MidiInput::of(&t.mixer.input);
+        self.play_to(t, None, inst, events, ports, frames);
+    }
+
+    /// [`Self::play`], with the app's own port addressed by `targets` ([`LiveTargets`]).
+    pub(crate) fn play_to(&mut self, t: &Track, targets: Option<&LiveTargets>, inst: &mut dyn Plugin, events: &[LiveMidi], ports: Option<&MidiPorts>, frames: usize) {
+        let input = Listen::of(t, targets);
         for e in events {
             let channel = e.channel();
             if !input.accepts(ports.and_then(|p| p.name(e.port)), channel) {
@@ -726,6 +739,7 @@ impl LiveNotes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soundcraft_model::MidiInput;
     use soundcraft_dsp::PluginInfo;
 
     /// An instrument that writes down the notes it is sent, `(on, pitch)`, and the other messages.

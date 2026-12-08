@@ -1,5 +1,6 @@
 //! Auditioning: a note drawn, moved or clicked on the keys sounds briefly. The notes go to the
-//! player as live MIDI (its `MidiFeed`), on the channel the track listens to; each one's note-off
+//! player as live MIDI (its `MidiFeed`), on the channel that reaches the track
+//! (`Studio::audition_channel`); each one's note-off
 //! is sent by the upkeep tick once its time is up. Both tracks monitor their input (see
 //! `Studio::new`), so this works stopped or playing.
 //!
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 /// How long an audition sounds.
 pub const LENGTH: Duration = Duration::from_millis(220);
 /// The stand-in input port auditions come from.
-pub const PORT_NAME: &str = "tangents audition";
+pub const PORT_NAME: &str = crate::studio::AUDITION_PORT;
 
 pub struct Audition {
     /// Keeps the stand-in port open.

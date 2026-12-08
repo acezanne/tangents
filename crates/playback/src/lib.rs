@@ -141,6 +141,9 @@ enum Cmd {
     NoteMutes(Arc<soundcraft_mix::NoteMutes>),
     /// Swing of clip notes (tangents fork, see `soundcraft_mix::Swing`).
     Swing(Arc<soundcraft_mix::Swing>),
+    /// Which track each channel of the app's own MIDI port reaches (tangents fork, see
+    /// `soundcraft_mix::LiveTargets`).
+    LiveTargets(Arc<soundcraft_mix::LiveTargets>),
     /// Audio tracks running free of loop wraps (tangents fork, see `soundcraft_mix::FreeRun`).
     FreeRun(Arc<soundcraft_mix::FreeRun>),
     /// Time-stretched audio tracks (tangents fork, see `soundcraft_mix::Grains`).
@@ -556,6 +559,13 @@ impl Player {
     /// [`Player::set_note_mutes`]: change it in place and the next block follows.
     pub fn set_swing(&self, swing: Arc<soundcraft_mix::Swing>) {
         let _ = self.tx.send(Cmd::Swing(swing));
+    }
+
+    /// tangents fork: the track each channel of the app's own MIDI port reaches (see
+    /// `soundcraft_mix::LiveTargets`), whatever the tracks' input routes say. Shared like
+    /// [`Player::set_note_mutes`].
+    pub fn set_live_targets(&self, targets: Arc<soundcraft_mix::LiveTargets>) {
+        let _ = self.tx.send(Cmd::LiveTargets(targets));
     }
 
     /// tangents fork: audio tracks whose clips play on through loop wraps (see

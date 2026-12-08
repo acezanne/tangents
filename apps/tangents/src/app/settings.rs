@@ -229,7 +229,10 @@ pub fn apply_swings(studio: &mut crate::studio::Studio, tracks: &settings::Track
         studio.set_track_swing(t, None);
     }
     for (id, s) in tracks {
-        if let (Ok(id), Some(a)) = (id.parse::<u64>(), s.swing) {
+        // Only tracks that are there: the settings keep those of removed tracks for an undo.
+        if let (Ok(id), Some(a)) = (id.parse::<u64>(), s.swing)
+            && studio.engine.session().track(TrackId(id)).is_some()
+        {
             studio.set_track_swing(TrackId(id), Some(a as f32));
         }
     }

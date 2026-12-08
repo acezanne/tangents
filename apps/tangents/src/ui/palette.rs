@@ -106,6 +106,26 @@ mod tests {
     }
 
     #[test]
+    fn sixteen_tracks_of_a_kind_each_have_their_own_default_colour_from_the_palette() {
+        for (kind, list) in [("instrument", &theme::INSTRUMENTS), ("drums", &theme::DRUMS)] {
+            let names: std::collections::BTreeSet<String> = list.iter().map(|c| hex(*c)).collect();
+            assert_eq!(names.len(), 16, "{kind}: no colour twice");
+            for c in list {
+                assert!(PALETTE.iter().any(|p| same(*p, *c)), "{kind}: {} is in the palette", hex(*c));
+            }
+        }
+        let names: std::collections::BTreeSet<String> = theme::AUDIO.iter().map(|c| hex(*c)).collect();
+        assert_eq!(names.len(), 16, "audio: no colour twice");
+        // Neighbours (the next track added) are told apart: not the same hue column and tint.
+        for list in [&theme::INSTRUMENTS, &theme::DRUMS, &theme::AUDIO] {
+            for w in list.windows(2) {
+                let d = (w[0].r - w[1].r).abs() + (w[0].g - w[1].g).abs() + (w[0].b - w[1].b).abs();
+                assert!(d > 0.15, "{} next to {}", hex(w[0]), hex(w[1]));
+            }
+        }
+    }
+
+    #[test]
     fn hex_round_trips_and_rejects_junk() {
         for c in PALETTE {
             assert_eq!(parse_hex(&hex(c)).map(hex), Some(hex(c)));

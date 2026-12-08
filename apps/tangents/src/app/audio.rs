@@ -401,15 +401,13 @@ impl Tangents {
         for t in self.free_told.iter().filter(|t| !want.contains(t)) {
             self.free_run.set(*t, None);
         }
+        // Audio tracks that are there, at most `MAX_TRACKS`, as many as the table has slots
+        // (those that went were let go of above): there is always room.
         for (t, repeat) in &keep {
-            if !self.free_run.set(*t, Some(*repeat)) {
-                eprintln!("tangents: too many audio tracks keep playing; {} starts again with the loop", t.0);
-            }
+            let _ = self.free_run.set(*t, Some(*repeat));
         }
         for (t, anchor) in &locked {
-            if !self.free_run.set_locked(*t, Some(*anchor)) {
-                eprintln!("tangents: too many long loops; {} plays only the arrangement's part", t.0);
-            }
+            let _ = self.free_run.set_locked(*t, Some(*anchor));
         }
         self.free_told = want;
     }
@@ -518,6 +516,48 @@ mod tests {
         assert_ne!(newer, t);
         a.place(&path, None, Some(t));
         assert!(a.audio_of(t).is_some_and(|x| x.source.is_some()) && a.audio_of(newer).is_some_and(|x| x.source.is_none()));
+    }
+
+    #[test]
+    fn sixteen_tracks_build_their_view_and_the_panel_widens_without_scrolling() {
+        use crate::studio::MAX_TRACKS;
+        let mut a = app();
+        let narrow = a.view.pane_w;
+        // A wide window first: the panel takes what its strips need.
+        a.view.avail_w = 1400.0;
+        a.view.room = 1400.0 + narrow;
+        let mut k = 0;
+        while a.studio.track_count() < MAX_TRACKS {
+            let _ = a.update(match k % 3 {
+                0 => Message::AddInstrument,
+                1 => Message::AddDrumTrack,
+                _ => Message::AddAudio,
+            });
+            k += 1;
+        }
+        let _ = a.update(Message::AddDrumTrack);
+        assert_eq!(a.studio.track_count(), MAX_TRACKS, "the 17th is refused");
+        let _ = a.view();
+        let strips = a.strip_count();
+        assert_eq!(strips, MAX_TRACKS + 1);
+        assert!(a.view.pane_w > narrow, "wider with sixteen ({} > {narrow})", a.view.pane_w);
+        let w = crate::app::panel::strip_width(strips, a.view.pane_w);
+        assert_eq!(w, 34.0, "full width strips in a wide window");
+        assert!(a.view.room - a.view.pane_w >= crate::app::panel::MIN_CENTRAL_W);
+        // Every drum track has its grid's layers, every lane its colour of its own.
+        assert!(a.studio.drum_tracks().iter().all(|d| a.drum_caches.contains_key(&d.track)));
+        let colours: std::collections::BTreeSet<String> = a.studio.drum_tracks().iter().map(|d| crate::ui::palette::hex(a.drum_color(d.track))).collect();
+        assert_eq!(colours.len(), a.studio.drum_tracks().len());
+        let colours: std::collections::BTreeSet<String> = (0..a.studio.instruments().len()).map(|i| crate::ui::palette::hex(a.inst_color(i))).collect();
+        assert_eq!(colours.len(), a.studio.instruments().len());
+        // A small window: the panel gives way to the editors' least, the strips narrow, nothing
+        // overflows.
+        a.view.room = 900.0;
+        a.fit_pane();
+        assert!((a.view.pane_w - crate::ui::theme::PANE_W).abs() < 1.0 || a.view.room - a.view.pane_w >= crate::app::panel::MIN_CENTRAL_W - 1.0);
+        let w = crate::app::panel::strip_width(strips, a.view.pane_w);
+        assert!(w * strips as f32 <= a.view.pane_w, "{w} × {strips} fits in {}", a.view.pane_w);
+        let _ = a.view();
     }
 
     #[test]

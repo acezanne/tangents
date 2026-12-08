@@ -185,12 +185,11 @@ impl Tangents {
     /// The add menu: instrument, drums, audio, each with its glyph; one at its limit is dimmed
     /// and says why.
     fn add_menu(&self) -> Element<'_, Message> {
-        let instruments = self.studio.instruments().len();
-        let drums = self.studio.drum_tracks().len();
+        let full = || (self.studio.track_count() >= crate::studio::MAX_TRACKS).then(|| format!("{} tracks at most", crate::studio::MAX_TRACKS));
         let rows = [
-            (Icon::Keys, "instrument", Message::AddInstrument, (instruments >= crate::studio::MAX_INSTRUMENTS).then(|| format!("{} at most", crate::studio::MAX_INSTRUMENTS))),
-            (Icon::Pads, "drums", Message::AddDrumTrack, (drums >= crate::drum_tracks::MAX_DRUM_TRACKS).then(|| format!("{} at most", crate::drum_tracks::MAX_DRUM_TRACKS))),
-            (Icon::Wave, "audio", Message::AddAudio, None),
+            (Icon::Keys, "instrument", Message::AddInstrument, full()),
+            (Icon::Pads, "drums", Message::AddDrumTrack, full()),
+            (Icon::Wave, "audio", Message::AddAudio, full()),
         ];
         let mut col = Column::new().spacing(1).width(Length::Fill);
         for (glyph, label, on, full) in rows {
@@ -203,7 +202,7 @@ impl Tangents {
             let b = button(line).padding([5, 10]).width(Length::Fill).style(theme::menu_item(false));
             col = col.push(if at_limit { b } else { b.on_press(on) });
         }
-        menu::panel(container(column![caption("add"), col].spacing(4)).width(168))
+        menu::panel(container(column![caption("add"), col].spacing(4)).width(200))
     }
 
     /// A section header over the gutter and grid, then the tail's empty room. When the grid is

@@ -49,12 +49,22 @@ use std::sync::Arc;
 pub const SYNTH: &str = "subtractive_synth";
 pub const SYNTH_TRACK: &str = "synth";
 pub const DRUM_TRACK: &str = "drums";
-/// MIDI channels (1-based) the tracks listen to, so auditions reach only their own track: the
-/// instruments 1, 2, 3... in order, the drums 10.
-pub const SYNTH_CHANNEL: u8 = 1;
-pub const DRUM_CHANNEL: u8 = 10;
-/// The most instrument tracks (one per canvas colour).
-pub const MAX_INSTRUMENTS: usize = 6;
+/// The most tracks of every kind together (instruments, drum tracks, audio tracks; the main
+/// and the aux returns do not count).
+pub const MAX_TRACKS: usize = 16;
+// Every per-track table the player shares has a slot for each track there can be, and the
+// audition port a channel for each: none can run out.
+const _: () = assert!(
+    soundcraft_mix::NOTE_MUTE_TRACKS >= MAX_TRACKS
+        && soundcraft_mix::SWING_TRACKS >= MAX_TRACKS
+        && soundcraft_mix::GRAIN_TRACKS >= MAX_TRACKS
+        && soundcraft_mix::FREE_RUN_TRACKS >= MAX_TRACKS
+        && soundcraft_mix::LIVE_TARGETS >= MAX_TRACKS
+);
+/// The input port auditions come from. Which track a channel of it reaches is told at run time
+/// (`soundcraft_mix::LiveTargets`, see [`Studio::audition_channel`]), not kept in the session:
+/// a track is addressed by what it is, whatever its input route says.
+pub const AUDITION_PORT: &str = "tangents audition";
 /// The note channel (0-based, as clip notes store it) that marks a rendered note.
 pub const RENDER_CHANNEL: u8 = 15;
 /// The canvas mark's prefix in the first instrument track's comment.
@@ -84,13 +94,6 @@ struct Raw {
 pub struct Inst {
     pub track: TrackId,
     pub clip: ClipId,
-    /// The MIDI channel (1-based) it listens to.
-    pub channel: u8,
-}
-
-/// The channel the `i`th instrument listens to.
-pub fn channel_for(i: usize) -> u8 {
-    u8::try_from(i + 1).unwrap_or(1).min(9)
 }
 
 pub struct Studio {
@@ -123,17 +126,17 @@ pub struct Studio {
     grains_told: Vec<TrackId>,
     /// Loops' windows and phases, as the settings say (see `audio_tracks::LoopExtra`).
     pub(crate) loop_extras: HashMap<TrackId, crate::audio_tracks::LoopExtra>,
+    /// The track each channel of the audition port reaches, shared with the player.
+    targets: Arc<soundcraft_mix::LiveTargets>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
     e.execute(id, params).map_err(|err| format!("{id}: {err}"))
 }
 
-fn add_track(e: &mut Engine, name: &str, instrument: &str, channel: u8) -> Res<u64> {
+fn add_track(e: &mut Engine, name: &str, instrument: &str) -> Res<u64> {
     let t = run(e, "track.new", &json!({"kind": "instrument", "format": "stereo", "name": name, "instrument": instrument}))?;
-    let track = t["tracks"][0].as_u64().ok_or("track.new returned no track")?;
-    run(e, "track.input", &json!({"tracks": [track], "input": format!("MIDI:{channel}:*")}))?;
-    Ok(track)
+    t["tracks"][0].as_u64().ok_or_else(|| "track.new returned no track".into())
 }
 
 /// The engine's own instruments (`engine.plugins`), as it lists them at run time.
@@ -158,8 +161,8 @@ impl Studio {
         run(&mut e, "event.add_key_change", &json!({"key": scales::key_text(0, "minor"), "at": 0}))?;
         let builtin = builtin_instruments(&mut e);
         let kit = drums::default_instrument(builtin.iter().map(|p| p.id.as_str()));
-        let synth = add_track(&mut e, SYNTH_TRACK, SYNTH, SYNTH_CHANNEL)?;
-        let drums = add_track(&mut e, DRUM_TRACK, kit, DRUM_CHANNEL)?;
+        let synth = add_track(&mut e, SYNTH_TRACK, SYNTH)?;
+        let drums = add_track(&mut e, DRUM_TRACK, kit)?;
         let bar = {
             let s = e.session();
             s.tempo.tick_to_samples(s.tempo.meter_at_tick(0).ticks_per_bar(), s.sample_rate)
@@ -210,6 +213,7 @@ impl Studio {
             grains: Arc::default(),
             grains_told: Vec::new(),
             loop_extras: HashMap::new(),
+            targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -239,8 +243,7 @@ impl Studio {
             .iter()
             .filter(|t| t.instrument.is_some() && t.id != self.base_drums && !crate::drum_tracks::is_extra_name(&t.name))
             .filter_map(|t| t.clips().first().map(|c| (t.id, c.id)))
-            .enumerate()
-            .map(|(i, (track, clip))| Inst { track, clip, channel: channel_for(i) })
+            .map(|(track, clip)| Inst { track, clip })
             .collect()
     }
 
@@ -265,24 +268,73 @@ impl Studio {
         }
     }
 
-    /// The MIDI channel (1-based) the active instrument listens to.
+    /// Uses `targets` (one table for the app's life, like the row mutes), every channel free:
+    /// the tracks of this project take them as they are auditioned.
+    pub fn share_live_targets(&mut self, targets: Arc<soundcraft_mix::LiveTargets>) {
+        for c in 0..soundcraft_mix::LIVE_TARGETS {
+            targets.set(c, None);
+        }
+        self.targets = targets;
+    }
+
+    /// The audition port's channels and the tracks they reach (for the player).
+    pub fn live_targets(&self) -> Arc<soundcraft_mix::LiveTargets> {
+        Arc::clone(&self.targets)
+    }
+
+    /// The channel (1-based) of the audition port that reaches track `t`: its own while it is
+    /// there, given the first time it is asked for. Channels of tracks that went are free again
+    /// (an undo that brings one back gives it a channel anew). There are as many channels as
+    /// tracks can be ([`MAX_TRACKS`]).
+    pub fn audition_channel(&self, t: TrackId) -> u8 {
+        if let Some(c) = self.targets.channel_of(t) {
+            return c + 1;
+        }
+        let s = self.engine.session();
+        let mut free = None;
+        for c in 0..soundcraft_mix::LIVE_TARGETS {
+            let gone = match u8::try_from(c).ok().and_then(|c| self.targets.track(c)) {
+                Some(other) => s.track(other).is_none(),
+                None => true,
+            };
+            if gone {
+                self.targets.set(c, None);
+                free = free.or(Some(c));
+            }
+        }
+        let c = free.unwrap_or(soundcraft_mix::LIVE_TARGETS - 1);
+        self.targets.set(c, Some(t));
+        u8::try_from(c + 1).unwrap_or(16)
+    }
+
+    /// The audition channel (1-based) of the active instrument.
     pub fn channel(&self) -> u8 {
-        channel_for(self.active)
+        self.audition_channel(self.synth)
+    }
+
+    /// Tracks of every kind (see [`MAX_TRACKS`]).
+    pub fn track_count(&self) -> usize {
+        use soundcraft_engine::model::TrackKind as K;
+        self.engine.session().tracks.iter().filter(|t| matches!(t.kind, K::Instrument | K::Audio | K::Midi)).count()
+    }
+
+    /// An error when no track can be added (at [`MAX_TRACKS`]).
+    pub fn room_for_a_track(&self) -> Res<()> {
+        if self.track_count() >= MAX_TRACKS { Err(format!("{MAX_TRACKS} tracks at most")) } else { Ok(()) }
     }
 
     /// Adds an instrument track ("synth 2", ...) with the built-in synth and an empty clip as long
     /// as the arrangement; returns its place in the list. Monitor it after the gesture
     /// ([`Studio::monitor_all`]).
     pub fn add_instrument(&mut self, key: &str) -> Res<usize> {
+        self.room_for_a_track()?;
         let n = self.instruments().len();
-        if n >= MAX_INSTRUMENTS {
-            return Err(format!("at most {MAX_INSTRUMENTS} instruments"));
-        }
-        let name = format!("{SYNTH_TRACK} {}", n + 1);
+        let names: Vec<String> = self.engine.session().tracks.iter().map(|t| t.name.clone()).collect();
+        let k = (n + 1..).find(|k| !names.contains(&format!("{SYNTH_TRACK} {k}"))).unwrap_or(n + 1);
+        let name = format!("{SYNTH_TRACK} {k}");
         let p = json!({"kind": "instrument", "format": "stereo", "name": name, "instrument": SYNTH});
         let t = self.merged(key, "track.new", &p)?;
         let track = t["tracks"][0].as_u64().ok_or("track.new returned no track")?;
-        self.merged(key, "track.input", &json!({"tracks": [track], "input": format!("MIDI:{}:*", channel_for(n))}))?;
         let end = self.samples_at(self.total_ticks());
         self.merged(key, "midi.new_clip", &json!({"track": track, "start": 0, "length": end}))?;
         Ok(n)
@@ -316,6 +368,7 @@ impl Studio {
             grains: Arc::default(),
             grains_told: Vec::new(),
             loop_extras: HashMap::new(),
+            targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
         }
     }
 
@@ -633,10 +686,12 @@ impl Studio {
     /// Hands the filter every drum track's muted pitches in its current map (after a mute, an
     /// instrument switch, an undo of one). Lock-free; the player hears it from its next block.
     pub fn apply_row_mutes(&self) {
-        for d in self.drum_tracks() {
-            if !self.note_mutes.set(d.track, self.muted_pitches_of(d.track)) {
-                log_note("no room for the drum row mutes");
-            }
+        let drums = self.drum_tracks();
+        // Slots of tracks that went (or of another project's) are let go of first: with at
+        // most `MAX_TRACKS` drum tracks, as many as the filter has slots, there is always room.
+        self.note_mutes.retain(|t| drums.iter().any(|d| d.track == t));
+        for d in drums {
+            let _ = self.note_mutes.set(d.track, self.muted_pitches_of(d.track));
         }
     }
 
@@ -681,7 +736,18 @@ impl Studio {
             Some(a) => self.track_swing.insert(t, a.clamp(0.0, 1.0)),
             None => self.track_swing.remove(&t),
         };
-        self.swing.set_track(t, amount);
+        if !self.swing.set_track(t, amount) {
+            // Full only with tracks that went: let them follow the global amount (their own
+            // comes back with them, from the settings) and try again. With at most
+            // `MAX_TRACKS` tracks, as many as the table has slots, there is then room.
+            let s = self.engine.session();
+            let gone: Vec<TrackId> = self.track_swing.keys().copied().filter(|x| s.track(*x).is_none()).collect();
+            for g in gone {
+                self.track_swing.remove(&g);
+                self.swing.set_track(g, None);
+            }
+            let _ = self.swing.set_track(t, amount);
+        }
     }
 
     /// The tracks with their own shuffle.
@@ -718,10 +784,9 @@ impl Studio {
         for t in self.grains_told.iter().filter(|t| !want.iter().any(|(w, _)| w == *t)) {
             self.grains.set(*t, None);
         }
+        // Only tracks that are there, at most `MAX_TRACKS`, as many as the table has slots.
         for (t, g) in &want {
-            if !self.grains.set(*t, Some(*g)) {
-                eprintln!("tangents: too many audio tracks time-stretch; {} plays at vari-speed", t.0);
-            }
+            let _ = self.grains.set(*t, Some(*g));
         }
         self.grains_told = want.into_iter().map(|(t, _)| t).collect();
     }
@@ -1286,7 +1351,7 @@ mod tests {
         s.action("hand", |s, k| s.add_note(k, &hand)).unwrap();
         let i = s.action("inst", |s, k| s.add_instrument(k)).unwrap();
         assert_eq!((i, s.instruments().len()), (1, 2));
-        assert_eq!(s.instruments()[1].channel, 2);
+        assert_ne!(s.audition_channel(s.instruments()[0].track), s.audition_channel(s.instruments()[1].track));
         // The same note on both layers of the first instrument, one on the second.
         let notes = [Rendered { inst: 0, key: hand }, Rendered { inst: 1, key: NoteKey { pitch: 67, start: 480, length: 480 } }];
         s.action("render", |s, k| {

@@ -32,13 +32,35 @@ use iced::widget::{Column, Row, button, column, container, row, scrollable, slid
 use iced::{Alignment, Color, Element, Length, Padding};
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 
-/// A mixer strip's width (narrower, down to the least, when there are many), its fader's
-/// height, a mute or solo button's height, and the room the strips share.
+/// A mixer strip's width, and the least it narrows to when the window leaves the panel no more
+/// room; its fader's height, a mute or solo button's height.
 const STRIP_W: f32 = 34.0;
-const STRIP_MIN_W: f32 = 22.0;
+const STRIP_MIN_W: f32 = 16.0;
 const STRIP_FADER_H: f32 = 124.0;
 const TOGGLE_H: f32 = 15.0;
-const STRIPS_ROOM: f32 = 250.0;
+/// The hairline between the instruments' strips and the others, with its margins.
+const SEPARATOR_W: f32 = 9.0;
+/// The panel's own margins, left and right (see `panel`).
+const PANE_CHROME: f32 = theme::PANEL_PAD + (theme::PANEL_PAD - 6.0);
+/// The least the editors keep when the panel widens: the panel gives way below that (it never
+/// gets narrower than `theme::PANE_W`, the window not narrower than its minimum).
+pub const MIN_CENTRAL_W: f32 = 480.0;
+/// From this panel width the inspector lays its cards out two abreast.
+const WIDE_PANE_W: f32 = 600.0;
+
+/// The panel's width for `strips` mixer strips when it and the editors share `room`: wide
+/// enough for every strip at its full width, never narrower than `theme::PANE_W`, and never
+/// taking the editors below [`MIN_CENTRAL_W`] (then the strips narrow instead). Nothing in it
+/// scrolls sideways.
+pub fn pane_width(strips: usize, room: f32) -> f32 {
+    let want = (strips as f32 * STRIP_W + SEPARATOR_W + PANE_CHROME).ceil().max(theme::PANE_W);
+    want.min((room - MIN_CENTRAL_W).max(theme::PANE_W))
+}
+
+/// A strip's width when `strips` share a panel `pane_w` wide.
+pub fn strip_width(strips: usize, pane_w: f32) -> f32 {
+    ((pane_w - PANE_CHROME - SEPARATOR_W) / strips.max(1) as f32).floor().clamp(STRIP_MIN_W, STRIP_W)
+}
 /// A parameter fader in the inspector.
 const PARAM_W: f32 = 52.0;
 const PARAM_H: f32 = 90.0;
@@ -98,13 +120,35 @@ impl Tangents {
         let body = body.push(scrollable(inspector).style(theme::scroller).height(Length::Fill));
         container(body)
             .padding(Padding { right: theme::PANEL_PAD - 6.0, top: theme::PANEL_PAD - 4.0, ..Padding::new(theme::PANEL_PAD) })
-            .width(theme::PANE_W)
+            .width(self.view.pane_w)
             .height(Length::Fill)
             .style(theme::panel)
             .into()
     }
 
     // ---- mixer ----------------------------------------------------------------------------
+
+    /// The mixer's strips: the instruments', the audio and drum tracks', the main output.
+    pub(super) fn strip_count(&self) -> usize {
+        self.studio.instruments().len() + self.studio.audio_channels().len() + self.studio.drum_channels().len() + 1
+    }
+
+    /// Widens or narrows the panel to its strips and the window (see [`pane_width`]). The room
+    /// it shares with the editors is known once they were laid out.
+    pub(super) fn fit_pane(&mut self) {
+        if self.view.room <= 0.0 {
+            return;
+        }
+        let w = pane_width(self.strip_count(), self.view.room);
+        if (w - self.view.pane_w).abs() >= 1.0 {
+            // The editors get what the panel gives up (or give what it takes) at once, so the
+            // block is laid out for the room it will have.
+            if self.view.synth_open {
+                self.view.avail_w -= w - self.view.pane_w;
+            }
+            self.view.pane_w = w;
+        }
+    }
 
     fn channel_color(&self, ch: Channel) -> Color {
         match ch {
@@ -132,13 +176,13 @@ impl Tangents {
         let quiet = self.quiet();
         let mut drums = self.studio.audio_channels();
         drums.extend(self.studio.drum_channels());
-        // Strips narrow a little when there are many (six instruments, four drum tracks, main).
-        let w = (STRIPS_ROOM / (n + drums.len() + 1) as f32).clamp(STRIP_MIN_W, STRIP_W).floor();
+        // The panel widens with the strips; they narrow only when the window leaves it no room.
+        let w = strip_width(n + drums.len() + 1, self.view.pane_w);
         let mut strips = Row::new().spacing(0).align_y(Alignment::End);
         for i in 0..n {
             strips = strips.push(self.strip(Channel::Inst(i), quiet.get(i).copied().unwrap_or(false), w));
         }
-        strips = strips.push(container(container(space()).width(1).height(STRIP_FADER_H - 16.0).style(theme::hairline(theme::LINE))).padding([0, 4]).align_bottom(STRIP_FADER_H + 24.0));
+        strips = strips.push(container(container(space()).width(1).height(STRIP_FADER_H - 16.0).style(theme::hairline(theme::LINE))).padding([0.0, (SEPARATOR_W - 1.0) / 2.0]).align_bottom(STRIP_FADER_H + 24.0));
         for ch in drums {
             let t = self.studio.channel_track(ch);
             let quiet = t.is_some_and(|t| self.studio.muted(t) || (self.any_solo() && !self.studio.soloed(t)));
@@ -303,7 +347,7 @@ impl Tangents {
     /// The built-in synth: its sections, a fader per parameter, the waves as segmented choices.
     fn synth_faders(&self, info: &'static PluginInfo) -> Element<'_, Message> {
         let head = self.player.position();
-        let mut col = Column::new().spacing(theme::CARD_GAP);
+        let mut cards: Vec<Element<'_, Message>> = Vec::new();
         for (title, params) in GROUPS {
             let mut body = Column::new().spacing(theme::ITEM_GAP + 2.0);
             if title == "oscillators" {
@@ -329,7 +373,21 @@ impl Tangents {
                 r = r.push(space().width(Length::FillPortion(1)));
             }
             body = body.push(r);
-            col = col.push(container(column![caption(title), body].spacing(theme::ITEM_GAP)).padding(theme::CARD_PAD).width(Length::Fill).style(theme::card));
+            cards.push(container(column![caption(title), body].spacing(theme::ITEM_GAP)).padding(theme::CARD_PAD).width(Length::Fill).style(theme::card).into());
+        }
+        // A wide panel (many tracks) lays the cards out two abreast.
+        let abreast = if self.view.pane_w >= WIDE_PANE_W { 2 } else { 1 };
+        let mut col = Column::new().spacing(theme::CARD_GAP);
+        let mut cards = cards.into_iter().peekable();
+        while cards.peek().is_some() {
+            let mut r = Row::new().spacing(theme::CARD_GAP);
+            for _ in 0..abreast {
+                r = r.push(match cards.next() {
+                    Some(c) => container(c).width(Length::FillPortion(1)),
+                    None => container(space()).width(Length::FillPortion(1)),
+                });
+            }
+            col = col.push(r);
         }
         col.into()
     }

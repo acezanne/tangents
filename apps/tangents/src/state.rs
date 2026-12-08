@@ -119,6 +119,10 @@ pub struct View {
     /// The folded audio tracks (track ids).
     pub folded_audio: Vec<u64>,
     pub synth_open: bool,
+    /// The panel's width while open: wider with more mixer strips (see `app::panel`).
+    pub pane_w: f32,
+    /// What the editors and the panel share (known from the first layout on; 0 before).
+    pub room: f32,
     pub popup: Option<Popup>,
     /// Centre the piano roll on the notes at the next resize (a new or loaded project).
     pub needs_centre: bool,
@@ -174,6 +178,8 @@ impl Default for View {
             folded_drums: Vec::new(),
             folded_audio: Vec::new(),
             synth_open: true,
+            pane_w: crate::ui::theme::PANE_W,
+            room: 0.0,
             popup: None,
             needs_centre: true,
             needs_fit: true,
@@ -214,7 +220,7 @@ impl View {
     /// the room runs from the rail to the panel, and the panel (open or folded to its handle) is
     /// not as wide as the rail.
     pub fn centre_shift(&self) -> f32 {
-        let panel = if self.synth_open { crate::ui::theme::PANE_W } else { crate::ui::theme::PANE_HANDLE_W };
+        let panel = if self.synth_open { self.pane_w } else { crate::ui::theme::PANE_HANDLE_W };
         (panel - crate::ui::theme::RAIL_W) / 2.0
     }
 

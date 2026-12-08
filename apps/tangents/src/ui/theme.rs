@@ -50,21 +50,52 @@ pub const ACCENT: Color = Color::from_rgb8(0xc9, 0xa2, 0xff);
 pub const NOTE: Color = Color::from_rgb8(0xd2, 0xb0, 0xff);
 pub const DRUM: Color = Color::from_rgb8(0xff, 0x9e, 0xd6);
 
-/// The drum tracks' colours: the default's pink, then tints of it (a rose, an orchid, a coral)
-/// for the added ones, by number (`drums 2` is 1).
+/// The drum tracks' colours, by number (`drums 2` is 1): the default's pink, then the warm
+/// columns of the palette (pinks, orchids, corals, ambers), in an order that keeps neighbours
+/// apart. Sixteen, one for each track there can be (`studio::MAX_TRACKS`).
+pub const DRUMS: [Color; 16] = [
+    DRUM,
+    Color::from_rgb8(0xff, 0x7a, 0xa8),
+    Color::from_rgb8(0xe2, 0x9a, 0xff),
+    Color::from_rgb8(0xff, 0xae, 0x9a),
+    Color::from_rgb8(0xff, 0xa9, 0x4d),
+    NOTE,
+    Color::from_rgb8(0xff, 0xc8, 0xe8),
+    Color::from_rgb8(0xe0, 0x62, 0x5a),
+    Color::from_rgb8(0xa7, 0x7b, 0xff),
+    Color::from_rgb8(0xff, 0xc4, 0x7a),
+    Color::from_rgb8(0xff, 0x8f, 0xd8),
+    Color::from_rgb8(0xff, 0x8a, 0x78),
+    Color::from_rgb8(0xff, 0xe1, 0xb8),
+    Color::from_rgb8(0xdb, 0x8b, 0x3c),
+    Color::from_rgb8(0xff, 0xc9, 0xc0),
+    Color::from_rgb8(0xe6, 0xd4, 0xff),
+];
+
 pub fn drum(n: usize) -> Color {
-    match n {
-        0 => DRUM,
-        n => [Color::from_rgb8(0xff, 0x7a, 0xa8), Color::from_rgb8(0xe2, 0x9a, 0xff), Color::from_rgb8(0xff, 0xae, 0x9a)][(n - 1) % 3],
-    }
+    DRUMS[n % DRUMS.len()]
 }
+
 /// The audio tracks' colours, by number (the first added is 0): sea-glass inks, quieter than the
-/// instruments' and apart from the drums' pinks.
-pub const AUDIO: [Color; 4] = [
+/// instruments' and apart from the drums' pinks; then the cool columns of the palette (mints,
+/// cyans, blues, limes).
+pub const AUDIO: [Color; 16] = [
     Color::from_rgb8(0x86, 0xe8, 0xd2),
     Color::from_rgb8(0x9c, 0xcf, 0xe6),
     Color::from_rgb8(0xb6, 0xdc, 0xb4),
     Color::from_rgb8(0xa8, 0xc4, 0xd8),
+    Color::from_rgb8(0x45, 0xcd, 0xf5),
+    Color::from_rgb8(0xe6, 0xef, 0x7a),
+    Color::from_rgb8(0x5f, 0xe3, 0x9b),
+    Color::from_rgb8(0x7f, 0x9b, 0xff),
+    Color::from_rgb8(0xc0, 0xf2, 0xff),
+    Color::from_rgb8(0x3d, 0xbf, 0x7a),
+    Color::from_rgb8(0xd4, 0xe0, 0xff),
+    Color::from_rgb8(0xa3, 0xc0, 0x40),
+    Color::from_rgb8(0x2e, 0xa6, 0xd6),
+    Color::from_rgb8(0xc4, 0xf7, 0xd6),
+    Color::from_rgb8(0x5f, 0x78, 0xe8),
+    Color::from_rgb8(0xf2, 0xf5, 0xb4),
 ];
 
 pub fn audio(n: usize) -> Color {
@@ -82,14 +113,26 @@ pub const GRID_OCTAVE: Color = rgba(170, 196, 255, 80);
 pub const SCALE_LANE: Color = rgba(150, 180, 255, 9);
 pub const ROOT_LANE: Color = rgba(160, 170, 255, 20);
 /// The instruments' colours, in order: vector-display inks that sit calmly on deep space. The
-/// first is the piano roll's own violet.
-pub const INSTRUMENTS: [Color; 6] = [
+/// first is the piano roll's own violet; the first six are the old ones, then ten more from the
+/// palette, a hue or a tint apart from their neighbours. Sixteen, one for each track there can
+/// be (`studio::MAX_TRACKS`).
+pub const INSTRUMENTS: [Color; 16] = [
     NOTE,
     Color::from_rgb8(0x7f, 0xe3, 0xff),
     Color::from_rgb8(0xff, 0xc4, 0x7a),
     Color::from_rgb8(0xff, 0x8f, 0xd8),
     Color::from_rgb8(0x93, 0xef, 0xb2),
     Color::from_rgb8(0xd4, 0xe0, 0xff),
+    Color::from_rgb8(0xff, 0xae, 0x9a),
+    Color::from_rgb8(0xe6, 0xef, 0x7a),
+    Color::from_rgb8(0x7f, 0x9b, 0xff),
+    Color::from_rgb8(0xdb, 0x8b, 0x3c),
+    Color::from_rgb8(0x2e, 0xa6, 0xd6),
+    Color::from_rgb8(0xe2, 0x9a, 0xff),
+    Color::from_rgb8(0x3d, 0xbf, 0x7a),
+    Color::from_rgb8(0xe0, 0x62, 0x5a),
+    Color::from_rgb8(0xc0, 0xf2, 0xff),
+    Color::from_rgb8(0xa7, 0x7b, 0xff),
 ];
 
 /// The colour of instrument `i`.

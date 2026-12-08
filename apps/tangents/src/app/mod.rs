@@ -341,6 +341,8 @@ impl Tangents {
         player.set_note_mutes(studio.note_mutes());
         // The shuffle: one shared amount too.
         player.set_swing(studio.swing_arc());
+        // Which track each audition channel reaches: one shared table too.
+        player.set_live_targets(studio.live_targets());
         // The one-shots that keep playing: one shared set too (see `apply_free_run`).
         let free_run = std::sync::Arc::new(soundcraft_mix::FreeRun::default());
         player.set_free_run(std::sync::Arc::clone(&free_run));
@@ -519,6 +521,7 @@ impl Tangents {
     /// After any change of the engine's document: read it back, keep the selection on the same
     /// notes, hand the player the session, note it for autosave.
     fn sync(&mut self) {
+        self.fit_pane();
         if self.studio.engine.revision == self.last_rev {
             return;
         }
@@ -575,6 +578,8 @@ impl Tangents {
         match input {
             ScrollInput::Resized(size) => {
                 self.view.avail_w = size.width;
+                self.view.room = size.width + if self.view.synth_open { self.view.pane_w } else { crate::ui::theme::PANE_HANDLE_W };
+                self.fit_pane();
                 self.fit_if_needed();
                 self.clamp_view();
             }

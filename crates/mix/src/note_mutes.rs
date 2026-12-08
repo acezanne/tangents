@@ -55,6 +55,20 @@ impl NoteMutes {
         true
     }
 
+    /// Frees the slots of the tracks `keep` says no to (tracks that went), so they never fill
+    /// up with tracks that are not there any more. Their pitches are cleared first: a track
+    /// that takes the slot next never sees them.
+    pub fn retain(&self, keep: impl Fn(TrackId) -> bool) {
+        for s in &self.slots {
+            let t = s.track.load(Ordering::Acquire);
+            if t != FREE && !keep(TrackId(t)) {
+                s.lo.store(0, Ordering::Release);
+                s.hi.store(0, Ordering::Release);
+                s.track.store(FREE, Ordering::Release);
+            }
+        }
+    }
+
     /// The pitches muted on `track` (0: none).
     pub fn get(&self, track: TrackId) -> u128 {
         self.slots
@@ -66,5 +80,22 @@ impl NoteMutes {
     /// Whether `pitch` is muted in the set `mask`.
     pub fn muted(mask: u128, pitch: u8) -> bool {
         pitch < 128 && mask & (1u128 << pitch) != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slots_of_tracks_that_went_are_free_again() {
+        let m = NoteMutes::new();
+        for t in 0..NOTE_MUTE_TRACKS as u64 {
+            assert!(m.set(TrackId(t), 1));
+        }
+        assert!(!m.set(TrackId(99), 1), "full");
+        m.retain(|t| t.0 != 3);
+        assert_eq!(m.get(TrackId(3)), 0);
+        assert!(m.set(TrackId(99), 4) && m.get(TrackId(99)) == 4 && m.get(TrackId(2)) == 1);
     }
 }

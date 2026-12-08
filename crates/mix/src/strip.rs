@@ -258,6 +258,9 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) note_mutes: Option<&'a super::NoteMutes>,
     /// Swing of clip notes, per track (tangents fork, see `swing`).
     pub(crate) swing: Option<&'a super::Swing>,
+    /// Which track the app's own MIDI port addresses, channel by channel (tangents fork, see
+    /// `live_targets`).
+    pub(crate) targets: Option<&'a super::LiveTargets>,
     /// Free-running audio tracks and their clock (tangents fork, see `free_run`).
     pub(crate) free_run: Option<&'a super::FreeRun>,
     pub(crate) free_clock: Option<Samples>,
@@ -421,7 +424,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         // events of this block come after that, so a controller a clip changes right at the
         // start of the block keeps its new value.
         strip.live.begin_block();
-        if midi_thru(t) && strip.live.reconcile(t, live.midi_lost, live.ports, inst.plugin.as_mut()) {
+        if midi_thru(t) && strip.live.reconcile_to(t, live.targets, live.midi_lost, live.ports, inst.plugin.as_mut()) {
             let from_clips = chase_controllers(s, t, pos, inst);
             strip.live.restore_defaults(from_clips, inst.plugin.as_mut());
             strip.live.resend_controllers(inst.plugin.as_mut());
@@ -452,7 +455,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         }
         strip.live.set_clip_notes(&strip.held);
         if midi_thru(t) {
-            strip.live.play(t, inst.plugin.as_mut(), live.midi, live.ports, frames);
+            strip.live.play_to(t, live.targets, inst.plugin.as_mut(), live.midi, live.ports, frames);
         } else if strip.live.touched() && strip.live.release(inst.plugin.as_mut()) {
             // Live controllers moved the instrument: the next block sets them from the clips.
             strip.restore_controllers = true;

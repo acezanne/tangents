@@ -459,6 +459,7 @@ impl Tangents {
     fn install(&mut self, mut studio: Studio, projects: Projects) {
         studio.share_note_mutes(self.studio.note_mutes());
         studio.share_swing(self.studio.swing_arc());
+        studio.share_live_targets(self.studio.live_targets());
         studio.share_grains(self.studio.grains_arc());
         self.player.stop();
         self.player.close_editors();

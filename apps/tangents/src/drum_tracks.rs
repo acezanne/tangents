@@ -1,10 +1,10 @@
 //! Several drum tracks: the default one ("drums", always there, at the bottom of the drum area)
-//! and up to three more ("drums 2", "drums 3"...), each an instrument track of its own with one
+//! and more ("drums 2", "drums 3"..., within the tracks' limit, `studio::MAX_TRACKS`), each an instrument track of its own with one
 //! clip, its own drum instrument (and kit), its own hits and row mutes, and its own mixer strip.
 //!
 //! A drum track is known by its name: the default by [`Studio::base_drums`] (found as "drums"
-//! when a project opens), the others as "drums N". They listen to MIDI channels 11, 12, 13 (the
-//! default 10), so an audition reaches only its own track. Shown top to bottom, the newest added
+//! when a project opens), the others as "drums N". An audition reaches only its own track (see
+//! [`Studio::audition_channel`]). Shown top to bottom, the newest added
 //! is on top and the default is last; the mixer and the drum area use that order.
 //!
 //! Adding and removing are undo steps (the engine's `track.new` and `track.delete`); an undo of
@@ -12,12 +12,9 @@
 //! they come back too.
 
 use crate::model::drums::{self, ROWS, RowMutes};
-use crate::studio::{DRUM_CHANNEL, Res, Studio};
+use crate::studio::{Res, Studio};
 use serde_json::json;
 use soundcraft_engine::model::{ClipId, TrackId};
-
-/// The most drum tracks, the default one included.
-pub const MAX_DRUM_TRACKS: usize = 4;
 
 /// A drum track and its clip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,21 +65,13 @@ impl Studio {
     /// Adds a drum track on top, playing `plugin`, an empty clip as long as the arrangement.
     /// Returns its track.
     pub fn add_drum_track(&mut self, key: &str, plugin: &str) -> Res<TrackId> {
+        self.room_for_a_track()?;
         let all = self.drum_tracks();
-        if all.len() >= MAX_DRUM_TRACKS {
-            return Err(format!("at most {MAX_DRUM_TRACKS} drum tracks"));
-        }
         let names: Vec<String> = all.iter().filter_map(|d| self.engine.session().track(d.track).map(|t| t.name.clone())).collect();
         let n = (2..).find(|n| !names.contains(&format!("drums {n}"))).unwrap_or(2);
-        // The first channel after the default's no other drum track listens to.
-        let inputs: Vec<String> = all.iter().filter_map(|d| self.engine.session().track(d.track).map(|t| format!("{:?}", t.mixer.input))).collect();
-        let channel = (DRUM_CHANNEL + 1..DRUM_CHANNEL + MAX_DRUM_TRACKS as u8)
-            .find(|c| !inputs.iter().any(|i| i.contains(&format!("MIDI:{c}:"))))
-            .unwrap_or(DRUM_CHANNEL + 1);
         let p = json!({"kind": "instrument", "format": "stereo", "name": format!("drums {n}"), "instrument": plugin});
         let t = self.merged(key, "track.new", &p)?;
         let track = t["tracks"][0].as_u64().ok_or("track.new returned no track")?;
-        self.merged(key, "track.input", &json!({"tracks": [track], "input": format!("MIDI:{channel}:*")}))?;
         let end = self.samples_at(self.total_ticks());
         self.merged(key, "midi.new_clip", &json!({"track": track, "start": 0, "length": end}))?;
         Ok(TrackId(track))
@@ -100,12 +89,6 @@ impl Studio {
         Ok(())
     }
 
-    /// The MIDI channel (1-based) drum track `t` listens to (an audition's), 10 if unknown.
-    pub fn drum_midi_channel(&self, t: TrackId) -> u8 {
-        let input = self.engine.session().track(t).map(|t| format!("{:?}", t.mixer.input)).unwrap_or_default();
-        input.split("MIDI:").nth(1).and_then(|r| r.split(':').next()).and_then(|c| c.parse().ok()).unwrap_or(DRUM_CHANNEL)
-    }
-
     /// The rows drum track `t` shows (see [`shown_rows`]).
     pub fn shown_rows(&self, t: TrackId, hide_unused: bool) -> Vec<usize> {
         shown_rows(&self.drum_hits_of(t), &self.row_mutes_of(t), hide_unused)
@@ -119,8 +102,10 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_DRUM_TRACKS, is_extra_name, shown_rows};
+    use super::{is_extra_name, shown_rows};
     use crate::studio::Studio;
+    use serde_json::json;
+    use soundcraft_engine::model::TrackId;
 
     #[test]
     fn names_tell_added_drum_tracks() {
@@ -139,6 +124,41 @@ mod tests {
     }
 
     #[test]
+    fn a_project_from_before_opens_and_grows_to_sixteen_its_old_channels_ignored() {
+        use crate::studio::MAX_TRACKS;
+        // As projects were saved before: each instrument and drum track with a channel of its
+        // own in its input route (1.., 10, 11, 12, 13), the drum tracks at their old most.
+        let mut s = Studio::new().unwrap();
+        for _ in 0..3 {
+            s.action("d", |s, k| s.add_drum_track(k, "drum_synth")).unwrap();
+        }
+        s.action("i", |s, k| s.add_instrument(k)).unwrap();
+        let old: Vec<(u64, String)> = s.instruments().iter().enumerate().map(|(i, x)| (x.track.0, format!("MIDI:{}:*", i + 1)))
+            .chain(s.drum_tracks().iter().rev().enumerate().map(|(i, d)| (d.track.0, format!("MIDI:{}:*", 10 + i))))
+            .collect();
+        for (t, input) in &old {
+            s.action("route", |s, k| s.merged(k, "track.input", &json!({"tracks": [t], "input": input})).map(drop)).unwrap();
+        }
+        let dir = std::env::temp_dir().join(format!("tangents-old-channels-{}", crate::model::project::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.scraft");
+        s.save(&path).unwrap();
+        let mut back = Studio::open(&path).unwrap();
+        assert_eq!((back.drum_tracks().len(), back.instruments().len()), (4, 2), "opens as it was");
+        while back.track_count() < MAX_TRACKS {
+            back.action("d", |s, k| s.add_drum_track(k, "drum_sampler")).unwrap();
+        }
+        let mut all: Vec<_> = back.instruments().iter().map(|x| x.track).collect();
+        all.extend(back.drum_tracks().iter().map(|d| d.track));
+        let chans: std::collections::BTreeSet<u8> = all.iter().map(|t| back.audition_channel(*t)).collect();
+        assert_eq!(chans.len(), MAX_TRACKS, "each track auditioned on its own, whatever its old route");
+        // The session keeps the old routes as they were: nothing was rewritten.
+        let kept = back.engine.session().track(TrackId(old[0].0)).map(|t| format!("{:?}", t.mixer.input)).unwrap_or_default();
+        assert!(kept.contains("MIDI:1:"), "{kept}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn drum_tracks_stack_newest_on_top_and_the_default_stays() {
         let mut s = Studio::new().unwrap();
         let base = s.base_drums;
@@ -149,7 +169,8 @@ mod tests {
         assert_eq!(order, vec![b, a, base], "newest on top, the default last");
         assert_eq!(s.instruments().len(), instruments, "a drum track is not an instrument");
         assert_eq!(s.engine.session().track(b).unwrap().name, "drums 3");
-        assert_eq!((s.drum_midi_channel(base), s.drum_midi_channel(a), s.drum_midi_channel(b)), (10, 11, 12), "each its own channel");
+        let chans = [s.audition_channel(base), s.audition_channel(a), s.audition_channel(b)];
+        assert!(chans[0] != chans[1] && chans[1] != chans[2] && chans[0] != chans[2], "each reached on its own");
         assert!(s.action("rm", |s, k| s.remove_drum_track(k, base)).is_err(), "the default cannot go");
         // Per-track mutes and hits.
         s.focus_drums(a);
@@ -166,9 +187,11 @@ mod tests {
         assert_eq!(s.drum_tracks().iter().map(|d| d.track).collect::<Vec<_>>(), vec![b, a, base]);
         assert_eq!(s.drum_hits_of(a), vec![(2, 0)]);
         assert!(s.row_mutes_of(a)[5]);
-        // At most four.
-        s.action("d", |s, k| s.add_drum_track(k, "drum_synth")).unwrap();
-        assert_eq!(s.drum_tracks().len(), MAX_DRUM_TRACKS);
+        // As many as the tracks' limit leaves room for.
+        while s.track_count() < crate::studio::MAX_TRACKS {
+            s.action("d", |s, k| s.add_drum_track(k, "drum_synth")).unwrap();
+        }
+        assert_eq!(s.drum_tracks().len(), crate::studio::MAX_TRACKS - s.instruments().len());
         assert!(s.action("d", |s, k| s.add_drum_track(k, "drum_synth")).is_err());
     }
 }

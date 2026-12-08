@@ -71,6 +71,7 @@ mod meter;
 mod midi;
 // tangents fork: muted pitches per track (drum row mutes).
 mod note_mutes;
+mod live_targets;
 // tangents fork: global swing of clip notes.
 mod swing;
 // tangents fork: audio tracks whose clips run on through loop wraps.
@@ -91,6 +92,7 @@ pub use live_midi::{LiveMidi, MAX_MIDI_PORTS, MAX_OWNERS, MidiPorts, midi_port_b
 pub use meter::StripMeter;
 use midi::sync_sample;
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
+pub use live_targets::{LIVE_TARGETS, LiveTargets};
 pub use swing::{SWING_TRACKS, Swing, swung_tick};
 pub use free_run::{FREE_RUN_TRACKS, FreeRun, cycle_at, locked_at};
 pub use grains::{GRAIN_RANGE, GRAIN_TRACKS, GrainSet, Grains, STRETCH_RANGE};
@@ -174,6 +176,9 @@ pub struct MixEngine {
     pub note_mutes: Option<Arc<NoteMutes>>,
     /// Swing of clip notes (tangents fork, see `swing`).
     pub swing: Option<Arc<Swing>>,
+    /// The track each channel of the app's own MIDI port reaches (tangents fork, see
+    /// `live_targets`).
+    pub live_targets: Option<Arc<LiveTargets>>,
     /// Audio tracks running free of loop wraps (tangents fork, see `free_run`).
     pub free_run: Option<Arc<FreeRun>>,
     /// The free-running tracks' clock for the block: where playback started plus what has been
@@ -222,6 +227,7 @@ impl MixEngine {
             metronome: false,
             note_mutes: None,
             swing: None,
+            live_targets: None,
             free_run: None,
             free_clock: None,
             grains: None,
@@ -495,6 +501,7 @@ impl MixEngine {
             recording: self.recording,
             note_mutes: self.note_mutes.as_deref(),
             swing: self.swing.as_deref(),
+            targets: self.live_targets.as_deref(),
             free_run: self.free_run.as_deref(),
             free_clock: self.free_clock,
             grains: self.grains.as_deref(),
