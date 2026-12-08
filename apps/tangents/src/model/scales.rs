@@ -166,6 +166,12 @@ pub fn pitch_classes(root: u8, mode: &str) -> [bool; 12] {
     out
 }
 
+/// The notes of `mode` as semitones above its root, ascending from 0 (none for an unknown mode).
+pub fn steps(mode: &str) -> Option<Vec<u8>> {
+    let &(_, bits) = SCALES.iter().find(|s| s.0 == mode)?;
+    Some((0..12u8).filter(|i| bits & (1 << i) != 0).collect())
+}
+
 /// Lowercase note name with octave, MIDI 60 = "c4".
 pub fn pitch_name(pitch: u8) -> String {
     format!("{}{}", NOTE_NAMES[usize::from(pitch % 12)].to_lowercase(), i32::from(pitch / 12) - 1)

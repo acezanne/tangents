@@ -29,6 +29,11 @@ fn midi_offset(s: &Session, t: &Track) -> i64 {
 /// a clip note-off is not sent while a live key holds that pitch: the key's own release ends it.
 /// A note-off held back that way is told to `live`: when the key goes up earlier in the same
 /// block, the note still lasts until the clip's note-off.
+///
+/// With `pitch` (tangents fork, see `pitch_maps`) a note sounds at the pitch the track's map
+/// gives when it starts (the free clock at block start, `pitch.1`, places it against a change
+/// that waits), and `sounding` remembers that pitch so its note-off ends what sounded. Notes
+/// starting on a beat or lasting one or more are "strong" and read the strong map.
 // The block, the instrument, its held and live notes, and whether this block chases: one call per
 // block from `render_instrument`, so a struct would only repack these.
 #[allow(clippy::too_many_arguments)]
@@ -38,9 +43,9 @@ pub(crate) fn schedule_notes(
     pos: Samples,
     frames: usize,
     inst: &mut dyn Plugin,
-    held: &mut Vec<u8>,
+    (held, sounding): (&mut Vec<u8>, &mut Sounding),
     live: &mut LiveNotes,
-    (chase, muted, swing): (bool, u128, f64),
+    (chase, muted, swing, pitch): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>),
 ) {
     let sr = s.sample_rate;
     // MIDI Track Offsets: the track's notes sound `offset` samples later (earlier if negative), so
@@ -99,19 +104,27 @@ pub(crate) fn schedule_notes(
                 continue;
             }
             if ((on >= pos && on < end) || (chase && on < pos && off > pos)) && !super::NoteMutes::muted(muted, n0.pitch) {
-                inst.note_on(usize::try_from(on - pos).unwrap_or(0), n.pitch, n.velocity);
-                if !held.contains(&n.pitch) && held.len() < 128 {
-                    held.push(n.pitch);
+                let at = usize::try_from(on - pos).unwrap_or(0);
+                let p = pitch.map_or(n.pitch, |(maps, clock)| {
+                    let strong = on_tick.rem_euclid(TICKS_PER_QUARTER) == 0 || n.length >= TICKS_PER_QUARTER;
+                    maps.map(t.id, n.pitch, strong, clock.map(|c| c.saturating_add(at as i64)))
+                });
+                sounding.on(n.pitch, p);
+                inst.note_on(at, p, n.velocity);
+                if !held.contains(&p) && held.len() < 128 {
+                    held.push(p);
                 }
             }
             if off >= pos && off < end {
                 let at = usize::try_from(off - pos).unwrap_or(0);
-                if live.holds(n.pitch) {
-                    live.clip_off_held_back(n.pitch, at);
-                } else {
-                    inst.note_off(at, n.pitch);
+                if let Some(p) = sounding.off(n.pitch) {
+                    if live.holds(p) {
+                        live.clip_off_held_back(p, at);
+                    } else {
+                        inst.note_off(at, p);
+                    }
+                    held.retain(|h| *h != p);
                 }
-                held.retain(|p| *p != n.pitch);
             }
         }
         // Events before tick 0 are what a start trim hid: they don't play.
@@ -125,6 +138,57 @@ pub(crate) fn schedule_notes(
                 inst.midi(usize::try_from(at - pos).unwrap_or(0), ctrl_message(c.kind, c.value, dp));
             }
         }
+    }
+}
+
+/// The pitch each written clip note sounds at while it lasts (tangents fork: the chord field
+/// re-pitches notes), and how many notes sound at each pitch: two written notes can land on one
+/// pitch, which is let go when the last of them ends.
+#[derive(Clone)]
+pub(crate) struct Sounding {
+    of: [u8; 128],
+    count: [u8; 128],
+}
+
+const SILENT: u8 = u8::MAX;
+
+impl Default for Sounding {
+    fn default() -> Sounding {
+        Sounding { of: [SILENT; 128], count: [0; 128] }
+    }
+}
+
+impl Sounding {
+    /// Written `w` starts, sounding at `p`. A written pitch struck again while it sounds moves
+    /// to the new pitch (the old one is counted out).
+    pub(crate) fn on(&mut self, w: u8, p: u8) {
+        let (w, p) = (usize::from(w & 0x7F), p & 0x7F);
+        if let Some(&old) = self.of.get(w).filter(|o| **o != SILENT) {
+            let c = &mut self.count[usize::from(old)];
+            *c = c.saturating_sub(1);
+        }
+        self.of[w] = p;
+        let c = &mut self.count[usize::from(p)];
+        *c = c.saturating_add(1);
+    }
+
+    /// Written `w` ends: the pitch to send its note-off at, none while another note still sounds
+    /// there. A note whose start was not played (muted, or before the block) ends at its written
+    /// pitch, unless a re-pitched note sounds there.
+    pub(crate) fn off(&mut self, w: u8) -> Option<u8> {
+        let wi = usize::from(w & 0x7F);
+        let p = std::mem::replace(&mut self.of[wi], SILENT);
+        if p == SILENT {
+            return (self.count[wi] == 0).then_some(w & 0x7F);
+        }
+        let c = &mut self.count[usize::from(p)];
+        *c = c.saturating_sub(1);
+        (*c == 0).then_some(p)
+    }
+
+    /// Nothing sounds (a stop or seek).
+    pub(crate) fn clear(&mut self) {
+        *self = Sounding::default();
     }
 }
 

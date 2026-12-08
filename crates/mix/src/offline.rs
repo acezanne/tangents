@@ -84,6 +84,12 @@ impl RangeRender {
         self.eng.grains = grains;
     }
 
+    /// Re-pitches clip notes by `maps` (tangents fork, see `pitch_maps`): give it a
+    /// [`super::PitchMaps::snapshot`], whose maps play from the start.
+    pub fn set_pitch_maps(&mut self, maps: Option<std::sync::Arc<super::PitchMaps>>) {
+        self.eng.pitch_maps = maps;
+    }
+
     /// Plays clip notes with `swing` (tangents fork, see `swing`).
     pub fn set_swing(&mut self, swing: Option<std::sync::Arc<super::Swing>>) {
         self.eng.swing = swing;

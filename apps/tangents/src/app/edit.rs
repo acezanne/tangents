@@ -470,6 +470,8 @@ impl Tangents {
         self.studio = studio;
         self.projects = projects;
         self.studio.set_active(self.projects.meta.active);
+        // The new project's chord field (its tracks are others).
+        self.apply_chords(false);
         self.canvas = super::canvas::CanvasState::new(self.projects.meta.shapes.clone(), self.studio.canvas_mark(), self.projects.grid(), self.projects.meta.tracks.clone());
         self.canvas.rendered = self.studio.rendered();
         self.view = crate::state::View {

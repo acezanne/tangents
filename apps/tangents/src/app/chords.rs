@@ -1,0 +1,562 @@
+//! The chord field: a slim row over the editors to re-pitch what the instrument tracks play,
+//! live (see `model::chords`).
+//!
+//! Folded, the row is "off" and the basic chord of each scale degree (the active instrument's
+//! scale, or the mode borrowed). Unfolded (the chevron, kept app-wide), the whole matrix and the
+//! options: inversion, mode borrowed, rule, voicing, pin lowest, timing.
+//!
+//! The chosen chord becomes, per instrument track, two maps from written to sounding pitch in a
+//! table the player reads when a note starts (`soundcraft_mix::PitchMaps`): nothing in the
+//! clips, shapes or history changes, and a note ends at the pitch it started with. Each track
+//! realises the chord in its own key and scale (or its root and the borrowed mode). The maps are
+//! worked out again whenever the document changes (the lowest track may be another one now).
+//! While playing, a new chord comes in at the next beat or bar (or now); the button pulses
+//! until it has. A bounce plays the chord chosen when it starts. Choosing is not an undo step;
+//! the choice and options are saved with the project.
+//!
+//! Keys: shift 1…9 choose the basic chord of degrees 1…9, shift ` turns the field off.
+
+use super::{Message, Tangents};
+use crate::model::chords::{self, Kind, Maps, Pick, Role, Rule, Timing, Voicing};
+use crate::state::Popup;
+use crate::ui::icons::{Icon, icon};
+use crate::ui::menu::{self, caption};
+use crate::ui::popover::{Align, anchored};
+use crate::ui::theme;
+use iced::widget::{Column, Row, button, column, container, row, space, text};
+use iced::{Alignment, Element, Length, Padding};
+use soundcraft_engine::model::TrackId;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+/// The folded row's height.
+pub const ROW_H: f32 = 26.0;
+/// A matrix row's height.
+const CELL_H: f32 = 22.0;
+/// An options line's height.
+const OPTION_H: f32 = 26.0;
+/// The width of the matrix's row labels.
+const LABEL_W: f32 = 52.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChordMsg {
+    /// A cell: (degree, kind); none: off.
+    Pick(Option<(usize, Kind)>),
+    /// Shift and a digit: the basic chord of that degree (from 0); none: off.
+    Key(Option<usize>),
+    Inversion(usize),
+    /// The mode the matrix borrows from (none: the track's own).
+    Borrow(Option<String>),
+    Rule(Rule),
+    Voicing(Voicing),
+    PinLowest,
+    Timing(Timing),
+    /// Fold or unfold the matrix.
+    Open,
+    /// An instrument's role (by track id; follow is the default).
+    Role(u64, Role),
+}
+
+/// The player's pitch maps and what the app last told them.
+pub struct ChordState {
+    pub maps: Arc<soundcraft_mix::PitchMaps>,
+    told: HashMap<TrackId, Maps>,
+    /// The free-clock sample the latest change waits for, while it waits.
+    at: Option<i64>,
+    /// Since when the app runs (the pending pulse's clock).
+    since: Instant,
+    /// The matrix is unfolded (kept app-wide).
+    pub open: bool,
+}
+
+impl Default for ChordState {
+    fn default() -> Self {
+        ChordState { maps: Arc::new(soundcraft_mix::PitchMaps::new()), told: HashMap::new(), at: None, since: Instant::now(), open: false }
+    }
+}
+
+impl Tangents {
+    /// The messages of the chord field.
+    pub(super) fn chord_msg(&mut self, m: ChordMsg) {
+        let mut field = self.projects.meta.chords.clone();
+        let borrow = field.borrow.clone();
+        let mut timed = false;
+        match m {
+            ChordMsg::Pick(p) => {
+                field.pick = p.map(|(degree, kind)| Pick { degree, kind, mode: borrow });
+                timed = true;
+            }
+            ChordMsg::Key(d) => {
+                let (root, mode) = self.key_of_active();
+                let len = chords::Scale::of(root, borrow.as_deref().unwrap_or(&mode)).map_or(0, |s| s.len());
+                match d {
+                    Some(d) if d >= len => return,
+                    _ => {}
+                }
+                field.pick = d.map(|degree| Pick { degree, kind: Kind::Triad, mode: borrow });
+                timed = true;
+            }
+            ChordMsg::Inversion(i) => {
+                field.inversion = i;
+                timed = true;
+            }
+            ChordMsg::Borrow(b) => {
+                field.borrow = b;
+                self.view.popup = None;
+            }
+            ChordMsg::Rule(r) => {
+                field.rule = r;
+                timed = true;
+            }
+            ChordMsg::Voicing(v) => {
+                field.voicing = v;
+                timed = true;
+            }
+            ChordMsg::PinLowest => {
+                field.pin_lowest = !field.pin_lowest;
+                timed = true;
+            }
+            ChordMsg::Timing(t) => field.timing = t,
+            ChordMsg::Open => {
+                self.chords.open = !self.chords.open;
+                if let Some(store) = &self.projects.store {
+                    let mut prefs = store.prefs();
+                    prefs.chords_open = self.chords.open;
+                    let r = store.write_prefs(&prefs);
+                    self.report(r);
+                }
+                return;
+            }
+            ChordMsg::Role(t, role) => {
+                self.set_chord_role(TrackId(t), role);
+                return;
+            }
+        }
+        self.projects.set_chords(field);
+        self.apply_chords(timed);
+    }
+
+    /// Track `t`'s role, an undo step like its other settings.
+    fn set_chord_role(&mut self, t: TrackId, role: Role) {
+        let mut s = self.settings_of(t);
+        s.chord_role = (role != Role::Follow).then_some(role);
+        if s == self.settings_of(t) {
+            return;
+        }
+        let key = self.studio.gesture("chord role");
+        let mark = self.new_mark();
+        let mut all = self.projects.meta.tracks.clone();
+        crate::model::settings::put(&mut all, t.0, s);
+        self.projects.set_tracks(all);
+        let r = self.mark_settings(&key, mark);
+        self.studio.end_gesture();
+        self.report(r);
+        self.apply_chords(false);
+    }
+
+    /// The instrument track pinned to the bass tone, if any.
+    pub(super) fn chord_lowest(&self) -> Option<TrackId> {
+        if !self.projects.meta.chords.pin_lowest {
+            return None;
+        }
+        chords::lowest(&self.studio.instrument_pitches()).map(TrackId)
+    }
+
+    /// What each instrument track plays of the chosen chord.
+    fn chord_maps(&self) -> Vec<(TrackId, Maps)> {
+        let field = &self.projects.meta.chords;
+        let lowest = self.chord_lowest();
+        self.studio
+            .instruments()
+            .iter()
+            .map(|inst| {
+                let t = inst.track;
+                let role = chords::role_of(self.settings_of(t).chord_role.unwrap_or_default(), lowest == Some(t));
+                let e = self.effective(t);
+                let maps = field
+                    .pick
+                    .as_ref()
+                    .and_then(|p| chords::realise(p, e.root, &e.mode, field.voicing))
+                    .map_or_else(Maps::identity, |(scale, chord)| chords::maps(&scale, &chord, field.inversion, field.rule, role));
+                (t, maps)
+            })
+            .collect()
+    }
+
+    /// Tells the player's table what the field asks for now. `timed`: a new choice, which waits
+    /// for the next beat or bar while playing (by the timing); otherwise (an edit, an undo) a
+    /// change waits for the moment the last choice waits for, if it still does, else comes in
+    /// at once.
+    pub(super) fn apply_chords(&mut self, timed: bool) {
+        let want = self.chord_maps();
+        let at = if timed { self.chord_landing() } else { self.chords.at.filter(|_| self.chords_pending()) };
+        let mut changed = false;
+        for (t, m) in &want {
+            let cur = self.chords.told.get(t).copied().unwrap_or_else(Maps::identity);
+            if cur != *m && self.chords.maps.set(*t, &soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong }, at) {
+                self.chords.told.insert(*t, *m);
+                changed = true;
+            }
+        }
+        let keep: Vec<TrackId> = want.iter().map(|w| w.0).collect();
+        self.chords.maps.retain(|t| keep.contains(&t));
+        self.chords.told.retain(|t, _| keep.contains(t));
+        if changed {
+            self.chords.at = at;
+        }
+        self.studio.chord_maps = want.into_iter().filter(|(_, m)| !m.is_identity()).collect();
+    }
+
+    /// The free-clock sample a choice made now comes in at (none: at once).
+    fn chord_landing(&self) -> Option<i64> {
+        let timing = self.projects.meta.chords.timing;
+        if timing == Timing::Now || !self.player.is_playing() {
+            return None;
+        }
+        let pos = self.player.position();
+        let tick = self.studio.ticks_at(pos);
+        let ticks = chords::landing(timing, tick, self.studio.ticks_per_beat(), self.studio.ticks_per_bar(), self.studio.total_ticks());
+        let wait = (self.studio.samples_at(tick + ticks) - pos).max(0);
+        Some(self.player.free_position() + wait)
+    }
+
+    /// Whether a chosen chord still waits to come in.
+    pub(super) fn chords_pending(&self) -> bool {
+        self.player.is_playing() && self.chords.told.keys().any(|t| self.chords.maps.pending(*t))
+    }
+
+    /// Stopped, a waiting chord comes in.
+    pub(super) fn chords_tick(&mut self) {
+        if !self.player.is_playing() {
+            for t in self.chords.told.keys() {
+                self.chords.maps.land(*t, None);
+            }
+        }
+    }
+
+    // ---- view -------------------------------------------------------------------------------
+
+    /// The field's height as laid out.
+    pub(super) fn chords_h(&self) -> f32 {
+        if !self.chords.open {
+            return ROW_H;
+        }
+        let rows = self.chord_scale().map_or(0, |s| s.matrix(self.projects.meta.chords.voicing).len());
+        ROW_H + rows as f32 * CELL_H + 2.0 * OPTION_H + 8.0
+    }
+
+    /// The scale the field shows: the active instrument's, or its root in the borrowed mode.
+    fn chord_scale(&self) -> Option<chords::Scale> {
+        let (root, mode) = self.key_of_active();
+        chords::Scale::of(root, self.projects.meta.chords.borrow.as_deref().unwrap_or(&mode))
+    }
+
+    /// The chord field (folded: one row; unfolded: the matrix and the options).
+    pub(super) fn chord_field(&self) -> Element<'_, Message> {
+        let field = &self.projects.meta.chords;
+        let msg = Message::Chords;
+        let Some(scale) = self.chord_scale() else { return space().height(ROW_H).into() };
+        let pending = self.chords_pending();
+        // A quiet pulse while the chosen chord waits for its beat or bar.
+        let glow = if pending { 0.45 + 0.35 * (self.chords.since.elapsed().as_secs_f32() * std::f32::consts::TAU * 1.2).sin() } else { 1.0 };
+        let current = |p: &Pick| field.pick.as_ref() == Some(p);
+        let mut top = Row::new().spacing(4).align_y(Alignment::Center);
+        top = top.push(cell_button(text("off").size(theme::CAPTION).into(), field.pick.is_none(), 1.0, msg(ChordMsg::Pick(None))));
+        for d in 0..scale.len() {
+            let p = Pick { degree: d, kind: Kind::Triad, mode: field.borrow.clone() };
+            let label = row![text(scale.numeral(d)).size(theme::TEXT_SM), text(scale.note_name(d).to_lowercase()).size(9.0).color(theme::TEXT_FAINT)].spacing(3).align_y(Alignment::End);
+            let on = current(&p);
+            top = top.push(cell_button(label.into(), on, if on { glow } else { 1.0 }, msg(ChordMsg::Pick(Some((d, Kind::Triad)))))).width(Length::Shrink);
+        }
+        // What plays now (on the active instrument), quietly.
+        let (root, mode) = self.key_of_active();
+        let chosen = field.pick.as_ref().and_then(|p| chords::realise(p, root, &mode, field.voicing));
+        if let Some((s, c)) = &chosen {
+            let tones: Vec<String> = c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect();
+            let name = c.name.clone().unwrap_or_else(|| s.numeral(c.degree));
+            top = top.push(space().width(10)).push(text(name).size(theme::TEXT_SM).color(theme::TEXT_DIM)).push(text(tones.join(" ")).size(theme::CAPTION).color(theme::TEXT_FAINT));
+            if pending {
+                top = top.push(text(format!("next {}", timing_word(field.timing))).size(theme::CAPTION).color(theme::TEXT_FAINT));
+            }
+        }
+        let chevron = button(container(icon(if self.chords.open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_FAINT)).center(Length::Fill))
+            .width(20)
+            .height(20)
+            .padding(0)
+            .style(theme::icon_button(self.chords.open))
+            .on_press(msg(ChordMsg::Open));
+        let top = row![top, space().width(Length::Fill), chevron].align_y(Alignment::Center).height(ROW_H);
+        if !self.chords.open {
+            return top.into();
+        }
+        // The matrix: a row per kind, a column per degree.
+        let mut grid = Column::new().spacing(0);
+        for r in scale.matrix(field.voicing) {
+            let mut line = Row::new().spacing(4).align_y(Alignment::Center).height(CELL_H);
+            line = line.push(container(caption(r.label.clone())).width(LABEL_W));
+            for (d, c) in r.cells.iter().enumerate() {
+                let Some(c) = c else {
+                    line = line.push(space().width(CELL_W));
+                    continue;
+                };
+                let p = Pick { degree: d, kind: r.kind, mode: field.borrow.clone() };
+                let on = current(&p);
+                let words = c.name.clone().unwrap_or_else(|| c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>().join(" "));
+                let label = text(words).size(theme::CAPTION).wrapping(text::Wrapping::None);
+                line = line.push(cell_button(label.into(), on, if on { glow } else { 1.0 }, msg(ChordMsg::Pick(Some((d, r.kind))))).width(CELL_W));
+            }
+            grid = grid.push(line);
+        }
+        // The options.
+        let seg = |label: String, on: bool, m: ChordMsg| button(text(label).size(theme::CAPTION)).padding([2, 7]).style(theme::segment(on)).on_press(msg(m));
+        let tones = chosen.as_ref().map_or(3, |(_, c)| c.tones.len()).max(1);
+        let mut inversion = Row::new().spacing(1).align_y(Alignment::Center);
+        for i in 0..tones {
+            let word = match i {
+                0 => "root".to_string(),
+                1 => "1st".into(),
+                2 => "2nd".into(),
+                3 => "3rd".into(),
+                n => format!("{n}th"),
+            };
+            inversion = inversion.push(seg(word, field.inversion % tones == i, ChordMsg::Inversion(i)));
+        }
+        let borrowing = self.view.popup == Some(Popup::ChordMode);
+        let borrow_label = field.borrow.clone().unwrap_or_else(|| "own scale".into());
+        let borrow = anchored(
+            button(text(borrow_label).size(theme::CAPTION).color(if field.borrow.is_some() { theme::TEXT } else { theme::TEXT_DIM })).padding([2, 7]).style(theme::trigger(borrowing)).on_press(Message::Toggle(Popup::ChordMode)),
+            borrowing.then(|| menu::modes_menu(field.borrow.as_deref().unwrap_or(&mode), &self.view.mode_filter, |m| Message::Chords(ChordMsg::Borrow(Some(m))))),
+            Align::Start,
+            Message::Dismiss,
+        );
+        let mut borrow_row = row![caption("mode"), borrow].spacing(6).align_y(Alignment::Center);
+        if field.borrow.is_some() {
+            borrow_row = borrow_row.push(seg("own".into(), false, ChordMsg::Borrow(None)));
+        }
+        let voicing = row![seg("shell".into(), field.voicing == Voicing::Shell, ChordMsg::Voicing(Voicing::Shell)), seg("full".into(), field.voicing == Voicing::Full, ChordMsg::Voicing(Voicing::Full))].spacing(1);
+        let line1 = row![caption("inversion"), inversion, space().width(14), borrow_row, space().width(14), caption("voicing"), voicing].spacing(6).align_y(Alignment::Center).height(OPTION_H);
+        let rule = row![
+            seg("snap".into(), field.rule == Rule::Snap, ChordMsg::Rule(Rule::Snap)),
+            seg("shift".into(), field.rule == Rule::Shift, ChordMsg::Rule(Rule::Shift)),
+            seg("shift + snap strong".into(), field.rule == Rule::ShiftSnap, ChordMsg::Rule(Rule::ShiftSnap)),
+        ]
+        .spacing(1);
+        let timing = row![
+            seg("now".into(), field.timing == Timing::Now, ChordMsg::Timing(Timing::Now)),
+            seg("next beat".into(), field.timing == Timing::Beat, ChordMsg::Timing(Timing::Beat)),
+            seg("next bar".into(), field.timing == Timing::Bar, ChordMsg::Timing(Timing::Bar)),
+        ]
+        .spacing(1);
+        let mut line2 = row![caption("rule"), rule, space().width(14), seg("pin lowest to root".into(), field.pin_lowest, ChordMsg::PinLowest), space().width(14), caption("timing"), timing]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .height(OPTION_H);
+        // A chord holding every scale note leaves snapping nothing to do.
+        if field.rule != Rule::Shift && chosen.as_ref().is_some_and(|(s, c)| s.covered_by(c)) {
+            line2 = line2.push(space().width(10)).push(text("every scale note is a chord tone: snap changes nothing").size(theme::CAPTION).color(theme::TEXT_FAINT));
+        }
+        column![top, grid, line1, line2].spacing(0).padding(Padding { bottom: 8.0, ..Padding::ZERO }).into()
+    }
+
+    /// The inspector's chord role row for instrument track `t` (in the override section).
+    pub(super) fn chord_role_row(&self, t: TrackId) -> Element<'_, Message> {
+        let own = self.settings_of(t).chord_role.unwrap_or_default();
+        let id = t.0;
+        let seg = |label: &'static str, r: Role| button(text(label).size(theme::CAPTION)).padding([3, 8]).style(theme::segment(own == r)).on_press(Message::Chords(ChordMsg::Role(id, r)));
+        let mut r = row![seg("follow", Role::Follow), seg("root only", Role::Root), seg("ignore", Role::Ignore)].spacing(1).align_y(Alignment::Center);
+        if own == Role::Follow && self.chord_lowest() == Some(t) {
+            r = r.push(space().width(8)).push(text("lowest: plays the root").size(theme::CAPTION).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None));
+        }
+        r.into()
+    }
+}
+
+/// A matrix cell's width.
+const CELL_W: f32 = 58.0;
+
+fn timing_word(t: Timing) -> &'static str {
+    match t {
+        Timing::Now => "now",
+        Timing::Beat => "beat",
+        Timing::Bar => "bar",
+    }
+}
+
+/// A small outline button, lit in the accent when chosen (`glow` its strength: the pulse).
+fn cell_button<'a>(label: Element<'a, Message>, on: bool, glow: f32, press: Message) -> iced::widget::Button<'a, Message> {
+    button(container(label).center_x(Length::Fill)).padding([2, 7]).height(CELL_H - 4.0).style(theme::chord_cell(on, glow)).on_press(press)
+}
+
+/// Keeps the field's unfolded state from the app's settings.
+pub fn open_from_prefs(prefs: &crate::model::project::Prefs) -> bool {
+    prefs.chords_open
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::roll::tests_support::app;
+    use crate::model::notes::NoteKey;
+
+    /// Two instruments: a bass line low (C2 E2) and chords higher (C4 E4 G4).
+    fn two_instruments() -> (Tangents, TrackId, TrackId) {
+        let mut a = app();
+        let lead = a.studio.synth;
+        let _ = a.update(Message::AddInstrument);
+        let bass = a.studio.synth;
+        a.studio
+            .action("notes", |s, k| {
+                for (pitch, start) in [(36, 0), (40, 960)] {
+                    s.add_note(k, &NoteKey { pitch, start, length: 480 })?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        a.studio.set_active(0);
+        let lead_track = a.studio.synth;
+        assert_eq!(lead_track, lead);
+        a.studio
+            .action("notes", |s, k| {
+                for pitch in [60, 64, 67] {
+                    s.add_note(k, &NoteKey { pitch, start: 0, length: 480 })?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let _ = a.update(Message::Tick(Instant::now()));
+        (a, lead, bass)
+    }
+
+    fn told(a: &Tangents, t: TrackId, pitch: u8) -> u8 {
+        a.chords.maps.map(t, pitch, false, None)
+    }
+
+    #[test]
+    fn choosing_a_chord_repitches_followers_and_pins_the_lowest() {
+        let (mut a, lead, bass) = two_instruments();
+        // The project's key: C minor (the default) unless set; use C major.
+        let _ = a.update(Message::SetRoot(0));
+        let _ = a.update(Message::SetMode("major".into()));
+        assert_eq!(a.chord_lowest(), Some(bass));
+        let _ = a.update(Message::Chords(ChordMsg::Pick(Some((4, Kind::Triad)))));
+        // Stopped: at once. The lead snaps to G B D; the bass plays G in its octave.
+        assert_eq!((told(&a, lead, 60), told(&a, lead, 64), told(&a, lead, 67)), (59, 62, 67));
+        assert_eq!((told(&a, bass, 36), told(&a, bass, 40)), (43, 43));
+        // First inversion: the bass plays B.
+        let _ = a.update(Message::Chords(ChordMsg::Inversion(1)));
+        assert_eq!(told(&a, bass, 36), 47);
+        // Pin lowest off: the bass follows the rule.
+        let _ = a.update(Message::Chords(ChordMsg::PinLowest));
+        assert_eq!(told(&a, bass, 36), 35);
+        // Roles: the lead ignores, then plays the root only (an undo step each).
+        let _ = a.update(Message::Chords(ChordMsg::Role(lead.0, Role::Ignore)));
+        assert_eq!(told(&a, lead, 64), 64);
+        let _ = a.update(Message::Chords(ChordMsg::Role(lead.0, Role::Root)));
+        assert_eq!(told(&a, lead, 64), 71, "B, the bass tone of the first inversion, in E4's octave");
+        let _ = a.update(Message::Undo);
+        assert_eq!(told(&a, lead, 64), 64, "undo brings ignore back");
+        // Shift: diatonic by the chord's degree.
+        let _ = a.update(Message::Chords(ChordMsg::Role(lead.0, Role::Follow)));
+        let _ = a.update(Message::Chords(ChordMsg::Rule(Rule::Shift)));
+        assert_eq!(told(&a, lead, 60), 67);
+        // Off: every note as written; the bounce gets nothing.
+        let _ = a.update(Message::Chords(ChordMsg::Pick(None)));
+        assert_eq!((told(&a, lead, 60), told(&a, bass, 36)), (60, 36));
+        assert!(a.studio.chord_maps.is_empty());
+    }
+
+    #[test]
+    fn the_lowest_track_is_found_again_after_an_edit() {
+        let (mut a, lead, bass) = two_instruments();
+        let _ = a.update(Message::Chords(ChordMsg::Pick(Some((0, Kind::Triad)))));
+        assert_eq!(a.chord_lowest(), Some(bass));
+        // The lead goes lower than the bass.
+        a.studio.set_active(0);
+        a.studio
+            .action("low", |s, k| {
+                for pitch in [24, 25, 26, 27] {
+                    s.add_note(k, &NoteKey { pitch, start: 0, length: 480 })?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let _ = a.update(Message::Tick(Instant::now()));
+        assert_eq!(a.chord_lowest(), Some(lead));
+        let (root, _) = a.studio.key();
+        assert_eq!(told(&a, lead, 26) % 12, root, "the lead now plays the root (I)");
+    }
+
+    #[test]
+    fn keys_choose_basic_chords_and_off() {
+        let (mut a, lead, _) = two_instruments();
+        let _ = a.update(Message::SetRoot(0));
+        let _ = a.update(Message::SetMode("major".into()));
+        let _ = a.update(Message::Chords(ChordMsg::Key(Some(3))));
+        assert_eq!(a.projects.meta.chords.pick, Some(Pick { degree: 3, kind: Kind::Triad, mode: None }));
+        assert_eq!(told(&a, lead, 64), 65, "IV: F A C");
+        let _ = a.update(Message::Chords(ChordMsg::Key(Some(9))));
+        assert_eq!(a.projects.meta.chords.pick.as_ref().map(|p| p.degree), Some(3), "no tenth degree: nothing");
+        let _ = a.update(Message::Chords(ChordMsg::Key(None)));
+        assert_eq!(a.projects.meta.chords.pick, None);
+    }
+
+    #[test]
+    fn a_borrowed_chord_remembers_its_mode() {
+        let (mut a, lead, _) = two_instruments();
+        let _ = a.update(Message::SetRoot(0));
+        let _ = a.update(Message::SetMode("major".into()));
+        let _ = a.update(Message::Chords(ChordMsg::Borrow(Some("minor".into()))));
+        let _ = a.update(Message::Chords(ChordMsg::Pick(Some((3, Kind::Triad)))));
+        // iv of C minor: F Ab C. E4 snaps to Eb? No: to F (64: Eb is not a tone; F 65, C 60).
+        assert_eq!(told(&a, lead, 64), 65);
+        assert_eq!(told(&a, lead, 67), 68, "G to Ab");
+        // Back to the own scale for the matrix: the chosen chord keeps its mode.
+        let _ = a.update(Message::Chords(ChordMsg::Borrow(None)));
+        assert_eq!(a.projects.meta.chords.pick.as_ref().and_then(|p| p.mode.as_deref()), Some("minor"));
+        assert_eq!(told(&a, lead, 67), 68);
+        assert_eq!(a.studio.key(), (0, "major".into()), "the project key stays");
+    }
+
+    #[test]
+    fn choosing_is_not_an_undo_step() {
+        let (mut a, lead, _) = two_instruments();
+        let _ = a.update(Message::Chords(ChordMsg::Pick(Some((4, Kind::Seventh)))));
+        let before = told(&a, lead, 60);
+        assert_ne!(before, 60);
+        let notes = a.studio.notes();
+        let _ = a.update(Message::Undo);
+        assert!(a.projects.meta.chords.pick.is_some(), "undo leaves the chord");
+        assert_ne!(a.studio.notes(), notes, "it undid the last note edit instead");
+    }
+
+    #[test]
+    fn a_waiting_chord_comes_in_when_stopped() {
+        let (mut a, lead, _) = two_instruments();
+        let _ = a.update(Message::SetRoot(0));
+        let _ = a.update(Message::SetMode("major".into()));
+        // As if playing: a change waiting for a far moment.
+        let m = soundcraft_mix::PitchMap::identity();
+        let mut up = m;
+        up.weak[60] = 72;
+        assert!(a.chords.maps.set(lead, &up, Some(i64::MAX - 1)));
+        assert!(a.chords.maps.pending(lead));
+        a.chords.told.insert(lead, Maps { weak: up.weak, strong: up.strong });
+        // Stopped, the tick lands it.
+        a.chords_tick();
+        assert!(!a.chords.maps.pending(lead));
+        assert_eq!(a.chords.maps.map(lead, 60, false, Some(0)), 72);
+    }
+
+    #[test]
+    fn the_field_is_saved_with_the_project() {
+        let (mut a, _, _) = two_instruments();
+        let _ = a.update(Message::Chords(ChordMsg::Pick(Some((1, Kind::Ninth)))));
+        let _ = a.update(Message::Chords(ChordMsg::Voicing(Voicing::Full)));
+        let _ = a.update(Message::Chords(ChordMsg::Timing(Timing::Beat)));
+        let text = serde_json::to_string(&a.projects.meta).unwrap();
+        let back: crate::model::project::ProjectFile = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.chords, a.projects.meta.chords);
+        assert_eq!(back.chords.pick, Some(Pick { degree: 1, kind: Kind::Ninth, mode: None }));
+    }
+}

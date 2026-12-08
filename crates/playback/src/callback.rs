@@ -279,6 +279,7 @@ impl AudioState {
                 Cmd::MidiOut(o) => self.mix.midi_out = Some(o),
                 Cmd::FreeRun(f) => self.mix.free_run = Some(f),
                 Cmd::Grains(g) => self.mix.grains = Some(g),
+                Cmd::PitchMaps(m) => self.mix.pitch_maps = Some(m),
                 Cmd::Midi(f) => {
                     self.mix.midi_ports = Some(Arc::clone(f.ports()));
                     self.midi = Some(f);
@@ -326,6 +327,7 @@ impl AudioState {
                         self.mix.midi_out = old.midi_out.take();
                         self.mix.free_run = old.free_run.take();
                         self.mix.grains = old.grains.take();
+                        self.mix.pitch_maps = old.pitch_maps.take();
                         self.mix.midi_ports = self.midi.as_ref().map(|f| Arc::clone(f.ports()));
                     }
                     self.mix.adopt(instances);

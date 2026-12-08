@@ -356,6 +356,22 @@ pub fn segment(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
+/// A chord field button: a thin outline, lit in the accent when chosen (`glow`, 0 to 1, its
+/// strength: it pulses while the chord waits to come in).
+pub fn chord_cell(on: bool, glow: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        if on {
+            let mut s = plain(Some(fade(ACCENT, 0.22 * glow)), TEXT, Some(fade(ACCENT, 0.75 * glow)), RADIUS_SM);
+            s.shadow = Shadow { color: fade(ACCENT, 0.4 * glow), offset: Vector::ZERO, blur_radius: 6.0 };
+            s
+        } else if hot(status) {
+            plain(Some(SURFACE), TEXT, Some(LINE_STRONG), RADIUS_SM)
+        } else {
+            plain(None, TEXT_DIM, Some(white(30)), RADIUS_SM)
+        }
+    }
+}
+
 /// A thin slider: a hairline rail lit up to the value, a small round handle.
 pub fn thin_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
     let hot = !matches!(status, slider::Status::Active);

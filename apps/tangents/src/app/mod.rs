@@ -15,6 +15,7 @@ mod audio_view;
 mod audition;
 mod canvas;
 mod canvas_edit;
+pub mod chords;
 mod drums;
 mod edit;
 pub mod keys;
@@ -185,6 +186,8 @@ pub enum Message {
     Rec(record::RecMsg),
     /// A track's MIDI out and own sound; the enabled output ports (see `midi`).
     Midi(midi::MidiMsg),
+    /// The chord field (see `chords`).
+    Chords(chords::ChordMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -263,6 +266,8 @@ pub struct Tangents {
     rec: record::RecState,
     /// MIDI out: the shared table, the sender, the ports.
     midi: midi::MidiState,
+    /// The chord field's table and what it was told (see `chords`).
+    chords: chords::ChordState,
     /// A file is being dragged over the window.
     drop_hover: bool,
     /// The one-shots that keep playing across wraps, shared with the player, and what it was
@@ -358,6 +363,10 @@ impl Tangents {
         // Tracks sent to MIDI out and tracks kept silent: one shared table (see `midi`).
         let midi = midi::MidiState::default();
         player.set_midi_out(std::sync::Arc::clone(&midi.out));
+        // Instrument tracks re-pitched by the chord field: one shared table (see `chords`).
+        let mut chord_state = chords::ChordState::default();
+        chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
+        player.set_pitch_maps(std::sync::Arc::clone(&chord_state.maps));
         let audition = Audition::new(&player);
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
         let hosted = studio.hosted_instruments();
@@ -413,6 +422,7 @@ impl Tangents {
             audio_drag: None,
             rec: record::RecState::default(),
             midi,
+            chords: chord_state,
             drop_hover: false,
             free_run,
             free_told: Vec::new(),
@@ -473,6 +483,7 @@ impl Tangents {
             }
             Message::Screenshot(s) => return shots::taken(self, &s),
             Message::Midi(m) => self.midi_msg(m),
+            Message::Chords(m) => self.chord_msg(m),
             Message::Rec(m) => {
                 self.record(m);
                 self.sync();
@@ -547,6 +558,8 @@ impl Tangents {
         settings::apply_grains(&mut self.studio, &self.projects.meta.tracks);
         // An undo may bring another MIDI setting back, a track may have come or gone.
         self.apply_midi();
+        // The lowest track may be another now, a scale or role may have changed.
+        self.apply_chords(false);
         self.canvas.rendered = self.studio.rendered();
         self.ghosts = self.studio.ghosts();
         self.notes = self.studio.notes();
@@ -672,6 +685,7 @@ impl Tangents {
         self.meters.tick(&self.player, now);
         self.rec_tick();
         self.midi_tick();
+        self.chords_tick();
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

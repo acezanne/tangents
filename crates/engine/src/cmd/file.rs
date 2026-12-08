@@ -104,7 +104,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 crate::io::import_video_bytes(e, &path, bytes, at)
             }
         ),
-        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, source?: main|bus name, normalize?: false, dither?: true, fold_down?: stereo, swing?: 0..1, swing_tracks?: {track id: 0..1}, grains?: {track id: [stretch 0.25..8, grain seconds]}, locked?: {track id: anchor sample}, silent?: [track id]}", always, bounce),
+        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, source?: main|bus name, normalize?: false, dither?: true, fold_down?: stereo, swing?: 0..1, swing_tracks?: {track id: 0..1}, grains?: {track id: [stretch 0.25..8, grain seconds]}, locked?: {track id: anchor sample}, silent?: [track id], pitch_maps?: {track id: [256 pitches: weak notes 0..128, then strong]}}", always, bounce),
         cmd!(noundo "file.bounce_stems", "Bounce Stems...", [], None, "{dir, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, dither?: true, fold_down?: stereo}", has_tracks, |e, p| {
             let dir = str_param(p, "dir").ok_or_else(|| bad("file.bounce_stems", "`dir` required"))?.to_string();
             let r = range_param(e, "file.bounce_stems", p)?;
@@ -375,8 +375,26 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .collect();
     // tangents fork: instrument tracks whose own sound is off (`soundcraft_mix::MidiOut`).
     let silent: Vec<soundcraft_model::TrackId> = p.get("silent").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_u64().map(soundcraft_model::TrackId)).collect();
+    // tangents fork: instrument tracks re-pitched by the chord field (`soundcraft_mix::PitchMaps`).
+    let pitch_maps: Vec<(soundcraft_model::TrackId, soundcraft_mix::PitchMap)> = p
+        .get("pitch_maps")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((soundcraft_model::TrackId(k.parse().ok()?), pitch_map(v)?)))
+        .collect();
     crate::io::Bounce::new(e.session_arc(), std::path::Path::new(&path), r, &opts, bus, normalize, fold)
-        .map(|b| b.with_swings(swing, &tracks).with_grains(&grains).with_locked(&locked).with_silent(&silent))
+        .map(|b| b.with_swings(swing, &tracks).with_grains(&grains).with_locked(&locked).with_silent(&silent).with_pitch_maps(&pitch_maps))
+}
+
+/// 256 pitches (weak notes, then strong) as a pitch map; none unless all are there and in range.
+fn pitch_map(v: &Value) -> Option<soundcraft_mix::PitchMap> {
+    let a = v.as_array().filter(|a| a.len() == 256)?;
+    let p: Vec<u8> = a.iter().map(|x| x.as_u64().filter(|n| *n < 128).map(|n| n as u8)).collect::<Option<_>>()?;
+    let mut m = soundcraft_mix::PitchMap::identity();
+    m.weak.copy_from_slice(p.get(..128)?);
+    m.strong.copy_from_slice(p.get(128..)?);
+    Some(m)
 }
 
 /// Write the score of the chosen MIDI tracks as MusicXML (or SVG when `svg`).

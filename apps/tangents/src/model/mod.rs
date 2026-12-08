@@ -4,6 +4,7 @@
 pub mod audio;
 pub mod automation;
 pub mod canvas;
+pub mod chords;
 pub mod drums;
 pub mod grid;
 pub mod mix;

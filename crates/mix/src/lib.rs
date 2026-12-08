@@ -73,6 +73,7 @@ mod midi;
 mod note_mutes;
 mod live_targets;
 mod midi_out;
+mod pitch_maps;
 // tangents fork: global swing of clip notes.
 mod swing;
 // tangents fork: audio tracks whose clips run on through loop wraps.
@@ -94,6 +95,7 @@ pub use meter::StripMeter;
 use midi::sync_sample;
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
 pub use live_targets::{LIVE_TARGETS, LiveTargets};
+pub use pitch_maps::{Maps as PitchMap, PITCH_MAP_TRACKS, PitchMaps};
 pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
 pub use swing::{SWING_TRACKS, Swing, swung_tick};
 pub use free_run::{FREE_RUN_TRACKS, FreeRun, cycle_at, locked_at};
@@ -196,6 +198,8 @@ pub struct MixEngine {
     pub free_clock: Option<Samples>,
     /// Audio tracks time-stretched the 90s sampler way (tangents fork, see `grains`).
     pub grains: Option<Arc<Grains>>,
+    /// Instrument tracks re-pitched live (tangents fork, see `pitch_maps`).
+    pub pitch_maps: Option<Arc<PitchMaps>>,
     /// Third-party instances come from [`MixEngine::adopt`] instead of being created in `sync`.
     external: bool,
     /// An offline render: the plugins `sync` creates are told so ([`Plugin::set_offline`]).
@@ -244,6 +248,7 @@ impl MixEngine {
             free_run: None,
             free_clock: None,
             grains: None,
+            pitch_maps: None,
             external: false,
             offline: false,
             adopt: HashMap::new(),
@@ -328,6 +333,7 @@ impl MixEngine {
                 }
             }
             s.held.clear();
+            s.sounding.clear();
             s.chase = true;
             s.live.clear();
             s.align.clear();
@@ -521,6 +527,7 @@ impl MixEngine {
             free_run: self.free_run.as_deref(),
             free_clock: self.free_clock,
             grains: self.grains.as_deref(),
+            pitch_maps: self.pitch_maps.as_deref(),
         }
     }
 
@@ -536,6 +543,7 @@ impl MixEngine {
                         i.plugin.all_notes_off();
                     }
                     st.held.clear();
+                    st.sounding.clear();
                     st.chase = true;
                     st.live.clear();
                 }

@@ -60,6 +60,8 @@ pub(crate) struct Strip {
     pub(crate) sample: Option<Arc<SourceAudio>>,
     /// MIDI notes currently sounding on the instrument (pitch), for note-offs at stops/seek.
     pub(crate) held: Vec<u8>,
+    /// What each written clip note sounds at (tangents fork, see `pitch_maps`).
+    pub(crate) sounding: super::midi::Sounding,
     /// Notes held by live MIDI input.
     pub(crate) live: LiveNotes,
     /// The instrument's next block starts somewhere new: send it the controllers in effect there.
@@ -169,6 +171,7 @@ impl Strip {
             instrument: None,
             sample: None,
             held: Vec::new(),
+            sounding: super::midi::Sounding::default(),
             live: LiveNotes::default(),
             chase: true,
             restore_controllers: false,
@@ -271,6 +274,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) free_clock: Option<Samples>,
     /// Time-stretched audio tracks (tangents fork, see `grains`).
     pub(crate) grains: Option<&'a super::Grains>,
+    /// Instrument tracks re-pitched by the chord field (tangents fork, see `pitch_maps`).
+    pub(crate) pitch_maps: Option<&'a super::PitchMaps>,
 }
 
 /// The block being rendered: where it starts, its length, and whether any track is soloed.
@@ -442,12 +447,21 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         if !live.monitor_only {
             let muted = live.note_mutes.map_or(0, |m| m.get(t.id));
             let swing = live.swing.map_or(0.0, |sw| f64::from(sw.amount_for(t.id)));
-            schedule_notes(s, t, pos, frames, &mut tap, &mut strip.held, &mut strip.live, (chase, muted, swing));
+            let pitch = live.pitch_maps.map(|m| (m, live.free_clock));
+            schedule_notes(s, t, pos, frames, &mut tap, (&mut strip.held, &mut strip.sounding), &mut strip.live, (chase, muted, swing, pitch));
+            if let Some(m) = live.pitch_maps {
+                m.land(t.id, live.free_clock.map(|c| c.saturating_add(frames as i64)));
+            }
             strip.clips_played = true;
         } else {
             // Stopped: the clips are silent, only live MIDI input plays. Playback that ran to its
             // end left the clips' notes without their note-offs: end them here, except a pitch a
             // live key still holds.
+            strip.sounding.clear();
+            // A chord change waiting for a moment of the free clock lands: stopped, there is none.
+            if let Some(m) = live.pitch_maps {
+                m.land(t.id, None);
+            }
             for note in strip.held.drain(..) {
                 if !strip.live.holds(note) {
                     tap.note_off(0, note);

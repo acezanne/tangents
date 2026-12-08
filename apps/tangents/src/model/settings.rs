@@ -84,6 +84,9 @@ pub struct TrackSettings {
     /// An instrument or drum track's MIDI out and its own sound (none: the defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub midi: Option<MidiSetting>,
+    /// An instrument's part in the chord field (none: it follows).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chord_role: Option<crate::model::chords::Role>,
 }
 
 /// Where an instrument or drum track sounds: its own instrument ("internal"), a MIDI device
@@ -179,7 +182,7 @@ pub struct Effective {
 impl TrackSettings {
     /// Whether any of key, scale, grid or shuffle is overridden.
     pub fn overrides(&self) -> bool {
-        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some() || self.stretch.is_some() || self.grain.is_some() || self.window.is_some() || self.phase.is_some() || self.rec.is_some() || self.midi.is_some()
+        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some() || self.stretch.is_some() || self.grain.is_some() || self.window.is_some() || self.phase.is_some() || self.rec.is_some() || self.midi.is_some() || self.chord_role.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

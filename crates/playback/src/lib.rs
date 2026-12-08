@@ -153,6 +153,8 @@ enum Cmd {
     FreeRun(Arc<soundcraft_mix::FreeRun>),
     /// Time-stretched audio tracks (tangents fork, see `soundcraft_mix::Grains`).
     Grains(Arc<soundcraft_mix::Grains>),
+    /// Instrument tracks re-pitched live (tangents fork, see `soundcraft_mix::PitchMaps`).
+    PitchMaps(Arc<soundcraft_mix::PitchMaps>),
     /// Recording on or off. Switching it off carries the number of the pass that ends
     /// (`MidiFeed::end_pass`; 0: nobody waits for it), which the callback acknowledges.
     Recording(bool, u64),
@@ -598,6 +600,12 @@ impl Player {
     /// `soundcraft_mix::Grains`). Shared like [`Player::set_note_mutes`].
     pub fn set_grains(&self, grains: Arc<soundcraft_mix::Grains>) {
         let _ = self.tx.send(Cmd::Grains(grains));
+    }
+
+    /// tangents fork: instrument tracks re-pitched live by these maps (see
+    /// `soundcraft_mix::PitchMaps`). Shared like [`Player::set_note_mutes`].
+    pub fn set_pitch_maps(&self, maps: Arc<soundcraft_mix::PitchMaps>) {
+        let _ = self.tx.send(Cmd::PitchMaps(maps));
     }
 
     /// tangents fork: the main output's latest samples (see [`scope::Scope`]), at the session's

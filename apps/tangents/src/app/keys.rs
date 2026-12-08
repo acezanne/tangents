@@ -4,7 +4,8 @@
 //! space play/pause · a the add menu (instrument, drums, audio) · cmd z undo · shift cmd z / ctrl y redo · d draw · v select · cmd a select
 //! all · delete/backspace delete · escape close/clear · ←/→ move by a grid step (shift: a beat) ·
 //! ↑/↓ a semitone (shift: an octave) · cmd +/− zoom · 1…9, 0 mute or unmute drum rows 1…10
-//! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt).
+//! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt) · shift
+//! 1…9 the chord field's basic chord of degree 1…9, shift ` the field off.
 //!
 //! The canvas: tab piano roll / canvas · b brush · l line · c curve (b, l, c open the canvas;
 //! d and v pick brush and select there) · s snap on/off · return finish a curve · escape cancel
@@ -58,6 +59,15 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         _ if cmd && matches!(key.as_ref(), Key::Character("=" | "+")) => Some(Message::Zoom(1.25)),
         _ if cmd && matches!(key.as_ref(), Key::Character("-")) => Some(Message::Zoom(0.8)),
         _ if !cmd && !modifiers.control() && !modifiers.alt() => {
+            // Shift and 1…9: the chord field's basic chords; shift and `: off.
+            if shift {
+                if let Some(d) = digit(physical_key).filter(|d| *d > 0) {
+                    return Some(Message::Chords(super::chords::ChordMsg::Key(Some(usize::from(d - 1)))));
+                }
+                if matches!(physical_key, Physical::Code(Code::Backquote)) {
+                    return Some(Message::Chords(super::chords::ChordMsg::Key(None)));
+                }
+            }
             if let Some(row) = digit(physical_key).and_then(crate::model::drums::row_for_digit) {
                 return Some(Message::ToggleRowMute(row));
             }
@@ -174,6 +184,12 @@ mod tests {
         assert!(matches!(ch("2", Code::Digit2, Modifiers::empty()), Some(Message::ToggleRowMute(1))));
         assert!(matches!(ch("0", Code::Digit0, Modifiers::empty()), Some(Message::ToggleRowMute(9))), "0: the tenth row");
         assert!(matches!(ch("&", Code::Digit1, Modifiers::empty()), Some(Message::ToggleRowMute(0))), "AZERTY: the key's place counts");
+        // Shift and a digit: the chord field's basic chords; shift and `: off; shift 0 nothing.
+        use crate::app::chords::ChordMsg;
+        assert!(matches!(ch("!", Code::Digit1, Modifiers::SHIFT), Some(Message::Chords(ChordMsg::Key(Some(0))))));
+        assert!(matches!(ch("(", Code::Digit9, Modifiers::SHIFT), Some(Message::Chords(ChordMsg::Key(Some(8))))));
+        assert!(matches!(ch("~", Code::Backquote, Modifiers::SHIFT), Some(Message::Chords(ChordMsg::Key(None)))));
+        assert!(!matches!(ch(")", Code::Digit0, Modifiers::SHIFT), Some(Message::Chords(_))));
         for m in [Modifiers::COMMAND, Modifiers::CTRL, Modifiers::ALT] {
             assert!(!matches!(ch("0", Code::Digit0, m), Some(Message::ToggleRowMute(_))));
         }

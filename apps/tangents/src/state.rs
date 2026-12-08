@@ -80,6 +80,8 @@ pub enum Popup {
     Colour,
     /// The add menu of the "+" at the bottom of the rail: instrument, drums, audio.
     Add,
+    /// The chord field's mode to borrow from.
+    ChordMode,
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.

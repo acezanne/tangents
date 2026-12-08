@@ -376,8 +376,10 @@ impl Tangents {
         let block = self.view.block(self.studio.total_ticks());
         let canvas = self.view.editor == Editor::Canvas;
         let top = if canvas { self.canvas_editor() } else { self.roll() };
-        let mut editors = column![top].width(block.width()).height(Length::Fill);
-        let mut used = MIN_EDITOR_H;
+        // The chord field over the editor, from the bars' left edge.
+        let field = row![space().width(crate::model::viewport::GUTTER), container(self.chord_field()).width(Length::Fill)];
+        let mut editors = column![field, top].width(block.width()).height(Length::Fill);
+        let mut used = MIN_EDITOR_H + self.chords_h();
         if !canvas {
             editors = editors.push(self.headed(self.lane_header(), block.unit()));
             used += crate::model::automation::HEADER_H;

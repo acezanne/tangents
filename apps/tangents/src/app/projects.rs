@@ -109,6 +109,14 @@ impl Projects {
         }
     }
 
+    /// The chord field changed (see `model::chords`).
+    pub fn set_chords(&mut self, field: crate::model::chords::Field) {
+        if self.meta.chords != field {
+            self.meta.chords = field;
+            self.meta_dirty = true;
+        }
+    }
+
     /// Tracks' own settings changed (see `model::settings`).
     pub fn set_tracks(&mut self, tracks: crate::model::settings::Tracks) {
         if self.meta.tracks != tracks {

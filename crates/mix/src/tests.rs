@@ -2806,3 +2806,62 @@ fn a_sending_track_tells_its_ring_and_internal_off_silences_it() {
     out.drain(|_, _, _| n += 1);
     assert_eq!((peak(&rendered), n), (0.0, 0));
 }
+
+/// tangents fork: the chord field's pitch maps. A note sounds at its map's pitch (strong notes,
+/// on a beat or a beat long, by the strong map), the MIDI tap sends that pitch too, and a note
+/// ends at the pitch it started with though the map changed under it. A change that waits for
+/// a free-clock moment lands when a block passes it.
+#[test]
+fn pitch_maps_repitch_notes_and_note_offs_match_what_sounded() {
+    use soundcraft_midi::{Note, Sequence};
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+    let mut seq = Sequence::default();
+    // 120 bpm: a beat is 24 000 samples. A strong note on beat 1, a weak one off the beat.
+    seq.notes.push(Note { pitch: 60, velocity: 100, release_velocity: 64, channel: 0, start: 0, length: 960 });
+    seq.notes.push(Note { pitch: 62, velocity: 100, release_velocity: 64, channel: 0, start: 600, length: 120 });
+    seq.notes.push(Note { pitch: 62, velocity: 100, release_velocity: 64, channel: 0, start: 1920, length: 120 });
+    let cid = s.new_clip_id();
+    let tr = s.track_mut(t).unwrap();
+    tr.playlist_mut().unwrap().clips.push(Clip::midi(cid, "n", 0, 48_000 * 4, seq));
+    tr.instrument = Some(Insert::new("subtractive_synth"));
+    let out = Arc::new(MidiOut::new());
+    assert!(out.set(t, Some(OutFlags { send: true, internal: true })));
+    let maps = Arc::new(PitchMaps::new());
+    let mut m = PitchMap::identity();
+    m.strong[60] = 64;
+    m.weak[62] = 65;
+    m.strong[62] = 67;
+    assert!(maps.set(t, &m, None));
+    let mut eng = MixEngine::new(48_000.0, 480);
+    eng.midi_out = Some(Arc::clone(&out));
+    eng.pitch_maps = Some(Arc::clone(&maps));
+    let mut pos = 0;
+    let mut events = Vec::new();
+    while pos < 120_000 {
+        eng.out_ns = Some(pos as f64 * 1e9 / 48_000.0);
+        eng.free_clock = Some(pos);
+        if pos == 12_000 {
+            // Mid-note, at once: 60 now maps elsewhere, its note-off still ends 64.
+            let mut n = PitchMap::identity();
+            n.strong[60] = 48;
+            n.weak[62] = 50;
+            assert!(maps.set(t, &n, None));
+        }
+        if pos == 36_000 {
+            // Waits for sample 48 000 (the third note, on beat 3): it is played by the new map.
+            let mut n = PitchMap::identity();
+            n.strong[62] = 74;
+            assert!(maps.set(t, &n, Some(48_000)));
+        }
+        let mut o = vec![vec![0.0f32; 480]; 2];
+        eng.render(&s, pos, 480, &mut o);
+        out.drain(|_, _, msg| events.push((msg[0] & 0xF0, msg[1])));
+        pos += 480;
+    }
+    assert_eq!(
+        events.iter().filter(|e| e.0 == 0x90 || e.0 == 0x80).copied().collect::<Vec<_>>(),
+        vec![(0x90, 64), (0x90, 50), (0x80, 50), (0x80, 64), (0x90, 74), (0x80, 74)],
+        "strong 60 at 64 ends at 64; weak 62 by the changed map; the waiting change lands on time"
+    );
+}

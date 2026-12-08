@@ -130,6 +130,9 @@ pub struct Studio {
     targets: Arc<soundcraft_mix::LiveTargets>,
     /// Instrument tracks whose own sound is off (they only go to MIDI out): silent in a bounce.
     pub(crate) silent: Vec<TrackId>,
+    /// Instrument tracks the chord field re-pitches, and how (the latest chord, landed or not):
+    /// what a bounce plays (see `app::chords`).
+    pub(crate) chord_maps: Vec<(TrackId, crate::model::chords::Maps)>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -217,6 +220,7 @@ impl Studio {
             loop_extras: HashMap::new(),
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
             silent: Vec::new(),
+            chord_maps: Vec::new(),
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -247,6 +251,22 @@ impl Studio {
             .filter(|t| t.instrument.is_some() && t.id != self.base_drums && !crate::drum_tracks::is_extra_name(&t.name))
             .filter_map(|t| t.clips().first().map(|c| (t.id, c.id)))
             .map(|(track, clip)| Inst { track, clip })
+            .collect()
+    }
+
+    /// Every instrument's written pitches (all its clips' notes, drawn and rendered), by track id.
+    pub fn instrument_pitches(&self) -> Vec<(u64, Vec<u8>)> {
+        let s = self.engine.session();
+        self.instruments()
+            .iter()
+            .filter_map(|i| s.track(i.track))
+            .map(|t| {
+                let pitches = t.clips().iter().flat_map(|c| match &c.content {
+                    ClipContent::Midi { sequence } => sequence.notes.iter().map(|n| n.pitch).collect(),
+                    _ => Vec::new(),
+                });
+                (t.id.0, pitches.collect())
+            })
             .collect()
     }
 
@@ -373,6 +393,7 @@ impl Studio {
             loop_extras: HashMap::new(),
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
             silent: Vec::new(),
+            chord_maps: Vec::new(),
         }
     }
 
@@ -1191,7 +1212,14 @@ impl Studio {
         let locked: serde_json::Map<String, Value> = self.locked_loops().iter().map(|(t, a)| (t.0.to_string(), json!(a))).collect();
         // And tracks whose own sound is off are silent (they only go to MIDI out).
         let silent: Vec<u64> = self.silent.iter().filter(|t| self.engine.session().track(**t).is_some()).map(|t| t.0).collect();
-        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked, "silent": silent});
+        // And the chord field's chord, as chosen now.
+        let pitch_maps: serde_json::Map<String, Value> = self
+            .chord_maps
+            .iter()
+            .filter(|(t, m)| !m.is_identity() && self.engine.session().track(*t).is_some())
+            .map(|(t, m)| (t.0.to_string(), json!(m.weak.iter().chain(&m.strong).collect::<Vec<_>>())))
+            .collect();
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked, "silent": silent, "pitch_maps": pitch_maps});
         let muted: Vec<(ClipId, u128)> = self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
         let v = if muted.is_empty() {
             run(&mut self.engine, "file.bounce_mix", &p)?

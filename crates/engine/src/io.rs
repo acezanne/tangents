@@ -346,6 +346,8 @@ pub struct Bounce {
     locked: Option<Arc<soundcraft_mix::FreeRun>>,
     /// Instrument tracks kept silent (tangents fork, see `soundcraft_mix::MidiOut`).
     silent: Option<Arc<soundcraft_mix::MidiOut>>,
+    /// Instrument tracks re-pitched (tangents fork, see `soundcraft_mix::PitchMaps`).
+    pitch_maps: Option<Arc<soundcraft_mix::PitchMaps>>,
 }
 
 /// The Broadcast Wave stamp of timeline position `at`: the session's timecode start plus `at`, in
@@ -424,6 +426,7 @@ impl Bounce {
             grains: None,
             locked: None,
             silent: None,
+            pitch_maps: None,
         })
     }
 
@@ -493,6 +496,22 @@ impl Bounce {
         self
     }
 
+    /// tangents fork: instrument tracks re-pitched as playback does (the chord field, see
+    /// `soundcraft_mix::PitchMaps`): (track, its maps), playing from the start.
+    pub fn with_pitch_maps(mut self, tracks: &[(soundcraft_model::TrackId, soundcraft_mix::PitchMap)]) -> Bounce {
+        let maps = (!tracks.is_empty()).then(|| {
+            let m = soundcraft_mix::PitchMaps::new();
+            for (t, map) in tracks {
+                m.set(*t, map, None);
+                m.land(*t, None);
+            }
+            Arc::new(m)
+        });
+        self.render.set_pitch_maps(maps.clone());
+        self.pitch_maps = maps;
+        self
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -550,6 +569,7 @@ impl Bounce {
                     self.render.set_grains(self.grains.clone());
                     self.render.set_free_run(self.locked.clone());
                     self.render.set_midi_out(self.silent.clone());
+                    self.render.set_pitch_maps(self.pitch_maps.clone());
                 }
                 None => return self.finish().map(Some),
             }

@@ -30,6 +30,9 @@ pub struct Prefs {
     /// MIDI output ports the tracks may send to (by name); the others are left alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_outputs: Vec<String>,
+    /// The chord field shows its whole matrix (folded: the basic row only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chords_open: bool,
 }
 
 fn yes() -> bool {
@@ -38,7 +41,7 @@ fn yes() -> bool {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { spectrum: true, midi_outputs: Vec::new() }
+        Prefs { spectrum: true, midi_outputs: Vec::new(), chords_open: false }
     }
 }
 const VERSION: u32 = 2;
@@ -93,6 +96,14 @@ pub struct ProjectFile {
     /// Tracks' colours changed from their default, by track id: "#rrggbb".
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub colors: std::collections::BTreeMap<String, String>,
+    /// The chord field: the chosen chord and its options (see `model::chords`). Not part of the
+    /// undo history.
+    #[serde(default, skip_serializing_if = "is_default_field")]
+    pub chords: crate::model::chords::Field,
+}
+
+fn is_default_field(f: &crate::model::chords::Field) -> bool {
+    *f == crate::model::chords::Field::default()
 }
 
 fn roll() -> String {
@@ -122,6 +133,7 @@ impl ProjectFile {
             hide_unused: Vec::new(),
             tracks: std::collections::BTreeMap::new(),
             colors: std::collections::BTreeMap::new(),
+            chords: crate::model::chords::Field::default(),
         }
     }
 

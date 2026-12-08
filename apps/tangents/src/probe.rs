@@ -1022,6 +1022,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_record().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_sixteen().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_midi_out().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_chords().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
@@ -1032,6 +1033,52 @@ pub fn smoke() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The fundamental of `x` (Hz) between `lo` and `hi`, by autocorrelation: the shortest lag
+/// within 90 % of the best (so not a multiple of the period).
+fn fundamental(x: &[f32], rate: f64, lo: f64, hi: f64) -> f64 {
+    let lags = (rate / hi) as usize..=(rate / lo) as usize;
+    let n = x.len().saturating_sub(*lags.end());
+    let corr: Vec<(usize, f64)> = lags.map(|l| (l, (0..n).map(|i| f64::from(x[i]) * f64::from(x[i + l])).sum::<f64>())).collect();
+    let best = corr.iter().map(|c| c.1).fold(f64::MIN, f64::max);
+    // The first peak near the best.
+    let lag = corr.windows(3).find(|w| w[1].1 >= 0.9 * best && w[1].1 >= w[0].1 && w[1].1 >= w[2].1).map_or(1, |w| w[1].0);
+    rate / lag as f64
+}
+
+/// The chord field: a bounce plays the chord chosen when it starts (C4 shifted by V sounds as
+/// G4), differs from one without, and comes back as written with the field off.
+fn smoke_chords() -> Res<String> {
+    use crate::model::chords::{self, Kind, Role, Rule, Scale, Voicing};
+    let mut s = Studio::new()?;
+    s.action("setup", |s, k| {
+        s.set_mute(k, s.drums, true)?;
+        s.add_note(k, &NoteKey { pitch: 60, start: 0, length: 4 * soundcraft_time::TICKS_PER_QUARTER })
+    })?;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-chords-{}", std::process::id()));
+    let r = (|| -> Res<(f64, f64)> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let (a, b) = (dir.join("off.wav"), dir.join("v.wav"));
+        s.bounce(&a)?;
+        let scale = Scale::of(0, "major").ok_or("no c major")?;
+        let chord = scale.chord(4, Kind::Triad, Voicing::Shell).ok_or("no v")?;
+        let maps = chords::maps(&scale, &chord, 0, Rule::Shift, Role::Follow);
+        check("C4 shifts to G4", maps.strong[60] == 67)?;
+        s.chord_maps = vec![(s.synth, maps)];
+        s.bounce(&b)?;
+        let (wa, ra) = crate::recording::read_wav(&a)?;
+        let (wb, _) = crate::recording::read_wav(&b)?;
+        check("a bounce with a chord differs from one without, at the same length", wa.len() == wb.len() && wa.first().map(Vec::len) == wb.first().map(Vec::len) && wa != wb)?;
+        let rate = f64::from(ra);
+        let part = |w: &[Vec<f32>]| w.first().map(|c| c[(rate * 0.2) as usize..(rate * 0.6) as usize].to_vec()).unwrap_or_default();
+        let (fa, fb) = (fundamental(&part(&wa), rate, 150.0, 500.0), fundamental(&part(&wb), rate, 150.0, 500.0));
+        check(&format!("as written C4 ({fa:.1} Hz), with V G4 ({fb:.1} Hz)"), (fa / 261.63 - 1.0).abs() < 0.02 && (fb / 392.0 - 1.0).abs() < 0.02)?;
+        Ok((fa, fb))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (fa, fb) = r?;
+    Ok(format!("chords: bounce {fa:.0} Hz as written, {fb:.0} Hz under V"))
 }
 
 /// The loudest peaks (synth track, drum track, main) over `ms` milliseconds.
