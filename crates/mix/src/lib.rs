@@ -98,7 +98,7 @@ pub use live_targets::{LIVE_TARGETS, LiveTargets};
 pub use pitch_maps::{Maps as PitchMap, PITCH_MAP_TRACKS, PitchMaps};
 pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
 pub use swing::{SWING_TRACKS, Swing, swung_tick};
-pub use free_run::{FREE_RUN_TRACKS, FreeRun, cycle_at, locked_at};
+pub use free_run::{FREE_RUN_TRACKS, FreeRun, PATTERN_CHANNELS, VERBATIM_CHANNEL, cycle_at, locked_at, pass_at};
 pub use grains::{GRAIN_RANGE, GRAIN_TRACKS, GrainSet, Grains, STRETCH_RANGE};
 pub use offline::{
     MAX_RENDER_SAMPLES, RangeRender, fold_down_stereo, render_bus, render_clips, render_range, render_track_pre_fader, source_channels,

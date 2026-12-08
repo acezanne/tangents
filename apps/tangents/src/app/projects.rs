@@ -71,8 +71,17 @@ impl Projects {
         super::settings::apply_swings(&mut studio, &meta.tracks);
         super::settings::apply_grains(&mut studio, &meta.tracks);
         let want = super::canvas::render_for(&studio, &meta.shapes, meta.grid(), &meta.tracks);
-        if want != studio.rendered() {
-            studio.action("repair", |s, k| s.replace_rendered(k, &want))?;
+        // Code patterns' notes are made again the same way (a file saved by an older tangents,
+        // or a session saved without its tangents file).
+        if want != studio.rendered() || !super::pattern::generated_in_step(&studio, &meta.shapes, meta.grid(), &meta.tracks) {
+            let generated = super::pattern::generate_for(&studio, &meta.shapes, meta.grid(), &meta.tracks);
+            studio.action("repair", |s, k| {
+                s.replace_rendered(k, &want)?;
+                for (_, clip, gens, _) in &generated {
+                    s.replace_generated(k, *clip, gens)?;
+                }
+                Ok(())
+            })?;
             studio.reset_history();
         }
         Ok((studio, meta))

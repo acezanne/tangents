@@ -1026,6 +1026,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_export().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_devices().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_extract().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_pattern().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
@@ -1272,6 +1273,40 @@ fn fundamental(x: &[f32], rate: f64, lo: f64, hi: f64) -> f64 {
 
 /// The chord field: a bounce plays the chord chosen when it starts (C4 shifted by V sounds as
 /// G4), differs from one without, and comes back as written with the field off.
+/// A code pattern on the synth, bounced: its notes come from the text, a named note keeps its
+/// pitch under the chord field's V.
+fn smoke_pattern() -> Res<String> {
+    use crate::model::chords::{self, Kind as Chord, Role, Rule, Scale, Voicing};
+    use crate::pattern::notes::{Kind, Target, generate};
+    let mut s = Studio::new()?;
+    s.action("setup", |s, k| s.set_mute(k, s.drums, true))?;
+    let c = crate::pattern::compile("c4", false).map_err(|e| e.msg)?.ok_or("an empty pattern")?;
+    let scale = crate::model::render::ScaleMap::new(0, "major");
+    let (gens, passes) = generate(&c, &Target { bar: s.ticks_per_bar(), bars: s.bars(), kind: Kind::Inst { scale: &scale, shapes: &[] }, velocity: crate::studio::VELOCITY });
+    check("one c4 a bar, one pass", gens.len() as i64 == s.bars() && passes == 1 && gens.iter().all(|g| g.pitch == 60 && g.verbatim))?;
+    let clip = s.synth_clip;
+    s.action("pattern", |s, k| s.replace_generated(k, clip, &gens))?;
+    check("the generated layer reads back", s.generated_of(clip).len() == gens.len() && s.notes().is_empty())?;
+    let scale = Scale::of(0, "major").ok_or("no c major")?;
+    let chord = scale.chord(4, Chord::Triad, Voicing::Shell).ok_or("no v")?;
+    s.chord_maps = vec![(s.synth, chords::maps(&scale, &chord, 0, Rule::Shift, Role::Follow))];
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-pattern-{}", std::process::id()));
+    let r = (|| -> Res<f64> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let a = dir.join("p.wav");
+        s.bounce(&a)?;
+        let (w, rate) = crate::recording::read_wav(&a)?;
+        let rate = f64::from(rate);
+        let part = w.first().map(|c| c[(rate * 0.2) as usize..(rate * 0.6) as usize].to_vec()).unwrap_or_default();
+        let f = fundamental(&part, rate, 150.0, 500.0);
+        check(&format!("c4 sounds as written under V ({f:.1} Hz)"), (f / 261.63 - 1.0).abs() < 0.02)?;
+        Ok(f)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let f = r?;
+    Ok(format!("pattern: {} notes, c4 at {f:.0} Hz under V", gens.len()))
+}
+
 fn smoke_chords() -> Res<String> {
     use crate::model::chords::{self, Kind, Role, Rule, Scale, Voicing};
     let mut s = Studio::new()?;

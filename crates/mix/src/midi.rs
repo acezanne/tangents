@@ -33,7 +33,12 @@ fn midi_offset(s: &Session, t: &Track) -> i64 {
 /// With `pitch` (tangents fork, see `pitch_maps`) a note sounds at the pitch the track's map
 /// gives when it starts (the free clock at block start, `pitch.1`, places it against a change
 /// that waits), and `sounding` remembers that pitch so its note-off ends what sounded. Notes
-/// starting on a beat or lasting one or more are "strong" and read the strong map.
+/// starting on a beat or lasting one or more are "strong" and read the strong map. Notes on
+/// [`super::VERBATIM_CHANNEL`] are never re-pitched.
+///
+/// With `passes` (tangents fork, see `free_run`: the pass playing now and a pass's length in
+/// ticks) a code pattern's notes play from that pass: those written `k` passes on play when
+/// `k` is the pass, moved back to the first.
 // The block, the instrument, its held and live notes, and whether this block chases: one call per
 // block from `render_instrument`, so a struct would only repack these.
 #[allow(clippy::too_many_arguments)]
@@ -46,6 +51,7 @@ pub(crate) fn schedule_notes(
     (held, sounding): (&mut Vec<u8>, &mut Sounding),
     live: &mut LiveNotes,
     (chase, muted, swing, pitch): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>),
+    passes: Option<(i64, i64)>,
 ) {
     let sr = s.sample_rate;
     // MIDI Track Offsets: the track's notes sound `offset` samples later (earlier if negative), so
@@ -86,6 +92,15 @@ pub(crate) fn schedule_notes(
             n.velocity = (i64::from(n.velocity) + dv).clamp(1, 127) as u8;
             n.pitch = (i64::from(n.pitch) + dp).clamp(0, 127) as u8;
             n.length = ((n.length as f64 * dur) as i64).max(1);
+            if let Some((k, ticks)) = passes.filter(|(_, t)| *t > 0)
+                && super::PATTERN_CHANNELS.contains(&n0.channel)
+            {
+                let q = n0.start.div_euclid(ticks);
+                if q != k {
+                    continue;
+                }
+                n.start -= q * ticks;
+            }
             n.start = n.start.saturating_add(delay).max(0);
             // A note whose on and off both fall outside the block sends nothing: skip it before
             // converting its positions, so a long sequence costs a comparison per note per block.
@@ -105,7 +120,7 @@ pub(crate) fn schedule_notes(
             }
             if ((on >= pos && on < end) || (chase && on < pos && off > pos)) && !super::NoteMutes::muted(muted, n0.pitch) {
                 let at = usize::try_from(on - pos).unwrap_or(0);
-                let p = pitch.map_or(n.pitch, |(maps, clock)| {
+                let p = pitch.filter(|_| n0.channel != super::VERBATIM_CHANNEL).map_or(n.pitch, |(maps, clock)| {
                     let strong = on_tick.rem_euclid(TICKS_PER_QUARTER) == 0 || n.length >= TICKS_PER_QUARTER;
                     maps.map(t.id, n.pitch, strong, clock.map(|c| c.saturating_add(at as i64)))
                 });

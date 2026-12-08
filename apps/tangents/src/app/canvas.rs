@@ -100,7 +100,8 @@ pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tra
     let mut out = Vec::new();
     for (i, inst) in studio.instruments().iter().enumerate() {
         let mine: Vec<Shape> = shapes.iter().filter(|s| s.inst == i).cloned().collect();
-        if mine.is_empty() {
+        // Shapes a code pattern samples (`x`) are curves only: they render no notes themselves.
+        if mine.is_empty() || super::pattern::follows_shapes(tracks, inst.track) {
             continue;
         }
         let e = settings::of(tracks, inst.track.0).effective(&global);
@@ -351,7 +352,9 @@ impl Tangents {
     /// metre, bars or grid).
     pub(super) fn rerender(&mut self, key: &str) -> Res<()> {
         let notes = render_for(&self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks);
-        self.studio.replace_rendered(key, &notes)
+        self.studio.replace_rendered(key, &notes)?;
+        // Code patterns follow the shapes (`x`), the scale and the bars too.
+        self.regenerate(key)
     }
 
     /// Runs `f` and a re-render as one undo step.

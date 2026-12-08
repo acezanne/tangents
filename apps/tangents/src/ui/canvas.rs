@@ -50,6 +50,17 @@ pub enum CanvasInput {
     Resized(Size),
 }
 
+/// A note a code pattern made, in canvas terms (its degree in its instrument's scale, between
+/// lines for a note off the scale).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GenMark {
+    pub inst: usize,
+    /// Start and end in beats.
+    pub from: f64,
+    pub to: f64,
+    pub degree: f64,
+}
+
 /// A rendered note sounding now, in canvas terms.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sounding {
@@ -82,6 +93,10 @@ pub struct Canvas<'a> {
     pub scale: ScaleMap,
     pub head: Head,
     pub sounding: Vec<Sounding>,
+    /// The notes code patterns made, in the pass sounding now (dotted outlines).
+    pub generated: Vec<GenMark>,
+    /// Per instrument: its shapes are curves for its pattern's `x` only (drawn fainter).
+    pub curves: Vec<bool>,
     /// Per instrument: muted (its shapes drawn faded).
     pub muted: Vec<bool>,
     /// Per instrument: its colour.
@@ -270,13 +285,15 @@ impl Canvas<'_> {
     fn draw_shapes(&self, f: &mut Frame, size: Size) {
         let area = timeline::body(size.width, RULER_H, size.height);
         f.with_clip(area, |f| {
+            // A shape that is only a curve for its pattern's x is drawn thinner and fainter.
+            let curve = |inst: usize| if self.curves.get(inst).copied().unwrap_or(false) { 0.5 } else { 1.0 };
             for (i, s) in self.shapes.iter().enumerate() {
                 if !self.selected.contains(&i) {
-                    glow(f, &self.screen(s), self.color(s.inst), 1.0, self.alpha_of(s.inst));
+                    glow(f, &self.screen(s), self.color(s.inst), curve(s.inst), self.alpha_of(s.inst) * curve(s.inst));
                 }
             }
             for s in self.selected.iter().filter_map(|i| self.shapes.get(*i)) {
-                glow(f, &self.screen(s), self.color(s.inst), 1.7, self.alpha_of(s.inst));
+                glow(f, &self.screen(s), self.color(s.inst), 1.7, self.alpha_of(s.inst) * curve(s.inst).max(0.75));
             }
             if let Some(s) = self.lone() {
                 self.draw_anchors(f, s, None);
@@ -345,10 +362,22 @@ impl Canvas<'_> {
         f.stroke(&r, Stroke::default().with_width(1.0).with_color(white(70)));
     }
 
-    /// The notes sounding now, as soft blocks on their lines (under the shapes).
+    /// The notes sounding now, as soft blocks on their lines (under the shapes), and the notes
+    /// code patterns made, as dotted outlines (the active instrument's brighter).
     fn draw_sounding(&self, f: &mut Frame, size: Size) {
         let area = timeline::body(size.width, RULER_H, size.height);
         f.with_clip(area, |f| {
+            let h = (self.view.row_h * 0.8).clamp(6.0, 14.0);
+            for n in &self.generated {
+                let (x0, x1) = (self.view.x_of(n.from), self.view.x_of(n.to));
+                if x0 > size.width || x1 < GUTTER {
+                    continue;
+                }
+                let y = self.view.y_of(n.degree);
+                let r = Rectangle { x: x0, y: y - h / 2.0 - 1.5, width: (x1 - x0).max(4.0), height: h + 3.0 };
+                let a = self.alpha_of(n.inst) * if n.inst == self.active { 0.95 } else { 0.5 };
+                crate::ui::code::generated_note(f, r, self.color(n.inst), a);
+            }
             let h = (self.view.row_h * 0.72).clamp(6.0, 14.0);
             for n in &self.sounding {
                 let (x0, x1) = (self.view.x_of(n.from), self.view.x_of(n.to));
@@ -560,7 +589,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         let shapes_key = hash_of(|h| {
             view_key(h);
             hash_shapes(self.shapes, h);
-            (self.selected, self.anchor, self.tool == CanvasTool::Select, &self.muted).hash(h);
+            (self.selected, self.anchor, self.tool == CanvasTool::Select, &self.muted, &self.curves).hash(h);
             for c in &self.colors {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }

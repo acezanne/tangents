@@ -23,8 +23,12 @@
 //! notes rendered from canvas shapes ([`crate::model::render`]). Engine notes have no ids, so
 //! the layer is kept in the note itself: rendered notes carry MIDI channel [`RENDER_CHANNEL`]
 //! (the instruments ignore a clip note's channel: every note plays on channel 1), hand-drawn
-//! ones channel 0. Every hand edit looks only at its own layer; a re-render replaces only the
-//! rendered layer (by difference, so unchanged notes stay put). Being in the session, both layers
+//! ones channel 0. A third layer holds the notes a track's code pattern generates (see
+//! `pattern`): channel 14, or 13 for named notes that play exactly as written
+//! (`soundcraft_mix::PATTERN_CHANNELS`, `VERBATIM_CHANNEL`); a long pattern's later passes sit
+//! past the clip's end (see `soundcraft_mix::FreeRun::set_passes`). Every hand edit looks only
+//! at its own layer; a re-render replaces only the rendered layer, a pattern's apply only the
+//! generated one (by difference, so unchanged notes stay put). Being in the session, both layers
 //! save, play, bounce and undo together. The canvas shapes themselves live in the tangents file;
 //! the session only holds a *canvas mark* (the first instrument track's comment) that names the
 //! shape snapshot the rendered notes belong to, so an undo or redo tells the app which shapes to
@@ -81,12 +85,39 @@ pub struct Plugin {
     pub name: String,
 }
 
+/// The note channel of a generated note (a code pattern's, see the module text).
+pub const PATTERN_CHANNEL: u8 = 14;
+
+/// Which layer of a clip a note is in (see the module text).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// Drawn or placed by hand.
+    Hand,
+    /// From a canvas shape.
+    Rendered,
+    /// From a code pattern.
+    Generated,
+}
+
+impl Layer {
+    fn of(channel: u8) -> Layer {
+        if channel == RENDER_CHANNEL {
+            Layer::Rendered
+        } else if soundcraft_mix::PATTERN_CHANNELS.contains(&channel) {
+            Layer::Generated
+        } else {
+            Layer::Hand
+        }
+    }
+}
+
 /// A note of a clip as the session holds it.
 #[derive(Clone, Copy, Debug)]
 struct Raw {
     key: NoteKey,
-    /// From a canvas shape (else drawn by hand).
-    rendered: bool,
+    layer: Layer,
+    velocity: u8,
+    channel: u8,
 }
 
 /// An instrument track and its clip.
@@ -133,6 +164,9 @@ pub struct Studio {
     /// Instrument tracks the chord field re-pitches, and how (the latest chord, landed or not):
     /// what a bounce plays (see `app::chords`).
     pub(crate) chord_maps: Vec<(TrackId, crate::model::chords::Maps)>,
+    /// Tracks whose code pattern spans several passes, and how many (see
+    /// `soundcraft_mix::FreeRun::set_passes`): what a bounce plays.
+    pub(crate) pattern_passes: Vec<(TrackId, u32)>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -221,6 +255,7 @@ impl Studio {
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
             silent: Vec::new(),
             chord_maps: Vec::new(),
+            pattern_passes: Vec::new(),
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -401,6 +436,7 @@ impl Studio {
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
             silent: Vec::new(),
             chord_maps: Vec::new(),
+            pattern_passes: Vec::new(),
         }
     }
 
@@ -409,7 +445,11 @@ impl Studio {
     fn raw(&self, clip: ClipId) -> Vec<Raw> {
         match self.engine.session().find_clip(clip).map(|(_, c)| &c.content) {
             Some(ClipContent::Midi { sequence }) => {
-                sequence.notes.iter().map(|n| Raw { key: NoteKey { pitch: n.pitch, start: n.start, length: n.length }, rendered: n.channel == RENDER_CHANNEL }).collect()
+                sequence
+                .notes
+                .iter()
+                .map(|n| Raw { key: NoteKey { pitch: n.pitch, start: n.start, length: n.length }, layer: Layer::of(n.channel), velocity: n.velocity, channel: n.channel })
+                .collect()
             }
             _ => Vec::new(),
         }
@@ -417,16 +457,73 @@ impl Studio {
 
     /// The active instrument's hand-drawn notes.
     pub fn notes(&self) -> Vec<NoteKey> {
-        self.raw(self.synth_clip).into_iter().filter(|r| !r.rendered).map(|r| r.key).collect()
+        self.layer(self.synth_clip, Layer::Hand)
     }
 
     /// The active instrument's notes rendered from canvas shapes.
     pub fn ghosts(&self) -> Vec<NoteKey> {
-        self.layer(self.synth_clip, true)
+        self.layer(self.synth_clip, Layer::Rendered)
     }
 
-    fn layer(&self, clip: ClipId, rendered: bool) -> Vec<NoteKey> {
-        self.raw(clip).into_iter().filter(|r| r.rendered == rendered).map(|r| r.key).collect()
+    fn layer(&self, clip: ClipId, layer: Layer) -> Vec<NoteKey> {
+        self.raw(clip).into_iter().filter(|r| r.layer == layer).map(|r| r.key).collect()
+    }
+
+    /// A clip's generated notes (a code pattern's), every pass.
+    pub fn generated_of(&self, clip: ClipId) -> Vec<crate::pattern::notes::Gen> {
+        let mut out: Vec<crate::pattern::notes::Gen> = self
+            .raw(clip)
+            .into_iter()
+            .filter(|r| r.layer == Layer::Generated)
+            .map(|r| crate::pattern::notes::Gen {
+                start: r.key.start,
+                length: r.key.length,
+                pitch: r.key.pitch,
+                velocity: r.velocity,
+                verbatim: r.channel == soundcraft_mix::VERBATIM_CHANNEL,
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Makes a clip's generated layer `want`: removes what is not wanted, adds what is missing,
+    /// leaving the other layers alone.
+    pub fn replace_generated(&mut self, key: &str, clip: ClipId, want: &[crate::pattern::notes::Gen]) -> Res<()> {
+        // What is wanted and not there yet, counted (a multiset).
+        let mut missing: HashMap<crate::pattern::notes::Gen, usize> = HashMap::new();
+        for g in want {
+            *missing.entry(*g).or_default() += 1;
+        }
+        let mut gone = Vec::new();
+        for (i, r) in self.raw(clip).into_iter().enumerate() {
+            if r.layer != Layer::Generated {
+                continue;
+            }
+            let g = crate::pattern::notes::Gen { start: r.key.start, length: r.key.length, pitch: r.key.pitch, velocity: r.velocity, verbatim: r.channel == soundcraft_mix::VERBATIM_CHANNEL };
+            match missing.get_mut(&g).filter(|n| **n > 0) {
+                Some(n) => *n -= 1,
+                None => gone.push(i),
+            }
+        }
+        if !gone.is_empty() {
+            self.merged(key, "midi.note_delete", &json!({"clip": clip.0, "indices": gone}))?;
+        }
+        let mut new: Vec<crate::pattern::notes::Gen> = missing.into_iter().flat_map(|(g, n)| std::iter::repeat_n(g, n)).collect();
+        new.sort();
+        for g in &new {
+            let channel = if g.verbatim { soundcraft_mix::VERBATIM_CHANNEL } else { PATTERN_CHANNEL };
+            self.add_in(key, clip, &NoteKey { pitch: g.pitch, start: g.start, length: g.length }, g.velocity, channel)?;
+        }
+        Ok(())
+    }
+
+    /// A drum track's generated hits (a code pattern's), every pass: (row, start, length).
+    #[cfg(test)]
+    pub fn generated_hits_of(&self, t: TrackId) -> Vec<(usize, i64, i64)> {
+        let map = self.drum_map_of(t);
+        let Some(clip) = self.drum_tracks().into_iter().find(|d| d.track == t).map(|d| d.clip) else { return Vec::new() };
+        self.generated_of(clip).into_iter().filter_map(|g| map.row_of(g.pitch).map(|row| (row, g.start, g.length))).collect()
     }
 
     /// Every instrument's rendered notes, sorted.
@@ -435,7 +532,7 @@ impl Studio {
             .instruments()
             .iter()
             .enumerate()
-            .flat_map(|(i, inst)| self.layer(inst.clip, true).into_iter().map(move |key| Rendered { inst: i, key }))
+            .flat_map(|(i, inst)| self.layer(inst.clip, Layer::Rendered).into_iter().map(move |key| Rendered { inst: i, key }))
             .collect();
         out.sort();
         out
@@ -461,10 +558,10 @@ impl Studio {
     pub fn replace_rendered(&mut self, key: &str, notes: &[Rendered]) -> Res<()> {
         for (i, inst) in self.instruments().into_iter().enumerate() {
             let want: Vec<NoteKey> = notes.iter().filter(|n| n.inst == i).map(|n| n.key).collect();
-            let have = self.layer(inst.clip, true);
+            let have = self.layer(inst.clip, Layer::Rendered);
             let gone = multiset_minus(&have, &want);
             let new = multiset_minus(&want, &have);
-            self.delete_in(key, inst.clip, &gone, true)?;
+            self.delete_in(key, inst.clip, &gone, Layer::Rendered)?;
             for n in &new {
                 self.add_in(key, inst.clip, n, VELOCITY, RENDER_CHANNEL)?;
             }
@@ -482,7 +579,7 @@ impl Studio {
     pub fn drum_hits_of(&self, t: TrackId) -> Vec<(usize, i64)> {
         let map = self.drum_map_of(t);
         let Some(clip) = self.drum_tracks().into_iter().find(|d| d.track == t).map(|d| d.clip) else { return Vec::new() };
-        self.raw(clip).into_iter().filter_map(|r| map.row_of(r.key.pitch).map(|row| (row, r.key.start))).collect()
+        self.raw(clip).into_iter().filter(|r| r.layer == Layer::Hand).filter_map(|r| map.row_of(r.key.pitch).map(|row| (row, r.key.start))).collect()
     }
 
     pub fn drum_map(&self) -> &'static DrumMap {
@@ -604,8 +701,8 @@ impl Studio {
 
     // ---- notes -------------------------------------------------------------------------------
 
-    fn index_of(&self, clip: ClipId, k: &NoteKey, rendered: bool) -> Option<usize> {
-        self.raw(clip).iter().position(|r| r.key == *k && r.rendered == rendered)
+    fn index_of(&self, clip: ClipId, k: &NoteKey, layer: Layer) -> Option<usize> {
+        self.raw(clip).iter().position(|r| r.key == *k && r.layer == layer)
     }
 
     /// Adds a note; `channel` 0 for a hand-drawn one, [`RENDER_CHANNEL`] for a rendered one.
@@ -614,9 +711,9 @@ impl Studio {
         self.merged(key, "midi.note_add", &p).map(drop)
     }
 
-    /// Deletes notes of one layer (`rendered` or hand-drawn).
-    fn delete_in(&mut self, key: &str, clip: ClipId, keys: &[NoteKey], rendered: bool) -> Res<()> {
-        let mut pool: Vec<Option<NoteKey>> = self.raw(clip).into_iter().map(|r| (r.rendered == rendered).then_some(r.key)).collect();
+    /// Deletes notes of one layer.
+    fn delete_in(&mut self, key: &str, clip: ClipId, keys: &[NoteKey], layer: Layer) -> Res<()> {
+        let mut pool: Vec<Option<NoteKey>> = self.raw(clip).into_iter().map(|r| (r.layer == layer).then_some(r.key)).collect();
         let mut indices = Vec::new();
         for k in keys {
             if let Some(i) = pool.iter().position(|p| p.as_ref() == Some(k)) {
@@ -632,9 +729,9 @@ impl Studio {
 
     /// Changes notes of one layer in place: each `(old, new)` pair, keeping its velocity (and
     /// channel, so its layer).
-    fn edit_in(&mut self, key: &str, clip: ClipId, pairs: &[(NoteKey, NoteKey)], rendered: bool) -> Res<()> {
+    fn edit_in(&mut self, key: &str, clip: ClipId, pairs: &[(NoteKey, NoteKey)], layer: Layer) -> Res<()> {
         for (old, new) in pairs.iter().filter(|(a, b)| a != b) {
-            let i = self.index_of(clip, old, rendered).ok_or("a note being edited is gone")?;
+            let i = self.index_of(clip, old, layer).ok_or("a note being edited is gone")?;
             let p = json!({"clip": clip.0, "index": i, "pitch": new.pitch, "start_ticks": new.start, "length_ticks": new.length.max(1)});
             self.merged(key, "midi.note_edit", &p)?;
         }
@@ -646,13 +743,13 @@ impl Studio {
     }
 
     pub fn delete_notes(&mut self, key: &str, keys: &[NoteKey]) -> Res<()> {
-        self.delete_in(key, self.synth_clip, keys, false)
+        self.delete_in(key, self.synth_clip, keys, Layer::Hand)
     }
 
     /// Moves or resizes notes: `old[i]` becomes `new[i]`.
     pub fn change_notes(&mut self, key: &str, old: &[NoteKey], new: &[NoteKey]) -> Res<()> {
         let pairs: Vec<(NoteKey, NoteKey)> = old.iter().copied().zip(new.iter().copied()).collect();
-        self.edit_in(key, self.synth_clip, &pairs, false)
+        self.edit_in(key, self.synth_clip, &pairs, Layer::Hand)
     }
 
     // ---- drums ---------------------------------------------------------------------------------
@@ -660,7 +757,7 @@ impl Studio {
     /// The hit of `row` inside the cell `start..start + step`, if any.
     pub fn drum_hit_in(&self, row: usize, start: i64, step: i64) -> Option<NoteKey> {
         let note = self.drum_map().note(row);
-        self.raw(self.drum_clip).into_iter().map(|r| r.key).find(|k| k.pitch == note && k.start >= start && k.start < start + step)
+        self.raw(self.drum_clip).into_iter().filter(|r| r.layer == Layer::Hand).map(|r| r.key).find(|k| k.pitch == note && k.start >= start && k.start < start + step)
     }
 
     /// Adds hits to drum track `t`: (row, start, length, velocity).
@@ -680,7 +777,7 @@ impl Studio {
                 let n = NoteKey { pitch: self.drum_map().note(row), start, length: step.max(1) };
                 self.add_in(key, self.drum_clip, &n, VELOCITY, 0).map(|()| true)
             }
-            (false, Some(k)) => self.delete_in(key, self.drum_clip, &[k], false).map(|()| true),
+            (false, Some(k)) => self.delete_in(key, self.drum_clip, &[k], Layer::Hand).map(|()| true),
             _ => Ok(false),
         }
     }
@@ -886,18 +983,18 @@ impl Studio {
         let end = bars * self.ticks_per_bar();
         if bars < self.bars() {
             for clip in self.instruments().iter().map(|i| i.clip) {
-                for rendered in [false, true] {
-                    let notes = self.layer(clip, rendered);
+                for layer in [Layer::Hand, Layer::Rendered] {
+                    let notes = self.layer(clip, layer);
                     let gone: Vec<NoteKey> = notes.iter().copied().filter(|n| n.start >= end).collect();
-                    self.delete_in(key, clip, &gone, rendered)?;
+                    self.delete_in(key, clip, &gone, layer)?;
                     let cut: Vec<(NoteKey, NoteKey)> =
                         notes.iter().filter(|n| n.start < end && n.end() > end).map(|n| (*n, NoteKey { length: end - n.start, ..*n })).collect();
-                    self.edit_in(key, clip, &cut, rendered)?;
+                    self.edit_in(key, clip, &cut, layer)?;
                 }
             }
             for clip in self.drum_tracks().iter().map(|d| d.clip) {
-                let hits: Vec<NoteKey> = self.layer(clip, false).into_iter().filter(|k| k.start >= end).collect();
-                self.delete_in(key, clip, &hits, false)?;
+                let hits: Vec<NoteKey> = self.layer(clip, Layer::Hand).into_iter().filter(|k| k.start >= end).collect();
+                self.delete_in(key, clip, &hits, Layer::Hand)?;
             }
             // Automation points past the new end go too (the last one inside holds).
             let from = self.samples_at(end) + 1;
@@ -932,7 +1029,7 @@ impl Studio {
             let copies: Vec<(u8, u8, u8, i64, i64)> = sequence
                 .notes
                 .iter()
-                .filter(|n| n.channel != RENDER_CHANNEL && n.start >= from && n.start < end)
+                .filter(|n| Layer::of(n.channel) == Layer::Hand && n.start >= from && n.start < end)
                 .map(|n| (n.pitch, n.velocity, n.channel, n.start, n.length))
                 .collect();
             for (pitch, velocity, channel, start, length) in copies {
@@ -1029,12 +1126,17 @@ impl Studio {
         let from = self.drum_map();
         self.merged(key, "mix.instrument", &json!({"track": self.drums.0, "plugin": plugin}))?;
         let moves = drums::remap(from, self.drum_map());
-        let pairs: Vec<(NoteKey, NoteKey)> = self
-            .raw(self.drum_clip)
-            .into_iter()
-            .filter_map(|r| moves.iter().find(|(a, _)| *a == r.key.pitch).map(|(_, b)| (r.key, NoteKey { pitch: *b, ..r.key })))
-            .collect();
-        let r = self.edit_in(key, self.drum_clip, &pairs, false);
+        // Hand-placed hits and a pattern's alike.
+        let mut r = Ok(());
+        for layer in [Layer::Hand, Layer::Generated] {
+            let pairs: Vec<(NoteKey, NoteKey)> = self
+                .raw(self.drum_clip)
+                .into_iter()
+                .filter(|r| r.layer == layer)
+                .filter_map(|r| moves.iter().find(|(a, _)| *a == r.key.pitch).map(|(_, b)| (r.key, NoteKey { pitch: *b, ..r.key })))
+                .collect();
+            r = r.and_then(|()| self.edit_in(key, self.drum_clip, &pairs, layer));
+        }
         self.apply_row_mutes();
         r
     }
@@ -1234,7 +1336,11 @@ impl Studio {
             .filter(|(t, m)| !m.is_identity() && self.engine.session().track(*t).is_some())
             .map(|(t, m)| (t.0.to_string(), json!(m.weak.iter().chain(&m.strong).collect::<Vec<_>>())))
             .collect();
-        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked, "silent": silent, "pitch_maps": pitch_maps});
+        // And code patterns longer than the arrangement go on pass after pass.
+        let pass = self.total_ticks();
+        let evolve: serde_json::Map<String, Value> =
+            self.pattern_passes.iter().filter(|(t, n)| *n > 1 && self.engine.session().track(*t).is_some()).map(|(t, n)| (t.0.to_string(), json!([n, pass]))).collect();
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "evolve": evolve});
         let muted: Vec<(ClipId, u128)> = self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
         if muted.is_empty() {
             return (p, None);

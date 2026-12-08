@@ -104,7 +104,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 crate::io::import_video_bytes(e, &path, bytes, at)
             }
         ),
-        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, source?: main|bus name, normalize?: false, dither?: true, fold_down?: stereo, swing?: 0..1, swing_tracks?: {track id: 0..1}, grains?: {track id: [stretch 0.25..8, grain seconds]}, locked?: {track id: anchor sample}, silent?: [track id], pitch_maps?: {track id: [256 pitches: weak notes 0..128, then strong]}, passes?: 1..1024 (looped as playback loops), tail?: seconds, free?: {track id: repeat true|false}}", always, bounce),
+        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, source?: main|bus name, normalize?: false, dither?: true, fold_down?: stereo, swing?: 0..1, swing_tracks?: {track id: 0..1}, grains?: {track id: [stretch 0.25..8, grain seconds]}, locked?: {track id: anchor sample}, silent?: [track id], pitch_maps?: {track id: [256 pitches: weak notes 0..128, then strong]}, passes?: 1..1024 (looped as playback loops), tail?: seconds, free?: {track id: repeat true|false}, evolve?: {track id: [passes, ticks a pass]}}", always, bounce),
         cmd!(noundo "file.bounce_stems", "Bounce Stems...", [], None, "{dir, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, dither?: true, fold_down?: stereo}", has_tracks, |e, p| {
             let dir = str_param(p, "dir").ok_or_else(|| bad("file.bounce_stems", "`dir` required"))?.to_string();
             let r = range_param(e, "file.bounce_stems", p)?;
@@ -391,11 +391,20 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .flatten()
         .filter_map(|(k, v)| Some((soundcraft_model::TrackId(k.parse().ok()?), v.as_bool()?)))
         .collect();
+    // tangents fork: code patterns whose notes span several passes (`soundcraft_mix::FreeRun::set_passes`).
+    let evolve: Vec<(soundcraft_model::TrackId, u32, i64)> = p
+        .get("evolve")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((soundcraft_model::TrackId(k.parse().ok()?), u32::try_from(v.get(0)?.as_u64()?).ok()?, v.get(1)?.as_i64()?)))
+        .collect();
     let b = crate::io::Bounce::new(e.session_arc(), std::path::Path::new(&path), r, &opts, bus, normalize, fold)?
         .with_swings(swing, &tracks)
         .with_grains(&grains)
         .with_locked(&locked)
         .with_free(&free)
+        .with_evolve(&evolve)
         .with_silent(&silent)
         .with_pitch_maps(&pitch_maps);
     // tangents fork: passes looped as playback loops them, and a tail (the export).

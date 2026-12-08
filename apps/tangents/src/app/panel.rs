@@ -120,6 +120,9 @@ impl Tangents {
         if let Some(o) = self.overrides() {
             body = body.push(container(o).padding(Padding { right: 10.0, top: -4.0, ..Padding::ZERO }));
         }
+        if let Some(p) = self.pattern_section() {
+            body = body.push(container(p).padding(Padding { right: 10.0, top: -4.0, ..Padding::ZERO }));
+        }
         let body = body.push(scrollable(inspector).style(theme::scroller).height(Length::Fill));
         container(body)
             .padding(Padding { right: theme::PANEL_PAD - 6.0, top: theme::PANEL_PAD - 4.0, ..Padding::new(theme::PANEL_PAD) })

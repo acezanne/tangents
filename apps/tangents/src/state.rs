@@ -166,6 +166,8 @@ pub struct View {
     /// The panel's override section is open; the grid menu's number field; the colour picker's
     /// hex field.
     pub overrides_open: bool,
+    /// The panel's code pattern section is open.
+    pub pattern_open: bool,
     pub grid_text: String,
     pub color_text: String,
 }
@@ -210,6 +212,7 @@ impl Default for View {
             fx_filter: String::new(),
             aux_open: None,
             overrides_open: false,
+            pattern_open: false,
             grid_text: String::new(),
             color_text: String::new(),
         }

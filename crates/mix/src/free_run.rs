@@ -17,15 +17,32 @@
 //! Offline (no clock) a bar-locked track takes the timeline position as its clock: the bounce is
 //! the first pass, as heard when playing from the start.
 //!
+//! **Pattern passes.** An instrument or drum track whose notes come from a code pattern
+//! longer than the arrangement (tangents fork, see the app's `pattern`) keeps every pass of it
+//! in its clip: the notes of pass `k` (on [`PATTERN_CHANNELS`]) are written `k` arrangement
+//! lengths after their place in the pass, past the clip's end. [`FreeRun::set_passes`] says how
+//! many passes there are and how long one is (ticks); `schedule_notes` then plays, on each
+//! pass of the arrangement as counted on the free clock, that pass's notes (round and round).
+//! Without a clock (stopped, a plain bounce) it is the first pass; without an entry only the
+//! notes inside the clip play, which is the first pass too. These slots are their own: a
+//! track's audio mode and its passes never share one.
+//!
 //! Not part of the session: the host keeps an `Arc` and changes it from any thread; the audio
 //! thread only loads atomics.
 
 use soundcraft_model::TrackId;
 use soundcraft_time::Samples;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
-/// How many tracks can run free at once.
+/// How many tracks can run free at once (and, apart from them, have pattern passes).
 pub const FREE_RUN_TRACKS: usize = 16;
+
+/// tangents fork: the MIDI channels (0-based, as clip notes store them) of notes generated from
+/// a code pattern; only they are spread over passes (see the module text).
+pub const PATTERN_CHANNELS: std::ops::RangeInclusive<u8> = 13..=14;
+/// tangents fork: the channel of generated notes that play exactly as written: the chord field
+/// (`pitch_maps`) leaves them alone.
+pub const VERBATIM_CHANNEL: u8 = 13;
 
 const FREE: u64 = u64::MAX;
 
@@ -37,6 +54,10 @@ pub struct FreeRun {
     /// Bar-locked, and its anchor on the free clock.
     locked: [AtomicBool; FREE_RUN_TRACKS],
     anchor: [AtomicI64; FREE_RUN_TRACKS],
+    /// Tracks with pattern passes (slots of their own), how many and how long one is in ticks.
+    pass_tracks: [AtomicU64; FREE_RUN_TRACKS],
+    passes: [AtomicU32; FREE_RUN_TRACKS],
+    pass_ticks: [AtomicI64; FREE_RUN_TRACKS],
 }
 
 impl Default for FreeRun {
@@ -46,6 +67,9 @@ impl Default for FreeRun {
             once: std::array::from_fn(|_| AtomicBool::new(false)),
             locked: std::array::from_fn(|_| AtomicBool::new(false)),
             anchor: std::array::from_fn(|_| AtomicI64::new(0)),
+            pass_tracks: std::array::from_fn(|_| AtomicU64::new(FREE)),
+            passes: std::array::from_fn(|_| AtomicU32::new(1)),
+            pass_ticks: std::array::from_fn(|_| AtomicI64::new(0)),
         }
     }
 }
@@ -114,12 +138,66 @@ impl FreeRun {
         (!self.locked[i].load(Ordering::Acquire)).then(|| !self.once[i].load(Ordering::Acquire))
     }
 
-    /// Every track off.
+    /// Every track off (pattern passes too).
     pub fn clear(&self) {
-        for s in &self.tracks {
+        for s in self.tracks.iter().chain(&self.pass_tracks) {
             s.store(FREE, Ordering::Release);
         }
     }
+
+    /// `track`'s generated notes span `passes` passes of `ticks` each (see the module text), or
+    /// only the first (`None`, or fewer than two). False when every slot is taken by other
+    /// tracks.
+    pub fn set_passes(&self, track: TrackId, passes: Option<(u32, i64)>) -> bool {
+        let at = self.pass_tracks.iter().position(|s| s.load(Ordering::Acquire) == track.0);
+        let passes = passes.filter(|(n, ticks)| *n > 1 && *ticks > 0);
+        match (at, passes) {
+            (None, None) => true,
+            (Some(i), None) => {
+                self.pass_tracks[i].store(FREE, Ordering::Release);
+                true
+            }
+            (Some(i), Some((n, ticks))) => {
+                // Out of the slot while it changes, so no block reads half of it.
+                self.pass_tracks[i].store(FREE, Ordering::Release);
+                self.passes[i].store(n, Ordering::Release);
+                self.pass_ticks[i].store(ticks, Ordering::Release);
+                self.pass_tracks[i].store(track.0, Ordering::Release);
+                true
+            }
+            (None, Some((n, ticks))) => {
+                for (i, s) in self.pass_tracks.iter().enumerate() {
+                    if s.load(Ordering::Acquire) == FREE {
+                        self.passes[i].store(n, Ordering::Release);
+                        self.pass_ticks[i].store(ticks, Ordering::Release);
+                        if s.compare_exchange(FREE, track.0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    /// `track`'s pattern passes: (how many, ticks each), if it has more than one.
+    pub fn passes(&self, track: TrackId) -> Option<(u32, i64)> {
+        if track.0 == FREE {
+            return None;
+        }
+        let i = self.pass_tracks.iter().position(|s| s.load(Ordering::Acquire) == track.0)?;
+        Some((self.passes[i].load(Ordering::Acquire), self.pass_ticks[i].load(Ordering::Acquire))).filter(|(n, t)| *n > 1 && *t > 0)
+    }
+}
+
+/// Which pass of an arrangement `len` samples long (looping from 0) plays at timeline `pos`
+/// when the free clock reads `clock`: the player starts its clock at the position it plays
+/// from, so `clock - pos` is a whole number of passes.
+pub fn pass_at(clock: Samples, pos: Samples, len: Samples) -> i64 {
+    if len <= 0 {
+        return 0;
+    }
+    ((clock.saturating_sub(pos)) as f64 / len as f64).round().max(0.0) as i64
 }
 
 /// Where a clip `[start, start + len)` running free is at clock time `at`, and for how many
@@ -171,6 +249,25 @@ mod tests {
         assert!(!f.set(TrackId(1), Some(true)), "full");
         f.clear();
         assert!(f.mode(TrackId(100)).is_none());
+    }
+
+    #[test]
+    fn pattern_passes_have_slots_of_their_own() {
+        let f = FreeRun::default();
+        assert_eq!(f.passes(TrackId(3)), None);
+        assert!(f.set(TrackId(3), Some(true)));
+        assert!(f.set_passes(TrackId(3), Some((4, 3840))));
+        assert_eq!((f.passes(TrackId(3)), f.mode(TrackId(3))), (Some((4, 3840)), Some(true)), "apart from its audio mode");
+        assert!(f.set_passes(TrackId(3), Some((1, 3840))) && f.passes(TrackId(3)).is_none(), "one pass: none");
+        assert!(f.set(TrackId(3), None) && f.mode(TrackId(3)).is_none());
+        for i in 0..FREE_RUN_TRACKS as u64 {
+            assert!(f.set_passes(TrackId(100 + i), Some((2, 960))));
+        }
+        assert!(!f.set_passes(TrackId(1), Some((2, 960))), "full");
+        assert!(f.set(TrackId(1), Some(true)), "the audio slots are still free");
+        f.clear();
+        assert!(f.passes(TrackId(100)).is_none());
+        assert_eq!((pass_at(1000, 1000, 500), pass_at(1700, 200, 500), pass_at(5, 0, 0)), (0, 3, 0));
     }
 
     #[test]

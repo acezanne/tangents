@@ -82,6 +82,8 @@ pub struct PianoRoll<'a> {
     pub notes: &'a [NoteKey],
     /// Notes rendered from canvas shapes: drawn faint, not editable here.
     pub ghosts: &'a [NoteKey],
+    /// The notes a code pattern made, in the pass sounding now: dotted outlines, read only.
+    pub generated: Vec<NoteKey>,
     /// The active instrument's colour.
     pub color: Color,
     pub selection: &'a [NoteKey],
@@ -220,6 +222,13 @@ impl PianoRoll<'_> {
         let alpha = if self.muted { 0.5 } else { 1.0 };
         f.with_clip(area, |f| {
             let range = self.visible_pitches(size.height);
+            for n in self.generated.iter().filter(|n| range.contains(&n.pitch)) {
+                let r = self.view.note_rect(n);
+                if r.x > size.width || r.x + r.width < GUTTER {
+                    continue;
+                }
+                crate::ui::code::generated_note(f, r, self.color, alpha);
+            }
             for n in self.ghosts.iter().filter(|n| range.contains(&n.pitch)) {
                 let r = self.view.note_rect(n);
                 if r.x > size.width || r.x + r.width < GUTTER {
@@ -453,7 +462,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
         });
         let notes_key = hash_of(|h| {
             view_key(h);
-            (self.notes, self.ghosts, self.selection, self.muted, self.focused).hash(h);
+            (self.notes, self.ghosts, &self.generated, self.selection, self.muted, self.focused).hash(h);
             [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
         });
         let hovered_key = match state.hover {

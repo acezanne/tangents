@@ -249,6 +249,7 @@ impl Tangents {
         let roll = PianoRoll {
             notes: &self.notes,
             ghosts: &self.ghosts,
+            generated: self.shown_generated(self.studio.synth).iter().map(|g| crate::model::notes::NoteKey { pitch: g.pitch, start: g.start, length: g.length }).collect(),
             color: self.inst_color(self.studio.active),
             selection: &self.view.selection,
             view: self.view.roll(),
@@ -289,6 +290,8 @@ impl Tangents {
             scale,
             head: self.head(),
             sounding: self.sounding(),
+            generated: self.generated_marks(),
+            curves: self.studio.instruments().iter().map(|i| super::pattern::follows_shapes(&self.projects.meta.tracks, i.track)).collect(),
             muted,
             colors: self.inst_colors(),
             active: self.studio.active,
@@ -454,6 +457,10 @@ impl Tangents {
         let n = rows.len();
         let grid = DrumGrid {
             hits: self.all_hits.get(&t).map_or(&[], Vec::as_slice),
+            generated: {
+                let map = self.studio.drum_map_of(t);
+                self.shown_generated(t).iter().filter_map(|g| map.row_of(g.pitch).map(|row| (row, g.start, g.length))).collect()
+            },
             rows,
             color: self.drum_color(t),
             map: self.studio.drum_map_of(t),

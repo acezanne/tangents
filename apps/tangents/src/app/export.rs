@@ -215,9 +215,20 @@ impl Tangents {
 
     pub(super) fn start_session(&mut self) -> Result<(), String> {
         let rate = self.studio.engine.session().sample_rate.hz();
-        let path = unique(&self.sessions_dir(), &format!("{}.part.wav", session_name().trim_end_matches(".wav")));
-        self.export.capture = Some(SessionCapture::start(Arc::clone(&self.export.tap), &path, rate)?);
-        Ok(())
+        // Another record may take the same name between `unique` and the file's creation (two
+        // in the same second): then the next free name.
+        let mut tries = 0;
+        loop {
+            let path = unique(&self.sessions_dir(), &format!("{}.part.wav", session_name().trim_end_matches(".wav")));
+            match SessionCapture::start(Arc::clone(&self.export.tap), &path, rate) {
+                Ok(cap) => {
+                    self.export.capture = Some(cap);
+                    return Ok(());
+                }
+                Err(_) if tries < 4 && path.exists() => tries += 1,
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     /// Ends the session record (`why`: it ended by itself) and asks where it goes.
@@ -415,6 +426,46 @@ mod tests {
         let _ = a.update(Message::Export(ExportMsg::Cancel));
         wait_export(&mut a);
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A code pattern twice as long as the arrangement: an export of two repeats plays its
+    /// first pass, then its second (degree 7, an octave up: twice the zero crossings), then
+    /// the first again.
+    #[test]
+    fn exports_play_a_long_patterns_passes_in_turn() {
+        use crate::app::pattern::PatternMsg;
+        use iced::widget::text_editor::{Action, Edit};
+        let mut a = app();
+        let t = a.studio.synth;
+        let bars = a.studio.bars() as usize;
+        let text = format!("<{}{}>", "0 ".repeat(bars), "7 ".repeat(bars).trim_end());
+        let _ = a.update(Message::Pattern(PatternMsg::Edit(t.0, Action::Edit(Edit::Paste(std::sync::Arc::new(text))))));
+        let _ = a.update(Message::Pattern(PatternMsg::Apply(t.0)));
+        assert_eq!(a.studio.pattern_passes, vec![(t, 2)]);
+        let _ = a.update(Message::Tick(Instant::now()));
+        let dir = std::env::temp_dir().join(format!("tangents-evolve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        a.export.repeats = 1;
+        let _ = a.update(Message::Export(ExportMsg::Repeats(2)));
+        assert_eq!(a.export.repeats, 3);
+        let path = dir.join("evolve.wav");
+        let _ = a.update(Message::Export(ExportMsg::To(Some(path.clone()))));
+        wait_export(&mut a);
+        let (w, _) = crate::recording::read_wav(&path).unwrap();
+        let (start, end) = a.studio.loop_range();
+        let pass = (end - start) as usize;
+        // The middle of each pass's first bar.
+        let bar = a.studio.samples_at(a.studio.ticks_per_bar()) as usize;
+        let crossings = |k: usize| {
+            let from = k * pass + bar / 4;
+            let x = &w[0][from..from + bar / 2];
+            x.windows(2).filter(|p| (p[0] < 0.0) != (p[1] < 0.0)).count() as f64
+        };
+        let (c0, c1, c2) = (crossings(0), crossings(1), crossings(2));
+        assert!(c0 > 10.0, "the first pass sounds: {c0}");
+        assert!((c1 / c0 - 2.0).abs() < 0.3, "the second pass an octave up: {c0} {c1}");
+        assert!((c2 / c0 - 1.0).abs() < 0.15, "the third is the first again: {c0} {c2}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

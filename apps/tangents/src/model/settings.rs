@@ -19,9 +19,9 @@ pub fn of(tracks: &Tracks, id: u64) -> TrackSettings {
     tracks.get(&id.to_string()).cloned().unwrap_or_default()
 }
 
-/// Gives track `id` the settings `s` (or takes them away, when it overrides nothing).
+/// Gives track `id` the settings `s` (or takes them away, when it holds nothing).
 pub fn put(tracks: &mut Tracks, id: u64, s: TrackSettings) {
-    if s.overrides() {
+    if s.keeps() {
         tracks.insert(id.to_string(), s);
     } else {
         tracks.remove(&id.to_string());
@@ -39,7 +39,9 @@ pub fn restored(snapshot: &Tracks, current: &Tracks) -> Tracks {
         s.swing = current.get(id).and_then(|c| c.swing);
         // How a track records is a setting of the moment too, not an undo step.
         s.rec = current.get(id).and_then(|c| c.rec);
-        if s.overrides() {
+        // So is the text in a pattern editor (applying it is the undo step).
+        s.code = current.get(id).and_then(|c| c.code.clone());
+        if s.keeps() {
             out.insert(id.clone(), s);
         }
     }
@@ -87,6 +89,12 @@ pub struct TrackSettings {
     /// An instrument's part in the chord field (none: it follows).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chord_role: Option<crate::model::chords::Role>,
+    /// An instrument or drum track's applied code pattern (see `pattern`; none: none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    /// The text in its pattern editor, applied or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// Where an instrument or drum track sounds: its own instrument ("internal"), a MIDI device
@@ -183,6 +191,11 @@ impl TrackSettings {
     /// Whether any of key, scale, grid or shuffle is overridden.
     pub fn overrides(&self) -> bool {
         self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some() || self.stretch.is_some() || self.grain.is_some() || self.window.is_some() || self.phase.is_some() || self.rec.is_some() || self.midi.is_some() || self.chord_role.is_some()
+    }
+
+    /// Whether there is anything to keep: an override, or a code pattern or its text.
+    pub fn keeps(&self) -> bool {
+        self.overrides() || self.pattern.is_some() || self.code.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

@@ -24,6 +24,7 @@ mod edit;
 pub mod keys;
 mod lane;
 mod panel;
+pub mod pattern;
 pub mod mixer;
 mod projects;
 mod midi;
@@ -197,6 +198,7 @@ pub enum Message {
     Devices(devices::AudioMsg),
     /// Notes from an audio track (its header's popup).
     Extract(extract::ExtractMsg),
+    Pattern(pattern::PatternMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -283,6 +285,7 @@ pub struct Tangents {
     devices: devices::DeviceState,
     /// An extraction of notes from audio under way (see `extract`).
     extract: extract::ExtractState,
+    pattern: pattern::PatternState,
     /// A session record leaves out the silence at its ends (kept app-wide).
     session_trim: bool,
     /// System dialogs may open (never in tests).
@@ -451,6 +454,7 @@ impl Tangents {
             export: export_state,
             devices: devices::DeviceState::new(audio_cfg),
             extract: extract::ExtractState::default(),
+            pattern: pattern::PatternState::default(),
             session_trim,
             dialogs: true,
             drop_hover: false,
@@ -519,6 +523,7 @@ impl Tangents {
             Message::Export(m) => return self.export_msg(m),
             Message::Devices(m) => return self.devices_msg(m),
             Message::Extract(m) => self.extract_msg(m),
+            Message::Pattern(m) => self.pattern_msg(m),
             Message::Rec(m) => {
                 self.record(m);
                 self.sync();
@@ -605,6 +610,7 @@ impl Tangents {
         self.read_drum_tracks();
         self.read_audio_tracks();
         self.apply_free_run();
+        self.read_patterns();
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
         self.refresh_lane();
         self.player.update_session(self.studio.engine.session_arc());

@@ -549,6 +549,22 @@ impl Bounce {
         self
     }
 
+    /// tangents fork: tracks whose code pattern spans several passes: (track, passes, ticks a
+    /// pass). The passes play in turn over the export's passes, as playback plays them (see
+    /// `soundcraft_mix::FreeRun::set_passes`).
+    pub fn with_evolve(mut self, tracks: &[(soundcraft_model::TrackId, u32, i64)]) -> Bounce {
+        if tracks.is_empty() {
+            return self;
+        }
+        let free = self.locked.take().unwrap_or_default();
+        for (t, n, ticks) in tracks {
+            free.set_passes(*t, Some((*n, *ticks)));
+        }
+        self.render.set_free_run(Some(Arc::clone(&free)));
+        self.locked = Some(free);
+        self
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

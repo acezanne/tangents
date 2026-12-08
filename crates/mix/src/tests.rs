@@ -2947,3 +2947,66 @@ fn the_click_is_told_apart_from_the_output() {
         assert!(w.iter().zip(wo).zip(&part).all(|((a, b), c)| (a - c - b).abs() < 1e-6));
     }
 }
+
+/// tangents fork: a code pattern's passes (`FreeRun::set_passes`). The clip holds two passes of
+/// generated notes (the second written one arrangement length on, past the clip's end): played
+/// live, the first pass plays, then the second, then the first again, as the free clock counts
+/// the wraps; a looped offline render (the export) plays them the same; without the entry only
+/// the first pass plays. A verbatim note is never re-pitched by the chord field.
+#[test]
+fn pattern_passes_play_in_turn_and_verbatim_notes_keep_their_pitch() {
+    use soundcraft_midi::{Note, Sequence};
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+    s.track_mut(t).unwrap().instrument = Some(Insert::new("clap:test.timed"));
+    // 120 bpm, 48 kHz: a beat is 960 ticks, 24 000 samples. The arrangement is one beat.
+    let note = |pitch: u8, channel: u8, start: i64| Note { pitch, velocity: 100, release_velocity: 64, channel, start, length: 240 };
+    let mut seq = Sequence::default();
+    seq.notes.push(note(60, 14, 0));
+    seq.notes.push(note(72, 14, 960));
+    seq.notes.push(note(50, 13, 480));
+    let cid = s.new_clip_id();
+    s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::midi(cid, "p", 0, 24_000, seq));
+    let maps = Arc::new(PitchMaps::new());
+    let up: [u8; 128] = std::array::from_fn(|i| (i as u8).saturating_add(1).min(127));
+    assert!(maps.set(t, &PitchMap { weak: up, strong: up }, None));
+    let timed = || {
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let plugin = Timed { inner: soundcraft_dsp::create("gain").unwrap(), elapsed: 0, heard: Arc::clone(&heard) };
+        (PreparedInstance { track: t, slot: INSTRUMENT_SLOT, id: "clap:test.timed".into(), ch: 2, plugin: Box::new(plugin) }, heard)
+    };
+    let ons = |h: &[(usize, u8, bool)]| h.iter().filter(|e| e.2).map(|e| (e.0, e.1)).collect::<Vec<_>>();
+    // Live: three passes, the transport wrapping at 24 000 and the free clock running on.
+    let live = |free: Option<Arc<FreeRun>>| {
+        let (inst, heard) = timed();
+        let mut eng = MixEngine::new(48_000.0, 480);
+        eng.set_external_instances(true);
+        eng.free_run = free;
+        eng.pitch_maps = Some(Arc::clone(&maps));
+        eng.adopt(vec![inst]);
+        for clock in (0..72_000).step_by(480) {
+            eng.free_clock = Some(clock);
+            let mut o = vec![vec![0.0f32; 480]; 2];
+            eng.render(&s, clock % 24_000, 480, &mut o);
+        }
+        let h = heard.lock().unwrap().clone();
+        ons(&h)
+    };
+    let free = Arc::new(FreeRun::default());
+    assert!(free.set_passes(t, Some((2, 960))));
+    // The verbatim 50 is in the first pass only.
+    let want = vec![(0, 61), (12_000, 50), (24_000, 73), (48_000, 61), (60_000, 50)];
+    assert_eq!(live(Some(Arc::clone(&free))), want, "pass 1, pass 2, pass 1 again; 50 as written");
+    assert_eq!(live(None), vec![(0, 61), (12_000, 50), (24_000, 61), (36_000, 50), (48_000, 61), (60_000, 50)], "no entry: the first pass");
+    // The export: three looped passes offline.
+    let (inst, heard) = timed();
+    let mut r = RangeRender::new(&s, None, Range::new(0, 24_000), 480);
+    r.engine().set_external_instances(true);
+    r.engine().adopt(vec![inst]);
+    r.set_free_run(Some(free));
+    r.set_pitch_maps(Some(Arc::new(maps.snapshot())));
+    r.set_passes(3, 0);
+    while r.next_block(&s).is_some() {}
+    let h = heard.lock().unwrap().clone();
+    assert_eq!(ons(&h), want, "the export plays the passes as live");
+}

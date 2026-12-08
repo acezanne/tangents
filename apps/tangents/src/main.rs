@@ -23,6 +23,7 @@ mod extract;
 mod llm_demo;
 mod mixer;
 mod model;
+mod pattern;
 mod probe;
 mod recording;
 mod shot;

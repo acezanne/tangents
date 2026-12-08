@@ -52,6 +52,9 @@ pub struct Caches {
 
 pub struct DrumGrid<'a> {
     pub hits: &'a [(usize, i64)],
+    /// The hits a code pattern made, in the pass sounding now: (row, start, length), drawn as
+    /// dotted outlines with a solid onset mark (read only).
+    pub generated: Vec<(usize, i64, i64)>,
     /// The rows shown, bottom to top (all of them unless unused ones are hidden).
     pub rows: Vec<usize>,
     /// The track's colour (a tint of the drum pink).
@@ -118,6 +121,16 @@ impl DrumGrid<'_> {
         let vp = &self.time.vp;
         let steps = self.time.steps;
         f.with_clip(area, |f| {
+            for &(row, start, len) in &self.generated {
+                let x = vp.x_of(start) + 1.0;
+                let w = (vp.width_of(len.min(steps.len(steps.index(start)))) - 2.0).max(4.0);
+                let Some(top) = self.top(row) else { continue };
+                if x > size.width || x + w < GUTTER {
+                    continue;
+                }
+                let alpha = if self.muted || self.row_muted(row) { 0.4 } else { 0.95 } * if self.map.sounds(row) { 1.0 } else { 0.45 };
+                crate::ui::code::generated_note(f, Rectangle { x, y: top + 1.0, width: w, height: ROW_H - 2.0 }, self.color, alpha);
+            }
             for &(row, start) in self.hits {
                 // A hit is drawn where it is, as wide as the step it starts in (off-grid hits too).
                 let w = (vp.width_of(steps.len(steps.index(start))) - 2.0).max(3.0);
@@ -173,7 +186,7 @@ impl DrumGrid<'_> {
         let vp = &self.time.vp;
         f.with_clip(area, |f| {
             timeline::grid(f, &self.time, 0.0, size.height, size.width);
-            for &(row, start) in self.hits {
+            for (row, start) in self.hits.iter().copied().chain(self.generated.iter().map(|g| (g.0, g.1))) {
                 let x = vp.x_of(start);
                 if x < GUTTER - 2.0 || x > size.width {
                     continue;
@@ -310,10 +323,10 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
         let mut out = Vec::with_capacity(3);
         let (grid, hits) = (self.caches.map(|c| &c.grid), self.caches.map(|c| &c.hits));
         if self.collapsed {
-            out.push(layer(renderer, size, hits, key(&|h| (self.hits, self.muted, self.row_mutes).hash(h)), |f| self.draw_overview(f, size)));
+            out.push(layer(renderer, size, hits, key(&|h| (self.hits, &self.generated, self.muted, self.row_mutes).hash(h)), |f| self.draw_overview(f, size)));
         } else {
             out.push(layer(renderer, size, grid, key(&|h| hover.hash(h)), |f| self.draw_grid(f, size, hover)));
-            out.push(layer(renderer, size, hits, key(&|h| (self.hits, self.muted, self.sounding, self.row_mutes).hash(h)), |f| self.draw_hits(f, size)));
+            out.push(layer(renderer, size, hits, key(&|h| (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes).hash(h)), |f| self.draw_hits(f, size)));
         }
         let mut live = Frame::new(renderer, size);
         if !self.collapsed {

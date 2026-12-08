@@ -450,7 +450,13 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             let muted = live.note_mutes.map_or(0, |m| m.get(t.id));
             let swing = live.swing.map_or(0.0, |sw| f64::from(sw.amount_for(t.id)));
             let pitch = live.pitch_maps.map(|m| (m, live.free_clock));
-            schedule_notes(s, t, pos, frames, &mut tap, (&mut strip.held, &mut strip.sounding), &mut strip.live, (chase, muted, swing, pitch));
+            // A code pattern's passes (tangents fork, see `free_run`): the one this pass plays.
+            let passes = live.free_run.and_then(|f| f.passes(t.id)).map(|(n, ticks)| {
+                let len = s.tempo.tick_to_samples(ticks, s.sample_rate);
+                let k = live.free_clock.map_or(0, |c| super::free_run::pass_at(c, pos, len));
+                (k.rem_euclid(i64::from(n.max(1))), ticks)
+            });
+            schedule_notes(s, t, pos, frames, &mut tap, (&mut strip.held, &mut strip.sounding), &mut strip.live, (chase, muted, swing, pitch), passes);
             if let Some(m) = live.pitch_maps {
                 m.land(t.id, live.free_clock.map(|c| c.saturating_add(frames as i64)));
             }
