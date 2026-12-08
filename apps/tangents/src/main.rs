@@ -23,6 +23,7 @@ mod llm_demo;
 mod mixer;
 mod model;
 mod probe;
+mod recording;
 mod shot;
 mod state;
 mod studio;

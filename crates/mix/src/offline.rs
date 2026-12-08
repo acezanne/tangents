@@ -67,6 +67,12 @@ impl RangeRender {
         RangeRender { eng, bus, tmp, start: range.start, done: 0, total: len, latency: 0 }
     }
 
+    /// Bar-locked and free-running tracks (tangents fork, see `free_run`; offline only the
+    /// bar-locked ones differ from the timeline).
+    pub fn set_free_run(&mut self, free: Option<std::sync::Arc<super::FreeRun>>) {
+        self.eng.free_run = free;
+    }
+
     /// Time-stretches audio tracks by `grains` (tangents fork, see `grains`).
     pub fn set_grains(&mut self, grains: Option<std::sync::Arc<super::Grains>>) {
         self.eng.grains = grains;

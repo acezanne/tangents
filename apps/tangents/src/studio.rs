@@ -121,6 +121,8 @@ pub struct Studio {
     grain_sets: HashMap<TrackId, soundcraft_mix::GrainSet>,
     grains: Arc<soundcraft_mix::Grains>,
     grains_told: Vec<TrackId>,
+    /// Loops' windows and phases, as the settings say (see `audio_tracks::LoopExtra`).
+    pub(crate) loop_extras: HashMap<TrackId, crate::audio_tracks::LoopExtra>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -207,6 +209,7 @@ impl Studio {
             grain_sets: HashMap::new(),
             grains: Arc::default(),
             grains_told: Vec::new(),
+            loop_extras: HashMap::new(),
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -312,6 +315,7 @@ impl Studio {
             grain_sets: HashMap::new(),
             grains: Arc::default(),
             grains_told: Vec::new(),
+            loop_extras: HashMap::new(),
         }
     }
 
@@ -1114,7 +1118,9 @@ impl Studio {
         let tracks: serde_json::Map<String, Value> = self.track_swing.iter().map(|(t, a)| (t.0.to_string(), json!(f64::from(*a)))).collect();
         // So does the time stretch of one-shots (`soundcraft_mix::Grains`).
         let grains: serde_json::Map<String, Value> = self.stretched_one_shots().iter().map(|(t, g)| (t.0.to_string(), json!([g.stretch, g.grain]))).collect();
-        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains});
+        // And loops longer than the arrangement play their first pass, bar-locked.
+        let locked: serde_json::Map<String, Value> = self.locked_loops().iter().map(|(t, a)| (t.0.to_string(), json!(a))).collect();
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked});
         let muted: Vec<(ClipId, u128)> = self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
         let v = if muted.is_empty() {
             run(&mut self.engine, "file.bounce_mix", &p)?

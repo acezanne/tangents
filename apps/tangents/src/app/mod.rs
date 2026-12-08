@@ -22,6 +22,7 @@ mod lane;
 mod panel;
 pub mod mixer;
 mod projects;
+pub mod record;
 mod roll;
 mod os_color;
 mod settings;
@@ -179,6 +180,8 @@ pub enum Message {
     Screenshot(window::Screenshot),
     /// Audio tracks: files dropped or chosen, their headers, lanes and playback settings.
     Audio(audio::AudioMsg),
+    /// Recording into an audio track (its helper bar, see `record`).
+    Rec(record::RecMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -253,12 +256,14 @@ pub struct Tangents {
     audio_caches: std::collections::HashMap<TrackId, crate::ui::audio_lane::Caches>,
     onsets: std::collections::HashMap<soundcraft_engine::model::SourceId, Vec<usize>>,
     audio_drag: Option<audio::AudioDrag>,
+    /// Recording: the helper, the input, a take on its way.
+    rec: record::RecState,
     /// A file is being dragged over the window.
     drop_hover: bool,
     /// The one-shots that keep playing across wraps, shared with the player, and what it was
     /// last told (track, repeats).
     free_run: std::sync::Arc<soundcraft_mix::FreeRun>,
-    free_told: Vec<(TrackId, bool)>,
+    free_told: Vec<TrackId>,
     /// Screenshots only: the pointer as if over this point of a drum track's grid.
     shot_point: Option<(TrackId, iced::Point)>,
     theme: Theme,
@@ -394,6 +399,7 @@ impl Tangents {
             audio_caches: std::collections::HashMap::new(),
             onsets: std::collections::HashMap::new(),
             audio_drag: None,
+            rec: record::RecState::default(),
             drop_hover: false,
             free_run,
             free_told: Vec::new(),
@@ -450,6 +456,10 @@ impl Tangents {
                 return iced::exit();
             }
             Message::Screenshot(s) => return shots::taken(self, &s),
+            Message::Rec(m) => {
+                self.record(m);
+                self.sync();
+            }
             Message::Audio(m) => {
                 let task = self.audio(m);
                 self.sync();
@@ -638,6 +648,7 @@ impl Tangents {
         self.sync();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);
         self.meters.tick(&self.player, now);
+        self.rec_tick();
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

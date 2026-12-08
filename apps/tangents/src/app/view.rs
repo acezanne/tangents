@@ -548,6 +548,10 @@ impl Tangents {
         if let Some(b) = p.device_buffer_running.or(p.device_buffer) {
             audio.push(format!("buffer  {b} frames"));
         }
+        audio.push(match &self.rec.recorder {
+            Some(r) => format!("input  {} · {} ch · {} hz", r.device_name, r.channels, r.sample_rate),
+            None => "input  opened when you first record".into(),
+        });
         let lines = audio.into_iter().fold(Column::new().spacing(3), |c, l| c.push(text(l).size(TEXT_SM).color(theme::TEXT_DIM)));
         let inst = column![
             text(format!("synth  {}", self.instrument_name(self.studio.instrument(self.studio.synth).as_deref())))

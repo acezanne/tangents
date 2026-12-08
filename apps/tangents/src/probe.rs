@@ -783,6 +783,66 @@ fn smoke_add() -> Res<String> {
     r
 }
 
+/// Recording: a detached input fed a synthetic take, its whole bars placed as a loop on the
+/// bars it was recorded on, saved and reopened; one undo empties the track.
+fn smoke_record() -> Res<String> {
+    use crate::recording;
+    use soundcraft_playback::record::{Recorder, TakeFiles};
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-record-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut s = Studio::new()?;
+        let rate = s.engine.session().sample_rate.hz();
+        let t = s.action("add", |s, k| s.add_audio_track(k))?;
+        let bar = s.samples_at(s.ticks_per_bar());
+        // Heard: free-clock 0 at 1 s on the shared clock; the take starts a bar on.
+        let heard = (0i64, 1_000_000_000u64);
+        let ns = |p: i64| (heard.1 as i64 + p * 1_000_000_000 / i64::from(rate)) as u64;
+        let start = recording::take_start(1, 0, bar, 0);
+        check("a take starts on the next bar line", start == bar)?;
+        let mut rec = Recorder::detached(rate, 1);
+        let raw = dir.join("raw.wav");
+        rec.arm(vec![(t, vec![0], raw)], TakeFiles { samples: soundcraft_engine::io::take_file_samples(rate, rate), part: soundcraft_engine::io::take_part })?;
+        let mut p = 0;
+        while p < 3 * bar + bar / 2 {
+            let data: Vec<f32> = (p..p + 4096).map(|q| (q % 1000) as f32 / 1000.0).collect();
+            rec.feed(&data, ns(p));
+            p += 4096;
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let started = rec.take_started().ok_or("the input sent nothing")?;
+        let (files, problem) = rec.finish();
+        check("the recorder wrote without trouble", problem.is_none() && !files.is_empty())?;
+        let mut captured: Vec<Vec<f32>> = Vec::new();
+        for (_, f) in &files {
+            let (ch, _) = recording::read_wav(f)?;
+            if captured.is_empty() { captured = ch } else { captured[0].extend(&ch[0]) }
+        }
+        let first = soundcraft_playback::clock::position_at(heard, started, rate);
+        let keep = recording::whole_bars(start, 3 * bar + bar / 2, bar);
+        check("a stop mid-bar keeps the whole bars", keep == 2)?;
+        let kept = recording::kept(&captured, (rate, rate), (first, start), (keep, bar), 1.0);
+        check("the kept part starts on the bar line", kept[0].len() as i64 == 2 * bar && (kept[0][0] - (start % 1000) as f32 / 1000.0).abs() < 1e-6)?;
+        let take = dir.join("take.wav");
+        recording::write_wav(&take, &kept, rate)?;
+        let (phase, _) = recording::placement(start, 0, bar, keep, 4);
+        let layout = crate::audio_tracks::Layout { mode: crate::model::audio::Mode::Loop, start: 0.0, bars: f64::from(keep), semitones: 0.0, stretch: None, window: None, phase: Some(phase) };
+        let path = take.to_string_lossy().to_string();
+        s.action("record", |s, k| s.place_take(k, t, &path, layout))?;
+        check("the take is the track's loop", s.audio_track(t).is_some_and(|a| a.source.is_some() && !a.clips.is_empty()))?;
+        let session = dir.join("session.scraft");
+        s.save(&session)?;
+        let mut back = Studio::open(&session)?;
+        check("it reopens with the take", back.audio_track(t).is_some_and(|a| a.source.is_some() && a.layout.bars == 2.0))?;
+        back.undo().ok();
+        s.undo()?;
+        check("one undo empties the track", s.audio_track(t).is_some_and(|a| a.source.is_none()))?;
+        Ok("record: a synthetic take keeps its whole bars from the bar line, loops, saves, reopens and undoes".into())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
 /// The median rising-zero-crossing period's frequency: the pitch within grains.
 fn pitch_of(x: &[f32], sr: f64) -> f64 {
     let ups: Vec<f64> = x.windows(2).enumerate().filter(|(_, w)| w[0] < 0.0 && w[1] >= 0.0).map(|(i, w)| i as f64 + f64::from(w[0] / (w[0] - w[1]))).collect();
@@ -866,6 +926,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_keep().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_stretch().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_add().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_record().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

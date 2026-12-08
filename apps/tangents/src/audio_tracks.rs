@@ -49,11 +49,33 @@ pub struct Layout {
     /// A one-shot's time stretch (its length over the file's; see `Studio::set_grains`): its
     /// length no longer follows its pitch. None: vari-speed.
     pub stretch: Option<f64>,
+    /// A loop's window into its file (from bar, bars; none: all of it) and bar phase (see
+    /// `settings::TrackSettings::phase`), from the track's settings (`Studio::set_loop_extras`).
+    pub window: Option<(f64, f64)>,
+    pub phase: Option<f64>,
+}
+
+/// A loop's extras, kept from the settings (see [`Layout`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoopExtra {
+    pub window: Option<(f64, f64)>,
+    pub phase: Option<f64>,
+}
+
+/// `window` within a file `whole` bars long: from a whole bar, at least half a bar, inside it.
+pub fn window_in(window: Option<(f64, f64)>, whole: f64) -> (f64, f64) {
+    match window {
+        None => (0.0, whole),
+        Some((from, bars)) => {
+            let bars = bars.clamp(0.5_f64.min(whole), whole);
+            (from.clamp(0.0, (whole - bars).max(0.0)), bars)
+        }
+    }
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { mode: Mode::OneShot, start: 0.0, bars: 1.0, semitones: 0.0, stretch: None }
+        Layout { mode: Mode::OneShot, start: 0.0, bars: 1.0, semitones: 0.0, stretch: None, window: None, phase: None }
     }
 }
 
@@ -96,6 +118,7 @@ impl Studio {
             .collect();
         // Kept for a loop too, so it stretches again as a one-shot.
         let stretch = self.grain_of(t).map(|g| g.stretch);
+        let extra = self.loop_extra(t);
         let layout = match clips.first() {
             None => Layout::default(),
             Some(first) => {
@@ -103,9 +126,9 @@ impl Studio {
                 if first.loop_id.is_some() {
                     // The first tile is whole (only the last is cut at the end).
                     let bars = tidy(self.loop_bars_from(first.stretch, frames).unwrap_or(ticks[0].1 as f64 / tpb));
-                    Layout { mode: Mode::Loop, start, bars, semitones: 0.0, stretch }
+                    Layout { mode: Mode::Loop, start, bars, semitones: 0.0, stretch, window: extra.window, phase: extra.phase }
                 } else {
-                    Layout { mode: Mode::OneShot, start, bars: 1.0, semitones: audio::semitones_of(first.stretch), stretch }
+                    Layout { mode: Mode::OneShot, start, bars: 1.0, semitones: audio::semitones_of(first.stretch), stretch, window: extra.window, phase: extra.phase }
                 }
             }
         };
@@ -151,15 +174,34 @@ impl Studio {
         let start = ((layout.start * tpb as f64).round() as i64).clamp(0, (end - 1).max(0));
         let clips: Vec<Value> = match layout.mode {
             Mode::Loop => {
-                let len = ((layout.bars.clamp(0.5, audio::MAX_SET_BARS) * tpb as f64).round() as i64).max(1);
-                let stretch = (self.samples_at(len) as f64 / frames as f64).max(1e-6);
-                audio::tiles(start, len, end)
-                    .into_iter()
-                    .map(|(at, ticks)| {
-                        let a = self.samples_at(at);
-                        json!({"source": source.0, "start": a, "length": (self.samples_at(at + ticks) - a).max(1), "stretch": stretch, "loop": true})
-                    })
-                    .collect()
+                let whole = layout.bars.clamp(0.5, audio::MAX_SET_BARS);
+                let whole_ticks = ((whole * tpb as f64).round() as i64).max(1);
+                let stretch = (self.samples_at(whole_ticks) as f64 / frames as f64).max(1e-6);
+                let (from, bars) = window_in(layout.window, whole);
+                let len = ((bars * tpb as f64).round() as i64).max(1);
+                // Source frames `ticks` into the file at its speed.
+                let frames_in = |ticks: i64| (self.samples_at(ticks) as f64 / stretch).round() as i64;
+                let skip = frames_in((from * tpb as f64).round() as i64);
+                let clip = |at: i64, ticks: i64, into: i64| {
+                    let a = self.samples_at(at);
+                    json!({"source": source.0, "start": a, "length": (self.samples_at(at + ticks) - a).max(1), "offset": skip + frames_in(into), "stretch": stretch, "loop": true})
+                };
+                if len > end {
+                    // Longer than the arrangement: one clip, bar-locked (`Studio::locked_loops`).
+                    vec![clip(if layout.phase.is_some() { 0 } else { start }, len, 0)]
+                } else {
+                    match layout.phase {
+                        // Its window on the bars `phase` + every loop length: tiles from there,
+                        // and the end of one before it from the start.
+                        Some(p) => {
+                            let p = ((p * tpb as f64).round() as i64).rem_euclid(len);
+                            let mut out = if p > 0 { vec![clip(0, p.min(end), len - p)] } else { Vec::new() };
+                            out.extend(audio::tiles(p, len, end).into_iter().map(|(at, ticks)| clip(at, ticks, 0)));
+                            out
+                        }
+                        None => audio::tiles(start, len, end).into_iter().map(|(at, ticks)| clip(at, ticks, 0)).collect(),
+                    }
+                }
             }
             Mode::OneShot => {
                 let stretch = audio::stretch_for(layout.semitones);
@@ -243,6 +285,69 @@ impl Studio {
         let t = TrackId(v["tracks"][0].as_u64().ok_or("track.new returned no track")?);
         self.merged(key, "mix.input_monitor", &json!({"tracks": [t.0], "value": false}))?;
         Ok(t)
+    }
+
+    /// Each loop's extras (from the track settings): its window and phase. Needs a lay-out to
+    /// take effect ([`Studio::lay_out`]).
+    pub fn set_loop_extras(&mut self, extras: impl IntoIterator<Item = (TrackId, LoopExtra)>) {
+        self.loop_extras = extras.into_iter().collect();
+    }
+
+    pub fn loop_extra(&self, t: TrackId) -> LoopExtra {
+        self.loop_extras.get(&t).copied().unwrap_or_default()
+    }
+
+    /// The loops longer than the arrangement, which play bar-locked on the free clock (see
+    /// `soundcraft_mix::FreeRun::set_locked`), each with its anchor: where its window begins.
+    pub fn locked_loops(&self) -> Vec<(TrackId, i64)> {
+        let end = self.total_ticks();
+        let tpb = self.ticks_per_bar() as f64;
+        self.audio_tracks()
+            .into_iter()
+            .filter(|a| a.layout.mode == Mode::Loop && a.source.is_some())
+            .filter_map(|a| {
+                let (_, bars) = window_in(a.layout.window, a.layout.bars);
+                ((bars * tpb).round() as i64 > end).then(|| {
+                    let at = a.layout.phase.map_or(a.clips.first().map_or(0, |c| c.0), |p| (p * tpb).round() as i64);
+                    (a.track, self.samples_at(at))
+                })
+            })
+            .collect()
+    }
+
+    /// Where a loop's window begins, as drawn: whole windows (start, ticks) from at or before
+    /// the arrangement's start to its end (one past it when longer than the arrangement).
+    pub fn loop_parts(&self, a: &AudioTrack) -> Vec<(i64, i64)> {
+        let tpb = self.ticks_per_bar() as f64;
+        let end = self.total_ticks();
+        let (_, bars) = window_in(a.layout.window, a.layout.bars);
+        let len = ((bars * tpb).round() as i64).max(1);
+        let first = match a.layout.phase {
+            Some(p) => {
+                let p = (p * tpb).round() as i64;
+                p - len * (p as f64 / len as f64).ceil() as i64
+            }
+            None => a.clips.first().map_or(0, |c| c.0),
+        };
+        let mut out = Vec::new();
+        let mut at = first;
+        while at < end && out.len() < 512 {
+            out.push((at, len));
+            at += len;
+        }
+        out
+    }
+
+    /// A recorded take (the file at `path`) becomes audio track `t`'s audio, laid out by
+    /// `layout` (a loop of its bars). What it had before stays in the session's files, so an
+    /// undo brings it back. Its input stops being heard: it plays the take.
+    pub fn place_take(&mut self, key: &str, t: TrackId, path: &str, layout: Layout) -> Res<()> {
+        if self.audio_track(t).ok_or("no such audio track")?.source.is_some() {
+            self.merged(key, "clip.lay_out", &json!({"track": t.0, "clips": []}))?;
+        }
+        self.merged(key, "file.import_audio", &json!({"path": path, "at": 0, "track": t.0}))?;
+        self.merged(key, "mix.input_monitor", &json!({"tracks": [t.0], "value": false}))?;
+        self.lay_out(key, t, layout)
     }
 
     /// The newest audio track without a file, if any: where a dropped file goes.
@@ -413,7 +518,7 @@ pub mod tests {
         assert_eq!((a.layout.mode, a.layout.bars), (Mode::Loop, 2.0), "5 s at 90 bpm is 1.875 bars: the nearest, 2");
         s.action("mode", |s, k| s.set_audio_mode(k, t, Mode::OneShot)).unwrap();
         // A loop has no pitch of its own (it is fitted to the tempo): back as a one-shot, none.
-        assert_eq!(s.audio_track(t).unwrap().layout, Layout { mode: Mode::OneShot, start: 2.0, bars: 1.0, semitones: 0.0, stretch: None });
+        assert_eq!(s.audio_track(t).unwrap().layout, Layout { mode: Mode::OneShot, start: 2.0, bars: 1.0, semitones: 0.0, stretch: None, window: None, phase: None });
     }
 
     #[test]

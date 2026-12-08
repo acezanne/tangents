@@ -160,3 +160,36 @@ fn bounce_loop_wraps_and_free_running_play_what_playback_plays() {
     let plain = play(&s, Some(g), None, None, total);
     assert!(plain.iter().zip(&live).any(|(a, b)| (a - b).abs() > 1e-3));
 }
+
+#[test]
+fn a_bar_locked_clip_cycles_from_its_anchor_live_through_wraps_and_offline() {
+    // A ramp 1000 samples long, bar-locked with its beginning at clock 300, under a 400-sample loop.
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Audio, ChannelFormat::Mono, None);
+    let ramp: Vec<f32> = (0..1000).map(|i| 0.1 + 0.8 * i as f32 / 1000.0).collect();
+    s.pool.insert(SourceId(904), Arc::new(SourceAudio::new(AudioBuffer { sample_rate: SR as u32, channels: vec![ramp.clone()] })));
+    let id = s.new_clip_id();
+    if let Some(pl) = s.track_mut(t).and_then(|t| t.playlist_mut()) {
+        pl.clips.push(Clip::audio(id, "ramp", SourceId(904), 0, 0, 1000));
+    }
+    let free = Arc::new(FreeRun::default());
+    assert!(free.set_locked(t, Some(300)));
+    assert_eq!((free.locked(t), free.mode(t)), (Some(300), None));
+    let got = play(&s, None, Some(free.clone()), Some(400), 2600);
+    // Clock c plays ramp[(c - 300) mod 1000] (through the track's pan law), straight through the
+    // loop wraps at 400 and 800.
+    let k = got[300] / ramp[0];
+    for c in [0usize, 299, 300, 450, 799, 801, 1299, 1300, 2500] {
+        let want = k * ramp[((c as i64 - 300).rem_euclid(1000)) as usize];
+        assert!((got[c] - want).abs() < 1e-5, "clock {c}: {} vs {want}", got[c]);
+    }
+    // Offline: the timeline position is the clock (the first pass from the start).
+    let mut r = RangeRender::new(&s, None, Range::new(0, 400), 128);
+    r.set_free_run(Some(free));
+    let mut off = Vec::new();
+    while let Some((buf, n)) = r.next_block(&s) {
+        off.extend_from_slice(&buf[0][..n]);
+    }
+    let d = off.iter().zip(&got[..400]).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    assert!(off.len() == 400 && d < 1e-6, "offline differs by {d}");
+}

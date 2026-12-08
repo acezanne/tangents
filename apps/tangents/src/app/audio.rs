@@ -67,6 +67,34 @@ pub enum AudioMsg {
     /// A one-shot's time stretch and grain faders (see `crate::model::audio::stretch_travel`).
     Stretch(u64, KnobInput),
     Grain(u64, KnobInput),
+    /// A loop's window into its file: shorter or longer by a bar, a bar earlier or later, or
+    /// the whole file again. An undo step each.
+    Window(u64, WindowStep),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowStep {
+    Shorter,
+    Longer,
+    Earlier,
+    Later,
+    Whole,
+}
+
+/// `window` (from, bars) of a file `whole` bars long after `step`: a bar at a time (half a bar
+/// below one bar), inside the file. None: the whole file.
+pub fn stepped_window(window: Option<(f64, f64)>, whole: f64, step: WindowStep) -> Option<(f64, f64)> {
+    let (from, bars) = crate::audio_tracks::window_in(window, whole);
+    let unit = |b: f64| if b <= 1.0 { 0.5 } else { 1.0 };
+    let (from, bars) = match step {
+        WindowStep::Whole => return None,
+        WindowStep::Shorter => (from, (bars - unit(bars - 0.5)).max(0.5_f64.min(whole))),
+        WindowStep::Longer => (from, (bars + unit(bars)).min(whole)),
+        WindowStep::Earlier => ((from - 1.0).max(0.0), bars),
+        WindowStep::Later => ((from + 1.0).min((whole - bars).max(0.0)), bars),
+    };
+    let (from, bars) = crate::audio_tracks::window_in(Some((from, bars)), whole);
+    (from > 1e-9 || bars < whole - 1e-9).then_some((from, bars))
 }
 
 /// Which of a one-shot's time-stretch faders.
@@ -136,6 +164,12 @@ impl Tangents {
             AudioMsg::PitchReset(t) => self.change_audio("audio-pitch", t, |l| l.semitones = 0.0),
             AudioMsg::Stretch(t, input) => self.time_input(TrackId(t), TimeFader::Stretch, input),
             AudioMsg::Grain(t, input) => self.time_input(TrackId(t), TimeFader::Grain, input),
+            AudioMsg::Window(t, step) => {
+                let t = TrackId(t);
+                let Some(a) = self.audio_of(t) else { return Task::none() };
+                let w = stepped_window(a.layout.window, a.layout.bars, step);
+                self.audio_settings_step(t, "window", |s| s.window = w.map(|(from, bars)| crate::model::settings::Window { from, bars }));
+            }
         }
         Task::none()
     }
@@ -189,6 +223,34 @@ impl Tangents {
         if self.stretching.take().is_some() {
             self.studio.end_gesture();
         }
+    }
+
+    /// One change of audio track `t`'s settings that its clips follow (a loop's window, its
+    /// phase), laid out again: an undo step of its own.
+    pub(super) fn audio_settings_step(&mut self, t: TrackId, what: &str, f: impl FnOnce(&mut crate::model::settings::TrackSettings)) {
+        let key = self.studio.gesture(what);
+        let mark = self.new_mark();
+        let r = self.set_audio_settings(&key, mark, t, f);
+        self.studio.end_gesture();
+        self.report(r);
+    }
+
+    /// Within gesture `key`: changes `t`'s settings with `f`, keeps them under canvas mark
+    /// `mark` (one undo step with the clips) and lays its clips out again.
+    pub(super) fn set_audio_settings(&mut self, key: &str, mark: u64, t: TrackId, f: impl FnOnce(&mut crate::model::settings::TrackSettings)) -> crate::studio::Res<()> {
+        let old = self.settings_of(t);
+        let mut s = old.clone();
+        f(&mut s);
+        if s == old {
+            return Ok(());
+        }
+        let mut all = self.projects.meta.tracks.clone();
+        crate::model::settings::put(&mut all, t.0, s);
+        self.projects.set_tracks(all);
+        super::settings::apply_grains(&mut self.studio, &self.projects.meta.tracks);
+        self.mark_settings(key, mark)?;
+        let layout = self.studio.audio_track(t).ok_or("no such audio track")?.layout;
+        self.studio.lay_out(key, t, layout)
     }
 
     /// One change of a one-shot's stretch or grain, as an undo step of its own.
@@ -329,16 +391,24 @@ impl Tangents {
         self.settings_of(t).keep
     }
 
-    /// Tells the player which one-shots keep playing across wraps (only what changed, so a
-    /// track playing on is never let go of for a moment).
+    /// Tells the player which one-shots keep playing across wraps, and which loops (longer than
+    /// the arrangement) play bar-locked (only what changed, so a track playing on is never let
+    /// go of for a moment).
     pub(super) fn apply_free_run(&mut self) {
-        let want = free_tracks(&self.studio, &self.projects.meta.tracks);
-        for (t, _) in self.free_told.iter().filter(|(t, _)| !want.iter().any(|(w, _)| w == t)) {
+        let keep = free_tracks(&self.studio, &self.projects.meta.tracks);
+        let locked = self.studio.locked_loops();
+        let want: Vec<TrackId> = keep.iter().map(|k| k.0).chain(locked.iter().map(|l| l.0)).collect();
+        for t in self.free_told.iter().filter(|t| !want.contains(t)) {
             self.free_run.set(*t, None);
         }
-        for (t, repeat) in &want {
+        for (t, repeat) in &keep {
             if !self.free_run.set(*t, Some(*repeat)) {
                 eprintln!("tangents: too many audio tracks keep playing; {} starts again with the loop", t.0);
+            }
+        }
+        for (t, anchor) in &locked {
+            if !self.free_run.set_locked(*t, Some(*anchor)) {
+                eprintln!("tangents: too many long loops; {} plays only the arrangement's part", t.0);
             }
         }
         self.free_told = want;

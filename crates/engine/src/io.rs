@@ -342,6 +342,8 @@ pub struct Bounce {
     swing: Option<Arc<soundcraft_mix::Swing>>,
     /// Time-stretched audio tracks (tangents fork, see `soundcraft_mix::Grains`).
     grains: Option<Arc<soundcraft_mix::Grains>>,
+    /// Bar-locked audio tracks (tangents fork, see `soundcraft_mix::FreeRun::set_locked`).
+    locked: Option<Arc<soundcraft_mix::FreeRun>>,
 }
 
 /// The Broadcast Wave stamp of timeline position `at`: the session's timecode start plus `at`, in
@@ -418,6 +420,7 @@ impl Bounce {
             integer: opts.bit_depth != craft_audio::BitDepth::Float32,
             swing: None,
             grains: None,
+            locked: None,
         })
     }
 
@@ -454,6 +457,21 @@ impl Bounce {
         });
         self.render.set_grains(grains.clone());
         self.grains = grains;
+        self
+    }
+
+    /// tangents fork: bar-locked audio tracks, (track, anchor): the bounce plays the first pass
+    /// as heard when playing from the start (see `soundcraft_mix::FreeRun`).
+    pub fn with_locked(mut self, tracks: &[(soundcraft_model::TrackId, i64)]) -> Bounce {
+        let free = (!tracks.is_empty()).then(|| {
+            let f = soundcraft_mix::FreeRun::default();
+            for (t, anchor) in tracks {
+                f.set_locked(*t, Some(*anchor));
+            }
+            Arc::new(f)
+        });
+        self.render.set_free_run(free.clone());
+        self.locked = free;
         self
     }
 
@@ -512,6 +530,7 @@ impl Bounce {
                     self.render = soundcraft_mix::RangeRender::new(&self.session, self.bus, self.range, 1024);
                     self.render.set_swing(self.swing.clone());
                     self.render.set_grains(self.grains.clone());
+                    self.render.set_free_run(self.locked.clone());
                 }
                 None => return self.finish().map(Some),
             }

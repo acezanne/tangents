@@ -55,6 +55,8 @@ pub enum Icon {
     Pads,
     /// Audio: a short waveform of upright strokes.
     Wave,
+    /// Record: a ring with a dot.
+    Record,
 }
 
 #[derive(Clone, Copy)]
@@ -118,6 +120,11 @@ fn shape(icon: Icon) -> (Path, bool) {
         Icon::Plus => {
             poly(b, &[(12.0, 5.0), (12.0, 19.0)]);
             poly(b, &[(5.0, 12.0), (19.0, 12.0)]);
+        }
+        Icon::Record => {
+            b.circle(p(12.0, 12.0), 7.0);
+            b.move_to(p(15.0, 12.0));
+            b.circle(p(12.0, 12.0), 3.0);
         }
         Icon::Pads => {
             for (x, y) in [(5.0, 5.0), (13.0, 5.0), (5.0, 13.0), (13.0, 13.0)] {

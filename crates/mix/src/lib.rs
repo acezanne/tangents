@@ -92,7 +92,7 @@ pub use meter::StripMeter;
 use midi::sync_sample;
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
 pub use swing::{SWING_TRACKS, Swing, swung_tick};
-pub use free_run::{FREE_RUN_TRACKS, FreeRun, cycle_at};
+pub use free_run::{FREE_RUN_TRACKS, FreeRun, cycle_at, locked_at};
 pub use grains::{GRAIN_RANGE, GRAIN_TRACKS, GrainSet, Grains, STRETCH_RANGE};
 pub use offline::{
     MAX_RENDER_SAMPLES, RangeRender, fold_down_stereo, render_bus, render_clips, render_range, render_track_pre_fader, source_channels,

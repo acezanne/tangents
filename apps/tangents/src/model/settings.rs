@@ -37,6 +37,8 @@ pub fn restored(snapshot: &Tracks, current: &Tracks) -> Tracks {
     for id in ids {
         let mut s = snapshot.get(id).cloned().unwrap_or_default();
         s.swing = current.get(id).and_then(|c| c.swing);
+        // How a track records is a setting of the moment too, not an undo step.
+        s.rec = current.get(id).and_then(|c| c.rec);
         if s.overrides() {
             out.insert(id.clone(), s);
         }
@@ -68,6 +70,48 @@ pub struct TrackSettings {
     /// Its grain ("cycle") length in milliseconds (none: [`GRAIN_MS`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grain: Option<f64>,
+    /// An audio loop's window into its file (none: the whole file loops).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<Window>,
+    /// An audio loop's bar phase: its window begins on the bars `phase` + every loop length
+    /// after (counted from the arrangement's start; a recorded loop keeps the bar it was
+    /// recorded from). None: from its start, as laid out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<f64>,
+    /// An audio track's recording settings (none: the defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rec: Option<Rec>,
+}
+
+/// A loop's window into its file, in bars at the loop's speed.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Window {
+    pub from: f64,
+    pub bars: f64,
+}
+
+/// How an audio track records.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rec {
+    /// The first input channel, from 0 (stereo: it and the next).
+    pub channel: usize,
+    pub stereo: bool,
+    /// Input gain, dB.
+    pub gain_db: f64,
+    /// Hear the input through the track while recording (off: feedback from a built-in
+    /// microphone and speakers).
+    pub monitor: bool,
+    /// Bars to wait from the next bar line.
+    pub wait: u32,
+    /// Bars to record (none: until stopped).
+    pub bars: Option<u32>,
+}
+
+impl Default for Rec {
+    fn default() -> Self {
+        Rec { channel: 0, stereo: false, gain_db: 0.0, monitor: false, wait: 2, bars: Some(2) }
+    }
 }
 
 /// The grain length a one-shot stretches with unless it has its own, in milliseconds.
@@ -111,7 +155,7 @@ pub struct Effective {
 impl TrackSettings {
     /// Whether any of key, scale, grid or shuffle is overridden.
     pub fn overrides(&self) -> bool {
-        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some() || self.stretch.is_some() || self.grain.is_some()
+        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some() || self.stretch.is_some() || self.grain.is_some() || self.window.is_some() || self.phase.is_some() || self.rec.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

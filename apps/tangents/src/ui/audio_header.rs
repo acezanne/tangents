@@ -23,6 +23,9 @@ pub struct Header {
     pub muted: bool,
     /// It has no file yet: "choose" shows.
     pub empty: bool,
+    /// Its recording helper is open; a take is on its way.
+    pub rec_open: bool,
+    pub recording: bool,
 }
 
 fn msg(m: AudioMsg) -> Message {
@@ -68,6 +71,8 @@ impl Header {
         if self.empty {
             r = r.push(choose_button(t));
         }
+        let rec_tip = if self.recording { "recording: click to cancel the take" } else { "record into this track" };
+        r = r.push(tip(menu::icon_button(Icon::Record, 14.0, Some(crate::app::record::toggle(t)), self.rec_open || self.recording), rec_tip));
         r = r.push(menu::icon_button(if self.muted { Icon::SpeakerOff } else { Icon::Speaker }, 14.0, Some(msg(AudioMsg::Mute(t))), self.muted));
         r = r.push(tip(menu::icon_button(Icon::Trash, 13.0, Some(msg(AudioMsg::Remove(t))), false), "remove this audio track (undo brings it back)"));
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));

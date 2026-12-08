@@ -28,6 +28,8 @@ pub fn loops(range: Range) -> bool {
     range.len() > 64
 }
 
+/// tangents fork: when blocks are heard and takes captured, on one clock.
+pub mod clock;
 pub mod devices;
 pub mod midi;
 pub mod record;
@@ -161,6 +163,8 @@ struct Shared {
     position: AtomicI64,
     /// tangents fork: the free-running tracks' clock (see `soundcraft_mix::FreeRun`).
     free_position: AtomicI64,
+    /// tangents fork: when the free clock's latest block is heard (see `clock`).
+    heard: clock::Heard,
     playing: AtomicBool,
     /// Speed × 1000.
     speed: AtomicU32,
@@ -257,9 +261,11 @@ impl Player {
     /// the shared player state. If no configuration starts or the device cannot open, fall back to a silent clock at
     /// the session rate.
     fn open(session: Arc<Session>, cfg: &AudioConfig) -> Player {
+        clock::start();
         let shared = Arc::new(Shared {
             position: AtomicI64::new(0),
             free_position: AtomicI64::new(0),
+            heard: clock::Heard::default(),
             playing: AtomicBool::new(false),
             speed: AtomicU32::new(1000),
             meters: Mutex::new(MeterSnapshot::default()),
@@ -610,6 +616,12 @@ impl Player {
     /// playback started plus what has played since, straight through loop wraps.
     pub fn free_position(&self) -> Samples {
         self.shared.free_position.load(Ordering::Relaxed)
+    }
+
+    /// tangents fork: (free-clock position, when it was heard on [`clock::now_ns`]) of the latest
+    /// block the output played (none before a device played one: the silent clock reports none).
+    pub fn heard(&self) -> Option<(Samples, u64)> {
+        self.shared.heard.get()
     }
 
     pub fn is_playing(&self) -> bool {

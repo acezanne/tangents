@@ -109,12 +109,42 @@ struct Shared {
     fault: AtomicU8,
     /// The first failure writing a take, until it's reported.
     failed: Mutex<Option<String>>,
+    /// tangents fork: when the take's first sample was captured ([`crate::clock::now_ns`] + 1;
+    /// 0 until it is), and each input channel's peak since last read (f32 bits).
+    started: AtomicU64,
+    peaks: [AtomicU32; PEAK_CHANNELS],
 }
+
+/// Input channels whose peaks are kept for a meter.
+pub const PEAK_CHANNELS: usize = 16;
 
 impl Shared {
     fn new(ring: CaptureRing) -> Shared {
         let (beats, fault, failed) = (AtomicU64::new(0), AtomicU8::new(0), Mutex::new(None));
-        Shared { armed: AtomicBool::new(false), ring, dropped: AtomicUsize::new(0), beats, fault, failed }
+        let peaks = std::array::from_fn(|_| AtomicU32::new(0));
+        Shared { armed: AtomicBool::new(false), ring, dropped: AtomicUsize::new(0), beats, fault, failed, started: AtomicU64::new(0), peaks }
+    }
+
+    /// The input callback's work for `data` (interleaved, `channels` wide), its first sample
+    /// captured at `captured` ([`crate::clock::now_ns`]): peaks, the monitor, and the take while
+    /// armed. Real-time safe.
+    fn on_input(&self, data: &[f32], channels: usize, captured: u64, monitor: &InputRing, owed: &mut usize) {
+        let channels = channels.max(1);
+        for f in data.chunks_exact(channels) {
+            for (p, x) in self.peaks.iter().zip(f) {
+                let x = finite(*x).abs();
+                if x > f32::from_bits(p.load(Ordering::Relaxed)) {
+                    p.store(x.to_bits(), Ordering::Relaxed);
+                }
+            }
+        }
+        monitor.push(data);
+        if self.armed.load(Ordering::Acquire) {
+            let _ = self.started.compare_exchange(0, captured.saturating_add(1), Ordering::AcqRel, Ordering::Relaxed);
+            self.capture(data, owed);
+        } else {
+            *owed = 0;
+        }
     }
 
     /// Run the input callback's `work`. After a panic in it, the input is broken and does
@@ -145,6 +175,8 @@ pub struct Recorder {
     pub device_name: String,
     pub sample_rate: u32,
     pub channels: usize,
+    /// tangents fork: no device: input comes from [`Recorder::feed`] (tests, `--smoke`).
+    fed: Option<Mutex<usize>>,
     /// The take writer, and what each track's take holds so far.
     writer: Option<(std::thread::JoinHandle<Takes>, Vec<(TrackId, Arc<Mutex<LiveTake>>)>)>,
     /// The callback count last seen, and since when.
@@ -171,22 +203,24 @@ where
     let mut scratch = vec![0.0f32; 8192 * usize::from(config.channels).max(1)];
     let chunk = scratch.len();
     let mut owed = 0;
+    let channels = usize::from(config.channels).max(1);
+    let rate = f64::from(config.sample_rate);
     device.build_input_stream(
         config,
-        move |data: &[T], _: &cpal::InputCallbackInfo| {
+        move |data: &[T], info: &cpal::InputCallbackInfo| {
             crate::mark_audio_thread();
+            // tangents fork: when the first sample here met the microphone (see `clock`).
+            let ts = info.timestamp();
+            let late = u64::try_from(ts.callback.duration_since(ts.capture).as_nanos()).unwrap_or(0);
+            let mut captured = crate::clock::now_ns().saturating_sub(late);
             sh.guarded(|| {
                 for part in data.chunks(chunk) {
                     let Some(s) = scratch.get_mut(..part.len()) else { return };
                     for (o, x) in s.iter_mut().zip(part) {
                         *o = f32::from_sample(*x);
                     }
-                    mon.push(s);
-                    if sh.armed.load(Ordering::Acquire) {
-                        sh.capture(s, &mut owed);
-                    } else {
-                        owed = 0;
-                    }
+                    sh.on_input(s, channels, captured, &mon, &mut owed);
+                    captured = captured.saturating_add(((s.len() / channels) as f64 * 1e9 / rate) as u64);
                 }
             });
         },
@@ -282,12 +316,52 @@ impl Recorder {
         };
         stream.play().map_err(|e| e.to_string())?;
         let seen = (0, Instant::now());
-        Ok(Recorder { monitor, shared, _stream: Some(stream), device_name: name, sample_rate: config.sample_rate, channels, writer: None, seen })
+        crate::clock::start();
+        Ok(Recorder { monitor, shared, _stream: Some(stream), device_name: name, sample_rate: config.sample_rate, channels, fed: None, writer: None, seen })
     }
 
     #[cfg(target_os = "freebsd")]
     pub fn open_with(_audio: &crate::AudioConfig) -> Result<Recorder, String> {
         Err("recording is not supported on this platform yet".into())
+    }
+
+    /// tangents fork: a recorder without a device, `channels` wide at `rate`, fed by
+    /// [`Recorder::feed`] as the input callback would be (for tests and `--smoke`).
+    pub fn detached(rate: u32, channels: usize) -> Recorder {
+        let channels = channels.max(1);
+        let ring = CaptureRing::new((rate as usize).saturating_mul(channels * RING_SECONDS).min(1 << 25));
+        Recorder {
+            shared: Arc::new(Shared::new(ring)),
+            monitor: InputRing::new(channels, rate),
+            #[cfg(not(target_os = "freebsd"))]
+            _stream: None,
+            device_name: "test input".into(),
+            sample_rate: rate,
+            channels,
+            fed: Some(Mutex::new(0)),
+            writer: None,
+            seen: (0, Instant::now()),
+        }
+    }
+
+    /// tangents fork: input for a [`Recorder::detached`] one, its first frame captured at
+    /// `captured` ([`crate::clock::now_ns`]). Does nothing for a recorder with a device.
+    pub fn feed(&self, data: &[f32], captured: u64) {
+        if let Some(owed) = &self.fed {
+            let mut owed = owed.lock().unwrap_or_else(PoisonError::into_inner);
+            self.shared.guarded(|| self.shared.on_input(data, self.channels, captured, &self.monitor, &mut owed));
+        }
+    }
+
+    /// tangents fork: when the take's first sample was captured ([`crate::clock::now_ns`]), once
+    /// the take has its first sample.
+    pub fn take_started(&self) -> Option<u64> {
+        self.shared.started.load(Ordering::Acquire).checked_sub(1)
+    }
+
+    /// tangents fork: each input channel's peak since the last call (linear), then reset.
+    pub fn take_peaks(&self) -> Vec<f32> {
+        self.shared.peaks.iter().take(self.channels).map(|p| f32::from_bits(p.swap(0, Ordering::Relaxed))).collect()
     }
 
     /// Create each take's file and start recording into them: a track's take records the given
@@ -303,6 +377,7 @@ impl Recorder {
         let live = takes.iter().map(|t| (t.id, Arc::clone(&t.live))).collect();
         let ring = &self.shared.ring;
         ring.tail.store(ring.head.load(Ordering::Acquire), Ordering::Release);
+        self.shared.started.store(0, Ordering::Release);
         *self.shared.failed.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.shared.armed.store(true, Ordering::Release);
         let (shared, channels) = (Arc::clone(&self.shared), self.channels);
@@ -579,6 +654,26 @@ mod tests {
         assert!(pick_input_config(&configs, 192_001).is_none(), "an unsupported rate falls back to the device default");
     }
 
+    #[test]
+    fn a_detached_recorder_takes_fed_input_notes_when_it_started_and_peaks() {
+        let dir = std::env::temp_dir().join(format!("soundcraft-detached-{}", std::process::id()));
+        let mut r = Recorder::detached(48_000, 2);
+        r.feed(&[0.5, -0.25, 0.1, 0.2], 7);
+        assert_eq!(r.take_peaks(), vec![0.5, 0.25]);
+        assert_eq!(r.take_peaks(), vec![0.0, 0.0], "reset");
+        let path = dir.join("take.wav");
+        r.arm(vec![(TrackId(1), vec![1], path.clone())], TakeFiles { samples: 1 << 30, part: |p, _| p.to_path_buf() }).unwrap();
+        assert_eq!(r.take_started(), None);
+        r.feed(&[0.0, 0.3, 0.0, 0.4], 1_000);
+        r.feed(&[0.0, 0.5], 2_000);
+        assert_eq!(r.take_started(), Some(1_000), "the first armed block's capture time");
+        let (takes, problem) = r.finish();
+        assert_eq!((takes.len(), problem), (1, None));
+        let (_, buf) = craft_audio::decode(&std::fs::read(&path).unwrap(), Some("wav")).unwrap();
+        assert_eq!(buf.channels, vec![vec![0.3, 0.4, 0.5]], "channel 1 only");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn recorder(shared: &Arc<Shared>) -> Recorder {
         Recorder {
             shared: Arc::clone(shared),
@@ -588,6 +683,7 @@ mod tests {
             device_name: "Mic In".into(),
             sample_rate: 48_000,
             channels: 1,
+            fed: None,
             writer: None,
             seen: (0, Instant::now()),
         }

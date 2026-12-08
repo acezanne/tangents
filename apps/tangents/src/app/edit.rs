@@ -35,10 +35,15 @@ fn appeared(before: &[NoteKey], after: &[NoteKey]) -> Vec<NoteKey> {
 impl Tangents {
     pub(super) fn edit(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::TogglePlay => self.toggle_play(),
+            // While a take is on its way, space ends it (the arrangement plays on).
+            Message::TogglePlay => {
+                if !self.rec_space() {
+                    self.toggle_play();
+                }
+            }
             Message::Undo | Message::Redo => self.history(matches!(message, Message::Redo)),
             Message::Escape => {
-                if self.view.popup.take().is_none() {
+                if self.view.popup.take().is_none() && !self.rec_escape() {
                     match self.view.focus {
                         Focus::Lane => self.view.lane_selection.clear(),
                         Focus::Notes if self.view.editor == Editor::Canvas => self.canvas_escape(),

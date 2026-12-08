@@ -49,10 +49,15 @@ pub struct AudioLane<'a> {
     pub audio: Option<Arc<SourceAudio>>,
     pub frames: i64,
     /// The clips: (start, length) in ticks.
-    pub clips: &'a [(i64, i64)],
-    /// Ticks the whole file spans as it plays (a loop's length; a one-shot's clip).
+    pub clips: Vec<(i64, i64)>,
+    /// Ticks the whole file spans as it plays (a loop's whole file; a one-shot's clip).
     pub span: i64,
+    /// The file's frame at each clip's start (a loop's window).
+    pub offset: i64,
     pub looped: bool,
+    /// A loop longer than the arrangement, playing bar-locked through its wraps: drawn as a
+    /// one-shot that keeps playing (fading at the edge, the continuation mark).
+    pub locked: bool,
     /// Onsets, frames into the file.
     pub onsets: &'a [usize],
     pub color: Color,
@@ -126,7 +131,7 @@ impl AudioLane<'_> {
                 if i > 0 {
                     timeline::hair_v(f, vp.x_of(a), 3.0, h - 3.0, fade(self.color, 0.35 * base));
                 }
-                let past = !self.looped && vp.x_of(a + len) > end_x + 0.5;
+                let past = (!self.looped || self.locked) && vp.x_of(a + len) > end_x + 0.5;
                 on_past |= past;
                 // A one-shot past the arrangement's end: cut where the grid stops (dimmer past
                 // it), or, keeping on, fading out into it.
@@ -141,7 +146,7 @@ impl AudioLane<'_> {
         });
         // The mark sits just past the edge, outside the body's clip.
         if let Some(repeat) = self.keep
-            && !self.looped
+            && (!self.looped || self.locked)
             && (keeps_on || repeat)
             && !self.clips.is_empty()
             && self.audio.is_some()
@@ -201,7 +206,7 @@ impl AudioLane<'_> {
         let cols = ((x1 - x0) / COLUMN).ceil().max(1.0) as usize;
         // Frames per point, and the frame at x0.
         let fpx = self.frames as f64 / f64::from(vp.width_of(self.span).max(1e-3));
-        let start = f64::from(x0 - vp.x_of(a)) * fpx;
+        let start = self.offset as f64 + f64::from(x0 - vp.x_of(a)) * fpx;
         let step = f64::from(COLUMN) * fpx;
         let mut spans: Vec<Option<(f32, f32)>> = vec![None; cols];
         for (ch, p) in audio.peaks.iter().enumerate().take(2) {
@@ -246,7 +251,7 @@ impl AudioLane<'_> {
         f.stroke(&edge(false), s);
         if !self.collapsed {
             for &o in self.onsets {
-                let x = vp.x_of(a) + (o as f64 / fpx) as f32;
+                let x = vp.x_of(a) + ((o as f64 - self.offset as f64) / fpx) as f32;
                 if x >= x0 && x <= x1 {
                     timeline::hair_v(f, x, mid - half - 3.0, mid - half, fade(self.color, 0.5 * k));
                 }
@@ -304,7 +309,8 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
         size.width.to_bits().hash(&mut h);
         size.height.to_bits().hash(&mut h);
         self.time.hash_into(&mut h);
-        (self.clips, self.span, self.frames, self.looped, self.muted, self.collapsed, self.onsets.len(), self.keep).hash(&mut h);
+        (&self.clips, self.span, self.frames, self.looped, self.muted, self.collapsed, self.onsets.len(), self.keep).hash(&mut h);
+        (self.offset, self.locked).hash(&mut h);
         self.audio.as_ref().map(|a| Arc::as_ptr(a) as usize).hash(&mut h);
         [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(&mut h);
         let key = h.finish();

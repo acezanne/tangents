@@ -67,8 +67,13 @@ where
     let rate = f64::from(config.sample_rate);
     device.build_output_stream(
         config,
-        move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+        move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
             mark_audio_thread();
+            // tangents fork: this buffer starts where the free clock is now and is heard after the
+            // output latency the device reports (see `clock`).
+            let ts = info.timestamp();
+            let late = u64::try_from(ts.playback.duration_since(ts.callback).as_nanos()).unwrap_or(0);
+            guard.heard.note(guard.free_position.load(std::sync::atomic::Ordering::Relaxed), super::clock::now_ns().saturating_add(late));
             #[cfg(not(target_arch = "wasm32"))]
             let started = std::time::Instant::now();
             for out in data.chunks_mut(chunk) {

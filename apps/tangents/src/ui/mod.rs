@@ -21,6 +21,7 @@ pub mod popover;
 pub mod scrollbar;
 pub mod spectrum;
 pub mod synth_pane;
+pub mod take_overview;
 pub mod theme;
 pub mod timeline;
 pub mod toolbar;
