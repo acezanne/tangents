@@ -73,6 +73,8 @@ mod midi;
 mod note_mutes;
 // tangents fork: global swing of clip notes.
 mod swing;
+// tangents fork: audio tracks whose clips run on through loop wraps.
+mod free_run;
 mod offline;
 mod pan;
 mod routing;
@@ -88,6 +90,7 @@ pub use meter::StripMeter;
 use midi::sync_sample;
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
 pub use swing::{SWING_TRACKS, Swing, swung_tick};
+pub use free_run::{FREE_RUN_TRACKS, FreeRun, cycle_at};
 pub use offline::{
     MAX_RENDER_SAMPLES, RangeRender, fold_down_stereo, render_bus, render_clips, render_range, render_track_pre_fader, source_channels,
 };
@@ -168,6 +171,11 @@ pub struct MixEngine {
     pub note_mutes: Option<Arc<NoteMutes>>,
     /// Swing of clip notes (tangents fork, see `swing`).
     pub swing: Option<Arc<Swing>>,
+    /// Audio tracks running free of loop wraps (tangents fork, see `free_run`).
+    pub free_run: Option<Arc<FreeRun>>,
+    /// The free-running tracks' clock for the block: where playback started plus what has been
+    /// played since, straight through loop wraps. None while stopped and offline (tangents fork).
+    pub free_clock: Option<Samples>,
     /// Third-party instances come from [`MixEngine::adopt`] instead of being created in `sync`.
     external: bool,
     /// An offline render: the plugins `sync` creates are told so ([`Plugin::set_offline`]).
@@ -209,6 +217,8 @@ impl MixEngine {
             metronome: false,
             note_mutes: None,
             swing: None,
+            free_run: None,
+            free_clock: None,
             external: false,
             offline: false,
             adopt: HashMap::new(),
@@ -479,6 +489,8 @@ impl MixEngine {
             recording: self.recording,
             note_mutes: self.note_mutes.as_deref(),
             swing: self.swing.as_deref(),
+            free_run: self.free_run.as_deref(),
+            free_clock: self.free_clock,
         }
     }
 

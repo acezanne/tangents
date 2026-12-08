@@ -26,6 +26,8 @@ pub enum Ov {
     Mode(Option<String>),
     Grid(Option<Grid>),
     Swing(Option<f32>),
+    /// An audio one-shot keeps playing across wraps (see `settings::Keep`).
+    Keep(Option<settings::Keep>),
 }
 
 impl Tangents {
@@ -97,6 +99,7 @@ impl Tangents {
             Ov::Root(r) => s.root = r.map(|r| r % 12),
             Ov::Mode(m) => s.mode = m,
             Ov::Grid(g) => s.grid = g.map(Grid::label),
+            Ov::Keep(k) => s.keep = k,
         }
         self.view.popup = None;
         if s == old {

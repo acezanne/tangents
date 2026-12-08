@@ -1,5 +1,5 @@
 use super::automation::{Level, apply_gain, transport_at, volume_level};
-use super::clips::{ClipFx, clip_fx_params, render_clip};
+use super::clips::{ClipFx, clip_fx_params, render_clip, render_clip_at};
 use super::instances::{INSTRUMENT_SLOT, PluginFailures, PreparedInstance, create_instance_for, is_third_party};
 use super::instrument_automation::{INSTRUMENT_LANE_SLOT, apply_unmapped};
 use super::live_midi::{LiveMidi, LiveNotes, MidiPorts, midi_thru};
@@ -258,6 +258,9 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) note_mutes: Option<&'a super::NoteMutes>,
     /// Swing of clip notes, per track (tangents fork, see `swing`).
     pub(crate) swing: Option<&'a super::Swing>,
+    /// Free-running audio tracks and their clock (tangents fork, see `free_run`).
+    pub(crate) free_run: Option<&'a super::FreeRun>,
+    pub(crate) free_clock: Option<Samples>,
 }
 
 /// The block being rendered: where it starts, its length, and whether any track is soloed.
@@ -294,23 +297,42 @@ fn monitor_input(t: &Track, strip: &mut Strip, live: &LiveInput<'_>, frames: usi
     }
 }
 
-/// Render the audio clips overlapping the block into the strip, through their clip effects.
-fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, blk: Block) {
+/// A free-running clip's block (tangents fork, see `free_run`): from clock time `clock` on, in
+/// the parts where it plays without a jump, each as the transport there would hear it.
+fn render_free_clip(s: &Session, clip: &soundcraft_model::Clip, clock: Samples, repeat: bool, frames: usize, buf: &mut [Vec<f32>]) {
+    let mut done = 0;
+    while done < frames {
+        let (at, run) = super::cycle_at(clip.start, clip.length, clock.saturating_add(done as i64), frames - done, repeat);
+        if let Some(p) = at {
+            render_clip_at(s, clip, p, run, buf, done);
+        }
+        done += run;
+    }
+}
+
+/// Render the audio clips overlapping the block into the strip, through their clip effects. A
+/// free-running track's clips play on the free clock instead (tangents fork).
+fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput<'_>, blk: Block) {
     let Block { pos, frames, .. } = blk;
     let block = Range { start: pos, end: pos.saturating_add(frames as i64) };
+    let free = live.free_clock.zip(live.free_run.and_then(|f| f.mode(t.id)));
     for clip in t.clips() {
-        if clip.muted || !clip.is_audio() || !clip.range().overlaps(&block) {
+        if clip.muted || !clip.is_audio() || (free.is_none() && !clip.range().overlaps(&block)) {
             continue;
         }
+        let render = |buf: &mut [Vec<f32>], scratch: &mut [f32]| match free {
+            Some((clock, repeat)) => render_free_clip(s, clip, clock, repeat, frames, buf),
+            None => render_clip(s, clip, pos, frames, buf, scratch),
+        };
         match clip_fx_params(s, clip.id.0) {
-            None => render_clip(s, clip, pos, frames, &mut strip.buf, &mut strip.scratch),
+            None => render(&mut strip.buf, &mut strip.scratch),
             Some(params) => {
                 let nch = strip.buf.len();
                 if strip.clipbuf.len() != nch || strip.clipbuf.first().map_or(0, Vec::len) < frames {
                     strip.clipbuf = vec![vec![0.0; frames.max(strip.scratch.len())]; nch];
                 }
                 zero_buf(&mut strip.clipbuf, frames);
-                render_clip(s, clip, pos, frames, &mut strip.clipbuf, &mut strip.scratch);
+                render(&mut strip.clipbuf, &mut strip.scratch);
                 let fx = strip.clip_fx.entry(clip.id.0).or_insert_with(|| ClipFx::new(s.sample_rate.as_f64() as f32, nch));
                 fx.configure(params);
                 fx.process(&mut strip.clipbuf, frames);
@@ -526,7 +548,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
         // Stopped: only a track that plays live MIDI input sounds (and one that just stopped
         // doing so, to release its notes).
         TrackKind::Instrument | TrackKind::Midi if live.monitor_only && !midi_thru(t) && !strip.live.touched() => {}
-        TrackKind::Audio => render_audio_clips(s, t, strip, blk),
+        TrackKind::Audio => render_audio_clips(s, t, strip, live, blk),
         TrackKind::Aux | TrackKind::Folder => {
             input_age = read_aux_bus(t, strip, busses, frames);
         }

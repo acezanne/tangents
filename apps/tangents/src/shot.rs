@@ -105,6 +105,8 @@ pub enum Scene {
     AudioMixer,
     /// A file dragged over the window: the drop highlight.
     AudioDrop,
+    /// The one-shot inspected, keeping playing across wraps (fading into the edge).
+    AudioKeep,
 }
 
 impl Scene {
@@ -149,6 +151,7 @@ impl Scene {
             "audio-one-shot" => Scene::AudioOneShot,
             "audio-mixer" => Scene::AudioMixer,
             "audio-drop" => Scene::AudioDrop,
+            "audio-keep" => Scene::AudioKeep,
             _ => return None,
         })
     }

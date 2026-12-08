@@ -2649,3 +2649,81 @@ fn swing_delays_the_off_beat_sixteenths_live_and_offline_alike() {
     };
     assert_eq!(ons(&global_only), vec![0, 6000, 12_000, 18_000], "its own straight over a full global");
 }
+
+/// tangents fork: a free-running clip under a short transport loop.
+fn ramp_session(start: i64, len: usize) -> (Session, TrackId) {
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Audio, ChannelFormat::Mono, None);
+    let ramp: Vec<f32> = (0..len).map(|i| 0.1 + 0.8 * i as f32 / len as f32).collect();
+    s.pool.insert(SourceId(902), Arc::new(SourceAudio::new(AudioBuffer { sample_rate: 48_000, channels: vec![ramp] })));
+    let id = s.new_clip_id();
+    if let Some(pl) = s.track_mut(t).and_then(|t| t.playlist_mut()) {
+        pl.clips.push(Clip::audio(id, "ramp", SourceId(902), 0, start, len as i64));
+    }
+    (s, t)
+}
+
+/// The left output of `total` samples played from 0, the transport looping over `0..loop_end`
+/// (none: straight on), with `free` as the free-running tracks' setting.
+fn played(s: &Session, loop_end: Option<i64>, free: Option<Arc<FreeRun>>, total: usize) -> Vec<f32> {
+    const BLOCK: usize = 64;
+    let mut eng = MixEngine::new(48_000.0, BLOCK);
+    eng.free_run = free;
+    let mut out = vec![vec![0.0; BLOCK]; 2];
+    let (mut pos, mut clock, mut got) = (0i64, 0i64, Vec::new());
+    while got.len() < total {
+        if loop_end.is_some_and(|e| pos >= e) {
+            pos = 0;
+        }
+        let n = loop_end.map_or(BLOCK, |e| BLOCK.min((e - pos) as usize));
+        eng.free_clock = Some(clock);
+        eng.render(s, pos, n, &mut out);
+        got.extend_from_slice(&out[0][..n]);
+        pos += n as i64;
+        clock += n as i64;
+    }
+    got.truncate(total);
+    got
+}
+
+/// The first index where `a` and `b` differ (by more than rounding), if any.
+fn first_diff(a: &[f32], b: &[f32]) -> Option<usize> {
+    if a.len() != b.len() {
+        return Some(a.len().min(b.len()));
+    }
+    a.iter().zip(b).position(|(x, y)| (x - y).abs() > 1e-6)
+}
+
+#[test]
+fn a_free_running_clip_plays_on_through_loop_wraps_and_repeats_or_not() {
+    let (start, len, wrap) = (100i64, 1000usize, 300i64);
+    let (s, t) = ramp_session(start, len);
+    let total = 3 * len;
+    let straight = played(&s, None, None, total);
+    // Not free: each wrap starts the clip again from its first 200 samples.
+    let looped = played(&s, Some(wrap), None, total);
+    assert_eq!(first_diff(&looped[350..450], &looped[50..150]), None, "restarts with the loop");
+    for repeat in [true, false] {
+        let free = Arc::new(FreeRun::default());
+        assert!(free.set(t, Some(repeat)));
+        let got = played(&s, Some(wrap), Some(free), total);
+        // Its first pass, through two wraps, is the clip as on a straight timeline.
+        let end = (start as usize) + len;
+        assert_eq!(first_diff(&got[..end], &straight[..end]), None, "repeat {repeat}: one whole pass");
+        assert!(got[700] > got[400] && got[400] > got[150], "past the wraps it goes on (later in the ramp is louder)");
+        let after = &got[end..end + len];
+        if repeat {
+            assert_eq!(first_diff(after, &straight[start as usize..end]), None, "then again from its beginning, at once");
+        } else {
+            assert!(after.iter().all(|x| *x == 0.0), "once: then silent");
+        }
+    }
+    // Without a clock (offline, stopped): one pass of the timeline as always.
+    let free = Arc::new(FreeRun::default());
+    free.set(t, Some(true));
+    let mut eng = MixEngine::new(48_000.0, 64);
+    eng.free_run = Some(free);
+    let mut out = vec![vec![0.0; 64]; 2];
+    eng.render(&s, 128, 64, &mut out);
+    assert_eq!(first_diff(&out[0][..64], &straight[128..192]), None);
+}

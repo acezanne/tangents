@@ -1,8 +1,11 @@
 //! An audio track's lane: its file's waveform on the shared time grid, as thin and quiet as the
 //! canvas' shapes. A loop draws every repetition (the first full strength, the repeats dimmer,
 //! a faint line where each begins); a one-shot draws its one region at its true length, dimmer
-//! past the arrangement's end, where it is cut. Onsets are faint ticks. A file that is missing
-//! leaves only a dashed outline. A one-shot can be dragged along time.
+//! past the arrangement's end, where it is cut. A one-shot that keeps playing across wraps fades
+//! out at the arrangement's edge under a small continuation mark instead (one chevron: once; two:
+//! it repeats, its repeats drawn dimmer after it), and while playing a thin tick shows which part
+//! of it sounds. Onsets are faint ticks. A file that is missing leaves only a dashed outline. A
+//! one-shot can be dragged along time.
 //!
 //! The waveform comes from the engine's peak pyramid for the file (made when it is decoded), so
 //! drawing is a lookup of one min/max per couple of points at any zoom. No text is drawn here:
@@ -57,6 +60,10 @@ pub struct AudioLane<'a> {
     pub time: Time,
     pub head: Head,
     pub collapsed: bool,
+    /// A one-shot keeping on across wraps: `Some(repeats at its end)`.
+    pub keep: Option<bool>,
+    /// While it keeps playing: where in its region the sound is now (ticks on the timeline).
+    pub sounding: Option<i64>,
     /// Its own layers (none yet: drawn afresh, never another lane's).
     pub caches: Option<&'a Caches>,
 }
@@ -84,9 +91,9 @@ impl AudioLane<'_> {
         let mid = h / 2.0;
         let half = (h / 2.0 - if self.collapsed { 2.0 } else { 5.0 }).max(2.0);
         let base = if self.muted { 0.45 } else { 1.0 };
-        f.with_clip(area, |f| {
+        let keeps_on = f.with_clip(area, |f| {
             timeline::grid(f, &self.time, 0.0, h, size.width);
-            let Some(&(first, _)) = self.clips.first() else { return };
+            let Some(&(first, _)) = self.clips.first() else { return false };
             let last = self.clips.last().map_or(first, |&(a, l)| a + l);
             // The region (or the loop's whole run): a faint wash and a hairline frame.
             let (x0, x1) = (vp.x_of(first), vp.x_of(last));
@@ -96,7 +103,7 @@ impl AudioLane<'_> {
                 None => {
                     let dash = Stroke { line_dash: LineDash { segments: &[3.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(fade(self.color, 0.45 * base)) };
                     f.stroke(&outline, dash);
-                    return;
+                    return false;
                 }
                 Some(_) => {
                     f.fill(&outline, fade(self.color, 0.05 * base));
@@ -104,16 +111,43 @@ impl AudioLane<'_> {
                 }
             }
             let gain = self.gain();
-            for (i, &(a, len)) in self.clips.iter().enumerate() {
-                let strength = base * if i == 0 || !self.looped { 1.0 } else { 0.5 };
-                if self.looped && i > 0 {
+            let mut parts: Vec<(i64, i64)> = self.clips.to_vec();
+            // A one-shot that keeps playing and repeats: its repeats after it, to the end.
+            if !self.looped && self.keep == Some(true) && let Some(&(a, len)) = self.clips.first() && len > 0 {
+                let mut at = a + len;
+                while at < self.time.total && parts.len() < 256 {
+                    parts.push((at, len));
+                    at += len;
+                }
+            }
+            let mut on_past = false;
+            for (i, &(a, len)) in parts.iter().enumerate() {
+                let strength = base * if i == 0 { 1.0 } else { 0.5 };
+                if i > 0 {
                     timeline::hair_v(f, vp.x_of(a), 3.0, h - 3.0, fade(self.color, 0.35 * base));
                 }
-                // A one-shot past the arrangement's end: dimmer, cut where the grid stops.
-                let cut = (!self.looped && vp.x_of(a + len) > end_x).then_some(end_x);
-                self.draw_clip(f, (a, len), (mid, half * gain), strength, cut);
+                let past = !self.looped && vp.x_of(a + len) > end_x + 0.5;
+                on_past |= past;
+                // A one-shot past the arrangement's end: cut where the grid stops (dimmer past
+                // it), or, keeping on, fading out into it.
+                let end = match (past, self.keep) {
+                    (false, _) => End::Open,
+                    (true, None) => End::Cut(end_x),
+                    (true, Some(_)) => End::Fade(end_x),
+                };
+                self.draw_clip(f, (a, len), (mid, half * gain), strength, end);
             }
+            on_past
         });
+        // The mark sits just past the edge, outside the body's clip.
+        if let Some(repeat) = self.keep
+            && !self.looped
+            && (keeps_on || repeat)
+            && !self.clips.is_empty()
+            && self.audio.is_some()
+        {
+            continuation(f, end_x, mid, repeat, fade(self.color, 0.8 * base));
+        }
         timeline::gutter(f, 0.0, h);
     }
 
@@ -132,14 +166,26 @@ impl AudioLane<'_> {
     /// One clip's waveform from tick `a`, `len` long: a faint filled envelope and its thin
     /// luminous edges, `strength` of full. Past `cut` (an x) it is drawn dimmer. Its parts are
     /// drawn as separate paths (no nested clips: iced's nested clip regions misplace paths).
-    fn draw_clip(&self, f: &mut Frame, (a, len): (i64, i64), (mid, half): (f32, f32), strength: f32, cut: Option<f32>) {
+    fn draw_clip(&self, f: &mut Frame, (a, len): (i64, i64), (mid, half): (f32, f32), strength: f32, end: End) {
         let vp = &self.time.vp;
         let (x0, x1) = (vp.x_of(a).max(GUTTER), vp.x_of(a + len).min(f.width() + GUTTER));
         // (Inside the body's clip the frame is the body: its right edge is at its width + the gutter.)
-        match cut {
-            Some(cx) if cx < x1 => {
+        match end {
+            End::Cut(cx) if cx < x1 => {
                 self.draw_part(f, a, (x0, cx.max(x0)), (mid, half), strength);
                 self.draw_part(f, a, (cx.max(x0), x1), (mid, half), strength * 0.3);
+            }
+            // (The body's clip ends at the arrangement's edge, so `x1` is often exactly there.)
+            End::Fade(cx) if cx <= x1 + 0.5 => {
+                // Full strength up to a short way before the edge, then thinning out to it.
+                let from = (cx - FADE).max(x0);
+                self.draw_part(f, a, (x0, from), (mid, half), strength);
+                let n = 6;
+                let w = (cx - from) / n as f32;
+                for k in 0..n {
+                    let xa = from + w * k as f32;
+                    self.draw_part(f, a, (xa, xa + w), (mid, half), strength * (1.0 - (k as f32 + 0.5) / n as f32));
+                }
             }
             _ => self.draw_part(f, a, (x0, x1), (mid, half), strength),
         }
@@ -258,7 +304,7 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
         size.width.to_bits().hash(&mut h);
         size.height.to_bits().hash(&mut h);
         self.time.hash_into(&mut h);
-        (self.clips, self.span, self.frames, self.looped, self.muted, self.collapsed, self.onsets.len()).hash(&mut h);
+        (self.clips, self.span, self.frames, self.looped, self.muted, self.collapsed, self.onsets.len(), self.keep).hash(&mut h);
         self.audio.as_ref().map(|a| Arc::as_ptr(a) as usize).hash(&mut h);
         [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(&mut h);
         let key = h.finish();
@@ -272,6 +318,14 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
         };
         let mut live = Frame::new(renderer, size);
         timeline::playhead(&mut live, &self.time, Head { marker: false, ..self.head }, (0.0, size.height), size.width);
+        if let Some(t) = self.sounding {
+            // Which part of the one-shot sounds now (it runs on its own clock across wraps).
+            let x = self.time.vp.x_of(t);
+            if x >= GUTTER && x <= timeline::right(size.width) {
+                let pad = if self.collapsed { 2.0 } else { 6.0 };
+                timeline::hair_v(&mut live, x, pad, size.height - pad, fade(self.color, 0.95));
+            }
+        }
         vec![wave, live.into_geometry()]
     }
 
@@ -281,6 +335,34 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
             (false, true) => mouse::Interaction::Grab,
             _ => mouse::Interaction::default(),
         }
+    }
+}
+
+/// How a one-shot's waveform ends at the arrangement's edge (an x).
+#[derive(Clone, Copy)]
+enum End {
+    /// It does not reach it.
+    Open,
+    /// Cut there (it starts again with the next wrap); dimmer past it.
+    Cut(f32),
+    /// Fading out into it (it keeps playing across the wrap).
+    Fade(f32),
+}
+
+/// Points over which a one-shot that keeps playing fades out before the arrangement's edge.
+const FADE: f32 = 28.0;
+
+/// The continuation mark at the arrangement's edge `x`: a small chevron (two: it repeats).
+fn continuation(f: &mut Frame, x: f32, mid: f32, repeat: bool, color: Color) {
+    let s = Stroke::default().with_width(1.0).with_color(color);
+    let n = if repeat { 2 } else { 1 };
+    for k in 0..n {
+        let cx = x + 4.0 + 5.0 * k as f32;
+        f.stroke(&Path::new(|b| {
+            b.move_to(Point::new(cx, mid - 4.0));
+            b.line_to(Point::new(cx + 3.5, mid));
+            b.line_to(Point::new(cx, mid + 4.0));
+        }), s);
     }
 }
 

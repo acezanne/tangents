@@ -2,7 +2,9 @@
 //! playback section and summary, and the highlight while a file is dragged over the window.
 
 use super::audio::AudioMsg;
+use super::settings::Ov;
 use super::{Message, Tangents};
+use crate::model::settings::Keep;
 use crate::audio_tracks::AudioTrack;
 use crate::model::audio::{self, Mode};
 use crate::ui::audio_header::Header;
@@ -67,6 +69,14 @@ impl Tangents {
             Mode::Loop => (a.layout.bars * tpb as f64).round() as i64,
             Mode::OneShot => a.clips.first().map_or(0, |c| c.1),
         };
+        let keep = self.keep_of(t).map(crate::model::settings::Keep::repeats);
+        // While playing, where the one-shot that keeps on sounds now: its own clock, folded into
+        // its region (as the engine plays it, see `soundcraft_mix::FreeRun`).
+        let sounding = keep.filter(|_| self.player.is_playing()).and_then(|repeat| {
+            let clip = s.track(t)?.clips().iter().find(|c| c.is_audio())?;
+            let (at, _) = soundcraft_mix::cycle_at(clip.start, clip.length, self.player.free_position(), 1, repeat);
+            at.map(|p| self.studio.ticks_at(p))
+        });
         let lane = AudioLane {
             audio,
             frames: a.frames,
@@ -79,6 +89,8 @@ impl Tangents {
             time: self.time_of(t),
             head: self.head(),
             collapsed: folded,
+            keep,
+            sounding,
             caches: self.audio_caches.get(&t),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
@@ -142,7 +154,30 @@ impl Tangents {
                     r = r.push(button(text("reset").size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(msg(AudioMsg::PitchReset(id))));
                 }
                 body = body.push(r);
-                body = body.push(note("plays once at its own speed, off the grid. pitch changes its speed too: higher is shorter. drag it along time; alt places it freely."));
+                let keep = self.keep_of(t);
+                let toggle = |label: &'static str, on: bool, m: Option<Message>| {
+                    let live = m.is_some();
+                    let b = button(text(label).size(theme::CAPTION).color(if live { theme::TEXT } else { theme::TEXT_FAINT }))
+                        .padding([3, 10])
+                        .style(theme::segment(on && live));
+                    match m {
+                        Some(m) => b.on_press(m),
+                        None => b,
+                    }
+                };
+                let flip = Ov::Keep(if keep.is_some() { None } else { Some(Keep::Repeat) });
+                let repeat = keep.map(|k| Message::Override(id, Ov::Keep(Some(if k.repeats() { Keep::Once } else { Keep::Repeat }))));
+                let toggles = row![
+                    toggle("keep playing", keep.is_some(), Some(Message::Override(id, flip))),
+                    toggle("repeat", keep.is_none_or(Keep::repeats), repeat)
+                ]
+                .spacing(4);
+                body = body.push(row![label("loop wraps"), toggles].spacing(8).align_y(Alignment::Center));
+                body = body.push(note(match keep {
+                    None => "plays once at its own speed, off the grid, starting again with every loop. pitch changes its speed too: higher is shorter. drag it along time; alt places it freely.",
+                    Some(Keep::Repeat) => "keeps playing through the loop on its own clock, and starts again at its own end. stop and play to start it over.",
+                    Some(Keep::Once) => "keeps playing through the loop on its own clock, once; then silent until playback starts again.",
+                }));
             }
         }
         container(column![caption("playback"), body].spacing(theme::ITEM_GAP)).padding(theme::CARD_PAD).width(Length::Fill).style(theme::card).into()

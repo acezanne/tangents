@@ -579,6 +579,87 @@ fn smoke_audio() -> Res<String> {
     r
 }
 
+/// A one-shot that keeps playing across wraps: a 9.5 s field recording under a two-bar loop. The
+/// engine is driven as the player drives it (the loop wrapping, the free clock running on). Off,
+/// every pass is the file's first seconds again; on, the audio after the first wrap is not the
+/// first pass but the file's later part; at its own end it starts again (repeat) or stays
+/// silent (once). The bounce has no free clock: one pass, as before.
+fn smoke_keep() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    use crate::model::settings::{Keep, TrackSettings, Tracks, put};
+    use soundcraft_mix::{FreeRun, MixEngine};
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-keep-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut s = Studio::new()?;
+        s.action("bars", |s, k| s.set_bars(k, 2))?;
+        let drums = s.drums;
+        s.action("quiet", |s, k| s.set_mute(k, drums, true))?;
+        let rate = s.engine.session().sample_rate.hz();
+        let field = dir.join("field.wav");
+        fixtures::write_wav(&field, &fixtures::field(9.5, rate), rate)?;
+        let t = s.action("drop", |s, k| s.import_audio(k, &field.to_string_lossy()))?;
+        let end = s.samples_at(s.total_ticks());
+        let len = s.engine.session().track(t).and_then(|x| x.clips().first().map(|c| c.length)).ok_or("no clip")?;
+        let session = s.engine.session().clone();
+        // `total` samples as the player plays them from 0: wrapping at `end` (or straight on).
+        let play = |keep: Option<Keep>, looped: bool, total: usize| -> Vec<f32> {
+            const BLOCK: usize = 512;
+            let mut tracks = Tracks::new();
+            put(&mut tracks, t.0, TrackSettings { keep, ..TrackSettings::default() });
+            let free = std::sync::Arc::new(FreeRun::default());
+            for (tr, repeat) in crate::app::audio::free_tracks(&s, &tracks) {
+                free.set(tr, Some(repeat));
+            }
+            let mut eng = MixEngine::new(rate as f32, BLOCK);
+            eng.free_run = Some(free);
+            let mut out = vec![vec![0.0; BLOCK]; 2];
+            let (mut pos, mut clock, mut got) = (0i64, 0i64, Vec::with_capacity(total));
+            while got.len() < total {
+                if looped && pos >= end {
+                    pos = 0;
+                }
+                let n = if looped { BLOCK.min((end - pos) as usize) } else { BLOCK };
+                eng.free_clock = Some(clock);
+                eng.render(&session, pos, n, &mut out);
+                got.extend_from_slice(&out[0][..n]);
+                pos += n as i64;
+                clock += n as i64;
+            }
+            got
+        };
+        let total = (len + 2 * end) as usize;
+        let straight = play(None, false, total);
+        let (e, l, n) = (end as usize, len as usize, rate as usize / 2);
+        let same = |a: &[f32], b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+        let energy = |a: &[f32]| a.iter().map(|x| x * x).sum::<f32>();
+        let off = play(None, true, total);
+        check("off: after the wrap the one-shot starts again", same(&off[e..e + n], &off[..n]))?;
+        let on = play(Some(Keep::Repeat), true, total);
+        check(
+            &format!("keep playing: past the first wrap ({:.2} s) it is the file's later part, not its first pass", end as f64 / f64::from(rate)),
+            !same(&on[e..e + n], &on[..n]) && same(&on[e..e + n], &straight[e..e + n]) && same(&on[2 * e..2 * e + n], &straight[2 * e..2 * e + n]),
+        )?;
+        check("repeat: at its own end it begins again", same(&on[l..l + n], &straight[..n]))?;
+        let once = play(Some(Keep::Once), true, total);
+        check(
+            "repeat off: it plays through once, then silent",
+            same(&once[e..e + n], &straight[e..e + n]) && energy(&once[l..l + n]) == 0.0 && energy(&straight[..n]) > 0.0,
+        )?;
+        // Offline (the bounce) there is no free clock: one pass of the arrangement, as before.
+        let mut eng = MixEngine::new(rate as f32, 512);
+        let free = std::sync::Arc::new(FreeRun::default());
+        free.set(t, Some(true));
+        eng.free_run = Some(free);
+        let mut out = vec![vec![0.0; 512]; 2];
+        eng.render(&session, end - 512, 512, &mut out);
+        check("without a clock (offline, the bounce) it is the timeline's one pass", same(&out[0], &straight[e - 512..e]))?;
+        Ok(format!("keep playing: a 9.5 s one-shot over a {:.1} s loop plays on through wraps, repeats or stays silent at its end", end as f64 / f64::from(rate)))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
 /// Every folder called `name` under `root`.
 fn find_dirs(root: &std::path::Path, name: &str) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
@@ -607,6 +688,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_cycles().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_audio().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_keep().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

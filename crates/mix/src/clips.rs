@@ -126,6 +126,12 @@ impl ClipFx {
 }
 
 pub(crate) fn render_clip(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], _scratch: &mut [f32]) {
+    render_clip_at(s, clip, pos, frames, buf, 0);
+}
+
+/// [`render_clip`] into `buf` from index `at` on (tangents fork: a free-running clip's block is
+/// rendered in parts, see `free_run`).
+pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], at: usize) {
     let ClipContent::Audio { source, offset } = clip.content else { return };
     let block = Range { start: pos, end: pos.saturating_add(frames as i64) };
     let Some(isect) = clip.range().intersect(&block) else { return };
@@ -164,7 +170,7 @@ pub(crate) fn render_clip(s: &Session, clip: &Clip, pos: Samples, frames: usize,
                     a + (b - a) * fr
                 };
                 let t = (k - i) as f32 / n;
-                if let Some(d) = dst.get_mut(k) {
+                if let Some(d) = dst.get_mut(at + k) {
                     *d += v * (g0 + (g1 - g0) * t);
                 }
             }

@@ -2,7 +2,8 @@
 //! ones in the toolbar), each on its own. Unset, a setting follows the global one.
 //!
 //! Instruments can override all four; drum tracks grid and shuffle only (a drum row is not a
-//! pitch of a scale, so a key would mean nothing there). They are kept in the tangents file by
+//! pitch of a scale, so a key would mean nothing there). An audio track's one-shot can also keep
+//! playing across the arrangement's wraps ([`Keep`]). They are kept in the tangents file by
 //! track id ([`Tracks`]).
 
 use crate::model::grid::Grid;
@@ -56,6 +57,27 @@ pub struct TrackSettings {
     /// Shuffle, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swing: Option<f64>,
+    /// An audio track's one-shot keeps playing across the arrangement's wraps (none: it starts
+    /// again with every wrap, cut at the end).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<Keep>,
+}
+
+/// How a one-shot that keeps playing goes on at its own end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Keep {
+    /// From its beginning again, cycling at its own length.
+    Repeat,
+    /// Silent, until playback starts again.
+    Once,
+}
+
+impl Keep {
+    /// Whether it begins again at its end.
+    pub fn repeats(self) -> bool {
+        self == Keep::Repeat
+    }
 }
 
 /// The project's own settings, which tracks follow unless they override them.
@@ -79,7 +101,7 @@ pub struct Effective {
 impl TrackSettings {
     /// Whether any of key, scale, grid or shuffle is overridden.
     pub fn overrides(&self) -> bool {
-        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some()
+        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some()
     }
 
     /// The overridden grid, if it reads as one.

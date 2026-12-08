@@ -139,6 +139,8 @@ enum Cmd {
     NoteMutes(Arc<soundcraft_mix::NoteMutes>),
     /// Swing of clip notes (tangents fork, see `soundcraft_mix::Swing`).
     Swing(Arc<soundcraft_mix::Swing>),
+    /// Audio tracks running free of loop wraps (tangents fork, see `soundcraft_mix::FreeRun`).
+    FreeRun(Arc<soundcraft_mix::FreeRun>),
     /// Recording on or off. Switching it off carries the number of the pass that ends
     /// (`MidiFeed::end_pass`; 0: nobody waits for it), which the callback acknowledges.
     Recording(bool, u64),
@@ -155,6 +157,8 @@ enum Cmd {
 
 struct Shared {
     position: AtomicI64,
+    /// tangents fork: the free-running tracks' clock (see `soundcraft_mix::FreeRun`).
+    free_position: AtomicI64,
     playing: AtomicBool,
     /// Speed × 1000.
     speed: AtomicU32,
@@ -253,6 +257,7 @@ impl Player {
     fn open(session: Arc<Session>, cfg: &AudioConfig) -> Player {
         let shared = Arc::new(Shared {
             position: AtomicI64::new(0),
+            free_position: AtomicI64::new(0),
             playing: AtomicBool::new(false),
             speed: AtomicU32::new(1000),
             meters: Mutex::new(MeterSnapshot::default()),
@@ -545,6 +550,13 @@ impl Player {
         let _ = self.tx.send(Cmd::Swing(swing));
     }
 
+    /// tangents fork: audio tracks whose clips play on through loop wraps (see
+    /// `soundcraft_mix::FreeRun`), on a clock that starts with each play. Shared like
+    /// [`Player::set_note_mutes`]: change it in place and the next block follows.
+    pub fn set_free_run(&self, free: Arc<soundcraft_mix::FreeRun>) {
+        let _ = self.tx.send(Cmd::FreeRun(free));
+    }
+
     /// tangents fork: the main output's latest samples (see [`scope::Scope`]), at the session's
     /// rate, written while anything sounds.
     pub fn scope(&self) -> Arc<scope::Scope> {
@@ -584,6 +596,12 @@ impl Player {
 
     pub fn position(&self) -> Samples {
         self.shared.position.load(Ordering::Relaxed)
+    }
+
+    /// tangents fork: the free-running tracks' clock (see [`Player::set_free_run`]): where
+    /// playback started plus what has played since, straight through loop wraps.
+    pub fn free_position(&self) -> Samples {
+        self.shared.free_position.load(Ordering::Relaxed)
     }
 
     pub fn is_playing(&self) -> bool {

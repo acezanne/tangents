@@ -171,6 +171,9 @@ pub(crate) struct AudioState {
     /// Times loop recording went back to the start of the loop since the take was last written
     /// to. A short loop goes round several times in one callback.
     midi_wraps: u8,
+    /// tangents fork: the free-running tracks' clock (see `soundcraft_mix::FreeRun`): where
+    /// playback started plus what has played since, straight through loop wraps.
+    free_pos: Samples,
     /// The record pass a command of this callback ended, to be confirmed once the MIDI that
     /// arrived up to that command is written down.
     midi_ended: Option<u64>,
@@ -251,6 +254,7 @@ impl AudioState {
             midi_flag_seen: [i64::MIN; 64],
             midi_speed: 1.0,
             midi_wraps: 0,
+            free_pos: 0,
             midi_ended: None,
             midi_stopped: None,
             midi_started: false,
@@ -270,6 +274,7 @@ impl AudioState {
                 Cmd::Input(r) => self.input = Some(r),
                 Cmd::NoteMutes(m) => self.mix.note_mutes = Some(m),
                 Cmd::Swing(s) => self.mix.swing = Some(s),
+                Cmd::FreeRun(f) => self.mix.free_run = Some(f),
                 Cmd::Midi(f) => {
                     self.mix.midi_ports = Some(Arc::clone(f.ports()));
                     self.midi = Some(f);
@@ -312,6 +317,7 @@ impl AudioState {
                         let _ = self.garbage.send(old.drain_plugins());
                         self.mix.note_mutes = old.note_mutes.take();
                         self.mix.swing = old.swing.take();
+                        self.mix.free_run = old.free_run.take();
                         self.mix.midi_ports = self.midi.as_ref().map(|f| Arc::clone(f.ports()));
                     }
                     self.mix.adopt(instances);
@@ -331,6 +337,7 @@ impl AudioState {
                 Cmd::OldSessions(tx) => self.old_sessions = Some(tx),
                 Cmd::Play { from, end, looped } => {
                     self.pos = from;
+                    self.free_pos = from;
                     self.end = end;
                     self.looped = looped.filter(|r| super::loops(*r));
                     self.midi_wraps = 0;
@@ -350,6 +357,7 @@ impl AudioState {
                 Cmd::Locate(at) => {
                     self.midi_stopped = None;
                     self.pos = at;
+                    self.free_pos = at;
                     self.pending_len = 0;
                     self.read = 0.0;
                     self.mix.reset();
@@ -660,6 +668,7 @@ impl AudioState {
         self.due_midi(n);
         self.mix.monitor_only = !self.playing;
         self.mix.recording = self.recording;
+        self.mix.free_clock = self.playing.then_some(self.free_pos);
         self.mix.render(&self.session, self.pos, n, &mut self.pending);
         self.shared.scope.write(&self.pending, n);
         self.send_garbage();
@@ -667,6 +676,8 @@ impl AudioState {
         self.publish_meters();
         if self.playing {
             self.pos += n as i64;
+            self.free_pos += n as i64;
+            self.shared.free_position.store(self.free_pos, Ordering::Relaxed);
             self.shared.position.store(self.pos, Ordering::Relaxed);
         }
     }

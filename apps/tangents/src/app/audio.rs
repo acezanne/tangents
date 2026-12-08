@@ -205,6 +205,30 @@ impl Tangents {
         self.report(r);
     }
 
+    /// Track `t`'s keep-playing setting, if it is a one-shot (a loop has none).
+    pub(super) fn keep_of(&self, t: TrackId) -> Option<crate::model::settings::Keep> {
+        let a = self.audio_of(t)?;
+        if a.layout.mode != Mode::OneShot {
+            return None;
+        }
+        self.settings_of(t).keep
+    }
+
+    /// Tells the player which one-shots keep playing across wraps (only what changed, so a
+    /// track playing on is never let go of for a moment).
+    pub(super) fn apply_free_run(&mut self) {
+        let want = free_tracks(&self.studio, &self.projects.meta.tracks);
+        for (t, _) in self.free_told.iter().filter(|(t, _)| !want.iter().any(|(w, _)| w == t)) {
+            self.free_run.set(*t, None);
+        }
+        for (t, repeat) in &want {
+            if !self.free_run.set(*t, Some(*repeat)) {
+                eprintln!("tangents: too many audio tracks keep playing; {} starts again with the loop", t.0);
+            }
+        }
+        self.free_told = want;
+    }
+
     /// Audio track `t` as read at the last revision.
     pub(super) fn audio_of(&self, t: TrackId) -> Option<&AudioTrack> {
         self.audio.iter().find(|a| a.track == t)
@@ -232,6 +256,17 @@ impl Tangents {
             }
         }
     }
+}
+
+/// The one-shots of `studio` that keep playing across wraps by `tracks`' settings: (track,
+/// repeats at its end).
+pub fn free_tracks(studio: &crate::studio::Studio, tracks: &crate::model::settings::Tracks) -> Vec<(TrackId, bool)> {
+    studio
+        .audio_tracks()
+        .iter()
+        .filter(|a| a.layout.mode == Mode::OneShot)
+        .filter_map(|a| crate::model::settings::of(tracks, a.track.0).keep.map(|k| (a.track, k.repeats())))
+        .collect()
 }
 
 /// A path's file name, for messages.
@@ -299,5 +334,45 @@ mod tests {
         a.studio.undo().unwrap();
         a.sync();
         assert_eq!(a.audio_of(t).unwrap().layout.start, 0.0, "one step back to where it was");
+    }
+
+    #[test]
+    fn keep_playing_and_repeat_are_undo_steps_reach_the_player_and_reopen() {
+        use crate::app::settings::Ov;
+        use crate::model::settings::Keep;
+        let mut a = app();
+        let t = add(&mut a, 7.3);
+        assert_eq!((a.keep_of(t), a.free_run.mode(t)), (None, None), "off by default");
+        let _ = a.update(Message::Override(t.0, Ov::Keep(Some(Keep::Repeat))));
+        assert_eq!((a.keep_of(t), a.free_run.mode(t)), (Some(Keep::Repeat), Some(true)));
+        let _ = a.update(Message::Override(t.0, Ov::Keep(Some(Keep::Once))));
+        assert_eq!((a.keep_of(t), a.free_run.mode(t)), (Some(Keep::Once), Some(false)), "repeat off");
+        let _ = a.update(Message::Undo);
+        assert_eq!((a.keep_of(t), a.free_run.mode(t)), (Some(Keep::Repeat), Some(true)), "undo: repeat again");
+        let _ = a.update(Message::Undo);
+        assert_eq!((a.keep_of(t), a.free_run.mode(t)), (None, None), "undo: off");
+        let _ = a.update(Message::Redo);
+        assert_eq!(a.free_run.mode(t), Some(true), "redo");
+        // A loop does not keep playing (the setting waits for it to be a one-shot again).
+        let _ = a.audio(AudioMsg::SetMode(t.0, Mode::Loop));
+        a.sync();
+        assert_eq!((a.keep_of(t), a.free_run.mode(t)), (None, None));
+        let _ = a.audio(AudioMsg::SetMode(t.0, Mode::OneShot));
+        a.sync();
+        assert_eq!(a.free_run.mode(t), Some(true));
+        // Saved in the tangents file, handed to the player on opening.
+        let reopened = Tangents::with(a.studio, a.projects);
+        assert_eq!((reopened.keep_of(t), reopened.free_run.mode(t)), (Some(Keep::Repeat), Some(true)));
+    }
+
+    #[test]
+    fn a_tangents_file_without_keep_opens_and_keep_round_trips() {
+        use crate::model::settings::{Keep, TrackSettings};
+        let old: TrackSettings = serde_json::from_str(r#"{"grid":"1/16"}"#).unwrap();
+        assert_eq!(old.keep, None);
+        let s = TrackSettings { keep: Some(Keep::Once), ..TrackSettings::default() };
+        let text = serde_json::to_string(&s).unwrap();
+        assert_eq!(text, r#"{"keep":"once"}"#);
+        assert_eq!(serde_json::from_str::<TrackSettings>(&text).unwrap(), s);
     }
 }

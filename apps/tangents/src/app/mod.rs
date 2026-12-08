@@ -250,6 +250,10 @@ pub struct Tangents {
     audio_drag: Option<audio::AudioDrag>,
     /// A file is being dragged over the window.
     drop_hover: bool,
+    /// The one-shots that keep playing across wraps, shared with the player, and what it was
+    /// last told (track, repeats).
+    free_run: std::sync::Arc<soundcraft_mix::FreeRun>,
+    free_told: Vec<(TrackId, bool)>,
     /// Screenshots only: the pointer as if over this point of a drum track's grid.
     shot_point: Option<(TrackId, iced::Point)>,
     theme: Theme,
@@ -327,6 +331,9 @@ impl Tangents {
         player.set_note_mutes(studio.note_mutes());
         // The shuffle: one shared amount too.
         player.set_swing(studio.swing_arc());
+        // The one-shots that keep playing: one shared set too (see `apply_free_run`).
+        let free_run = std::sync::Arc::new(soundcraft_mix::FreeRun::default());
+        player.set_free_run(std::sync::Arc::clone(&free_run));
         let audition = Audition::new(&player);
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
         let hosted = studio.hosted_instruments();
@@ -380,6 +387,8 @@ impl Tangents {
             onsets: std::collections::HashMap::new(),
             audio_drag: None,
             drop_hover: false,
+            free_run,
+            free_told: Vec::new(),
             shot_point: None,
             theme: theme::theme(),
             fullscreen: false,
@@ -391,6 +400,7 @@ impl Tangents {
         app.canvas.rendered = app.studio.rendered();
         app.read_drum_tracks();
         app.read_audio_tracks();
+        app.apply_free_run();
         app.refresh_lane();
         app
     }
@@ -503,6 +513,7 @@ impl Tangents {
         self.hits = self.studio.drum_hits();
         self.read_drum_tracks();
         self.read_audio_tracks();
+        self.apply_free_run();
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
         self.refresh_lane();
         self.player.update_session(self.studio.engine.session_arc());

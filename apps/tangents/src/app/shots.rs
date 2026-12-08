@@ -107,7 +107,7 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
 fn audio(app: &mut Tangents, scene: Scene) -> bool {
     use crate::audio_tracks::fixtures;
     use crate::model::mix::Channel;
-    if !matches!(scene, Scene::AudioLanes | Scene::AudioOneShot | Scene::AudioMixer | Scene::AudioDrop) {
+    if !matches!(scene, Scene::AudioLanes | Scene::AudioOneShot | Scene::AudioMixer | Scene::AudioDrop | Scene::AudioKeep) {
         return false;
     }
     let dir = std::env::temp_dir().join(format!("tangents-shot-audio-{}", std::process::id()));
@@ -138,7 +138,10 @@ fn audio(app: &mut Tangents, scene: Scene) -> bool {
     app.sync();
     app.view.lane_open = false;
     app.view.needs_centre = true;
-    let ch = if scene == Scene::AudioOneShot { Channel::Audio(o.0) } else { Channel::Audio(l.0) };
+    let ch = if matches!(scene, Scene::AudioOneShot | Scene::AudioKeep) { Channel::Audio(o.0) } else { Channel::Audio(l.0) };
+    if scene == Scene::AudioKeep {
+        let _ = app.dispatch(Message::Override(o.0, super::settings::Ov::Keep(Some(crate::model::settings::Keep::Repeat))));
+    }
     app.set_tab(ch);
     match scene {
         Scene::AudioMixer => {
