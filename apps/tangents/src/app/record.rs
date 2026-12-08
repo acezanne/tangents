@@ -213,11 +213,11 @@ impl Tangents {
     }
 
     /// Opens the input device (once; the recorder stays open for the app's life).
-    fn open_input(&mut self) {
+    pub(super) fn open_input(&mut self) {
         if self.rec.recorder.is_some() {
             return;
         }
-        match Recorder::open() {
+        match self.open_recorder() {
             Ok(r) => self.use_recorder(r),
             Err(e) => self.rec.note = Some(format!("no audio input: {e}")),
         }
@@ -345,7 +345,7 @@ impl Tangents {
     }
 
     /// Stops the recorder and throws the take away.
-    fn cancel_take(&mut self, note: Option<String>) {
+    pub(super) fn cancel_take(&mut self, note: Option<String>) {
         let Some(take) = self.rec.take.take() else { return };
         self.set_click(false);
         if let Some(r) = &mut self.rec.recorder {

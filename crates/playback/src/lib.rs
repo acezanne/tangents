@@ -222,6 +222,27 @@ pub struct Player {
     pub device_buffer_running: Option<u32>,
     /// True when no audio device could be opened (silent clock).
     pub silent: bool,
+    /// tangents fork: what the app handed this player (see [`Handed`]).
+    handed: Mutex<Handed>,
+}
+
+/// tangents fork: what the app handed a player: the live input and MIDI feeds, the shared
+/// tables and the click. Kept on the UI side so a player opened in its place (another audio
+/// device) gets the very same ones with [`Player::hand_over`].
+#[derive(Clone, Default)]
+pub struct Handed {
+    pub input: Option<Arc<record::InputRing>>,
+    pub midi: Option<Arc<midi::MidiFeed>>,
+    pub note_mutes: Option<Arc<soundcraft_mix::NoteMutes>>,
+    pub swing: Option<Arc<soundcraft_mix::Swing>>,
+    pub live_targets: Option<Arc<soundcraft_mix::LiveTargets>>,
+    /// The click as last set (`Some(None)`: as the session says).
+    pub click: Option<Option<bool>>,
+    pub midi_out: Option<Arc<soundcraft_mix::MidiOut>>,
+    pub free_run: Option<Arc<soundcraft_mix::FreeRun>>,
+    pub grains: Option<Arc<soundcraft_mix::Grains>>,
+    pub pitch_maps: Option<Arc<soundcraft_mix::PitchMaps>>,
+    pub session_tap: Option<Arc<session_rec::SessionTap>>,
 }
 
 impl Player {
@@ -236,6 +257,30 @@ impl Player {
         let p = Player::open(Arc::clone(&session), cfg);
         p.side().return_old_sessions(&p.tx);
         // Hand the initial session's third-party plugins over.
+        p.update_session(session);
+        p
+    }
+
+    /// tangents fork: a player that never opens an audio device: the silent clock at the
+    /// session's rate (tests and `--smoke`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn detached(session: Arc<Session>) -> Player {
+        clock::start();
+        let shared = Arc::new(Shared {
+            position: AtomicI64::new(0),
+            free_position: AtomicI64::new(0),
+            heard: clock::Heard::default(),
+            playing: AtomicBool::new(false),
+            speed: AtomicU32::new(1000),
+            meters: Mutex::new(MeterSnapshot::default()),
+            scope: Arc::new(scope::Scope::new()),
+        });
+        let (tx, rx) = channel();
+        let (gtx, grx) = channel();
+        let mut side = Side::new(session.sample_rate.as_f64() as f32, grx);
+        side.gone_tracks(&session);
+        let p = Player::silent_clock_with(shared, tx, rx, Arc::clone(&session), Mutex::new(side), gtx);
+        p.side().return_old_sessions(&p.tx);
         p.update_session(session);
         p
     }
@@ -346,6 +391,7 @@ impl Player {
                             device_buffer_range: buffer_range,
                             device_buffer_running: running,
                             silent: false,
+                            handed: Mutex::default(),
                         }
                     }
                     None => {
@@ -425,6 +471,7 @@ impl Player {
             device_buffer_range: None,
             device_buffer_running: None,
             silent: true,
+            handed: Mutex::default(),
         }
     }
 
@@ -450,6 +497,7 @@ impl Player {
             device_buffer_range: None,
             device_buffer_running: None,
             silent: true,
+            handed: Mutex::default(),
         }
     }
 
@@ -550,11 +598,13 @@ impl Player {
 
     /// Feed live input (from a `record::Recorder`) into the mix for input monitoring.
     pub fn set_input(&self, ring: Arc<record::InputRing>) {
+        self.handed().input = Some(Arc::clone(&ring));
         let _ = self.tx.send(Cmd::Input(ring));
     }
 
     /// Play MIDI devices through record-enabled and input-monitored MIDI and instrument tracks.
     pub fn set_midi(&self, feed: Arc<midi::MidiFeed>) {
+        self.handed().midi = Some(Arc::clone(&feed));
         let _ = self.tx.send(Cmd::Midi(feed));
     }
 
@@ -562,12 +612,14 @@ impl Player {
     /// shared: change it in place (any thread) and the next block follows. Set it once; a
     /// replaced set is dropped on the audio thread.
     pub fn set_note_mutes(&self, mutes: Arc<soundcraft_mix::NoteMutes>) {
+        self.handed().note_mutes = Some(Arc::clone(&mutes));
         let _ = self.tx.send(Cmd::NoteMutes(mutes));
     }
 
     /// tangents fork: clip notes swing by `swing` (see `soundcraft_mix::Swing`). Shared like
     /// [`Player::set_note_mutes`]: change it in place and the next block follows.
     pub fn set_swing(&self, swing: Arc<soundcraft_mix::Swing>) {
+        self.handed().swing = Some(Arc::clone(&swing));
         let _ = self.tx.send(Cmd::Swing(swing));
     }
 
@@ -575,6 +627,7 @@ impl Player {
     /// `soundcraft_mix::LiveTargets`), whatever the tracks' input routes say. Shared like
     /// [`Player::set_note_mutes`].
     pub fn set_live_targets(&self, targets: Arc<soundcraft_mix::LiveTargets>) {
+        self.handed().live_targets = Some(Arc::clone(&targets));
         let _ = self.tx.send(Cmd::LiveTargets(targets));
     }
 
@@ -582,6 +635,7 @@ impl Player {
     /// session's own setting says (None: as it says). Only the speakers hear it: offline
     /// renders have no metronome.
     pub fn set_click(&self, on: Option<bool>) {
+        self.handed().click = Some(on);
         let _ = self.tx.send(Cmd::Click(on));
     }
 
@@ -589,6 +643,7 @@ impl Player {
     /// (see `soundcraft_mix::MidiOut` and [`midi_out`]). Shared like
     /// [`Player::set_note_mutes`].
     pub fn set_midi_out(&self, out: Arc<soundcraft_mix::MidiOut>) {
+        self.handed().midi_out = Some(Arc::clone(&out));
         let _ = self.tx.send(Cmd::MidiOut(out));
     }
 
@@ -596,25 +651,83 @@ impl Player {
     /// `soundcraft_mix::FreeRun`), on a clock that starts with each play. Shared like
     /// [`Player::set_note_mutes`]: change it in place and the next block follows.
     pub fn set_free_run(&self, free: Arc<soundcraft_mix::FreeRun>) {
+        self.handed().free_run = Some(Arc::clone(&free));
         let _ = self.tx.send(Cmd::FreeRun(free));
     }
 
     /// tangents fork: audio tracks time-stretched the 90s sampler way (see
     /// `soundcraft_mix::Grains`). Shared like [`Player::set_note_mutes`].
     pub fn set_grains(&self, grains: Arc<soundcraft_mix::Grains>) {
+        self.handed().grains = Some(Arc::clone(&grains));
         let _ = self.tx.send(Cmd::Grains(grains));
     }
 
     /// tangents fork: instrument tracks re-pitched live by these maps (see
     /// `soundcraft_mix::PitchMaps`). Shared like [`Player::set_note_mutes`].
     pub fn set_pitch_maps(&self, maps: Arc<soundcraft_mix::PitchMaps>) {
+        self.handed().pitch_maps = Some(Arc::clone(&maps));
         let _ = self.tx.send(Cmd::PitchMaps(maps));
     }
 
     /// tangents fork: every rendered block of the main output goes to `tap` too (it takes them
     /// only while a capture runs, see `session_rec`).
     pub fn set_session_tap(&self, tap: Arc<session_rec::SessionTap>) {
+        self.handed().session_tap = Some(Arc::clone(&tap));
         let _ = self.tx.send(Cmd::SessionTap(tap));
+    }
+
+    /// tangents fork: the output latency the device reports (callback to playback), once it
+    /// has asked for audio.
+    pub fn reported_latency(&self) -> Option<std::time::Duration> {
+        self.shared.heard.latency()
+    }
+
+    /// tangents fork: what the app has handed this player so far (see [`Handed`]).
+    pub fn handed_over(&self) -> Handed {
+        self.handed().clone()
+    }
+
+    /// tangents fork: hands `h` (another player's, see [`Player::handed_over`]) to this one,
+    /// so the tables, feeds and click survive a reopened audio device.
+    pub fn hand_over(&self, h: &Handed) {
+        let Handed { input, midi, note_mutes, swing, live_targets, click, midi_out, free_run, grains, pitch_maps, session_tap } = h.clone();
+        if let Some(x) = input {
+            self.set_input(x);
+        }
+        if let Some(x) = midi {
+            self.set_midi(x);
+        }
+        if let Some(x) = note_mutes {
+            self.set_note_mutes(x);
+        }
+        if let Some(x) = swing {
+            self.set_swing(x);
+        }
+        if let Some(x) = live_targets {
+            self.set_live_targets(x);
+        }
+        if let Some(x) = click {
+            self.set_click(x);
+        }
+        if let Some(x) = midi_out {
+            self.set_midi_out(x);
+        }
+        if let Some(x) = free_run {
+            self.set_free_run(x);
+        }
+        if let Some(x) = grains {
+            self.set_grains(x);
+        }
+        if let Some(x) = pitch_maps {
+            self.set_pitch_maps(x);
+        }
+        if let Some(x) = session_tap {
+            self.set_session_tap(x);
+        }
+    }
+
+    fn handed(&self) -> std::sync::MutexGuard<'_, Handed> {
+        self.handed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// tangents fork: the main output's latest samples (see [`scope::Scope`]), at the session's

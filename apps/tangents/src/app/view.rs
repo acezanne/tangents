@@ -542,20 +542,7 @@ impl Tangents {
     }
 
     fn settings_panel(&self) -> Element<'_, Message> {
-        let p = &self.player;
-        let mut audio = vec![format!("output  {}", if p.silent { "none (silent clock)".to_string() } else { p.device_name.clone() })];
-        audio.push(format!("sample rate  {} hz", p.device_rate));
-        if p.device_channels > 0 {
-            audio.push(format!("channels  {}", p.device_channels));
-        }
-        if let Some(b) = p.device_buffer_running.or(p.device_buffer) {
-            audio.push(format!("buffer  {b} frames"));
-        }
-        audio.push(match &self.rec.recorder {
-            Some(r) => format!("input  {} · {} ch · {} hz", r.device_name, r.channels, r.sample_rate),
-            None => "input  opened when you first record".into(),
-        });
-        let lines = audio.into_iter().fold(Column::new().spacing(3), |c, l| c.push(text(l).size(TEXT_SM).color(theme::TEXT_DIM)));
+        let lines = self.audio_section();
         let inst = column![
             text(format!("synth  {}", self.instrument_name(self.studio.instrument(self.studio.synth).as_deref())))
                 .size(TEXT_SM)

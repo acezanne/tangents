@@ -10,6 +10,12 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# ASIO audio devices on Windows (see soundcraft-playback's `asio` feature). Off by default: the
+# build downloads Steinberg's ASIO SDK (its own licence) and needs LLVM (libclang). The settings
+# popup lists whatever audio systems the build has.
+asio = ["soundcraft-playback/asio"]
+
 [dependencies]
 soundcraft-engine.workspace = true
 soundcraft-playback.workspace = true

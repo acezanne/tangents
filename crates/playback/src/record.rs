@@ -113,6 +113,8 @@ struct Shared {
     /// 0 until it is), and each input channel's peak since last read (f32 bits).
     started: AtomicU64,
     peaks: [AtomicU32; PEAK_CHANNELS],
+    /// tangents fork: the input latency the device last reported, in ns + 1 (0: none yet).
+    late: AtomicU64,
 }
 
 /// Input channels whose peaks are kept for a meter.
@@ -122,7 +124,7 @@ impl Shared {
     fn new(ring: CaptureRing) -> Shared {
         let (beats, fault, failed) = (AtomicU64::new(0), AtomicU8::new(0), Mutex::new(None));
         let peaks = std::array::from_fn(|_| AtomicU32::new(0));
-        Shared { armed: AtomicBool::new(false), ring, dropped: AtomicUsize::new(0), beats, fault, failed, started: AtomicU64::new(0), peaks }
+        Shared { armed: AtomicBool::new(false), ring, dropped: AtomicUsize::new(0), beats, fault, failed, started: AtomicU64::new(0), peaks, late: AtomicU64::new(0) }
     }
 
     /// The input callback's work for `data` (interleaved, `channels` wide), its first sample
@@ -175,6 +177,8 @@ pub struct Recorder {
     pub device_name: String,
     pub sample_rate: u32,
     pub channels: usize,
+    /// tangents fork: the device buffer in frames when one was chosen (`None`: its default).
+    pub device_buffer: Option<u32>,
     /// tangents fork: no device: input comes from [`Recorder::feed`] (tests, `--smoke`).
     fed: Option<Mutex<usize>>,
     /// The take writer, and what each track's take holds so far.
@@ -213,6 +217,7 @@ where
             let ts = info.timestamp();
             let late = u64::try_from(ts.callback.duration_since(ts.capture).as_nanos()).unwrap_or(0);
             let mut captured = crate::clock::now_ns().saturating_sub(late);
+            sh.late.store(late.saturating_add(1), Ordering::Relaxed);
             sh.guarded(|| {
                 for part in data.chunks(chunk) {
                     let Some(s) = scratch.get_mut(..part.len()) else { return };
@@ -317,7 +322,11 @@ impl Recorder {
         stream.play().map_err(|e| e.to_string())?;
         let seen = (0, Instant::now());
         crate::clock::start();
-        Ok(Recorder { monitor, shared, _stream: Some(stream), device_name: name, sample_rate: config.sample_rate, channels, fed: None, writer: None, seen })
+        let device_buffer = match config.buffer_size {
+            cpal::BufferSize::Fixed(n) => Some(n),
+            cpal::BufferSize::Default => None,
+        };
+        Ok(Recorder { monitor, shared, _stream: Some(stream), device_name: name, sample_rate: config.sample_rate, channels, device_buffer, fed: None, writer: None, seen })
     }
 
     #[cfg(target_os = "freebsd")]
@@ -338,10 +347,18 @@ impl Recorder {
             device_name: "test input".into(),
             sample_rate: rate,
             channels,
+            device_buffer: None,
             fed: Some(Mutex::new(0)),
             writer: None,
             seen: (0, Instant::now()),
         }
+    }
+
+    /// tangents fork: the input latency the device reports (capture to callback), once a
+    /// block has come.
+    pub fn reported_latency(&self) -> Option<std::time::Duration> {
+        let n = self.shared.late.load(Ordering::Relaxed);
+        (n > 0).then(|| std::time::Duration::from_nanos(n - 1))
     }
 
     /// tangents fork: input for a [`Recorder::detached`] one, its first frame captured at
@@ -683,6 +700,7 @@ mod tests {
             device_name: "Mic In".into(),
             sample_rate: 48_000,
             channels: 1,
+            device_buffer: None,
             fed: None,
             writer: None,
             seen: (0, Instant::now()),

@@ -2007,3 +2007,74 @@ fn a_free_running_track_plays_on_past_loop_wraps() {
         }
     }
 }
+
+/// tangents fork: a player opened in another's place (another audio device) gets every table,
+/// feed and the click the first one was handed: the very same ones, not copies.
+#[test]
+fn a_reopened_player_gets_what_the_old_one_was_handed() {
+    let session = Arc::new(soundcraft_model::Session::new("t", soundcraft_time::SampleRate::new(48_000).unwrap()));
+    let old = Player::detached(Arc::clone(&session));
+    assert!(old.silent);
+    let input = record::InputRing::new(2, 48_000);
+    let feed = Arc::new(midi::MidiFeed::default());
+    let mutes = Arc::new(soundcraft_mix::NoteMutes::default());
+    let swing = Arc::new(soundcraft_mix::Swing::default());
+    let targets = Arc::new(soundcraft_mix::LiveTargets::new("p"));
+    let out = Arc::new(soundcraft_mix::MidiOut::default());
+    let free = Arc::new(soundcraft_mix::FreeRun::default());
+    let grains = Arc::new(soundcraft_mix::Grains::default());
+    let maps = Arc::new(soundcraft_mix::PitchMaps::default());
+    let tap = Arc::new(session_rec::SessionTap::new(48_000));
+    old.set_input(Arc::clone(&input));
+    old.set_midi(Arc::clone(&feed));
+    old.set_note_mutes(Arc::clone(&mutes));
+    old.set_swing(Arc::clone(&swing));
+    old.set_live_targets(Arc::clone(&targets));
+    old.set_click(Some(true));
+    old.set_midi_out(Arc::clone(&out));
+    old.set_free_run(Arc::clone(&free));
+    old.set_grains(Arc::clone(&grains));
+    old.set_pitch_maps(Arc::clone(&maps));
+    old.set_session_tap(Arc::clone(&tap));
+    let new = Player::detached(session);
+    assert!(new.handed_over().swing.is_none(), "a new player starts with nothing handed");
+    new.hand_over(&old.handed_over());
+    drop(old);
+    let h = new.handed_over();
+    assert!(h.input.is_some_and(|x| Arc::ptr_eq(&x, &input)));
+    assert!(h.midi.is_some_and(|x| Arc::ptr_eq(&x, &feed)));
+    assert!(h.note_mutes.is_some_and(|x| Arc::ptr_eq(&x, &mutes)));
+    assert!(h.swing.is_some_and(|x| Arc::ptr_eq(&x, &swing)));
+    assert!(h.live_targets.is_some_and(|x| Arc::ptr_eq(&x, &targets)));
+    assert_eq!(h.click, Some(Some(true)));
+    assert!(h.midi_out.is_some_and(|x| Arc::ptr_eq(&x, &out)));
+    assert!(h.free_run.is_some_and(|x| Arc::ptr_eq(&x, &free)));
+    assert!(h.grains.is_some_and(|x| Arc::ptr_eq(&x, &grains)));
+    assert!(h.pitch_maps.is_some_and(|x| Arc::ptr_eq(&x, &maps)));
+    assert!(h.session_tap.is_some_and(|x| Arc::ptr_eq(&x, &tap)));
+}
+
+/// tangents fork: the session tap reaches the new player's audio thread: the silent clock, playing,
+/// feeds a capture started after the reopen.
+#[test]
+fn a_reopened_player_feeds_the_session_tap() {
+    let session = Arc::new(soundcraft_model::Session::new("t", soundcraft_time::SampleRate::new(48_000).unwrap()));
+    let tap = Arc::new(session_rec::SessionTap::new(48_000));
+    let old = Player::detached(Arc::clone(&session));
+    old.set_session_tap(Arc::clone(&tap));
+    let new = Player::detached(session);
+    new.hand_over(&old.handed_over());
+    drop(old);
+    let dir = std::env::temp_dir().join(format!("sc-reopen-tap-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let cap = session_rec::SessionCapture::start(Arc::clone(&tap), &dir.join("s.wav"), 48_000).unwrap();
+    new.play(0, None, None);
+    let t0 = std::time::Instant::now();
+    while cap.seconds() <= 0.0 && t0.elapsed() < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(cap.seconds() > 0.0, "the new player's clock wrote to the tap");
+    drop(cap);
+    drop(new);
+    let _ = std::fs::remove_dir_all(dir);
+}

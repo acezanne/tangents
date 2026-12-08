@@ -15,6 +15,7 @@ mod audio_view;
 mod audition;
 mod canvas;
 mod canvas_edit;
+pub mod devices;
 pub mod chords;
 pub mod export;
 mod drums;
@@ -191,6 +192,8 @@ pub enum Message {
     Chords(chords::ChordMsg),
     /// The toolbar's export and session record (see `export`).
     Export(export::ExportMsg),
+    /// The audio devices (the settings popup).
+    Devices(devices::AudioMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -273,6 +276,8 @@ pub struct Tangents {
     chords: chords::ChordState,
     /// The export and the session record (see `export`).
     export: export::ExportState,
+    /// The audio devices chosen, and the systems listed (see `devices`).
+    devices: devices::DeviceState,
     /// A session record leaves out the silence at its ends (kept app-wide).
     session_trim: bool,
     /// System dialogs may open (never in tests).
@@ -355,7 +360,9 @@ impl Tangents {
     }
 
     pub fn with(mut studio: Studio, projects: Projects) -> Tangents {
-        let player = Player::new(studio.engine.session_arc());
+        // The audio devices chosen on this machine (missing ones fall back to the defaults).
+        let audio_cfg = projects.store.as_ref().map(|s| s.prefs().audio).unwrap_or_default();
+        let player = devices::open_player(&studio, &audio_cfg);
         // The drum row mutes: one shared pitch filter for the app's life (see `Studio`).
         player.set_note_mutes(studio.note_mutes());
         // The shuffle: one shared amount too.
@@ -437,6 +444,7 @@ impl Tangents {
             midi,
             chords: chord_state,
             export: export_state,
+            devices: devices::DeviceState::new(audio_cfg),
             session_trim,
             dialogs: true,
             drop_hover: false,
@@ -503,6 +511,7 @@ impl Tangents {
             Message::Midi(m) => self.midi_msg(m),
             Message::Chords(m) => self.chord_msg(m),
             Message::Export(m) => return self.export_msg(m),
+            Message::Devices(m) => return self.devices_msg(m),
             Message::Rec(m) => {
                 self.record(m);
                 self.sync();
@@ -529,6 +538,7 @@ impl Tangents {
             || self.audition.busy()
             || self.projects.pending()
             || self.export.busy()
+            || self.devices.scanning()
             || self.status.is_some()
         {
             time::every(BUSY_TICK).map(Message::Tick)
@@ -706,6 +716,7 @@ impl Tangents {
         self.rec_tick();
         self.midi_tick();
         self.chords_tick();
+        self.devices_tick();
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

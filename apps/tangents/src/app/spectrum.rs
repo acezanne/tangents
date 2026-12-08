@@ -22,6 +22,18 @@ pub struct Spectrum {
 }
 
 impl Spectrum {
+    /// Reads `scope` from now on (the output was reopened).
+    pub fn set_scope(&mut self, scope: Arc<Scope>) {
+        self.scope = scope;
+        self.seen = 0;
+    }
+
+    /// The scope read.
+    #[cfg(test)]
+    pub fn scope(&self) -> Arc<Scope> {
+        Arc::clone(&self.scope)
+    }
+
     pub fn new(scope: Arc<Scope>, on: bool) -> Spectrum {
         Spectrum { on, analyzer: Analyzer::default(), scope, buf: vec![0.0; FFT_N], seen: 0, last: None, frozen: false }
     }

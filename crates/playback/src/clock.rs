@@ -28,6 +28,8 @@ pub fn now_ns() -> u64 {
 /// read anywhere (a sequence count guards the pair, so a reader never sees half of an update).
 #[derive(Debug, Default)]
 pub struct Heard {
+    /// The output latency the device last reported, in ns + 1 (0: none yet).
+    late: AtomicU64,
     seq: AtomicU64,
     at: AtomicI64,
     ns: AtomicU64,
@@ -35,6 +37,17 @@ pub struct Heard {
 
 impl Heard {
     /// The block starting at free-clock position `at` is heard at `ns`. One writer only.
+    /// The output latency the device reports for its latest buffer (callback to playback).
+    pub fn note_latency(&self, ns: u64) {
+        self.late.store(ns.saturating_add(1), Ordering::Relaxed);
+    }
+
+    /// The output latency last noted, if any.
+    pub fn latency(&self) -> Option<std::time::Duration> {
+        let n = self.late.load(Ordering::Relaxed);
+        (n > 0).then(|| std::time::Duration::from_nanos(n - 1))
+    }
+
     pub fn note(&self, at: i64, ns: u64) {
         self.seq.fetch_add(1, Ordering::AcqRel);
         self.at.store(at, Ordering::Release);

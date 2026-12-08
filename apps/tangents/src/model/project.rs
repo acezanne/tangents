@@ -39,6 +39,13 @@ pub struct Prefs {
     /// A session record leaves out the silence at its start and end.
     #[serde(default = "yes")]
     pub session_trim: bool,
+    /// The audio devices (per machine; each `None` is the system default).
+    #[serde(default, skip_serializing_if = "is_default_audio")]
+    pub audio: soundcraft_playback::AudioConfig,
+}
+
+fn is_default_audio(a: &soundcraft_playback::AudioConfig) -> bool {
+    *a == soundcraft_playback::AudioConfig::default()
 }
 
 fn yes() -> bool {
@@ -47,7 +54,7 @@ fn yes() -> bool {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { spectrum: true, midi_outputs: Vec::new(), chords_open: false, export_dir: None, session_trim: true }
+        Prefs { spectrum: true, midi_outputs: Vec::new(), chords_open: false, export_dir: None, session_trim: true, audio: soundcraft_playback::AudioConfig::default() }
     }
 }
 const VERSION: u32 = 2;

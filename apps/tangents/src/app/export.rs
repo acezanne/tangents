@@ -62,7 +62,7 @@ pub struct ExportState {
     pub tap: Arc<SessionTap>,
     pub capture: Option<SessionCapture>,
     /// A finished session waiting for its save dialog.
-    kept: Option<Captured>,
+    pub(super) kept: Option<Captured>,
 }
 
 impl ExportState {

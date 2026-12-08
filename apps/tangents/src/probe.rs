@@ -1024,6 +1024,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_midi_out().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_chords().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_export().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_devices().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
@@ -1034,6 +1035,59 @@ pub fn smoke() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Another audio device, without opening one: a player opened in place of another (both on the
+/// silent clock) gets every table the first was handed, and plays the arrangement on: the new
+/// player's output sounds, and the session tap handed over takes it.
+fn smoke_devices() -> Res<String> {
+    let mut s = Studio::new()?;
+    s.action("setup", |s, k| {
+        s.set_mute(k, s.drums, true)?;
+        s.add_note(k, &NoteKey { pitch: 60, start: 0, length: 4 * soundcraft_time::TICKS_PER_QUARTER })
+    })?;
+    let rate = s.engine.session().sample_rate.hz();
+    let old = Player::detached(s.engine.session_arc());
+    let tap = Arc::new(soundcraft_playback::session_rec::SessionTap::new(rate));
+    old.set_note_mutes(s.note_mutes());
+    old.set_swing(s.swing_arc());
+    old.set_live_targets(s.live_targets());
+    old.set_grains(s.grains_arc());
+    old.set_free_run(Arc::new(soundcraft_mix::FreeRun::default()));
+    old.set_midi_out(Arc::new(soundcraft_mix::MidiOut::default()));
+    old.set_pitch_maps(Arc::new(soundcraft_mix::PitchMaps::default()));
+    old.set_session_tap(Arc::clone(&tap));
+    old.set_click(Some(false));
+    let new = Player::detached(s.engine.session_arc());
+    new.hand_over(&old.handed_over());
+    drop(old);
+    let h = new.handed_over();
+    let n = [h.note_mutes.is_some(), h.swing.is_some(), h.live_targets.is_some(), h.grains.is_some(), h.free_run.is_some(), h.midi_out.is_some(), h.pitch_maps.is_some(), h.session_tap.is_some(), h.click.is_some()];
+    check("every table handed over", n.iter().all(|x| *x))?;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-devices-{}", std::process::id()));
+    let r = (|| -> Res<(f64, f32)> {
+        let cap = soundcraft_playback::session_rec::SessionCapture::start(Arc::clone(&tap), &dir.join("s.wav"), rate)?;
+        let (start, end) = s.loop_range();
+        new.play(start, None, Some(soundcraft_time::Range::new(start, end)));
+        let scope = new.scope();
+        let mut buf = vec![0.0f32; 2048];
+        let mut peak = 0.0f32;
+        let t0 = std::time::Instant::now();
+        while (peak < 1e-3 || cap.seconds() < 0.2) && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+            scope.read(&mut buf);
+            peak = buf.iter().fold(peak, |a, b| a.max(b.abs()));
+        }
+        new.stop();
+        let secs = cap.seconds();
+        drop(cap);
+        check("the new player sounds", peak > 1e-3)?;
+        check("the session tap handed over takes the new player's output", secs >= 0.2)?;
+        Ok((secs, peak))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (secs, peak) = r?;
+    Ok(format!("reopen: tables handed over, {secs:.2} s captured, peak {peak:.2}"))
 }
 
 /// The export: repeats of the arrangement as playback loops it, then a tail. A keep-playing
