@@ -72,6 +72,7 @@ mod midi;
 // tangents fork: muted pitches per track (drum row mutes).
 mod note_mutes;
 mod live_targets;
+mod midi_out;
 // tangents fork: global swing of clip notes.
 mod swing;
 // tangents fork: audio tracks whose clips run on through loop wraps.
@@ -93,6 +94,7 @@ pub use meter::StripMeter;
 use midi::sync_sample;
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
 pub use live_targets::{LIVE_TARGETS, LiveTargets};
+pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
 pub use swing::{SWING_TRACKS, Swing, swung_tick};
 pub use free_run::{FREE_RUN_TRACKS, FreeRun, cycle_at, locked_at};
 pub use grains::{GRAIN_RANGE, GRAIN_TRACKS, GrainSet, Grains, STRETCH_RANGE};
@@ -172,6 +174,9 @@ pub struct MixEngine {
     /// Mix the metronome (Options > Click) into the output. Playback turns this on; offline renders
     /// (bounces, stems, exports) leave it off so the click is never printed into a file.
     pub metronome: bool,
+    /// tangents fork: the click on or off whatever the session's own setting says (None: as it
+    /// says). Only counts where `metronome` is on, so never in an offline render.
+    pub click: Option<bool>,
     /// Pitches whose clip notes are not struck, per track (tangents fork, see `note_mutes`).
     pub note_mutes: Option<Arc<NoteMutes>>,
     /// Swing of clip notes (tangents fork, see `swing`).
@@ -179,6 +184,11 @@ pub struct MixEngine {
     /// The track each channel of the app's own MIDI port reaches (tangents fork, see
     /// `live_targets`).
     pub live_targets: Option<Arc<LiveTargets>>,
+    /// Tracks sent to MIDI devices and tracks kept silent (tangents fork, see `midi_out`).
+    pub midi_out: Option<Arc<MidiOut>>,
+    /// When the next block's first frame is heard, ns on `soundcraft_playback::clock`'s clock:
+    /// set by the playback engine, never offline (tangents fork, see `midi_out`).
+    pub out_ns: Option<f64>,
     /// Audio tracks running free of loop wraps (tangents fork, see `free_run`).
     pub free_run: Option<Arc<FreeRun>>,
     /// The free-running tracks' clock for the block: where playback started plus what has been
@@ -225,9 +235,12 @@ impl MixEngine {
             monitor_only: false,
             recording: false,
             metronome: false,
+            click: None,
             note_mutes: None,
             swing: None,
             live_targets: None,
+            midi_out: None,
+            out_ns: None,
             free_run: None,
             free_clock: None,
             grains: None,
@@ -502,6 +515,9 @@ impl MixEngine {
             note_mutes: self.note_mutes.as_deref(),
             swing: self.swing.as_deref(),
             targets: self.live_targets.as_deref(),
+            midi_out: self.midi_out.as_deref(),
+            out_ns: self.out_ns,
+            sample_rate: self.sample_rate,
             free_run: self.free_run.as_deref(),
             free_clock: self.free_clock,
             grains: self.grains.as_deref(),
@@ -672,7 +688,8 @@ impl MixEngine {
         // through any track, send or insert. Only the playback engine sets `metronome`.
         // Not while monitoring only (transport stopped): the position does not advance there, so the
         // start of the same beat would repeat every block as a buzz.
-        if self.metronome && !self.monitor_only && s.edit.click && (!s.edit.flag("click.only_during_record") || self.recording) {
+        let click = self.click.unwrap_or_else(|| s.edit.click && (!s.edit.flag("click.only_during_record") || self.recording));
+        if self.metronome && !self.monitor_only && click {
             click::render(s, pos, frames, &mut self.main);
         }
         // Output: min(out.len(), main channels) channels; any further output channels are silent.

@@ -334,7 +334,7 @@ impl Tangents {
         (gain.origin, gain.color, gain.width, gain.height, gain.top_readout) = (0.5, self.audio_color(t), 30.0, 84.0, true);
         gain.meter = Some(self.rec.meter);
         let gain = fader::view(gain, move |i| Message::Rec(R::Gain(id, i)));
-        let monitor = toggle("monitor", rec.monitor, R::Monitor(id));
+        let monitor = row![toggle("monitor", rec.monitor, R::Monitor(id)), toggle("click", rec.click, R::Click(id))].spacing(2);
         let wait = row![label("wait"), step(R::Wait(id, false), Icon::ChevronLeft), value(audio::bars_text(f64::from(rec.wait))), step(R::Wait(id, true), Icon::ChevronRight)].align_y(Alignment::Center);
         let length = match rec.bars {
             Some(b) => row![step(R::Bars(id, false), Icon::ChevronLeft), value(audio::bars_text(f64::from(b))), step(R::Bars(id, true), Icon::ChevronRight)].align_y(Alignment::Center),

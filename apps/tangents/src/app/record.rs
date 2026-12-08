@@ -43,6 +43,8 @@ pub enum RecMsg {
     Wait(u64, bool),
     Bars(u64, bool),
     UntilStopped(u64),
+    /// The click while a take is on its way.
+    Click(u64),
     Start(u64),
 }
 
@@ -78,6 +80,8 @@ pub struct RecState {
     last_meter: Option<Instant>,
     /// For tests and `--smoke`: the free clock now, and when it was heard (none: the player's).
     pub fake_clock: Option<(i64, u64)>,
+    /// The click is on (for a take that asked for it).
+    pub clicking: bool,
 }
 
 /// The input channels a take records: one, or it and the next (within the device's `n`).
@@ -176,6 +180,7 @@ impl Tangents {
                 r.bars = Some(if up { (b + 1).min(64) } else { b.saturating_sub(1).max(1) });
             }),
             RecMsg::UntilStopped(t) => self.set_rec(TrackId(t), |r| r.bars = if r.bars.is_some() { None } else { Some(2) }),
+            RecMsg::Click(t) => self.set_rec(TrackId(t), |r| r.click = !r.click),
             RecMsg::Start(t) => {
                 let r = self.start_take(TrackId(t));
                 if let Err(e) = r {
@@ -244,6 +249,13 @@ impl Tangents {
         self.report(r);
     }
 
+    /// The click on or off at the speakers (the player's metronome; never in a bounce, which
+    /// renders offline without one, nor in a take, which records the input).
+    fn set_click(&mut self, on: bool) {
+        self.player.set_click(Some(on));
+        self.rec.clicking = on;
+    }
+
     /// The free clock now as heard, and when ([`clock::now_ns`]).
     fn heard_now(&self) -> (i64, u64) {
         if let Some(c) = self.rec.fake_clock {
@@ -290,6 +302,9 @@ impl Tangents {
         let recorder = self.rec.recorder.as_mut().ok_or("no audio input")?;
         recorder.arm(vec![(t, ins, raw.clone())], files)?;
         let end = rec.bars.map(|b| start + i64::from(b) * bar);
+        if rec.click {
+            self.set_click(true);
+        }
         self.rec.take = Some(Take { track: t, start, end, bar, origin, raw, rec, plan: self.take_plan(), stopping: None });
         self.rec.note = None;
         Ok(())
@@ -332,6 +347,7 @@ impl Tangents {
     /// Stops the recorder and throws the take away.
     fn cancel_take(&mut self, note: Option<String>) {
         let Some(take) = self.rec.take.take() else { return };
+        self.set_click(false);
         if let Some(r) = &mut self.rec.recorder {
             let (files, _) = r.finish();
             for (_, f) in files {
@@ -383,6 +399,7 @@ impl Tangents {
     /// undo step (the track's audio before stays in the session's files).
     pub(super) fn finish_take(&mut self, keep: u32) -> Result<(), String> {
         let Some(take) = self.rec.take.take() else { return Ok(()) };
+        self.set_click(false);
         let recorder = self.rec.recorder.as_mut().ok_or("no audio input")?;
         let started = recorder.take_started();
         let rate = recorder.sample_rate;
@@ -666,6 +683,29 @@ mod tests {
         assert_eq!(stepped_window(Some((0.0, 7.0)), 8.0, W::Longer), None, "the whole file again");
         assert_eq!(stepped_window(Some((3.0, 2.0)), 8.0, W::Whole), None);
         assert_eq!(stepped_window(Some((0.0, 1.0)), 8.0, W::Shorter), Some((0.0, 0.5)));
+    }
+
+    #[test]
+    fn the_click_sounds_from_start_to_the_end_of_the_take_or_its_cancel() {
+        let mut r = rig(0);
+        r.app.record(RecMsg::Start(r.t.0));
+        assert!(!r.app.rec.clicking, "off unless asked for");
+        let _ = r.app.rec_escape();
+        r.app.record(RecMsg::Click(r.t.0));
+        assert!(r.app.rec_of(r.t).click, "kept with the other settings");
+        r.app.record(RecMsg::Start(r.t.0));
+        assert!(r.app.rec.clicking, "on through the wait");
+        assert!(r.app.rec_escape());
+        assert!(!r.app.rec.clicking, "off when cancelled");
+        r.app.record(RecMsg::Start(r.t.0));
+        let end = r.app.rec.take.as_ref().unwrap().end.unwrap();
+        let from = r.app.rec.fake_clock.unwrap().0;
+        r.feed(from, end, 0);
+        r.app.rec_tick();
+        assert!(r.app.rec.clicking, "on through the take");
+        r.feed(end, end + r.bar / 4, 0);
+        r.app.rec_tick();
+        assert!(r.app.rec.take.is_none() && !r.app.rec.clicking, "off when it ends");
     }
 
     #[test]

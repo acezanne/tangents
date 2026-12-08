@@ -893,6 +893,49 @@ fn smoke_sixteen() -> Res<String> {
     r
 }
 
+/// MIDI out: a drum track with its own sound off is silent in a bounce; the events a sending
+/// track's instrument gets go out on its port and channel, a built-in kit's notes as General
+/// MIDI, and end when playback stops. A recording sink, no system MIDI.
+fn smoke_midi_out() -> Res<String> {
+    use soundcraft_mix::{MidiOut, OutFlags};
+    use soundcraft_playback::midi_out::{MidiSender, OutRoute, Sink};
+    #[derive(Clone, Default)]
+    struct Log(Arc<std::sync::Mutex<Vec<Vec<u8>>>>);
+    impl Sink for Log {
+        fn send(&mut self, _port: &str, bytes: &[u8]) -> Result<(), String> {
+            self.0.lock().map_err(|_| "log")?.push(bytes.to_vec());
+            Ok(())
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-midi-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut s = Studio::new()?;
+        let wav = dir.join("b.wav");
+        let heard = s.bounce(&wav)?;
+        s.silent = vec![s.drums];
+        let silent = s.bounce(&wav)?;
+        check(&format!("internal off: the drums are silent in a bounce ({heard:.1} -> {silent:.1} dBFS)"), heard > -30.0 && silent < -90.0)?;
+        let out = Arc::new(MidiOut::new());
+        let t = s.drums;
+        out.set(t, Some(OutFlags { send: true, internal: false }));
+        let log = Log::default();
+        let sender = MidiSender::manual(Arc::clone(&out), Box::new(log.clone()));
+        let kit = crate::model::drums::remap(crate::model::drums::map_for("drum_synth"), &crate::model::drums::GM_MAP);
+        sender.set_routes(std::collections::HashMap::from([(t, OutRoute { port: "kit".into(), channel: 10, notes: kit })]));
+        out.push(t, 10, [0x90, 31, 100]);
+        out.push(t, 5, [0x90, 36, 100]);
+        sender.step(20);
+        sender.release_all();
+        let sent = log.0.lock().map_err(|_| "log")?.clone();
+        let want: Vec<Vec<u8>> = vec![vec![0x99, 36, 100], vec![0x99, 37, 100], vec![0x89, 36, 0], vec![0x89, 37, 0], vec![0xB9, 123, 0]];
+        check(&format!("in time order on channel 10, the rim as GM 37, ended at stop: {sent:?}"), sent == want)?;
+        Ok(format!("midi out: internal off silences the bounce ({heard:.1} -> {silent:.1} dBFS); events go out on their channel in time order, GM notes, ended at stop"))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
 /// The median rising-zero-crossing period's frequency: the pitch within grains.
 fn pitch_of(x: &[f32], sr: f64) -> f64 {
     let ups: Vec<f64> = x.windows(2).enumerate().filter(|(_, w)| w[0] < 0.0 && w[1] >= 0.0).map(|(i, w)| i as f64 + f64::from(w[0] / (w[0] - w[1]))).collect();
@@ -978,6 +1021,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_add().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_record().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_sixteen().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_midi_out().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

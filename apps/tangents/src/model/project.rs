@@ -27,6 +27,9 @@ pub struct Prefs {
     /// The spectrum behind the window.
     #[serde(default = "yes")]
     pub spectrum: bool,
+    /// MIDI output ports the tracks may send to (by name); the others are left alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_outputs: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -35,7 +38,7 @@ fn yes() -> bool {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { spectrum: true }
+        Prefs { spectrum: true, midi_outputs: Vec::new() }
     }
 }
 const VERSION: u32 = 2;
@@ -296,7 +299,7 @@ mod tests {
     fn prefs_default_to_the_spectrum_on_and_round_trip() {
         let store = temp_store();
         assert!(store.prefs().spectrum);
-        store.write_prefs(&super::Prefs { spectrum: false }).unwrap();
+        store.write_prefs(&super::Prefs { spectrum: false, ..super::Prefs::default() }).unwrap();
         assert!(!store.prefs().spectrum);
         let _ = std::fs::remove_dir_all(store.root());
     }

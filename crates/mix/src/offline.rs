@@ -73,6 +73,12 @@ impl RangeRender {
         self.eng.free_run = free;
     }
 
+    /// Keeps the tracks `out` silences silent (tangents fork, see `midi_out`). Nothing is sent
+    /// from a render: it has no `out_ns`.
+    pub fn set_midi_out(&mut self, out: Option<std::sync::Arc<super::MidiOut>>) {
+        self.eng.midi_out = out;
+    }
+
     /// Time-stretches audio tracks by `grains` (tangents fork, see `grains`).
     pub fn set_grains(&mut self, grains: Option<std::sync::Arc<super::Grains>>) {
         self.eng.grains = grains;

@@ -114,6 +114,9 @@ impl Tangents {
             self.inspector_head(),
         ]
         .spacing(theme::CARD_GAP);
+        if let Some(m) = self.midi_row() {
+            body = body.push(container(m).padding(Padding { right: 10.0, top: -4.0, ..Padding::ZERO }));
+        }
         if let Some(o) = self.overrides() {
             body = body.push(container(o).padding(Padding { right: 10.0, top: -4.0, ..Padding::ZERO }));
         }
@@ -258,6 +261,40 @@ impl Tangents {
     }
 
     // ---- inspector ------------------------------------------------------------------------
+
+    /// An instrument or drum track's sound: its own instrument ("internal") and a MIDI device
+    /// ("midi out": its port and channel), each on or off.
+    fn midi_row(&self) -> Option<Element<'_, Message>> {
+        use super::midi::MidiMsg as M;
+        let ch = self.tab();
+        if !matches!(ch, Channel::Inst(_) | Channel::Drums | Channel::DrumTrack(_)) {
+            return None;
+        }
+        let t = self.studio.channel_track(ch)?;
+        let id = t.0;
+        let m = self.midi_of(t);
+        let msg = |x: M| Message::Midi(x);
+        let toggle = |label: &'static str, on: bool, x: M| button(text(label).size(theme::CAPTION)).padding([3, 9]).style(theme::segment(on)).on_press(msg(x));
+        let mut r = row![toggle("internal", m.internal, M::Internal(id)), toggle("midi out", m.out, M::Out(id))].spacing(2).align_y(Alignment::Center);
+        if m.out {
+            let (port, ok) = match &m.port {
+                Some(p) if self.port_available(p) => (p.to_lowercase(), true),
+                Some(p) => (format!("{} · unavailable", p.to_lowercase()), false),
+                None => ("no port: enable one in settings".into(), false),
+            };
+            let port = button(text(port).size(theme::CAPTION).color(if ok { theme::TEXT_DIM } else { theme::TEXT_FAINT }).wrapping(text::Wrapping::None))
+                .padding([3, 6])
+                .style(theme::icon_button(false))
+                .on_press(msg(M::Port(id)));
+            let step = |up: bool, i: Icon| button(container(icon(i, 10.0, theme::TEXT_DIM)).center(Length::Fill)).width(16).height(18).padding(0).style(theme::icon_button(false)).on_press(msg(M::Channel(id, up)));
+            let channel = row![step(false, Icon::ChevronLeft), container(text(format!("ch {}", m.channel)).size(theme::CAPTION)).width(34).center_x(34), step(true, Icon::ChevronRight)].align_y(Alignment::Center);
+            r = r.push(space().width(6)).push(channel).push(port);
+        }
+        if !m.internal {
+            r = r.push(space().width(Length::Fill)).push(text("silent in a bounce").size(theme::CAPTION).color(theme::TEXT_FAINT));
+        }
+        Some(r.into())
+    }
 
     /// The inspected channel's head. A track's: its xy pad of aux sends (its colour dot is the
     /// puck), then its name over its instrument chooser. The main output's: its name. And the

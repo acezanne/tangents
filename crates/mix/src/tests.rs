@@ -2727,3 +2727,82 @@ fn a_free_running_clip_plays_on_through_loop_wraps_and_repeats_or_not() {
     eng.render(&s, 128, 64, &mut out);
     assert_eq!(first_diff(&out[0][..64], &straight[128..192]), None);
 }
+
+/// tangents fork: the app's click override wins over the session's setting, both ways, and an
+/// offline render (no metronome) never clicks.
+#[test]
+fn the_click_override_wins_over_the_session_and_never_reaches_a_render() {
+    let s = Session::default();
+    assert!(!s.edit.click);
+    let loud = |eng: &mut MixEngine, s: &Session| {
+        let mut out = vec![vec![0.0f32; 4096]; 2];
+        eng.render(s, 0, 4096, &mut out);
+        out.iter().flatten().any(|x| *x != 0.0)
+    };
+    let mut eng = MixEngine::new(48_000.0, 4096);
+    eng.metronome = true;
+    assert!(!loud(&mut eng, &s), "the session's click is off");
+    eng.click = Some(true);
+    assert!(loud(&mut eng, &s), "switched on by the app");
+    let mut on = Session::default();
+    on.edit.click = true;
+    eng.click = Some(false);
+    assert!(!loud(&mut eng, &on), "switched off by the app");
+    let mut offline = MixEngine::new(48_000.0, 4096);
+    offline.click = Some(true);
+    assert!(!loud(&mut offline, &s), "no metronome, no click");
+}
+
+/// tangents fork: a track sent to MIDI out puts what its instrument is told into its ring, at
+/// when the block is heard; with its internal sound off it is silent and still sends; a
+/// render (no `out_ns`) sends nothing and keeps it silent.
+#[test]
+fn a_sending_track_tells_its_ring_and_internal_off_silences_it() {
+    let s = synth_session(-6.0);
+    let t = s.tracks[0].id;
+    let out = Arc::new(MidiOut::new());
+    let peak = |o: &[Vec<f32>]| o.iter().flatten().fold(0.0_f32, |p, x| p.max(x.abs()));
+    let run = |eng: &mut MixEngine, ns: Option<f64>| {
+        let mut all = vec![Vec::new(), Vec::new()];
+        let mut pos = 0;
+        while pos < 30_000 {
+            eng.out_ns = ns.map(|n| n + pos as f64 * 1e9 / 48_000.0);
+            let mut o = vec![vec![0.0f32; 480]; 2];
+            eng.render(&s, pos, 480, &mut o);
+            for (a, b) in all.iter_mut().zip(o) {
+                a.extend(b);
+            }
+            pos += 480;
+        }
+        all
+    };
+    // Sending, heard: on and off at their times (the note is 960 ticks = 24 000 samples).
+    assert!(out.set(t, Some(OutFlags { send: true, internal: true })));
+    let mut eng = MixEngine::new(48_000.0, 480);
+    eng.midi_out = Some(Arc::clone(&out));
+    let heard = run(&mut eng, Some(5e9));
+    let mut got = Vec::new();
+    out.drain(|tr, ns, m| got.push((tr, ns, m)));
+    let notes: Vec<_> = got.iter().filter(|e| e.2[0] & 0xE0 == 0x80).copied().collect();
+    assert_eq!(notes.len(), 2, "{got:?}");
+    assert_eq!((notes[0].1, notes[0].2), (5_000_000_000, [0x90, 60, 100]));
+    assert_eq!((notes[1].2[0], notes[1].2[1]), (0x80, 60));
+    assert!((notes[1].1 as f64 - (5e9 + 0.5e9)).abs() < 1e3, "half a second later: {}", notes[1].1);
+    assert!(got.iter().all(|e| e.0 == t && e.2[0] & 0x0F == 0), "no channel here");
+    assert!(peak(&heard) > 0.01, "internal on: heard");
+    // Internal off: silent, still sends.
+    assert!(out.set(t, Some(OutFlags { send: true, internal: false })));
+    let mut eng = MixEngine::new(48_000.0, 480);
+    eng.midi_out = Some(Arc::clone(&out));
+    let quiet = run(&mut eng, Some(0.0));
+    let mut n = 0;
+    out.drain(|_, _, m| n += usize::from(m[0] == 0x90));
+    assert_eq!((peak(&quiet), n), (0.0, 1));
+    // A render: no time, nothing sent, still silent.
+    let mut eng = MixEngine::new(48_000.0, 480);
+    eng.midi_out = Some(Arc::clone(&out));
+    let rendered = run(&mut eng, None);
+    let mut n = 0;
+    out.drain(|_, _, _| n += 1);
+    assert_eq!((peak(&rendered), n), (0.0, 0));
+}

@@ -590,9 +590,40 @@ impl Tangents {
             button(text("drum instrument…").size(TEXT_SM)).padding([4, 10]).style(theme::pill).on_press(Message::Toggle(Popup::DrumInstrument)),
         ]
         .spacing(6);
+        // MIDI: the system's output ports, each enabled for the tracks or not; inputs to come.
+        let enabled = self.midi.enabled();
+        let mut midi = Column::new().spacing(2);
+        let mut listed: Vec<String> = match &self.midi.ports {
+            Some(Ok(l)) => l.clone(),
+            _ => Vec::new(),
+        };
+        for p in &enabled {
+            if !listed.contains(p) {
+                listed.push(p.clone());
+            }
+        }
+        for p in listed {
+            let there = matches!(&self.midi.ports, Some(Ok(l)) if l.contains(&p));
+            let on = enabled.contains(&p);
+            let words = if there { p.to_lowercase() } else { format!("{} · not connected", p.to_lowercase()) };
+            let line = row![theme::dot(if on { theme::ACCENT } else { theme::TEXT_FAINT }, 5.0), text(words).size(theme::CAPTION).color(if on { theme::TEXT } else { theme::TEXT_DIM })]
+                .spacing(8)
+                .align_y(Alignment::Center);
+            midi = midi.push(button(line).padding([3, 6]).width(Length::Fill).style(theme::menu_item(false)).on_press(Message::Midi(super::midi::MidiMsg::Enable(p))));
+        }
+        let none = match &self.midi.ports {
+            Some(Err(e)) => Some(e.to_lowercase()),
+            Some(Ok(l)) if l.is_empty() && enabled.is_empty() => Some("no midi outputs found".into()),
+            None => Some("looking for midi outputs…".into()),
+            _ => None,
+        };
+        if let Some(n) = none {
+            midi = midi.push(text(n).size(theme::CAPTION).color(theme::TEXT_FAINT));
+        }
+        midi = midi.push(text("outputs the tracks may send to. inputs: later.").size(theme::CAPTION).color(theme::TEXT_FAINT));
         menu::panel(
             container(
-                column![caption("audio"), lines, space().height(4), caption("instruments"), inst, switch, space().height(4), caption("keys"), keys]
+                column![caption("audio"), lines, space().height(4), caption("midi"), midi, space().height(4), caption("instruments"), inst, switch, space().height(4), caption("keys"), keys]
                     .spacing(6)
                     .padding(4),
             )

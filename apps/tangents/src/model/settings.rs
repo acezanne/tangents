@@ -81,6 +81,28 @@ pub struct TrackSettings {
     /// An audio track's recording settings (none: the defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rec: Option<Rec>,
+    /// An instrument or drum track's MIDI out and its own sound (none: the defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi: Option<MidiSetting>,
+}
+
+/// Where an instrument or drum track sounds: its own instrument ("internal"), a MIDI device
+/// ("midi out", on an output port and channel), or both.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MidiSetting {
+    pub internal: bool,
+    pub out: bool,
+    /// The output port, by name (it may be missing or disabled now: kept all the same).
+    pub port: Option<String>,
+    /// 1–16.
+    pub channel: u8,
+}
+
+impl Default for MidiSetting {
+    fn default() -> Self {
+        MidiSetting { internal: true, out: false, port: None, channel: 1 }
+    }
 }
 
 /// A loop's window into its file, in bars at the loop's speed.
@@ -106,11 +128,13 @@ pub struct Rec {
     pub wait: u32,
     /// Bars to record (none: until stopped).
     pub bars: Option<u32>,
+    /// The click from start through the wait and the take (the speakers only).
+    pub click: bool,
 }
 
 impl Default for Rec {
     fn default() -> Self {
-        Rec { channel: 0, stereo: false, gain_db: 0.0, monitor: false, wait: 2, bars: Some(2) }
+        Rec { channel: 0, stereo: false, gain_db: 0.0, monitor: false, wait: 2, bars: Some(2), click: false }
     }
 }
 
@@ -155,7 +179,7 @@ pub struct Effective {
 impl TrackSettings {
     /// Whether any of key, scale, grid or shuffle is overridden.
     pub fn overrides(&self) -> bool {
-        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some() || self.stretch.is_some() || self.grain.is_some() || self.window.is_some() || self.phase.is_some() || self.rec.is_some()
+        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some() || self.stretch.is_some() || self.grain.is_some() || self.window.is_some() || self.phase.is_some() || self.rec.is_some() || self.midi.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

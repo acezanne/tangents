@@ -128,6 +128,8 @@ pub struct Studio {
     pub(crate) loop_extras: HashMap<TrackId, crate::audio_tracks::LoopExtra>,
     /// The track each channel of the audition port reaches, shared with the player.
     targets: Arc<soundcraft_mix::LiveTargets>,
+    /// Instrument tracks whose own sound is off (they only go to MIDI out): silent in a bounce.
+    pub(crate) silent: Vec<TrackId>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -214,6 +216,7 @@ impl Studio {
             grains_told: Vec::new(),
             loop_extras: HashMap::new(),
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
+            silent: Vec::new(),
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -369,6 +372,7 @@ impl Studio {
             grains_told: Vec::new(),
             loop_extras: HashMap::new(),
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
+            silent: Vec::new(),
         }
     }
 
@@ -1185,7 +1189,9 @@ impl Studio {
         let grains: serde_json::Map<String, Value> = self.stretched_one_shots().iter().map(|(t, g)| (t.0.to_string(), json!([g.stretch, g.grain]))).collect();
         // And loops longer than the arrangement play their first pass, bar-locked.
         let locked: serde_json::Map<String, Value> = self.locked_loops().iter().map(|(t, a)| (t.0.to_string(), json!(a))).collect();
-        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked});
+        // And tracks whose own sound is off are silent (they only go to MIDI out).
+        let silent: Vec<u64> = self.silent.iter().filter(|t| self.engine.session().track(**t).is_some()).map(|t| t.0).collect();
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked, "silent": silent});
         let muted: Vec<(ClipId, u128)> = self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
         let v = if muted.is_empty() {
             run(&mut self.engine, "file.bounce_mix", &p)?

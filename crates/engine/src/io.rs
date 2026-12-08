@@ -344,6 +344,8 @@ pub struct Bounce {
     grains: Option<Arc<soundcraft_mix::Grains>>,
     /// Bar-locked audio tracks (tangents fork, see `soundcraft_mix::FreeRun::set_locked`).
     locked: Option<Arc<soundcraft_mix::FreeRun>>,
+    /// Instrument tracks kept silent (tangents fork, see `soundcraft_mix::MidiOut`).
+    silent: Option<Arc<soundcraft_mix::MidiOut>>,
 }
 
 /// The Broadcast Wave stamp of timeline position `at`: the session's timecode start plus `at`, in
@@ -421,6 +423,7 @@ impl Bounce {
             swing: None,
             grains: None,
             locked: None,
+            silent: None,
         })
     }
 
@@ -472,6 +475,21 @@ impl Bounce {
         });
         self.render.set_free_run(free.clone());
         self.locked = free;
+        self
+    }
+
+    /// tangents fork: instrument tracks whose own sound is off (they only go to MIDI out):
+    /// silent in the bounce, as they are heard.
+    pub fn with_silent(mut self, tracks: &[soundcraft_model::TrackId]) -> Bounce {
+        let out = (!tracks.is_empty()).then(|| {
+            let o = soundcraft_mix::MidiOut::new();
+            for t in tracks {
+                o.set(*t, Some(soundcraft_mix::OutFlags { send: false, internal: false }));
+            }
+            Arc::new(o)
+        });
+        self.render.set_midi_out(out.clone());
+        self.silent = out;
         self
     }
 
@@ -531,6 +549,7 @@ impl Bounce {
                     self.render.set_swing(self.swing.clone());
                     self.render.set_grains(self.grains.clone());
                     self.render.set_free_run(self.locked.clone());
+                    self.render.set_midi_out(self.silent.clone());
                 }
                 None => return self.finish().map(Some),
             }

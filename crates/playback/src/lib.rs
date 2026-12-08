@@ -32,6 +32,7 @@ pub fn loops(range: Range) -> bool {
 pub mod clock;
 pub mod devices;
 pub mod midi;
+pub mod midi_out;
 pub mod record;
 // tangents fork: the latest samples of the main output.
 pub mod scope;
@@ -144,6 +145,10 @@ enum Cmd {
     /// Which track each channel of the app's own MIDI port reaches (tangents fork, see
     /// `soundcraft_mix::LiveTargets`).
     LiveTargets(Arc<soundcraft_mix::LiveTargets>),
+    /// The click on or off whatever the session says (tangents fork).
+    Click(Option<bool>),
+    /// Tracks sent to MIDI out and tracks kept silent (tangents fork).
+    MidiOut(Arc<soundcraft_mix::MidiOut>),
     /// Audio tracks running free of loop wraps (tangents fork, see `soundcraft_mix::FreeRun`).
     FreeRun(Arc<soundcraft_mix::FreeRun>),
     /// Time-stretched audio tracks (tangents fork, see `soundcraft_mix::Grains`).
@@ -566,6 +571,20 @@ impl Player {
     /// [`Player::set_note_mutes`].
     pub fn set_live_targets(&self, targets: Arc<soundcraft_mix::LiveTargets>) {
         let _ = self.tx.send(Cmd::LiveTargets(targets));
+    }
+
+    /// tangents fork: the click (metronome) on or off from the next block, whatever the
+    /// session's own setting says (None: as it says). Only the speakers hear it: offline
+    /// renders have no metronome.
+    pub fn set_click(&self, on: Option<bool>) {
+        let _ = self.tx.send(Cmd::Click(on));
+    }
+
+    /// tangents fork: tracks whose instrument's events go to MIDI out, and tracks kept silent
+    /// (see `soundcraft_mix::MidiOut` and [`midi_out`]). Shared like
+    /// [`Player::set_note_mutes`].
+    pub fn set_midi_out(&self, out: Arc<soundcraft_mix::MidiOut>) {
+        let _ = self.tx.send(Cmd::MidiOut(out));
     }
 
     /// tangents fork: audio tracks whose clips play on through loop wraps (see

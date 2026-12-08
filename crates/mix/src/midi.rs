@@ -1,7 +1,8 @@
 use super::clips::Key;
 use super::live_midi::LiveNotes;
-use super::strip::{PluginSlot, Strip};
+use super::strip::Strip;
 use super::{ClipContent, CtrlKind, Range, SampleSource, Samples, Session, SourceAudio, TICKS_PER_QUARTER, Track};
+use soundcraft_dsp::Plugin;
 use std::sync::Arc;
 
 /// The track's MIDI Track Offset (`midi.offset.<id>` in the edit values), in samples. Looked up
@@ -36,7 +37,7 @@ pub(crate) fn schedule_notes(
     t: &Track,
     pos: Samples,
     frames: usize,
-    inst: &mut PluginSlot,
+    inst: &mut dyn Plugin,
     held: &mut Vec<u8>,
     live: &mut LiveNotes,
     (chase, muted, swing): (bool, u128, f64),
@@ -98,7 +99,7 @@ pub(crate) fn schedule_notes(
                 continue;
             }
             if ((on >= pos && on < end) || (chase && on < pos && off > pos)) && !super::NoteMutes::muted(muted, n0.pitch) {
-                inst.plugin.note_on(usize::try_from(on - pos).unwrap_or(0), n.pitch, n.velocity);
+                inst.note_on(usize::try_from(on - pos).unwrap_or(0), n.pitch, n.velocity);
                 if !held.contains(&n.pitch) && held.len() < 128 {
                     held.push(n.pitch);
                 }
@@ -108,7 +109,7 @@ pub(crate) fn schedule_notes(
                 if live.holds(n.pitch) {
                     live.clip_off_held_back(n.pitch, at);
                 } else {
-                    inst.plugin.note_off(at, n.pitch);
+                    inst.note_off(at, n.pitch);
                 }
                 held.retain(|p| *p != n.pitch);
             }
@@ -121,7 +122,7 @@ pub(crate) fn schedule_notes(
             }
             let at = s.tempo.tick_to_samples(base.saturating_add(tick), sr);
             if at >= pos && at < end && at < clip.end() {
-                inst.plugin.midi(usize::try_from(at - pos).unwrap_or(0), ctrl_message(c.kind, c.value, dp));
+                inst.midi(usize::try_from(at - pos).unwrap_or(0), ctrl_message(c.kind, c.value, dp));
             }
         }
     }
@@ -160,8 +161,8 @@ fn ctrl_message(kind: CtrlKind, value: i32, transpose: i64) -> [u8; 3] {
 /// Before an instrument plays from `pos`: reset its controllers, then send each one the last value
 /// it had on this track before `pos`. Returns the control changes that were given a value, bit
 /// `n` for CC `n`.
-pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut PluginSlot) -> u128 {
-    inst.plugin.midi(0, [0xB0, 121, 0]);
+pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut dyn Plugin) -> u128 {
+    inst.midi(0, [0xB0, 121, 0]);
     let pos = pos.saturating_sub(midi_offset(s, t));
     const BEND: usize = 128;
     const PRESSURE: usize = 129;
@@ -208,7 +209,7 @@ pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut
             n => CtrlKind::Cc(u8::try_from(n).unwrap_or(0)),
         };
         if at != i64::MIN {
-            inst.plugin.midi(0, ctrl_message(kind, value, 0));
+            inst.midi(0, ctrl_message(kind, value, 0));
             if slot < 128 {
                 sent |= 1u128 << slot;
             }

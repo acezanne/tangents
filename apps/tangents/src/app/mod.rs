@@ -22,6 +22,7 @@ mod lane;
 mod panel;
 pub mod mixer;
 mod projects;
+mod midi;
 pub mod record;
 mod roll;
 mod os_color;
@@ -182,6 +183,8 @@ pub enum Message {
     Audio(audio::AudioMsg),
     /// Recording into an audio track (its helper bar, see `record`).
     Rec(record::RecMsg),
+    /// A track's MIDI out and own sound; the enabled output ports (see `midi`).
+    Midi(midi::MidiMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -258,6 +261,8 @@ pub struct Tangents {
     audio_drag: Option<audio::AudioDrag>,
     /// Recording: the helper, the input, a take on its way.
     rec: record::RecState,
+    /// MIDI out: the shared table, the sender, the ports.
+    midi: midi::MidiState,
     /// A file is being dragged over the window.
     drop_hover: bool,
     /// The one-shots that keep playing across wraps, shared with the player, and what it was
@@ -343,11 +348,16 @@ impl Tangents {
         player.set_swing(studio.swing_arc());
         // Which track each audition channel reaches: one shared table too.
         player.set_live_targets(studio.live_targets());
+        // The click only while a take asks for it (see `record`).
+        player.set_click(Some(false));
         // The one-shots that keep playing: one shared set too (see `apply_free_run`).
         let free_run = std::sync::Arc::new(soundcraft_mix::FreeRun::default());
         player.set_free_run(std::sync::Arc::clone(&free_run));
         // The one-shots that time-stretch: the studio's table (see `Studio::set_grains`).
         player.set_grains(studio.grains_arc());
+        // Tracks sent to MIDI out and tracks kept silent: one shared table (see `midi`).
+        let midi = midi::MidiState::default();
+        player.set_midi_out(std::sync::Arc::clone(&midi.out));
         let audition = Audition::new(&player);
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
         let hosted = studio.hosted_instruments();
@@ -402,6 +412,7 @@ impl Tangents {
             onsets: std::collections::HashMap::new(),
             audio_drag: None,
             rec: record::RecState::default(),
+            midi,
             drop_hover: false,
             free_run,
             free_told: Vec::new(),
@@ -417,6 +428,7 @@ impl Tangents {
         app.read_drum_tracks();
         app.read_audio_tracks();
         app.apply_free_run();
+        app.load_midi_prefs();
         app.refresh_lane();
         app
     }
@@ -451,6 +463,8 @@ impl Tangents {
             }
             Message::Tick(now) => return self.tick(now),
             Message::CloseRequested => {
+                // What MIDI out left sounding ends.
+                self.midi.sender = None;
                 self.player.close_editors();
                 self.poll_editor();
                 let r = self.projects.save(&mut self.studio);
@@ -458,6 +472,7 @@ impl Tangents {
                 return iced::exit();
             }
             Message::Screenshot(s) => return shots::taken(self, &s),
+            Message::Midi(m) => self.midi_msg(m),
             Message::Rec(m) => {
                 self.record(m);
                 self.sync();
@@ -530,6 +545,8 @@ impl Tangents {
         self.adopt_canvas_mark();
         // An undo may bring other stretches back, and a mode change makes a one-shot of a loop.
         settings::apply_grains(&mut self.studio, &self.projects.meta.tracks);
+        // An undo may bring another MIDI setting back, a track may have come or gone.
+        self.apply_midi();
         self.canvas.rendered = self.studio.rendered();
         self.ghosts = self.studio.ghosts();
         self.notes = self.studio.notes();
@@ -654,6 +671,7 @@ impl Tangents {
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);
         self.meters.tick(&self.player, now);
         self.rec_tick();
+        self.midi_tick();
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

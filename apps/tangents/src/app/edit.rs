@@ -235,6 +235,9 @@ impl Tangents {
         }
         self.finish_typing();
         self.view.toggle(p);
+        if self.view.popup == Some(Popup::Settings) {
+            self.scan_midi_ports();
+        }
         if p == Popup::Projects {
             self.name_text = self.projects.meta.name.clone();
         }
@@ -481,6 +484,8 @@ impl Tangents {
             lane_open: self.view.lane_open,
             roll_size: self.view.roll_size,
             avail_w: self.view.avail_w,
+            room: self.view.room,
+            pane_w: self.view.pane_w,
             tab: crate::model::mix::Channel::parse(&self.projects.meta.tab, self.studio.active),
             ..crate::state::View::default()
         };
@@ -493,6 +498,7 @@ impl Tangents {
         self.read_drum_tracks();
         self.read_audio_tracks();
         self.apply_free_run();
+        self.apply_midi();
         if self.view.roll_size.width > 0.0 {
             // Laid out already: fit and centre the opened arrangement now, as the first layout does.
             let _ = self.update(Message::Roll(crate::ui::piano_roll::RollInput::Resized(self.view.roll_size)));

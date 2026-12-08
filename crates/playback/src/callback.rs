@@ -275,6 +275,8 @@ impl AudioState {
                 Cmd::NoteMutes(m) => self.mix.note_mutes = Some(m),
                 Cmd::Swing(s) => self.mix.swing = Some(s),
                 Cmd::LiveTargets(t) => self.mix.live_targets = Some(t),
+                Cmd::Click(on) => self.mix.click = on,
+                Cmd::MidiOut(o) => self.mix.midi_out = Some(o),
                 Cmd::FreeRun(f) => self.mix.free_run = Some(f),
                 Cmd::Grains(g) => self.mix.grains = Some(g),
                 Cmd::Midi(f) => {
@@ -320,6 +322,8 @@ impl AudioState {
                         self.mix.note_mutes = old.note_mutes.take();
                         self.mix.swing = old.swing.take();
                         self.mix.live_targets = old.live_targets.take();
+                        self.mix.click = old.click;
+                        self.mix.midi_out = old.midi_out.take();
                         self.mix.free_run = old.free_run.take();
                         self.mix.grains = old.grains.take();
                         self.mix.midi_ports = self.midi.as_ref().map(|f| Arc::clone(f.ports()));
@@ -673,6 +677,14 @@ impl AudioState {
         self.mix.monitor_only = !self.playing;
         self.mix.recording = self.recording;
         self.mix.free_clock = self.playing.then_some(self.free_pos);
+        // When this block is heard (tangents fork, for MIDI out): the free clock heard at the
+        // device's last callback, moved on to where this block starts.
+        self.mix.out_ns = if self.mix.midi_out.is_some() {
+            let rate = self.session.sample_rate.as_f64().max(1.0);
+            self.shared.heard.get().map(|(at, ns)| ns as f64 + (self.free_pos - at) as f64 * 1e9 / rate)
+        } else {
+            None
+        };
         self.mix.render(&self.session, self.pos, n, &mut self.pending);
         self.shared.scope.write(&self.pending, n);
         self.send_garbage();
