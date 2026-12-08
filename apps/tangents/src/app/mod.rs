@@ -16,6 +16,7 @@ mod audition;
 mod canvas;
 mod canvas_edit;
 pub mod chords;
+pub mod export;
 mod drums;
 mod edit;
 pub mod keys;
@@ -188,6 +189,8 @@ pub enum Message {
     Midi(midi::MidiMsg),
     /// The chord field (see `chords`).
     Chords(chords::ChordMsg),
+    /// The toolbar's export and session record (see `export`).
+    Export(export::ExportMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -268,6 +271,12 @@ pub struct Tangents {
     midi: midi::MidiState,
     /// The chord field's table and what it was told (see `chords`).
     chords: chords::ChordState,
+    /// The export and the session record (see `export`).
+    export: export::ExportState,
+    /// A session record leaves out the silence at its ends (kept app-wide).
+    session_trim: bool,
+    /// System dialogs may open (never in tests).
+    dialogs: bool,
     /// A file is being dragged over the window.
     drop_hover: bool,
     /// The one-shots that keep playing across wraps, shared with the player, and what it was
@@ -364,6 +373,10 @@ impl Tangents {
         let midi = midi::MidiState::default();
         player.set_midi_out(std::sync::Arc::clone(&midi.out));
         // Instrument tracks re-pitched by the chord field: one shared table (see `chords`).
+        // What the main output plays, for the session record: one shared tap (see `export`).
+        let export_state = export::ExportState::new(studio.engine.session().sample_rate.hz());
+        player.set_session_tap(std::sync::Arc::clone(&export_state.tap));
+        let session_trim = projects.store.as_ref().is_none_or(|s| s.prefs().session_trim);
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
         player.set_pitch_maps(std::sync::Arc::clone(&chord_state.maps));
@@ -423,6 +436,9 @@ impl Tangents {
             rec: record::RecState::default(),
             midi,
             chords: chord_state,
+            export: export_state,
+            session_trim,
+            dialogs: true,
             drop_hover: false,
             free_run,
             free_told: Vec::new(),
@@ -473,6 +489,8 @@ impl Tangents {
             }
             Message::Tick(now) => return self.tick(now),
             Message::CloseRequested => {
+                // A running session record is completed and kept in the project.
+                self.end_session_on_quit();
                 // What MIDI out left sounding ends.
                 self.midi.sender = None;
                 self.player.close_editors();
@@ -484,6 +502,7 @@ impl Tangents {
             Message::Screenshot(s) => return shots::taken(self, &s),
             Message::Midi(m) => self.midi_msg(m),
             Message::Chords(m) => self.chord_msg(m),
+            Message::Export(m) => return self.export_msg(m),
             Message::Rec(m) => {
                 self.record(m);
                 self.sync();
@@ -509,6 +528,7 @@ impl Tangents {
             || !self.pending_states.is_empty()
             || self.audition.busy()
             || self.projects.pending()
+            || self.export.busy()
             || self.status.is_some()
         {
             time::every(BUSY_TICK).map(Message::Tick)
@@ -702,7 +722,8 @@ impl Tangents {
         if self.player.is_playing() && self.drag.is_none() && self.canvas.drag.is_none() && self.lane_drag.is_none() && self.view.avail_w > 0.0 {
             self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.avail_w);
         }
-        shots::tick(self, now)
+        let export = self.export_tick();
+        Task::batch([export, shots::tick(self, now)])
     }
 }
 

@@ -38,6 +38,10 @@ pub struct Toolbar<'a> {
     /// The projects and settings panels (built by the app).
     pub projects: Option<Element<'a, Message>>,
     pub settings: Option<Element<'a, Message>>,
+    /// The export popup (built by the app, while open), and the session record's elapsed time
+    /// while it captures.
+    pub export: Option<Element<'a, Message>>,
+    pub session: Option<String>,
 }
 
 fn sep<'a>() -> Element<'a, Message> {
@@ -142,6 +146,28 @@ impl<'a> Toolbar<'a> {
         ]
         .spacing(8)
         .align_y(Alignment::Center);
+        // Export and the session record, towards the project end.
+        let export = anchored(
+            menu::icon_button(Icon::Export, 16.0, Some(Message::Toggle(Popup::Export)), self.open(Popup::Export)),
+            self.export.take(),
+            Align::End,
+            Message::Dismiss,
+        );
+        let toggle = Message::Export(crate::app::export::ExportMsg::Session);
+        let session: Element<'a, Message> = match self.session.take() {
+            Some(elapsed) => button(row![icon(Icon::Session, 14.0, theme::REC), text(elapsed).size(TEXT_SM)].spacing(6).align_y(Alignment::Center))
+                .padding([4, 10])
+                .style(theme::session_button(true))
+                .on_press(toggle)
+                .into(),
+            None => iced::widget::tooltip(
+                button(container(icon(Icon::Session, 16.0, theme::TEXT_DIM)).center(Length::Fill)).width(30).height(30).padding(0).style(theme::session_button(false)).on_press(toggle),
+                container(text("session record").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                iced::widget::tooltip::Position::Bottom,
+            )
+            .gap(4)
+            .into(),
+        };
         let full = menu::icon_button(if self.fullscreen { Icon::Shrink } else { Icon::Expand }, 16.0, Some(Message::Fullscreen), false);
         let gear = anchored(
             menu::icon_button(Icon::Gear, 17.0, Some(Message::Toggle(Popup::Settings)), self.open(Popup::Settings)),
@@ -152,7 +178,7 @@ impl<'a> Toolbar<'a> {
         // Groups (key, time: tempo, grid and shuffle, window) set apart by a hairline with room
         // around it.
         let group = |items: Vec<Element<'a, Message>>| Row::from_vec(items).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
-        row![group(vec![root.into(), mode.into()]), sep(), group(vec![tempo.into(), grid.into(), shuffle.into()]), sep(), group(vec![full, gear.into()])]
+        row![group(vec![root.into(), mode.into()]), sep(), group(vec![tempo.into(), grid.into(), shuffle.into()]), sep(), group(vec![export.into(), session]), sep(), group(vec![full, gear.into()])]
             .spacing(theme::GROUP_GAP / 2.0 + 2.0)
             .align_y(Alignment::Center)
             .into()

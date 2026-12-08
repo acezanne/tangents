@@ -1198,12 +1198,10 @@ impl Studio {
         run(&mut self.engine, "session.save_copy", &json!({"path": path, "replace": true})).map(drop)
     }
 
-    /// Renders the arrangement offline through the engine to `path`; returns the peak in dBFS.
-    /// Muted drum rows stay silent: their hits are left out of a copy of the session, which is
-    /// bounced instead (the open document and its history stay as they are).
-    pub fn bounce(&mut self, path: &std::path::Path) -> Res<f64> {
+    /// What a bounce to `path` plays, as `file.bounce_mix` parameters, and the session to bounce
+    /// when it is not the open one (muted drum rows are left out of a copy).
+    fn bounce_params(&self, path: &str) -> (Value, Option<soundcraft_engine::model::Session>) {
         let (start, end) = self.loop_range();
-        let path = path.to_str().ok_or("the bounce path is not Unicode")?;
         // The shuffle plays in the bounce as it does live (the engine's `swing`, tangents fork).
         let tracks: serde_json::Map<String, Value> = self.track_swing.iter().map(|(t, a)| (t.0.to_string(), json!(f64::from(*a)))).collect();
         // So does the time stretch of one-shots (`soundcraft_mix::Grains`).
@@ -1221,18 +1219,51 @@ impl Studio {
             .collect();
         let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked, "silent": silent, "pitch_maps": pitch_maps});
         let muted: Vec<(ClipId, u128)> = self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
-        let v = if muted.is_empty() {
-            run(&mut self.engine, "file.bounce_mix", &p)?
-        } else {
-            let mut session = self.engine.session().clone();
-            for (clip, muted) in muted {
-                if let Some(ClipContent::Midi { sequence }) = session.find_clip_mut(clip).map(|c| &mut c.content) {
-                    sequence.notes.retain(|n| !NoteMutes::muted(muted, n.pitch));
-                }
+        if muted.is_empty() {
+            return (p, None);
+        }
+        let mut session = self.engine.session().clone();
+        for (clip, muted) in muted {
+            if let Some(ClipContent::Midi { sequence }) = session.find_clip_mut(clip).map(|c| &mut c.content) {
+                sequence.notes.retain(|n| !NoteMutes::muted(muted, n.pitch));
             }
-            run(&mut Engine::new(session), "file.bounce_mix", &p)?
+        }
+        (p, Some(session))
+    }
+
+    /// Renders the arrangement offline through the engine to `path`; returns the peak in dBFS.
+    /// Muted drum rows stay silent: their hits are left out of a copy of the session, which is
+    /// bounced instead (the open document and its history stay as they are).
+    pub fn bounce(&mut self, path: &std::path::Path) -> Res<f64> {
+        let path = path.to_str().ok_or("the bounce path is not Unicode")?;
+        let (p, session) = self.bounce_params(path);
+        let v = match session {
+            None => run(&mut self.engine, "file.bounce_mix", &p)?,
+            Some(session) => run(&mut Engine::new(session), "file.bounce_mix", &p)?,
         };
         Ok(v["peak_db"].as_f64().unwrap_or(f64::NEG_INFINITY))
+    }
+
+    /// The export to `path`, not rendered yet (it renders on any thread, a block at a time):
+    /// the arrangement `passes` times as playback loops it, everything live playing applies, the
+    /// one-shots in `free` keeping on across the wraps (track, repeats at its end), then a tail
+    /// of at most `tail_secs` until silence. A 24-bit WAV at the session rate.
+    pub fn export_job(&self, path: &std::path::Path, passes: u32, tail_secs: f64, free: &[(TrackId, bool)]) -> Res<soundcraft_engine::io::Bounce> {
+        let path = path.to_str().ok_or("the export path is not Unicode")?;
+        let (mut p, session) = self.bounce_params(path);
+        let free: serde_json::Map<String, Value> = free.iter().map(|(t, r)| (t.0.to_string(), json!(r))).collect();
+        if let Some(o) = p.as_object_mut() {
+            o.insert("passes".into(), json!(passes.max(1)));
+            o.insert("tail".into(), json!(tail_secs));
+            o.insert("free".into(), Value::Object(free));
+            o.insert("format".into(), json!("wav"));
+            o.insert("bit_depth".into(), json!("24"));
+        }
+        let job = match session {
+            None => soundcraft_engine::cmd::bounce_job(&self.engine, &p),
+            Some(session) => soundcraft_engine::cmd::bounce_job(&Engine::new(session), &p),
+        };
+        job.map_err(|e| e.to_string())
     }
 }
 

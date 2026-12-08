@@ -36,6 +36,7 @@ pub mod midi_out;
 pub mod record;
 // tangents fork: the latest samples of the main output.
 pub mod scope;
+pub mod session_rec;
 
 pub use devices::AudioConfig;
 
@@ -155,6 +156,8 @@ enum Cmd {
     Grains(Arc<soundcraft_mix::Grains>),
     /// Instrument tracks re-pitched live (tangents fork, see `soundcraft_mix::PitchMaps`).
     PitchMaps(Arc<soundcraft_mix::PitchMaps>),
+    /// The main output, captured while a session record runs (tangents fork, see `session_rec`).
+    SessionTap(Arc<session_rec::SessionTap>),
     /// Recording on or off. Switching it off carries the number of the pass that ends
     /// (`MidiFeed::end_pass`; 0: nobody waits for it), which the callback acknowledges.
     Recording(bool, u64),
@@ -606,6 +609,12 @@ impl Player {
     /// `soundcraft_mix::PitchMaps`). Shared like [`Player::set_note_mutes`].
     pub fn set_pitch_maps(&self, maps: Arc<soundcraft_mix::PitchMaps>) {
         let _ = self.tx.send(Cmd::PitchMaps(maps));
+    }
+
+    /// tangents fork: every rendered block of the main output goes to `tap` too (it takes them
+    /// only while a capture runs, see `session_rec`).
+    pub fn set_session_tap(&self, tap: Arc<session_rec::SessionTap>) {
+        let _ = self.tx.send(Cmd::SessionTap(tap));
     }
 
     /// tangents fork: the main output's latest samples (see [`scope::Scope`]), at the session's

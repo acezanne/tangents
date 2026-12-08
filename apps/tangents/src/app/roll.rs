@@ -379,6 +379,8 @@ pub mod tests_support {
     pub fn app() -> Tangents {
         let (studio, projects, _) = Projects::boot(None);
         let mut app = Tangents::with(studio, projects);
+        // No system dialogs in tests.
+        app.dialogs = false;
         let _ = app.update(Message::Roll(RollInput::Resized(Size::new(1000.0, 600.0))));
         app
     }

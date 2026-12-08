@@ -356,6 +356,22 @@ pub fn segment(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
+/// The session record while it runs: a restrained red, the one recording colour.
+pub const REC: Color = Color::from_rgb8(0xff, 0x8a, 0x94);
+
+/// The session record's toggle: quiet, lit in [`REC`] while it captures.
+pub fn session_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        if on {
+            plain(Some(fade(REC, 0.16)), TEXT, Some(fade(REC, 0.55)), 999.0)
+        } else if hot(status) {
+            plain(Some(SURFACE_2), TEXT, None, 999.0)
+        } else {
+            plain(None, TEXT_DIM, None, 999.0)
+        }
+    }
+}
+
 /// A chord field button: a thin outline, lit in the accent when chosen (`glow`, 0 to 1, its
 /// strength: it pulses while the chord waits to come in).
 pub fn chord_cell(on: bool, glow: f32) -> impl Fn(&Theme, button::Status) -> button::Style {

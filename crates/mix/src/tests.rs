@@ -2865,3 +2865,85 @@ fn pitch_maps_repitch_notes_and_note_offs_match_what_sounded() {
         "strong 60 at 64 ends at 64; weak 62 by the changed map; the waiting change lands on time"
     );
 }
+
+/// tangents fork: a looped offline render (`RangeRender::set_passes`, the export) plays as the
+/// transport loops it live: a free-running one-shot goes on across the passes (pass 2 differs
+/// from pass 1, as live), a plain one does not, and both match the live loop sample for sample.
+#[test]
+fn looped_renders_play_the_passes_as_live_looping_does() {
+    let (start, len, wrap) = (100i64, 1000usize, 300i64);
+    let (s, t) = ramp_session(start, len);
+    let render = |free: Option<Arc<FreeRun>>| {
+        let mut r = RangeRender::new(&s, None, Range::new(0, wrap), 64);
+        r.set_free_run(free);
+        r.set_passes(3, 0);
+        let mut got = Vec::new();
+        while let Some((b, n)) = r.next_block(&s) {
+            got.extend_from_slice(&b[0][..n]);
+        }
+        got
+    };
+    let w = wrap as usize;
+    let plain = render(None);
+    assert_eq!(plain.len(), 3 * w);
+    assert_eq!(first_diff(&plain[w..2 * w], &plain[..w]), None, "not free: every pass the same");
+    assert_eq!(first_diff(&plain, &played(&s, Some(wrap), None, 3 * w)), None, "as live");
+    let free = Arc::new(FreeRun::default());
+    assert!(free.set(t, Some(true)));
+    let got = render(Some(Arc::clone(&free)));
+    assert!(first_diff(&got[w..2 * w], &got[..w]).is_some(), "free: pass 2 goes on");
+    assert_eq!(first_diff(&got, &played(&s, Some(wrap), Some(free), 3 * w)), None, "as live");
+}
+
+/// tangents fork: a looped render's tail lets the last notes ring out after the last pass and
+/// ends after half a second of silence, at most its cap.
+#[test]
+fn a_looped_render_has_a_tail_until_silence() {
+    let s = synth_session(-6.0);
+    let len = 48_000usize;
+    let count = |passes: u32, tail: usize| {
+        let mut r = RangeRender::new(&s, None, Range::new(0, len as i64), 1024);
+        r.set_passes(passes, tail);
+        let mut n = 0;
+        let mut last_loud = 0;
+        while let Some((b, k)) = r.next_block(&s) {
+            if b.iter().any(|c| c[..k].iter().any(|x| x.abs() > 1e-5)) {
+                last_loud = n + k;
+            }
+            n += k;
+        }
+        (n, last_loud)
+    };
+    let (one, _) = count(1, 480_000);
+    let (three, loud) = count(3, 480_000);
+    let quiet = 24_000;
+    assert!(one >= len + quiet && one < len + quiet + 2048 + 48_000, "{one}");
+    assert!(three >= 3 * len + quiet && three < 3 * len + quiet + 2048 + 48_000, "{three}");
+    assert!(loud > 2 * len, "the third pass sounds: {loud}");
+    assert_eq!(count(3, 0).0, 3 * len, "no tail asked for");
+    assert!(count(1, 1000).0 <= len + 1000, "capped");
+}
+
+/// tangents fork: the click is told apart from the rest of the output (`click_part`), so the
+/// session record can leave it out: the output less it is the output without a click.
+#[test]
+fn the_click_is_told_apart_from_the_output() {
+    let s = synth_session(-6.0);
+    let render = |click: bool| {
+        let mut eng = MixEngine::new(48_000.0, 4096);
+        eng.metronome = true;
+        eng.click = Some(click);
+        let mut o = vec![vec![0.0f32; 4096]; 2];
+        eng.render(&s, 0, 4096, &mut o);
+        let part = eng.click_part().map(<[f32]>::to_vec);
+        (o, part)
+    };
+    let (with, part) = render(true);
+    let (without, none) = render(false);
+    assert!(none.is_none());
+    let part = part.unwrap();
+    assert!(part.iter().any(|x| x.abs() > 0.01), "there is a click");
+    for (w, wo) in with.iter().zip(&without) {
+        assert!(w.iter().zip(wo).zip(&part).all(|((a, b), c)| (a - c - b).abs() < 1e-6));
+    }
+}

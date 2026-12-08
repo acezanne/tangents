@@ -82,6 +82,8 @@ pub enum Popup {
     Add,
     /// The chord field's mode to borrow from.
     ChordMode,
+    /// The toolbar's export popup (repeats, export, the session record's options).
+    Export,
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.

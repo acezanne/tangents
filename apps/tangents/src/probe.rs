@@ -1023,6 +1023,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_sixteen().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_midi_out().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_chords().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_export().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
@@ -1033,6 +1034,103 @@ pub fn smoke() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The export: repeats of the arrangement as playback loops it, then a tail. A keep-playing
+/// one-shot and a loop longer than the arrangement (bar-locked) go on across the passes (pass 2
+/// differs from pass 1) and match the live loop closely; 1 and 3 repeats differ by two passes.
+/// Then a session capture of an offline render equals the render.
+fn smoke_export() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    use crate::model::settings::{Keep, TrackSettings, Tracks, put};
+    use soundcraft_mix::{FreeRun, MixEngine};
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-export-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut out = Vec::new();
+        for what in ["keep-playing one-shot", "long loop"] {
+            let mut s = Studio::new()?;
+            s.action("bars", |s, k| s.set_bars(k, 2))?;
+            let drums = s.drums;
+            s.action("quiet", |s, k| s.set_mute(k, drums, true))?;
+            let rate = s.engine.session().sample_rate.hz();
+            let file = dir.join(format!("{what}.wav"));
+            let bar_s = 4.0 * 60.0 / s.bpm();
+            let audio = if what == "long loop" { fixtures::beat(4.0 * bar_s, rate, s.bpm()) } else { fixtures::field(9.5, rate) };
+            fixtures::write_wav(&file, &audio, rate)?;
+            let t = s.action("drop", |s, k| s.import_audio(k, &file.to_string_lossy()))?;
+            let mut tracks = Tracks::new();
+            if what != "long loop" {
+                put(&mut tracks, t.0, TrackSettings { keep: Some(Keep::Repeat), ..TrackSettings::default() });
+            }
+            let keep = crate::app::audio::free_tracks(&s, &tracks);
+            let locked = s.locked_loops();
+            check(&format!("{what}: it runs free"), if what == "long loop" { locked.len() == 1 } else { keep.len() == 1 })?;
+            let end = s.samples_at(s.total_ticks()) as usize;
+            // Live: three passes as the player loops them.
+            let session = s.engine.session().clone();
+            let free = std::sync::Arc::new(FreeRun::default());
+            for (tr, repeat) in &keep {
+                free.set(*tr, Some(*repeat));
+            }
+            for (tr, anchor) in &locked {
+                free.set_locked(*tr, Some(*anchor));
+            }
+            let mut eng = MixEngine::new(rate as f32, 512);
+            eng.free_run = Some(free);
+            let mut buf = vec![vec![0.0; 512]; 2];
+            let (mut pos, mut live) = (0usize, Vec::with_capacity(3 * end));
+            while live.len() < 3 * end {
+                let n = 512.min(end - pos);
+                eng.free_clock = Some(live.len() as i64);
+                eng.render(&session, pos as i64, n, &mut buf);
+                live.extend_from_slice(&buf[0][..n]);
+                pos = (pos + n) % end;
+            }
+            let mut lens = Vec::new();
+            let mut three = Vec::new();
+            for repeats in [1u32, 3] {
+                let path = dir.join(format!("export {repeats}.wav"));
+                let mut job = s.export_job(&path, repeats, crate::app::export::TAIL_SECS, &keep)?;
+                while job.step(|| true).map_err(|e| e.to_string())?.is_none() {}
+                drop(job);
+                let (w, _) = crate::recording::read_wav(&path)?;
+                lens.push(w.first().map_or(0, Vec::len));
+                if repeats == 3 {
+                    three = w.into_iter().next().unwrap_or_default();
+                }
+            }
+            check(&format!("{what}: 3 repeats are two passes longer than 1 ({lens:?}), with a tail"), lens[1] == lens[0] + 2 * end && lens[0] > end)?;
+            let n = end.min(three.len());
+            let differs = three[end..end + n / 2].iter().zip(&three[..n / 2]).any(|(a, b)| (a - b).abs() > 1e-3);
+            check(&format!("{what}: pass 2 goes on, not pass 1 again"), differs)?;
+            let worst = three[..3 * end].iter().zip(&live).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+            check(&format!("{what}: the export is the live loop (worst {worst:.1e})"), worst < 1e-4)?;
+            out.push(format!("{what} {} -> {} samples", lens[0], lens[1]));
+        }
+        // The session record, fed an offline render block by block as the audio thread would.
+        let s = Studio::new()?;
+        let session = s.engine.session();
+        let rate = session.sample_rate.hz();
+        let (start, end) = s.loop_range();
+        let tap = std::sync::Arc::new(soundcraft_playback::session_rec::SessionTap::new(rate));
+        let cap = soundcraft_playback::session_rec::SessionCapture::start(std::sync::Arc::clone(&tap), &dir.join("session.wav"), rate)?;
+        let mut render = soundcraft_mix::RangeRender::new(session, None, soundcraft_time::Range::new(start, end), 512);
+        let mut rendered = Vec::new();
+        while let Some((b, n)) = render.next_block(session) {
+            tap.write(b, n, None, rate);
+            rendered.extend_from_slice(&b[0][..n]);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        let done = cap.finish()?;
+        let (w, _) = crate::recording::read_wav(&done.path)?;
+        let same = w.first().is_some_and(|l| l.len() == rendered.len() && l.iter().zip(&rendered).all(|(a, b)| (a - b).abs() < 1e-7));
+        check(&format!("the session record is what was rendered ({} frames, {} lost)", done.frames, done.dropped), same && done.dropped == 0)?;
+        out.push(format!("session record {} frames", done.frames));
+        Ok(out.join(", "))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r.map(|o| format!("export: {o}"))
 }
 
 /// The fundamental of `x` (Hz) between `lo` and `hi`, by autocorrelation: the shortest lag

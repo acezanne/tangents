@@ -276,6 +276,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) grains: Option<&'a super::Grains>,
     /// Instrument tracks re-pitched by the chord field (tangents fork, see `pitch_maps`).
     pub(crate) pitch_maps: Option<&'a super::PitchMaps>,
+    /// Audio clips are silent from here on (tangents fork, an export's tail).
+    pub(crate) clips_until: Option<Samples>,
 }
 
 /// The block being rendered: where it starts, its length, and whether any track is soloed.
@@ -594,7 +596,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
         TrackKind::Audio if !live.input.is_empty() && (t.mixer.input_monitor || (t.mixer.record_arm && (live.monitor_only || live.recording))) => {
             monitor_input(t, strip, live, frames);
         }
-        TrackKind::Audio if live.monitor_only => {}
+        TrackKind::Audio if live.monitor_only || live.clips_until.is_some_and(|u| pos >= u) => {}
         // Stopped: only a track that plays live MIDI input sounds (and one that just stopped
         // doing so, to release its notes).
         TrackKind::Instrument | TrackKind::Midi if live.monitor_only && !midi_thru(t) && !strip.live.touched() => {}

@@ -57,7 +57,7 @@ pub enum Trouble {
 
 /// Single-producer single-consumer FIFO of samples (input callback → writer thread). The slots
 /// are atomics, so it needs no lock and no `unsafe`.
-struct CaptureRing {
+pub(crate) struct CaptureRing {
     slots: Box<[AtomicU32]>,
     mask: usize,
     head: AtomicUsize,
@@ -65,13 +65,13 @@ struct CaptureRing {
 }
 
 impl CaptureRing {
-    fn new(capacity: usize) -> CaptureRing {
+    pub(crate) fn new(capacity: usize) -> CaptureRing {
         let n = capacity.max(2).next_power_of_two();
         CaptureRing { slots: (0..n).map(|_| AtomicU32::new(0)).collect(), mask: n - 1, head: AtomicUsize::new(0), tail: AtomicUsize::new(0) }
     }
 
     /// Queue up to `n` samples (`sample(i)` is the i-th); returns how many fit.
-    fn push(&self, n: usize, sample: impl Fn(usize) -> f32) -> usize {
+    pub(crate) fn push(&self, n: usize, sample: impl Fn(usize) -> f32) -> usize {
         let head = self.head.load(Ordering::Relaxed);
         let n = n.min(self.slots.len().saturating_sub(head.wrapping_sub(self.tail.load(Ordering::Acquire))));
         for i in 0..n {
@@ -83,7 +83,7 @@ impl CaptureRing {
         n
     }
 
-    fn pop_all(&self, out: &mut Vec<f32>) {
+    pub(crate) fn pop_all(&self, out: &mut Vec<f32>) {
         let (tail, head) = (self.tail.load(Ordering::Relaxed), self.head.load(Ordering::Acquire));
         out.extend(
             (0..head.wrapping_sub(tail))

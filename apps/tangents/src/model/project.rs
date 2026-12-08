@@ -33,6 +33,12 @@ pub struct Prefs {
     /// The chord field shows its whole matrix (folded: the basic row only).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chords_open: bool,
+    /// The folder the last export or session record went to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export_dir: Option<String>,
+    /// A session record leaves out the silence at its start and end.
+    #[serde(default = "yes")]
+    pub session_trim: bool,
 }
 
 fn yes() -> bool {
@@ -41,7 +47,7 @@ fn yes() -> bool {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { spectrum: true, midi_outputs: Vec::new(), chords_open: false }
+        Prefs { spectrum: true, midi_outputs: Vec::new(), chords_open: false, export_dir: None, session_trim: true }
     }
 }
 const VERSION: u32 = 2;

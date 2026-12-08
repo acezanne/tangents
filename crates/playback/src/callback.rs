@@ -145,6 +145,8 @@ pub(crate) struct AudioState {
     /// Stereo fold-down gains per main channel (used when the device has fewer channels).
     fold: [(f32, f32); MAX_CHANNELS],
     pub(crate) pending_len: usize,
+    /// tangents fork: the session record's tap (see `session_rec`).
+    session_tap: Option<Arc<crate::session_rec::SessionTap>>,
     read: f64,
     pub(crate) device_rate: f64,
     input: Option<Arc<record::InputRing>>,
@@ -242,6 +244,7 @@ impl AudioState {
             looped: None,
             pending: vec![vec![0.0; BLOCK]; nch],
             pending_len: 0,
+            session_tap: None,
             read: 0.0,
             device_rate,
             input: None,
@@ -280,6 +283,7 @@ impl AudioState {
                 Cmd::FreeRun(f) => self.mix.free_run = Some(f),
                 Cmd::Grains(g) => self.mix.grains = Some(g),
                 Cmd::PitchMaps(m) => self.mix.pitch_maps = Some(m),
+                Cmd::SessionTap(t) => self.session_tap = Some(t),
                 Cmd::Midi(f) => {
                     self.mix.midi_ports = Some(Arc::clone(f.ports()));
                     self.midi = Some(f);
@@ -666,6 +670,9 @@ impl AudioState {
                 c.iter_mut().for_each(|x| *x = 0.0);
             }
             self.pending_len = BLOCK;
+            if let Some(tap) = &self.session_tap {
+                tap.write(&self.pending, BLOCK, None, self.session.sample_rate.hz());
+            }
             return;
         }
         if let Some(ring) = &self.input {
@@ -689,6 +696,9 @@ impl AudioState {
         };
         self.mix.render(&self.session, self.pos, n, &mut self.pending);
         self.shared.scope.write(&self.pending, n);
+        if let Some(tap) = &self.session_tap {
+            tap.write(&self.pending, n, self.mix.click_part(), self.session.sample_rate.hz());
+        }
         self.send_garbage();
         self.pending_len = n;
         self.publish_meters();

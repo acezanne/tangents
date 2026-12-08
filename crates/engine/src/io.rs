@@ -348,6 +348,10 @@ pub struct Bounce {
     silent: Option<Arc<soundcraft_mix::MidiOut>>,
     /// Instrument tracks re-pitched (tangents fork, see `soundcraft_mix::PitchMaps`).
     pitch_maps: Option<Arc<soundcraft_mix::PitchMaps>>,
+    /// Passes of the range, looped as playback loops it, and the most tail after them in
+    /// samples (tangents fork, see `soundcraft_mix::RangeRender::set_passes`; 0: a plain bounce).
+    passes: u32,
+    tail: usize,
 }
 
 /// The Broadcast Wave stamp of timeline position `at`: the session's timecode start plus `at`, in
@@ -427,6 +431,8 @@ impl Bounce {
             locked: None,
             silent: None,
             pitch_maps: None,
+            passes: 0,
+            tail: 0,
         })
     }
 
@@ -512,6 +518,37 @@ impl Bounce {
         self
     }
 
+    /// tangents fork: the export: `passes` of the range, looped as playback loops it (the free
+    /// clock runs on through them, effects ring across the seams), then a tail of at most
+    /// `tail_secs` until silence.
+    pub fn with_passes(mut self, passes: u32, tail_secs: f64) -> Result<Bounce> {
+        let passes = passes.clamp(1, 1024);
+        let rate = self.session.sample_rate.as_f64();
+        if self.range.len().saturating_mul(i64::from(passes)) > self.session.sample_rate.samples(MAX_BOUNCE_SECS) {
+            return Err(EngineError::BadParams("file.bounce_mix".into(), "bounces are limited to 4 hours".into()));
+        }
+        self.passes = passes;
+        self.tail = (tail_secs.clamp(0.0, 60.0) * rate) as usize;
+        self.render.set_passes(self.passes, self.tail);
+        Ok(self)
+    }
+
+    /// tangents fork: one-shots that keep playing across the loop's wraps (track, repeats at its
+    /// end), with the bar-locked tracks (see `soundcraft_mix::FreeRun`). Only a looped bounce
+    /// ([`Bounce::with_passes`]) has the free clock they run on.
+    pub fn with_free(mut self, tracks: &[(soundcraft_model::TrackId, bool)]) -> Bounce {
+        if tracks.is_empty() {
+            return self;
+        }
+        let free = self.locked.take().unwrap_or_default();
+        for (t, repeat) in tracks {
+            free.set(*t, Some(*repeat));
+        }
+        self.render.set_free_run(Some(Arc::clone(&free)));
+        self.locked = Some(free);
+        self
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -522,7 +559,8 @@ impl Bounce {
 
     /// How far along the bounce is, from 0 to 1.
     pub fn progress(&self) -> f32 {
-        let pass = (self.done as f64 / self.range.len().max(1) as f64).min(1.0) as f32;
+        let whole = self.range.len().max(1) as f64 * f64::from(self.passes.max(1));
+        let pass = (self.done as f64 / whole).min(1.0) as f32;
         match (self.normalize, self.measuring) {
             (false, _) => pass,
             (true, true) => pass / 2.0,
@@ -570,6 +608,9 @@ impl Bounce {
                     self.render.set_free_run(self.locked.clone());
                     self.render.set_midi_out(self.silent.clone());
                     self.render.set_pitch_maps(self.pitch_maps.clone());
+                    if self.passes > 0 {
+                        self.render.set_passes(self.passes, self.tail);
+                    }
                 }
                 None => return self.finish().map(Some),
             }

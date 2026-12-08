@@ -106,6 +106,8 @@ impl Tangents {
             fullscreen: self.fullscreen,
             projects: (self.view.popup == Some(Popup::Projects)).then(|| self.projects_panel()),
             settings: (self.view.popup == Some(Popup::Settings)).then(|| self.settings_panel()),
+            export: self.export_open().then(|| self.export_panel()),
+            session: self.session_elapsed(),
         }
         .view()
     }

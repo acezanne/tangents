@@ -138,6 +138,10 @@ pub struct MixEngine {
     strips: HashMap<TrackId, Strip>,
     busses: HashMap<BusId, BusBuf>,
     main: Vec<Vec<f32>>,
+    /// tangents fork: the click of the last block on its own (one channel; it is the same in
+    /// every channel), and whether there was one: so a capture of the output can leave it out.
+    click_buf: Vec<Vec<f32>>,
+    clicked: bool,
     main_fmt: ChannelFormat,
     pub meters: HashMap<TrackId, StripMeter>,
     pub main_meter: StripMeter,
@@ -200,6 +204,9 @@ pub struct MixEngine {
     pub grains: Option<Arc<Grains>>,
     /// Instrument tracks re-pitched live (tangents fork, see `pitch_maps`).
     pub pitch_maps: Option<Arc<PitchMaps>>,
+    /// tangents fork: from this timeline position on audio clips are silent (an export's tail:
+    /// the transport has stopped; instruments and effects ring out).
+    pub clips_until: Option<Samples>,
     /// Third-party instances come from [`MixEngine::adopt`] instead of being created in `sync`.
     external: bool,
     /// An offline render: the plugins `sync` creates are told so ([`Plugin::set_offline`]).
@@ -221,6 +228,8 @@ impl MixEngine {
             strips: HashMap::new(),
             busses: HashMap::new(),
             main: vec![vec![0.0; max_block]; MAIN_CHANNELS],
+            click_buf: vec![vec![0.0; max_block]],
+            clicked: false,
             main_fmt: ChannelFormat::Stereo,
             meters: HashMap::new(),
             main_meter: StripMeter::default(),
@@ -249,6 +258,7 @@ impl MixEngine {
             free_clock: None,
             grains: None,
             pitch_maps: None,
+            clips_until: None,
             external: false,
             offline: false,
             adopt: HashMap::new(),
@@ -307,6 +317,12 @@ impl MixEngine {
     /// Format of the main mix as of the last sync.
     pub fn main_format(&self) -> ChannelFormat {
         self.main_fmt
+    }
+
+    /// tangents fork: the click summed into every channel of the last block's output, if there
+    /// was one (so a capture of what is heard can leave it out).
+    pub fn click_part(&self) -> Option<&[f32]> {
+        self.clicked.then(|| self.click_buf.first().map(Vec::as_slice)).flatten()
     }
 
     /// Channels of the main mix as of the last sync.
@@ -528,6 +544,7 @@ impl MixEngine {
             free_clock: self.free_clock,
             grains: self.grains.as_deref(),
             pitch_maps: self.pitch_maps.as_deref(),
+            clips_until: self.clips_until,
         }
     }
 
@@ -697,8 +714,20 @@ impl MixEngine {
         // Not while monitoring only (transport stopped): the position does not advance there, so the
         // start of the same beat would repeat every block as a buzz.
         let click = self.click.unwrap_or_else(|| s.edit.click && (!s.edit.flag("click.only_during_record") || self.recording));
-        if self.metronome && !self.monitor_only && click {
-            click::render(s, pos, frames, &mut self.main);
+        self.clicked = self.metronome && !self.monitor_only && click;
+        if self.clicked {
+            // On its own first, then added to every channel (tangents fork: see `click_part`).
+            for c in &mut self.click_buf {
+                c.iter_mut().take(frames).for_each(|x| *x = 0.0);
+            }
+            click::render(s, pos, frames, &mut self.click_buf);
+            if let Some(part) = self.click_buf.first() {
+                for m in &mut self.main {
+                    for (d, x) in m.iter_mut().zip(part).take(frames) {
+                        *d += x;
+                    }
+                }
+            }
         }
         // Output: min(out.len(), main channels) channels; any further output channels are silent.
         for (c, o) in out.iter_mut().enumerate() {

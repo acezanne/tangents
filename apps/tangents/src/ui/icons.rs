@@ -57,6 +57,10 @@ pub enum Icon {
     Wave,
     /// Record: a ring with a dot.
     Record,
+    /// Export: an arrow up out of a tray.
+    Export,
+    /// The session record: a dot in a frame (a tape window).
+    Session,
 }
 
 #[derive(Clone, Copy)]
@@ -125,6 +129,16 @@ fn shape(icon: Icon) -> (Path, bool) {
             b.circle(p(12.0, 12.0), 7.0);
             b.move_to(p(15.0, 12.0));
             b.circle(p(12.0, 12.0), 3.0);
+        }
+        Icon::Export => {
+            poly(b, &[(4.5, 13.5), (4.5, 19.0), (19.5, 19.0), (19.5, 13.5)]);
+            poly(b, &[(12.0, 4.5), (12.0, 15.0)]);
+            poly(b, &[(8.0, 8.5), (12.0, 4.5), (16.0, 8.5)]);
+        }
+        Icon::Session => {
+            b.rounded_rectangle(p(3.5, 6.5), Size::new(17.0, 11.0), 2.5.into());
+            b.move_to(p(14.5, 12.0));
+            b.circle(p(12.0, 12.0), 2.5);
         }
         Icon::Pads => {
             for (x, y) in [(5.0, 5.0), (13.0, 5.0), (5.0, 13.0), (13.0, 13.0)] {

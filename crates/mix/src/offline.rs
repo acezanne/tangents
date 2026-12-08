@@ -54,7 +54,20 @@ pub struct RangeRender {
     done: usize,
     total: usize,
     latency: usize,
+    /// tangents fork: looped renders ([`RangeRender::set_passes`]): passes of the range (0: a
+    /// plain render), its length, and the tail after the last pass: the most it may last and
+    /// what it lasted so far, and how long it has been silent.
+    passes: usize,
+    len: usize,
+    tail_max: usize,
+    tail_done: usize,
+    quiet: usize,
 }
+
+/// Below this (about -100 dBFS) a sample of a tail counts as silent.
+const TAIL_FLOOR: f32 = 1e-5;
+/// A tail ends after this much silence, in seconds.
+const TAIL_QUIET_S: f64 = 0.5;
 
 impl RangeRender {
     /// Renders the main mix over `range`, or `bus` when one is named.
@@ -64,7 +77,39 @@ impl RangeRender {
         eng.set_offline(true);
         let tmp = vec![vec![0.0f32; eng.max_block()]; nch];
         let len = if nch == 0 { 0 } else { usize::try_from(range.len().max(0)).unwrap_or(0) };
-        RangeRender { eng, bus, tmp, start: range.start, done: 0, total: len, latency: 0 }
+        RangeRender { eng, bus, tmp, start: range.start, done: 0, total: len, latency: 0, passes: 0, len, tail_max: 0, tail_done: 0, quiet: 0 }
+    }
+
+    /// tangents fork: renders the range `passes` times as playback loops it: the position wraps
+    /// to the start after each pass while the free clock runs straight on (so free-running and
+    /// bar-locked tracks go on as they do live, and effects ring across the seams), then a tail
+    /// of at most `tail` samples past the range, until it has been silent for half a second
+    /// (audio clips and free-running tracks stop there, as the transport would; instruments' last
+    /// notes and effects ring out). Call before the first block.
+    pub fn set_passes(&mut self, passes: u32, tail: usize) {
+        self.passes = usize::try_from(passes.max(1)).unwrap_or(1);
+        self.total = self.len.saturating_mul(self.passes);
+        self.tail_max = if self.len == 0 { 0 } else { tail };
+    }
+
+    /// Samples of the passes (not the tail) rendered so far, and in all.
+    pub fn passes_progress(&self) -> (usize, usize) {
+        let body = self.len.saturating_mul(self.passes.max(1));
+        (self.done.min(body), body)
+    }
+
+    /// Where the next block starts, how much may follow before a wrap, and whether it is tail.
+    fn place(&self) -> (Samples, usize, bool) {
+        if self.passes == 0 {
+            return (self.start + self.done as i64, usize::MAX, false);
+        }
+        let body = self.len.saturating_mul(self.passes);
+        if self.done < body && self.len > 0 {
+            let w = self.done % self.len;
+            (self.start + w as i64, self.len - w, false)
+        } else {
+            (self.start + self.len as i64 + self.done.saturating_sub(body) as i64, usize::MAX, true)
+        }
     }
 
     /// Bar-locked and free-running tracks (tangents fork, see `free_run`; offline only the
@@ -115,11 +160,25 @@ impl RangeRender {
     /// returns it as `(channels, n)`: the next `n` samples of the range lead each channel (none
     /// while the mix's latency is still being skipped). `None` once the range is done.
     pub fn next_block(&mut self, s: &Session) -> Option<(&[Vec<f32>], usize)> {
+        let tail = self.passes > 0 && self.done >= self.total;
         if self.done >= self.total {
-            return None;
+            let quiet = (TAIL_QUIET_S * f64::from(self.eng.sample_rate)) as usize;
+            if !tail || self.tail_done >= self.tail_max || self.quiet >= quiet {
+                return None;
+            }
         }
-        let n = (self.total - self.done).min(self.eng.max_block());
-        self.render(s, self.start + self.done as i64, n);
+        let (pos, room, past) = self.place();
+        let left = if tail { self.tail_max - self.tail_done } else { self.total - self.done };
+        let n = left.min(room).min(self.eng.max_block());
+        if self.passes > 0 {
+            // Past the last pass the transport has stopped: no free clock, nothing runs free.
+            self.eng.free_clock = (!past).then(|| self.start + self.done as i64);
+            if past {
+                self.eng.free_run = None;
+                self.eng.clips_until = Some(self.start + self.len as i64);
+            }
+        }
+        self.render(s, pos, n);
         // Hosted plugins may only find their latency once they process, and apply it when they
         // are restarted. If one did on the first block, start over from a clean state, so that
         // block and the latency trimmed off it line up too. The head trim is the first block's:
@@ -151,6 +210,11 @@ impl RangeRender {
         }
         let skip = self.latency.saturating_sub(self.done).min(n);
         self.done += n;
+        if tail {
+            self.tail_done += n;
+            let loud = self.tmp.iter().any(|c| c.iter().take(n).any(|x| x.abs() > TAIL_FLOOR));
+            self.quiet = if loud { 0 } else { self.quiet + n };
+        }
         if skip > 0 && skip < n {
             for c in &mut self.tmp {
                 c.copy_within(skip..n, 0);
