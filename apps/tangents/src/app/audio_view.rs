@@ -83,25 +83,19 @@ impl Tangents {
         };
         let locked = self.studio.locked_loops().into_iter().find(|l| l.0 == t).map(|l| l.1);
         let keep = if locked.is_some() { Some(true) } else { self.keep_of(t).map(crate::model::settings::Keep::repeats) };
-        // While playing, where the one-shot that keeps on (or the long loop) sounds now: its own
-        // clock, folded into its region (as the engine plays it, see `soundcraft_mix::FreeRun`).
-        let sounding = keep.filter(|_| self.player.is_playing()).and_then(|repeat| {
+        // While playing, what the one-shot that keeps on (or the long loop) plays during this
+        // pass of the arrangement, on its own clock (as the engine plays it, see
+        // `soundcraft_mix::FreeRun`). Stopped: the first pass, drawn as laid out.
+        let pass = keep.filter(|_| self.player.is_playing()).and_then(|repeat| {
             let clip = s.track(t)?.clips().iter().find(|c| c.is_audio())?;
-            let (at, _) = match locked {
-                Some(anchor) => soundcraft_mix::locked_at(clip.start, clip.length, anchor, self.player.free_position(), 1),
-                None => soundcraft_mix::cycle_at(clip.start, clip.length, self.player.free_position(), 1, repeat),
+            let (_, end) = self.studio.loop_range();
+            let n = crate::model::audio::pass_of(self.player.free_position(), self.player.position(), end);
+            let free = match locked {
+                Some(anchor) => crate::model::audio::Free::Locked { anchor },
+                None => crate::model::audio::Free::Cycle { repeat },
             };
-            // A long loop's windows are drawn from its anchor (`Studio::loop_parts`): the same
-            // place in the first one that reaches into the arrangement.
-            at.map(|p| match locked {
-                Some(_) => {
-                    let first = self.studio.loop_parts(a).first().map_or(0, |w| w.0);
-                    let len = self.studio.ticks_at(clip.length);
-                    let x = first + self.studio.ticks_at(p - clip.start);
-                    if x < 0 { x + len } else { x }
-                }
-                None => self.studio.ticks_at(p),
-            })
+            let segs = crate::model::audio::pass_segments(free, clip.start, clip.length, end, n);
+            Some(segs.into_iter().map(|(a, b, own)| (self.studio.ticks_at(a), self.studio.ticks_at(b), self.studio.ticks_at(own))).collect())
         });
         // A loop is drawn as whole windows from its phase; its clips may start in its window.
         let parts = if a.layout.mode == Mode::Loop { self.studio.loop_parts(a) } else { a.clips.clone() };
@@ -126,7 +120,7 @@ impl Tangents {
             head: self.head(),
             collapsed: folded,
             keep,
-            sounding,
+            pass,
             caches: self.audio_caches.get(&t),
         };
         let w = self.view.block(self.studio.total_ticks()).width();

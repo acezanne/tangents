@@ -3,8 +3,11 @@
 //! a faint line where each begins); a one-shot draws its one region at its true length, dimmer
 //! past the arrangement's end, where it is cut. A one-shot that keeps playing across wraps fades
 //! out at the arrangement's edge under a small continuation mark instead (one chevron: once; two:
-//! it repeats, its repeats drawn dimmer after it), and while playing a thin tick shows which part
-//! of it sounds. Onsets are faint ticks. A file that is missing leaves only a dashed outline. A
+//! it repeats, its repeats drawn dimmer after it). While playing, such a one-shot (and a loop
+//! longer than the arrangement, bar-locked) shows instead what sounds during this pass of the
+//! arrangement: the stretch of its file heard at each place, the seam where it starts again,
+//! silence after its end; the lane is drawn again only when the pass changes. Onsets are faint
+//! ticks. A file that is missing leaves only a dashed outline. A
 //! one-shot can be dragged along time.
 //!
 //! The waveform comes from the engine's peak pyramid for the file (made when it is decoded), so
@@ -67,8 +70,9 @@ pub struct AudioLane<'a> {
     pub collapsed: bool,
     /// A one-shot keeping on across wraps: `Some(repeats at its end)`.
     pub keep: Option<bool>,
-    /// While it keeps playing: where in its region the sound is now (ticks on the timeline).
-    pub sounding: Option<i64>,
+    /// While it plays on across wraps (a keep-playing one-shot, a bar-locked loop): what sounds
+    /// during this pass, as (from, to, the clip's own tick at `from`) in ticks of the pass.
+    pub pass: Option<Vec<(i64, i64, i64)>>,
     /// Its own layers (none yet: drawn afresh, never another lane's).
     pub caches: Option<&'a Caches>,
 }
@@ -82,6 +86,20 @@ pub struct Pointer {
 }
 
 impl AudioLane<'_> {
+    /// What the waveform layer is drawn from: it is drawn again only when this changes (a new
+    /// pass, an edit, a zoom), never for the playhead alone.
+    fn key(&self, size: Size) -> u64 {
+        let mut h = DefaultHasher::new();
+        size.width.to_bits().hash(&mut h);
+        size.height.to_bits().hash(&mut h);
+        self.time.hash_into(&mut h);
+        (&self.clips, self.span, self.frames, self.looped, self.muted, self.collapsed, self.onsets.len(), self.keep).hash(&mut h);
+        (self.offset, self.locked, &self.pass).hash(&mut h);
+        self.audio.as_ref().map(|a| Arc::as_ptr(a) as usize).hash(&mut h);
+        [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(&mut h);
+        h.finish()
+    }
+
     /// Whether `x` is over the (one-shot's) region.
     fn on_region(&self, x: f32) -> bool {
         let vp = &self.time.vp;
@@ -98,6 +116,9 @@ impl AudioLane<'_> {
         let base = if self.muted { 0.45 } else { 1.0 };
         let keeps_on = f.with_clip(area, |f| {
             timeline::grid(f, &self.time, 0.0, h, size.width);
+            if let (Some(segs), Some(_)) = (&self.pass, &self.audio) {
+                return self.draw_pass(f, segs, (mid, half), base, end_x);
+            }
             let Some(&(first, _)) = self.clips.first() else { return false };
             let last = self.clips.last().map_or(first, |&(a, l)| a + l);
             // The region (or the loop's whole run): a faint wash and a hairline frame.
@@ -140,7 +161,7 @@ impl AudioLane<'_> {
                     (true, None) => End::Cut(end_x),
                     (true, Some(_)) => End::Fade(end_x),
                 };
-                self.draw_clip(f, (a, len), (mid, half * gain), strength, end);
+                self.draw_clip(f, a, (a, a + len), (mid, half * gain), strength, end);
             }
             on_past
         });
@@ -168,12 +189,36 @@ impl AudioLane<'_> {
         if peak <= 1e-4 { 1.0 } else { (0.92 / peak).min(4.0) }
     }
 
-    /// One clip's waveform from tick `a`, `len` long: a faint filled envelope and its thin
-    /// luminous edges, `strength` of full. Past `cut` (an x) it is drawn dimmer. Its parts are
-    /// drawn as separate paths (no nested clips: iced's nested clip regions misplace paths).
-    fn draw_clip(&self, f: &mut Frame, (a, len): (i64, i64), (mid, half): (f32, f32), strength: f32, end: End) {
+    /// This pass of a clip that plays on across wraps: each stretch that sounds (a wash, the
+    /// waveform heard there, a hairline at a seam where it starts again), fading into the
+    /// arrangement's edge when it goes on past it. Whether it does.
+    fn draw_pass(&self, f: &mut Frame, segs: &[(i64, i64, i64)], (mid, half): (f32, f32), base: f32, end_x: f32) -> bool {
         let vp = &self.time.vp;
-        let (x0, x1) = (vp.x_of(a).max(GUTTER), vp.x_of(a + len).min(f.width() + GUTTER));
+        let h = mid * 2.0;
+        let gain = self.gain();
+        let mut on = false;
+        for (i, &(from, to, own)) in segs.iter().enumerate() {
+            let (x0, x1) = (vp.x_of(from), vp.x_of(to));
+            let band = Rectangle { x: x0 + 0.5, y: 1.5, width: (x1 - x0 - 1.0).max(1.0), height: h - 3.0 };
+            f.fill(&Path::rounded_rectangle(band.position(), band.size(), 3.0.into()), fade(self.color, 0.05 * base));
+            if i > 0 && own == 0 {
+                timeline::hair_v(f, x0, 3.0, h - 3.0, fade(self.color, 0.35 * base));
+            }
+            let reaches = to >= self.time.total;
+            on |= reaches;
+            let end = if reaches { End::Fade(end_x) } else { End::Open };
+            self.draw_clip(f, from - own, (from, to), (mid, half * gain), base, end);
+        }
+        on
+    }
+
+    /// A clip's waveform between ticks `from` and `to`, the clip starting at tick `a`: a faint
+    /// filled envelope and its thin luminous edges, `strength` of full. Past `cut` (an x) it is
+    /// drawn dimmer. Its parts are drawn as separate paths (no nested clips: iced's nested clip
+    /// regions misplace paths).
+    fn draw_clip(&self, f: &mut Frame, a: i64, (from, to): (i64, i64), (mid, half): (f32, f32), strength: f32, end: End) {
+        let vp = &self.time.vp;
+        let (x0, x1) = (vp.x_of(from).max(GUTTER), vp.x_of(to).min(f.width() + GUTTER));
         // (Inside the body's clip the frame is the body: its right edge is at its width + the gutter.)
         match end {
             End::Cut(cx) if cx < x1 => {
@@ -305,15 +350,7 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
 
     fn draw(&self, _state: &Pointer, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
-        let mut h = DefaultHasher::new();
-        size.width.to_bits().hash(&mut h);
-        size.height.to_bits().hash(&mut h);
-        self.time.hash_into(&mut h);
-        (&self.clips, self.span, self.frames, self.looped, self.muted, self.collapsed, self.onsets.len(), self.keep).hash(&mut h);
-        (self.offset, self.locked).hash(&mut h);
-        self.audio.as_ref().map(|a| Arc::as_ptr(a) as usize).hash(&mut h);
-        [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(&mut h);
-        let key = h.finish();
+        let key = self.key(size);
         let wave = match self.caches {
             Some(c) => c.wave.draw(renderer, size, key, |f| self.draw_wave(f, size)),
             None => {
@@ -322,16 +359,9 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
                 f.into_geometry()
             }
         };
+        // The playhead moves over this pass's waveform: no other mark of what sounds is needed.
         let mut live = Frame::new(renderer, size);
         timeline::playhead(&mut live, &self.time, Head { marker: false, ..self.head }, (0.0, size.height), size.width);
-        if let Some(t) = self.sounding {
-            // Which part of the one-shot sounds now (it runs on its own clock across wraps).
-            let x = self.time.vp.x_of(t);
-            if x >= GUTTER && x <= timeline::right(size.width) {
-                let pad = if self.collapsed { 2.0 } else { 6.0 };
-                timeline::hair_v(&mut live, x, pad, size.height - pad, fade(self.color, 0.95));
-            }
-        }
         vec![wave, live.into_geometry()]
     }
 
@@ -375,4 +405,43 @@ fn continuation(f: &mut Frame, x: f32, mid: f32, repeat: bool, color: Color) {
 /// A lane's height.
 pub fn height(collapsed: bool) -> f32 {
     if collapsed { FOLDED_H } else { LANE_H }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::grid::Steps;
+    use crate::model::viewport::Viewport;
+
+    fn lane(pass: Option<Vec<(i64, i64, i64)>>, head: i64) -> AudioLane<'static> {
+        AudioLane {
+            audio: None,
+            frames: 48_000,
+            clips: vec![(0, 3840)],
+            span: 3840,
+            offset: 0,
+            looped: false,
+            locked: false,
+            onsets: &[],
+            color: theme::ACCENT,
+            muted: false,
+            time: Time { vp: Viewport::default(), steps: Steps::per_cycle(16), beat: 480, bar: 1920, total: 1920 },
+            head: Head { ticks: head, playing: true, marker: false },
+            collapsed: false,
+            keep: Some(true),
+            pass,
+            caches: None,
+        }
+    }
+
+    #[test]
+    fn the_waveform_is_drawn_again_when_the_pass_changes_only() {
+        let size = Size::new(800.0, LANE_H);
+        let first = Some(vec![(0, 1920, 0)]);
+        let second = Some(vec![(0, 1920, 1920)]);
+        assert_eq!(lane(first.clone(), 0).key(size), lane(first.clone(), 1500).key(size), "the playhead moving: the same layer");
+        assert_ne!(lane(first.clone(), 0).key(size), lane(second.clone(), 0).key(size), "the next pass: drawn again");
+        assert_eq!(lane(second.clone(), 10).key(size), lane(second, 900).key(size));
+        assert_ne!(lane(first, 0).key(size), lane(None, 0).key(size), "stopped: the first pass as laid out");
+    }
 }

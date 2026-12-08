@@ -198,8 +198,79 @@ pub fn onsets(channels: &[Vec<f32>], rate: u32) -> Vec<usize> {
     out
 }
 
+/// How a clip runs on the free clock across the arrangement's wraps (see `soundcraft_mix::FreeRun`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Free {
+    /// A one-shot that keeps playing: from its start on the clock, then again (`repeat`) or silent.
+    Cycle { repeat: bool },
+    /// A loop longer than the arrangement, bar-locked from `anchor` on the clock.
+    Locked { anchor: i64 },
+}
+
+/// Which pass of the arrangement (`pass_len` samples, looping from 0) plays now, from the free
+/// clock and the transport position: the clock where this pass began over a pass's length. The
+/// player starts its free clock at the position it plays from, so the pass beginnings fall on
+/// whole multiples (rounding takes up a reading of the two between blocks).
+pub fn pass_of(free: i64, pos: i64, pass_len: i64) -> i64 {
+    if pass_len <= 0 {
+        return 0;
+    }
+    ((free - pos) as f64 / pass_len as f64).round().max(0.0) as i64
+}
+
+/// What a free-running clip (`start`, `len` samples on the timeline) plays across pass `pass` of
+/// an arrangement `pass_len` long: (from, to, the clip's own sample at `from`) for each stretch
+/// where it sounds, positions in the pass; silent elsewhere. Pass 0 is the first pass as played
+/// from the start.
+pub fn pass_segments(free: Free, start: i64, len: i64, pass_len: i64, pass: i64) -> Vec<(i64, i64, i64)> {
+    let base = pass.saturating_mul(pass_len);
+    let mut out = Vec::new();
+    let mut p = 0;
+    while p < pass_len && out.len() < 4096 {
+        let room = usize::try_from(pass_len - p).unwrap_or(usize::MAX);
+        let (at, run) = match free {
+            Free::Cycle { repeat } => soundcraft_mix::cycle_at(start, len, base + p, room, repeat),
+            Free::Locked { anchor } => soundcraft_mix::locked_at(start, len, anchor, base + p, room),
+        };
+        let run = i64::try_from(run).unwrap_or(pass_len).max(1);
+        if let Some(s) = at {
+            out.push((p, p + run, s - start));
+        }
+        p += run;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_keep_playing_one_shot_shows_what_sounds_on_each_pass() {
+        use super::{Free, pass_of, pass_segments};
+        let once = Free::Cycle { repeat: false };
+        let again = Free::Cycle { repeat: true };
+        // A 250-long clip from 0 in a 100-long arrangement.
+        assert_eq!(pass_segments(once, 0, 250, 100, 0), vec![(0, 100, 0)]);
+        assert_eq!(pass_segments(once, 0, 250, 100, 1), vec![(0, 100, 100)]);
+        assert_eq!(pass_segments(once, 0, 250, 100, 2), vec![(0, 50, 200)], "then silent after its end");
+        assert_eq!(pass_segments(once, 0, 250, 100, 3), vec![]);
+        assert_eq!(pass_segments(again, 0, 250, 100, 2), vec![(0, 50, 200), (50, 100, 0)], "the seam where it starts again");
+        assert_eq!(pass_segments(again, 0, 250, 100, 3), vec![(0, 100, 50)]);
+        // Starting 30 in: silent before it on the first pass.
+        assert_eq!(pass_segments(once, 30, 250, 100, 0), vec![(30, 100, 0)]);
+        assert_eq!(pass_segments(once, 30, 250, 100, 1), vec![(0, 100, 70)]);
+        // Stretched (or pitched) to 80: its own length sets the cycle.
+        assert_eq!(pass_segments(again, 0, 80, 100, 0), vec![(0, 80, 0), (80, 100, 0)]);
+        assert_eq!(pass_segments(again, 0, 80, 100, 1), vec![(0, 60, 20), (60, 100, 0)]);
+        // A 4-bar loop locked at 0 in a 2-bar arrangement (a bar = 50): its bars 1-2, then 3-4.
+        let locked = Free::Locked { anchor: 0 };
+        assert_eq!(pass_segments(locked, 0, 200, 100, 0), vec![(0, 100, 0)]);
+        assert_eq!(pass_segments(locked, 0, 200, 100, 1), vec![(0, 100, 100)]);
+        assert_eq!(pass_segments(locked, 0, 200, 100, 2), vec![(0, 100, 0)]);
+        // The pass from the clocks, a block's skew between the two readings taken up.
+        assert_eq!((pass_of(0, 40, 100), pass_of(140, 40, 100), pass_of(243, 40, 100), pass_of(10, 0, 0)), (0, 1, 2, 0));
+    }
+
     use super::*;
 
     const BAR: f64 = 2.0; // 4/4 at 120 bpm
