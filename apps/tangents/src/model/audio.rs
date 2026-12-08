@@ -72,6 +72,42 @@ pub fn stretch_for(semitones: f32) -> f64 {
     2f64.powf(-f64::from(semitones.clamp(-PITCH_RANGE, PITCH_RANGE)) / 12.0)
 }
 
+/// A one-shot's time stretch on its fader: 25 % at the bottom, 800 % at the top, evenly by
+/// doublings (100 % at 0.4).
+pub fn stretch_travel(stretch: f64) -> f32 {
+    let (lo, hi) = soundcraft_mix::STRETCH_RANGE;
+    ((stretch.clamp(lo, hi) / lo).log2() / (hi / lo).log2()) as f32
+}
+
+/// The stretch at fader travel `n`, to a whole percent.
+pub fn stretch_at(n: f32) -> f64 {
+    let (lo, hi) = soundcraft_mix::STRETCH_RANGE;
+    (lo * (hi / lo).powf(f64::from(n.clamp(0.0, 1.0))) * 100.0).round() / 100.0
+}
+
+/// A one-shot's grain on its fader: 5 ms at the bottom, 120 ms at the top, by ratio.
+pub fn grain_travel(ms: f64) -> f32 {
+    let (lo, hi) = (soundcraft_mix::GRAIN_RANGE.0 * 1000.0, soundcraft_mix::GRAIN_RANGE.1 * 1000.0);
+    ((ms.clamp(lo, hi) / lo).ln() / (hi / lo).ln()) as f32
+}
+
+/// The grain (milliseconds) at fader travel `n`, to a tenth under 10 ms, else whole.
+pub fn grain_at(n: f32) -> f64 {
+    let (lo, hi) = (soundcraft_mix::GRAIN_RANGE.0 * 1000.0, soundcraft_mix::GRAIN_RANGE.1 * 1000.0);
+    let ms = lo * (hi / lo).powf(f64::from(n.clamp(0.0, 1.0)));
+    if ms < 10.0 { (ms * 10.0).round() / 10.0 } else { ms.round() }
+}
+
+/// "250 %".
+pub fn stretch_text(stretch: f64) -> String {
+    format!("{:.0} %", stretch * 100.0)
+}
+
+/// "28 ms", "6.5 ms".
+pub fn grain_text(ms: f64) -> String {
+    if ms < 10.0 { format!("{ms:.1} ms") } else { format!("{ms:.0} ms") }
+}
+
 /// The pitch shift (semitones) of a vari-speed `stretch`, to a hundredth.
 pub fn semitones_of(stretch: f64) -> f32 {
     if !stretch.is_finite() || stretch <= 0.0 {
@@ -167,6 +203,15 @@ mod tests {
     use super::*;
 
     const BAR: f64 = 2.0; // 4/4 at 120 bpm
+
+    #[test]
+    fn the_stretch_and_grain_faders_span_their_ranges() {
+        assert_eq!((stretch_at(0.0), stretch_at(0.4), stretch_at(1.0)), (0.25, 1.0, 8.0));
+        assert!((stretch_travel(1.0) - 0.4).abs() < 1e-6 && stretch_travel(2.0) > 0.59 && stretch_travel(99.0) == 1.0);
+        assert_eq!((grain_at(0.0), grain_at(1.0)), (5.0, 120.0));
+        assert_eq!(grain_at(grain_travel(28.0)), 28.0);
+        assert_eq!((stretch_text(2.5), grain_text(28.0), grain_text(6.54)), ("250 %".to_string(), "28 ms".to_string(), "6.5 ms".to_string()));
+    }
 
     #[test]
     fn a_file_near_whole_bars_is_a_loop_and_others_are_one_shots() {

@@ -206,6 +206,8 @@ pub struct Tangents {
     knob: Option<KnobTurn>,
     /// A mixer fader, pan or panel parameter being moved: its undo key and value (travel, or pan).
     fader: Option<(String, f32)>,
+    /// A one-shot's stretch or grain fader being moved: its undo key, canvas mark and travel.
+    stretching: Option<(String, u64, f32)>,
     /// The xy pad being dragged: its gesture's key and where the puck is (the sends' travel).
     xy: Option<(String, (f32, f32))>,
     /// The meters in the mixer's faders.
@@ -334,6 +336,8 @@ impl Tangents {
         // The one-shots that keep playing: one shared set too (see `apply_free_run`).
         let free_run = std::sync::Arc::new(soundcraft_mix::FreeRun::default());
         player.set_free_run(std::sync::Arc::clone(&free_run));
+        // The one-shots that time-stretch: the studio's table (see `Studio::set_grains`).
+        player.set_grains(studio.grains_arc());
         let audition = Audition::new(&player);
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
         let hosted = studio.hosted_instruments();
@@ -361,6 +365,7 @@ impl Tangents {
             paint: None,
             knob: None,
             fader: None,
+            stretching: None,
             xy: None,
             meters: mixer::Meters::default(),
             lane_drag: None,
@@ -507,6 +512,8 @@ impl Tangents {
         self.last_rev = self.studio.engine.revision;
         self.studio.refresh_active();
         self.adopt_canvas_mark();
+        // An undo may bring other stretches back, and a mode change makes a one-shot of a loop.
+        settings::apply_grains(&mut self.studio, &self.projects.meta.tracks);
         self.canvas.rendered = self.studio.rendered();
         self.ghosts = self.studio.ghosts();
         self.notes = self.studio.notes();

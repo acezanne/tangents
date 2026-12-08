@@ -4,12 +4,14 @@
 use super::audio::AudioMsg;
 use super::settings::Ov;
 use super::{Message, Tangents};
-use crate::model::settings::Keep;
+use crate::model::settings::{GRAIN_MS, Keep};
 use crate::audio_tracks::AudioTrack;
 use crate::model::audio::{self, Mode};
 use crate::ui::audio_header::Header;
 use crate::ui::audio_lane::{self, AudioLane};
+use crate::ui::fader::{self, Fader};
 use crate::ui::icons::{Icon, icon};
+use crate::ui::knob::KnobInput;
 use crate::ui::menu::caption;
 use crate::ui::theme::{self, TEXT_SM};
 use iced::widget::{Column, Row, button, canvas, column, container, row, space, text};
@@ -27,9 +29,10 @@ impl Tangents {
             Mode::Loop => format!("loop · {}", audio::bars_text(a.layout.bars)),
             Mode::OneShot => {
                 let rate = f64::from(self.studio.engine.session().sample_rate.hz().max(1));
-                let secs = a.frames as f64 * audio::stretch_for(a.layout.semitones) / rate;
+                let secs = a.frames as f64 * a.layout.stretch.unwrap_or_else(|| audio::stretch_for(a.layout.semitones)) / rate;
                 let pitch = if a.layout.semitones.abs() < 0.05 { String::new() } else { format!(" · {}", audio::pitch_text(a.layout.semitones)) };
-                format!("one-shot · {secs:.1} s{pitch}")
+                let stretch = a.layout.stretch.map_or_else(String::new, |s| format!(" · {}", audio::stretch_text(s)));
+                format!("one-shot · {secs:.1} s{pitch}{stretch}")
             }
         }
     }
@@ -154,6 +157,7 @@ impl Tangents {
                     r = r.push(button(text("reset").size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(msg(AudioMsg::PitchReset(id))));
                 }
                 body = body.push(r);
+                body = body.push(self.time_faders(t));
                 let keep = self.keep_of(t);
                 let toggle = |label: &'static str, on: bool, m: Option<Message>| {
                     let live = m.is_some();
@@ -173,7 +177,11 @@ impl Tangents {
                 ]
                 .spacing(4);
                 body = body.push(row![label("loop wraps"), toggles].spacing(8).align_y(Alignment::Center));
+                if self.settings_of(t).stretch.is_some() {
+                    body = body.push(note("stretched in grains, the 90s sampler way: pitch leaves its length alone. long stretches stutter and buzz at the grain rate. double-click stretch for plain speed again."));
+                }
                 body = body.push(note(match keep {
+                    None if self.settings_of(t).stretch.is_some() => "plays once, off the grid, starting again with every loop. drag it along time; alt places it freely.",
                     None => "plays once at its own speed, off the grid, starting again with every loop. pitch changes its speed too: higher is shorter. drag it along time; alt places it freely.",
                     Some(Keep::Repeat) => "keeps playing through the loop on its own clock, and starts again at its own end. stop and play to start it over.",
                     Some(Keep::Once) => "keeps playing through the loop on its own clock, once; then silent until playback starts again.",
@@ -181,6 +189,29 @@ impl Tangents {
             }
         }
         container(column![caption("playback"), body].spacing(theme::ITEM_GAP)).padding(theme::CARD_PAD).width(Length::Fill).style(theme::card).into()
+    }
+
+    /// A one-shot's time stretch: its length (25 to 800 %; off: vari-speed) and grain (5 to
+    /// 120 ms), as two faders.
+    fn time_faders(&self, t: TrackId) -> Element<'_, Message> {
+        let s = self.settings_of(t);
+        let on = s.stretch.is_some();
+        let color = self.audio_color(t);
+        let mut stretch = Fader::new(audio::stretch_travel(s.stretch.unwrap_or(1.0)), s.stretch.map_or_else(|| "off".into(), audio::stretch_text));
+        stretch.origin = audio::stretch_travel(1.0);
+        stretch.label = Some("stretch".into());
+        stretch.dim = !on;
+        let ms = s.grain.unwrap_or(GRAIN_MS);
+        let mut grain = Fader::new(audio::grain_travel(ms), audio::grain_text(ms));
+        grain.label = Some("grain".into());
+        grain.dim = !on;
+        let mut faders = Row::new().spacing(6);
+        for (mut f, m) in [(stretch, AudioMsg::Stretch as fn(u64, KnobInput) -> AudioMsg), (grain, AudioMsg::Grain)] {
+            (f.color, f.width, f.height) = (color, 52.0, 90.0);
+            let id = t.0;
+            faders = faders.push(fader::view(f, move |i| msg(m(id, i))));
+        }
+        row![label("time"), faders].spacing(8).align_y(Alignment::Start).into()
     }
 
     /// While a file is over the window: a thin luminous frame and a quiet line.

@@ -1,5 +1,5 @@
 use super::automation::{Level, apply_gain, transport_at, volume_level};
-use super::clips::{ClipFx, clip_fx_params, render_clip, render_clip_at};
+use super::clips::{ClipFx, clip_fx_params, render_clip_at};
 use super::instances::{INSTRUMENT_SLOT, PluginFailures, PreparedInstance, create_instance_for, is_third_party};
 use super::instrument_automation::{INSTRUMENT_LANE_SLOT, apply_unmapped};
 use super::live_midi::{LiveMidi, LiveNotes, MidiPorts, midi_thru};
@@ -261,6 +261,8 @@ pub(crate) struct LiveInput<'a> {
     /// Free-running audio tracks and their clock (tangents fork, see `free_run`).
     pub(crate) free_run: Option<&'a super::FreeRun>,
     pub(crate) free_clock: Option<Samples>,
+    /// Time-stretched audio tracks (tangents fork, see `grains`).
+    pub(crate) grains: Option<&'a super::Grains>,
 }
 
 /// The block being rendered: where it starts, its length, and whether any track is soloed.
@@ -299,12 +301,12 @@ fn monitor_input(t: &Track, strip: &mut Strip, live: &LiveInput<'_>, frames: usi
 
 /// A free-running clip's block (tangents fork, see `free_run`): from clock time `clock` on, in
 /// the parts where it plays without a jump, each as the transport there would hear it.
-fn render_free_clip(s: &Session, clip: &soundcraft_model::Clip, clock: Samples, repeat: bool, frames: usize, buf: &mut [Vec<f32>]) {
+fn render_free_clip(s: &Session, clip: &soundcraft_model::Clip, (clock, repeat): (Samples, bool), frames: usize, buf: &mut [Vec<f32>], grain: Option<super::GrainSet>) {
     let mut done = 0;
     while done < frames {
         let (at, run) = super::cycle_at(clip.start, clip.length, clock.saturating_add(done as i64), frames - done, repeat);
         if let Some(p) = at {
-            render_clip_at(s, clip, p, run, buf, done);
+            render_clip_at(s, clip, p, run, buf, done, grain);
         }
         done += run;
     }
@@ -316,13 +318,14 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
     let Block { pos, frames, .. } = blk;
     let block = Range { start: pos, end: pos.saturating_add(frames as i64) };
     let free = live.free_clock.zip(live.free_run.and_then(|f| f.mode(t.id)));
+    let grain = live.grains.and_then(|g| g.get(t.id));
     for clip in t.clips() {
         if clip.muted || !clip.is_audio() || (free.is_none() && !clip.range().overlaps(&block)) {
             continue;
         }
-        let render = |buf: &mut [Vec<f32>], scratch: &mut [f32]| match free {
-            Some((clock, repeat)) => render_free_clip(s, clip, clock, repeat, frames, buf),
-            None => render_clip(s, clip, pos, frames, buf, scratch),
+        let render = |buf: &mut [Vec<f32>], _scratch: &mut [f32]| match free {
+            Some(clock) => render_free_clip(s, clip, clock, frames, buf, grain),
+            None => render_clip_at(s, clip, pos, frames, buf, 0, grain),
         };
         match clip_fx_params(s, clip.id.0) {
             None => render(&mut strip.buf, &mut strip.scratch),

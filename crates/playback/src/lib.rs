@@ -141,6 +141,8 @@ enum Cmd {
     Swing(Arc<soundcraft_mix::Swing>),
     /// Audio tracks running free of loop wraps (tangents fork, see `soundcraft_mix::FreeRun`).
     FreeRun(Arc<soundcraft_mix::FreeRun>),
+    /// Time-stretched audio tracks (tangents fork, see `soundcraft_mix::Grains`).
+    Grains(Arc<soundcraft_mix::Grains>),
     /// Recording on or off. Switching it off carries the number of the pass that ends
     /// (`MidiFeed::end_pass`; 0: nobody waits for it), which the callback acknowledges.
     Recording(bool, u64),
@@ -555,6 +557,12 @@ impl Player {
     /// [`Player::set_note_mutes`]: change it in place and the next block follows.
     pub fn set_free_run(&self, free: Arc<soundcraft_mix::FreeRun>) {
         let _ = self.tx.send(Cmd::FreeRun(free));
+    }
+
+    /// tangents fork: audio tracks time-stretched the 90s sampler way (see
+    /// `soundcraft_mix::Grains`). Shared like [`Player::set_note_mutes`].
+    pub fn set_grains(&self, grains: Arc<soundcraft_mix::Grains>) {
+        let _ = self.tx.send(Cmd::Grains(grains));
     }
 
     /// tangents fork: the main output's latest samples (see [`scope::Scope`]), at the session's

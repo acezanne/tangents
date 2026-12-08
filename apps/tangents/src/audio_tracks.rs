@@ -46,11 +46,14 @@ pub struct Layout {
     pub bars: f64,
     /// A one-shot's pitch shift (vari-speed), in semitones.
     pub semitones: f32,
+    /// A one-shot's time stretch (its length over the file's; see `Studio::set_grains`): its
+    /// length no longer follows its pitch. None: vari-speed.
+    pub stretch: Option<f64>,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { mode: Mode::OneShot, start: 0.0, bars: 1.0, semitones: 0.0 }
+        Layout { mode: Mode::OneShot, start: 0.0, bars: 1.0, semitones: 0.0, stretch: None }
     }
 }
 
@@ -91,6 +94,8 @@ impl Studio {
                 (a, self.ticks_at(c.start.saturating_add(c.length)) - a)
             })
             .collect();
+        // Kept for a loop too, so it stretches again as a one-shot.
+        let stretch = self.grain_of(t).map(|g| g.stretch);
         let layout = match clips.first() {
             None => Layout::default(),
             Some(first) => {
@@ -98,9 +103,9 @@ impl Studio {
                 if first.loop_id.is_some() {
                     // The first tile is whole (only the last is cut at the end).
                     let bars = tidy(self.loop_bars_from(first.stretch, frames).unwrap_or(ticks[0].1 as f64 / tpb));
-                    Layout { mode: Mode::Loop, start, bars, semitones: 0.0 }
+                    Layout { mode: Mode::Loop, start, bars, semitones: 0.0, stretch }
                 } else {
-                    Layout { mode: Mode::OneShot, start, bars: 1.0, semitones: audio::semitones_of(first.stretch) }
+                    Layout { mode: Mode::OneShot, start, bars: 1.0, semitones: audio::semitones_of(first.stretch), stretch }
                 }
             }
         };
@@ -158,7 +163,8 @@ impl Studio {
             }
             Mode::OneShot => {
                 let stretch = audio::stretch_for(layout.semitones);
-                let length = ((frames as f64 * stretch).round() as i64).max(1);
+                // Time-stretched, its pitch leaves its length alone.
+                let length = ((frames as f64 * layout.stretch.unwrap_or(stretch)).round() as i64).max(1);
                 vec![json!({"source": source.0, "start": self.samples_at(start), "length": length, "stretch": stretch})]
             }
         };
@@ -377,7 +383,7 @@ pub mod tests {
         assert_eq!((a.layout.mode, a.layout.bars), (Mode::Loop, 2.0), "5 s at 90 bpm is 1.875 bars: the nearest, 2");
         s.action("mode", |s, k| s.set_audio_mode(k, t, Mode::OneShot)).unwrap();
         // A loop has no pitch of its own (it is fitted to the tempo): back as a one-shot, none.
-        assert_eq!(s.audio_track(t).unwrap().layout, Layout { mode: Mode::OneShot, start: 2.0, bars: 1.0, semitones: 0.0 });
+        assert_eq!(s.audio_track(t).unwrap().layout, Layout { mode: Mode::OneShot, start: 2.0, bars: 1.0, semitones: 0.0, stretch: None });
     }
 
     #[test]

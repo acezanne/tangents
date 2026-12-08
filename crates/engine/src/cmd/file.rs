@@ -104,7 +104,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 crate::io::import_video_bytes(e, &path, bytes, at)
             }
         ),
-        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, source?: main|bus name, normalize?: false, dither?: true, fold_down?: stereo, swing?: 0..1, swing_tracks?: {track id: 0..1}}", always, bounce),
+        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, source?: main|bus name, normalize?: false, dither?: true, fold_down?: stereo, swing?: 0..1, swing_tracks?: {track id: 0..1}, grains?: {track id: [stretch 0.25..8, grain seconds]}}", always, bounce),
         cmd!(noundo "file.bounce_stems", "Bounce Stems...", [], None, "{dir, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, dither?: true, fold_down?: stereo}", has_tracks, |e, p| {
             let dir = str_param(p, "dir").ok_or_else(|| bad("file.bounce_stems", "`dir` required"))?.to_string();
             let r = range_param(e, "file.bounce_stems", p)?;
@@ -356,7 +356,16 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .flatten()
         .filter_map(|(k, v)| Some((soundcraft_model::TrackId(k.parse().ok()?), v.as_f64()?)))
         .collect();
-    crate::io::Bounce::new(e.session_arc(), std::path::Path::new(&path), r, &opts, bus, normalize, fold).map(|b| b.with_swings(swing, &tracks))
+    // tangents fork: audio tracks time-stretched as they are in playback (`soundcraft_mix::Grains`):
+    // {"track id": [stretch, grain seconds]}.
+    let grains: Vec<(soundcraft_model::TrackId, f64, f64)> = p
+        .get("grains")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((soundcraft_model::TrackId(k.parse().ok()?), v.get(0)?.as_f64()?, v.get(1)?.as_f64()?)))
+        .collect();
+    crate::io::Bounce::new(e.session_arc(), std::path::Path::new(&path), r, &opts, bus, normalize, fold).map(|b| b.with_swings(swing, &tracks).with_grains(&grains))
 }
 
 /// Write the score of the chosen MIDI tracks as MusicXML (or SVG when `svg`).

@@ -7,7 +7,10 @@ use super::{Message, Tangents};
 use crate::audio_tracks::{AudioTrack, Layout};
 use crate::model::audio::{self, Mode};
 use crate::model::mix::Channel;
+use crate::model::settings::GRAIN_MS;
 use crate::ui::audio_lane::AudioInput;
+use crate::ui::fader;
+use crate::ui::knob::KnobInput;
 use iced::{Point, Task};
 use soundcraft_engine::io::DecodedImport;
 use soundcraft_engine::model::{SourceId, TrackId};
@@ -59,6 +62,16 @@ pub enum AudioMsg {
     /// A one-shot's pitch: a step (semitones), or back to none.
     Pitch(u64, f32),
     PitchReset(u64),
+    /// A one-shot's time stretch and grain faders (see `crate::model::audio::stretch_travel`).
+    Stretch(u64, KnobInput),
+    Grain(u64, KnobInput),
+}
+
+/// Which of a one-shot's time-stretch faders.
+#[derive(Clone, Copy, PartialEq)]
+enum TimeFader {
+    Stretch,
+    Grain,
 }
 
 /// A one-shot being dragged: its gesture, track, and where it was grabbed (ticks from its start).
@@ -119,8 +132,94 @@ impl Tangents {
                 self.change_audio("audio-pitch", t, |l| l.semitones = (l.semitones + d).round().clamp(-audio::PITCH_RANGE, audio::PITCH_RANGE));
             }
             AudioMsg::PitchReset(t) => self.change_audio("audio-pitch", t, |l| l.semitones = 0.0),
+            AudioMsg::Stretch(t, input) => self.time_input(TrackId(t), TimeFader::Stretch, input),
+            AudioMsg::Grain(t, input) => self.time_input(TrackId(t), TimeFader::Grain, input),
         }
         Task::none()
+    }
+
+    /// Fader travel of a one-shot's stretch (100 % while it has none) or grain.
+    fn time_travel(&self, t: TrackId, which: TimeFader) -> f32 {
+        let s = self.settings_of(t);
+        match which {
+            TimeFader::Stretch => audio::stretch_travel(s.stretch.unwrap_or(1.0)),
+            TimeFader::Grain => audio::grain_travel(s.grain.unwrap_or(GRAIN_MS)),
+        }
+    }
+
+    /// A drag of a stretch or grain fader is one undo step; a double-click turns the stretch off
+    /// (the pitch is vari-speed again) or the grain back to its default.
+    fn time_input(&mut self, t: TrackId, which: TimeFader, input: KnobInput) {
+        let set = |which: TimeFader, n: Option<f32>| match which {
+            TimeFader::Stretch => (Some(n.map(audio::stretch_at)), None),
+            TimeFader::Grain => (None, Some(n.map(audio::grain_at))),
+        };
+        match input {
+            KnobInput::Begin => {
+                self.end_stretching();
+                let key = self.studio.gesture("stretch");
+                let mark = self.new_mark();
+                self.stretching = Some((key, mark, self.time_travel(t, which)));
+            }
+            KnobInput::Drag { dy, fine } => {
+                let Some((key, mark, n)) = &mut self.stretching else { return };
+                *n = fader::dragged(*n, dy, fine);
+                let (key, mark, n) = (key.clone(), *mark, *n);
+                let (s, g) = set(which, Some(n));
+                let r = self.set_time(&key, mark, t, s, g);
+                self.report(r);
+            }
+            KnobInput::End | KnobInput::Lane => self.end_stretching(),
+            KnobInput::Reset => {
+                self.end_stretching();
+                let (s, g) = set(which, None);
+                self.time_step(t, s, g);
+            }
+            KnobInput::Step { dir, fine } => {
+                let n = (self.time_travel(t, which) + f32::from(dir) / if fine { 400.0 } else { 40.0 }).clamp(0.0, 1.0);
+                let (s, g) = set(which, Some(n));
+                self.time_step(t, s, g);
+            }
+        }
+    }
+
+    fn end_stretching(&mut self) {
+        if self.stretching.take().is_some() {
+            self.studio.end_gesture();
+        }
+    }
+
+    /// One change of a one-shot's stretch or grain, as an undo step of its own.
+    fn time_step(&mut self, t: TrackId, stretch: Option<Option<f64>>, grain: Option<Option<f64>>) {
+        let key = self.studio.gesture("stretch");
+        let mark = self.new_mark();
+        let r = self.set_time(&key, mark, t, stretch, grain);
+        self.studio.end_gesture();
+        self.report(r);
+    }
+
+    /// Within gesture `key`: sets one-shot `t`'s stretch and/or grain (`Some(None)`: off /
+    /// default), keeps the settings under canvas mark `mark` (one undo step with the clip's new
+    /// length), and lays the clip out again: as long as the stretch says.
+    pub(super) fn set_time(&mut self, key: &str, mark: u64, t: TrackId, stretch: Option<Option<f64>>, grain: Option<Option<f64>>) -> crate::studio::Res<()> {
+        let old = self.settings_of(t);
+        let mut s = old.clone();
+        if let Some(v) = stretch {
+            s.stretch = v.map(|v| v.clamp(soundcraft_mix::STRETCH_RANGE.0, soundcraft_mix::STRETCH_RANGE.1));
+        }
+        if let Some(v) = grain {
+            s.grain = v.map(|v| v.clamp(soundcraft_mix::GRAIN_RANGE.0 * 1000.0, soundcraft_mix::GRAIN_RANGE.1 * 1000.0));
+        }
+        if s == old {
+            return Ok(());
+        }
+        let mut all = self.projects.meta.tracks.clone();
+        crate::model::settings::put(&mut all, t.0, s);
+        self.projects.set_tracks(all);
+        super::settings::apply_grains(&mut self.studio, &self.projects.meta.tracks);
+        self.mark_settings(key, mark)?;
+        let layout = self.studio.audio_track(t).ok_or("no such audio track")?.layout;
+        self.studio.lay_out(key, t, layout)
     }
 
     fn change_audio(&mut self, what: &str, t: u64, f: impl FnOnce(&mut Layout)) {
@@ -366,10 +465,79 @@ mod tests {
     }
 
     #[test]
+    fn a_one_shots_stretch_and_grain_are_undo_steps_set_its_length_reach_the_player_and_reopen() {
+        use crate::app::projects::Projects;
+        use crate::model::project::Store;
+        let root = std::env::temp_dir().join(format!("tangents-stretch-{}", crate::model::project::new_id()));
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let mut a = Tangents::with(studio, projects);
+        let t = add(&mut a, 7.3);
+        let clip_len = |a: &Tangents| a.studio.engine.session().track(t).and_then(|x| x.clips().first().map(|c| (c.length, c.stretch))).unwrap();
+        let frames = a.audio_of(t).unwrap().frames;
+        assert_eq!((clip_len(&a).0, a.studio.grains_arc().get(t)), (frames, None), "off: plain speed");
+        // A drag up: one undo step, the clip as long as the stretch says.
+        let drag = |a: &mut Tangents, m: fn(u64, KnobInput) -> AudioMsg, dy: f32| {
+            for i in [KnobInput::Begin, KnobInput::Drag { dy: dy / 2.0, fine: false }, KnobInput::Drag { dy: dy / 2.0, fine: false }, KnobInput::End] {
+                let _ = a.update(Message::Audio(m(t.0, i)));
+            }
+        };
+        drag(&mut a, AudioMsg::Stretch, -40.0);
+        let want = audio::stretch_at(0.4 + 40.0 / fader::DRAG_RANGE_PX);
+        assert!(want > 2.0 && want < 3.0, "{want}");
+        assert_eq!(a.settings_of(t).stretch, Some(want));
+        assert_eq!(clip_len(&a).0, (frames as f64 * want).round() as i64, "as long as stretched");
+        let g = a.studio.grains_arc().get(t).unwrap();
+        assert!((g.stretch - want).abs() < 1e-6 && (g.grain - 0.028).abs() < 1e-6, "the player stretches it: {g:?}");
+        // The lane spans the stretched length.
+        let span = a.audio_of(t).unwrap().clips[0].1;
+        assert_eq!(span, a.studio.ticks_at(clip_len(&a).0));
+        // Pitch leaves the length alone now (each grain is resampled).
+        let _ = a.audio(AudioMsg::Pitch(t.0, 12.0));
+        a.sync();
+        assert_eq!(clip_len(&a), ((frames as f64 * want).round() as i64, 0.5));
+        let _ = a.update(Message::Undo);
+        // The grain: its own undo step; it changes no length.
+        drag(&mut a, AudioMsg::Grain, 60.0);
+        let ms = a.settings_of(t).grain.unwrap();
+        assert!(ms < 28.0 && (a.studio.grains_arc().get(t).unwrap().grain - ms / 1000.0).abs() < 1e-6, "{ms}");
+        let _ = a.update(Message::Undo);
+        assert_eq!((a.settings_of(t).grain, a.settings_of(t).stretch), (None, Some(want)), "undo: the grain");
+        let _ = a.update(Message::Undo);
+        assert_eq!((a.settings_of(t).stretch, clip_len(&a).0, a.studio.grains_arc().get(t)), (None, frames, None), "undo: the stretch");
+        let _ = a.update(Message::Redo);
+        assert_eq!((a.settings_of(t).stretch, clip_len(&a).0), (Some(want), (frames as f64 * want).round() as i64), "redo");
+        assert!(a.studio.grains_arc().get(t).is_some());
+        // A loop does not stretch; a one-shot again does.
+        let _ = a.audio(AudioMsg::SetMode(t.0, Mode::Loop));
+        a.sync();
+        assert_eq!(a.studio.grains_arc().get(t), None);
+        let _ = a.audio(AudioMsg::SetMode(t.0, Mode::OneShot));
+        a.sync();
+        assert_eq!(clip_len(&a).0, (frames as f64 * want).round() as i64);
+        assert!(a.studio.grains_arc().get(t).is_some());
+        // Double-click: plain speed again (an undo step).
+        let _ = a.update(Message::Audio(AudioMsg::Stretch(t.0, KnobInput::Reset)));
+        assert_eq!((a.settings_of(t).stretch, clip_len(&a).0, a.studio.grains_arc().get(t)), (None, frames, None));
+        let _ = a.update(Message::Undo);
+        // Saved in the tangents file: it opens stretched.
+        a.projects.save(&mut a.studio).unwrap();
+        let (again, p2, _) = Projects::boot(Some(Store::new(root.clone())));
+        assert_eq!(crate::model::settings::of(&p2.meta.tracks, t.0).stretch, Some(want));
+        assert!(again.grain_of(t).is_some() && again.grains_arc().get(t).is_some(), "reopened, it stretches");
+        let b = Tangents::with(again, p2);
+        assert_eq!(b.audio_of(t).unwrap().layout.stretch, Some(want));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_tangents_file_without_keep_opens_and_keep_round_trips() {
         use crate::model::settings::{Keep, TrackSettings};
         let old: TrackSettings = serde_json::from_str(r#"{"grid":"1/16"}"#).unwrap();
-        assert_eq!(old.keep, None);
+        assert_eq!((old.keep, old.stretch, old.grain), (None, None, None));
+        let s = TrackSettings { stretch: Some(2.5), grain: Some(12.0), ..TrackSettings::default() };
+        let text = serde_json::to_string(&s).unwrap();
+        assert_eq!(text, r#"{"stretch":2.5,"grain":12.0}"#);
+        assert_eq!(serde_json::from_str::<TrackSettings>(&text).unwrap(), s);
         let s = TrackSettings { keep: Some(Keep::Once), ..TrackSettings::default() };
         let text = serde_json::to_string(&s).unwrap();
         assert_eq!(text, r#"{"keep":"once"}"#);

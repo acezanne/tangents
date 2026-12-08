@@ -323,6 +323,14 @@ impl Tangents {
         self.report(r);
     }
 
+    /// Within gesture `key`: keeps the track settings now under `mark` (the shapes unchanged, so
+    /// nothing renders again), so an undo brings back the ones before.
+    pub(super) fn mark_settings(&mut self, key: &str, mark: u64) -> Res<()> {
+        self.canvas.history.insert(mark, Snapshot { shapes: self.canvas.shapes.clone(), grid: self.view.grid, tracks: self.projects.meta.tracks.clone() });
+        self.canvas.mark = mark;
+        self.studio.set_canvas_mark(key, mark)
+    }
+
     pub(super) fn new_mark(&mut self) -> u64 {
         self.canvas.next_mark += 1;
         self.canvas.next_mark

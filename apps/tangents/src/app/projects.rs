@@ -69,6 +69,7 @@ impl Projects {
         studio.set_active(meta.active);
         studio.set_swing(meta.swing as f32);
         super::settings::apply_swings(&mut studio, &meta.tracks);
+        super::settings::apply_grains(&mut studio, &meta.tracks);
         let want = super::canvas::render_for(&studio, &meta.shapes, meta.grid(), &meta.tracks);
         if want != studio.rendered() {
             studio.action("repair", |s, k| s.replace_rendered(k, &want))?;

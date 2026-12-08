@@ -126,12 +126,22 @@ impl ClipFx {
 }
 
 pub(crate) fn render_clip(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], _scratch: &mut [f32]) {
-    render_clip_at(s, clip, pos, frames, buf, 0);
+    render_clip_at(s, clip, pos, frames, buf, 0, None);
+}
+
+/// Source sample at fractional position `f` (linear interpolation; silence outside the source).
+fn sample_at(src: &[f32], f: f64) -> f32 {
+    let x0 = f.floor();
+    let fr = (f - x0) as f32;
+    let a = if x0 >= 0.0 { src.get(x0 as usize).copied().unwrap_or(0.0) } else { 0.0 };
+    let b = if x0 + 1.0 >= 0.0 { src.get((x0 + 1.0) as usize).copied().unwrap_or(0.0) } else { 0.0 };
+    a + (b - a) * fr
 }
 
 /// [`render_clip`] into `buf` from index `at` on (tangents fork: a free-running clip's block is
-/// rendered in parts, see `free_run`).
-pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], at: usize) {
+/// rendered in parts, see `free_run`), time-stretched by `grain` if given (see `grains`; the
+/// clip's vari-speed is then its pitch only).
+pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], at: usize, grain: Option<super::GrainSet>) {
     let ClipContent::Audio { source, offset } = clip.content else { return };
     let block = Range { start: pos, end: pos.saturating_add(frames as i64) };
     let Some(isect) = clip.range().intersect(&block) else { return };
@@ -141,6 +151,7 @@ pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usi
         return;
     }
     let stretch = if clip.stretch.is_finite() && clip.stretch > 0.0 { clip.stretch } else { 1.0 };
+    let cycle = grain.map(|g| super::grains::Cycle::new(g, s.sample_rate.as_f64(), stretch));
     let i0 = usize::try_from(isect.start - pos).unwrap_or(0);
     let i1 = usize::try_from(isect.end - pos).unwrap_or(0).min(frames);
     // Gain is evaluated every 32 samples and interpolated (fades and envelopes stay smooth).
@@ -159,15 +170,17 @@ pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usi
             let n = (seg_end - i).saturating_sub(1).max(1) as f32;
             for k in i..seg_end {
                 let rel = pos.saturating_add(k as i64).saturating_sub(clip.start);
-                let v = if (stretch - 1.0).abs() < 1e-9 {
+                let v = if let Some(c) = &cycle {
+                    let (now, prev) = c.read(rel);
+                    let v = sample_at(src, offset as f64 + now);
+                    match prev {
+                        Some((p, w)) => v * (1.0 - w) + sample_at(src, offset as f64 + p) * w,
+                        None => v,
+                    }
+                } else if (stretch - 1.0).abs() < 1e-9 {
                     usize::try_from(offset.saturating_add(rel)).ok().and_then(|x| src.get(x)).copied().unwrap_or(0.0)
                 } else {
-                    let f = offset as f64 + rel as f64 / stretch;
-                    let x0 = f.floor();
-                    let fr = (f - x0) as f32;
-                    let a = if x0 >= 0.0 { src.get(x0 as usize).copied().unwrap_or(0.0) } else { 0.0 };
-                    let b = if x0 + 1.0 >= 0.0 { src.get((x0 + 1.0) as usize).copied().unwrap_or(0.0) } else { 0.0 };
-                    a + (b - a) * fr
+                    sample_at(src, offset as f64 + rel as f64 / stretch)
                 };
                 let t = (k - i) as f32 / n;
                 if let Some(d) = dst.get_mut(at + k) {

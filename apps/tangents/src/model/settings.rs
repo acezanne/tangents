@@ -61,7 +61,17 @@ pub struct TrackSettings {
     /// again with every wrap, cut at the end).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep: Option<Keep>,
+    /// An audio one-shot's time stretch the 90s sampler way: its length over the file's
+    /// (0.25 to 8; none: its pitch is vari-speed and sets its length). See `soundcraft_mix::Grains`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stretch: Option<f64>,
+    /// Its grain ("cycle") length in milliseconds (none: [`GRAIN_MS`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grain: Option<f64>,
 }
+
+/// The grain length a one-shot stretches with unless it has its own, in milliseconds.
+pub const GRAIN_MS: f64 = 28.0;
 
 /// How a one-shot that keeps playing goes on at its own end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,7 +111,13 @@ pub struct Effective {
 impl TrackSettings {
     /// Whether any of key, scale, grid or shuffle is overridden.
     pub fn overrides(&self) -> bool {
-        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some()
+        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some() || self.stretch.is_some() || self.grain.is_some()
+    }
+
+    /// The time stretch this track asks for, if any (within the engine's ranges).
+    pub fn grain_set(&self) -> Option<soundcraft_mix::GrainSet> {
+        let stretch = self.stretch?;
+        Some(soundcraft_mix::GrainSet { stretch, grain: self.grain.unwrap_or(GRAIN_MS) / 1000.0 }.clamped())
     }
 
     /// The overridden grid, if it reads as one.

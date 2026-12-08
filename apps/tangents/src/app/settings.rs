@@ -213,6 +213,11 @@ impl Tangents {
     }
 }
 
+/// Gives the studio's audio tracks the time stretches of `tracks` (see `Studio::set_grains`).
+pub fn apply_grains(studio: &mut crate::studio::Studio, tracks: &settings::Tracks) {
+    studio.set_grains(tracks.iter().filter_map(|(id, s)| Some((TrackId(id.parse().ok()?), s.grain_set()?))));
+}
+
 /// Gives the studio's tracks the shuffle amounts of `tracks` (and the others none of their own).
 pub fn apply_swings(studio: &mut crate::studio::Studio, tracks: &settings::Tracks) {
     for t in studio.tracks_with_swing() {

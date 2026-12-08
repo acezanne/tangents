@@ -275,6 +275,7 @@ impl AudioState {
                 Cmd::NoteMutes(m) => self.mix.note_mutes = Some(m),
                 Cmd::Swing(s) => self.mix.swing = Some(s),
                 Cmd::FreeRun(f) => self.mix.free_run = Some(f),
+                Cmd::Grains(g) => self.mix.grains = Some(g),
                 Cmd::Midi(f) => {
                     self.mix.midi_ports = Some(Arc::clone(f.ports()));
                     self.midi = Some(f);
@@ -318,6 +319,7 @@ impl AudioState {
                         self.mix.note_mutes = old.note_mutes.take();
                         self.mix.swing = old.swing.take();
                         self.mix.free_run = old.free_run.take();
+                        self.mix.grains = old.grains.take();
                         self.mix.midi_ports = self.midi.as_ref().map(|f| Arc::clone(f.ports()));
                     }
                     self.mix.adopt(instances);

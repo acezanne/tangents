@@ -660,6 +660,153 @@ fn smoke_keep() -> Res<String> {
     r
 }
 
+/// The 90s sampler's time stretch of a one-shot, measured on a 440 Hz test tone: its length,
+/// its pitch (unchanged by the stretch, moved by the pitch alone), lines a grain rate apart at a
+/// long stretch, the bounce equal to playback, and keep playing through a wrap.
+fn smoke_stretch() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    use crate::model::settings::{GRAIN_MS, Keep, TrackSettings, Tracks, put};
+    use soundcraft_mix::{FreeRun, MixEngine};
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-stretch-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut s = Studio::new()?;
+        s.action("bars", |s, k| s.set_bars(k, 2))?;
+        let drums = s.drums;
+        s.action("quiet", |s, k| s.set_mute(k, drums, true))?;
+        let rate = s.engine.session().sample_rate.hz();
+        let sr = f64::from(rate);
+        let tone: Vec<f32> = (0..(0.6 * sr) as usize).map(|i| 0.5 * (std::f64::consts::TAU * 440.0 * i as f64 / sr).sin() as f32).collect();
+        let path = dir.join("tone.wav");
+        fixtures::write_wav(&path, &tone, rate)?;
+        let t = s.action("drop", |s, k| s.import_audio(k, &path.to_string_lossy()))?;
+        // 800 %, the default grain: as the stretch fader at the top leaves it.
+        let stretch = 8.0;
+        let set = TrackSettings { stretch: Some(stretch), ..TrackSettings::default() }.grain_set();
+        s.set_grains(set.map(|g| (t, g)));
+        let layout = s.audio_track(t).ok_or("no audio track")?.layout;
+        s.action("stretch", |s, k| s.lay_out(k, t, layout))?;
+        let frames = tone.len() as i64;
+        let len = s.engine.session().track(t).and_then(|x| x.clips().first().map(|c| c.length)).ok_or("no clip")?;
+        check("stretched 800 %: the clip is eight times the file", len == (frames as f64 * stretch).round() as i64)?;
+        let end = s.samples_at(s.total_ticks());
+        let grains = s.grains_arc();
+        let mut tracks = Tracks::new();
+        put(&mut tracks, t.0, TrackSettings { keep: Some(Keep::Repeat), ..TrackSettings::default() });
+        let kept = crate::app::audio::free_tracks(&s, &tracks);
+        let play = |session: &soundcraft_engine::model::Session, keep: Option<Keep>, looped: bool, total: usize| -> Vec<f32> {
+            const BLOCK: usize = 512;
+            let free = std::sync::Arc::new(FreeRun::default());
+            for (tr, repeat) in kept.iter().filter(|_| keep.is_some()) {
+                free.set(*tr, Some(*repeat));
+            }
+            let mut eng = MixEngine::new(rate as f32, BLOCK);
+            eng.free_run = Some(free);
+            eng.grains = Some(std::sync::Arc::clone(&grains));
+            let mut out = vec![vec![0.0; BLOCK]; 2];
+            let (mut pos, mut clock, mut got) = (0i64, 0i64, Vec::with_capacity(total));
+            while got.len() < total {
+                if looped && pos >= end {
+                    pos = 0;
+                }
+                let n = if looped { BLOCK.min((end - pos) as usize) } else { BLOCK };
+                eng.free_clock = Some(clock);
+                eng.render(session, pos, n, &mut out);
+                got.extend_from_slice(&out[0][..n]);
+                pos += n as i64;
+                clock += n as i64;
+            }
+            got.truncate(total);
+            got
+        };
+        let session = s.engine.session().clone();
+        let (l, e) = (len as usize, end as usize);
+        let straight = play(&session, None, false, l + 4_800);
+        let grain = (GRAIN_MS / 1000.0 * sr) as usize;
+        let last = straight.iter().rposition(|v| v.abs() > 1e-4).unwrap_or(0);
+        check(&format!("it sounds to its stretched end ({:.2} s)", len as f64 / sr), last < l && last + grain + 100 > l && straight[l..].iter().all(|v| *v == 0.0))?;
+        let pitch = pitch_of(&straight[..l - 2 * grain], sr);
+        check(&format!("the stretch leaves the pitch alone (440 Hz heard as {pitch:.1})"), (pitch - 440.0).abs() < 2.0)?;
+        let rate_hz = 1000.0 / GRAIN_MS;
+        let lines = peaks(&straight[rate as usize..2 * rate as usize], sr, (300, 580), 30.0);
+        check(
+            &format!("lines a grain rate ({rate_hz:.1} Hz) apart: {lines:?}"),
+            lines.len() >= 4 && lines.windows(2).all(|w| ((w[1] - w[0]) as f64 - rate_hz).abs() <= 2.0),
+        )?;
+        let same = |a: &[f32], b: &[f32], tol: f32| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < tol);
+        // The bounce plays what playback plays (24-bit: within a few steps of the file).
+        let wav = dir.join("bounce.wav");
+        s.bounce(&wav)?;
+        let bounced = read_wav_left(&wav)?;
+        check("the bounce is the stretched one-shot as played", bounced.len() >= e && same(&bounced[..e], &straight[..e], 1e-4))?;
+        // Keep playing: past the wrap the stretch plays on, and repeats at its own (stretched) end.
+        let n = rate as usize / 2;
+        let on = play(&session, Some(Keep::Repeat), true, l + n);
+        check("keep playing: it plays on stretched through the wrap and repeats at its stretched end", same(&on[e..e + n.min(l - e)], &straight[e..e + n.min(l - e)], 1e-5) && same(&on[l..l + n], &straight[..n], 1e-5))?;
+        // An octave up: as long, an octave higher.
+        s.action("pitch", |s, k| s.change_audio(k, t, |l| l.semitones = 12.0))?;
+        let up = play(s.engine.session(), None, false, l);
+        let len_up = s.engine.session().track(t).and_then(|x| x.clips().first().map(|c| c.length)).ok_or("no clip")?;
+        let p_up = pitch_of(&up[..l - 2 * grain], sr);
+        check(&format!("pitch +12 with the stretch: as long, an octave up ({p_up:.1} Hz)"), len_up == len && (p_up - 880.0).abs() < 4.0)?;
+        Ok(format!("stretch: a 0.6 s tone at 800 % is {:.1} s long, still 440 Hz, buzzing in lines {rate_hz:.1} Hz apart; the bounce matches", len as f64 / sr))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+/// The median rising-zero-crossing period's frequency: the pitch within grains.
+fn pitch_of(x: &[f32], sr: f64) -> f64 {
+    let ups: Vec<f64> = x.windows(2).enumerate().filter(|(_, w)| w[0] < 0.0 && w[1] >= 0.0).map(|(i, w)| i as f64 + f64::from(w[0] / (w[0] - w[1]))).collect();
+    let mut periods: Vec<f64> = ups.windows(2).map(|w| w[1] - w[0]).collect();
+    periods.sort_by(f64::total_cmp);
+    periods.get(periods.len() / 2).map_or(0.0, |p| sr / p)
+}
+
+/// The whole frequencies between `lo` and `hi` Hz that stand out in `x` (Hann-windowed
+/// Goertzel): local maxima within `db` of the loudest.
+fn peaks(x: &[f32], sr: f64, (lo, hi): (usize, usize), db: f64) -> Vec<usize> {
+    let n = x.len() as f64;
+    let level = |hz: f64| {
+        let w = std::f64::consts::TAU * hz / sr;
+        let (mut s1, mut s2) = (0.0, 0.0);
+        for (i, v) in x.iter().enumerate() {
+            let s0 = f64::from(*v) * (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n).cos()) + 2.0 * w.cos() * s1 - s2;
+            (s2, s1) = (s1, s0);
+        }
+        (s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2).max(0.0).sqrt()
+    };
+    let mag: Vec<f64> = (lo..=hi).map(|f| level(f as f64)).collect();
+    let floor = mag.iter().copied().fold(0.0, f64::max) * 10f64.powf(-db / 20.0);
+    (1..mag.len().saturating_sub(1)).filter(|&i| mag[i] > floor && mag[i] >= mag[i - 1] && mag[i] > mag[i + 1]).map(|i| lo + i).collect()
+}
+
+/// The first channel of a 16- or 24-bit PCM or 32-bit float WAV (a bounce).
+fn read_wav_left(path: &std::path::Path) -> Res<Vec<f32>> {
+    let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (mut at, mut fmt, mut data) = (12usize, None, None);
+    while at + 8 <= b.len() {
+        let size = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
+        let body = b.get(at + 8..(at + 8 + size).min(b.len())).ok_or("a short wav")?;
+        match &b[at..at + 4] {
+            b"fmt " if body.len() >= 16 => fmt = Some((u16::from_le_bytes([body[2], body[3]]) as usize, u16::from_le_bytes([body[14], body[15]]) as usize)),
+            b"data" => data = Some(body),
+            _ => {}
+        }
+        at += 8 + size + (size & 1);
+    }
+    let ((channels, bits), data) = fmt.zip(data).ok_or("no fmt or data in the bounce")?;
+    let width = bits / 8;
+    Ok(data
+        .chunks_exact(width * channels.max(1))
+        .map(|f| match bits {
+            16 => f32::from(i16::from_le_bytes([f[0], f[1]])) / 32_768.0,
+            24 => (i32::from_le_bytes([0, f[0], f[1], f[2]]) >> 8) as f32 / 8_388_608.0,
+            _ => f32::from_le_bytes([f[0], f[1], f[2], f[3]]),
+        })
+        .collect())
+}
+
 /// Every folder called `name` under `root`.
 fn find_dirs(root: &std::path::Path, name: &str) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
@@ -689,6 +836,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_cycles().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_audio().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_keep().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_stretch().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

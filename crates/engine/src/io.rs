@@ -340,6 +340,8 @@ pub struct Bounce {
     enc: Option<craft_audio::FileEncoder<Out>>,
     /// Swing of clip notes (tangents fork, see `soundcraft_mix::Swing`).
     swing: Option<Arc<soundcraft_mix::Swing>>,
+    /// Time-stretched audio tracks (tangents fork, see `soundcraft_mix::Grains`).
+    grains: Option<Arc<soundcraft_mix::Grains>>,
 }
 
 /// The Broadcast Wave stamp of timeline position `at`: the session's timecode start plus `at`, in
@@ -415,6 +417,7 @@ impl Bounce {
             enc: Some(enc),
             integer: opts.bit_depth != craft_audio::BitDepth::Float32,
             swing: None,
+            grains: None,
         })
     }
 
@@ -436,6 +439,21 @@ impl Bounce {
         });
         self.render.set_swing(swing.clone());
         self.swing = swing;
+        self
+    }
+
+    /// tangents fork: audio tracks time-stretched the 90s sampler way (see
+    /// `soundcraft_mix::Grains`), as playback does: (track, stretch, grain seconds).
+    pub fn with_grains(mut self, tracks: &[(soundcraft_model::TrackId, f64, f64)]) -> Bounce {
+        let grains = (!tracks.is_empty()).then(|| {
+            let g = soundcraft_mix::Grains::default();
+            for (t, stretch, grain) in tracks {
+                g.set(*t, Some(soundcraft_mix::GrainSet { stretch: *stretch, grain: *grain }));
+            }
+            Arc::new(g)
+        });
+        self.render.set_grains(grains.clone());
+        self.grains = grains;
         self
     }
 
@@ -493,6 +511,7 @@ impl Bounce {
                     self.measuring = false;
                     self.render = soundcraft_mix::RangeRender::new(&self.session, self.bus, self.range, 1024);
                     self.render.set_swing(self.swing.clone());
+                    self.render.set_grains(self.grains.clone());
                 }
                 None => return self.finish().map(Some),
             }

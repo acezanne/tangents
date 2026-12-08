@@ -67,6 +67,11 @@ impl RangeRender {
         RangeRender { eng, bus, tmp, start: range.start, done: 0, total: len, latency: 0 }
     }
 
+    /// Time-stretches audio tracks by `grains` (tangents fork, see `grains`).
+    pub fn set_grains(&mut self, grains: Option<std::sync::Arc<super::Grains>>) {
+        self.eng.grains = grains;
+    }
+
     /// Plays clip notes with `swing` (tangents fork, see `swing`).
     pub fn set_swing(&mut self, swing: Option<std::sync::Arc<super::Swing>>) {
         self.eng.swing = swing;

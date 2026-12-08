@@ -115,6 +115,12 @@ pub struct Studio {
     /// Tracks with their own shuffle (also in `swing`, kept here to move it to a shared one and
     /// to bounce).
     track_swing: HashMap<TrackId, f32>,
+    /// Audio tracks time-stretched the 90s sampler way, as their settings ask (one-shots or
+    /// not), and the shared table the player and the bounce stretch the one-shots by (see
+    /// [`Studio::set_grains`]).
+    grain_sets: HashMap<TrackId, soundcraft_mix::GrainSet>,
+    grains: Arc<soundcraft_mix::Grains>,
+    grains_told: Vec<TrackId>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -198,6 +204,9 @@ impl Studio {
             note_mutes: Arc::default(),
             swing: Arc::default(),
             track_swing: HashMap::new(),
+            grain_sets: HashMap::new(),
+            grains: Arc::default(),
+            grains_told: Vec::new(),
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -300,6 +309,9 @@ impl Studio {
             note_mutes: Arc::default(),
             swing: Arc::default(),
             track_swing: HashMap::new(),
+            grain_sets: HashMap::new(),
+            grains: Arc::default(),
+            grains_told: Vec::new(),
         }
     }
 
@@ -671,6 +683,56 @@ impl Studio {
     /// The tracks with their own shuffle.
     pub fn tracks_with_swing(&self) -> Vec<TrackId> {
         self.track_swing.keys().copied().collect()
+    }
+
+    /// The audio tracks' time stretches (from their settings; the rest have none). One-shots
+    /// play and bounce stretched from now on; a change of length needs a lay-out
+    /// ([`Studio::lay_out`]), which reads them.
+    pub fn set_grains(&mut self, sets: impl IntoIterator<Item = (TrackId, soundcraft_mix::GrainSet)>) {
+        self.grain_sets = sets.into_iter().collect();
+        self.tell_grains();
+    }
+
+    /// Track `t`'s time stretch, if its settings ask for one.
+    pub fn grain_of(&self, t: TrackId) -> Option<soundcraft_mix::GrainSet> {
+        self.grain_sets.get(&t).copied()
+    }
+
+    /// The one-shots that stretch, as played: (track, stretch).
+    fn stretched_one_shots(&self) -> Vec<(TrackId, soundcraft_mix::GrainSet)> {
+        let s = self.engine.session();
+        let one_shot = |t: TrackId| s.track(t).and_then(|t| t.clips().iter().find(|c| c.is_audio()).map(|c| c.loop_id.is_none())).unwrap_or(false);
+        let mut out: Vec<_> = self.grain_sets.iter().filter(|(t, _)| one_shot(**t)).map(|(t, g)| (*t, *g)).collect();
+        out.sort_by_key(|(t, _)| t.0);
+        out
+    }
+
+    /// Brings the shared table up to date (only what changed, so a track playing on is never
+    /// let go of for a moment). After a change of mode, an undo or an open.
+    pub fn tell_grains(&mut self) {
+        let want = self.stretched_one_shots();
+        for t in self.grains_told.iter().filter(|t| !want.iter().any(|(w, _)| w == *t)) {
+            self.grains.set(*t, None);
+        }
+        for (t, g) in &want {
+            if !self.grains.set(*t, Some(*g)) {
+                eprintln!("tangents: too many audio tracks time-stretch; {} plays at vari-speed", t.0);
+            }
+        }
+        self.grains_told = want.into_iter().map(|(t, _)| t).collect();
+    }
+
+    /// The shared table, for the player.
+    pub fn grains_arc(&self) -> Arc<soundcraft_mix::Grains> {
+        Arc::clone(&self.grains)
+    }
+
+    /// Uses `grains` (one for the app's life, like the shuffle), set to this project's.
+    pub fn share_grains(&mut self, grains: Arc<soundcraft_mix::Grains>) {
+        grains.clear();
+        self.grains = grains;
+        self.grains_told.clear();
+        self.tell_grains();
     }
 
     /// Track `t`'s own shuffle, if it has one.
@@ -1050,7 +1112,9 @@ impl Studio {
         let path = path.to_str().ok_or("the bounce path is not Unicode")?;
         // The shuffle plays in the bounce as it does live (the engine's `swing`, tangents fork).
         let tracks: serde_json::Map<String, Value> = self.track_swing.iter().map(|(t, a)| (t.0.to_string(), json!(f64::from(*a)))).collect();
-        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks});
+        // So does the time stretch of one-shots (`soundcraft_mix::Grains`).
+        let grains: serde_json::Map<String, Value> = self.stretched_one_shots().iter().map(|(t, g)| (t.0.to_string(), json!([g.stretch, g.grain]))).collect();
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains});
         let muted: Vec<(ClipId, u128)> = self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
         let v = if muted.is_empty() {
             run(&mut self.engine, "file.bounce_mix", &p)?
