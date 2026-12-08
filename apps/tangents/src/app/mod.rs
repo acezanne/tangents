@@ -18,6 +18,7 @@ mod canvas_edit;
 pub mod devices;
 pub mod chords;
 pub mod export;
+pub mod extract;
 mod drums;
 mod edit;
 pub mod keys;
@@ -194,6 +195,8 @@ pub enum Message {
     Export(export::ExportMsg),
     /// The audio devices (the settings popup).
     Devices(devices::AudioMsg),
+    /// Notes from an audio track (its header's popup).
+    Extract(extract::ExtractMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -278,6 +281,8 @@ pub struct Tangents {
     export: export::ExportState,
     /// The audio devices chosen, and the systems listed (see `devices`).
     devices: devices::DeviceState,
+    /// An extraction of notes from audio under way (see `extract`).
+    extract: extract::ExtractState,
     /// A session record leaves out the silence at its ends (kept app-wide).
     session_trim: bool,
     /// System dialogs may open (never in tests).
@@ -445,6 +450,7 @@ impl Tangents {
             chords: chord_state,
             export: export_state,
             devices: devices::DeviceState::new(audio_cfg),
+            extract: extract::ExtractState::default(),
             session_trim,
             dialogs: true,
             drop_hover: false,
@@ -512,6 +518,7 @@ impl Tangents {
             Message::Chords(m) => self.chord_msg(m),
             Message::Export(m) => return self.export_msg(m),
             Message::Devices(m) => return self.devices_msg(m),
+            Message::Extract(m) => self.extract_msg(m),
             Message::Rec(m) => {
                 self.record(m);
                 self.sync();
@@ -539,6 +546,7 @@ impl Tangents {
             || self.projects.pending()
             || self.export.busy()
             || self.devices.scanning()
+            || self.extract.busy()
             || self.status.is_some()
         {
             time::every(BUSY_TICK).map(Message::Tick)
@@ -717,6 +725,7 @@ impl Tangents {
         self.midi_tick();
         self.chords_tick();
         self.devices_tick();
+        self.extract_tick();
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

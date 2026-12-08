@@ -61,6 +61,8 @@ pub enum Icon {
     Export,
     /// The session record: a dot in a frame (a tape window).
     Session,
+    /// Notes from audio: a short waveform on the left, note dashes stepping up on the right.
+    Extract,
 }
 
 #[derive(Clone, Copy)]
@@ -134,6 +136,14 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(4.5, 13.5), (4.5, 19.0), (19.5, 19.0), (19.5, 13.5)]);
             poly(b, &[(12.0, 4.5), (12.0, 15.0)]);
             poly(b, &[(8.0, 8.5), (12.0, 4.5), (16.0, 8.5)]);
+        }
+        Icon::Extract => {
+            poly(b, &[(4.0, 9.0), (4.0, 15.0)]);
+            poly(b, &[(7.0, 6.0), (7.0, 18.0)]);
+            poly(b, &[(10.0, 10.0), (10.0, 14.0)]);
+            poly(b, &[(13.5, 17.0), (16.5, 17.0)]);
+            poly(b, &[(16.5, 12.0), (19.5, 12.0)]);
+            poly(b, &[(19.5, 7.0), (21.0, 7.0)]);
         }
         Icon::Session => {
             b.rounded_rectangle(p(3.5, 6.5), Size::new(17.0, 11.0), 2.5.into());

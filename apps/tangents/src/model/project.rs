@@ -113,6 +113,11 @@ pub struct ProjectFile {
     /// undo history.
     #[serde(default, skip_serializing_if = "is_default_field")]
     pub chords: crate::model::chords::Field,
+    /// Notes extracted from audio snap to the grid, and (a melody's) to the scale.
+    #[serde(default = "yes")]
+    pub extract_grid: bool,
+    #[serde(default = "yes")]
+    pub extract_scale: bool,
 }
 
 fn is_default_field(f: &crate::model::chords::Field) -> bool {
@@ -147,6 +152,8 @@ impl ProjectFile {
             tracks: std::collections::BTreeMap::new(),
             colors: std::collections::BTreeMap::new(),
             chords: crate::model::chords::Field::default(),
+            extract_grid: true,
+            extract_scale: true,
         }
     }
 

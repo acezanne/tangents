@@ -84,6 +84,8 @@ pub enum Popup {
     ChordMode,
     /// The toolbar's export popup (repeats, export, the session record's options).
     Export,
+    /// An audio track's "notes from audio" popup (by track id).
+    Extract(u64),
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.

@@ -60,6 +60,7 @@ impl Tangents {
                 empty: a.source.is_none(),
                 rec_open: self.rec.open == Some(t),
                 recording: self.rec.take.as_ref().is_some_and(|k| k.track == t),
+                extract: self.extract_open(t.0).then(|| self.extract_panel(t.0)),
             };
             out.push(self.headed(header.view(), unit));
             out.push(self.audio_lane(a, folded));

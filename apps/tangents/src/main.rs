@@ -19,6 +19,7 @@ mod app;
 mod audio_tracks;
 mod demo;
 mod drum_tracks;
+mod extract;
 mod llm_demo;
 mod mixer;
 mod model;

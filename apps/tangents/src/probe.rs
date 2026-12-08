@@ -1025,6 +1025,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_chords().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_export().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_devices().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_extract().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
@@ -1035,6 +1036,76 @@ pub fn smoke() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Notes from audio: a bar of quarter notes and a bar of eighths of kick, hat and snare, as
+/// audio tracks of a project, read back as the app reads them (its sounding window), found,
+/// snapped and, for the melody, turned into shapes the canvas renders back into the notes.
+fn smoke_extract() -> Res<String> {
+    use crate::extract::{self, Snapping};
+    use crate::model::grid::Grid;
+    use crate::model::render::{ScaleMap, render};
+    let mut s = Studio::new()?;
+    let rate = s.engine.session().sample_rate.hz();
+    let r = f64::from(rate);
+    let bar = s.bar_seconds();
+    let q = bar / 4.0;
+    let tone = |m: f64, t: f64| (std::f64::consts::TAU * 440.0 * 2f64.powf((m - 69.0) / 12.0) * t).sin() as f32 * 0.5;
+    let tune: Vec<f32> = (0..(bar * r) as usize)
+        .map(|i| {
+            let t = i as f64 / r;
+            let k = (t / q) as usize;
+            let within = t - k as f64 * q;
+            if within > q * 0.85 { 0.0 } else { tone([60.0, 63.0, 67.0, 72.0][k.min(3)], t) }
+        })
+        .collect();
+    let e = bar / 8.0;
+    let beat: Vec<f32> = (0..(bar * r) as usize)
+        .map(|i| {
+            let t = i as f64 / r;
+            let k = (t / e) as usize;
+            let w = t - k as f64 * e;
+            let noise = ((i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) as f32 / (1u64 << 23) as f32 - 1.0;
+            match k % 4 {
+                0 => ((std::f64::consts::TAU * (50.0 + 70.0 * (-w / 0.03).exp()) * w).sin() * (-w / 0.07).exp()) as f32 * 0.8,
+                2 => (0.4 * (std::f64::consts::TAU * 190.0 * w).sin() * (-w / 0.04).exp()) as f32 + noise * 0.3 * (-w / 0.05).exp() as f32,
+                _ => {
+                    let prev = (((i as u64).wrapping_sub(1)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) as f32 / (1u64 << 23) as f32 - 1.0;
+                    (noise - prev) * 0.3 * (-w / 0.02).exp() as f32
+                }
+            }
+        })
+        .collect();
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-extract-{}", std::process::id()));
+    let res = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let (a, b) = (dir.join("tune.wav"), dir.join("beat.wav"));
+        crate::audio_tracks::fixtures::write_wav(&a, &tune, rate)?;
+        crate::audio_tracks::fixtures::write_wav(&b, &beat, rate)?;
+        let ta = s.action("a", |s, k| s.import_audio(k, &a.to_string_lossy()))?;
+        let tb = s.action("b", |s, k| s.import_audio(k, &b.to_string_lossy()))?;
+        let steps = Grid::default().steps_in(s.ticks_per_bar());
+        let scale = ScaleMap::new(0, "minor");
+        let (mono, rate_a, place, _) = crate::app::extract::sounding(&s, ta)?;
+        let found = extract::melody::melody(&mono, rate_a);
+        let snap = Snapping { steps, grid: true, scale: &scale, in_scale: true };
+        let notes: Vec<NoteKey> = extract::snap_notes(&extract::place_notes(&found, &place), &snap, place.total).into_iter().map(|n| n.0).collect();
+        let q = soundcraft_time::TICKS_PER_QUARTER;
+        let starts: Vec<(i64, u8)> = notes.iter().map(|n| (n.start, n.pitch)).collect();
+        check(&format!("the tune's notes ({starts:?})"), starts == vec![(0, 60), (q, 63), (2 * q, 67), (3 * q, 72)])?;
+        let shapes = extract::shapes_of(&notes, &scale, steps.nominal() / 2, 0);
+        let mut back: Vec<NoteKey> = render(&shapes, &scale, steps, place.total).into_iter().map(|r| r.key).collect();
+        back.sort_by_key(|k| (k.start, k.pitch));
+        check("the shapes render the notes", back == notes)?;
+        let (mono, rate_b, place, _) = crate::app::extract::sounding(&s, tb)?;
+        let hits = extract::snap_hits(&extract::place_hits(&extract::drums::hits(&mono, rate_b), &place), steps, true, place.total);
+        let rows: Vec<(usize, i64)> = hits.iter().map(|h| (h.0, h.1)).collect();
+        let want: Vec<(usize, i64)> = (0..8).map(|i| ([0, 7, 1, 7][i % 4], i as i64 * q / 2)).collect();
+        check(&format!("the beat's hits ({rows:?})"), rows == want)?;
+        Ok(format!("extract: {} notes in {} shapes, {} hits", notes.len(), shapes.len(), hits.len()))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    res
 }
 
 /// Another audio device, without opening one: a player opened in place of another (both on the

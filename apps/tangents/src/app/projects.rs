@@ -109,6 +109,14 @@ impl Projects {
         }
     }
 
+    /// The extract popup's snapping changed.
+    pub fn set_extract_snap(&mut self, grid: bool, scale: bool) {
+        if (self.meta.extract_grid, self.meta.extract_scale) != (grid, scale) {
+            (self.meta.extract_grid, self.meta.extract_scale) = (grid, scale);
+            self.meta_dirty = true;
+        }
+    }
+
     /// The chord field changed (see `model::chords`).
     pub fn set_chords(&mut self, field: crate::model::chords::Field) {
         if self.meta.chords != field {

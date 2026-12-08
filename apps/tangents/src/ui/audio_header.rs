@@ -8,11 +8,12 @@ use crate::app::audio::AudioMsg;
 use crate::model::drums::HEADER_H;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
+use crate::ui::popover::{Align, anchored};
 use crate::ui::theme;
 use iced::widget::{button, container, row, space, text, tooltip};
 use iced::{Alignment, Element, Length};
 
-pub struct Header {
+pub struct Header<'a> {
     pub track: u64,
     pub name: String,
     pub color: iced::Color,
@@ -26,6 +27,8 @@ pub struct Header {
     /// Its recording helper is open; a take is on its way.
     pub rec_open: bool,
     pub recording: bool,
+    /// The extract popup, while open.
+    pub extract: Option<Element<'a, Message>>,
 }
 
 fn msg(m: AudioMsg) -> Message {
@@ -46,8 +49,8 @@ fn choose_button<'a>(t: u64) -> Element<'a, Message> {
     tip(b.into(), "choose an audio file for this track (or drop one on the window)")
 }
 
-impl Header {
-    pub fn view<'a>(self) -> Element<'a, Message> {
+impl<'a> Header<'a> {
+    pub fn view(self) -> Element<'a, Message> {
         let t = self.track;
         let chevron = button(
             row![
@@ -71,6 +74,11 @@ impl Header {
         if self.empty {
             r = r.push(choose_button(t));
         }
+        let has_audio = !self.empty && !self.missing;
+        let open = self.extract.is_some();
+        let trigger = menu::icon_button(Icon::Extract, 14.0, has_audio.then_some(Message::Toggle(crate::state::Popup::Extract(t))), open);
+        let trigger = if has_audio { tip(trigger, "notes from this audio: melody to shape, or drums") } else { trigger };
+        r = r.push(anchored(trigger, self.extract, Align::End, Message::Dismiss));
         let rec_tip = if self.recording { "recording: click to cancel the take" } else { "record into this track" };
         r = r.push(tip(menu::icon_button(Icon::Record, 14.0, Some(crate::app::record::toggle(t)), self.rec_open || self.recording), rec_tip));
         r = r.push(menu::icon_button(if self.muted { Icon::SpeakerOff } else { Icon::Speaker }, 14.0, Some(msg(AudioMsg::Mute(t))), self.muted));

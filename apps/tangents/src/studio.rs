@@ -350,11 +350,18 @@ impl Studio {
     /// as the arrangement; returns its place in the list. Monitor it after the gesture
     /// ([`Studio::monitor_all`]).
     pub fn add_instrument(&mut self, key: &str) -> Res<usize> {
-        self.room_for_a_track()?;
         let n = self.instruments().len();
         let names: Vec<String> = self.engine.session().tracks.iter().map(|t| t.name.clone()).collect();
         let k = (n + 1..).find(|k| !names.contains(&format!("{SYNTH_TRACK} {k}"))).unwrap_or(n + 1);
-        let name = format!("{SYNTH_TRACK} {k}");
+        self.add_instrument_named(key, &format!("{SYNTH_TRACK} {k}"))
+    }
+
+    /// [`Studio::add_instrument`] under the name `name` (never a drum track's: "drums 2" would
+    /// make it one).
+    pub fn add_instrument_named(&mut self, key: &str, name: &str) -> Res<usize> {
+        self.room_for_a_track()?;
+        let n = self.instruments().len();
+        let name = if crate::drum_tracks::is_extra_name(name) || name == DRUM_TRACK { format!("{name} melody") } else { name.to_string() };
         let p = json!({"kind": "instrument", "format": "stereo", "name": name, "instrument": SYNTH});
         let t = self.merged(key, "track.new", &p)?;
         let track = t["tracks"][0].as_u64().ok_or("track.new returned no track")?;
@@ -654,6 +661,16 @@ impl Studio {
     pub fn drum_hit_in(&self, row: usize, start: i64, step: i64) -> Option<NoteKey> {
         let note = self.drum_map().note(row);
         self.raw(self.drum_clip).into_iter().map(|r| r.key).find(|k| k.pitch == note && k.start >= start && k.start < start + step)
+    }
+
+    /// Adds hits to drum track `t`: (row, start, length, velocity).
+    pub fn add_drum_hits(&mut self, key: &str, t: TrackId, hits: &[(usize, i64, i64, u8)]) -> Res<()> {
+        let clip = self.drum_tracks().into_iter().find(|d| d.track == t).ok_or("no such drum track")?.clip;
+        let map = self.drum_map_of(t);
+        for &(row, start, length, velocity) in hits {
+            self.add_in(key, clip, &NoteKey { pitch: map.note(row), start, length }, velocity.max(1), 0)?;
+        }
+        Ok(())
     }
 
     /// Puts a hit in a cell (`on`) or takes the one there away.
