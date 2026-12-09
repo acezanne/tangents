@@ -13,6 +13,7 @@
 pub mod audio;
 mod audio_view;
 mod audition;
+mod brick;
 mod canvas;
 mod canvas_edit;
 pub mod chords;
@@ -252,6 +253,12 @@ pub struct Tangents {
     stretching: Option<(String, u64, f32)>,
     /// The xy pad being dragged: its gesture's key and where the puck is (the sends' travel).
     xy: Option<(String, (f32, f32))>,
+    /// tg-brick's pad held: its gesture and the puck's place (character, amount).
+    brick_drag: Option<(String, (f32, f32))>,
+    /// The last lane point the pad wrote while playing, in samples.
+    brick_written: Option<i64>,
+    /// tg-brick shows its loudness readout (app-wide, in `prefs.json`).
+    brick_lufs: bool,
     /// The meters in the mixer's faders.
     meters: mixer::Meters,
     lane_drag: Option<lane::LaneDrag>,
@@ -431,6 +438,7 @@ impl Tangents {
         let custom_colors = crate::ui::palette::customs_from(&projects.store.as_ref().map(|s| s.prefs().custom_colors).unwrap_or_default());
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
+        let brick_lufs = projects.store.as_ref().is_some_and(|s| s.prefs().brick_lufs);
         player.set_pitch_maps(std::sync::Arc::clone(&chord_state.maps));
         let audition = Audition::new(&player);
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
@@ -463,6 +471,9 @@ impl Tangents {
             fader: None,
             stretching: None,
             xy: None,
+            brick_drag: None,
+            brick_written: None,
+            brick_lufs,
             meters: mixer::Meters::default(),
             lane_drag: None,
             lane_params: lane::LaneParams::Unavailable(String::new()),

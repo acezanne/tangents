@@ -4,6 +4,7 @@
 pub mod audio_header;
 pub mod audio_lane;
 pub mod backdrop;
+pub mod brick;
 pub mod canvas;
 pub mod code;
 pub mod controls;

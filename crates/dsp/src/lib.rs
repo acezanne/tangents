@@ -26,6 +26,7 @@ mod util;
 
 pub use offline::FadeShape;
 pub use osc::Waveform;
+pub use plugins::brick::BrickReading;
 pub use plugins::eq::{eq1_response, eq7_response};
 
 use std::sync::Arc;
@@ -222,6 +223,11 @@ pub trait Plugin: Send {
     /// How long the output keeps ringing after the input stops, in samples.
     fn tail_samples(&self) -> usize {
         0
+    }
+    /// tg-brick's meters (none for every other plugin). Read on the audio thread after
+    /// `process`; copying it never allocates.
+    fn brick_reading(&self) -> Option<BrickReading> {
+        None
     }
     /// Gain reduction in dB for metering (a non-negative amount); 0 for non-dynamics plugins.
     fn gain_reduction_db(&self) -> f32 {

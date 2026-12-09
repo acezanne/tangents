@@ -58,6 +58,10 @@ pub enum MixMsg {
     SetAux(usize, String),
     ClearAux(usize),
     ExpandAux(usize),
+    /// tg-brick's pad in insert `slot` of the inspected channel: across character, up amount.
+    Brick(usize, XyInput),
+    /// tg-brick's loudness readout on or off (app-wide).
+    BrickLufs,
 }
 
 /// The meters as drawn: one per track, one for the main output.
@@ -67,6 +71,8 @@ pub struct Meters {
     pub main: Meter,
     /// The main output's left and right, for its stereo meter.
     pub main_lr: [Meter; 2],
+    /// The tg-brick displays, by track (the first tg-brick of each).
+    pub bricks: HashMap<TrackId, crate::ui::brick::Display>,
     snap: MeterSnapshot,
     last: Option<Instant>,
     /// Fixed readings (screenshots): the player is not read.
@@ -92,6 +98,12 @@ impl Meters {
         for (id, m) in &self.snap.tracks {
             let p = fresh.then(|| gain_db(peak(m)));
             self.tracks.entry(*id).or_default().step(p, dt);
+            if fresh && let Some((slot, r)) = m.brick {
+                self.bricks.entry(*id).or_default().feed(slot, r);
+            }
+        }
+        for b in self.bricks.values_mut() {
+            b.step(dt);
         }
     }
 
@@ -117,7 +129,11 @@ impl Meters {
 
     /// Anything still moving (frames are needed).
     pub fn live(&self) -> bool {
-        !self.frozen && (self.main.live() || self.main_lr.iter().any(Meter::live) || self.tracks.values().any(Meter::live))
+        !self.frozen
+            && (self.main.live()
+                || self.main_lr.iter().any(Meter::live)
+                || self.tracks.values().any(Meter::live)
+                || self.bricks.values().any(crate::ui::brick::Display::live))
     }
 }
 
@@ -170,7 +186,11 @@ impl Tangents {
             MixMsg::AddFx(plugin) => {
                 let ch = self.tab();
                 self.view.popup = None;
-                match self.studio.action("fx-add", |s, k| s.add_effect(k, ch, &plugin)) {
+                match self.studio.action("fx-add", |s, k| {
+                    let slot = s.add_effect(k, ch, &plugin)?;
+                    s.store_defaults(k, ch, slot)?;
+                    Ok(slot)
+                }) {
                     Ok(slot) => {
                         self.view.fx_open = Some(slot);
                         // A plugin with a window of its own shows it at once.
@@ -219,6 +239,16 @@ impl Tangents {
                 }
             }
             MixMsg::ExpandAux(n) => self.view.aux_open = if self.view.aux_open == Some(n) { None } else { Some(n) },
+            MixMsg::Brick(slot, input) => self.brick_input(slot, input),
+            MixMsg::BrickLufs => {
+                self.brick_lufs = !self.brick_lufs;
+                if let Some(store) = &self.projects.store {
+                    let mut prefs = store.prefs();
+                    prefs.brick_lufs = self.brick_lufs;
+                    let r = store.write_prefs(&prefs);
+                    self.report(r);
+                }
+            }
         }
     }
 
@@ -380,6 +410,79 @@ impl Tangents {
             }
             KnobInput::Step { .. } => {}
         }
+    }
+
+    /// Where tg-brick's puck in `ch`'s insert `slot` sits: (character, amount), as it sounds at
+    /// the playhead (a lane wins over the stored value).
+    pub(super) fn brick_at(&self, ch: Channel, slot: usize) -> (f32, f32) {
+        if let Some((_, at)) = &self.brick_drag {
+            return *at;
+        }
+        let head = self.player.position();
+        let v = |id: &str, d: f32| self.studio.fx_sounding(ch, slot, id, head).unwrap_or(d);
+        (v("character", 0.5), v("amount", 0.0))
+    }
+
+    /// tg-brick's pad: a press puts the puck there (or picks it up), a drag moves it, both
+    /// parameters in one undo step; a double-click goes back to the default (off, centred). On an
+    /// automated parameter the pad writes lane points at the playhead instead (replacing what it
+    /// passes while playing), as an automated knob does.
+    fn brick_input(&mut self, slot: usize, input: XyInput) {
+        let ch = self.tab();
+        let set = |app: &mut Tangents, key: &str, (x, y): (f32, f32)| {
+            let mut r = Ok(());
+            let playing = app.player.is_playing();
+            let at = app.write_at();
+            for (id, v) in [("character", x), ("amount", y)] {
+                if r.is_err() {
+                    break;
+                }
+                r = if app.studio.fx_automated(ch, slot, id) {
+                    let from = if playing { app.brick_written } else { None };
+                    app.studio.write_fx_point(key, (ch, slot), id, at, v, from)
+                } else {
+                    app.studio.set_fx_param(key, ch, slot, id, v)
+                };
+            }
+            app.brick_written = Some(at);
+            app.report(r);
+        };
+        match input {
+            XyInput::Begin(at) => {
+                self.end_brick();
+                let key = self.studio.gesture("brick");
+                let from = self.brick_at(ch, slot);
+                self.brick_drag = Some((key.clone(), at.unwrap_or(from)));
+                if let Some(at) = at {
+                    set(self, &key, at);
+                }
+            }
+            XyInput::Drag { dx, dy, fine } => {
+                let Some((key, at)) = &mut self.brick_drag else { return };
+                *at = xy::dragged(*at, dx, dy, fine);
+                let (key, at) = (key.clone(), *at);
+                set(self, &key, at);
+            }
+            XyInput::End => self.end_brick(),
+            XyInput::Reset => {
+                self.end_brick();
+                let key = self.studio.gesture("brick");
+                set(self, &key, (0.5, 0.0));
+                self.end_brick_key();
+            }
+        }
+    }
+
+    fn end_brick(&mut self) {
+        if self.brick_drag.take().is_some() {
+            self.studio.end_gesture();
+        }
+        self.brick_written = None;
+    }
+
+    fn end_brick_key(&mut self) {
+        self.studio.end_gesture();
+        self.brick_written = None;
     }
 
     /// A drum or effect parameter fader. A click on a pad level's label picks the pad.

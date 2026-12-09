@@ -235,6 +235,55 @@ impl Studio {
         self.merged(key, "mix.insert_param", &json!({"track": t.0, "slot": slot, "param": id, "value": value})).map(drop)
     }
 
+    /// Stores every parameter of a tangents effect (the tg- family) at its default, so lanes on
+    /// them play from the start (the engine automates the parameters an insert stores). Other
+    /// effects are left as they come.
+    pub fn store_defaults(&mut self, key: &str, ch: Channel, slot: usize) -> Res<()> {
+        let Some(info) = self.insert(ch, slot).and_then(|i| soundcraft_dsp::plugin_info(&i.plugin)).filter(|i| is_tg(i.name)) else {
+            return Ok(());
+        };
+        for p in info.params {
+            self.set_fx_param(key, ch, slot, p.id, p.default)?;
+        }
+        Ok(())
+    }
+
+    /// Whether effect parameter `id` of `ch`'s insert `slot` has a lane with points that plays
+    /// (the engine then reads the lane, not the stored value).
+    pub fn fx_automated(&self, ch: Channel, slot: usize, id: &str) -> bool {
+        self.fx_lane(ch, slot, id).is_some()
+    }
+
+    fn fx_lane(&self, ch: Channel, slot: usize, id: &str) -> Option<&soundcraft_engine::model::AutomationLane> {
+        let t = self.engine.session().track(self.channel_track(ch)?)?;
+        let slot = u8::try_from(slot).ok()?;
+        if !t.mixer.automation_mode.reads() {
+            return None;
+        }
+        t.automation
+            .iter()
+            .find(|l| matches!(&l.param, soundcraft_engine::model::AutoParam::Plugin { slot: s, param } if *s == slot && param == id))
+            .filter(|l| !l.points.is_empty())
+    }
+
+    /// What effect parameter `id` sounds like at `at` (samples): its lane's value there, else
+    /// the stored value, else the default.
+    pub fn fx_sounding(&self, ch: Channel, slot: usize, id: &str, at: i64) -> Option<f32> {
+        let stored = self.fx_param(ch, slot, id)?;
+        Some(self.fx_lane(ch, slot, id).map_or(stored, |l| l.value_at(at, stored)))
+    }
+
+    /// Writes a point of the lane of parameter `id` of `ch`'s insert `slot` at `at` (with `from`, the previous point
+    /// of the same pass while playing, the points between are replaced).
+    pub fn write_fx_point(&mut self, key: &str, (ch, slot): (Channel, usize), id: &str, at: i64, value: f32, from: Option<i64>) -> Res<()> {
+        let t = self.track_for_edit(key, ch)?;
+        let mut p = json!({"track": t.0, "param": format!("plugin:{slot}:{id}"), "at": at.max(0), "value": value});
+        if let Some(from) = from.filter(|f| *f < at) {
+            p["from"] = json!(from);
+        }
+        self.merged(key, "automation.set_point", &p).map(drop)
+    }
+
     /// A drum instrument parameter on the drum track (pads: "bd_level", "sd_tune"...).
     pub fn drum_param(&self, id: &str) -> Option<f32> {
         self.param_of(self.drums, id)
@@ -253,8 +302,14 @@ pub fn builtin_effects() -> Vec<crate::studio::Plugin> {
         .filter(|p| !p.is_instrument)
         .map(|p| crate::studio::Plugin { id: p.id.to_string(), name: p.name.to_lowercase() })
         .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    // The tg- family first (their own group in the chooser), then the rest by name.
+    out.sort_by(|a, b| (!is_tg(&a.name), &a.name).cmp(&(!is_tg(&b.name), &b.name)));
     out
+}
+
+/// One of tangents' own effects (the "tg-" family).
+pub fn is_tg(name: &str) -> bool {
+    name.starts_with("tg-")
 }
 
 #[cfg(test)]

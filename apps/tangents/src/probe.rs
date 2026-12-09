@@ -446,6 +446,39 @@ fn smoke_mixer() -> Res<String> {
     r
 }
 
+/// tg-brick on main: at amount 0 the bounce is the dry one (delayed, the same peak); pushed, the
+/// bounce is louder and peaks under the ceiling.
+fn smoke_brick() -> Res<String> {
+    use crate::model::mix::Channel;
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    let (a, b) = s.loop_range();
+    let range = soundcraft_time::Range::new(a, b);
+    let measure = |s: &Studio| {
+        let x = soundcraft_mix::render_range(s.engine.session(), range, 1024);
+        let rate = s.engine.session().sample_rate.as_f64() as f32;
+        let mut m = soundcraft_dsp::meter::LoudnessMeter::new(rate, x.len());
+        m.process(&x, x.first().map_or(0, Vec::len));
+        let peak = x.iter().flatten().fold(0.0f32, |p, v| p.max(v.abs()));
+        (m.integrated_lufs(), soundcraft_dsp::gain_to_db(peak))
+    };
+    let (dry, dry_peak) = measure(&s);
+    let slot = s.action("fx", |s, k| s.add_effect(k, Channel::Main, "tg-brick"))?;
+    let (off, off_peak) = measure(&s);
+    check(
+        &format!("tg-brick at amount 0 is transparent ({dry:.2} -> {off:.2} lufs, {dry_peak:.2} -> {off_peak:.2} dbfs)"),
+        (dry - off).abs() < 0.05 && (dry_peak - off_peak).abs() < 0.01,
+    )?;
+    s.action("brick", |s, k| s.set_fx_param(k, Channel::Main, slot, "amount", 0.8))?;
+    let (hot, hot_peak) = measure(&s);
+    let ceiling = soundcraft_dsp::plugins::brick::CEILING_DB;
+    check(
+        &format!("tg-brick pushed is louder ({off:.2} -> {hot:.2} lufs) and under the ceiling ({hot_peak:.2} dbfs)"),
+        hot > off + 3.0 && hot_peak <= ceiling + 1e-3,
+    )?;
+    Ok(format!("tg-brick: transparent at 0 ({off:.1} lufs), {hot:.1} lufs at 0.8 peaking {hot_peak:.2} dbfs"))
+}
+
 /// Several drum tracks: a second one with the other kit and its own hits changes the bounce;
 /// its row mutes are its own; removed it is gone from the bounce, an undo brings it back; it
 /// reopens with its hits and mutes.
@@ -1069,6 +1102,7 @@ pub fn smoke() -> ExitCode {
     match steps.and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}"))).and_then(|a| smoke_canvas().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_swing().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_cycles().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_audio().map(|b| format!("{a}; {b}")))

@@ -35,6 +35,11 @@ pub fn caption<'a>(s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
 
 /// A list of choices, `width` wide, scrolling past `max_h`; a divider after `divider` items.
 pub fn list<'a>(items: Vec<Item>, divider: Option<usize>, width: f32, max_h: f32) -> Element<'a, Message> {
+    grouped(items, divider.as_slice(), width, max_h)
+}
+
+/// [`list`] with a divider after each count of items in `dividers` (groups).
+pub fn grouped<'a>(items: Vec<Item>, dividers: &[usize], width: f32, max_h: f32) -> Element<'a, Message> {
     let mut col = Column::new().spacing(1).width(Length::Fill);
     let n = items.len();
     for (i, it) in items.into_iter().enumerate() {
@@ -45,14 +50,15 @@ pub fn list<'a>(items: Vec<Item>, divider: Option<usize>, width: f32, max_h: f32
                 .style(theme::menu_item(it.selected))
                 .on_press(it.on),
         );
-        if divider == Some(i + 1) && i + 1 < n {
+        if dividers.contains(&(i + 1)) && i + 1 < n {
             col = col.push(container(space().height(1)).padding([4, 8]).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1));
         }
     }
     if n == 0 {
         col = col.push(container(text("nothing here").size(TEXT_SM).color(theme::TEXT_FAINT)).padding([8, 10]));
     }
-    let rows = n.max(1) as f32 * 24.6 + if divider.is_some_and(|d| d < n) { 9.0 } else { 0.0 } + 2.0;
+    let lines = dividers.iter().filter(|d| **d > 0 && **d < n).count();
+    let rows = n.max(1) as f32 * 24.6 + lines as f32 * 9.0 + 2.0;
     let bar = scrollable::Scrollbar::new().width(4).scroller_width(4).margin(2);
     let body = scrollable(col).direction(scrollable::Direction::Vertical(bar)).style(theme::scroller).height(Length::Fixed(rows.min(max_h)));
     container(body).width(width).into()

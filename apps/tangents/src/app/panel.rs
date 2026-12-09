@@ -768,6 +768,7 @@ impl Tangents {
             if expanded {
                 let slot = fx.slot;
                 entry = entry.push(match info {
+                    Some(info) if info.id == soundcraft_dsp::plugins::brick::BRICK_INFO.id => self.brick(ch, slot),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)),
                     None => button(
                         row![icon(Icon::Window, 14.0, theme::TEXT_DIM), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center),
@@ -781,6 +782,42 @@ impl Tangents {
             col = col.push(container(entry).padding([6, 8]).width(Length::Fill).style(theme::card));
         }
         col.into()
+    }
+
+    /// tg-brick: its pad over the brick display, and the loudness switch and readout.
+    fn brick(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        let (character, amount) = self.brick_at(ch, slot);
+        let shown = self.studio.channel_track(ch).and_then(|t| self.meters.bricks.get(&t)).filter(|d| d.slot == slot).copied();
+        let d = shown.unwrap_or_default();
+        let automated = ["amount", "character"].iter().any(|id| self.studio.fx_automated(ch, slot, id));
+        let pad = crate::ui::brick::Pad { character, amount, ink: self.channel_color(ch), input: d.input, output: d.output, automated };
+        let pad = crate::ui::brick::view(pad, move |i| mix(MixMsg::Brick(slot, i)));
+        let on = self.brick_lufs;
+        let toggle = button(row![controls::led(on, theme::ACCENT, true), text("lufs").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+            .padding([2, 4])
+            .style(controls::toggle_style(on))
+            .on_press(mix(MixMsg::BrickLufs));
+        let mut foot = row![toggle].spacing(10).align_y(Alignment::Center);
+        if on {
+            let r = d.reading;
+            let lufs = crate::ui::brick::lufs_text;
+            let figure = |name: &'static str, v: String| {
+                row![text(name).size(theme::CAPTION).color(theme::TEXT_FAINT), text(v).size(TEXT_SM).color(theme::TEXT)]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+            };
+            foot = foot
+                .push(figure("short", lufs(r.short_term_lufs)))
+                .push(figure("mom", lufs(r.momentary_lufs)))
+                .push(figure("int", lufs(r.integrated_lufs)))
+                .push(space().width(Length::Fill))
+                .push(figure("gr", format!("{:.1} db", r.gain_reduction_db)));
+        } else {
+            foot = foot
+                .push(space().width(Length::Fill))
+                .push(text(format!("ceiling {:.1} dbtp", soundcraft_dsp::plugins::brick::CEILING_DB)).size(theme::CAPTION).color(theme::TEXT_FAINT));
+        }
+        column![pad, foot].spacing(6).into()
     }
 
     /// The main tab's aux returns: a slot each for one send effect (chosen like an insert),
@@ -852,7 +889,15 @@ impl Tangents {
             builtin.iter().map(|p| (p.name.as_str(), p.id.as_str())).chain(self.hosted_fx.iter().map(|p| (p.name.as_str(), p.id.as_str()))).collect();
         let items =
             shown.iter().filter_map(|label| ids.iter().find(|(n, _)| n == label).map(|(n, id)| item(*n, on((*id).to_string()), false))).collect();
-        let list = menu::list(items, (!filtering && !self.hosted_fx.is_empty()).then_some(builtin.len()), 240.0, 320.0);
+        // Groups (unfiltered): the tg- family, the other built-ins, the scanned plugins.
+        let mut groups = Vec::new();
+        if !filtering {
+            groups.push(builtin.iter().filter(|p| crate::mixer::is_tg(&p.name)).count());
+            if !self.hosted_fx.is_empty() {
+                groups.push(builtin.len());
+            }
+        }
+        let list = menu::grouped(items, &groups, 240.0, 320.0);
         menu::panel(menu::filtered(&self.view.fx_filter, fx_filter, list))
     }
 }

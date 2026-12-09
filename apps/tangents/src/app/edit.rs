@@ -360,7 +360,7 @@ impl Tangents {
     /// A knob: drags and wheel steps through the parameter's normalised travel.
     /// Where an automated knob writes: the playhead while playing, else the playhead snapped to
     /// the grid.
-    fn write_at(&self) -> i64 {
+    pub(super) fn write_at(&self) -> i64 {
         let pos = self.player.position();
         if self.player.is_playing() {
             return pos;

@@ -47,6 +47,9 @@ pub struct Prefs {
     /// The colour picker's custom colours ("#rrggbb"), by slot; `None` is an empty slot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_colors: Vec<Option<String>>,
+    /// tg-brick shows its loudness readout (every instance).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub brick_lufs: bool,
 }
 
 fn is_default_audio(a: &soundcraft_playback::AudioConfig) -> bool {
@@ -67,6 +70,7 @@ impl Default for Prefs {
             session_trim: true,
             audio: soundcraft_playback::AudioConfig::default(),
             custom_colors: Vec::new(),
+            brick_lufs: false,
         }
     }
 }

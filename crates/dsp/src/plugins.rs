@@ -1,6 +1,7 @@
 //! The built-in plugins and their registry.
 
 pub mod auto_pan;
+pub mod brick;
 pub mod drum_sampler;
 pub mod drums;
 pub mod dynamics;
@@ -19,6 +20,7 @@ use crate::{Plugin, PluginInfo};
 
 /// Every built-in plugin, in menu order.
 pub(crate) static REGISTRY: &[&PluginInfo] = &[
+    &brick::BRICK_INFO,
     &eq::EQ1_INFO,
     &eq::EQ7_INFO,
     &dynamics::COMP_INFO,
@@ -56,6 +58,7 @@ pub(crate) static REGISTRY: &[&PluginInfo] = &[
 /// Constructs an (unprepared) plugin by id.
 pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
     Some(match id {
+        "tg-brick" => Box::new(brick::Brick::new()),
         "eq_1band" => Box::new(eq::Eq1::new()),
         "eq_7band" => Box::new(eq::Eq7::new()),
         "compressor" => Box::new(dynamics::Compressor::new()),

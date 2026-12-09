@@ -719,6 +719,8 @@ impl MixEngine {
                         d.copy_from_slice(sr);
                     }
                 }
+                let mut gr = 0.0f32;
+                let mut brick = None;
                 for (i, ins) in t.mixer.inserts.iter().enumerate() {
                     if let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i))
                         && ins.active
@@ -730,14 +732,22 @@ impl MixEngine {
                         slot.plugin.process(&mut strip.buf, frames);
                         if contain_failure(slot, &mut strip.buf, frames) {
                             strip.failures.record(i);
+                            continue;
+                        }
+                        if gr == 0.0 {
+                            gr = slot.plugin.gain_reduction_db();
+                        }
+                        if brick.is_none() {
+                            brick = slot.plugin.brick_reading().map(|r| (i, r));
                         }
                     }
                 }
                 // Read at every sample, like track faders: a breakpoint acts on its own sample.
                 copy_with_gain(&[volume_level(t)], pos, frames, f32::INFINITY, &strip.buf, &mut self.main);
                 let m = self.meters.entry(t.id).or_default();
-                m.measure(&self.main, frames, 0.0);
+                m.measure(&self.main, frames, gr);
                 m.plugin_failures = strip.failures;
+                m.brick = brick;
             }
         }
     }
@@ -807,6 +817,7 @@ impl MixEngine {
         let m = self.meters.entry(t.id).or_default();
         m.measure(&strip.buf, frames, strip.gr);
         m.plugin_failures = strip.failures;
+        m.brick = strip.brick;
         let src_fmt = strip_format(t, strip.buf.len());
         let law = self.pan_law;
         for (i, snd) in t.mixer.sends.iter().enumerate() {
