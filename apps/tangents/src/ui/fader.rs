@@ -197,7 +197,7 @@ impl canvas::Program<KnobInput> for Fader {
         }
         let (top, bottom) = self.track();
         // A stereo meter takes the right of the strip; the track moves left to make room.
-        let x = if self.stereo.is_some() { (self.meters_left() / 2.0 - 1.0).round() + 0.5 } else { (self.width / 2.0).round() + 0.5 };
+        let x = if self.stereo.is_some() { stereo_axis(self.width) } else { (self.width / 2.0).round() + 0.5 };
         let y_of = |n: f32| bottom - n.clamp(0.0, 1.0) * (bottom - top);
         let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
         let fade = |c: Color, a: f32| theme::fade(c, if self.dim { a * 0.45 } else { a });
@@ -355,6 +355,11 @@ pub fn segments(top: f32, bottom: f32, level: f32) -> (usize, usize) {
     let n = ((bottom - top + SEG_GAP) / (SEG_H + SEG_GAP)).floor().max(0.0) as usize;
     let lit = (level.clamp(0.0, 1.0) * n as f32).round() as usize;
     (n, lit.min(n))
+}
+
+/// The x of a stereo fader's track (its axis) in a strip this wide: left of the meter columns.
+pub fn stereo_axis(width: f32) -> f32 {
+    ((width - 2.0 - (2.0 * COLUMN_W + COLUMN_GAP)) / 2.0 - 1.0).round() + 0.5
 }
 
 impl Fader {

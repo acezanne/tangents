@@ -350,12 +350,22 @@ impl Tangents {
     /// and its tab, the word "main".
     fn main_strip(&self, w: f32) -> Element<'_, Message> {
         let ch = Channel::Main;
-        let word = |h: f32, label: &'static str| -> Element<'_, Message> {
-            let end = container(container(space()).width(3).height(1).style(theme::hairline(pan::WIRE))).height(h).center_y(h);
-            row![end, space().width(2), text(label).size(theme::CAPTION).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None)]
-                .height(h)
-                .align_y(Alignment::Center)
-                .into()
+        // Each word is centred on the fader's axis, the wire running up to it; in a strip too
+        // narrow for that the word starts at the strip's left.
+        let axis = fader::stereo_axis(w);
+        let word = move |h: f32, label: &'static str| -> Element<'_, Message> {
+            let wire = |width: Length| container(container(space()).width(width).height(1).style(theme::hairline(pan::WIRE))).height(h).center_y(h);
+            let name = text(label).size(theme::CAPTION).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None);
+            let fits = 2.0 * axis >= label.len() as f32 * 6.0 + 4.0;
+            if fits {
+                row![wire(Length::Fill), space().width(2), name, space().width(2), space().width(Length::Fill)]
+                    .width(2.0 * axis)
+                    .height(h)
+                    .align_y(Alignment::Center)
+                    .into()
+            } else {
+                row![wire(Length::Fixed(3.0)), space().width(2), name].height(h).align_y(Alignment::Center).into()
+            }
         };
         let db = self.studio.volume(ch);
         let mut f = Fader::new(db_to_pos(db), db_text(db));
