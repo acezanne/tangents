@@ -152,6 +152,8 @@ enum Cmd {
     MidiOut(Arc<soundcraft_mix::MidiOut>),
     /// Audio tracks running free of loop wraps (tangents fork, see `soundcraft_mix::FreeRun`).
     FreeRun(Arc<soundcraft_mix::FreeRun>),
+    /// Tracks stopped or armed to start on the bar (tangents fork, see `soundcraft_mix::Stops`).
+    Stops(Arc<soundcraft_mix::Stops>),
     /// Time-stretched audio tracks (tangents fork, see `soundcraft_mix::Grains`).
     Grains(Arc<soundcraft_mix::Grains>),
     /// Instrument tracks re-pitched live (tangents fork, see `soundcraft_mix::PitchMaps`).
@@ -242,6 +244,7 @@ pub struct Handed {
     pub click: Option<Option<bool>>,
     pub midi_out: Option<Arc<soundcraft_mix::MidiOut>>,
     pub free_run: Option<Arc<soundcraft_mix::FreeRun>>,
+    pub stops: Option<Arc<soundcraft_mix::Stops>>,
     pub grains: Option<Arc<soundcraft_mix::Grains>>,
     pub pitch_maps: Option<Arc<soundcraft_mix::PitchMaps>>,
     pub session_tap: Option<Arc<session_rec::SessionTap>>,
@@ -661,6 +664,14 @@ impl Player {
         let _ = self.tx.send(Cmd::FreeRun(free));
     }
 
+    /// tangents fork: tracks stopped, and started again on the next bar line (see
+    /// `soundcraft_mix::Stops`). Shared like [`Player::set_note_mutes`]: change it in place and
+    /// the next block follows.
+    pub fn set_stops(&self, stops: Arc<soundcraft_mix::Stops>) {
+        self.handed().stops = Some(Arc::clone(&stops));
+        let _ = self.tx.send(Cmd::Stops(stops));
+    }
+
     /// tangents fork: audio tracks time-stretched the 90s sampler way (see
     /// `soundcraft_mix::Grains`). Shared like [`Player::set_note_mutes`].
     /// tangents fork: the audio loops that keep their pitch (see `soundcraft_mix::Stretches`),
@@ -708,7 +719,25 @@ impl Player {
     /// tangents fork: hands `h` (another player's, see [`Player::handed_over`]) to this one,
     /// so the tables, feeds and click survive a reopened audio device.
     pub fn hand_over(&self, h: &Handed) {
-        let Handed { input, midi, note_mutes, swing, live_targets, click, midi_out, free_run, grains, pitch_maps, session_tap, stretches, stretches_kept: _ } = h.clone();
+        let Handed {
+            input,
+            midi,
+            note_mutes,
+            swing,
+            live_targets,
+            click,
+            midi_out,
+            free_run,
+            grains,
+            pitch_maps,
+            session_tap,
+            stretches,
+            stretches_kept: _,
+            stops,
+        } = h.clone();
+        if let Some(x) = stops {
+            self.set_stops(x);
+        }
         if let Some(x) = stretches {
             self.set_stretches(x);
         }

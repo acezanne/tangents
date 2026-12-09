@@ -448,11 +448,17 @@ impl Tangents {
             self.projects.set_tracks(all);
             super::settings::apply_grains(&mut self.studio, &self.projects.meta.tracks);
             self.mark_settings(&key, mark)?;
-            let layout = Layout { mode: Mode::Loop, start: 0.0, bars: f64::from(keep), semitones: 0.0, stretch: None, window: None, phase: Some(phase) };
+            let layout =
+                Layout { mode: Mode::Loop, start: 0.0, bars: f64::from(keep), semitones: 0.0, stretch: None, window: None, phase: Some(phase) };
             self.studio.place_take(&key, t, &path_s, layout)
         })();
         self.studio.end_gesture();
         r?;
+        // The take is to be heard at once, on a stopped track too (see `track_stops`).
+        if self.studio.stopped(t) {
+            self.studio.play_now(t);
+            self.projects.note_stopped(&self.studio);
+        }
         self.sync();
         let bars = if keep == 1 { "1 bar".to_string() } else { format!("{keep} bars") };
         self.rec.note = Some(match problem {
@@ -597,7 +603,8 @@ mod tests {
         assert_eq!(r.app.rec.note.as_deref(), Some("kept 2 bars"));
         let a = r.app.audio_of(r.t).unwrap();
         assert_eq!((a.layout.mode, a.layout.bars), (Mode::Loop, 2.0));
-        let (phase, _) = recording::placement(start, r.origin, r.bar, 2, u32::try_from(r.app.studio.total_ticks() / r.app.studio.ticks_per_bar()).unwrap());
+        let (phase, _) =
+            recording::placement(start, r.origin, r.bar, 2, u32::try_from(r.app.studio.total_ticks() / r.app.studio.ticks_per_bar()).unwrap());
         assert_eq!(a.layout.phase, Some(phase), "on the bars it was recorded on");
         let k = r.kept();
         assert_eq!(k.len() as i64, 2 * r.bar);

@@ -54,7 +54,14 @@ fn yes() -> bool {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { spectrum: true, midi_outputs: Vec::new(), chords_open: false, export_dir: None, session_trim: true, audio: soundcraft_playback::AudioConfig::default() }
+        Prefs {
+            spectrum: true,
+            midi_outputs: Vec::new(),
+            chords_open: false,
+            export_dir: None,
+            session_trim: true,
+            audio: soundcraft_playback::AudioConfig::default(),
+        }
     }
 }
 const VERSION: u32 = 2;
@@ -103,6 +110,10 @@ pub struct ProjectFile {
     /// The drum tracks that show only their used rows (track ids).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hide_unused: Vec<u64>,
+    /// Tracks stopped by their play/stop in the mixer (track ids): a performance switch kept
+    /// out of the session and its undo history (see `track_stops`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<u64>,
     /// Tracks' own key, scale, grid and shuffle, by track id (see `model::settings`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub tracks: crate::model::settings::Tracks,
@@ -161,6 +172,7 @@ impl ProjectFile {
             tab: String::new(),
             drum_mutes: std::collections::BTreeMap::new(),
             hide_unused: Vec::new(),
+            stopped: Vec::new(),
             tracks: std::collections::BTreeMap::new(),
             colors: std::collections::BTreeMap::new(),
             chords: crate::model::chords::Field::default(),

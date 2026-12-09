@@ -1,20 +1,26 @@
-//! A tiny pan control for a mixer strip: a short hairline with a centre notch and a tick where
-//! the pan is. Drag it sideways (shift: finer), double-click to centre. A click without a drag
-//! asks for the full-size control (the app opens it in a popover under the strip), and while it
-//! is dragged the popover shows too, so the small one never has to be read precisely.
+//! A tiny pan control for a mixer strip: a bead on the mixer's pan wire. The wire runs the
+//! strip's whole width (the strips' segments join into one line across the mixer), a faint notch
+//! marks the centre, and a short upright tick crossing the wire is where the pan is. Drag it
+//! sideways (shift: finer), double-click to centre. A click without a drag asks for the
+//! full-size control (the app opens it in a popover under the strip), and while it is dragged
+//! the popover shows too, so the small one never has to be read precisely.
 //!
 //! It speaks the knob's language, sideways: right is up (`KnobInput::Drag { dy: -dx }`); a click
 //! without a drag ends with `KnobInput::Lane` instead of `End` ("show me the big one").
 
 use crate::ui::knob::KnobInput;
 use crate::ui::theme::{self, white};
+
+/// The mixer's wires (the mute, solo and pan lines): a hairline, quieter than the strips' faders.
+pub const WIRE: iced::Color = white(30);
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, Path, Stroke};
 use iced::{Element, Point, Rectangle, Renderer, Theme, mouse};
 use std::time::{Duration, Instant};
 
-pub const WIDTH: f32 = 26.0;
 pub const HEIGHT: f32 = 12.0;
+/// Room kept at each end of the tick's travel (it never touches the next strip's).
+const INSET: f32 = 4.0;
 /// Points of sideways drag for the whole travel (left to right).
 pub const DRAG_RANGE_PX: f32 = 120.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
@@ -23,6 +29,16 @@ pub struct Pan {
     /// -1 (left) .. 1 (right).
     pub value: f32,
     pub dim: bool,
+    /// The strip's width: the wire's.
+    pub width: f32,
+}
+
+/// Where the tick of pan `value` stands across a strip `width` wide: the centre at the middle,
+/// hard left and right [`INSET`] from its edges.
+pub fn tick_x(value: f32, width: f32) -> f32 {
+    let mid = width / 2.0;
+    let half = (mid - INSET).max(0.0);
+    mid + value.clamp(-1.0, 1.0) * half
 }
 
 #[derive(Default)]
@@ -36,7 +52,8 @@ pub struct State {
 }
 
 pub fn view<'a, M: 'a>(p: Pan, on: impl Fn(KnobInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, KnobInput> = canvas::Canvas::new(p).width(WIDTH).height(HEIGHT).into();
+    let w = p.width;
+    let e: Element<'a, KnobInput> = canvas::Canvas::new(p).width(w).height(HEIGHT).into();
     e.map(on)
 }
 
@@ -95,17 +112,15 @@ impl canvas::Program<KnobInput> for Pan {
         let mut f = Frame::new(renderer, bounds.size());
         let hot = state.hovered || state.pressed;
         let y = (HEIGHT / 2.0).round() + 0.5;
-        let (x0, x1) = (3.0, WIDTH - 3.0);
-        let mid = (WIDTH / 2.0).round() + 0.5;
-        let line = |w: f32, c| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
-        f.stroke(&Path::line(Point::new(x0, y), Point::new(x1, y)), line(1.0, white(if hot { 60 } else { 36 })));
-        f.stroke(&Path::line(Point::new(mid, y - 2.5), Point::new(mid, y + 2.5)), line(1.0, white(56)));
-        let at = mid + self.value.clamp(-1.0, 1.0) * (x1 - mid);
+        let line = |w: f32, c| Stroke { line_cap: LineCap::Butt, ..Stroke::default().with_width(w).with_color(c) };
+        // The wire, edge to edge (it joins the next strip's), and a faint centre notch.
+        f.stroke(&Path::line(Point::new(0.0, y), Point::new(self.width, y)), line(1.0, WIRE));
+        let mid = (self.width / 2.0).round() + 0.5;
+        f.stroke(&Path::line(Point::new(mid, y - 1.5), Point::new(mid, y + 1.5)), line(1.0, white(48)));
+        let at = tick_x(self.value, self.width).round() + 0.5;
         let a = if self.dim { 0.45 } else { 1.0 };
-        if (at - mid).abs() > 0.5 {
-            f.stroke(&Path::line(Point::new(mid, y), Point::new(at, y)), line(1.5, theme::fade(theme::ACCENT, 0.7 * a)));
-        }
-        f.stroke(&Path::line(Point::new(at, y - 3.5), Point::new(at, y + 3.5)), line(1.5, theme::fade(theme::TEXT, if hot { 1.0 } else { 0.8 * a })));
+        let tick = Stroke { line_cap: LineCap::Round, ..line(1.5, theme::fade(theme::TEXT, if hot { 1.0 } else { 0.8 * a })) };
+        f.stroke(&Path::line(Point::new(at, y - 4.0), Point::new(at, y + 4.0)), tick);
         vec![f.into_geometry()]
     }
 
@@ -116,7 +131,16 @@ impl canvas::Program<KnobInput> for Pan {
 
 #[cfg(test)]
 mod tests {
-    use super::{DRAG_RANGE_PX, dragged};
+    use super::{DRAG_RANGE_PX, dragged, tick_x};
+
+    #[test]
+    fn the_tick_stands_at_the_pan_across_the_strip() {
+        assert_eq!(tick_x(0.0, 34.0), 17.0, "centre");
+        assert_eq!((tick_x(-1.0, 34.0), tick_x(1.0, 34.0)), (4.0, 30.0), "hard left and right, inset");
+        assert_eq!(tick_x(0.5, 34.0), 23.5);
+        assert_eq!(tick_x(5.0, 16.0), 12.0, "clamped; a narrow strip keeps its inset");
+        assert_eq!(tick_x(1.0, 6.0), 3.0, "too narrow to travel: the middle");
+    }
 
     #[test]
     fn a_drag_across_the_range_pans_fully_and_shift_is_finer() {

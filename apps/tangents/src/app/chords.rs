@@ -223,6 +223,12 @@ impl Tangents {
     }
 
     /// Whether a chosen chord still waits to come in.
+    /// The quiet pulse of something waiting to come in on the beat or bar (a chosen chord, an
+    /// armed track): 0.1 to 0.8, about once a second.
+    pub(super) fn pending_pulse(&self) -> f32 {
+        0.45 + 0.35 * (self.chords.since.elapsed().as_secs_f32() * std::f32::consts::TAU * 1.2).sin()
+    }
+
     pub(super) fn chords_pending(&self) -> bool {
         self.player.is_playing() && self.chords.told.keys().any(|t| self.chords.maps.pending(*t))
     }
@@ -260,7 +266,7 @@ impl Tangents {
         let Some(scale) = self.chord_scale() else { return space().height(ROW_H).into() };
         let pending = self.chords_pending();
         // A quiet pulse while the chosen chord waits for its beat or bar.
-        let glow = if pending { 0.45 + 0.35 * (self.chords.since.elapsed().as_secs_f32() * std::f32::consts::TAU * 1.2).sin() } else { 1.0 };
+        let glow = if pending { self.pending_pulse() } else { 1.0 };
         let current = |p: &Pick| field.pick.as_ref() == Some(p);
         // One chord at a time: the basic chords in one capsule, hairlines between.
         let mut top = Row::new().spacing(0).align_y(Alignment::Center);

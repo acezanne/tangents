@@ -171,6 +171,9 @@ pub struct Studio {
     /// Tracks whose code pattern spans several passes, and how many (see
     /// `soundcraft_mix::FreeRun::set_passes`): what a bounce plays.
     pub(crate) pattern_passes: Vec<(TrackId, u32)>,
+    /// Tracks stopped by their play/stop, and the table the player reads (see `track_stops`).
+    pub(crate) stopped: Vec<TrackId>,
+    pub(crate) stops: Arc<soundcraft_mix::Stops>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -262,6 +265,8 @@ impl Studio {
             silent: Vec::new(),
             chord_maps: Vec::new(),
             pattern_passes: Vec::new(),
+            stopped: Vec::new(),
+            stops: Arc::default(),
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -411,6 +416,23 @@ impl Studio {
         Ok(n)
     }
 
+    /// Deletes instrument track `t` in gesture `key` (its rendered notes go with it; the app
+    /// moves the canvas shapes). The last instrument stays.
+    pub fn remove_instrument(&mut self, key: &str, t: TrackId) -> Res<()> {
+        let all = self.instruments();
+        if all.len() < 2 || !all.iter().any(|i| i.track == t) {
+            return Err("the last instrument stays".into());
+        }
+        let mark = self.canvas_mark();
+        self.merged(key, "track.delete", &json!({"tracks": [t.0]}))?;
+        // The canvas mark lives on the first instrument: it moves to the new first.
+        self.set_canvas_mark(key, mark)?;
+        if self.synth == t {
+            self.set_active(0);
+        }
+        Ok(())
+    }
+
     /// Starts a fresh undo history on the same document (after a project was repaired on open).
     pub fn reset_history(&mut self) {
         let session = self.engine.session().clone();
@@ -445,6 +467,8 @@ impl Studio {
             silent: Vec::new(),
             chord_maps: Vec::new(),
             pattern_passes: Vec::new(),
+            stopped: Vec::new(),
+            stops: Arc::default(),
         }
     }
 
@@ -452,13 +476,16 @@ impl Studio {
 
     fn raw(&self, clip: ClipId) -> Vec<Raw> {
         match self.engine.session().find_clip(clip).map(|(_, c)| &c.content) {
-            Some(ClipContent::Midi { sequence }) => {
-                sequence
+            Some(ClipContent::Midi { sequence }) => sequence
                 .notes
                 .iter()
-                .map(|n| Raw { key: NoteKey { pitch: n.pitch, start: n.start, length: n.length }, layer: Layer::of(n.channel), velocity: n.velocity, channel: n.channel })
-                .collect()
-            }
+                .map(|n| Raw {
+                    key: NoteKey { pitch: n.pitch, start: n.start, length: n.length },
+                    layer: Layer::of(n.channel),
+                    velocity: n.velocity,
+                    channel: n.channel,
+                })
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -508,7 +535,13 @@ impl Studio {
             if r.layer != Layer::Generated {
                 continue;
             }
-            let g = crate::pattern::notes::Gen { start: r.key.start, length: r.key.length, pitch: r.key.pitch, velocity: r.velocity, verbatim: r.channel == soundcraft_mix::VERBATIM_CHANNEL };
+            let g = crate::pattern::notes::Gen {
+                start: r.key.start,
+                length: r.key.length,
+                pitch: r.key.pitch,
+                velocity: r.velocity,
+                verbatim: r.channel == soundcraft_mix::VERBATIM_CHANNEL,
+            };
             match missing.get_mut(&g).filter(|n| **n > 0) {
                 Some(n) => *n -= 1,
                 None => gone.push(i),
@@ -765,7 +798,11 @@ impl Studio {
     /// The hit of `row` inside the cell `start..start + step`, if any.
     pub fn drum_hit_in(&self, row: usize, start: i64, step: i64) -> Option<NoteKey> {
         let note = self.drum_map().note(row);
-        self.raw(self.drum_clip).into_iter().filter(|r| r.layer == Layer::Hand).map(|r| r.key).find(|k| k.pitch == note && k.start >= start && k.start < start + step)
+        self.raw(self.drum_clip)
+            .into_iter()
+            .filter(|r| r.layer == Layer::Hand)
+            .map(|r| r.key)
+            .find(|k| k.pitch == note && k.start >= start && k.start < start + step)
     }
 
     /// Adds hits to drum track `t`: (row, start, length, velocity).
@@ -1043,7 +1080,8 @@ impl Studio {
             for (pitch, velocity, channel, start, length) in copies {
                 let start = start + bar;
                 let length = length.min(new_end - start).max(1);
-                let p = json!({"clip": clip.0, "pitch": pitch, "start_ticks": start, "length_ticks": length, "velocity": velocity, "channel": channel});
+                let p =
+                    json!({"clip": clip.0, "pitch": pitch, "start_ticks": start, "length_ticks": length, "velocity": velocity, "channel": channel});
                 self.merged(key, "midi.note_add", &p)?;
             }
         }
@@ -1326,13 +1364,15 @@ impl Studio {
     }
 
     /// What a bounce to `path` plays, as `file.bounce_mix` parameters, and the session to bounce
-    /// when it is not the open one (muted drum rows are left out of a copy).
+    /// when it is not the open one (muted drum rows are left out of a copy, stopped tracks are
+    /// muted in it).
     fn bounce_params(&self, path: &str) -> (Value, Option<soundcraft_engine::model::Session>) {
         let (start, end) = self.loop_range();
         // The shuffle plays in the bounce as it does live (the engine's `swing`, tangents fork).
         let tracks: serde_json::Map<String, Value> = self.track_swing.iter().map(|(t, a)| (t.0.to_string(), json!(f64::from(*a)))).collect();
         // So does the time stretch of one-shots (`soundcraft_mix::Grains`).
-        let grains: serde_json::Map<String, Value> = self.stretched_one_shots().iter().map(|(t, g)| (t.0.to_string(), json!([g.stretch, g.grain]))).collect();
+        let grains: serde_json::Map<String, Value> =
+            self.stretched_one_shots().iter().map(|(t, g)| (t.0.to_string(), json!([g.stretch, g.grain]))).collect();
         // And loops longer than the arrangement play their first pass, bar-locked.
         let locked: serde_json::Map<String, Value> = self.locked_loops().iter().map(|(t, a)| (t.0.to_string(), json!(a))).collect();
         // And tracks whose own sound is off are silent (they only go to MIDI out).
@@ -1346,14 +1386,25 @@ impl Studio {
             .collect();
         // And code patterns longer than the arrangement go on pass after pass.
         let pass = self.total_ticks();
-        let evolve: serde_json::Map<String, Value> =
-            self.pattern_passes.iter().filter(|(t, n)| *n > 1 && self.engine.session().track(*t).is_some()).map(|(t, n)| (t.0.to_string(), json!([n, pass]))).collect();
+        let evolve: serde_json::Map<String, Value> = self
+            .pattern_passes
+            .iter()
+            .filter(|(t, n)| *n > 1 && self.engine.session().track(*t).is_some())
+            .map(|(t, n)| (t.0.to_string(), json!([n, pass])))
+            .collect();
         let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "evolve": evolve});
-        let muted: Vec<(ClipId, u128)> = self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
-        if muted.is_empty() {
+        let muted: Vec<(ClipId, u128)> =
+            self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
+        if muted.is_empty() && self.stopped.is_empty() {
             return (p, None);
         }
         let mut session = self.engine.session().clone();
+        // Stopped tracks are silent, as they are heard (see `track_stops`).
+        for t in &self.stopped {
+            if let Some(track) = session.track_mut(*t) {
+                track.mixer.mute = true;
+            }
+        }
         for (clip, muted) in muted {
             if let Some(ClipContent::Midi { sequence }) = session.find_clip_mut(clip).map(|c| &mut c.content) {
                 sequence.notes.retain(|n| !NoteMutes::muted(muted, n.pitch));
@@ -1385,7 +1436,13 @@ impl Studio {
     /// the arrangement `passes` times as playback loops it, everything live playing applies, the
     /// one-shots in `free` keeping on across the wraps (track, repeats at its end), then a tail
     /// of at most `tail_secs` until silence. A 24-bit WAV at the session rate.
-    pub fn export_job(&mut self, path: &std::path::Path, passes: u32, tail_secs: f64, free: &[(TrackId, bool)]) -> Res<soundcraft_engine::io::Bounce> {
+    pub fn export_job(
+        &mut self,
+        path: &std::path::Path,
+        passes: u32,
+        tail_secs: f64,
+        free: &[(TrackId, bool)],
+    ) -> Res<soundcraft_engine::io::Bounce> {
         let path = path.to_str().ok_or("the export path is not Unicode")?;
         self.settle_stretches();
         let (mut p, session) = self.bounce_params(path);

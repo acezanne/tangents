@@ -88,6 +88,10 @@ pub(crate) struct Strip {
     pub(crate) out_extra: DelayLine,
     pub(crate) outbuf: Vec<Vec<f32>>,
     pub(crate) failures: PluginFailures,
+    /// The track's stop fade (tangents fork, see `stops`), and whether its instrument's notes
+    /// were ended by a stop (they are not struck again until it plays).
+    pub(crate) fade: super::stops::Fade,
+    pub(crate) stopped: bool,
 }
 
 /// Most latency delay compensation handles: 2^20 samples, about 22 s at 48 kHz. A strip reports
@@ -188,6 +192,8 @@ impl Strip {
             out_extra: DelayLine::default(),
             outbuf: Vec::new(),
             failures: PluginFailures::default(),
+            fade: super::stops::Fade::default(),
+            stopped: false,
         }
     }
 }
@@ -276,6 +282,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) grains: Option<&'a super::Grains>,
     /// Audio loops that keep their pitch (tangents fork, see `stretch`).
     pub(crate) stretches: Option<&'a super::Stretches>,
+    /// Tracks stopped or armed to start on the bar (tangents fork, see `stops`).
+    pub(crate) stops: Option<&'a super::Stops>,
     /// Instrument tracks re-pitched by the chord field (tangents fork, see `pitch_maps`).
     pub(crate) pitch_maps: Option<&'a super::PitchMaps>,
     /// Audio clips are silent from here on (tangents fork, an export's tail).
@@ -317,11 +325,13 @@ fn monitor_input(t: &Track, strip: &mut Strip, live: &LiveInput<'_>, frames: usi
 }
 
 /// How a free-running track's clips play this block: from clock time .0 on, cycling (repeat or
-/// once) or bar-locked to an anchor.
+/// once) or bar-locked to an anchor; or cycling with each clip's beginning at an origin on the
+/// clock (a track that came in on the bar, see `stops`).
 #[derive(Clone, Copy)]
 enum Free {
     Cycle(Samples, bool),
     Locked(Samples, Samples),
+    From(Samples, Samples, bool),
 }
 
 /// A free-running clip's block (tangents fork, see `free_run`): from clock time `clock` on, in
@@ -331,7 +341,13 @@ fn render_free_clip(s: &Session, clip: &soundcraft_model::Clip, free: Free, fram
     while done < frames {
         let (at, run) = match free {
             Free::Cycle(clock, repeat) => super::cycle_at(clip.start, clip.length, clock.saturating_add(done as i64), frames - done, repeat),
-            Free::Locked(clock, anchor) => super::free_run::locked_at(clip.start, clip.length, anchor, clock.saturating_add(done as i64), frames - done),
+            Free::Locked(clock, anchor) => {
+                super::free_run::locked_at(clip.start, clip.length, anchor, clock.saturating_add(done as i64), frames - done)
+            }
+            Free::From(clock, origin, repeat) => {
+                let at = clock.saturating_add(done as i64).saturating_sub(origin).saturating_add(clip.start);
+                super::cycle_at(clip.start, clip.length, at, frames - done, repeat)
+            }
         };
         if let Some(p) = at {
             render_clip_at(s, clip, p, run, buf, done, speed);
@@ -345,10 +361,23 @@ fn render_free_clip(s: &Session, clip: &soundcraft_model::Clip, free: Free, fram
 fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput<'_>, blk: Block) {
     let Block { pos, frames, .. } = blk;
     let block = Range { start: pos, end: pos.saturating_add(frames as i64) };
+    // A stopped track plays nothing once faded out; one that came in on the bar plays what runs
+    // on the free clock from its origin (tangents fork, see `stops`).
+    let gate = super::stops::gate(live.stops, s, t.id, pos, frames, live.free_clock);
+    if strip.fade.silent(gate) {
+        return;
+    }
+    let origin = match gate {
+        super::stops::Gate::Play { origin, .. } => origin.map(|(o, _)| o),
+        super::stops::Gate::Silent => None,
+    };
     // Bar-locked tracks take the timeline position for a clock offline (see `free_run`).
     let free = match live.free_run.and_then(|f| f.locked(t.id)) {
-        Some(anchor) => Some(Free::Locked(live.free_clock.unwrap_or(pos), anchor)),
-        None => live.free_clock.zip(live.free_run.and_then(|f| f.mode(t.id))).map(|(c, r)| Free::Cycle(c, r)),
+        Some(anchor) => Some(Free::Locked(live.free_clock.unwrap_or(pos), origin.unwrap_or(anchor))),
+        None => live.free_clock.zip(live.free_run.and_then(|f| f.mode(t.id))).map(|(c, r)| match origin {
+            Some(o) => Free::From(c, o, r),
+            None => Free::Cycle(c, r),
+        }),
     };
     // A loop keeping its pitch reads its stretched audio; a one-shot may stretch in grains.
     let speed = match (live.stretches.and_then(|k| k.get(t.id)), live.grains.and_then(|g| g.get(t.id))) {
@@ -384,6 +413,7 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
             }
         }
     }
+    strip.fade.apply(gate, &mut strip.buf, frames, live.sample_rate);
 }
 
 /// An aux or folder reads the bus its input is routed from.
@@ -453,7 +483,28 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             strip.live.resend_controllers(&mut tap);
             chased = true;
         }
-        if !live.monitor_only {
+        let gate = if live.monitor_only { super::stops::Gate::Silent } else { super::stops::gate(live.stops, s, t.id, pos, frames, live.free_clock) };
+        if !live.monitor_only && gate == super::stops::Gate::Silent {
+            // Stopped (tangents fork, see `stops`): what sounds gets its note-off now and rings
+            // out; nothing new is struck.
+            if !std::mem::replace(&mut strip.stopped, true) {
+                strip.sounding.clear();
+                for note in strip.held.drain(..) {
+                    if !strip.live.holds(note) {
+                        tap.note_off(0, note);
+                    }
+                }
+                if std::mem::take(&mut strip.clips_played) {
+                    tap.midi(0, [0xB0, 64, 0]);
+                }
+            }
+            if let Some(m) = live.pitch_maps {
+                m.land(t.id, live.free_clock.map(|c| c.saturating_add(frames as i64)));
+            }
+        } else if let super::stops::Gate::Play { from, origin } = gate {
+            // Coming in (on the bar): notes already under way there are not struck.
+            let came_in = std::mem::replace(&mut strip.stopped, false);
+            let chase = chase && from == 0 && !came_in;
             let muted = live.note_mutes.map_or(0, |m| m.get(t.id));
             let swing = live.swing.map_or(0.0, |sw| f64::from(sw.amount_for(t.id)));
             let pitch = live.pitch_maps.map(|m| (m, live.free_clock));
@@ -461,9 +512,21 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             let passes = live.free_run.and_then(|f| f.passes(t.id)).map(|(n, ticks)| {
                 let len = s.tempo.tick_to_samples(ticks, s.sample_rate);
                 let k = live.free_clock.map_or(0, |c| super::free_run::pass_at(c, pos, len));
+                // Came in on the bar: its first pass there.
+                let k = k - origin.map_or(0, |(_, ahead)| super::free_run::pass_at(ahead, 0, len));
                 (k.rem_euclid(i64::from(n.max(1))), ticks)
             });
-            schedule_notes(s, t, pos, frames, &mut tap, (&mut strip.held, &mut strip.sounding), &mut strip.live, (chase, muted, swing, pitch), passes);
+            schedule_notes(
+                s,
+                t,
+                pos,
+                frames,
+                &mut tap,
+                (&mut strip.held, &mut strip.sounding),
+                &mut strip.live,
+                (chase, muted, swing, pitch, from),
+                passes,
+            );
             if let Some(m) = live.pitch_maps {
                 m.land(t.id, live.free_clock.map(|c| c.saturating_add(frames as i64)));
             }

@@ -63,6 +63,8 @@ pub enum Icon {
     Extract,
     /// Back to the start: a bar with a triangle pointing at it.
     ToStart,
+    /// Stop: a small solid square.
+    Stop,
 }
 
 #[derive(Clone, Copy)]
@@ -110,6 +112,10 @@ fn shape(icon: Icon) -> (Path, bool) {
             b.rectangle(p(6.0, 5.5), Size::new(2.0, 13.0));
             poly(b, &[(18.5, 5.5), (18.5, 18.5), (9.0, 12.0)]);
             b.close();
+            fill = true;
+        }
+        Icon::Stop => {
+            b.rounded_rectangle(p(7.0, 7.0), Size::new(10.0, 10.0), 1.5.into());
             fill = true;
         }
         Icon::Pause => {

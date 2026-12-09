@@ -153,7 +153,12 @@ impl Tangents {
                     }
                 }
             }
-            m @ (Message::ToggleOverrides | Message::Override(..) | Message::SetColor(..) | Message::ColorText(_) | Message::ColorTyped(_) | Message::SystemColor(_)) => {
+            m @ (Message::ToggleOverrides
+            | Message::Override(..)
+            | Message::SetColor(..)
+            | Message::ColorText(_)
+            | Message::ColorTyped(_)
+            | Message::SystemColor(_)) => {
                 self.settings_message(m);
             }
             Message::Fullscreen => {
@@ -460,6 +465,7 @@ impl Tangents {
         studio.share_swing(self.studio.swing_arc());
         studio.share_live_targets(self.studio.live_targets());
         studio.share_grains(self.studio.grains_arc());
+        studio.share_stops(self.studio.stops_arc());
         self.player.stop();
         self.player.close_editors();
         self.pending_states.clear();
@@ -469,7 +475,12 @@ impl Tangents {
         // The new project's chord field (its tracks are others).
         self.apply_chords(false);
         self.pattern.editors.clear();
-        self.canvas = super::canvas::CanvasState::new(self.projects.meta.shapes.clone(), self.studio.canvas_mark(), self.projects.grid(), self.projects.meta.tracks.clone());
+        self.canvas = super::canvas::CanvasState::new(
+            self.projects.meta.shapes.clone(),
+            self.studio.canvas_mark(),
+            self.projects.grid(),
+            self.projects.meta.tracks.clone(),
+        );
         self.canvas.rendered = self.studio.rendered();
         self.view = crate::state::View {
             grid: self.projects.grid(),

@@ -34,7 +34,7 @@ use crate::model::transform::Mods;
 use crate::model::viewport::GUTTER;
 use crate::state::{CanvasTool, Editor, Focus};
 use crate::studio::{Res, VELOCITY};
-use crate::ui::canvas::{CanvasInput, Caches, Sounding};
+use crate::ui::canvas::{Caches, CanvasInput, Sounding};
 use iced::Point;
 use soundcraft_time::TICKS_PER_QUARTER;
 use std::collections::HashMap;
@@ -54,14 +54,25 @@ pub struct Snapshot {
 #[derive(Clone, Debug)]
 pub enum CanvasDrag {
     /// Brush: the pointer's path so far (screen points).
-    Brush { pts: Vec<Point> },
-    Line { from: Pt, to: Pt },
+    Brush {
+        pts: Vec<Point>,
+    },
+    Line {
+        from: Pt,
+        to: Pt,
+    },
     /// Curve tool: pulling the handles of the anchor just placed.
-    Pull { at: Point },
+    Pull {
+        at: Point,
+    },
     /// Select tool: moving, bending or transforming shapes.
     Edit(EditDrag),
     /// Select tool: a marquee from `from` to `to`, adding to the shapes in `base`.
-    Marquee { from: Point, to: Point, base: Vec<usize> },
+    Marquee {
+        from: Point,
+        to: Point,
+        base: Vec<usize>,
+    },
     Ruler,
 }
 
@@ -89,7 +100,6 @@ impl CanvasState {
         CanvasState { shapes, history, mark, next_mark: mark, ..CanvasState::default() }
     }
 }
-
 
 /// The notes `shapes` render to in `studio`'s length: each instrument's in its own key, scale
 /// and grid (`tracks`' overrides, else the project's key and grid `g`).
@@ -326,7 +336,9 @@ impl Tangents {
     /// Within gesture `key`: keeps the track settings now under `mark` (the shapes unchanged, so
     /// nothing renders again), so an undo brings back the ones before.
     pub(super) fn mark_settings(&mut self, key: &str, mark: u64) -> Res<()> {
-        self.canvas.history.insert(mark, Snapshot { shapes: self.canvas.shapes.clone(), grid: self.view.grid, tracks: self.projects.meta.tracks.clone() });
+        self.canvas
+            .history
+            .insert(mark, Snapshot { shapes: self.canvas.shapes.clone(), grid: self.view.grid, tracks: self.projects.meta.tracks.clone() });
         self.canvas.mark = mark;
         self.studio.set_canvas_mark(key, mark)
     }
@@ -495,6 +507,46 @@ impl Tangents {
     }
 
     /// Adds an instrument (the built-in synth) and makes it active. One undo step.
+    /// Removes instrument `i` and its canvas shapes (the later instruments' shapes move down
+    /// with them), one undo step: an undo brings the track and its shapes back. The last
+    /// instrument stays.
+    pub(super) fn remove_instrument(&mut self, i: usize) {
+        let all = self.studio.instruments();
+        let Some(inst) = all.get(i).copied() else { return };
+        if all.len() < 2 {
+            self.report(Err("the last instrument stays".into()));
+            return;
+        }
+        let name = self.studio.engine.session().track(inst.track).map(|t| t.name.to_lowercase()).unwrap_or_default();
+        let shapes: Vec<Shape> = self
+            .canvas
+            .shapes
+            .iter()
+            .filter(|s| s.inst != i)
+            .cloned()
+            .map(|mut s| {
+                if s.inst > i {
+                    s.inst -= 1;
+                }
+                s
+            })
+            .collect();
+        let key = self.studio.gesture("instrument-remove");
+        let mark = self.new_mark();
+        let r = self.studio.remove_instrument(&key, inst.track).and_then(|()| self.commit(&key, mark, shapes));
+        self.studio.end_gesture();
+        match r {
+            Ok(()) => {
+                self.view.shape_sel.clear();
+                self.view.anchor_sel = None;
+                self.player.update_session(self.studio.engine.session_arc());
+                self.set_active(i.min(all.len() - 2));
+                self.status = Some((format!("{name} removed  ·  ⌘z brings it back"), std::time::Instant::now()));
+            }
+            Err(e) => self.report(Err(e)),
+        }
+    }
+
     pub(super) fn add_instrument(&mut self) {
         let r = self.studio.action("instrument-add", |s, k| s.add_instrument(k));
         match r {

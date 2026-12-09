@@ -90,7 +90,27 @@ fn processed_insert_age_is_uncapped_while_pdc_stays_capped_and_overflow_falls_ba
     strip.scratch = vec![0.0; 16];
     strip.plugins = vec![Some(slot(MAX_LATENCY + 5)), Some(slot(MAX_LATENCY + 9))];
     let busses = HashMap::new();
-    let live = LiveInput { input: &[], midi: &[], ports: None, midi_lost: 0, monitor_only: false, recording: false, note_mutes: None, swing: None, targets: None, midi_out: None, out_ns: None, sample_rate: 48_000.0, free_run: None, free_clock: None, grains: None, stretches: None, pitch_maps: None, clips_until: None };
+    let live = LiveInput {
+        input: &[],
+        midi: &[],
+        ports: None,
+        midi_lost: 0,
+        monitor_only: false,
+        recording: false,
+        note_mutes: None,
+        swing: None,
+        targets: None,
+        midi_out: None,
+        out_ns: None,
+        sample_rate: 48_000.0,
+        free_run: None,
+        free_clock: None,
+        grains: None,
+        stretches: None,
+        stops: None,
+        pitch_maps: None,
+        clips_until: None,
+    };
     let blk = Block { pos: 0, frames: 16, any_solo: false };
     process_strip(&source, source.track(audio).unwrap(), &mut strip, &busses, &live, blk);
     let declared_sum = 2 * MAX_LATENCY as u64 + 14;

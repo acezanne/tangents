@@ -281,6 +281,7 @@ impl AudioState {
                 Cmd::Click(on) => self.mix.click = on,
                 Cmd::MidiOut(o) => self.mix.midi_out = Some(o),
                 Cmd::FreeRun(f) => self.mix.free_run = Some(f),
+                Cmd::Stops(x) => self.mix.stops = Some(x),
                 Cmd::Grains(g) => self.mix.grains = Some(g),
                 Cmd::PitchMaps(m) => self.mix.pitch_maps = Some(m),
                 // The table before is still held by the player (`set_stretches`): not freed here.
@@ -332,6 +333,7 @@ impl AudioState {
                         self.mix.click = old.click;
                         self.mix.midi_out = old.midi_out.take();
                         self.mix.free_run = old.free_run.take();
+                        self.mix.stops = old.stops.take();
                         self.mix.grains = old.grains.take();
                         self.mix.pitch_maps = old.pitch_maps.take();
                         self.mix.stretches = old.stretches.take();

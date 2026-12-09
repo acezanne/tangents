@@ -70,9 +70,9 @@ mod live_midi;
 mod meter;
 mod midi;
 // tangents fork: muted pitches per track (drum row mutes).
-mod note_mutes;
 mod live_targets;
 mod midi_out;
+mod note_mutes;
 mod pitch_maps;
 // tangents fork: global swing of clip notes.
 mod swing;
@@ -82,39 +82,42 @@ mod free_run;
 mod grains;
 // tangents fork: the clean, pitch-keeping time stretch of audio loops.
 mod stretch;
+// tangents fork: tracks stopped, and started again on the bar.
 mod offline;
 mod pan;
 mod routing;
 mod send_automation;
+mod stops;
 mod strip;
 mod threads;
 
 use automation::{copy_with_gain, pan_at, pan_segment, send_level, transport_at, volume_level};
+pub use free_run::{FREE_RUN_TRACKS, FreeRun, PATTERN_CHANNELS, VERBATIM_CHANNEL, cycle_at, locked_at, pass_at};
+pub use grains::{GRAIN_RANGE, GRAIN_TRACKS, GrainSet, Grains, STRETCH_RANGE};
 pub use instances::{INSTRUMENT_SLOT, InstanceSpec, NewInstance, PluginFailures, PreparedInstance, create_instance, instance_specs, is_third_party};
 pub use instrument_automation::{INSTRUMENT_LANE_SLOT, driving_lane, instrument_lane_param, instrument_param, instrument_value};
 pub use live_midi::{LiveMidi, MAX_MIDI_PORTS, MAX_OWNERS, MidiPorts, midi_port_bit, midi_thru};
+pub use live_targets::{LIVE_TARGETS, LiveTargets};
 pub use meter::StripMeter;
 use midi::sync_sample;
-pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
-pub use live_targets::{LIVE_TARGETS, LiveTargets};
-pub use pitch_maps::{Maps as PitchMap, PITCH_MAP_TRACKS, PitchMaps};
 pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
-pub use swing::{SWING_TRACKS, Swing, swung_tick};
-pub use free_run::{FREE_RUN_TRACKS, FreeRun, PATTERN_CHANNELS, VERBATIM_CHANNEL, cycle_at, locked_at, pass_at};
-pub use grains::{GRAIN_RANGE, GRAIN_TRACKS, GrainSet, Grains, STRETCH_RANGE};
-pub use stretch::{Stretched, Stretches, onsets, stretch_loop};
+pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
 pub use offline::{
     MAX_RENDER_SAMPLES, RangeRender, fold_down_stereo, render_bus, render_clips, render_range, render_track_pre_fader, source_channels,
 };
 pub use pan::itu_stereo_fold;
 use pan::{PanSpec, apply_matrix, apply_matrix_span, build_matrix};
+pub use pitch_maps::{Maps as PitchMap, PITCH_MAP_TRACKS, PitchMaps};
 pub use routing::solo_mutes;
 use routing::{any_solo, processing_order, structure_fingerprint};
+pub use stops::{FADE_IN_SECS, FADE_OUT_SECS, Phase, STOP_TRACKS, Stops, bar_line_in};
+pub use stretch::{Stretched, Stretches, onsets, stretch_loop};
 use strip::{
     Block, BusBuf, LiveInput, SlotCtx, Strip, apply_params, contain_failure, note_insert_latency, process_strip, strip_channels, strip_format,
 };
 #[cfg(test)]
 use strip::{DelayLine, MAX_LATENCY};
+pub use swing::{SWING_TRACKS, Swing, swung_tick};
 use threads::run_strips;
 pub use threads::{mark_audio_thread, on_audio_thread};
 
@@ -209,6 +212,8 @@ pub struct MixEngine {
     pub pitch_maps: Option<Arc<PitchMaps>>,
     /// Audio loops that keep their pitch at any tempo (tangents fork, see `stretch`).
     pub stretches: Option<Arc<Stretches>>,
+    /// Tracks stopped, or armed to start on the bar (tangents fork, see `stops`).
+    pub stops: Option<Arc<Stops>>,
     /// tangents fork: from this timeline position on audio clips are silent (an export's tail:
     /// the transport has stopped; instruments and effects ring out).
     pub clips_until: Option<Samples>,
@@ -263,6 +268,7 @@ impl MixEngine {
             free_clock: None,
             grains: None,
             stretches: None,
+            stops: None,
             pitch_maps: None,
             clips_until: None,
             external: false,
@@ -364,6 +370,12 @@ impl MixEngine {
             for fx in s.clip_fx.values_mut() {
                 fx.reset();
             }
+            s.fade.reset();
+            s.stopped = false;
+        }
+        // A start, stop or locate: armed tracks play, origins are forgotten (see `stops`).
+        if let Some(st) = &self.stops {
+            st.settle();
         }
         // Zeroed in place: rebuilding the entries would allocate on the audio thread at every
         // play, stop and locate.
@@ -550,6 +562,7 @@ impl MixEngine {
             free_clock: self.free_clock,
             grains: self.grains.as_deref(),
             stretches: self.stretches.as_deref(),
+            stops: self.stops.as_deref(),
             pitch_maps: self.pitch_maps.as_deref(),
             clips_until: self.clips_until,
         }
@@ -881,3 +894,6 @@ mod grain_tests;
 
 #[cfg(test)]
 mod stretch_tests;
+
+#[cfg(test)]
+mod stops_tests;

@@ -8,8 +8,8 @@
 //! - **group** (one of a few: mono / stereo, a loop's bars …): the options in one shared
 //!   hairline capsule, hairlines between them; the chosen one lit, the others dim. The shared
 //!   frame says "one of these"; no LEDs.
-//! - **tabs** (what is shown, not a setting): labels on a shared hairline, the current one bright
-//!   with a short glowing underline. No frame.
+//! - **tabs** (what is shown, not a setting): the mixer's pills, one per channel in its colour
+//!   with its kind's icon; the current one filled and glowing, the others outlined.
 //! - **action** (does something now: start, apply, export, fit …): an outlined pill of its own,
 //!   brighter on hover, flashing on press; a panel's main action may wear the accent outline.
 //!   Icon-only buttons keep their round shape.
@@ -49,6 +49,22 @@ pub fn led<'a, M: 'a>(on: bool, color: Color, enabled: bool) -> Element<'a, M> {
             background: on.then(|| Background::Color(fade(color, a))),
             border: edge(if on { fade(color, a) } else { white((150.0 * a) as u8) }, 1.0, LED / 2.0),
             shadow: if on && enabled { Shadow { color: fade(color, 0.7), offset: Vector::ZERO, blur_radius: 6.0 } } else { Shadow::default() },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// A bead on one of the mixer's wires (mute, solo): the LED, its hollow ring filled with the
+/// panel's dark so the wire does not run through it.
+pub fn bead<'a, M: 'a>(on: bool, color: Color, dim: bool) -> Element<'a, M> {
+    let a = if dim { 0.5 } else { 1.0 };
+    container(space())
+        .width(LED + 1.0)
+        .height(LED + 1.0)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(if on { fade(color, a) } else { theme::BG_TOP })),
+            border: edge(if on { fade(color, a) } else { white((150.0 * a) as u8) }, 1.0, (LED + 1.0) / 2.0),
+            shadow: if on { Shadow { color: fade(color, 0.7 * a), offset: Vector::ZERO, blur_radius: 6.0 } } else { Shadow::default() },
             ..container::Style::default()
         })
         .into()
@@ -118,32 +134,6 @@ pub fn group_padded<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, 
         }
     }
     container(r).padding(1).style(capsule).into()
-}
-
-/// A tab's own look: no frame; hover brightens behind it. Its mark is [`underline`].
-pub fn tab_style(_on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let fill = match status {
-            button::Status::Hovered | button::Status::Pressed => Some(Background::Color(white(14))),
-            _ => None,
-        };
-        button::Style { background: fill, text_color: TEXT, border: edge(Color::TRANSPARENT, 0.0, 3.0), shadow: Shadow::default(), snap: true }
-    }
-}
-
-/// A tab's underline, 2 px high, as wide as its tab: the current one's glows in `color`; the
-/// others show the shared baseline (a hairline along its bottom).
-pub fn underline<'a, M: 'a>(on: bool, color: Color) -> Element<'a, M> {
-    let mark = if on {
-        container(space()).width(Length::Fill).height(2).style(move |_| container::Style {
-            background: Some(Background::Color(color)),
-            shadow: Shadow { color: fade(color, 0.7), offset: Vector::ZERO, blur_radius: 6.0 },
-            ..container::Style::default()
-        })
-    } else {
-        container(space()).width(Length::Fill).height(1).style(theme::hairline(LINE_STRONG))
-    };
-    container(mark).width(Length::Fill).height(2).align_bottom(2).into()
 }
 
 /// An action's pill: outlined, brighter on hover, a flash on press; the main one in the accent.

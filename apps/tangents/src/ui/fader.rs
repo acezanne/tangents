@@ -7,6 +7,10 @@
 //! A mixer fader also carries its channel's meter in the track itself ("disco ink" kept to the
 //! data): the level lights the track in the channel's colour, a short tick holds the peak and
 //! sinks, a new hit flashes the lit part brighter for a moment. Nothing extra while silent.
+//!
+//! The main output's fader is the traditional kind instead: beside its track, two segmented LED
+//! columns, left and right, green in the body, orange towards the top, red at 0 dBFS and over,
+//! each holding its peak on a segment for a moment.
 
 use crate::model::mix::Meter;
 use crate::ui::knob::{FINE, KnobInput};
@@ -60,6 +64,9 @@ pub struct Fader {
     /// Lying down: the track runs left to right (drag right or up to raise it), the level and
     /// its peak along it; no label or readout (the caller shows the value beside it).
     pub horizontal: bool,
+    /// The main output's: its left and right meters as segmented LED columns beside the track
+    /// (`meter` is then not drawn).
+    pub stereo: Option<[Meter; 2]>,
     pub width: f32,
     pub height: f32,
 }
@@ -81,6 +88,7 @@ impl Fader {
             top_readout: false,
             sturdy: false,
             horizontal: false,
+            stereo: None,
             width: 44.0,
             height: 96.0,
         }
@@ -123,7 +131,8 @@ impl canvas::Program<KnobInput> for Fader {
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                if self.label.is_some() && cursor.is_over(Rectangle { y: bounds.y + bottom + PAD, height: bounds.height - bottom - PAD, ..bounds }) =>
+                if self.label.is_some()
+                    && cursor.is_over(Rectangle { y: bounds.y + bottom + PAD, height: bounds.height - bottom - PAD, ..bounds }) =>
             {
                 publish(KnobInput::Lane)
             }
@@ -187,7 +196,8 @@ impl canvas::Program<KnobInput> for Fader {
             return vec![f.into_geometry()];
         }
         let (top, bottom) = self.track();
-        let x = (self.width / 2.0).round() + 0.5;
+        // A stereo meter takes the right of the strip; the track moves left to make room.
+        let x = if self.stereo.is_some() { (self.meters_left() / 2.0 - 1.0).round() + 0.5 } else { (self.width / 2.0).round() + 0.5 };
         let y_of = |n: f32| bottom - n.clamp(0.0, 1.0) * (bottom - top);
         let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
         let fade = |c: Color, a: f32| theme::fade(c, if self.dim { a * 0.45 } else { a });
@@ -201,7 +211,9 @@ impl canvas::Program<KnobInput> for Fader {
         if (y0 - y1).abs() > 0.5 {
             f.stroke(&Path::line(Point::new(x, y0), Point::new(x, y1)), line(track_w, fade(self.color, 0.55)));
         }
-        if let Some(m) = &self.meter
+        if let Some(lr) = &self.stereo {
+            self.draw_segments(&mut f, lr, top, bottom);
+        } else if let Some(m) = &self.meter
             && m.live()
         {
             // The level lights the track in the channel's colour; a hit flashes it brighter.
@@ -218,9 +230,19 @@ impl canvas::Program<KnobInput> for Fader {
             }
         }
         // The thumb: a small cap, wider than tall, with a hairline across its middle.
-        let (cw, ch) = if self.sturdy { ((self.width - 10.0).clamp(12.0, 18.0), 9.0) } else { (14.0, 8.0) };
+        let (cw, ch) = match (self.stereo.is_some(), self.sturdy) {
+            (true, _) => ((self.meters_left() - 4.0).clamp(10.0, 18.0), 9.0),
+            (false, true) => ((self.width - 10.0).clamp(12.0, 18.0), 9.0),
+            (false, false) => (14.0, 8.0),
+        };
         let (cw, ch) = if state.pressed { (cw + 2.0, ch + 1.0) } else { (cw, ch) };
-        let cap = |pad: f32| Path::rounded_rectangle(Point::new(x - cw / 2.0 - pad, y1 - ch / 2.0 - pad), iced::Size::new(cw + 2.0 * pad, ch + 2.0 * pad), (ch / 2.0 + pad).into());
+        let cap = |pad: f32| {
+            Path::rounded_rectangle(
+                Point::new(x - cw / 2.0 - pad, y1 - ch / 2.0 - pad),
+                iced::Size::new(cw + 2.0 * pad, ch + 2.0 * pad),
+                (ch / 2.0 + pad).into(),
+            )
+        };
         f.fill(&cap(1.5), theme::BG_TOP);
         f.fill(&cap(0.0), if hot { theme::TEXT } else { fade(theme::TEXT, 0.85) });
         let mid = y1.round() + 0.5;
@@ -291,9 +313,72 @@ impl Fader {
             }
         }
         let (cw, ch) = if pressed { (9.0, 16.0) } else { (8.0, 14.0) };
-        let cap = |pad: f32| Path::rounded_rectangle(Point::new(x1 - cw / 2.0 - pad, y - ch / 2.0 - pad), iced::Size::new(cw + 2.0 * pad, ch + 2.0 * pad), (cw / 2.0 + pad).into());
+        let cap = |pad: f32| {
+            Path::rounded_rectangle(
+                Point::new(x1 - cw / 2.0 - pad, y - ch / 2.0 - pad),
+                iced::Size::new(cw + 2.0 * pad, ch + 2.0 * pad),
+                (cw / 2.0 + pad).into(),
+            )
+        };
         f.fill(&cap(1.5), theme::BG_TOP);
         f.fill(&cap(0.0), if hot { theme::TEXT } else { theme::fade(theme::TEXT, 0.85) });
+    }
+}
+
+/// A meter segment's height and the gap above it; a column's width and the gap between the two.
+const SEG_H: f32 = 2.0;
+const SEG_GAP: f32 = 1.0;
+const COLUMN_W: f32 = 3.0;
+const COLUMN_GAP: f32 = 2.0;
+/// The meter's colours: calm versions of a desk's green, orange and red.
+pub const METER_GREEN: Color = Color::from_rgb(0.49, 0.85, 0.66);
+pub const METER_ORANGE: Color = Color::from_rgb(0.96, 0.74, 0.45);
+pub const METER_RED: Color = Color::from_rgb(1.0, 0.45, 0.48);
+/// Where the orange starts and the red (dBFS).
+pub const ORANGE_DB: f32 = -9.0;
+pub const RED_DB: f32 = 0.0;
+
+/// A segment's colour for a level of `db` dBFS.
+pub fn segment_color(db: f32) -> Color {
+    if db >= RED_DB {
+        METER_RED
+    } else if db >= ORANGE_DB {
+        METER_ORANGE
+    } else {
+        METER_GREEN
+    }
+}
+
+/// How many segments fit a column from `top` to `bottom`, and which are lit for travel `level`
+/// (0..1): the bottom `lit` of them.
+pub fn segments(top: f32, bottom: f32, level: f32) -> (usize, usize) {
+    let n = ((bottom - top + SEG_GAP) / (SEG_H + SEG_GAP)).floor().max(0.0) as usize;
+    let lit = (level.clamp(0.0, 1.0) * n as f32).round() as usize;
+    (n, lit.min(n))
+}
+
+impl Fader {
+    /// Where a stereo fader's meter columns start: at its right, the track and cap left of them.
+    fn meters_left(&self) -> f32 {
+        self.width - 2.0 - (2.0 * COLUMN_W + COLUMN_GAP)
+    }
+
+    /// The two segmented columns at the right.
+    fn draw_segments(&self, f: &mut Frame, lr: &[Meter; 2], top: f32, bottom: f32) {
+        let pitch = SEG_H + SEG_GAP;
+        for (c, m) in lr.iter().enumerate() {
+            let left = self.meters_left() + c as f32 * (COLUMN_W + COLUMN_GAP);
+            let (n, lit) = segments(top, bottom, m.level);
+            let peak = if m.peak > 0.0 { segments(top, bottom, m.peak).1 } else { 0 };
+            for k in 0..n {
+                let y = bottom - (k + 1) as f32 * pitch + SEG_GAP;
+                let db = crate::model::mix::pos_to_db((k as f32 + 0.5) / n.max(1) as f32);
+                let on = k < lit || (peak > 0 && k + 1 == peak);
+                let color = if on { segment_color(db) } else { white(16) };
+                let color = if self.dim && on { theme::fade(color, 0.5) } else { color };
+                f.fill_rectangle(Point::new(left, y), iced::Size::new(COLUMN_W, SEG_H), color);
+            }
+        }
     }
 }
 
@@ -304,7 +389,20 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 
 #[cfg(test)]
 mod tests {
-    use super::{DRAG_RANGE_PX, dragged};
+    use super::{DRAG_RANGE_PX, METER_GREEN, METER_ORANGE, METER_RED, dragged, segment_color, segments};
+    use crate::model::mix::db_to_pos;
+
+    #[test]
+    fn the_main_meter_lights_green_then_orange_then_red_from_the_bottom() {
+        assert_eq!(
+            (segment_color(-30.0), segment_color(-6.0), segment_color(0.0), segment_color(4.0)),
+            (METER_GREEN, METER_ORANGE, METER_RED, METER_RED)
+        );
+        let (n, lit) = segments(8.0, 104.0, 0.0);
+        assert_eq!((n, lit), (32, 0), "3 points a segment");
+        assert_eq!(segments(8.0, 104.0, 1.0).1, 32);
+        assert_eq!(segments(8.0, 104.0, db_to_pos(0.0)).1, 27, "0 dBFS lights five sixths");
+    }
 
     #[test]
     fn dragging_up_raises_it_and_shift_is_finer() {

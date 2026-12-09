@@ -35,6 +35,11 @@ pub enum MixMsg {
     PanRelease,
     Mute(Channel),
     Solo(Channel),
+    /// The strip's play/stop: stop the track, or start it on the next bar line (see
+    /// `track_stops`). Not an undo step.
+    PlayStop(Channel),
+    /// The inspector's delete: the inspected track goes, as from its own header (one undo step).
+    RemoveTrack(Channel),
     Param(Target, &'static str, KnobInput),
     /// A drum pad's mute (its row's).
     PadMute(usize),
@@ -58,6 +63,8 @@ pub enum MixMsg {
 pub struct Meters {
     pub tracks: HashMap<TrackId, Meter>,
     pub main: Meter,
+    /// The main output's left and right, for its stereo meter.
+    pub main_lr: [Meter; 2],
     snap: MeterSnapshot,
     last: Option<Instant>,
     /// Fixed readings (screenshots): the player is not read.
@@ -76,6 +83,10 @@ impl Meters {
         let peak = |m: &soundcraft_mix::StripMeter| m.peak.iter().copied().fold(0.0f32, f32::max);
         let main = fresh.then(|| gain_db(peak(&self.snap.main)));
         self.main.step(main, dt);
+        for (c, m) in self.main_lr.iter_mut().enumerate() {
+            let p = self.snap.main.peak.get(c).or_else(|| self.snap.main.peak.first()).copied().unwrap_or(0.0);
+            m.step(fresh.then(|| gain_db(p)), dt);
+        }
         for (id, m) in &self.snap.tracks {
             let p = fresh.then(|| gain_db(peak(m)));
             self.tracks.entry(*id).or_default().step(p, dt);
@@ -90,7 +101,11 @@ impl Meters {
             Some(t) => {
                 self.tracks.insert(t, m);
             }
-            None => self.main = m,
+            None => {
+                self.main = m;
+                // The right a little under the left, as a mix is.
+                self.main_lr = [m, Meter::fixed(db_to_pos(level - 1.5), db_to_pos(peak - 1.0), flash)];
+            }
         }
     }
 
@@ -100,7 +115,7 @@ impl Meters {
 
     /// Anything still moving (frames are needed).
     pub fn live(&self) -> bool {
-        !self.frozen && (self.main.live() || self.tracks.values().any(Meter::live))
+        !self.frozen && (self.main.live() || self.main_lr.iter().any(Meter::live) || self.tracks.values().any(Meter::live))
     }
 }
 
@@ -135,6 +150,15 @@ impl Tangents {
                     self.show_instrument(i);
                 }
             }
+            MixMsg::PlayStop(ch) => {
+                let Some(t) = self.studio.channel_track(ch).filter(|_| !matches!(ch, Channel::Main | Channel::Aux(_))) else { return };
+                // An armed track is not stopped any more: a second press stops it again.
+                let on = !self.studio.stopped(t);
+                let running = self.player.is_playing();
+                self.studio.set_stopped(t, on, running);
+                self.projects.note_stopped(&self.studio);
+            }
+            MixMsg::RemoveTrack(ch) => self.remove_track(ch),
             MixMsg::Param(target, id, input) => self.param_input(target, id, input),
             MixMsg::PadMute(row) => {
                 self.studio.toggle_row_mute(row);
@@ -302,7 +326,8 @@ impl Tangents {
                 self.report(r);
             }
             KnobInput::Step { dir, fine } => {
-                let db = (self.studio.volume(ch).max(crate::model::mix::DB_LOW) + f32::from(dir) * if fine { 0.1 } else { 1.0 }).min(crate::model::mix::DB_HIGH);
+                let db = (self.studio.volume(ch).max(crate::model::mix::DB_LOW) + f32::from(dir) * if fine { 0.1 } else { 1.0 })
+                    .min(crate::model::mix::DB_HIGH);
                 let r = self.studio.action("volume", |s, k| s.set_volume(k, ch, db));
                 self.report(r);
             }
@@ -402,6 +427,32 @@ impl Tangents {
             return Err("this effect has no window of its own".into());
         }
         self.player.open_editor(t, slot).map_err(|e| format!("editor: {e}"))
+    }
+
+    /// Removes `ch`'s track as its own header would: a drum or audio track through the header's
+    /// message, an instrument (which has no header of its own) with its canvas shapes. The
+    /// default drum track and the last instrument stay.
+    fn remove_track(&mut self, ch: Channel) {
+        match ch {
+            Channel::Inst(i) => self.remove_instrument(i),
+            Channel::DrumTrack(t) => {
+                let _ = self.update(Message::OnDrums(t, Box::new(Message::RemoveDrumTrack)));
+            }
+            Channel::Audio(t) => {
+                let _ = self.update(Message::Audio(super::audio::AudioMsg::Remove(t)));
+            }
+            Channel::Drums | Channel::Main | Channel::Aux(_) => {}
+        }
+    }
+
+    /// Whether the inspector offers to delete `ch`'s track (the default drums, the last
+    /// instrument, main and the auxes stay).
+    pub(super) fn removable(&self, ch: Channel) -> bool {
+        match ch {
+            Channel::Inst(_) => self.studio.instruments().len() > 1,
+            Channel::DrumTrack(_) | Channel::Audio(_) => true,
+            Channel::Drums | Channel::Main | Channel::Aux(_) => false,
+        }
     }
 
     /// Which instruments are not heard (muted, or not soloed while something is).
@@ -538,7 +589,8 @@ mod tests {
     fn drum_pads_and_effects_take_their_parameters() {
         let mut a = app();
         let id = crate::model::drums::ROWS[1];
-        let level: &'static str = soundcraft_dsp::plugin_info("drum_sampler").unwrap().params.iter().find(|p| p.id == format!("{id}_level")).unwrap().id;
+        let level: &'static str =
+            soundcraft_dsp::plugin_info("drum_sampler").unwrap().params.iter().find(|p| p.id == format!("{id}_level")).unwrap().id;
         let _ = a.update(Message::Mix(MixMsg::Param(super::Target::Drums, level, KnobInput::Lane)));
         assert_eq!(a.view.pad, 1, "the label picks the pad");
         drag(&mut a, |i| MixMsg::Param(super::Target::Drums, level, i), &[30.0]);
@@ -550,5 +602,100 @@ mod tests {
         assert!(a.studio.effects(a.tab())[0].bypass);
         let _ = a.update(Message::Mix(MixMsg::RemoveFx(0)));
         assert!(a.studio.effects(a.tab()).is_empty() && a.view.fx_open.is_none());
+    }
+
+    #[test]
+    fn play_stop_is_not_an_undo_step_reaches_the_player_and_reopens() {
+        use crate::app::projects::Projects;
+        use crate::model::project::Store;
+        use soundcraft_mix::Phase;
+        let root = std::env::temp_dir().join(format!("tangents-stops-{}", crate::model::project::new_id()));
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let mut a = crate::app::Tangents::with(studio, projects);
+        let drums = a.studio.drums;
+        let _ = a.update(Message::Mix(MixMsg::PlayStop(Channel::Drums)));
+        assert!(a.studio.stopped(drums) && !a.studio.engine.can_undo(), "stopped, not an undo step");
+        let handed = a.player.handed_over().stops.unwrap();
+        assert_eq!(handed.phase(drums), Phase::Stopped, "the player has it");
+        assert_eq!(a.projects.meta.stopped, vec![drums.0]);
+        // Stopped transport: a press plays it at the next start (no arming).
+        let _ = a.update(Message::Mix(MixMsg::PlayStop(Channel::Drums)));
+        assert!(!a.studio.stopped(drums) && !a.studio.armed(drums) && handed.phase(drums) == Phase::Playing);
+        let _ = a.update(Message::Mix(MixMsg::PlayStop(Channel::Drums)));
+        let _ = a.update(Message::Mix(MixMsg::PlayStop(Channel::Main)));
+        // Saved in the tangents file: it opens stopped, and the player of a reopened app has it.
+        a.projects.save(&mut a.studio).unwrap();
+        let (again, p2, _) = Projects::boot(Some(Store::new(root.clone())));
+        assert_eq!(p2.meta.stopped, vec![drums.0]);
+        let b = crate::app::Tangents::with(again, p2);
+        assert!(b.studio.stopped(drums) && b.player.handed_over().stops.unwrap().phase(drums) == Phase::Stopped);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_bounce_leaves_stopped_tracks_out_soloed_or_not() {
+        let dir = std::env::temp_dir().join(format!("tangents-stop-bounce-{}", crate::model::project::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut a = app();
+        let drums = a.studio.drums;
+        let peak = |a: &mut crate::app::Tangents, n: &str| a.studio.bounce(&dir.join(n)).unwrap();
+        assert!(peak(&mut a, "a.wav") > -30.0, "the kick sounds");
+        let _ = a.update(Message::Mix(MixMsg::PlayStop(Channel::Drums)));
+        assert!(peak(&mut a, "b.wav") < -100.0, "stopped: silent");
+        let _ = a.update(Message::Mix(MixMsg::Solo(Channel::Drums)));
+        assert!(peak(&mut a, "c.wav") < -100.0, "soloed and stopped: still silent");
+        assert!(a.studio.soloed(drums) && !a.studio.muted(drums), "the session itself is not muted");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn deleting_from_the_inspector_is_deleting_from_the_header_and_undo_brings_it_back() {
+        use crate::app::audio::AudioMsg;
+        let tracks = |a: &crate::app::Tangents| a.studio.engine.session().tracks.iter().map(|t| t.id).collect::<Vec<_>>();
+        // An audio track and an added drum track: the inspector sends the header's own message.
+        for kind in ["audio", "drums"] {
+            let mut by_header = app();
+            let mut by_inspector = app();
+            for a in [&mut by_header, &mut by_inspector] {
+                let _ = a.update(if kind == "audio" { Message::AddAudio } else { Message::AddDrumTrack });
+            }
+            let ch = if kind == "audio" { by_inspector.studio.audio_channels()[0] } else { by_inspector.studio.drum_channels()[0] };
+            let t = by_inspector.studio.channel_track(ch).unwrap();
+            let before = tracks(&by_inspector);
+            assert!(by_inspector.removable(ch));
+            let _ = by_header.update(match ch {
+                Channel::Audio(t) => Message::Audio(AudioMsg::Remove(t)),
+                _ => Message::OnDrums(t.0, Box::new(Message::RemoveDrumTrack)),
+            });
+            let _ = by_inspector.update(Message::Mix(MixMsg::Tab(ch)));
+            let _ = by_inspector.update(Message::Mix(MixMsg::RemoveTrack(ch)));
+            assert_eq!(tracks(&by_inspector), tracks(&by_header), "{kind}: the same");
+            assert!(!tracks(&by_inspector).contains(&t));
+            let _ = by_inspector.update(Message::Undo);
+            assert_eq!(tracks(&by_inspector), before, "{kind}: one undo step brings it back");
+        }
+        // The default drums and the last instrument stay; main has no delete.
+        let mut a = app();
+        assert!(!a.removable(Channel::Drums) && !a.removable(Channel::Inst(0)) && !a.removable(Channel::Main));
+        // An instrument goes with its shapes; the later one's shapes move down with it.
+        let _ = a.update(Message::AddInstrument);
+        let _ = a.update(Message::AddInstrument);
+        let insts: Vec<_> = a.studio.instruments().iter().map(|i| i.track).collect();
+        let pt = |t, d| crate::model::shapes::Anchor::corner(crate::model::shapes::Pt { t, d });
+        let shape = |inst| crate::model::shapes::Shape { inst, anchors: vec![pt(0.0, 0.0), pt(2.0, 3.0)] };
+        a.edit_shapes("test", vec![shape(0), shape(1), shape(2)]);
+        let shapes = a.canvas.shapes.clone();
+        let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Inst(1))));
+        let _ = a.update(Message::Mix(MixMsg::RemoveTrack(Channel::Inst(1))));
+        assert_eq!(a.studio.instruments().iter().map(|i| i.track).collect::<Vec<_>>(), vec![insts[0], insts[2]]);
+        assert_eq!(a.canvas.shapes.iter().map(|s| s.inst).collect::<Vec<_>>(), vec![0, 1], "its shape gone, the third's moved down");
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.studio.instruments().iter().map(|i| i.track).collect::<Vec<_>>(), insts);
+        assert_eq!(a.canvas.shapes, shapes, "one undo step: the track and its shapes");
+        // The first instrument too (it carries the canvas' mark).
+        let _ = a.update(Message::Mix(MixMsg::RemoveTrack(Channel::Inst(0))));
+        assert_eq!(a.canvas.shapes.iter().map(|s| s.inst).collect::<Vec<_>>(), vec![0, 1]);
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.canvas.shapes, shapes);
     }
 }

@@ -15,28 +15,28 @@ mod audio_view;
 mod audition;
 mod canvas;
 mod canvas_edit;
-pub mod devices;
 pub mod chords;
-pub mod export;
-pub mod extract;
+pub mod devices;
 mod drums;
 mod edit;
+pub mod export;
+pub mod extract;
 pub mod keys;
 mod lane;
-mod panel;
-pub mod zoom;
-pub mod pattern;
-pub mod mixer;
-mod projects;
 mod midi;
+pub mod mixer;
+mod os_color;
+mod panel;
+pub mod pattern;
+mod projects;
 pub mod record;
 mod roll;
-mod os_color;
 mod settings;
 mod settings_view;
 mod shots;
 mod spectrum;
 mod view;
+pub mod zoom;
 
 pub use lane::lane_params;
 pub use projects::Projects;
@@ -395,6 +395,8 @@ impl Tangents {
         player.set_free_run(std::sync::Arc::clone(&free_run));
         // The one-shots that time-stretch: the studio's table (see `Studio::set_grains`).
         player.set_grains(studio.grains_arc());
+        // Tracks stopped by their play/stop: the studio's table (see `track_stops`).
+        player.set_stops(studio.stops_arc());
         // Tracks sent to MIDI out and tracks kept silent: one shared table (see `midi`).
         let midi = midi::MidiState::default();
         player.set_midi_out(std::sync::Arc::clone(&midi.out));
@@ -574,7 +576,12 @@ impl Tangents {
         } else {
             time::every(IDLE_TICK).map(Message::Tick)
         };
-        Subscription::batch([upkeep, keyboard::listen().map(Message::Key), window::close_requests().map(|_| Message::CloseRequested), iced::event::listen_with(file_drop)])
+        Subscription::batch([
+            upkeep,
+            keyboard::listen().map(Message::Key),
+            window::close_requests().map(|_| Message::CloseRequested),
+            iced::event::listen_with(file_drop),
+        ])
     }
 
     pub fn report(&mut self, r: Result<(), String>) {
@@ -626,6 +633,9 @@ impl Tangents {
         self.read_drum_tracks();
         self.read_audio_tracks();
         self.apply_free_run();
+        // A track may have gone (its stop goes with it) or come back with an undo.
+        self.studio.apply_stops();
+        self.projects.note_stopped(&self.studio);
         self.read_patterns();
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
         self.refresh_lane();

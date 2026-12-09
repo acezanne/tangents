@@ -2,10 +2,14 @@
 //!
 //! The mixer: a strip per instrument (arrangement order), then the audio tracks (top to bottom as
 //! in the editor), then the drums, then the main output.
-//! Each strip is, top to bottom: mute and solo (tiny letters; the main output has neither), a
-//! tiny pan (a click opens it full size), a thin fader whose track carries the channel's meter,
-//! and the channel's colour dot. The dots are the inspector's tabs; "+" after the instruments'
-//! adds one. The mixer stays put; the inspector scrolls under it.
+//! Three hairline wires run across the strips, the mute, the solo and the pan line, each ending
+//! in its word above the main output. On them each strip's controls sit like beads: mute and solo
+//! as LED circles (hollow off, lit on), the pan as a short tick crossing its wire where it pans
+//! (drag it; a click opens it full size). Under them a thin fader whose track carries the
+//! channel's meter, the track's play/stop (it stops at once and starts on the next bar, see
+//! `track_stops`), and a pill in the track's colour with its kind's icon: the inspector's tab,
+//! filled when inspected. The main output's fader is a stereo meter-fader, its tab the word
+//! "main". The mixer stays put; the inspector scrolls under it.
 //!
 //! The inspector: an instrument's sound (its chooser, the built-in synth's parameters as faders in
 //! its sections, or a hosted plugin's window), the drum pads (a level fader per pad with its mute;
@@ -34,11 +38,17 @@ use iced::{Alignment, Color, Element, Length, Padding};
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 
 /// A mixer strip's width, and the least it narrows to when the window leaves the panel no more
-/// room; its fader's height, a mute or solo button's height.
+/// room; its fader's height; a wire row's height (mute, solo), the play/stop row's and the tab
+/// pill's.
 const STRIP_W: f32 = 34.0;
 const STRIP_MIN_W: f32 = 16.0;
-const STRIP_FADER_H: f32 = 124.0;
-const TOGGLE_H: f32 = 15.0;
+const STRIP_FADER_H: f32 = 120.0;
+const WIRE_ROW_H: f32 = 13.0;
+const PLAY_ROW_H: f32 = 16.0;
+const PILL_H: f32 = 14.0;
+/// How much wider the main output's strip is than a track's (its stereo meter), and the most.
+const MAIN_EXTRA_W: f32 = 10.0;
+const MAIN_MAX_W: f32 = 44.0;
 /// The hairline between the instruments' strips and the others, with its margins.
 const SEPARATOR_W: f32 = 9.0;
 /// The panel's own margins, left and right (see `panel`).
@@ -54,13 +64,44 @@ const WIDE_PANE_W: f32 = 600.0;
 /// taking the editors below [`MIN_CENTRAL_W`] (then the strips narrow instead). Nothing in it
 /// scrolls sideways.
 pub fn pane_width(strips: usize, room: f32) -> f32 {
-    let want = (strips as f32 * STRIP_W + SEPARATOR_W + PANE_CHROME).ceil().max(theme::PANE_W);
+    let want = (strips as f32 * STRIP_W + MAIN_EXTRA_W + SEPARATOR_W + PANE_CHROME).ceil().max(theme::PANE_W);
     want.min((room - MIN_CENTRAL_W).max(theme::PANE_W))
 }
 
-/// A strip's width when `strips` share a panel `pane_w` wide.
+/// A track strip's width when `strips` (the main output's with them) share a panel `pane_w` wide.
 pub fn strip_width(strips: usize, pane_w: f32) -> f32 {
-    ((pane_w - PANE_CHROME - SEPARATOR_W) / strips.max(1) as f32).floor().clamp(STRIP_MIN_W, STRIP_W)
+    ((pane_w - PANE_CHROME - SEPARATOR_W - MAIN_EXTRA_W) / strips.max(1) as f32).floor().clamp(STRIP_MIN_W, STRIP_W)
+}
+
+/// The main output's strip width beside track strips `w` wide.
+pub fn main_width(w: f32) -> f32 {
+    (w + MAIN_EXTRA_W).min(MAIN_MAX_W)
+}
+
+/// A strip's height, top to bottom: the three wires, the fader, play/stop, the tab.
+#[cfg(test)]
+pub fn strip_height() -> f32 {
+    2.0 * WIRE_ROW_H + pan::HEIGHT + 4.0 + STRIP_FADER_H + 4.0 + PLAY_ROW_H + 2.0 + PILL_H
+}
+
+/// A hairline wire across a cell (the mute, solo or pan line).
+fn wire<'a>() -> Element<'a, Message> {
+    container(space()).width(Length::Fill).height(1).style(theme::hairline(pan::WIRE)).into()
+}
+
+/// A cell `h` tall with the wire through its middle and `mark` on it.
+fn on_wire<'a>(h: f32, mark: Element<'a, Message>) -> Element<'a, Message> {
+    iced::widget::stack![container(wire()).height(h).center_y(h), container(mark).width(Length::Fill).height(h).center(Length::Fill)].into()
+}
+
+/// The icon of a channel's kind, in its tab pill.
+fn kind_icon(ch: Channel) -> Icon {
+    match ch {
+        Channel::Inst(_) => Icon::Keys,
+        Channel::Drums | Channel::DrumTrack(_) => Icon::Pads,
+        Channel::Audio(_) => Icon::Wave,
+        Channel::Main | Channel::Aux(_) => Icon::Speaker,
+    }
 }
 /// A parameter fader in the inspector.
 const PARAM_W: f32 = 52.0;
@@ -187,21 +228,32 @@ impl Tangents {
         drums.extend(self.studio.drum_channels());
         // The panel widens with the strips; they narrow only when the window leaves it no room.
         let w = strip_width(n + drums.len() + 1, self.view.pane_w);
-        let mut strips = Row::new().spacing(0).align_y(Alignment::End);
+        let mut strips = Row::new().spacing(0).align_y(Alignment::Start);
         for i in 0..n {
             strips = strips.push(self.strip(Channel::Inst(i), quiet.get(i).copied().unwrap_or(false), w));
         }
-        strips = strips.push(
-            container(container(space()).width(1).height(STRIP_FADER_H - 16.0).style(theme::hairline(theme::LINE)))
-                .padding([0.0, (SEPARATOR_W - 1.0) / 2.0])
-                .align_bottom(STRIP_FADER_H + 24.0),
-        );
+        // Between the instruments and the rest: the wires run on through, a hairline stands by
+        // the faders.
+        let rule = container(container(space()).width(1).height(STRIP_FADER_H - 16.0).style(theme::hairline(theme::LINE)))
+            .width(Length::Fill)
+            .height(STRIP_FADER_H)
+            .center_x(Length::Fill)
+            .align_bottom(STRIP_FADER_H);
+        let separator = column![
+            on_wire(WIRE_ROW_H, space().into()),
+            on_wire(WIRE_ROW_H, space().into()),
+            on_wire(pan::HEIGHT, space().into()),
+            space().height(4),
+            rule
+        ]
+        .width(SEPARATOR_W);
+        strips = strips.push(separator);
         for ch in drums {
             let t = self.studio.channel_track(ch);
             let quiet = t.is_some_and(|t| self.studio.muted(t) || (self.any_solo() && !self.studio.soloed(t)));
             strips = strips.push(self.strip(ch, quiet, w));
         }
-        strips = strips.push(self.strip(Channel::Main, false, w));
+        strips = strips.push(self.main_strip(main_width(w)));
         container(strips).width(Length::Fill).center_x(Length::Fill).into()
     }
 
@@ -209,76 +261,133 @@ impl Tangents {
         self.studio.solo_outside_instruments() || self.studio.instruments().iter().any(|i| self.studio.soloed(i.track))
     }
 
-    /// One strip: mute and solo, pan, fader with meter, the tab's dot.
+    /// One track's strip: its beads on the mute, solo and pan wires, its fader with the meter,
+    /// its play/stop, its tab pill.
     fn strip(&self, ch: Channel, quiet: bool, w: f32) -> Element<'_, Message> {
         let color = self.channel_color(ch);
-        let track = self.studio.channel_track(ch);
-        let toggles: Element<'_, Message> = match (ch, track) {
-            (Channel::Main, _) | (_, None) => space().height(TOGGLE_H * 2.0 + 2.0).into(),
-            (_, Some(t)) => {
-                // Stacked, mute over solo: toggles, an LED and the letter, each the strip's
-                // width (a comfortable hit).
-                let tiny = |letter: &'static str, on: bool, c: Color, m: MixMsg| {
-                    let content = row![controls::led(on, c, true), text(letter).size(10).line_height(1.0)].spacing(3).align_y(Alignment::Center);
-                    button(container(content).center(Length::Fill))
-                        .width((w - 2.0).min(26.0))
-                        .height(TOGGLE_H)
-                        .padding(0)
-                        .style(controls::toggle_style(on))
-                        .on_press(mix(m))
-                };
-                column![
-                    tiny("m", self.studio.muted(t), theme::MUTE, MixMsg::Mute(ch)),
-                    tiny("s", self.studio.soloed(t), theme::SOLO, MixMsg::Solo(ch))
-                ]
-                .spacing(2)
-                .align_x(Alignment::Center)
-                .into()
-            }
+        let Some(t) = self.studio.channel_track(ch) else { return space().width(w).into() };
+        let stopped = self.studio.stopped(t);
+        let armed = self.studio.armed(t);
+        let dim = quiet || stopped || armed;
+        // Mute and solo: an LED bead on its wire, the whole cell its button (a comfortable hit).
+        let bead = |on: bool, c: Color, m: MixMsg, tip: &str| -> Element<'_, Message> {
+            let b = button(on_wire(WIRE_ROW_H, controls::bead(on, c, false)))
+                .width(w)
+                .height(WIRE_ROW_H)
+                .padding(0)
+                .style(controls::toggle_style(on))
+                .on_press(mix(m));
+            let tip = container(text(format!("{} · {tip}", self.channel_name(ch))).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Left).gap(4).into()
         };
-        let pan: Element<'_, Message> = if ch == Channel::Main {
-            space().height(pan::HEIGHT).into()
-        } else {
-            let v = self.studio.pan(ch);
-            let small = pan::view(Pan { value: v, dim: quiet }, move |i| mix(MixMsg::Pan(ch, i)));
-            let open = self.view.popup == Some(Popup::Pan(ch));
-            let big = open.then(|| {
-                let s = slider(-1.0..=1.0, v, move |x| mix(MixMsg::PanSet(ch, x)))
-                    .step(0.01_f32)
-                    .width(150)
-                    .on_release(mix(MixMsg::PanRelease))
-                    .style(theme::thin_slider);
-                menu::panel(
-                    column![row![caption(format!("{} · pan", self.channel_name(ch))), space().width(Length::Fill), caption(pan_text(v))], s]
-                        .spacing(8)
-                        .width(150),
-                )
-            });
-            anchored(small, big, Align::Start, Message::Dismiss).into()
-        };
+        let mute = bead(self.studio.muted(t), theme::MUTE, MixMsg::Mute(ch), "mute");
+        let solo = bead(self.studio.soloed(t), theme::SOLO, MixMsg::Solo(ch), "solo");
+        let v = self.studio.pan(ch);
+        let small = pan::view(Pan { value: v, dim, width: w }, move |i| mix(MixMsg::Pan(ch, i)));
+        let open = self.view.popup == Some(Popup::Pan(ch));
+        let big = open.then(|| {
+            let s = slider(-1.0..=1.0, v, move |x| mix(MixMsg::PanSet(ch, x)))
+                .step(0.01_f32)
+                .width(150)
+                .on_release(mix(MixMsg::PanRelease))
+                .style(theme::thin_slider);
+            menu::panel(
+                column![row![caption(format!("{} · pan", self.channel_name(ch))), space().width(Length::Fill), caption(pan_text(v))], s]
+                    .spacing(8)
+                    .width(150),
+            )
+        });
+        let pan: Element<'_, Message> = anchored(small, big, Align::Start, Message::Dismiss).into();
         let db = self.studio.volume(ch);
         let mut f = Fader::new(db_to_pos(db), db_text(db));
         f.color = color;
-        f.meter = Some(if ch == Channel::Main { self.meters.main } else { self.meters.of(track) });
+        f.meter = Some(self.meters.of(Some(t)));
         f.marks = vec![db_to_pos(0.0)];
-        f.dim = quiet;
+        f.dim = dim;
+        f.top_readout = true;
+        f.width = w;
+        f.height = STRIP_FADER_H;
+        f.sturdy = true;
+        let fader = fader::view(f, move |i| mix(MixMsg::Volume(ch, i)));
+        // Play/stop shows what a press does, as the transport's play does: a square while it
+        // plays, a triangle while stopped; armed, the triangle pulses until the bar.
+        let glow = if armed { self.pending_pulse() } else { 1.0 };
+        let (which, ink) =
+            if stopped || armed { (Icon::Play, if armed { theme::ACCENT } else { theme::TEXT }) } else { (Icon::Stop, theme::TEXT_DIM) };
+        let play = button(container(icon(which, 10.0, ink)).center(Length::Fill))
+            .width(PLAY_ROW_H)
+            .height(PLAY_ROW_H)
+            .padding(0)
+            .style(play_stop_style(armed, glow))
+            .on_press(mix(MixMsg::PlayStop(ch)));
+        let words = if armed {
+            "comes in on the next bar"
+        } else if stopped {
+            "stopped · play: on the next bar"
+        } else {
+            "playing · stop"
+        };
+        let tip = container(text(format!("{} · {words}", self.channel_name(ch))).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+        let play = container(iced::widget::tooltip(play, tip, iced::widget::tooltip::Position::Bottom).gap(4)).width(w).center_x(w);
+        // The strip's tab: a pill in its colour with its kind's icon, filled when inspected.
+        let on = self.tab() == ch;
+        let shade = if quiet { theme::fade(color, 0.45) } else { color };
+        let pill = button(container(icon(kind_icon(ch), 10.0, if on { theme::BG_TOP } else { shade })).center(Length::Fill))
+            .width((w - 4.0).min(26.0))
+            .height(PILL_H)
+            .padding(0)
+            .style(pill_style(on, shade))
+            .on_press(mix(MixMsg::Tab(ch)));
+        let tip = container(text(self.channel_name(ch)).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+        let pill = container(iced::widget::tooltip(pill, tip, iced::widget::tooltip::Position::Bottom).gap(4)).width(w).center_x(w);
+        column![mute, solo, pan, space().height(4), fader, space().height(4), play, space().height(2), pill]
+            .width(w)
+            .align_x(Alignment::Center)
+            .into()
+    }
+
+    /// The main output's strip: the wires end in their words above it, a stereo meter-fader,
+    /// and its tab, the word "main".
+    fn main_strip(&self, w: f32) -> Element<'_, Message> {
+        let ch = Channel::Main;
+        let word = |h: f32, label: &'static str| -> Element<'_, Message> {
+            let end = container(container(space()).width(3).height(1).style(theme::hairline(pan::WIRE))).height(h).center_y(h);
+            row![end, space().width(2), text(label).size(theme::CAPTION).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None)]
+                .height(h)
+                .align_y(Alignment::Center)
+                .into()
+        };
+        let db = self.studio.volume(ch);
+        let mut f = Fader::new(db_to_pos(db), db_text(db));
+        f.color = self.channel_color(ch);
+        f.stereo = Some(self.meters.main_lr);
+        f.marks = vec![db_to_pos(0.0)];
         f.top_readout = true;
         f.width = w;
         f.height = STRIP_FADER_H;
         f.sturdy = true;
         let fader = fader::view(f, move |i| mix(MixMsg::Volume(ch, i)));
         let on = self.tab() == ch;
-        // The strip's tab: its dot, and under it the tabs' baseline, glowing under the current.
-        let dot = button(container(theme::dot(if quiet { theme::fade(color, 0.45) } else { color }, 7.0)).center(Length::Fill))
-            .width(Length::Fill)
-            .height(16)
+        let tab = button(container(text("main").size(theme::CAPTION).wrapping(text::Wrapping::None)).center(Length::Fill))
+            .width(w)
+            .height(PILL_H)
             .padding(0)
-            .style(controls::tab_style(on))
+            .style(main_tab_style(on))
             .on_press(mix(MixMsg::Tab(ch)));
-        let dot = column![dot, controls::underline(on, color)].width(w);
-        let tip = container(text(self.channel_name(ch)).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-        let dot = iced::widget::tooltip(dot, tip, iced::widget::tooltip::Position::Bottom).gap(4);
-        column![toggles, pan, fader, dot].spacing(4).width(w).align_x(Alignment::Center).into()
+        column![
+            word(WIRE_ROW_H, "mute"),
+            word(WIRE_ROW_H, "solo"),
+            word(pan::HEIGHT, "pan"),
+            space().height(4),
+            fader,
+            space().height(4),
+            space().height(PLAY_ROW_H),
+            space().height(2),
+            tab
+        ]
+        .width(w)
+        .clip(true)
+        .into()
     }
 
     // ---- inspector ------------------------------------------------------------------------
@@ -329,6 +438,19 @@ impl Tangents {
         let ch = self.tab();
         let color = self.channel_color(ch);
         let fold = menu::icon_button(Icon::ChevronRight, 14.0, Some(Message::ToggleSynthPane), false);
+        // The track's delete, as its own header has it (one undo step); main, the auxes, the
+        // default drums and the last instrument stay.
+        let fold: Element<'_, Message> = if self.removable(ch) {
+            let trash = iced::widget::tooltip(
+                menu::icon_button(Icon::Trash, 13.0, Some(mix(MixMsg::RemoveTrack(ch))), false),
+                container(text("delete this track (undo brings it back)").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                iced::widget::tooltip::Position::Bottom,
+            )
+            .gap(4);
+            row![trash, fold].spacing(2).align_y(Alignment::Center).into()
+        } else {
+            fold
+        };
         let readouts = match ch {
             Channel::Main | Channel::Aux(_) => db_text(self.studio.volume(ch)),
             _ => format!("{}  ·  pan {}", db_text(self.studio.volume(ch)), pan_text(self.studio.pan(ch))),
@@ -713,5 +835,108 @@ impl Tangents {
             shown.iter().filter_map(|label| ids.iter().find(|(n, _)| n == label).map(|(n, id)| item(*n, on((*id).to_string()), false))).collect();
         let list = menu::list(items, (!filtering && !self.hosted_fx.is_empty()).then_some(builtin.len()), 240.0, 320.0);
         menu::panel(menu::filtered(&self.view.fx_filter, fx_filter, list))
+    }
+}
+
+/// A strip's play/stop: an icon button's round shape with a hairline; armed, it glows in the
+/// accent with the pending pulse (`glow`).
+fn play_stop_style(armed: bool, glow: f32) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let edge = if armed {
+            theme::fade(theme::ACCENT, 0.4 + 0.5 * glow)
+        } else if hot {
+            theme::white(90)
+        } else {
+            theme::LINE_STRONG
+        };
+        button::Style {
+            background: hot.then_some(iced::Background::Color(theme::white(14))),
+            text_color: theme::TEXT,
+            border: iced::Border { color: edge, width: 1.0, radius: 999.0.into() },
+            shadow: if armed {
+                iced::Shadow { color: theme::fade(theme::ACCENT, 0.5 * glow), offset: iced::Vector::ZERO, blur_radius: 6.0 }
+            } else {
+                iced::Shadow::default()
+            },
+            snap: true,
+        }
+    }
+}
+
+/// A strip's tab pill: outlined in the track's colour, filled (and glowing) when inspected.
+fn pill_style(on: bool, color: Color) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let fill = if on { Some(iced::Background::Color(color)) } else { hot.then_some(iced::Background::Color(theme::fade(color, 0.18))) };
+        button::Style {
+            background: fill,
+            text_color: theme::TEXT,
+            border: iced::Border { color: theme::fade(color, if on || hot { 1.0 } else { 0.55 }), width: 1.0, radius: 999.0.into() },
+            shadow: if on {
+                iced::Shadow { color: theme::fade(color, 0.6), offset: iced::Vector::ZERO, blur_radius: 6.0 }
+            } else {
+                iced::Shadow::default()
+            },
+            snap: true,
+        }
+    }
+}
+
+/// The main output's tab, the word "main": bright when inspected, dim when not.
+fn main_tab_style(on: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: hot.then_some(iced::Background::Color(theme::white(14))),
+            text_color: if on {
+                theme::TEXT
+            } else if hot {
+                theme::TEXT_DIM
+            } else {
+                theme::TEXT_FAINT
+            },
+            border: iced::Border { color: if on { theme::fade(theme::MAIN, 0.6) } else { Color::TRANSPARENT }, width: 1.0, radius: 999.0.into() },
+            shadow: iced::Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MIN_CENTRAL_W, PANE_CHROME, SEPARATOR_W, STRIP_MIN_W, STRIP_W, main_width, pane_width, strip_height, strip_width};
+    use crate::ui::theme;
+
+    /// Every strip side by side: the tracks', the separator, the main output's.
+    fn row_width(strips: usize, w: f32) -> f32 {
+        (strips - 1) as f32 * w + SEPARATOR_W + main_width(w)
+    }
+
+    #[test]
+    fn the_strips_fit_the_panel_at_one_eight_and_sixteen_tracks_wide_or_narrow() {
+        for tracks in [1usize, 8, 16] {
+            let strips = tracks + 1;
+            // A wide window: full-width strips, the panel as wide as they need (never under its own).
+            let pane = pane_width(strips, 3000.0);
+            let w = strip_width(strips, pane);
+            assert_eq!(w, STRIP_W, "{tracks} tracks");
+            assert!(row_width(strips, w) <= pane - PANE_CHROME + 0.5, "{tracks}: {} in {pane}", row_width(strips, w));
+            // The narrowest window: the panel at its least, the strips narrow, nothing overflows.
+            for room in [theme::PANE_W + MIN_CENTRAL_W, 700.0] {
+                let pane = pane_width(strips, room);
+                let w = strip_width(strips, pane);
+                assert!(w >= STRIP_MIN_W);
+                assert!(row_width(strips, w) <= pane - PANE_CHROME + 0.5, "{tracks} tracks in {room}: {} in {pane}", row_width(strips, w));
+            }
+        }
+        assert_eq!((main_width(STRIP_W), main_width(STRIP_MIN_W)), (44.0, 26.0));
+    }
+
+    #[test]
+    fn the_mixer_is_no_taller_than_before_the_play_stop_row() {
+        // Mute and solo stacked (2 × 15 + 2), the pan (12), the fader (124), the dot with its
+        // underline (18), 4 between each: 198.
+        assert!(strip_height() <= 198.0, "{}", strip_height());
     }
 }

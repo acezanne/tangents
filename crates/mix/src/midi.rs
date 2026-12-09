@@ -39,6 +39,8 @@ fn midi_offset(s: &Session, t: &Track) -> i64 {
 /// With `passes` (tangents fork, see `free_run`: the pass playing now and a pass's length in
 /// ticks) a code pattern's notes play from that pass: those written `k` passes on play when
 /// `k` is the pass, moved back to the first.
+///
+/// Notes starting before frame `from` of the block are not struck (tangents fork, see `stops`).
 // The block, the instrument, its held and live notes, and whether this block chases: one call per
 // block from `render_instrument`, so a struct would only repack these.
 #[allow(clippy::too_many_arguments)]
@@ -50,7 +52,7 @@ pub(crate) fn schedule_notes(
     inst: &mut dyn Plugin,
     (held, sounding): (&mut Vec<u8>, &mut Sounding),
     live: &mut LiveNotes,
-    (chase, muted, swing, pitch): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>),
+    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
 ) {
     let sr = s.sample_rate;
@@ -59,6 +61,8 @@ pub(crate) fn schedule_notes(
     let offset = midi_offset(s, t);
     let pos = pos.saturating_sub(offset);
     let end = pos.saturating_add(frames as i64);
+    // Notes start from frame `from` of the block on (tangents fork: a track coming in on the bar).
+    let first = pos.saturating_add(from as i64);
     for clip in t.clips() {
         if clip.muted {
             continue;
@@ -118,7 +122,7 @@ pub(crate) fn schedule_notes(
             if on >= clip.end() {
                 continue;
             }
-            if ((on >= pos && on < end) || (chase && on < pos && off > pos)) && !super::NoteMutes::muted(muted, n0.pitch) {
+            if ((on >= first && on < end) || (chase && on < pos && off > pos)) && !super::NoteMutes::muted(muted, n0.pitch) {
                 let at = usize::try_from(on - pos).unwrap_or(0);
                 let p = pitch.filter(|_| n0.channel != super::VERBATIM_CHANNEL).map_or(n.pitch, |(maps, clock)| {
                     let strong = on_tick.rem_euclid(TICKS_PER_QUARTER) == 0 || n.length >= TICKS_PER_QUARTER;

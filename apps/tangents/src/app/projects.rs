@@ -67,6 +67,7 @@ impl Projects {
             }
         }
         studio.set_active(meta.active);
+        studio.set_stopped_tracks(&meta.stopped);
         studio.set_swing(meta.swing as f32);
         super::settings::apply_swings(&mut studio, &meta.tracks);
         super::settings::apply_grains(&mut studio, &meta.tracks);
@@ -190,6 +191,15 @@ impl Projects {
             .filter(|(t, names)| *t != studio.base_drums && !names.is_empty())
             .map(|(t, names)| (t.0.to_string(), names))
             .collect();
+    }
+
+    /// The stopped tracks changed (saved in the tangents file; not an undo step).
+    pub fn note_stopped(&mut self, studio: &Studio) {
+        let ids = studio.stopped_ids();
+        if self.meta.stopped != ids {
+            self.meta.stopped = ids;
+            self.meta_dirty = true;
+        }
     }
 
     pub fn hides_unused(&self, t: soundcraft_engine::model::TrackId) -> bool {

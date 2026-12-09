@@ -30,6 +30,7 @@ mod shot;
 mod state;
 mod stretching;
 mod studio;
+mod track_stops;
 mod ui;
 
 use std::process::ExitCode;
