@@ -16,6 +16,7 @@ pub mod icons;
 pub mod knob;
 pub mod lane;
 pub mod lane_header;
+pub mod matrix;
 pub mod menu;
 pub mod palette;
 pub mod pan;

@@ -50,6 +50,18 @@ pub struct Prefs {
     /// tg-brick shows its loudness readout (every instance).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brick_lufs: bool,
+    /// Where the matrix window was last (its place and size, in logical points).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matrix_window: Option<WindowPlace>,
+}
+
+/// A window's place on screen (once it has moved) and size, in logical points.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<(f32, f32)>,
+    pub w: f32,
+    pub h: f32,
 }
 
 fn is_default_audio(a: &soundcraft_playback::AudioConfig) -> bool {
@@ -71,6 +83,7 @@ impl Default for Prefs {
             audio: soundcraft_playback::AudioConfig::default(),
             custom_colors: Vec::new(),
             brick_lufs: false,
+            matrix_window: None,
         }
     }
 }

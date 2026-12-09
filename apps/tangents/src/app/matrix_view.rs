@@ -1,0 +1,463 @@
+//! The matrix window laid out (see `matrix_window` for what it does): a title strip to move it
+//! by; under it the rows as a flow chart, a big "+" when there are none, or the picker in their
+//! place.
+
+use super::matrix::Kind;
+use super::matrix_window::{
+    LinkView, MatrixMsg, PickFor, PickMsg, Picker, RowView, SEARCH_ID, SourcePick, filter_offers, filter_sources, target_tip, tracks_of, tree,
+};
+use super::{Message, Tangents};
+use crate::model::matrix::{self, MAX_ROWS, MAX_TARGETS, Source};
+use crate::state::{CANVAS_TOOLS, CanvasTool};
+use crate::ui::backdrop::Backdrop;
+use crate::ui::controls::{self, led};
+use crate::ui::icons::{Icon, icon};
+use crate::ui::matrix::{CurveCanvas, RangeBar, Trace};
+use crate::ui::theme::{self, TEXT_SM, fade};
+use crate::ui::xy::{self, Xy};
+use iced::widget::tooltip::Position;
+use iced::widget::{Column, button, column, container, mouse_area, row, scrollable, slider, space, stack, text, text_input};
+use iced::{Alignment, Color, Element, Length, Padding};
+
+/// The title strip's height (the traffic lights sit in it on macOS).
+const TITLE_H: f32 = 44.0;
+/// Room for the traffic lights before the title.
+const LIGHTS_W: f32 = if cfg!(target_os = "macos") { 78.0 } else { 18.0 };
+const SOURCE_W: f32 = 200.0;
+const TRACE_H: f32 = 54.0;
+const SCOPE_W: f32 = 160.0;
+const TARGET_W: f32 = 250.0;
+const CURVE_H: f32 = 150.0;
+/// The most parameters a picker column lists (the search narrows the rest).
+const LIST_MAX: usize = 400;
+
+fn msg(m: MatrixMsg) -> Message {
+    Message::Matrix(m)
+}
+
+fn pick(p: PickMsg) -> Message {
+    Message::Matrix(MatrixMsg::Pick(p))
+}
+
+fn tip<'a>(e: impl Into<Element<'a, Message>>, s: impl Into<String>, at: Position) -> Element<'a, Message> {
+    iced::widget::tooltip(e, container(text(s.into()).size(theme::CAPTION)).padding([4, 8]).max_width(360).style(theme::popover), at).gap(4).into()
+}
+
+fn small(s: impl Into<String>, color: Color) -> iced::widget::Text<'static> {
+    text(s.into()).size(theme::CAPTION).color(color).wrapping(text::Wrapping::None)
+}
+
+/// A connector between the flow chart's stages.
+fn wire<'a>() -> Element<'a, Message> {
+    container(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE_STRONG))).width(18).center_y(TRACE_H).into()
+}
+
+impl Tangents {
+    pub(super) fn matrix_view(&self) -> Element<'_, Message> {
+        let strip = mouse_area(space().width(Length::Fill).height(TITLE_H)).on_press(msg(MatrixMsg::Drag));
+        let rows = &self.projects.meta.matrix.rows;
+        let mut title =
+            row![space().width(LIGHTS_W), text("matrix").size(theme::TEXT_MD).color(theme::TEXT_DIM)].spacing(10).align_y(Alignment::Center);
+        if !rows.is_empty() {
+            title = title.push(small(format!("{} / {MAX_ROWS} rows", rows.len()), theme::TEXT_FAINT));
+        }
+        title = title.push(space().width(Length::Fill));
+        if self.mx.picker.is_none() && !rows.is_empty() {
+            title = title.push(controls::action("+ connect", (rows.len() < MAX_ROWS).then(|| pick(PickMsg::Open))));
+        }
+        let title = container(title.padding(Padding { right: theme::OUTER, ..Padding::ZERO })).height(TITLE_H).center_y(TITLE_H);
+        let body: Element<'_, Message> = match &self.mx.picker {
+            Some(p) => self.picker_view(p),
+            None if rows.is_empty() => empty_view(),
+            None => self.rows_view(),
+        };
+        let content = column![title, container(body).padding(Padding { top: 4.0, ..Padding::new(theme::OUTER) }).height(Length::Fill)];
+        let mut layers = stack![Backdrop, strip, content];
+        if let Some((s, _)) = &self.status {
+            let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
+            layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
+        }
+        layers.into()
+    }
+
+    fn rows_view(&self) -> Element<'_, Message> {
+        let passes = self.matrix_passes();
+        let views = self.matrix_rows(passes);
+        let list = Column::from_iter(views.iter().map(|r| self.row_view(r, passes))).spacing(10).padding(Padding { right: 12.0, ..Padding::ZERO });
+        scrollable(list).style(theme::scroller).height(Length::Fill).into()
+    }
+
+    fn row_view(&self, r: &RowView, passes: f64) -> Element<'_, Message> {
+        let id = r.id;
+        let color = self.row_color(r.source);
+        let on = button(led(r.enabled, theme::ACCENT, true)).padding(6).style(controls::toggle_style(r.enabled)).on_press(msg(MatrixMsg::Enable(id)));
+        let on = tip(on, if r.enabled { "on: click to bypass" } else { "bypassed: the targets go back to their own values" }, Position::Right);
+        let dim = !r.enabled;
+        let remove = tip(crate::ui::menu::icon_button(Icon::Trash, 14.0, Some(msg(MatrixMsg::Remove(id))), false), "remove the row", Position::Left);
+        let flow = row![
+            on,
+            self.source_box(r, color),
+            wire(),
+            self.transformer_box(r),
+            more_placeholder(),
+            wire(),
+            self.scope_box(r, color, passes),
+            wire(),
+            self.targets_box(r, color, dim),
+            space().width(Length::Fill),
+            remove
+        ]
+        .spacing(4)
+        .align_y(Alignment::Start);
+        let mut card = column![flow].spacing(10);
+        if self.mx.curve_open == Some(id)
+            && let Some(cid) = r.curve
+        {
+            card = card.push(self.curve_editor(cid, color));
+        }
+        container(card).padding(10).style(theme::card).width(Length::Fill).into()
+    }
+
+    /// A row's colour: its shape's instrument's, the accent for a curve.
+    fn row_color(&self, s: Source) -> Color {
+        match s {
+            Source::Shape { index } => self.canvas.shapes.get(index).map_or(theme::ACCENT, |sh| self.inst_color(sh.inst)),
+            Source::Curve { .. } => theme::ACCENT,
+        }
+    }
+
+    fn source_box(&self, r: &RowView, color: Color) -> Element<'_, Message> {
+        let mut head = row![small(r.source_label.clone(), theme::TEXT_DIM)].spacing(6).align_y(Alignment::Center);
+        let body: Element<'_, Message> = match (r.source_missing, self.mx.previews.get(&r.id)) {
+            (Some(m), _) => missing_box(m, SOURCE_W, TRACE_H),
+            (None, Some(p)) => {
+                let values = sample_line(&p.source, SOURCE_W as usize / 2);
+                let v = soundcraft_mix::sample_signal(&p.source, f64::from(r.read));
+                Trace { values, dot: Some((r.read, v)), color, rails: false, dim: !r.enabled }.view(SOURCE_W, TRACE_H)
+            }
+            (None, None) => missing_box("…", SOURCE_W, TRACE_H),
+        };
+        if r.curve.is_some() {
+            let open = self.mx.curve_open == Some(r.id);
+            let b = button(icon(if open { Icon::ChevronDown } else { Icon::Pencil }, 11.0, if open { theme::TEXT } else { theme::TEXT_FAINT }))
+                .padding(2)
+                .style(theme::icon_button(open))
+                .on_press(msg(MatrixMsg::ToggleCurve(r.id)));
+            head = head.push(space().width(Length::Fill)).push(tip(b, if open { "fold the curve back" } else { "draw the curve" }, Position::Top));
+        }
+        let body = match r.curve {
+            Some(_) => mouse_area(body).on_double_click(msg(MatrixMsg::ToggleCurve(r.id))).into(),
+            None => body,
+        };
+        column![head.width(SOURCE_W), body].spacing(4).width(SOURCE_W).into()
+    }
+
+    fn transformer_box(&self, r: &RowView) -> Element<'_, Message> {
+        let id = r.id;
+        let (x, y) = r.st.puck();
+        let depth = format!("{:+.2}", r.st.depth);
+        let pad =
+            xy::view(Xy { x, y, color: theme::ACCENT, readout: (r.speed.to_string(), depth), dim: !r.enabled }, move |i| msg(MatrixMsg::Pad(id, i)));
+        let pad = tip(
+            pad,
+            "speed across: faster left, slower right (steps, ×1 in the middle)\ndepth up: as drawn at the bottom, flat in the middle, upside down at the top\ndouble-click: back to ×1, as drawn",
+            Position::Bottom,
+        );
+        let tangent = tip(
+            controls::toggle("tangent", r.st.tangent, Some(msg(MatrixMsg::Tangent(id)))),
+            "the source's slope instead of the source: rising above the middle, falling below",
+            Position::Bottom,
+        );
+        let gain = slider(0.0..=1.0, matrix::gain_pos(r.st.gain), move |p| msg(MatrixMsg::Gain(id, p)))
+            .step(0.001_f32)
+            .on_release(msg(MatrixMsg::Done))
+            .width(64)
+            .style(theme::thin_slider);
+        let gain = tip(
+            row![small("gain", theme::TEXT_FAINT), gain, small(matrix::gain_text(r.st.gain), theme::TEXT_DIM)].spacing(4).align_y(Alignment::Center),
+            "gain around the middle, clipped at the rails: cranked up it squares the curve off",
+            Position::Bottom,
+        );
+        let side = column![small(format!("{}  ·  depth {:+.2}", r.speed, r.st.depth), theme::TEXT), tangent, gain].spacing(2);
+        container(row![pad, side].spacing(8).align_y(Alignment::Center)).padding([2, 6]).style(theme::card).into()
+    }
+
+    fn scope_box(&self, r: &RowView, color: Color, passes: f64) -> Element<'_, Message> {
+        let body: Element<'_, Message> = match (r.source_missing, self.mx.previews.get(&r.id)) {
+            (None, Some(p)) => {
+                // This pass of the arrangement as the row plays it: the speed, the depth, the
+                // gain and the clip.
+                let ratio = matrix::speed_ratio(r.st.speed);
+                let pass = passes.floor();
+                let n = SCOPE_W as usize / 2;
+                let values = (0..n).map(|k| r.st.apply(soundcraft_mix::sample_signal(&p.signal, (pass + k as f64 / n as f64) * ratio))).collect();
+                let dot = r.out.map(|o| ((passes - pass) as f32, o));
+                Trace { values, dot, color, rails: true, dim: !r.enabled }.view(SCOPE_W, TRACE_H)
+            }
+            _ => missing_box("no signal", SCOPE_W, TRACE_H),
+        };
+        let body = tip(body, "what the targets get over this pass: flat tops are clipped at the rails", Position::Bottom);
+        column![small("out", theme::TEXT_FAINT), body].spacing(4).into()
+    }
+
+    fn targets_box(&self, r: &RowView, color: Color, dim: bool) -> Element<'_, Message> {
+        let id = r.id;
+        let mut col = Column::new().spacing(4).width(TARGET_W);
+        for (i, l) in r.targets.iter().enumerate() {
+            col = col.push(target_box(id, i, l, color, dim));
+        }
+        if r.targets.is_empty() {
+            col = col.push(small("no target yet", theme::TEXT_FAINT));
+        }
+        if r.targets.len() < MAX_TARGETS {
+            col = col.push(controls::action("+ target", Some(msg(MatrixMsg::AddTargets(id)))));
+        }
+        col.into()
+    }
+
+    /// A curve's rectangle, its tools beside it.
+    fn curve_editor(&self, cid: u64, color: Color) -> Element<'_, Message> {
+        let Some(c) = self.projects.meta.matrix.curve(cid) else { return space().into() };
+        let mut tools = Column::new().spacing(2).align_x(Alignment::Center);
+        for (t, name, key) in CANVAS_TOOLS {
+            let glyph = match t {
+                CanvasTool::Select => Icon::Cursor,
+                CanvasTool::Brush => Icon::Brush,
+                CanvasTool::Line => Icon::Line,
+                CanvasTool::Curve => Icon::Curve,
+            };
+            let on = self.mx.tool == t;
+            let b = button(container(icon(glyph, 15.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
+                .width(30)
+                .height(30)
+                .padding(0)
+                .style(theme::tool_button(on))
+                .on_press(msg(MatrixMsg::CurveTool(t)));
+            tools = tools.push(tip(b, format!("{name}  {key}"), Position::Right));
+        }
+        let clear = tip(
+            crate::ui::menu::icon_button(Icon::Trash, 13.0, (!c.strokes.is_empty()).then(|| msg(MatrixMsg::ClearCurve(cid))), false),
+            "clear the curve",
+            Position::Right,
+        );
+        tools = tools.push(clear);
+        let beats = self.arrangement_beats();
+        let bars = (beats / 4.0).round().max(1.0) as usize;
+        let len = self.studio.total_ticks();
+        let head = (len > 0).then(|| (self.head_ticks() as f64 / len as f64) as f32);
+        let canvas = CurveCanvas {
+            strokes: &c.strokes,
+            draft: self.curve_draft(),
+            selected: self.mx.curve.selected,
+            bars,
+            head,
+            color,
+            crosshair: self.mx.tool != CanvasTool::Select,
+        }
+        .view(CURVE_H, move |i| msg(MatrixMsg::Curve(cid, i)));
+        let hint = match self.mx.tool {
+            CanvasTool::Select => "click a stroke to select it, drag to move it, delete removes it",
+            CanvasTool::Brush => "draw freely; later strokes win where they overlap, the last value holds between",
+            CanvasTool::Line => "drag a straight line",
+            CanvasTool::Curve => "click anchors; return or a double-click ends it, escape drops it",
+        };
+        let name = row![small(c.name.clone(), theme::TEXT_DIM), small(hint, theme::TEXT_FAINT)].spacing(12);
+        row![tools, column![name, canvas].spacing(4)].spacing(8).into()
+    }
+
+    fn picker_view<'a>(&'a self, p: &'a Picker) -> Element<'a, Message> {
+        let offers = self.matrix_offers();
+        let search = text_input("search sources and targets", &p.query)
+            .id(SEARCH_ID)
+            .on_input(|q| pick(PickMsg::Query(q)))
+            .size(theme::TEXT_MD)
+            .width(280)
+            .padding([5, 8])
+            .style(theme::field);
+        let mut kinds = vec![("all".to_string(), p.kind.is_none(), Some(pick(PickMsg::Kind(None))))];
+        for k in [Kind::Mixer, Kind::Instrument, Kind::DrumRow, Kind::Effect, Kind::Plugin, Kind::Variance] {
+            kinds.push((k.label().to_string(), p.kind == Some(k), Some(pick(PickMsg::Kind(Some(k))))));
+        }
+        let mut tracks = vec![("all tracks".to_string(), p.track.is_none(), Some(pick(PickMsg::Track(None))))];
+        for (t, name) in tracks_of(&offers) {
+            tracks.push((name, p.track == Some(t), Some(pick(PickMsg::Track(Some(t))))));
+        }
+        let tracks =
+            scrollable(controls::group(tracks)).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(3).scroller_width(3)));
+        let filters = row![search, controls::group(kinds), container(tracks).width(Length::Fill)].spacing(12).align_y(Alignment::Center);
+
+        // Sources.
+        let sources: Element<'a, Message> = match p.for_ {
+            PickFor::Rows => {
+                let items = self.source_items();
+                let shown = filter_sources(&items, &p.query, p.track);
+                let mut col = Column::new().spacing(1);
+                let mut group: Option<String> = None;
+                for it in shown {
+                    if group.as_deref() != Some(&it.group) && !it.group.is_empty() {
+                        col = col.push(container(small(it.group.clone(), theme::TEXT_FAINT)).padding(Padding { top: 8.0, ..Padding::ZERO }));
+                    }
+                    group = Some(it.group.clone());
+                    let on = p.sources.contains(&it.pick);
+                    let ink = if it.pick == SourcePick::NewCurve { theme::ACCENT } else { theme::TEXT_DIM };
+                    col = col.push(choice(it.label.clone(), on, ink, pick(PickMsg::Source(it.pick))));
+                }
+                if items.len() == 1 {
+                    col = col.push(container(small("no curves yet, no shapes on the canvas", theme::TEXT_FAINT)).padding([6, 0]));
+                }
+                scrollable(col).style(theme::scroller).height(Length::Fill).into()
+            }
+            PickFor::Targets(id) => {
+                let label = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map_or_else(String::new, |r| self.source_label(&r.source));
+                column![small("adding targets to the row on", theme::TEXT_FAINT), small(label, theme::TEXT)].spacing(4).into()
+            }
+        };
+        let transformers = column![
+            choice("standard".into(), true, theme::TEXT_DIM, pick(PickMsg::Query(p.query.clone()))),
+            small("speed · depth · tangent · gain", theme::TEXT_FAINT),
+            container(small("more transformers later", fade(theme::TEXT_FAINT, controls::DISABLED))).padding([8, 0]),
+        ]
+        .spacing(4);
+
+        // Targets: a tree by track, then thing.
+        let have = match p.for_ {
+            PickFor::Targets(id) => self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map_or(0, |r| r.targets.len()),
+            PickFor::Rows => 0,
+        };
+        let room = p.room(have);
+        let shown = filter_offers(&offers, &p.query, p.kind, p.track);
+        let total = shown.len();
+        let shown: Vec<_> = shown.into_iter().take(LIST_MAX).collect();
+        let mut col = Column::new().spacing(1);
+        for b in tree(&shown) {
+            col = col.push(container(small(b.track.to_string(), theme::TEXT)).padding(Padding { top: 8.0, ..Padding::ZERO }));
+            for (thing, params) in b.things {
+                col = col.push(container(small(thing.to_string(), theme::TEXT_FAINT)).padding(Padding { left: 10.0, top: 3.0, ..Padding::ZERO }));
+                for o in params {
+                    let on = p.targets.contains(&o.target);
+                    let can = on || p.targets.len() < room;
+                    let mut b = button(
+                        row![led(on, theme::ACCENT, can), text(o.param.clone()).size(theme::CAPTION).wrapping(text::Wrapping::None)]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                    )
+                    .padding(Padding { left: 20.0, right: 6.0, top: 2.0, bottom: 2.0 })
+                    .width(Length::Fill)
+                    .style(controls::toggle_style(on));
+                    if can {
+                        b = b.on_press(pick(PickMsg::Target(o.target.clone())));
+                    }
+                    col = col.push(b);
+                }
+            }
+        }
+        if total == 0 {
+            col = col.push(container(small("nothing matches", theme::TEXT_FAINT)).padding([6, 0]));
+        } else if total > LIST_MAX {
+            col = col.push(container(small(format!("{} more: search to narrow", total - LIST_MAX), theme::TEXT_FAINT)).padding([6, 0]));
+        }
+        let targets = scrollable(col).style(theme::scroller).height(Length::Fill);
+
+        let head = |s: &'static str, n: String| row![small(s, theme::TEXT_DIM), small(n, theme::TEXT_FAINT)].spacing(8);
+        let columns = row![
+            column![head("sources", format!("{} picked", p.sources.len())), sources].spacing(6).width(Length::FillPortion(3)),
+            container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::LINE)),
+            column![head("transformers", String::new()), transformers].spacing(6).width(Length::FillPortion(2)),
+            container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::LINE)),
+            column![head("targets", format!("{} / {room} picked", p.targets.len())), targets].spacing(6).width(Length::FillPortion(4)),
+        ]
+        .spacing(14)
+        .height(Length::Fill);
+        let ready = match p.for_ {
+            PickFor::Rows => !p.sources.is_empty(),
+            PickFor::Targets(_) => !p.targets.is_empty(),
+        };
+        let verb = match p.for_ {
+            PickFor::Rows if p.sources.len() > 1 => format!("connect: {} rows", p.sources.len()),
+            PickFor::Rows => "connect".into(),
+            PickFor::Targets(_) => "add".into(),
+        };
+        let actions = row![
+            space().width(Length::Fill),
+            controls::action("cancel  esc", Some(pick(PickMsg::Cancel))),
+            controls::primary(verb, ready.then(|| pick(PickMsg::Connect)))
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        container(column![filters, columns, actions].spacing(12)).padding(14).style(theme::card).height(Length::Fill).into()
+    }
+}
+
+/// One choice of a picker column: an LED and its label.
+fn choice<'a>(label: String, on: bool, ink: Color, press: Message) -> Element<'a, Message> {
+    let ink = if on { theme::TEXT } else { ink };
+    button(
+        row![led(on, theme::ACCENT, true), text(label).size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None)]
+            .spacing(6)
+            .align_y(Alignment::Center),
+    )
+    .padding([3, 6])
+    .width(Length::Fill)
+    .style(controls::toggle_style(on))
+    .on_press(press)
+    .into()
+}
+
+/// A target: its label, remove, its range on a bar with the value now; a tooltip with the rest.
+fn target_box<'a>(row_id: u64, i: usize, l: &LinkView, color: Color, dim: bool) -> Element<'a, Message> {
+    let ink = if l.missing.is_some() { theme::ERROR } else { theme::TEXT_DIM };
+    let x = button(icon(Icon::Reset, 10.0, theme::TEXT_FAINT))
+        .padding(2)
+        .style(theme::icon_button(false))
+        .on_press(msg(MatrixMsg::RemoveTarget(row_id, i)));
+    let mut head = row![container(small(l.label.clone(), ink)).width(Length::Fill).clip(true)].spacing(4).align_y(Alignment::Center);
+    if l.shared {
+        head = head.push(small("+", theme::ACCENT));
+    }
+    head = head.push(x);
+    let bar: Element<'a, Message> = match l.missing {
+        Some(m) => container(small(m, theme::ERROR)).height(20).center_y(20).into(),
+        None => RangeBar { min: l.min, max: l.max, value: l.value, color, dim }.view(TARGET_W, 20.0, move |r| msg(MatrixMsg::Range(row_id, i, r))),
+    };
+    tip(column![head, bar].spacing(1).width(TARGET_W), target_tip(l), Position::Left)
+}
+
+/// A box saying what is missing.
+fn missing_box<'a>(what: &str, w: f32, h: f32) -> Element<'a, Message> {
+    container(small(what.to_string(), theme::ERROR)).width(w).height(h).center(Length::Fixed(w)).style(theme::card).into()
+}
+
+/// The disabled "+" after the transformer: more transformers come later.
+fn more_placeholder<'a>() -> Element<'a, Message> {
+    let b = button(container(icon(Icon::Plus, 12.0, fade(theme::TEXT_DIM, controls::DISABLED))).center(Length::Fill))
+        .width(22)
+        .height(22)
+        .padding(0)
+        .style(theme::icon_button(false));
+    tip(container(b).center_y(TRACE_H), "more transformers: later", Position::Bottom)
+}
+
+/// The empty window: one big "+".
+fn empty_view<'a>() -> Element<'a, Message> {
+    let plus = button(container(icon(Icon::Plus, 40.0, theme::TEXT)).center(Length::Fill))
+        .width(96)
+        .height(96)
+        .padding(0)
+        .style(|_, status| {
+            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(iced::Background::Color(fade(theme::ACCENT, if hot { 0.3 } else { 0.14 }))),
+                border: iced::Border { color: fade(theme::ACCENT, if hot { 0.95 } else { 0.6 }), width: 1.5, radius: 48.0.into() },
+                ..button::Style::default()
+            }
+        })
+        .on_press(pick(PickMsg::Open));
+    let col = column![plus, small("connect a source to what it moves", theme::TEXT_FAINT)].spacing(14).align_x(Alignment::Center);
+    container(col).center(Length::Fill).into()
+}
+
+/// One pass of `sig` read at `n` points.
+fn sample_line(sig: &[f32], n: usize) -> Vec<f32> {
+    let n = n.max(2);
+    (0..n).map(|k| soundcraft_mix::sample_signal(sig, k as f64 / n as f64)).collect()
+}

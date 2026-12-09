@@ -27,9 +27,9 @@ pub mod export;
 pub mod extract;
 pub mod keys;
 mod lane;
-// Part of it is for the matrix window, still to come.
-#[allow(dead_code)]
 pub mod matrix;
+mod matrix_view;
+pub mod matrix_window;
 mod midi;
 pub mod mixer;
 mod os_color;
@@ -229,6 +229,14 @@ pub enum Message {
     Pattern(pattern::PatternMsg),
     /// The inspected drum track's variance section.
     Variance(variance::VarianceMsg),
+    /// What a window's own events said (keys, its close button, files dropped on it, its moves),
+    /// by window: the matrix window's go to it, the main window's are the messages above.
+    In(window::Id, Box<Message>),
+    /// A window moved or was resized (the matrix window's place is remembered).
+    Moved(iced::Point),
+    Resized(Size),
+    /// The matrix window and what is in it (see `matrix_window`).
+    Matrix(matrix_window::MatrixMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -330,6 +338,8 @@ pub struct Tangents {
     pub(crate) kits: kits::KitsState,
     /// The global modulation matrix's table (see `matrix`).
     pub(crate) matrix: matrix::MatrixState,
+    /// The windows, and the matrix window's own state (see `matrix_window`).
+    pub(crate) mx: matrix_window::MatrixUi,
     /// Drum variance: the player's table and what feeds it (see `variance`).
     variance: variance::VarianceState,
     /// The editors' column's height at the last layout (for "fit"; see `zoom`).
@@ -370,17 +380,24 @@ pub(crate) fn hand_session(player: &Player, studio: &Studio) {
     }
 }
 
-/// Files dragged over the window and dropped on it (they become audio tracks).
-fn file_drop(e: iced::Event, _: iced::event::Status, _: window::Id) -> Option<Message> {
-    match e {
-        iced::Event::Window(window::Event::FileHovered(_)) => Some(Message::Audio(audio::AudioMsg::Hover(true))),
-        iced::Event::Window(window::Event::FilesHoveredLeft) => Some(Message::Audio(audio::AudioMsg::Hover(false))),
-        iced::Event::Window(window::Event::FileDropped(p)) => Some(Message::Audio(audio::AudioMsg::Dropped(p))),
-        _ => None,
-    }
+/// A window's own events, tagged with the window: key presses no widget took (a focused text
+/// field keeps its typing), files dragged over it and dropped on it (on the main window they
+/// become audio tracks), its moves and resizes.
+fn window_event(e: iced::Event, status: iced::event::Status, id: window::Id) -> Option<Message> {
+    let m = match e {
+        iced::Event::Keyboard(k) if status == iced::event::Status::Ignored => Message::Key(k),
+        iced::Event::Window(window::Event::FileHovered(_)) => Message::Audio(audio::AudioMsg::Hover(true)),
+        iced::Event::Window(window::Event::FilesHoveredLeft) => Message::Audio(audio::AudioMsg::Hover(false)),
+        iced::Event::Window(window::Event::FileDropped(p)) => Message::Audio(audio::AudioMsg::Dropped(p)),
+        iced::Event::Window(window::Event::Moved(p)) => Message::Moved(p),
+        iced::Event::Window(window::Event::Resized(s)) => Message::Resized(s),
+        _ => return None,
+    };
+    Some(Message::In(id, Box::new(m)))
 }
 
-/// Opens the window and runs until it closes. `store`: where projects live (none: nothing is
+/// Opens the main window and runs until it closes (the matrix window is a second one, opened
+/// from the toolbar; see `matrix_window`). `store`: where projects live (none: nothing is
 /// read or written).
 pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
     let store = std::cell::Cell::new(Some(store));
@@ -395,26 +412,36 @@ pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
                 task = iced::widget::operation::focus(view::NAME_ID);
             }
         }
-        (app, task)
+        // A daemon opens its windows itself: the main one first, then what boot asked for (as
+        // `iced::application` did). Closing it quits (see `CloseRequested`); the matrix window
+        // may come and go.
+        let (id, open) = window::open(main_window());
+        app.mx.main = Some(id);
+        let mut task = Some(task);
+        (app, open.then(move |_| task.take().unwrap_or_else(Task::none)))
     };
-    iced::application(boot, Tangents::update, Tangents::view)
-        .title("tangents")
-        .theme(|t: &Tangents| t.theme.clone())
+    iced::daemon(boot, Tangents::update, Tangents::view_window)
+        .title(|t: &Tangents, id| t.title(id))
+        .theme(|t: &Tangents, _| t.theme.clone())
         .style(|_: &Tangents, t| theme::base(t))
         .subscription(Tangents::subscription)
-        .window(window::Settings {
-            size: Size::new(1280.0, 800.0),
-            min_size: Some(Size::new(crate::ui::toolbar::MIN_WINDOW_W, 560.0)),
-            // Editors are closed and the project saved before the window goes.
-            exit_on_close_request: false,
-            // No grey title bar: deep space runs under the traffic lights, and the toolbar sits
-            // beside them (`theme::TOOLBAR_TOP`). The title is hidden: it would sit on the
-            // transport, and the toolbar shows the project's name.
-            #[cfg(target_os = "macos")]
-            platform_specific: window::settings::PlatformSpecific { title_hidden: true, titlebar_transparent: true, fullsize_content_view: true },
-            ..window::Settings::default()
-        })
         .run()
+}
+
+/// The main window, as it always opened.
+pub fn main_window() -> window::Settings {
+    window::Settings {
+        size: Size::new(1280.0, 800.0),
+        min_size: Some(Size::new(crate::ui::toolbar::MIN_WINDOW_W, 560.0)),
+        // Editors are closed and the project saved before the window goes.
+        exit_on_close_request: false,
+        // No grey title bar: deep space runs under the traffic lights, and the toolbar sits
+        // beside them (`theme::TOOLBAR_TOP`). The title is hidden: it would sit on the
+        // transport, and the toolbar shows the project's name.
+        #[cfg(target_os = "macos")]
+        platform_specific: window::settings::PlatformSpecific { title_hidden: true, titlebar_transparent: true, fullsize_content_view: true },
+        ..window::Settings::default()
+    }
 }
 
 impl Tangents {
@@ -462,6 +489,7 @@ impl Tangents {
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
         let brick_lufs = projects.store.as_ref().is_some_and(|s| s.prefs().brick_lufs);
+        let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
         player.set_pitch_maps(std::sync::Arc::clone(&chord_state.maps));
         let audition = Audition::new(&player);
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
@@ -537,6 +565,7 @@ impl Tangents {
             pattern: pattern::PatternState::default(),
             kits: kits_state,
             matrix: matrix::MatrixState::default(),
+            mx: matrix_window::MatrixUi::new(matrix_place),
             variance,
             editors_h: std::cell::Cell::new(0.0),
             session_trim,
@@ -603,6 +632,8 @@ impl Tangents {
             }
             Message::Tick(now) => return self.tick(now),
             Message::CloseRequested => {
+                // The matrix window's place is kept for next time.
+                self.keep_matrix_place();
                 // A running session record is completed and kept in the project.
                 self.end_session_on_quit();
                 // What MIDI out left sounding ends.
@@ -631,7 +662,10 @@ impl Tangents {
                 self.sync();
                 return task;
             }
-            Message::DragWindow => return window::latest().and_then(window::drag),
+            Message::DragWindow => return self.main_window_task(window::drag),
+            Message::In(id, m) => return self.window_msg(id, *m),
+            Message::Moved(_) | Message::Resized(_) => {}
+            Message::Matrix(m) => return self.matrix_msg(m),
             Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
             Message::ToStart => self.jump_to_start(),
             Message::ToggleSpectrum => self.toggle_spectrum(),
@@ -662,9 +696,9 @@ impl Tangents {
         };
         Subscription::batch([
             upkeep,
-            keyboard::listen().map(Message::Key),
-            window::close_requests().map(|_| Message::CloseRequested),
-            iced::event::listen_with(file_drop),
+            // Keys, close buttons, drops and moves by window: each window's go to it.
+            iced::event::listen_with(window_event),
+            window::close_requests().map(|id| Message::In(id, Box::new(Message::CloseRequested))),
         ])
     }
 

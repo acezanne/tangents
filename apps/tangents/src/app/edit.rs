@@ -172,7 +172,7 @@ impl Tangents {
             Message::Fullscreen => {
                 let mode = if self.fullscreen { window::Mode::Windowed } else { window::Mode::Fullscreen };
                 self.fullscreen = !self.fullscreen;
-                return window::latest().and_then(move |id| window::set_mode(id, mode));
+                return self.main_window_task(move |id| window::set_mode(id, mode));
             }
             Message::SetInstrument(part, id) => self.set_instrument(part, &id),
             Message::OpenEditor(part) => {

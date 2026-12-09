@@ -1,0 +1,880 @@
+//! The matrix window: a second OS window beside the main one (the app runs as an iced daemon;
+//! `app::run` opens the main window, the toolbar's round matrix button this one).
+//!
+//! **Windows.** The main window's close button quits (editors closed, the project saved); the
+//! matrix window's only closes it, its place and size kept in the prefs for next time. Each
+//! window's own events come tagged with it ([`Message::In`]): keys reach only the window that has
+//! focus, so typing in the picker's search or pressing a letter here never acts in the main
+//! window. Here space plays and stops, home goes to the start, cmd z undoes, escape closes the
+//! picker (or ends a curve being placed), and the canvas tool keys pick the curve tools. Each
+//! window draws its own frames: nothing here shares a canvas cache with the main window.
+//!
+//! **Rows** (see `model::matrix`): source → standard transformer → scope → targets, with an LED
+//! (on, or bypassed) and remove. A drag on a pad, a range or the gain sounds at once and is one
+//! undo step when let go ([`Tangents::matrix_live`], [`Tangents::matrix_done`]).
+//!
+//! **The picker** comes in place of the rows: sources | transformers | targets, a search over
+//! all three, and filters by kind of target and by track. Sources and targets are picked any
+//! number at once; "connect" makes a row for each source, with every target picked. A new curve
+//! opens its own rectangle to draw in, with the canvas' tools beside it.
+
+use super::matrix::{Kind, Missing, Offer};
+use super::{Message, Tangents, keys};
+use crate::model::matrix::{self, Link, MAX_ROWS, MAX_TARGETS, Source, Standard, Target};
+use crate::model::project::WindowPlace;
+use crate::model::shapes::{self, Anchor, Pt, Shape};
+use crate::state::{CanvasTool, Tool};
+use crate::ui::matrix::{CurveInput, End, RangeInput, curve_pt, curve_xy};
+use crate::ui::xy::{self, XyInput};
+use iced::{Point, Size, Task, window};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The matrix window's size the first time, and its least (a row's flow chart fits across).
+pub const DEFAULT_SIZE: Size = Size::new(1180.0, 640.0);
+pub const MIN_SIZE: Size = Size::new(1060.0, 400.0);
+/// Points a row's preview keeps of its signals (one pass).
+pub const PREVIEW_POINTS: usize = 1024;
+/// Id of the picker's search field.
+pub const SEARCH_ID: &str = "tangents-matrix-search";
+/// The brush's tolerance (pixels) when its stroke is simplified.
+const BRUSH_TOLERANCE: f32 = 2.0;
+/// How near (pixels) a press must be to a stroke to take it.
+const HIT_TOL: f32 = 6.0;
+
+/// The matrix window's settings: where it was last, else centred.
+pub fn matrix_window(place: Option<WindowPlace>) -> window::Settings {
+    let size = place.map_or(DEFAULT_SIZE, |p| Size::new(p.w.max(MIN_SIZE.width), p.h.max(MIN_SIZE.height)));
+    let position = match place.and_then(|p| p.at) {
+        Some((x, y)) => window::Position::Specific(Point::new(x, y)),
+        None => window::Position::Centered,
+    };
+    window::Settings {
+        size,
+        position,
+        min_size: Some(MIN_SIZE),
+        // Its close button closes it (the app keeps running); see `close_matrix`.
+        exit_on_close_request: false,
+        // Deep space under the traffic lights, as in the main window.
+        #[cfg(target_os = "macos")]
+        platform_specific: window::settings::PlatformSpecific { title_hidden: true, titlebar_transparent: true, fullsize_content_view: true },
+        ..window::Settings::default()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum MatrixMsg {
+    /// The toolbar's button: open the window, or bring it forward.
+    Open,
+    /// A press on the title strip: move the window.
+    Drag,
+    /// A row on or off (bypassed), removed.
+    Enable(u64),
+    Remove(u64),
+    /// A row's pad (speed across, depth up).
+    Pad(u64, XyInput),
+    Tangent(u64),
+    /// A row's gain slider (its position 0 … 1).
+    Gain(u64, f32),
+    /// A slider let go: the live edit becomes one undo step.
+    Done,
+    /// A row's target's range (by its place in the row).
+    Range(u64, usize, RangeInput),
+    RemoveTarget(u64, usize),
+    /// "+ target": the picker for more targets of a row.
+    AddTargets(u64),
+    /// A row's curve: open its rectangle, or fold it back to the miniature.
+    ToggleCurve(u64),
+    CurveTool(CanvasTool),
+    /// The pointer on curve `id`'s rectangle.
+    Curve(u64, CurveInput),
+    ClearCurve(u64),
+    Pick(PickMsg),
+}
+
+#[derive(Debug, Clone)]
+pub enum PickMsg {
+    /// The big "+" (or "connect" in the title): the picker for new rows.
+    Open,
+    Cancel,
+    Query(String),
+    Kind(Option<Kind>),
+    Track(Option<u64>),
+    Source(SourcePick),
+    Target(Target),
+    Connect,
+}
+
+/// A source in the picker: a new curve, or one there is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourcePick {
+    NewCurve,
+    Is(Source),
+}
+
+/// What the picker is for: new rows, or more targets of a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickFor {
+    Rows,
+    Targets(u64),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picker {
+    pub for_: PickFor,
+    pub query: String,
+    pub kind: Option<Kind>,
+    pub track: Option<u64>,
+    pub sources: Vec<SourcePick>,
+    pub targets: Vec<Target>,
+}
+
+impl Picker {
+    pub fn new(for_: PickFor) -> Picker {
+        Picker { for_, query: String::new(), kind: None, track: None, sources: Vec::new(), targets: Vec::new() }
+    }
+
+    /// How many more targets may be picked (a row holds [`MAX_TARGETS`]).
+    pub fn room(&self, have: usize) -> usize {
+        MAX_TARGETS.saturating_sub(have)
+    }
+}
+
+/// A source the picker lists: what it is, its label, its group ("" for "new", "curves", or the
+/// instrument a canvas shape belongs to) and that instrument's track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceItem {
+    pub pick: SourcePick,
+    pub label: String,
+    pub group: String,
+    pub track: Option<u64>,
+}
+
+/// The sources that pass the search and the track filter ("new" always does; curves belong to no
+/// track and pass the track filter).
+pub fn filter_sources<'a>(items: &'a [SourceItem], query: &str, track: Option<u64>) -> Vec<&'a SourceItem> {
+    items
+        .iter()
+        .filter(|i| {
+            i.pick == SourcePick::NewCurve
+                || (track.is_none_or(|t| i.track.is_none_or(|it| it == t)) && words_in(&format!("{} {}", i.group, i.label), query))
+        })
+        .collect()
+}
+
+/// The targets that pass the search, the kind filter and the track filter.
+pub fn filter_offers<'a>(offers: &'a [Offer], query: &str, kind: Option<Kind>, track: Option<u64>) -> Vec<&'a Offer> {
+    offers.iter().filter(|o| kind.is_none_or(|k| o.kind == k) && track.is_none_or(|t| o.target.track == t) && o.matches(query)).collect()
+}
+
+fn words_in(label: &str, query: &str) -> bool {
+    let l = label.to_lowercase();
+    query.split_whitespace().all(|w| l.contains(&w.to_lowercase()))
+}
+
+/// One track's targets in the picker's tree: its label, and its things ("mixer", "kit", an
+/// effect) each with their parameters.
+pub struct Branch<'a> {
+    pub track: &'a str,
+    pub things: Vec<(&'a str, Vec<&'a Offer>)>,
+}
+
+/// `offers` (in the order `matrix_offers` gives them) as a tree by track, then thing.
+pub fn tree<'a>(offers: &[&'a Offer]) -> Vec<Branch<'a>> {
+    let mut out: Vec<Branch<'a>> = Vec::new();
+    let mut last_track: Option<u64> = None;
+    for o in offers {
+        if last_track != Some(o.target.track) {
+            out.push(Branch { track: &o.track, things: Vec::new() });
+            last_track = Some(o.target.track);
+        }
+        let Some(b) = out.last_mut() else { continue };
+        match b.things.last_mut() {
+            Some((thing, list)) if *thing == o.thing => list.push(o),
+            _ => b.things.push((&o.thing, vec![o])),
+        }
+    }
+    out
+}
+
+/// The tracks the picker's track filter offers (id, label), in order.
+pub fn tracks_of(offers: &[Offer]) -> Vec<(u64, String)> {
+    let mut out: Vec<(u64, String)> = Vec::new();
+    for o in offers {
+        if !out.iter().any(|(t, _)| *t == o.target.track) {
+            out.push((o.target.track, o.track.clone()));
+        }
+    }
+    out
+}
+
+/// A row's signals over one pass, thinned for drawing: the source as drawn, and what the
+/// transformer reads (the source, or its tangent).
+pub struct Preview {
+    pub source: Arc<[f32]>,
+    pub signal: Arc<[f32]>,
+}
+
+/// A drag on a curve's rectangle.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CurveDrag {
+    /// The brush's path so far (pixels).
+    Brush(Vec<Point>),
+    Line(Pt, Pt),
+    /// The selected stroke, moved from here.
+    Move(Pt),
+}
+
+/// The curve being edited: the drag, the selected stroke, a curve being placed (its anchors).
+#[derive(Debug, Default)]
+pub struct CurveEdit {
+    pub drag: Option<CurveDrag>,
+    pub selected: Option<usize>,
+    pub placing: Option<Vec<Anchor>>,
+    /// The rectangle's size at the last press.
+    pub size: Size,
+}
+
+/// The windows, and the matrix window's own state.
+pub struct MatrixUi {
+    pub main: Option<window::Id>,
+    pub window: Option<window::Id>,
+    /// Where the matrix window is (kept in the prefs when it closes and when the app quits).
+    pub place: Option<WindowPlace>,
+    place_changed: bool,
+    pub picker: Option<Picker>,
+    /// The row whose curve's rectangle is open.
+    pub curve_open: Option<u64>,
+    pub tool: CanvasTool,
+    pub curve: CurveEdit,
+    /// A pad held: its row and the puck (unsnapped).
+    pad: Option<(u64, (f32, f32))>,
+    /// A live edit not yet kept as an undo step: what it is.
+    live: Option<&'static str>,
+    pub previews: HashMap<u64, Preview>,
+}
+
+impl MatrixUi {
+    pub fn new(place: Option<WindowPlace>) -> MatrixUi {
+        MatrixUi {
+            main: None,
+            window: None,
+            place,
+            place_changed: false,
+            picker: None,
+            curve_open: None,
+            tool: CanvasTool::Brush,
+            curve: CurveEdit::default(),
+            pad: None,
+            live: None,
+            previews: HashMap::new(),
+        }
+    }
+}
+
+/// A row as the window shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowView {
+    pub id: u64,
+    pub enabled: bool,
+    pub source: Source,
+    pub source_label: String,
+    pub source_missing: Option<Missing>,
+    /// The curve it reads, if it reads one (it can be drawn here).
+    pub curve: Option<u64>,
+    pub st: Standard,
+    pub speed: &'static str,
+    /// Where the source is read now (0 … 1 across one pass of it), and the row's output now.
+    pub read: f32,
+    pub out: Option<f32>,
+    pub targets: Vec<LinkView>,
+}
+
+/// A row's target as the window shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkView {
+    pub label: String,
+    pub missing: Option<Missing>,
+    pub min: f32,
+    pub max: f32,
+    /// The travel the row drives it to now (None: it does not play).
+    pub value: Option<f32>,
+    /// Other rows drive this parameter too (the tooltip says how they add up).
+    pub shared: bool,
+}
+
+/// What a target box's tooltip says.
+pub fn target_tip(l: &LinkView) -> String {
+    let mut s = l.label.clone();
+    match l.missing {
+        Some(m) => s.push_str(&format!("\n{m}: this target does nothing until it is back")),
+        None => s.push_str("\nfollows the matrix only: its own setting and any automation lane wait until the last row on it goes"),
+    }
+    if l.shared {
+        s.push_str("\nseveral rows: ");
+        s.push_str(matrix::SUM_RULE);
+    }
+    s.push_str("\ndrag the ends for its range (min past max: upside down); double-click: the whole travel");
+    s
+}
+
+/// `sig` thinned to `n` points over one pass.
+fn thin(sig: &[f32], n: usize) -> Arc<[f32]> {
+    (0..n).map(|k| soundcraft_mix::sample_signal(sig, k as f64 / n as f64)).collect()
+}
+
+impl Tangents {
+    /// `f` on the main window (the latest if it is not known yet).
+    pub(super) fn main_window_task<T: Send + 'static>(&self, f: impl Fn(window::Id) -> Task<T> + Send + 'static) -> Task<T> {
+        match self.mx.main {
+            Some(id) => f(id),
+            None => window::latest().and_then(f),
+        }
+    }
+
+    /// Window `id`'s view.
+    pub fn view_window(&self, id: window::Id) -> iced::Element<'_, Message> {
+        if self.mx.window == Some(id) { self.matrix_view() } else { self.view() }
+    }
+
+    pub fn title(&self, id: window::Id) -> String {
+        if self.mx.window == Some(id) { "tangents · matrix".into() } else { "tangents".into() }
+    }
+
+    pub fn matrix_open(&self) -> bool {
+        self.mx.window.is_some()
+    }
+
+    /// A window's own event: the matrix window's to it, the main window's as they always were.
+    pub(super) fn window_msg(&mut self, id: window::Id, m: Message) -> Task<Message> {
+        if self.mx.window != Some(id) {
+            return match m {
+                Message::Moved(_) | Message::Resized(_) => Task::none(),
+                m => self.update(m),
+            };
+        }
+        match m {
+            Message::Key(e) => self.matrix_key(&e),
+            Message::CloseRequested => self.close_matrix(),
+            Message::Moved(p) => {
+                let place = self.mx.place.get_or_insert(WindowPlace { at: None, w: DEFAULT_SIZE.width, h: DEFAULT_SIZE.height });
+                place.at = Some((p.x, p.y));
+                self.mx.place_changed = true;
+                Task::none()
+            }
+            Message::Resized(s) => {
+                let place = self.mx.place.get_or_insert(WindowPlace { at: None, w: DEFAULT_SIZE.width, h: DEFAULT_SIZE.height });
+                (place.w, place.h) = (s.width, s.height);
+                self.mx.place_changed = true;
+                Task::none()
+            }
+            // Files dropped here are not taken (tracks come in through the main window).
+            _ => Task::none(),
+        }
+    }
+
+    /// A key in the matrix window: the transport and undo as in the main window, escape, and
+    /// the curve tools. Nothing else acts here.
+    fn matrix_key(&mut self, e: &iced::keyboard::Event) -> Task<Message> {
+        match keys::shortcut(e) {
+            Some(m @ (Message::TogglePlay | Message::ToStart | Message::Undo | Message::Redo)) => self.update(m),
+            Some(Message::Escape) => {
+                if self.mx.curve.placing.take().is_none() && self.mx.picker.take().is_none() {
+                    self.mx.curve.selected = None;
+                }
+                Task::none()
+            }
+            Some(Message::Enter) => {
+                self.finish_placing();
+                Task::none()
+            }
+            Some(Message::DeleteSelection) => {
+                self.delete_stroke();
+                Task::none()
+            }
+            Some(Message::SetCanvasTool(t)) => self.matrix_msg(MatrixMsg::CurveTool(t)),
+            Some(Message::SetTool(t)) => {
+                self.matrix_msg(MatrixMsg::CurveTool(if t == Tool::Select { CanvasTool::Select } else { CanvasTool::Brush }))
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Opens the matrix window (or brings it forward).
+    fn open_matrix(&mut self) -> Task<Message> {
+        if let Some(id) = self.mx.window {
+            return window::gain_focus(id);
+        }
+        let (id, open) = window::open(matrix_window(self.mx.place));
+        self.mx.window = Some(id);
+        self.refresh_previews();
+        open.discard()
+    }
+
+    /// Closes the matrix window: a live edit is kept, the window's place too.
+    fn close_matrix(&mut self) -> Task<Message> {
+        self.matrix_done();
+        self.mx.pad = None;
+        self.mx.curve = CurveEdit::default();
+        self.keep_matrix_place();
+        let Some(id) = self.mx.window.take() else { return Task::none() };
+        self.mx.previews.clear();
+        window::close(id)
+    }
+
+    /// The matrix window's place into the prefs, if it changed.
+    pub(super) fn keep_matrix_place(&mut self) {
+        if !std::mem::take(&mut self.mx.place_changed) {
+            return;
+        }
+        if let Some(store) = &self.projects.store {
+            let mut prefs = store.prefs();
+            prefs.matrix_window = self.mx.place;
+            let r = store.write_prefs(&prefs);
+            self.report(r);
+        }
+    }
+
+    /// Every row's preview, while the window is open (after every change of the document).
+    pub(super) fn refresh_previews(&mut self) {
+        if self.mx.window.is_none() {
+            self.mx.previews.clear();
+            return;
+        }
+        let beats = self.arrangement_beats();
+        let mut out = HashMap::new();
+        for r in &self.projects.meta.matrix.rows {
+            let Some(src) = self.source_signal(&r.source) else { continue };
+            let signal = if r.standard().tangent { thin(&matrix::tangent(&src, beats), PREVIEW_POINTS) } else { thin(&src, PREVIEW_POINTS) };
+            out.insert(r.id, Preview { source: thin(&src, PREVIEW_POINTS), signal });
+        }
+        self.mx.previews = out;
+    }
+
+    /// Arrangement passes from where playback started to now (stopped: where the playhead is in
+    /// the first pass).
+    pub fn matrix_passes(&self) -> f64 {
+        let len = self.studio.total_ticks();
+        if len <= 0 {
+            return 0.0;
+        }
+        let at = (self.head_ticks() as f64 / len as f64).clamp(0.0, 1.0);
+        let pass = if self.player.is_playing() {
+            let (_, end) = self.studio.loop_range();
+            crate::model::audio::pass_of(self.player.free_position(), self.player.position(), end)
+        } else {
+            0
+        };
+        pass as f64 + at
+    }
+
+    /// The rows as the window shows them, at `passes`.
+    pub fn matrix_rows(&self, passes: f64) -> Vec<RowView> {
+        let m = &self.projects.meta.matrix;
+        let offers = self.matrix_offers();
+        let label = |t: &Target| offers.iter().find(|o| &o.target == t).map_or_else(|| self.target_label(t), Offer::label);
+        m.rows
+            .iter()
+            .map(|r| {
+                let st = r.standard();
+                let read = passes * matrix::speed_ratio(st.speed);
+                let source_missing = self.source_status(&r.source);
+                let out = self
+                    .mx
+                    .previews
+                    .get(&r.id)
+                    .filter(|_| source_missing.is_none())
+                    .map(|p| st.apply(soundcraft_mix::sample_signal(&p.signal, read)));
+                let targets = r
+                    .targets
+                    .iter()
+                    .map(|l| {
+                        let missing = self.target_status(&l.target);
+                        let shared = m.rows.iter().filter(|o| o.targets.iter().any(|x| x.target == l.target)).count() > 1;
+                        let value = out.filter(|_| r.enabled && missing.is_none()).map(|o| l.map(o));
+                        LinkView { label: label(&l.target), missing, min: l.min, max: l.max, value, shared }
+                    })
+                    .collect();
+                RowView {
+                    id: r.id,
+                    enabled: r.enabled,
+                    source: r.source,
+                    source_label: self.source_label(&r.source),
+                    source_missing,
+                    curve: match r.source {
+                        Source::Curve { id } => m.curve(id).map(|c| c.id),
+                        Source::Shape { .. } => None,
+                    },
+                    st,
+                    speed: matrix::speed(st.speed).1,
+                    read: read.rem_euclid(1.0) as f32,
+                    out,
+                    targets,
+                }
+            })
+            .collect()
+    }
+
+    /// The sources the picker lists: a new curve, the curves there are, the canvas' shapes by
+    /// instrument.
+    pub fn source_items(&self) -> Vec<SourceItem> {
+        let mut out = vec![SourceItem { pick: SourcePick::NewCurve, label: "new: automation curve".into(), group: String::new(), track: None }];
+        for c in &self.projects.meta.matrix.curves {
+            out.push(SourceItem { pick: SourcePick::Is(Source::Curve { id: c.id }), label: c.name.clone(), group: "curves".into(), track: None });
+        }
+        let insts = self.studio.instruments();
+        let s = self.studio.engine.session();
+        let mut shapes: Vec<(usize, SourceItem)> = self
+            .canvas
+            .shapes
+            .iter()
+            .enumerate()
+            .map(|(i, sh)| {
+                let source = Source::Shape { index: i };
+                let track = insts.get(sh.inst).map(|t| t.track);
+                let group = track.and_then(|t| s.track(t)).map_or_else(|| "instrument".into(), |t| t.name.to_lowercase());
+                let n = self.canvas.shapes.iter().take(i + 1).filter(|x| x.inst == sh.inst).count();
+                (sh.inst, SourceItem { pick: SourcePick::Is(source), label: format!("shape {n}"), group, track: track.map(|t| t.0) })
+            })
+            .collect();
+        shapes.sort_by_key(|(inst, _)| *inst);
+        out.extend(shapes.into_iter().map(|(_, i)| i));
+        out
+    }
+
+    /// A change while something is held (a pad, a range, the gain, a stroke moved): heard at
+    /// once, kept as one undo step when let go ([`Tangents::matrix_done`]).
+    pub(super) fn matrix_live(&mut self, what: &'static str, f: impl FnOnce(&mut matrix::Matrix)) {
+        let mut m = self.projects.meta.matrix.clone();
+        f(&mut m);
+        if m == self.projects.meta.matrix {
+            return;
+        }
+        self.projects.set_matrix(m);
+        self.mx.live = Some(what);
+        self.apply_matrix();
+    }
+
+    /// The live edit so far as one undo step.
+    pub(super) fn matrix_done(&mut self) {
+        let Some(what) = self.mx.live.take() else { return };
+        let key = self.studio.gesture(what);
+        let r = self.put_matrix(&key, self.projects.meta.matrix.clone());
+        self.studio.end_gesture();
+        self.report(r);
+    }
+
+    pub(super) fn matrix_msg(&mut self, m: MatrixMsg) -> Task<Message> {
+        match m {
+            MatrixMsg::Open => return self.open_matrix(),
+            MatrixMsg::Drag => return self.mx.window.map_or_else(Task::none, window::drag),
+            MatrixMsg::Enable(id) => self.edit_matrix("matrix-enable", |m| {
+                if let Some(r) = m.row_mut(id) {
+                    r.enabled = !r.enabled;
+                }
+            }),
+            MatrixMsg::Remove(id) => {
+                if self.mx.curve_open == Some(id) {
+                    self.mx.curve_open = None;
+                    self.mx.curve = CurveEdit::default();
+                }
+                self.edit_matrix("matrix-remove", |m| m.rows.retain(|r| r.id != id));
+            }
+            MatrixMsg::Pad(id, input) => self.matrix_pad(id, input),
+            MatrixMsg::Tangent(id) => self.edit_matrix("matrix-tangent", |m| {
+                if let Some(r) = m.row_mut(id) {
+                    let s = r.standard_mut();
+                    s.tangent = !s.tangent;
+                }
+            }),
+            MatrixMsg::Gain(id, pos) => self.matrix_live("matrix-gain", |m| {
+                if let Some(r) = m.row_mut(id) {
+                    r.standard_mut().gain = matrix::gain_at(pos);
+                }
+            }),
+            MatrixMsg::Done => self.matrix_done(),
+            MatrixMsg::Range(id, i, input) => match input {
+                RangeInput::Set(end, v) => self.matrix_live("matrix-range", |m| {
+                    if let Some(l) = m.row_mut(id).and_then(|r| r.targets.get_mut(i)) {
+                        match end {
+                            End::Min => l.min = v,
+                            End::Max => l.max = v,
+                        }
+                    }
+                }),
+                RangeInput::Done => self.matrix_done(),
+                RangeInput::Reset => {
+                    self.matrix_done();
+                    self.edit_matrix("matrix-range", |m| {
+                        if let Some(l) = m.row_mut(id).and_then(|r| r.targets.get_mut(i)) {
+                            (l.min, l.max) = (0.0, 1.0);
+                        }
+                    });
+                }
+            },
+            MatrixMsg::RemoveTarget(id, i) => self.edit_matrix("matrix-target", |m| {
+                if let Some(r) = m.row_mut(id)
+                    && i < r.targets.len()
+                {
+                    r.targets.remove(i);
+                }
+            }),
+            MatrixMsg::AddTargets(id) => {
+                self.mx.picker = Some(Picker::new(PickFor::Targets(id)));
+                return iced::widget::operation::focus(SEARCH_ID);
+            }
+            MatrixMsg::ToggleCurve(id) => {
+                self.mx.curve = CurveEdit::default();
+                self.mx.curve_open = if self.mx.curve_open == Some(id) { None } else { Some(id) };
+            }
+            MatrixMsg::CurveTool(t) => {
+                if t != CanvasTool::Curve {
+                    self.finish_placing();
+                }
+                self.mx.tool = t;
+            }
+            MatrixMsg::Curve(cid, input) => self.curve_input(cid, input),
+            MatrixMsg::ClearCurve(cid) => {
+                self.mx.curve = CurveEdit::default();
+                self.edit_matrix("matrix-curve", |m| {
+                    if let Some(c) = m.curve_mut(cid) {
+                        c.strokes.clear();
+                    }
+                });
+            }
+            MatrixMsg::Pick(p) => return self.pick_msg(p),
+        }
+        Task::none()
+    }
+
+    /// A row's pad: the puck follows while held (snapped to the speed steps), one undo step
+    /// when let go; a double-click puts it back (×1, as drawn).
+    fn matrix_pad(&mut self, id: u64, input: XyInput) {
+        let Some(st) = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map(|r| r.standard()) else { return };
+        let set = |a: &mut Tangents, at: (f32, f32)| {
+            a.matrix_live("matrix-pad", |m| {
+                if let Some(r) = m.row_mut(id) {
+                    let s = r.standard_mut();
+                    *s = s.at(at.0, at.1);
+                }
+            });
+        };
+        match input {
+            XyInput::Begin(at) => {
+                let at = at.unwrap_or_else(|| st.puck());
+                self.mx.pad = Some((id, at));
+                set(self, at);
+            }
+            XyInput::Drag { dx, dy, fine } => {
+                let Some((_, at)) = self.mx.pad.as_mut().filter(|(r, _)| *r == id) else { return };
+                *at = xy::dragged(*at, dx, dy, fine);
+                let at = *at;
+                set(self, at);
+            }
+            XyInput::End => {
+                self.mx.pad = None;
+                self.matrix_done();
+            }
+            XyInput::Reset => {
+                self.mx.pad = None;
+                self.matrix_done();
+                self.edit_matrix("matrix-pad", |m| {
+                    if let Some(r) = m.row_mut(id) {
+                        let s = r.standard_mut();
+                        (s.speed, s.depth) = (0, 1.0);
+                    }
+                });
+            }
+        }
+    }
+
+    fn pick_msg(&mut self, p: PickMsg) -> Task<Message> {
+        if let PickMsg::Open = p {
+            self.mx.picker = Some(Picker::new(PickFor::Rows));
+            return iced::widget::operation::focus(SEARCH_ID);
+        }
+        let have = match self.mx.picker.as_ref().map(|p| p.for_) {
+            Some(PickFor::Targets(id)) => self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map_or(0, |r| r.targets.len()),
+            _ => 0,
+        };
+        let Some(pk) = self.mx.picker.as_mut() else { return Task::none() };
+        match p {
+            PickMsg::Open => {}
+            PickMsg::Cancel => self.mx.picker = None,
+            PickMsg::Query(q) => pk.query = q,
+            PickMsg::Kind(k) => pk.kind = k,
+            PickMsg::Track(t) => pk.track = t,
+            PickMsg::Source(s) => toggle(&mut pk.sources, s, MAX_ROWS),
+            PickMsg::Target(t) => {
+                let room = pk.room(have);
+                toggle(&mut pk.targets, t, room);
+            }
+            PickMsg::Connect => self.connect(),
+        }
+        Task::none()
+    }
+
+    /// The picker's choice: a row for each source picked (a new curve made for "new") with every
+    /// target picked; or the targets added to the row it is for. One undo step.
+    fn connect(&mut self) {
+        let Some(pk) = self.mx.picker.take() else { return };
+        let mut opened = None;
+        match pk.for_ {
+            PickFor::Rows => {
+                if pk.sources.is_empty() {
+                    self.mx.picker = Some(pk);
+                    return;
+                }
+                let mut m = self.projects.meta.matrix.clone();
+                for s in &pk.sources {
+                    let (source, new) = match s {
+                        SourcePick::NewCurve => (Source::Curve { id: m.add_curve() }, true),
+                        SourcePick::Is(s) => (*s, false),
+                    };
+                    let Some(id) = m.add_row(source, pk.targets.clone()) else { break };
+                    if new && opened.is_none() {
+                        opened = Some(id);
+                    }
+                }
+                self.edit_matrix("matrix-connect", |x| *x = m);
+            }
+            PickFor::Targets(id) => self.edit_matrix("matrix-target", |m| {
+                if let Some(r) = m.row_mut(id) {
+                    for t in pk.targets {
+                        if r.targets.len() < MAX_TARGETS && !r.targets.iter().any(|l| l.target == t) {
+                            r.targets.push(Link::full(t));
+                        }
+                    }
+                }
+            }),
+        }
+        if opened.is_some() {
+            self.mx.curve = CurveEdit::default();
+            self.mx.curve_open = opened;
+        }
+    }
+
+    // ---- curves -----------------------------------------------------------------------------
+
+    /// The stroke being drawn, or the curve being placed, in curve space.
+    pub fn curve_draft(&self) -> Option<Shape> {
+        let e = &self.mx.curve;
+        let anchors = match &e.drag {
+            Some(CurveDrag::Brush(pts)) => pts.iter().map(|p| Anchor::corner(curve_pt(*p, e.size))).collect(),
+            Some(CurveDrag::Line(a, b)) => vec![Anchor::corner(*a), Anchor::corner(*b)],
+            _ => e.placing.clone()?,
+        };
+        Some(Shape { inst: 0, anchors })
+    }
+
+    fn curve_input(&mut self, cid: u64, input: CurveInput) {
+        let Some(strokes) = self.projects.meta.matrix.curve(cid).map(|c| c.strokes.clone()) else { return };
+        match input {
+            CurveInput::Press { at, size, double } => {
+                self.mx.curve.size = size;
+                let pt = curve_pt(at, size);
+                match self.mx.tool {
+                    CanvasTool::Select => {
+                        let hit = shapes::hit_test(&strokes, (at.x, at.y), HIT_TOL, |p| curve_xy(p, size));
+                        self.mx.curve.selected = hit;
+                        self.mx.curve.drag = hit.map(|_| CurveDrag::Move(pt));
+                    }
+                    CanvasTool::Brush => self.mx.curve.drag = Some(CurveDrag::Brush(vec![at])),
+                    CanvasTool::Line => self.mx.curve.drag = Some(CurveDrag::Line(pt, pt)),
+                    CanvasTool::Curve => {
+                        if double && self.mx.curve.placing.is_some() {
+                            self.finish_placing();
+                        } else {
+                            self.mx.curve.placing.get_or_insert_with(Vec::new).push(Anchor::corner(pt));
+                        }
+                    }
+                }
+            }
+            CurveInput::Drag { at, size } => {
+                let pt = curve_pt(at, size);
+                match self.mx.curve.drag.as_mut() {
+                    Some(CurveDrag::Brush(pts)) => pts.push(at),
+                    Some(CurveDrag::Line(_, b)) => *b = pt,
+                    Some(CurveDrag::Move(from)) => {
+                        let (dt, dd) = (pt.t - from.t, pt.d - from.d);
+                        *from = pt;
+                        let Some(i) = self.mx.curve.selected else { return };
+                        self.matrix_live("matrix-curve", |m| {
+                            if let Some(s) = m.curve_mut(cid).and_then(|c| c.strokes.get_mut(i)) {
+                                *s = s.shifted(dt, dd);
+                            }
+                        });
+                    }
+                    None => {}
+                }
+            }
+            CurveInput::Release { size, .. } => match self.mx.curve.drag.take() {
+                Some(CurveDrag::Brush(pts)) => {
+                    let raw: Vec<(f32, f32)> = pts.iter().map(|p| (p.x, p.y)).collect();
+                    let kept: Vec<Pt> = shapes::simplify(&raw, BRUSH_TOLERANCE).into_iter().map(|(x, y)| curve_pt(Point::new(x, y), size)).collect();
+                    self.add_stroke(cid, shapes::smooth(&kept));
+                }
+                Some(CurveDrag::Line(a, b)) => {
+                    if a != b {
+                        self.add_stroke(cid, vec![Anchor::corner(a), Anchor::corner(b)]);
+                    }
+                }
+                Some(CurveDrag::Move(_)) => self.matrix_done(),
+                None => {}
+            },
+        }
+    }
+
+    fn add_stroke(&mut self, cid: u64, anchors: Vec<Anchor>) {
+        if anchors.is_empty() {
+            return;
+        }
+        self.edit_matrix("matrix-curve", |m| {
+            if let Some(c) = m.curve_mut(cid) {
+                c.strokes.push(Shape { inst: 0, anchors });
+            }
+        });
+    }
+
+    /// Ends a curve being placed: a stroke if it has two anchors or more.
+    fn finish_placing(&mut self) {
+        let Some(anchors) = self.mx.curve.placing.take() else { return };
+        let Some(cid) = self.open_curve() else { return };
+        if anchors.len() >= 2 {
+            self.add_stroke(cid, anchors);
+        }
+    }
+
+    /// The selected stroke of the open curve deleted.
+    fn delete_stroke(&mut self) {
+        let (Some(cid), Some(i)) = (self.open_curve(), self.mx.curve.selected.take()) else { return };
+        self.edit_matrix("matrix-curve", |m| {
+            if let Some(c) = m.curve_mut(cid)
+                && i < c.strokes.len()
+            {
+                c.strokes.remove(i);
+            }
+        });
+    }
+
+    /// The curve whose rectangle is open.
+    pub fn open_curve(&self) -> Option<u64> {
+        let row = self.mx.curve_open?;
+        match self.projects.meta.matrix.rows.iter().find(|r| r.id == row)?.source {
+            Source::Curve { id } => Some(id),
+            Source::Shape { .. } => None,
+        }
+    }
+}
+
+/// `x` in or out of `list` (in only while it holds fewer than `cap`).
+fn toggle<T: PartialEq>(list: &mut Vec<T>, x: T, cap: usize) {
+    if let Some(i) = list.iter().position(|y| *y == x) {
+        list.remove(i);
+    } else if list.len() < cap {
+        list.push(x);
+    }
+}
+
+#[cfg(test)]
+mod tests;

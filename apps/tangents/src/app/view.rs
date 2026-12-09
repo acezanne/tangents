@@ -119,6 +119,7 @@ impl Tangents {
             export: self.export_open().then(|| self.export_panel()),
             add: (self.view.popup == Some(Popup::Add)).then(|| self.add_menu()),
             session: self.session_elapsed().map(|e| (e, self.session_pulse())),
+            matrix_open: self.matrix_open(),
         }
         .view()
     }

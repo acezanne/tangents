@@ -481,7 +481,17 @@ impl Tangents {
         if let Some(t) = self.studio.channel_track(ch).filter(|_| !matches!(ch, Channel::Aux(_))) {
             name = name.push(self.colour_trigger(t, color));
         }
-        let name = name.push(text(readouts).size(theme::CAPTION).color(theme::TEXT_FAINT));
+        let mut name = name.push(text(readouts).size(theme::CAPTION).color(theme::TEXT_FAINT));
+        // Parameters of this track the matrix drives: a small mark, what they are under it.
+        let driven = self.studio.channel_track(ch).map(|t| self.matrix_driven(t.0)).unwrap_or_default();
+        if !driven.is_empty() {
+            let says = format!("the matrix drives {}: they follow it, not their own setting or lane", driven.join(", "));
+            name = name.push(iced::widget::tooltip(
+                text("matrix").size(theme::CAPTION).color(theme::ACCENT),
+                container(text(says).size(theme::CAPTION)).padding([4, 8]).max_width(320).style(theme::popover),
+                iced::widget::tooltip::Position::Bottom,
+            ));
+        }
         let (popup, part) = match ch {
             Channel::Inst(_) => (Popup::SynthInstrument, Part::Synth),
             Channel::Drums | Channel::DrumTrack(_) => (Popup::PanelDrumInstrument, Part::Drums),
@@ -523,8 +533,10 @@ impl Tangents {
             Channel::Audio(t) => self.studio.muted(soundcraft_engine::model::TrackId(t)),
             _ => self.studio.muted(self.studio.drums),
         };
-        let pad =
-            xy::view(Xy { x, y, color, readout: (send_text(send_db(x)), send_text(send_db(y))), dim: quiet }, move |i| mix(MixMsg::Sends(ch, i)));
+        let pad = xy::view(
+            Xy { x, y, color, readout: (format!("1 {}", send_text(send_db(x))), format!("2 {}", send_text(send_db(y)))), dim: quiet },
+            move |i| mix(MixMsg::Sends(ch, i)),
+        );
         iced::widget::tooltip(
             pad,
             container(text("sends: across aux 1, up aux 2").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),

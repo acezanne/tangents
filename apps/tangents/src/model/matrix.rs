@@ -336,7 +336,9 @@ impl Matrix {
         self.rows.iter_mut().find(|r| r.id == id)
     }
 
-    /// Takes away the targets on track `track` (a deleted track), and rows left with none.
+    /// Takes away the targets on track `track`, and rows left with none. (A deleted track's
+    /// targets stay, shown missing, so an undo brings them back whole.)
+    #[cfg(test)]
     pub fn drop_track(&mut self, track: u64) {
         self.drop_targets(|t| t.track == track);
     }
@@ -440,10 +442,6 @@ impl Strokes {
             })
             .collect();
         Strokes { lines }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
     }
 
     /// The vertical extent of every stroke (low, high).

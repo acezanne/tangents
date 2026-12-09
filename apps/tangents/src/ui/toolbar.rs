@@ -1,7 +1,8 @@
 //! The toolbar, across the window's top, its controls floating straight on the background. On
 //! the left, from the rail's left edge: the project (its list, a new one), export, then undo and
 //! redo. In the middle, the play button on the window's centre line whatever is beside it: the
-//! add "+" and the session record left of it, "to the start" right of it. On the right the
+//! matrix window's round button, the add "+" and the session record left of it, "to the start"
+//! right of it. On the right the
 //! musical settings (key, scale; tempo, grid, shuffle) and the window's (fullscreen,
 //! settings). Every control opens its popover in place. Narrower windows drop the right end's
 //! extras first (see [`fit`]). There is no metre: a bar is a cycle of four beats, and the grid
@@ -49,6 +50,8 @@ pub struct Toolbar<'a> {
     pub add: Option<Element<'a, Message>>,
     /// While the session record captures: its elapsed time, and its pulse (0 to 1).
     pub session: Option<(String, f32)>,
+    /// The matrix window is open.
+    pub matrix_open: bool,
 }
 
 /// What the toolbar shows at a width (see [`fit`]).
@@ -84,6 +87,8 @@ const ROUND_D: f32 = 32.0;
 const ADD_D: f32 = 24.0;
 /// The session record's ring: the add button's size, so the two sit as a pair.
 const REC_D: f32 = ADD_D;
+/// The matrix window's button: as big again, a ring.
+const MATRIX_D: f32 = ADD_D;
 /// The right end's distance from the window's edge.
 pub const TOOLBAR_RIGHT: f32 = theme::OUTER + theme::TOOLBAR_PAD;
 /// The room before undo (after export).
@@ -103,7 +108,7 @@ fn left_fixed() -> f32 {
 /// The centre cluster's reach left and right of the window's centre.
 pub fn centre_reach(recording: bool) -> (f32, f32) {
     let elapsed = if recording { 8.0 + 5.0 * CH_MD } else { 0.0 };
-    (PLAY_D / 2.0 + CENTRE_GAP + REC_D + 8.0 + ADD_D + elapsed, PLAY_D / 2.0 + CENTRE_GAP + ROUND_D)
+    (PLAY_D / 2.0 + CENTRE_GAP + REC_D + 8.0 + ADD_D + 8.0 + MATRIX_D + elapsed, PLAY_D / 2.0 + CENTRE_GAP + ROUND_D)
 }
 
 /// The right group's width with `f`'s choices, the key `key` and the grid `grid`.
@@ -176,8 +181,8 @@ impl<'a> Toolbar<'a> {
         stack![sides, centre].width(Length::Fill).height(theme::TOOLBAR_H).into()
     }
 
-    /// add, the session record, play, to start: play in the middle, the halves either side of
-    /// it as wide as each other.
+    /// matrix, add, the session record, play, to start: play in the middle, the halves either
+    /// side of it as wide as each other.
     fn centre(&mut self) -> Element<'a, Message> {
         let play = button(container(icon(if self.playing { Icon::Pause } else { Icon::Play }, 20.0, theme::TEXT)).center(Length::Fill))
             .width(PLAY_D)
@@ -188,7 +193,7 @@ impl<'a> Toolbar<'a> {
         let add_open = self.open(Popup::Add);
         let add = add_button(add_open);
         let add = anchored(add, self.add.take(), Align::Start, Message::Dismiss);
-        let mut before = row![add].spacing(8).align_y(Alignment::Center);
+        let mut before = row![matrix_button(self.matrix_open), add].spacing(8).align_y(Alignment::Center);
         let toggle = Message::Export(crate::app::export::ExportMsg::Session);
         let rec = match self.session.take() {
             Some((elapsed, pulse)) => {
@@ -362,6 +367,34 @@ fn add_button<'a>(open: bool) -> Element<'a, Message> {
         })
         .on_press(Message::Toggle(Popup::Add));
     if open { b.into() } else { tipped(b.into(), "add a track  a", iced::widget::tooltip::Position::Bottom) }
+}
+
+/// The matrix window's button: a ring with the patch glyph, lit while the window is open.
+fn matrix_button<'a>(open: bool) -> Element<'a, Message> {
+    let b = button(container(icon(Icon::Matrix, 14.0, if open { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
+        .width(MATRIX_D)
+        .height(MATRIX_D)
+        .padding(0)
+        .style(move |_, status| {
+            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: (hot || open).then_some(iced::Background::Color(theme::SURFACE)),
+                border: iced::Border {
+                    color: if open {
+                        theme::fade(theme::ACCENT, 0.9)
+                    } else if hot {
+                        theme::TEXT
+                    } else {
+                        theme::TEXT_DIM
+                    },
+                    width: 1.5,
+                    radius: (MATRIX_D / 2.0).into(),
+                },
+                ..button::Style::default()
+            }
+        })
+        .on_press(Message::Matrix(crate::app::matrix_window::MatrixMsg::Open));
+    tipped(b.into(), "modulation matrix (its own window)", iced::widget::tooltip::Position::Bottom)
 }
 
 /// The session record's button: the classic one, a red dot in a white ring. Recording, the dot

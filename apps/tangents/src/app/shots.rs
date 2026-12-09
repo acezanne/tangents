@@ -428,7 +428,7 @@ pub fn tick(app: &mut Tangents, now: Instant) -> Task<Message> {
     if let Some(shot) = &mut app.shot {
         shot.requested = true;
     }
-    window::latest().and_then(window::screenshot).map(Message::Screenshot)
+    app.main_window_task(window::screenshot).map(Message::Screenshot)
 }
 
 /// `--screenshot-surge`: Surge XT as the synth, playing, its editor open.

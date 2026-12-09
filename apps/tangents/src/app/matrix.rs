@@ -313,6 +313,42 @@ impl Tangents {
         Some(if row.standard().tangent { matrix::tangent(&sig, self.arrangement_beats()) } else { sig })
     }
 
+    /// The parameters of track `track` the matrix drives now (enabled rows with their source
+    /// there), by name, each once.
+    pub fn matrix_driven(&self, track: u64) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for r in self.projects.meta.matrix.rows.iter().filter(|r| r.enabled && self.source_status(&r.source).is_none()) {
+            for l in r.targets.iter().filter(|l| l.target.track == track && self.target_status(&l.target).is_none()) {
+                let name = self.param_name(&l.target);
+                if !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+        out
+    }
+
+    /// A target's parameter's name, cheaply (no list of offers built): "volume", "send 1",
+    /// "cutoff", "velocity 36".
+    fn param_name(&self, target: &Target) -> String {
+        let s = self.studio.engine.session();
+        let t = s.track(TrackId(target.track));
+        match &target.what {
+            What::Param { slot, param } => {
+                let plugin = match slot {
+                    Slot::Instrument => t.and_then(|t| t.instrument.as_ref()).map(|i| i.plugin.clone()),
+                    Slot::Insert { plugin, .. } => Some(plugin.clone()),
+                };
+                plugin.and_then(|p| find_param(&p, param)).map_or_else(|| param.clone(), |p| p.name.to_lowercase())
+            }
+            What::Volume => "volume".into(),
+            What::Pan => "pan".into(),
+            What::Send { n } => format!("send {}", n + 1),
+            What::Velocity { pitch } => format!("velocity {pitch}"),
+            What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.into(),
+        }
+    }
+
     /// The engine's connections for the matrix (enabled rows with their source and at least one
     /// target there).
     pub fn matrix_connections(&self) -> Vec<ModConnection> {
@@ -338,6 +374,8 @@ impl Tangents {
 
     /// Builds the matrix's table and hands it to the player and the engine, when it changed.
     pub(super) fn apply_matrix(&mut self) {
+        // The matrix window's drawings follow too, while it is open.
+        self.refresh_previews();
         let len = self.studio.total_ticks();
         let conns = self.matrix_connections();
         let same = self.matrix.built.as_ref().is_some_and(|(l, c)| *l == len && same_connections(c, &conns));

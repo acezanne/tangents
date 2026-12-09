@@ -38,7 +38,7 @@ pub struct Xy {
     pub x: f32,
     pub y: f32,
     pub color: Color,
-    /// What the two levels read ("off", "-12 db").
+    /// What the two axes read while hovered or held ("1 off", "2 -12 db"): across, up.
     pub readout: (String, String),
     pub dim: bool,
 }
@@ -162,9 +162,9 @@ impl canvas::Program<XyInput> for Xy {
         f.fill(&Path::circle(p, if state.pressed { PUCK_R + 0.75 } else { PUCK_R }), theme::fade(self.color, a));
         if hot {
             let (one, two) = &self.readout;
-            // Small: aux 1 along the bottom edge, aux 2 up the left, inside the outline.
-            label(&mut f, &format!("1 {one}"), Point::new(WIDTH - 4.0, HEIGHT - 9.0), theme::CAPTION - 2.5, theme::TEXT, Alignment::Right);
-            label(&mut f, &format!("2 {two}"), Point::new(4.0, 8.0), theme::CAPTION - 2.5, theme::TEXT, Alignment::Left);
+            // Small: across along the bottom edge, up at the top left, inside the outline.
+            label(&mut f, one, Point::new(WIDTH - 4.0, HEIGHT - 9.0), theme::CAPTION - 2.5, theme::TEXT, Alignment::Right);
+            label(&mut f, two, Point::new(4.0, 8.0), theme::CAPTION - 2.5, theme::TEXT, Alignment::Left);
         }
         vec![f.into_geometry()]
     }
