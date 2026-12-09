@@ -11,13 +11,12 @@ use super::{Message, Part, Tangents};
 use crate::model::automation::LANE_H;
 use crate::model::drums::{DRUM_SYNTH, map_for};
 use crate::model::project::{self, meta_line};
-use soundcraft_engine::model::TrackId;
 use crate::model::scales;
 use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::{Axis, CANVAS_TOOLS, CanvasTool, Editor, Focus, Popup, TOOLS, Tool};
 use crate::studio::SYNTH;
-use crate::ui::canvas::Canvas;
 use crate::ui::backdrop::Backdrop;
+use crate::ui::canvas::Canvas;
 use crate::ui::drum_header::Header;
 use crate::ui::drums::{self as drum_ui, DrumGrid};
 use crate::ui::icons::{Icon, icon};
@@ -32,10 +31,11 @@ use crate::ui::toolbar::Toolbar;
 use iced::widget::{Column, button, canvas, column, container, row, scrollable, space, stack, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 use soundcraft_dsp::ParamInfo;
+use soundcraft_engine::model::TrackId;
 use soundcraft_mix::INSTRUMENT_SLOT;
 
 /// The least height the piano roll or canvas keeps above the drums (they scroll instead).
-const MIN_EDITOR_H: f32 = 200.0;
+pub(super) const MIN_EDITOR_H: f32 = 200.0;
 
 /// Id of the project name field.
 pub const NAME_ID: &str = "tangents-name";
@@ -45,7 +45,9 @@ const HEADER_MIN_W: f32 = 600.0;
 
 impl Tangents {
     pub fn view(&self) -> Element<'_, Message> {
-        let toolbar = self.toolbar();
+        // The toolbar spans the window (its play button on the window's centre line), laid out
+        // for the width there is.
+        let toolbar = iced::widget::responsive(move |size| self.toolbar(size.width)).width(Length::Fill).height(theme::TOOLBAR_H);
         let block = self.view.block(self.studio.total_ticks());
         // Headers span the gutter and grid; the canvases also the tail after them (bar buttons).
         // The automation lane belongs to the piano roll: the canvas takes its height.
@@ -56,18 +58,21 @@ impl Tangents {
         let editors = column![placed, self.scrollbar(), space().height(theme::BOTTOM_SPACE - theme::OUTER - theme::SCROLLBAR_H)];
         // The rail and pane float over space: an outer margin, even gaps between them.
         let main = row![self.rail(), editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
-        let content = column![toolbar, main].spacing(theme::GAP).padding(Padding { top: theme::TOOLBAR_TOP, ..Padding::new(theme::OUTER) });
+        let main = container(main).padding(Padding { top: 0.0, ..Padding::new(theme::OUTER) });
+        let content = column![toolbar, main].spacing(theme::GAP).padding(Padding { top: theme::TOOLBAR_TOP, ..Padding::ZERO });
         // The window's own title bar is transparent, its title hidden, and the toolbar sits in it
         // (macOS). Under the content, the whole toolbar band drags the window: a press where no
         // control is falls through to it (`stack` hands on what the layer above ignores).
         let strip = iced::widget::mouse_area(space().width(Length::Fill).height(theme::TOOLBAR_TOP + theme::TOOLBAR_H)).on_press(Message::DragWindow);
         // The spectrum over the backdrop, under everything else; its switch in the bottom-left
-        // corner (in the space under the rail).
+        // corner (in the space under the rail), with the zoom: the vertical slider over the
+        // switch, the horizontal one and "fit" beside it.
         let levels: &[f32] = if self.spectrum.on { self.spectrum.analyzer.levels() } else { &[] };
-        let switch = menu::icon_button(Icon::Spectrum, 15.0, Some(Message::ToggleSpectrum), self.spectrum.on);
-        // Over it, the one way to add anything: "+" and its menu.
-        let corner = column![self.add_button(), switch].spacing(10).align_x(Alignment::Center).width(theme::RAIL_BUTTON);
-        let corner = container(corner).align_left(Length::Fill).align_bottom(Length::Fill).padding(Padding { left: theme::OUTER + 6.0, bottom: theme::OUTER, ..Padding::ZERO });
+        let corner = container(self.zoom_corner()).align_left(Length::Fill).align_bottom(Length::Fill).padding(Padding {
+            left: theme::OUTER + 6.0,
+            bottom: theme::OUTER,
+            ..Padding::ZERO
+        });
         let mut layers = stack![Backdrop, crate::ui::spectrum::trace(levels), strip, content, corner];
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
@@ -87,14 +92,16 @@ impl Tangents {
         }
     }
 
-    fn toolbar(&self) -> Element<'_, Message> {
+    fn toolbar(&self, width: f32) -> Element<'_, Message> {
         let (root, mode) = self.studio.key();
         let mode: &str = scales::mode_names().into_iter().find(|m| *m == mode).unwrap_or("minor");
         Toolbar {
+            width,
             popup: self.view.popup,
             playing: self.player.is_playing(),
             can_undo: self.studio.engine.can_undo(),
             can_redo: self.studio.engine.can_redo(),
+            can_jump: self.can_jump(),
             name: &self.projects.meta.name,
             root,
             mode,
@@ -107,7 +114,8 @@ impl Tangents {
             projects: (self.view.popup == Some(Popup::Projects)).then(|| self.projects_panel()),
             settings: (self.view.popup == Some(Popup::Settings)).then(|| self.settings_panel()),
             export: self.export_open().then(|| self.export_panel()),
-            session: self.session_elapsed(),
+            add: (self.view.popup == Some(Popup::Add)).then(|| self.add_menu()),
+            session: self.session_elapsed().map(|e| (e, self.session_pulse())),
         }
         .view()
     }
@@ -128,7 +136,9 @@ impl Tangents {
                 .on_press(msg);
             tipped(b.into(), tip)
         };
-        let divider = || container(container(space()).width(18).height(1).style(theme::hairline(theme::LINE_STRONG))).center_x(theme::RAIL_BUTTON).padding([4, 0]);
+        let divider = || {
+            container(container(space()).width(18).height(1).style(theme::hairline(theme::LINE_STRONG))).center_x(theme::RAIL_BUTTON).padding([4, 0])
+        };
         let canvas = self.view.editor == Editor::Canvas;
         let mut col = Column::new().spacing(4).padding(6);
         col = col.push(tool(Icon::Keys, !canvas, Message::SetEditor(Editor::Roll), "piano roll  tab".into(), true));
@@ -163,27 +173,6 @@ impl Tangents {
         container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
     }
 
-    /// The rail's "+": the only filled accent control there, small; its menu opens beside it.
-    fn add_button(&self) -> Element<'_, Message> {
-        let open = self.view.popup == Some(Popup::Add);
-        let b = button(container(icon(Icon::Plus, 14.0, theme::TEXT)).center(Length::Fill))
-            .width(24)
-            .height(24)
-            .padding(0)
-            .style(move |_, status| {
-                let hot = open || matches!(status, iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed);
-                iced::widget::button::Style {
-                    background: Some(iced::Background::Color(theme::fade(theme::ACCENT, if hot { 0.95 } else { 0.72 }))),
-                    border: iced::Border { radius: 12.0.into(), ..iced::Border::default() },
-                    ..iced::widget::button::Style::default()
-                }
-            })
-            .on_press(Message::Toggle(Popup::Add));
-        let tip = container(text("add  a").size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-        let b: Element<'_, Message> = if open { b.into() } else { iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Right).gap(theme::GAP).into() };
-        crate::ui::popover::anchored(b, open.then(|| self.add_menu()), crate::ui::popover::Align::Beside, Message::Dismiss).into()
-    }
-
     /// The add menu: instrument, drums, audio, each with its glyph; one at its limit is dimmed
     /// and says why.
     fn add_menu(&self) -> Element<'_, Message> {
@@ -197,7 +186,10 @@ impl Tangents {
         for (glyph, label, on, full) in rows {
             let at_limit = full.is_some();
             let ink = if full.is_some() { theme::TEXT_FAINT } else { theme::TEXT };
-            let mut line = row![icon(glyph, 14.0, if full.is_some() { theme::TEXT_FAINT } else { theme::TEXT_DIM }), text(label).size(TEXT_SM).color(ink)].spacing(10).align_y(Alignment::Center);
+            let mut line =
+                row![icon(glyph, 14.0, if full.is_some() { theme::TEXT_FAINT } else { theme::TEXT_DIM }), text(label).size(TEXT_SM).color(ink)]
+                    .spacing(10)
+                    .align_y(Alignment::Center);
             if let Some(why) = full {
                 line = line.push(space().width(Length::Fill)).push(text(why).size(theme::CAPTION).color(theme::TEXT_FAINT));
             }
@@ -249,7 +241,11 @@ impl Tangents {
         let roll = PianoRoll {
             notes: &self.notes,
             ghosts: &self.ghosts,
-            generated: self.shown_generated(self.studio.synth).iter().map(|g| crate::model::notes::NoteKey { pitch: g.pitch, start: g.start, length: g.length }).collect(),
+            generated: self
+                .shown_generated(self.studio.synth)
+                .iter()
+                .map(|g| crate::model::notes::NoteKey { pitch: g.pitch, start: g.start, length: g.length })
+                .collect(),
             color: self.inst_color(self.studio.active),
             selection: &self.view.selection,
             view: self.view.roll(),
@@ -378,6 +374,7 @@ impl Tangents {
 
     /// The editor (piano roll and its lane, or canvas) over the drum area, in height `h`.
     fn editors(&self, h: f32) -> Element<'_, Message> {
+        self.editors_h.set(h);
         let block = self.view.block(self.studio.total_ticks());
         let canvas = self.view.editor == Editor::Canvas;
         let top = if canvas { self.canvas_editor() } else { self.roll() };
@@ -407,13 +404,13 @@ impl Tangents {
             let t = d.track;
             let folded = self.view.folded_drums.contains(&t.0);
             let rows = self.drum_rows(t);
-            natural += crate::model::drums::HEADER_H + drum_ui::height(folded, rows.len());
+            natural += crate::model::drums::HEADER_H + drum_ui::height(folded, rows.len(), self.drum_row_h());
             let head = self.headed(self.drum_header(t), unit);
             col = col.push(head.map(move |m| Message::OnDrums(t.0, Box::new(m))));
             col = col.push(self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
         }
         // At least a header and a few rows, so a crowded window still shows some drums.
-        let room = room.max(crate::model::drums::HEADER_H + 6.0 * crate::model::drums::ROW_H);
+        let room = room.max(crate::model::drums::HEADER_H + 6.0 * self.drum_row_h());
         if natural <= room {
             return col.into();
         }
@@ -462,6 +459,7 @@ impl Tangents {
                 self.shown_generated(t).iter().filter_map(|g| map.row_of(g.pitch).map(|row| (row, g.start, g.length))).collect()
             },
             rows,
+            row_h: self.drum_row_h(),
             color: self.drum_color(t),
             map: self.studio.drum_map_of(t),
             time: self.time_of(t),
@@ -475,7 +473,7 @@ impl Tangents {
             caches: self.drum_caches.get(&t),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
-        let e: Element<'_, _> = canvas(grid).width(w).height(drum_ui::height(folded, n)).into();
+        let e: Element<'_, _> = canvas(grid).width(w).height(drum_ui::height(folded, n, self.drum_row_h())).into();
         e.map(Message::Drums)
     }
 
@@ -523,7 +521,7 @@ impl Tangents {
             let del: Element<'_, Message> = if current {
                 space().width(0).into()
             } else if armed {
-                button(text("delete?").size(theme::CAPTION)).padding([3, 8]).style(theme::pill).on_press(Message::DeleteProject(p.id.clone())).into()
+                crate::ui::controls::action("delete?", Some(Message::DeleteProject(p.id.clone())))
             } else {
                 menu::icon_button(Icon::Trash, 13.0, Some(Message::DeleteProject(p.id.clone())), false)
             };
@@ -584,8 +582,14 @@ impl Tangents {
             ])
         });
         let switch = row![
-            button(text("synth instrument…").size(TEXT_SM)).padding([4, 10]).style(theme::pill).on_press(Message::Toggle(Popup::SynthInstrument)),
-            button(text("drum instrument…").size(TEXT_SM)).padding([4, 10]).style(theme::pill).on_press(Message::Toggle(Popup::DrumInstrument)),
+            button(crate::ui::controls::with_caret(text("synth instrument").size(TEXT_SM), false))
+                .padding([4, 10])
+                .style(theme::trigger(false))
+                .on_press(Message::Toggle(Popup::SynthInstrument)),
+            button(crate::ui::controls::with_caret(text("drum instrument").size(TEXT_SM), false))
+                .padding([4, 10])
+                .style(theme::trigger(false))
+                .on_press(Message::Toggle(Popup::DrumInstrument)),
         ]
         .spacing(6);
         // MIDI: the system's output ports, each enabled for the tracks or not; inputs to come.
@@ -604,10 +608,20 @@ impl Tangents {
             let there = matches!(&self.midi.ports, Some(Ok(l)) if l.contains(&p));
             let on = enabled.contains(&p);
             let words = if there { p.to_lowercase() } else { format!("{} · not connected", p.to_lowercase()) };
-            let line = row![theme::dot(if on { theme::ACCENT } else { theme::TEXT_FAINT }, 5.0), text(words).size(theme::CAPTION).color(if on { theme::TEXT } else { theme::TEXT_DIM })]
-                .spacing(8)
-                .align_y(Alignment::Center);
-            midi = midi.push(button(line).padding([3, 6]).width(Length::Fill).style(theme::menu_item(false)).on_press(Message::Midi(super::midi::MidiMsg::Enable(p))));
+            // A toggle: its LED lit while the port is enabled.
+            let line = row![
+                crate::ui::controls::led(on, theme::ACCENT, true),
+                text(words).size(theme::CAPTION).color(if on { theme::TEXT } else { theme::TEXT_DIM })
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center);
+            midi = midi.push(
+                button(line)
+                    .padding([3, 6])
+                    .width(Length::Fill)
+                    .style(crate::ui::controls::toggle_style(on))
+                    .on_press(Message::Midi(super::midi::MidiMsg::Enable(p))),
+            );
         }
         let none = match &self.midi.ports {
             Some(Err(e)) => Some(e.to_lowercase()),
@@ -621,9 +635,22 @@ impl Tangents {
         midi = midi.push(text("outputs the tracks may send to. inputs: later.").size(theme::CAPTION).color(theme::TEXT_FAINT));
         menu::panel(
             container(
-                column![caption("audio"), lines, space().height(4), caption("midi"), midi, space().height(4), caption("instruments"), inst, switch, space().height(4), caption("keys"), keys]
-                    .spacing(6)
-                    .padding(4),
+                column![
+                    caption("audio"),
+                    lines,
+                    space().height(4),
+                    caption("midi"),
+                    midi,
+                    space().height(4),
+                    caption("instruments"),
+                    inst,
+                    switch,
+                    space().height(4),
+                    caption("keys"),
+                    keys
+                ]
+                .spacing(6)
+                .padding(4),
             )
             .width(300),
         )

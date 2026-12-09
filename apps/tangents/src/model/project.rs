@@ -118,6 +118,18 @@ pub struct ProjectFile {
     pub extract_grid: bool,
     #[serde(default = "yes")]
     pub extract_scale: bool,
+    /// The arrangement's zoom as last left (none: fit the arrangement when it opens). A view
+    /// setting, not an undo step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<Zoom>,
+}
+
+/// The arrangement's zoom: points per beat across, and the vertical factor (1: the default
+/// heights of the canvas' lines, the piano roll's rows and the drum rows).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Zoom {
+    pub h: f32,
+    pub v: f32,
 }
 
 fn is_default_field(f: &crate::model::chords::Field) -> bool {
@@ -154,6 +166,7 @@ impl ProjectFile {
             chords: crate::model::chords::Field::default(),
             extract_grid: true,
             extract_scale: true,
+            zoom: None,
         }
     }
 

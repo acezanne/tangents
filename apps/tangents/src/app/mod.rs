@@ -24,6 +24,7 @@ mod edit;
 pub mod keys;
 mod lane;
 mod panel;
+pub mod zoom;
 pub mod pattern;
 pub mod mixer;
 mod projects;
@@ -86,6 +87,12 @@ pub enum Message {
     DeleteSelection,
     Nudge(keys::Nudge),
     Zoom(f32),
+    /// The zoom sliders (each 0 to 1 along its travel), and "fit".
+    ZoomH(f32),
+    ZoomV(f32),
+    ZoomFit,
+    /// The playhead to the arrangement's start (playing on if it plays).
+    ToStart,
     SetTool(Tool),
     /// Open (or close) a popover; `Dismiss` closes whichever is open.
     Toggle(Popup),
@@ -286,6 +293,8 @@ pub struct Tangents {
     /// An extraction of notes from audio under way (see `extract`).
     extract: extract::ExtractState,
     pattern: pattern::PatternState,
+    /// The editors' column's height at the last layout (for "fit"; see `zoom`).
+    editors_h: std::cell::Cell<f32>,
     /// A session record leaves out the silence at its ends (kept app-wide).
     session_trim: bool,
     /// System dialogs may open (never in tests).
@@ -343,7 +352,7 @@ pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
         .subscription(Tangents::subscription)
         .window(window::Settings {
             size: Size::new(1280.0, 800.0),
-            min_size: Some(Size::new(900.0, 560.0)),
+            min_size: Some(Size::new(crate::ui::toolbar::MIN_WINDOW_W, 560.0)),
             // Editors are closed and the project saved before the window goes.
             exit_on_close_request: false,
             // No grey title bar: deep space runs under the traffic lights, and the toolbar sits
@@ -402,7 +411,7 @@ impl Tangents {
         let builtin = studio.builtin_instruments();
         studio.set_active(projects.meta.active);
         let tab = crate::model::mix::Channel::parse(&projects.meta.tab, studio.active);
-        let view = View { grid: projects.grid(), editor: Editor::parse(&projects.meta.editor), tab, ..View::default() };
+        let view = View { grid: projects.grid(), editor: Editor::parse(&projects.meta.editor), tab, ..View::default() }.with_zoom(projects.meta.zoom);
         let canvas = canvas::CanvasState::new(projects.meta.shapes.clone(), studio.canvas_mark(), projects.grid(), projects.meta.tracks.clone());
         let mut app = Tangents {
             last_rev: studio.engine.revision,
@@ -455,6 +464,7 @@ impl Tangents {
             devices: devices::DeviceState::new(audio_cfg),
             extract: extract::ExtractState::default(),
             pattern: pattern::PatternState::default(),
+            editors_h: std::cell::Cell::new(0.0),
             session_trim,
             dialogs: true,
             drop_hover: false,
@@ -534,6 +544,8 @@ impl Tangents {
                 return task;
             }
             Message::DragWindow => return window::latest().and_then(window::drag),
+            Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
+            Message::ToStart => self.jump_to_start(),
             Message::ToggleSpectrum => self.toggle_spectrum(),
             other => return self.edit(other),
         }
@@ -629,7 +641,7 @@ impl Tangents {
         let h = self.view.roll_size.height;
         if h > 0.0 {
             self.view.scroll_y = self.view.scroll_y.clamp(0.0, self.view.roll().max_scroll_y(h));
-            self.view.canvas_row_h = crate::model::canvas::row_h_for(h, self.scale_map().len());
+            self.view.canvas_row_h = self.canvas_row_h_now();
             self.view.canvas_scroll_y = self.view.canvas_scroll_y.clamp(0.0, self.canvas_view().max_scroll_y(h));
         }
     }
@@ -682,6 +694,25 @@ impl Tangents {
     /// Whether the transport runs (or a screenshot shows it running).
     fn playing(&self) -> bool {
         self.player.is_playing() || self.shot_play.is_some()
+    }
+
+    /// Whether "to the start" may jump now: not while a take records (its bars are counted on
+    /// the clock a jump restarts).
+    pub(super) fn can_jump(&self) -> bool {
+        self.rec.take.is_none()
+    }
+
+    /// The playhead to the arrangement's start. Playing, it plays on from there as a fresh
+    /// start would: the free-running clock restarts too, so keep-playing one-shots start again
+    /// and code patterns go back to their first pass. Stopped, the next play starts there. The
+    /// view scrolls back to the start.
+    pub(super) fn jump_to_start(&mut self) {
+        if !self.can_jump() {
+            return;
+        }
+        let (start, _) = self.studio.loop_range();
+        self.player.locate(start);
+        self.view.vp = crate::model::viewport::Viewport { scroll_x: 0.0, ..self.view.vp };
     }
 
     fn toggle_play(&mut self) {

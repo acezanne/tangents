@@ -151,8 +151,7 @@ impl Tangents {
             CanvasInput::Resized(size) => {
                 self.view.roll_size = size;
                 self.fit_if_needed();
-                let n = self.scale_map().len();
-                self.view.canvas_row_h = canvas::row_h_for(size.height, n);
+                self.view.canvas_row_h = self.canvas_row_h_now();
                 if self.view.canvas_centre && size.height > RULER_H {
                     self.centre_canvas();
                 }

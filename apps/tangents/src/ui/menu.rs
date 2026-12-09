@@ -107,7 +107,7 @@ pub fn roots_menu<'a>(current: u8, pick: impl Fn(u8) -> Message) -> Element<'a, 
                 button(container(text(NOTE_NAMES[usize::from(i)].to_lowercase()).size(TEXT_SM)).center_x(Length::Fill))
                     .width(44)
                     .padding([6, 0])
-                    .style(theme::segment(i == current % 12))
+                    .style(crate::ui::controls::option_style(i == current % 12))
                     .on_press(pick(i)),
             );
         }
@@ -138,7 +138,14 @@ pub fn grid_menu<'a>(current: Grid, typed: &str, pick: impl Fn(Grid) -> Message)
         items.push(item(current.label(), pick(current), true));
     }
     let list = list(items, Some(6), 150.0, 420.0);
-    let field = text_input("1 – 67", typed).id(GRID_FIELD_ID).on_input(Message::GridText).on_submit(Message::GridTyped).size(TEXT_SM).padding([5, 8]).width(64).style(theme::field);
+    let field = text_input("1 – 67", typed)
+        .id(GRID_FIELD_ID)
+        .on_input(Message::GridText)
+        .on_submit(Message::GridTyped)
+        .size(TEXT_SM)
+        .padding([5, 8])
+        .width(64)
+        .style(theme::field);
     let typed_row = row![field, text("steps a cycle").size(CAPTION).color(theme::TEXT_FAINT)].spacing(8).align_y(Alignment::Center);
     let hint = text("for euclidean rhythms and other experiments").size(CAPTION).color(theme::TEXT_FAINT).width(150);
     let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1);
@@ -152,13 +159,14 @@ pub fn trigger<'a>(cap: Option<&'a str>, value: String, open: bool, on: Message)
         r = r.push(caption(c));
     }
     r = r.push(text(value).size(theme::TEXT_MD).font(theme::LIGHT).wrapping(text::Wrapping::None));
+    r = r.push(crate::ui::controls::caret(open));
     button(r).padding(Padding::from([6, 8])).height(30).style(theme::trigger(open)).on_press(on).into()
 }
 
 /// A round icon button.
 pub fn icon_button<'a>(which: Icon, size: f32, on: Option<Message>, pressed: bool) -> Element<'a, Message> {
     let d = size + 14.0;
-    let color = if on.is_some() { theme::TEXT_DIM } else { theme::TEXT_FAINT };
+    let color = if on.is_some() { theme::TEXT_DIM } else { theme::fade(theme::TEXT_DIM, crate::ui::controls::DISABLED) };
     let color = if pressed { theme::TEXT } else { color };
     button(container(icon(which, size, color)).center(Length::Fill))
         .width(d)

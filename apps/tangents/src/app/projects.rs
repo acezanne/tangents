@@ -95,6 +95,14 @@ impl Projects {
         }
     }
 
+    /// The zoom changed (saved in the tangents file; not an undo step).
+    pub fn set_zoom(&mut self, z: crate::model::project::Zoom) {
+        if self.meta.zoom != Some(z) {
+            self.meta.zoom = Some(z);
+            self.meta_dirty = true;
+        }
+    }
+
     pub fn set_editor(&mut self, e: crate::state::Editor) {
         if self.meta.editor != e.name() {
             self.meta.editor = e.name().to_string();

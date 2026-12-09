@@ -59,10 +59,10 @@ pub enum Icon {
     Record,
     /// Export: an arrow up out of a tray.
     Export,
-    /// The session record: a dot in a frame (a tape window).
-    Session,
     /// Notes from audio: a short waveform on the left, note dashes stepping up on the right.
     Extract,
+    /// Back to the start: a bar with a triangle pointing at it.
+    ToStart,
 }
 
 #[derive(Clone, Copy)]
@@ -106,6 +106,12 @@ fn shape(icon: Icon) -> (Path, bool) {
             b.close();
             fill = true;
         }
+        Icon::ToStart => {
+            b.rectangle(p(6.0, 5.5), Size::new(2.0, 13.0));
+            poly(b, &[(18.5, 5.5), (18.5, 18.5), (9.0, 12.0)]);
+            b.close();
+            fill = true;
+        }
         Icon::Pause => {
             poly(b, &[(9.0, 5.5), (9.0, 18.5)]);
             poly(b, &[(15.0, 5.5), (15.0, 18.5)]);
@@ -144,11 +150,6 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(13.5, 17.0), (16.5, 17.0)]);
             poly(b, &[(16.5, 12.0), (19.5, 12.0)]);
             poly(b, &[(19.5, 7.0), (21.0, 7.0)]);
-        }
-        Icon::Session => {
-            b.rounded_rectangle(p(3.5, 6.5), Size::new(17.0, 11.0), 2.5.into());
-            b.move_to(p(14.5, 12.0));
-            b.circle(p(12.0, 12.0), 2.5);
         }
         Icon::Pads => {
             for (x, y) in [(5.0, 5.0), (13.0, 5.0), (5.0, 13.0), (13.0, 13.0)] {

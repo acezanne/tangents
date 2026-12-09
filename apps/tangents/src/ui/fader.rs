@@ -57,6 +57,9 @@ pub struct Fader {
     /// A mixer strip's: a heavier track and a cap-shaped thumb (the parameter faders share the
     /// cap, a size smaller).
     pub sturdy: bool,
+    /// Lying down: the track runs left to right (drag right or up to raise it), the level and
+    /// its peak along it; no label or readout (the caller shows the value beside it).
+    pub horizontal: bool,
     pub width: f32,
     pub height: f32,
 }
@@ -77,6 +80,7 @@ impl Fader {
             dim: false,
             top_readout: false,
             sturdy: false,
+            horizontal: false,
             width: 44.0,
             height: 96.0,
         }
@@ -94,6 +98,7 @@ pub struct State {
     pressed: bool,
     hovered: bool,
     last_y: f32,
+    last_x: f32,
     last_press: Option<Instant>,
     shift: bool,
 }
@@ -131,11 +136,19 @@ impl canvas::Program<KnobInput> for Fader {
                 state.last_press = Some(now);
                 state.pressed = true;
                 state.last_y = cursor.position().map_or(0.0, |p| p.y);
+                state.last_x = cursor.position().map_or(0.0, |p| p.x);
                 publish(KnobInput::Begin)
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if state.pressed => {
-                let dy = position.y - state.last_y;
+                // Lying down, right is up (and the travel is the track's length, not the drag
+                // range's); either way up raises it.
+                let dy = if self.horizontal {
+                    (position.y - state.last_y) - (position.x - state.last_x) * DRAG_RANGE_PX / (self.width - 2.0 * PAD).max(1.0)
+                } else {
+                    position.y - state.last_y
+                };
                 state.last_y = position.y;
+                state.last_x = position.x;
                 if dy == 0.0 {
                     return None;
                 }
@@ -169,6 +182,10 @@ impl canvas::Program<KnobInput> for Fader {
     fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
         let hot = state.hovered || state.pressed;
+        if self.horizontal {
+            self.draw_lying(&mut f, hot, state.pressed);
+            return vec![f.into_geometry()];
+        }
         let (top, bottom) = self.track();
         let x = (self.width / 2.0).round() + 0.5;
         let y_of = |n: f32| bottom - n.clamp(0.0, 1.0) * (bottom - top);
@@ -231,6 +248,9 @@ impl canvas::Program<KnobInput> for Fader {
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        if self.horizontal {
+            return if state.pressed || cursor.is_over(bounds) { mouse::Interaction::ResizingHorizontally } else { mouse::Interaction::default() };
+        }
         if state.pressed {
             return mouse::Interaction::ResizingVertically;
         }
@@ -240,6 +260,40 @@ impl canvas::Program<KnobInput> for Fader {
             Some(_) => mouse::Interaction::ResizingVertically,
             None => mouse::Interaction::default(),
         }
+    }
+}
+
+impl Fader {
+    /// The lying-down fader: the track across the middle, the value lit from its origin, the
+    /// level glowing along it with its peak tick, the thumb a small upright cap.
+    fn draw_lying(&self, f: &mut Frame, hot: bool, pressed: bool) {
+        let (left, right) = (PAD, (self.width - PAD).max(PAD + 1.0));
+        let y = (self.height / 2.0).round() + 0.5;
+        let x_of = |n: f32| left + n.clamp(0.0, 1.0) * (right - left);
+        let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
+        f.stroke(&Path::line(Point::new(left, y), Point::new(right, y)), line(2.0, white(if hot { 46 } else { 30 })));
+        let (x0, x1) = (x_of(self.origin), x_of(self.value));
+        if (x0 - x1).abs() > 0.5 {
+            f.stroke(&Path::line(Point::new(x0, y), Point::new(x1, y)), line(2.0, theme::fade(self.color, 0.55)));
+        }
+        if let Some(m) = &self.meter
+            && m.live()
+        {
+            if m.level > 0.0 {
+                let xm = x_of(m.level);
+                f.stroke(&Path::line(Point::new(left, y), Point::new(xm, y)), line(6.0, theme::fade(self.color, 0.14 + 0.2 * m.flash)));
+                let core = Color { a: 1.0, ..mix(self.color, Color::WHITE, 0.45 * m.flash) };
+                f.stroke(&Path::line(Point::new(left, y), Point::new(xm, y)), line(2.5, theme::fade(core, 0.95)));
+            }
+            if m.peak > 0.0 {
+                let xp = x_of(m.peak).round() + 0.5;
+                f.stroke(&Path::line(Point::new(xp, y + 3.0), Point::new(xp, y + 7.0)), line(1.0, theme::fade(self.color, 0.9)));
+            }
+        }
+        let (cw, ch) = if pressed { (9.0, 16.0) } else { (8.0, 14.0) };
+        let cap = |pad: f32| Path::rounded_rectangle(Point::new(x1 - cw / 2.0 - pad, y - ch / 2.0 - pad), iced::Size::new(cw + 2.0 * pad, ch + 2.0 * pad), (cw / 2.0 + pad).into());
+        f.fill(&cap(1.5), theme::BG_TOP);
+        f.fill(&cap(0.0), if hot { theme::TEXT } else { theme::fade(theme::TEXT, 0.85) });
     }
 }
 

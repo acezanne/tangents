@@ -241,14 +241,14 @@ impl Tangents {
         let msg = Message::Extract;
         let busy = self.extract.busy();
         let go = |label: &'static str, kind: Kind| {
-            button(text(label).size(theme::TEXT_SM))
-                .padding([4, 12])
+            button(container(text(label).size(theme::CAPTION)).center_x(Length::Fill))
+                .padding([2, 10])
                 .width(Length::Fill)
                 .style(theme::pill)
                 .on_press_maybe((!busy).then_some(msg(ExtractMsg::Run(t, kind))))
         };
         let meta = &self.projects.meta;
-        let toggle = |label: &'static str, on: bool, m: ExtractMsg| button(text(label).size(theme::CAPTION)).padding([3, 8]).style(theme::segment(on)).on_press(msg(m));
+        let toggle = |label: &'static str, on: bool, m: ExtractMsg| crate::ui::controls::toggle(label, on, Some(msg(m)));
         let snaps = row![
             caption("snap to"),
             space().width(Length::Fill),
@@ -316,7 +316,12 @@ mod tests {
         let secs = a.studio.bar_seconds();
         let q = secs / 4.0;
         // A bar of quarter notes in C minor: c4, eb4, g4, c5.
-        let x = synth(&[(0.0, q * 0.9, 60.0, 0.5), (q, q * 0.9, 63.0, 0.5), (2.0 * q, q * 0.9, 67.0, 0.5), (3.0 * q, q * 0.9, 72.0, 0.5)], secs, rate, true);
+        let x = synth(
+            &[(0.0, q * 0.9, 60.0, 0.5), (q, q * 0.9, 63.0, 0.5), (2.0 * q, q * 0.9, 67.0, 0.5), (3.0 * q, q * 0.9, 72.0, 0.5)],
+            secs,
+            rate,
+            true,
+        );
         let t = audio(&mut a, "tune.wav", &x);
         // The header's popup opens and draws.
         let _ = a.update(Message::Toggle(Popup::Extract(t.0)));

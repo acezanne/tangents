@@ -113,6 +113,9 @@ pub struct View {
     /// The piano roll's vertical scroll and row height.
     pub scroll_y: f32,
     pub row_h: f32,
+    /// The vertical zoom: the canvas' line spacing, the piano roll's and the drums' row heights
+    /// are their defaults times this (see `app::zoom`).
+    pub v_zoom: f32,
     /// Last known piano roll size (for its vertical scroll).
     pub roll_size: Size,
     /// The width the editor block is laid out in (between the tool rail and the synth pane);
@@ -179,7 +182,8 @@ impl Default for View {
             selection: Vec::new(),
             vp: Viewport::default(),
             scroll_y: 0.0,
-            row_h: 18.0,
+            row_h: crate::app::zoom::ROLL_ROW_H,
+            v_zoom: 1.0,
             roll_size: Size::ZERO,
             avail_w: 0.0,
             thumb_grab: None,
@@ -220,6 +224,18 @@ impl Default for View {
 }
 
 impl View {
+    /// This view at a project's saved zoom (if it has one: then it is not fitted on opening).
+    pub fn with_zoom(mut self, z: Option<crate::model::project::Zoom>) -> View {
+        if let Some(z) = z {
+            let (h, v) = crate::app::zoom::clamp(z.h, z.v);
+            self.vp.px_per_beat = h;
+            self.v_zoom = v;
+            self.row_h = crate::app::zoom::roll_row_h(v);
+            self.needs_fit = false;
+        }
+        self
+    }
+
     /// Where the editor block sits now (see [`Viewport::block`]).
     pub fn block(&self, total_ticks: i64) -> crate::model::viewport::Block {
         self.vp.block(total_ticks, self.avail(), self.centre_shift())

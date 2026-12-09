@@ -78,7 +78,7 @@ impl Tangents {
     fn drum_press(&mut self, at: Point) {
         self.view.popup = None;
         let rows = self.drum_rows(self.studio.drums);
-        let Some(row) = row_at_in(&rows, at.y) else { return };
+        let Some(row) = row_at_in(&rows, at.y, self.drum_row_h()) else { return };
         let note = self.studio.drum_map().note(row);
         match gutter_zone(at.x) {
             Some(GutterZone::Audition) => {
@@ -208,7 +208,7 @@ mod tests {
         // Its grid: a press there puts a hit on it, not on the default.
         let x = a.view.vp.x_of(0) + 2.0;
         let rows = a.drum_rows(t);
-        let y = crate::model::drums::row_top_in(&rows, 1).unwrap() + 4.0;
+        let y = crate::model::drums::row_top_in(&rows, 1, crate::model::drums::ROW_H).unwrap() + 4.0;
         let base_hits = a.studio.drum_hits_of(base);
         let _ = a.update(Message::OnDrums(base.0, Box::new(Message::Drums(DrumInput::Release))));
         assert_eq!(a.studio.drums, base, "a message through a grid edits its track");

@@ -5,6 +5,7 @@
 use crate::app::Message;
 use crate::model::automation::HEADER_H;
 use crate::state::Popup;
+use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::caption;
 use crate::ui::popover::{Align, anchored};
@@ -46,7 +47,7 @@ impl<'a> Header<'a> {
             if automated {
                 inner = inner.push(text(MARK).size(TEXT_SM).color(theme::ACCENT));
             }
-            inner = inner.push(icon(Icon::ChevronDown, 11.0, theme::TEXT_FAINT));
+            inner = inner.push(controls::caret(open));
             let trigger = button(inner).padding([3, 8]).style(theme::trigger(open)).on_press(Message::Toggle(Popup::LaneParam));
             r = r.push(anchored(trigger, self.choices.take(), Align::Start, Message::Dismiss));
             r = r.push(

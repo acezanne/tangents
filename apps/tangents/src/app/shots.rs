@@ -82,7 +82,7 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
                 // Over the default grid's snare row, on the third 16th (empty).
                 let base = app.studio.base_drums;
                 let rows = app.drum_rows(base);
-                let y = crate::model::drums::row_top_in(&rows, 1).unwrap_or(0.0) + 8.0;
+                let y = crate::model::drums::row_top_in(&rows, 1, app.drum_row_h()).unwrap_or(0.0) + 8.0;
                 let x = app.view.vp.x_of(480) + 6.0;
                 app.shot_point = Some((base, iced::Point::new(x, y)));
             }

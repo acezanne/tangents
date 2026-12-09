@@ -11,7 +11,7 @@ use super::{Message, Tangents};
 use crate::state::Popup;
 use crate::studio::Studio;
 use crate::ui::{menu, theme};
-use iced::widget::{Column, button, space, text};
+use iced::widget::{Column, space, text};
 use iced::{Element, Task};
 use soundcraft_playback::devices::{AudioSystem, DeviceInfo};
 use soundcraft_playback::record::Recorder;
@@ -318,12 +318,12 @@ impl Tangents {
         }
         let cfg = &self.devices.cfg;
         let has = |list: &[AudioSystem], want: &Option<String>, output: bool| {
-            want.as_ref().is_some_and(|w| system_of(cfg, list).is_some_and(|s| if output { &s.outputs } else { &s.inputs }.iter().any(|d| &d.name == w)))
+            want.as_ref()
+                .is_some_and(|w| system_of(cfg, list).is_some_and(|s| if output { &s.outputs } else { &s.inputs }.iter().any(|d| &d.name == w)))
         };
         let listed = |want: &Option<String>, output: bool| has(systems, want, output) && !before.is_some_and(|b| has(b, want, output));
         let output = listed(&cfg.output, true) && cfg.output.as_deref() != Some(self.player.device_name.as_str());
-        let input =
-            listed(&cfg.input, false) && self.rec.recorder.as_ref().is_some_and(|r| cfg.input.as_deref() != Some(r.device_name.as_str()));
+        let input = listed(&cfg.input, false) && self.rec.recorder.as_ref().is_some_and(|r| cfg.input.as_deref() != Some(r.device_name.as_str()));
         if output || input {
             let _ = self.reopen_audio(output, input);
         }
@@ -428,14 +428,15 @@ impl Tangents {
         if d.systems.is_none() {
             col = col.push(text("looking for audio devices…").size(theme::CAPTION).color(theme::TEXT_FAINT));
         }
-        let lines = self.audio_state_lines().into_iter().fold(Column::new().spacing(2), |l, s| l.push(text(s).size(theme::CAPTION).color(theme::TEXT_DIM)));
+        let lines =
+            self.audio_state_lines().into_iter().fold(Column::new().spacing(2), |l, s| l.push(text(s).size(theme::CAPTION).color(theme::TEXT_DIM)));
         col = col.push(space().height(2)).push(lines);
         let opened = (!self.player.silent).then_some(self.player.device_name.as_str());
         for n in fallback_notes(c, d.systems.as_deref(), opened) {
             col = col.push(text(n).size(theme::CAPTION).color(theme::TEXT_FAINT));
         }
         if *c != AudioConfig::default() {
-            col = col.push(button(text("use system defaults").size(theme::CAPTION)).padding([3, 8]).style(theme::pill).on_press(pick(AudioMsg::Defaults)));
+            col = col.push(crate::ui::controls::action("use system defaults", Some(pick(AudioMsg::Defaults))));
         }
         col.into()
     }
@@ -462,7 +463,10 @@ mod tests {
             AudioSystem {
                 name: "CoreAudio".into(),
                 is_default: true,
-                outputs: vec![dev("Speakers", true, &[44_100, 48_000], Some((32, 1024))), dev("Interface", false, &[48_000, 96_000], Some((64, 4096)))],
+                outputs: vec![
+                    dev("Speakers", true, &[44_100, 48_000], Some((32, 1024))),
+                    dev("Interface", false, &[48_000, 96_000], Some((64, 4096))),
+                ],
                 inputs: vec![dev("Mic", true, &[48_000], None), dev("Interface", false, &[48_000, 96_000], None)],
             },
             AudioSystem { name: "JACK".into(), is_default: false, outputs: vec![dev("system", true, &[48_000], None)], inputs: vec![] },
@@ -511,7 +515,13 @@ mod tests {
     #[test]
     fn the_choice_round_trips_through_the_prefs() {
         let p = crate::model::project::Prefs {
-            audio: AudioConfig { system: Some("WASAPI".into()), output: Some("Out".into()), input: None, sample_rate: Some(48_000), buffer_size: Some(256) },
+            audio: AudioConfig {
+                system: Some("WASAPI".into()),
+                output: Some("Out".into()),
+                input: None,
+                sample_rate: Some(48_000),
+                buffer_size: Some(256),
+            },
             ..crate::model::project::Prefs::default()
         };
         let text = serde_json::to_string(&p).unwrap();

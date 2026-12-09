@@ -4,11 +4,12 @@
 use super::audio::AudioMsg;
 use super::settings::Ov;
 use super::{Message, Tangents};
-use crate::model::settings::{GRAIN_MS, Keep};
 use crate::audio_tracks::AudioTrack;
 use crate::model::audio::{self, Mode};
+use crate::model::settings::{GRAIN_MS, Keep};
 use crate::ui::audio_header::Header;
 use crate::ui::audio_lane::{self, AudioLane};
+use crate::ui::controls;
 use crate::ui::fader::{self, Fader};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::knob::KnobInput;
@@ -63,11 +64,12 @@ impl Tangents {
                 extract: self.extract_open(t.0).then(|| self.extract_panel(t.0)),
             };
             out.push(self.headed(header.view(), unit));
-            out.push(self.audio_lane(a, folded));
+            // The recording helper under the header, over the waveform, as wide as the lane.
             if self.rec.open == Some(t) {
                 natural += HELPER_H;
-                out.push(self.headed(self.rec_helper(t), unit));
+                out.push(self.rec_helper_placed(t, unit));
             }
+            out.push(self.audio_lane(a, folded));
         }
         (out, natural)
     }
@@ -152,59 +154,50 @@ impl Tangents {
         let Some(a) = self.audio_of(t).filter(|a| a.source.is_some()) else { return space().into() };
         let id = t.0;
         let mode = a.layout.mode;
-        let mut seg = Row::new().spacing(2).padding(2);
-        for m in [Mode::Loop, Mode::OneShot] {
-            seg = seg.push(button(text(m.label()).size(theme::CAPTION)).padding([3, 12]).style(theme::segment(m == mode)).on_press(msg(AudioMsg::SetMode(id, m))));
-        }
+        let seg = controls::group(
+            [Mode::Loop, Mode::OneShot].into_iter().map(|m| (m.label().to_string(), m == mode, Some(msg(AudioMsg::SetMode(id, m))))).collect(),
+        );
         let mut body = Column::new().spacing(theme::ITEM_GAP + 2.0);
-        body = body.push(row![label("plays as"), container(seg).style(theme::segments)].spacing(8).align_y(Alignment::Center));
-        let step = |m: AudioMsg, i: Icon| {
-            button(container(icon(i, 11.0, theme::TEXT_DIM)).center(Length::Fill)).width(22).height(22).padding(0).style(theme::icon_button(false)).on_press(msg(m))
-        };
+        body = body.push(row![label("plays as"), seg].spacing(8).align_y(Alignment::Center));
         match mode {
             Mode::Loop => {
                 let bars = a.layout.bars;
-                let mut choices = Row::new().spacing(2).padding(2);
-                for b in audio::LOOP_CHOICES {
-                    let text_of = if (b - 0.5).abs() < 1e-6 { "½".to_string() } else { format!("{b}") };
-                    choices = choices.push(button(text(text_of).size(theme::CAPTION)).padding([3, 9]).style(theme::segment((b - bars).abs() < 1e-6)).on_press(msg(AudioMsg::SetBars(id, b))));
-                }
-                let value = row![
-                    step(AudioMsg::StepBars(id, false), Icon::ChevronLeft),
-                    container(text(audio::bars_text(bars)).size(TEXT_SM)).width(62).center_x(62),
-                    step(AudioMsg::StepBars(id, true), Icon::ChevronRight)
-                ]
-                .align_y(Alignment::Center);
+                let choices = controls::group_padded(
+                    audio::LOOP_CHOICES
+                        .into_iter()
+                        .map(|b| {
+                            (
+                                if (b - 0.5).abs() < 1e-6 { "½".to_string() } else { format!("{b}") },
+                                (b - bars).abs() < 1e-6,
+                                Some(msg(AudioMsg::SetBars(id, b))),
+                            )
+                        })
+                        .collect(),
+                    [2.0, 7.0],
+                );
+                let value = controls::stepper(
+                    audio::bars_text(bars),
+                    56.0,
+                    Some(msg(AudioMsg::StepBars(id, false))),
+                    Some(msg(AudioMsg::StepBars(id, true))),
+                );
                 body = body.push(row![label("length"), value].spacing(8).align_y(Alignment::Center));
-                body = body.push(row![label("bars"), container(choices).style(theme::segments)].spacing(8).align_y(Alignment::Center));
+                body = body.push(row![label("bars"), choices].spacing(8).align_y(Alignment::Center));
                 body = body.push(self.window_rows(a));
                 body = body.push(note("fitted to the tempo by speed: its pitch follows the tempo. it repeats to the end."));
             }
             Mode::OneShot => {
                 let st = a.layout.semitones;
-                let value = row![
-                    step(AudioMsg::Pitch(id, -1.0), Icon::ChevronLeft),
-                    container(text(audio::pitch_text(st)).size(TEXT_SM)).width(62).center_x(62),
-                    step(AudioMsg::Pitch(id, 1.0), Icon::ChevronRight)
-                ]
-                .align_y(Alignment::Center);
+                let value = controls::stepper(audio::pitch_text(st), 56.0, Some(msg(AudioMsg::Pitch(id, -1.0))), Some(msg(AudioMsg::Pitch(id, 1.0))));
                 let mut r = row![label("pitch"), value].spacing(8).align_y(Alignment::Center);
                 if st.abs() >= 0.05 {
-                    r = r.push(button(text("reset").size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(msg(AudioMsg::PitchReset(id))));
+                    r = r.push(controls::action("reset", Some(msg(AudioMsg::PitchReset(id)))));
                 }
                 body = body.push(r);
                 body = body.push(self.time_faders(t));
                 let keep = self.keep_of(t);
-                let toggle = |label: &'static str, on: bool, m: Option<Message>| {
-                    let live = m.is_some();
-                    let b = button(text(label).size(theme::CAPTION).color(if live { theme::TEXT } else { theme::TEXT_FAINT }))
-                        .padding([3, 10])
-                        .style(theme::segment(on && live));
-                    match m {
-                        Some(m) => b.on_press(m),
-                        None => b,
-                    }
-                };
+                let color = self.audio_color(t);
+                let toggle = |label: &'static str, on: bool, m: Option<Message>| controls::toggle_in(label, on && m.is_some(), color, m);
                 let flip = Ov::Keep(if keep.is_some() { None } else { Some(Keep::Repeat) });
                 let repeat = keep.map(|k| Message::Override(id, Ov::Keep(Some(if k.repeats() { Keep::Once } else { Keep::Repeat }))));
                 let toggles = row![
@@ -234,28 +227,25 @@ impl Tangents {
         let id = a.track.0;
         let whole = a.layout.bars;
         let (from, bars) = crate::audio_tracks::window_in(a.layout.window, whole);
-        let step = |m: W, i: Icon, on: bool| {
-            let b = button(container(icon(i, 11.0, if on { theme::TEXT_DIM } else { theme::TEXT_FAINT })).center(Length::Fill)).width(22).height(22).padding(0).style(theme::icon_button(false));
-            if on { b.on_press(msg(AudioMsg::Window(id, m))) } else { b }
-        };
+        let step = |m: W, on: bool| on.then(|| msg(AudioMsg::Window(id, m)));
         let audio = a.source.and_then(|s| self.studio.engine.session().pool.get(s)).cloned();
-        let overview = crate::ui::take_overview::Overview { audio, window: (from / whole.max(1e-9), bars / whole.max(1e-9)), bars: whole, color: self.audio_color(a.track) };
+        let overview = crate::ui::take_overview::Overview {
+            audio,
+            window: (from / whole.max(1e-9), bars / whole.max(1e-9)),
+            bars: whole,
+            color: self.audio_color(a.track),
+        };
         let strip: Element<'_, Message> = canvas(overview).width(Length::Fill).height(26).into();
-        let length = row![
-            step(W::Shorter, Icon::ChevronLeft, bars > 0.5 + 1e-9),
-            container(text(audio::bars_text(bars)).size(TEXT_SM)).width(62).center_x(62),
-            step(W::Longer, Icon::ChevronRight, bars < whole - 1e-9)
-        ]
-        .align_y(Alignment::Center);
-        let place = row![
-            step(W::Earlier, Icon::ChevronLeft, from > 1e-9),
-            container(text(format!("bar {}", (from + 1.0).floor())).size(TEXT_SM)).width(62).center_x(62),
-            step(W::Later, Icon::ChevronRight, from + bars < whole - 1e-9)
-        ]
-        .align_y(Alignment::Center);
+        let length = controls::stepper(audio::bars_text(bars), 56.0, step(W::Shorter, bars > 0.5 + 1e-9), step(W::Longer, bars < whole - 1e-9));
+        let place = controls::stepper(
+            format!("bar {}", (from + 1.0).floor()),
+            56.0,
+            step(W::Earlier, from > 1e-9),
+            step(W::Later, from + bars < whole - 1e-9),
+        );
         let mut r = row![label("plays"), length, place].spacing(8).align_y(Alignment::Center);
         if a.layout.window.is_some() {
-            r = r.push(button(text("whole").size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(msg(AudioMsg::Window(id, W::Whole))));
+            r = r.push(controls::action("whole", Some(msg(AudioMsg::Window(id, W::Whole)))));
         }
         column![strip, r].spacing(6).into()
     }
@@ -306,65 +296,125 @@ impl Tangents {
     }
 }
 
-/// The recording helper's height under its track.
-const HELPER_H: f32 = 112.0;
+/// The recording helper's height: two rows, the countdown or progress bar under them.
+pub const HELPER_H: f32 = 2.0 * HELPER_ROW_H + HELPER_GAP + 2.0 * HELPER_PAD + HELPER_BAR;
+const HELPER_ROW_H: f32 = 24.0;
+const HELPER_GAP: f32 = 6.0;
+const HELPER_PAD: f32 = 6.0;
+/// The bar and the room over it.
+const HELPER_BAR: f32 = 2.0 + 5.0;
+/// The least the helper's rows need; a lane narrower than this lends the helper its tail.
+const HELPER_MIN_W: f32 = 600.0;
+
+/// The helper's left inset and width under a header `unit` wide: from the lane's left edge
+/// (the gutter's end) to its right edge, as the waveform; wider only as far as the tail allows
+/// when the lane is too short for the rows.
+pub fn helper_span(unit: f32) -> (f32, f32) {
+    let lane = (unit - crate::model::viewport::GUTTER).max(0.0);
+    (crate::model::viewport::GUTTER, lane.max(HELPER_MIN_W.min(lane + crate::model::viewport::TAIL)))
+}
 
 impl Tangents {
-    /// The recording helper under audio track `t`: input channel, mono or stereo, gain with its
-    /// meter, monitoring; bars to wait, bars to record (or until stopped); start; then the
-    /// take's countdown or progress, or a quiet note.
+    /// The helper set where the waveform lane is (see [`helper_span`]), the row as wide as a
+    /// header's.
+    fn rec_helper_placed(&self, t: TrackId, unit: f32) -> Element<'_, Message> {
+        let (left, w) = helper_span(unit);
+        let rest = (unit + crate::model::viewport::TAIL - left - w).max(0.0);
+        row![space().width(left), container(self.rec_helper(t)).width(w), space().width(rest)].into()
+    }
+
+    /// The recording helper of audio track `t`, two rows: the input (channel, mono or stereo,
+    /// the gain lying down with its meter, monitoring, the click), then the take (bars to wait,
+    /// bars to record or until stopped, start) with a quiet note or the take's words at the
+    /// end. Under them a thin bar: the count-in filling from mint to orange, then the take in
+    /// red.
     fn rec_helper(&self, t: TrackId) -> Element<'_, Message> {
         use super::record::RecMsg as R;
         let id = t.0;
         let rec = self.rec_of(t);
         let busy = self.rec.take.is_some();
         let m = |r: R| Message::Rec(r);
-        let step = |r: R, i: Icon| button(container(icon(i, 11.0, theme::TEXT_DIM)).center(Length::Fill)).width(20).height(20).padding(0).style(theme::icon_button(false)).on_press(m(r));
-        let value = |s: String| container(text(s).size(TEXT_SM)).width(54).center_x(54);
-        let toggle = |label: &'static str, on: bool, r: R| button(text(label).size(theme::CAPTION)).padding([3, 10]).style(theme::segment(on)).on_press(m(r));
+        let color = self.audio_color(t);
+        let toggle = |label: &'static str, on: bool, r: R| controls::toggle_in(label, on, color, Some(m(r)));
         let n = self.input_channels();
-        let input = row![step(R::Channel(id, false), Icon::ChevronLeft), value(super::record::inputs_text(&rec, n)), step(R::Channel(id, true), Icon::ChevronRight)].align_y(Alignment::Center);
-        let channels = row![toggle("mono", !rec.stereo, R::Stereo(id)), toggle("stereo", rec.stereo, R::Stereo(id))].spacing(2);
-        let mut gain = Fader::new(((rec.gain_db - super::record::GAIN_RANGE.0) / (super::record::GAIN_RANGE.1 - super::record::GAIN_RANGE.0)) as f32, format!("{:+.0} db", rec.gain_db));
-        (gain.origin, gain.color, gain.width, gain.height, gain.top_readout) = (0.5, self.audio_color(t), 30.0, 84.0, true);
+        let input = controls::stepper(super::record::inputs_text(&rec, n), 46.0, Some(m(R::Channel(id, false))), Some(m(R::Channel(id, true))));
+        let channels = controls::group(vec![
+            ("mono".into(), !rec.stereo, (rec.stereo).then(|| m(R::Stereo(id)))),
+            ("stereo".into(), rec.stereo, (!rec.stereo).then(|| m(R::Stereo(id)))),
+        ]);
+        let mut gain = Fader::new(
+            ((rec.gain_db - super::record::GAIN_RANGE.0) / (super::record::GAIN_RANGE.1 - super::record::GAIN_RANGE.0)) as f32,
+            format!("{:+.0} db", rec.gain_db),
+        );
+        (gain.origin, gain.color, gain.width, gain.height, gain.horizontal) = (0.5, self.audio_color(t), 112.0, HELPER_ROW_H, true);
         gain.meter = Some(self.rec.meter);
-        let gain = fader::view(gain, move |i| Message::Rec(R::Gain(id, i)));
+        let gain = row![
+            fader::view(gain, move |i| Message::Rec(R::Gain(id, i))),
+            container(text(format!("{:+.0} db", rec.gain_db)).size(theme::CAPTION).color(theme::TEXT_DIM)).width(38)
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
         let monitor = row![toggle("monitor", rec.monitor, R::Monitor(id)), toggle("click", rec.click, R::Click(id))].spacing(2);
-        let wait = row![label("wait"), step(R::Wait(id, false), Icon::ChevronLeft), value(audio::bars_text(f64::from(rec.wait))), step(R::Wait(id, true), Icon::ChevronRight)].align_y(Alignment::Center);
-        let length = match rec.bars {
-            Some(b) => row![step(R::Bars(id, false), Icon::ChevronLeft), value(audio::bars_text(f64::from(b))), step(R::Bars(id, true), Icon::ChevronRight)].align_y(Alignment::Center),
-            None => row![value("until stopped".into())].align_y(Alignment::Center),
-        };
-        let record = row![label("record"), length, toggle("until stopped", rec.bars.is_none(), R::UntilStopped(id))].spacing(6).align_y(Alignment::Center);
-        let start = button(row![icon(Icon::Record, 12.0, theme::TEXT), text(if busy { "recording" } else { "start" }).size(theme::CAPTION)].spacing(6).align_y(Alignment::Center))
-            .padding([4, 12])
-            .style(theme::pill);
+        let wait = row![
+            label("wait"),
+            controls::stepper(audio::bars_text(f64::from(rec.wait)), 46.0, Some(m(R::Wait(id, false))), Some(m(R::Wait(id, true))))
+        ]
+        .align_y(Alignment::Center);
+        // How long: a fixed length (its stepper) or until stopped, one of the two.
+        let fixed = rec.bars.is_some();
+        let how = controls::group(vec![
+            ("bars".into(), fixed, (!fixed).then(|| m(R::UntilStopped(id)))),
+            ("until stopped".into(), !fixed, fixed.then(|| m(R::UntilStopped(id)))),
+        ]);
+        let mut record = row![text("record").size(TEXT_SM).color(theme::TEXT_DIM), how].spacing(6).align_y(Alignment::Center);
+        if let Some(b) = rec.bars {
+            record = record.push(controls::stepper(audio::bars_text(f64::from(b)), 46.0, Some(m(R::Bars(id, false))), Some(m(R::Bars(id, true)))));
+        }
+        let start = button(
+            row![icon(Icon::Record, 12.0, theme::REC), text(if busy { "recording" } else { "start" }).size(theme::CAPTION)]
+                .spacing(6)
+                .align_y(Alignment::Center),
+        )
+        .padding([2, 10])
+        .style(theme::pill_primary);
         let start = if busy { start } else { start.on_press(m(R::Start(id))) };
-        let left = column![row![label("input"), input, channels, monitor].spacing(8).align_y(Alignment::Center), row![wait, record, start].spacing(14).align_y(Alignment::Center)].spacing(8);
-        let status: Element<'_, Message> = match self.take_status() {
-            Some((words, progress)) => {
-                let bar: Element<'_, Message> = match progress {
-                    Some(p) => {
-                        let lit = (p * 1000.0).round() as u16;
-                        row![
-                            container(space()).width(Length::FillPortion(lit.max(1))).height(2).style(theme::hairline(self.audio_color(t))),
-                            container(space()).width(Length::FillPortion((1000 - lit).max(1))).height(2).style(theme::hairline(theme::LINE))
-                        ]
-                        .into()
-                    }
-                    None => container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)).into(),
-                };
-                column![text(words).size(theme::CAPTION).color(theme::TEXT), bar].spacing(4).width(Length::Fill).into()
+        // The words at the end of the take's row: the take's, else the last note, else a hint.
+        let status = self.take_status();
+        let words = match &status {
+            Some((w, _)) => text(w.clone()).size(theme::CAPTION).color(theme::TEXT),
+            None => {
+                text(self.rec.note.clone().unwrap_or_else(|| "space stops a take · esc cancels".into())).size(theme::CAPTION).color(theme::TEXT_FAINT)
             }
-            None => note_owned(self.rec.note.clone().unwrap_or_else(|| "starts on a bar line after the wait; space stops a take, esc cancels it. monitoring is off: a built-in microphone hears the speakers.".into())),
         };
-        let body = row![column![left, status].spacing(10).width(Length::Fill), gain].spacing(16).align_y(Alignment::Start);
-        container(body).padding([8, 12]).height(HELPER_H).width(Length::Fill).style(theme::card).into()
+        let words = container(words.wrapping(text::Wrapping::None)).width(Length::Fill).clip(true);
+        let first = row![label("input"), input, channels, gain, monitor].spacing(8).align_y(Alignment::Center).height(HELPER_ROW_H);
+        let second = row![wait, record, start, words].spacing(12).align_y(Alignment::Center).height(HELPER_ROW_H);
+        let bar = progress_bar(status.map(|s| s.1));
+        let body = column![first, second, bar].spacing(HELPER_GAP).padding([HELPER_PAD, 10.0]).width(Length::Fill);
+        container(body).height(HELPER_H).width(Length::Fill).clip(true).style(theme::card).into()
     }
 }
 
-fn note_owned<'a>(s: String) -> Element<'a, Message> {
-    text(s).size(theme::CAPTION).color(theme::TEXT_FAINT).into()
+/// The colour and fill of the helper's bar: counting in, mint turning to orange as the take
+/// nears, filling as the wait passes; recording, red, filling over a fixed length (whole when it
+/// runs until stopped); nothing else, no bar.
+pub fn bar_look(p: Option<super::record::Progress>) -> Option<(iced::Color, f32)> {
+    use super::record::Progress;
+    match p? {
+        Progress::Waiting(t) => Some((theme::countdown(t), t)),
+        Progress::Recording(Some(t)) => Some((theme::REC, t)),
+        Progress::Recording(None) => Some((theme::REC, 1.0)),
+    }
+}
+
+fn progress_bar<'a>(p: Option<super::record::Progress>) -> Element<'a, Message> {
+    let Some((color, t)) = bar_look(p) else { return space().height(2).into() };
+    let lit = (t * 1000.0).round() as u16;
+    row![
+        container(space()).width(Length::FillPortion(lit.max(1))).height(2).style(theme::hairline(color)),
+        container(space()).width(Length::FillPortion(1000u16.saturating_sub(lit).max(1))).height(2).style(theme::hairline(theme::LINE))
+    ]
+    .into()
 }
 
 fn label<'a>(s: &'static str) -> Element<'a, Message> {
@@ -373,4 +423,31 @@ fn label<'a>(s: &'static str) -> Element<'a, Message> {
 
 fn note<'a>(s: &'static str) -> Element<'a, Message> {
     text(s).size(theme::CAPTION).color(theme::TEXT_FAINT).into()
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::{HELPER_H, bar_look, helper_span};
+    use crate::app::record::Progress;
+    use crate::model::viewport::{GUTTER, TAIL};
+    use crate::ui::theme;
+
+    #[test]
+    fn the_helper_lines_up_with_the_waveform_and_is_two_rows_tall() {
+        // A long lane: exactly the lane's span (the gutter's end to the lane's right edge).
+        assert_eq!(helper_span(GUTTER + 1200.0), (GUTTER, 1200.0));
+        // A short one lends the helper its tail, no more.
+        assert_eq!(helper_span(GUTTER + 300.0), (GUTTER, 300.0 + TAIL));
+    }
+
+    // Two rows and the bar, no third row.
+    const _: () = assert!(HELPER_H < 80.0);
+
+    #[test]
+    fn the_bar_counts_in_from_mint_to_orange_then_records_in_red() {
+        assert_eq!(bar_look(None), None);
+        assert_eq!(bar_look(Some(Progress::Waiting(0.0))), Some((theme::countdown(0.0), 0.0)));
+        assert_eq!(bar_look(Some(Progress::Recording(Some(0.25)))), Some((theme::REC, 0.25)));
+        assert_eq!(bar_look(Some(Progress::Recording(None))), Some((theme::REC, 1.0)), "until stopped: whole");
+    }
 }

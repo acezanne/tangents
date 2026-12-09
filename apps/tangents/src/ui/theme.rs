@@ -182,12 +182,29 @@ pub const RADIUS_PANEL: f32 = 16.0;
 
 /// Space around the whole window content.
 pub const OUTER: f32 = 18.0;
-/// The toolbar row's top: its tallest control (the play button) then starts `OUTER` from the
-/// window's top, as the rail does from its left. On macOS the row sits in the (transparent) title
-/// bar, beside the traffic lights.
-pub const TOOLBAR_TOP: f32 = OUTER - (TOOLBAR_H - 42.0) / 2.0;
-/// Room kept left of the toolbar for the macOS traffic lights (none elsewhere).
-pub const TRAFFIC_LIGHTS_W: f32 = if cfg!(target_os = "macos") { 62.0 } else { 0.0 };
+/// How far down the window's own controls reach: on macOS the content runs under the
+/// (transparent) title bar, whose traffic lights take its top 28 points; elsewhere the system
+/// draws its title bar above the content and nothing overlaps.
+pub const TITLEBAR_CLEAR: f32 = if cfg!(target_os = "macos") { 28.0 } else { 0.0 };
+/// The left end's controls (the project trigger, 30 high, centred in the row) keep this much
+/// room under the window's controls.
+const UNDER_TITLEBAR: f32 = 4.0;
+/// The toolbar row's top: its tallest control (the play button) starts `OUTER` from the window's
+/// top, as the rail does from its left, unless the window's own controls (macOS) need it lower:
+/// then the project trigger starts `UNDER_TITLEBAR` under them.
+pub const TOOLBAR_TOP: f32 = {
+    let plain = OUTER - (TOOLBAR_H - 42.0) / 2.0;
+    let clear = TITLEBAR_CLEAR + UNDER_TITLEBAR - (TOOLBAR_H - 30.0) / 2.0;
+    if TITLEBAR_CLEAR > 0.0 && clear > plain { clear } else { plain }
+};
+/// The project trigger's own padding left of its folder icon.
+pub const PROJECT_PAD_X: f32 = 10.0;
+/// The toolbar's left inset: the folder icon then starts at `OUTER`, the rail's left edge (the
+/// trigger's hover pill reaches `PROJECT_PAD_X` further out).
+pub const TOOLBAR_LEFT: f32 = OUTER - PROJECT_PAD_X - FOLDER_INK;
+/// Where the folder icon's ink starts inside its 16-point box (`icons`: x 3.5 on the 24 grid,
+/// less half the 1.5 stroke).
+pub const FOLDER_INK: f32 = (3.5 - 0.75) * 16.0 / 24.0;
 /// Space between the panels.
 pub const GAP: f32 = 12.0;
 /// Space inside a panel (synth pane).
@@ -264,7 +281,7 @@ fn hot(status: button::Status) -> bool {
 /// The round, quiet icon button (`.tg-ibtn`). `on`: pressed/expanded.
 pub fn icon_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| match status {
-        button::Status::Disabled => plain(None, TEXT_FAINT, None, 999.0),
+        button::Status::Disabled => plain(None, fade(TEXT_DIM, crate::ui::controls::DISABLED), None, 999.0),
         button::Status::Pressed => plain(Some(SURFACE_3), TEXT, None, 999.0),
         _ if on => plain(Some(SURFACE_2), TEXT, Some(LINE_STRONG), 999.0),
         button::Status::Hovered => plain(Some(SURFACE_2), TEXT, None, 999.0),
@@ -314,7 +331,7 @@ pub fn trigger(open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
         } else if hot(status) {
             plain(Some(SURFACE), TEXT, None, RADIUS_SM)
         } else if matches!(status, button::Status::Disabled) {
-            plain(None, TEXT_FAINT, None, RADIUS_SM)
+            plain(None, fade(TEXT, crate::ui::controls::DISABLED), None, RADIUS_SM)
         } else {
             plain(None, TEXT, None, RADIUS_SM)
         }
@@ -335,55 +352,34 @@ pub fn menu_item(selected: bool) -> impl Fn(&Theme, button::Status) -> button::S
     }
 }
 
-/// A small pill button ("editor", "delete?").
-pub fn pill(_theme: &Theme, status: button::Status) -> button::Style {
-    match status {
-        button::Status::Disabled => plain(Some(white(8)), TEXT_FAINT, Some(white(30)), 999.0),
-        button::Status::Hovered => plain(Some(SURFACE_3), TEXT, Some(LINE_STRONG), 999.0),
-        button::Status::Pressed => plain(Some(white(48)), TEXT, Some(LINE_STRONG), 999.0),
-        button::Status::Active => plain(Some(SURFACE), TEXT_DIM, Some(LINE_STRONG), 999.0),
-    }
+/// An action's pill ("editor", "delete?", "apply"): see `controls` (outlined, brighter on
+/// hover, a flash on press).
+pub fn pill(theme: &Theme, status: button::Status) -> button::Style {
+    crate::ui::controls::action_style(false)(theme, status)
 }
 
-/// A segment of a segmented control; `on` is the chosen one.
-pub fn segment(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let mut s = plain(on.then_some(SURFACE_3), if on || hot(status) { TEXT } else { TEXT_FAINT }, None, 4.0);
-        if on {
-            s.shadow = Shadow { color: fade(ACCENT, 0.5), offset: Vector::ZERO, blur_radius: 8.0 };
-        }
-        s
-    }
+/// A panel's main action: the pill in the accent outline.
+pub fn pill_primary(theme: &Theme, status: button::Status) -> button::Style {
+    crate::ui::controls::action_style(true)(theme, status)
 }
 
 /// The session record while it runs: a restrained red, the one recording colour.
 pub const REC: Color = Color::from_rgb8(0xff, 0x8a, 0x94);
 
-/// The session record's toggle: quiet, lit in [`REC`] while it captures.
-pub fn session_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        if on {
-            plain(Some(fade(REC, 0.16)), TEXT, Some(fade(REC, 0.55)), 999.0)
-        } else if hot(status) {
-            plain(Some(SURFACE_2), TEXT, None, 999.0)
-        } else {
-            plain(None, TEXT_DIM, None, 999.0)
-        }
-    }
-}
-
 /// A chord field button: a thin outline, lit in the accent when chosen (`glow`, 0 to 1, its
 /// strength: it pulses while the chord waits to come in).
 pub fn chord_cell(on: bool, glow: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
+        // An option of the chord group (see `controls`): no frame of its own, the group's frame
+        // around all of them; the chosen one lit in the accent.
         if on {
-            let mut s = plain(Some(fade(ACCENT, 0.22 * glow)), TEXT, Some(fade(ACCENT, 0.75 * glow)), RADIUS_SM);
+            let mut s = plain(Some(fade(ACCENT, 0.24 * glow)), TEXT, Some(fade(ACCENT, 0.6 * glow)), 999.0);
             s.shadow = Shadow { color: fade(ACCENT, 0.4 * glow), offset: Vector::ZERO, blur_radius: 6.0 };
             s
         } else if hot(status) {
-            plain(Some(SURFACE), TEXT, Some(LINE_STRONG), RADIUS_SM)
+            plain(Some(white(12)), TEXT, None, 999.0)
         } else {
-            plain(None, TEXT_DIM, Some(white(30)), RADIUS_SM)
+            plain(None, TEXT_DIM, None, 999.0)
         }
     }
 }
@@ -406,23 +402,55 @@ pub fn thin_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
     }
 }
 
-/// A tiny text toggle (a mixer strip's mute and solo): a letter, lit in `color` when on.
-pub fn tiny_toggle(on: bool, color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let text = if on { TEXT } else if hot(status) { TEXT_DIM } else { TEXT_FAINT };
-        button::Style {
-            background: Some(Background::Color(if on { fade(color, 0.28) } else if hot(status) { white(14) } else { Color::TRANSPARENT })),
-            text_color: text,
-            border: border(if on { fade(color, 0.7) } else { white(if hot(status) { 40 } else { 20 }) }, 1.0, 3.0),
-            shadow: if on { Shadow { color: fade(color, 0.45), offset: Vector::ZERO, blur_radius: 6.0 } } else { Shadow::default() },
-            snap: true,
-        }
-    }
+/// A take's countdown bar at `t` (0 when start is pressed, 1 as recording begins): from the
+/// recording bar's mint (the first audio colour) round the hue wheel through green, yellow-green
+/// and amber to orange, saturation held up so the middle never greys. Recording itself is
+/// [`REC`].
+pub fn countdown(t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let (h0, s0, l0) = COUNTDOWN_FROM;
+    let (h1, s1, l1) = COUNTDOWN_TO;
+    hsl(h0 + (h1 - h0) * t, s0 + (s1 - s0) * t, l0 + (l1 - l0) * t)
 }
 
-/// The track of a segmented control.
-pub fn segments(_theme: &Theme) -> container::Style {
-    container::Style { background: Some(Background::Color(rgba(0, 0, 0, 41))), border: border(LINE, 1.0, RADIUS_SM), ..container::Style::default() }
+/// The countdown's ends (hue degrees, saturation, lightness): `AUDIO[0]`'s mint, and a soft
+/// orange of the same lightness.
+pub const COUNTDOWN_FROM: (f32, f32, f32) = (167.0, 0.68, 0.72);
+pub const COUNTDOWN_TO: (f32, f32, f32) = (30.0, 0.9, 0.7);
+
+/// A colour from hue (degrees), saturation and lightness.
+pub fn hsl(h: f32, s: f32, l: f32) -> Color {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = h.rem_euclid(360.0) / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    Color::from_rgb(r + m, g + m, b + m)
+}
+
+/// The zoom sliders: a hairline rail in quiet whites (a view, not a value), a small handle.
+pub fn zoom_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
+    let hot = !matches!(status, slider::Status::Active);
+    slider::Style {
+        rail: slider::Rail {
+            backgrounds: (Background::Color(white(if hot { 110 } else { 70 })), Background::Color(LINE_STRONG)),
+            width: 2.0,
+            border: border(Color::TRANSPARENT, 0.0, 1.0),
+        },
+        handle: slider::Handle {
+            shape: slider::HandleShape::Circle { radius: if hot { 5.5 } else { 4.5 } },
+            background: Background::Color(if hot { TEXT } else { TEXT_DIM }),
+            border_width: 0.0,
+            border_color: Color::TRANSPARENT,
+        },
+    }
 }
 
 /// A floating panel (synth pane, closed pane handle).
@@ -452,20 +480,6 @@ pub fn dot<'a, M: 'a>(color: Color, d: f32) -> iced::Element<'a, M> {
             ..container::Style::default()
         })
         .into()
-}
-
-/// An instrument swatch in the rail: a dot in its colour, ringed when it is the active one.
-pub fn swatch(color: Color, on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let edge = if on { fade(color, 0.85) } else if hot(status) { fade(color, 0.45) } else { Color::TRANSPARENT };
-        button::Style {
-            background: Some(Background::Color(if on { fade(color, 0.16) } else { Color::TRANSPARENT })),
-            text_color: TEXT,
-            border: border(edge, 1.0, 999.0),
-            shadow: Shadow::default(),
-            snap: true,
-        }
-    }
 }
 
 /// A hairline (a 1 px container).
@@ -539,5 +553,49 @@ pub fn scroller(_theme: &Theme, status: scrollable::Status) -> scrollable::Style
             shadow: Shadow::default(),
             icon: TEXT,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AUDIO, COUNTDOWN_TO, countdown, hsl};
+    use iced::Color;
+
+    /// Hue (degrees), saturation and lightness of `c`.
+    fn hsl_of(c: Color) -> (f32, f32, f32) {
+        let (mx, mn) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b));
+        let (d, l) = (mx - mn, (mx + mn) / 2.0);
+        let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+        let h = if d == 0.0 {
+            0.0
+        } else if mx == c.r {
+            60.0 * ((c.g - c.b) / d).rem_euclid(6.0)
+        } else if mx == c.g {
+            60.0 * ((c.b - c.r) / d + 2.0)
+        } else {
+            60.0 * ((c.r - c.g) / d + 4.0)
+        };
+        (h, s, l)
+    }
+
+    fn near(a: Color, b: Color) -> bool {
+        (a.r - b.r).abs() < 0.02 && (a.g - b.g).abs() < 0.02 && (a.b - b.b).abs() < 0.02
+    }
+
+    #[test]
+    fn the_countdown_runs_from_the_mint_to_orange_without_greying() {
+        assert!(near(countdown(0.0), AUDIO[0]), "starts at the recording bar's mint");
+        assert!(near(countdown(1.0), hsl(COUNTDOWN_TO.0, COUNTDOWN_TO.1, COUNTDOWN_TO.2)));
+        assert_eq!(countdown(-1.0), countdown(0.0));
+        assert_eq!(countdown(2.0), countdown(1.0));
+        let mut last = f32::MAX;
+        for i in 0..=20 {
+            let (h, s, _) = hsl_of(countdown(i as f32 / 20.0));
+            assert!(h <= last + 0.5, "the hue only falls towards orange: {h} after {last}");
+            assert!(s > 0.6, "never grey: saturation {s} at step {i}");
+            last = h;
+        }
+        let (mid, _, _) = hsl_of(countdown(0.5));
+        assert!((80.0..110.0).contains(&mid), "the middle is a yellow-green: {mid}");
     }
 }

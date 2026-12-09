@@ -97,11 +97,7 @@ impl Tangents {
                 }
             }
             Message::Nudge(n) => self.nudge(n),
-            Message::Zoom(f) => {
-                let total = self.studio.total_ticks();
-                let centre = crate::model::viewport::GUTTER + self.view.block(total).grid_w / 2.0;
-                self.view.vp = self.view.vp.zoomed_at(centre, f, total, self.view.avail());
-            }
+            Message::Zoom(f) => self.set_h_zoom(self.view.vp.px_per_beat * f),
             Message::SetTool(t) => self.view.tool = t,
             Message::Toggle(p) => return self.toggle_popup(p),
             Message::Dismiss => {
@@ -491,7 +487,8 @@ impl Tangents {
             pane_w: self.view.pane_w,
             tab: crate::model::mix::Channel::parse(&self.projects.meta.tab, self.studio.active),
             ..crate::state::View::default()
-        };
+        }
+        .with_zoom(self.projects.meta.zoom);
         (self.drag, self.paint, self.knob, self.tempo_key, self.delete_armed) = (None, None, None, None, None);
         self.lane_drag = None;
         self.refresh_lane();

@@ -156,15 +156,16 @@ pub fn row_at(y: f32) -> Option<usize> {
     (k >= 0.0 && (k as usize) < ROWS.len()).then(|| ROWS.len() - 1 - k as usize)
 }
 
-/// Top of a row's band when only `rows` show (bottom to top); none if it is hidden.
-pub fn row_top_in(rows: &[usize], row: usize) -> Option<f32> {
+/// Top of a row's band when only `rows` show (bottom to top), rows `row_h` high; none if it is
+/// hidden.
+pub fn row_top_in(rows: &[usize], row: usize, row_h: f32) -> Option<f32> {
     let i = rows.iter().position(|r| *r == row)?;
-    Some((rows.len() - 1 - i) as f32 * ROW_H)
+    Some((rows.len() - 1 - i) as f32 * row_h)
 }
 
-/// The row under `y` when only `rows` show (bottom to top).
-pub fn row_at_in(rows: &[usize], y: f32) -> Option<usize> {
-    let k = (y / ROW_H).floor();
+/// The row under `y` when only `rows` show (bottom to top), rows `row_h` high.
+pub fn row_at_in(rows: &[usize], y: f32, row_h: f32) -> Option<usize> {
+    let k = (y / row_h.max(1.0)).floor();
     if k < 0.0 || k as usize >= rows.len() {
         return None;
     }
@@ -261,12 +262,13 @@ mod tests {
     fn hidden_rows_close_up() {
         use super::{row_at_in, row_top_in};
         let rows = [0, 7, 9];
-        assert_eq!((row_top_in(&rows, 9), row_top_in(&rows, 7), row_top_in(&rows, 0)), (Some(0.0), Some(ROW_H), Some(2.0 * ROW_H)));
-        assert_eq!(row_top_in(&rows, 1), None, "hidden");
-        assert_eq!(row_at_in(&rows, ROW_H * 1.5), Some(7));
-        assert_eq!(row_at_in(&rows, ROW_H * 3.5), None);
+        assert_eq!((row_top_in(&rows, 9, ROW_H), row_top_in(&rows, 7, ROW_H), row_top_in(&rows, 0, ROW_H)), (Some(0.0), Some(ROW_H), Some(2.0 * ROW_H)));
+        assert_eq!(row_top_in(&rows, 1, ROW_H), None, "hidden");
+        assert_eq!(row_at_in(&rows, ROW_H * 1.5, ROW_H), Some(7));
+        assert_eq!(row_at_in(&rows, 30.0 * 1.5, 30.0), Some(7), "taller rows");
+        assert_eq!(row_at_in(&rows, ROW_H * 3.5, ROW_H), None);
         let all: Vec<usize> = (0..ROWS.len()).collect();
-        assert_eq!(row_at_in(&all, 4.0), row_at(4.0), "every row: as before");
+        assert_eq!(row_at_in(&all, 4.0, ROW_H), row_at(4.0), "every row: as before");
     }
 
     #[test]

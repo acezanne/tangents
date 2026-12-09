@@ -57,6 +57,8 @@ pub struct Take {
     pub bar: i64,
     /// Where bars are counted from (the arrangement's start).
     pub origin: i64,
+    /// When start was pressed (the wait's countdown runs from here to `start`).
+    pub armed: i64,
     raw: PathBuf,
     rec: Rec,
     /// What it was planned against (a bar, the arrangement, the loop range): a change cancels it.
@@ -305,7 +307,7 @@ impl Tangents {
         if rec.click {
             self.set_click(true);
         }
-        self.rec.take = Some(Take { track: t, start, end, bar, origin, raw, rec, plan: self.take_plan(), stopping: None });
+        self.rec.take = Some(Take { track: t, start, end, bar, origin, armed: now, raw, rec, plan: self.take_plan(), stopping: None });
         self.rec.note = None;
         Ok(())
     }
@@ -458,14 +460,14 @@ impl Tangents {
         Ok(())
     }
 
-    /// The helper's status line: (words, the take's progress 0..1 if it has a length).
-    pub(super) fn take_status(&self) -> Option<(String, Option<f32>)> {
+    /// The helper's status: its words, and how far the take is along (see [`Progress`]).
+    pub(super) fn take_status(&self) -> Option<(String, Progress)> {
         let take = self.rec.take.as_ref()?;
         let (now, _) = self.heard_now();
         let beat = self.studio.samples_at(self.studio.ticks_per_beat()).max(1);
         let beats_per_bar = (take.bar / beat).max(1);
         if let Some((keep, _)) = take.stopping {
-            return Some((format!("keeping {keep} {}", if keep == 1 { "bar" } else { "bars" }), None));
+            return Some((format!("keeping {keep} {}", if keep == 1 { "bar" } else { "bars" }), Progress::Recording(None)));
         }
         if now < take.start {
             let left = (take.start - now + beat - 1) / beat;
@@ -475,17 +477,29 @@ impl Tangents {
                 (a, 0) => format!("recording in {a} {}", if a == 1 { "bar" } else { "bars" }),
                 (a, b) => format!("recording in {a} {} {b} {}", if a == 1 { "bar" } else { "bars" }, if b == 1 { "beat" } else { "beats" }),
             };
-            return Some((words, None));
+            let waited = ((now - take.armed) as f32 / (take.start - take.armed).max(1) as f32).clamp(0.0, 1.0);
+            return Some((words, Progress::Waiting(waited)));
         }
         let done = (now - take.start) / take.bar;
         Some(match take.end {
             Some(end) => {
                 let total = (end - take.start) / take.bar;
-                (format!("recording · bar {} of {total} · space stops", (done + 1).min(total)), Some(((now - take.start) as f32 / (end - take.start).max(1) as f32).clamp(0.0, 1.0)))
+                (
+                    format!("recording · bar {} of {total} · space stops", (done + 1).min(total)),
+                    Progress::Recording(Some(((now - take.start) as f32 / (end - take.start).max(1) as f32).clamp(0.0, 1.0))),
+                )
             }
-            None => (format!("recording · {done} {} · space stops", if done == 1 { "bar" } else { "bars" }), None),
+            None => (format!("recording · {done} {} · space stops", if done == 1 { "bar" } else { "bars" }), Progress::Recording(None)),
         })
     }
+}
+
+/// How far a take is along: counting in (0 when start was pressed, 1 as it begins), or
+/// recording (0..1 of its bars; none when it runs until stopped, or is being kept).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    Waiting(f32),
+    Recording(Option<f32>),
 }
 
 /// The rec button's message.
@@ -591,6 +605,34 @@ mod tests {
         assert!(r.app.audio_of(r.t).unwrap().source.is_none());
         let _ = r.app.update(Message::Redo);
         assert!(r.app.audio_of(r.t).unwrap().source.is_some());
+    }
+
+    /// "To the start" in each transport state: stopped (the next play starts there), playing
+    /// (it plays on from there), and not while a take records.
+    #[test]
+    fn to_the_start_stopped_playing_and_not_while_a_take_records() {
+        let mut a = crate::app::roll::tests_support::app();
+        let (start, end) = a.studio.loop_range();
+        a.player.locate(start + (end - start) / 2);
+        a.view.vp.scroll_x = 40.0;
+        let _ = a.update(Message::ToStart);
+        assert_eq!(a.player.position(), start);
+        assert!(!a.player.is_playing());
+        assert_eq!(a.view.vp.scroll_x, 0.0, "the view back at the start");
+        let _ = a.update(Message::TogglePlay);
+        assert!(a.player.is_playing());
+        a.player.locate(start + (end - start) / 2);
+        let _ = a.update(Message::ToStart);
+        assert!(a.player.is_playing(), "plays on");
+        assert_eq!(a.player.position(), start);
+        let _ = a.update(Message::TogglePlay);
+        // While a take records, it waits.
+        let mut r = rig(1);
+        r.app.record(RecMsg::Start(r.t.0));
+        assert!(r.app.rec.take.is_some() && !r.app.can_jump());
+        r.app.player.locate(r.origin + r.bar);
+        let _ = r.app.update(Message::ToStart);
+        assert_eq!(r.app.player.position(), r.origin + r.bar, "no jump");
     }
 
     #[test]

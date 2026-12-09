@@ -29,8 +29,19 @@ const SWATCH: f32 = 18.0;
 pub const HEX_ID: &str = "tangents-hex";
 
 fn reset<'a>(on: Message) -> Element<'a, Message> {
-    let b = button(container(icon(Icon::Reset, 10.0, theme::TEXT_DIM)).center(Length::Fill)).width(18).height(18).padding(0).style(theme::icon_button(false)).on_press(on);
-    iced::widget::tooltip(b, container(text("back to global").size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Left).gap(4).into()
+    let b = button(container(icon(Icon::Reset, 10.0, theme::TEXT_DIM)).center(Length::Fill))
+        .width(18)
+        .height(18)
+        .padding(0)
+        .style(theme::icon_button(false))
+        .on_press(on);
+    iced::widget::tooltip(
+        b,
+        container(text("back to global").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+        iced::widget::tooltip::Position::Left,
+    )
+    .gap(4)
+    .into()
 }
 
 /// A value: bright when the track's own, else the global one faintly.
@@ -38,10 +49,13 @@ fn value<'a>(v: String, own: bool) -> Element<'a, Message> {
     if own {
         text(v).size(TEXT_SM).color(theme::TEXT).wrapping(text::Wrapping::None).into()
     } else {
-        row![text(v).size(TEXT_SM).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None), text("· global").size(theme::CAPTION).color(theme::TEXT_FAINT)]
-            .spacing(5)
-            .align_y(Alignment::Center)
-            .into()
+        row![
+            text(v).size(TEXT_SM).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None),
+            text("· global").size(theme::CAPTION).color(theme::TEXT_FAINT)
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center)
+        .into()
     }
 }
 
@@ -57,15 +71,20 @@ impl Tangents {
         let own = self.settings_of(t);
         let any = own.overrides();
         let open = self.view.overrides_open;
-        let mut head = row![text("override global settings").size(theme::CAPTION).color(if open { theme::TEXT_DIM } else { theme::TEXT_FAINT })].spacing(7).align_y(Alignment::Center);
+        let mut head = row![text("override global settings").size(theme::CAPTION).color(if open { theme::TEXT_DIM } else { theme::TEXT_FAINT })]
+            .spacing(7)
+            .align_y(Alignment::Center);
         if any {
             head = head.push(theme::dot(theme::ACCENT, 5.0));
         }
-        let head = button(row![head, space().width(Length::Fill), icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_FAINT)].align_y(Alignment::Center))
-            .padding([4, 6])
-            .width(Length::Fill)
-            .style(theme::trigger(false))
-            .on_press(Message::ToggleOverrides);
+        let head = button(
+            row![head, space().width(Length::Fill), icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_FAINT)]
+                .align_y(Alignment::Center),
+        )
+        .padding([4, 6])
+        .width(Length::Fill)
+        .style(theme::trigger(false))
+        .on_press(Message::ToggleOverrides);
         if !open {
             return Some(head.into());
         }
@@ -75,14 +94,23 @@ impl Tangents {
         let mut rows = Column::new().spacing(0).padding(Padding { left: 6.0, right: 2.0, ..Padding::ZERO });
         if !drums {
             let root = anchored(
-                button(value(NOTE_NAMES[usize::from(e.root % 12)].to_lowercase(), own.root.is_some())).padding([3, 6]).style(theme::trigger(pop(Popup::OvRoot))).on_press(Message::Toggle(Popup::OvRoot)),
+                button(crate::ui::controls::with_caret(
+                    value(NOTE_NAMES[usize::from(e.root % 12)].to_lowercase(), own.root.is_some()),
+                    pop(Popup::OvRoot),
+                ))
+                .padding([3, 6])
+                .style(theme::trigger(pop(Popup::OvRoot)))
+                .on_press(Message::Toggle(Popup::OvRoot)),
                 pop(Popup::OvRoot).then(|| menu::roots_menu(e.root, move |r| Message::Override(id, Ov::Root(Some(r))))),
                 Align::Start,
                 Message::Dismiss,
             );
             rows = rows.push(setting_row("key", root.into(), own.root.is_some(), Message::Override(id, Ov::Root(None))));
             let mode = anchored(
-                button(value(e.mode.clone(), own.mode.is_some())).padding([3, 6]).style(theme::trigger(pop(Popup::OvMode))).on_press(Message::Toggle(Popup::OvMode)),
+                button(crate::ui::controls::with_caret(value(e.mode.clone(), own.mode.is_some()), pop(Popup::OvMode)))
+                    .padding([3, 6])
+                    .style(theme::trigger(pop(Popup::OvMode)))
+                    .on_press(Message::Toggle(Popup::OvMode)),
                 pop(Popup::OvMode).then(|| menu::modes_menu(&e.mode, &self.view.mode_filter, move |m| Message::Override(id, Ov::Mode(Some(m))))),
                 Align::Start,
                 Message::Dismiss,
@@ -90,7 +118,10 @@ impl Tangents {
             rows = rows.push(setting_row("scale", mode.into(), own.mode.is_some(), Message::Override(id, Ov::Mode(None))));
         }
         let grid = anchored(
-            button(value(e.grid.label(), own.grid.is_some())).padding([3, 6]).style(theme::trigger(pop(Popup::OvGrid))).on_press(Message::Toggle(Popup::OvGrid)),
+            button(crate::ui::controls::with_caret(value(e.grid.label(), own.grid.is_some()), pop(Popup::OvGrid)))
+                .padding([3, 6])
+                .style(theme::trigger(pop(Popup::OvGrid)))
+                .on_press(Message::Toggle(Popup::OvGrid)),
             pop(Popup::OvGrid).then(|| menu::grid_menu(e.grid, &self.view.grid_text, move |g| Message::Override(id, Ov::Grid(Some(g))))),
             Align::Start,
             Message::Dismiss,
@@ -130,7 +161,12 @@ impl Tangents {
                 }
             })
             .on_press(Message::Toggle(Popup::Colour));
-        let b = iced::widget::tooltip(b, container(text("colour").size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Bottom).gap(4);
+        let b = iced::widget::tooltip(
+            b,
+            container(text("colour").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .gap(4);
         anchored(b, open.then(|| self.colour_menu(t, color)), Align::End, Message::Dismiss).into()
     }
 
@@ -151,8 +187,22 @@ impl Tangents {
                             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
                             button::Style {
                                 background: Some(Background::Color(c)),
-                                border: Border { color: if on { theme::TEXT } else if hot { theme::fade(theme::TEXT, 0.6) } else { Color::TRANSPARENT }, width: if on { 2.0 } else { 1.0 }, radius: (SWATCH / 2.0).into() },
-                                shadow: iced::Shadow { color: theme::fade(c, if on || hot { 0.7 } else { 0.0 }), offset: iced::Vector::ZERO, blur_radius: 8.0 },
+                                border: Border {
+                                    color: if on {
+                                        theme::TEXT
+                                    } else if hot {
+                                        theme::fade(theme::TEXT, 0.6)
+                                    } else {
+                                        Color::TRANSPARENT
+                                    },
+                                    width: if on { 2.0 } else { 1.0 },
+                                    radius: (SWATCH / 2.0).into(),
+                                },
+                                shadow: iced::Shadow {
+                                    color: theme::fade(c, if on || hot { 0.7 } else { 0.0 }),
+                                    offset: iced::Vector::ZERO,
+                                    blur_radius: 8.0,
+                                },
                                 ..button::Style::default()
                             }
                         })
@@ -171,10 +221,10 @@ impl Tangents {
             .style(theme::field);
         let mut tail = row![].spacing(6).align_y(Alignment::Center);
         if super::os_color::AVAILABLE {
-            tail = tail.push(button(text("system…").size(TEXT_SM)).padding([4, 10]).style(theme::pill).on_press(Message::SystemColor(id)));
+            tail = tail.push(crate::ui::controls::action("system…", Some(Message::SystemColor(id))));
         }
         tail = tail.push(space().width(Length::Fill));
-        tail = tail.push(button(text("default").size(TEXT_SM)).padding([4, 10]).style(theme::pill).on_press(Message::SetColor(id, None)));
+        tail = tail.push(crate::ui::controls::action("default", Some(Message::SetColor(id, None))));
         let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1);
         let w = COLUMNS as f32 * (SWATCH + 6.0) - 6.0;
         menu::panel(column![caption("colour"), grid, rule, hex, tail].spacing(10).padding(6).width(w + 12.0))

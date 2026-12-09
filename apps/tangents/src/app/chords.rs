@@ -19,6 +19,7 @@
 use super::{Message, Tangents};
 use crate::model::chords::{self, Kind, Maps, Pick, Role, Rule, Timing, Voicing};
 use crate::state::Popup;
+use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
 use crate::ui::popover::{Align, anchored};
@@ -261,37 +262,50 @@ impl Tangents {
         // A quiet pulse while the chosen chord waits for its beat or bar.
         let glow = if pending { 0.45 + 0.35 * (self.chords.since.elapsed().as_secs_f32() * std::f32::consts::TAU * 1.2).sin() } else { 1.0 };
         let current = |p: &Pick| field.pick.as_ref() == Some(p);
-        let mut top = Row::new().spacing(4).align_y(Alignment::Center);
+        // One chord at a time: the basic chords in one capsule, hairlines between.
+        let mut top = Row::new().spacing(0).align_y(Alignment::Center);
         top = top.push(cell_button(text("off").size(theme::CAPTION).into(), field.pick.is_none(), 1.0, msg(ChordMsg::Pick(None))));
         for d in 0..scale.len() {
+            top = top.push(divider());
             let p = Pick { degree: d, kind: Kind::Triad, mode: field.borrow.clone() };
-            let label = row![text(scale.numeral(d)).size(theme::TEXT_SM), text(scale.note_name(d).to_lowercase()).size(9.0).color(theme::TEXT_FAINT)].spacing(3).align_y(Alignment::End);
+            let label = row![text(scale.numeral(d)).size(theme::TEXT_SM), text(scale.note_name(d).to_lowercase()).size(9.0).color(theme::TEXT_FAINT)]
+                .spacing(3)
+                .align_y(Alignment::End);
             let on = current(&p);
-            top = top.push(cell_button(label.into(), on, if on { glow } else { 1.0 }, msg(ChordMsg::Pick(Some((d, Kind::Triad)))))).width(Length::Shrink);
+            top = top
+                .push(cell_button(label.into(), on, if on { glow } else { 1.0 }, msg(ChordMsg::Pick(Some((d, Kind::Triad))))))
+                .width(Length::Shrink);
         }
+        let mut top = Row::new().spacing(4).align_y(Alignment::Center).push(container(top).padding(1).style(controls::capsule));
         // What plays now (on the active instrument), quietly.
         let (root, mode) = self.key_of_active();
         let chosen = field.pick.as_ref().and_then(|p| chords::realise(p, root, &mode, field.voicing));
         if let Some((s, c)) = &chosen {
             let tones: Vec<String> = c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect();
             let name = c.name.clone().unwrap_or_else(|| s.numeral(c.degree));
-            top = top.push(space().width(10)).push(text(name).size(theme::TEXT_SM).color(theme::TEXT_DIM)).push(text(tones.join(" ")).size(theme::CAPTION).color(theme::TEXT_FAINT));
+            top = top
+                .push(space().width(10))
+                .push(text(name).size(theme::TEXT_SM).color(theme::TEXT_DIM))
+                .push(text(tones.join(" ")).size(theme::CAPTION).color(theme::TEXT_FAINT));
             if pending {
                 top = top.push(text(format!("next {}", timing_word(field.timing))).size(theme::CAPTION).color(theme::TEXT_FAINT));
             }
         }
-        let chevron = button(container(icon(if self.chords.open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_FAINT)).center(Length::Fill))
-            .width(20)
-            .height(20)
-            .padding(0)
-            .style(theme::icon_button(self.chords.open))
-            .on_press(msg(ChordMsg::Open));
+        let chevron = button(
+            container(icon(if self.chords.open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_FAINT)).center(Length::Fill),
+        )
+        .width(20)
+        .height(20)
+        .padding(0)
+        .style(theme::icon_button(self.chords.open))
+        .on_press(msg(ChordMsg::Open));
         let top = row![top, space().width(Length::Fill), chevron].align_y(Alignment::Center).height(ROW_H);
         if !self.chords.open {
             return top.into();
         }
-        // The matrix: a row per kind, a column per degree.
-        let mut grid = Column::new().spacing(0);
+        // The matrix: a row per kind, a column per degree; the same one choice, so its cells
+        // share one frame.
+        let mut grid = Column::new().spacing(0).padding([2, 4]);
         for r in scale.matrix(field.voicing) {
             let mut line = Row::new().spacing(4).align_y(Alignment::Center).height(CELL_H);
             line = line.push(container(caption(r.label.clone())).width(LABEL_W));
@@ -302,16 +316,22 @@ impl Tangents {
                 };
                 let p = Pick { degree: d, kind: r.kind, mode: field.borrow.clone() };
                 let on = current(&p);
-                let words = c.name.clone().unwrap_or_else(|| c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>().join(" "));
+                let words = c.name.clone().unwrap_or_else(|| {
+                    c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>().join(" ")
+                });
                 let label = text(words).size(theme::CAPTION).wrapping(text::Wrapping::None);
                 line = line.push(cell_button(label.into(), on, if on { glow } else { 1.0 }, msg(ChordMsg::Pick(Some((d, r.kind))))).width(CELL_W));
             }
             grid = grid.push(line);
         }
-        // The options.
-        let seg = |label: String, on: bool, m: ChordMsg| button(text(label).size(theme::CAPTION)).padding([2, 7]).style(theme::segment(on)).on_press(msg(m));
+        let grid = container(grid).style(|_| container::Style {
+            border: iced::Border { color: theme::LINE_STRONG, width: 1.0, radius: 10.0.into() },
+            ..container::Style::default()
+        });
+        // The options: groups of one of a few, a toggle, the borrowed mode's chooser.
+        let opt = |label: String, on: bool, m: ChordMsg| (label, on, Some(msg(m)));
         let tones = chosen.as_ref().map_or(3, |(_, c)| c.tones.len()).max(1);
-        let mut inversion = Row::new().spacing(1).align_y(Alignment::Center);
+        let mut inversion = Vec::new();
         for i in 0..tones {
             let word = match i {
                 0 => "root".to_string(),
@@ -320,41 +340,66 @@ impl Tangents {
                 3 => "3rd".into(),
                 n => format!("{n}th"),
             };
-            inversion = inversion.push(seg(word, field.inversion % tones == i, ChordMsg::Inversion(i)));
+            inversion.push(opt(word, field.inversion % tones == i, ChordMsg::Inversion(i)));
         }
+        let inversion = controls::group_padded(inversion, [1.0, 7.0]);
         let borrowing = self.view.popup == Some(Popup::ChordMode);
         let borrow_label = field.borrow.clone().unwrap_or_else(|| "own scale".into());
         let borrow = anchored(
-            button(text(borrow_label).size(theme::CAPTION).color(if field.borrow.is_some() { theme::TEXT } else { theme::TEXT_DIM })).padding([2, 7]).style(theme::trigger(borrowing)).on_press(Message::Toggle(Popup::ChordMode)),
-            borrowing.then(|| menu::modes_menu(field.borrow.as_deref().unwrap_or(&mode), &self.view.mode_filter, |m| Message::Chords(ChordMsg::Borrow(Some(m))))),
+            button(controls::with_caret(
+                text(borrow_label).size(theme::CAPTION).color(if field.borrow.is_some() { theme::TEXT } else { theme::TEXT_DIM }),
+                borrowing,
+            ))
+            .padding([2, 7])
+            .style(theme::trigger(borrowing))
+            .on_press(Message::Toggle(Popup::ChordMode)),
+            borrowing.then(|| {
+                menu::modes_menu(field.borrow.as_deref().unwrap_or(&mode), &self.view.mode_filter, |m| Message::Chords(ChordMsg::Borrow(Some(m))))
+            }),
             Align::Start,
             Message::Dismiss,
         );
         let mut borrow_row = row![caption("mode"), borrow].spacing(6).align_y(Alignment::Center);
         if field.borrow.is_some() {
-            borrow_row = borrow_row.push(seg("own".into(), false, ChordMsg::Borrow(None)));
+            borrow_row = borrow_row.push(controls::action("own", Some(msg(ChordMsg::Borrow(None)))));
         }
-        let voicing = row![seg("shell".into(), field.voicing == Voicing::Shell, ChordMsg::Voicing(Voicing::Shell)), seg("full".into(), field.voicing == Voicing::Full, ChordMsg::Voicing(Voicing::Full))].spacing(1);
-        let line1 = row![caption("inversion"), inversion, space().width(14), borrow_row, space().width(14), caption("voicing"), voicing].spacing(6).align_y(Alignment::Center).height(OPTION_H);
-        let rule = row![
-            seg("snap".into(), field.rule == Rule::Snap, ChordMsg::Rule(Rule::Snap)),
-            seg("shift".into(), field.rule == Rule::Shift, ChordMsg::Rule(Rule::Shift)),
-            seg("shift + snap strong".into(), field.rule == Rule::ShiftSnap, ChordMsg::Rule(Rule::ShiftSnap)),
-        ]
-        .spacing(1);
-        let timing = row![
-            seg("now".into(), field.timing == Timing::Now, ChordMsg::Timing(Timing::Now)),
-            seg("next beat".into(), field.timing == Timing::Beat, ChordMsg::Timing(Timing::Beat)),
-            seg("next bar".into(), field.timing == Timing::Bar, ChordMsg::Timing(Timing::Bar)),
-        ]
-        .spacing(1);
-        let mut line2 = row![caption("rule"), rule, space().width(14), seg("pin lowest to root".into(), field.pin_lowest, ChordMsg::PinLowest), space().width(14), caption("timing"), timing]
+        let voicing = controls::group_padded(
+            vec![
+                opt("shell".into(), field.voicing == Voicing::Shell, ChordMsg::Voicing(Voicing::Shell)),
+                opt("full".into(), field.voicing == Voicing::Full, ChordMsg::Voicing(Voicing::Full)),
+            ],
+            [1.0, 7.0],
+        );
+        let line1 = row![caption("inversion"), inversion, space().width(14), borrow_row, space().width(14), caption("voicing"), voicing]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .height(OPTION_H);
+        let rule = controls::group_padded(
+            vec![
+                opt("snap".into(), field.rule == Rule::Snap, ChordMsg::Rule(Rule::Snap)),
+                opt("shift".into(), field.rule == Rule::Shift, ChordMsg::Rule(Rule::Shift)),
+                opt("shift + snap strong".into(), field.rule == Rule::ShiftSnap, ChordMsg::Rule(Rule::ShiftSnap)),
+            ],
+            [1.0, 7.0],
+        );
+        let timing = controls::group_padded(
+            vec![
+                opt("now".into(), field.timing == Timing::Now, ChordMsg::Timing(Timing::Now)),
+                opt("next beat".into(), field.timing == Timing::Beat, ChordMsg::Timing(Timing::Beat)),
+                opt("next bar".into(), field.timing == Timing::Bar, ChordMsg::Timing(Timing::Bar)),
+            ],
+            [1.0, 7.0],
+        );
+        let pin = controls::toggle("pin lowest to root", field.pin_lowest, Some(msg(ChordMsg::PinLowest)));
+        let mut line2 = row![caption("rule"), rule, space().width(14), pin, space().width(14), caption("timing"), timing]
             .spacing(6)
             .align_y(Alignment::Center)
             .height(OPTION_H);
         // A chord holding every scale note leaves snapping nothing to do.
         if field.rule != Rule::Shift && chosen.as_ref().is_some_and(|(s, c)| s.covered_by(c)) {
-            line2 = line2.push(space().width(10)).push(text("every scale note is a chord tone: snap changes nothing").size(theme::CAPTION).color(theme::TEXT_FAINT));
+            line2 = line2
+                .push(space().width(10))
+                .push(text("every scale note is a chord tone: snap changes nothing").size(theme::CAPTION).color(theme::TEXT_FAINT));
         }
         column![top, grid, line1, line2].spacing(0).padding(Padding { bottom: 8.0, ..Padding::ZERO }).into()
     }
@@ -363,10 +408,13 @@ impl Tangents {
     pub(super) fn chord_role_row(&self, t: TrackId) -> Element<'_, Message> {
         let own = self.settings_of(t).chord_role.unwrap_or_default();
         let id = t.0;
-        let seg = |label: &'static str, r: Role| button(text(label).size(theme::CAPTION)).padding([3, 8]).style(theme::segment(own == r)).on_press(Message::Chords(ChordMsg::Role(id, r)));
-        let mut r = row![seg("follow", Role::Follow), seg("root only", Role::Root), seg("ignore", Role::Ignore)].spacing(1).align_y(Alignment::Center);
+        let opt = |label: &'static str, r: Role| (label.to_string(), own == r, Some(Message::Chords(ChordMsg::Role(id, r))));
+        let mut r = row![controls::group(vec![opt("follow", Role::Follow), opt("root only", Role::Root), opt("ignore", Role::Ignore)])]
+            .align_y(Alignment::Center);
         if own == Role::Follow && self.chord_lowest() == Some(t) {
-            r = r.push(space().width(8)).push(text("lowest: plays the root").size(theme::CAPTION).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None));
+            r = r
+                .push(space().width(8))
+                .push(text("lowest: plays the root").size(theme::CAPTION).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None));
         }
         r.into()
     }
@@ -383,7 +431,12 @@ fn timing_word(t: Timing) -> &'static str {
     }
 }
 
-/// A small outline button, lit in the accent when chosen (`glow` its strength: the pulse).
+/// A hairline between a group's options.
+fn divider<'a>() -> Element<'a, Message> {
+    container(space()).width(1).height(10).style(theme::hairline(theme::LINE_STRONG)).into()
+}
+
+/// An option of the chord group, lit in the accent when chosen (`glow` its strength: the pulse).
 fn cell_button<'a>(label: Element<'a, Message>, on: bool, glow: f32, press: Message) -> iced::widget::Button<'a, Message> {
     button(container(label).center_x(Length::Fill)).padding([2, 7]).height(CELL_H - 4.0).style(theme::chord_cell(on, glow)).on_press(press)
 }

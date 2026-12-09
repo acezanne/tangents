@@ -8,6 +8,7 @@
 use crate::app::{Message, Part};
 use crate::model::drums::HEADER_H;
 use crate::state::Popup;
+use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
 use crate::ui::popover::{Align, anchored};
@@ -49,17 +50,11 @@ impl<'a> Header<'a> {
         .style(theme::trigger(false))
         .on_press(Message::ToggleDrums);
         let open = self.popup == Some(Popup::DrumInstrument);
-        let trigger = button(
-            row![
-                text(self.instrument.clone()).size(TEXT_SM).color(theme::TEXT_DIM).wrapping(text::Wrapping::None),
-                icon(Icon::ChevronDown, 11.0, theme::TEXT_FAINT)
-            ]
-            .spacing(5)
-            .align_y(Alignment::Center),
-        )
-        .padding([3, 8])
-        .style(theme::trigger(open))
-        .on_press(Message::Toggle(Popup::DrumInstrument));
+        let trigger =
+            button(controls::with_caret(text(self.instrument.clone()).size(TEXT_SM).color(theme::TEXT_DIM).wrapping(text::Wrapping::None), open))
+                .padding([3, 8])
+                .style(theme::trigger(open))
+                .on_press(Message::Toggle(Popup::DrumInstrument));
         let pick = anchored(trigger, self.choices.take(), Align::Start, Message::Dismiss);
         let mut r = row![chevron, pick].spacing(6).align_y(Alignment::Center);
         if self.has_editor {
@@ -71,13 +66,8 @@ impl<'a> Header<'a> {
             );
         }
         if let Some((labels, current)) = self.kit.take() {
-            let mut seg = iced::widget::Row::new().spacing(2).padding(2);
-            for (i, l) in labels.into_iter().enumerate() {
-                seg = seg.push(
-                    button(text(l).size(theme::CAPTION)).padding([2, 8]).style(theme::segment(i == current)).on_press(Message::DrumKit(i as f32)),
-                );
-            }
-            r = r.push(row![caption("kit"), container(seg).style(theme::segments)].spacing(6).align_y(Alignment::Center));
+            let seg = controls::group(labels.into_iter().enumerate().map(|(i, l)| (l, i == current, Some(Message::DrumKit(i as f32)))).collect());
+            r = r.push(row![caption("kit"), seg].spacing(6).align_y(Alignment::Center));
         }
         r = r.push(space().width(Length::Fill));
         if self.missing && !self.collapsed {
@@ -88,7 +78,13 @@ impl<'a> Header<'a> {
             );
         }
         let tip = |e: Element<'a, Message>, s: &'static str| -> Element<'a, Message> {
-            iced::widget::tooltip(e, container(text(s).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Top).gap(4).into()
+            iced::widget::tooltip(
+                e,
+                container(text(s).size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                iced::widget::tooltip::Position::Top,
+            )
+            .gap(4)
+            .into()
         };
         r = r.push(tip(
             menu::icon_button(Icon::Rows, 14.0, Some(Message::ToggleHideUnused), self.hide_unused),
@@ -101,7 +97,10 @@ impl<'a> Header<'a> {
             self.muted,
         ));
         if self.removable {
-            r = r.push(tip(menu::icon_button(Icon::Trash, 13.0, Some(Message::RemoveDrumTrack), false), "remove this drum track (undo brings it back)"));
+            r = r.push(tip(
+                menu::icon_button(Icon::Trash, 13.0, Some(Message::RemoveDrumTrack), false),
+                "remove this drum track (undo brings it back)",
+            ));
         }
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
         iced::widget::column![line, container(r).padding([0, 8]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()

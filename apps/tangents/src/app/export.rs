@@ -14,10 +14,9 @@
 
 use super::{Message, Tangents};
 use crate::state::Popup;
-use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
 use crate::ui::theme;
-use iced::widget::{button, column, container, row, space, text};
+use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Element, Length, Task};
 use soundcraft_playback::session_rec::{Captured, SessionCapture, SessionTap, copy_frames};
 use std::path::{Path, PathBuf};
@@ -98,14 +97,18 @@ fn clock(secs: f64) -> String {
 
 /// A file name for a session recorded now (UTC: the app reads no time zone).
 fn session_name() -> String {
-    let at = chrono::DateTime::from_timestamp(crate::model::project::now(), 0).map_or_else(String::new, |d| d.format("%Y-%m-%d %H.%M.%S").to_string());
+    let at =
+        chrono::DateTime::from_timestamp(crate::model::project::now(), 0).map_or_else(String::new, |d| d.format("%Y-%m-%d %H.%M.%S").to_string());
     format!("session {at}.wav")
 }
 
 /// `dir/name`, or `dir/name 2`, `… 3` while one is there already.
 fn unique(dir: &Path, name: &str) -> PathBuf {
     let stem = name.trim_end_matches(".wav");
-    (1..1000).map(|i| dir.join(if i == 1 { name.to_string() } else { format!("{stem} {i}.wav") })).find(|p| !p.exists()).unwrap_or_else(|| dir.join(name))
+    (1..1000)
+        .map(|i| dir.join(if i == 1 { name.to_string() } else { format!("{stem} {i}.wav") }))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(name))
 }
 
 /// `src` moved to `dst` (copied and removed when a rename cannot cross volumes).
@@ -196,7 +199,8 @@ impl Tangents {
         std::thread::Builder::new()
             .name("export".into())
             .spawn(move || {
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_job(job, &p, &c))).unwrap_or_else(|_| Err("the export failed unexpectedly".into()));
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_job(job, &p, &c)))
+                    .unwrap_or_else(|_| Err("the export failed unexpectedly".into()));
                 *d.lock().unwrap_or_else(PoisonError::into_inner) = Some(r);
             })
             .map_err(|e| e.to_string())?;
@@ -237,7 +241,11 @@ impl Tangents {
         let r = self.finish_session(cap);
         match r {
             Ok(done) => {
-                let lost = if done.dropped > 0 { format!(" ({} ms lost to a busy disk)", done.dropped * 1000 / u64::from(done.rate.max(1))) } else { String::new() };
+                let lost = if done.dropped > 0 {
+                    format!(" ({} ms lost to a busy disk)", done.dropped * 1000 / u64::from(done.rate.max(1)))
+                } else {
+                    String::new()
+                };
                 if let Some(why) = why {
                     self.status = Some((format!("{why}: session record ended{lost}"), std::time::Instant::now()));
                 } else if !lost.is_empty() {
@@ -290,7 +298,10 @@ impl Tangents {
                 self.status = Some((format!("saved {name}"), std::time::Instant::now()));
             }
             None => {
-                self.status = Some((format!("session kept in {}", done.path.parent().map_or_else(String::new, |p| p.display().to_string())), std::time::Instant::now()));
+                self.status = Some((
+                    format!("session kept in {}", done.path.parent().map_or_else(String::new, |p| p.display().to_string())),
+                    std::time::Instant::now(),
+                ));
             }
         }
         Ok(())
@@ -340,30 +351,42 @@ impl Tangents {
         self.export.capture.as_ref().map(|c| clock(c.seconds()))
     }
 
+    /// The session record button's glow while it captures: 0 to 1, breathing every 1.6 s.
+    pub(super) fn session_pulse(&self) -> f32 {
+        self.export.capture.as_ref().map_or(0.0, |c| (0.5 + 0.5 * (c.seconds() * std::f64::consts::TAU / 1.6).sin()) as f32)
+    }
+
     /// The export popup.
     pub(super) fn export_panel(&self) -> Element<'_, Message> {
         let msg = Message::Export;
-        let step = |d: i32, i: Icon| button(container(icon(i, 10.0, theme::TEXT_DIM)).center(Length::Fill)).width(18).height(18).padding(0).style(theme::icon_button(false)).on_press(msg(ExportMsg::Repeats(d)));
-        let repeats = row![caption("repeats"), space().width(Length::Fill), step(-1, Icon::ChevronLeft), container(text(self.export.repeats.to_string()).size(theme::TEXT_SM)).width(28).center_x(28), step(1, Icon::ChevronRight)]
-            .spacing(6)
-            .align_y(Alignment::Center);
+        let repeats = row![
+            caption("repeats"),
+            space().width(Length::Fill),
+            crate::ui::controls::stepper(self.export.repeats.to_string(), 28.0, Some(msg(ExportMsg::Repeats(-1))), Some(msg(ExportMsg::Repeats(1))))
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
         let length = text(self.export_length()).size(theme::CAPTION).color(theme::TEXT_FAINT);
         let action: Element<'_, Message> = match &self.export.job {
             Some(j) => row![
                 text(format!("rendering {}%", j.progress.load(Ordering::Relaxed) / 10)).size(theme::CAPTION).color(theme::TEXT_DIM),
                 space().width(Length::Fill),
-                button(text("cancel").size(theme::TEXT_SM)).padding([4, 10]).style(theme::pill).on_press(msg(ExportMsg::Cancel)),
+                crate::ui::controls::action("cancel", Some(msg(ExportMsg::Cancel))),
             ]
             .align_y(Alignment::Center)
             .into(),
-            None => row![space().width(Length::Fill), button(text("export…").size(theme::TEXT_SM)).padding([4, 12]).style(theme::pill).on_press(msg(ExportMsg::Export))].into(),
+            None => row![space().width(Length::Fill), crate::ui::controls::primary("export…", Some(msg(ExportMsg::Export)))].into(),
         };
         let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1);
-        let trim = button(text("trim silence at start and end").size(theme::CAPTION)).padding([3, 8]).style(theme::segment(self.session_trim)).on_press(msg(ExportMsg::Trim));
+        let trim = crate::ui::controls::toggle("trim silence at start and end", self.session_trim, Some(msg(ExportMsg::Trim)));
         let mut session = column![caption("session record"), trim].spacing(6);
         if let Some(c) = &self.export.capture {
             let lost = c.dropped();
-            let line = if lost > 0 { format!("recording {} · {} frames lost", clock(c.seconds()), lost) } else { format!("recording {}", clock(c.seconds())) };
+            let line = if lost > 0 {
+                format!("recording {} · {} frames lost", clock(c.seconds()), lost)
+            } else {
+                format!("recording {}", clock(c.seconds()))
+            };
             session = session.push(text(line).size(theme::CAPTION).color(theme::REC));
         }
         menu::panel(column![caption("export"), repeats, length, action, rule, session].spacing(10).padding(6).width(240))

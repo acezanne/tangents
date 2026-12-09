@@ -76,7 +76,7 @@ impl Tangents {
             RollInput::RemoveBar => self.add_bars(-1),
             RollInput::Resized(size) => {
                 self.view.roll_size = size;
-                self.view.canvas_row_h = crate::model::canvas::row_h_for(size.height, self.scale_map().len());
+                self.view.canvas_row_h = self.canvas_row_h_now();
                 self.fit_if_needed();
                 if self.view.needs_centre && size.height > RULER_H {
                     let all: Vec<NoteKey> = self.notes.iter().chain(&self.ghosts).copied().collect();
@@ -120,6 +120,7 @@ impl Tangents {
         if zoom {
             let factor = (1.0 - dy * 0.0025).clamp(0.5, 2.0);
             self.view.vp = self.view.vp.zoomed_at(at.x, factor, total, w);
+            self.projects.set_zoom(crate::model::project::Zoom { h: self.view.vp.px_per_beat, v: self.view.v_zoom });
             return;
         }
         let (h, v) = if dx.abs() > dy.abs() { (dx, 0.0) } else { (0.0, dy) };

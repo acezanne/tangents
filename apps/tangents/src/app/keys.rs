@@ -1,7 +1,7 @@
 //! Keyboard shortcuts. Only key presses no widget took reach here (a focused text field keeps its
 //! typing). Letters are matched by their Latin key, so cmd z works on other layouts too.
 //!
-//! space play/pause · a the add menu (instrument, drums, audio) · cmd z undo · shift cmd z / ctrl y redo · d draw · v select · cmd a select
+//! space play/pause · home or cmd ← the playhead to the start · a the add menu (instrument, drums, audio) · cmd z undo · shift cmd z / ctrl y redo · d draw · v select · cmd a select
 //! all · delete/backspace delete · escape close/clear · ←/→ move by a grid step (shift: a beat) ·
 //! ↑/↓ a semitone (shift: an octave) · cmd +/− zoom · 1…9, 0 mute or unmute drum rows 1…10
 //! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt) · shift
@@ -40,8 +40,10 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         let (steps, beats, semitones) = if shift { (0, steps, semitones * 12) } else { (steps, 0, semitones) };
         Some(Message::Nudge(Nudge { steps, beats, semitones }))
     };
+    if let Some(m) = transport(key, cmd, shift, *repeat) {
+        return Some(m);
+    }
     match key.as_ref() {
-        Key::Named(Named::Space) if !cmd && !*repeat => Some(Message::TogglePlay),
         Key::Named(Named::Escape) => Some(Message::Escape),
         Key::Named(Named::Tab) if !cmd && !modifiers.control() && !modifiers.alt() && !*repeat => Some(Message::ToggleEditor),
         Key::Named(Named::Enter) if !*repeat => Some(Message::Enter),
@@ -86,6 +88,17 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
             }
             CANVAS_TOOLS.iter().find(|t| t.2 == c && t.0 != CanvasTool::Select).map(|t| Message::SetCanvasTool(t.0))
         }
+        _ => None,
+    }
+}
+
+/// Play and pause (space), and the playhead to the start (home, or cmd ←).
+fn transport(key: &Key, cmd: bool, shift: bool, repeat: bool) -> Option<Message> {
+    match key.as_ref() {
+        _ if repeat => None,
+        Key::Named(Named::Space) if !cmd => Some(Message::TogglePlay),
+        Key::Named(Named::Home) => Some(Message::ToStart),
+        Key::Named(Named::ArrowLeft) if cmd && !shift => Some(Message::ToStart),
         _ => None,
     }
 }
@@ -171,6 +184,9 @@ mod tests {
         assert!(matches!(named(key::Named::Tab, Code::Tab, Modifiers::empty()), Some(Message::ToggleEditor)));
         assert!(matches!(named(key::Named::Enter, Code::Enter, Modifiers::empty()), Some(Message::Enter)));
         assert!(matches!(ch("d", Code::KeyD, Modifiers::COMMAND), Some(Message::Duplicate)));
+        assert!(matches!(shortcut(&press(Key::Named(key::Named::Home), Code::Home, Modifiers::empty())), Some(Message::ToStart)));
+        assert!(matches!(shortcut(&press(Key::Named(key::Named::ArrowLeft), Code::ArrowLeft, Modifiers::COMMAND)), Some(Message::ToStart)));
+        assert!(matches!(shortcut(&press(Key::Named(key::Named::ArrowLeft), Code::ArrowLeft, Modifiers::empty())), Some(Message::Nudge(_))));
         assert!(matches!(ch("h", Code::KeyH, Modifiers::SHIFT), Some(Message::Mirror(crate::state::Axis::Time))));
         assert!(matches!(ch("v", Code::KeyV, Modifiers::SHIFT), Some(Message::Mirror(crate::state::Axis::Pitch))));
         assert!(matches!(ch("v", Code::KeyV, Modifiers::empty()), Some(Message::SetTool(Tool::Select))));

@@ -1,29 +1,36 @@
-//! The toolbar, its controls floating straight on the background: the project (list, new) on the
-//! left, undo / play / redo in the middle, the musical settings (root, mode, tempo, grid,
-//! shuffle) and the window controls (fullscreen, settings) on the right. Every control opens its
-//! popover in place. There is no metre: a bar is a cycle of four beats, and the grid alone says
-//! how it is divided.
+//! The toolbar, across the window's top, its controls floating straight on the background. On
+//! the left, from the rail's left edge: the project (its list, a new one), export, then undo and
+//! redo. In the middle, the play button on the window's centre line whatever is beside it: the
+//! add "+" and the session record left of it, "to the start" right of it. On the right the
+//! musical settings (key, scale; tempo, grid, shuffle) and the window's (fullscreen,
+//! settings). Every control opens its popover in place. Narrower windows drop the right end's
+//! extras first (see [`fit`]). There is no metre: a bar is a cycle of four beats, and the grid
+//! alone says how it is divided.
 
 use crate::app::Message;
 use crate::model::grid::Grid;
 use crate::model::scales::NOTE_NAMES;
 use crate::state::Popup;
+use crate::ui::drag_value::drag_value;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, TEXT_SM};
-use crate::ui::drag_value::drag_value;
-use iced::widget::{Row, button, container, mouse_area, row, slider, space, text, text_input};
-use iced::{Alignment, Element, Length, mouse};
+use iced::widget::{Row, button, container, mouse_area, row, slider, space, stack, text, text_input};
+use iced::{Alignment, Element, Length, Padding, mouse};
 
 /// Id of the tempo field.
 pub const TEMPO_ID: &str = "tangents-tempo";
 
 pub struct Toolbar<'a> {
+    /// The window's width (the toolbar spans it).
+    pub width: f32,
     pub popup: Option<Popup>,
     pub playing: bool,
     pub can_undo: bool,
     pub can_redo: bool,
+    /// Whether "to start" may jump now (not while a take records).
+    pub can_jump: bool,
     pub name: &'a str,
     pub root: u8,
     pub mode: &'a str,
@@ -35,17 +42,116 @@ pub struct Toolbar<'a> {
     /// The shuffle, 0 to 1.
     pub swing: f32,
     pub fullscreen: bool,
-    /// The projects and settings panels (built by the app).
+    /// The projects, settings, export and add panels (built by the app, while open).
     pub projects: Option<Element<'a, Message>>,
     pub settings: Option<Element<'a, Message>>,
-    /// The export popup (built by the app, while open), and the session record's elapsed time
-    /// while it captures.
     pub export: Option<Element<'a, Message>>,
-    pub session: Option<String>,
+    pub add: Option<Element<'a, Message>>,
+    /// While the session record captures: its elapsed time, and its pulse (0 to 1).
+    pub session: Option<(String, f32)>,
+}
+
+/// What the toolbar shows at a width (see [`fit`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+    /// The captions "key", "grid" and "bpm".
+    pub captions: bool,
+    /// The shuffle's slider, and its caption (without either, its percentage stays: scroll on it).
+    pub shuffle_slider: bool,
+    pub shuffle_caption: bool,
+    pub fullscreen: bool,
+    /// The most the mode's name and the project's name may take.
+    pub mode_w: f32,
+    pub name_w: f32,
+}
+
+/// Rough text widths (light 13 pt and 10.5 pt captions, a little generous).
+const CH_MD: f32 = 7.2;
+const CH_CAP: f32 = 6.0;
+const MODE_MAX_W: f32 = 96.0;
+const MODE_MIN_W: f32 = 56.0;
+/// A chooser's caret and the gap before it (see `controls`).
+const CARET_W: f32 = 9.0 + 6.0;
+/// The least window width (`app::run`'s `min_size`).
+pub const MIN_WINDOW_W: f32 = 960.0;
+const NAME_MIN_W: f32 = 40.0;
+/// Between the side groups and the centre cluster, at the least.
+const MIN_GAP: f32 = 16.0;
+/// The centre cluster: the play button, and the gaps and buttons beside it.
+const PLAY_D: f32 = 42.0;
+const CENTRE_GAP: f32 = 12.0;
+const ROUND_D: f32 = 32.0;
+const ADD_D: f32 = 24.0;
+/// The right end's distance from the window's edge.
+pub const TOOLBAR_RIGHT: f32 = theme::OUTER + theme::TOOLBAR_PAD;
+/// The room before undo (after export).
+const UNDO_GAP: f32 = 12.0;
+
+fn text_w(s: &str, ch: f32) -> f32 {
+    s.chars().count() as f32 * ch
+}
+
+/// The left group's width without the project's name.
+fn left_fixed() -> f32 {
+    let item = theme::ITEM_GAP / 2.0;
+    // Trigger (padding, folder, gap, caret, padding), new project, export, the gap, undo, redo.
+    theme::PROJECT_PAD_X + 16.0 + 8.0 + CARET_W + 10.0 + item + 30.0 + item + 30.0 + UNDO_GAP + ROUND_D + item + ROUND_D
+}
+
+/// The centre cluster's reach left and right of the window's centre.
+pub fn centre_reach(recording: bool) -> (f32, f32) {
+    let elapsed = if recording { 8.0 + 5.0 * CH_MD } else { 0.0 };
+    (PLAY_D / 2.0 + CENTRE_GAP + ROUND_D + 8.0 + ADD_D + elapsed, PLAY_D / 2.0 + CENTRE_GAP + ROUND_D)
+}
+
+/// The right group's width with `f`'s choices, the key `key` and the grid `grid`.
+fn right_w(f: &Fit, key: &str, mode: &str, grid: &str) -> f32 {
+    let item = theme::ITEM_GAP / 2.0;
+    let cap = |c: &str| if f.captions { text_w(c, CH_CAP) + 6.0 } else { 0.0 };
+    let key = 16.0 + text_w(key, CH_MD) + cap("key") + CARET_W;
+    let mode = 16.0 + text_w(mode, CH_MD).min(f.mode_w) + CARET_W;
+    let tempo = 54.0 + cap("bpm");
+    let grid = 16.0 + text_w(grid, CH_MD) + cap("grid") + CARET_W;
+    let shuffle = 32.0 + if f.shuffle_caption { text_w("shuffle", CH_CAP) + 8.0 } else { 0.0 } + if f.shuffle_slider { 64.0 + 8.0 } else { 0.0 };
+    let window = 31.0 + if f.fullscreen { 30.0 + item } else { 0.0 };
+    let sep = 1.0 + 2.0 * (theme::GROUP_GAP / 2.0 + 2.0);
+    key + item + mode + sep + tempo + item + grid + item + shuffle + sep + window
+}
+
+/// What fits at window width `width`: the right end gives way first by its captions, then the
+/// shuffle's slider, its caption, the fullscreen button, and a shorter mode name; the project's
+/// name narrows to what is left of the centre cluster.
+pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording: bool) -> Fit {
+    let (reach_l, reach_r) = centre_reach(recording);
+    let room_r = width / 2.0 - reach_r - MIN_GAP - TOOLBAR_RIGHT;
+    let full = Fit { captions: true, shuffle_slider: true, shuffle_caption: true, fullscreen: true, mode_w: MODE_MAX_W, name_w: 0.0 };
+    let steps = [
+        full,
+        Fit { captions: false, ..full },
+        Fit { captions: false, shuffle_slider: false, ..full },
+        Fit { captions: false, shuffle_slider: false, shuffle_caption: false, ..full },
+        Fit { captions: false, shuffle_slider: false, shuffle_caption: false, fullscreen: false, ..full },
+        Fit { captions: false, shuffle_slider: false, shuffle_caption: false, fullscreen: false, mode_w: MODE_MIN_W, ..full },
+    ];
+    let mut f = steps.iter().copied().find(|f| right_w(f, key, mode, grid) <= room_r).unwrap_or(steps[steps.len() - 1]);
+    let room_l = width / 2.0 - reach_l - MIN_GAP - theme::TOOLBAR_LEFT - left_fixed();
+    f.name_w = text_w(name, CH_MD).min(room_l).max(NAME_MIN_W);
+    f
+}
+
+/// The right group's width at a width, for the checks in the tests.
+#[cfg(test)]
+fn right_at(width: f32, key: &str, mode: &str, grid: &str, recording: bool) -> f32 {
+    right_w(&fit(width, "", key, mode, grid, recording), key, mode, grid)
 }
 
 fn sep<'a>() -> Element<'a, Message> {
     container(space()).width(1).height(18).style(theme::hairline(theme::LINE_STRONG)).into()
+}
+
+/// A text clipped to `w` at the most.
+fn clipped<'a>(t: iced::widget::Text<'a>, w: f32) -> Element<'a, Message> {
+    container(t.wrapping(text::Wrapping::None)).max_width(w).clip(true).into()
 }
 
 impl<'a> Toolbar<'a> {
@@ -53,64 +159,114 @@ impl<'a> Toolbar<'a> {
         self.popup == Some(p)
     }
 
+    /// The left and right groups in a row across the window, the centre cluster over them with
+    /// the play button on the window's centre line, whatever is beside it.
     pub fn view(mut self) -> Element<'a, Message> {
-        let left = self.left();
-        let centre = row![
-            menu::icon_button(Icon::Undo, 18.0, self.can_undo.then_some(Message::Undo), false),
-            button(container(icon(if self.playing { Icon::Pause } else { Icon::Play }, 20.0, theme::TEXT)).center(Length::Fill))
-                .width(42)
-                .height(42)
-                .padding(0)
-                .style(theme::play_button(self.playing))
-                .on_press(Message::TogglePlay),
-            menu::icon_button(Icon::Redo, 18.0, self.can_redo.then_some(Message::Redo), false),
-        ]
-        .spacing(theme::ITEM_GAP + 4.0)
-        .align_y(Alignment::Center);
-        let right = self.right();
-        let bar = row![
-            container(left).width(Length::Fill).align_left(Length::Fill),
-            centre,
-            container(right).width(Length::Fill).align_right(Length::Fill),
-        ]
-        .align_y(Alignment::Center)
-        .padding([0.0, theme::TOOLBAR_PAD])
-        .height(theme::TOOLBAR_H);
-        bar.into()
+        let key = NOTE_NAMES[usize::from(self.root % 12)].to_lowercase();
+        let f = fit(self.width, self.name, &key, self.mode, &self.grid.label(), self.session.is_some());
+        let left = self.left(&f);
+        let right = self.right(&f, key);
+        let sides = row![left, space().width(Length::Fill), right]
+            .align_y(Alignment::Center)
+            .padding(Padding { left: theme::TOOLBAR_LEFT, right: TOOLBAR_RIGHT, ..Padding::ZERO })
+            .height(theme::TOOLBAR_H);
+        let centre = self.centre();
+        stack![sides, centre].width(Length::Fill).height(theme::TOOLBAR_H).into()
     }
 
-    fn left(&mut self) -> Element<'a, Message> {
+    /// add, the session record, play, to start: play in the middle, the halves either side of
+    /// it as wide as each other.
+    fn centre(&mut self) -> Element<'a, Message> {
+        let play = button(container(icon(if self.playing { Icon::Pause } else { Icon::Play }, 20.0, theme::TEXT)).center(Length::Fill))
+            .width(PLAY_D)
+            .height(PLAY_D)
+            .padding(0)
+            .style(theme::play_button(self.playing))
+            .on_press(Message::TogglePlay);
+        let add_open = self.open(Popup::Add);
+        let add = add_button(add_open);
+        let add = anchored(add, self.add.take(), Align::Start, Message::Dismiss);
+        let mut before = row![add].spacing(8).align_y(Alignment::Center);
+        let toggle = Message::Export(crate::app::export::ExportMsg::Session);
+        let rec = match self.session.take() {
+            Some((elapsed, pulse)) => {
+                before = before.push(text(elapsed).size(TEXT_SM).color(theme::REC));
+                tipped(session_button(true, pulse, toggle), "stop the session record", iced::widget::tooltip::Position::Bottom)
+            }
+            None => tipped(session_button(false, 0.0, toggle), "session record", iced::widget::tooltip::Position::Bottom),
+        };
+        let before = before.push(rec);
+        let to_start = tipped(
+            menu::icon_button(Icon::ToStart, 16.0, self.can_jump.then_some(Message::ToStart), false),
+            if self.can_jump { "to the start  home" } else { "to the start (not while a take records)" },
+            iced::widget::tooltip::Position::Bottom,
+        );
+        row![
+            container(before).width(Length::Fill).align_right(Length::Fill).align_y(Alignment::Center),
+            play,
+            container(to_start).width(Length::Fill).align_left(Length::Fill).align_y(Alignment::Center),
+        ]
+        .spacing(CENTRE_GAP)
+        .align_y(Alignment::Center)
+        .width(Length::Fill)
+        .height(theme::TOOLBAR_H)
+        .into()
+    }
+
+    /// The project (its list, a new one), export, undo and redo.
+    fn left(&mut self, f: &Fit) -> Element<'a, Message> {
         let open = self.open(Popup::Projects);
         let name = button(
             row![
                 icon(Icon::Folder, 16.0, if open { theme::TEXT } else { theme::TEXT_DIM }),
-                text(self.name.to_string()).size(theme::TEXT_MD).color(theme::TEXT_DIM).wrapping(text::Wrapping::None)
+                clipped(text(self.name.to_string()).size(theme::TEXT_MD).color(theme::TEXT_DIM), f.name_w),
+                crate::ui::controls::caret(open)
             ]
             .spacing(8)
             .align_y(Alignment::Center),
         )
-        .padding([6, 10])
+        .padding(Padding { top: 6.0, bottom: 6.0, left: theme::PROJECT_PAD_X, right: 10.0 })
         .height(30)
         .style(theme::trigger(open))
         .on_press(Message::Toggle(Popup::Projects));
         let projects = anchored(name, self.projects.take(), Align::Start, Message::Dismiss);
-        // Clear of the macOS traffic lights, which share the row.
-        row![space().width((theme::TRAFFIC_LIGHTS_W - theme::ITEM_GAP / 2.0).max(0.0)), projects, menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false)]
+        let new =
+            tipped(menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false), "new project", iced::widget::tooltip::Position::Bottom);
+        let export = anchored(
+            menu::icon_button(Icon::Export, 16.0, Some(Message::Toggle(Popup::Export)), self.open(Popup::Export)),
+            self.export.take(),
+            Align::Start,
+            Message::Dismiss,
+        );
+        let history = row![
+            menu::icon_button(Icon::Undo, 18.0, self.can_undo.then_some(Message::Undo), false),
+            menu::icon_button(Icon::Redo, 18.0, self.can_redo.then_some(Message::Redo), false),
+        ]
+        .spacing(theme::ITEM_GAP / 2.0)
+        .align_y(Alignment::Center);
+        row![projects, new, export, space().width(UNDO_GAP - theme::ITEM_GAP), history]
             .spacing(theme::ITEM_GAP / 2.0)
             .align_y(Alignment::Center)
             .into()
     }
 
-    fn right(&mut self) -> Element<'a, Message> {
+    /// Key, scale; tempo, grid, shuffle; fullscreen, settings.
+    fn right(&mut self, f: &Fit, key: String) -> Element<'a, Message> {
+        let cap = |c: &'a str| f.captions.then_some(c);
         let root = anchored(
-            menu::trigger(Some("key"), NOTE_NAMES[usize::from(self.root % 12)].to_lowercase(), self.open(Popup::Root), Message::Toggle(Popup::Root)),
+            menu::trigger(cap("key"), key, self.open(Popup::Root), Message::Toggle(Popup::Root)),
             self.open(Popup::Root).then(|| menu::roots_menu(self.root, Message::SetRoot)),
             Align::Start,
             Message::Dismiss,
         );
+        let mode_open = self.open(Popup::Mode);
+        let mode_label =
+            row![clipped(text(self.mode.to_string()).size(theme::TEXT_MD).font(theme::LIGHT), f.mode_w), crate::ui::controls::caret(mode_open)]
+                .spacing(6)
+                .align_y(Alignment::Center);
         let mode = anchored(
-            menu::trigger(None, self.mode.to_string(), self.open(Popup::Mode), Message::Toggle(Popup::Mode)),
-            self.open(Popup::Mode).then(|| menu::modes_menu(self.mode, self.mode_filter, Message::SetMode)),
+            button(mode_label).padding([6, 8]).height(30).style(theme::trigger(mode_open)).on_press(Message::Toggle(Popup::Mode)),
+            mode_open.then(|| menu::modes_menu(self.mode, self.mode_filter, Message::SetMode)),
             Align::Start,
             Message::Dismiss,
         );
@@ -123,64 +279,177 @@ impl<'a> Toolbar<'a> {
             .padding([5, 8])
             .style(theme::field);
         // Drag up or down on the tempo to change it (shift: finely); a click types.
-        let tempo_drag = drag_value(row![tempo_field, caption("bpm")].spacing(6).align_y(Alignment::Center), Message::TempoDrag, Message::TempoDragEnd);
+        let mut tempo_row = row![tempo_field].spacing(6).align_y(Alignment::Center);
+        if f.captions {
+            tempo_row = tempo_row.push(caption("bpm"));
+        }
+        let tempo_drag = drag_value(tempo_row, Message::TempoDrag, Message::TempoDragEnd);
         let tempo = mouse_area(tempo_drag)
-            .on_scroll(|d| {
-                let y = match d {
-                    mouse::ScrollDelta::Lines { y, .. } => y,
-                    mouse::ScrollDelta::Pixels { y, .. } => y / 8.0,
-                };
-                Message::TempoStep(if y > 0.0 { 1.0 } else { -1.0 })
-            })
+            .on_scroll(|d| Message::TempoStep(if scroll_y(d) > 0.0 { 1.0 } else { -1.0 }))
             .interaction(mouse::Interaction::ResizingVertically);
         let grid = anchored(
-            menu::trigger(Some("grid"), self.grid.label(), self.open(Popup::Grid), Message::Toggle(Popup::Grid)),
+            menu::trigger(cap("grid"), self.grid.label(), self.open(Popup::Grid), Message::Toggle(Popup::Grid)),
             self.open(Popup::Grid).then(|| menu::grid_menu(self.grid, self.grid_text, Message::SetGrid)),
             Align::End,
             Message::Dismiss,
         );
-        let shuffle = row![
-            caption("shuffle"),
-            slider(0.0..=1.0, self.swing, Message::SetSwing).step(0.01_f32).width(64).style(theme::thin_slider),
-            container(text(format!("{:.0}%", self.swing * 100.0)).size(TEXT_SM).color(theme::TEXT_DIM)).width(32),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-        // Export and the session record, towards the project end.
-        let export = anchored(
-            menu::icon_button(Icon::Export, 16.0, Some(Message::Toggle(Popup::Export)), self.open(Popup::Export)),
-            self.export.take(),
-            Align::End,
-            Message::Dismiss,
-        );
-        let toggle = Message::Export(crate::app::export::ExportMsg::Session);
-        let session: Element<'a, Message> = match self.session.take() {
-            Some(elapsed) => button(row![icon(Icon::Session, 14.0, theme::REC), text(elapsed).size(TEXT_SM)].spacing(6).align_y(Alignment::Center))
-                .padding([4, 10])
-                .style(theme::session_button(true))
-                .on_press(toggle)
-                .into(),
-            None => iced::widget::tooltip(
-                button(container(icon(Icon::Session, 16.0, theme::TEXT_DIM)).center(Length::Fill)).width(30).height(30).padding(0).style(theme::session_button(false)).on_press(toggle),
-                container(text("session record").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
-                iced::widget::tooltip::Position::Bottom,
-            )
-            .gap(4)
-            .into(),
+        // The shuffle: a slider with its percentage; narrower windows keep the percentage, which
+        // scroll changes by 5 %.
+        let swing = self.swing;
+        let value = mouse_area(container(text(format!("{:.0}%", swing * 100.0)).size(TEXT_SM).color(theme::TEXT_DIM)).width(32))
+            .on_scroll(move |d| Message::SetSwing((swing + if scroll_y(d) > 0.0 { 0.05 } else { -0.05 }).clamp(0.0, 1.0)))
+            .interaction(mouse::Interaction::ResizingVertically);
+        let mut shuffle = row![].spacing(8).align_y(Alignment::Center);
+        if f.shuffle_caption {
+            shuffle = shuffle.push(caption("shuffle"));
+        }
+        if f.shuffle_slider {
+            shuffle = shuffle.push(slider(0.0..=1.0, self.swing, Message::SetSwing).step(0.01_f32).width(64).style(theme::thin_slider));
+        }
+        let shuffle: Element<'a, Message> = if f.shuffle_caption {
+            shuffle.push(value).into()
+        } else {
+            tipped(shuffle.push(value).into(), "shuffle", iced::widget::tooltip::Position::Bottom)
         };
-        let full = menu::icon_button(if self.fullscreen { Icon::Shrink } else { Icon::Expand }, 16.0, Some(Message::Fullscreen), false);
         let gear = anchored(
             menu::icon_button(Icon::Gear, 17.0, Some(Message::Toggle(Popup::Settings)), self.open(Popup::Settings)),
             self.settings.take(),
             Align::End,
             Message::Dismiss,
         );
+        let mut window: Vec<Element<'a, Message>> = Vec::new();
+        if f.fullscreen {
+            window.push(menu::icon_button(if self.fullscreen { Icon::Shrink } else { Icon::Expand }, 16.0, Some(Message::Fullscreen), false));
+        }
+        window.push(gear.into());
         // Groups (key, time: tempo, grid and shuffle, window) set apart by a hairline with room
         // around it.
         let group = |items: Vec<Element<'a, Message>>| Row::from_vec(items).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
-        row![group(vec![root.into(), mode.into()]), sep(), group(vec![tempo.into(), grid.into(), shuffle.into()]), sep(), group(vec![export.into(), session]), sep(), group(vec![full, gear.into()])]
+        row![group(vec![root.into(), mode.into()]), sep(), group(vec![tempo.into(), grid.into(), shuffle]), sep(), group(window)]
             .spacing(theme::GROUP_GAP / 2.0 + 2.0)
             .align_y(Alignment::Center)
             .into()
+    }
+}
+
+fn scroll_y(d: mouse::ScrollDelta) -> f32 {
+    match d {
+        mouse::ScrollDelta::Lines { y, .. } => y,
+        mouse::ScrollDelta::Pixels { y, .. } => y / 8.0,
+    }
+}
+
+/// `b` with a small tip under (or beside) it.
+fn tipped<'a>(b: Element<'a, Message>, tip: &'a str, at: iced::widget::tooltip::Position) -> Element<'a, Message> {
+    iced::widget::tooltip(b, container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), at).gap(4).into()
+}
+
+/// The accent "+": the one way to add a track (instrument, drums, audio); `a`.
+fn add_button<'a>(open: bool) -> Element<'a, Message> {
+    let b = button(container(icon(Icon::Plus, 14.0, theme::TEXT)).center(Length::Fill))
+        .width(ADD_D)
+        .height(ADD_D)
+        .padding(0)
+        .style(move |_, status| {
+            let hot = open || matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(iced::Background::Color(theme::fade(theme::ACCENT, if hot { 0.95 } else { 0.72 }))),
+                border: iced::Border { radius: (ADD_D / 2.0).into(), ..iced::Border::default() },
+                ..button::Style::default()
+            }
+        })
+        .on_press(Message::Toggle(Popup::Add));
+    if open { b.into() } else { tipped(b.into(), "add a track  a", iced::widget::tooltip::Position::Bottom) }
+}
+
+/// The session record's button: the classic one, a red dot in a white ring. Recording, the dot
+/// fills more of the ring and glows, the glow breathing with `pulse`.
+fn session_button<'a>(on: bool, pulse: f32, press: Message) -> Element<'a, Message> {
+    let d = if on { 16.0 } else { 12.0 };
+    let dot = container(space()).width(d).height(d).style(move |_| container::Style {
+        background: Some(iced::Background::Color(theme::REC)),
+        border: iced::Border { radius: (d / 2.0).into(), ..iced::Border::default() },
+        shadow: if on {
+            iced::Shadow { color: theme::fade(theme::REC, 0.35 + 0.45 * pulse), offset: iced::Vector::ZERO, blur_radius: 6.0 + 8.0 * pulse }
+        } else {
+            iced::Shadow::default()
+        },
+        ..container::Style::default()
+    });
+    button(container(dot).center(Length::Fill))
+        .width(ROUND_D)
+        .height(ROUND_D)
+        .padding(0)
+        .style(move |_, status| {
+            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let ring = if on || hot { theme::TEXT } else { theme::TEXT_DIM };
+            button::Style {
+                background: hot.then_some(iced::Background::Color(theme::SURFACE)),
+                border: iced::Border { color: ring, width: 1.5, radius: (ROUND_D / 2.0).into() },
+                ..button::Style::default()
+            }
+        })
+        .on_press(press)
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CH_MD, MIN_GAP, MIN_WINDOW_W, TOOLBAR_RIGHT, centre_reach, fit, left_fixed, right_at, text_w};
+    use crate::model::scales;
+    use crate::ui::theme;
+
+    /// The longest mode name, the widest key and grid labels.
+    fn worst() -> (String, &'static str, &'static str) {
+        let mode = scales::mode_names().into_iter().max_by_key(|m| m.chars().count()).unwrap_or("minor").to_string();
+        (mode, "c#", "1/16t")
+    }
+
+    #[test]
+    fn nothing_overlaps_from_the_least_window_width_up() {
+        let (mode, key, grid) = worst();
+        for recording in [false, true] {
+            for w in (MIN_WINDOW_W as u32..=2400).step_by(20) {
+                let w = w as f32;
+                let (l, r) = centre_reach(recording);
+                let right = right_at(w, key, &mode, grid, recording);
+                assert!(w - TOOLBAR_RIGHT - right >= w / 2.0 + r + MIN_GAP - 0.01, "right group into the centre at {w}");
+                let f = fit(w, &"x".repeat(60), key, &mode, grid, recording);
+                assert!(theme::TOOLBAR_LEFT + left_fixed() + f.name_w <= w / 2.0 - l - MIN_GAP + 0.01, "left group into the centre at {w}: {f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_right_end_gives_way_in_order() {
+        let (mode, key, grid) = worst();
+        let at = |w: f32| fit(w, "untitled", key, &mode, grid, false);
+        assert!(at(1800.0).captions && at(1800.0).shuffle_slider && at(1800.0).fullscreen);
+        let narrow = at(MIN_WINDOW_W);
+        assert!(!narrow.captions && !narrow.shuffle_slider);
+        // Wider is never barer.
+        let mut last = at(MIN_WINDOW_W);
+        for w in (MIN_WINDOW_W as u32..=1800).step_by(10) {
+            let f = at(w as f32);
+            assert!(
+                f.captions >= last.captions && f.shuffle_slider >= last.shuffle_slider && f.fullscreen >= last.fullscreen && f.mode_w >= last.mode_w
+            );
+            last = f;
+        }
+        assert_eq!(fit(1400.0, "untitled", key, "minor", grid, false).name_w, text_w("untitled", CH_MD), "a short name whole");
+    }
+
+    #[test]
+    fn the_folder_lines_up_with_the_rail_and_clears_the_window_controls() {
+        // The folder icon's ink starts where the rail's pill does (its icon's own margin
+        // taken off), the trigger 30 high centred in the row.
+        assert!((theme::TOOLBAR_LEFT + theme::PROJECT_PAD_X + theme::FOLDER_INK - theme::OUTER).abs() < 0.01);
+        let trigger_top = theme::TOOLBAR_TOP + (theme::TOOLBAR_H - 30.0) / 2.0;
+        assert!(trigger_top >= theme::TITLEBAR_CLEAR + 4.0 - 0.01, "{trigger_top}");
+        if cfg!(target_os = "macos") {
+            assert_eq!(theme::TOOLBAR_TOP, 20.0);
+        } else {
+            assert_eq!(theme::TOOLBAR_TOP, theme::OUTER - 6.0, "no room kept where the system draws its own title bar");
+        }
     }
 }
