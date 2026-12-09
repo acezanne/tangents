@@ -20,6 +20,7 @@ pub mod matrix;
 pub mod menu;
 pub mod palette;
 pub mod pan;
+pub mod perf;
 pub mod piano_roll;
 pub mod popover;
 pub mod scrollbar;

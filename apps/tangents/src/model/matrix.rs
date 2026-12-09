@@ -32,6 +32,14 @@
 //!   middle and clipped to 0…1, `out = clamp(0.5 + gain · depth · (in - 0.5), 0, 1)`; cranked up
 //!   it squares a curve off at the rails.
 //!
+//! **Controllers** (a source too: MIDI, a gamepad, the performance panel, see `controls`) give
+//! their value as it is now, served by the controls thread: no speed (it has no cycle); instead
+//! a **slew** (the value glides to where the controller is, [`Standard::slew`] seconds) and,
+//! in place of the tangent, the **rate** of change. The depth, the gain and the targets work as
+//! for the others. The performance panel's pads and sliders ([`PerfControl`]) are kept here
+//! (adding, renaming and removing one is an undo step); where they are set is kept beside the
+//! matrix in the tangents file, not in the undo history (see `model::project::Perf`).
+//!
 //! **Targets** each have their own range ([`Link`]: min … max of the parameter's travel, the
 //! whole travel by default; min above max maps upside down, allowed): `v = min + out · (max -
 //! min)`. [`SUM_RULE`] says how several rows on one parameter combine.
@@ -100,6 +108,29 @@ pub struct Standard {
     /// ×0 … ×8 (see [`gain_at`]).
     #[serde(default = "one")]
     pub gain: f32,
+    /// A controller's slew, seconds (0: none; others ignore it).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub slew: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+/// The slew at slider position `p` (0 … 1): squared, so the short ones get the room.
+pub fn slew_at(p: f32) -> f32 {
+    let p = p.clamp(0.0, 1.0);
+    crate::controls::SLEW_MAX * p * p
+}
+
+/// Where slew `s` sits on its slider (the inverse of [`slew_at`]).
+pub fn slew_pos(s: f32) -> f32 {
+    (s.max(0.0) / crate::controls::SLEW_MAX).sqrt().clamp(0.0, 1.0)
+}
+
+/// The slew as text: "slew off", "slew 0.25 s".
+pub fn slew_text(s: f32) -> String {
+    if s < 0.005 { "slew off".into() } else { format!("slew {s:.2} s") }
 }
 
 fn one() -> f32 {
@@ -108,7 +139,7 @@ fn one() -> f32 {
 
 impl Default for Standard {
     fn default() -> Standard {
-        Standard { speed: 0, depth: 1.0, tangent: false, gain: 1.0 }
+        Standard { speed: 0, depth: 1.0, tangent: false, gain: 1.0, slew: 0.0 }
     }
 }
 
@@ -147,13 +178,40 @@ pub struct Curve {
 }
 
 /// What a row reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Source {
     /// A curve of the matrix, by id.
     Curve { id: u64 },
     /// A canvas shape, by its place in the canvas' shapes.
     Shape { index: usize },
+    /// A controller, live (see `controls`).
+    Control { control: crate::controls::Control },
+}
+
+impl Source {
+    pub fn control(&self) -> Option<&crate::controls::Control> {
+        match self {
+            Source::Control { control } => Some(control),
+            _ => None,
+        }
+    }
+}
+
+/// What a performance control is: an xy pad (two sources, across and up) or a slider (one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PerfKind {
+    Pad,
+    Slider,
+}
+
+/// A control on the performance panel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PerfControl {
+    pub id: u64,
+    pub name: String,
+    pub kind: PerfKind,
 }
 
 /// The plugin slot a parameter target is on.
@@ -291,14 +349,33 @@ pub struct Matrix {
     pub curves: Vec<Curve>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<Row>,
-    /// The last id handed out (rows and curves share them).
+    /// The performance panel's controls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub perf: Vec<PerfControl>,
+    /// The last id handed out (rows, curves and performance controls share them).
     #[serde(default)]
     pub last_id: u64,
 }
 
 impl Matrix {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.curves.is_empty()
+        self.rows.is_empty() && self.curves.is_empty() && self.perf.is_empty()
+    }
+
+    pub fn perf_control(&self, id: u64) -> Option<&PerfControl> {
+        self.perf.iter().find(|c| c.id == id)
+    }
+
+    /// A new performance control, named "pad n" or "slider n" (the first free n): its id.
+    pub fn add_perf(&mut self, kind: PerfKind) -> u64 {
+        let id = self.next_id();
+        let word = match kind {
+            PerfKind::Pad => "pad",
+            PerfKind::Slider => "slider",
+        };
+        let n = (1..).find(|n| !self.perf.iter().any(|c| c.name == format!("{word} {n}"))).unwrap_or(1);
+        self.perf.push(PerfControl { id, name: format!("{word} {n}"), kind });
+        id
     }
 
     pub fn next_id(&mut self) -> u64 {
@@ -690,7 +767,7 @@ mod tests {
         m.add_row(Source::Shape { index: 1 }, vec![t(2)]);
         // The first shape deleted.
         m.follow_shapes(&[a.clone(), b.clone(), c.clone()], &[b.clone(), c.clone()]);
-        let src: Vec<Source> = m.rows.iter().map(|r| r.source).collect();
+        let src: Vec<Source> = m.rows.iter().map(|r| r.source.clone()).collect();
         assert_eq!(src, [Source::Shape { index: usize::MAX }, Source::Shape { index: 1 }, Source::Shape { index: 0 }]);
         // A shape added: nothing moves.
         let mut m2 = m.clone();
@@ -732,5 +809,19 @@ mod tests {
         let row: Row = serde_json::from_str(r#"{"id":1,"source":{"kind":"curve","id":2}}"#).unwrap();
         assert_eq!(row.standard(), Standard::default());
         assert!(row.enabled);
+        // Controllers and performance controls go to the file and back; the slew too.
+        let mut m = Matrix::default();
+        let pad = m.add_perf(PerfKind::Pad);
+        assert_eq!(m.perf_control(pad).unwrap().name, "pad 1");
+        let slider = m.add_perf(PerfKind::Slider);
+        assert_eq!(m.perf_control(slider).unwrap().name, "slider 1");
+        let c = crate::controls::Control::Midi { port: Some("keys".into()), channel: Some(0), what: crate::controls::MidiWhat::Cc { n: 74 } };
+        let id = m.add_row(Source::Control { control: c }, vec![t(1)]).unwrap();
+        m.row_mut(id).unwrap().standard_mut().slew = 0.3;
+        m.add_row(Source::Control { control: crate::controls::Control::Panel { id: pad, axis: 1 } }, vec![t(2)]);
+        let back: Matrix = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back, m);
+        assert!(!serde_json::to_string(&Standard::default()).unwrap().contains("slew"), "no slew: not written");
+        assert!((slew_at(slew_pos(0.5)) - 0.5).abs() < 1e-5);
     }
 }

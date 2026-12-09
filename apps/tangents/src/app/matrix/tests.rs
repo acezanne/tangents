@@ -250,7 +250,9 @@ fn edits_are_undo_steps_kept_in_the_file_and_missing_things_say_so() {
     let _ = a.update(Message::Redo);
     assert_eq!(a.projects.meta.matrix.rows[0].id, row, "redo");
     // The transformer's settings: one step.
-    a.edit_matrix("pad", |m| *m.row_mut(row).unwrap().standard_mut() = matrix::Standard { speed: 3, depth: -0.5, tangent: true, gain: 2.0 });
+    a.edit_matrix("pad", |m| {
+        *m.row_mut(row).unwrap().standard_mut() = matrix::Standard { speed: 3, depth: -0.5, tangent: true, gain: 2.0, slew: 0.0 }
+    });
     let _ = a.update(Message::Undo);
     assert_eq!(a.projects.meta.matrix.rows[0].standard(), matrix::Standard::default());
     let _ = a.update(Message::Redo);
@@ -307,11 +309,11 @@ fn edits_are_undo_steps_kept_in_the_file_and_missing_things_say_so() {
     assert_eq!(sig[0], 0.0);
     a.edit_shapes("draw-shape", vec![line((0.0, 1.0), (0.5, 1.0)), shape.clone()]);
     a.edit_shapes("delete", vec![line((0.0, 1.0), (0.5, 1.0))]);
-    let src = a.projects.meta.matrix.rows.iter().find(|r| r.id == srow).unwrap().source;
+    let src = a.projects.meta.matrix.rows.iter().find(|r| r.id == srow).unwrap().source.clone();
     assert_eq!(src, Source::Shape { index: usize::MAX }, "the shape deleted: its rows lose it");
     assert_eq!(a.source_status(&src), Some("source missing"));
     let _ = a.update(Message::Undo);
-    let src = a.projects.meta.matrix.rows.iter().find(|r| r.id == srow).unwrap().source;
+    let src = a.projects.meta.matrix.rows.iter().find(|r| r.id == srow).unwrap().source.clone();
     assert_eq!(src, Source::Shape { index: 1 }, "undo: the row has it back");
     drop(a);
     let _ = std::fs::remove_dir_all(root);
@@ -385,7 +387,9 @@ fn the_stages_run_in_order_source_tangent_speed_depth_gain_range() {
     });
     let row = connect(&mut a, Source::Curve { id: c }, vec![on(synth, What::Pan)]);
     // ×2, upside down, gain ×4, mapped onto 0.2 … 0.6 of the pan's travel (-1 … 1).
-    a.edit_matrix("pad", |m| *m.row_mut(row).unwrap().standard_mut() = matrix::Standard { speed: -2, depth: -1.0, tangent: false, gain: 4.0 });
+    a.edit_matrix("pad", |m| {
+        *m.row_mut(row).unwrap().standard_mut() = matrix::Standard { speed: -2, depth: -1.0, tangent: false, gain: 4.0, slew: 0.0 }
+    });
     a.edit_matrix("range", |m| {
         let l = &mut m.row_mut(row).unwrap().targets[0];
         (l.min, l.max) = (0.2, 0.6);

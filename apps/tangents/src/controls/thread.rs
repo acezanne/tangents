@@ -107,12 +107,24 @@ impl Controls {
     }
 }
 
-impl Drop for Controls {
-    fn drop(&mut self) {
+impl Controls {
+    /// Stops the thread (its MIDI inputs closed, the gamepads let go); for the app's exit.
+    pub fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+
+    /// Whether a thread serves the rows (false: stepped by hand).
+    pub fn running(&self) -> bool {
+        self.thread.is_some()
+    }
+}
+
+impl Drop for Controls {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

@@ -83,12 +83,14 @@ pub fn apply(hub: &Hub, e: PadEvent, dz: f32, pads: &mut Vec<PadInfo>) {
 }
 
 /// A feed of events written by hand (tests, and the place a new backend is tried out).
+#[cfg(test)]
 #[derive(Default)]
 pub struct FakePads {
     pub queue: Vec<PadEvent>,
     pub connected: Vec<PadInfo>,
 }
 
+#[cfg(test)]
 impl PadBackend for FakePads {
     fn poll(&mut self, out: &mut dyn FnMut(PadEvent)) {
         for e in self.queue.drain(..) {
@@ -136,11 +138,6 @@ impl Gilrs {
             .collect();
         let buttons = PadButton::ALL.into_iter().filter(|b| button_of(*b).is_some_and(|g| p.button_code(g).is_some())).collect();
         PadInfo { name: p.name().to_string(), sticks, triggers, buttons }
-    }
-
-    /// The underlying gilrs (for the probe).
-    pub fn raw(&mut self) -> &mut gilrs::Gilrs {
-        &mut self.g
     }
 }
 
@@ -220,11 +217,37 @@ impl PadBackend for Gilrs {
     }
 }
 
-/// `--gamepads`: lists the gamepads gilrs sees, then reads them for about two seconds and
-/// prints each axis's range (the resting noise, if nothing is touched) and the buttons pressed.
-/// Read only; no window.
+/// How long `--gamepads` listens.
+const PROBE_SECONDS: u64 = 10;
+
+/// One input's events in the probe: the first value (where it rested), the least, the most,
+/// the last, how many.
+struct Seen {
+    first: f32,
+    lo: f32,
+    hi: f32,
+    last: f32,
+    n: u32,
+}
+
+impl Seen {
+    fn new(v: f32) -> Seen {
+        Seen { first: v, lo: v, hi: v, last: v, n: 1 }
+    }
+
+    fn add(&mut self, v: f32) {
+        (self.lo, self.hi, self.last, self.n) = (self.lo.min(v), self.hi.max(v), v, self.n + 1);
+    }
+}
+
+/// `--gamepads`: lists the gamepads gilrs sees (name, ids, mapping, the inputs it maps), then
+/// listens for [`PROBE_SECONDS`] while the owner moves everything, and reports per axis and per
+/// analog button (triggers) the first value (at rest), least, most and last, the buttons pressed,
+/// and gilrs's own state at the end. gilrs reports changes only: an input not touched sends
+/// nothing. Read only; no window.
 pub fn probe() -> std::process::ExitCode {
     use std::collections::BTreeMap;
+    use std::io::Write;
     use std::time::{Duration, Instant};
     let mut g = match gilrs::GilrsBuilder::new().with_default_filters(false).build() {
         Ok(g) => g,
@@ -247,7 +270,7 @@ pub fn probe() -> std::process::ExitCode {
     for (id, name) in &pads {
         let p = g.gamepad(*id);
         println!(
-            "gamepad {id}: {name} (os name {:?}, vendor {:?}, product {:?}, mapping {:?}, power {:?})",
+            "gamepad {id}: {name} (system name {:?}, vendor {:?}, product {:?}, mapping {:?}, power {:?})",
             p.os_name(),
             p.vendor_id(),
             p.product_id(),
@@ -255,66 +278,69 @@ pub fn probe() -> std::process::ExitCode {
             p.power_info()
         );
         let info = Gilrs::info(&p);
-        println!("  sticks {:?}; triggers {:?}; buttons {:?}", info.sticks, info.triggers, info.buttons);
-        let axes: Vec<String> = p
-            .state()
-            .axes()
-            .map(|(code, d)| format!("{code}={:.3}{}", d.value(), p.axis_or_btn_name(code).map(|n| format!(" ({n:?})")).unwrap_or_default()))
-            .collect();
-        println!("  axes now: {}", axes.join(", "));
+        println!("  maps: sticks {:?}; triggers {:?}; buttons {:?}", info.sticks, info.triggers, info.buttons);
     }
-    println!("sampling for 2 s (leave the sticks alone to see their resting noise) …");
-    // (pad, input) → (min, max, sum, sum of squares, count)
-    let mut stats: BTreeMap<(usize, String), (f32, f32, f64, f64, u64)> = BTreeMap::new();
-    let mut presses: BTreeMap<(usize, String), u32> = BTreeMap::new();
-    let mut events = 0u32;
+    println!("move the sticks and squeeze the triggers now (press a few buttons too): listening for {PROBE_SECONDS} s …");
+    let _ = std::io::stdout().flush();
+    let mut axes: BTreeMap<(usize, String), Seen> = BTreeMap::new();
+    let mut analog: BTreeMap<(usize, String), Seen> = BTreeMap::new();
+    let mut pressed: BTreeMap<(usize, String), u32> = BTreeMap::new();
+    let mut other = 0u32;
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(2) {
+    while start.elapsed() < Duration::from_secs(PROBE_SECONDS) {
         while let Some(ev) = g.next_event() {
             let pad: usize = ev.id.into();
             match ev.event {
-                gilrs::EventType::ButtonPressed(b, c) => *presses.entry((pad, format!("{b:?} ({c})"))).or_default() += 1,
-                gilrs::EventType::ButtonChanged(b, v, c) => {
-                    let s = stats.entry((pad, format!("button {b:?} ({c}) events"))).or_insert((f32::MAX, f32::MIN, 0.0, 0.0, 0));
-                    s.0 = s.0.min(v);
-                    s.1 = s.1.max(v);
-                }
                 gilrs::EventType::AxisChanged(a, v, c) => {
-                    let s = stats.entry((pad, format!("{a:?} ({c}) events"))).or_insert((f32::MAX, f32::MIN, 0.0, 0.0, 0));
-                    s.0 = s.0.min(v);
-                    s.1 = s.1.max(v);
-                    events += 1;
+                    axes.entry((pad, format!("{a:?} ({c})"))).and_modify(|s| s.add(v)).or_insert_with(|| Seen::new(v));
                 }
-                _ => {}
+                gilrs::EventType::ButtonChanged(b, v, c) => {
+                    analog.entry((pad, format!("{b:?} ({c})"))).and_modify(|s| s.add(v)).or_insert_with(|| Seen::new(v));
+                }
+                gilrs::EventType::ButtonPressed(b, c) => *pressed.entry((pad, format!("{b:?} ({c})"))).or_default() += 1,
+                gilrs::EventType::Connected | gilrs::EventType::Disconnected => {
+                    println!("  (gamepad {pad} {})", if ev.event == gilrs::EventType::Connected { "connected" } else { "disconnected" });
+                }
+                _ => other += 1,
             }
         }
-        for (id, _) in &pads {
-            let p = g.gamepad(*id);
-            for (code, d) in p.state().axes() {
-                let name = p.axis_or_btn_name(code).map_or_else(|| format!("axis {code}"), |n| format!("{n:?} ({code})"));
-                let v = d.value();
-                let s = stats.entry(((*id).into(), name)).or_insert((f32::MAX, f32::MIN, 0.0, 0.0, 0));
-                s.0 = s.0.min(v);
-                s.1 = s.1.max(v);
-                s.2 += f64::from(v);
-                s.3 += f64::from(v) * f64::from(v);
-                s.4 += 1;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(4));
+        std::thread::sleep(Duration::from_millis(2));
     }
-    for ((pad, name), (lo, hi, sum, sq, n)) in &stats {
-        if *n > 0 {
-            let mean = sum / *n as f64;
-            let sd = (sq / *n as f64 - mean * mean).max(0.0).sqrt();
-            println!("  pad {pad} {name}: {lo:+.4} … {hi:+.4} (mean {mean:+.4}, sd {sd:.4}, spread {:.4})", hi - lo);
-        } else {
-            println!("  pad {pad} {name}: {lo:+.4} … {hi:+.4}");
+    let print = |title: &str, m: &BTreeMap<(usize, String), Seen>| {
+        println!("{title}:");
+        if m.is_empty() {
+            println!("  none moved");
         }
+        for ((pad, name), s) in m {
+            println!("  pad {pad} {name}: first {:+.4}, least {:+.4}, most {:+.4}, last {:+.4} ({} events)", s.first, s.lo, s.hi, s.last, s.n);
+        }
+    };
+    print("axes", &axes);
+    print("analog buttons (triggers)", &analog);
+    println!("buttons pressed:");
+    if pressed.is_empty() {
+        println!("  none");
     }
-    println!("  {events} axis events in 2 s (none: the axes did not move, or the pad sends no change at rest)");
-    for ((pad, name), k) in &presses {
-        println!("  pad {pad} pressed {name} ×{k}");
+    for ((pad, name), k) in &pressed {
+        println!("  pad {pad} {name} ×{k}");
+    }
+    if other > 0 {
+        println!("({other} other events)");
+    }
+    // gilrs's cached state, now that events have arrived (what it holds at the end).
+    for (id, name) in &pads {
+        let p = g.gamepad(*id);
+        let state: Vec<String> =
+            p.state()
+                .axes()
+                .map(|(code, d)| format!("{}={:+.3}", p.axis_or_btn_name(code).map_or_else(|| code.to_string(), |n| format!("{n:?}")), d.value()))
+                .chain(
+                    p.state().buttons().filter(|(_, d)| d.value() > 0.0).map(|(code, d)| {
+                        format!("{}={:.3}", p.axis_or_btn_name(code).map_or_else(|| code.to_string(), |n| format!("{n:?}")), d.value())
+                    }),
+                )
+                .collect();
+        println!("gilrs state at the end, gamepad {id} ({name}): {}", if state.is_empty() { "nothing cached".into() } else { state.join(", ") });
     }
     std::process::ExitCode::SUCCESS
 }
@@ -338,8 +364,8 @@ mod tests {
         ];
         let mut pads = Vec::new();
         fake.poll(&mut |e| apply(&hub, e, 0.1, &mut pads));
-        assert_eq!(pads, [info.clone()]);
-        assert_eq!(fake.pads(), [info.clone()]);
+        assert_eq!(pads, std::slice::from_ref(&info));
+        assert_eq!(fake.pads(), std::slice::from_ref(&info));
         let pad = |input| Control::Pad { pad: Some("dualshock".into()), input };
         let stick = pad(PadInput::Stick { side: Side::Left, axis: Axis::X, mode: StickMode::Position });
         assert_eq!(hub.latest(&stick), Some(0.5), "inside the dead zone: centred");

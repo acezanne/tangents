@@ -1,0 +1,137 @@
+//! The performance panel's playing surfaces: an xy pad (across and up) and a slider (up), at any
+//! size. A press puts the value where it is, a drag follows the pointer, a double-click puts it
+//! back in the middle. Drawn as the other pads are: a thin outline, a faint graticule, the puck
+//! (or the slider's level) in the control's colour.
+
+use crate::ui::theme::white;
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
+use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
+use std::time::{Duration, Instant};
+
+const INSET: f32 = 8.0;
+const PUCK_R: f32 = 6.0;
+const DOUBLE_CLICK: Duration = Duration::from_millis(350);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SurfaceInput {
+    /// The value under the pointer (across, up; 0 … 1 each), pressed or dragged.
+    Set([f32; 2]),
+    End,
+    /// Double-click: the middle.
+    Reset,
+}
+
+pub struct Surface {
+    /// An xy pad (else a slider: only `value[0]`, up).
+    pub pad: bool,
+    pub value: [f32; 2],
+    pub color: Color,
+}
+
+#[derive(Default)]
+pub struct State {
+    pressed: bool,
+    last_press: Option<Instant>,
+}
+
+impl Surface {
+    pub fn view<'a, M: 'a>(self, w: f32, h: f32, on: impl Fn(SurfaceInput) -> M + 'a) -> Element<'a, M> {
+        let e: Element<'a, SurfaceInput> = canvas::Canvas::new(self).width(w).height(h).into();
+        e.map(on)
+    }
+}
+
+/// The field (where the value can be) within `size`.
+fn field(size: Size) -> Rectangle {
+    Rectangle::new(Point::new(INSET, INSET), Size::new((size.width - 2.0 * INSET).max(1.0), (size.height - 2.0 * INSET).max(1.0)))
+}
+
+/// The value at point `p` of a surface `size` big (a slider reads up only, into both).
+pub fn value_at(pad: bool, p: Point, size: Size) -> [f32; 2] {
+    let f = field(size);
+    let x = ((p.x - f.x) / f.width).clamp(0.0, 1.0);
+    let y = (1.0 - (p.y - f.y) / f.height).clamp(0.0, 1.0);
+    if pad { [x, y] } else { [y, y] }
+}
+
+impl canvas::Program<SurfaceInput> for Surface {
+    type State = State;
+
+    fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<SurfaceInput>> {
+        let publish = |input| Some(Action::publish(input).and_capture());
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let p = cursor.position_in(bounds)?;
+                let now = Instant::now();
+                if state.last_press.is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK) {
+                    state.last_press = None;
+                    state.pressed = false;
+                    return publish(SurfaceInput::Reset);
+                }
+                state.last_press = Some(now);
+                state.pressed = true;
+                publish(SurfaceInput::Set(value_at(self.pad, p, bounds.size())))
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
+                let p = cursor.position_from(bounds.position())?;
+                publish(SurfaceInput::Set(value_at(self.pad, p, bounds.size())))
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
+                state.pressed = false;
+                publish(SurfaceInput::End)
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let size = bounds.size();
+        let f = field(size);
+        let hot = state.pressed || cursor.is_over(bounds);
+        frame.fill(&Path::rounded_rectangle(Point::ORIGIN, size, 6.0.into()), Color { a: 0.035, ..Color::WHITE });
+        frame.stroke(
+            &Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(size.width - 1.0, size.height - 1.0), 6.0.into()),
+            Stroke::default().with_width(1.0).with_color(white(if hot { 102 } else { 56 })),
+        );
+        let faint = Stroke { line_dash: LineDash { segments: &[2.0, 4.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(white(31)) };
+        let (cx, cy) = (f.x + f.width / 2.0, f.y + f.height / 2.0);
+        frame.stroke(&Path::line(Point::new(f.x, cy), Point::new(f.x + f.width, cy)), faint);
+        let y_of = |v: f32| f.y + (1.0 - v.clamp(0.0, 1.0)) * f.height;
+        if self.pad {
+            frame.stroke(&Path::line(Point::new(cx, f.y), Point::new(cx, f.y + f.height)), faint);
+            let puck = Point::new(f.x + self.value[0].clamp(0.0, 1.0) * f.width, y_of(self.value[1]));
+            // Its crosshair to the edges, quietly.
+            let line = Stroke::default().with_width(1.0).with_color(Color { a: 0.35, ..self.color });
+            frame.stroke(&Path::line(Point::new(f.x, puck.y), Point::new(f.x + f.width, puck.y)), line);
+            frame.stroke(&Path::line(Point::new(puck.x, f.y), Point::new(puck.x, f.y + f.height)), line);
+            frame.fill(&Path::circle(puck, PUCK_R + 4.0), Color { a: 0.18, ..self.color });
+            frame.fill(&Path::circle(puck, PUCK_R), self.color);
+        } else {
+            let y = y_of(self.value[0]);
+            let w = (f.width * 0.5).max(6.0);
+            let x = cx - w / 2.0;
+            frame.fill(&Path::rectangle(Point::new(x, y), Size::new(w, f.y + f.height - y)), Color { a: 0.3, ..self.color });
+            frame.fill(&Path::rectangle(Point::new(f.x, y - 1.5), Size::new(f.width, 3.0)), self.color);
+        }
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        if state.pressed || cursor.is_over(bounds) { mouse::Interaction::Crosshair } else { mouse::Interaction::default() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn points_map_to_values() {
+        let size = Size::new(116.0, 116.0);
+        assert_eq!(value_at(true, Point::new(8.0, 108.0), size), [0.0, 0.0], "bottom left");
+        assert_eq!(value_at(true, Point::new(58.0, 58.0), size), [0.5, 0.5]);
+        assert_eq!(value_at(true, Point::new(500.0, -50.0), size), [1.0, 1.0], "clamped");
+        assert_eq!(value_at(false, Point::new(0.0, 8.0), size), [1.0, 1.0], "a slider reads up");
+    }
+}

@@ -16,6 +16,7 @@ mod audition;
 mod brick;
 mod canvas;
 mod canvas_edit;
+pub mod controllers;
 pub mod chords;
 pub mod devices;
 mod drums;
@@ -34,6 +35,7 @@ mod midi;
 pub mod mixer;
 mod os_color;
 mod panel;
+pub mod perf;
 pub mod pattern;
 mod playing;
 mod projects;
@@ -237,6 +239,10 @@ pub enum Message {
     Resized(Size),
     /// The matrix window and what is in it (see `matrix_window`).
     Matrix(matrix_window::MatrixMsg),
+    /// The controllers' settings (MIDI inputs, the gamepads' dead zone).
+    Controls(controllers::ControlsMsg),
+    /// The performance panel.
+    Perf(perf::PerfMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -338,6 +344,10 @@ pub struct Tangents {
     pub(crate) kits: kits::KitsState,
     /// The global modulation matrix's table (see `matrix`).
     pub(crate) matrix: matrix::MatrixState,
+    /// The controllers: their thread, the rows' cells (see `controllers`).
+    pub(crate) ctl: controllers::CtlState,
+    /// The performance panel's pointer state (see `perf`).
+    pub(crate) perf: perf::PerfUi,
     /// The windows, and the matrix window's own state (see `matrix_window`).
     pub(crate) mx: matrix_window::MatrixUi,
     /// Drum variance: the player's table and what feeds it (see `variance`).
@@ -490,6 +500,7 @@ impl Tangents {
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
         let brick_lufs = projects.store.as_ref().is_some_and(|s| s.prefs().brick_lufs);
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
+        let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         player.set_pitch_maps(std::sync::Arc::clone(&chord_state.maps));
         let audition = Audition::new(&player);
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
@@ -565,6 +576,8 @@ impl Tangents {
             pattern: pattern::PatternState::default(),
             kits: kits_state,
             matrix: matrix::MatrixState::default(),
+            ctl,
+            perf: perf::PerfUi::default(),
             mx: matrix_window::MatrixUi::new(matrix_place),
             variance,
             editors_h: std::cell::Cell::new(0.0),
@@ -636,8 +649,9 @@ impl Tangents {
                 self.keep_matrix_place();
                 // A running session record is completed and kept in the project.
                 self.end_session_on_quit();
-                // What MIDI out left sounding ends.
+                // What MIDI out left sounding ends; the controllers let go of their devices.
                 self.midi.sender = None;
+                self.ctl.controls.stop();
                 self.player.close_editors();
                 self.poll_editor();
                 let r = self.projects.save(&mut self.studio);
@@ -666,6 +680,8 @@ impl Tangents {
             Message::In(id, m) => return self.window_msg(id, *m),
             Message::Moved(_) | Message::Resized(_) => {}
             Message::Matrix(m) => return self.matrix_msg(m),
+            Message::Controls(m) => self.controls_msg(m),
+            Message::Perf(m) => self.perf_msg(m),
             Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
             Message::ToStart => self.jump_to_start(),
             Message::ToggleSpectrum => self.toggle_spectrum(),
@@ -689,6 +705,7 @@ impl Tangents {
             || self.kits.busy()
             || self.studio.stretching()
             || self.status.is_some()
+            || self.controls_busy()
         {
             time::every(BUSY_TICK).map(Message::Tick)
         } else {
@@ -915,6 +932,7 @@ impl Tangents {
         self.chords_tick();
         self.devices_tick();
         self.extract_tick();
+        self.controls_tick();
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

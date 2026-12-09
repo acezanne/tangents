@@ -268,6 +268,12 @@ impl Tangents {
         match source {
             Source::Curve { id } => self.projects.meta.matrix.curve(*id).is_none().then_some("curve gone"),
             Source::Shape { index } => self.canvas.shapes.get(*index).is_none().then_some("source missing"),
+            Source::Control { control } => match control {
+                crate::controls::Control::Panel { id, .. } => self.projects.meta.matrix.perf_control(*id).is_none().then_some("control gone"),
+                crate::controls::Control::Motion { .. } => Some("not available on this computer"),
+                // Not connected: it rests where it was (or where it starts) until it is.
+                _ => None,
+            },
         }
     }
 
@@ -275,6 +281,7 @@ impl Tangents {
     pub fn source_label(&self, source: &Source) -> String {
         match source {
             Source::Curve { id } => self.projects.meta.matrix.curve(*id).map_or_else(|| "curve gone".into(), |c| c.name.clone()),
+            Source::Control { control } => self.control_label(control),
             Source::Shape { index } => match self.canvas.shapes.get(*index) {
                 Some(sh) => {
                     let s = self.studio.engine.session();
@@ -304,6 +311,21 @@ impl Tangents {
         match source {
             Source::Curve { id } => self.projects.meta.matrix.curve(*id).map(|c| matrix::curve_signal(&c.strokes, n)),
             Source::Shape { index } => self.canvas.shapes.get(*index).map(|sh| matrix::shape_signal(sh, beats, n)),
+            // Live: no signal over the arrangement.
+            Source::Control { .. } => None,
+        }
+    }
+
+    /// A controller's label: a panel control's by its name ("pad 1 · across", "slider 1").
+    pub fn control_label(&self, c: &crate::controls::Control) -> String {
+        use crate::controls::Control;
+        match c {
+            Control::Panel { id, axis } => match self.projects.meta.matrix.perf_control(*id) {
+                Some(p) if p.kind == matrix::PerfKind::Pad => format!("{} · {}", p.name, if *axis == 0 { "across" } else { "up" }),
+                Some(p) => p.name.clone(),
+                None => "control gone".into(),
+            },
+            c => c.label(),
         }
     }
 
@@ -366,6 +388,12 @@ impl Tangents {
                     return None;
                 }
                 let st = r.standard();
+                if let Source::Control { .. } = r.source {
+                    // Live: its cell (see `controllers`); no speed.
+                    self.source_status(&r.source).is_none().then_some(())?;
+                    let live = Some(Arc::clone(self.ctl.cells.get(&r.id)?));
+                    return Some(ModConnection { signal: Arc::from(Vec::new()), ratio: 1.0, depth: st.depth, gain: st.gain, targets, live });
+                }
                 let (ratio, depth, gain) = (matrix::speed_ratio(st.speed), st.depth, st.gain);
                 Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets, live: None })
             })
@@ -376,6 +404,8 @@ impl Tangents {
     pub(super) fn apply_matrix(&mut self) {
         // The matrix window's drawings follow too, while it is open.
         self.refresh_previews();
+        // Controller rows: their cells, and the controls thread told what to serve.
+        self.serve_controls();
         let len = self.studio.total_ticks();
         let conns = self.matrix_connections();
         let same = self.matrix.built.as_ref().is_some_and(|(l, c)| *l == len && same_connections(c, &conns));
@@ -469,6 +499,11 @@ fn same_connections(a: &[ModConnection], b: &[ModConnection]) -> bool {
                 && x.gain == y.gain
                 && x.targets == y.targets
                 && (Arc::ptr_eq(&x.signal, &y.signal) || x.signal == y.signal)
+                && match (&x.live, &y.live) {
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                }
         })
 }
 

@@ -89,7 +89,7 @@ impl Tangents {
 
     fn row_view(&self, r: &RowView, passes: f64) -> Element<'_, Message> {
         let id = r.id;
-        let color = self.row_color(r.source);
+        let color = self.row_color(&r.source);
         let on = button(led(r.enabled, theme::ACCENT, true)).padding(6).style(controls::toggle_style(r.enabled)).on_press(msg(MatrixMsg::Enable(id)));
         let on = tip(on, if r.enabled { "on: click to bypass" } else { "bypassed: the targets go back to their own values" }, Position::Right);
         let dim = !r.enabled;
@@ -119,17 +119,35 @@ impl Tangents {
     }
 
     /// A row's colour: its shape's instrument's, the accent for a curve.
-    fn row_color(&self, s: Source) -> Color {
+    fn row_color(&self, s: &Source) -> Color {
         match s {
-            Source::Shape { index } => self.canvas.shapes.get(index).map_or(theme::ACCENT, |sh| self.inst_color(sh.inst)),
-            Source::Curve { .. } => theme::ACCENT,
+            Source::Shape { index } => self.canvas.shapes.get(*index).map_or(theme::ACCENT, |sh| self.inst_color(sh.inst)),
+            Source::Curve { .. } | Source::Control { .. } => theme::ACCENT,
         }
+    }
+
+    /// A controller row's recent values (oldest first; at least where it is now).
+    fn live_history(&self, r: &RowView) -> Vec<f32> {
+        let mut v: Vec<f32> = self.ctl.history.get(&r.id).map(|h| h.iter().copied().collect()).unwrap_or_default();
+        if v.is_empty()
+            && let Some(now) = self.live_value(r.id)
+        {
+            v = vec![now, now];
+        }
+        v
     }
 
     fn source_box(&self, r: &RowView, color: Color) -> Element<'_, Message> {
         let mut head = row![small(r.source_label.clone(), theme::TEXT_DIM)].spacing(6).align_y(Alignment::Center);
         let body: Element<'_, Message> = match (r.source_missing, self.mx.previews.get(&r.id)) {
             (Some(m), _) => missing_box(m, SOURCE_W, TRACE_H),
+            // A controller: its value as it moves (the last few seconds, now at the right).
+            (None, _) if r.control.is_some() => {
+                let values = self.live_history(r);
+                let dot = values.last().map(|v| (1.0, *v));
+                let trace = Trace { values, dot, color, rails: false, dim: !r.enabled }.view(SOURCE_W, TRACE_H);
+                tip(trace, "live: the controller's value (after its slew, or its rate), the last few seconds", Position::Bottom)
+            }
             (None, Some(p)) => {
                 let values = sample_line(&p.source, SOURCE_W as usize / 2);
                 let v = soundcraft_mix::sample_signal(&p.source, f64::from(r.read));
@@ -153,6 +171,9 @@ impl Tangents {
     }
 
     fn transformer_box(&self, r: &RowView) -> Element<'_, Message> {
+        if let Some(c) = &r.control {
+            return self.controller_transformer(r, c);
+        }
         let id = r.id;
         let (x, y) = r.st.puck();
         let depth = format!("{:+.2}", r.st.depth);
@@ -182,7 +203,67 @@ impl Tangents {
         container(row![pad, side].spacing(8).align_y(Alignment::Center)).padding([2, 6]).style(theme::card).into()
     }
 
+    /// A controller row's transformer: the pad for the depth only (no speed), the rate in place
+    /// of the tangent, the slew, the gain; a stick's position or nudge.
+    fn controller_transformer(&self, r: &RowView, c: &crate::controls::Control) -> Element<'_, Message> {
+        use crate::controls::{Control, PadInput, StickMode};
+        let id = r.id;
+        let (_, y) = r.st.puck();
+        let depth = format!("{:+.2}", r.st.depth);
+        let pad = xy::view(Xy { x: 0.5, y, color: theme::ACCENT, readout: ("no speed".into(), depth), dim: !r.enabled }, move |i| {
+            msg(MatrixMsg::Pad(id, i))
+        });
+        let pad = tip(
+            pad,
+            "depth up: as it comes at the bottom, flat in the middle, upside down at the top
+a controller has no speed
+double-click: as it comes",
+            Position::Bottom,
+        );
+        let rate = tip(
+            controls::toggle("rate", r.st.tangent, Some(msg(MatrixMsg::Tangent(id)))),
+            "how fast it moves instead of where it is: rising above the middle, falling below, still in the middle",
+            Position::Bottom,
+        );
+        let slew = slider(0.0..=1.0, matrix::slew_pos(r.st.slew), move |p| msg(MatrixMsg::Slew(id, p)))
+            .step(0.001_f32)
+            .on_release(msg(MatrixMsg::Done))
+            .width(64)
+            .style(theme::thin_slider);
+        let slew = tip(
+            row![slew, small(matrix::slew_text(r.st.slew), theme::TEXT_DIM)].spacing(4).align_y(Alignment::Center),
+            "glides to where the controller is, taking about this long",
+            Position::Bottom,
+        );
+        let gain = slider(0.0..=1.0, matrix::gain_pos(r.st.gain), move |p| msg(MatrixMsg::Gain(id, p)))
+            .step(0.001_f32)
+            .on_release(msg(MatrixMsg::Done))
+            .width(64)
+            .style(theme::thin_slider);
+        let gain =
+            row![small("gain", theme::TEXT_FAINT), gain, small(matrix::gain_text(r.st.gain), theme::TEXT_DIM)].spacing(4).align_y(Alignment::Center);
+        let mut side = column![small(format!("depth {:+.2}", r.st.depth), theme::TEXT), rate, slew, gain].spacing(2);
+        if let Control::Pad { input: PadInput::Stick { mode, .. }, .. } = c {
+            let pick = |label: &str, m: StickMode| (label.to_string(), *mode == m, Some(msg(MatrixMsg::StickMode(id, m))));
+            let modes = controls::group(vec![pick("position", StickMode::Position), pick("nudge", StickMode::Nudge)]);
+            side = side.push(tip(
+                modes,
+                "position: where the stick is (centred: the middle)
+nudge: pushing moves the value along, let go it stays",
+                Position::Bottom,
+            ));
+        }
+        container(row![pad, side].spacing(8).align_y(Alignment::Center)).padding([2, 6]).style(theme::card).into()
+    }
+
     fn scope_box(&self, r: &RowView, color: Color, passes: f64) -> Element<'_, Message> {
+        if r.control.is_some() && r.source_missing.is_none() {
+            let values: Vec<f32> = self.live_history(r).into_iter().map(|v| r.st.apply(v)).collect();
+            let dot = r.out.map(|o| (1.0, o));
+            let body = Trace { values, dot, color, rails: true, dim: !r.enabled }.view(SCOPE_W, TRACE_H);
+            let body = tip(body, "what the targets get, live: flat tops are clipped at the rails", Position::Bottom);
+            return column![small("out", theme::TEXT_FAINT), body].spacing(4).into();
+        }
         let body: Element<'_, Message> = match (r.source_missing, self.mx.previews.get(&r.id)) {
             (None, Some(p)) => {
                 // This pass of the arrangement as the row plays it: the speed, the depth, the
@@ -294,15 +375,21 @@ impl Tangents {
                 let mut col = Column::new().spacing(1);
                 let mut group: Option<String> = None;
                 for it in shown {
-                    if group.as_deref() != Some(&it.group) && !it.group.is_empty() {
+                    if group.as_deref() != Some(it.group.as_str()) && !it.group.is_empty() {
                         col = col.push(container(small(it.group.clone(), theme::TEXT_FAINT)).padding(Padding { top: 8.0, ..Padding::ZERO }));
                     }
                     group = Some(it.group.clone());
-                    let on = p.sources.contains(&it.pick);
-                    let ink = if it.pick == SourcePick::NewCurve { theme::ACCENT } else { theme::TEXT_DIM };
-                    col = col.push(choice(it.label.clone(), on, ink, pick(PickMsg::Source(it.pick))));
+                    if it.pick == SourcePick::Motion {
+                        col = col.push(container(small(it.label.clone(), fade(theme::TEXT_FAINT, controls::DISABLED))).padding([3, 6]));
+                        continue;
+                    }
+                    let learning = matches!(it.pick, SourcePick::Learn(k) if self.ctl.controls.hub.learning() == Some(k));
+                    let on = p.sources.contains(&it.pick) || learning;
+                    let fresh = matches!(it.pick, SourcePick::NewCurve | SourcePick::NewPad | SourcePick::NewSlider | SourcePick::Learn(_));
+                    let ink = if fresh { theme::ACCENT } else { theme::TEXT_DIM };
+                    col = col.push(choice(it.label.clone(), on, ink, pick(PickMsg::Source(it.pick.clone()))));
                 }
-                if items.len() == 1 {
+                if !items.iter().any(|i| matches!(i.pick, SourcePick::Is(Source::Curve { .. } | Source::Shape { .. }))) {
                     col = col.push(container(small("no curves yet, no shapes on the canvas", theme::TEXT_FAINT)).padding([6, 0]));
                 }
                 scrollable(col).style(theme::scroller).height(Length::Fill).into()

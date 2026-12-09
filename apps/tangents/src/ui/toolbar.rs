@@ -52,6 +52,8 @@ pub struct Toolbar<'a> {
     pub session: Option<(String, f32)>,
     /// The matrix window is open.
     pub matrix_open: bool,
+    /// The performance panel's button: shown once a control exists; whether it is open.
+    pub perf: Option<bool>,
 }
 
 /// What the toolbar shows at a width (see [`fit`]).
@@ -89,6 +91,8 @@ const ADD_D: f32 = 24.0;
 const REC_D: f32 = ADD_D;
 /// The matrix window's button: as big again, a ring.
 const MATRIX_D: f32 = ADD_D;
+/// The performance panel's button (beside the matrix one).
+const PERF_D: f32 = ADD_D;
 /// The right end's distance from the window's edge.
 pub const TOOLBAR_RIGHT: f32 = theme::OUTER + theme::TOOLBAR_PAD;
 /// The room before undo (after export).
@@ -108,7 +112,8 @@ fn left_fixed() -> f32 {
 /// The centre cluster's reach left and right of the window's centre.
 pub fn centre_reach(recording: bool) -> (f32, f32) {
     let elapsed = if recording { 8.0 + 5.0 * CH_MD } else { 0.0 };
-    (PLAY_D / 2.0 + CENTRE_GAP + REC_D + 8.0 + ADD_D + 8.0 + MATRIX_D + elapsed, PLAY_D / 2.0 + CENTRE_GAP + ROUND_D)
+    // The performance panel's button's room is kept whether it shows or not.
+    (PLAY_D / 2.0 + CENTRE_GAP + REC_D + 8.0 + ADD_D + 8.0 + MATRIX_D + 8.0 + PERF_D + elapsed, PLAY_D / 2.0 + CENTRE_GAP + ROUND_D)
 }
 
 /// The right group's width with `f`'s choices, the key `key` and the grid `grid`.
@@ -193,7 +198,11 @@ impl<'a> Toolbar<'a> {
         let add_open = self.open(Popup::Add);
         let add = add_button(add_open);
         let add = anchored(add, self.add.take(), Align::Start, Message::Dismiss);
-        let mut before = row![matrix_button(self.matrix_open), add].spacing(8).align_y(Alignment::Center);
+        let mut before = row![].spacing(8).align_y(Alignment::Center);
+        if let Some(open) = self.perf {
+            before = before.push(perf_button(open));
+        }
+        let mut before = before.push(matrix_button(self.matrix_open)).push(add);
         let toggle = Message::Export(crate::app::export::ExportMsg::Session);
         let rec = match self.session.take() {
             Some((elapsed, pulse)) => {
@@ -370,6 +379,34 @@ fn add_button<'a>(open: bool) -> Element<'a, Message> {
 }
 
 /// The matrix window's button: a ring with the patch glyph, lit while the window is open.
+/// The performance panel's button: a small pad with its puck; lit while the panel is open.
+fn perf_button<'a>(open: bool) -> Element<'a, Message> {
+    let b = button(container(icon(Icon::Perf, 13.0, if open { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
+        .width(PERF_D)
+        .height(PERF_D)
+        .padding(0)
+        .style(move |_, status| {
+            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: (hot || open).then_some(iced::Background::Color(theme::SURFACE)),
+                border: iced::Border {
+                    color: if open {
+                        theme::fade(theme::ACCENT, 0.9)
+                    } else if hot {
+                        theme::TEXT
+                    } else {
+                        theme::TEXT_DIM
+                    },
+                    width: 1.5,
+                    radius: (PERF_D / 2.0).into(),
+                },
+                ..button::Style::default()
+            }
+        })
+        .on_press(Message::Perf(crate::app::perf::PerfMsg::Toggle));
+    tipped(b.into(), if open { "close the performance panel" } else { "performance panel" }, iced::widget::tooltip::Position::Bottom)
+}
+
 fn matrix_button<'a>(open: bool) -> Element<'a, Message> {
     let b = button(container(icon(Icon::Matrix, 14.0, if open { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
         .width(MATRIX_D)

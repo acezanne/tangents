@@ -77,6 +77,9 @@ impl Tangents {
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }
+        if let Some(panel) = self.perf_layer() {
+            layers = layers.push(panel);
+        }
         if let Some(ed) = &self.kits.editor {
             layers = layers.push(self.kit_editor(ed));
         }
@@ -121,6 +124,7 @@ impl Tangents {
             add: (self.view.popup == Some(Popup::Add)).then(|| self.add_menu()),
             session: self.session_elapsed().map(|e| (e, self.session_pulse())),
             matrix_open: self.matrix_open(),
+            perf: self.perf_button(),
         }
         .view()
     }
@@ -718,7 +722,7 @@ impl Tangents {
         if let Some(n) = none {
             midi = midi.push(text(n).size(theme::CAPTION).color(theme::TEXT_FAINT));
         }
-        midi = midi.push(text("outputs the tracks may send to. inputs: later.").size(theme::CAPTION).color(theme::TEXT_FAINT));
+        midi = midi.push(text("outputs the tracks may send to.").size(theme::CAPTION).color(theme::TEXT_FAINT));
         menu::panel(
             container(
                 column![
@@ -727,6 +731,12 @@ impl Tangents {
                     space().height(4),
                     caption("midi"),
                     midi,
+                    space().height(4),
+                    caption("midi inputs"),
+                    self.midi_inputs_section(),
+                    space().height(4),
+                    caption("gamepads"),
+                    self.gamepads_section(),
                     space().height(4),
                     caption("instruments"),
                     inst,

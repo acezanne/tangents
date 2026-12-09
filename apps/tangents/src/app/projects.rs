@@ -148,6 +148,14 @@ impl Projects {
         }
     }
 
+    /// The performance panel's values or place (not an undo step).
+    pub fn set_perf(&mut self, perf: crate::model::project::Perf) {
+        if self.meta.perf != perf {
+            self.meta.perf = perf;
+            self.meta_dirty = true;
+        }
+    }
+
     pub fn set_chords(&mut self, field: crate::model::chords::Field) {
         if self.meta.chords != field {
             self.meta.chords = field;

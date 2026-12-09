@@ -924,6 +924,58 @@ fn smoke_matrix() -> Res<String> {
     Ok(format!("matrix: {head:.0} → {tail:.0} dB in a pass, on to {last:.0} dB in the second"))
 }
 
+/// Controllers: a performance pad's across on a tone's fader, through the hub, the controls
+/// thread's processing and a live cell. Bounces follow where the pad is (left: quiet, right:
+/// loud); a bounce is a snapshot (the cell held where it was when it started), and a slewed row
+/// glides there.
+fn smoke_controllers() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    use crate::controls::{Control, Feed, Hub, Processor};
+    use soundcraft_mix::{ModConnection, ModParam, ModRange, ModTarget, Modulation, live_cell, live_value};
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-controllers");
+    let mut s = Studio::new()?;
+    let drums = s.drums;
+    s.action("quiet", |s, k| s.set_mute(k, drums, true))?;
+    let rate = s.engine.session().sample_rate.hz();
+    let end = s.samples_at(s.total_ticks()) as usize;
+    let tone: Vec<f32> = (0..end).map(|i| 0.25 * (std::f64::consts::TAU * 220.0 * i as f64 / f64::from(rate)).sin() as f32).collect();
+    let path = dir.join("tone.wav");
+    fixtures::write_wav(&path, &tone, rate)?;
+    let t = s.action("audio", |s, k| s.import_audio(k, path.to_str().unwrap_or_default()))?;
+    let hub = Hub::default();
+    let mut p = Processor::default();
+    let pad = Control::Panel { id: 1, axis: 0 };
+    let cell = live_cell(0.5);
+    let feed = |slew| [Feed { row: 1, control: pad.clone(), slew, rate: false, cell: std::sync::Arc::clone(&cell) }];
+    let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
+    let conn = ModConnection {
+        signal: std::sync::Arc::from(Vec::new()),
+        ratio: 1.0,
+        depth: 1.0,
+        gain: 1.0,
+        targets: vec![soundcraft_mix::ModLink::full(target)],
+        live: Some(std::sync::Arc::clone(&cell)),
+    };
+    s.engine.modulation = Some(std::sync::Arc::new(Modulation::new(0, s.total_ticks(), vec![conn])));
+    let db = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).max(1e-20).log10();
+    let wav = dir.join("bounce.wav");
+    let mut at = |v: f32, slew: f32, steps: usize, s: &mut Studio| -> Res<f32> {
+        hub.set(pad.clone(), v);
+        for _ in 0..steps {
+            hub.with_raw(|r| p.step(0.004, r, &feed(slew)));
+        }
+        s.bounce(&wav)?;
+        Ok(db(&read_wav_left(&wav)?))
+    };
+    let left = at(0.0, 0.0, 1, &mut s)?;
+    let right = at(1.0, 0.0, 1, &mut s)?;
+    check(&format!("the pad left: quiet ({left:.1} dB); right: loud ({right:.1} dB)"), right - left > 40.0 && right > db(&tone) - 6.0)?;
+    let glide = at(0.0, 0.5, 25, &mut s)?;
+    let held = live_value(&cell);
+    check(&format!("slewed: a tenth of a second on its way down ({glide:.1} dB, at {held:.2})"), glide < right - 1.0 && glide > left + 20.0 && held > 0.7)?;
+    Ok(format!("controllers: a pad across a fader {left:.0} → {right:.0} dB, slewed {glide:.0} dB on its way"))
+}
+
 fn smoke_transpose() -> Res<String> {
     use crate::audio_tracks::fixtures;
     use crate::stretching::LoopShift;
@@ -1327,6 +1379,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_kits().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_transpose().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_matrix().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_controllers().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

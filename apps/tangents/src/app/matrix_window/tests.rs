@@ -170,7 +170,9 @@ fn the_picker_filters_and_groups() {
     let found = filter_sources(&items, "shape 2", None);
     assert_eq!(found.len(), 2, "{found:?}");
     let other = filter_sources(&items, "", Some(u64::MAX));
-    assert_eq!(other.len(), 2, "new and the curve: {other:?}");
+    let controllers = items.iter().filter(|i| i.group.starts_with("controllers")).count();
+    assert!(controllers >= 5, "learn ×2, new pad and slider, motion");
+    assert_eq!(other.len(), 2 + controllers, "new, the curve and the controllers (of no track): {other:?}");
 }
 
 #[test]

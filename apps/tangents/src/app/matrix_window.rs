@@ -19,6 +19,7 @@
 //! opens its own rectangle to draw in, with the canvas' tools beside it.
 
 use super::matrix::{Kind, Missing, Offer};
+use crate::controls::{Control, Learn, PadInput, StickMode};
 use super::{Message, Tangents, keys};
 use crate::model::matrix::{self, Link, MAX_ROWS, MAX_TARGETS, Source, Standard, Target};
 use crate::model::project::WindowPlace;
@@ -74,6 +75,10 @@ pub enum MatrixMsg {
     /// A row's pad (speed across, depth up).
     Pad(u64, XyInput),
     Tangent(u64),
+    /// A controller row's slew slider (its position 0 … 1).
+    Slew(u64, f32),
+    /// A stick's row: by position or nudging.
+    StickMode(u64, StickMode),
     /// A row's gain slider (its position 0 … 1).
     Gain(u64, f32),
     /// A slider let go: the live edit becomes one undo step.
@@ -107,12 +112,18 @@ pub enum PickMsg {
     Connect,
 }
 
-/// A source in the picker: a new curve, or one there is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A source in the picker: a new curve, a new performance control (its first source), "learn",
+/// device motion (shown, not available), or a source there is.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourcePick {
     NewCurve,
+    NewPad,
+    NewSlider,
+    Learn(Learn),
+    Motion,
     Is(Source),
 }
+
 
 /// What the picker is for: new rows, or more targets of a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,6 +295,8 @@ pub struct RowView {
     pub source_missing: Option<Missing>,
     /// The curve it reads, if it reads one (it can be drawn here).
     pub curve: Option<u64>,
+    /// The controller it reads, if it reads one.
+    pub control: Option<Control>,
     pub st: Standard,
     pub speed: &'static str,
     /// Where the source is read now (0 … 1 across one pass of it), and the row's output now.
@@ -381,6 +394,7 @@ impl Tangents {
         match keys::shortcut(e) {
             Some(m @ (Message::TogglePlay | Message::ToStart | Message::Undo | Message::Redo)) => self.update(m),
             Some(Message::Escape) => {
+                self.ctl.controls.hub.learn(None);
                 if self.mx.curve.placing.take().is_none() && self.mx.picker.take().is_none() {
                     self.mx.curve.selected = None;
                 }
@@ -498,12 +512,16 @@ impl Tangents {
                 let st = r.standard();
                 let read = passes * matrix::speed_ratio(st.speed);
                 let source_missing = self.source_status(&r.source);
-                let out = self
-                    .mx
-                    .previews
-                    .get(&r.id)
-                    .filter(|_| source_missing.is_none())
-                    .map(|p| st.apply(soundcraft_mix::sample_signal(&p.signal, read)));
+                let control = r.source.control().cloned();
+                let out = match control {
+                    Some(_) => self.live_value(r.id).filter(|_| source_missing.is_none()).map(|v| st.apply(v)),
+                    None => self
+                        .mx
+                        .previews
+                        .get(&r.id)
+                        .filter(|_| source_missing.is_none())
+                        .map(|p| st.apply(soundcraft_mix::sample_signal(&p.signal, read))),
+                };
                 let targets = r
                     .targets
                     .iter()
@@ -517,13 +535,14 @@ impl Tangents {
                 RowView {
                     id: r.id,
                     enabled: r.enabled,
-                    source: r.source,
+                    source: r.source.clone(),
                     source_label: self.source_label(&r.source),
                     source_missing,
                     curve: match r.source {
                         Source::Curve { id } => m.curve(id).map(|c| c.id),
-                        Source::Shape { .. } => None,
+                        _ => None,
                     },
+                    control,
                     st,
                     speed: matrix::speed(st.speed).1,
                     read: read.rem_euclid(1.0) as f32,
@@ -535,7 +554,7 @@ impl Tangents {
     }
 
     /// The sources the picker lists: a new curve, the curves there are, the canvas' shapes by
-    /// instrument.
+    /// instrument, the controllers.
     pub fn source_items(&self) -> Vec<SourceItem> {
         let mut out = vec![SourceItem { pick: SourcePick::NewCurve, label: "new: automation curve".into(), group: String::new(), track: None }];
         for c in &self.projects.meta.matrix.curves {
@@ -558,6 +577,63 @@ impl Tangents {
             .collect();
         shapes.sort_by_key(|(inst, _)| *inst);
         out.extend(shapes.into_iter().map(|(_, i)| i));
+        out.extend(self.controller_items());
+        out
+    }
+
+    /// The picker's controllers: MIDI (learn, and the ones learnt or in use), the gamepads'
+    /// inputs (learn, and each of the connected pads'), the performance panel's (new ones, and
+    /// each axis of the ones there are), device motion (not available).
+    fn controller_items(&self) -> Vec<SourceItem> {
+        let item = |pick: SourcePick, label: String, group: &str| SourceItem { pick, label, group: group.into(), track: None };
+        let used: Vec<Control> = self.projects.meta.matrix.rows.iter().filter_map(|r| r.source.control().cloned()).collect();
+        let known = |pred: &dyn Fn(&Control) -> bool| {
+            let mut v: Vec<Control> = Vec::new();
+            for c in self.ctl.learned.iter().chain(&used) {
+                if pred(c) && !v.contains(c) {
+                    v.push(c.clone());
+                }
+            }
+            v
+        };
+        let learning = self.ctl.controls.hub.learning();
+        let mut out = Vec::new();
+        let midi = "controllers · midi";
+        let learn = |k: Learn| if learning == Some(k) { "learn: move a control now…  (click to stop)".to_string() } else { "learn…".to_string() };
+        out.push(item(SourcePick::Learn(Learn::Midi), learn(Learn::Midi), midi));
+        for c in known(&|c| matches!(c, Control::Midi { .. })) {
+            out.push(item(SourcePick::Is(Source::Control { control: c.clone() }), c.label(), midi));
+        }
+        let pad = "controllers · gamepad";
+        out.push(item(SourcePick::Learn(Learn::Pad), learn(Learn::Pad), pad));
+        let mut pads: Vec<Control> = Vec::new();
+        for p in &self.ctl.status.pads {
+            for c in p.controls() {
+                let nudge = matches!(c, Control::Pad { input: PadInput::Stick { mode: StickMode::Nudge, .. }, .. });
+                if !nudge && !pads.contains(&c) {
+                    pads.push(c);
+                }
+            }
+        }
+        for c in known(&|c| matches!(c, Control::Pad { .. })) {
+            if !pads.contains(&c) {
+                pads.push(c);
+            }
+        }
+        for c in pads {
+            out.push(item(SourcePick::Is(Source::Control { control: c.clone() }), c.label(), pad));
+        }
+        let perf = "controllers · performance";
+        out.push(item(SourcePick::NewPad, "new: perf ctrl · xy pad".into(), perf));
+        out.push(item(SourcePick::NewSlider, "new: perf ctrl · slider".into(), perf));
+        for c in &self.projects.meta.matrix.perf {
+            let axes: &[u8] = if c.kind == matrix::PerfKind::Pad { &[0, 1] } else { &[0] };
+            for &axis in axes {
+                let control = Control::Panel { id: c.id, axis };
+                out.push(item(SourcePick::Is(Source::Control { control: control.clone() }), self.control_label(&control), perf));
+            }
+        }
+        out.push(item(SourcePick::Motion, "device motion: not available on this computer".into(), "controllers · device motion"));
         out
     }
 
@@ -604,6 +680,18 @@ impl Tangents {
                 if let Some(r) = m.row_mut(id) {
                     let s = r.standard_mut();
                     s.tangent = !s.tangent;
+                }
+            }),
+            MatrixMsg::Slew(id, pos) => self.matrix_live("matrix-slew", |m| {
+                if let Some(r) = m.row_mut(id) {
+                    r.standard_mut().slew = matrix::slew_at(pos);
+                }
+            }),
+            MatrixMsg::StickMode(id, mode) => self.edit_matrix("matrix-stick", |m| {
+                if let Some(r) = m.row_mut(id)
+                    && let Source::Control { control: Control::Pad { input: PadInput::Stick { mode: m, .. }, .. } } = &mut r.source
+                {
+                    *m = mode;
                 }
             }),
             MatrixMsg::Gain(id, pos) => self.matrix_live("matrix-gain", |m| {
@@ -670,12 +758,15 @@ impl Tangents {
     /// A row's pad: the puck follows while held (snapped to the speed steps), one undo step
     /// when let go; a double-click puts it back (×1, as drawn).
     fn matrix_pad(&mut self, id: u64, input: XyInput) {
-        let Some(st) = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map(|r| r.standard()) else { return };
-        let set = |a: &mut Tangents, at: (f32, f32)| {
+        let Some((st, live)) = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map(|r| (r.standard(), r.source.control().is_some())) else {
+            return;
+        };
+        // A controller has no speed: its pad moves the depth only.
+        let set = move |a: &mut Tangents, at: (f32, f32)| {
             a.matrix_live("matrix-pad", |m| {
                 if let Some(r) = m.row_mut(id) {
                     let s = r.standard_mut();
-                    *s = s.at(at.0, at.1);
+                    *s = s.at(if live { 0.5 } else { at.0 }, at.1);
                 }
             });
         };
@@ -720,10 +811,15 @@ impl Tangents {
         let Some(pk) = self.mx.picker.as_mut() else { return Task::none() };
         match p {
             PickMsg::Open => {}
-            PickMsg::Cancel => self.mx.picker = None,
+            PickMsg::Cancel => {
+                self.mx.picker = None;
+                self.ctl.controls.hub.learn(None);
+            }
             PickMsg::Query(q) => pk.query = q,
             PickMsg::Kind(k) => pk.kind = k,
             PickMsg::Track(t) => pk.track = t,
+            PickMsg::Source(SourcePick::Learn(k)) => self.toggle_learn(k),
+            PickMsg::Source(SourcePick::Motion) => {}
             PickMsg::Source(s) => toggle(&mut pk.sources, s, MAX_ROWS),
             PickMsg::Target(t) => {
                 let room = pk.room(have);
@@ -738,7 +834,9 @@ impl Tangents {
     /// target picked; or the targets added to the row it is for. One undo step.
     fn connect(&mut self) {
         let Some(pk) = self.mx.picker.take() else { return };
+        self.ctl.controls.hub.learn(None);
         let mut opened = None;
+        let mut perf = false;
         match pk.for_ {
             PickFor::Rows => {
                 if pk.sources.is_empty() {
@@ -749,8 +847,12 @@ impl Tangents {
                 for s in &pk.sources {
                     let (source, new) = match s {
                         SourcePick::NewCurve => (Source::Curve { id: m.add_curve() }, true),
-                        SourcePick::Is(s) => (*s, false),
+                        SourcePick::NewPad => (Source::Control { control: Control::Panel { id: m.add_perf(matrix::PerfKind::Pad), axis: 0 } }, false),
+                        SourcePick::NewSlider => (Source::Control { control: Control::Panel { id: m.add_perf(matrix::PerfKind::Slider), axis: 0 } }, false),
+                        SourcePick::Learn(_) | SourcePick::Motion => continue,
+                        SourcePick::Is(s) => (s.clone(), false),
                     };
+                    perf |= matches!(source, Source::Control { control: Control::Panel { .. } });
                     let Some(id) = m.add_row(source, pk.targets.clone()) else { break };
                     if new && opened.is_none() {
                         opened = Some(id);
@@ -771,6 +873,10 @@ impl Tangents {
         if opened.is_some() {
             self.mx.curve = CurveEdit::default();
             self.mx.curve_open = opened;
+        }
+        // A performance control made or connected: the panel shows it.
+        if perf {
+            self.open_perf(true);
         }
     }
 
@@ -882,7 +988,7 @@ impl Tangents {
         let row = self.mx.curve_open?;
         match self.projects.meta.matrix.rows.iter().find(|r| r.id == row)?.source {
             Source::Curve { id } => Some(id),
-            Source::Shape { .. } => None,
+            _ => None,
         }
     }
 }

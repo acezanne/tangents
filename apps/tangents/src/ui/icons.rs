@@ -67,6 +67,8 @@ pub enum Icon {
     Stop,
     /// The modulation matrix: sources on the left patched to targets on the right.
     Matrix,
+    /// The performance panel: a pad with its crosshair and puck, a slider beside it.
+    Perf,
 }
 
 #[derive(Clone, Copy)]
@@ -321,6 +323,15 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(7.0, 6.0), (17.0, 15.5)]);
             poly(b, &[(7.0, 12.0), (17.0, 8.5)]);
             poly(b, &[(7.0, 18.0), (17.0, 15.5)]);
+        }
+        Icon::Perf => {
+            b.rounded_rectangle(p(3.5, 4.5), Size::new(12.0, 15.0), 2.0.into());
+            poly(b, &[(3.5, 12.0), (15.5, 12.0)]);
+            poly(b, &[(9.5, 4.5), (9.5, 19.5)]);
+            b.move_to(p(11.5, 9.0));
+            b.circle(p(9.5, 9.0), 2.0);
+            poly(b, &[(19.5, 4.5), (19.5, 19.5)]);
+            poly(b, &[(17.5, 10.0), (21.5, 10.0)]);
         }
         Icon::Magnet => {
             poly(b, &[(6.0, 5.0), (6.0, 12.0)]);

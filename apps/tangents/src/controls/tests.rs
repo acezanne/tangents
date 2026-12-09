@@ -71,18 +71,22 @@ fn a_nudged_stick_moves_its_value_while_pushed_and_holds() {
 #[test]
 fn learn_takes_the_next_controller_moved() {
     let hub = Hub::default();
-    hub.learn(true);
-    // A stick barely moved is not taken; a cc is.
+    hub.learn(Some(Learn::Pad));
+    // A cc is not what it listens for; a stick barely moved is not taken; one pushed is.
+    hub.set(cc(7), 0.4);
     let stick = Control::Pad { pad: Some("ds4".into()), input: PadInput::Stick { side: Side::Right, axis: Axis::Y, mode: StickMode::Position } };
     hub.set(stick.clone(), 0.6);
-    assert!(hub.learning());
+    assert_eq!(hub.learning(), Some(Learn::Pad));
     hub.set(stick.clone(), 0.95);
-    assert!(!hub.learning());
+    assert_eq!(hub.learning(), None);
     assert_eq!(hub.take_learned(), Some(stick.clone()));
     assert_eq!(hub.take_learned(), None, "once");
     hub.set(cc(1), 0.2);
     assert_eq!(hub.take_learned(), None, "not armed");
-    assert_eq!(hub.seen().first(), Some(&cc(1)), "newest first");
+    hub.learn(Some(Learn::Midi));
+    hub.set(cc(2), 0.3);
+    assert_eq!(hub.take_learned(), Some(cc(2)));
+    hub.set(cc(1), 0.2);
     // Labels and files.
     assert_eq!(cc(74).label(), "cc 74 · ch 1 · keys");
     let nudge = Control::Pad { pad: None, input: PadInput::Stick { side: Side::Left, axis: Axis::X, mode: StickMode::Nudge } };

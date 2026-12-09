@@ -30,7 +30,7 @@ pub mod thread;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -287,13 +287,21 @@ impl Raw {
     }
 }
 
+/// What "learn" listens for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Learn {
+    Midi,
+    Pad,
+}
+
 /// Where controllers' values meet (see the module notes): written by the MIDI inputs' threads,
 /// the gamepad poll and the UI; read by the controls thread. Never touched by the audio thread.
 #[derive(Default)]
 pub struct Hub {
     raw: Mutex<Raw>,
-    /// "Learn" is armed: the next controller moved is kept in `learned`.
-    learning: AtomicBool,
+    /// "Learn" is armed (0: no, 1: MIDI, 2: a gamepad): the next such controller moved is kept
+    /// in `learned`.
+    learning: AtomicU8,
     learned: Mutex<Option<Control>>,
 }
 
@@ -302,16 +310,19 @@ const LEARN_PAD: f32 = 0.5;
 
 impl Hub {
     pub fn set(&self, c: Control, v: f32) {
-        if self.learning.load(Ordering::Relaxed) {
+        let armed = self.learning.load(Ordering::Relaxed);
+        if armed != 0 {
             let moved = match &c {
-                Control::Pad { input: PadInput::Stick { .. }, .. } => (v - 0.5).abs() * 2.0 >= LEARN_PAD,
-                Control::Pad { .. } => v >= LEARN_PAD,
-                Control::Midi { what: MidiWhat::NoteVelocity, .. } => v > 0.0,
-                Control::Midi { .. } => true,
+                Control::Pad { input: PadInput::Stick { .. }, .. } => armed == 2 && (v - 0.5).abs() * 2.0 >= LEARN_PAD,
+                Control::Pad { .. } => armed == 2 && v >= LEARN_PAD,
+                // A note's number is learnt from its velocity (sent with it).
+                Control::Midi { what: MidiWhat::NoteNumber, .. } => false,
+                Control::Midi { what: MidiWhat::NoteVelocity, .. } => armed == 1 && v > 0.0,
+                Control::Midi { .. } => armed == 1,
                 _ => false,
             };
             if moved {
-                self.learning.store(false, Ordering::Relaxed);
+                self.learning.store(0, Ordering::Relaxed);
                 *self.learned.lock().unwrap_or_else(PoisonError::into_inner) = Some(c.clone());
             }
         }
@@ -326,31 +337,31 @@ impl Hub {
         self.with_raw(|r| r.latest(c))
     }
 
-    /// Arms (or disarms) learning.
-    pub fn learn(&self, on: bool) {
-        self.learning.store(on, Ordering::Relaxed);
-        if on {
+    /// Arms learning for `what` (None: disarms).
+    pub fn learn(&self, what: Option<Learn>) {
+        let v = match what {
+            None => 0,
+            Some(Learn::Midi) => 1,
+            Some(Learn::Pad) => 2,
+        };
+        self.learning.store(v, Ordering::Relaxed);
+        if v != 0 {
             *self.learned.lock().unwrap_or_else(PoisonError::into_inner) = None;
         }
     }
 
-    pub fn learning(&self) -> bool {
-        self.learning.load(Ordering::Relaxed)
+    /// What learning listens for now.
+    pub fn learning(&self) -> Option<Learn> {
+        match self.learning.load(Ordering::Relaxed) {
+            1 => Some(Learn::Midi),
+            2 => Some(Learn::Pad),
+            _ => None,
+        }
     }
 
     /// What was learned, once.
     pub fn take_learned(&self) -> Option<Control> {
         self.learned.lock().unwrap_or_else(PoisonError::into_inner).take()
-    }
-
-    /// The controllers that sent anything, newest first (MIDI and gamepads; for the picker).
-    pub fn seen(&self) -> Vec<Control> {
-        self.with_raw(|r| {
-            let mut v: Vec<(&Control, u64)> =
-                r.values.iter().filter(|(c, _)| !matches!(c, Control::Panel { .. })).map(|(c, (_, n))| (c, *n)).collect();
-            v.sort_by_key(|e| std::cmp::Reverse(e.1));
-            v.into_iter().map(|(c, _)| c.clone()).collect()
-        })
     }
 }
 

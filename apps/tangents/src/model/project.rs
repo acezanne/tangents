@@ -53,6 +53,12 @@ pub struct Prefs {
     /// Where the matrix window was last (its place and size, in logical points).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matrix_window: Option<WindowPlace>,
+    /// MIDI input ports the controllers leave alone (by name; the others are listened to).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_inputs_off: Vec<String>,
+    /// The gamepads' sticks' dead zone (None: the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dead_zone: Option<f32>,
 }
 
 /// A window's place on screen (once it has moved) and size, in logical points.
@@ -84,6 +90,8 @@ impl Default for Prefs {
             custom_colors: Vec::new(),
             brick_lufs: false,
             matrix_window: None,
+            midi_inputs_off: Vec::new(),
+            dead_zone: None,
         }
     }
 }
@@ -160,6 +168,34 @@ pub struct ProjectFile {
     /// canvas marks.
     #[serde(default, skip_serializing_if = "crate::model::matrix::Matrix::is_empty")]
     pub matrix: crate::model::matrix::Matrix,
+    /// The performance panel: where its controls are set, and where it is (not undo steps).
+    #[serde(default, skip_serializing_if = "Perf::is_default")]
+    pub perf: Perf,
+}
+
+/// The performance panel's state in a project: each control's values (across, up; a slider's
+/// is the first) and the panel's place in the main window (logical points).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Perf {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub values: std::collections::BTreeMap<u64, [f32; 2]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<(f32, f32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<(f32, f32)>,
+}
+
+impl Perf {
+    pub fn is_default(&self) -> bool {
+        *self == Perf::default()
+    }
+
+    /// Control `id`'s values (the middle if never set).
+    pub fn value(&self, id: u64) -> [f32; 2] {
+        self.values.get(&id).copied().unwrap_or([0.5, 0.5])
+    }
 }
 
 /// The arrangement's zoom: points per beat across, and the vertical factor (1: the default
@@ -207,6 +243,7 @@ impl ProjectFile {
             extract_scale: true,
             zoom: None,
             matrix: crate::model::matrix::Matrix::default(),
+            perf: Perf::default(),
         }
     }
 
