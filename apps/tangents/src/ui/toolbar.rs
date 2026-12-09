@@ -82,6 +82,8 @@ const PLAY_D: f32 = 42.0;
 const CENTRE_GAP: f32 = 12.0;
 const ROUND_D: f32 = 32.0;
 const ADD_D: f32 = 24.0;
+/// The session record's ring: the add button's size, so the two sit as a pair.
+const REC_D: f32 = ADD_D;
 /// The right end's distance from the window's edge.
 pub const TOOLBAR_RIGHT: f32 = theme::OUTER + theme::TOOLBAR_PAD;
 /// The room before undo (after export).
@@ -101,7 +103,7 @@ fn left_fixed() -> f32 {
 /// The centre cluster's reach left and right of the window's centre.
 pub fn centre_reach(recording: bool) -> (f32, f32) {
     let elapsed = if recording { 8.0 + 5.0 * CH_MD } else { 0.0 };
-    (PLAY_D / 2.0 + CENTRE_GAP + ROUND_D + 8.0 + ADD_D + elapsed, PLAY_D / 2.0 + CENTRE_GAP + ROUND_D)
+    (PLAY_D / 2.0 + CENTRE_GAP + REC_D + 8.0 + ADD_D + elapsed, PLAY_D / 2.0 + CENTRE_GAP + ROUND_D)
 }
 
 /// The right group's width with `f`'s choices, the key `key` and the grid `grid`.
@@ -367,25 +369,25 @@ fn add_button<'a>(open: bool) -> Element<'a, Message> {
 fn session_button<'a>(on: bool, pulse: f32, press: Message) -> Element<'a, Message> {
     let d = if on { 16.0 } else { 12.0 };
     let dot = container(space()).width(d).height(d).style(move |_| container::Style {
-        background: Some(iced::Background::Color(theme::REC)),
+        background: Some(iced::Background::Color(theme::REC_LAMP)),
         border: iced::Border { radius: (d / 2.0).into(), ..iced::Border::default() },
         shadow: if on {
-            iced::Shadow { color: theme::fade(theme::REC, 0.35 + 0.45 * pulse), offset: iced::Vector::ZERO, blur_radius: 6.0 + 8.0 * pulse }
+            iced::Shadow { color: theme::fade(theme::REC_LAMP, 0.35 + 0.45 * pulse), offset: iced::Vector::ZERO, blur_radius: 6.0 + 8.0 * pulse }
         } else {
             iced::Shadow::default()
         },
         ..container::Style::default()
     });
     button(container(dot).center(Length::Fill))
-        .width(ROUND_D)
-        .height(ROUND_D)
+        .width(REC_D)
+        .height(REC_D)
         .padding(0)
         .style(move |_, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             let ring = if on || hot { theme::TEXT } else { theme::TEXT_DIM };
             button::Style {
                 background: hot.then_some(iced::Background::Color(theme::SURFACE)),
-                border: iced::Border { color: ring, width: 1.5, radius: (ROUND_D / 2.0).into() },
+                border: iced::Border { color: ring, width: 1.5, radius: (REC_D / 2.0).into() },
                 ..button::Style::default()
             }
         })

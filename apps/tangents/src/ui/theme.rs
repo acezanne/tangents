@@ -366,6 +366,9 @@ pub fn pill_primary(theme: &Theme, status: button::Status) -> button::Style {
 /// The session record while it runs: a restrained red, the one recording colour.
 pub const REC: Color = Color::from_rgb8(0xff, 0x8a, 0x94);
 
+/// The session record button's dot: the saturated signal red of a tape deck's record lamp.
+pub const REC_LAMP: Color = Color::from_rgb8(0xf2, 0x2a, 0x1f);
+
 /// A chord field button: a thin outline, lit in the accent when chosen (`glow`, 0 to 1, its
 /// strength: it pulses while the chord waits to come in).
 pub fn chord_cell(on: bool, glow: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
