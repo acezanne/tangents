@@ -37,6 +37,7 @@ pub mod mixer;
 mod os_color;
 mod panel;
 pub mod perf;
+pub mod phone;
 pub mod pattern;
 mod playing;
 mod projects;
@@ -246,6 +247,8 @@ pub enum Message {
     Perf(perf::PerfMsg),
     /// The dialog of a dropped MIDI file (see `midi_drop`).
     MidiFile(midi_drop::MidiDropMsg),
+    /// The phone link (see `phone`).
+    Phone(phone::PhoneMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -347,6 +350,8 @@ pub struct Tangents {
     pub(crate) kits: kits::KitsState,
     /// A dropped MIDI file's dialog (see `midi_drop`).
     pub(crate) midi_drop: midi_drop::MidiDropState,
+    /// The phone link (see `phone`).
+    pub(crate) phone: phone::PhoneState,
     /// The global modulation matrix's table (see `matrix`).
     pub(crate) matrix: matrix::MatrixState,
     /// The controllers: their thread, the rows' cells (see `controllers`).
@@ -581,6 +586,7 @@ impl Tangents {
             pattern: pattern::PatternState::default(),
             kits: kits_state,
             midi_drop: midi_drop::MidiDropState::default(),
+            phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
             ctl,
             perf: perf::PerfUi::default(),
@@ -666,6 +672,7 @@ impl Tangents {
                 // What MIDI out left sounding ends; the controllers let go of their devices.
                 self.midi.sender = None;
                 self.ctl.controls.stop();
+                self.phone_stop();
                 self.player.close_editors();
                 self.poll_editor();
                 let r = self.projects.save(&mut self.studio);
@@ -679,6 +686,7 @@ impl Tangents {
             Message::Devices(m) => return self.devices_msg(m),
             Message::Extract(m) => self.extract_msg(m),
             Message::MidiFile(m) => self.midi_drop_msg(m),
+            Message::Phone(m) => self.phone_msg(m),
             Message::Pattern(m) => self.pattern_msg(m),
             Message::Kits(m) => return self.kits_msg(m),
             Message::Variance(m) => self.variance_msg(m),
@@ -721,6 +729,7 @@ impl Tangents {
             || self.studio.stretching()
             || self.status.is_some()
             || self.controls_busy()
+            || self.phone.server.is_some()
         {
             time::every(BUSY_TICK).map(Message::Tick)
         } else {
@@ -948,6 +957,7 @@ impl Tangents {
         self.devices_tick();
         self.extract_tick();
         self.controls_tick();
+        self.phone_tick();
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

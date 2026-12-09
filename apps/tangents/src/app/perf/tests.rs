@@ -16,7 +16,7 @@ fn perf(a: &mut App, m: PerfMsg) {
 }
 
 /// A note on every beat of the synth, the drums muted.
-fn tone(a: &mut App) {
+pub(crate) fn tone(a: &mut App) {
     let bar = a.studio.ticks_per_bar();
     let key = a.studio.gesture("notes");
     for b in 0..a.studio.bars() {
@@ -32,7 +32,7 @@ fn tone(a: &mut App) {
 }
 
 /// The arrangement's left channel's level, rendered as playback renders it (the live table).
-fn level(a: &App) -> f32 {
+pub(crate) fn level(a: &App) -> f32 {
     let (s, e) = a.studio.loop_range();
     let mut r = soundcraft_mix::RangeRender::new(a.studio.engine.session(), None, Range::new(s, e), 1024);
     r.set_modulation(a.studio.engine.modulation.clone());
@@ -44,7 +44,7 @@ fn level(a: &App) -> f32 {
 }
 
 /// A new xy pad from the picker, on the synth's volume.
-fn pad_on_volume(a: &mut App) -> u64 {
+pub(crate) fn pad_on_volume(a: &mut App) -> u64 {
     let synth = a.studio.synth.0;
     pick(a, PickMsg::Open);
     pick(a, PickMsg::Source(SourcePick::NewPad));

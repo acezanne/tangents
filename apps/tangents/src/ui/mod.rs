@@ -23,6 +23,7 @@ pub mod palette;
 pub mod pan;
 pub mod perf;
 pub mod piano_roll;
+pub mod qr;
 pub mod popover;
 pub mod scrollbar;
 pub mod spectrum;

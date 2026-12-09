@@ -1381,6 +1381,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_matrix().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_controllers().map(|b| format!("{a}; {b}")))
         .and_then(|a| crate::midi_report::smoke().map(|b| format!("{a}; {b}")))
+        .and_then(|a| crate::remote::smoke().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

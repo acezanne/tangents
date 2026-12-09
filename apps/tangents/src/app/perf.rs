@@ -21,7 +21,7 @@ use crate::model::matrix::{PerfControl, PerfKind, Source};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::perf::{Surface, SurfaceInput};
 use crate::ui::theme;
-use iced::widget::{Column, Row, column, container, mouse_area, opaque, pin, row, scrollable, space, text, text_input};
+use iced::widget::{Column, Row, container, mouse_area, opaque, pin, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Length, Padding, Point, Size};
 use std::cell::Cell;
 
@@ -216,7 +216,7 @@ impl Tangents {
         .interaction(iced::mouse::Interaction::Grab);
         let add = |label: &'static str, kind| crate::ui::controls::action(label, Some(msg(PerfMsg::Add(kind))));
         let close = crate::ui::menu::icon_button(Icon::Reset, 12.0, Some(msg(PerfMsg::Close)), false);
-        let header = row![title, add("+ pad", PerfKind::Pad), add("+ slider", PerfKind::Slider), close]
+        let header = row![title, add("+ pad", PerfKind::Pad), add("+ slider", PerfKind::Slider), self.phone_button(), close]
             .spacing(4)
             .padding(Padding { right: 6.0, ..Padding::ZERO })
             .align_y(Alignment::Center)
@@ -233,7 +233,11 @@ impl Tangents {
             .on_press(msg(PerfMsg::Grab(Grab::Resize)))
             .interaction(iced::mouse::Interaction::ResizingDiagonallyDown);
         let foot = row![space().width(Length::Fill), corner];
-        container(column![header, body, foot]).width(w).height(h).style(theme::popover).into()
+        let mut col = Column::new().push(header);
+        if let Some(link) = self.phone_block() {
+            col = col.push(container(link).padding(Padding { left: 12.0, right: 12.0, bottom: 8.0, top: 0.0 }));
+        }
+        container(col.push(body).push(foot)).width(w).height(h).style(theme::popover).into()
     }
 
     fn perf_cell(&self, c: &PerfControl, side: f32) -> Element<'_, Message> {
@@ -271,4 +275,4 @@ impl Tangents {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

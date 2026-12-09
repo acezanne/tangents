@@ -34,6 +34,7 @@ mod model;
 mod pattern;
 mod probe;
 mod recording;
+mod remote;
 mod shot;
 mod state;
 mod stretching;

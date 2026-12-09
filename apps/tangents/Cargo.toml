@@ -23,6 +23,8 @@ log.workspace = true
 soundcraft-engine.workspace = true
 soundcraft-playback.workspace = true
 soundcraft-time.workspace = true
+# The phone link's token: 128 bits from the OS (already in the tree through other crates).
+getrandom = "0.3"
 # Reading dropped Standard MIDI Files (craft-midi's reader, through SoundCraft's MIDI crate).
 soundcraft-midi.workspace = true
 # Only for `INSTRUMENT_SLOT`, the slot number the player gives an instrument track's instrument.

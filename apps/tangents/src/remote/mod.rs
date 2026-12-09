@@ -1,0 +1,576 @@
+//! The phone and tablet performance controller: a small web server that hands phones on the same
+//! network a page with the performance panel's pads and sliders, and takes their moves back.
+//!
+//! # Safety first
+//!
+//! - It runs only while switched on (the "phone" LED in the panel's header; off at every start)
+//!   and stops when switched off or on quit.
+//! - It listens on the computer's LAN address only (not on every interface), and only if that
+//!   address is a private one (10/8, 172.16/12, 192.168/16, IPv4 link-local, IPv6 unique-local;
+//!   loopback for the tests): never a public address (see [`lan_address`]).
+//!   Connections from other than private, link-local or loopback addresses are dropped unread.
+//! - Each start draws a new random token (128 bits from the OS) and the link carries it:
+//!   `http://<address>:<port>/<token>`. There are two routes, the page (`/<token>`) and its
+//!   WebSocket (`/<token>/ws`); everything else, a wrong token included, gets an empty 404. The
+//!   `Host` header must be the server's address (no DNS rebinding), the WebSocket's `Origin` the
+//!   page's own (no other site's page can connect), and no CORS header is ever sent. The page
+//!   is served with a strict content security policy: nothing loads from anywhere.
+//! - No files are read and nothing but the panel's controls is reachable: a device can set the
+//!   value of a control that is in the panel, nothing else.
+//! - Limits: request heads of 8 KiB read within 5 s, messages of 1 KiB (32 controls each), 240
+//!   messages a second per device (with a burst of 120; more are dropped, a flood closes the
+//!   connection), 8 devices at once, 24 connections in all, 20 s of silence closes a device
+//!   (the page says hello every 5 s and sends at most one message a frame).
+//!
+//! # Moves and sync
+//!
+//! A device's move goes through the same path as a drag on the panel: straight into the
+//! controllers' hub from the server's thread (the `Sink`, for the lowest latency), and at the
+//! app's next tick into the panel's saved values ([`Server::take_from_devices`]). The app tells
+//! the server about the panel ([`Server::publish`]): the controls (added, removed, renamed) and
+//! the values it changed; each device's connection sends what is new to it within 10 ms. Every
+//! device also gets the others' moves; a device ignores news about a control its own finger
+//! holds.
+//!
+//! Plain HTTP and a WebSocket, not TLS: browsers give device motion (the gyroscope) and the
+//! wake lock only to secure pages, and a certificate a phone trusts on a LAN address would need
+//! certificate generation and TLS crates the tree does not have (rustls is in, rcgen is not), and
+//! a self-signed one a warning on every phone. So there is no gyro yet; the page asks for the
+//! wake lock where the browser offers it.
+
+pub mod qr;
+pub(crate) mod ws;
+
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// Devices connected at once, at most.
+pub const MAX_DEVICES: usize = 8;
+/// Connections of any kind at once, at most.
+const MAX_CONNECTIONS: usize = 24;
+/// The longest request head.
+const MAX_HEAD: usize = 8 * 1024;
+/// The time a request head may take.
+const HEAD_TIME: Duration = Duration::from_secs(5);
+/// The longest message from a device.
+const MAX_MESSAGE: usize = 1024;
+/// Messages a second a device may send, and the burst on top.
+const RATE: f64 = 240.0;
+const BURST: f64 = 120.0;
+/// Messages dropped for rate before the connection closes.
+const FLOOD: u32 = 1000;
+/// Silence after which a device is let go.
+const IDLE: Duration = Duration::from_secs(20);
+/// How often a connection looks for news (its read timeout).
+const POLL: Duration = Duration::from_millis(10);
+/// The longest control name sent.
+const NAME_LEN: usize = 40;
+
+/// The page, self-contained.
+pub const PAGE: &str = include_str!("page.html");
+
+/// Where a device's move goes: control id and value (each 0 to 1; a slider uses the first).
+pub type Sink = Arc<dyn Fn(u64, [f32; 2]) + Send + Sync>;
+
+/// A control of the panel, as devices see it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ctl {
+    pub id: u64,
+    pub name: String,
+    /// A pad (two axes), else a slider.
+    pub pad: bool,
+}
+
+#[derive(Default)]
+struct State {
+    layout: Vec<Ctl>,
+    layout_seq: u64,
+    /// Every control's value and the change it came with.
+    values: BTreeMap<u64, ([f32; 2], u64)>,
+    seq: u64,
+    devices: usize,
+    /// What devices set since the app last looked.
+    from_devices: BTreeMap<u64, [f32; 2]>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    stop: AtomicBool,
+    connections: AtomicUsize,
+    /// "address:port", as the Host header must say.
+    host: String,
+    token: String,
+    sink: Sink,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The server, running; dropping it stops it.
+pub struct Server {
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// The computer's address on the local network: the one it would send from towards each
+/// private range (the default route first), the first that is a private IPv4 or unique-local
+/// IPv6 address. A public address is never used, so on a network that gives none (an IPv6-only
+/// one, like many phone hotspots, where the IPv4 address is a 192.0.0.x stand-in) the link stays
+/// off and says why. Nothing is sent: connecting a UDP socket only picks the route.
+pub fn lan_address() -> Result<IpAddr, String> {
+    let routes = ["10.254.254.254:9", "192.168.255.254:9", "172.31.255.254:9", "[fd00::1]:9"];
+    let mut seen = Vec::new();
+    for to in routes {
+        let from = if to.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" };
+        let Ok(s) = UdpSocket::bind(from) else { continue };
+        if s.connect(to).is_err() {
+            continue;
+        }
+        let Ok(ip) = s.local_addr().map(|a| a.ip()) else { continue };
+        if usable(ip) {
+            return Ok(ip);
+        }
+        if !ip.is_unspecified() && !seen.contains(&ip) {
+            seen.push(ip);
+        }
+    }
+    if seen.is_empty() {
+        Err("no network: join a wi-fi or wired network".into())
+    } else {
+        Err("this network gives the computer no local address (only public ones, as an IPv6-only network or a phone's hotspot does): join a wi-fi or wired network".into())
+    }
+}
+
+/// An address the link may listen on: private IPv4 (or link-local), unique-local IPv6.
+fn usable(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => v.is_private() || v.is_link_local(),
+        IpAddr::V6(v) => (v.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
+/// Private, link-local or loopback.
+fn private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => v.is_private() || v.is_link_local() || v.is_loopback(),
+        IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
+    }
+}
+
+/// A new random token: 128 bits, URL-safe base64.
+fn new_token() -> io::Result<String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(ws::base64_url(&b))
+}
+
+impl Server {
+    /// Starts on `ip`, a port the system picks; moves go to `sink`.
+    pub fn start(ip: IpAddr, sink: Sink) -> io::Result<Server> {
+        Server::start_with(SocketAddr::new(ip, 0), sink, new_token()?)
+    }
+
+    fn start_with(addr: SocketAddr, sink: Sink, token: String) -> io::Result<Server> {
+        let listener = TcpListener::bind(addr)?;
+        listener.set_nonblocking(true)?;
+        let host = match listener.local_addr()? {
+            SocketAddr::V4(a) => a.to_string(),
+            SocketAddr::V6(a) => format!("[{}]:{}", a.ip(), a.port()),
+        };
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State::default()),
+            stop: AtomicBool::new(false),
+            connections: AtomicUsize::new(0),
+            host,
+            token,
+            sink,
+        });
+        let sh = Arc::clone(&shared);
+        let thread = std::thread::Builder::new().name("tangents phone link".into()).spawn(move || accept(&listener, &sh))?;
+        Ok(Server { shared, thread: Some(thread) })
+    }
+
+    /// The address and port.
+    pub fn address(&self) -> &str {
+        &self.shared.host
+    }
+
+    /// The link a device opens (the QR code's).
+    pub fn url(&self) -> String {
+        format!("http://{}/{}", self.shared.host, self.shared.token)
+    }
+
+    /// Devices connected now.
+    pub fn devices(&self) -> usize {
+        self.shared.state().devices
+    }
+
+    /// The panel now: its controls, and values the app changed (each sent on if it differs from
+    /// what the devices have).
+    pub fn publish(&self, layout: &[Ctl], changed: &[(u64, [f32; 2])]) {
+        let mut st = self.shared.state();
+        if st.layout != layout {
+            st.layout = layout.to_vec();
+            st.layout_seq += 1;
+            let ids: Vec<u64> = layout.iter().map(|c| c.id).collect();
+            st.values.retain(|id, _| ids.contains(id));
+        }
+        for &(id, v) in changed {
+            if st.values.get(&id).map(|x| x.0) != Some(v) {
+                st.seq += 1;
+                let seq = st.seq;
+                st.values.insert(id, (v, seq));
+            }
+        }
+    }
+
+    /// What devices set since the last look, latest per control.
+    pub fn take_from_devices(&self) -> Vec<(u64, [f32; 2])> {
+        std::mem::take(&mut self.shared.state().from_devices).into_iter().collect()
+    }
+
+    /// Whether a device's move waits for the app (tests).
+    #[cfg(test)]
+    pub(crate) fn moved(&self, id: u64) -> bool {
+        self.shared.state().from_devices.contains_key(&id)
+    }
+
+    /// The count of value changes so far (tests).
+    #[cfg(test)]
+    pub(crate) fn seq(&self) -> u64 {
+        self.shared.state().seq
+    }
+
+    /// Stops listening and lets every device go.
+    pub fn stop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn accept(listener: &TcpListener, sh: &Arc<Shared>) {
+    while !sh.stop.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((stream, peer)) => {
+                if !private(peer.ip()) || sh.connections.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+                    continue;
+                }
+                sh.connections.fetch_add(1, Ordering::Relaxed);
+                let sh2 = Arc::clone(sh);
+                let spawned = std::thread::Builder::new().name("tangents phone".into()).spawn(move || {
+                    serve(stream, &sh2);
+                    sh2.connections.fetch_sub(1, Ordering::Relaxed);
+                });
+                if spawned.is_err() {
+                    sh.connections.fetch_sub(1, Ordering::Relaxed);
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(POLL),
+            Err(_) => std::thread::sleep(POLL),
+        }
+    }
+}
+
+/// A request head: method, path, headers (names lowercase).
+struct Request {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|h| h.0 == name).map(|h| h.1.as_str())
+    }
+}
+
+/// Reads a request head (up to the blank line) within the limits; none if it breaks them.
+fn read_head(s: &mut TcpStream, sh: &Shared) -> Option<(Request, Vec<u8>)> {
+    s.set_read_timeout(Some(Duration::from_millis(200))).ok()?;
+    let started = Instant::now();
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let rest = buf.split_off(end + 4);
+            let text = std::str::from_utf8(&buf).ok()?;
+            let mut lines = text.split("\r\n");
+            let mut first = lines.next()?.split(' ');
+            let (method, path) = (first.next()?.to_string(), first.next()?.to_string());
+            let headers = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string())).collect();
+            return Some((Request { method, path, headers }, rest));
+        }
+        if buf.len() > MAX_HEAD || started.elapsed() > HEAD_TIME || sh.stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        match s.read(&mut chunk) {
+            Ok(0) => return None,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+/// Compares without stopping at the first difference.
+fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut diff = u8::from(a.len() != b.len());
+    for (i, x) in a.iter().enumerate() {
+        diff |= x ^ b.get(i).copied().unwrap_or(0);
+    }
+    diff == 0
+}
+
+const NOT_FOUND: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+fn serve(mut s: TcpStream, sh: &Shared) {
+    let Some((req, rest)) = read_head(&mut s, sh) else { return };
+    let page = format!("/{}", sh.token);
+    let socket = format!("{page}/ws");
+    let host_ok = req.header("host").is_some_and(|h| same(h, &sh.host));
+    if req.method != "GET" || !host_ok {
+        let _ = s.write_all(NOT_FOUND);
+        return;
+    }
+    if same(&req.path, &page) {
+        let csp = format!(
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws://{}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            sh.host
+        );
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nContent-Security-Policy: {csp}\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            PAGE.len()
+        );
+        let _ = s.write_all(head.as_bytes()).and_then(|()| s.write_all(PAGE.as_bytes()));
+        return;
+    }
+    let upgrade = req.header("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
+        && req.header("connection").is_some_and(|c| c.to_ascii_lowercase().contains("upgrade"))
+        && req.header("sec-websocket-version") == Some("13");
+    let origin_ok = req.header("origin").is_some_and(|o| same(o, &format!("http://{}", sh.host)));
+    let key = req.header("sec-websocket-key").filter(|k| k.len() == 24);
+    let (true, true, true, Some(key)) = (same(&req.path, &socket), upgrade, origin_ok, key) else {
+        let _ = s.write_all(NOT_FOUND);
+        return;
+    };
+    {
+        let mut st = sh.state();
+        if st.devices >= MAX_DEVICES {
+            drop(st);
+            let _ = s.write_all(BUSY);
+            return;
+        }
+        st.devices += 1;
+    }
+    let reply = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+        ws::accept_key(key)
+    );
+    if s.write_all(reply.as_bytes()).is_ok() {
+        session(s, sh, rest);
+    }
+    sh.state().devices -= 1;
+}
+
+/// The layout message: every control with its value.
+fn layout_message(st: &State) -> String {
+    let controls: Vec<Value> = st
+        .layout
+        .iter()
+        .map(|c| {
+            let v = st.values.get(&c.id).map_or([0.5, 0.5], |x| x.0);
+            let name: String = c.name.chars().take(NAME_LEN).collect();
+            json!({"id": c.id, "name": name, "kind": if c.pad { "pad" } else { "slider" }, "v": v})
+        })
+        .collect();
+    json!({"t": "layout", "controls": controls}).to_string()
+}
+
+/// A device, connected.
+fn session(mut s: TcpStream, sh: &Shared, mut rx: Vec<u8>) {
+    if s.set_read_timeout(Some(POLL)).is_err() {
+        return;
+    }
+    let _ = s.set_nodelay(true);
+    let (mut sent_layout, mut sent_seq) = (u64::MAX, 0u64);
+    let mut heard = Instant::now();
+    let (mut bucket, mut refilled, mut dropped) = (BURST, Instant::now(), 0u32);
+    let mut chunk = [0u8; 2048];
+    loop {
+        if sh.stop.load(Ordering::Relaxed) {
+            let _ = s.write_all(&ws::frame(0x8, &1001u16.to_be_bytes()));
+            return;
+        }
+        // News for the device.
+        let out = {
+            let st = sh.state();
+            if st.layout_seq != sent_layout {
+                sent_layout = st.layout_seq;
+                sent_seq = st.seq;
+                Some(layout_message(&st))
+            } else if st.seq > sent_seq {
+                let vs: Vec<Value> = st.values.iter().filter(|(_, (_, q))| *q > sent_seq).map(|(id, (v, _))| json!([id, v[0], v[1]])).collect();
+                sent_seq = st.seq;
+                Some(json!({"t": "vs", "v": vs}).to_string())
+            } else {
+                None
+            }
+        };
+        if let Some(m) = out
+            && s.write_all(&ws::frame(0x1, m.as_bytes())).is_err()
+        {
+            return;
+        }
+        // What the device says.
+        match s.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(n) => rx.extend_from_slice(&chunk[..n]),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
+            Err(_) => return,
+        }
+        while let Some(f) = ws::parse(&mut rx, MAX_MESSAGE) {
+            heard = Instant::now();
+            match f {
+                ws::Frame::Text(t) => {
+                    let now = Instant::now();
+                    bucket = (bucket + now.duration_since(refilled).as_secs_f64() * RATE).min(BURST);
+                    refilled = now;
+                    if bucket < 1.0 {
+                        dropped += 1;
+                        if dropped > FLOOD {
+                            let _ = s.write_all(&ws::frame(0x8, &1008u16.to_be_bytes()));
+                            return;
+                        }
+                        continue;
+                    }
+                    bucket -= 1.0;
+                    take(sh, &t);
+                }
+                ws::Frame::Ping(p) => {
+                    if s.write_all(&ws::frame(0xA, &p)).is_err() {
+                        return;
+                    }
+                }
+                ws::Frame::Pong => {}
+                ws::Frame::Close => {
+                    let _ = s.write_all(&ws::frame(0x8, &1000u16.to_be_bytes()));
+                    return;
+                }
+                ws::Frame::Bad(code) => {
+                    let _ = s.write_all(&ws::frame(0x8, &code.to_be_bytes()));
+                    return;
+                }
+            }
+        }
+        if rx.len() > MAX_MESSAGE + 14 && ws::parse(&mut rx.clone(), MAX_MESSAGE).is_none() {
+            // More than a whole message's worth and still no frame: not a client of ours.
+            return;
+        }
+        if heard.elapsed() > IDLE {
+            let _ = s.write_all(&ws::frame(0x8, &1001u16.to_be_bytes()));
+            return;
+        }
+    }
+}
+
+/// The smoke run's step, on 127.0.0.1 only: the page with the token, nothing without it, and a
+/// device's move through the socket to the sink.
+pub fn smoke() -> Result<String, String> {
+    let got: Arc<Mutex<Vec<(u64, [f32; 2])>>> = Arc::default();
+    let g = Arc::clone(&got);
+    let sink: Sink = Arc::new(move |id, v| g.lock().unwrap_or_else(PoisonError::into_inner).push((id, v)));
+    let s = Server::start(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), sink).map_err(|e| e.to_string())?;
+    s.publish(&[Ctl { id: 7, name: "pad".into(), pad: true }], &[]);
+    let token = s.url().rsplit('/').next().unwrap_or_default().to_string();
+    let exchange = |req: String| -> Result<(TcpStream, String), String> {
+        let mut c = TcpStream::connect(s.address()).map_err(|e| e.to_string())?;
+        c.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+        c.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") && c.read(&mut b).map_err(|e| e.to_string())? == 1 {
+            head.push(b[0]);
+        }
+        Ok((c, String::from_utf8_lossy(&head).to_string()))
+    };
+    let host = s.address().to_string();
+    let page = exchange(format!("GET /{token} HTTP/1.1\r\nHost: {host}\r\n\r\n"))?.1;
+    let none = exchange(format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n"))?.1;
+    if !page.starts_with("HTTP/1.1 200") || !none.starts_with("HTTP/1.1 404") {
+        return Err(format!("the phone page: {page:?} / {none:?}"));
+    }
+    let (mut c, up) = exchange(format!(
+        "GET /{token}/ws HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: http://{host}\r\n\r\n"
+    ))?;
+    if !up.starts_with("HTTP/1.1 101") {
+        return Err(format!("the phone socket: {up:?}"));
+    }
+    let mut frame = ws::frame(0x1, br#"{"t":"vs","v":[[7,0.25,0.75]]}"#);
+    frame[1] |= 0x80;
+    frame.splice(2..2, [0u8; 4]);
+    c.write_all(&frame).map_err(|e| e.to_string())?;
+    let until = Instant::now() + Duration::from_secs(5);
+    while got.lock().unwrap_or_else(PoisonError::into_inner).is_empty() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let moved = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if moved != [(7, [0.25, 0.75])] {
+        return Err(format!("the phone's move: {moved:?}"));
+    }
+    let lan = lan_address().map_or_else(|e| format!("lan: {e}"), |ip| format!("lan address {ip}"));
+    Ok(format!("phone link: page, socket and a move on loopback; {lan}"))
+}
+
+/// Most controls one message may set.
+const MAX_BATCH: usize = 32;
+
+/// A device's message: `{"t":"vs","v":[[id,x,y],…]}` sets controls (a slider takes x), and
+/// `{"t":"hi"}` keeps the connection; anything else is ignored, as are controls not in the panel
+/// and values that are not numbers.
+fn take(sh: &Shared, text: &str) {
+    let Ok(m) = serde_json::from_str::<Value>(text) else { return };
+    if m["t"] != "vs" {
+        return;
+    }
+    let Some(list) = m["v"].as_array() else { return };
+    for item in list.iter().take(MAX_BATCH) {
+        let (Some(id), Some(x), Some(y)) = (item[0].as_u64(), item[1].as_f64(), item[2].as_f64()) else { continue };
+        if !x.is_finite() || !y.is_finite() {
+            continue;
+        }
+        let v = {
+            let mut st = sh.state();
+            let Some(pad) = st.layout.iter().find(|c| c.id == id).map(|c| c.pad) else { continue };
+            let old = st.values.get(&id).map_or([0.5, 0.5], |x| x.0);
+            let v = [x.clamp(0.0, 1.0) as f32, if pad { y.clamp(0.0, 1.0) as f32 } else { old[1] }];
+            st.seq += 1;
+            let seq = st.seq;
+            st.values.insert(id, (v, seq));
+            st.from_devices.insert(id, v);
+            v
+        };
+        (sh.sink)(id, v);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

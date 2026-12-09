@@ -7510,6 +7510,7 @@ version = "0.21.0"
 dependencies = [
  "chrono",
  "craft-audio",
+ "getrandom 0.3.4",
  "gilrs",
  "iced",
  "image",
