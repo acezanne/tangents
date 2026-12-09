@@ -18,6 +18,8 @@ asio = ["soundcraft-playback/asio"]
 
 [dependencies]
 gilrs.workspace = true
+# gilrs's own warnings, shown by `--gamepads --raw`.
+log.workspace = true
 soundcraft-engine.workspace = true
 soundcraft-playback.workspace = true
 soundcraft-time.workspace = true
@@ -53,6 +55,9 @@ zip = { workspace = true, features = ["deflate-flate2", "deflate-flate2-zlib-rs"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSWindow", "NSPanel", "NSColorPanel", "NSColor", "NSColorSpace"] }
+# `--gamepads --raw`: asks (never requests) whether this process may read input devices
+# (`IOHIDCheckAccess`, a safe binding). Already in the tree through gilrs.
+objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "hidsystem"] }
 
 # MIDI input for the matrix's controller sources (CC, pitch bend, pressure, notes).
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]

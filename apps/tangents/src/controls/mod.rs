@@ -26,6 +26,7 @@
 
 pub mod midi_in;
 pub mod pads;
+pub mod raw_probe;
 pub mod thread;
 
 use serde::{Deserialize, Serialize};

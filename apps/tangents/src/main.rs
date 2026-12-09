@@ -11,7 +11,8 @@
 //! - `--screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed|canvas|canvas-shapes|canvas-playing|roll-ghosts|canvas-anchors|canvas-box|canvas-transformed|spectrum|panel-drums|panel-main|panel-xy|panel-fx-menu|panel-fx|panel-meters|drums2-mixer|drums2-stacked|drums2-hide|drums2-ghost|solo-dim]`: opens the window on a
 //!   scene, saves it once settled, closes; `--screenshot-surge <file.png>`: Surge XT as the synth,
 //!   playing, its editor open, reporting whether that worked;
-//! - `--gamepads`: lists the gamepads there are and reads them for two seconds (no window);
+//! - `--gamepads [--raw]`: lists the gamepads there are and reads them for ten seconds (no
+//!   window); `--raw` says why none arrive (input access, the HID registry, gilrs's log);
 //! - `--llm-demo [--list] [intent]`: asks the configured model to map the instrument's parameters
 //!   onto eight macro knobs and prints the mapping (see `llm_demo`; nothing applied).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
     let code = match args.first().map(String::as_str) {
         Some("--smoke") => probe::smoke(),
         Some("--probe") => probe::probe(),
+        Some("--gamepads") if args.get(1).map(String::as_str) == Some("--raw") => controls::raw_probe::run(),
         Some("--gamepads") => controls::pads::probe(),
         Some("--llm-demo") => llm_demo::run(args.get(1..).unwrap_or(&[])),
         Some("--screenshot") => {
@@ -68,7 +70,7 @@ fn main() -> ExitCode {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: tangents [--smoke | --probe | --gamepads | --llm-demo [--list] [intent] | --screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed|canvas|canvas-shapes|canvas-playing|roll-ghosts] | --screenshot-surge <file.png>]"
+        "usage: tangents [--smoke | --probe | --gamepads [--raw] | --llm-demo [--list] [intent] | --screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed|canvas|canvas-shapes|canvas-playing|roll-ghosts] | --screenshot-surge <file.png>]"
     );
     ExitCode::from(2)
 }
