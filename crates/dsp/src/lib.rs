@@ -246,6 +246,11 @@ pub trait Plugin: Send {
     fn set_transport(&mut self, _transport: &Transport) {}
     /// Instruments: note events at sample offsets within the next block.
     fn note_on(&mut self, _offset: usize, _note: u8, _velocity: u8) {}
+    /// A note-on that names a sound variation (0: the default). Only the Drum Sampler's custom
+    /// kits have variations; every other instrument plays it as [`Plugin::note_on`].
+    fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, _variant: u8) {
+        self.note_on(offset, note, velocity);
+    }
     fn note_off(&mut self, _offset: usize, _note: u8) {}
     /// Instruments: any other MIDI 1.0 channel message (control change, pitch bend, pressure,
     /// program change) at a sample offset within the next block.

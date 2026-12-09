@@ -111,6 +111,9 @@ impl Layer {
     }
 }
 
+/// A drum hit, whole: row, start, length, velocity and the sound variation it plays.
+pub type FullHit = (usize, i64, i64, u8, u8);
+
 /// A note of a clip as the session holds it.
 #[derive(Clone, Copy, Debug)]
 struct Raw {
@@ -118,6 +121,8 @@ struct Raw {
     layer: Layer,
     velocity: u8,
     channel: u8,
+    /// Its release velocity: a drum hit's sound variation (see `soundcraft_mix::variation_of`).
+    release: u8,
 }
 
 /// An instrument track and its clip.
@@ -489,6 +494,7 @@ impl Studio {
                     layer: Layer::of(n.channel),
                     velocity: n.velocity,
                     channel: n.channel,
+                    release: n.release_velocity,
                 })
                 .collect(),
             _ => Vec::new(),
@@ -526,6 +532,7 @@ impl Studio {
                 pitch: r.key.pitch,
                 velocity: r.velocity,
                 verbatim: r.channel == soundcraft_mix::VERBATIM_CHANNEL,
+                var: soundcraft_mix::variation_of(r.release),
             })
             .collect();
         out.sort();
@@ -551,6 +558,7 @@ impl Studio {
                 pitch: r.key.pitch,
                 velocity: r.velocity,
                 verbatim: r.channel == soundcraft_mix::VERBATIM_CHANNEL,
+                var: soundcraft_mix::variation_of(r.release),
             };
             match missing.get_mut(&g).filter(|n| **n > 0) {
                 Some(n) => *n -= 1,
@@ -564,7 +572,8 @@ impl Studio {
         new.sort();
         for g in &new {
             let channel = if g.verbatim { soundcraft_mix::VERBATIM_CHANNEL } else { PATTERN_CHANNEL };
-            self.add_in(key, clip, &NoteKey { pitch: g.pitch, start: g.start, length: g.length }, g.velocity, channel)?;
+            let n = NoteKey { pitch: g.pitch, start: g.start, length: g.length };
+            self.add_in_var(key, clip, &n, g.velocity, channel, g.var)?;
         }
         Ok(())
     }
@@ -758,7 +767,15 @@ impl Studio {
 
     /// Adds a note; `channel` 0 for a hand-drawn one, [`RENDER_CHANNEL`] for a rendered one.
     fn add_in(&mut self, key: &str, clip: ClipId, n: &NoteKey, velocity: u8, channel: u8) -> Res<()> {
-        let p = json!({"clip": clip.0, "pitch": n.pitch, "start_ticks": n.start, "length_ticks": n.length.max(1), "velocity": velocity, "channel": channel});
+        self.add_in_var(key, clip, n, velocity, channel, 0)
+    }
+
+    /// [`Studio::add_in`] for a drum hit naming sound variation `var`.
+    fn add_in_var(&mut self, key: &str, clip: ClipId, n: &NoteKey, velocity: u8, channel: u8, var: u8) -> Res<()> {
+        let p = json!({
+            "clip": clip.0, "pitch": n.pitch, "start_ticks": n.start, "length_ticks": n.length.max(1), "velocity": velocity, "channel": channel,
+            "release_velocity": soundcraft_mix::release_for(var),
+        });
         self.merged(key, "midi.note_add", &p).map(drop)
     }
 
@@ -815,12 +832,28 @@ impl Studio {
             .find(|k| k.pitch == note && k.start >= start && k.start < start + step)
     }
 
-    /// Adds hits to drum track `t`: (row, start, length, velocity).
-    pub fn add_drum_hits(&mut self, key: &str, t: TrackId, hits: &[(usize, i64, i64, u8)]) -> Res<()> {
+    /// Adds hits to drum track `t`: (row, start, length, velocity, sound variation).
+    pub fn add_drum_hits(&mut self, key: &str, t: TrackId, hits: &[FullHit]) -> Res<()> {
         let clip = self.drum_tracks().into_iter().find(|d| d.track == t).ok_or("no such drum track")?.clip;
         let map = self.drum_map_of(t);
-        for &(row, start, length, velocity) in hits {
-            self.add_in(key, clip, &NoteKey { pitch: map.note(row), start, length }, velocity.max(1), 0)?;
+        for &(row, start, length, velocity, var) in hits {
+            self.add_in_var(key, clip, &NoteKey { pitch: map.note(row), start, length }, velocity.max(1), 0, var)?;
+        }
+        Ok(())
+    }
+
+    /// Gives hits `(row, start)` of drum track `t` sound variation `var` (one each).
+    pub fn set_drum_variation(&mut self, key: &str, t: TrackId, hits: &[(usize, i64)], var: u8) -> Res<()> {
+        let clip = self.drum_clip_of(t)?;
+        let map = self.drum_map_of(t);
+        let release = soundcraft_mix::release_for(var);
+        for &(row, start) in hits {
+            let pitch = map.note(row);
+            // Looked up afresh each time: an edit re-sorts the clip.
+            let at = self.raw(clip).iter().position(|r| r.layer == Layer::Hand && r.key.pitch == pitch && r.key.start == start && r.release != release);
+            if let Some(i) = at {
+                self.merged(key, "midi.note_edit", &json!({"clip": clip.0, "index": i, "release_velocity": release}))?;
+            }
         }
         Ok(())
     }
@@ -830,14 +863,14 @@ impl Studio {
         Ok(self.drum_tracks().into_iter().find(|d| d.track == t).ok_or("no such drum track")?.clip)
     }
 
-    /// Drum track `t`'s hand-placed hits, whole: (row, start, length, velocity).
-    pub fn drum_hits_full(&self, t: TrackId) -> Vec<(usize, i64, i64, u8)> {
+    /// Drum track `t`'s hand-placed hits, whole: (row, start, length, velocity, variation).
+    pub fn drum_hits_full(&self, t: TrackId) -> Vec<FullHit> {
         let map = self.drum_map_of(t);
         let Ok(clip) = self.drum_clip_of(t) else { return Vec::new() };
         self.raw(clip)
             .into_iter()
             .filter(|r| r.layer == Layer::Hand)
-            .filter_map(|r| map.row_of(r.key.pitch).map(|row| (row, r.key.start, r.key.length, r.velocity)))
+            .filter_map(|r| map.row_of(r.key.pitch).map(|row| (row, r.key.start, r.key.length, r.velocity, soundcraft_mix::variation_of(r.release))))
             .collect()
     }
 
@@ -864,7 +897,7 @@ impl Studio {
             if let Some(i) = pool.iter().position(|p| (p.0, p.1) == *f) {
                 let p = pool.swap_remove(i);
                 gone.push(*f);
-                add.push((d.0, d.1, p.2, p.3));
+                add.push((d.0, d.1, p.2, p.3, p.4));
             }
         }
         self.delete_drum_hits(key, t, &gone)?;
@@ -1223,7 +1256,15 @@ impl Studio {
 
     /// A parameter of the drum track's (built-in) instrument, such as its `kit`.
     pub fn set_drum_param(&mut self, key: &str, id: &str, value: f32) -> Res<()> {
-        self.merged(key, "mix.instrument_param", &json!({"track": self.drums.0, "param": id, "value": value})).map(drop)
+        self.set_drum_param_of(key, self.drums, id, value)
+    }
+
+    /// [`Studio::set_drum_param`] of drum track `t` (nothing when it is so already).
+    pub fn set_drum_param_of(&mut self, key: &str, t: TrackId, id: &str, value: f32) -> Res<()> {
+        if self.param_of(t, id) == Some(value) {
+            return Ok(());
+        }
+        self.merged(key, "mix.instrument_param", &json!({"track": t.0, "param": id, "value": value})).map(drop)
     }
 
     /// The engine's own instruments.
@@ -1733,7 +1774,7 @@ mod tests {
         s.action("render", |s, k| s.replace_rendered(k, &notes[..1])).unwrap();
         assert_eq!(s.rendered(), notes[..1].to_vec());
         s.undo().unwrap();
-        let dir = std::env::temp_dir().join(format!("tangents-layers-{}", crate::model::project::new_id()));
+        let dir = crate::tempdir::TempDir::new("tangents-layers");
         let path = dir.join("session.scraft");
         s.save(&path).unwrap();
         let o = Studio::open(&path).unwrap();
@@ -1763,7 +1804,7 @@ mod tests {
             s.set_drum_hit(k, 7, 240, 240, true).map(drop)
         })
         .unwrap();
-        let dir = std::env::temp_dir().join(format!("tangents-studio-{}", crate::model::project::new_id()));
+        let dir = crate::tempdir::TempDir::new("tangents-studio");
         let path = dir.join("session.scraft");
         s.save(&path).unwrap();
         let o = Studio::open(&path).unwrap();

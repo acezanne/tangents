@@ -391,7 +391,7 @@ impl Plugin for DrumSynth {
 impl DrumSynth {
     fn apply(&mut self, kind: EventKind) {
         match kind {
-            EventKind::On(n, v) => self.trigger(n, v),
+            EventKind::On(n, v) | EventKind::OnVar(n, v, _) => self.trigger(n, v),
             EventKind::Off(_) | EventKind::Sustain(_) | EventKind::Bend(_) | EventKind::ResetControllers => {}
             EventKind::AllOff => {
                 let fast = decay60(30.0, self.sr);

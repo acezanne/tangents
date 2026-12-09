@@ -237,11 +237,11 @@ mod tests {
 
     /// A loop of a 440 Hz sine, one bar at 120 bpm, in a two-bar arrangement with the drums
     /// muted; keeping its pitch or not.
-    fn sine_loop(keep: bool) -> (Studio, TrackId, std::path::PathBuf) {
+    fn sine_loop(keep: bool) -> (Studio, TrackId, crate::tempdir::TempDir) {
         let mut s = Studio::new().unwrap();
         s.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
         let rate = s.engine.session().sample_rate.hz();
-        let dir = std::env::temp_dir().join(format!("tangents-keep-{}", crate::model::project::new_id()));
+        let dir = crate::tempdir::TempDir::new("tangents-keep");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sine.wav");
         let n = 2 * rate as usize;

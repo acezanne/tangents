@@ -220,6 +220,7 @@ impl Tangents {
         let kit = crate::model::drums::default_instrument(self.builtin.iter().map(|p| p.id.as_str()));
         let t = self.studio.action("extract-drums", |s, k| {
             let t = s.add_drum_track(k, kit)?;
+            let hits: Vec<crate::studio::FullHit> = hits.iter().map(|&(r, s, l, v)| (r, s, l, v, 0)).collect();
             s.add_drum_hits(k, t, &hits)?;
             Ok(t)
         })?;
@@ -290,7 +291,7 @@ mod tests {
     /// A new audio track playing `samples` (a file of the session's rate), from the start.
     fn audio(a: &mut Tangents, file: &str, samples: &[f32]) -> TrackId {
         let rate = a.studio.engine.session().sample_rate.hz();
-        let dir = std::env::temp_dir().join(format!("tangents-extract-{}", crate::model::project::new_id()));
+        let dir = crate::tempdir::TempDir::new("tangents-extract");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(file);
         crate::audio_tracks::fixtures::write_wav(&path, samples, rate).unwrap();

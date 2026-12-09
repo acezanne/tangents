@@ -133,9 +133,9 @@ mod tests {
         .unwrap();
     }
 
-    fn import(s: &mut Studio, name: &str, audio: &[f32]) -> (TrackId, std::path::PathBuf) {
+    fn import(s: &mut Studio, name: &str, audio: &[f32]) -> (TrackId, crate::tempdir::TempDir) {
         let rate = s.engine.session().sample_rate.hz();
-        let dir = std::env::temp_dir().join(format!("tangents-live-tempo-{}", crate::model::project::new_id()));
+        let dir = crate::tempdir::TempDir::new("tangents-live-tempo");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         crate::audio_tracks::fixtures::write_wav(&path, audio, rate).unwrap();

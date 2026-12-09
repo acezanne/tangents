@@ -229,7 +229,7 @@ impl Parser<'_> {
                     m = Mini::Degrade(Box::new(m), amount.clamp(0.0, 1.0), (self.base + at) as u64);
                 }
                 Some(b':') => {
-                    // A sample number (bd:3): read past.
+                    // A sample number (bd:3): the word keeps it (a drum's variation; see `lower`).
                     self.i += 1;
                     let from = self.i;
                     while self.peek().is_some_and(|c| c.is_ascii_alphanumeric()) {
@@ -237,6 +237,11 @@ impl Parser<'_> {
                     }
                     if self.i == from {
                         return Err(self.err(at, at + 1, "a number after ':'"));
+                    }
+                    if let Mini::Atom { text, at: span } = &mut m {
+                        text.push(':');
+                        text.push_str(&self.src[from..self.i]);
+                        span.end = self.base + self.i;
                     }
                 }
                 Some(b'(') => {
@@ -429,7 +434,7 @@ mod tests {
     fn euclid_samples_and_feet_parse() {
         assert!(matches!(parse("x(3,8)", 0), Ok(Mini::Euclid { r: None, .. })));
         assert!(matches!(parse("x(<3 5>,8,2)", 0), Ok(Mini::Euclid { r: Some(_), .. })));
-        assert_eq!(parse("bd:3 sd", 0), Ok(Mini::Seq(vec![one(atom("bd", 0)), one(atom("sd", 5))])), "sample numbers are read past");
+        assert_eq!(parse("bd:3 sd", 0), Ok(Mini::Seq(vec![one(atom("bd:3", 0)), one(atom("sd", 5))])), "sample numbers stay with their word (see `lower`)");
         assert!(matches!(parse("a b . c d e", 0), Ok(Mini::Seq(v)) if v.len() == 2), "feet");
         assert_eq!(parse("f#3 eb4", 10), Ok(Mini::Seq(vec![one(atom("f#3", 10)), one(atom("eb4", 14))])), "positions in the whole text");
     }

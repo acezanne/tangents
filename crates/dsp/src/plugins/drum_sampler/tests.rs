@@ -292,3 +292,151 @@ fn hostile_wav_bytes_decode_to_nothing() {
         assert!(kits::decode_wav(bytes).is_none());
     }
 }
+
+/// A recognisable custom hit: `len` frames of a ramp scaled by `amp`.
+fn ramp(len: usize, amp: f32) -> Vec<f32> {
+    (0..len).map(|i| amp * (1.0 - i as f32 / len as f32)).collect()
+}
+
+/// Renders `len` frames of `(frame, note, velocity, variant)` hits.
+fn run_var(d: &mut DrumSampler, hits: &[(usize, u8, u8, u8)], len: usize) -> Vec<f32> {
+    let mut out = Vec::new();
+    let mut buf = vec![vec![0.0f32; BLOCK]; 2];
+    let mut done = 0;
+    while done < len {
+        let n = BLOCK.min(len - done);
+        for &(at, note, vel, var) in hits.iter().filter(|h| (done..done + n).contains(&h.0)) {
+            d.note_on_variant(at - done, note, vel, var);
+        }
+        d.process(&mut buf, n);
+        out.extend_from_slice(&buf[0][..n]);
+        done += n;
+    }
+    out
+}
+
+fn custom(number: u32) -> DrumSampler {
+    let mut d = drums(SR, CUSTOM_KIT);
+    assert!(d.set_param("custom", number as f32));
+    d
+}
+
+#[test]
+fn a_custom_kit_plays_the_variation_a_note_names() {
+    let number = 9_001;
+    let vars = vec![(SR, ramp(1000, 0.5)), (SR, ramp(1500, 0.25)), (SR, ramp(700, 0.75))];
+    let mut pads = vec![Vec::new(); PAD_COUNT];
+    pads[0] = vars.clone();
+    publish_custom_kit(number, Some(Arc::new(CustomKit::new(pads))));
+    assert!(custom_kit_published(number));
+    assert_eq!(KITS[CUSTOM_KIT], "custom", "the last kit choice");
+    for var in 0..5u8 {
+        let mut d = custom(number);
+        let out = run_var(&mut d, &[(0, 36, 127, var)], 2048);
+        // Unity level, centre pan, the kit's own rate: the output is the sample itself.
+        let want = &vars[usize::from(var) % 3].1;
+        let err = want.iter().zip(&out).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(err < 1.0e-5, "variation {var} (wrapping modulo 3) plays its sample");
+        assert!(out[want.len() + 4..].iter().all(|x| x.abs() < 1.0e-6), "and ends with it");
+    }
+    // A plain note-on plays the first; an empty pad and an unknown kit are silent.
+    let mut d = custom(number);
+    let plain = run(&mut d, &[(0, 36, 127)], 1024);
+    assert!((plain[0][0] - 0.5).abs() < 1.0e-5);
+    assert_eq!(peak(&run_var(&mut custom(number), &[(0, 38, 127, 0)], 1024)), 0.0, "the snare pad has no samples");
+    assert_eq!(peak(&run_var(&mut custom(number + 1), &[(0, 36, 127, 0)], 1024)), 0.0, "no kit under that number");
+    publish_custom_kit(number, None);
+    assert!(!custom_kit_published(number));
+}
+
+#[test]
+fn a_republished_custom_kit_is_heard_from_the_next_hit() {
+    let number = 9_002;
+    let one = |amp: f32| {
+        let mut pads = vec![Vec::new(); PAD_COUNT];
+        pads[7] = vec![(SR, ramp(400, amp))];
+        Some(Arc::new(CustomKit::new(pads)))
+    };
+    publish_custom_kit(number, one(0.5));
+    let mut d = custom(number);
+    let a = run_var(&mut d, &[(0, 42, 127, 0)], 512);
+    publish_custom_kit(number, one(0.25));
+    let b = run_var(&mut d, &[(0, 42, 127, 0)], 512);
+    assert!((a[0] - 0.5).abs() < 1.0e-5 && (b[0] - 0.25).abs() < 1.0e-5, "{} then {}", a[0], b[0]);
+    // A kit withdrawn while a hit plays: the hit finishes (the voice holds the kit), the next is silent.
+    let c = run_var(&mut d, &[(0, 42, 127, 0)], 128);
+    publish_custom_kit(number, None);
+    let rest = run_var(&mut d, &[(300, 42, 127, 0)], 512);
+    assert!(c[100].abs() > 0.1 && rest[100].abs() > 0.1, "the sounding hit carries on");
+    assert!(rest[300..].iter().all(|x| x.abs() < 1.0e-6), "nothing new plays");
+    // Stock kits ignore variations.
+    let mut stock = drums(SR, 0);
+    let s = run_var(&mut stock, &[(0, 36, 127, 5)], 2048);
+    let want = hit(0, 0);
+    assert!(s.iter().zip(want).all(|(a, b)| (a - b).abs() < 1.0e-5));
+}
+
+#[test]
+fn a_controller_picks_the_next_live_notes_variation_or_the_preview() {
+    let number = 9_003;
+    let mut pads = vec![Vec::new(); PAD_COUNT];
+    pads[1] = vec![(SR, ramp(300, 0.5)), (SR, ramp(300, 0.25))];
+    publish_custom_kit(number, Some(Arc::new(CustomKit::new(pads))));
+    let mut d = custom(number);
+    d.midi(0, [0xB0, VARIATION_CC, 1]);
+    let a = run(&mut d, &[(0, 38, 127)], 512);
+    let b = run(&mut d, &[(0, 38, 127)], 512);
+    assert!((a[0][0] - 0.25).abs() < 1.0e-5 && (b[0][0] - 0.5).abs() < 1.0e-5, "the second, then the first again");
+    // The preview kit plays on any pad, from any kit, stock ones included.
+    publish_custom_kit(PREVIEW_KIT, Some(Arc::new(CustomKit::new(vec![vec![(SR, ramp(200, 0.75))]; PAD_COUNT]))));
+    let mut stock = drums(SR, 2);
+    stock.midi(0, [0xB0, VARIATION_CC, PREVIEW_VALUE]);
+    let p = run(&mut stock, &[(0, 56, 127)], 256);
+    assert!((p[0][0] - 0.75).abs() < 1.0e-5 && p[0][210].abs() < 1.0e-6);
+    publish_custom_kit(PREVIEW_KIT, None);
+    publish_custom_kit(number, None);
+}
+
+#[test]
+fn a_hit_never_misses_its_kit_while_another_thread_publishes() {
+    let number = 9_004;
+    let kit = |a: f32, b: f32| {
+        let mut pads = vec![Vec::new(); PAD_COUNT];
+        pads[7] = vec![(SR, ramp(64, a)), (SR, ramp(64, b))];
+        Some(Arc::new(CustomKit::new(pads)))
+    };
+    // The old kit's variations, then the new kit's.
+    let (old, new) = ([0.5, 0.25], [0.75, 0.125]);
+    publish_custom_kit(number, kit(old[0], old[1]));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hammer = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut n = 0u32;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let (a, b) = if n.is_multiple_of(2) { (new[0], new[1]) } else { (old[0], old[1]) };
+                publish_custom_kit(number, kit(a, b));
+                // Other kits come and go too.
+                publish_custom_kit(9_005, kit(0.9, 0.9));
+                publish_custom_kit(9_005, None);
+                n += 1;
+            }
+            n
+        })
+    };
+    let mut kept = None;
+    for i in 0..3000u32 {
+        let var = (i % 4) as u8;
+        // A fresh sampler resolves its kit from nothing (the hardest case); a kept one swaps.
+        let mut fresh = custom(number);
+        let d = if i % 2 == 0 { &mut fresh } else { kept.get_or_insert_with(|| custom(number)) };
+        let out = run_var(d, &[(0, 42, 127, var)], 64);
+        let v = usize::from(var) % 2;
+        let first = out[0];
+        assert!((first - old[v]).abs() < 1.0e-5 || (first - new[v]).abs() < 1.0e-5, "hit {i}, variation {var}: {first}");
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let rounds = hammer.join().unwrap();
+    assert!(rounds > 10, "the other thread published meanwhile ({rounds} rounds)");
+    publish_custom_kit(number, None);
+}

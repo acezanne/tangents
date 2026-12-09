@@ -280,6 +280,8 @@ impl Tangents {
     fn takes_dir(&self) -> PathBuf {
         match &self.projects.store {
             Some(store) => store.session_path(&self.projects.meta.id).parent().map_or_else(std::env::temp_dir, Path::to_path_buf).join("Takes"),
+            // Tests share one folder, so runs leave at most it behind.
+            None if cfg!(test) => std::env::temp_dir().join("tangents-takes-tests"),
             None => std::env::temp_dir().join(format!("tangents-takes-{}", std::process::id())),
         }
     }

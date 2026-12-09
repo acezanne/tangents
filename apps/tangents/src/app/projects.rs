@@ -58,6 +58,10 @@ impl Projects {
     /// history starts after that repair.
     pub fn load(store: &Store, id: &str) -> Res<(Studio, ProjectFile)> {
         let mut meta = store.read(id)?;
+        // Its custom kits' names and sounds, before its patterns are checked.
+        for k in crate::kits::Store::new(store.data()).list() {
+            crate::kits::remember(&k);
+        }
         let mut studio = Studio::open(&store.session_path(id))?;
         pin_old_default(&mut meta, studio.instruments().first().map(|i| i.track));
         let base = studio.base_drums;
@@ -294,13 +298,15 @@ mod tests {
     use crate::model::project::Store;
     use std::time::{Duration, Instant};
 
-    fn temp_store() -> Store {
-        Store::new(std::env::temp_dir().join(format!("tangents-projects-{}", crate::model::project::new_id())))
+    /// A store in a temp folder (gone when the folder returned is dropped).
+    fn temp_store() -> (Store, crate::tempdir::TempDir) {
+        let dir = crate::tempdir::TempDir::new("tangents-projects");
+        (Store::new(dir.to_path_buf()), dir)
     }
 
     #[test]
     fn autosave_waits_for_quiet_then_round_trips() {
-        let store = temp_store();
+        let (store, _dir) = temp_store();
         let root = store.root().to_path_buf();
         let (mut studio, mut p, note) = Projects::boot(Some(store));
         assert!(note.is_none());
@@ -332,7 +338,7 @@ mod tests {
     #[test]
     fn overrides_colours_and_odd_grids_round_trip_and_old_files_open() {
         use crate::model::settings::{TrackSettings, put};
-        let store = temp_store();
+        let (store, _dir) = temp_store();
         let root = store.root().to_path_buf();
         let (mut studio, mut p, _) = Projects::boot(Some(store));
         let (synth, drums) = (studio.synth, studio.base_drums);
@@ -367,7 +373,7 @@ mod tests {
     fn new_projects_start_with_the_signature_red_and_older_ones_keep_their_violet() {
         use crate::model::project::{META_FILE, ProjectFile, VERSION};
         use crate::ui::{palette, theme};
-        let store = temp_store();
+        let (store, _dir) = temp_store();
         let root = store.root().to_path_buf();
         let (mut studio, mut p, _) = Projects::boot(Some(store));
         let first = studio.instruments()[0].track.0.to_string();

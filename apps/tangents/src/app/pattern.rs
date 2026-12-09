@@ -48,8 +48,25 @@ pub struct Editor {
 }
 
 impl Editor {
-    fn new(text: &str, drums: bool) -> Editor {
-        Editor { content: text_editor::Content::with_text(text), text: text.to_string(), error: pattern::compile(text, drums).err() }
+    fn new(text: &str, tracks: &Tracks, t: TrackId, drums: bool) -> Editor {
+        Editor { content: text_editor::Content::with_text(text), text: text.to_string(), error: compile_for(tracks, t, text, drums).err() }
+    }
+}
+
+/// `text` compiled for track `t`: on a drum track with a custom kit, with the kit's names and
+/// variations (see `kits`; a kit not loaded or missing: the stock names).
+pub fn compile_for(tracks: &Tracks, t: TrackId, text: &str, drums: bool) -> Result<Option<Compiled>, pattern::Error> {
+    let kit = settings::of(tracks, t.0).kit.filter(|_| drums).and_then(|r| crate::kits::known(&r.id));
+    match kit {
+        Some(k) => {
+            let names = pattern::lower::DrumNames { custom: k.pattern_names() };
+            let mut vars = [1; crate::model::drums::ROWS.len()];
+            for (row, v) in vars.iter_mut().enumerate() {
+                *v = k.variations(row).max(1);
+            }
+            pattern::compile_for_kit(text, names, vars)
+        }
+        None => pattern::compile(text, drums),
     }
 }
 
@@ -72,7 +89,7 @@ pub enum PatternMsg {
 /// Track `t`'s applied pattern, ready (None: none, or it no longer reads).
 pub fn compiled(tracks: &Tracks, t: TrackId, drums: bool) -> Option<Compiled> {
     let text = settings::of(tracks, t.0).pattern?;
-    pattern::compile(&text, drums).ok().flatten()
+    compile_for(tracks, t, &text, drums).ok().flatten()
 }
 
 /// Whether instrument track `t`'s applied pattern follows its shapes (`x`): its shapes are
@@ -192,7 +209,7 @@ impl Tangents {
         let tracks = &self.projects.meta.tracks;
         self.pattern.editors.entry(t).or_insert_with(|| {
             let s = settings::of(tracks, t.0);
-            Editor::new(&s.code.or(s.pattern).unwrap_or_default(), drums)
+            Editor::new(&s.code.or(s.pattern).unwrap_or_default(), tracks, t, drums)
         })
     }
 
@@ -224,8 +241,10 @@ impl Tangents {
                     return;
                 }
                 ed.text = ed.content.text().trim_end_matches('\n').to_string();
-                ed.error = pattern::compile(&ed.text, drums).err();
-                let code = (!ed.text.trim().is_empty()).then(|| ed.text.clone());
+                let text = ed.text.clone();
+                let error = compile_for(&self.projects.meta.tracks, t, &text, drums).err();
+                self.ensure_editor(t, drums).error = error;
+                let code = (!text.trim().is_empty()).then_some(text);
                 let mut all = self.projects.meta.tracks.clone();
                 let mut s = settings::of(&all, id);
                 if s.code != code {
@@ -242,11 +261,11 @@ impl Tangents {
     /// is what is applied already).
     pub(super) fn apply_pattern(&mut self, t: TrackId) {
         let drums = self.studio.is_drum_track(t);
-        let ed = self.ensure_editor(t, drums);
-        let text = ed.text.clone();
-        let c = match pattern::compile(&text, drums) {
+        let text = self.ensure_editor(t, drums).text.clone();
+        let c = match compile_for(&self.projects.meta.tracks, t, &text, drums) {
             Ok(c) => c,
             Err(e) => {
+                let ed = self.ensure_editor(t, drums);
                 let (line, col) = pattern::line_col(&text, e.at.start);
                 let msg = format!("pattern: {} (line {line}, column {col})", e.msg);
                 ed.error = Some(e);

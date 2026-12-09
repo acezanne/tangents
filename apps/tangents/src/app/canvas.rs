@@ -713,8 +713,8 @@ mod tests {
     fn shapes_and_the_editor_survive_save_and_reopen() {
         use crate::app::Projects;
         use crate::model::project::Store;
-        let root = std::env::temp_dir().join(format!("tangents-canvas-{}", crate::model::project::new_id()));
-        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let root = crate::tempdir::TempDir::new("tangents-canvas");
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
         let mut a = Tangents::with(studio, projects);
         let _ = a.update(Message::Roll(crate::ui::piano_roll::RollInput::Resized(iced::Size::new(1000.0, 600.0))));
         let _ = a.update(Message::SetEditor(Editor::Canvas));
@@ -724,7 +724,7 @@ mod tests {
         stroke(&mut a, &[p0, p1]);
         let notes = a.studio.rendered();
         a.projects.save(&mut a.studio).unwrap();
-        let (again, p2, note) = Projects::boot(Some(Store::new(root.clone())));
+        let (again, p2, note) = Projects::boot(Some(Store::new(root.to_path_buf())));
         assert!(note.is_none());
         let b = Tangents::with(again, p2);
         assert_eq!(b.view.editor, Editor::Canvas);

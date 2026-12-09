@@ -517,8 +517,8 @@ mod tests {
         use crate::app::Tangents;
         use crate::app::projects::Projects;
         use crate::model::project::Store;
-        let root = std::env::temp_dir().join(format!("tangents-customs-{}", crate::model::project::new_id()));
-        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let root = crate::tempdir::TempDir::new("tangents-customs");
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
         let mut a = Tangents::with(studio, projects);
         a.dialogs = false;
         let t = a.studio.synth;
@@ -526,17 +526,17 @@ mod tests {
         let _ = a.update(Message::CustomColor(t.0, 0));
         let _ = a.update(Message::ColorText("#c3b2a1".into()));
         let _ = a.update(Message::CustomColor(t.0, 9));
-        let prefs = Store::new(root.clone()).prefs();
+        let prefs = Store::new(root.to_path_buf()).prefs();
         assert_eq!(prefs.custom_colors.len(), 10);
         assert_eq!((prefs.custom_colors[0].as_deref(), prefs.custom_colors[9].as_deref()), (Some("#a1b2c3"), Some("#c3b2a1")));
         // Another start of the app (another project, even) has them.
-        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
         let b = Tangents::with(studio, projects);
         assert_eq!(b.custom_colors[9].map(palette::hex).as_deref(), Some("#c3b2a1"));
         // Cleared, they leave the file.
         let _ = a.update(Message::ClearCustom(9));
         let _ = a.update(Message::ClearCustom(0));
-        assert!(Store::new(root.clone()).prefs().custom_colors.is_empty());
+        assert!(Store::new(root.to_path_buf()).prefs().custom_colors.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 }

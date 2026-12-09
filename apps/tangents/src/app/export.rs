@@ -419,7 +419,7 @@ mod tests {
         let mut a = app();
         a.studio.action("note", |s, k| s.add_note(k, &NoteKey { pitch: 60, start: 0, length: 480 })).unwrap();
         let _ = a.update(Message::Tick(Instant::now()));
-        let dir = std::env::temp_dir().join(format!("tangents-export-{}", std::process::id()));
+        let dir = crate::tempdir::TempDir::new("tangents-export");
         std::fs::create_dir_all(&dir).unwrap();
         let (start, end) = a.studio.loop_range();
         let pass = (end - start) as usize;
@@ -467,7 +467,7 @@ mod tests {
         let _ = a.update(Message::Pattern(PatternMsg::Apply(t.0)));
         assert_eq!(a.studio.pattern_passes, vec![(t, 2)]);
         let _ = a.update(Message::Tick(Instant::now()));
-        let dir = std::env::temp_dir().join(format!("tangents-evolve-{}", std::process::id()));
+        let dir = crate::tempdir::TempDir::new("tangents-evolve");
         std::fs::create_dir_all(&dir).unwrap();
         a.export.repeats = 1;
         let _ = a.update(Message::Export(ExportMsg::Repeats(2)));

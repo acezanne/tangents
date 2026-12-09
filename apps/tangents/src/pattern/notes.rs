@@ -31,7 +31,7 @@ pub const MAX_CYCLES: i64 = 1024;
 pub const MAX_NOTES: usize = 8192;
 
 /// A generated note: start and length in ticks (pass `k`'s notes `k` passes on), pitch,
-/// velocity, and whether it plays as written (a named note).
+/// velocity, whether it plays as written (a named note), and (a drum hit's) sound variation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Gen {
     pub start: i64,
@@ -39,6 +39,7 @@ pub struct Gen {
     pub pitch: u8,
     pub velocity: u8,
     pub verbatim: bool,
+    pub var: u8,
 }
 
 /// What a pattern plays on.
@@ -118,7 +119,7 @@ pub fn generate(c: &Compiled, t: &Target) -> (Vec<Gen>, u32) {
         let end_of_pass = (start / pass + 1) * pass;
         let length = (((h.whole.1 - h.whole.0).to_f64() * h.val.legato * bar as f64).round() as i64).clamp(1, end_of_pass - start);
         let velocity = (f64::from(t.velocity) * h.val.gain).round().clamp(1.0, 127.0) as u8;
-        let note = |pitch: u8, verbatim: bool| Gen { start, length, pitch, velocity, verbatim };
+        let note = |pitch: u8, verbatim: bool| Gen { start, length, pitch, velocity, verbatim, var: 0 };
         match (&t.kind, h.val.tone) {
             (Kind::Inst { scale, .. }, Tone::Degree(d)) => out.extend(scale.pitch(line_of(d)).map(|p| note(p, false))),
             (Kind::Inst { .. }, Tone::Pitch(m)) => {
@@ -136,7 +137,7 @@ pub fn generate(c: &Compiled, t: &Target) -> (Vec<Gen>, u32) {
                 }
             }
             (Kind::Drums { map }, Tone::Row(r)) if (0.0..crate::model::drums::ROWS.len() as f64).contains(&r) && r.fract() == 0.0 => {
-                out.push(note(map.note(r as usize), false));
+                out.push(Gen { var: h.val.var, ..note(map.note(r as usize), false) });
             }
             _ => {}
         }

@@ -42,7 +42,11 @@ pub struct Paint {
 impl Tangents {
     pub(super) fn drum_input(&mut self, input: DrumInput) {
         match input {
-            DrumInput::Press { at, shift } => self.drum_press(at, shift),
+            DrumInput::Press { at, shift } => {
+                self.kits.menu = None;
+                self.drum_press(at, shift);
+            }
+            DrumInput::Context { at } => self.hit_menu(at),
             DrumInput::Drag { at } if self.drum_drag.is_some() => self.drum_select_drag(at),
             DrumInput::Drag { at } => self.drum_drag(at),
             DrumInput::Release => {
@@ -293,8 +297,8 @@ impl Tangents {
         }
         let t = self.studio.drums;
         let full = self.studio.drum_hits_full(t);
-        let add: Vec<(usize, i64, i64, u8)> =
-            sel.iter().zip(&copies).filter_map(|(h, c)| full.iter().find(|f| (f.0, f.1) == *h).map(|f| (c.0, c.1, f.2, f.3))).collect();
+        let add: Vec<crate::studio::FullHit> =
+            sel.iter().zip(&copies).filter_map(|(h, c)| full.iter().find(|f| (f.0, f.1) == *h).map(|f| (c.0, c.1, f.2, f.3, f.4))).collect();
         let r = self.studio.action("drums-duplicate", |s, k| s.add_drum_hits(k, t, &add).and_then(|()| s.dedupe_drum_hits(k, t, &copies)));
         self.report(r);
         self.view.drum_sel = copies;
@@ -405,8 +409,8 @@ mod tests {
         let _ = a.update(Message::OnDrums(base.0, Box::new(Message::ToggleDrums)));
         assert_eq!(a.tab(), Channel::Drums, "the drum tab follows the drum track touched");
         // Saved and opened again.
-        let dir = std::env::temp_dir().join(format!("tangents-drums2-{}", crate::model::project::new_id()));
-        let store = crate::model::project::Store::new(dir.clone());
+        let dir = crate::tempdir::TempDir::new("tangents-drums2");
+        let store = crate::model::project::Store::new(dir.to_path_buf());
         let meta = crate::model::project::ProjectFile::new(crate::model::project::new_id(), crate::model::project::now());
         let id = meta.id.clone();
         a.projects = crate::app::Projects::new(Some(store.clone()), meta, a.studio.engine.revision);
@@ -477,7 +481,7 @@ mod tests {
         use crate::state::{Focus, Tool};
         let mut a = crate::app::roll::tests_support::app();
         let t = a.studio.drums;
-        a.studio.action("h", |s, k| s.add_drum_hits(k, t, &[(9, 960, 240, 70), (10, 1920, 240, 50)])).unwrap();
+        a.studio.action("h", |s, k| s.add_drum_hits(k, t, &[(9, 960, 240, 70, 0), (10, 1920, 240, 50, 0)])).unwrap();
         let _ = a.update(Message::SetTool(Tool::Select));
         let at = |a: &super::Tangents, row: usize, tick: i64| Point::new(a.view.vp.x_of(tick) + 2.0, row_top(row) + 4.0);
         let click = |a: &mut super::Tangents, p: Point, shift: bool| {
@@ -503,7 +507,7 @@ mod tests {
         let _ = a.update(Message::Drums(DrumInput::Drag { at: Point::new(p.x + a.view.vp.width_of(480), p.y - 16.0) }));
         let _ = a.update(Message::Drums(DrumInput::Release));
         assert_eq!(a.view.drum_sel, vec![(10, 1440)]);
-        assert!(a.studio.drum_hits_full(t).contains(&(10, 1440, 240, 70)), "{:?}", a.studio.drum_hits_full(t));
+        assert!(a.studio.drum_hits_full(t).contains(&(10, 1440, 240, 70, 0)), "{:?}", a.studio.drum_hits_full(t));
         assert!(!a.studio.drum_hits_of(t).contains(&(9, 960)));
         let _ = a.update(Message::Undo);
         assert!(a.studio.drum_hits_of(t).contains(&(9, 960)) && !a.studio.drum_hits_of(t).contains(&(10, 1440)), "one step");

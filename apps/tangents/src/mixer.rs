@@ -374,7 +374,7 @@ mod tests {
         let aux = s.aux_track(0).unwrap();
         assert!(!s.muted(aux));
         // A saved project: the aux and its bus are taken again, not made twice.
-        let dir = std::env::temp_dir().join(format!("tangents-aux-{}", crate::model::project::new_id()));
+        let dir = crate::tempdir::TempDir::new("tangents-aux");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("p.scraft");
         s.save(&path).unwrap();

@@ -205,10 +205,7 @@ impl Tangents {
                 let t = self.studio.drums;
                 self.projects.toggle_hide_unused(t);
             }
-            Message::DrumKit(v) => {
-                let r = self.studio.action("kit", |s, k| s.set_drum_param(k, "kit", v));
-                self.report(r);
-            }
+            Message::DrumKit(v) => self.choose_kit(v),
             Message::ToggleSynthPane => self.view.synth_open = !self.view.synth_open,
             Message::ToggleDrums => {
                 let t = self.studio.drums.0;
@@ -502,6 +499,9 @@ impl Tangents {
             self.projects.meta.tracks.clone(),
         );
         self.canvas.rendered = self.studio.rendered();
+        self.kits.menu = None;
+        self.kits.editor = None;
+        self.use_kits(false);
         self.view = crate::state::View {
             grid: self.projects.grid(),
             editor: Editor::parse(&self.projects.meta.editor),

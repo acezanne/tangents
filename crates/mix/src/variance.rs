@@ -100,7 +100,7 @@ pub fn role(row: u8) -> Role {
 }
 
 /// A written hit of a bar: start (ticks from the bar's start), row (or [`OTHER`]), pitch,
-/// length, velocity.
+/// length, velocity, and the sound variation it names (see [`crate::variation_of`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SrcHit {
     pub tick: i64,
@@ -108,9 +108,11 @@ pub struct SrcHit {
     pub pitch: u8,
     pub length: i64,
     pub velocity: u8,
+    pub var: u8,
 }
 
 /// A hit of the variation; `kept`: a written hit where it was written (its velocity may move).
+/// `var`: the sound variation it plays: a written hit's own (and its ratchet's), else the first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Out {
     pub tick: i64,
@@ -119,6 +121,7 @@ pub struct Out {
     pub length: i64,
     pub velocity: u8,
     pub kept: bool,
+    pub var: u8,
 }
 
 /// The two controls, each 0 to 1.
@@ -396,6 +399,7 @@ impl Step<'_> {
             length: self.span.min(self.room(self.at)),
             velocity: vel(velocity),
             kept: false,
+            var: 0,
         });
     }
 
@@ -404,7 +408,7 @@ impl Step<'_> {
         let (b, kit, k, x, y) = (self.b, self.kit, self.k, self.x, self.y);
         for h in b.in_step(k) {
             let r = role(h.row);
-            let kept = Out { tick: h.tick, row: h.row, pitch: h.pitch, length: h.length, velocity: h.velocity, kept: true };
+            let kept = Out { tick: h.tick, row: h.row, pitch: h.pitch, length: h.length, velocity: h.velocity, kept: true, var: h.var };
             if r == Role::Other {
                 hits.push(kept);
                 continue;
@@ -436,7 +440,7 @@ impl Step<'_> {
             let drift = (b.u(What::Velocity, a, x) - 0.5) * 24.0;
             let mut o = Out { velocity: vel(f32::from(h.velocity) + y * (accent + drift)), ..kept };
             if let Some(open) = open.filter(|_| y >= t_open) {
-                o = Out { row: open, pitch: kit.note(open), kept: false, ..o };
+                o = Out { row: open, pitch: kit.note(open), kept: false, var: 0, ..o };
             }
             hits.push(o);
             if y >= t_ratchet {
@@ -452,7 +456,7 @@ impl Step<'_> {
             let tick = h.tick + self.span * p / parts;
             if tick < self.end && tick < self.kit.bar_ticks - 1 {
                 let velocity = vel(f32::from(velocity) * (1.0 - 0.18 * p as f32));
-                hits.push(Out { tick, row: h.row, pitch: h.pitch, length: (self.span / parts).clamp(1, self.room(tick)), velocity, kept: false });
+                hits.push(Out { tick, row: h.row, pitch: h.pitch, length: (self.span / parts).clamp(1, self.room(tick)), velocity, kept: false, var: h.var });
             }
         }
     }
@@ -500,7 +504,7 @@ impl Step<'_> {
         if let Some(s) = snare.filter(|_| k == n - 1 && self.y >= self.t_fill.max(0.75)) {
             let tick = self.at + self.span / 2;
             if tick < kit.bar_ticks - 1 {
-                hits.push(Out { tick, row: s, pitch: kit.note(s), length: (self.span / 2).clamp(1, self.room(tick)), velocity: 118, kept: false });
+                hits.push(Out { tick, row: s, pitch: kit.note(s), length: (self.span / 2).clamp(1, self.room(tick)), velocity: 118, kept: false, var: 0 });
             }
         }
     }
@@ -785,7 +789,14 @@ fn gather(s: &Session, t: &Track, kit: &Kit, first: i64, passes: Option<(i64, i6
             if src.len() >= room {
                 break 'clips;
             }
-            src.push(SrcHit { tick: on - first, row: kit.row_of(n.pitch), pitch: n.pitch, length: n.length.max(1), velocity: n.velocity.max(1) });
+            src.push(SrcHit {
+                tick: on - first,
+                row: kit.row_of(n.pitch),
+                pitch: n.pitch,
+                length: n.length.max(1),
+                velocity: n.velocity.max(1),
+                var: crate::variation_of(n.release_velocity),
+            });
         }
     }
     src.sort_unstable();
@@ -854,7 +865,7 @@ pub(crate) fn schedule(
                 }
                 let f = usize::try_from(on_at - pos).unwrap_or(0);
                 st.sounding.on(o.pitch, o.pitch);
-                inst.note_on(f, o.pitch, o.velocity.max(1));
+                inst.note_on_variant(f, o.pitch, o.velocity.max(1), o.var);
                 if !st.held.contains(&o.pitch) && st.held.len() < 128 {
                     st.held.push(o.pitch);
                 }
@@ -931,7 +942,7 @@ mod tests {
     }
 
     fn h(k: &Kit, row: u8, step: i64) -> SrcHit {
-        SrcHit { tick: k.at(step), row, pitch: k.note(row), length: 240, velocity: 100 }
+        SrcHit { tick: k.at(step), row, pitch: k.note(row), length: 240, velocity: 100, var: 0 }
     }
 
     /// Kick on 1 and 3, snare on 2 and 4, closed hats on the eighths.
@@ -966,7 +977,7 @@ mod tests {
     fn at_intensity_zero_it_is_the_source() {
         let k = kit();
         let src: Vec<Out> =
-            groove(&k).iter().map(|h| Out { tick: h.tick, row: h.row, pitch: h.pitch, length: h.length, velocity: h.velocity, kept: true }).collect();
+            groove(&k).iter().map(|h| Out { tick: h.tick, row: h.row, pitch: h.pitch, length: h.length, velocity: h.velocity, kept: true, var: 0 }).collect();
         for abs in 0..16 {
             for x in [0.0, 0.5, 1.0] {
                 assert_eq!(vary(&k, &groove(&k), c(0.0, x), abs), src);

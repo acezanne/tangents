@@ -103,6 +103,10 @@ pub struct TrackSettings {
     /// A drum track's variance (see `app::variance`; none: never turned on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variance: Option<VarianceSetting>,
+    /// A drum track's custom kit (see `kits`; none: a stock kit). Kept while the kit is
+    /// missing, so the project still names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit: Option<crate::kits::KitRef>,
 }
 
 /// A drum track's variance: on or off, where its pad's puck is, and its seed.
@@ -231,7 +235,7 @@ impl TrackSettings {
 
     /// Whether there is anything to keep: an override, or a code pattern or its text.
     pub fn keeps(&self) -> bool {
-        self.overrides() || self.keep_pitch || self.pattern.is_some() || self.code.is_some() || self.variance.is_some()
+        self.overrides() || self.keep_pitch || self.pattern.is_some() || self.code.is_some() || self.variance.is_some() || self.kit.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

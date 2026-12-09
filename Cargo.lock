@@ -7434,6 +7434,7 @@ name = "tangents"
 version = "0.21.0"
 dependencies = [
  "chrono",
+ "craft-audio",
  "iced",
  "image",
  "objc2 0.6.5",
@@ -7448,6 +7449,7 @@ dependencies = [
  "soundcraft-time",
  "soundcraft-vst3-host",
  "tangents-llm",
+ "zip",
 ]
 
 [[package]]

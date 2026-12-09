@@ -41,6 +41,11 @@ iced = { version = "0.14", default-features = false, features = ["wgpu", "canvas
 rfd.workspace = true
 # PNG output for the `--screenshot` self-capture.
 image.workspace = true
+# Custom drum kits: decoding the user's samples (WAV, AIFF, FLAC, MP3, OGG; the engine's
+# decoder) and reading zip archives of them (deflate through flate2's Rust backend, already in
+# the lockfile).
+craft-audio.workspace = true
+zip = { workspace = true, features = ["deflate-flate2", "deflate-flate2-zlib-rs"] }
 
 # The system colour panel for a track's custom colour (macOS; safe bindings, the same crates the
 # main app and the VST3 host already use).

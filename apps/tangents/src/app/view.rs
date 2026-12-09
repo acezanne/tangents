@@ -77,6 +77,9 @@ impl Tangents {
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }
+        if let Some(ed) = &self.kits.editor {
+            layers = layers.push(self.kit_editor(ed));
+        }
         if let Some((s, _)) = &self.status {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
@@ -473,6 +476,11 @@ impl Tangents {
             missing: (0..crate::model::drums::ROWS.len()).any(|r| !map_for(id.as_deref().unwrap_or(DRUM_SYNTH)).sounds(r)),
             muted: self.studio.muted(t),
             choices: (mine && self.view.popup == Some(Popup::DrumInstrument)).then(|| self.instrument_list(Part::Drums)),
+            custom: self.on_custom(t).then(|| {
+                let name = self.kit_ref(t).map(|r| r.name);
+                (name, (mine && self.view.popup == Some(Popup::CustomKit)).then(|| self.custom_kit_list(t)))
+            }),
+            kit_missing: self.missing_kit(t),
         }
         .view()
     }
@@ -506,10 +514,51 @@ impl Tangents {
             marquee: self.drum_marquee().filter(|_| mine),
             lit: if folded { Vec::new() } else { self.lit_hits(t) },
             variation: self.variation_marks(t),
+            custom: self.custom_kit_of(t).map(|k| drum_ui::Custom {
+                names: std::array::from_fn(|r| k.on_row(r).map(|i| i.alias.clone())),
+                variations: std::array::from_fn(|r| k.variation_names(r)),
+                hits: self.studio.drum_hits_full(t).into_iter().map(|h| (h.0, h.1, h.4)).collect(),
+            }),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
-        let e: Element<'_, _> = canvas(grid).width(w).height(drum_ui::height(folded, n, self.drum_row_h())).into();
-        e.map(Message::Drums)
+        let h = drum_ui::height(folded, n, self.drum_row_h());
+        let e: Element<'_, _> = canvas(grid).width(w).height(h).into();
+        let e = e.map(Message::Drums);
+        // A hit's variation menu, where it was opened.
+        match self.kits.menu.as_ref().filter(|m| m.track == t) {
+            Some(m) => {
+                let names = self.custom_kit_of(t).map(|k| k.variation_names(m.row)).unwrap_or_default();
+                let items = names
+                    .iter()
+                    .enumerate()
+                    .map(|(v, name)| item(format!("{v}  {name}"), Message::Kits(super::kits::KitMsg::SetVariation(v as u8)), v == m.current as usize))
+                    .collect();
+                let panel = menu::panel(column![caption(if m.hits.len() > 1 { format!("variation of {} hits", m.hits.len()) } else { "variation".into() }), menu::list(items, None, 220.0, 300.0)].spacing(6));
+                let anchor = crate::ui::popover::anchored(iced::widget::space().width(1).height(1), Some(panel), crate::ui::popover::Align::Start, Message::Kits(super::kits::KitMsg::CloseMenu));
+                let anchor = container(anchor).padding(iced::Padding { top: m.at.y, left: m.at.x, right: 0.0, bottom: 0.0 });
+                iced::widget::stack![e, anchor].width(w).height(h).into()
+            }
+            None => e,
+        }
+    }
+
+    /// The custom kit chooser: "create/edit…", then the user's kits.
+    fn custom_kit_list(&self, t: TrackId) -> Element<'_, Message> {
+        use super::kits::KitMsg;
+        let current = self.kit_ref(t).map(|r| r.id);
+        let mut items = vec![item("create/edit…", Message::Kits(KitMsg::Edit), false)];
+        if current.is_some() {
+            items.push(item("new kit…", Message::Kits(KitMsg::New), false));
+        }
+        let divider = items.len();
+        for k in &self.kits.list {
+            items.push(item(k.name.clone(), Message::Kits(KitMsg::Use(k.id.clone())), current.as_deref() == Some(k.id.as_str())));
+        }
+        let mut col = column![menu::list(items, Some(divider), 240.0, 320.0)].spacing(6);
+        if self.kits.list.is_empty() {
+            col = col.push(container(caption("no custom kits yet")).padding([0, 10]));
+        }
+        menu::panel(col)
     }
 
     /// The instruments a track can have: its built-in one, then the hosted plugins.

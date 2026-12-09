@@ -139,7 +139,7 @@ mod tests {
         for (t, input) in &old {
             s.action("route", |s, k| s.merged(k, "track.input", &json!({"tracks": [t], "input": input})).map(drop)).unwrap();
         }
-        let dir = std::env::temp_dir().join(format!("tangents-old-channels-{}", crate::model::project::new_id()));
+        let dir = crate::tempdir::TempDir::new("tangents-old-channels");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("old.scraft");
         s.save(&path).unwrap();

@@ -174,7 +174,7 @@ mod tests {
         let d = a.studio.drums;
         let (total, bpm) = (a.studio.total_ticks(), a.studio.bpm());
         let ear = |t: f64, pass: i64| Ear::new(t, pass, total, bpm);
-        a.studio.action("h", |s, k| s.add_drum_hits(k, d, &[(5, 960, 240, 100), (6, 240, 240, 100)])).unwrap();
+        a.studio.action("h", |s, k| s.add_drum_hits(k, d, &[(5, 960, 240, 100, 0), (6, 240, 240, 100, 0)])).unwrap();
         let lit = |a: &crate::app::Tangents, e: Ear| a.lit_hits_at(d, &e).into_iter().map(|h| (h.0, h.1)).collect::<Vec<_>>();
         let level = |a: &crate::app::Tangents, e: Ear| a.lit_hits_at(d, &e).first().map_or(0.0, |h| h.2);
         assert_eq!(lit(&a, ear(960.0, 0)), vec![(5, 960)]);

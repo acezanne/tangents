@@ -3010,3 +3010,15 @@ fn pattern_passes_play_in_turn_and_verbatim_notes_keep_their_pitch() {
     let h = heard.lock().unwrap().clone();
     assert_eq!(ons(&h), want, "the export plays the passes as live");
 }
+
+#[test]
+fn a_hits_variation_rides_on_its_release_velocity() {
+    use crate::{MAX_VARIATIONS, release_for, variation_of};
+    for v in 0..MAX_VARIATIONS {
+        assert_eq!(variation_of(release_for(v)), v);
+    }
+    // Every note made before variations (64), and recorded or imported ones (0 to 64), play the first.
+    assert!((0..=64).all(|rv| variation_of(rv) == 0));
+    assert_eq!(release_for(0), 64);
+    assert_eq!(variation_of(release_for(200)), MAX_VARIATIONS - 1, "clamped to the last");
+}

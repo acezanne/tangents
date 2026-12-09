@@ -19,8 +19,8 @@ pub fn specs() -> Vec<CommandSpec> {
             has_tracks,
             new_clip
         ),
-        cmd!("midi.note_add", "Add Note", [], None, "{clip, pitch, start_ticks, length_ticks?: 480, velocity?: 100, channel?: 0}", always, note_add),
-        cmd!("midi.note_edit", "Edit Note", [], None, "{clip, index, pitch?, start_ticks?, length_ticks?, velocity?}", always, note_edit),
+        cmd!("midi.note_add", "Add Note", [], None, "{clip, pitch, start_ticks, length_ticks?: 480, velocity?: 100, channel?: 0, release_velocity?: 64}", always, note_add),
+        cmd!("midi.note_edit", "Edit Note", [], None, "{clip, index, pitch?, start_ticks?, length_ticks?, velocity?, release_velocity?}", always, note_edit),
         cmd!("midi.note_delete", "Delete Notes", [], None, "{clip, indices: [n]}", always, note_delete),
         cmd!("midi.notes_move", "Move Notes", [], None, "{clip, indices: [n], ticks?: 0, semitones?: 0}", always, notes_move),
     ]
@@ -66,7 +66,7 @@ fn note_add(e: &mut Engine, p: &Value) -> Result<Value> {
     let n = Note {
         pitch: i64_or(p, "pitch", 60).clamp(0, 127) as u8,
         velocity: i64_or(p, "velocity", 100).clamp(1, 127) as u8,
-        release_velocity: 64,
+        release_velocity: i64_or(p, "release_velocity", 64).clamp(0, 127) as u8,
         channel: i64_or(p, "channel", 0).clamp(0, 15) as u8,
         start: i64_or(p, "start_ticks", 0).max(0),
         length: i64_or(p, "length_ticks", TICKS_PER_QUARTER / 2).max(1),
@@ -94,6 +94,9 @@ fn note_edit(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     if let Some(v) = p.get("velocity").and_then(Value::as_i64) {
         n.velocity = v.clamp(1, 127) as u8;
+    }
+    if let Some(v) = p.get("release_velocity").and_then(Value::as_i64) {
+        n.release_velocity = v.clamp(0, 127) as u8;
     }
     let edited = *n;
     seq.sort();
@@ -172,6 +175,21 @@ mod tests {
         e.execute("midi.note_delete", &json!({"clip": clip, "indices": [0]})).unwrap();
         assert_eq!(e.execute("midi.notes", &json!({"clip": clip})).unwrap()["notes"].as_array().map(Vec::len), Some(1));
         assert!(e.execute("midi.note_edit", &json!({"clip": clip, "index": 99})).is_err());
+    }
+
+    #[test]
+    fn the_release_velocity_is_set_on_add_and_edit() {
+        // A drum hit's sound variation rides on it (see `soundcraft_mix::variation_of`).
+        let mut e = Engine::default();
+        let t = e.session_mut().add_track(TrackKind::Instrument, ChannelFormat::Stereo, Some("Drums"));
+        let clip = e.execute("midi.new_clip", &json!({"track": t.0})).unwrap()["clip"].as_u64().unwrap();
+        e.execute("midi.note_add", &json!({"clip": clip, "pitch": 36, "start_ticks": 0, "release_velocity": 66})).unwrap();
+        e.execute("midi.note_add", &json!({"clip": clip, "pitch": 38, "start_ticks": 480})).unwrap();
+        let rv = |e: &mut Engine| e.execute("midi.notes", &json!({"clip": clip})).unwrap()["notes"].as_array().unwrap().iter().map(|n| n["release_velocity"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(rv(&mut e), [66, 64], "set, else the plain 64");
+        e.execute("midi.note_edit", &json!({"clip": clip, "index": 1, "release_velocity": 70})).unwrap();
+        e.execute("midi.notes_move", &json!({"clip": clip, "indices": [0, 1], "ticks": 240})).unwrap();
+        assert_eq!(rv(&mut e), [66, 70], "edited, and kept by a move");
     }
 
     #[test]

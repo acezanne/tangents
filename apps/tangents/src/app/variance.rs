@@ -189,20 +189,20 @@ impl Tangents {
     fn written_bars(&self, t: TrackId, kit: &Kit, pass: i64) -> Vec<Vec<SrcHit>> {
         let bars = usize::try_from(kit.bars).unwrap_or(1);
         let mut out = vec![Vec::new(); bars];
-        let mut put = |start: i64, pitch: u8, length: i64, velocity: u8| {
+        let mut put = |start: i64, pitch: u8, length: i64, velocity: u8, var: u8| {
             let j = start.div_euclid(kit.bar_ticks);
             if let Some(bar) = usize::try_from(j).ok().and_then(|j| out.get_mut(j)) {
-                bar.push(SrcHit { tick: start - j * kit.bar_ticks, row: kit.row_of(pitch), pitch, length: length.max(1), velocity: velocity.max(1) });
+                bar.push(SrcHit { tick: start - j * kit.bar_ticks, row: kit.row_of(pitch), pitch, length: length.max(1), velocity: velocity.max(1), var });
             }
         };
         let map = self.studio.drum_map_of(t);
-        for (row, start, length, velocity) in self.studio.drum_hits_full(t) {
-            put(start, map.note(row), length, velocity);
+        for (row, start, length, velocity, var) in self.studio.drum_hits_full(t) {
+            put(start, map.note(row), length, velocity, var);
         }
         if let Some((gens, n)) = self.pattern.generated.get(&t).filter(|(g, _)| !g.is_empty()) {
             let k = pass.rem_euclid(i64::from((*n).max(1)));
             for g in super::pattern::of_pass(gens, k, kit.bar_ticks * kit.bars).iter() {
-                put(g.start, g.pitch, g.length, g.velocity);
+                put(g.start, g.pitch, g.length, g.velocity, g.var);
             }
         }
         for bar in &mut out {
@@ -496,8 +496,8 @@ mod tests {
         let mut hits = Vec::new();
         for b in 0..a.studio.bars() {
             let at = b * bar;
-            hits.extend([(0, at, 240, 100), (0, at + 1920, 240, 100), (1, at + 960, 240, 100), (1, at + 2880, 240, 100)]);
-            hits.extend((0..8).map(|i| (7, at + i * 480, 240, 90)));
+            hits.extend([(0, at, 240, 100, 0), (0, at + 1920, 240, 100, 0), (1, at + 960, 240, 100, 0), (1, at + 2880, 240, 100, 0)]);
+            hits.extend((0..8).map(|i| (7, at + i * 480, 240, 90, 0)));
         }
         let key = a.studio.gesture("hits");
         a.studio.add_drum_hits(&key, t, &hits).unwrap();
@@ -689,7 +689,7 @@ mod tests {
         pad(&mut a, t, XyInput::Begin(Some((1.0, 0.7))));
         pad(&mut a, t, XyInput::End);
         let pass = usize::try_from(a.studio.loop_range().1).unwrap();
-        let dir = std::env::temp_dir().join(format!("tangents-variance-{}", std::process::id()));
+        let dir = crate::tempdir::TempDir::new("tangents-variance");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("v.wav");
         let _ = a.update(Message::Export(ExportMsg::Repeats(3)));

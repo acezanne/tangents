@@ -47,6 +47,29 @@ pub fn drum_row(name: &str) -> Option<usize> {
     ROWS.iter().position(|r| *r == n)
 }
 
+/// The names a drum track's pattern may use: a custom kit's instruments (name to row), beside
+/// the rows' own and their aliases (see [`drum_row`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DrumNames {
+    pub custom: Vec<(String, usize)>,
+}
+
+impl DrumNames {
+    /// The row `name` plays: a custom name first, then the stock ones.
+    pub fn row(&self, name: &str) -> Option<usize> {
+        let n = name.to_lowercase();
+        self.custom.iter().find(|(c, _)| *c == n).map(|(_, r)| *r).or_else(|| drum_row(&n))
+    }
+
+    /// The names, for an error: the kit's when it has its own, else the rows'.
+    pub fn list(&self) -> String {
+        if self.custom.is_empty() { ROWS.join(" ") } else { self.custom.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(" ") }
+    }
+}
+
+/// The highest variation number `bd:n` may name (more wraps round, as in Strudel).
+const MAX_VARIATION_NUMBER: u64 = 1 << 20;
+
 /// The MIDI pitch of a note name (`c3`, `eb4`, `f#2`, `as`; `#`/`s` sharp, `b`/`f` flat; no
 /// octave: the third, so `c` is 48), if it is one.
 pub fn note_pitch(name: &str) -> Option<f64> {
@@ -144,12 +167,20 @@ pub const METHODS: &[&str] = &[
 
 pub struct Lowering {
     drums: bool,
+    names: DrumNames,
+    /// How many variations each row has (a custom kit's; none: one each, so `bd:n` plays `bd`).
+    variations: [usize; ROWS.len()],
     uses_x: Cell<bool>,
 }
 
 impl Lowering {
     pub fn new(drums: bool) -> Lowering {
-        Lowering { drums, uses_x: Cell::new(false) }
+        Lowering { drums, names: DrumNames::default(), variations: [1; ROWS.len()], uses_x: Cell::new(false) }
+    }
+
+    /// For a drum track on a kit with its own names and variations per row.
+    pub fn for_kit(names: DrumNames, variations: [usize; ROWS.len()]) -> Lowering {
+        Lowering { drums: true, names, variations, uses_x: Cell::new(false) }
     }
 
     /// Whether anything lowered so far follows the drawn shape (`x`).
@@ -179,11 +210,19 @@ impl Lowering {
                 if text == "x" {
                     return Err(err("x follows a drawn shape: drum tracks have none".into()));
                 }
-                match num {
-                    Some(x) if x.fract() == 0.0 && (0.0..ROWS.len() as f64).contains(&x) => Tone::Row(x),
+                // `bd:2`: variation 2 of the row's sounds, wrapping round its count (Strudel's `n`).
+                let (word, var) = match text.split_once(':') {
+                    Some((w, n)) => (w, Some(n.parse::<u64>().map_err(|_| err(format!("'{n}' after ':' is not a sound number")))?.min(MAX_VARIATION_NUMBER))),
+                    None => (text, None),
+                };
+                let row = match word.parse::<f64>().ok().filter(|x| x.is_finite()) {
+                    Some(x) if x.fract() == 0.0 && (0.0..ROWS.len() as f64).contains(&x) => x as usize,
                     Some(_) => return Err(err(format!("drum rows are 0 to {}", ROWS.len() - 1))),
-                    None => Tone::Row(drum_row(text).ok_or_else(|| err(format!("unknown drum '{text}': {}", ROWS.join(" "))))? as f64),
-                }
+                    None => self.names.row(word).ok_or_else(|| err(format!("unknown drum '{word}': {}", self.names.list())))?,
+                };
+                let count = self.variations.get(row).copied().unwrap_or(1).max(1) as u64;
+                let var = u8::try_from(var.unwrap_or(0) % count).unwrap_or(0);
+                return Ok(Pattern::pure(Val { var, ..Val::of(Tone::Row(row as f64)) }));
             }
             Role::Value => match num {
                 Some(x) => Tone::Degree(x),

@@ -141,6 +141,25 @@ pub const MAIN_CHANNELS: usize = 2;
 /// Widest strip, bus or main mix (9.1.6 / 3rd-order Ambisonics). Wider formats are truncated.
 pub const MAX_CHANNELS: usize = 16;
 
+/// How many sound variations a drum hit can name (0 to 63; see [`variation_of`]).
+pub const MAX_VARIATIONS: u8 = 64;
+/// The release velocity of a hit that names no variation (MIDI's "no release velocity").
+const PLAIN_RELEASE: u8 = 64;
+
+/// The sound variation a note names, carried by its release velocity: 65 to 127 name
+/// variations 1 to 63; anything else (64, what every note gets, or 0 to 63) names the first,
+/// so notes made before variations, recorded ones and other apps' play as they always did. A
+/// drum hit's release velocity means nothing to a sampled kit, so the session format is
+/// unchanged, and the variation moves, copies and undoes with its note.
+pub fn variation_of(release_velocity: u8) -> u8 {
+    if release_velocity > PLAIN_RELEASE { (release_velocity - PLAIN_RELEASE).min(MAX_VARIATIONS - 1) } else { 0 }
+}
+
+/// The release velocity that names variation `var` (clamped to the last one).
+pub fn release_for(var: u8) -> u8 {
+    if var == 0 { PLAIN_RELEASE } else { PLAIN_RELEASE + var.min(MAX_VARIATIONS - 1) }
+}
+
 /// Number of channels of a session's main mix.
 pub fn main_channels(s: &Session) -> usize {
     s.main_format().channels().clamp(MAIN_CHANNELS, MAX_CHANNELS)

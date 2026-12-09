@@ -21,6 +21,7 @@ mod demo;
 mod drum_tracks;
 mod duplicate;
 mod extract;
+mod kits;
 mod live_tempo;
 mod llm_demo;
 mod mixer;
@@ -32,6 +33,7 @@ mod shot;
 mod state;
 mod stretching;
 mod studio;
+mod tempdir;
 mod track_stops;
 mod ui;
 

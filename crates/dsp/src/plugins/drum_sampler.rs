@@ -7,11 +7,23 @@
 //!
 //! The `kit` choice picks the kit for new hits; hits already sounding finish in the kit they
 //! started in, so switching is click-free. All kits are decoded once and shared (see `kits.rs`).
+//! Its last choice, "custom", plays the user's kit published under the `custom` parameter's
+//! number (see `custom.rs`): up to fourteen pads, each with any number of variations; a note
+//! sent with [`Plugin::note_on_variant`] plays the variation it names (modulo the pad's count),
+//! any other note the first. A missing kit or an empty pad is silent.
+//!
+//! Live notes (a keyboard, the app's auditions) carry no variation: controller
+//! [`VARIATION_CC`] names the variation the next live note plays, and its value
+//! [`PREVIEW_VALUE`] makes that note play the preview kit ([`PREVIEW_KIT`]), whatever the kit:
+//! how an editor auditions a sample not yet saved in any kit.
 //! Per pad: level, tune (resampled with the Sampler's cubic interpolation, which also converts the
 //! kits' 48 kHz to the host rate), decay (an exponential fade that shortens the tail; 100% plays
 //! the full hit) and pan (stereo outputs; mono and surround outputs get the unpanned sum).
 
+mod custom;
 mod kits;
+
+pub use custom::{CustomKit, is_published as custom_kit_published, publish as publish_custom_kit};
 
 use super::sampler::hermite;
 use super::synth::{Event, EventKind, EventQueue, MAX_EVENTS};
@@ -20,11 +32,22 @@ use crate::params::{Params, choice, lin, param_plumbing};
 use crate::util::{Smoother, frames_in, ms_to_samples, sane_channels, sane_sr};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit, db_to_gain};
 use kits::{Hit, KIT_COUNT, Kits, PAD_COUNT, kits};
+use std::sync::Arc;
 
 /// Pad ids, in parameter and kit-file order.
 pub const PADS: [&str; PAD_COUNT] = ["bd", "sd", "rim", "cp", "lt", "mt", "ht", "hh", "oh", "rd", "cr", "tb", "sh", "cb"];
-/// The `kit` parameter's choices.
-pub const KITS: [&str; KIT_COUNT] = ["tg-808", "tg-909", "tg-707", "tg-606"];
+/// The `kit` parameter's choices: the bundled kits, then "custom".
+pub const KITS: [&str; KIT_COUNT + 1] = ["tg-808", "tg-909", "tg-707", "tg-606", "custom"];
+/// The `kit` choice that plays the custom kit numbered by the `custom` parameter.
+pub const CUSTOM_KIT: usize = KIT_COUNT;
+/// The largest custom kit number.
+pub const MAX_CUSTOM_KIT: u32 = 1 << 24;
+/// The custom kit number an editor publishes a sample under to audition it (every pad plays it).
+pub const PREVIEW_KIT: u32 = MAX_CUSTOM_KIT + 1;
+/// The controller that names the next live note's variation (3: undefined in General MIDI).
+pub const VARIATION_CC: u8 = 3;
+/// [`VARIATION_CC`]'s value that makes the next live note play the preview kit.
+pub const PREVIEW_VALUE: u8 = 127;
 
 const HH: usize = 7;
 const OH: usize = 8;
@@ -52,6 +75,8 @@ pub fn pad_for_note(note: u8) -> Option<usize> {
 
 const LEVEL: usize = 0;
 const KIT: usize = 1;
+/// After the pads' parameters (so their indices are as before).
+const CUSTOM: usize = 2 + PAD_COUNT * PER_PAD;
 /// Index of pad `pad`'s first parameter; its level, tune, decay and pan follow in that order.
 const fn pad_param(pad: usize) -> usize {
     2 + pad * PER_PAD
@@ -73,11 +98,12 @@ macro_rules! drum_params {
                 lin(concat!($id, "_decay"), concat!($name, " Decay"), 1.0, 100.0, 100.0, Unit::Percent),
                 lin(concat!($id, "_pan"), concat!($name, " Pan"), -100.0, 100.0, 0.0, Unit::Percent),
             )*
+            lin("custom", "Custom Kit", 0.0, MAX_CUSTOM_KIT as f32, 0.0, Unit::None),
         ]
     };
 }
 
-static DRUM_SAMPLER_PARAMS: [ParamInfo; 2 + PAD_COUNT * PER_PAD] = drum_params!(
+static DRUM_SAMPLER_PARAMS: [ParamInfo; 3 + PAD_COUNT * PER_PAD] = drum_params!(
     "bd" "Bass Drum", "sd" "Snare", "rim" "Rim Shot", "cp" "Clap", "lt" "Low Tom", "mt" "Mid Tom",
     "ht" "High Tom", "hh" "Closed Hat", "oh" "Open Hat", "rd" "Ride", "cr" "Crash",
     "tb" "Tambourine", "sh" "Shaker", "cb" "Cowbell"
@@ -103,10 +129,28 @@ const ALL_OFF_MS: f32 = 20.0;
 /// The decay envelope ends a hit below this (-80 dB).
 const ENV_OFF: f32 = 1.0e-4;
 
-#[derive(Debug, Clone, Copy)]
+/// What a voice plays: a bundled hit, or a custom kit's (held, so the kit outlives the hit).
+#[derive(Debug, Clone)]
+enum Src {
+    Idle,
+    Stock(&'static [f32]),
+    Custom(Arc<CustomKit>, usize, usize),
+}
+
+impl Src {
+    fn data(&self) -> &[f32] {
+        match self {
+            Src::Idle => &[],
+            Src::Stock(d) => d,
+            Src::Custom(k, pad, var) => k.hit(*pad, *var).map_or(&[], |h| h.data.as_slice()),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 struct Voice {
-    /// The hit's frames (the kit it started in; empty = idle).
-    data: &'static [f32],
+    /// The hit's frames (the kit it started in; idle = none).
+    src: Src,
     pad: usize,
     vel: f32,
     /// Read position in sample frames.
@@ -122,10 +166,10 @@ struct Voice {
 }
 
 impl Voice {
-    const IDLE: Self = Self { data: &[], pad: 0, vel: 0.0, pos: 0.0, step: 1.0, env: 1.0, env_coef: 1.0, fade: 1.0, fade_step: 0.0, age: 0 };
+    const IDLE: Self = Self { src: Src::Idle, pad: 0, vel: 0.0, pos: 0.0, step: 1.0, env: 1.0, env_coef: 1.0, fade: 1.0, fade_step: 0.0, age: 0 };
 
     fn active(&self) -> bool {
-        !self.data.is_empty()
+        !matches!(self.src, Src::Idle)
     }
 
     fn fade_out(&mut self, step: f32) {
@@ -148,6 +192,14 @@ pub struct DrumSampler {
     left: [Smoother; PAD_COUNT],
     right: [Smoother; PAD_COUNT],
     tail: usize,
+    /// The custom kit as last looked up, and for which number and registry generation.
+    custom: Option<Arc<CustomKit>>,
+    custom_key: (u32, u64),
+    /// The preview kit, as last looked up.
+    preview: Option<Arc<CustomKit>>,
+    preview_key: u64,
+    /// What the next plain note-on plays (from [`VARIATION_CC`]): a variation, or the preview.
+    next_var: u8,
 }
 
 impl Default for DrumSampler {
@@ -170,10 +222,41 @@ impl DrumSampler {
             left: [Smoother::new(1.0); PAD_COUNT],
             right: [Smoother::new(1.0); PAD_COUNT],
             tail: 0,
+            custom: None,
+            custom_key: (u32::MAX, 0),
+            preview: None,
+            preview_key: 0,
+            next_var: 0,
         };
         d.update();
         d.snap();
         d
+    }
+
+    /// The custom kit to play (looked up again when its number or the registry changed; kept
+    /// as it was while the registry is busy).
+    fn custom_kit(&mut self) -> Option<Arc<CustomKit>> {
+        let number = self.p.v(CUSTOM).round().clamp(0.0, MAX_CUSTOM_KIT as f32) as u32;
+        let key = (number, custom::generation());
+        if key != self.custom_key
+            && let Some(k) = custom::lookup(number)
+        {
+            self.custom = k;
+            self.custom_key = key;
+        }
+        self.custom.clone()
+    }
+
+    /// The preview kit (see the module text).
+    fn preview_kit(&mut self) -> Option<Arc<CustomKit>> {
+        let g = custom::generation();
+        if g != self.preview_key
+            && let Some(k) = custom::lookup(PREVIEW_KIT)
+        {
+            self.preview = k;
+            self.preview_key = g;
+        }
+        self.preview.clone()
     }
 
     fn pv(&self, pad: usize, which: usize) -> f32 {
@@ -182,8 +265,12 @@ impl DrumSampler {
 
     /// Playback step through `hit` for `pad` at the host rate.
     fn step(&self, hit: &Hit, pad: usize) -> f64 {
+        self.step_at(hit.rate, pad)
+    }
+
+    fn step_at(&self, rate: f32, pad: usize) -> f64 {
         let semis = f64::from(self.pv(pad, P_TUNE));
-        let step = f64::from(hit.rate) / f64::from(self.sr) * 2f64.powf(semis / 12.0);
+        let step = f64::from(rate) / f64::from(self.sr) * 2f64.powf(semis / 12.0);
         if step.is_finite() && step > 0.0 { step } else { 1.0 }
     }
 
@@ -204,6 +291,11 @@ impl DrumSampler {
                 }
             }
         }
+        if let Some(k) = self.custom_kit() {
+            for (pad, hit) in k.hits() {
+                tail = tail.max(hit.data.len() as f64 / self.step(hit, pad));
+            }
+        }
         self.tail = tail.min(1.0e9) as usize;
     }
 
@@ -216,14 +308,23 @@ impl DrumSampler {
         1.0 / ms_to_samples(ms, self.sr).max(1.0)
     }
 
-    fn trigger(&mut self, note: u8, vel: u8) {
+    fn trigger(&mut self, note: u8, vel: u8, var: u8) {
         let Some(pad) = pad_for_note(note) else { return };
         if vel == 0 {
             return;
         }
-        let kit = self.p.choice(KIT).min(KIT_COUNT - 1);
-        let Some(hit) = self.kits.get(kit).and_then(|k| k.get(pad)) else { return };
-        if hit.data.is_empty() {
+        let kit = self.p.choice(KIT).min(CUSTOM_KIT);
+        let preview = var == PREVIEW_VALUE;
+        let (src, rate, len) = if kit == CUSTOM_KIT || preview {
+            let Some(k) = (if preview { self.preview_kit() } else { self.custom_kit() }) else { return };
+            let var = if preview { 0 } else { usize::from(var) };
+            let Some((rate, len)) = k.hit(pad, var).map(|h| (h.rate, h.data.len())) else { return };
+            (Src::Custom(k, pad, var), rate, len)
+        } else {
+            let Some(hit) = self.kits.get(kit).and_then(|k| k.get(pad)) else { return };
+            (Src::Stock(hit.data.as_slice()), hit.rate, hit.data.len())
+        };
+        if len == 0 {
             return;
         }
         let (retrig, choke) = (self.fade_step(RETRIGGER_MS), self.fade_step(CHOKE_MS));
@@ -234,13 +335,13 @@ impl DrumSampler {
                 v.fade_out(choke);
             }
         }
-        let step = self.step(hit, pad);
+        let step = self.step_at(rate, pad);
         // Decay d (0.01..=1): the hit falls 60 dB over d / (1 - d) of its length; 1 = no envelope.
         let d = f64::from(self.pv(pad, P_DECAY) / 100.0).clamp(0.01, 1.0);
         let env_coef = if d >= 1.0 {
             1.0
         } else {
-            let t60 = (d / (1.0 - d)) * hit.data.len() as f64 / step;
+            let t60 = (d / (1.0 - d)) * len as f64 / step;
             (0.001f64.ln() / t60.max(1.0)).exp() as f32
         };
         self.counter += 1;
@@ -252,7 +353,7 @@ impl DrumSampler {
             .unwrap_or(0);
         if let Some(v) = self.voices.get_mut(idx) {
             *v = Voice {
-                data: hit.data.as_slice(),
+                src,
                 pad,
                 vel: f32::from(vel.min(127)) / 127.0,
                 pos: 0.0,
@@ -268,7 +369,11 @@ impl DrumSampler {
 
     fn apply(&mut self, kind: EventKind) {
         match kind {
-            EventKind::On(n, v) => self.trigger(n, v),
+            EventKind::On(n, v) => {
+                let var = std::mem::take(&mut self.next_var);
+                self.trigger(n, v, var);
+            }
+            EventKind::OnVar(n, v, var) => self.trigger(n, v, var),
             EventKind::AllOff => {
                 let step = self.fade_step(ALL_OFF_MS);
                 self.voices.iter_mut().for_each(|v| v.fade_out(step));
@@ -289,14 +394,15 @@ impl DrumSampler {
             if !v.active() {
                 continue;
             }
-            let x = hermite(v.data, v.pos) * v.vel * v.env * v.fade;
+            let data = v.src.data();
+            let (x, len) = (hermite(data, v.pos) * v.vel * v.env * v.fade, data.len());
             let (gl, gr) = pads.get(v.pad).copied().unwrap_or_default();
             out_l += x * gl;
             out_r += x * gr;
             v.pos += v.step;
             v.env *= v.env_coef;
             v.fade -= v.fade_step;
-            if v.pos >= v.data.len() as f64 || v.fade <= 0.0 || v.env < ENV_OFF {
+            if v.pos >= len as f64 || v.fade <= 0.0 || v.env < ENV_OFF {
                 *v = Voice::IDLE;
             }
         }
@@ -369,7 +475,17 @@ impl Plugin for DrumSampler {
         self.events.push(offset, EventKind::On(note, velocity));
     }
 
+    fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, variant: u8) {
+        self.events.push(offset, EventKind::OnVar(note, velocity, variant));
+    }
+
     fn note_off(&mut self, _offset: usize, _note: u8) {}
+
+    fn midi(&mut self, _offset: usize, msg: [u8; 3]) {
+        if msg[0] & 0xF0 == 0xB0 && msg[1] == VARIATION_CC {
+            self.next_var = msg[2] & 0x7F;
+        }
+    }
 
     fn all_notes_off(&mut self) {
         self.events.push(0, EventKind::AllOff);

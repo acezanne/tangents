@@ -119,6 +119,11 @@ impl Tangents {
             AudioMsg::Hover(on) => self.drop_hover = on,
             AudioMsg::Dropped(path) => {
                 self.drop_hover = false;
+                // While the kit editor is open, drops are drum sounds for it.
+                if self.kits.editor.is_some() {
+                    self.kit_drop(path);
+                    return Task::none();
+                }
                 return self.decode(path, None);
             }
             AudioMsg::Open(t) => {
@@ -649,8 +654,8 @@ mod tests {
     fn a_one_shots_stretch_and_grain_are_undo_steps_set_its_length_reach_the_player_and_reopen() {
         use crate::app::projects::Projects;
         use crate::model::project::Store;
-        let root = std::env::temp_dir().join(format!("tangents-stretch-{}", crate::model::project::new_id()));
-        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let root = crate::tempdir::TempDir::new("tangents-stretch");
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
         let mut a = Tangents::with(studio, projects);
         let t = add(&mut a, 7.3);
         let clip_len = |a: &Tangents| a.studio.engine.session().track(t).and_then(|x| x.clips().first().map(|c| (c.length, c.stretch))).unwrap();
@@ -702,7 +707,7 @@ mod tests {
         let _ = a.update(Message::Undo);
         // Saved in the tangents file: it opens stretched.
         a.projects.save(&mut a.studio).unwrap();
-        let (again, p2, _) = Projects::boot(Some(Store::new(root.clone())));
+        let (again, p2, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
         assert_eq!(crate::model::settings::of(&p2.meta.tracks, t.0).stretch, Some(want));
         assert!(again.grain_of(t).is_some() && again.grains_arc().get(t).is_some(), "reopened, it stretches");
         let b = Tangents::with(again, p2);
@@ -714,8 +719,8 @@ mod tests {
     fn keep_pitch_is_on_for_new_loops_an_undo_step_reaches_the_player_and_reopens() {
         use crate::app::projects::Projects;
         use crate::model::project::Store;
-        let root = std::env::temp_dir().join(format!("tangents-keep-pitch-{}", crate::model::project::new_id()));
-        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let root = crate::tempdir::TempDir::new("tangents-keep-pitch");
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
         let mut a = Tangents::with(studio, projects);
         let t = add(&mut a, 2.0);
         assert_eq!(a.audio_of(t).unwrap().layout.mode, Mode::Loop);
@@ -737,7 +742,7 @@ mod tests {
         let _ = a.update(Message::Undo);
         // Saved in the tangents file: it opens keeping its pitch.
         a.projects.save(&mut a.studio).unwrap();
-        let (again, p2, _) = Projects::boot(Some(Store::new(root.clone())));
+        let (again, p2, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
         assert!(crate::model::settings::of(&p2.meta.tracks, t.0).keep_pitch && again.keeps_pitch(t));
         let _ = std::fs::remove_dir_all(root);
     }

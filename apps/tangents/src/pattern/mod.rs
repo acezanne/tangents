@@ -49,10 +49,19 @@ pub fn is_blank(text: &str) -> bool {
 /// Parses and checks `text` for an instrument track or (`drums`) a drum track. None when the
 /// text is blank.
 pub fn compile(text: &str, drums: bool) -> Result<Option<Compiled>, Error> {
+    compile_with(text, lower::Lowering::new(drums))
+}
+
+/// [`compile`] for a drum track on a custom kit: its instruments' names, and each row's count
+/// of variations (`bd:n` wraps round it).
+pub fn compile_for_kit(text: &str, names: lower::DrumNames, variations: [usize; crate::model::drums::ROWS.len()]) -> Result<Option<Compiled>, Error> {
+    compile_with(text, lower::Lowering::for_kit(names, variations))
+}
+
+fn compile_with(text: &str, low: lower::Lowering) -> Result<Option<Compiled>, Error> {
     if is_blank(text) {
         return Ok(None);
     }
-    let low = lower::Lowering::new(drums);
     let pattern = if code::is_code(text) {
         low.top_expr(&code::parse(text)?)?
     } else {

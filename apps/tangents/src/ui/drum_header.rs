@@ -33,6 +33,11 @@ pub struct Header<'a> {
     pub missing: bool,
     pub muted: bool,
     pub choices: Option<Element<'a, Message>>,
+    /// With the kit group on "custom": the chosen kit's name (none chosen: `None`), and the
+    /// chooser's panel while it is open.
+    pub custom: Option<(Option<String>, Option<Element<'a, Message>>)>,
+    /// The custom kit the track names is not in the kits folder.
+    pub kit_missing: Option<String>,
 }
 
 impl<'a> Header<'a> {
@@ -68,6 +73,18 @@ impl<'a> Header<'a> {
         if let Some((labels, current)) = self.kit.take() {
             let seg = controls::group(labels.into_iter().enumerate().map(|(i, l)| (l, i == current, Some(Message::DrumKit(i as f32)))).collect());
             r = r.push(row![caption("kit"), seg].spacing(6).align_y(Alignment::Center));
+        }
+        if let Some((name, panel)) = self.custom.take() {
+            let open = panel.is_some();
+            let label = name.unwrap_or_else(|| "choose…".into());
+            let trigger = button(controls::with_caret(text(label).size(TEXT_SM).color(theme::TEXT_DIM).wrapping(text::Wrapping::None), open))
+                .padding([3, 8])
+                .style(theme::trigger(open))
+                .on_press(Message::Toggle(Popup::CustomKit));
+            r = r.push(anchored(trigger, panel, Align::Start, Message::Dismiss));
+        }
+        if let Some(name) = self.kit_missing.take() {
+            r = r.push(caption(format!("kit \"{name}\" is missing: silent")));
         }
         r = r.push(space().width(Length::Fill));
         if self.missing && !self.collapsed {

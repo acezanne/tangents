@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn wavs_round_trip() {
-        let dir = std::env::temp_dir().join(format!("tangents-rec-wav-{}", crate::model::project::new_id()));
+        let dir = crate::tempdir::TempDir::new("tangents-rec-wav");
         let path = dir.join("t.wav");
         let ch = vec![vec![0.25, -0.5, 1.0], vec![0.0, 0.125, -1.0]];
         write_wav(&path, &ch, 44_100).unwrap();

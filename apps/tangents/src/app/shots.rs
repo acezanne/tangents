@@ -110,7 +110,7 @@ fn audio(app: &mut Tangents, scene: Scene) -> bool {
     if !matches!(scene, Scene::AudioLanes | Scene::AudioOneShot | Scene::AudioMixer | Scene::AudioDrop | Scene::AudioKeep) {
         return false;
     }
-    let dir = std::env::temp_dir().join(format!("tangents-shot-audio-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-shot-audio");
     let r = (|| -> Result<(soundcraft_engine::model::TrackId, soundcraft_engine::model::TrackId), String> {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let s = &mut app.studio;

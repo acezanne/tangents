@@ -62,6 +62,8 @@ pub enum Popup {
     Grid,
     SynthInstrument,
     DrumInstrument,
+    /// The edited drum track's custom kit chooser.
+    CustomKit,
     /// The automation lane's parameter list.
     LaneParam,
     /// A mixer strip's pan, full size.

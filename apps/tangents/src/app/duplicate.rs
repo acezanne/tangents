@@ -205,10 +205,9 @@ mod tests {
     /// The arrangement bounced with only `t` soloed.
     fn bounce_soloed(a: &mut Tangents, t: TrackId) -> Vec<Vec<f32>> {
         a.studio.action("solo", |s, k| s.set_solo(k, t, true)).unwrap();
-        let path = std::env::temp_dir().join(format!("tangents-dup-{}.wav", crate::model::project::new_id()));
+        let path = crate::tempdir::TempFile::new("tangents-dup", "b.wav");
         a.studio.bounce(&path).unwrap();
         let (ch, _) = crate::recording::read_wav(&path).unwrap();
-        let _ = std::fs::remove_file(&path);
         a.studio.undo().unwrap();
         ch
     }
@@ -248,7 +247,7 @@ mod tests {
         let src = a.studio.drums;
         let ch = a.studio.drum_channel(src);
         a.studio
-            .action("hits", |s, k| s.add_drum_hits(k, src, &[(0, 0, 240, 110), (1, 960, 240, 64), (7, 480, 120, 30), (3, 1440, 240, 90)]))
+            .action("hits", |s, k| s.add_drum_hits(k, src, &[(0, 0, 240, 110, 0), (1, 960, 240, 64, 2), (7, 480, 120, 30, 0), (3, 1440, 240, 90, 5)]))
             .unwrap();
         let pad = soundcraft_dsp::plugin_info(&a.studio.instrument(src).unwrap()).unwrap().params[1].clone();
         a.studio.action("pad", |s, k| s.set_drum_param(k, pad.id, pad.min)).unwrap();

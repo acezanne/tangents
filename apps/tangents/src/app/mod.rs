@@ -21,6 +21,8 @@ pub mod devices;
 mod drums;
 mod duplicate;
 mod edit;
+pub mod kits;
+mod kits_view;
 pub mod export;
 pub mod extract;
 pub mod keys;
@@ -157,6 +159,8 @@ pub enum Message {
     ToggleHideUnused,
     /// The drum instrument's `kit` choice.
     DrumKit(f32),
+    /// Custom drum kits: the chooser, the kit editor, a hit's variation (see `kits`).
+    Kits(kits::KitMsg),
     ToggleSynthPane,
     ToggleDrums,
     Knob(KnobEvent),
@@ -319,6 +323,7 @@ pub struct Tangents {
     /// An extraction of notes from audio under way (see `extract`).
     extract: extract::ExtractState,
     pattern: pattern::PatternState,
+    pub(crate) kits: kits::KitsState,
     /// Drum variance: the player's table and what feeds it (see `variance`).
     variance: variance::VarianceState,
     /// The editors' column's height at the last layout (for "fit"; see `zoom`).
@@ -455,6 +460,7 @@ impl Tangents {
         let audition = Audition::new(&player);
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
         let hosted = studio.hosted_instruments();
+        let kits_state = kits::KitsState::new(projects.store.as_ref().map(|s| s.data()));
         let hosted_fx = studio.hosted_effects();
         let builtin = studio.builtin_instruments();
         studio.set_active(projects.meta.active);
@@ -517,6 +523,7 @@ impl Tangents {
             devices: devices::DeviceState::new(audio_cfg),
             extract: extract::ExtractState::default(),
             pattern: pattern::PatternState::default(),
+            kits: kits_state,
             variance,
             editors_h: std::cell::Cell::new(0.0),
             session_trim,
@@ -539,6 +546,7 @@ impl Tangents {
         app.apply_free_run();
         app.load_midi_prefs();
         app.refresh_lane();
+        app.use_kits(false);
         app
     }
 
@@ -564,6 +572,13 @@ impl Tangents {
                 return self.dispatch(*m);
             }
             Message::Key(event) => {
+                // The kit editor takes no shortcuts but escape (its choosers close).
+                if self.kits.editor.is_some() {
+                    if matches!(keys::shortcut(&event), Some(Message::Escape)) {
+                        return self.kits_msg(kits::KitMsg::ClosePopup);
+                    }
+                    return Task::none();
+                }
                 return match keys::shortcut(&event) {
                     // Keys a text field lets through (tab, cmd d) act only when none has focus.
                     Some(m) if keys::passes_text_fields(&m) => keys::unless_typing(m),
@@ -590,6 +605,7 @@ impl Tangents {
             Message::Devices(m) => return self.devices_msg(m),
             Message::Extract(m) => self.extract_msg(m),
             Message::Pattern(m) => self.pattern_msg(m),
+            Message::Kits(m) => return self.kits_msg(m),
             Message::Variance(m) => self.variance_msg(m),
             Message::Rec(m) => {
                 self.record(m);
@@ -621,6 +637,7 @@ impl Tangents {
             || self.export.busy()
             || self.devices.scanning()
             || self.extract.busy()
+            || self.kits.busy()
             || self.studio.stretching()
             || self.status.is_some()
         {
@@ -838,6 +855,7 @@ impl Tangents {
         }
         self.poll_system_colors();
         self.audition.tick(now);
+        self.kits_tick(now);
         self.sync();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);
         self.meters.tick(&self.player, now);

@@ -265,6 +265,12 @@ impl Plugin for Tap<'_> {
         }
         self.inner.note_on(offset, note, velocity);
     }
+    fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, variant: u8) {
+        if let Some(o) = &self.out {
+            o.push(offset, [0x90, note & 0x7F, velocity.clamp(1, 127)]);
+        }
+        self.inner.note_on_variant(offset, note, velocity, variant);
+    }
     fn note_off(&mut self, offset: usize, note: u8) {
         if let Some(o) = &self.out {
             o.push(offset, [0x80, note & 0x7F, 0]);

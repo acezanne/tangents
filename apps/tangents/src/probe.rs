@@ -50,7 +50,7 @@ fn smoke_steps() -> Res<String> {
     check("undo of add bar", s.bars() == 2)?;
     s.action("meter", |s, k| s.set_meter(k, 4, 4))?;
     // Save, reopen, compare.
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke");
     let path = dir.join(crate::model::project::SESSION_FILE);
     s.save(&path)?;
     let o = Studio::open(&path)?;
@@ -121,7 +121,7 @@ fn smoke_automation() -> Res<String> {
     check("undo removes the lane in one step", s.lane_points(s.synth, "cutoff").is_empty())?;
     s.redo()?;
     check("redo brings it back", s.lane_points(s.synth, "cutoff") == lane)?;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-lane-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-lane");
     let path = dir.join(crate::model::project::SESSION_FILE);
     s.save(&path)?;
     let o = Studio::open(&path);
@@ -143,7 +143,7 @@ fn smoke_automation() -> Res<String> {
 /// kick muted, and the mutes survive save and reopen of the project. For each built-in kit.
 fn smoke_row_mutes() -> Res<String> {
     let mut out = Vec::new();
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-mutes-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-mutes");
     let r = (|| -> Res<()> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         for kit in [crate::model::drums::DRUM_SAMPLER, crate::model::drums::DRUM_SYNTH] {
@@ -218,7 +218,7 @@ fn smoke_canvas() -> Res<String> {
     let notes = render(&crate::demo::shapes(), &ScaleMap::new(root, &mode), crate::model::grid::Steps::per_cycle(16), s.total_ticks());
     let insts = (0..3).filter(|i| notes.iter().any(|n| n.inst == *i)).count();
     check(&format!("the shapes render to notes in three instruments ({} notes)", notes.len()), insts == 3)?;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-canvas-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-canvas");
     let wav = dir.join("canvas.wav");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let silent = s.bounce(&wav)?;
@@ -293,7 +293,7 @@ fn smoke_swing() -> Res<String> {
         out.push(format!("{what} {straight} -> {full}"));
     }
     check("the notes stay on the grid", s.notes().iter().all(|n| n.start % sixteenth == 0))?;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-swing-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-swing");
     let r = (|| -> Res<()> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let (a, b) = (dir.join("straight.wav"), dir.join("swung.wav"));
@@ -335,7 +335,7 @@ fn smoke_cycles() -> Res<String> {
         }
         Ok(())
     })?;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-cycles-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-cycles");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let (a, b) = (dir.join("straight.wav"), dir.join("own.wav"));
@@ -387,7 +387,7 @@ fn energy(s: &Studio, tail: i64) -> (f64, f64, f64) {
 /// the end, and an aux without an effect adds nothing.
 fn smoke_mixer() -> Res<String> {
     use crate::model::mix::Channel;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-mixer-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-mixer");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let wav = dir.join("mix.wav");
@@ -574,7 +574,7 @@ fn smoke_tune() -> Res<String> {
 /// reopens with its hits and mutes.
 fn smoke_drum_tracks() -> Res<String> {
     use crate::model::drums::{DRUM_SAMPLER, DRUM_SYNTH};
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-drums2-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-drums2");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let wav = dir.join("d.wav");
@@ -631,7 +631,7 @@ fn smoke_drum_tracks() -> Res<String> {
 fn smoke_audio() -> Res<String> {
     use crate::audio_tracks::fixtures;
     use crate::model::audio::Mode;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-audio-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-audio");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let wav = dir.join("bounce.wav");
@@ -711,7 +711,7 @@ fn smoke_keep() -> Res<String> {
     use crate::audio_tracks::fixtures;
     use crate::model::settings::{Keep, TrackSettings, Tracks, put};
     use soundcraft_mix::{FreeRun, MixEngine};
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-keep-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-keep");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut s = Studio::new()?;
@@ -790,7 +790,7 @@ fn smoke_stretch() -> Res<String> {
     use crate::audio_tracks::fixtures;
     use crate::model::settings::{GRAIN_MS, Keep, TrackSettings, Tracks, put};
     use soundcraft_mix::{FreeRun, MixEngine};
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-stretch-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-stretch");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut s = Studio::new()?;
@@ -883,7 +883,7 @@ fn smoke_stretch() -> Res<String> {
 fn smoke_keep_pitch() -> Res<String> {
     use crate::audio_tracks::fixtures;
     use soundcraft_mix::MixEngine;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-keep-pitch-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-keep-pitch");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut s = Studio::new()?;
@@ -938,7 +938,7 @@ fn smoke_keep_pitch() -> Res<String> {
 /// a file (one undo step) without a new track.
 fn smoke_add() -> Res<String> {
     use crate::audio_tracks::fixtures;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-add-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-add");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut s = Studio::new()?;
@@ -967,7 +967,7 @@ fn smoke_add() -> Res<String> {
 fn smoke_record() -> Res<String> {
     use crate::recording;
     use soundcraft_playback::record::{Recorder, TakeFiles};
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-record-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-record");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut s = Studio::new()?;
@@ -1027,7 +1027,7 @@ fn smoke_record() -> Res<String> {
 fn smoke_sixteen() -> Res<String> {
     use crate::audio_tracks::fixtures;
     use crate::studio::MAX_TRACKS;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-sixteen-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-sixteen");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut s = Studio::new()?;
@@ -1086,7 +1086,7 @@ fn smoke_midi_out() -> Res<String> {
             Ok(())
         }
     }
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-midi-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-midi");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut s = Studio::new()?;
@@ -1210,6 +1210,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_devices().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_extract().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_pattern().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_kits().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");
@@ -1260,7 +1261,7 @@ fn smoke_extract() -> Res<String> {
             }
         })
         .collect();
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-extract-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-extract");
     let res = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let (a, b) = (dir.join("tune.wav"), dir.join("beat.wav"));
@@ -1319,7 +1320,7 @@ fn smoke_devices() -> Res<String> {
     let h = new.handed_over();
     let n = [h.note_mutes.is_some(), h.swing.is_some(), h.live_targets.is_some(), h.grains.is_some(), h.free_run.is_some(), h.midi_out.is_some(), h.pitch_maps.is_some(), h.session_tap.is_some(), h.click.is_some()];
     check("every table handed over", n.iter().all(|x| *x))?;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-devices-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-devices");
     let r = (|| -> Res<(f64, f32)> {
         let cap = soundcraft_playback::session_rec::SessionCapture::start(Arc::clone(&tap), &dir.join("s.wav"), rate)?;
         let (start, end) = s.loop_range();
@@ -1353,7 +1354,7 @@ fn smoke_export() -> Res<String> {
     use crate::audio_tracks::fixtures;
     use crate::model::settings::{Keep, TrackSettings, Tracks, put};
     use soundcraft_mix::{FreeRun, MixEngine};
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-export-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-export");
     let r = (|| -> Res<String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut out = Vec::new();
@@ -1473,7 +1474,7 @@ fn smoke_pattern() -> Res<String> {
     let scale = Scale::of(0, "major").ok_or("no c major")?;
     let chord = scale.chord(4, Chord::Triad, Voicing::Shell).ok_or("no v")?;
     s.chord_maps = vec![(s.synth, chords::maps(&scale, &chord, 0, Rule::Shift, Role::Follow))];
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-pattern-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-pattern");
     let r = (|| -> Res<f64> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let a = dir.join("p.wav");
@@ -1490,6 +1491,96 @@ fn smoke_pattern() -> Res<String> {
     Ok(format!("pattern: {} notes, c4 at {f:.0} Hz under V", gens.len()))
 }
 
+/// Custom kits: a zip of made-up sounds (two kicks, a snare, and what an archive also holds)
+/// sorted by the importer, saved as a kit in a kits folder and read back, played by the drum
+/// sampler with each hit's variation, then taken away: silence, and nothing breaks.
+fn smoke_kits() -> Res<String> {
+    use crate::kits::{self, Kit, Source, Store, import};
+    use std::io::Write;
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-kits");
+    let mut s = Studio::new()?;
+    let rate = s.engine.session().sample_rate.hz();
+    let tone = |hz: f64| -> Res<Vec<u8>> {
+        let n = rate as usize / 2;
+        let x: Vec<f32> = (0..n).map(|i| (0.6 * (std::f64::consts::TAU * hz * i as f64 / f64::from(rate)).sin() * (1.0 - i as f64 / n as f64)) as f32).collect();
+        let p = dir.join(format!("{hz}.wav"));
+        crate::audio_tracks::fixtures::write_wav(&p, &x, rate)?;
+        std::fs::read(&p).map_err(|e| e.to_string())
+    };
+    let zip_path = dir.join("Smoke Kit.zip");
+    {
+        let f = std::fs::File::create(&zip_path).map_err(|e| e.to_string())?;
+        let mut z = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, bytes) in [
+            ("Smoke Kit/Kick 1.wav", tone(110.0)?),
+            ("Smoke Kit/Kick 2.WAV", tone(220.0)?),
+            ("Smoke Kit/Snare.wav", tone(330.0)?),
+            ("Smoke Kit/readme.txt", b"made up".to_vec()),
+            ("__MACOSX/Smoke Kit/._Kick 1.wav", b"fork".to_vec()),
+        ] {
+            z.start_file(name, opts).map_err(|e| e.to_string())?;
+            z.write_all(&bytes).map_err(|e| e.to_string())?;
+        }
+        z.finish().map_err(|e| e.to_string())?;
+    }
+    let g = import::gather(std::slice::from_ref(&zip_path.to_path_buf()));
+    let p = import::propose(&g, Some(0), &mut |item| {
+        let b = item.source.read().ok()?;
+        kits::decode(item.name(), &b).ok().map(|d| import::listen(&d))
+    });
+    check(&format!("the zip is named and sorted ({:?})", p.instruments.iter().map(|i| (i.row, i.items.len())).collect::<Vec<_>>()), g.name == "Smoke Kit" && p.tray.is_empty())?;
+    let kick = p.instruments.iter().find(|i| i.row == 0).ok_or("no kick proposed")?;
+    check("two kick variations, in order", kick.items.len() == 2 && g.items[kick.items[0]].stem() == "Kick 1")?;
+    let store = Store::new(&dir.join("data"));
+    let mut kit = Kit::new(Store::new_id(), store.free_number(), &g.name);
+    kit.instruments.clear();
+    let mut sources = Vec::new();
+    for x in &p.instruments {
+        let names: Vec<String> = x.items.iter().map(|k| g.items[*k].name().to_string()).collect();
+        kit.instruments.push(kits::Instrument { name: x.name.clone(), alias: x.alias.clone(), row: x.row, samples: names });
+        sources.push(x.items.iter().map(|k| g.items[*k].source.clone()).collect::<Vec<Source>>());
+    }
+    store.save(&kit, &sources)?;
+    let kit = store.load(&kit.id)?;
+    check("the kit reads back from its folder", kit.variations(0) == 2 && kit.variations(1) == 1)?;
+    let bad = kits::publish(&store, &kit);
+    check("every sound decodes", bad.is_empty())?;
+    let sampler = crate::model::drums::DRUM_SAMPLER;
+    let number = kit.number;
+    s.action("kit", |s, k| {
+        if s.instrument(s.drums).as_deref() != Some(sampler) {
+            s.set_drum_instrument(k, sampler)?;
+        }
+        s.set_drum_param(k, "kit", soundcraft_dsp::plugins::drum_sampler::CUSTOM_KIT as f32)?;
+        s.set_drum_param(k, "custom", number as f32)?;
+        s.set_mute(k, s.synth, true)
+    })?;
+    let t = s.drums;
+    let old: Vec<(usize, i64)> = s.drum_hits_full(t).iter().map(|h| (h.0, h.1)).collect();
+    let bar = s.ticks_per_bar();
+    s.action("hits", |s, k| {
+        s.delete_drum_hits(k, t, &old)?;
+        // A new project is one bar: the second hit half way.
+        s.add_drum_hits(k, t, &[(0, 0, 960, 100, 0), (0, bar / 2, 960, 100, 1)])
+    })?;
+    let wav = dir.join("kits.wav");
+    s.bounce(&wav)?;
+    let (w, r) = crate::recording::read_wav(&wav)?;
+    let r = f64::from(r);
+    let bar_s = s.bar_seconds();
+    let left = w.first().ok_or("no audio")?;
+    let at = |sec: f64| left.get((r * sec) as usize..(r * (sec + 0.2)) as usize).map(<[f32]>::to_vec).ok_or("the bounce is too short");
+    let (f0, f1) = (fundamental(&at(0.02)?, r, 80.0, 400.0), fundamental(&at(bar_s / 2.0 + 0.02)?, r, 80.0, 400.0));
+    check(&format!("each hit plays its variation ({f0:.0} Hz, then {f1:.0} Hz)"), (f0 / 110.0 - 1.0).abs() < 0.05 && (f1 / 220.0 - 1.0).abs() < 0.05)?;
+    kits::withdraw(number);
+    s.bounce(&wav)?;
+    let (w, _) = crate::recording::read_wav(&wav)?;
+    let peak = w.first().map_or(0.0, |c| c.iter().fold(0.0f32, |m, x| m.max(x.abs())));
+    check("a kit taken away is silence", peak < 1.0e-3)?;
+    Ok(format!("kits: {} instruments from a zip, variations at {f0:.0}/{f1:.0} Hz", kit.instruments.len()))
+}
+
 fn smoke_chords() -> Res<String> {
     use crate::model::chords::{self, Kind, Role, Rule, Scale, Voicing};
     let mut s = Studio::new()?;
@@ -1497,7 +1588,7 @@ fn smoke_chords() -> Res<String> {
         s.set_mute(k, s.drums, true)?;
         s.add_note(k, &NoteKey { pitch: 60, start: 0, length: 4 * soundcraft_time::TICKS_PER_QUARTER })
     })?;
-    let dir = std::env::temp_dir().join(format!("tangents-smoke-chords-{}", std::process::id()));
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-chords");
     let r = (|| -> Res<(f64, f64)> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let (a, b) = (dir.join("off.wav"), dir.join("v.wav"));

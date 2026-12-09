@@ -11,6 +11,8 @@ pub(crate) const MAX_EVENTS: usize = 512;
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum EventKind {
     On(u8, u8),
+    /// A note-on naming a variation (the Drum Sampler's custom kits; others play it as `On`).
+    OnVar(u8, u8, u8),
     Off(u8),
     AllOff,
     Sustain(bool),
@@ -399,7 +401,7 @@ impl SubtractiveSynth {
 
     fn apply(&mut self, kind: EventKind) {
         match kind {
-            EventKind::On(n, v) => self.start_note(n, v),
+            EventKind::On(n, v) | EventKind::OnVar(n, v, _) => self.start_note(n, v),
             EventKind::Off(n) => self.stop_note(n),
             EventKind::AllOff => {
                 for v in &mut self.voices {

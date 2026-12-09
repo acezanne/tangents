@@ -28,18 +28,19 @@ pub enum Tone {
     Bool(bool),
 }
 
-/// An event's value: its tone, how loud (1: as drawn notes) and how long against its span
-/// (1: all of it).
+/// An event's value: its tone, how loud (1: as drawn notes), how long against its span
+/// (1: all of it), and (a drum's) sound variation (`bd:2`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Val {
     pub tone: Tone,
     pub gain: f64,
     pub legato: f64,
+    pub var: u8,
 }
 
 impl Val {
     pub fn of(tone: Tone) -> Val {
-        Val { tone, gain: 1.0, legato: 1.0 }
+        Val { tone, gain: 1.0, legato: 1.0, var: 0 }
     }
 
     /// The value as a number, if it is one.

@@ -254,6 +254,11 @@ impl Store {
         self.root.join("projects").join(id)
     }
 
+    /// The tangents data folder (projects and kits live in it).
+    pub fn data(&self) -> &Path {
+        &self.root
+    }
+
     pub fn session_path(&self, id: &str) -> PathBuf {
         self.dir(id).join(SESSION_FILE)
     }
@@ -355,16 +360,17 @@ pub fn meta_line(m: &ProjectFile, now: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProjectFile, Store, meta_line, new_id, relative_time};
+    use super::{ProjectFile, Store, meta_line, relative_time};
 
-    fn temp_store() -> Store {
-        let dir = std::env::temp_dir().join(format!("tangents-test-{}", new_id()));
-        Store::new(dir)
+    /// A store in a temp folder (gone when the folder returned is dropped).
+    fn temp_store() -> (Store, crate::tempdir::TempDir) {
+        let dir = crate::tempdir::TempDir::new("tangents-test");
+        (Store::new(dir.to_path_buf()), dir)
     }
 
     #[test]
     fn prefs_default_to_the_spectrum_on_and_round_trip() {
-        let store = temp_store();
+        let (store, _dir) = temp_store();
         assert!(store.prefs().spectrum);
         store.write_prefs(&super::Prefs { spectrum: false, ..super::Prefs::default() }).unwrap();
         assert!(!store.prefs().spectrum);
@@ -373,7 +379,7 @@ mod tests {
 
     #[test]
     fn the_tangents_file_round_trips_and_lists_newest_first() {
-        let store = temp_store();
+        let (store, _dir) = temp_store();
         let mut a = ProjectFile::new("a1".into(), 100);
         a.name = "first".into();
         a.grid = "1/8t".into();
@@ -400,7 +406,7 @@ mod tests {
     #[test]
     fn shapes_round_trip_and_version_1_files_open_without_them() {
         use crate::model::shapes::{Anchor, Pt, Shape};
-        let store = temp_store();
+        let (store, _dir) = temp_store();
         let mut a = ProjectFile::new("c3".into(), 100);
         a.shapes = vec![Shape { inst: 1, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 2.5))] }];
         a.editor = "canvas".into();
@@ -419,7 +425,7 @@ mod tests {
 
     #[test]
     fn a_project_without_its_session_is_not_listed() {
-        let store = temp_store();
+        let (store, _dir) = temp_store();
         store.write(&ProjectFile::new("lonely".into(), 1)).unwrap();
         assert!(store.list().is_empty());
         let _ = std::fs::remove_dir_all(store.root());

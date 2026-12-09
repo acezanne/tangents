@@ -51,6 +51,12 @@ impl Audition {
         self.offs.push((Instant::now() + length, channel, pitch));
     }
 
+    /// Sends control change `cc` (value `value`) on `channel`: what the next note plays (the
+    /// drum sampler's variation controller).
+    pub fn control(&mut self, channel: u8, cc: u8, value: u8) {
+        self.feed.receive(self.port, &[status(0xB0, channel), cc & 0x7f, value & 0x7f]);
+    }
+
     /// Plays a note until [`Audition::release`] (keys held on the gutter).
     pub fn hold(&mut self, channel: u8, pitch: u8, velocity: u8) {
         self.play(channel, pitch, velocity, Duration::from_secs(8));

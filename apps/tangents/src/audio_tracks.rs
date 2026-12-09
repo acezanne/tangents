@@ -440,10 +440,9 @@ pub mod tests {
     use soundcraft_engine::model::TrackId;
 
     /// A mono WAV of `seconds` (clicks on the beat at 120 bpm) in a temp dir.
-    pub fn wav(name: &str, seconds: f64, rate: u32) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("tangents-audio-{}", crate::model::project::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(name);
+    /// (The folder goes when the file returned is dropped.)
+    pub fn wav(name: &str, seconds: f64, rate: u32) -> crate::tempdir::TempFile {
+        let path = crate::tempdir::TempFile::new("tangents-audio", name);
         super::fixtures::write_wav(&path, &super::fixtures::beat(seconds, rate, 120.0), rate).unwrap();
         path
     }
@@ -530,7 +529,7 @@ pub mod tests {
         s.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
         let rate = s.engine.session().sample_rate.hz();
         let t = import(&mut s, &wav("beat.wav", 2.0, rate));
-        let dir = std::env::temp_dir().join(format!("tangents-audio-save-{}", crate::model::project::new_id()));
+        let dir = crate::tempdir::TempDir::new("tangents-audio-save");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("session.scraft");
         s.save(&path).unwrap();

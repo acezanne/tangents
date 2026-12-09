@@ -42,6 +42,8 @@ use std::hash::{Hash, Hasher};
 pub enum DrumInput {
     /// A press; `shift` adds to the selection (or takes away) with the select tool.
     Press { at: Point, shift: bool },
+    /// A right click (a hit's variation menu).
+    Context { at: Point },
     Drag { at: Point },
     Release,
     Wheel { at: Point, dx: f32, dy: f32, zoom: bool },
@@ -102,6 +104,17 @@ pub struct DrumGrid<'a> {
     pub lit: Vec<(usize, i64, f32)>,
     /// With variance on, its hits in the pass heard: (row, start, length, a written hit kept).
     pub variation: Option<&'a [(usize, i64, i64, bool)]>,
+    /// On a custom kit: its names, variations and the hits' variations.
+    pub custom: Option<Custom>,
+}
+
+/// A custom kit's side of the grid: each row's pattern name (none: the row's own), each row's
+/// variation names, and every hit's variation (row, start, variation).
+#[derive(Hash)]
+pub struct Custom {
+    pub names: [Option<String>; ROWS.len()],
+    pub variations: [Vec<String>; ROWS.len()],
+    pub hits: Vec<(usize, i64, u8)>,
 }
 
 /// The row under the pointer and the part of its gutter cell (none: on the grid).
@@ -185,6 +198,13 @@ impl DrumGrid<'_> {
                 } else {
                     rounded(f, pill, 3.0, fade(self.color, if selected { (alpha / 0.9).min(1.0) } else { alpha }));
                 }
+                // A hit playing another than its row's first sound: a small notch, top right.
+                if let Some(c) = &self.custom
+                    && c.hits.iter().any(|h| h.0 == row && h.1 == start && !(h.2 as usize).is_multiple_of(c.variations[row].len().max(1)))
+                    && pill.width >= 6.0
+                {
+                    f.fill_rectangle(Point::new(pill.x + pill.width - 4.0, pill.y + 1.0), Size::new(3.0, 3.0), fade(Color::WHITE, 0.75));
+                }
                 if selected {
                     // As a selected note in the piano roll: brighter, a white edge while the
                     // keyboard acts here.
@@ -216,7 +236,9 @@ impl DrumGrid<'_> {
             };
             // Rows too low for a name keep only its marks.
             if self.row_h >= 11.0 {
-                label(f, name, Point::new(NAME_X, y + self.row_h / 2.0 + 0.5), 10.5, color, Alignment::Left);
+                let name = self.custom.as_ref().and_then(|c| c.names[row].as_deref()).unwrap_or(name);
+                let short: String = name.chars().take(6).collect();
+                label(f, &short, Point::new(NAME_X, y + self.row_h / 2.0 + 0.5), 10.5, color, Alignment::Left);
             }
             // The name's toggle (a click on it mutes the row): an LED before it, lit in the
             // track's colour while the row plays, a faint ring when muted.
@@ -288,6 +310,18 @@ impl DrumGrid<'_> {
         let w = (self.time.vp.width_of(steps.len(steps.index(start))) - 2.0).max(3.0);
         let top = self.top(row)?;
         Some(Rectangle { x: self.time.vp.x_of(start) + 1.0, y: top + 2.5, width: w, height: self.row_h - 5.0 })
+    }
+
+    /// Over a hit of a custom kit: the name of the sound it plays, beside the pointer.
+    fn draw_variation_name(&self, f: &mut Frame, at: Point) {
+        let Some(c) = &self.custom else { return };
+        let Some((row, start)) = self.layout().hit_at(self.hits, at.x, at.y) else { return };
+        let names = &c.variations[row];
+        if names.len() < 2 {
+            return;
+        }
+        let v = c.hits.iter().find(|h| h.0 == row && h.1 == start).map_or(0, |h| h.2 as usize % names.len());
+        label(f, &format!("{v} {}", names[v]), Point::new(at.x + 12.0, at.y - 10.0), 10.5, theme::TEXT, Alignment::Left);
     }
 
     /// The hits being heard, lit (see `timeline::lit_note`).
@@ -384,6 +418,10 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 state.pressed = true;
                 Some(Action::publish(DrumInput::Press { at, shift: state.shift }).and_capture())
             }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if !self.collapsed && self.custom.is_some() => {
+                let at = at.filter(|p| p.x > GUTTER && p.x <= timeline::right(size.width))?;
+                Some(Action::publish(DrumInput::Context { at }).and_capture())
+            }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
                 Some(Action::publish(DrumInput::Release).and_capture())
@@ -443,7 +481,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
         } else {
             out.push(layer(renderer, size, grid, key(&|h| hover.hash(h)), |f| self.draw_grid(f, size, hover)));
             let hits_key = key(&|h| {
-                (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused, self.variation).hash(h)
+                (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused, self.variation, &self.custom).hash(h)
             });
             out.push(layer(renderer, size, hits, hits_key, |f| self.draw_hits(f, size)));
         }
@@ -458,6 +496,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 && let Some(at) = self.fake_point.or(state.at)
             {
                 self.draw_ghost(&mut live, size, at);
+                self.draw_variation_name(&mut live, at);
             }
         }
         let h = if self.collapsed { size.height } else { size.height.min(self.body_h()) };

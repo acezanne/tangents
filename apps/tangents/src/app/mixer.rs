@@ -788,8 +788,8 @@ mod tests {
         use crate::app::projects::Projects;
         use crate::model::project::Store;
         use soundcraft_mix::Phase;
-        let root = std::env::temp_dir().join(format!("tangents-stops-{}", crate::model::project::new_id()));
-        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let root = crate::tempdir::TempDir::new("tangents-stops");
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
         let mut a = crate::app::Tangents::with(studio, projects);
         let drums = a.studio.drums;
         let _ = a.update(Message::Mix(MixMsg::PlayStop(Channel::Drums)));
@@ -804,7 +804,7 @@ mod tests {
         let _ = a.update(Message::Mix(MixMsg::PlayStop(Channel::Main)));
         // Saved in the tangents file: it opens stopped, and the player of a reopened app has it.
         a.projects.save(&mut a.studio).unwrap();
-        let (again, p2, _) = Projects::boot(Some(Store::new(root.clone())));
+        let (again, p2, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
         assert_eq!(p2.meta.stopped, vec![drums.0]);
         let b = crate::app::Tangents::with(again, p2);
         assert!(b.studio.stopped(drums) && b.player.handed_over().stops.unwrap().phase(drums) == Phase::Stopped);
@@ -813,7 +813,7 @@ mod tests {
 
     #[test]
     fn a_bounce_leaves_stopped_tracks_out_soloed_or_not() {
-        let dir = std::env::temp_dir().join(format!("tangents-stop-bounce-{}", crate::model::project::new_id()));
+        let dir = crate::tempdir::TempDir::new("tangents-stop-bounce");
         std::fs::create_dir_all(&dir).unwrap();
         let mut a = app();
         let drums = a.studio.drums;

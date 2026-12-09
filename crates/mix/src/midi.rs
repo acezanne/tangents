@@ -129,7 +129,8 @@ pub(crate) fn schedule_notes(
                     maps.map(t.id, n.pitch, strong, clock.map(|c| c.saturating_add(at as i64)))
                 });
                 sounding.on(n.pitch, p);
-                inst.note_on(at, p, n.velocity);
+                // A drum hit's sound variation rides on its release velocity (see `variation_of`).
+                inst.note_on_variant(at, p, n.velocity, super::variation_of(n0.release_velocity));
                 if !held.contains(&p) && held.len() < 128 {
                     held.push(p);
                 }
