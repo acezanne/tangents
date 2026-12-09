@@ -48,9 +48,9 @@ pub const LINE_STRONG: Color = white(41);
 
 pub const ACCENT: Color = Color::from_rgb8(0xc9, 0xa2, 0xff);
 pub const NOTE: Color = Color::from_rgb8(0xd2, 0xb0, 0xff);
-pub const DRUM: Color = Color::from_rgb8(0xff, 0x9e, 0xd6);
+pub const DRUM: Color = Color::from_rgb8(0xe6, 0xd4, 0xff);
 
-/// The drum tracks' colours, by number (`drums 2` is 1): the default's pink, then the warm
+/// The drum tracks' colours, by number (`drums 2` is 1): the default's pale lilac, then the warm
 /// columns of the palette (pinks, orchids, corals, ambers), in an order that keeps neighbours
 /// apart. Sixteen, one for each track there can be (`studio::MAX_TRACKS`).
 pub const DRUMS: [Color; 16] = [
@@ -69,7 +69,7 @@ pub const DRUMS: [Color; 16] = [
     Color::from_rgb8(0xff, 0xe1, 0xb8),
     Color::from_rgb8(0xdb, 0x8b, 0x3c),
     Color::from_rgb8(0xff, 0xc9, 0xc0),
-    Color::from_rgb8(0xe6, 0xd4, 0xff),
+    Color::from_rgb8(0xff, 0x9e, 0xd6),
 ];
 
 pub fn drum(n: usize) -> Color {
