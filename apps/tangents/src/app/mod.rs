@@ -130,6 +130,10 @@ pub enum Message {
     ColorText(String),
     ColorTyped(u64),
     SystemColor(u64),
+    /// A custom colour slot clicked for a track (by track id): a filled one gives its colour, an
+    /// empty one is filled from the colour panel; a slot emptied again (right click).
+    CustomColor(u64, usize),
+    ClearCustom(usize),
     Fullscreen,
     SetInstrument(Part, String),
     OpenEditor(Part),
@@ -316,8 +320,10 @@ pub struct Tangents {
     spectrum: spectrum::Spectrum,
     /// Stays true while every `update` so far ran on the thread named "main".
     on_main_thread: bool,
-    /// While the system colour panel is open: the track it colours, and the colour last taken.
-    color_panel: Option<(TrackId, String)>,
+    /// While the system colour panel is open: what it colours (see `settings::ColorPanel`).
+    color_panel: Option<settings::ColorPanel>,
+    /// The colour picker's custom colours (app-wide, from the prefs).
+    custom_colors: crate::ui::palette::Customs,
 }
 
 /// Files dragged over the window and dropped on it (they become audio tracks).
@@ -405,6 +411,7 @@ impl Tangents {
         let export_state = export::ExportState::new(studio.engine.session().sample_rate.hz());
         player.set_session_tap(std::sync::Arc::clone(&export_state.tap));
         let session_trim = projects.store.as_ref().is_none_or(|s| s.prefs().session_trim);
+        let custom_colors = crate::ui::palette::customs_from(&projects.store.as_ref().map(|s| s.prefs().custom_colors).unwrap_or_default());
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
         player.set_pitch_maps(std::sync::Arc::clone(&chord_state.maps));
@@ -480,6 +487,7 @@ impl Tangents {
             fullscreen: false,
             shot: None,
             color_panel: None,
+            custom_colors,
             spectrum,
             on_main_thread: true,
         };

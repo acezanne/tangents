@@ -10,6 +10,9 @@
 //! A change of key, scale or grid re-renders under a fresh canvas mark, so it is one undo step
 //! with the notes it changes (and undo brings the old setting back). The shuffle, like the
 //! global one, is a playing control and not an undo step; so is the colour.
+//!
+//! The colour picker's custom colours are the app's, not the project's: kept in the prefs, and
+//! filling or clearing a slot is not an undo step either.
 
 use super::{Message, Tangents};
 use crate::model::grid::Grid;
@@ -18,6 +21,15 @@ use crate::model::settings::{self, Effective, Global, TrackSettings};
 use crate::ui::{palette, theme};
 use iced::Color;
 use soundcraft_engine::model::TrackId;
+
+/// While the system colour panel is open: the track it colours, the colour last taken from it,
+/// and, when it was opened from an empty custom slot, that slot and the colour it started at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorPanel {
+    pub track: TrackId,
+    pub last: String,
+    pub slot: Option<(usize, String)>,
+}
 
 /// One override changed (`None`: follow the global setting again).
 #[derive(Debug, Clone, PartialEq)]
@@ -154,26 +166,78 @@ impl Tangents {
         }
     }
 
-    /// The colour picker's "system…": the OS colour panel, for the inspected track.
-    pub(super) fn open_system_colors(&mut self, t: TrackId, start: Color) {
-        if super::os_color::open(start) {
-            self.view.popup = None;
-            self.color_panel = Some((t, palette::hex(start)));
+    /// The colour picker's "system…": the OS colour panel, for the inspected track (and, from an
+    /// empty custom slot, for that slot too). False where there is no panel (or in tests).
+    pub(super) fn open_system_colors(&mut self, t: TrackId, start: Color, slot: Option<usize>) -> bool {
+        if !self.dialogs || !super::os_color::open(start) {
+            return false;
         }
+        // The panel is shared: a slot it was filling before keeps what it got.
+        self.panel_color(None);
+        self.view.popup = None;
+        let h = palette::hex(start);
+        self.color_panel = Some(ColorPanel { track: t, last: h.clone(), slot: slot.map(|s| (s, h)) });
+        true
     }
 
     /// While the OS colour panel is open: its colour goes to the track it was opened for.
     pub(super) fn poll_system_colors(&mut self) {
-        let Some((t, last)) = self.color_panel.clone() else { return };
-        match super::os_color::read() {
+        if self.color_panel.is_some() {
+            self.panel_color(super::os_color::read());
+        }
+    }
+
+    /// The colour panel shows `c` (`None`: it was closed). A new colour goes to the track; once
+    /// closed, the last one also fills the custom slot it was opened from, if it changed (closed
+    /// without a change, the slot stays empty).
+    pub(super) fn panel_color(&mut self, c: Option<Color>) {
+        let Some(mut p) = self.color_panel.take() else { return };
+        match c {
             Some(c) => {
                 let h = palette::hex(c);
-                if h != last {
-                    self.projects.set_color(t.0, Some(h.clone()));
-                    self.color_panel = Some((t, h));
+                if h != p.last {
+                    self.projects.set_color(p.track.0, Some(h.clone()));
+                    p.last = h;
+                }
+                self.color_panel = Some(p);
+            }
+            None => {
+                if let Some((slot, start)) = p.slot
+                    && p.last != start
+                {
+                    self.set_custom(slot, palette::parse_hex(&p.last));
                 }
             }
-            None => self.color_panel = None,
+        }
+    }
+
+    /// A click on custom slot `slot` for track `t`: a filled one gives the track its colour; an
+    /// empty one opens the system colour panel to fill it (where there is none, it takes the hex
+    /// field's colour, or else the track's own) and gives the track that colour too.
+    pub(super) fn pick_custom(&mut self, t: TrackId, slot: usize) {
+        let Some(&held) = self.custom_colors.get(slot) else { return };
+        if let Some(c) = held {
+            self.set_color(t, Some(c));
+            return;
+        }
+        let start = self.track_color(t);
+        if self.open_system_colors(t, start, Some(slot)) {
+            return;
+        }
+        let c = palette::parse_hex(&self.view.color_text).unwrap_or(start);
+        self.set_custom(slot, Some(c));
+        self.set_color(t, Some(c));
+    }
+
+    /// Custom slot `slot` holds `c` now (`None`: empty again), saved in the prefs at once.
+    pub(super) fn set_custom(&mut self, slot: usize, c: Option<Color>) {
+        let Some(held) = self.custom_colors.get_mut(slot) else { return };
+        *held = c;
+        if let Some(store) = &self.projects.store {
+            let mut prefs = store.prefs();
+            prefs.custom_colors = palette::customs_to(&self.custom_colors);
+            let r = store.write_prefs(&prefs);
+            self.report(r);
         }
     }
 
@@ -192,8 +256,10 @@ impl Tangents {
             }
             Message::SystemColor(t) => {
                 let start = self.track_color(TrackId(t));
-                self.open_system_colors(TrackId(t), start);
+                self.open_system_colors(TrackId(t), start, None);
             }
+            Message::CustomColor(t, slot) => self.pick_custom(TrackId(t), slot),
+            Message::ClearCustom(slot) => self.set_custom(slot, None),
             _ => {}
         }
     }
@@ -270,7 +336,8 @@ mod tests {
         a.studio.action("hit", |s, k| s.set_drum_hit(k, 1, 480, 240, true).map(drop)).unwrap();
         a.edit_shapes("draw", vec![line(0, 1.0, 3.0, 2.0)]);
         let hits = |a: &crate::app::Tangents| a.studio.drum_hits_of(a.studio.base_drums).len() + a.studio.drum_hits_of(extra).len();
-        let (notes, rendered, h, points) = (a.studio.notes().len(), a.studio.rendered().len(), hits(&a), a.studio.lane_points(a.studio.synth, "cutoff").len());
+        let (notes, rendered, h, points) =
+            (a.studio.notes().len(), a.studio.rendered().len(), hits(&a), a.studio.lane_points(a.studio.synth, "cutoff").len());
         let _ = a.update(Message::Canvas(CanvasInput::AddBar));
         assert_eq!(a.studio.bars(), 2);
         assert_eq!(a.studio.notes().len(), 2 * notes);
@@ -381,5 +448,95 @@ mod tests {
         assert!(palette::same(a.drum_color(d), pink));
         let _ = a.update(Message::SetColor(t.0, None));
         assert!(palette::same(a.inst_color(0), crate::ui::theme::instrument(0)), "back to its default");
+    }
+
+    #[test]
+    fn a_new_arrangement_s_synth_is_the_signature_red() {
+        let a = app();
+        assert!(palette::same(a.inst_color(0), crate::ui::theme::SIGNATURE));
+        assert_eq!(palette::hex(a.inst_color(0)), "#b84e4d");
+        assert!(a.projects.meta.colors.is_empty(), "a default, not a picked colour");
+    }
+
+    #[test]
+    fn an_empty_custom_slot_takes_the_picked_colour_and_gives_it_to_the_track() {
+        let mut a = app();
+        let t = a.studio.synth;
+        // No colour panel here (tests): the slot takes the hex field's colour.
+        let _ = a.update(Message::Toggle(crate::state::Popup::Colour));
+        let _ = a.update(Message::ColorText("#123456".into()));
+        let _ = a.update(Message::CustomColor(t.0, 2));
+        assert_eq!(a.custom_colors[2].map(palette::hex).as_deref(), Some("#123456"));
+        assert_eq!(a.projects.meta.colors.get(&t.0.to_string()).map(String::as_str), Some("#123456"));
+        assert!(!a.studio.engine.can_undo(), "neither is an undo step");
+        // A filled slot gives its colour, whatever the hex field says.
+        let d = a.studio.base_drums;
+        let _ = a.update(Message::ColorText("#ffffff".into()));
+        let _ = a.update(Message::CustomColor(d.0, 2));
+        assert_eq!(palette::hex(a.drum_color(d)), "#123456");
+        assert_eq!(a.custom_colors[2].map(palette::hex).as_deref(), Some("#123456"), "the slot keeps its colour");
+        // Right click empties it; the track keeps the colour it got.
+        let _ = a.update(Message::ClearCustom(2));
+        assert!(a.custom_colors.iter().all(Option::is_none));
+        assert_eq!(palette::hex(a.drum_color(d)), "#123456");
+        // Past the slots: nothing.
+        let _ = a.update(Message::CustomColor(t.0, palette::CUSTOM_SLOTS));
+        let _ = a.update(Message::ClearCustom(palette::CUSTOM_SLOTS));
+    }
+
+    #[test]
+    fn the_colour_panel_fills_its_slot_when_closed_and_a_cancel_fills_nothing() {
+        use super::ColorPanel;
+        let mut a = app();
+        let t = a.studio.synth;
+        let start = palette::hex(a.inst_color(0));
+        // Opened from slot 5 and closed with no change: the slot stays empty.
+        a.color_panel = Some(ColorPanel { track: t, last: start.clone(), slot: Some((5, start.clone())) });
+        a.panel_color(palette::parse_hex(&start));
+        a.panel_color(None);
+        assert!(a.custom_colors[5].is_none() && a.color_panel.is_none());
+        assert!(a.projects.meta.colors.is_empty());
+        // Dialled in: the track follows as the colour moves; closing saves the last one in the slot.
+        a.color_panel = Some(ColorPanel { track: t, last: start.clone(), slot: Some((5, start.clone())) });
+        a.panel_color(palette::parse_hex("#203040"));
+        a.panel_color(palette::parse_hex("#405060"));
+        assert_eq!(palette::hex(a.inst_color(0)), "#405060");
+        assert!(a.custom_colors[5].is_none(), "not before the panel closes");
+        a.panel_color(None);
+        assert_eq!(a.custom_colors[5].map(palette::hex).as_deref(), Some("#405060"));
+        // "system…" (no slot) only colours the track.
+        a.color_panel = Some(ColorPanel { track: t, last: "#405060".into(), slot: None });
+        a.panel_color(palette::parse_hex("#506070"));
+        a.panel_color(None);
+        assert_eq!(palette::hex(a.inst_color(0)), "#506070");
+        assert_eq!(a.custom_colors.iter().filter(|c| c.is_some()).count(), 1);
+    }
+
+    #[test]
+    fn custom_colours_are_the_app_s_and_kept_in_the_prefs() {
+        use crate::app::Tangents;
+        use crate::app::projects::Projects;
+        use crate::model::project::Store;
+        let root = std::env::temp_dir().join(format!("tangents-customs-{}", crate::model::project::new_id()));
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let mut a = Tangents::with(studio, projects);
+        a.dialogs = false;
+        let t = a.studio.synth;
+        let _ = a.update(Message::ColorText("#a1b2c3".into()));
+        let _ = a.update(Message::CustomColor(t.0, 0));
+        let _ = a.update(Message::ColorText("#c3b2a1".into()));
+        let _ = a.update(Message::CustomColor(t.0, 9));
+        let prefs = Store::new(root.clone()).prefs();
+        assert_eq!(prefs.custom_colors.len(), 10);
+        assert_eq!((prefs.custom_colors[0].as_deref(), prefs.custom_colors[9].as_deref()), (Some("#a1b2c3"), Some("#c3b2a1")));
+        // Another start of the app (another project, even) has them.
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let b = Tangents::with(studio, projects);
+        assert_eq!(b.custom_colors[9].map(palette::hex).as_deref(), Some("#c3b2a1"));
+        // Cleared, they leave the file.
+        let _ = a.update(Message::ClearCustom(9));
+        let _ = a.update(Message::ClearCustom(0));
+        assert!(Store::new(root.clone()).prefs().custom_colors.is_empty());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

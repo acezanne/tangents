@@ -158,7 +158,9 @@ impl Tangents {
             | Message::SetColor(..)
             | Message::ColorText(_)
             | Message::ColorTyped(_)
-            | Message::SystemColor(_)) => {
+            | Message::SystemColor(_)
+            | Message::CustomColor(..)
+            | Message::ClearCustom(_)) => {
                 self.settings_message(m);
             }
             Message::Fullscreen => {

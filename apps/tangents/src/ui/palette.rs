@@ -1,10 +1,11 @@
 //! Track colours: the palette of the colour picker, and colours as text ("#rrggbb").
 //!
 //! 32 inks in eight hue columns (coral, amber, lime, mint, cyan, blue, violet, pink), four tints
-//! each, pale to deep. They are vector-display inks like the default ones (all six instrument
-//! colours and the four drum pinks are among them), light enough to glow on the deep-space
-//! background without going neon. A track keeps its default colour until one is picked; picked
-//! colours are saved in the tangents file by track id.
+//! each, pale to deep. They are vector-display inks like the default ones (the default colours
+//! are among them, but for the first instrument's signature red, which has a row of its own above
+//! them), light enough to glow on the deep-space background without going neon. Under the palette
+//! are sixteen custom colours of the user's own, app-wide. A track keeps its default colour until
+//! one is picked; picked colours are saved in the tangents file by track id.
 
 use iced::Color;
 
@@ -87,17 +88,98 @@ pub fn same(a: Color, b: Color) -> bool {
     hex(a) == hex(b)
 }
 
+/// The tangents signature colours: a row of eight above the palette, filled over time. The
+/// empty ones show as faint rings.
+pub const SIGNATURES: [Option<Color>; 8] = [Some(crate::ui::theme::SIGNATURE), None, None, None, None, None, None, None];
+
+/// The custom colours under the palette: two rows of eight, kept app-wide in the prefs.
+pub const CUSTOM_SLOTS: usize = 16;
+pub type Customs = [Option<Color>; CUSTOM_SLOTS];
+
+/// The custom colours as the prefs keep them (unreadable ones and those past the slots are
+/// dropped).
+pub fn customs_from(saved: &[Option<String>]) -> Customs {
+    let mut out = [None; CUSTOM_SLOTS];
+    for (slot, s) in out.iter_mut().zip(saved) {
+        *slot = s.as_deref().and_then(parse_hex);
+    }
+    out
+}
+
+/// The custom colours for the prefs: up to the last filled slot (none at all when all are empty).
+pub fn customs_to(c: &Customs) -> Vec<Option<String>> {
+    let n = c.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    c[..n].iter().map(|s| s.map(hex)).collect()
+}
+
+/// Whether a picker slot holding `slot` shows the selected ring for the track colour `current`
+/// (the same in all three groups; an empty slot never does).
+pub fn ringed(slot: Option<Color>, current: Color) -> bool {
+    slot.is_some_and(|c| same(c, current))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{PALETTE, hex, parse_hex, same};
+    use super::{CUSTOM_SLOTS, PALETTE, SIGNATURES, customs_from, customs_to, hex, parse_hex, ringed, same};
     use crate::ui::theme;
+
+    /// In the palette, or in the signature row.
+    fn pickable(c: iced::Color) -> bool {
+        PALETTE.iter().chain(SIGNATURES.iter().flatten()).any(|p| same(*p, c))
+    }
+
+    #[test]
+    fn the_signature_row_starts_with_the_red_and_waits_for_seven_more() {
+        assert_eq!(SIGNATURES.len(), 8);
+        assert_eq!(SIGNATURES[0].map(hex).as_deref(), Some("#b84e4d"));
+        assert!(SIGNATURES[1..].iter().all(Option::is_none));
+        assert!(!PALETTE.iter().any(|p| same(*p, theme::SIGNATURE)), "not twice in the picker");
+    }
+
+    #[test]
+    fn custom_colours_go_to_the_prefs_and_back() {
+        let mut c = [None; CUSTOM_SLOTS];
+        assert!(customs_to(&c).is_empty(), "nothing in the file while all are empty");
+        c[0] = parse_hex("#123456");
+        c[5] = parse_hex("#abcdef");
+        let saved = customs_to(&c);
+        assert_eq!(saved.len(), 6, "up to the last filled slot");
+        assert_eq!(saved[5].as_deref(), Some("#abcdef"));
+        assert_eq!(customs_from(&saved).map(|s| s.map(hex)), c.map(|s| s.map(hex)));
+        // Junk and slots past the sixteen are dropped.
+        let mut odd = vec![Some("nope".to_string()), None, Some("#ff0000".into())];
+        odd.resize(20, Some("#00ff00".into()));
+        let back = customs_from(&odd);
+        assert!(back[0].is_none() && back[1].is_none());
+        assert_eq!(back[2].map(hex).as_deref(), Some("#ff0000"));
+        assert_eq!(back.len(), CUSTOM_SLOTS);
+    }
+
+    #[test]
+    fn the_selected_ring_is_on_every_slot_of_the_current_colour_in_all_three_groups() {
+        let red = theme::SIGNATURE;
+        let mut customs = [None; CUSTOM_SLOTS];
+        customs[3] = Some(red);
+        customs[4] = parse_hex("#ffc9c0");
+        let rings = |current| {
+            let sig = SIGNATURES.iter().filter(|s| ringed(**s, current)).count();
+            let pal = PALETTE.iter().filter(|p| ringed(Some(**p), current)).count();
+            let cus = customs.iter().filter(|s| ringed(**s, current)).count();
+            (sig, pal, cus)
+        };
+        assert_eq!(rings(red), (1, 0, 1), "the signature red and the custom slot holding it");
+        assert_eq!(rings(PALETTE[0]), (0, 1, 1), "a palette pink and its custom copy");
+        assert_eq!(rings(PALETTE[9]), (0, 1, 0));
+        assert_eq!(rings(parse_hex("#010203").unwrap_or(red)), (0, 0, 0), "a colour from elsewhere: no ring");
+        assert!(!ringed(None, red), "an empty slot never");
+    }
 
     #[test]
     fn the_palette_has_32_distinct_inks_with_the_defaults_among_them() {
         let names: std::collections::BTreeSet<String> = PALETTE.iter().map(|c| hex(*c)).collect();
         assert_eq!(names.len(), 32, "no colour twice");
         for c in theme::INSTRUMENTS.iter().chain((0..4).map(theme::drum).collect::<Vec<_>>().iter()) {
-            assert!(PALETTE.iter().any(|p| same(*p, *c)), "{} is in the palette", hex(*c));
+            assert!(pickable(*c), "{} is in the palette", hex(*c));
         }
         // Light enough to glow on the background: none darker than a mid grey.
         for c in PALETTE {
@@ -111,7 +193,7 @@ mod tests {
             let names: std::collections::BTreeSet<String> = list.iter().map(|c| hex(*c)).collect();
             assert_eq!(names.len(), 16, "{kind}: no colour twice");
             for c in list {
-                assert!(PALETTE.iter().any(|p| same(*p, *c)), "{kind}: {} is in the palette", hex(*c));
+                assert!(pickable(*c), "{kind}: {} is in the palette", hex(*c));
             }
         }
         let names: std::collections::BTreeSet<String> = theme::AUDIO.iter().map(|c| hex(*c)).collect();

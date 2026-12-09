@@ -112,12 +112,19 @@ pub const GRID_OCTAVE: Color = rgba(170, 196, 255, 80);
 /// Pitch rows in the scale, and the root's: a faint tint of the same ink.
 pub const SCALE_LANE: Color = rgba(150, 180, 255, 9);
 pub const ROOT_LANE: Color = rgba(160, 170, 255, 20);
+/// The tangents signature colour, a deep brick red: the first instrument's ("the synth") and so
+/// its canvas curve's, and the first of the colour picker's signature row.
+pub const SIGNATURE: Color = Color::from_rgb8(0xb8, 0x4e, 0x4d);
+/// What the first instrument was before `SIGNATURE`: projects made then keep it (see
+/// `app::projects::pin_old_default`).
+pub const OLD_FIRST: Color = NOTE;
+
 /// The instruments' colours, in order: vector-display inks that sit calmly on deep space. The
-/// first is the piano roll's own violet; the first six are the old ones, then ten more from the
-/// palette, a hue or a tint apart from their neighbours. Sixteen, one for each track there can
-/// be (`studio::MAX_TRACKS`).
+/// first is the signature red; then five old ones, then ten more from the palette, a hue or a
+/// tint apart from their neighbours. Sixteen, one for each track there can be
+/// (`studio::MAX_TRACKS`).
 pub const INSTRUMENTS: [Color; 16] = [
-    NOTE,
+    SIGNATURE,
     Color::from_rgb8(0x7f, 0xe3, 0xff),
     Color::from_rgb8(0xff, 0xc4, 0x7a),
     Color::from_rgb8(0xff, 0x8f, 0xd8),

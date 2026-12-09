@@ -6,10 +6,12 @@
 //! it), timestamps, and a summary for the project list.
 //!
 //! Versions: 1 had no canvas; 2 adds `shapes`, `editor` and `active` (and later `swing`). Every
-//! addition has a default, so a version 1 file opens with no shapes in the piano roll.
+//! addition has a default, so a version 1 file opens with no shapes in the piano roll. 3 gives
+//! the first instrument the signature red by default: an older file opens with the old violet
+//! kept for it (pinned among its `colors`).
 //!
 //! Beside the projects, `prefs.json` keeps the app's own settings (`Prefs`): whether the
-//! spectrum shows.
+//! spectrum shows, the colour picker's custom colours, and so on.
 
 use crate::model::grid::Grid;
 use crate::model::shapes::Shape;
@@ -42,6 +44,9 @@ pub struct Prefs {
     /// The audio devices (per machine; each `None` is the system default).
     #[serde(default, skip_serializing_if = "is_default_audio")]
     pub audio: soundcraft_playback::AudioConfig,
+    /// The colour picker's custom colours ("#rrggbb"), by slot; `None` is an empty slot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_colors: Vec<Option<String>>,
 }
 
 fn is_default_audio(a: &soundcraft_playback::AudioConfig) -> bool {
@@ -61,10 +66,11 @@ impl Default for Prefs {
             export_dir: None,
             session_trim: true,
             audio: soundcraft_playback::AudioConfig::default(),
+            custom_colors: Vec::new(),
         }
     }
 }
-const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// The tangents file of a project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

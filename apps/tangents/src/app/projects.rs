@@ -57,8 +57,9 @@ impl Projects {
     /// to (a session saved without its tangents file, say), they are rendered again, and the
     /// history starts after that repair.
     pub fn load(store: &Store, id: &str) -> Res<(Studio, ProjectFile)> {
-        let meta = store.read(id)?;
+        let mut meta = store.read(id)?;
         let mut studio = Studio::open(&store.session_path(id))?;
+        pin_old_default(&mut meta, studio.instruments().first().map(|i| i.track));
         let base = studio.base_drums;
         studio.set_row_mutes_of(base, drums::mutes_from_names(&meta.muted_rows));
         for d in studio.drum_tracks() {
@@ -272,6 +273,20 @@ impl Projects {
     }
 }
 
+/// A project from before the signature red (a tangents file older than version 3) keeps the old
+/// violet for its first instrument (`first`), unless that has a colour of its own already. Not
+/// marked for saving: opening such a file pins the same colour every time, and a later save
+/// writes it down with the new version.
+pub fn pin_old_default(meta: &mut ProjectFile, first: Option<soundcraft_engine::model::TrackId>) {
+    if meta.version >= project::VERSION {
+        return;
+    }
+    if let Some(t) = first {
+        meta.colors.entry(t.0.to_string()).or_insert_with(|| crate::ui::palette::hex(crate::ui::theme::OLD_FIRST));
+    }
+    meta.version = project::VERSION;
+}
+
 #[cfg(test)]
 mod tests {
     use super::Projects;
@@ -345,6 +360,41 @@ mod tests {
         v.as_object_mut().unwrap().remove("colors");
         let old: crate::model::project::ProjectFile = serde_json::from_value(v).unwrap();
         assert!(old.tracks.is_empty() && old.colors.is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn new_projects_start_with_the_signature_red_and_older_ones_keep_their_violet() {
+        use crate::model::project::{META_FILE, ProjectFile, VERSION};
+        use crate::ui::{palette, theme};
+        let store = temp_store();
+        let root = store.root().to_path_buf();
+        let (mut studio, mut p, _) = Projects::boot(Some(store));
+        let first = studio.instruments()[0].track.0.to_string();
+        assert_eq!(p.meta.version, VERSION);
+        assert!(palette::same(theme::instrument(0), theme::SIGNATURE));
+        assert!(palette::same(theme::instrument(0), palette::parse_hex("#B84E4D").unwrap()));
+        p.save(&mut studio).unwrap();
+        let (_, p2, _) = Projects::boot(Some(Store::new(root.clone())));
+        assert!(!p2.meta.colors.contains_key(&first), "a new project opens again with the red: nothing pinned");
+        // The same file as an older tangents wrote it: its first instrument keeps the violet.
+        let path = root.join("projects").join(&p2.meta.id).join(META_FILE);
+        let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["version"] = 2.into();
+        std::fs::write(&path, v.to_string()).unwrap();
+        let (_, p3, _) = Projects::boot(Some(Store::new(root.clone())));
+        assert_eq!(p3.meta.colors.get(&first).map(String::as_str), Some(palette::hex(theme::OLD_FIRST).as_str()));
+        assert_eq!(p3.meta.version, VERSION, "saved from now on as the new version, the violet with it");
+        // An older project whose first instrument has a colour of its own keeps that one.
+        let mut old = ProjectFile::new("x".into(), 0);
+        old.version = 2;
+        old.colors.insert("5".into(), "#7fe3ff".into());
+        super::pin_old_default(&mut old, Some(soundcraft_engine::model::TrackId(5)));
+        assert_eq!(old.colors.get("5").map(String::as_str), Some("#7fe3ff"));
+        // And a current file is left alone.
+        let mut new = ProjectFile::new("y".into(), 0);
+        super::pin_old_default(&mut new, Some(soundcraft_engine::model::TrackId(5)));
+        assert!(new.colors.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 

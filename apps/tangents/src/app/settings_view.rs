@@ -13,10 +13,10 @@ use crate::model::scales::NOTE_NAMES;
 use crate::state::Popup;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
-use crate::ui::palette::{self, COLUMNS, PALETTE};
+use crate::ui::palette::{self, COLUMNS, PALETTE, SIGNATURES};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, TEXT_SM};
-use iced::widget::{Column, Row, button, column, container, row, slider, space, text, text_input};
+use iced::widget::{Column, Row, button, column, container, mouse_area, row, slider, space, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use soundcraft_engine::model::TrackId;
 
@@ -170,46 +170,41 @@ impl Tangents {
         anchored(b, open.then(|| self.colour_menu(t, color)), Align::End, Message::Dismiss).into()
     }
 
-    /// The colour picker: the palette, a hex field, the system colour panel, the default.
+    /// The colour picker, top to bottom, its groups a little apart: the signature row, the
+    /// palette, the custom colours (two rows), then a hex field, the system colour panel and the
+    /// default. The slots of the track's colour wear the selected ring, in every group.
     fn colour_menu(&self, t: TrackId, current: Color) -> Element<'_, Message> {
         let id = t.0;
+        let mut signature = Row::new().spacing(6);
+        for slot in SIGNATURES {
+            signature = signature.push(match slot {
+                Some(c) => swatch(c, palette::ringed(slot, current), Message::SetColor(id, Some(c))),
+                None => empty_ring(),
+            });
+        }
         let mut grid = Column::new().spacing(6);
         for chunk in PALETTE.chunks(COLUMNS) {
             let mut r = Row::new().spacing(6);
             for &c in chunk {
-                let on = palette::same(c, current);
-                r = r.push(
-                    button(space().width(SWATCH).height(SWATCH))
-                        .padding(0)
-                        .width(SWATCH)
-                        .height(SWATCH)
-                        .style(move |_, status| {
-                            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
-                            button::Style {
-                                background: Some(Background::Color(c)),
-                                border: Border {
-                                    color: if on {
-                                        theme::TEXT
-                                    } else if hot {
-                                        theme::fade(theme::TEXT, 0.6)
-                                    } else {
-                                        Color::TRANSPARENT
-                                    },
-                                    width: if on { 2.0 } else { 1.0 },
-                                    radius: (SWATCH / 2.0).into(),
-                                },
-                                shadow: iced::Shadow {
-                                    color: theme::fade(c, if on || hot { 0.7 } else { 0.0 }),
-                                    offset: iced::Vector::ZERO,
-                                    blur_radius: 8.0,
-                                },
-                                ..button::Style::default()
-                            }
-                        })
-                        .on_press(Message::SetColor(id, Some(c))),
-                );
+                r = r.push(swatch(c, palette::ringed(Some(c), current), Message::SetColor(id, Some(c))));
             }
             grid = grid.push(r);
+        }
+        let mut custom = Column::new().spacing(6);
+        for (row_n, chunk) in self.custom_colors.chunks(COLUMNS).enumerate() {
+            let mut r = Row::new().spacing(6);
+            for (k, &slot) in chunk.iter().enumerate() {
+                let n = row_n * COLUMNS + k;
+                r = r.push(match slot {
+                    Some(c) => {
+                        let b = mouse_area(swatch(c, palette::ringed(slot, current), Message::CustomColor(id, n)))
+                            .on_right_press(Message::ClearCustom(n));
+                        crate::ui::audio_header::tip(b.into(), "right-click to clear")
+                    }
+                    None => crate::ui::audio_header::tip(add_slot(Message::CustomColor(id, n)), "pick a colour for this slot"),
+                });
+            }
+            custom = custom.push(r);
         }
         let hex = text_input(&palette::hex(current), &self.view.color_text)
             .id(HEX_ID)
@@ -227,6 +222,63 @@ impl Tangents {
         tail = tail.push(crate::ui::controls::action("default", Some(Message::SetColor(id, None))));
         let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1);
         let w = COLUMNS as f32 * (SWATCH + 6.0) - 6.0;
-        menu::panel(column![caption("colour"), grid, rule, hex, tail].spacing(10).padding(6).width(w + 12.0))
+        let foot = column![rule, hex, tail].spacing(8);
+        menu::panel(column![signature, grid, custom, foot].spacing(GROUP_GAP).padding(6).width(w + 12.0))
     }
+}
+
+/// The space between the colour picker's groups (twice that inside one).
+const GROUP_GAP: f32 = 12.0;
+
+/// A colour slot holding `c`, ringed when it is the track's colour (`on`).
+fn swatch<'a>(c: Color, on: bool, press: Message) -> Element<'a, Message> {
+    button(space().width(SWATCH).height(SWATCH))
+        .padding(0)
+        .width(SWATCH)
+        .height(SWATCH)
+        .style(move |_, status| {
+            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(Background::Color(c)),
+                border: Border {
+                    color: if on {
+                        theme::TEXT
+                    } else if hot {
+                        theme::fade(theme::TEXT, 0.6)
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                    width: if on { 2.0 } else { 1.0 },
+                    radius: (SWATCH / 2.0).into(),
+                },
+                shadow: iced::Shadow { color: theme::fade(c, if on || hot { 0.7 } else { 0.0 }), offset: iced::Vector::ZERO, blur_radius: 8.0 },
+                ..button::Style::default()
+            }
+        })
+        .on_press(press)
+        .into()
+}
+
+/// The faint hollow ring of an empty slot's edge (brighter while `hot`).
+fn ring_border(hot: bool) -> Border {
+    Border { color: theme::fade(theme::TEXT, if hot { 0.55 } else { 0.18 }), width: 1.0, radius: (SWATCH / 2.0).into() }
+}
+
+/// An empty signature slot: a faint ring that does nothing (a readout).
+fn empty_ring<'a>() -> Element<'a, Message> {
+    container(space()).width(SWATCH).height(SWATCH).style(|_| container::Style { border: ring_border(false), ..container::Style::default() }).into()
+}
+
+/// An empty custom slot: a faint ring with a small "+" that picks a colour for it.
+fn add_slot<'a>(press: Message) -> Element<'a, Message> {
+    button(container(icon(Icon::Plus, 8.0, theme::TEXT_FAINT)).center(SWATCH))
+        .padding(0)
+        .width(SWATCH)
+        .height(SWATCH)
+        .style(|_, status| button::Style {
+            border: ring_border(matches!(status, button::Status::Hovered | button::Status::Pressed)),
+            ..button::Style::default()
+        })
+        .on_press(press)
+        .into()
 }
