@@ -906,7 +906,7 @@ fn smoke_matrix() -> Res<String> {
     let rise = Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 1.0))] };
     let signal = matrix::curve_signal(&[rise], matrix::points_for(beats));
     let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
-    let conn = ModConnection { signal: signal.into(), ratio: matrix::speed_ratio(2), depth: 1.0, gain: 1.0, targets: vec![soundcraft_mix::ModLink::full(target)] };
+    let conn = ModConnection { signal: signal.into(), ratio: matrix::speed_ratio(2), depth: 1.0, gain: 1.0, targets: vec![soundcraft_mix::ModLink::full(target)], live: None };
     s.engine.modulation = Some(std::sync::Arc::new(Modulation::new(0, s.total_ticks(), vec![conn])));
     let db = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).max(1e-20).log10();
     let wav = dir.join("bounce.wav");

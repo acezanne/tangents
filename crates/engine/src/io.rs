@@ -586,7 +586,9 @@ impl Bounce {
     /// decides it (see `soundcraft_mix::Variance`): their kits and resting controls, their lanes
     /// from the session.
     /// tangents fork: the global modulation matrix (see `soundcraft_mix::Modulation`).
+    /// A table with live (controller) values plays them held where they are now.
     pub fn with_modulation(mut self, modulation: Option<Arc<soundcraft_mix::Modulation>>) -> Bounce {
+        let modulation = modulation.map(|m| if m.is_live() { Arc::new(m.frozen()) } else { m });
         self.render.set_modulation(modulation.clone());
         self.modulation = modulation;
         self

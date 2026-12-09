@@ -109,8 +109,23 @@ pub fn passes_text_fields(m: &Message) -> bool {
 }
 
 /// `m`, once it is clear that no text field has focus (a widget query, answered at once).
+///
+/// Only the main window's fields count (its root is [`MAIN_ROOT`]): a field focused in the
+/// matrix window does not hold the main window's keys back.
 pub fn unless_typing(m: Message) -> Task<Message> {
-    iced::advanced::widget::operate(focusable::count()).then(move |c| if c.focused.is_none() { Task::done(m.clone()) } else { Task::none() })
+    let count = iced::advanced::widget::operation::scope(MAIN_ROOT.into(), focusable::count());
+    iced::advanced::widget::operate(count).then(move |c| if c.focused.is_none() { Task::done(m.clone()) } else { Task::none() })
+}
+
+/// The main window's root container, and the matrix window's: operations on focus are scoped
+/// to one window by them.
+pub const MAIN_ROOT: &str = "tangents-main-root";
+pub const MATRIX_ROOT: &str = "tangents-matrix-root";
+
+/// Focuses field `id` within the window whose root is `root`, leaving the other window's focus
+/// alone (iced's own focus operation goes through every window).
+pub fn focus_in(root: &'static str, id: &'static str) -> Task<Message> {
+    iced::advanced::widget::operate(iced::advanced::widget::operation::scope(root.into(), focusable::focus(id.into())))
 }
 
 /// The digit on a key of the number row.

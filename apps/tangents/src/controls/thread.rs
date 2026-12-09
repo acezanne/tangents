@@ -1,0 +1,157 @@
+//! The controls thread: every [`TICK`] it polls the gamepads, every two seconds it follows the
+//! MIDI inputs (ports plugged in or removed, the ones switched off in the settings), and it serves
+//! every matrix row on a controller its value ([`Processor`]). The app owns it as [`Controls`];
+//! dropping that stops it.
+
+use super::midi_in::MidiIn;
+use super::pads::{self, PadBackend, PadInfo};
+use super::{DEAD_ZONE, Feed, Hub, Processor, TICK};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// How often the MIDI inputs are looked at again.
+const MIDI_SCAN: Duration = Duration::from_secs(2);
+
+/// What the settings say (app-wide, in the prefs).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// MIDI input ports left alone (by name).
+    pub midi_off: Vec<String>,
+    /// The gamepads' sticks' dead zone.
+    pub dead_zone: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { midi_off: Vec::new(), dead_zone: DEAD_ZONE }
+    }
+}
+
+/// What the thread found.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    /// Every MIDI input port there is, and the ones connected.
+    pub midi_ports: Vec<String>,
+    pub midi_connected: Vec<String>,
+    pub midi_error: Option<String>,
+    pub pads: Vec<PadInfo>,
+    pub pad_error: Option<String>,
+}
+
+struct Shared {
+    feeds: Mutex<Vec<Feed>>,
+    settings: Mutex<Settings>,
+    status: Mutex<Status>,
+    stop: AtomicBool,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The controllers: the hub they write into, the rows they serve, the thread that does it.
+pub struct Controls {
+    pub hub: Arc<Hub>,
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+    /// Without a thread (tests): stepped by hand.
+    manual: Option<Processor>,
+}
+
+impl Controls {
+    /// With its thread, on the real MIDI inputs and gamepads.
+    pub fn start(settings: Settings) -> Controls {
+        let mut c = Controls::manual(settings);
+        c.manual = None;
+        let (hub, shared) = (Arc::clone(&c.hub), Arc::clone(&c.shared));
+        c.thread = std::thread::Builder::new().name("tangents controls".into()).spawn(move || run(&hub, &shared)).ok();
+        c
+    }
+
+    /// Without a thread, no device read: [`Controls::step`] serves the rows.
+    pub fn manual(settings: Settings) -> Controls {
+        let shared = Shared { feeds: Mutex::default(), settings: Mutex::new(settings), status: Mutex::default(), stop: AtomicBool::new(false) };
+        Controls { hub: Arc::new(Hub::default()), shared: Arc::new(shared), thread: None, manual: Some(Processor::default()) }
+    }
+
+    /// The rows on controllers now.
+    pub fn set_feeds(&self, feeds: Vec<Feed>) {
+        *lock(&self.shared.feeds) = feeds;
+    }
+
+    pub fn set_settings(&self, s: Settings) {
+        *lock(&self.shared.settings) = s;
+    }
+
+    pub fn settings(&self) -> Settings {
+        lock(&self.shared.settings).clone()
+    }
+
+    pub fn status(&self) -> Status {
+        lock(&self.shared.status).clone()
+    }
+
+    /// One step of `dt` seconds by hand (a manual one only), with `pads` as the gamepads.
+    pub fn step(&mut self, dt: f32, pads: Option<&mut dyn PadBackend>) {
+        let Some(p) = self.manual.as_mut() else { return };
+        if let Some(b) = pads {
+            let dz = lock(&self.shared.settings).dead_zone;
+            let mut list = lock(&self.shared.status).pads.clone();
+            b.poll(&mut |e| pads::apply(&self.hub, e, dz, &mut list));
+            lock(&self.shared.status).pads = list;
+        }
+        let feeds = lock(&self.shared.feeds).clone();
+        self.hub.with_raw(|r| p.step(dt, r, &feeds));
+    }
+}
+
+impl Drop for Controls {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn run(hub: &Arc<Hub>, shared: &Shared) {
+    let mut pads: Option<pads::Gilrs> = match pads::Gilrs::new() {
+        Ok(g) => Some(g),
+        Err(e) => {
+            lock(&shared.status).pad_error = Some(e);
+            None
+        }
+    };
+    let mut pad_list: Vec<PadInfo> = pads.as_ref().map(PadBackend::pads).unwrap_or_default();
+    let mut midi = MidiIn::default();
+    let mut scanned: Option<Instant> = None;
+    let mut processor = Processor::default();
+    let mut last = Instant::now();
+    while !shared.stop.load(Ordering::Relaxed) {
+        let settings = lock(&shared.settings).clone();
+        if scanned.is_none_or(|t| t.elapsed() >= MIDI_SCAN) {
+            scanned = Some(Instant::now());
+            midi.sync(hub, &settings.midi_off);
+            let ports = super::midi_in::ports().unwrap_or_default();
+            let mut st = lock(&shared.status);
+            st.midi_ports = ports;
+            st.midi_connected = midi.connected();
+            st.midi_error.clone_from(&midi.error);
+        }
+        if let Some(p) = pads.as_mut() {
+            p.poll(&mut |e| pads::apply(hub, e, settings.dead_zone, &mut pad_list));
+            let mut st = lock(&shared.status);
+            if st.pads != pad_list {
+                st.pads.clone_from(&pad_list);
+            }
+        }
+        let now = Instant::now();
+        let dt = now.duration_since(last).as_secs_f32();
+        last = now;
+        let feeds = lock(&shared.feeds).clone();
+        hub.with_raw(|r| processor.step(dt, r, &feeds));
+        std::thread::sleep(TICK);
+    }
+}

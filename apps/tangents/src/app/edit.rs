@@ -8,7 +8,6 @@ use crate::studio::{SYNTH, Studio};
 use crate::ui::fader;
 use crate::ui::knob::{KnobEvent, KnobInput};
 use crate::ui::menu::FILTER_ID;
-use iced::widget::operation;
 use iced::{Task, window};
 use soundcraft_mix::INSTRUMENT_SLOT;
 
@@ -253,7 +252,7 @@ impl Tangents {
         if matches!(self.view.popup, Some(Popup::Mode | Popup::TuneMode))
             || (self.view.popup == Some(Popup::LaneParam) && matches!(self.lane_params, super::lane::LaneParams::Hosted(..)))
         {
-            return operation::focus(FILTER_ID);
+            return super::keys::focus_in(super::keys::MAIN_ROOT, FILTER_ID);
         }
         Task::none()
     }

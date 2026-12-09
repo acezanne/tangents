@@ -60,6 +60,11 @@ cpal = "0.18"
 # process_path, wasm-bindgen) are in Cargo.lock because the lock file covers every target, and
 # are never compiled for SoundCraft.
 midir = "=0.11.1"
+# Gamepads for tangents' controller sources (sticks, triggers, buttons). Pinned like midir.
+# Apache-2.0/MIT. On macOS it reads IOKit HID (objc2-io-kit, new; objc2-core-foundation,
+# already in the tree), on Windows Windows.Gaming.Input (the `windows` crate, already in the tree), on
+# Linux evdev through libudev (needs libudev at build time).
+gilrs = "=0.11.2"
 
 # Which file paths stored in a session may be opened.
 craft-docpath = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21" }

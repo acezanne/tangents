@@ -84,7 +84,8 @@ impl Tangents {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
         }
-        layers.into()
+        // The root has an id so focus operations can keep to this window (see `keys`).
+        container(layers).id(super::keys::MAIN_ROOT).width(Length::Fill).height(Length::Fill).into()
     }
 
     /// The name of a plugin id, as the lists show it.

@@ -367,7 +367,7 @@ impl Tangents {
                 }
                 let st = r.standard();
                 let (ratio, depth, gain) = (matrix::speed_ratio(st.speed), st.depth, st.gain);
-                Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets })
+                Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets, live: None })
             })
             .collect()
     }

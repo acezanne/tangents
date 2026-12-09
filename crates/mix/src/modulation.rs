@@ -29,6 +29,12 @@
 //! else steps once per piece (2.7 ms at 48 kHz) between values read off a linearly
 //! interpolated signal.
 //!
+//! **Live sources** (controllers: MIDI, a gamepad, the performance panel). A connection may read
+//! a live value instead of its signal ([`ModConnection::live`]): an `f32` (0..1, as bits) that
+//! another thread keeps up to date and the audio thread loads at each grid cell, lock-free. The
+//! speed does not apply to it; the depth, gain and targets do. An offline render plays a table
+//! frozen at the values the live sources hold when it starts ([`Modulation::frozen`]).
+//!
 //! **Precedence.** A modulated parameter follows the matrix: its stored value (the knob) and an
 //! automation lane on it are ignored while it is connected, and come back when the last
 //! connection goes.
@@ -36,6 +42,7 @@
 use super::{Samples, Session};
 use soundcraft_model::TrackId;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The grid (free-clock samples) the matrix is evaluated on.
 pub const MOD_STEP: Samples = 128;
@@ -124,6 +131,18 @@ pub struct ModConnection {
     /// Applied with the depth, then clipped to 0…1 (1: as is).
     pub gain: f32,
     pub targets: Vec<ModLink>,
+    /// A live value (0..1 as `f32` bits) read instead of the signal (see the module notes).
+    pub live: Option<Arc<AtomicU32>>,
+}
+
+/// A live value's cell, at `v`.
+pub fn live_cell(v: f32) -> Arc<AtomicU32> {
+    Arc::new(AtomicU32::new(v.to_bits()))
+}
+
+/// What a live cell holds now (0.5 if it holds no number).
+pub fn live_value(cell: &AtomicU32) -> f32 {
+    unit(f32::from_bits(cell.load(Ordering::Relaxed)), 0.5)
 }
 
 /// A connection's target and its window of the target's travel (0…1; `min` above `max` maps
@@ -144,6 +163,7 @@ impl ModLink {
 
 struct Conn {
     signal: Arc<[f32]>,
+    live: Option<Arc<AtomicU32>>,
     ratio: f64,
     depth: f32,
     gain: f32,
@@ -203,7 +223,7 @@ impl Modulation {
     /// The table for `connections` (at most [`MAX_CONNECTIONS`], [`MAX_TARGETS`] each; more are
     /// left out) over an arrangement of `len` ticks from `start`.
     pub fn new(start: i64, len: i64, connections: Vec<ModConnection>) -> Modulation {
-        let connections: Vec<ModConnection> = connections.into_iter().take(MAX_CONNECTIONS).filter(|c| !c.signal.is_empty()).collect();
+        let connections: Vec<ModConnection> = connections.into_iter().take(MAX_CONNECTIONS).filter(|c| !c.signal.is_empty() || c.live.is_some()).collect();
         let mut targets: Vec<ModTarget> = connections.iter().flat_map(|c| c.targets.iter().take(MAX_TARGETS).map(|l| l.target.clone())).collect();
         targets.sort_by(|a, b| (a.track, &a.param).cmp(&(b.track, &b.param)));
         targets.dedup_by(|a, b| a.track == b.track && a.param == b.param);
@@ -213,6 +233,7 @@ impl Modulation {
             .map(|c| Conn {
                 targets: c.targets.iter().take(MAX_TARGETS).filter_map(|l| Some((index(&l.target)?, unit(l.min, 0.0), unit(l.max, 1.0)))).collect(),
                 signal: c.signal,
+                live: c.live,
                 ratio: if c.ratio.is_finite() && c.ratio > 0.0 { c.ratio } else { 1.0 },
                 depth: if c.depth.is_finite() { c.depth.clamp(-1.0, 1.0) } else { 1.0 },
                 gain: if c.gain.is_finite() { c.gain.clamp(0.0, 64.0) } else { 1.0 },
@@ -227,6 +248,24 @@ impl Modulation {
 
     pub fn targets(&self) -> &[ModTarget] {
         &self.targets
+    }
+
+    /// Whether a connection reads a live value.
+    pub fn is_live(&self) -> bool {
+        self.conns.iter().any(|c| c.live.is_some())
+    }
+
+    /// This table with every live value held where it is now (for an offline render).
+    pub fn frozen(&self) -> Modulation {
+        let conns = self
+            .conns
+            .iter()
+            .map(|c| match &c.live {
+                Some(cell) => Conn { signal: Arc::from([live_value(cell)].as_slice()), live: None, ratio: 1.0, targets: c.targets.clone(), ..*c },
+                None => Conn { signal: Arc::clone(&c.signal), live: None, targets: c.targets.clone(), ..*c },
+            })
+            .collect();
+        Modulation { start: self.start, len: self.len, conns, targets: self.targets.clone() }
     }
 
     /// Arrangement passes (as a real number) from the arrangement's start to timeline `pos`, with
@@ -244,7 +283,10 @@ impl Modulation {
     /// Connection `i`'s output (0..1) after `passes` arrangement passes.
     pub fn output(&self, i: usize, passes: f64) -> Option<f32> {
         let c = self.conns.get(i)?;
-        let v = sample_signal(&c.signal, passes * c.ratio);
+        let v = match &c.live {
+            Some(cell) => live_value(cell),
+            None => sample_signal(&c.signal, passes * c.ratio),
+        };
         Some(shape(v, c.depth, c.gain))
     }
 
@@ -360,7 +402,7 @@ mod tests {
     use super::*;
 
     fn conn(signal: &[f32], ratio: f64, depth: f32, targets: &[ModTarget]) -> ModConnection {
-        ModConnection { signal: signal.into(), ratio, depth, gain: 1.0, targets: targets.iter().cloned().map(ModLink::full).collect() }
+        ModConnection { signal: signal.into(), ratio, depth, gain: 1.0, targets: targets.iter().cloned().map(ModLink::full).collect(), live: None }
     }
 
     #[test]
@@ -373,7 +415,7 @@ mod tests {
         let a = target(1, ModParam::Volume);
         let link = |min, max| ModLink { target: a.clone(), min, max };
         let one =
-            |sig: f32, gain: f32, l: ModLink| ModConnection { signal: Arc::from([sig].as_slice()), ratio: 1.0, depth: 1.0, gain, targets: vec![l] };
+            |sig: f32, gain: f32, l: ModLink| ModConnection { signal: Arc::from([sig].as_slice()), ratio: 1.0, depth: 1.0, gain, targets: vec![l], live: None };
         let mut out = Vec::new();
         // A window: 0.25 … 0.75 of the travel.
         Modulation::new(0, 960, vec![one(0.5, 1.0, link(0.25, 0.75))]).evaluate(0.0, &mut out);
@@ -397,8 +439,24 @@ mod tests {
             depth: 1.0,
             gain: 1.0,
             targets: vec![ModLink::full(target(2, ModParam::Pan))],
+            live: None,
         };
-        assert!(Modulation::new(0, 960, vec![none]).targets().is_empty());
+        assert!(Modulation::new(0, 960, vec![none.clone()]).targets().is_empty());
+        // A live value: read as it is now, whatever the time; frozen for an offline render.
+        let cell = live_cell(0.2);
+        let live = ModConnection { live: Some(Arc::clone(&cell)), ratio: 4.0, ..none };
+        let table = Modulation::new(0, 960, vec![live]);
+        assert!(table.is_live());
+        assert!((table.output(0, 0.3).unwrap() - 0.2).abs() < 1e-6);
+        let frozen = table.frozen();
+        cell.store(0.9f32.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        assert!((table.output(0, 0.7).unwrap() - 0.9).abs() < 1e-6, "follows the cell");
+        assert!(!frozen.is_live());
+        assert!((frozen.output(0, 0.7).unwrap() - 0.2).abs() < 1e-6, "frozen where it was");
+        frozen.evaluate(0.0, &mut out);
+        assert!((out[0] - 0.2).abs() < 1e-6, "{out:?}");
+        cell.store(f32::NAN.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(table.output(0, 0.0), Some(0.5), "no number: the middle");
     }
 
     fn target(track: u64, param: ModParam) -> ModTarget {

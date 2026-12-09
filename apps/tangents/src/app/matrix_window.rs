@@ -90,6 +90,8 @@ pub enum MatrixMsg {
     Curve(u64, CurveInput),
     ClearCurve(u64),
     Pick(PickMsg),
+    /// The window opened: whether it is on a screen there is now (see `open_matrix`).
+    Placed(window::Id, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -408,7 +410,24 @@ impl Tangents {
         let (id, open) = window::open(matrix_window(self.mx.place));
         self.mx.window = Some(id);
         self.refresh_previews();
-        open.discard()
+        // A remembered place may be on a screen that is gone: once open, ask for the screen it
+        // is on; none means off every screen (see `placed`).
+        open.then(|id| window::monitor_size(id).map(move |m| Message::Matrix(MatrixMsg::Placed(id, m.is_some()))))
+    }
+
+    /// The window opened at a remembered place is on no screen: forget the place and open it
+    /// again where a new one would go (centred, its last size).
+    fn placed(&mut self, id: window::Id, on_screen: bool) -> Task<Message> {
+        let remembered = self.mx.place.is_some_and(|p| p.at.is_some());
+        if on_screen || self.mx.window != Some(id) || !remembered {
+            return Task::none();
+        }
+        if let Some(p) = self.mx.place.as_mut() {
+            p.at = None;
+        }
+        self.mx.place_changed = true;
+        self.mx.window = None;
+        window::close::<Message>(id).chain(self.open_matrix())
     }
 
     /// Closes the matrix window: a live edit is kept, the window's place too.
@@ -621,7 +640,7 @@ impl Tangents {
             }),
             MatrixMsg::AddTargets(id) => {
                 self.mx.picker = Some(Picker::new(PickFor::Targets(id)));
-                return iced::widget::operation::focus(SEARCH_ID);
+                return keys::focus_in(keys::MATRIX_ROOT, SEARCH_ID);
             }
             MatrixMsg::ToggleCurve(id) => {
                 self.mx.curve = CurveEdit::default();
@@ -643,6 +662,7 @@ impl Tangents {
                 });
             }
             MatrixMsg::Pick(p) => return self.pick_msg(p),
+            MatrixMsg::Placed(id, on_screen) => return self.placed(id, on_screen),
         }
         Task::none()
     }
@@ -691,7 +711,7 @@ impl Tangents {
     fn pick_msg(&mut self, p: PickMsg) -> Task<Message> {
         if let PickMsg::Open = p {
             self.mx.picker = Some(Picker::new(PickFor::Rows));
-            return iced::widget::operation::focus(SEARCH_ID);
+            return keys::focus_in(keys::MATRIX_ROOT, SEARCH_ID);
         }
         let have = match self.mx.picker.as_ref().map(|p| p.for_) {
             Some(PickFor::Targets(id)) => self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map_or(0, |r| r.targets.len()),

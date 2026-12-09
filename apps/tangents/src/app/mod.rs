@@ -409,7 +409,7 @@ pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
         if let Some(plan) = app.shot.as_ref().map(|s| s.plan.clone()) {
             shots::stage(&mut app, &plan);
             if plan.scene == crate::shot::Scene::Typing {
-                task = iced::widget::operation::focus(view::NAME_ID);
+                task = keys::focus_in(keys::MAIN_ROOT, view::NAME_ID);
             }
         }
         // A daemon opens its windows itself: the main one first, then what boot asked for (as

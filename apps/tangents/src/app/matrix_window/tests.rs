@@ -112,6 +112,18 @@ fn closing_the_matrix_window_keeps_the_app_and_its_place() {
     assert!(matches!(matrix_window(None).position, window::Position::Centered));
     assert_eq!(matrix_window(None).size, DEFAULT_SIZE);
     assert_eq!(matrix_window(Some(WindowPlace { at: None, w: 10.0, h: 10.0 })).size, MIN_SIZE);
+    // Reopened at a place on a screen that is gone (opened off every screen): the place is
+    // forgotten and the window opens again where a new one goes, its size kept.
+    let off = window::Id::unique();
+    a.mx.window = Some(off);
+    let _ = a.update(Message::Matrix(MatrixMsg::Placed(off, true)));
+    assert_eq!(a.mx.window, Some(off), "on a screen: stays");
+    let _ = a.update(Message::Matrix(MatrixMsg::Placed(off, false)));
+    assert!(a.mx.window.is_some_and(|w| w != off), "opened again");
+    assert_eq!(a.mx.place, Some(WindowPlace { at: None, w: 1100.0, h: 500.0 }));
+    let _ = a.update(Message::Matrix(MatrixMsg::Placed(a.mx.window.unwrap(), false)));
+    assert!(a.mx.window.is_some(), "with no place left, no second try");
+    a.mx.window = None;
     // A key from the window that closed is not the matrix window's any more.
     let _ = a.update(Message::In(mx, Box::new(press("l", key::Code::KeyL))));
     assert_ne!(a.mx.tool, CanvasTool::Line);

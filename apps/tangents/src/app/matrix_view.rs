@@ -77,7 +77,7 @@ impl Tangents {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
         }
-        layers.into()
+        container(layers).id(super::keys::MATRIX_ROOT).width(Length::Fill).height(Length::Fill).into()
     }
 
     fn rows_view(&self) -> Element<'_, Message> {
