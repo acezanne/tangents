@@ -278,6 +278,7 @@ pub(crate) struct LiveInput<'a> {
     /// Free-running audio tracks and their clock (tangents fork, see `free_run`).
     pub(crate) free_run: Option<&'a super::FreeRun>,
     pub(crate) free_clock: Option<Samples>,
+    pub(crate) free_shift: Samples,
     /// Time-stretched audio tracks (tangents fork, see `grains`).
     pub(crate) grains: Option<&'a super::Grains>,
     /// Audio loops that keep their pitch (tangents fork, see `stretch`).
@@ -363,7 +364,10 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
     let block = Range { start: pos, end: pos.saturating_add(frames as i64) };
     // A stopped track plays nothing once faded out; one that came in on the bar plays what runs
     // on the free clock from its origin (tangents fork, see `stops`).
-    let gate = super::stops::gate(live.stops, s, t.id, pos, frames, live.free_clock);
+    // Keep-playing one-shots run on their own speed's clock (see `MixEngine::free_shift`).
+    let one_shot = live.free_run.is_some_and(|f| f.locked(t.id).is_none() && f.mode(t.id).is_some());
+    let clock = live.free_clock.map(|c| if one_shot { c.saturating_add(live.free_shift) } else { c });
+    let gate = super::stops::gate(live.stops, s, t.id, pos, frames, clock);
     if strip.fade.silent(gate) {
         return;
     }
@@ -373,8 +377,8 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
     };
     // Bar-locked tracks take the timeline position for a clock offline (see `free_run`).
     let free = match live.free_run.and_then(|f| f.locked(t.id)) {
-        Some(anchor) => Some(Free::Locked(live.free_clock.unwrap_or(pos), origin.unwrap_or(anchor))),
-        None => live.free_clock.zip(live.free_run.and_then(|f| f.mode(t.id))).map(|(c, r)| match origin {
+        Some(anchor) => Some(Free::Locked(clock.unwrap_or(pos), origin.unwrap_or(anchor))),
+        None => clock.zip(live.free_run.and_then(|f| f.mode(t.id))).map(|(c, r)| match origin {
             Some(o) => Free::From(c, o, r),
             None => Free::Cycle(c, r),
         }),

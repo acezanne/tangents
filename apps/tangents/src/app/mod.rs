@@ -326,6 +326,17 @@ pub struct Tangents {
     custom_colors: crate::ui::palette::Customs,
 }
 
+/// Gives the player the studio's session after an edit. While it loops, the loop follows the
+/// arrangement: more or fewer bars, or another tempo (the player keeps the playhead on its beat
+/// across a tempo change, and wraps on the new bar line from then on).
+pub(crate) fn hand_session(player: &Player, studio: &Studio) {
+    player.update_session(studio.engine.session_arc());
+    if player.is_playing() {
+        let (start, end) = studio.loop_range();
+        player.set_loop(Some(soundcraft_time::Range::new(start, end)));
+    }
+}
+
 /// Files dragged over the window and dropped on it (they become audio tracks).
 fn file_drop(e: iced::Event, _: iced::event::Status, _: window::Id) -> Option<Message> {
     match e {
@@ -647,7 +658,7 @@ impl Tangents {
         self.read_patterns();
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
         self.refresh_lane();
-        self.player.update_session(self.studio.engine.session_arc());
+        hand_session(&self.player, &self.studio);
         self.stretch_tick();
         if self.tempo_key.is_none() {
             self.tempo_text = fmt_bpm(self.studio.bpm());

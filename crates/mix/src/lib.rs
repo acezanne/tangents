@@ -205,7 +205,13 @@ pub struct MixEngine {
     pub free_run: Option<Arc<FreeRun>>,
     /// The free-running tracks' clock for the block: where playback started plus what has been
     /// played since, straight through loop wraps. None while stopped and offline (tangents fork).
+    /// It counts in the timeline's samples: when the tempo changes while playing, the player
+    /// moves it with the playhead to the same musical place (bars and pattern passes stay put).
     pub free_clock: Option<Samples>,
+    /// How far the keep-playing one-shots' clock is ahead of `free_clock`: they play at their own
+    /// speed whatever the tempo, so a tempo change that moves the free clock leaves theirs
+    /// running on (tangents fork; 0 until the tempo changes while playing).
+    pub free_shift: Samples,
     /// Audio tracks time-stretched the 90s sampler way (tangents fork, see `grains`).
     pub grains: Option<Arc<Grains>>,
     /// Instrument tracks re-pitched live (tangents fork, see `pitch_maps`).
@@ -266,6 +272,7 @@ impl MixEngine {
             out_ns: None,
             free_run: None,
             free_clock: None,
+            free_shift: 0,
             grains: None,
             stretches: None,
             stops: None,
@@ -560,11 +567,20 @@ impl MixEngine {
             sample_rate: self.sample_rate,
             free_run: self.free_run.as_deref(),
             free_clock: self.free_clock,
+            free_shift: self.free_shift,
             grains: self.grains.as_deref(),
             stretches: self.stretches.as_deref(),
             stops: self.stops.as_deref(),
             pitch_maps: self.pitch_maps.as_deref(),
             clips_until: self.clips_until,
+        }
+    }
+
+    /// tangents fork: the playhead moved from `from` to `to` without a seek: the same musical
+    /// place at another tempo. Held notes and ringing plugins go on (see `begin_block`).
+    pub fn moved(&mut self, from: Samples, to: Samples) {
+        if self.last_end == from {
+            self.last_end = to;
         }
     }
 

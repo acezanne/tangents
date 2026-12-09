@@ -155,6 +155,23 @@ impl Stops {
         }
     }
 
+    /// Audio thread: the tempo changed while playing and the free clock moved by `map` (to the
+    /// same musical place). Origins move with it, and so does where the timeline was then, so a
+    /// landed track stays on its bar and pass. Tracks `own_clock` says run on a clock of their
+    /// own (keep-playing one-shots, see `MixEngine::free_shift`) keep theirs.
+    pub fn retime(&self, map: impl Fn(Samples) -> Samples, own_clock: impl Fn(TrackId) -> bool) {
+        for s in &self.slots {
+            let t = s.track.load(Ordering::Acquire);
+            if t == FREE || s.state.load(Ordering::Acquire) != LANDED || own_clock(TrackId(t)) {
+                continue;
+            }
+            let (origin, ahead) = (s.origin.load(Ordering::Acquire), s.ahead.load(Ordering::Acquire));
+            let moved = map(origin);
+            s.origin.store(moved, Ordering::Release);
+            s.ahead.store(moved.saturating_sub(map(origin.saturating_sub(ahead))), Ordering::Release);
+        }
+    }
+
     /// The transport started, stopped or moved: armed tracks play, origins are forgotten.
     pub fn settle(&self) {
         for s in &self.slots {

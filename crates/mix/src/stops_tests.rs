@@ -302,3 +302,21 @@ fn stop_is_apart_from_mute_and_solo_and_a_restart_settles_it() {
     eng.reset();
     assert_eq!(stops.phase(a), Phase::Playing);
 }
+
+#[test]
+fn a_tempo_change_moves_landed_origins_with_the_free_clock_but_not_a_clock_of_their_own() {
+    let stops = Stops::default();
+    let (a, b, c) = (TrackId(1), TrackId(2), TrackId(3));
+    for t in [a, b, c] {
+        assert!(stops.stop(t));
+        stops.start(t, true);
+        // Came in on the bar line at 2 * BAR, the free clock a pass (BAR) ahead of the timeline.
+        stops.land(t, 3 * BAR, BAR);
+    }
+    stops.start(c, false);
+    // Slower by half: every sample is twice as far on.
+    stops.retime(|x| 2 * x, |t| t == b);
+    assert_eq!(stops.phase(a), Phase::Landed { origin: 6 * BAR, ahead: 2 * BAR }, "same bar, same pass");
+    assert_eq!(stops.phase(b), Phase::Landed { origin: 3 * BAR, ahead: BAR }, "a keep-playing one-shot's own clock");
+    assert_eq!(stops.phase(c), Phase::Playing, "one that plays has no origin to move");
+}

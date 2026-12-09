@@ -172,6 +172,9 @@ enum Cmd {
     },
     Stop,
     Locate(Samples),
+    /// tangents fork: new loop bounds for a looping transport (the arrangement got longer or
+    /// shorter while playing).
+    Loop(Option<Range>),
     /// Tracks the latest session no longer has (worked out on the UI thread): their meters go.
     Forget(Vec<TrackId>),
 }
@@ -188,6 +191,23 @@ struct Shared {
     meters: Mutex<MeterSnapshot>,
     /// The main output's latest samples (tangents fork, see `scope`).
     scope: Arc<scope::Scope>,
+}
+
+/// tangents fork: the audio thread of a [`Player::driven`] player, run by its owner.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Driver {
+    state: AudioState,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Driver {
+    /// Renders `frames` frames of stereo output, as one device callback at the session's rate,
+    /// and returns them interleaved.
+    pub fn render(&mut self, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0f32; frames * 2];
+        self.state.fill(&mut out, 2);
+        out
+    }
 }
 
 /// What stopped the audio output.
@@ -292,6 +312,48 @@ impl Player {
         p.side().return_old_sessions(&p.tx);
         p.update_session(session);
         p
+    }
+
+    /// tangents fork: a player whose audio thread is the caller's: the returned [`Driver`]
+    /// renders device buffers when asked, so tests (and tools) can step playback block by
+    /// block, exactly as a device callback would, with no clock running on its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn driven(session: Arc<Session>) -> (Player, Driver) {
+        clock::start();
+        let shared = Arc::new(Shared {
+            position: AtomicI64::new(0),
+            free_position: AtomicI64::new(0),
+            heard: clock::Heard::default(),
+            playing: AtomicBool::new(false),
+            speed: AtomicU32::new(1000),
+            meters: Mutex::new(MeterSnapshot::default()),
+            scope: Arc::new(scope::Scope::new()),
+        });
+        let (tx, rx) = channel();
+        let (gtx, grx) = channel();
+        let mut side = Side::new(session.sample_rate.as_f64() as f32, grx);
+        side.gone_tracks(&session);
+        let rate = session.sample_rate.hz();
+        let state = AudioState::new(rx, Arc::clone(&shared), Arc::clone(&session), f64::from(rate), gtx);
+        let p = Player {
+            shared,
+            fault: Arc::new(Fault::default()),
+            watch: Mutex::new(None),
+            tx,
+            side: Mutex::new(side),
+            _stream: None,
+            device_name: "No audio device (driven)".into(),
+            device_rate: rate,
+            device_channels: 2,
+            device_buffer: None,
+            device_buffer_range: None,
+            device_buffer_running: None,
+            silent: true,
+            handed: Mutex::default(),
+        };
+        p.side().return_old_sessions(&p.tx);
+        p.update_session(session);
+        (p, Driver { state })
     }
 
     /// What stopped the audio output, once: a bug in the engine, or the device went away or
@@ -603,6 +665,12 @@ impl Player {
         self.shared.position.store(from, Ordering::Relaxed);
         self.shared.playing.store(true, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::Play { from, end, looped });
+    }
+
+    /// tangents fork: while looping, loop `looped` from now on (where the playhead is: past the
+    /// new end it wraps at once). Playback to an end, or none, is left alone.
+    pub fn set_loop(&self, looped: Option<Range>) {
+        let _ = self.tx.send(Cmd::Loop(looped));
     }
 
     /// Feed live input (from a `record::Recorder`) into the mix for input monitoring.

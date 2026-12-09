@@ -105,6 +105,7 @@ fn processed_insert_age_is_uncapped_while_pdc_stays_capped_and_overflow_falls_ba
         sample_rate: 48_000.0,
         free_run: None,
         free_clock: None,
+        free_shift: 0,
         grains: None,
         stretches: None,
         stops: None,

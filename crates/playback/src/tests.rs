@@ -2078,3 +2078,83 @@ fn a_reopened_player_feeds_the_session_tap() {
     drop(new);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// tangents fork: a session at `bpm` (the default 48 kHz, 4/4).
+fn session_at(bpm: f64) -> Arc<soundcraft_model::Session> {
+    let mut s = soundcraft_model::Session::default();
+    s.edit.click = false;
+    s.tempo.set_tempo(0, bpm).unwrap();
+    Arc::new(s)
+}
+
+fn plain_shared() -> Arc<Shared> {
+    Arc::new(Shared {
+        position: AtomicI64::new(0),
+        free_position: AtomicI64::new(0),
+        heard: crate::clock::Heard::default(),
+        playing: AtomicBool::new(false),
+        speed: AtomicU32::new(1000),
+        meters: Mutex::new(MeterSnapshot::default()),
+        scope: Arc::new(crate::scope::Scope::new()),
+    })
+}
+
+#[test]
+fn a_tempo_change_keeps_the_transport_on_its_beat_and_the_loop_on_the_new_bar() {
+    // A bar is 96000 samples at 120 bpm, 192000 at 60, 76800 at 150.
+    for (bpm, bar) in [(60.0, 192_000i64), (150.0, 76_800)] {
+        let shared = plain_shared();
+        let (tx, rx) = channel();
+        let mut st = AudioState::new(rx, Arc::clone(&shared), session_at(120.0), 48_000.0, channel().0);
+        tx.send(Cmd::Play { from: 0, end: None, looped: Some(Range::new(0, 96_000)) }).unwrap();
+        let mut out = vec![0.0f32; 2 * 500];
+        // A loop and a bit: the free clock is a pass ahead of the playhead.
+        for _ in 0..(96_000 + 36_000) / 500 {
+            st.fill(&mut out, 2);
+        }
+        assert_eq!((shared.position.load(Ordering::Relaxed), shared.free_position.load(Ordering::Relaxed)), (36_000, 132_000));
+        shared.heard.note(132_000, 5);
+        tx.send(Cmd::Session(session_at(bpm), Vec::new())).unwrap();
+        st.fill(&mut out, 2);
+        // Beat 1.5 of the bar, a pass on: the same at the new tempo, then this block.
+        let at = 36_000 * bar / 96_000;
+        assert_eq!(shared.position.load(Ordering::Relaxed), at + 500, "{bpm}: the playhead on its beat");
+        assert_eq!(shared.free_position.load(Ordering::Relaxed), bar + at + 500, "{bpm}: the free clock with it");
+        assert_eq!(shared.heard.get(), Some((bar + at, 5)), "{bpm}: and the clock MIDI out is timed by");
+        assert_eq!(st.mix.free_shift, 132_000 - (bar + at), "{bpm}: one-shots' own clock runs on");
+        // The loop wraps on the new bar line, exactly.
+        let mut last = at + 500;
+        loop {
+            st.fill(&mut out, 2);
+            let p = shared.position.load(Ordering::Relaxed);
+            if p < last {
+                assert_eq!(last, bar, "{bpm}: wrapped at the new bar's end");
+                break;
+            }
+            last = p;
+        }
+    }
+}
+
+#[test]
+fn new_loop_bounds_reach_a_looping_transport_only() {
+    let shared = plain_shared();
+    let (tx, rx) = channel();
+    let mut st = AudioState::new(rx, Arc::clone(&shared), session_at(120.0), 48_000.0, channel().0);
+    tx.send(Cmd::Play { from: 0, end: None, looped: Some(Range::new(0, 1000)) }).unwrap();
+    tx.send(Cmd::Loop(Some(Range::new(0, 3000)))).unwrap();
+    let mut out = vec![0.0f32; 2 * 100];
+    let mut top = 0;
+    for _ in 0..60 {
+        st.fill(&mut out, 2);
+        top = top.max(shared.position.load(Ordering::Relaxed));
+    }
+    assert_eq!(top, 3000, "the longer loop");
+    // Playing to an end: no loop comes in.
+    tx.send(Cmd::Play { from: 0, end: Some(2000), looped: None }).unwrap();
+    tx.send(Cmd::Loop(Some(Range::new(0, 1000)))).unwrap();
+    for _ in 0..30 {
+        st.fill(&mut out, 2);
+    }
+    assert!(!shared.playing.load(Ordering::Relaxed), "it ran to its end");
+}

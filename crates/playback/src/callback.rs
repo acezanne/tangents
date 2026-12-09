@@ -348,6 +348,10 @@ impl AudioState {
                         self.read = 0.0;
                     }
                     self.fold = fold_gains(&s);
+                    // tangents fork: another tempo (or rate): the transport stays on its beat.
+                    if s.tempo != self.session.tempo || s.sample_rate != self.session.sample_rate {
+                        self.retime(&s);
+                    }
                     let old = std::mem::replace(&mut self.session, s);
                     if let Some(tx) = &self.old_sessions {
                         let _ = tx.try_send(old);
@@ -357,6 +361,7 @@ impl AudioState {
                 Cmd::Play { from, end, looped } => {
                     self.pos = from;
                     self.free_pos = from;
+                    self.mix.free_shift = 0;
                     self.end = end;
                     self.looped = looped.filter(|r| super::loops(*r));
                     self.midi_wraps = 0;
@@ -365,6 +370,12 @@ impl AudioState {
                     self.pending_len = 0;
                     self.read = 0.0;
                     self.mix.reset();
+                }
+                Cmd::Loop(looped) => {
+                    // Only a looping transport takes new bounds (a pass to an end stays one).
+                    if self.looped.is_some() {
+                        self.looped = looped.filter(|r| super::loops(*r));
+                    }
                 }
                 Cmd::Stop => {
                     self.midi_stopped = (self.playing && self.recording).then(|| self.midi.as_ref().map_or(i64::MAX, |f| f.clock()));
@@ -377,6 +388,7 @@ impl AudioState {
                     self.midi_stopped = None;
                     self.pos = at;
                     self.free_pos = at;
+                    self.mix.free_shift = 0;
                     self.pending_len = 0;
                     self.read = 0.0;
                     self.mix.reset();
@@ -390,6 +402,35 @@ impl AudioState {
         }
         self.send_garbage();
         self.shared.playing.store(self.playing, Ordering::Relaxed);
+    }
+
+    /// tangents fork: the tempo (or the rate) changes to `new`'s. Everything the transport
+    /// keeps in samples moves to the same musical place on the new grid: the playhead, the loop
+    /// and the end (so the loop wraps on the new bar line), the free clock with the landed
+    /// origins of started tracks (bar-locked loops and pattern passes stay on their bar and
+    /// pass) and the clock MIDI out is timed by. Keep-playing one-shots play at their own speed
+    /// whatever the tempo: their clock runs straight on (`MixEngine::free_shift`). Not a seek:
+    /// held notes and ringing effects go on.
+    fn retime(&mut self, new: &Session) {
+        let old = Arc::clone(&self.session);
+        let map = |at: Samples| retimed(&old, new, at);
+        let pos = map(self.pos);
+        self.mix.moved(self.pos, pos);
+        self.pos = pos;
+        self.looped = self.looped.map(|l| Range { start: map(l.start), end: map(l.end) }).filter(|r| super::loops(*r));
+        self.end = self.end.map(map);
+        let free = map(self.free_pos);
+        self.mix.free_shift = self.mix.free_shift.saturating_add(self.free_pos.saturating_sub(free));
+        self.free_pos = free;
+        if let Some((at, ns)) = self.shared.heard.get() {
+            self.shared.heard.note(map(at), ns);
+        }
+        if let Some(stops) = &self.mix.stops {
+            let free_run = self.mix.free_run.as_deref();
+            stops.retime(map, |t| free_run.is_some_and(|f| f.locked(t).is_none() && f.mode(t).is_some()));
+        }
+        self.shared.position.store(self.pos, Ordering::Relaxed);
+        self.shared.free_position.store(self.free_pos, Ordering::Relaxed);
     }
 
     fn send_garbage(&mut self) {
@@ -1205,4 +1246,15 @@ fn fold_gains(s: &Session) -> [(f32, f32); MAX_CHANNELS] {
         g[0] = (std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2);
     }
     g
+}
+
+/// tangents fork: where sample `at` of session `old` is in session `new`: the same tick (to a
+/// fraction of one) on `new`'s tempo map and rate.
+pub(crate) fn retimed(old: &Session, new: &Session, at: Samples) -> Samples {
+    let t = old.tempo.samples_to_ticks_f(at, old.sample_rate);
+    let whole = t.floor();
+    let tick = whole as i64;
+    let a = new.tempo.tick_to_samples(tick, new.sample_rate);
+    let b = new.tempo.tick_to_samples(tick.saturating_add(1), new.sample_rate);
+    a.saturating_add(((b - a) as f64 * (t - whole)).round() as i64)
 }
