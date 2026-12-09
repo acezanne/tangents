@@ -152,6 +152,8 @@ enum Cmd {
     MidiOut(Arc<soundcraft_mix::MidiOut>),
     /// Audio tracks running free of loop wraps (tangents fork, see `soundcraft_mix::FreeRun`).
     FreeRun(Arc<soundcraft_mix::FreeRun>),
+    /// Drum tracks playing a variation (tangents fork, see `soundcraft_mix::Variance`).
+    Variance(Arc<soundcraft_mix::Variance>),
     /// Tracks stopped or armed to start on the bar (tangents fork, see `soundcraft_mix::Stops`).
     Stops(Arc<soundcraft_mix::Stops>),
     /// Time-stretched audio tracks (tangents fork, see `soundcraft_mix::Grains`).
@@ -264,6 +266,7 @@ pub struct Handed {
     pub click: Option<Option<bool>>,
     pub midi_out: Option<Arc<soundcraft_mix::MidiOut>>,
     pub free_run: Option<Arc<soundcraft_mix::FreeRun>>,
+    pub variance: Option<Arc<soundcraft_mix::Variance>>,
     pub stops: Option<Arc<soundcraft_mix::Stops>>,
     pub grains: Option<Arc<soundcraft_mix::Grains>>,
     pub pitch_maps: Option<Arc<soundcraft_mix::PitchMaps>>,
@@ -732,6 +735,14 @@ impl Player {
         let _ = self.tx.send(Cmd::FreeRun(free));
     }
 
+    /// tangents fork: drum tracks playing a variation bar by bar (see
+    /// `soundcraft_mix::Variance`). Shared like [`Player::set_note_mutes`]: the host writes the
+    /// bars ahead and the next block follows.
+    pub fn set_variance(&self, v: Arc<soundcraft_mix::Variance>) {
+        self.handed().variance = Some(Arc::clone(&v));
+        let _ = self.tx.send(Cmd::Variance(v));
+    }
+
     /// tangents fork: tracks stopped, and started again on the next bar line (see
     /// `soundcraft_mix::Stops`). Shared like [`Player::set_note_mutes`]: change it in place and
     /// the next block follows.
@@ -796,6 +807,7 @@ impl Player {
             click,
             midi_out,
             free_run,
+            variance,
             grains,
             pitch_maps,
             session_tap,
@@ -832,6 +844,9 @@ impl Player {
         }
         if let Some(x) = free_run {
             self.set_free_run(x);
+        }
+        if let Some(x) = variance {
+            self.set_variance(x);
         }
         if let Some(x) = grains {
             self.set_grains(x);

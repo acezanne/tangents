@@ -305,6 +305,10 @@ impl Tangents {
     /// The lane parameter's label: the synth pane's short name with its group, else the
     /// descriptor's name.
     fn lane_label(&self, p: &ParamInfo) -> String {
+        if p.id.starts_with(crate::studio::VARIANCE_LANE) {
+            let name = self.studio.lane_track.and_then(|t| self.studio.engine.session().track(t).map(|tr| tr.name.clone())).unwrap_or_default();
+            return format!("{name} · variance · {}", p.name);
+        }
         match (&self.lane_params, crate::ui::synth_pane::param_label(p.id)) {
             (LaneParams::Builtin(i), Some((group, label))) if i.id == SYNTH => format!("{group} · {label}"),
             _ => p.name.trim().to_lowercase(),
@@ -316,7 +320,7 @@ impl Tangents {
         LaneHeader {
             open: self.view.lane_open,
             popup: self.view.popup,
-            param: info.map(|p| (self.lane_label(p), self.automated.iter().any(|a| a == p.id))),
+            param: info.map(|p| (self.lane_label(p), self.lane_automated(p.id))),
             has_points: !self.lane_points.is_empty(),
             focused: self.view.focus == Focus::Lane,
             choices: (self.view.popup == Some(Popup::LaneParam) && info.is_some()).then(|| self.lane_param_list()),
@@ -324,8 +328,16 @@ impl Tangents {
         .view()
     }
 
+    /// Whether the lane's parameter `id` has automation on the track the lane edits.
+    fn lane_automated(&self, id: &str) -> bool {
+        if id.starts_with(crate::studio::VARIANCE_LANE) {
+            return self.studio.automated(self.studio.lane_owner()).iter().any(|a| a == id);
+        }
+        self.automated.iter().any(|a| a == id)
+    }
+
     /// The lane's parameter list: automated ones marked; a filter field for hosted instruments'
-    /// long lists.
+    /// long lists. Then each drum track's variance controls.
     fn lane_param_list(&self) -> Element<'_, Message> {
         let all = self.lane_params.all();
         let labels: Vec<String> = all.iter().map(|p| self.lane_label(p)).collect();
@@ -336,37 +348,52 @@ impl Tangents {
         } else {
             (0..all.len()).collect()
         };
-        let items = shown
+        let mut items: Vec<_> = shown
             .into_iter()
             .filter_map(|i| {
                 let p = all.get(i)?;
                 let mark = if self.automated.iter().any(|a| a == p.id) { format!("  {}", crate::ui::lane_header::MARK) } else { String::new() };
-                Some(item(format!("{}{mark}", labels.get(i)?), Message::LaneParam(p.id.to_string()), p.id == self.view.lane_param))
+                let chosen = self.studio.lane_track.is_none() && p.id == self.view.lane_param;
+                Some(item(format!("{}{mark}", labels.get(i)?), Message::LaneParam(p.id.to_string()), chosen))
             })
             .collect();
+        for d in self.studio.drum_tracks() {
+            let auto = self.studio.automated(d.track);
+            let name = self.studio.engine.session().track(d.track).map(|tr| tr.name.clone()).unwrap_or_default();
+            for p in &super::variance::LANE_PARAMS {
+                let mark = if auto.iter().any(|a| a == p.id) { format!("  {}", crate::ui::lane_header::MARK) } else { String::new() };
+                let chosen = self.studio.lane_track == Some(d.track) && p.id == self.view.lane_param;
+                items.push(item(format!("{name} · variance · {}{mark}", p.name), Message::LaneVariance(d.track.0, p.id.to_string()), chosen));
+            }
+        }
         let list = menu::list(items, None, 240.0, 360.0);
         if hosted { menu::panel(menu::filtered(&self.view.lane_filter, Message::LaneFilter, list)) } else { menu::panel(list) }
     }
 
     fn lane(&self) -> Element<'_, Message> {
         let unavailable = match &self.lane_params {
-            LaneParams::Unavailable(why) => Some(why.as_str()),
+            LaneParams::Unavailable(why) if self.studio.lane_track.is_none() => Some(why.as_str()),
             _ => None,
         };
+        let owner = self.studio.lane_owner();
         let param = self.lane_info();
         let lane = Lane {
             points: &self.lane_points,
             selection: &self.view.lane_selection,
             param: param.map(|p| (p, crate::ui::synth_pane::param_label(p.id).map_or(p.name, |l| l.1))),
-            stored: param.and_then(|p| self.studio.param(p.id)),
-            time: self.time_of(self.studio.synth),
+            stored: param.and_then(|p| match p.id {
+                super::variance::INTENSITY_LANE => Some(self.variance_of(owner).unwrap_or_default().intensity),
+                super::variance::PREDICT_LANE => Some(self.variance_of(owner).unwrap_or_default().predict),
+                _ => self.studio.param(p.id),
+            }),
+            time: self.time_of(owner),
             head: self.head(),
             tool: self.view.tool,
             focused: self.view.focus == Focus::Lane,
             marquee: self.lane_drag.as_ref().and_then(super::lane::LaneDrag::marquee),
             dragging: self.lane_drag.as_ref().and_then(super::lane::LaneDrag::dragging),
             unavailable,
-            muted: self.studio.muted(self.studio.synth),
+            muted: self.studio.muted(owner),
             caches: &self.lane_caches,
         };
         let w = self.view.block(self.studio.total_ticks()).width();
@@ -478,6 +505,7 @@ impl Tangents {
             focused: mine && self.view.focus == Focus::Drums,
             marquee: self.drum_marquee().filter(|_| mine),
             lit: if folded { Vec::new() } else { self.lit_hits(t) },
+            variation: self.variation_marks(t),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(grid).width(w).height(drum_ui::height(folded, n, self.drum_row_h())).into();

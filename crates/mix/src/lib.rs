@@ -78,6 +78,7 @@ mod pitch_maps;
 mod swing;
 // tangents fork: audio tracks whose clips run on through loop wraps.
 mod free_run;
+mod variance;
 // tangents fork: the 90s sampler's cyclic time stretch of audio tracks.
 mod grains;
 // tangents fork: the clean, pitch-keeping time stretch of audio loops.
@@ -93,6 +94,14 @@ mod threads;
 
 use automation::{copy_with_gain, pan_at, pan_segment, send_level, transport_at, volume_level};
 pub use free_run::{FREE_RUN_TRACKS, FreeRun, PATTERN_CHANNELS, VERBATIM_CHANNEL, cycle_at, locked_at, pass_at};
+pub use variance::{
+    BAR_HITS, INTENSITY as VARIANCE_INTENSITY, OTHER as VARIANCE_OTHER, PREDICT as VARIANCE_PREDICT, VARIANCE_LANE_SLOT, VARIANCE_ROWS,
+    VARIANCE_TRACKS, Variance, controls_at as variance_controls_at, variance_lane, variance_lane_param, variance_param,
+};
+/// The drum variation's engine (tangents fork): pure, shared by the audio thread and the host.
+pub mod variance_engine {
+    pub use super::variance::{Bar, Controls, Kit, Out, Role, SrcHit, bar, role, step};
+}
 pub use grains::{GRAIN_RANGE, GRAIN_TRACKS, GrainSet, Grains, STRETCH_RANGE};
 pub use instances::{INSTRUMENT_SLOT, InstanceSpec, NewInstance, PluginFailures, PreparedInstance, create_instance, instance_specs, is_third_party};
 pub use instrument_automation::{INSTRUMENT_LANE_SLOT, driving_lane, instrument_lane_param, instrument_param, instrument_value};
@@ -220,6 +229,8 @@ pub struct MixEngine {
     pub stretches: Option<Arc<Stretches>>,
     /// Tracks stopped, or armed to start on the bar (tangents fork, see `stops`).
     pub stops: Option<Arc<Stops>>,
+    /// Drum tracks playing a variation, decided step by step (tangents fork, see `variance`).
+    pub variance: Option<Arc<Variance>>,
     /// tangents fork: from this timeline position on audio clips are silent (an export's tail:
     /// the transport has stopped; instruments and effects ring out).
     pub clips_until: Option<Samples>,
@@ -276,6 +287,7 @@ impl MixEngine {
             grains: None,
             stretches: None,
             stops: None,
+            variance: None,
             pitch_maps: None,
             clips_until: None,
             external: false,
@@ -573,6 +585,7 @@ impl MixEngine {
             stops: self.stops.as_deref(),
             pitch_maps: self.pitch_maps.as_deref(),
             clips_until: self.clips_until,
+            variance: self.variance.as_deref(),
         }
     }
 

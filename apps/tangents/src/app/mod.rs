@@ -39,6 +39,7 @@ mod settings_view;
 mod shots;
 mod spectrum;
 mod tune;
+pub mod variance;
 mod view;
 pub mod zoom;
 
@@ -173,6 +174,8 @@ pub enum Message {
     ToggleLane,
     /// Show a parameter in the lane.
     LaneParam(String),
+    /// A drum track's variance parameter in the lane (`variance:intensity`, `variance:predict`).
+    LaneVariance(u64, String),
     LaneFilter(String),
     /// Remove every point of the lane's parameter.
     ClearLane,
@@ -216,6 +219,8 @@ pub enum Message {
     /// Notes from an audio track (its header's popup).
     Extract(extract::ExtractMsg),
     Pattern(pattern::PatternMsg),
+    /// The inspected drum track's variance section.
+    Variance(variance::VarianceMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -314,6 +319,8 @@ pub struct Tangents {
     /// An extraction of notes from audio under way (see `extract`).
     extract: extract::ExtractState,
     pattern: pattern::PatternState,
+    /// Drum variance: the player's table and what feeds it (see `variance`).
+    variance: variance::VarianceState,
     /// The editors' column's height at the last layout (for "fit"; see `zoom`).
     editors_h: std::cell::Cell<f32>,
     /// A session record leaves out the silence at its ends (kept app-wide).
@@ -425,6 +432,9 @@ impl Tangents {
         // The one-shots that keep playing: one shared set too (see `apply_free_run`).
         let free_run = std::sync::Arc::new(soundcraft_mix::FreeRun::default());
         player.set_free_run(std::sync::Arc::clone(&free_run));
+        // Drum variations, written ahead bar by bar (see `variance`).
+        let variance = variance::VarianceState::default();
+        player.set_variance(std::sync::Arc::clone(&variance.table));
         // The one-shots that time-stretch: the studio's table (see `Studio::set_grains`).
         player.set_grains(studio.grains_arc());
         // Tracks stopped by their play/stop: the studio's table (see `track_stops`).
@@ -507,6 +517,7 @@ impl Tangents {
             devices: devices::DeviceState::new(audio_cfg),
             extract: extract::ExtractState::default(),
             pattern: pattern::PatternState::default(),
+            variance,
             editors_h: std::cell::Cell::new(0.0),
             session_trim,
             dialogs: true,
@@ -535,6 +546,7 @@ impl Tangents {
         self.on_main_thread &= std::thread::current().name() == Some("main");
         let task = self.dispatch(message);
         self.sync();
+        self.feed_variance();
         task
     }
 
@@ -578,6 +590,7 @@ impl Tangents {
             Message::Devices(m) => return self.devices_msg(m),
             Message::Extract(m) => self.extract_msg(m),
             Message::Pattern(m) => self.pattern_msg(m),
+            Message::Variance(m) => self.variance_msg(m),
             Message::Rec(m) => {
                 self.record(m);
                 self.sync();

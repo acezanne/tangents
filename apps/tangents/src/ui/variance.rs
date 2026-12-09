@@ -1,0 +1,62 @@
+//! A drum track's variance pad, in the tg- pads' family (the same plate, puck, crosshair and
+//! mouse, [`crate::ui::brick::interact`]): up intensity ("plain" to "busy"), across
+//! predictability ("ruled" to "random"). Behind the puck, quietly, the bands of intensity: a
+//! faint line where fills begin (0.3) and where the anchors may go (0.8). Drawn uncached, and
+//! not at all while the section is folded.
+
+use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
+use crate::ui::theme::white;
+use crate::ui::xy::XyInput;
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
+use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
+
+pub const HEIGHT: f32 = 150.0;
+
+pub struct Pad {
+    pub predict: f32,
+    pub intensity: f32,
+    /// Variance is on (off: the pad still moves, faintly).
+    pub on: bool,
+}
+
+pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(HEIGHT).into();
+    e.map(on)
+}
+
+impl canvas::Program<XyInput> for Pad {
+    type State = State;
+
+    fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<XyInput>> {
+        interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.predict, self.intensity)))
+    }
+
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let size = bounds.size();
+        let mut f = Frame::new(renderer, size);
+        let hot = state.hot();
+        let fl = field(size);
+        draw_plate(&mut f, size, hot);
+        // The bands: fills from 0.3, anchors may go from 0.8.
+        for (y, a) in [(0.3, 16), (0.8, 22)] {
+            let at = fl.y + (1.0 - y) * fl.height;
+            let dash =
+                Stroke { line_dash: canvas::LineDash { segments: &[2.0, 4.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(white(a)) };
+            f.stroke(&Path::line(Point::new(fl.x, at), Point::new(fl.x + fl.width, at)), dash);
+        }
+        if self.on || hot {
+            draw_puck(&mut f, fl, puck_at(size, (self.predict, self.intensity)), state, false);
+        } else {
+            // Off: the puck's place, faintly.
+            let p = puck_at(size, (self.predict, self.intensity));
+            f.stroke(&Path::circle(p, crate::ui::brick::PUCK_R), Stroke::default().with_width(1.0).with_color(white(60)));
+        }
+        let values = hot.then(|| (format!("{:.0}%", self.intensity * 100.0), format!("{:.0}%", self.predict * 100.0)));
+        draw_axes(&mut f, size, ["busy", "plain", "ruled", "random"], values.as_ref().map(|(a, b)| (a.as_str(), b.as_str())));
+        vec![f.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        pointer(state, bounds, cursor)
+    }
+}

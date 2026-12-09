@@ -231,6 +231,10 @@ pub struct Engine {
     /// tangents fork: the audio loops that keep their pitch, which a bounce plays as playback
     /// does (see `soundcraft_mix::Stretches`). Not part of the document.
     pub stretches: Option<Arc<soundcraft_mix::Stretches>>,
+    /// tangents fork: drum tracks playing a variation, which a bounce plays as playback does
+    /// (see `soundcraft_mix::Variance`; the host keeps it at the resting controls). Not part of
+    /// the document.
+    pub variance: Option<Arc<soundcraft_mix::Variance>>,
 }
 
 impl Default for Engine {
@@ -264,6 +268,7 @@ impl Engine {
             last_selection: None,
             imports: Vec::new(),
             stretches: None,
+            variance: None,
         }
     }
 

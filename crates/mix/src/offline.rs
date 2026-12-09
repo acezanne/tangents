@@ -118,6 +118,11 @@ impl RangeRender {
         self.eng.free_run = free;
     }
 
+    /// Drum tracks playing a variation (tangents fork, see `variance`): their kits and resting
+    /// controls (lanes are read from the session).
+    pub fn set_variance(&mut self, variance: Option<std::sync::Arc<super::Variance>>) {
+        self.eng.variance = variance;
+    }
     /// Keeps the tracks `out` silences silent (tangents fork, see `midi_out`). Nothing is sent
     /// from a render: it has no `out_ns`.
     pub fn set_midi_out(&mut self, out: Option<std::sync::Arc<super::MidiOut>>) {

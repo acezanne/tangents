@@ -9,6 +9,12 @@
 //! selected notes are in the piano roll, a marquee shows while dragged. While playing, the hits
 //! heard light up (in the uncached layer, as the playhead).
 //!
+//! With variance on (see `app::variance`) the grid shows what plays: the variation's hits of
+//! the pass heard, filled, each with a small white corner mark: in the track's colour where a
+//! written hit is kept, a whiter tint where the variation added or moved one. The written hits
+//! stay underneath as quiet outlines, so the pattern still reads and a click still shows where
+//! it landed (drawing and the select tool work on them, as always).
+//!
 //! Like the piano roll it only draws and reports the pointer ([`DrumInput`]); the app decides.
 
 use crate::model::drum_select::Layout;
@@ -94,6 +100,8 @@ pub struct DrumGrid<'a> {
     pub marquee: Option<(Point, Point)>,
     /// The hits lit as they are heard: (row, start, level; see `model::playing`).
     pub lit: Vec<(usize, i64, f32)>,
+    /// With variance on, its hits in the pass heard: (row, start, length, a written hit kept).
+    pub variation: Option<&'a [(usize, i64, i64, bool)]>,
 }
 
 /// The row under the pointer and the part of its gutter cell (none: on the grid).
@@ -158,6 +166,9 @@ impl DrumGrid<'_> {
                 let alpha = if self.muted || self.row_muted(row) { 0.4 } else { 0.95 } * if self.map.sounds(row) { 1.0 } else { 0.45 };
                 crate::ui::code::generated_note(f, Rectangle { x, y: top + 1.0, width: w, height: self.row_h - 2.0 }, self.color, alpha);
             }
+            if let Some(v) = self.variation {
+                self.draw_variation(f, size, v);
+            }
             let mut sel: Vec<(usize, i64)> = self.selected.to_vec();
             for &(row, start) in self.hits {
                 let Some(pill) = self.pill(row, start) else { continue };
@@ -166,8 +177,8 @@ impl DrumGrid<'_> {
                 }
                 let alpha = if self.muted { 0.4 } else { 0.9 } * if self.map.sounds(row) { 1.0 } else { 0.45 };
                 let selected = sel.iter().position(|s| *s == (row, start)).map(|i| sel.swap_remove(i)).is_some();
-                if self.row_muted(row) {
-                    // Muted: an outline, still there to edit.
+                if self.row_muted(row) || self.variation.is_some() {
+                    // Muted (or under a variation): an outline, still there to edit.
                     let r = Rectangle { x: pill.x + 0.5, y: pill.y + 0.5, width: pill.width - 1.0, height: pill.height - 1.0 };
                     let path = Path::rounded_rectangle(r.position(), r.size(), 2.5.into());
                     f.stroke(&path, Stroke::default().with_width(1.0).with_color(fade(self.color, alpha * 0.6)));
@@ -223,12 +234,39 @@ impl DrumGrid<'_> {
         }
     }
 
+    /// A variation's hits (see the module text).
+    fn draw_variation(&self, f: &mut Frame, size: Size, marks: &[(usize, i64, i64, bool)]) {
+        let added = theme::mix(self.color, Color::WHITE, 0.5);
+        for &(row, start, _, kept) in marks {
+            let Some(pill) = self.pill(row, start) else { continue };
+            if pill.x > size.width || pill.x + pill.width < GUTTER {
+                continue;
+            }
+            let alpha = if self.muted || self.row_muted(row) { 0.35 } else { 0.9 } * if self.map.sounds(row) { 1.0 } else { 0.45 };
+            rounded(f, pill, 3.0, fade(if kept { self.color } else { added }, alpha));
+            // The corner mark: variance plays this.
+            let c = (pill.height * 0.45).clamp(2.0, 4.0);
+            let (x, y) = (pill.x + pill.width - 1.0, pill.y + 1.0);
+            let mark = Path::new(|b| {
+                b.move_to(Point::new(x - c, y));
+                b.line_to(Point::new(x, y));
+                b.line_to(Point::new(x, y + c));
+                b.close();
+            });
+            f.fill(&mark, fade(Color::WHITE, 0.85 * alpha));
+        }
+    }
+
     fn draw_overview(&self, f: &mut Frame, size: Size) {
         let area = timeline::body(size.width, 0.0, size.height);
         let vp = &self.time.vp;
         f.with_clip(area, |f| {
             timeline::grid(f, &self.time, 0.0, size.height, size.width);
-            for (row, start) in self.hits.iter().copied().chain(self.generated.iter().map(|g| (g.0, g.1))) {
+            let shown: Vec<(usize, i64)> = match self.variation {
+                Some(v) => v.iter().map(|m| (m.0, m.1)).collect(),
+                None => self.hits.iter().copied().chain(self.generated.iter().map(|g| (g.0, g.1))).collect(),
+            };
+            for (row, start) in shown {
                 let x = vp.x_of(start);
                 if x < GUTTER - 2.0 || x > size.width {
                     continue;
@@ -399,12 +437,14 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
         let mut out = Vec::with_capacity(3);
         let (grid, hits) = (self.caches.map(|c| &c.grid), self.caches.map(|c| &c.hits));
         if self.collapsed {
-            out.push(layer(renderer, size, hits, key(&|h| (self.hits, &self.generated, self.muted, self.row_mutes).hash(h)), |f| {
+            out.push(layer(renderer, size, hits, key(&|h| (self.hits, &self.generated, self.muted, self.row_mutes, self.variation).hash(h)), |f| {
                 self.draw_overview(f, size)
             }));
         } else {
             out.push(layer(renderer, size, grid, key(&|h| hover.hash(h)), |f| self.draw_grid(f, size, hover)));
-            let hits_key = key(&|h| (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused).hash(h));
+            let hits_key = key(&|h| {
+                (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused, self.variation).hash(h)
+            });
             out.push(layer(renderer, size, hits, hits_key, |f| self.draw_hits(f, size)));
         }
         let mut live = Frame::new(renderer, size);

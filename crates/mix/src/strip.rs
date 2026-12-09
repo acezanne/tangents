@@ -76,6 +76,11 @@ pub(crate) struct Strip {
     /// The first tg-brick insert's meters and slot, from the last block.
     pub(crate) brick: Option<(usize, soundcraft_dsp::BrickReading)>,
     pub(crate) tune: Option<(usize, soundcraft_dsp::TuneReading)>,
+    /// A drum variation (tangents fork, see `variance`): whether it played last block, its
+    /// note-offs to come, and room for a bar's written hits (both allocated once, here).
+    pub(crate) var_on: bool,
+    pub(crate) var_offs: Vec<(Samples, u8)>,
+    pub(crate) var_src: Vec<super::variance::SrcHit>,
     /// Per-clip effect chains (Clip Effects) and a scratch buffer to render clips into.
     pub(crate) clip_fx: HashMap<u64, ClipFx>,
     clipbuf: Vec<Vec<f32>>,
@@ -187,6 +192,9 @@ impl Strip {
             gr: 0.0,
             brick: None,
             tune: None,
+            var_on: false,
+            var_offs: Vec::with_capacity(super::variance::OFFS),
+            var_src: Vec::with_capacity(super::BAR_HITS),
             clip_fx: HashMap::new(),
             clipbuf: Vec::new(),
             latency: 0,
@@ -294,6 +302,17 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) pitch_maps: Option<&'a super::PitchMaps>,
     /// Audio clips are silent from here on (tangents fork, an export's tail).
     pub(crate) clips_until: Option<Samples>,
+    /// Drum tracks playing a variation (tangents fork, see `variance`).
+    pub(crate) variance: Option<&'a super::Variance>,
+}
+
+/// How a block's drum variation plays (tangents fork, see `variance`): the muted pitches,
+/// swing, the frame notes start from and a code pattern's pass.
+pub(crate) struct Notes {
+    pub(crate) muted: u128,
+    pub(crate) swing: f64,
+    pub(crate) from: usize,
+    pub(crate) passes: Option<(i64, i64)>,
 }
 
 /// The block being rendered: where it starts, its length, and whether any track is soloed.
@@ -525,17 +544,28 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                 let k = k - origin.map_or(0, |(_, ahead)| super::free_run::pass_at(ahead, 0, len));
                 (k.rem_euclid(i64::from(n.max(1))), ticks)
             });
-            schedule_notes(
-                s,
-                t,
-                pos,
-                frames,
-                &mut tap,
-                (&mut strip.held, &mut strip.sounding),
-                &mut strip.live,
-                (chase, muted, swing, pitch, from),
-                passes,
-            );
+            // A drum variation (tangents fork, see `variance`): step by step, else the written
+            // notes. Switching between them ends what sounds, so nothing hangs.
+            let var = live.variance.and_then(|v| v.get(t.id));
+            let mut state =
+                super::variance::State { held: &mut strip.held, sounding: &mut strip.sounding, offs: &mut strip.var_offs, src: &mut strip.var_src };
+            super::variance::switch(&mut state, (&mut strip.var_on, var.is_some()), chase, &strip.live, &mut tap);
+            if let Some(kit) = var {
+                let notes = Notes { muted, swing, from, passes };
+                super::variance::schedule(s, t, (pos, frames), &mut tap, state, live, kit, (notes, origin));
+            } else {
+                schedule_notes(
+                    s,
+                    t,
+                    pos,
+                    frames,
+                    &mut tap,
+                    (&mut strip.held, &mut strip.sounding),
+                    &mut strip.live,
+                    (chase, muted, swing, pitch, from),
+                    passes,
+                );
+            }
             if let Some(m) = live.pitch_maps {
                 m.land(t.id, live.free_clock.map(|c| c.saturating_add(frames as i64)));
             }

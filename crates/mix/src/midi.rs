@@ -213,7 +213,7 @@ impl Sounding {
 
 /// Where timeline tick `tick` sounds with swing `amount`, in samples (between whole ticks by
 /// linear interpolation, so swing does not round to the tick grid).
-fn swung_samples(s: &Session, tick: i64, amount: f64) -> Samples {
+pub(crate) fn swung_samples(s: &Session, tick: i64, amount: f64) -> Samples {
     let t = super::swung_tick(tick as f64, amount);
     let whole = t.floor();
     let a = s.tempo.tick_to_samples(whole as i64, s.sample_rate);

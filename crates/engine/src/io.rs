@@ -346,6 +346,8 @@ pub struct Bounce {
     stretches: Option<Arc<soundcraft_mix::Stretches>>,
     /// Bar-locked audio tracks (tangents fork, see `soundcraft_mix::FreeRun::set_locked`).
     locked: Option<Arc<soundcraft_mix::FreeRun>>,
+    /// Drum tracks playing a variation (tangents fork, see `soundcraft_mix::Variance`).
+    variance: Option<Arc<soundcraft_mix::Variance>>,
     /// Instrument tracks kept silent (tangents fork, see `soundcraft_mix::MidiOut`).
     silent: Option<Arc<soundcraft_mix::MidiOut>>,
     /// Instrument tracks re-pitched (tangents fork, see `soundcraft_mix::PitchMaps`).
@@ -431,6 +433,7 @@ impl Bounce {
             swing: None,
             grains: None,
             locked: None,
+            variance: None,
             silent: None,
             pitch_maps: None,
             stretches: None,
@@ -576,6 +579,15 @@ impl Bounce {
         self
     }
 
+    /// tangents fork: drum tracks that play a variation, decided step by step as playback
+    /// decides it (see `soundcraft_mix::Variance`): their kits and resting controls, their lanes
+    /// from the session.
+    pub fn with_variance(mut self, variance: Option<Arc<soundcraft_mix::Variance>>) -> Bounce {
+        self.render.set_variance(variance.clone());
+        self.variance = variance;
+        self
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -634,6 +646,7 @@ impl Bounce {
                     self.render.set_grains(self.grains.clone());
                     self.render.set_stretches(self.stretches.clone());
                     self.render.set_free_run(self.locked.clone());
+                    self.render.set_variance(self.variance.clone());
                     self.render.set_midi_out(self.silent.clone());
                     self.render.set_pitch_maps(self.pitch_maps.clone());
                     if self.passes > 0 {

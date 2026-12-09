@@ -91,6 +91,7 @@ impl Tangents {
                 }
             }
             Message::LaneParam(id) => self.show_in_lane(&id),
+            Message::LaneVariance(t, id) => self.show_variance_lane(soundcraft_engine::model::TrackId(t), &id),
             Message::LaneFilter(f) => self.view.lane_filter = f,
             Message::ClearLane => self.clear_lane(),
             Message::DeleteSelection => {

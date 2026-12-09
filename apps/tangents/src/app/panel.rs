@@ -156,6 +156,9 @@ impl Tangents {
         if let Some(o) = self.overrides() {
             body = body.push(container(o).padding(Padding { right: 10.0, top: -4.0, ..Padding::ZERO }));
         }
+        if let Some(v) = self.variance_section() {
+            body = body.push(container(v).padding(Padding { right: 10.0, top: -4.0, ..Padding::ZERO }));
+        }
         if let Some(p) = self.pattern_section() {
             body = body.push(container(p).padding(Padding { right: 10.0, top: -4.0, ..Padding::ZERO }));
         }

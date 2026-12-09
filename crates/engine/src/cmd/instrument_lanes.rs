@@ -7,6 +7,10 @@
 //! into the parameter's range, unknown parameters are errors, and the parameter's value is stored
 //! in the instrument's map (its default when it had none), so the knob's value comes back when
 //! the lane is cleared. A hosted instrument's parameter ids are not checked.
+//!
+//! A drum track's variance lanes (`variance:intensity`, `variance:predict`; see
+//! `soundcraft_mix::Variance`) go through here too: an `AutoParam::Plugin` lane on the reserved
+//! slot `soundcraft_mix::VARIANCE_LANE_SLOT`, values 0 to 1.
 
 use super::bad;
 use crate::Result;
@@ -14,6 +18,11 @@ use soundcraft_model::{AutoParam, Track};
 
 /// `instrument:<param>` as an instrument lane; anything else as `AutoParam::parse` reads it.
 pub(crate) fn parse(s: &str) -> Option<AutoParam> {
+    if let Some(which) = s.trim().strip_prefix("variance:") {
+        return [soundcraft_mix::VARIANCE_INTENSITY, soundcraft_mix::VARIANCE_PREDICT]
+            .contains(&which.trim())
+            .then(|| soundcraft_mix::variance_param(which.trim()));
+    }
     match s.trim().strip_prefix("instrument:") {
         Some(id) if !id.trim().is_empty() => Some(soundcraft_mix::instrument_param(id.trim())),
         _ => AutoParam::parse(s),
@@ -29,6 +38,9 @@ pub(crate) fn stored(tr: &Track, id: &str) -> f32 {
 /// Checks a value for `param` on `tr` before it is written: `Ok(None)` when `param` is not an
 /// instrument lane, else the value as it will be written (clamped for a built-in instrument).
 pub(crate) fn check(tr: &Track, param: &AutoParam, v: f32, cmd: &str) -> Result<Option<f32>> {
+    if soundcraft_mix::variance_lane_param(param).is_some() {
+        return Ok(Some(if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }));
+    }
     let Some(id) = soundcraft_mix::instrument_lane_param(param) else { return Ok(None) };
     let ins = tr.instrument.as_ref().ok_or_else(|| bad(cmd, format!("track `{}` has no instrument to automate", tr.name)))?;
     match soundcraft_dsp::plugin_info(&ins.plugin) {
@@ -140,5 +152,22 @@ mod tests {
         assert!(tr.lane(&AutoParam::Plugin { slot: 254, param: "cutoff".into() }).is_some(), "an ordinary plugin lane on the reserved slot");
         assert_eq!(render(&o), render(&e), "and sound the same");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn variance_lanes_are_written_clamped_and_leave_the_sound_alone() {
+        let mut e = Engine::default();
+        let t = synth(&mut e);
+        let before = render(&e);
+        let r = e.execute("automation.set_point", &json!({"track": t.0, "param": "variance:intensity", "at": 0, "value": 1.5})).unwrap();
+        assert_eq!(r["value"], 1.0, "clamped to 0..1");
+        e.execute("automation.set_point", &json!({"track": t.0, "param": "variance:predict", "at": 48_000, "value": 0.25})).unwrap();
+        let tr = e.session().track(t).unwrap();
+        assert_eq!(soundcraft_mix::variance_lane(tr, "intensity").map(|l| l.points.len()), Some(1));
+        assert_eq!(soundcraft_mix::variance_lane(tr, "predict").map(|l| l.points[0].value), Some(0.25));
+        assert!(e.execute("automation.set_point", &json!({"track": t.0, "param": "variance:nope", "at": 0, "value": 1})).is_err());
+        assert_eq!(render(&e), before, "no variance on: the lanes alone change nothing");
+        e.execute("automation.clear", &json!({"track": t.0, "param": "variance:intensity", "start": 0, "end": 1_000_000})).unwrap();
+        assert!(soundcraft_mix::variance_lane(e.session().track(t).unwrap(), "intensity").is_none());
     }
 }

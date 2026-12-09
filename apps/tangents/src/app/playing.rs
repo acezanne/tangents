@@ -60,9 +60,16 @@ impl Tangents {
         }
         let (map, mutes, swing) = (self.studio.drum_map_of(t), self.studio.row_mutes_of(t), self.swing_of(t));
         let sounds = |row: usize| map.sounds(row) && !mutes.get(row).copied().unwrap_or(false);
-        let hand = self.studio.drum_hits_full(t).into_iter().map(|h| (h.0, h.1, h.2));
-        let made = self.heard_generated(t, ear).into_iter().filter_map(|g| map.row_of(g.pitch).map(|row| (row, g.start, g.length)));
-        hand.chain(made)
+        // With variance on: the variation, as the grid shows it for the pass heard.
+        let hits: Vec<(usize, i64, i64)> = match self.variation_marks(t) {
+            Some(marks) => marks.iter().map(|m| (m.0, m.1, m.2)).collect(),
+            None => {
+                let hand = self.studio.drum_hits_full(t).into_iter().map(|h| (h.0, h.1, h.2));
+                let made = self.heard_generated(t, ear).into_iter().filter_map(|g| map.row_of(g.pitch).map(|row| (row, g.start, g.length)));
+                hand.chain(made).collect()
+            }
+        };
+        hits.into_iter()
             .filter(|h| sounds(h.0))
             .filter_map(|(row, start, len)| {
                 let l = ear.level(start, len, swing);

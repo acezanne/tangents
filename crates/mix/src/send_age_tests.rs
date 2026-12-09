@@ -111,6 +111,7 @@ fn processed_insert_age_is_uncapped_while_pdc_stays_capped_and_overflow_falls_ba
         stops: None,
         pitch_maps: None,
         clips_until: None,
+        variance: None,
     };
     let blk = Block { pos: 0, frames: 16, any_solo: false };
     process_strip(&source, source.track(audio).unwrap(), &mut strip, &busses, &live, blk);

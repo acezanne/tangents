@@ -481,6 +481,53 @@ fn smoke_brick() -> Res<String> {
 
 /// tg-tune: a saw sung 40 cents sharp of E3 comes out on E3 (in C major, at the centre), and on
 /// main of the demo it keeps the mix's loudness and stays finite.
+/// Drum variance on the demo's drums, rendered offline as an export renders it: at intensity 0
+/// the drums as written, at 0.8 another groove, the same twice and finite.
+fn smoke_variance() -> Res<String> {
+    use soundcraft_mix::variance_engine::{Controls, Kit};
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    let t = s.base_drums;
+    let map = s.drum_map_of(t);
+    let bar = s.ticks_per_bar();
+    let kit = Kit {
+        bar_ticks: bar,
+        bars: s.bars(),
+        steps: 16,
+        beats: (bar / s.ticks_per_beat().max(1)).max(1),
+        notes: std::array::from_fn(|r| map.note(r)),
+        usable: (0..crate::model::drums::ROWS.len()).filter(|r| map.sounds(*r)).fold(0, |acc, r| acc | (1 << r)),
+        seed: 1,
+    };
+    let (a, b) = s.loop_range();
+    let render = |c: Option<Controls>| {
+        let mut r = soundcraft_mix::RangeRender::new(s.engine.session(), None, soundcraft_time::Range::new(a, b), 1024);
+        if let Some(c) = c {
+            let v = soundcraft_mix::Variance::default();
+            v.set(t, Some(&kit));
+            v.set_controls(t, c);
+            v.set_on(t, true);
+            r.set_variance(Some(std::sync::Arc::new(v)));
+        }
+        let mut out = Vec::new();
+        while let Some((x, n)) = r.next_block(s.engine.session()) {
+            out.extend_from_slice(x.first().map_or(&[][..], |c| &c[..n]));
+        }
+        out
+    };
+    let dry = render(None);
+    let zero = render(Some(Controls { intensity: 0.0, predict: 0.5 }));
+    let busy = render(Some(Controls { intensity: 0.8, predict: 1.0 }));
+    let again = render(Some(Controls { intensity: 0.8, predict: 1.0 }));
+    let diff = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(p, q)| (p - q).abs()).fold(0.0f32, f32::max);
+    check(&format!("variance at intensity 0 plays the drums as written ({:.1e})", diff(&zero, &dry)), diff(&zero, &dry) < 1e-4)?;
+    check(
+        "variance at 0.8 plays another groove, the same twice, finite",
+        diff(&busy, &dry) > 1e-3 && busy == again && busy.iter().all(|v| v.is_finite()),
+    )?;
+    Ok(format!("variance: 0 as written, 0.8 differs by {:.2}", diff(&busy, &dry)))
+}
+
 fn smoke_tune() -> Res<String> {
     use crate::model::mix::Channel;
     let rate = 48_000.0f32;
@@ -1147,6 +1194,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_variance().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_cycles().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_audio().map(|b| format!("{a}; {b}")))

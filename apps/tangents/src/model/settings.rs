@@ -100,6 +100,37 @@ pub struct TrackSettings {
     /// The text in its pattern editor, applied or not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// A drum track's variance (see `app::variance`; none: never turned on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variance: Option<VarianceSetting>,
+}
+
+/// A drum track's variance: on or off, where its pad's puck is, and its seed.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VarianceSetting {
+    pub on: bool,
+    /// 0 (the source) to 1 (busy): the pad's up.
+    pub intensity: f32,
+    /// 0 (ruled) to 1 (random): the pad's across.
+    pub predict: f32,
+    pub seed: u64,
+}
+
+impl Default for VarianceSetting {
+    fn default() -> Self {
+        VarianceSetting { on: false, intensity: VARIANCE_DEFAULT.1, predict: VARIANCE_DEFAULT.0, seed: 1 }
+    }
+}
+
+/// Where a variance pad's puck starts and a double-click puts it: (predictability, intensity).
+pub const VARIANCE_DEFAULT: (f32, f32) = (0.25, 0.4);
+
+impl VarianceSetting {
+    /// Where the puck rests: the controls where no lane says otherwise.
+    pub fn controls(&self) -> soundcraft_mix::variance_engine::Controls {
+        soundcraft_mix::variance_engine::Controls { intensity: self.intensity.clamp(0.0, 1.0), predict: self.predict.clamp(0.0, 1.0) }
+    }
 }
 
 /// Where an instrument or drum track sounds: its own instrument ("internal"), a MIDI device
@@ -200,7 +231,7 @@ impl TrackSettings {
 
     /// Whether there is anything to keep: an override, or a code pattern or its text.
     pub fn keeps(&self) -> bool {
-        self.overrides() || self.keep_pitch || self.pattern.is_some() || self.code.is_some()
+        self.overrides() || self.keep_pitch || self.pattern.is_some() || self.code.is_some() || self.variance.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

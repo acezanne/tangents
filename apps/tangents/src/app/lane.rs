@@ -121,8 +121,12 @@ pub fn lane_params(id: Option<&str>) -> Vec<&'static ParamInfo> {
 }
 
 impl Tangents {
-    /// The lane's parameter descriptor, if the lane can be used.
+    /// The lane's parameter descriptor, if the lane can be used: one of the synth's, or a drum
+    /// track's variance control (see `variance`).
     pub(super) fn lane_info(&self) -> Option<&'static ParamInfo> {
+        if self.view.lane_param.starts_with(crate::studio::VARIANCE_LANE) {
+            return self.studio.lane_track.and_then(|_| super::variance::LANE_PARAMS.iter().find(|p| p.id == self.view.lane_param));
+        }
         self.lane_params.find(&self.view.lane_param)
     }
 
@@ -133,6 +137,14 @@ impl Tangents {
             self.lane_params = LaneParams::for_instrument(id.as_deref());
         }
         self.automated = self.studio.automated(self.studio.synth);
+        // A drum track's variance lane while that drum track is there; else the synth's.
+        let drums: Vec<_> = self.studio.drum_tracks().iter().map(|d| d.track).collect();
+        if self.studio.lane_track.is_some_and(|t| !drums.contains(&t)) {
+            self.studio.lane_track = None;
+        }
+        if self.studio.lane_track.is_none() && self.view.lane_param.starts_with(crate::studio::VARIANCE_LANE) {
+            self.view.lane_param.clear();
+        }
         if self.lane_info().is_none() {
             // Another instrument: an automated parameter, else the cutoff, else the first.
             let all = self.lane_params.all();
@@ -147,13 +159,13 @@ impl Tangents {
                 self.view.lane_param = p;
             }
         }
-        self.lane_points = self.studio.lane_points(self.studio.synth, &self.view.lane_param);
+        self.lane_points = self.studio.lane_points(self.studio.lane_owner(), &self.view.lane_param);
         self.view.lane_selection = automation::resolve(&self.view.lane_selection, &self.lane_points);
     }
 
     /// Shows parameter `id` in the lane (from its dropdown or a knob).
     pub(super) fn show_in_lane(&mut self, id: &str) {
-        if self.view.lane_param != id {
+        if self.studio.lane_track.take().is_some() || self.view.lane_param != id {
             self.view.lane_param = id.to_string();
             self.view.lane_selection.clear();
         }

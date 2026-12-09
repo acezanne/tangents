@@ -178,6 +178,8 @@ pub struct View {
     pub overrides_open: bool,
     /// The panel's code pattern section is open.
     pub pattern_open: bool,
+    /// The inspector's variance section is open (drum tracks).
+    pub variance_open: bool,
     pub grid_text: String,
     pub color_text: String,
 }
@@ -225,6 +227,7 @@ impl Default for View {
             aux_open: None,
             overrides_open: false,
             pattern_open: false,
+            variance_open: false,
             grid_text: String::new(),
             color_text: String::new(),
         }

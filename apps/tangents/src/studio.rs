@@ -138,6 +138,9 @@ pub struct Studio {
     pub drums: TrackId,
     pub drum_clip: ClipId,
     pub base_drums: TrackId,
+    /// The track the automation lane edits when not the synth's: a drum track's variance lane
+    /// (see `app::variance`).
+    pub lane_track: Option<TrackId>,
     gestures: u64,
     /// Muted drum rows per drum track, and the pitch filter the player (and nothing in the
     /// session) reads.
@@ -250,6 +253,7 @@ impl Studio {
             drums,
             drum_clip,
             base_drums: drums,
+            lane_track: None,
             gestures: 0,
             row_mutes: HashMap::new(),
             note_mutes: Arc::default(),
@@ -452,6 +456,7 @@ impl Studio {
             drums: TrackId(0),
             drum_clip: ClipId(0),
             base_drums: TrackId(0),
+            lane_track: None,
             gestures: 0,
             row_mutes: HashMap::new(),
             note_mutes: Arc::default(),
@@ -1280,21 +1285,32 @@ impl Studio {
 
     // ---- automation -------------------------------------------------------------------------
 
-    /// The points of the lane on instrument parameter `param` of `track`, in time order.
+    /// The track the lane edits: [`Studio::lane_track`] while it is there, else the synth.
+    pub fn lane_owner(&self) -> TrackId {
+        self.lane_track.filter(|t| self.engine.session().track(*t).is_some()).unwrap_or(self.synth)
+    }
+
+    /// The points of the lane on parameter `param` of `track` (an instrument parameter, or a
+    /// drum track's `variance:intensity` / `variance:predict`), in time order.
     pub fn lane_points(&self, track: TrackId, param: &str) -> Vec<LanePoint> {
         let Some(tr) = self.engine.session().track(track) else { return Vec::new() };
-        let Some(lane) = tr.lane(&soundcraft_mix::instrument_param(param)) else { return Vec::new() };
+        let Some(lane) = tr.lane(&auto_param(param)) else { return Vec::new() };
         lane.points.iter().map(|p| LanePoint { at: p.at, ticks: self.ticks_at(p.at), value: p.value }).collect()
     }
 
-    /// The instrument parameters of `track` that have automation (a lane with points).
+    /// The parameters of `track` that have automation (a lane with points): instrument ones by
+    /// id, variance ones as `variance:<id>`.
     pub fn automated(&self, track: TrackId) -> Vec<String> {
         let Some(tr) = self.engine.session().track(track) else { return Vec::new() };
         let mut out: Vec<String> = tr
             .automation
             .iter()
             .filter(|l| !l.points.is_empty())
-            .filter_map(|l| soundcraft_mix::instrument_lane_param(&l.param).map(str::to_string))
+            .filter_map(|l| {
+                soundcraft_mix::instrument_lane_param(&l.param)
+                    .map(str::to_string)
+                    .or_else(|| soundcraft_mix::variance_lane_param(&l.param).map(|p| format!("{VARIANCE_LANE}{p}")))
+            })
             .collect();
         out.dedup();
         out
@@ -1304,6 +1320,9 @@ impl Studio {
     /// value there, else the stored value, else the descriptor's default.
     pub fn sounding(&self, track: TrackId, param: &str, at: i64) -> Option<f32> {
         let tr = self.engine.session().track(track)?;
+        if let Some(p) = param.strip_prefix(VARIANCE_LANE) {
+            return soundcraft_mix::variance_lane(tr, p).map(|l| l.value_at(at, 0.0));
+        }
         soundcraft_mix::instrument_value(tr, param, at).or_else(|| self.param_of(track, param))
     }
 
@@ -1311,7 +1330,7 @@ impl Studio {
     /// written, so points shifted onto each other's old places stay.
     /// Returns where they are now (samples), in order.
     pub fn move_points(&mut self, key: &str, param: &str, changes: &[(LanePoint, LanePoint)]) -> Res<Vec<i64>> {
-        let t = self.synth;
+        let t = self.lane_owner();
         let ats: Vec<i64> = changes.iter().map(|(o, _)| o.at).collect();
         self.delete_points_of(key, t, param, &ats)?;
         let mut out = Vec::with_capacity(changes.len());
@@ -1326,14 +1345,14 @@ impl Studio {
     /// Adds (or replaces) the point at `ticks`; returns its position in samples.
     pub fn add_point(&mut self, key: &str, param: &str, ticks: i64, value: f32) -> Res<i64> {
         let at = self.samples_at(ticks);
-        self.write_point_of(key, self.synth, param, at, value, None)?;
+        self.write_point_of(key, self.lane_owner(), param, at, value, None)?;
         Ok(at)
     }
 
     /// Writes a point at `at` samples (a knob turned on an automated parameter). With `from` (the
     /// previous point of the same pass, while playing), the points between are replaced.
     pub fn write_point(&mut self, key: &str, param: &str, at: i64, value: f32, from: Option<i64>) -> Res<f32> {
-        self.write_point_of(key, self.synth, param, at, value, from)
+        self.write_point_of(key, self.lane_owner(), param, at, value, from)
     }
 
     pub(crate) fn write_point_of(&mut self, key: &str, t: TrackId, param: &str, at: i64, value: f32, from: Option<i64>) -> Res<f32> {
@@ -1346,7 +1365,7 @@ impl Studio {
     }
 
     pub fn delete_points(&mut self, key: &str, param: &str, ats: &[i64]) -> Res<()> {
-        self.delete_points_of(key, self.synth, param, ats)
+        self.delete_points_of(key, self.lane_owner(), param, ats)
     }
 
     fn delete_points_of(&mut self, key: &str, t: TrackId, param: &str, ats: &[i64]) -> Res<()> {
@@ -1356,9 +1375,9 @@ impl Studio {
         Ok(())
     }
 
-    /// Removes every point of the synth's lane on `param`.
+    /// Removes every point of the lane owner's lane on `param`.
     pub fn clear_lane(&mut self, key: &str, param: &str) -> Res<()> {
-        self.clear_lane_of(key, self.synth, param)
+        self.clear_lane_of(key, self.lane_owner(), param)
     }
 
     fn clear_lane_of(&mut self, key: &str, t: TrackId, param: &str) -> Res<()> {
@@ -1493,6 +1512,7 @@ impl Studio {
             Some(session) => {
                 let mut e = Engine::new(session);
                 e.stretches = self.engine.stretches.clone();
+                e.variance = self.engine.variance.clone();
                 run(&mut e, "file.bounce_mix", &p)?
             }
         };
@@ -1526,6 +1546,7 @@ impl Studio {
             Some(session) => {
                 let mut e = Engine::new(session);
                 e.stretches = self.engine.stretches.clone();
+                e.variance = self.engine.variance.clone();
                 soundcraft_engine::cmd::bounce_job(&e, &p)
             }
         };
@@ -1548,9 +1569,21 @@ fn multiset_minus(a: &[NoteKey], b: &[NoteKey]) -> Vec<NoteKey> {
         .collect()
 }
 
-/// The automation commands' name for the lane on instrument parameter `param`.
+/// How the lane names a drum track's variance parameters: `variance:intensity`,
+/// `variance:predict` (the automation commands' name too).
+pub const VARIANCE_LANE: &str = "variance:";
+
+/// The automation commands' name for the lane on parameter `param` (see [`Studio::lane_points`]).
 fn lane_id(param: &str) -> String {
-    format!("instrument:{param}")
+    if param.starts_with(VARIANCE_LANE) { param.to_string() } else { format!("instrument:{param}") }
+}
+
+/// The session's lane parameter for `param` (see [`Studio::lane_points`]).
+fn auto_param(param: &str) -> soundcraft_engine::model::AutoParam {
+    match param.strip_prefix(VARIANCE_LANE) {
+        Some(p) => soundcraft_mix::variance_param(p),
+        None => soundcraft_mix::instrument_param(param),
+    }
 }
 
 fn log_note(e: &str) {
