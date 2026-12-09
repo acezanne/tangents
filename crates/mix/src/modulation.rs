@@ -1,0 +1,503 @@
+//! The global modulation matrix's realtime side (tangents fork; not upstream).
+//!
+//! The host builds a [`Modulation`] table from its matrix and hands it over whole (like the
+//! other tangents tables): an immutable list of connections, each a source signal sampled over
+//! one cycle, a speed ratio, an inversion depth and one or more [`ModTarget`]s. The audio thread
+//! never edits a table; a change is a new one, swapped in at the next block.
+//!
+//! **Time.** A signal's cycle is the arrangement (`start` + `len` ticks): at ratio 1 it plays once
+//! per pass of the arrangement loop, at ratio 2 twice, at ratio 1/3 over three passes. Passes
+//! are counted on the free clock (where playback started plus what has played since, straight
+//! through loop wraps; see `free_run::pass_at`), so a slow curve goes on across wraps and an
+//! export with repeats (which runs the free clock) renders it the same. With no free clock
+//! (stopped, a plain bounce) it is the first pass.
+//!
+//! **Values.** In this order: the source (its tangent already applied by the host), the speed
+//! (where in the signal the clock is), the depth and the gain with hard clipping:
+//! `out = clamp(0.5 + gain · depth · (signal - 0.5), 0, 1)` (depth 1 as drawn, -1 upside down;
+//! gain past 1 squares a curve off at the rails). Each of a connection's targets then maps `out`
+//! into its own window of the parameter's travel: `v = min + out · (max - min)` (min above max
+//! maps upside down). On a parameter, the first connection sets it and each further one adds
+//! how far it is from the middle of its own window: `clamp(v₁ + Σᵢ₌₂ (vᵢ - midᵢ), 0, 1)` (with
+//! full windows: `0.5 + Σ (out - 0.5)`). That travel is mapped into the parameter's units by
+//! its [`ModRange`].
+//!
+//! **Grid.** While a table has connections the engine renders in pieces on a fixed grid of
+//! [`MOD_STEP`] samples of the free clock (see `MixEngine::render`) and evaluates the table at
+//! each piece, so playback (callback-sized blocks) and a bounce (1024-frame blocks) set every
+//! parameter at the same samples and render the same. Faders ramp across a piece; everything
+//! else steps once per piece (2.7 ms at 48 kHz) between values read off a linearly
+//! interpolated signal.
+//!
+//! **Precedence.** A modulated parameter follows the matrix: its stored value (the knob) and an
+//! automation lane on it are ignored while it is connected, and come back when the last
+//! connection goes.
+
+use super::{Samples, Session};
+use soundcraft_model::TrackId;
+use std::sync::Arc;
+
+/// The grid (free-clock samples) the matrix is evaluated on.
+pub const MOD_STEP: Samples = 128;
+/// Connections in a matrix, and targets per connection.
+pub const MAX_CONNECTIONS: usize = 64;
+pub const MAX_TARGETS: usize = 8;
+
+/// What a target modulates on its track. Ordered so a track's targets sit together and a
+/// plugin slot's parameters together, by name (the order of an insert's parameter map).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ModParam {
+    /// The fader (dB).
+    Volume,
+    /// The pan (-1 left … 1 right).
+    Pan,
+    /// Send `i`'s level (dB).
+    Send(u8),
+    /// A parameter of insert slot `slot` (`INSTRUMENT_SLOT`: the instrument).
+    Plugin { slot: usize, param: String },
+    /// The velocity of the hits on a pitch (a drum row), scaled at the strike: 1 as written,
+    /// 0 the softest.
+    Velocity(u8),
+    /// A drum track's variance: 0 intensity, 1 predictability.
+    Variance(u8),
+}
+
+/// How a target's normalised 0..1 maps to its units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ModRange {
+    Linear {
+        min: f32,
+        max: f32,
+    },
+    /// Geometric from `min` to `max` (both above 0).
+    Log {
+        min: f32,
+        max: f32,
+    },
+    /// Whole numbers from `min` to `max` (choices, toggles, steps).
+    Steps {
+        min: f32,
+        max: f32,
+    },
+    /// A fader's travel: `low` dB just above 0, linear in dB to `high` at 1, off at 0.
+    Fader {
+        low: f32,
+        high: f32,
+    },
+}
+
+impl ModRange {
+    pub fn value(&self, n: f32) -> f32 {
+        let n = if n.is_nan() { 0.0 } else { n.clamp(0.0, 1.0) };
+        match *self {
+            ModRange::Linear { min, max } => min + (max - min) * n,
+            ModRange::Log { min, max } if min > 0.0 && max > 0.0 => min * (max / min).powf(n),
+            ModRange::Log { min, max } => min + (max - min) * n,
+            ModRange::Steps { min, max } => (min + (max - min) * n).round().clamp(min.min(max), max.max(min)),
+            ModRange::Fader { low, high } => {
+                if n <= 0.0 {
+                    soundcraft_dsp::MIN_DB
+                } else {
+                    low + (high - low) * n
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModTarget {
+    pub track: TrackId,
+    pub param: ModParam,
+    pub range: ModRange,
+}
+
+/// One connection as the host gives it.
+#[derive(Clone, Debug)]
+pub struct ModConnection {
+    /// The source over one cycle, 0..1, evenly spaced (the transformer's tangent already applied).
+    pub signal: Arc<[f32]>,
+    /// Cycles per arrangement pass (2: twice as fast; 0.5: over two passes).
+    pub ratio: f64,
+    /// -1 (upside down) … 1 (as drawn).
+    pub depth: f32,
+    /// Applied with the depth, then clipped to 0…1 (1: as is).
+    pub gain: f32,
+    pub targets: Vec<ModLink>,
+}
+
+/// A connection's target and its window of the target's travel (0…1; `min` above `max` maps
+/// upside down).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModLink {
+    pub target: ModTarget,
+    pub min: f32,
+    pub max: f32,
+}
+
+impl ModLink {
+    /// The whole travel.
+    pub fn full(target: ModTarget) -> ModLink {
+        ModLink { target, min: 0.0, max: 1.0 }
+    }
+}
+
+struct Conn {
+    signal: Arc<[f32]>,
+    ratio: f64,
+    depth: f32,
+    gain: f32,
+    /// Target index, window.
+    targets: Vec<(usize, f32, f32)>,
+}
+
+fn unit(x: f32, default: f32) -> f32 {
+    if x.is_finite() { x.clamp(0.0, 1.0) } else { default }
+}
+
+/// The matrix the audio thread plays (see the module notes).
+#[derive(Default)]
+pub struct Modulation {
+    start: i64,
+    len: i64,
+    conns: Vec<Conn>,
+    /// Every target once, sorted by (track, param).
+    targets: Vec<ModTarget>,
+}
+
+impl std::fmt::Debug for Modulation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Modulation").field("connections", &self.conns.len()).field("targets", &self.targets).finish()
+    }
+}
+
+/// A stereo track's two panners for its one pan `p` (-1 … 1): centred they are hard left and
+/// right; panned right, the left channel moves across (at 1 both are right), and the other way.
+pub fn pans_for(p: f32) -> [f32; 2] {
+    let p = if p.is_nan() { 0.0 } else { p.clamp(-1.0, 1.0) };
+    if p >= 0.0 { [(-1.0 + 2.0 * p).min(1.0), 1.0] } else { [-1.0, (1.0 + 2.0 * p).max(-1.0)] }
+}
+
+/// The depth and gain on one signal value, clipped: `clamp(0.5 + gain · depth · (v - 0.5), 0, 1)`.
+pub fn shape(v: f32, depth: f32, gain: f32) -> f32 {
+    (0.5 + gain * depth * (v - 0.5)).clamp(0.0, 1.0)
+}
+
+/// A signal's value at `phase` (0..1, wrapping): point `k` sits at `k / n`, values between
+/// points are linear, and the last point holds to the cycle's end (a curve ending high and
+/// starting low jumps at the wrap rather than gliding down early).
+pub fn sample_signal(sig: &[f32], phase: f64) -> f32 {
+    let n = sig.len();
+    if n == 0 {
+        return 0.5;
+    }
+    let x = phase.rem_euclid(1.0) * n as f64;
+    let i = (x.floor() as usize).min(n - 1);
+    let u = (x - i as f64) as f32;
+    let a = sig[i];
+    let b = sig[(i + 1).min(n - 1)];
+    a + (b - a) * u
+}
+
+impl Modulation {
+    /// The table for `connections` (at most [`MAX_CONNECTIONS`], [`MAX_TARGETS`] each; more are
+    /// left out) over an arrangement of `len` ticks from `start`.
+    pub fn new(start: i64, len: i64, connections: Vec<ModConnection>) -> Modulation {
+        let connections: Vec<ModConnection> = connections.into_iter().take(MAX_CONNECTIONS).filter(|c| !c.signal.is_empty()).collect();
+        let mut targets: Vec<ModTarget> = connections.iter().flat_map(|c| c.targets.iter().take(MAX_TARGETS).map(|l| l.target.clone())).collect();
+        targets.sort_by(|a, b| (a.track, &a.param).cmp(&(b.track, &b.param)));
+        targets.dedup_by(|a, b| a.track == b.track && a.param == b.param);
+        let index = |t: &ModTarget| targets.binary_search_by(|x| (x.track, &x.param).cmp(&(t.track, &t.param))).ok();
+        let conns = connections
+            .into_iter()
+            .map(|c| Conn {
+                targets: c.targets.iter().take(MAX_TARGETS).filter_map(|l| Some((index(&l.target)?, unit(l.min, 0.0), unit(l.max, 1.0)))).collect(),
+                signal: c.signal,
+                ratio: if c.ratio.is_finite() && c.ratio > 0.0 { c.ratio } else { 1.0 },
+                depth: if c.depth.is_finite() { c.depth.clamp(-1.0, 1.0) } else { 1.0 },
+                gain: if c.gain.is_finite() { c.gain.clamp(0.0, 64.0) } else { 1.0 },
+            })
+            .collect();
+        Modulation { start, len: len.max(1), conns, targets }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.conns.is_empty() || self.targets.is_empty()
+    }
+
+    pub fn targets(&self) -> &[ModTarget] {
+        &self.targets
+    }
+
+    /// Arrangement passes (as a real number) from the arrangement's start to timeline `pos`, with
+    /// the free clock at `clock` (None: the first pass).
+    pub fn passes_at(&self, s: &Session, pos: Samples, clock: Option<Samples>) -> f64 {
+        let sr = s.sample_rate;
+        let a = s.tempo.tick_to_samples(self.start, sr);
+        let b = s.tempo.tick_to_samples(self.start.saturating_add(self.len), sr);
+        let pass = clock.map_or(0, |c| super::pass_at(c, pos, b.saturating_sub(a)));
+        let ticks = s.tempo.samples_to_ticks_f(pos, sr);
+        let ticks = if ticks.is_finite() { ticks } else { 0.0 };
+        pass as f64 + (ticks - self.start as f64) / self.len as f64
+    }
+
+    /// Connection `i`'s output (0..1) after `passes` arrangement passes.
+    pub fn output(&self, i: usize, passes: f64) -> Option<f32> {
+        let c = self.conns.get(i)?;
+        let v = sample_signal(&c.signal, passes * c.ratio);
+        Some(shape(v, c.depth, c.gain))
+    }
+
+    /// Each target's value (in its units) at `passes`, into `out` (resized to the targets; keep
+    /// its capacity at [`MAX_CONNECTIONS`] × [`MAX_TARGETS`] and this never allocates).
+    pub fn evaluate(&self, passes: f64, out: &mut Vec<f32>) {
+        out.clear();
+        // NaN: no connection has set the target yet.
+        out.resize(self.targets.len(), f32::NAN);
+        for (i, c) in self.conns.iter().enumerate() {
+            let Some(o) = self.output(i, passes) else { continue };
+            for &(t, lo, hi) in &c.targets {
+                if let Some(v) = out.get_mut(t) {
+                    let x = lo + o * (hi - lo);
+                    *v = if v.is_nan() { x } else { *v + x - (lo + hi) / 2.0 };
+                }
+            }
+        }
+        for (v, t) in out.iter_mut().zip(&self.targets) {
+            *v = t.range.value(if v.is_nan() { 0.5 } else { v.clamp(0.0, 1.0) });
+        }
+    }
+}
+
+/// The evaluated table for one piece of a block, as the strips read it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Mods<'a> {
+    targets: &'a [ModTarget],
+    /// Values at the first and the last sample of the grid cell the piece is in.
+    at: &'a [f32],
+    end: &'a [f32],
+    /// The cell's first sample (timeline).
+    cell: Samples,
+}
+
+fn kind(p: &ModParam) -> u8 {
+    match p {
+        ModParam::Volume => 0,
+        ModParam::Pan => 1,
+        ModParam::Send(_) => 2,
+        ModParam::Plugin { .. } => 3,
+        ModParam::Velocity(_) => 4,
+        ModParam::Variance(_) => 5,
+    }
+}
+
+impl<'a> Mods<'a> {
+    pub(crate) fn new(table: &'a Modulation, at: &'a [f32], end: &'a [f32], cell: Samples) -> Mods<'a> {
+        let n = table.targets.len().min(at.len()).min(end.len());
+        Mods { targets: &table.targets[..n], at: &at[..n], end: &end[..n], cell }
+    }
+
+    fn slice(&self, lo: usize, hi: usize) -> Mods<'a> {
+        Mods { targets: &self.targets[lo..hi], at: &self.at[lo..hi], end: &self.end[lo..hi], cell: self.cell }
+    }
+
+    /// Track `id`'s targets only.
+    pub(crate) fn track(&self, id: TrackId) -> Mods<'a> {
+        let lo = self.targets.partition_point(|t| t.track < id);
+        let hi = self.targets.partition_point(|t| t.track <= id);
+        self.slice(lo, hi)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.targets.is_empty()
+    }
+
+    fn find(&self, p: &ModParam) -> Option<usize> {
+        self.targets.iter().position(|t| &t.param == p)
+    }
+
+    /// The fader over the grid cell: its first sample, and the dB there and at its last.
+    pub(crate) fn volume(&self) -> Option<(Samples, f32, f32)> {
+        self.find(&ModParam::Volume).map(|i| (self.cell, self.at[i], self.end[i]))
+    }
+
+    pub(crate) fn value(&self, p: &ModParam) -> Option<f32> {
+        self.find(p).map(|i| self.at[i])
+    }
+
+    /// The modulated parameters of plugin slot `slot`, by name.
+    pub(crate) fn slot(&self, slot: usize) -> Mods<'a> {
+        let key = |t: &ModTarget| match &t.param {
+            ModParam::Plugin { slot: s, .. } => (3u8, *s),
+            p => (kind(p), 0),
+        };
+        let lo = self.targets.partition_point(|t| key(t) < (3, slot));
+        let hi = self.targets.partition_point(|t| key(t) <= (3, slot));
+        self.slice(lo, hi)
+    }
+
+    /// (parameter, value) of a slot's targets (see [`Mods::slot`]), in name order.
+    pub(crate) fn params(&self) -> impl Iterator<Item = (&'a str, f32)> + 'a {
+        let at = self.at;
+        self.targets.iter().enumerate().filter_map(move |(i, t)| match &t.param {
+            ModParam::Plugin { param, .. } => Some((param.as_str(), at[i])),
+            _ => None,
+        })
+    }
+
+    /// The velocity factor of hits on `pitch` (1: as written).
+    pub(crate) fn velocity(&self, pitch: u8, v: u8) -> u8 {
+        match self.value(&ModParam::Velocity(pitch)) {
+            Some(f) => ((f32::from(v) * f.clamp(0.0, 1.0)).round() as i32).clamp(1, 127) as u8,
+            None => v,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conn(signal: &[f32], ratio: f64, depth: f32, targets: &[ModTarget]) -> ModConnection {
+        ModConnection { signal: signal.into(), ratio, depth, gain: 1.0, targets: targets.iter().cloned().map(ModLink::full).collect() }
+    }
+
+    #[test]
+    fn gain_clips_and_windows_map_and_the_first_sets() {
+        assert_eq!(shape(0.6, 1.0, 1.0), 0.6);
+        assert!((shape(0.6, 1.0, 3.0) - 0.8).abs() < 1e-6, "gain spreads it");
+        assert_eq!(shape(0.9, 1.0, 8.0), 1.0, "clipped at the top rail");
+        assert_eq!(shape(0.9, -1.0, 8.0), 0.0, "upside down: the bottom rail");
+        assert_eq!(shape(0.9, 1.0, 0.0), 0.5, "no gain: the middle");
+        let a = target(1, ModParam::Volume);
+        let link = |min, max| ModLink { target: a.clone(), min, max };
+        let one =
+            |sig: f32, gain: f32, l: ModLink| ModConnection { signal: Arc::from([sig].as_slice()), ratio: 1.0, depth: 1.0, gain, targets: vec![l] };
+        let mut out = Vec::new();
+        // A window: 0.25 … 0.75 of the travel.
+        Modulation::new(0, 960, vec![one(0.5, 1.0, link(0.25, 0.75))]).evaluate(0.0, &mut out);
+        assert!((out[0] - 0.5).abs() < 1e-6);
+        Modulation::new(0, 960, vec![one(1.0, 1.0, link(0.25, 0.75))]).evaluate(0.0, &mut out);
+        assert!((out[0] - 0.75).abs() < 1e-6, "the top of the window");
+        // Upside down window.
+        Modulation::new(0, 960, vec![one(1.0, 1.0, link(0.75, 0.25))]).evaluate(0.0, &mut out);
+        assert!((out[0] - 0.25).abs() < 1e-6);
+        // Gain then window: clipped at the window's edge.
+        Modulation::new(0, 960, vec![one(0.9, 8.0, link(0.2, 0.4))]).evaluate(0.0, &mut out);
+        assert!((out[0] - 0.4).abs() < 1e-6);
+        // The first sets (0.2 … 0.4 at its top: 0.4); the second adds its distance from its
+        // window's middle (0.6 … 1.0 at 0.25: 0.7, 0.1 below its middle 0.8).
+        Modulation::new(0, 960, vec![one(1.0, 1.0, link(0.2, 0.4)), one(0.25, 1.0, link(0.6, 1.0))]).evaluate(0.0, &mut out);
+        assert!((out[0] - 0.3).abs() < 1e-6, "{out:?}");
+        // An empty signal's connection adds no target.
+        let none = ModConnection {
+            signal: Arc::from(Vec::<f32>::new()),
+            ratio: 1.0,
+            depth: 1.0,
+            gain: 1.0,
+            targets: vec![ModLink::full(target(2, ModParam::Pan))],
+        };
+        assert!(Modulation::new(0, 960, vec![none]).targets().is_empty());
+    }
+
+    fn target(track: u64, param: ModParam) -> ModTarget {
+        ModTarget { track: TrackId(track), param, range: ModRange::Linear { min: 0.0, max: 1.0 } }
+    }
+
+    #[test]
+    fn signals_interpolate_and_wrap() {
+        let s = [0.0, 1.0];
+        assert_eq!(sample_signal(&s, 0.0), 0.0);
+        assert_eq!(sample_signal(&s, 0.25), 0.5);
+        assert_eq!(sample_signal(&s, 0.5), 1.0);
+        assert_eq!(sample_signal(&s, 0.75), 1.0, "the last point holds to the wrap");
+        assert_eq!(sample_signal(&s, 1.25), 0.5);
+        assert_eq!(sample_signal(&s, -0.75), 0.5);
+        assert_eq!(sample_signal(&[], 0.3), 0.5);
+    }
+
+    #[test]
+    fn depth_inverts_and_targets_sum_and_clamp() {
+        let a = target(1, ModParam::Volume);
+        let b = target(1, ModParam::Pan);
+        let high = [0.9f32; 4];
+        let m = Modulation::new(0, 960, vec![conn(&high, 1.0, 1.0, std::slice::from_ref(&a))]);
+        let mut out = Vec::new();
+        m.evaluate(0.0, &mut out);
+        assert!((out[0] - 0.9).abs() < 1e-6, "one connection is the signal itself");
+        let m = Modulation::new(0, 960, vec![conn(&high, 1.0, -1.0, std::slice::from_ref(&a))]);
+        m.evaluate(0.0, &mut out);
+        assert!((out[0] - 0.1).abs() < 1e-6, "upside down");
+        let m = Modulation::new(0, 960, vec![conn(&high, 1.0, 0.0, std::slice::from_ref(&a))]);
+        m.evaluate(0.0, &mut out);
+        assert!((out[0] - 0.5).abs() < 1e-6, "depth 0 is the middle");
+        // Two connections on one target add their deviations (0.4 + 0.4 past the middle: clamped),
+        // one of them also on another target.
+        let m = Modulation::new(0, 960, vec![conn(&high, 1.0, 1.0, &[a.clone(), b.clone()]), conn(&high, 1.0, 1.0, std::slice::from_ref(&a))]);
+        assert_eq!(m.targets().len(), 2);
+        m.evaluate(0.0, &mut out);
+        assert_eq!(out[0], 1.0);
+        assert!((out[1] - 0.9).abs() < 1e-6);
+        let low = [0.3f32; 4];
+        let m = Modulation::new(0, 960, vec![conn(&high, 1.0, 1.0, std::slice::from_ref(&a)), conn(&low, 1.0, 1.0, std::slice::from_ref(&a))]);
+        m.evaluate(0.0, &mut out);
+        assert!((out[0] - 0.7).abs() < 1e-6, "0.5 + 0.4 - 0.2");
+    }
+
+    #[test]
+    fn ratios_speed_up_and_slow_down() {
+        // A ramp over the cycle.
+        let ramp: Vec<f32> = (0..1000).map(|i| i as f32 / 1000.0).collect();
+        let a = target(1, ModParam::Volume);
+        let out_at = |ratio: f64, passes: f64| {
+            let m = Modulation::new(0, 960, vec![conn(&ramp, ratio, 1.0, std::slice::from_ref(&a))]);
+            m.output(0, passes).unwrap()
+        };
+        assert!((out_at(1.0, 0.5) - 0.5).abs() < 1e-3);
+        assert!((out_at(1.0, 1.5) - 0.5).abs() < 1e-3, "again every pass");
+        assert!((out_at(2.0, 0.25) - 0.5).abs() < 1e-3, "twice per pass");
+        assert!((out_at(0.5, 0.5) - 0.25).abs() < 1e-3, "over two passes");
+        assert!((out_at(0.5, 1.5) - 0.75).abs() < 1e-3, "the second pass goes on");
+        assert!((out_at(1.0 / 3.0, 2.4) - 0.8).abs() < 1e-3);
+    }
+
+    #[test]
+    fn ranges_map_into_units() {
+        assert_eq!(ModRange::Linear { min: -1.0, max: 1.0 }.value(0.75), 0.5);
+        assert!((ModRange::Log { min: 20.0, max: 20_000.0 }.value(0.5) - 632.455_5).abs() < 0.01);
+        assert_eq!(ModRange::Steps { min: 0.0, max: 4.0 }.value(0.4), 2.0);
+        let f = ModRange::Fader { low: -60.0, high: 12.0 };
+        assert_eq!(f.value(1.0), 12.0);
+        assert_eq!(f.value(0.5), -24.0);
+        assert_eq!(f.value(0.0), soundcraft_dsp::MIN_DB);
+        assert_eq!(ModRange::Linear { min: 0.0, max: 1.0 }.value(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn strips_find_their_targets() {
+        let p = |slot, param: &str| ModParam::Plugin { slot, param: param.into() };
+        let targets = [
+            target(2, p(0, "mix")),
+            target(1, ModParam::Volume),
+            target(2, p(crate::INSTRUMENT_SLOT, "cutoff")),
+            target(2, p(0, "decay")),
+            target(2, ModParam::Velocity(42)),
+            target(2, p(1, "x")),
+        ];
+        let sig = [0.75f32];
+        let m = Modulation::new(0, 960, targets.iter().map(|t| conn(&sig, 1.0, 1.0, std::slice::from_ref(t))).collect());
+        let mut v = Vec::new();
+        m.evaluate(0.0, &mut v);
+        let mods = Mods::new(&m, &v, &v, 0);
+        assert!(mods.track(TrackId(1)).volume().is_some());
+        assert!(mods.track(TrackId(2)).volume().is_none());
+        assert!(mods.track(TrackId(3)).is_empty());
+        let names: Vec<&str> = mods.track(TrackId(2)).slot(0).params().map(|(n, _)| n).collect();
+        assert_eq!(names, ["decay", "mix"]);
+        let names: Vec<&str> = mods.track(TrackId(2)).slot(crate::INSTRUMENT_SLOT).params().map(|(n, _)| n).collect();
+        assert_eq!(names, ["cutoff"]);
+        assert_eq!(mods.track(TrackId(2)).velocity(42, 100), 75);
+        assert_eq!(mods.track(TrackId(2)).velocity(43, 100), 100);
+    }
+}

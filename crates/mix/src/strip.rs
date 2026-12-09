@@ -35,6 +35,9 @@ pub(crate) struct PluginSlot {
     /// Instrument lanes on parameters missing from the stored map: (lane index, value bits) last
     /// sent (tangents fork, see `instrument_automation`).
     pub(crate) unmapped: Vec<(usize, u32)>,
+    /// Modulated parameters missing from the stored map: the values last sent, in the order the
+    /// slot's targets come (tangents fork, see `modulation`).
+    pub(crate) modded: Vec<f32>,
     pub(crate) failed: bool,
     /// A failed plugin is retried once on the next reset; a second failure keeps it out for the
     /// rest of the session, so a plugin that always fails stops oscillating the track's latency
@@ -45,7 +48,7 @@ pub(crate) struct PluginSlot {
 #[cfg(test)]
 impl PluginSlot {
     pub(crate) fn test_instance(id: String, ch: usize, plugin: Box<dyn Plugin>) -> Self {
-        Self { id, ch, plugin, applied: Vec::new(), lanes: Vec::new(), unmapped: Vec::new(), failed: false, retried: false }
+        Self { id, ch, plugin, applied: Vec::new(), lanes: Vec::new(), unmapped: Vec::new(), modded: Vec::new(), failed: false, retried: false }
     }
 }
 
@@ -259,6 +262,7 @@ impl SlotCtx<'_> {
             applied: Vec::new(),
             lanes: Vec::new(),
             unmapped: Vec::new(),
+            modded: Vec::new(),
             failed: false,
             retried: false,
         })
@@ -304,6 +308,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) clips_until: Option<Samples>,
     /// Drum tracks playing a variation (tangents fork, see `variance`).
     pub(crate) variance: Option<&'a super::Variance>,
+    /// The modulation matrix as evaluated for this piece (tangents fork, see `modulation`).
+    pub(crate) mods: super::Mods<'a>,
 }
 
 /// How a block's drum variation plays (tangents fork, see `variance`): the muted pitches,
@@ -481,7 +487,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         // instance and the rendered audio matches the plugin's defaults — e.g. a saved
         // `level = -12 dB` sounds the same as `level = -6 dB`.
         if let Some(ins) = &t.instrument {
-            apply_params(inst, ins, t, INSTRUMENT_SLOT, pos);
+            apply_params(inst, ins, t, INSTRUMENT_SLOT, pos, live.mods.track(t.id).slot(INSTRUMENT_SLOT));
         }
         inst.plugin.set_transport(transport);
         // Every event the instrument gets in this block, also to the track's MIDI out when it
@@ -565,6 +571,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                     &mut strip.live,
                     (chase, muted, swing, pitch, from),
                     passes,
+                    live.mods.track(t.id),
                 );
             }
             if let Some(m) = live.pitch_maps {
@@ -627,7 +634,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
 }
 
 /// Run the active inserts in order; records their latency and the first gain reduction.
-fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, input_age: SignalAge) {
+fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, input_age: SignalAge, mods: super::Mods<'_>) {
     let Block { pos, frames, .. } = blk;
     let mut gr = 0.0f32;
     let mut brick = None;
@@ -640,7 +647,7 @@ fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, 
         if !ins.active || ins.bypass || slot.failed {
             continue;
         }
-        apply_params(slot, ins, t, i, pos);
+        apply_params(slot, ins, t, i, pos, mods.slot(i));
         slot.plugin.set_transport(transport);
         slot.plugin.process(&mut strip.buf, frames);
         if contain_failure(slot, &mut strip.buf, frames) {
@@ -669,7 +676,7 @@ fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, 
 }
 
 /// Fader gain (volume, trim and VCA automation), read at every sample of the block.
-fn apply_fader(s: &Session, t: &Track, strip: &mut Strip, blk: Block) {
+fn apply_fader(s: &Session, t: &Track, strip: &mut Strip, blk: Block, mods: super::Mods<'_>) {
     let Block { pos, frames, .. } = blk;
     // Trim automation (an offset on top of the volume curve).
     let trim = t
@@ -683,12 +690,13 @@ fn apply_fader(s: &Session, t: &Track, strip: &mut Strip, blk: Block) {
     if let Some(vid) = t.mixer.vca
         && let Some(vca) = s.tracks.iter().find(|x| x.id.0 == vid && x.kind == TrackKind::Vca)
     {
-        vca_level = volume_level(vca);
+        vca_level = volume_level(vca, mods.track(vca.id));
         if vca.mixer.mute {
             strip.muted = true;
         }
     }
-    let levels = if strip.muted { [Level::Fixed(-144.0), Level::Fixed(0.0), Level::Fixed(0.0)] } else { [volume_level(t), trim, vca_level] };
+    let levels =
+        if strip.muted { [Level::Fixed(-144.0), Level::Fixed(0.0), Level::Fixed(0.0)] } else { [volume_level(t, mods.track(t.id)), trim, vca_level] };
     apply_gain(&levels, pos, frames, 12.0, &mut strip.buf);
 }
 
@@ -739,7 +747,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
             c.iter_mut().take(frames).for_each(|x| *x *= trim);
         }
     }
-    run_inserts(t, strip, blk, &transport, input_age);
+    run_inserts(t, strip, blk, &transport, input_age, live.mods.track(t.id));
     let soloed_out = solo_muted(s, t, any_solo);
     strip.muted = t.mixer.mute || soloed_out;
     if t.mixer.sends.iter().flatten().any(|x| x.pre_fader) {
@@ -749,7 +757,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
             d.extend_from_slice(src.get(..frames).unwrap_or(&[]));
         }
     }
-    apply_fader(s, t, strip, blk);
+    apply_fader(s, t, strip, blk, live.mods);
     gate_mute_automation(t, strip, blk);
 }
 
@@ -781,20 +789,24 @@ pub(crate) fn strip_format(t: &Track, n: usize) -> ChannelFormat {
 }
 
 /// Record insert latency without processing audio, so this block can compensate for it.
-pub(crate) fn note_insert_latency(t: &Track, strip: &mut Strip, pos: Samples) {
+pub(crate) fn note_insert_latency(t: &Track, strip: &mut Strip, pos: Samples, mods: super::Mods<'_>) {
     let mut latency = 0usize;
     for (i, ins) in t.mixer.inserts.iter().enumerate() {
         let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i)) else { continue };
         if !ins.active || ins.bypass || slot.failed {
             continue;
         }
-        apply_params(slot, ins, t, i, pos);
+        apply_params(slot, ins, t, i, pos, mods.slot(i));
         latency = latency.saturating_add(slot.plugin.latency());
     }
     strip.latency = latency.min(MAX_LATENCY);
 }
 
-pub(crate) fn apply_params(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, t: &Track, i: usize, pos: Samples) {
+///
+/// `mods` (tangents fork): the slot's parameters the modulation matrix sets for this piece (see
+/// `modulation`), by name. They win over the stored value and any lane; one missing from the
+/// stored map is sent all the same, when it changed.
+pub(crate) fn apply_params(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, t: &Track, i: usize, pos: Samples, mods: super::Mods<'_>) {
     // Automation lanes address insert slots. The instrument (`INSTRUMENT_SLOT`) reads the lanes
     // of the reserved slot `INSTRUMENT_LANE_SLOT` (tangents fork; upstream gives it none), and
     // must not pick up slot A's lanes.
@@ -802,7 +814,12 @@ pub(crate) fn apply_params(slot: &mut PluginSlot, ins: &soundcraft_model::Insert
         INSTRUMENT_LANE_SLOT
     } else {
         let Ok(s) = u8::try_from(i) else {
-            return apply_values(slot, ins, |_, v| v);
+            let mut m = mods.params().peekable();
+            apply_values(slot, ins, |k, v| {
+                while m.next_if(|(n, _)| *n < k).is_some() {}
+                m.peek().filter(|(n, _)| *n == k).map_or(v, |(_, x)| *x)
+            });
+            return apply_modded(slot, ins, mods);
         };
         s
     };
@@ -826,7 +843,12 @@ pub(crate) fn apply_params(slot: &mut PluginSlot, ins: &soundcraft_model::Insert
         order.dedup_by(|later, kept| name(*later) == name(*kept));
     }
     let mut next = order.iter().copied().peekable();
+    let mut m = mods.params().peekable();
     apply_values(slot, ins, |k, val| {
+        while m.next_if(|(n, _)| *n < k).is_some() {}
+        if let Some((_, x)) = m.peek().filter(|(n, _)| *n == k) {
+            return *x;
+        }
         while next.next_if(|&j| name(j) < k).is_some() {}
         if let Some(l) = next.peek().filter(|&&j| name(j) == k).and_then(|&j| lanes.get(j))
             && !l.points.is_empty()
@@ -839,6 +861,27 @@ pub(crate) fn apply_params(slot: &mut PluginSlot, ins: &soundcraft_model::Insert
         apply_unmapped(slot, ins, lanes, &order, pos);
     }
     slot.lanes = order;
+    apply_modded(slot, ins, mods);
+}
+
+/// Sends the modulated parameters missing from the stored map (a hosted plugin keeps its values
+/// in its own state) when they changed since last time (tangents fork).
+fn apply_modded(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, mods: super::Mods<'_>) {
+    let mut j = 0usize;
+    for (k, v) in mods.params() {
+        if ins.params.contains_key(k) {
+            continue;
+        }
+        if slot.modded.len() <= j {
+            slot.modded.push(f32::NAN);
+        }
+        if slot.modded[j].to_bits() != v.to_bits() {
+            slot.plugin.set_param(k, v);
+            slot.modded[j] = v;
+        }
+        j += 1;
+    }
+    slot.modded.truncate(j);
 }
 
 /// Sends each stored param (as mapped by `value`) to the plugin when it changed since last time.
@@ -900,6 +943,7 @@ mod apply_params_tests {
                 applied: Vec::new(),
                 lanes: Vec::new(),
                 unmapped: Vec::new(),
+                modded: Vec::new(),
                 failed: false,
                 retried: false,
             },
@@ -933,12 +977,12 @@ mod apply_params_tests {
             ins.params.insert(k.into(), v);
         }
         let (mut slot, sets) = recorder();
-        apply_params(&mut slot, &ins, tr, 0, 0);
+        apply_params(&mut slot, &ins, tr, 0, 0, crate::Mods::default());
         let got = sets.lock().unwrap().clone();
         let want: Vec<(String, f32)> = [("a", 1.0), ("b", 9.0), ("c", 3.0), ("d", 4.0)].iter().map(|(k, v)| (k.to_string(), *v)).collect();
         assert_eq!(got, want);
         // Unchanged values are not sent again.
-        apply_params(&mut slot, &ins, tr, 0, 0);
+        apply_params(&mut slot, &ins, tr, 0, 0, crate::Mods::default());
         assert_eq!(sets.lock().unwrap().len(), 4);
     }
 
@@ -955,7 +999,7 @@ mod apply_params_tests {
         }
         let (mut slot, sets) = recorder();
         let start = std::time::Instant::now();
-        apply_params(&mut slot, &ins, tr, 0, 0);
+        apply_params(&mut slot, &ins, tr, 0, 0, crate::Mods::default());
         assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
         let got = sets.lock().unwrap();
         assert_eq!(got.len(), n);

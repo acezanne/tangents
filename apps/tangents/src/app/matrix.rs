@@ -1,0 +1,438 @@
+//! The global modulation matrix in the app: what it offers as targets, how its rows become the
+//! mix engine's table, and its edits (see `model::matrix` for what it holds and the signal
+//! maths, `soundcraft_mix::Modulation` for how the engine plays it).
+//!
+//! **Where it lives.** In the tangents file (`ProjectFile::matrix`), global to the project.
+//! Every edit is one undo step: the matrix rides on the canvas marks (`canvas::Snapshot`), as
+//! the shapes and the tracks' own settings do, so an undo or redo brings back the matrix of its
+//! step.
+//!
+//! **To the engine.** After every change of the document (and of the matrix) the rows are
+//! resolved against the session and sampled ([`Tangents::apply_matrix`]): each enabled row
+//! whose source is there and with at least one target there becomes a connection. The table
+//! goes to the player (swapped whole, kept like the stretches' tables) and to the engine, so a
+//! bounce or an export plays it as playback does. It is only rebuilt when what it holds
+//! changed.
+//!
+//! **Missing things.** A target whose track, send, effect (another plugin in its slot counts
+//! as gone) or parameter is not there, or a row whose curve or canvas shape is gone, says so
+//! ([`Tangents::target_status`], [`Tangents::source_status`]) and contributes nothing; an undo
+//! that brings the thing back brings the connection back. Removing an effect takes its targets
+//! (and its automation lanes) away in the same undo step. Duplicating a track does not
+//! duplicate the rows on it (stage one).
+//!
+//! **Lanes.** A parameter with matrix connections follows the matrix; its stored value and an
+//! automation lane on it are ignored while it is connected and come back when the last
+//! connection goes (the engine decides this per parameter, every grid cell).
+
+use super::Tangents;
+use crate::model::matrix::{self, Matrix, Row, Slot, Source, Target, What};
+use soundcraft_dsp::{ParamInfo, Taper, Unit};
+use soundcraft_engine::model::{Route, Track, TrackId, TrackKind};
+use soundcraft_mix::{INSTRUMENT_SLOT, ModConnection, ModLink, ModParam, ModRange, ModTarget, Modulation};
+use std::sync::Arc;
+
+/// The matrix's state in the app (the matrix itself is in the tangents file).
+#[derive(Default)]
+pub struct MatrixState {
+    /// What the last table was built from, to skip rebuilding an equal one.
+    built: Option<(i64, Vec<ModConnection>)>,
+    /// The table last handed over.
+    pub table: Option<Arc<Modulation>>,
+}
+
+/// What kind of thing a target is (the picker's type filter).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Mixer,
+    Instrument,
+    DrumRow,
+    Effect,
+    Plugin,
+    Variance,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Mixer => "mixer",
+            Kind::Instrument => "instrument",
+            Kind::DrumRow => "drum row",
+            Kind::Effect => "effect",
+            Kind::Plugin => "plugin",
+            Kind::Variance => "variance",
+        }
+    }
+}
+
+/// A target the matrix offers: its track's label, its thing ("mixer", "hh", the effect's name),
+/// the parameter's name, and the target.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    pub track: String,
+    pub thing: String,
+    pub param: String,
+    pub kind: Kind,
+    pub target: Target,
+}
+
+impl Offer {
+    /// "track · thing · parameter".
+    pub fn label(&self) -> String {
+        format!("{} · {} · {}", self.track, self.thing, self.param)
+    }
+
+    /// Whether every word of `query` is in the label (any case).
+    pub fn matches(&self, query: &str) -> bool {
+        let l = self.label().to_lowercase();
+        query.split_whitespace().all(|w| l.contains(&w.to_lowercase()))
+    }
+}
+
+/// How a parameter's control travel (0…1) maps to its value.
+pub fn range_of(p: &ParamInfo) -> ModRange {
+    match (p.unit, p.taper) {
+        (Unit::Choice | Unit::Toggle, _) => ModRange::Steps { min: p.min, max: p.max },
+        (_, Taper::Log) if p.min > 0.0 => ModRange::Log { min: p.min, max: p.max },
+        _ => ModRange::Linear { min: p.min, max: p.max },
+    }
+}
+
+/// The parameters plugin `id` offers: a built-in's (but the drum sampler's custom kit number),
+/// a hosted VST3's without its MIDI controller stand-ins. Empty for one that keeps them to itself.
+pub fn plugin_params(id: &str) -> Vec<&'static ParamInfo> {
+    super::lane::LaneParams::for_instrument(Some(id)).all()
+}
+
+fn find_param(id: &str, param: &str) -> Option<&'static ParamInfo> {
+    plugin_params(id).into_iter().find(|p| p.id == param)
+}
+
+/// Why a target or source does not play, in a few words.
+pub type Missing = &'static str;
+
+impl Tangents {
+    /// A track's label for the matrix: its name, as the mixer shows it.
+    fn track_label(&self, t: &Track) -> String {
+        match t.kind {
+            TrackKind::Master => "main".into(),
+            _ => t.name.to_lowercase(),
+        }
+    }
+
+    /// Every target the matrix offers, grouped by track (instruments, drum tracks, audio tracks,
+    /// the auxes, main), within a track: mixer, instrument, drum rows, effects, variance.
+    pub fn matrix_offers(&self) -> Vec<Offer> {
+        use crate::model::mix::Channel;
+        let mut chans: Vec<Channel> = (0..self.studio.instruments().len()).map(Channel::Inst).collect();
+        chans.extend(
+            self.studio.drum_tracks().iter().map(|d| if d.track == self.studio.base_drums { Channel::Drums } else { Channel::DrumTrack(d.track.0) }),
+        );
+        chans.extend(self.studio.audio_tracks().iter().map(|a| Channel::Audio(a.track.0)));
+        chans.extend([Channel::Aux(0), Channel::Aux(1), Channel::Main]);
+        let s = self.studio.engine.session();
+        let mut out = Vec::new();
+        for ch in chans {
+            let Some(t) = self.studio.channel_track(ch).and_then(|id| s.track(id)) else { continue };
+            self.offers_of(t, &mut out);
+        }
+        out
+    }
+
+    fn offers_of(&self, t: &Track, out: &mut Vec<Offer>) {
+        let name = self.track_label(t);
+        let id = t.id.0;
+        let mut push = |thing: &str, param: &str, kind: Kind, what: What| {
+            out.push(Offer { track: name.clone(), thing: thing.into(), param: param.into(), kind, target: Target { track: id, what } });
+        };
+        push("mixer", "volume", Kind::Mixer, What::Volume);
+        if t.kind != TrackKind::Master {
+            push("mixer", "pan", Kind::Mixer, What::Pan);
+        }
+        for n in 0..crate::mixer::AUX.len() {
+            if self.send_slot(t, n as u8).is_some() {
+                push("mixer", &format!("send {}", crate::mixer::AUX[n]), Kind::Mixer, What::Send { n: n as u8 });
+            }
+        }
+        if let Some(ins) = &t.instrument {
+            let drums = self.studio.is_drum_track(t.id);
+            let builtin = !ins.plugin.starts_with("vst3:");
+            let params = plugin_params(&ins.plugin);
+            let thing = if drums { "kit".to_string() } else { plugin_name(&ins.plugin) };
+            if drums {
+                let map = self.studio.drum_map_of(t.id);
+                for (r, row) in crate::model::drums::ROWS.iter().enumerate() {
+                    let prefix = format!("{row}_");
+                    for p in params.iter().filter(|p| p.id.starts_with(&prefix)) {
+                        let what = What::Param { slot: Slot::Instrument, param: p.id.to_string() };
+                        push(row, &p.name.to_lowercase().replace(&format!("{row} "), ""), Kind::DrumRow, what);
+                    }
+                    if let Some(&pitch) = map.notes.get(r) {
+                        push(row, "velocity", Kind::DrumRow, What::Velocity { pitch });
+                    }
+                }
+            }
+            let rowed = |p: &&&ParamInfo| drums && crate::model::drums::ROWS.iter().any(|row| p.id.starts_with(&format!("{row}_")));
+            for p in params.iter().filter(|p| !rowed(p)) {
+                let kind = if builtin { Kind::Instrument } else { Kind::Plugin };
+                push(&thing, &p.name.to_lowercase(), kind, What::Param { slot: Slot::Instrument, param: p.id.to_string() });
+            }
+            if drums {
+                push("variance", "intensity", Kind::Variance, What::Variance { which: 0 });
+                push("variance", "predictability", Kind::Variance, What::Variance { which: 1 });
+            }
+        }
+        for (slot, ins) in t.mixer.inserts.iter().enumerate() {
+            let (Some(ins), Ok(slot)) = (ins, u8::try_from(slot)) else { continue };
+            let kind = if ins.plugin.starts_with("vst3:") { Kind::Plugin } else { Kind::Effect };
+            let thing = plugin_name(&ins.plugin);
+            for p in plugin_params(&ins.plugin) {
+                let what = What::Param { slot: Slot::Insert { slot, plugin: ins.plugin.clone() }, param: p.id.to_string() };
+                push(&thing, &p.name.to_lowercase(), kind, what);
+            }
+        }
+    }
+
+    /// The send slot of `t` that feeds aux `n`, if it has one.
+    fn send_slot(&self, t: &Track, n: u8) -> Option<usize> {
+        let s = self.studio.engine.session();
+        let bus = crate::mixer::AUX.get(usize::from(n)).and_then(|name| s.bus_by_name(name)).map(|b| b.id)?;
+        let i = usize::from(n);
+        t.mixer.sends.get(i).and_then(Option::as_ref).filter(|x| x.target == Route::Bus(bus)).map(|_| i)
+    }
+
+    /// The engine's target for `target`, or why it is missing.
+    pub fn resolve_target(&self, target: &Target) -> Result<ModTarget, Missing> {
+        let s = self.studio.engine.session();
+        let t = s.track(TrackId(target.track)).ok_or("track gone")?;
+        let (param, range) = match &target.what {
+            What::Volume => (ModParam::Volume, ModRange::Fader { low: crate::model::mix::DB_LOW, high: crate::model::mix::DB_HIGH }),
+            What::Pan => (ModParam::Pan, ModRange::Linear { min: -1.0, max: 1.0 }),
+            What::Send { n } => {
+                let i = self.send_slot(t, *n).ok_or("send gone")?;
+                (
+                    ModParam::Send(u8::try_from(i).unwrap_or(u8::MAX)),
+                    ModRange::Fader { low: crate::model::mix::SEND_LOW, high: crate::model::mix::SEND_HIGH },
+                )
+            }
+            What::Param { slot: Slot::Instrument, param } => {
+                let ins = t.instrument.as_ref().ok_or("instrument gone")?;
+                let p = find_param(&ins.plugin, param).ok_or("parameter gone")?;
+                (ModParam::Plugin { slot: INSTRUMENT_SLOT, param: param.clone() }, range_of(p))
+            }
+            What::Param { slot: Slot::Insert { slot, plugin }, param } => {
+                let ins = t.mixer.inserts.get(usize::from(*slot)).and_then(Option::as_ref).filter(|i| &i.plugin == plugin).ok_or("effect gone")?;
+                let p = find_param(&ins.plugin, param).ok_or("parameter gone")?;
+                (ModParam::Plugin { slot: usize::from(*slot), param: param.clone() }, range_of(p))
+            }
+            What::Velocity { pitch } => {
+                if !self.studio.is_drum_track(t.id) {
+                    return Err("not a drum track");
+                }
+                (ModParam::Velocity(*pitch), ModRange::Linear { min: 0.0, max: 1.0 })
+            }
+            What::Variance { which } => {
+                if !self.studio.is_drum_track(t.id) {
+                    return Err("not a drum track");
+                }
+                (ModParam::Variance((*which).min(1)), ModRange::Linear { min: 0.0, max: 1.0 })
+            }
+        };
+        Ok(ModTarget { track: t.id, param, range })
+    }
+
+    /// Why `target` does not play (None: it does).
+    pub fn target_status(&self, target: &Target) -> Option<Missing> {
+        self.resolve_target(target).err()
+    }
+
+    /// The label of `target`, as the picker offers it ("track · thing · parameter"), or a
+    /// plain one when it is not offered (gone).
+    pub fn target_label(&self, target: &Target) -> String {
+        if let Some(o) = self.matrix_offers().into_iter().find(|o| &o.target == target) {
+            return o.label();
+        }
+        let what = match &target.what {
+            What::Volume => "volume".to_string(),
+            What::Pan => "pan".to_string(),
+            What::Send { n } => format!("send {}", n + 1),
+            What::Param { param, .. } => param.clone(),
+            What::Velocity { pitch } => format!("velocity {pitch}"),
+            What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.to_string(),
+        };
+        format!("track {} · {what}", target.track)
+    }
+
+    /// Why `source` does not play (None: it does).
+    pub fn source_status(&self, source: &Source) -> Option<Missing> {
+        match source {
+            Source::Curve { id } => self.projects.meta.matrix.curve(*id).is_none().then_some("curve gone"),
+            Source::Shape { index } => self.canvas.shapes.get(*index).is_none().then_some("source missing"),
+        }
+    }
+
+    /// The label of `source`: a curve's name, a shape's "instrument · shape n".
+    pub fn source_label(&self, source: &Source) -> String {
+        match source {
+            Source::Curve { id } => self.projects.meta.matrix.curve(*id).map_or_else(|| "curve gone".into(), |c| c.name.clone()),
+            Source::Shape { index } => match self.canvas.shapes.get(*index) {
+                Some(sh) => {
+                    let s = self.studio.engine.session();
+                    let inst = self
+                        .studio
+                        .instruments()
+                        .get(sh.inst)
+                        .and_then(|i| s.track(i.track))
+                        .map_or_else(|| "instrument".into(), |t| t.name.to_lowercase());
+                    let n = self.canvas.shapes.iter().take(*index + 1).filter(|x| x.inst == sh.inst).count();
+                    format!("{inst} · shape {n}")
+                }
+                None => "source missing".into(),
+            },
+        }
+    }
+
+    /// The arrangement's length in beats.
+    pub fn arrangement_beats(&self) -> f64 {
+        self.studio.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64
+    }
+
+    /// `source` over one pass of the arrangement, as drawn (no transformer), or None if gone.
+    pub fn source_signal(&self, source: &Source) -> Option<Vec<f32>> {
+        let beats = self.arrangement_beats();
+        let n = matrix::points_for(beats);
+        match source {
+            Source::Curve { id } => self.projects.meta.matrix.curve(*id).map(|c| matrix::curve_signal(&c.strokes, n)),
+            Source::Shape { index } => self.canvas.shapes.get(*index).map(|sh| matrix::shape_signal(sh, beats, n)),
+        }
+    }
+
+    /// Row `row`'s signal before the depth: the source, or its tangent.
+    pub fn row_signal(&self, row: &Row) -> Option<Vec<f32>> {
+        let sig = self.source_signal(&row.source)?;
+        Some(if row.standard().tangent { matrix::tangent(&sig, self.arrangement_beats()) } else { sig })
+    }
+
+    /// The engine's connections for the matrix (enabled rows with their source and at least one
+    /// target there).
+    pub fn matrix_connections(&self) -> Vec<ModConnection> {
+        let m = &self.projects.meta.matrix;
+        m.rows
+            .iter()
+            .filter(|r| r.enabled)
+            .filter_map(|r| {
+                let targets: Vec<ModLink> = r
+                    .targets
+                    .iter()
+                    .filter_map(|l| self.resolve_target(&l.target).ok().map(|target| ModLink { target, min: l.min, max: l.max }))
+                    .collect();
+                if targets.is_empty() {
+                    return None;
+                }
+                let st = r.standard();
+                let (ratio, depth, gain) = (matrix::speed_ratio(st.speed), st.depth, st.gain);
+                Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets })
+            })
+            .collect()
+    }
+
+    /// Builds the matrix's table and hands it to the player and the engine, when it changed.
+    pub(super) fn apply_matrix(&mut self) {
+        let len = self.studio.total_ticks();
+        let conns = self.matrix_connections();
+        let same = self.matrix.built.as_ref().is_some_and(|(l, c)| *l == len && same_connections(c, &conns));
+        if same {
+            return;
+        }
+        let table = Arc::new(Modulation::new(0, len, conns.clone()));
+        self.matrix.built = Some((len, conns));
+        self.player.set_modulation(Arc::clone(&table));
+        self.studio.engine.modulation = (!table.is_empty()).then(|| Arc::clone(&table));
+        self.matrix.table = Some(table);
+    }
+
+    /// Changes the matrix as one undo step.
+    pub fn edit_matrix(&mut self, what: &str, f: impl FnOnce(&mut Matrix)) {
+        let mut m = self.projects.meta.matrix.clone();
+        f(&mut m);
+        if m == self.projects.meta.matrix {
+            return;
+        }
+        let key = self.studio.gesture(what);
+        let r = self.put_matrix(&key, m);
+        self.studio.end_gesture();
+        self.report(r);
+        self.apply_matrix();
+    }
+
+    /// Within gesture `key`: the matrix becomes `m`, kept under a new canvas mark.
+    pub(super) fn put_matrix(&mut self, key: &str, m: Matrix) -> crate::studio::Res<()> {
+        self.projects.set_matrix(m);
+        let mark = self.new_mark();
+        self.mark_settings(key, mark)
+    }
+
+    /// Removes the effect in `slot` of `ch`, its automation lanes and the matrix's targets on it,
+    /// as one undo step.
+    pub(super) fn remove_effect(&mut self, ch: crate::model::mix::Channel, slot: usize) {
+        let key = self.studio.gesture("fx-remove");
+        let track = self.studio.channel_track(ch);
+        let mut r = self.studio.remove_effect(&key, ch, slot);
+        if r.is_ok()
+            && let (Some(t), Ok(s)) = (track, u8::try_from(slot))
+        {
+            let mut m = self.projects.meta.matrix.clone();
+            m.drop_insert(t.0, s);
+            if m != self.projects.meta.matrix {
+                r = self.put_matrix(&key, m);
+            }
+        }
+        self.studio.end_gesture();
+        self.report(r);
+        self.apply_matrix();
+    }
+
+    /// Runs `f` (which replaces aux `n`'s effect, or clears it) with the matrix's targets on the
+    /// aux's effect taken away, as one undo step.
+    pub(super) fn replace_aux(&mut self, n: usize, f: impl FnOnce(&mut crate::studio::Studio, &str) -> crate::studio::Res<()>) {
+        let key = self.studio.gesture("aux");
+        let track = self.studio.aux_track(n);
+        let mut r = f(&mut self.studio, &key);
+        if r.is_ok()
+            && let Some(t) = track
+        {
+            let mut m = self.projects.meta.matrix.clone();
+            for slot in 0..u8::MAX {
+                m.drop_insert(t.0, slot);
+            }
+            if m != self.projects.meta.matrix {
+                r = self.put_matrix(&key, m);
+            }
+        }
+        self.studio.end_gesture();
+        self.report(r);
+        self.apply_matrix();
+    }
+}
+
+/// A plugin's short name for labels.
+fn plugin_name(id: &str) -> String {
+    soundcraft_dsp::plugin_info(id)
+        .map(|i| i.short_name.to_lowercase())
+        .or_else(|| soundcraft_vst3_host::plugin_info(id).map(|i| i.name.to_lowercase()))
+        .unwrap_or_else(|| id.to_lowercase())
+}
+
+fn same_connections(a: &[ModConnection], b: &[ModConnection]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            x.ratio == y.ratio
+                && x.depth == y.depth
+                && x.gain == y.gain
+                && x.targets == y.targets
+                && (Arc::ptr_eq(&x.signal, &y.signal) || x.signal == y.signal)
+        })
+}
+
+#[cfg(test)]
+mod tests;

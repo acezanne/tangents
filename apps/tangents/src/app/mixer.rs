@@ -233,8 +233,7 @@ impl Tangents {
             }
             MixMsg::RemoveFx(slot) => {
                 let ch = self.tab();
-                let r = self.studio.action("fx-remove", |s, k| s.remove_effect(k, ch, slot));
-                self.report(r);
+                self.remove_effect(ch, slot);
                 if self.view.fx_open == Some(slot) {
                     self.view.fx_open = None;
                 }
@@ -254,12 +253,10 @@ impl Tangents {
             MixMsg::Sends(ch, input) => self.sends_input(ch, input),
             MixMsg::SetAux(n, plugin) => {
                 self.view.popup = None;
-                let r = self.studio.action("aux", |s, k| s.set_aux_effect(k, n, &plugin));
-                self.report(r);
+                self.replace_aux(n, |s, k| s.set_aux_effect(k, n, &plugin));
             }
             MixMsg::ClearAux(n) => {
-                let r = self.studio.action("aux", |s, k| s.clear_aux(k, n));
-                self.report(r);
+                self.replace_aux(n, |s, k| s.clear_aux(k, n));
                 if self.view.aux_open == Some(n) {
                     self.view.aux_open = None;
                 }

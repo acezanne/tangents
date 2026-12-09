@@ -37,6 +37,8 @@ fn key_at(s: &Session, pos: Samples) -> Option<(u8, u16)> {
 pub(crate) enum Level<'a> {
     Fixed(f32),
     Lane(&'a AutomationLane, f32),
+    /// tangents fork: from `.2` dB at `.0` to `.3` dB at `.0 + .1` (a modulated fader's piece).
+    Ramp(Samples, Samples, f32, f32),
 }
 
 impl Level<'_> {
@@ -44,20 +46,25 @@ impl Level<'_> {
         match self {
             Level::Fixed(v) => *v,
             Level::Lane(l, default) => l.value_at(pos, *default),
+            Level::Ramp(at, len, d0, d1) => d0 + (d1 - d0) * (pos.saturating_sub(*at) as f32 / (*len).max(1) as f32),
         }
     }
 
     /// The lane's first breakpoint after `pos`. Up to it, the level is linear in time.
     fn next_point(&self, pos: Samples) -> Option<Samples> {
         match self {
-            Level::Fixed(_) => None,
+            Level::Fixed(_) | Level::Ramp(..) => None,
             Level::Lane(l, _) => l.points.get(l.points.partition_point(|p| p.at <= pos)).map(|p| p.at),
         }
     }
 }
 
-/// A track's volume: its automation lane when the mode reads it, else the fader.
-pub(crate) fn volume_level(t: &Track) -> Level<'_> {
+/// A track's volume over the block of `frames` at `pos`: the modulation matrix's when it
+/// modulates it (tangents fork), else its automation lane when the mode reads it, else the fader.
+pub(crate) fn volume_level<'a>(t: &'a Track, mods: crate::Mods<'_>) -> Level<'a> {
+    if let Some((cell, d0, d1)) = mods.volume() {
+        return Level::Ramp(cell, crate::MOD_STEP - 1, d0, d1);
+    }
     if t.mixer.automation_mode.reads()
         && t.mixer.automation_mode != soundcraft_model::AutomationMode::Write
         && let Some(l) = t.lane(&AutoParam::Volume)

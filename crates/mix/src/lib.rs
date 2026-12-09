@@ -83,6 +83,8 @@ mod variance;
 mod grains;
 // tangents fork: the clean, pitch-keeping time stretch of audio loops.
 mod stretch;
+// tangents fork: the global modulation matrix.
+mod modulation;
 // tangents fork: tracks stopped, and started again on the bar.
 mod offline;
 mod pan;
@@ -110,6 +112,11 @@ pub use live_targets::{LIVE_TARGETS, LiveTargets};
 pub use meter::StripMeter;
 use midi::sync_sample;
 pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
+use modulation::Mods;
+pub use modulation::{
+    MAX_CONNECTIONS as MOD_MAX_CONNECTIONS, MAX_TARGETS as MOD_MAX_TARGETS, MOD_STEP, ModConnection, ModLink, ModParam, ModRange, ModTarget,
+    Modulation, sample_signal, shape as mod_shape,
+};
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
 pub use offline::{
     MAX_RENDER_SAMPLES, RangeRender, fold_down_stereo, render_bus, render_clips, render_range, render_track_pre_fader, source_channels,
@@ -250,6 +257,19 @@ pub struct MixEngine {
     pub stops: Option<Arc<Stops>>,
     /// Drum tracks playing a variation, decided step by step (tangents fork, see `variance`).
     pub variance: Option<Arc<Variance>>,
+    /// The global modulation matrix (tangents fork, see `modulation`).
+    pub modulation: Option<Arc<Modulation>>,
+    /// The matrix evaluated at the piece being rendered (start, end), and whether it applies.
+    mod_at: Vec<f32>,
+    mod_end: Vec<f32>,
+    mod_live: bool,
+    /// The timeline position of the grid cell they were read for.
+    mod_cell: Samples,
+    /// The live input and MIDI of the piece being rendered (see `render`).
+    piece_in: Vec<Vec<f32>>,
+    piece_midi: Vec<LiveMidi>,
+    /// The bus an offline render of one bus copies out piece by piece (see `render_bus_out`).
+    tap: Option<BusId>,
     /// tangents fork: from this timeline position on audio clips are silent (an export's tail:
     /// the transport has stopped; instruments and effects ring out).
     pub clips_until: Option<Samples>,
@@ -307,6 +327,14 @@ impl MixEngine {
             stretches: None,
             stops: None,
             variance: None,
+            modulation: None,
+            mod_at: Vec::with_capacity(modulation::MAX_CONNECTIONS * modulation::MAX_TARGETS),
+            mod_end: Vec::with_capacity(modulation::MAX_CONNECTIONS * modulation::MAX_TARGETS),
+            mod_live: false,
+            mod_cell: 0,
+            piece_in: Vec::new(),
+            piece_midi: Vec::with_capacity(1024),
+            tap: None,
             pitch_maps: None,
             clips_until: None,
             external: false,
@@ -545,6 +573,79 @@ impl MixEngine {
     /// Render `frames` (≤ max_block) samples starting at `pos` into `out` (≥ 2 channels).
     pub fn render(&mut self, s: &Session, pos: Samples, frames: usize, out: &mut [Vec<f32>]) {
         let frames = frames.min(self.max_block);
+        let table = self.modulation.as_ref().filter(|m| !m.is_empty()).map(Arc::clone);
+        let Some(table) = table else {
+            self.mod_live = false;
+            return self.render_piece(s, pos, frames, out, 0);
+        };
+        // tangents fork: with a modulation matrix the block renders in pieces on the free clock's
+        // grid of `MOD_STEP` samples, the matrix read at each (see `modulation`). Each piece sees
+        // its own part of the live input and MIDI, and its own clocks.
+        let (clock0, out_ns, lost) = (self.free_clock, self.out_ns, self.midi_lost);
+        let base = clock0.unwrap_or(pos);
+        let input = std::mem::take(&mut self.input);
+        let midi = std::mem::take(&mut self.midi);
+        let mut piece_in = std::mem::take(&mut self.piece_in);
+        let mut piece_midi = std::mem::take(&mut self.piece_midi);
+        let mut done = 0usize;
+        while done < frames {
+            let c = base.saturating_add(done as i64);
+            let n = usize::try_from(MOD_STEP - c.rem_euclid(MOD_STEP)).unwrap_or(1).clamp(1, frames - done);
+            let last = done + n >= frames;
+            let p = pos.saturating_add(done as i64);
+            self.free_clock = clock0.map(|k| k.saturating_add(done as i64));
+            self.out_ns = out_ns.map(|t| t + done as f64 * 1e9 / f64::from(self.sample_rate));
+            self.midi_lost = if done == 0 { lost } else { 0 };
+            piece_in.resize_with(input.len(), Vec::new);
+            for (d, src) in piece_in.iter_mut().zip(&input) {
+                d.clear();
+                d.extend_from_slice(src.get(done.min(src.len())..(done + n).min(src.len())).unwrap_or(&[]));
+            }
+            piece_midi.clear();
+            for e in &midi {
+                let o = usize::try_from(e.offset).unwrap_or(usize::MAX);
+                if o >= done && (o < done + n || last) {
+                    piece_midi.push(LiveMidi { offset: u32::try_from(o - done).unwrap_or(0), ..*e });
+                }
+            }
+            self.input = std::mem::take(&mut piece_in);
+            self.midi = std::mem::take(&mut piece_midi);
+            // Read at the grid cell's first and last sample, whichever piece of it this is, so
+            // every block size sets the same values at the same samples.
+            let back = c.rem_euclid(MOD_STEP);
+            let (cell, cell_clock) = (p.saturating_sub(back), self.free_clock.map(|k| k.saturating_sub(back)));
+            table.evaluate(table.passes_at(s, cell, cell_clock), &mut self.mod_at);
+            let last_of = |x: Samples| x.saturating_add(MOD_STEP - 1);
+            table.evaluate(table.passes_at(s, last_of(cell), cell_clock.map(last_of)), &mut self.mod_end);
+            self.mod_cell = cell;
+            self.mod_live = true;
+            self.render_piece(s, p, n, out, done);
+            piece_in = std::mem::take(&mut self.input);
+            piece_midi = std::mem::take(&mut self.midi);
+            done += n;
+        }
+        self.mod_live = false;
+        self.input = input;
+        self.midi = midi;
+        self.piece_in = piece_in;
+        self.piece_midi = piece_midi;
+        (self.free_clock, self.out_ns, self.midi_lost) = (clock0, out_ns, lost);
+    }
+
+    /// [`MixEngine::render`] with `bus` (not the main mix) copied into `out`.
+    pub(crate) fn render_bus_out(&mut self, s: &Session, pos: Samples, frames: usize, bus: BusId, out: &mut [Vec<f32>]) {
+        self.tap = Some(bus);
+        self.render(s, pos, frames, out);
+        self.tap = None;
+    }
+
+    /// The modulation matrix as evaluated for the piece being rendered (empty when none applies).
+    fn mods(&self) -> Mods<'_> {
+        mods_of(&self.modulation, self.mod_live, &self.mod_at, &self.mod_end, self.mod_cell)
+    }
+
+    /// [`MixEngine::render`] of one piece, written into `out` from frame `at`.
+    fn render_piece(&mut self, s: &Session, pos: Samples, frames: usize, out: &mut [Vec<f32>], at: usize) {
         self.begin_block(s, pos, frames);
         let blk = Block { pos, frames, any_solo: any_solo(s) };
         let order = std::mem::take(&mut self.order);
@@ -578,7 +679,13 @@ impl MixEngine {
         self.render_auxes(s, &order, blk);
         self.order = order;
         self.render_masters(s, blk);
-        self.write_output(s, blk, out);
+        match self.tap {
+            Some(bus) => {
+                self.write_output(s, blk, &mut [], at);
+                self.copy_bus(bus, frames, out, at);
+            }
+            None => self.write_output(s, blk, out, at),
+        }
     }
 
     /// The live audio and MIDI input of the block.
@@ -605,6 +712,7 @@ impl MixEngine {
             pitch_maps: self.pitch_maps.as_deref(),
             clips_until: self.clips_until,
             variance: self.variance.as_deref(),
+            mods: self.mods(),
         }
     }
 
@@ -654,7 +762,7 @@ impl MixEngine {
         if pdc {
             for t in s.tracks.iter().filter(|t| is_aux(t) && !t.inactive) {
                 if let Some(st) = self.strips.get_mut(&t.id) {
-                    note_insert_latency(t, st, pos);
+                    note_insert_latency(t, st, pos, mods_of(&self.modulation, self.mod_live, &self.mod_at, &self.mod_end, self.mod_cell).track(t.id));
                 }
             }
         }
@@ -664,7 +772,7 @@ impl MixEngine {
         if pdc {
             for t in s.tracks.iter().filter(|t| t.kind == TrackKind::Master && !t.inactive) {
                 if let Some(st) = self.strips.get_mut(&t.id) {
-                    note_insert_latency(t, st, pos);
+                    note_insert_latency(t, st, pos, mods_of(&self.modulation, self.mod_live, &self.mod_at, &self.mod_end, self.mod_cell).track(t.id));
                     lmax_m = lmax_m.saturating_add(st.latency);
                 }
             }
@@ -745,6 +853,7 @@ impl MixEngine {
         // Master faders process the main mix.
         let transport = transport_at(s, pos, !self.monitor_only, self.recording);
         for t in s.tracks.iter().filter(|t| t.kind == TrackKind::Master && !t.inactive) {
+            let mods = mods_of(&self.modulation, self.mod_live, &self.mod_at, &self.mod_end, self.mod_cell).track(t.id);
             if let Some(strip) = self.strips.get_mut(&t.id) {
                 for (dst, src) in strip.buf.iter_mut().zip(self.main.iter()) {
                     if let (Some(d), Some(sr)) = (dst.get_mut(..frames), src.get(..frames)) {
@@ -760,7 +869,7 @@ impl MixEngine {
                         && !ins.bypass
                         && !slot.failed
                     {
-                        apply_params(slot, ins, t, i, pos);
+                        apply_params(slot, ins, t, i, pos, mods.slot(i));
                         slot.plugin.set_transport(&transport);
                         slot.plugin.process(&mut strip.buf, frames);
                         if contain_failure(slot, &mut strip.buf, frames) {
@@ -779,7 +888,7 @@ impl MixEngine {
                     }
                 }
                 // Read at every sample, like track faders: a breakpoint acts on its own sample.
-                copy_with_gain(&[volume_level(t)], pos, frames, f32::INFINITY, &strip.buf, &mut self.main);
+                copy_with_gain(&[volume_level(t, mods)], pos, frames, f32::INFINITY, &strip.buf, &mut self.main);
                 let m = self.meters.entry(t.id).or_default();
                 m.measure(&self.main, frames, gr);
                 m.plugin_failures = strip.failures;
@@ -790,7 +899,7 @@ impl MixEngine {
     }
 
     /// Add the metronome and copy the main mix to `out`.
-    fn write_output(&mut self, s: &Session, blk: Block, out: &mut [Vec<f32>]) {
+    fn write_output(&mut self, s: &Session, blk: Block, out: &mut [Vec<f32>], at: usize) {
         let Block { pos, frames, .. } = blk;
         // Metronome: summed after the master fader, so it reaches the speakers without passing
         // through any track, send or insert. Only the playback engine sets `metronome`.
@@ -817,7 +926,7 @@ impl MixEngine {
             let src = self.main.get(c);
             for i in 0..frames {
                 let v = src.and_then(|m| m.get(i)).copied().unwrap_or(0.0);
-                if let Some(d) = o.get_mut(i) {
+                if let Some(d) = o.get_mut(at + i) {
                     *d = if v.is_finite() { v } else { 0.0 };
                 }
             }
@@ -832,9 +941,9 @@ impl MixEngine {
     }
 
     /// Copy one rendered block of `bus` into `out`. A missing bus stays silent.
-    fn copy_bus(&self, bus: BusId, frames: usize, out: &mut [Vec<f32>]) {
+    fn copy_bus(&self, bus: BusId, frames: usize, out: &mut [Vec<f32>], at: usize) {
         for o in out.iter_mut() {
-            for x in o.iter_mut().take(frames) {
+            for x in o.iter_mut().skip(at).take(frames) {
                 *x = 0.0;
             }
         }
@@ -842,7 +951,7 @@ impl MixEngine {
         for (o, c) in out.iter_mut().zip(src.buf.iter()) {
             for i in 0..frames {
                 let v = c.get(i).copied().unwrap_or(0.0);
-                if let Some(d) = o.get_mut(i) {
+                if let Some(d) = o.get_mut(at + i) {
                     *d = if v.is_finite() { v } else { 0.0 };
                 }
             }
@@ -851,6 +960,7 @@ impl MixEngine {
 
     /// Send, meter and pan a processed strip into the busses / main mix.
     fn route_strip(&mut self, t: &Track, strip: &mut Strip, pos: Samples, frames: usize) {
+        let mods = mods_of(&self.modulation, self.mod_live, &self.mod_at, &self.mod_end, self.mod_cell).track(t.id);
         let m = self.meters.entry(t.id).or_default();
         m.measure(&strip.buf, frames, strip.gr);
         m.plugin_failures = strip.failures;
@@ -873,7 +983,10 @@ impl MixEngine {
             if mute.is_none() && snd.mute {
                 continue;
             }
-            let lvl = send_level(t, i, snd.level_db, pos);
+            let lvl = match mods.value(&ModParam::Send(u8::try_from(i).unwrap_or(u8::MAX))) {
+                Some(db) => db.clamp(soundcraft_dsp::MIN_DB, SEND_LEVEL_MAX_DB),
+                None => send_level(t, i, snd.level_db, pos),
+            };
             let gain = db_to_gain(lvl);
             if gain <= 0.0 {
                 continue;
@@ -924,7 +1037,14 @@ impl MixEngine {
         let mut start = 0;
         while start < frames {
             let (at, end) = pan_segment(t, pos, start, frames);
-            let spec = PanSpec { stereo: [pan_at(t, 0, at), pan_at(t, 1, at)], surround: t.mixer.surround.as_ref() };
+            // A modulated pan is the track's one pan: a stereo track's two panners follow it as
+            // the app's pan control moves them (centred: hard left and right).
+            let stereo = match mods.value(&ModParam::Pan) {
+                Some(p) if src.len() >= 2 => modulation::pans_for(p),
+                Some(p) => [p.clamp(-1.0, 1.0), pan_at(t, 1, at)],
+                None => [pan_at(t, 0, at), pan_at(t, 1, at)],
+            };
+            let spec = PanSpec { stereo, surround: t.mixer.surround.as_ref() };
             let m = build_matrix(src_fmt, src.len(), dst_fmt, dst.len(), &spec, law);
             apply_matrix_span(src, start..end, dst, &m, 1.0);
             start = end;
@@ -961,4 +1081,16 @@ mod grain_tests;
 mod stretch_tests;
 
 #[cfg(test)]
+mod modulation_tests;
+
+#[cfg(test)]
 mod stops_tests;
+
+/// The matrix as evaluated for the piece being rendered, from the engine's fields (so it can be
+/// read while other fields are borrowed).
+fn mods_of<'a>(table: &'a Option<Arc<Modulation>>, live: bool, at: &'a [f32], end: &'a [f32], cell: Samples) -> Mods<'a> {
+    match table {
+        Some(m) if live => Mods::new(m, at, end, cell),
+        _ => Mods::default(),
+    }
+}

@@ -54,6 +54,7 @@ pub(crate) fn schedule_notes(
     live: &mut LiveNotes,
     (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
+    mods: super::Mods<'_>,
 ) {
     let sr = s.sample_rate;
     // MIDI Track Offsets: the track's notes sound `offset` samples later (earlier if negative), so
@@ -130,7 +131,8 @@ pub(crate) fn schedule_notes(
                 });
                 sounding.on(n.pitch, p);
                 // A drum hit's sound variation rides on its release velocity (see `variation_of`).
-                inst.note_on_variant(at, p, n.velocity, super::variation_of(n0.release_velocity));
+                // A row's velocity the modulation matrix scales (tangents fork, see `modulation`).
+                inst.note_on_variant(at, p, mods.velocity(n0.pitch, n.velocity), super::variation_of(n0.release_velocity));
                 if !held.contains(&p) && held.len() < 128 {
                     held.push(p);
                 }

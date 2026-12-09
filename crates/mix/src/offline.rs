@@ -130,6 +130,11 @@ impl RangeRender {
     }
 
     /// Plays audio loops from their pitch-keeping stretches (tangents fork, see `stretch`).
+    /// tangents fork: the global modulation matrix (see `modulation`).
+    pub fn set_modulation(&mut self, modulation: Option<std::sync::Arc<super::Modulation>>) {
+        self.eng.modulation = modulation;
+    }
+
     pub fn set_stretches(&mut self, stretches: Option<std::sync::Arc<super::Stretches>>) {
         self.eng.stretches = stretches;
     }
@@ -159,8 +164,7 @@ impl RangeRender {
     fn render(&mut self, s: &Session, pos: Samples, n: usize) {
         match self.bus {
             Some(id) => {
-                self.eng.render(s, pos, n, &mut []);
-                self.eng.copy_bus(id, n, &mut self.tmp);
+                self.eng.render_bus_out(s, pos, n, id, &mut self.tmp);
             }
             None => self.eng.render(s, pos, n, &mut self.tmp),
         }

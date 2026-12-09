@@ -851,6 +851,12 @@ pub(crate) fn schedule(
         let (k_lo, k_hi) = (kit.index(lo.max(0)), kit.index(hi.clamp(0, bar_ticks - 1)));
         for k in k_lo..=k_hi {
             let c = controls_at(t, s.tempo.tick_to_samples(first + kit.at(k), sr), live_c);
+            // The modulation matrix wins over the lanes and the controls (tangents fork).
+            let mods = live.mods.track(t.id);
+            let c = Controls {
+                intensity: mods.value(&crate::ModParam::Variance(0)).map_or(c.intensity, |v| v.clamp(0.0, 1.0)),
+                predict: mods.value(&crate::ModParam::Variance(1)).map_or(c.predict, |v| v.clamp(0.0, 1.0)),
+            };
             step(&b, k, c, &mut |o: Out| {
                 let on_tick = first.saturating_add(o.tick);
                 let off_tick = on_tick.saturating_add(o.length.max(1));
@@ -865,7 +871,7 @@ pub(crate) fn schedule(
                 }
                 let f = usize::try_from(on_at - pos).unwrap_or(0);
                 st.sounding.on(o.pitch, o.pitch);
-                inst.note_on_variant(f, o.pitch, o.velocity.max(1), o.var);
+                inst.note_on_variant(f, o.pitch, mods.velocity(o.pitch, o.velocity.max(1)), o.var);
                 if !st.held.contains(&o.pitch) && st.held.len() < 128 {
                     st.held.push(o.pitch);
                 }

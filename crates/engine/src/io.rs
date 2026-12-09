@@ -348,6 +348,8 @@ pub struct Bounce {
     locked: Option<Arc<soundcraft_mix::FreeRun>>,
     /// Drum tracks playing a variation (tangents fork, see `soundcraft_mix::Variance`).
     variance: Option<Arc<soundcraft_mix::Variance>>,
+    /// The global modulation matrix (tangents fork, see `soundcraft_mix::Modulation`).
+    modulation: Option<Arc<soundcraft_mix::Modulation>>,
     /// Instrument tracks kept silent (tangents fork, see `soundcraft_mix::MidiOut`).
     silent: Option<Arc<soundcraft_mix::MidiOut>>,
     /// Instrument tracks re-pitched (tangents fork, see `soundcraft_mix::PitchMaps`).
@@ -434,6 +436,7 @@ impl Bounce {
             grains: None,
             locked: None,
             variance: None,
+            modulation: None,
             silent: None,
             pitch_maps: None,
             stretches: None,
@@ -582,6 +585,13 @@ impl Bounce {
     /// tangents fork: drum tracks that play a variation, decided step by step as playback
     /// decides it (see `soundcraft_mix::Variance`): their kits and resting controls, their lanes
     /// from the session.
+    /// tangents fork: the global modulation matrix (see `soundcraft_mix::Modulation`).
+    pub fn with_modulation(mut self, modulation: Option<Arc<soundcraft_mix::Modulation>>) -> Bounce {
+        self.render.set_modulation(modulation.clone());
+        self.modulation = modulation;
+        self
+    }
+
     pub fn with_variance(mut self, variance: Option<Arc<soundcraft_mix::Variance>>) -> Bounce {
         self.render.set_variance(variance.clone());
         self.variance = variance;
@@ -647,6 +657,7 @@ impl Bounce {
                     self.render.set_stretches(self.stretches.clone());
                     self.render.set_free_run(self.locked.clone());
                     self.render.set_variance(self.variance.clone());
+                    self.render.set_modulation(self.modulation.clone());
                     self.render.set_midi_out(self.silent.clone());
                     self.render.set_pitch_maps(self.pitch_maps.clone());
                     if self.passes > 0 {

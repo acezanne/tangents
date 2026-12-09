@@ -287,6 +287,8 @@ impl AudioState {
                 Cmd::PitchMaps(m) => self.mix.pitch_maps = Some(m),
                 // The table before is still held by the player (`set_stretches`): not freed here.
                 Cmd::Stretches(k) => self.mix.stretches = Some(k),
+                // Likewise held by the player (`set_modulation`).
+                Cmd::Modulation(m) => self.mix.modulation = Some(m),
                 Cmd::SessionTap(t) => self.session_tap = Some(t),
                 Cmd::Midi(f) => {
                     self.mix.midi_ports = Some(Arc::clone(f.ports()));
@@ -339,6 +341,7 @@ impl AudioState {
                         self.mix.grains = old.grains.take();
                         self.mix.pitch_maps = old.pitch_maps.take();
                         self.mix.stretches = old.stretches.take();
+                        self.mix.modulation = old.modulation.take();
                         self.mix.midi_ports = self.midi.as_ref().map(|f| Arc::clone(f.ports()));
                     }
                     self.mix.adopt(instances);

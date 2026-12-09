@@ -162,6 +162,8 @@ enum Cmd {
     PitchMaps(Arc<soundcraft_mix::PitchMaps>),
     /// Audio loops that keep their pitch (tangents fork, see `soundcraft_mix::Stretches`).
     Stretches(Arc<soundcraft_mix::Stretches>),
+    /// The global modulation matrix (tangents fork, see `soundcraft_mix::Modulation`).
+    Modulation(Arc<soundcraft_mix::Modulation>),
     /// The main output, captured while a session record runs (tangents fork, see `session_rec`).
     SessionTap(Arc<session_rec::SessionTap>),
     /// Recording on or off. Switching it off carries the number of the pass that ends
@@ -275,6 +277,9 @@ pub struct Handed {
     /// Tables handed to the audio thread before, kept until it lets go of them, so their audio
     /// is never freed there (see [`Player::set_stretches`]). Not handed over.
     stretches_kept: Vec<Arc<soundcraft_mix::Stretches>>,
+    pub modulation: Option<Arc<soundcraft_mix::Modulation>>,
+    /// Like `stretches_kept`, for the matrices (their signals are freed off the audio thread).
+    modulation_kept: Vec<Arc<soundcraft_mix::Modulation>>,
 }
 
 impl Player {
@@ -757,6 +762,16 @@ impl Player {
     /// a new table for each change. The audio thread swaps it in at its next block; the tables
     /// it held before are kept here until it has let go of them (only this side then holds
     /// them), so their audio is always freed off the audio thread.
+    /// tangents fork: the global modulation matrix (see `soundcraft_mix::Modulation`), a new
+    /// table for each change, kept like [`Player::set_stretches`]'s.
+    pub fn set_modulation(&self, modulation: Arc<soundcraft_mix::Modulation>) {
+        let mut h = self.handed();
+        h.modulation_kept.retain(|k| Arc::strong_count(k) > 1);
+        h.modulation_kept.push(Arc::clone(&modulation));
+        h.modulation = Some(Arc::clone(&modulation));
+        let _ = self.tx.send(Cmd::Modulation(modulation));
+    }
+
     pub fn set_stretches(&self, stretches: Arc<soundcraft_mix::Stretches>) {
         let mut h = self.handed();
         h.stretches_kept.retain(|k| Arc::strong_count(k) > 1);
@@ -813,8 +828,13 @@ impl Player {
             session_tap,
             stretches,
             stretches_kept: _,
+            modulation,
+            modulation_kept: _,
             stops,
         } = h.clone();
+        if let Some(x) = modulation {
+            self.set_modulation(x);
+        }
         if let Some(x) = stops {
             self.set_stops(x);
         }

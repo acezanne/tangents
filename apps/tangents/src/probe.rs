@@ -883,6 +883,47 @@ fn smoke_stretch() -> Res<String> {
 /// Transposed keep-pitch loops: a 440 Hz loop moved up a fifth at 100 bpm keeps its bars and
 /// sounds 659.3 Hz in a bounce; live, a change scheduled on the free clock lands on its sample
 /// (crossfading), and without a schedule the loop plays as it always did.
+/// The modulation matrix: a rising curve at half speed on a tone's fader. A bounce plays the
+/// first pass (quiet to the middle); an export of two passes plays the curve on into the second
+/// (the middle to loud), without a jump at the wrap.
+fn smoke_matrix() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    use crate::model::matrix;
+    use crate::model::shapes::{Anchor, Pt, Shape};
+    use soundcraft_mix::{ModConnection, ModParam, ModRange, ModTarget, Modulation};
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-matrix");
+    let mut s = Studio::new()?;
+    s.action("bars", |s, k| s.set_bars(k, 2))?;
+    let drums = s.drums;
+    s.action("quiet", |s, k| s.set_mute(k, drums, true))?;
+    let rate = s.engine.session().sample_rate.hz();
+    let end = s.samples_at(s.total_ticks()) as usize;
+    let tone: Vec<f32> = (0..end).map(|i| 0.25 * (std::f64::consts::TAU * 220.0 * i as f64 / f64::from(rate)).sin() as f32).collect();
+    let path = dir.join("tone.wav");
+    fixtures::write_wav(&path, &tone, rate)?;
+    let t = s.action("audio", |s, k| s.import_audio(k, path.to_str().unwrap_or_default()))?;
+    let beats = s.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+    let rise = Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 1.0))] };
+    let signal = matrix::curve_signal(&[rise], matrix::points_for(beats));
+    let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
+    let conn = ModConnection { signal: signal.into(), ratio: matrix::speed_ratio(2), depth: 1.0, gain: 1.0, targets: vec![soundcraft_mix::ModLink::full(target)] };
+    s.engine.modulation = Some(std::sync::Arc::new(Modulation::new(0, s.total_ticks(), vec![conn])));
+    let db = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).max(1e-20).log10();
+    let wav = dir.join("bounce.wav");
+    s.bounce(&wav)?;
+    let one = read_wav_left(&wav)?;
+    let (head, tail) = (db(&one[..end / 16]), db(&one[end * 15 / 16..end]));
+    check(&format!("a bounce: quiet to the middle ({head:.1} → {tail:.1} dB)"), tail - head > 25.0 && tail < db(&tone) - 25.0)?;
+    let out = dir.join("export.wav");
+    let mut job = s.export_job(&out, 2, 0.0, &[])?;
+    while job.step(|| true).map_err(|e| e.to_string())?.is_none() {}
+    let two = read_wav_left(&out)?;
+    check("the export: two passes", two.len() >= 2 * end)?;
+    let (wrap_a, wrap_b, last) = (db(&two[end - end / 32..end]), db(&two[end..end + end / 32]), db(&two[2 * end - end / 16..2 * end]));
+    check(&format!("the curve goes on across the wrap ({wrap_a:.1} | {wrap_b:.1} dB) to loud ({last:.1} dB)"), (wrap_a - wrap_b).abs() < 3.0 && last > db(&tone) - 6.0)?;
+    Ok(format!("matrix: {head:.0} → {tail:.0} dB in a pass, on to {last:.0} dB in the second"))
+}
+
 fn smoke_transpose() -> Res<String> {
     use crate::audio_tracks::fixtures;
     use crate::stretching::LoopShift;
@@ -1285,6 +1326,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_pattern().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_kits().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_transpose().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_matrix().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

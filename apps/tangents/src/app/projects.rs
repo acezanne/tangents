@@ -141,6 +141,13 @@ impl Projects {
     }
 
     /// The chord field changed (see `model::chords`).
+    pub fn set_matrix(&mut self, matrix: crate::model::matrix::Matrix) {
+        if self.meta.matrix != matrix {
+            self.meta.matrix = matrix;
+            self.meta_dirty = true;
+        }
+    }
+
     pub fn set_chords(&mut self, field: crate::model::chords::Field) {
         if self.meta.chords != field {
             self.meta.chords = field;

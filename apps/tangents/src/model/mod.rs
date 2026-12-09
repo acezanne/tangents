@@ -8,6 +8,9 @@ pub mod chords;
 pub mod drum_select;
 pub mod drums;
 pub mod grid;
+// Part of it is for the matrix window, still to come.
+#[allow(dead_code)]
+pub mod matrix;
 pub mod mix;
 pub mod notes;
 pub mod playing;

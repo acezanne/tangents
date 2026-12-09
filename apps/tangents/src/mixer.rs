@@ -77,6 +77,7 @@ impl Studio {
         let t = self.aux_for_edit(key, n)?;
         for fx in self.effects(Channel::Aux(n)) {
             self.merged(key, "mix.insert_remove", &json!({"track": t.0, "slot": fx.slot}))?;
+            self.clear_slot_lanes(key, t, fx.slot)?;
         }
         self.merged(key, "mix.insert", &json!({"track": t.0, "slot": 0, "plugin": plugin}))?;
         // A return carries only the effect: the dry sound is already in main.
@@ -91,6 +92,7 @@ impl Studio {
         let Some(t) = self.aux_track(n) else { return Ok(()) };
         for fx in self.effects(Channel::Aux(n)) {
             self.merged(key, "mix.insert_remove", &json!({"track": t.0, "slot": fx.slot}))?;
+            self.clear_slot_lanes(key, t, fx.slot)?;
         }
         self.merged(key, "mix.mute", &json!({"tracks": [t.0], "value": true})).map(drop)
     }
@@ -219,9 +221,36 @@ impl Studio {
         v["slot"].as_u64().and_then(|s| usize::try_from(s).ok()).ok_or_else(|| "mix.insert: no slot".to_string())
     }
 
+    /// Removes the effect in `slot` of `ch`, and its automation lanes' points with it (a lane
+    /// addresses a slot, so they would drive whatever goes there next).
     pub fn remove_effect(&mut self, key: &str, ch: Channel, slot: usize) -> Res<()> {
         let t = self.track_for_edit(key, ch)?;
-        self.merged(key, "mix.insert_remove", &json!({"track": t.0, "slot": slot})).map(drop)
+        self.merged(key, "mix.insert_remove", &json!({"track": t.0, "slot": slot}))?;
+        self.clear_slot_lanes(key, t, slot)
+    }
+
+    /// Within gesture `key`: empties every automation lane of insert `slot` of track `t`.
+    fn clear_slot_lanes(&mut self, key: &str, t: TrackId, slot: usize) -> Res<()> {
+        let Ok(s8) = u8::try_from(slot) else { return Ok(()) };
+        let params: Vec<String> = self
+            .engine
+            .session()
+            .track(t)
+            .map(|tr| {
+                tr.automation
+                    .iter()
+                    .filter(|l| !l.points.is_empty())
+                    .filter_map(|l| match &l.param {
+                        soundcraft_engine::model::AutoParam::Plugin { slot, param } if *slot == s8 => Some(param.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for p in params {
+            self.merged(key, "automation.clear", &json!({"track": t.0, "param": format!("plugin:{slot}:{p}"), "start": 0, "end": i64::MAX / 2}))?;
+        }
+        Ok(())
     }
 
     /// Bypass on or off (the mixer skips a bypassed insert).

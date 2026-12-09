@@ -143,6 +143,10 @@ pub struct ProjectFile {
     /// setting, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom: Option<Zoom>,
+    /// The global modulation matrix (see `model::matrix`): an undo step each, through the
+    /// canvas marks.
+    #[serde(default, skip_serializing_if = "crate::model::matrix::Matrix::is_empty")]
+    pub matrix: crate::model::matrix::Matrix,
 }
 
 /// The arrangement's zoom: points per beat across, and the vertical factor (1: the default
@@ -189,6 +193,7 @@ impl ProjectFile {
             extract_grid: true,
             extract_scale: true,
             zoom: None,
+            matrix: crate::model::matrix::Matrix::default(),
         }
     }
 

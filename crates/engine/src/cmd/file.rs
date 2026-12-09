@@ -374,7 +374,8 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .filter_map(|(k, v)| Some((soundcraft_model::TrackId(k.parse().ok()?), v.as_i64()?)))
         .collect();
     // tangents fork: instrument tracks whose own sound is off (`soundcraft_mix::MidiOut`).
-    let silent: Vec<soundcraft_model::TrackId> = p.get("silent").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_u64().map(soundcraft_model::TrackId)).collect();
+    let silent: Vec<soundcraft_model::TrackId> =
+        p.get("silent").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_u64().map(soundcraft_model::TrackId)).collect();
     // tangents fork: instrument tracks re-pitched by the chord field (`soundcraft_mix::PitchMaps`).
     let pitch_maps: Vec<(soundcraft_model::TrackId, soundcraft_mix::PitchMap)> = p
         .get("pitch_maps")
@@ -408,7 +409,8 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .with_silent(&silent)
         .with_pitch_maps(&pitch_maps)
         .with_stretches(e.stretches.clone())
-        .with_variance(e.variance.clone());
+        .with_variance(e.variance.clone())
+        .with_modulation(e.modulation.clone());
     // tangents fork: passes looped as playback loops them, and a tail (the export).
     match p.get("passes").and_then(Value::as_u64) {
         Some(n) => b.with_passes(u32::try_from(n).unwrap_or(1024), p.get("tail").and_then(Value::as_f64).unwrap_or(0.0)),

@@ -27,6 +27,9 @@ pub mod export;
 pub mod extract;
 pub mod keys;
 mod lane;
+// Part of it is for the matrix window, still to come.
+#[allow(dead_code)]
+pub mod matrix;
 mod midi;
 pub mod mixer;
 mod os_color;
@@ -325,6 +328,8 @@ pub struct Tangents {
     extract: extract::ExtractState,
     pattern: pattern::PatternState,
     pub(crate) kits: kits::KitsState,
+    /// The global modulation matrix's table (see `matrix`).
+    pub(crate) matrix: matrix::MatrixState,
     /// Drum variance: the player's table and what feeds it (see `variance`).
     variance: variance::VarianceState,
     /// The editors' column's height at the last layout (for "fit"; see `zoom`).
@@ -467,7 +472,13 @@ impl Tangents {
         studio.set_active(projects.meta.active);
         let tab = crate::model::mix::Channel::parse(&projects.meta.tab, studio.active);
         let view = View { grid: projects.grid(), editor: Editor::parse(&projects.meta.editor), tab, ..View::default() }.with_zoom(projects.meta.zoom);
-        let canvas = canvas::CanvasState::new(projects.meta.shapes.clone(), studio.canvas_mark(), projects.grid(), projects.meta.tracks.clone());
+        let canvas = canvas::CanvasState::new(
+            projects.meta.shapes.clone(),
+            studio.canvas_mark(),
+            projects.grid(),
+            projects.meta.tracks.clone(),
+            projects.meta.matrix.clone(),
+        );
         let mut app = Tangents {
             last_rev: studio.engine.revision,
             stretches_sent: None,
@@ -525,6 +536,7 @@ impl Tangents {
             extract: extract::ExtractState::default(),
             pattern: pattern::PatternState::default(),
             kits: kits_state,
+            matrix: matrix::MatrixState::default(),
             variance,
             editors_h: std::cell::Cell::new(0.0),
             session_trim,
@@ -549,6 +561,7 @@ impl Tangents {
         app.refresh_lane();
         app.use_kits(false);
         app.apply_transpose(None);
+        app.apply_matrix();
         app
     }
 
@@ -697,6 +710,8 @@ impl Tangents {
         self.apply_midi();
         // The lowest track may be another now, a scale or role may have changed.
         self.apply_chords(false);
+        // An undo may bring another matrix back; a track, effect or shape may have come or gone.
+        self.apply_matrix();
         self.canvas.rendered = self.studio.rendered();
         self.ghosts = self.studio.ghosts();
         self.notes = self.studio.notes();

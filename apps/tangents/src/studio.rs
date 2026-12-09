@@ -1554,6 +1554,7 @@ impl Studio {
                 let mut e = Engine::new(session);
                 e.stretches = self.engine.stretches.clone();
                 e.variance = self.engine.variance.clone();
+                e.modulation = self.engine.modulation.clone();
                 run(&mut e, "file.bounce_mix", &p)?
             }
         };
@@ -1588,6 +1589,7 @@ impl Studio {
                 let mut e = Engine::new(session);
                 e.stretches = self.engine.stretches.clone();
                 e.variance = self.engine.variance.clone();
+                e.modulation = self.engine.modulation.clone();
                 soundcraft_engine::cmd::bounce_job(&e, &p)
             }
         };

@@ -48,6 +48,8 @@ pub struct Snapshot {
     pub shapes: Vec<Shape>,
     pub grid: Grid,
     pub tracks: Tracks,
+    /// The modulation matrix (see `matrix`).
+    pub matrix: crate::model::matrix::Matrix,
 }
 
 #[derive(Clone, Debug)]
@@ -93,9 +95,9 @@ pub struct CanvasState {
 
 impl CanvasState {
     /// The canvas of a project just opened: its shapes, under the session's mark.
-    pub fn new(shapes: Vec<Shape>, mark: u64, grid: Grid, tracks: Tracks) -> CanvasState {
+    pub fn new(shapes: Vec<Shape>, mark: u64, grid: Grid, tracks: Tracks, matrix: crate::model::matrix::Matrix) -> CanvasState {
         let mut history = HashMap::new();
-        history.insert(mark, Snapshot { shapes: shapes.clone(), grid, tracks });
+        history.insert(mark, Snapshot { shapes: shapes.clone(), grid, tracks, matrix });
         CanvasState { shapes, history, mark, next_mark: mark, ..CanvasState::default() }
     }
 }
@@ -335,9 +337,15 @@ impl Tangents {
     /// Within gesture `key`: keeps the track settings now under `mark` (the shapes unchanged, so
     /// nothing renders again), so an undo brings back the ones before.
     pub(super) fn mark_settings(&mut self, key: &str, mark: u64) -> Res<()> {
-        self.canvas
-            .history
-            .insert(mark, Snapshot { shapes: self.canvas.shapes.clone(), grid: self.view.grid, tracks: self.projects.meta.tracks.clone() });
+        self.canvas.history.insert(
+            mark,
+            Snapshot {
+                shapes: self.canvas.shapes.clone(),
+                grid: self.view.grid,
+                tracks: self.projects.meta.tracks.clone(),
+                matrix: self.projects.meta.matrix.clone(),
+            },
+        );
         self.canvas.mark = mark;
         self.studio.set_canvas_mark(key, mark)
     }
@@ -350,7 +358,19 @@ impl Tangents {
     /// Within gesture `key`: shows `shapes`, keeps them under `mark`, renders them into the
     /// engine and writes the mark (see the module notes).
     pub(super) fn commit(&mut self, key: &str, mark: u64, shapes: Vec<Shape>) -> Res<()> {
-        self.canvas.history.insert(mark, Snapshot { shapes: shapes.clone(), grid: self.view.grid, tracks: self.projects.meta.tracks.clone() });
+        // The matrix's rows on canvas shapes follow them to their new places.
+        let mut matrix = self.projects.meta.matrix.clone();
+        matrix.follow_shapes(&self.canvas.shapes, &shapes);
+        self.projects.set_matrix(matrix);
+        self.canvas.history.insert(
+            mark,
+            Snapshot {
+                shapes: shapes.clone(),
+                grid: self.view.grid,
+                tracks: self.projects.meta.tracks.clone(),
+                matrix: self.projects.meta.matrix.clone(),
+            },
+        );
         self.canvas.shapes = shapes;
         self.canvas.mark = mark;
         self.projects.set_shapes(&self.canvas.shapes);
@@ -402,6 +422,7 @@ impl Tangents {
             }
             let tracks = settings::restored(&snap.tracks, &self.projects.meta.tracks);
             self.projects.set_tracks(tracks);
+            self.projects.set_matrix(snap.matrix);
             self.projects.set_shapes(&self.canvas.shapes);
         }
         self.canvas.curve = None;

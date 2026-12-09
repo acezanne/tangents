@@ -497,7 +497,11 @@ impl Tangents {
             self.studio.canvas_mark(),
             self.projects.grid(),
             self.projects.meta.tracks.clone(),
+            self.projects.meta.matrix.clone(),
         );
+        // The new project's matrix (built afresh).
+        self.matrix = super::matrix::MatrixState::default();
+        self.apply_matrix();
         self.canvas.rendered = self.studio.rendered();
         self.kits.menu = None;
         self.kits.editor = None;

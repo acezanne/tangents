@@ -235,6 +235,9 @@ pub struct Engine {
     /// (see `soundcraft_mix::Variance`; the host keeps it at the resting controls). Not part of
     /// the document.
     pub variance: Option<Arc<soundcraft_mix::Variance>>,
+    /// tangents fork: the global modulation matrix, which a bounce plays as playback does (see
+    /// `soundcraft_mix::Modulation`). Not part of the document.
+    pub modulation: Option<Arc<soundcraft_mix::Modulation>>,
 }
 
 impl Default for Engine {
@@ -269,6 +272,7 @@ impl Engine {
             imports: Vec::new(),
             stretches: None,
             variance: None,
+            modulation: None,
         }
     }
 
