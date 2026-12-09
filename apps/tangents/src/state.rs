@@ -94,6 +94,8 @@ pub enum Focus {
     #[default]
     Notes,
     Lane,
+    /// The edited drum track's grid (its selected hits).
+    Drums,
 }
 
 /// A mirror's axis: time (reversed, last note first) or pitch (upside down).
@@ -146,6 +148,8 @@ pub struct View {
     pub lane_selection: Vec<i64>,
     pub lane_filter: String,
     pub focus: Focus,
+    /// The edited drum track's selected hits (row, start): the select tool's.
+    pub drum_sel: Vec<(usize, i64)>,
     /// The canvas: shown instead of the piano roll; its tool; snapping while drawing and moving;
     /// the selected shapes (indices, ascending) and the selected anchor of a lone selected
     /// shape; its vertical scroll and row spacing.
@@ -202,6 +206,7 @@ impl Default for View {
             lane_selection: Vec::new(),
             lane_filter: String::new(),
             focus: Focus::Notes,
+            drum_sel: Vec::new(),
             editor: Editor::Roll,
             canvas_tool: CanvasTool::Brush,
             snap: true,

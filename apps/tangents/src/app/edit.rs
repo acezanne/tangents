@@ -46,6 +46,7 @@ impl Tangents {
                 if self.view.popup.take().is_none() && !self.rec_escape() {
                     match self.view.focus {
                         Focus::Lane => self.view.lane_selection.clear(),
+                        Focus::Drums => self.view.drum_sel.clear(),
                         Focus::Notes if self.view.editor == Editor::Canvas => self.canvas_escape(),
                         Focus::Notes => self.view.selection.clear(),
                     }
@@ -68,6 +69,10 @@ impl Tangents {
                 self.view.tool = t;
                 self.set_canvas_tool(if t == Tool::Draw { CanvasTool::Brush } else { CanvasTool::Select });
             }
+            Message::SelectAll if self.view.focus == Focus::Drums => self.view.drum_sel = self.hits.clone(),
+            Message::DeleteSelection if self.view.focus == Focus::Drums => self.delete_drum_selection(),
+            Message::Nudge(n) if self.view.focus == Focus::Drums => self.nudge_drum_selection(n),
+            Message::Duplicate if self.view.focus == Focus::Drums => self.duplicate_drum_selection(),
             Message::SelectAll if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.select_all_shapes(),
             Message::DeleteSelection if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.delete_selection(),
             Message::Nudge(n) if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.nudge_selection(n),
@@ -192,6 +197,9 @@ impl Tangents {
                 self.add_drum_track();
             }
             Message::RemoveDrumTrack => self.remove_drum_track(),
+            Message::DuplicateDrumTrack => {
+                self.duplicate_track(self.studio.drums);
+            }
             Message::ToggleHideUnused => {
                 let t = self.studio.drums;
                 self.projects.toggle_hide_unused(t);

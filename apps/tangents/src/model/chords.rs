@@ -447,6 +447,16 @@ impl Maps {
     pub fn is_identity(&self) -> bool {
         *self == Maps::identity()
     }
+
+    /// The pitch a note written at `pitch`, starting at tick `start` and `length` long, sounds
+    /// at: strong notes (on a beat, or a beat long or longer, as the player tells them) take the
+    /// strong map.
+    pub fn heard(&self, pitch: u8, start: i64, length: i64) -> u8 {
+        let q = soundcraft_time::TICKS_PER_QUARTER;
+        let strong = start.rem_euclid(q) == 0 || length >= q;
+        let i = usize::from(pitch & 0x7F);
+        if strong { self.strong[i] } else { self.weak[i] }
+    }
 }
 
 /// What a track with `role` plays of `chord` (on `scale`), by `rule`, with `inversion`.
@@ -503,6 +513,17 @@ pub fn landing(timing: Timing, tick: i64, beat: i64, bar: i64, end: i64) -> i64 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_note_sounds_through_the_map_its_place_picks() {
+        let mut m = super::Maps::identity();
+        m.weak[60] = 62;
+        m.strong[60] = 64;
+        assert_eq!(m.heard(60, 960, 240), 64, "on a beat: strong");
+        assert_eq!(m.heard(60, 240, 960), 64, "a beat long: strong");
+        assert_eq!(m.heard(60, 240, 240), 62, "off the beat, short: weak");
+        assert_eq!(m.heard(61, 240, 240), 61);
+    }
+
     use super::*;
 
     fn names(pcs: &[u8]) -> String {

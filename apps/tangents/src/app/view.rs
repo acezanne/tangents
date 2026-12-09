@@ -260,6 +260,7 @@ impl Tangents {
             muted: self.quiet().get(self.studio.active).copied().unwrap_or(false),
             focused: self.view.focus == Focus::Notes,
             caches: &self.roll_caches,
+            lit: self.lit_notes(),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(roll).width(w).height(Length::Fill).into();
@@ -285,6 +286,7 @@ impl Tangents {
             bars: self.studio.bars(),
             scale,
             head: self.head(),
+            notes: self.rendered_marks(),
             sounding: self.sounding(),
             generated: self.generated_marks(),
             curves: self.studio.instruments().iter().map(|i| super::pattern::follows_shapes(&self.projects.meta.tracks, i.track)).collect(),
@@ -471,6 +473,11 @@ impl Tangents {
             fake_hover: self.shot_hover.filter(|_| t == self.studio.base_drums),
             fake_point: self.shot_point.filter(|(st, _)| *st == t).map(|(_, p)| p),
             caches: self.drum_caches.get(&t),
+            selecting: self.drum_selecting(),
+            selected: if mine { &self.view.drum_sel } else { &[] },
+            focused: mine && self.view.focus == Focus::Drums,
+            marquee: self.drum_marquee().filter(|_| mine),
+            lit: if folded { Vec::new() } else { self.lit_hits(t) },
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(grid).width(w).height(drum_ui::height(folded, n, self.drum_row_h())).into();

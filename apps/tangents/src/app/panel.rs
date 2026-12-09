@@ -448,19 +448,28 @@ impl Tangents {
         let ch = self.tab();
         let color = self.channel_color(ch);
         let fold = menu::icon_button(Icon::ChevronRight, 14.0, Some(Message::ToggleSynthPane), false);
-        // The track's delete, as its own header has it (one undo step); main, the auxes, the
-        // default drums and the last instrument stay.
-        let fold: Element<'_, Message> = if self.removable(ch) {
-            let trash = iced::widget::tooltip(
-                menu::icon_button(Icon::Trash, 13.0, Some(mix(MixMsg::RemoveTrack(ch))), false),
-                container(text("delete this track (undo brings it back)").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+        // The track's duplicate and delete, as its own header has them (one undo step each);
+        // main and the auxes are neither, the default drums and the last instrument stay.
+        let tip = |e: Element<'static, Message>, s: &'static str| -> Element<'static, Message> {
+            iced::widget::tooltip(
+                e,
+                container(text(s).size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
                 iced::widget::tooltip::Position::Bottom,
             )
-            .gap(4);
-            row![trash, fold].spacing(2).align_y(Alignment::Center).into()
-        } else {
-            fold
+            .gap(4)
+            .into()
         };
+        let mut head = row![].spacing(2).align_y(Alignment::Center);
+        if !matches!(ch, Channel::Main | Channel::Aux(_)) {
+            head = head.push(tip(menu::icon_button(Icon::Duplicate, 13.0, Some(mix(MixMsg::DuplicateTrack(ch))), false), "duplicate track"));
+        }
+        if self.removable(ch) {
+            head = head.push(tip(
+                menu::icon_button(Icon::Trash, 13.0, Some(mix(MixMsg::RemoveTrack(ch))), false),
+                "delete this track (undo brings it back)",
+            ));
+        }
+        let fold: Element<'_, Message> = head.push(fold).into();
         let readouts = match ch {
             Channel::Main | Channel::Aux(_) => db_text(self.studio.volume(ch)),
             _ => format!("{}  ·  pan {}", db_text(self.studio.volume(ch)), pan_text(self.studio.pan(ch))),

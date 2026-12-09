@@ -254,6 +254,55 @@ pub fn fade(color: Color, alpha: f32) -> Color {
     Color { a: color.a * alpha, ..color }
 }
 
+/// A track header's row: its side padding, and its fold chevron's (a button, the icon this size).
+/// The drum grid's row LEDs sit under the chevron's centre ([`CHEVRON_X`]).
+pub const HEADER_PAD_X: f32 = 8.0;
+pub const CHEVRON_PAD_X: f32 = 8.0;
+pub const CHEVRON: f32 = 13.0;
+/// Where a track header's fold chevron is centred, from the header's left.
+pub const CHEVRON_X: f32 = HEADER_PAD_X + CHEVRON_PAD_X + CHEVRON / 2.0;
+
+/// A colour's relative luminance (WCAG, from its sRGB channels).
+pub fn luminance(c: Color) -> f32 {
+    let lin = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+}
+
+/// The contrast ratio of two opaque colours (1 to 21).
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// `a` blended towards `b` by `t` (0: `a`), as an alpha of `t` paints `b` over `a`.
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    Color::from_rgb(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t)
+}
+
+/// A faint mark of `ink` on `bg`, opaque, with contrast `ratio` against `bg` whatever the ink:
+/// the least of the ink over the background that reaches it. An ink too dark to reach it is
+/// lifted towards white first (a dark red keeps its hue, lighter). A floor of legibility in
+/// place of a fixed alpha, which leaves dark inks all but invisible.
+pub fn faint(ink: Color, bg: Color, ratio: f32) -> Color {
+    // Contrast grows with each step: bisect for the least step that reaches the ratio.
+    let least = |reach: &dyn Fn(f32) -> bool| {
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..16 {
+            let m = (lo + hi) / 2.0;
+            if reach(m) {
+                hi = m;
+            } else {
+                lo = m;
+            }
+        }
+        hi
+    };
+    let ink = Color { a: 1.0, ..ink };
+    let ink = if contrast(ink, bg) >= ratio { ink } else { mix(ink, Color::WHITE, least(&|s| contrast(mix(ink, Color::WHITE, s), bg) >= ratio)) };
+    mix(bg, ink, least(&|t| contrast(mix(bg, ink, t), bg) >= ratio))
+}
+
 // ---- iced theme -------------------------------------------------------------------------------
 
 /// The iced theme: only its palette matters for the few places that read it; every widget
@@ -590,6 +639,26 @@ mod tests {
 
     fn near(a: Color, b: Color) -> bool {
         (a.r - b.r).abs() < 0.02 && (a.g - b.g).abs() < 0.02 && (a.b - b.b).abs() < 0.02
+    }
+
+    #[test]
+    fn a_faint_mark_reaches_its_contrast_in_a_dark_ink_and_a_light_one() {
+        use super::{BG_MID, SIGNATURE, contrast, faint, mix};
+        let violet = Color::from_rgb8(0xe6, 0xd4, 0xff);
+        // The old fixed alpha: fine in the violet, all but gone in the dark red.
+        let old = |ink: Color| contrast(mix(BG_MID, ink, 0.35), BG_MID);
+        assert!(old(violet) > 2.0 && old(SIGNATURE) < 1.6, "{} {}", old(violet), old(SIGNATURE));
+        for ink in [violet, SIGNATURE, Color::from_rgb8(0x20, 0x10, 0x60)] {
+            let c = faint(ink, BG_MID, 2.2);
+            let r = contrast(c, BG_MID);
+            assert!((2.2..2.3).contains(&r), "{ink:?}: {r}");
+            assert_eq!(c.a, 1.0);
+        }
+        // A light ink is only faded towards the background: its hue stays (more red than blue).
+        let red = faint(SIGNATURE, BG_MID, 2.2);
+        assert!(red.r > red.g * 1.5 && red.r > red.b * 1.3, "{red:?}");
+        // An ink that can already be read at once is used as little as reaches the ratio.
+        assert!(faint(violet, BG_MID, 1.2).r < 0.2);
     }
 
     #[test]

@@ -104,6 +104,8 @@ pub struct PianoRoll<'a> {
     /// white edge only then.
     pub focused: bool,
     pub caches: &'a Caches,
+    /// The notes lit as they are heard (see `model::playing`).
+    pub lit: Vec<(NoteKey, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -314,6 +316,16 @@ pub fn ruler(f: &mut Frame, t: &Time, bars: i64, size: Size) {
 
 impl PianoRoll<'_> {
     fn draw_live(&self, f: &mut Frame, size: Size, hover: Hover) {
+        if !self.lit.is_empty() {
+            let area = timeline::body(size.width, RULER_H, size.height);
+            f.with_clip(area, |f| {
+                for (n, level) in &self.lit {
+                    let r = self.view.note_rect(n);
+                    let rr = Rectangle { x: r.x + 0.5, y: r.y + 1.5, width: (r.width - 1.0).max(3.0), height: (r.height - 3.0).max(2.0) };
+                    timeline::lit_note(f, rr, 5.0_f32.min(rr.height / 2.0), self.color, *level);
+                }
+            });
+        }
         if let Hover::Note(n, _) = hover {
             let area = timeline::body(size.width, RULER_H, size.height);
             f.with_clip(area, |f| {
@@ -340,9 +352,10 @@ impl PianoRoll<'_> {
 fn ghost(f: &mut Frame, r: Rectangle, color: Color, alpha: f32) {
     let rr = Rectangle { x: r.x + 0.5, y: r.y + 1.5, width: (r.width - 1.0).max(3.0), height: (r.height - 3.0).max(2.0) };
     let radius = 5.0_f32.min(rr.height / 2.0);
-    rounded(f, rr, radius, fade(color, alpha * 0.12));
+    // A contrast floor rather than a fixed alpha: as readable in a dark ink as in a light one.
+    rounded(f, rr, radius, fade(theme::faint(color, theme::BG_MID, 1.2), alpha));
     let edge = Path::rounded_rectangle(Point::new(rr.x + 0.5, rr.y + 0.5), Size::new(rr.width - 1.0, rr.height - 1.0), radius.into());
-    f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(color, alpha * 0.35)));
+    f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(theme::faint(color, theme::BG_MID, 2.4), alpha)));
 }
 
 /// One note: a soft pill in the instrument's colour; selected ones brighter with a white edge.

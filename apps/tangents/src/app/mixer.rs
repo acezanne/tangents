@@ -40,6 +40,8 @@ pub enum MixMsg {
     PlayStop(Channel),
     /// The inspector's delete: the inspected track goes, as from its own header (one undo step).
     RemoveTrack(Channel),
+    /// A copy of the channel's track, above it (next to it among the instruments).
+    DuplicateTrack(Channel),
     Param(Target, &'static str, KnobInput),
     /// A drum pad's mute (its row's).
     PadMute(usize),
@@ -159,6 +161,7 @@ impl Tangents {
                 self.projects.note_stopped(&self.studio);
             }
             MixMsg::RemoveTrack(ch) => self.remove_track(ch),
+            MixMsg::DuplicateTrack(ch) => self.duplicate_channel(ch),
             MixMsg::Param(target, id, input) => self.param_input(target, id, input),
             MixMsg::PadMute(row) => {
                 self.studio.toggle_row_mute(row);
@@ -280,6 +283,9 @@ impl Tangents {
 
     /// Edits drum track `t` (its grid was touched); a drum tab follows it.
     pub(super) fn focus_drums(&mut self, t: TrackId) {
+        if self.studio.drums != t {
+            self.view.drum_sel.clear();
+        }
         self.studio.focus_drums(t);
         if matches!(self.view.tab, Channel::Drums | Channel::DrumTrack(_)) {
             self.view.tab = self.studio.drum_channel(t);
@@ -295,7 +301,7 @@ impl Tangents {
             Channel::Inst(i) => self.set_active(i),
             Channel::Drums | Channel::DrumTrack(_) => {
                 if let Some(t) = self.studio.channel_track(ch) {
-                    self.studio.focus_drums(t);
+                    self.focus_drums(t);
                 }
                 self.view.tab = ch;
                 self.projects.set_tab(ch);

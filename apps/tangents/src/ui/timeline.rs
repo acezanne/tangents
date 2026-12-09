@@ -112,7 +112,16 @@ pub struct Head {
     pub marker: bool,
 }
 
-/// The playhead: brighter while playing.
+/// The playhead's line: faint (the notes lighting up show where it is), a little fainter while
+/// playing than parked. Every editor's, the canvas' too.
+pub const fn head_line(playing: bool) -> Color {
+    theme::white(if playing { 40 } else { 56 })
+}
+
+/// The playhead's small marker at the top of an editor (in its ruler).
+pub const HEAD_MARK: Color = theme::white(150);
+
+/// The playhead (see [`head_line`]), its marker at `y0` if it has one.
 /// Drawn only over the visible grid.
 pub fn playhead(f: &mut Frame, t: &Time, head: Head, (y0, y1): (f32, f32), width: f32) {
     let Head { ticks, playing, marker } = head;
@@ -120,18 +129,43 @@ pub fn playhead(f: &mut Frame, t: &Time, head: Head, (y0, y1): (f32, f32), width
     if x < GUTTER - 0.5 || x > right(width) + 0.5 || ticks > t.total {
         return;
     }
-    let c = theme::fade(Color::WHITE, if playing { 0.9 } else { 0.4 });
-    vline(f, x, y0, y1, c);
+    vline(f, x, y0, y1, head_line(playing));
     if marker {
-        let x = x.round() + 0.5;
-        let tri = Path::new(|b| {
-            b.move_to(Point::new(x - 4.5, y0));
-            b.line_to(Point::new(x + 4.5, y0));
-            b.line_to(Point::new(x, y0 + 5.5));
-            b.close();
-        });
-        f.fill(&tri, c);
+        head_marker(f, x, y0);
     }
+}
+
+/// The playhead's marker: a small triangle hanging from `y` at `x`.
+pub fn head_marker(f: &mut Frame, x: f32, y: f32) {
+    let x = x.round() + 0.5;
+    let tri = Path::new(|b| {
+        b.move_to(Point::new(x - 4.0, y));
+        b.line_to(Point::new(x + 4.0, y));
+        b.line_to(Point::new(x, y + 5.0));
+        b.close();
+    });
+    f.fill(&tri, HEAD_MARK);
+}
+
+/// A note lit as it is heard (`level` 1 at its onset, fading to 0; see `model::playing`): a soft
+/// halo in its colour around it, its body brighter, a light edge. Drawn over the note, in an
+/// uncached layer. The same on the drum grid, the canvas and the piano roll.
+pub fn lit_note(f: &mut Frame, r: Rectangle, radius: f32, color: Color, level: f32) {
+    if level <= 0.0 {
+        return;
+    }
+    let l = level.min(1.0);
+    for (grow, a) in [(3.0, 0.10), (1.5, 0.18)] {
+        let halo = Rectangle { x: r.x - grow, y: r.y - grow, width: r.width + 2.0 * grow, height: r.height + 2.0 * grow };
+        rounded(f, halo, radius + grow, theme::fade(color, a * l));
+    }
+    rounded(f, r, radius, theme::fade(theme::mix(color, Color::WHITE, 0.35), 0.85 * l));
+    let edge = Path::rounded_rectangle(
+        Point::new(r.x + 0.5, r.y + 0.5),
+        Size::new((r.width - 1.0).max(0.0), (r.height - 1.0).max(0.0)),
+        (radius.min(r.height / 2.0).min(r.width / 2.0) - 0.5).max(0.0).into(),
+    );
+    f.stroke(&edge, iced::widget::canvas::Stroke::default().with_width(1.0).with_color(theme::fade(Color::WHITE, 0.55 * l)));
 }
 
 /// The gutter's hairline edge (the gutter itself is the background).

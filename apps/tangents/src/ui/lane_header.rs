@@ -31,13 +31,13 @@ impl<'a> Header<'a> {
     pub fn view(mut self) -> Element<'a, Message> {
         let chevron = button(
             row![
-                icon(if self.open { Icon::ChevronDown } else { Icon::ChevronRight }, 13.0, theme::TEXT_DIM),
+                icon(if self.open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::CHEVRON, theme::TEXT_DIM),
                 text("automation").size(theme::TEXT_MD).font(theme::WORDMARK)
             ]
             .spacing(6)
             .align_y(Alignment::Center),
         )
-        .padding([4, 8])
+        .padding([4.0, theme::CHEVRON_PAD_X])
         .style(theme::trigger(false))
         .on_press(Message::ToggleLane);
         let mut r = row![chevron].spacing(6).align_y(Alignment::Center);
@@ -62,6 +62,6 @@ impl<'a> Header<'a> {
             r = r.push(row![text(MARK).size(TEXT_SM).color(theme::ACCENT), caption("keys edit points")].spacing(6).align_y(Alignment::Center));
         }
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
-        iced::widget::column![line, container(r).padding([0, 8]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
+        iced::widget::column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
     }
 }

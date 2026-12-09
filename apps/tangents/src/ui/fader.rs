@@ -8,9 +8,12 @@
 //! data): the level lights the track in the channel's colour, a short tick holds the peak and
 //! sinks, a new hit flashes the lit part brighter for a moment. Nothing extra while silent.
 //!
-//! The main output's fader is the traditional kind instead: beside its track, two segmented LED
-//! columns, left and right, green in the body, orange towards the top, red at 0 dBFS and over,
-//! each holding its peak on a segment for a moment.
+//! The main output's fader is the traditional kind instead: two segmented LED columns, left and
+//! right, green in the body, orange towards the top, red at 0 dBFS and over, each holding its peak
+//! on a segment for a moment, centred in the strip, and no track of its own: the cap rides on the
+//! columns. At rest the cap is glass (a faint light body, a thin light edge, a level line across),
+//! the lit segments readable through it; while dragged it is only a thin outline. The columns and
+//! the cap share one scale (the dB taper): the cap at 0 dB sits where the red begins.
 
 use crate::model::mix::Meter;
 use crate::ui::knob::{FINE, KnobInput};
@@ -196,8 +199,11 @@ impl canvas::Program<KnobInput> for Fader {
             return vec![f.into_geometry()];
         }
         let (top, bottom) = self.track();
-        // A stereo meter takes the right of the strip; the track moves left to make room.
-        let x = if self.stereo.is_some() { stereo_axis(self.width) } else { (self.width / 2.0).round() + 0.5 };
+        if let Some(lr) = &self.stereo {
+            self.draw_main(&mut f, lr, (top, bottom), state.hovered, state.pressed);
+            return vec![f.into_geometry()];
+        }
+        let x = (self.width / 2.0).round() + 0.5;
         let y_of = |n: f32| bottom - n.clamp(0.0, 1.0) * (bottom - top);
         let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
         let fade = |c: Color, a: f32| theme::fade(c, if self.dim { a * 0.45 } else { a });
@@ -211,9 +217,7 @@ impl canvas::Program<KnobInput> for Fader {
         if (y0 - y1).abs() > 0.5 {
             f.stroke(&Path::line(Point::new(x, y0), Point::new(x, y1)), line(track_w, fade(self.color, 0.55)));
         }
-        if let Some(lr) = &self.stereo {
-            self.draw_segments(&mut f, lr, top, bottom);
-        } else if let Some(m) = &self.meter
+        if let Some(m) = &self.meter
             && m.live()
         {
             // The level lights the track in the channel's colour; a hit flashes it brighter.
@@ -230,11 +234,7 @@ impl canvas::Program<KnobInput> for Fader {
             }
         }
         // The thumb: a small cap, wider than tall, with a hairline across its middle.
-        let (cw, ch) = match (self.stereo.is_some(), self.sturdy) {
-            (true, _) => ((self.meters_left() - 4.0).clamp(10.0, 18.0), 9.0),
-            (false, true) => ((self.width - 10.0).clamp(12.0, 18.0), 9.0),
-            (false, false) => (14.0, 8.0),
-        };
+        let (cw, ch) = if self.sturdy { ((self.width - 10.0).clamp(12.0, 18.0), 9.0) } else { (14.0, 8.0) };
         let (cw, ch) = if state.pressed { (cw + 2.0, ch + 1.0) } else { (cw, ch) };
         let cap = |pad: f32| {
             Path::rounded_rectangle(
@@ -357,22 +357,71 @@ pub fn segments(top: f32, bottom: f32, level: f32) -> (usize, usize) {
     (n, lit.min(n))
 }
 
-/// The x of a stereo fader's track (its axis) in a strip this wide: left of the meter columns.
+/// The axis of a stereo fader in a strip this wide: its middle (the columns and the cap are
+/// centred on it, and so are the words above the strip).
 pub fn stereo_axis(width: f32) -> f32 {
-    ((width - 2.0 - (2.0 * COLUMN_W + COLUMN_GAP)) / 2.0 - 1.0).round() + 0.5
+    width / 2.0
+}
+
+/// A stereo fader's meter columns in a strip this wide, centred on its axis: the left column's
+/// x, a column's width and the gap between the two. As wide as the strip allows, within reason.
+pub fn stereo_columns(width: f32) -> (f32, f32, f32) {
+    let w = ((width - 12.0) / 3.0).floor().clamp(COLUMN_W, 6.0);
+    let gap = if w >= 6.0 { 3.0 } else { COLUMN_GAP };
+    let left = (stereo_axis(width) - (2.0 * w + gap) / 2.0).round();
+    (left, w, gap)
+}
+
+/// A stereo fader's cap in a strip this wide: (width, height), a little wider than the columns
+/// it rides on, inside the strip.
+pub fn stereo_cap(width: f32) -> (f32, f32) {
+    let (_, w, gap) = stereo_columns(width);
+    ((2.0 * w + gap + 6.0).min(width - 2.0), 9.0)
 }
 
 impl Fader {
-    /// Where a stereo fader's meter columns start: at its right, the track and cap left of them.
-    fn meters_left(&self) -> f32 {
-        self.width - 2.0 - (2.0 * COLUMN_W + COLUMN_GAP)
+    /// The main output's fader: the columns, the 0 dB mark beside them, the glass cap on them.
+    fn draw_main(&self, f: &mut Frame, lr: &[Meter; 2], (top, bottom): (f32, f32), hovered: bool, pressed: bool) {
+        self.draw_segments(f, lr, top, bottom);
+        let (left, w, gap) = stereo_columns(self.width);
+        let y_of = |n: f32| bottom - n.clamp(0.0, 1.0) * (bottom - top);
+        let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
+        for m in &self.marks {
+            let y = y_of(*m).round() + 0.5;
+            f.stroke(&Path::line(Point::new(left - 4.5, y), Point::new(left - 2.0, y)), line(1.0, white(70)));
+        }
+        let x = left + (2.0 * w + gap) / 2.0;
+        let y = y_of(self.value);
+        let (cw, ch) = stereo_cap(self.width);
+        let cap = Path::rounded_rectangle(Point::new(x - cw / 2.0 + 0.5, y - ch / 2.0 + 0.5), iced::Size::new(cw - 1.0, ch - 1.0), 2.5.into());
+        let dim = if self.dim { 0.6 } else { 1.0 };
+        if pressed {
+            // Out of the way while it moves: an outline only.
+            f.stroke(&cap, Stroke::default().with_width(1.0).with_color(white((200.0 * dim) as u8)));
+        } else {
+            // Glass: a faint light body, a thin light edge, the level line across.
+            f.fill(&cap, theme::fade(Color::WHITE, if hovered { 0.16 } else { 0.11 } * dim));
+            f.stroke(&cap, Stroke::default().with_width(1.0).with_color(theme::fade(Color::WHITE, if hovered { 0.8 } else { 0.58 } * dim)));
+            let mid = y.round() + 0.5;
+            f.stroke(
+                &Path::line(Point::new(x - cw / 2.0 + 3.0, mid), Point::new(x + cw / 2.0 - 3.0, mid)),
+                line(1.0, theme::fade(Color::WHITE, 0.7 * dim)),
+            );
+        }
+        if self.automated {
+            f.fill(&Path::circle(Point::new(left + 2.0 * w + gap + 3.0, top + 1.0), 2.0), theme::ACCENT);
+        }
+        if self.top_readout && (hovered || pressed) {
+            label(f, &self.readout, Point::new(stereo_axis(self.width), TOP_H / 2.0 + 1.0), theme::CAPTION - 1.0, theme::TEXT, Alignment::Center);
+        }
     }
 
-    /// The two segmented columns at the right.
+    /// The two segmented columns.
     fn draw_segments(&self, f: &mut Frame, lr: &[Meter; 2], top: f32, bottom: f32) {
         let pitch = SEG_H + SEG_GAP;
+        let (x0, w, gap) = stereo_columns(self.width);
         for (c, m) in lr.iter().enumerate() {
-            let left = self.meters_left() + c as f32 * (COLUMN_W + COLUMN_GAP);
+            let left = x0 + c as f32 * (w + gap);
             let (n, lit) = segments(top, bottom, m.level);
             let peak = if m.peak > 0.0 { segments(top, bottom, m.peak).1 } else { 0 };
             for k in 0..n {
@@ -381,7 +430,7 @@ impl Fader {
                 let on = k < lit || (peak > 0 && k + 1 == peak);
                 let color = if on { segment_color(db) } else { white(16) };
                 let color = if self.dim && on { theme::fade(color, 0.5) } else { color };
-                f.fill_rectangle(Point::new(left, y), iced::Size::new(COLUMN_W, SEG_H), color);
+                f.fill_rectangle(Point::new(left, y), iced::Size::new(w, SEG_H), color);
             }
         }
     }
@@ -394,7 +443,22 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 
 #[cfg(test)]
 mod tests {
-    use super::{DRAG_RANGE_PX, METER_GREEN, METER_ORANGE, METER_RED, dragged, segment_color, segments};
+    use super::{DRAG_RANGE_PX, METER_GREEN, METER_ORANGE, METER_RED, dragged, segment_color, segments, stereo_axis, stereo_cap, stereo_columns};
+
+    #[test]
+    fn the_main_columns_and_cap_are_centred_and_fit_at_any_strip_width() {
+        // The main strip is 44 points beside full strips, 26 beside the narrowest.
+        for width in [44.0f32, 26.0, 30.0, 37.0] {
+            let (left, w, gap) = stereo_columns(width);
+            let right = left + 2.0 * w + gap;
+            let (cw, _) = stereo_cap(width);
+            assert!(((left + right) / 2.0 - stereo_axis(width)).abs() <= 0.5, "{width}: columns centred");
+            assert!(left >= 6.0 && right <= width - 2.0, "{width}: inside, room for the 0 dB mark");
+            assert!(cw > right - left && cw <= width - 2.0, "{width}: the cap covers the columns, inside the strip");
+        }
+        assert_eq!(stereo_columns(44.0), (15.0, 6.0, 3.0));
+        assert_eq!(stereo_axis(44.0), 22.0, "the words above are centred on the strip");
+    }
     use crate::model::mix::db_to_pos;
 
     #[test]

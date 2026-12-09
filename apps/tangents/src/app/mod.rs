@@ -18,6 +18,7 @@ mod canvas_edit;
 pub mod chords;
 pub mod devices;
 mod drums;
+mod duplicate;
 mod edit;
 pub mod export;
 pub mod extract;
@@ -28,6 +29,7 @@ pub mod mixer;
 mod os_color;
 mod panel;
 pub mod pattern;
+mod playing;
 mod projects;
 pub mod record;
 mod roll;
@@ -146,6 +148,8 @@ pub enum Message {
     /// Add a drum track (on top); remove the edited one (not the default; an undo step).
     AddDrumTrack,
     RemoveDrumTrack,
+    /// A copy of the edited drum track, above it.
+    DuplicateDrumTrack,
     /// Show only the edited drum track's used rows, or every row.
     ToggleHideUnused,
     /// The drum instrument's `kit` choice.
@@ -239,6 +243,8 @@ pub struct Tangents {
     pub status: Option<(String, Instant)>,
     drag: Option<roll::Drag>,
     paint: Option<drums::Paint>,
+    /// The select tool's drag on the drum grid: moving hits, or a marquee.
+    drum_drag: Option<drums::DrumDrag>,
     knob: Option<KnobTurn>,
     /// A mixer fader, pan or panel parameter being moved: its undo key and value (travel, or pan).
     fader: Option<(String, f32)>,
@@ -452,6 +458,7 @@ impl Tangents {
             status: None,
             drag: None,
             paint: None,
+            drum_drag: None,
             knob: None,
             fader: None,
             stretching: None,
@@ -649,6 +656,8 @@ impl Tangents {
         self.ghosts = self.studio.ghosts();
         self.notes = self.studio.notes();
         self.hits = self.studio.drum_hits();
+        let hits = &self.hits;
+        self.view.drum_sel.retain(|h| hits.contains(h));
         self.read_drum_tracks();
         self.read_audio_tracks();
         self.apply_free_run();

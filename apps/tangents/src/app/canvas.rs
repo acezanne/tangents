@@ -34,9 +34,8 @@ use crate::model::transform::Mods;
 use crate::model::viewport::GUTTER;
 use crate::state::{CanvasTool, Editor, Focus};
 use crate::studio::{Res, VELOCITY};
-use crate::ui::canvas::{Caches, CanvasInput, Sounding};
+use crate::ui::canvas::{Caches, CanvasInput};
 use iced::Point;
-use soundcraft_time::TICKS_PER_QUARTER;
 use std::collections::HashMap;
 
 /// How far (points) a simplified brush stroke may stray from the pointer's path.
@@ -429,27 +428,6 @@ impl Tangents {
             _ => return None,
         };
         Some(Shape { inst, anchors })
-    }
-
-    /// The rendered notes sounding at the playhead, while playing.
-    pub(super) fn sounding(&self) -> Vec<Sounding> {
-        if !self.playing() {
-            return Vec::new();
-        }
-        let head = self.head_ticks();
-        let scales: Vec<ScaleMap> = (0..self.studio.instruments().len()).map(|i| self.inst_scale(i)).collect();
-        let q = TICKS_PER_QUARTER as f64;
-        // What is not heard does not glow.
-        let quiet = self.quiet();
-        self.canvas
-            .rendered
-            .iter()
-            .filter(|n| n.key.start <= head && head < n.key.end() && !quiet.get(n.inst).copied().unwrap_or(false))
-            .filter_map(|n| {
-                let degree = scales.get(n.inst)?.degree_of(n.key.pitch)?;
-                Some(Sounding { inst: n.inst, from: n.key.start as f64 / q, to: n.key.end() as f64 / q, degree })
-            })
-            .collect()
     }
 
     /// Briefly plays the first note a shape renders to.

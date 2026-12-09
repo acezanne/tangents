@@ -19,6 +19,7 @@ mod app;
 mod audio_tracks;
 mod demo;
 mod drum_tracks;
+mod duplicate;
 mod extract;
 mod live_tempo;
 mod llm_demo;

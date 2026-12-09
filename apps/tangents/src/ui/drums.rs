@@ -1,19 +1,25 @@
 //! The drum grid canvas: fourteen rows (kick at the bottom) on the shared time axis, row names in
 //! the gutter, hits as small pills in the drum track's pink. Rows the current drum instrument cannot play yet are
-//! drawn faint, with a dash after their name. A muted row has its name faint, its LED a dark ring,
+//! drawn faint, with a dash before their LED. A muted row has its name faint, its LED a dark ring,
 //! and its hits drawn hollow. While the pointer is over a row's name, a small speaker at the
 //! gutter's right edge plays the row. Collapsed, it is a thin overview strip. With "hide unused"
 //! only some rows show (`rows`), closed up. Over the grid the pointer shows where a click puts a
 //! hit (a faint ghost of one, in the cell under it); over a hit, the hit is outlined instead, as
-//! a click takes it away.
+//! a click takes it away. With the select tool there is no ghost: selected hits are drawn as
+//! selected notes are in the piano roll, a marquee shows while dragged. While playing, the hits
+//! heard light up (in the uncached layer, as the playhead).
 //!
 //! Like the piano roll it only draws and reports the pointer ([`DrumInput`]); the app decides.
 
+use crate::model::drum_select::Layout;
 use crate::model::drums::{AUDITION_W, DrumMap, GutterZone, OVERVIEW_H, ROWS, RowMutes, gutter_zone, row_at_in, row_top_in};
 use crate::model::viewport::GUTTER;
 
-/// Where a row name's LED sits (its centre), before the name.
-const LED_X: f32 = 6.0;
+/// Where a row name's LED sits (its centre), before the name: under the track header's fold
+/// chevron. The name follows it; the "no sound yet" dash stands before it.
+const LED_X: f32 = theme::CHEVRON_X;
+const NAME_X: f32 = LED_X + 6.5;
+const DASH_X: f32 = LED_X - 15.0;
 use crate::ui::icons::{self, Icon};
 use crate::ui::piano_roll::{Layer, label};
 use crate::ui::theme::{self, fade, white};
@@ -28,7 +34,8 @@ use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DrumInput {
-    Press { at: Point },
+    /// A press; `shift` adds to the selection (or takes away) with the select tool.
+    Press { at: Point, shift: bool },
     Drag { at: Point },
     Release,
     Wheel { at: Point, dx: f32, dy: f32, zoom: bool },
@@ -78,6 +85,15 @@ pub struct DrumGrid<'a> {
     pub fake_point: Option<Point>,
     /// The track's own layers; none yet: drawn afresh (a grid never shares another's).
     pub caches: Option<&'a Caches>,
+    /// The select tool is on: presses select and move hits, no ghost.
+    pub selecting: bool,
+    /// The selected hits (the edited track's), and whether the keyboard acts on them.
+    pub selected: &'a [(usize, i64)],
+    pub focused: bool,
+    /// A marquee being dragged (corners).
+    pub marquee: Option<(Point, Point)>,
+    /// The hits lit as they are heard: (row, start, level; see `model::playing`).
+    pub lit: Vec<(usize, i64, f32)>,
 }
 
 /// The row under the pointer and the part of its gutter cell (none: on the grid).
@@ -90,10 +106,16 @@ pub struct Pointer {
     /// Where the pointer is over the grid (for the ghost hit).
     at: Option<Point>,
     zoom: bool,
+    shift: bool,
     size: Size,
 }
 
 impl DrumGrid<'_> {
+    /// The grid's geometry, to find hits by points.
+    pub fn layout(&self) -> Layout<'_> {
+        Layout { rows: &self.rows, row_h: self.row_h, vp: self.time.vp, steps: self.time.steps }
+    }
+
     fn body_h(&self) -> f32 {
         self.rows.len() as f32 * self.row_h
     }
@@ -136,23 +158,31 @@ impl DrumGrid<'_> {
                 let alpha = if self.muted || self.row_muted(row) { 0.4 } else { 0.95 } * if self.map.sounds(row) { 1.0 } else { 0.45 };
                 crate::ui::code::generated_note(f, Rectangle { x, y: top + 1.0, width: w, height: self.row_h - 2.0 }, self.color, alpha);
             }
+            let mut sel: Vec<(usize, i64)> = self.selected.to_vec();
             for &(row, start) in self.hits {
-                // A hit is drawn where it is, as wide as the step it starts in (off-grid hits too).
-                let w = (vp.width_of(steps.len(steps.index(start))) - 2.0).max(3.0);
-                let x = vp.x_of(start) + 1.0;
-                let Some(top) = self.top(row) else { continue };
-                if x > size.width || x + w < GUTTER {
+                let Some(pill) = self.pill(row, start) else { continue };
+                if pill.x > size.width || pill.x + pill.width < GUTTER {
                     continue;
                 }
                 let alpha = if self.muted { 0.4 } else { 0.9 } * if self.map.sounds(row) { 1.0 } else { 0.45 };
-                let pill = Rectangle { x, y: top + 2.5, width: w, height: self.row_h - 5.0 };
+                let selected = sel.iter().position(|s| *s == (row, start)).map(|i| sel.swap_remove(i)).is_some();
                 if self.row_muted(row) {
                     // Muted: an outline, still there to edit.
                     let r = Rectangle { x: pill.x + 0.5, y: pill.y + 0.5, width: pill.width - 1.0, height: pill.height - 1.0 };
                     let path = Path::rounded_rectangle(r.position(), r.size(), 2.5.into());
                     f.stroke(&path, Stroke::default().with_width(1.0).with_color(fade(self.color, alpha * 0.6)));
                 } else {
-                    rounded(f, pill, 3.0, fade(self.color, alpha));
+                    rounded(f, pill, 3.0, fade(self.color, if selected { (alpha / 0.9).min(1.0) } else { alpha }));
+                }
+                if selected {
+                    // As a selected note in the piano roll: brighter, a white edge while the
+                    // keyboard acts here.
+                    rounded(f, pill, 3.0, fade(Color::WHITE, 0.38));
+                    if self.focused {
+                        let r = Rectangle { x: pill.x + 0.5, y: pill.y + 0.5, width: pill.width - 1.0, height: pill.height - 1.0 };
+                        let path = Path::rounded_rectangle(r.position(), r.size(), 2.5.into());
+                        f.stroke(&path, Stroke::default().with_width(1.0).with_color(Color::WHITE));
+                    }
                 }
             }
         });
@@ -175,7 +205,7 @@ impl DrumGrid<'_> {
             };
             // Rows too low for a name keep only its marks.
             if self.row_h >= 11.0 {
-                label(f, name, Point::new(12.0, y + self.row_h / 2.0 + 0.5), 10.5, color, Alignment::Left);
+                label(f, name, Point::new(NAME_X, y + self.row_h / 2.0 + 0.5), 10.5, color, Alignment::Left);
             }
             // The name's toggle (a click on it mutes the row): an LED before it, lit in the
             // track's colour while the row plays, a faint ring when muted.
@@ -187,8 +217,8 @@ impl DrumGrid<'_> {
                 f.fill(&Path::circle(at, r), fade(self.color, if sounds { 0.95 } else { 0.45 }));
             }
             if !sounds {
-                // "no sound yet": a short dash after the name.
-                f.fill_rectangle(Point::new(36.0, (y + self.row_h / 2.0).round()), Size::new(8.0, 1.0), white(80));
+                // "no sound yet": a short dash before the LED.
+                f.fill_rectangle(Point::new(DASH_X, (y + self.row_h / 2.0).round()), Size::new(8.0, 1.0), white(80));
             }
         }
     }
@@ -211,6 +241,35 @@ impl DrumGrid<'_> {
             }
         });
         timeline::gutter(f, 0.0, size.height);
+    }
+
+    /// Hit `(row, start)`'s pill: where it is, as wide as the step it starts in (off-grid hits
+    /// too). None if its row is not shown.
+    fn pill(&self, row: usize, start: i64) -> Option<Rectangle> {
+        let steps = self.time.steps;
+        let w = (self.time.vp.width_of(steps.len(steps.index(start))) - 2.0).max(3.0);
+        let top = self.top(row)?;
+        Some(Rectangle { x: self.time.vp.x_of(start) + 1.0, y: top + 2.5, width: w, height: self.row_h - 5.0 })
+    }
+
+    /// The hits being heard, lit (see `timeline::lit_note`).
+    fn draw_lit(&self, f: &mut Frame, size: Size) {
+        let area = timeline::body(size.width, 0.0, size.height.min(self.body_h()));
+        f.with_clip(area, |f| {
+            for &(row, start, level) in &self.lit {
+                if let Some(pill) = self.pill(row, start) {
+                    timeline::lit_note(f, pill, 3.0, self.color, level);
+                }
+            }
+        });
+    }
+
+    /// The select tool's marquee.
+    fn draw_marquee(&self, f: &mut Frame, (a, b): (Point, Point)) {
+        let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
+        let r = Path::rectangle(Point::new(x0.round() + 0.5, y0.round() + 0.5), Size::new((a.x - b.x).abs().round(), (a.y - b.y).abs().round()));
+        f.fill(&r, white(8));
+        f.stroke(&r, Stroke::default().with_width(1.0).with_color(white(70)));
     }
 
     fn row_muted(&self, row: usize) -> bool {
@@ -251,6 +310,9 @@ impl DrumGrid<'_> {
         let (cell, step) = (steps.at(k), steps.len(k));
         let w = (vp.width_of(step) - 2.0).max(3.0);
         let over = self.hits.iter().find(|(r, s)| *r == row && *s >= cell && *s < cell + step);
+        if self.selecting && over.is_none() {
+            return;
+        }
         let x = vp.x_of(over.map_or(cell, |h| h.1)) + 1.0;
         let pill = Rectangle { x, y: top + 2.5, width: w, height: self.row_h - 5.0 };
         if over.is_some() {
@@ -276,12 +338,13 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.zoom = m.command() || m.control();
+                state.shift = m.shift();
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !self.collapsed => {
                 let at = at.filter(|p| p.x <= timeline::right(size.width))?;
                 state.pressed = true;
-                Some(Action::publish(DrumInput::Press { at }).and_capture())
+                Some(Action::publish(DrumInput::Press { at, shift: state.shift }).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
@@ -341,13 +404,16 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             }));
         } else {
             out.push(layer(renderer, size, grid, key(&|h| hover.hash(h)), |f| self.draw_grid(f, size, hover)));
-            out.push(layer(renderer, size, hits, key(&|h| (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes).hash(h)), |f| {
-                self.draw_hits(f, size)
-            }));
+            let hits_key = key(&|h| (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused).hash(h));
+            out.push(layer(renderer, size, hits, hits_key, |f| self.draw_hits(f, size)));
         }
         let mut live = Frame::new(renderer, size);
         if !self.collapsed {
+            self.draw_lit(&mut live, size);
             self.draw_audition(&mut live, hover);
+            if let Some(m) = self.marquee {
+                self.draw_marquee(&mut live, m);
+            }
             if !state.pressed
                 && let Some(at) = self.fake_point.or(state.at)
             {
@@ -364,8 +430,13 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
         if self.collapsed || (cursor.position_in(bounds).is_none() && !state.pressed) {
             return mouse::Interaction::default();
         }
-        // Over the grid the ghost hit shows where a click lands: no crosshair.
+        // Over the grid the ghost hit shows where a click lands: no crosshair. With the select
+        // tool a hit can be taken hold of.
+        let over_hit = || state.at.is_some_and(|p| self.selecting && self.layout().hit_at(self.hits, p.x, p.y).is_some());
         match state.hover {
+            Some((_, None)) if self.selecting && state.pressed && self.marquee.is_none() => mouse::Interaction::Grabbing,
+            Some((_, None)) if over_hit() => mouse::Interaction::Grab,
+            Some((_, None)) if self.selecting => mouse::Interaction::default(),
             Some(_) => mouse::Interaction::Pointer,
             None => mouse::Interaction::default(),
         }

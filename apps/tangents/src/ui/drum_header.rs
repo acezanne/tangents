@@ -1,7 +1,7 @@
 //! A drum track's header: fold chevron and its name ("drums", "drums 2"...), the drum
 //! instrument (a small dropdown: the built-in kit or any hosted instrument), its editor button
 //! when it has a window, the kit, the "no sound yet" legend when the kit lacks rows, then hide
-//! unused rows, mute, and (an added track's) remove. The top header also has "+" (add a drum
+//! unused rows, mute, duplicate, and (an added track's) remove. The top header also has "+" (add a drum
 //! track). Its messages act on the edited drum track; the app sends them through
 //! `Message::OnDrums` for this header's track.
 
@@ -39,14 +39,14 @@ impl<'a> Header<'a> {
     pub fn view(mut self) -> Element<'a, Message> {
         let chevron = button(
             row![
-                icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, 13.0, theme::TEXT_DIM),
+                icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::TEXT_DIM),
                 theme::dot(self.color, 6.0),
                 text(self.name.clone()).size(theme::TEXT_MD).font(theme::WORDMARK)
             ]
             .spacing(6)
             .align_y(Alignment::Center),
         )
-        .padding([4, 8])
+        .padding([4.0, theme::CHEVRON_PAD_X])
         .style(theme::trigger(false))
         .on_press(Message::ToggleDrums);
         let open = self.popup == Some(Popup::DrumInstrument);
@@ -96,6 +96,7 @@ impl<'a> Header<'a> {
             Some(Message::ToggleMute(Part::Drums)),
             self.muted,
         ));
+        r = r.push(tip(menu::icon_button(Icon::Duplicate, 13.0, Some(Message::DuplicateDrumTrack), false), "duplicate track"));
         if self.removable {
             r = r.push(tip(
                 menu::icon_button(Icon::Trash, 13.0, Some(Message::RemoveDrumTrack), false),
@@ -103,6 +104,6 @@ impl<'a> Header<'a> {
             ));
         }
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
-        iced::widget::column![line, container(r).padding([0, 8]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
+        iced::widget::column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
     }
 }

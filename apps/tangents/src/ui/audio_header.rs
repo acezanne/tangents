@@ -54,14 +54,14 @@ impl<'a> Header<'a> {
         let t = self.track;
         let chevron = button(
             row![
-                icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, 13.0, theme::TEXT_DIM),
+                icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::TEXT_DIM),
                 theme::dot(self.color, 6.0),
                 text(self.name).size(theme::TEXT_MD).font(theme::WORDMARK).wrapping(text::Wrapping::None)
             ]
             .spacing(6)
             .align_y(Alignment::Center),
         )
-        .padding([4, 8])
+        .padding([4.0, theme::CHEVRON_PAD_X])
         .style(theme::trigger(false))
         .on_press(msg(AudioMsg::Fold(t)));
         let mut r = row![chevron, caption(self.what)].spacing(8).align_y(Alignment::Center);
@@ -84,6 +84,6 @@ impl<'a> Header<'a> {
         r = r.push(menu::icon_button(if self.muted { Icon::SpeakerOff } else { Icon::Speaker }, 14.0, Some(msg(AudioMsg::Mute(t))), self.muted));
         r = r.push(tip(menu::icon_button(Icon::Trash, 13.0, Some(msg(AudioMsg::Remove(t))), false), "remove this audio track (undo brings it back)"));
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
-        iced::widget::column![line, container(r).padding([0, 8]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
+        iced::widget::column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
     }
 }

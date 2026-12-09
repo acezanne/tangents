@@ -495,6 +495,11 @@ impl Studio {
         self.layer(self.synth_clip, Layer::Hand)
     }
 
+    /// A clip's hand-drawn notes.
+    pub fn notes_of(&self, clip: ClipId) -> Vec<NoteKey> {
+        self.layer(clip, Layer::Hand)
+    }
+
     /// The active instrument's notes rendered from canvas shapes.
     pub fn ghosts(&self) -> Vec<NoteKey> {
         self.layer(self.synth_clip, Layer::Rendered)
@@ -813,6 +818,68 @@ impl Studio {
             self.add_in(key, clip, &NoteKey { pitch: map.note(row), start, length }, velocity.max(1), 0)?;
         }
         Ok(())
+    }
+
+    /// Drum track `t`'s clip.
+    fn drum_clip_of(&self, t: TrackId) -> Res<ClipId> {
+        Ok(self.drum_tracks().into_iter().find(|d| d.track == t).ok_or("no such drum track")?.clip)
+    }
+
+    /// Drum track `t`'s hand-placed hits, whole: (row, start, length, velocity).
+    pub fn drum_hits_full(&self, t: TrackId) -> Vec<(usize, i64, i64, u8)> {
+        let map = self.drum_map_of(t);
+        let Ok(clip) = self.drum_clip_of(t) else { return Vec::new() };
+        self.raw(clip)
+            .into_iter()
+            .filter(|r| r.layer == Layer::Hand)
+            .filter_map(|r| map.row_of(r.key.pitch).map(|row| (row, r.key.start, r.key.length, r.velocity)))
+            .collect()
+    }
+
+    /// Takes hits `(row, start)` of drum track `t` away (one each).
+    pub fn delete_drum_hits(&mut self, key: &str, t: TrackId, hits: &[(usize, i64)]) -> Res<()> {
+        let clip = self.drum_clip_of(t)?;
+        let map = self.drum_map_of(t);
+        let mut pool = self.drum_hits_full(t);
+        let mut keys = Vec::new();
+        for h in hits {
+            if let Some(i) = pool.iter().position(|p| (p.0, p.1) == *h) {
+                let p = pool.swap_remove(i);
+                keys.push(NoteKey { pitch: map.note(p.0), start: p.1, length: p.2 });
+            }
+        }
+        self.delete_in(key, clip, &keys, Layer::Hand)
+    }
+
+    /// Moves hits of drum track `t`: `from[i]` goes to `to[i]`, keeping its length and velocity.
+    pub fn move_drum_hits(&mut self, key: &str, t: TrackId, from: &[(usize, i64)], to: &[(usize, i64)]) -> Res<()> {
+        let mut pool = self.drum_hits_full(t);
+        let (mut gone, mut add) = (Vec::new(), Vec::new());
+        for (f, d) in from.iter().zip(to).filter(|(f, d)| f != d) {
+            if let Some(i) = pool.iter().position(|p| (p.0, p.1) == *f) {
+                let p = pool.swap_remove(i);
+                gone.push(*f);
+                add.push((d.0, d.1, p.2, p.3));
+            }
+        }
+        self.delete_drum_hits(key, t, &gone)?;
+        self.add_drum_hits(key, t, &add)
+    }
+
+    /// Leaves one hit of drum track `t` at each of `at` (a move or a copy landed on others).
+    pub fn dedupe_drum_hits(&mut self, key: &str, t: TrackId, at: &[(usize, i64)]) -> Res<()> {
+        let hits = self.drum_hits_of(t);
+        let mut seen: Vec<(usize, i64)> = Vec::new();
+        let mut extra = Vec::new();
+        for h in at {
+            if seen.contains(h) {
+                continue;
+            }
+            seen.push(*h);
+            let n = hits.iter().filter(|x| *x == h).count();
+            extra.extend(std::iter::repeat_n(*h, n.saturating_sub(1)));
+        }
+        if extra.is_empty() { Ok(()) } else { self.delete_drum_hits(key, t, &extra) }
     }
 
     /// Puts a hit in a cell (`on`) or takes the one there away.
@@ -1269,7 +1336,7 @@ impl Studio {
         self.write_point_of(key, self.synth, param, at, value, from)
     }
 
-    fn write_point_of(&mut self, key: &str, t: TrackId, param: &str, at: i64, value: f32, from: Option<i64>) -> Res<f32> {
+    pub(crate) fn write_point_of(&mut self, key: &str, t: TrackId, param: &str, at: i64, value: f32, from: Option<i64>) -> Res<f32> {
         let mut p = json!({"track": t.0, "param": lane_id(param), "at": at.max(0), "value": value});
         if let Some(from) = from.filter(|f| *f < at) {
             p["from"] = json!(from);

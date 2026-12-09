@@ -5,8 +5,10 @@
 //! - pitch: one line per scale degree, but only the roots are drawn (a hint of colour, labelled
 //!   in the gutter), the fifths and fourths fainter, the rest only under the pointer (with its
 //!   note name);
-//! - while playing, the notes sounding right now are drawn as soft blocks on their lines behind
-//!   the shapes, and each shape glows where the playhead crosses it; stopped, there are no blocks.
+//! - under the shapes, faintly, every note they render, at the pitch it sounds (a contrast
+//!   floor keeps any colour readable); while playing, the notes heard now light up on their lines
+//!   (rendered, hand-placed and pattern notes alike) and each shape glows where the playhead
+//!   crosses it.
 //!
 //! With the select tool the selected shapes are brighter; a lone selected shape shows its anchors
 //! (and the selected anchor its handles), and a thin box with eight square handles and a round
@@ -15,7 +17,8 @@
 //!
 //! The glow is faked with layered translucent strokes (iced's canvas has no blur). Like the
 //! piano roll it only draws and reports the pointer ([`CanvasInput`]); the app decides
-//! (`app::canvas`). Layers: graph paper and the shapes are cached; the rest is drawn per frame.
+//! (`app::canvas`). Layers: graph paper, the quiet notes and the shapes are cached; the rest is
+//! drawn per frame.
 
 use crate::model::canvas::{CanvasView, HIT_TOL, KNOB_TOP, Pick, pick, snapped};
 use crate::model::notes::RULER_H;
@@ -61,19 +64,24 @@ pub struct GenMark {
     pub degree: f64,
 }
 
-/// A rendered note sounding now, in canvas terms.
+/// A note on the canvas: one its shapes render (the quiet layer), or one sounding now, lit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sounding {
     pub inst: usize,
     /// Start and end in beats.
     pub from: f64,
     pub to: f64,
-    pub degree: i64,
+    /// Its degree at the pitch it sounds (fractional off the scale).
+    pub degree: f64,
+    /// How brightly it is lit (see `model::playing`); 0 in the quiet layer.
+    pub level: f32,
 }
 
 #[derive(Default)]
 pub struct Caches {
     pub paper: Layer,
+    /// The quiet layer of the notes the shapes render.
+    pub notes: Layer,
     pub shapes: Layer,
 }
 
@@ -92,6 +100,9 @@ pub struct Canvas<'a> {
     pub bars: i64,
     pub scale: ScaleMap,
     pub head: Head,
+    /// Every note the shapes render, at the pitch it sounds: a quiet layer under the shapes.
+    pub notes: Vec<Sounding>,
+    /// The notes sounding now, lit.
     pub sounding: Vec<Sounding>,
     /// The notes code patterns made, in the pass sounding now (dotted outlines).
     pub generated: Vec<GenMark>,
@@ -174,6 +185,12 @@ fn polyline(pts: &[Point]) -> Path {
         }
     })
 }
+
+/// The quiet layer's contrast against the background: (fill, edge), the active instrument's and
+/// the others'. About what the old violet ghosts had (edge 2.5:1, fill 1.2:1), a little under, so
+/// the shapes stay the figure; now the same in every colour.
+const NOTE_ACTIVE: (f32, f32) = (1.15, 2.0);
+const NOTE_OTHER: (f32, f32) = (1.07, 1.5);
 
 /// A glowing vector stroke: wide faint strokes under a thin bright core. `level` 1 is the
 /// resting look; more is brighter (selected, hovered, under the playhead).
@@ -378,16 +395,53 @@ impl Canvas<'_> {
                 let a = self.alpha_of(n.inst) * if n.inst == self.active { 0.95 } else { 0.5 };
                 crate::ui::code::generated_note(f, r, self.color(n.inst), a);
             }
-            let h = (self.view.row_h * 0.72).clamp(6.0, 14.0);
             for n in &self.sounding {
-                let (x0, x1) = (self.view.x_of(n.from), self.view.x_of(n.to));
-                let y = self.view.y_of(n.degree as f64);
-                let r = Rectangle { x: x0 + 0.5, y: y - h / 2.0, width: (x1 - x0 - 1.0).max(3.0), height: h };
-                let c = self.color(n.inst);
-                let a = self.alpha_of(n.inst);
-                rounded(f, r, h / 2.0, fade(c, 0.22 * a));
-                let edge = Path::rounded_rectangle(r.position(), r.size(), (h / 2.0).into());
-                f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(c, 0.45 * a)));
+                let r = self.note_rect(n);
+                if r.x > size.width || r.x + r.width < GUTTER {
+                    continue;
+                }
+                timeline::lit_note(f, r, r.height / 2.0, self.color(n.inst), n.level);
+            }
+        });
+    }
+
+    /// A note's pill on its line.
+    fn note_rect(&self, n: &Sounding) -> Rectangle {
+        let h = (self.view.row_h * 0.72).clamp(6.0, 14.0);
+        let (x0, x1) = (self.view.x_of(n.from), self.view.x_of(n.to));
+        let y = self.view.y_of(n.degree);
+        Rectangle { x: x0 + 0.5, y: y - h / 2.0, width: (x1 - x0 - 1.0).max(3.0), height: h }
+    }
+
+    /// The quiet layer: every note the shapes render, a faint pill on its line under the shapes
+    /// (the shape stays the figure). Faint by a contrast floor against the background, so a dark
+    /// ink reads as clearly as a light one; the active instrument's a little clearer.
+    fn draw_notes(&self, f: &mut Frame, size: Size) {
+        let area = timeline::body(size.width, RULER_H, size.height);
+        // Opaque tints per instrument: (fill, edge).
+        let inks: Vec<(Color, Color)> = (0..self.colors.len().max(self.active + 1))
+            .map(|i| {
+                let (fill, edge) = if i == self.active { NOTE_ACTIVE } else { NOTE_OTHER };
+                let c = self.color(i);
+                let a = self.alpha_of(i);
+                (fade(theme::faint(c, theme::BG_MID, fill), a), fade(theme::faint(c, theme::BG_MID, edge), a))
+            })
+            .collect();
+        f.with_clip(area, |f| {
+            for n in &self.notes {
+                let r = self.note_rect(n);
+                if r.x > size.width || r.x + r.width < GUTTER || r.y > size.height || r.y + r.height < RULER_H {
+                    continue;
+                }
+                let Some((fill, edge)) = inks.get(n.inst).copied() else { continue };
+                let radius = r.height / 2.0;
+                rounded(f, r, radius, fill);
+                let e = Path::rounded_rectangle(
+                    Point::new(r.x + 0.5, r.y + 0.5),
+                    Size::new((r.width - 1.0).max(0.0), r.height - 1.0),
+                    (radius - 0.5).max(0.0).into(),
+                );
+                f.stroke(&e, Stroke::default().with_width(1.0).with_color(edge));
             }
         });
     }
@@ -501,16 +555,8 @@ impl Canvas<'_> {
         if x < GUTTER - 0.5 || x > timeline::right(size.width) + 0.5 || self.head.ticks > self.time.total {
             return;
         }
-        let c = white(if self.head.playing { 40 } else { 56 });
-        vline(f, x, RULER_H, size.height, c);
-        let x = x.round() + 0.5;
-        let tri = Path::new(|b| {
-            b.move_to(Point::new(x - 4.0, 0.0));
-            b.line_to(Point::new(x + 4.0, 0.0));
-            b.line_to(Point::new(x, 5.0));
-            b.close();
-        });
-        f.fill(&tri, white(150));
+        vline(f, x, RULER_H, size.height, timeline::head_line(self.head.playing));
+        timeline::head_marker(f, x, 0.0);
     }
 }
 
@@ -594,13 +640,25 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }
         });
+        let notes_key = hash_of(|h| {
+            view_key(h);
+            self.notes.len().hash(h);
+            for n in &self.notes {
+                (n.inst, n.from.to_bits(), n.to.to_bits(), n.degree.to_bits()).hash(h);
+            }
+            (&self.muted, self.active).hash(h);
+            for c in &self.colors {
+                [c.r, c.g, c.b].map(f32::to_bits).hash(h);
+            }
+        });
         let paper = self.caches.paper.draw(renderer, size, paper_key, |f| self.draw_paper(f, size));
+        let notes = self.caches.notes.draw(renderer, size, notes_key, |f| self.draw_notes(f, size));
         let mut under = Frame::new(renderer, size);
         self.draw_sounding(&mut under, size);
         let shapes = self.caches.shapes.draw(renderer, size, shapes_key, |f| self.draw_shapes(f, size));
         let mut over = Frame::new(renderer, size);
         self.draw_over(&mut over, size, state);
-        vec![paper, under.into_geometry(), shapes, over.into_geometry()]
+        vec![paper, notes, under.into_geometry(), shapes, over.into_geometry()]
     }
 
     fn mouse_interaction(&self, state: &Pointer, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

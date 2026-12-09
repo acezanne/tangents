@@ -359,7 +359,7 @@ fn apply_key(k: &KeyPress) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{PatternMsg, apply_key, of_pass};
     use crate::app::Message;
     use crate::app::roll::tests_support::app;
@@ -373,7 +373,7 @@ mod tests {
         let _ = a.update(Message::Pattern(PatternMsg::Edit(t, Action::Edit(Edit::Paste(Arc::new(text.to_string()))))));
     }
 
-    fn apply(a: &mut crate::app::Tangents, t: u64, text: &str) {
+    pub(in crate::app) fn apply(a: &mut crate::app::Tangents, t: u64, text: &str) {
         type_into(a, t, text);
         let _ = a.update(Message::Pattern(PatternMsg::Apply(t)));
     }
