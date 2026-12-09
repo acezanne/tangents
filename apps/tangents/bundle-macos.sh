@@ -42,6 +42,14 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force -s - "$app" >/dev/null 2>&1
+# Sign with a stable identity when there is one, so macOS keeps the permissions it was granted
+# (microphone, folders) from one build to the next; an ad-hoc signature is a new app each time.
+# TANGENTS_SIGN_ID names the identity; the default is the keychain's "Apple Development" one.
+id="${TANGENTS_SIGN_ID:-Apple Development}"
+if security find-identity -v -p codesigning 2>/dev/null | grep -q "$id"; then
+  codesign --force -s "$id" "$app" >/dev/null 2>&1 || codesign --force -s - "$app" >/dev/null 2>&1
+else
+  codesign --force -s - "$app" >/dev/null 2>&1
+fi
 touch "$app"
 echo "$app"
