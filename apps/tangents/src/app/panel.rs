@@ -17,7 +17,7 @@
 //! length or its pitch), or the main output; and under each, its effects.
 
 use super::Tangents;
-use super::mixer::{MixMsg, Target};
+use super::mixer::{MixMsg, Target, TuneKey};
 use crate::app::{Message, Part};
 use crate::model::drums::{DRUM_SAMPLER, ROWS};
 use crate::model::mix::{Channel, db_text, db_to_pos, pan_text, send_db, send_text};
@@ -769,6 +769,7 @@ impl Tangents {
                 let slot = fx.slot;
                 entry = entry.push(match info {
                     Some(info) if info.id == soundcraft_dsp::plugins::brick::BRICK_INFO.id => self.brick(ch, slot),
+                    Some(info) if info.id == soundcraft_dsp::plugins::tune::TUNE_INFO.id => self.tune(ch, slot),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)),
                     None => button(
                         row![icon(Icon::Window, 14.0, theme::TEXT_DIM), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center),
@@ -818,6 +819,92 @@ impl Tangents {
                 .push(text(format!("ceiling {:.1} dbtp", soundcraft_dsp::plugins::brick::CEILING_DB)).size(theme::CAPTION).color(theme::TEXT_FAINT));
         }
         column![pad, foot].spacing(6).into()
+    }
+
+    /// tg-tune: its "pitch" pad over the pitch trace and its quiet "voice" pad, the note heard,
+    /// and the key it tunes to (the project's, or its own with the override on).
+    fn tune(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use crate::ui::tune::{self as tune_ui, Which};
+        let trace = self.studio.channel_track(ch).and_then(|t| self.meters.tunes.get(&t)).filter(|d| d.slot == slot).copied();
+        let own = self.studio.fx_param(ch, slot, "override").unwrap_or(0.0) >= 0.5;
+        let (p_root, p_mode) = self.studio.key();
+        let (root, mode) = if own {
+            let root = self.studio.fx_param(ch, slot, "key").unwrap_or(0.0).round().clamp(0.0, 11.0) as u8;
+            let mask = self.studio.fx_param(ch, slot, "scale").unwrap_or(0.0).round().clamp(0.0, 4095.0) as u16;
+            (root, crate::model::scales::mode_of(mask).map_or_else(|| "custom".to_string(), str::to_string))
+        } else {
+            (p_root, p_mode)
+        };
+        let mask = soundcraft_dsp::scales::mask_of(&mode).unwrap_or(0xfff);
+        // The card's inner width: the pane less its paddings and the card's.
+        let (side, stacked) = tune_ui::layout(self.view.pane_w - 2.0 * theme::PANEL_PAD - 26.0);
+        let pad = |which: Which| {
+            let (x, y) = self.tune_at(ch, slot, which);
+            let automated = which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id));
+            let p = tune_ui::Pad {
+                which,
+                x,
+                y,
+                ink: self.channel_color(ch),
+                trace: (which == Which::Pitch).then(|| trace.unwrap_or_default()),
+                key: (root, mask),
+                automated,
+            };
+            let name = match which {
+                Which::Pitch => "pitch",
+                Which::Voice => "voice",
+            };
+            column![caption(name), tune_ui::view(p, side, move |i| mix(MixMsg::Tune(slot, which, i)))].spacing(3)
+        };
+        let pads: Element<'_, Message> = if stacked {
+            column![pad(Which::Pitch), pad(Which::Voice)].spacing(6).into()
+        } else {
+            row![pad(Which::Pitch), pad(Which::Voice)].spacing(tune_ui::PAD_GAP).into()
+        };
+        // The note heard, and where it goes.
+        let r = trace.map(|t| t.reading).unwrap_or_default();
+        let mut heard = row![text(tune_ui::note_text(&r)).size(TEXT_SM).color(if r.input.is_some() { theme::TEXT } else { theme::TEXT_FAINT })]
+            .spacing(6)
+            .align_y(Alignment::Center);
+        if r.input.is_some()
+            && let Some(t) = tune_ui::target_text(&r)
+        {
+            heard = heard.push(text(format!("→ {t}")).size(TEXT_SM).color(theme::TEXT_DIM));
+        }
+        // The key: the project's (faint, "· project"), or its own choosers.
+        let toggle = button(row![controls::led(own, theme::ACCENT, true), text("override").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+            .padding([2, 4])
+            .style(controls::toggle_style(own))
+            .on_press(mix(MixMsg::TuneKey(slot, TuneKey::Override)));
+        let note = crate::model::scales::NOTE_NAMES[usize::from(root % 12)].to_lowercase();
+        let mut key = row![toggle].spacing(8).align_y(Alignment::Center);
+        if own {
+            let pop = |p: Popup| self.view.popup == Some(p);
+            let root_menu = anchored(
+                button(controls::with_caret(text(note).size(TEXT_SM).color(theme::TEXT), pop(Popup::TuneRoot)))
+                    .padding([3, 6])
+                    .style(theme::trigger(pop(Popup::TuneRoot)))
+                    .on_press(Message::Toggle(Popup::TuneRoot)),
+                pop(Popup::TuneRoot).then(|| menu::roots_menu(root, move |r| mix(MixMsg::TuneKey(slot, TuneKey::Root(r))))),
+                Align::Start,
+                Message::Dismiss,
+            );
+            let mode_menu = anchored(
+                button(controls::with_caret(text(mode.clone()).size(TEXT_SM).color(theme::TEXT), pop(Popup::TuneMode)))
+                    .padding([3, 6])
+                    .style(theme::trigger(pop(Popup::TuneMode)))
+                    .on_press(Message::Toggle(Popup::TuneMode)),
+                pop(Popup::TuneMode).then(|| menu::modes_menu(&mode, &self.view.mode_filter, move |m| mix(MixMsg::TuneKey(slot, TuneKey::Mode(m))))),
+                Align::Start,
+                Message::Dismiss,
+            );
+            key = key.push(root_menu).push(mode_menu);
+        } else {
+            key = key
+                .push(text(format!("{note} {mode}")).size(TEXT_SM).color(theme::TEXT_FAINT))
+                .push(text("· project").size(theme::CAPTION).color(theme::TEXT_FAINT));
+        }
+        column![pads, heard, key].spacing(6).into()
     }
 
     /// The main tab's aux returns: a slot each for one send effect (chosen like an insert),

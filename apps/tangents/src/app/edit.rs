@@ -252,7 +252,7 @@ impl Tangents {
         if p == Popup::Projects {
             self.name_text = self.projects.meta.name.clone();
         }
-        if self.view.popup == Some(Popup::Mode)
+        if matches!(self.view.popup, Some(Popup::Mode | Popup::TuneMode))
             || (self.view.popup == Some(Popup::LaneParam) && matches!(self.lane_params, super::lane::LaneParams::Hosted(..)))
         {
             return operation::focus(FILTER_ID);

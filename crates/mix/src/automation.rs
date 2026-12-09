@@ -20,7 +20,16 @@ pub(crate) fn transport_at(s: &Session, pos: Samples, playing: bool, recording: 
         quarters: ticks / q,
         bar_start: s.tempo.bar_start_tick(bar) as f64 / q,
         bar: bar - 1,
+        key: key_at(s, pos),
     }
+}
+
+/// The key signature in force at `pos` (the last one at or before it, else the first), as root
+/// and scale bits (tangents fork). Allocation-free.
+fn key_at(s: &Session, pos: Samples) -> Option<(u8, u16)> {
+    let k = &s.key_signatures;
+    let text = k.iter().filter(|(at, _)| *at <= pos).max_by_key(|(at, _)| *at).or_else(|| k.iter().min_by_key(|(at, _)| *at))?;
+    soundcraft_dsp::scales::parse_key(&text.1)
 }
 
 /// One term of a fader's level in dB: a fixed value, or an automation lane (with its default).

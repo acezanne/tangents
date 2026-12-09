@@ -31,7 +31,7 @@ const TOP: f32 = 15.0;
 const BOTTOM: f32 = 15.0;
 const SIDE: f32 = 6.0;
 const GAP: f32 = 2.0;
-const PUCK_R: f32 = 7.0;
+pub(crate) const PUCK_R: f32 = 7.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 /// The display's release (dB per second) and its frame interval.
 const RELEASE_DB_S: f32 = 30.0;
@@ -125,7 +125,7 @@ pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, 
 }
 
 /// The field (where the puck's centre can be) for a pad of `size`.
-fn field(size: Size) -> Rectangle {
+pub(crate) fn field(size: Size) -> Rectangle {
     Rectangle::new(Point::new(SIDE, TOP), Size::new((size.width - 2.0 * SIDE).max(1.0), (size.height - TOP - BOTTOM).max(1.0)))
 }
 
@@ -142,10 +142,128 @@ pub fn brick(input_db: f32, output_db: f32, r: usize, amount: f32) -> (bool, boo
     (lit, !lit && amount > 0.0 && input_db >= mid)
 }
 
+/// Where the puck for travel `(x, y)` sits on a pad of `size`.
+pub(crate) fn puck_at(size: Size, (x, y): (f32, f32)) -> Point {
+    let f = field(size);
+    Point::new(f.x + x.clamp(0.0, 1.0) * f.width, f.y + (1.0 - y.clamp(0.0, 1.0)) * f.height)
+}
+
 impl Pad {
     fn puck(&self, size: Size) -> Point {
-        let f = field(size);
-        Point::new(f.x + self.character.clamp(0.0, 1.0) * f.width, f.y + (1.0 - self.amount.clamp(0.0, 1.0)) * f.height)
+        puck_at(size, (self.character, self.amount))
+    }
+}
+
+/// The tg- pads' mouse: press to put the puck there (on the puck at `puck`: pick it up), drag
+/// to move it (shift: finer), double-click for the default.
+pub(crate) fn interact(state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor, puck: Point) -> Option<Action<XyInput>> {
+    let publish = |input| Some(Action::publish(input).and_capture());
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+            state.shift = m.shift();
+            None
+        }
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            let p = cursor.position_in(bounds)?;
+            let now = Instant::now();
+            if state.last_press.is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK) {
+                state.last_press = None;
+                return publish(XyInput::Reset);
+            }
+            state.last_press = Some(now);
+            state.pressed = true;
+            state.last = p;
+            let on_puck = p.distance(puck) <= PUCK_R + 4.0;
+            publish(XyInput::Begin((!on_puck).then(|| travel_at(bounds.size(), p))))
+        }
+        Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
+            let p = cursor.position_from(bounds.position())?;
+            let (dx, dy) = (p.x - state.last.x, p.y - state.last.y);
+            state.last = p;
+            if dx == 0.0 && dy == 0.0 {
+                return None;
+            }
+            let f = field(bounds.size());
+            publish(XyInput::Drag { dx: dx / f.width, dy: dy / f.height, fine: state.shift })
+        }
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
+            state.pressed = false;
+            publish(XyInput::End)
+        }
+        Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+            let hovered = cursor.is_over(bounds);
+            (hovered != state.hovered).then(|| {
+                state.hovered = hovered;
+                Action::request_redraw()
+            })
+        }
+        _ => None,
+    }
+}
+
+impl State {
+    /// Hovered or held: the pad lights up.
+    pub(crate) fn hot(&self) -> bool {
+        self.hovered || self.pressed
+    }
+}
+
+/// The pad's card: a rounded glass plate.
+pub(crate) fn draw_plate(f: &mut Frame, size: Size, hot: bool) {
+    let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(size.width - 1.0, size.height - 1.0), 5.0.into());
+    f.fill(&outline, white(if hot { 8 } else { 4 }));
+    f.stroke(&outline, Stroke::default().with_width(1.0).with_color(white(if hot { 60 } else { 38 })));
+}
+
+/// The crosshair through the puck at `p` and the puck: the main fader's glass cap, round, on a
+/// dark disc (a white ring while held, an accent dot while a lane drives it).
+pub(crate) fn draw_puck(f: &mut Frame, fl: Rectangle, p: Point, state: &State, automated: bool) {
+    let hot = state.hot();
+    let under = Stroke::default().with_width(3.0).with_color(theme::fade(theme::BG_MID, 0.7));
+    let over = Stroke::default().with_width(1.0).with_color(white(if hot { 150 } else { 110 }));
+    for line in
+        [Path::line(Point::new(p.x, fl.y), Point::new(p.x, fl.y + fl.height)), Path::line(Point::new(fl.x, p.y), Point::new(fl.x + fl.width, p.y))]
+    {
+        f.stroke(&line, under);
+        f.stroke(&line, over);
+    }
+    f.fill(&Path::circle(p, PUCK_R + 2.0), theme::fade(theme::BG_MID, 0.75));
+    let cap = Path::circle(p, PUCK_R);
+    f.fill(&cap, theme::fade(Color::WHITE, if hot { 0.16 } else { 0.11 }));
+    f.stroke(&cap, Stroke::default().with_width(1.0).with_color(theme::fade(Color::WHITE, if hot { 0.8 } else { 0.58 })));
+    if state.pressed {
+        f.stroke(&Path::circle(p, PUCK_R + 1.5), Stroke::default().with_width(1.0).with_color(Color::WHITE));
+    }
+    if automated {
+        f.fill(&Path::circle(p, 1.5), theme::ACCENT);
+    }
+}
+
+/// The four axis words (top, bottom, left and right along the bottom edge), and while hot the
+/// two values along the top edge.
+pub(crate) fn draw_axes(f: &mut Frame, size: Size, words: [&str; 4], values: Option<(&str, &str)>) {
+    let size_t = theme::CAPTION - 1.0;
+    let (top_y, bottom_y) = (TOP / 2.0, size.height - BOTTOM / 2.0);
+    let mid_x = size.width / 2.0;
+    let [top, bottom, left, right] = words;
+    label(f, top, Point::new(mid_x, top_y), size_t, theme::TEXT_FAINT, Alignment::Center);
+    label(f, bottom, Point::new(mid_x, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Center);
+    label(f, left, Point::new(SIDE + 2.0, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Left);
+    label(f, right, Point::new(size.width - SIDE - 2.0, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Right);
+    if let Some((a, b)) = values {
+        label(f, a, Point::new(SIDE + 2.0, top_y), size_t, theme::TEXT_DIM, Alignment::Left);
+        label(f, b, Point::new(size.width - SIDE - 2.0, top_y), size_t, theme::TEXT_DIM, Alignment::Right);
+    }
+}
+
+/// The pads' pointer: a grabbing hand while held, a crosshair over them.
+pub(crate) fn pointer(state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+    if state.pressed {
+        mouse::Interaction::Grabbing
+    } else if cursor.is_over(bounds) {
+        mouse::Interaction::Crosshair
+    } else {
+        mouse::Interaction::default()
     }
 }
 
@@ -153,58 +271,15 @@ impl canvas::Program<XyInput> for Pad {
     type State = State;
 
     fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<XyInput>> {
-        let publish = |input| Some(Action::publish(input).and_capture());
-        match event {
-            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                state.shift = m.shift();
-                None
-            }
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let p = cursor.position_in(bounds)?;
-                let now = Instant::now();
-                if state.last_press.is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK) {
-                    state.last_press = None;
-                    return publish(XyInput::Reset);
-                }
-                state.last_press = Some(now);
-                state.pressed = true;
-                state.last = p;
-                let on_puck = p.distance(self.puck(bounds.size())) <= PUCK_R + 4.0;
-                publish(XyInput::Begin((!on_puck).then(|| travel_at(bounds.size(), p))))
-            }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
-                let p = cursor.position_from(bounds.position())?;
-                let (dx, dy) = (p.x - state.last.x, p.y - state.last.y);
-                state.last = p;
-                if dx == 0.0 && dy == 0.0 {
-                    return None;
-                }
-                let f = field(bounds.size());
-                publish(XyInput::Drag { dx: dx / f.width, dy: dy / f.height, fine: state.shift })
-            }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
-                state.pressed = false;
-                publish(XyInput::End)
-            }
-            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
-                let hovered = cursor.is_over(bounds);
-                (hovered != state.hovered).then(|| {
-                    state.hovered = hovered;
-                    Action::request_redraw()
-                })
-            }
-            _ => None,
-        }
+        interact(state, event, bounds, cursor, self.puck(bounds.size()))
     }
 
     fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
-        let hot = state.hovered || state.pressed;
+        let hot = state.hot();
         let fl = field(size);
-        let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(size.width - 1.0, size.height - 1.0), 5.0.into());
-        f.fill(&outline, white(if hot { 8 } else { 4 }));
-        f.stroke(&outline, Stroke::default().with_width(1.0).with_color(white(if hot { 60 } else { 38 })));
+        draw_plate(&mut f, size, hot);
         // The bricks.
         let cw = fl.width / BANDS as f32;
         let rh = fl.height / ROWS as f32;
@@ -226,60 +301,19 @@ impl canvas::Program<XyInput> for Pad {
                 f.fill(&Path::rounded_rectangle(Point::new(x, y), Size::new((cw - GAP).max(1.0), (rh - GAP).max(1.0)), 1.5.into()), color);
             }
         }
-        // The crosshair: a dark line under a light one, readable over lit bricks.
-        let p = self.puck(size);
-        let under = Stroke::default().with_width(3.0).with_color(theme::fade(theme::BG_MID, 0.7));
-        let over = Stroke::default().with_width(1.0).with_color(white(if hot { 150 } else { 110 }));
-        for line in [
-            Path::line(Point::new(p.x, fl.y), Point::new(p.x, fl.y + fl.height)),
-            Path::line(Point::new(fl.x, p.y), Point::new(fl.x + fl.width, p.y)),
-        ] {
-            f.stroke(&line, under);
-            f.stroke(&line, over);
-        }
-        // The puck: the main fader's glass cap, round, on a dark disc.
-        f.fill(&Path::circle(p, PUCK_R + 2.0), theme::fade(theme::BG_MID, 0.75));
-        let cap = Path::circle(p, PUCK_R);
-        f.fill(&cap, theme::fade(Color::WHITE, if hot { 0.16 } else { 0.11 }));
-        f.stroke(&cap, Stroke::default().with_width(1.0).with_color(theme::fade(Color::WHITE, if hot { 0.8 } else { 0.58 })));
-        if state.pressed {
-            f.stroke(&Path::circle(p, PUCK_R + 1.5), Stroke::default().with_width(1.0).with_color(Color::WHITE));
-        }
-        if self.automated {
-            f.fill(&Path::circle(p, 1.5), theme::ACCENT);
-        }
-        // The axis words.
-        let size_t = theme::CAPTION - 1.0;
-        let (top_y, bottom_y) = (TOP / 2.0, size.height - BOTTOM / 2.0);
-        let mid_x = size.width / 2.0;
-        label(&mut f, "bricked", Point::new(mid_x, top_y), size_t, theme::TEXT_FAINT, Alignment::Center);
-        label(&mut f, "open", Point::new(mid_x, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Center);
-        label(&mut f, "clean", Point::new(SIDE + 2.0, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Left);
-        label(&mut f, "hard", Point::new(size.width - SIDE - 2.0, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Right);
-        if hot {
+        // The crosshair (a dark line under a light one, readable over lit bricks) and the puck.
+        draw_puck(&mut f, fl, self.puck(size), state, self.automated);
+        let values = hot.then(|| {
             let drive = soundcraft_dsp::plugins::brick::drive_db(self.amount);
             let auto = if self.automated { " · auto" } else { "" };
-            label(&mut f, &format!("+{drive:.1} db{auto}"), Point::new(SIDE + 2.0, top_y), size_t, theme::TEXT_DIM, Alignment::Left);
-            label(
-                &mut f,
-                &format!("{:.0}%", self.character * 100.0),
-                Point::new(size.width - SIDE - 2.0, top_y),
-                size_t,
-                theme::TEXT_DIM,
-                Alignment::Right,
-            );
-        }
+            (format!("+{drive:.1} db{auto}"), format!("{:.0}%", self.character * 100.0))
+        });
+        draw_axes(&mut f, size, ["bricked", "open", "clean", "hard"], values.as_ref().map(|(a, b)| (a.as_str(), b.as_str())));
         vec![f.into_geometry()]
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        if state.pressed {
-            mouse::Interaction::Grabbing
-        } else if cursor.is_over(bounds) {
-            mouse::Interaction::Crosshair
-        } else {
-            mouse::Interaction::default()
-        }
+        pointer(state, bounds, cursor)
     }
 }
 

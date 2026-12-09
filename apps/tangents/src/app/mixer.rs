@@ -10,6 +10,7 @@ use super::{Message, Tangents};
 use crate::model::mix::{Channel, Meter, db_to_pos, gain_db, pos_to_db, send_db, send_pos};
 use crate::state::{Editor, Popup};
 use crate::ui::knob::{KnobInput, step_of};
+use crate::ui::tune::Which;
 use crate::ui::xy::{self, XyInput};
 use crate::ui::{fader, pan};
 use soundcraft_engine::model::TrackId;
@@ -62,6 +63,22 @@ pub enum MixMsg {
     Brick(usize, XyInput),
     /// tg-brick's loudness readout on or off (app-wide).
     BrickLufs,
+    /// One of tg-tune's pads in insert `slot`: "pitch" (across speed, up strength) or "voice"
+    /// (across throat, up glitch).
+    Tune(usize, Which, XyInput),
+    /// tg-tune's own key: the override on or off, its root or its scale.
+    TuneKey(usize, TuneKey),
+}
+
+/// tg-brick's pad: across character, up amount.
+const BRICK_PAD: [&str; 2] = ["character", "amount"];
+
+/// A change to tg-tune's own key.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TuneKey {
+    Override,
+    Root(u8),
+    Mode(String),
 }
 
 /// The meters as drawn: one per track, one for the main output.
@@ -73,6 +90,8 @@ pub struct Meters {
     pub main_lr: [Meter; 2],
     /// The tg-brick displays, by track (the first tg-brick of each).
     pub bricks: HashMap<TrackId, crate::ui::brick::Display>,
+    /// The tg-tune pitch traces, by track (the first tg-tune of each).
+    pub tunes: HashMap<TrackId, crate::ui::tune::Trace>,
     snap: MeterSnapshot,
     last: Option<Instant>,
     /// Fixed readings (screenshots): the player is not read.
@@ -101,9 +120,15 @@ impl Meters {
             if fresh && let Some((slot, r)) = m.brick {
                 self.bricks.entry(*id).or_default().feed(slot, r);
             }
+            if fresh && let Some((slot, r)) = m.tune {
+                self.tunes.entry(*id).or_default().feed(slot, r);
+            }
         }
         for b in self.bricks.values_mut() {
             b.step(dt);
+        }
+        for t in self.tunes.values_mut() {
+            t.step(dt);
         }
     }
 
@@ -133,7 +158,8 @@ impl Meters {
             && (self.main.live()
                 || self.main_lr.iter().any(Meter::live)
                 || self.tracks.values().any(Meter::live)
-                || self.bricks.values().any(crate::ui::brick::Display::live))
+                || self.bricks.values().any(crate::ui::brick::Display::live)
+                || self.tunes.values().any(crate::ui::tune::Trace::live))
     }
 }
 
@@ -239,7 +265,9 @@ impl Tangents {
                 }
             }
             MixMsg::ExpandAux(n) => self.view.aux_open = if self.view.aux_open == Some(n) { None } else { Some(n) },
-            MixMsg::Brick(slot, input) => self.brick_input(slot, input),
+            MixMsg::Brick(slot, input) => self.pad_input(slot, BRICK_PAD, (0.5, 0.0), input),
+            MixMsg::Tune(slot, which, input) => self.pad_input(slot, which.ids(), (0.5, 0.5), input),
+            MixMsg::TuneKey(slot, change) => self.tune_key(slot, change),
             MixMsg::BrickLufs => {
                 self.brick_lufs = !self.brick_lufs;
                 if let Some(store) = &self.projects.store {
@@ -412,77 +440,109 @@ impl Tangents {
         }
     }
 
-    /// Where tg-brick's puck in `ch`'s insert `slot` sits: (character, amount), as it sounds at
-    /// the playhead (a lane wins over the stored value).
-    pub(super) fn brick_at(&self, ch: Channel, slot: usize) -> (f32, f32) {
-        if let Some((_, at)) = &self.brick_drag {
+    /// Where a tg- pad's puck in `ch`'s insert `slot` sits: its parameters `ids` (across, up) as
+    /// they sound at the playhead (a lane wins over the stored value), `defaults` if unset.
+    pub(super) fn pad_at(&self, ch: Channel, slot: usize, ids: [&'static str; 2], defaults: (f32, f32)) -> (f32, f32) {
+        if let Some((_, (s, i), at)) = &self.pad_drag
+            && *s == slot
+            && *i == ids
+        {
             return *at;
         }
         let head = self.player.position();
         let v = |id: &str, d: f32| self.studio.fx_sounding(ch, slot, id, head).unwrap_or(d);
-        (v("character", 0.5), v("amount", 0.0))
+        (v(ids[0], defaults.0), v(ids[1], defaults.1))
     }
 
-    /// tg-brick's pad: a press puts the puck there (or picks it up), a drag moves it, both
-    /// parameters in one undo step; a double-click goes back to the default (off, centred). On an
-    /// automated parameter the pad writes lane points at the playhead instead (replacing what it
-    /// passes while playing), as an automated knob does.
-    fn brick_input(&mut self, slot: usize, input: XyInput) {
+    /// Where tg-brick's puck sits: (character, amount).
+    pub(super) fn brick_at(&self, ch: Channel, slot: usize) -> (f32, f32) {
+        self.pad_at(ch, slot, BRICK_PAD, (0.5, 0.0))
+    }
+
+    /// Where one of tg-tune's pucks sits: (speed, strength) or (throat, glitch).
+    pub(super) fn tune_at(&self, ch: Channel, slot: usize, which: Which) -> (f32, f32) {
+        self.pad_at(ch, slot, which.ids(), (0.5, 0.5))
+    }
+
+    /// A tg- pad: a press puts the puck there (or picks it up), a drag moves it, both
+    /// parameters in one undo step; a double-click goes back to `reset`. On an automated
+    /// parameter the pad writes lane points at the playhead instead (replacing what it passes
+    /// while playing), as an automated knob does.
+    fn pad_input(&mut self, slot: usize, ids: [&'static str; 2], reset: (f32, f32), input: XyInput) {
         let ch = self.tab();
         let set = |app: &mut Tangents, key: &str, (x, y): (f32, f32)| {
             let mut r = Ok(());
             let playing = app.player.is_playing();
             let at = app.write_at();
-            for (id, v) in [("character", x), ("amount", y)] {
+            for (id, v) in [(ids[0], x), (ids[1], y)] {
                 if r.is_err() {
                     break;
                 }
                 r = if app.studio.fx_automated(ch, slot, id) {
-                    let from = if playing { app.brick_written } else { None };
+                    let from = if playing { app.pad_written } else { None };
                     app.studio.write_fx_point(key, (ch, slot), id, at, v, from)
                 } else {
                     app.studio.set_fx_param(key, ch, slot, id, v)
                 };
             }
-            app.brick_written = Some(at);
+            app.pad_written = Some(at);
             app.report(r);
         };
         match input {
             XyInput::Begin(at) => {
-                self.end_brick();
-                let key = self.studio.gesture("brick");
-                let from = self.brick_at(ch, slot);
-                self.brick_drag = Some((key.clone(), at.unwrap_or(from)));
+                self.end_pad();
+                let key = self.studio.gesture("pad");
+                let from = self.pad_at(ch, slot, ids, reset);
+                self.pad_drag = Some((key.clone(), (slot, ids), at.unwrap_or(from)));
                 if let Some(at) = at {
                     set(self, &key, at);
                 }
             }
             XyInput::Drag { dx, dy, fine } => {
-                let Some((key, at)) = &mut self.brick_drag else { return };
+                let Some((key, _, at)) = &mut self.pad_drag else { return };
                 *at = xy::dragged(*at, dx, dy, fine);
                 let (key, at) = (key.clone(), *at);
                 set(self, &key, at);
             }
-            XyInput::End => self.end_brick(),
+            XyInput::End => self.end_pad(),
             XyInput::Reset => {
-                self.end_brick();
-                let key = self.studio.gesture("brick");
-                set(self, &key, (0.5, 0.0));
-                self.end_brick_key();
+                self.end_pad();
+                let key = self.studio.gesture("pad");
+                set(self, &key, reset);
+                self.studio.end_gesture();
+                self.pad_written = None;
             }
         }
     }
 
-    fn end_brick(&mut self) {
-        if self.brick_drag.take().is_some() {
+    fn end_pad(&mut self) {
+        if self.pad_drag.take().is_some() {
             self.studio.end_gesture();
         }
-        self.brick_written = None;
+        self.pad_written = None;
     }
 
-    fn end_brick_key(&mut self) {
-        self.studio.end_gesture();
-        self.brick_written = None;
+    /// tg-tune's override: its own key and scale instead of the project's. Turned on, it starts
+    /// from the project's key.
+    fn tune_key(&mut self, slot: usize, change: TuneKey) {
+        let ch = self.tab();
+        let r = self.studio.action("tg-tune key", |s, k| match change {
+            TuneKey::Override => {
+                let on = s.fx_param(ch, slot, "override").unwrap_or(0.0) >= 0.5;
+                if !on {
+                    let (root, mode) = s.key();
+                    s.set_fx_param(k, ch, slot, "key", f32::from(root))?;
+                    s.set_fx_param(k, ch, slot, "scale", f32::from(soundcraft_dsp::scales::mask_of(&mode).unwrap_or(0xfff)))?;
+                }
+                s.set_fx_param(k, ch, slot, "override", if on { 0.0 } else { 1.0 })
+            }
+            TuneKey::Root(root) => s.set_fx_param(k, ch, slot, "key", f32::from(root % 12)),
+            TuneKey::Mode(ref mode) => s.set_fx_param(k, ch, slot, "scale", f32::from(soundcraft_dsp::scales::mask_of(mode).unwrap_or(0xfff))),
+        });
+        if matches!(self.view.popup, Some(Popup::TuneRoot | Popup::TuneMode)) {
+            self.view.popup = None;
+        }
+        self.report(r);
     }
 
     /// A drum or effect parameter fader. A click on a pad level's label picks the pad.

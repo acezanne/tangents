@@ -14,6 +14,8 @@ pub struct StripMeter {
     pub plugin_failures: PluginFailures,
     /// The first tg-brick insert's meters, with its slot (tangents fork). Latest wins.
     pub brick: Option<(usize, soundcraft_dsp::BrickReading)>,
+    /// The first tg-tune insert's pitches, with its slot (tangents fork). Latest wins.
+    pub tune: Option<(usize, soundcraft_dsp::TuneReading)>,
 }
 
 impl StripMeter {
@@ -24,6 +26,7 @@ impl StripMeter {
         self.gain_reduction_db = o.gain_reduction_db;
         self.plugin_failures = o.plugin_failures;
         self.brick = o.brick;
+        self.tune = o.tune;
     }
 
     /// Fold another (later) measurement in: per-channel peaks and the gain reduction keep their
@@ -45,6 +48,7 @@ impl StripMeter {
         self.gain_reduction_db = max_level(self.gain_reduction_db, o.gain_reduction_db);
         self.plugin_failures = o.plugin_failures;
         self.brick = o.brick;
+        self.tune = o.tune;
     }
 
     /// Zero the levels (peaks and gain reduction) after a reader took them, keeping the channel

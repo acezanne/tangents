@@ -38,6 +38,7 @@ mod settings;
 mod settings_view;
 mod shots;
 mod spectrum;
+mod tune;
 mod view;
 pub mod zoom;
 
@@ -253,10 +254,11 @@ pub struct Tangents {
     stretching: Option<(String, u64, f32)>,
     /// The xy pad being dragged: its gesture's key and where the puck is (the sends' travel).
     xy: Option<(String, (f32, f32))>,
-    /// tg-brick's pad held: its gesture and the puck's place (character, amount).
-    brick_drag: Option<(String, (f32, f32))>,
+    /// A tg- effect's pad held (tg-brick's, tg-tune's two): its gesture, its insert slot and
+    /// parameters (across, up), and the puck's place.
+    pad_drag: Option<(String, (usize, [&'static str; 2]), (f32, f32))>,
     /// The last lane point the pad wrote while playing, in samples.
-    brick_written: Option<i64>,
+    pad_written: Option<i64>,
     /// tg-brick shows its loudness readout (app-wide, in `prefs.json`).
     brick_lufs: bool,
     /// The meters in the mixer's faders.
@@ -471,8 +473,8 @@ impl Tangents {
             fader: None,
             stretching: None,
             xy: None,
-            brick_drag: None,
-            brick_written: None,
+            pad_drag: None,
+            pad_written: None,
             brick_lufs,
             meters: mixer::Meters::default(),
             lane_drag: None,

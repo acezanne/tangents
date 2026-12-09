@@ -479,6 +479,49 @@ fn smoke_brick() -> Res<String> {
     Ok(format!("tg-brick: transparent at 0 ({off:.1} lufs), {hot:.1} lufs at 0.8 peaking {hot_peak:.2} dbfs"))
 }
 
+/// tg-tune: a saw sung 40 cents sharp of E3 comes out on E3 (in C major, at the centre), and on
+/// main of the demo it keeps the mix's loudness and stays finite.
+fn smoke_tune() -> Res<String> {
+    use crate::model::mix::Channel;
+    let rate = 48_000.0f32;
+    let mut fx = soundcraft_dsp::create("tg-tune").ok_or("no tg-tune")?;
+    fx.prepare(rate, 512, 1);
+    fx.set_transport(&soundcraft_dsp::Transport { tempo: 120.0, key: Some((0, 0b1010_1011_0101)), ..Default::default() });
+    let hz = 440.0 * 2f32.powf((52.4 - 69.0) / 12.0);
+    let mut phase = 0.0f32;
+    let mut out = Vec::new();
+    for _ in 0..(48_000 / 512) {
+        let mut io = vec![
+            (0..512)
+                .map(|_| {
+                    phase = (phase + hz / rate).fract();
+                    0.3 * (2.0 * phase - 1.0)
+                })
+                .collect::<Vec<f32>>(),
+        ];
+        fx.process(&mut io, 512);
+        out.extend_from_slice(&io[0]);
+    }
+    let tail = out.get(out.len() - 4_096..).ok_or("short")?;
+    let sung = soundcraft_dsp::pitch_detect::yin(tail, rate, 60.0, 1200.0, 0.15).map_or(0.0, |f| 69.0 + 12.0 * (f / 440.0).log2());
+    check(&format!("tg-tune pulls 52.40 to e3 ({sung:.2})"), (sung - 52.0).abs() < 0.05)?;
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    let (a, b) = s.loop_range();
+    let range = soundcraft_time::Range::new(a, b);
+    let lufs = |s: &Studio| {
+        let x = soundcraft_mix::render_range(s.engine.session(), range, 1024);
+        let mut m = soundcraft_dsp::meter::LoudnessMeter::new(rate, x.len());
+        m.process(&x, x.first().map_or(0, Vec::len));
+        (m.integrated_lufs(), x.iter().flatten().all(|v| v.is_finite()))
+    };
+    let (dry, _) = lufs(&s);
+    s.action("fx", |s, k| s.add_effect(k, Channel::Main, "tg-tune"))?;
+    let (wet, finite) = lufs(&s);
+    check(&format!("tg-tune on main keeps the loudness ({dry:.2} -> {wet:.2} lufs) and is finite"), finite && (dry - wet).abs() < 1.5)?;
+    Ok(format!("tg-tune: 52.40 sung as {sung:.2}, main {dry:.1} -> {wet:.1} lufs"))
+}
+
 /// Several drum tracks: a second one with the other kit and its own hits changes the bounce;
 /// its row mutes are its own; removed it is gone from the bounce, an undo brings it back; it
 /// reopens with its hits and mutes.
@@ -1103,6 +1146,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_swing().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_cycles().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_audio().map(|b| format!("{a}; {b}")))

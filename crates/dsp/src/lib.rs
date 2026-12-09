@@ -21,6 +21,7 @@ pub mod pan;
 mod params;
 pub mod pitch_detect;
 pub mod plugins;
+pub mod scales;
 pub mod spectrum;
 mod util;
 
@@ -28,6 +29,7 @@ pub use offline::FadeShape;
 pub use osc::Waveform;
 pub use plugins::brick::BrickReading;
 pub use plugins::eq::{eq1_response, eq7_response};
+pub use plugins::tune::TuneReading;
 
 use std::sync::Arc;
 
@@ -186,6 +188,9 @@ pub struct Transport {
     /// Start of the current bar, in quarter notes, and its number (0 for the first bar).
     pub bar_start: f64,
     pub bar: i64,
+    /// The project's key here (tangents fork): root pitch class and scale bits (bit `i`: `i`
+    /// semitones above the root, see [`scales`]). None when the session has no key signature.
+    pub key: Option<(u8, u16)>,
 }
 
 /// A realtime audio processor or instrument.
@@ -227,6 +232,10 @@ pub trait Plugin: Send {
     /// tg-brick's meters (none for every other plugin). Read on the audio thread after
     /// `process`; copying it never allocates.
     fn brick_reading(&self) -> Option<BrickReading> {
+        None
+    }
+    /// tg-tune's pitches (none for every other plugin), read like [`Plugin::brick_reading`].
+    fn tune_reading(&self) -> Option<TuneReading> {
         None
     }
     /// Gain reduction in dB for metering (a non-negative amount); 0 for non-dynamics plugins.

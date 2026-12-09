@@ -76,6 +76,9 @@ pub enum Popup {
     OvRoot,
     OvMode,
     OvGrid,
+    /// tg-tune's own key and scale menus (its override).
+    TuneRoot,
+    TuneMode,
     /// The inspected track's colour picker.
     Colour,
     /// The add menu of the "+" at the bottom of the rail: instrument, drums, audio.
@@ -277,7 +280,7 @@ impl View {
         if matches!(self.popup, Some(Popup::Grid | Popup::OvGrid)) {
             self.grid_text.clear();
         }
-        if matches!(self.popup, Some(Popup::Mode | Popup::OvMode)) {
+        if matches!(self.popup, Some(Popup::Mode | Popup::OvMode | Popup::TuneMode)) {
             self.mode_filter.clear();
         }
         if self.popup == Some(Popup::LaneParam) {

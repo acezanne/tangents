@@ -721,6 +721,7 @@ impl MixEngine {
                 }
                 let mut gr = 0.0f32;
                 let mut brick = None;
+                let mut tune = None;
                 for (i, ins) in t.mixer.inserts.iter().enumerate() {
                     if let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i))
                         && ins.active
@@ -740,6 +741,9 @@ impl MixEngine {
                         if brick.is_none() {
                             brick = slot.plugin.brick_reading().map(|r| (i, r));
                         }
+                        if tune.is_none() {
+                            tune = slot.plugin.tune_reading().map(|r| (i, r));
+                        }
                     }
                 }
                 // Read at every sample, like track faders: a breakpoint acts on its own sample.
@@ -748,6 +752,7 @@ impl MixEngine {
                 m.measure(&self.main, frames, gr);
                 m.plugin_failures = strip.failures;
                 m.brick = brick;
+                m.tune = tune;
             }
         }
     }
@@ -818,6 +823,7 @@ impl MixEngine {
         m.measure(&strip.buf, frames, strip.gr);
         m.plugin_failures = strip.failures;
         m.brick = strip.brick;
+        m.tune = strip.tune;
         let src_fmt = strip_format(t, strip.buf.len());
         let law = self.pan_law;
         for (i, snd) in t.mixer.sends.iter().enumerate() {
