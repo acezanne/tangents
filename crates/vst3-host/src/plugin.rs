@@ -44,6 +44,9 @@ pub struct Vst3Plugin {
     notes: Vec<NoteEvent>,
     /// The parameter each MIDI controller drives (see `Instance::midi_mapping`).
     midi_map: Vec<Option<u32>>,
+    /// Every parameter that stands in for a MIDI controller, on any channel, sorted (see
+    /// `Instance::midi_mapped`): never re-sent by `prepare`.
+    midi_params: Vec<u32>,
     /// Controller points for the next block: (time, param id, normalized value). Bounded.
     controls: Vec<(u32, u32, f64)>,
     inputs: BusBuffers,
@@ -91,6 +94,7 @@ impl Vst3Plugin {
             unsynced: ids.iter().map(|_| AtomicU64::new(SYNCED)).collect(),
             notes: Vec::with_capacity(EVENT_CAP),
             midi_map: Vec::new(),
+            midi_params: Vec::new(),
             controls: Vec::with_capacity(EVENT_CAP),
             inputs: BusBuffers::new(&[], 0),
             outputs: BusBuffers::new(&[], 0),
@@ -173,6 +177,12 @@ impl Vst3Plugin {
     }
 }
 
+/// The indices (into `ids`) of the parameters `prepare` sends again: all but those standing in
+/// for MIDI controllers (`midi`, sorted).
+fn resend<'a>(ids: &'a [u32], midi: &'a [u32]) -> impl Iterator<Item = usize> + 'a {
+    ids.iter().enumerate().filter(|(_, id)| midi.binary_search(id).is_err()).map(|(i, _)| i)
+}
+
 fn push_sorted(notes: &mut Vec<NoteEvent>, e: NoteEvent) {
     if notes.len() >= notes.capacity() {
         return;
@@ -244,15 +254,18 @@ impl Plugin for Vst3Plugin {
                 self.latency = self.inst.latency() as usize;
                 self.tail = self.inst.tail() as usize;
                 self.midi_map = self.inst.midi_mapping();
+                self.midi_params = self.inst.midi_mapped();
             }
             Err(e) => {
                 log::warn!("{}: {e}", self.info.id);
                 self.latency = 0;
             }
         }
-        // Re-send every value so a re-activated plugin matches the session.
+        // Re-send every value so a re-activated plugin matches the session, except those that
+        // stand in for MIDI controllers: they read 0 until played, and sending a pitch bend of 0
+        // bends every note fully down (Surge XT: two semitones flat).
         self.pending.clear();
-        for i in 0..self.ids.len().min(PARAM_QUEUE_CAP) {
+        for i in resend(&self.ids, &self.midi_params).take(PARAM_QUEUE_CAP) {
             if let (Some(&id), Some(n)) = (self.ids.get(i), self.values.get(i).and_then(|&v| self.normalized_from_plain(i, v))) {
                 self.pending.push((id, n));
             }
@@ -567,6 +580,17 @@ impl PluginEditor for Vst3Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Parameters that stand in for MIDI controllers (pitch bend among them) are not sent again
+    /// on prepare: at their resting 0 a pitch bend would pull every note down (Surge XT VST3
+    /// played two semitones flat). The rest are, in order.
+    #[test]
+    fn prepare_leaves_midi_controller_parameters_alone() {
+        let ids = [10, 1835232512, 11, 1835232641, 12];
+        let midi = [1835232512, 1835232641];
+        assert_eq!(resend(&ids, &midi).collect::<Vec<_>>(), vec![0, 2, 4]);
+        assert_eq!(resend(&ids, &[]).count(), 5, "a plugin without a MIDI mapping gets every value");
+    }
 
     /// A queue full of releases still has room to release every held key after a reset.
     #[test]
