@@ -83,6 +83,9 @@ impl Tangents {
         if let Some(ed) = &self.kits.editor {
             layers = layers.push(self.kit_editor(ed));
         }
+        if let Some(d) = self.midi_dialog() {
+            layers = layers.push(d);
+        }
         if let Some((s, _)) = &self.status {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));

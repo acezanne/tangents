@@ -7523,6 +7523,7 @@ dependencies = [
  "serde_json",
  "soundcraft-dsp",
  "soundcraft-engine",
+ "soundcraft-midi",
  "soundcraft-mix",
  "soundcraft-playback",
  "soundcraft-time",

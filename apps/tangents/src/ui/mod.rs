@@ -18,6 +18,7 @@ pub mod lane;
 pub mod lane_header;
 pub mod matrix;
 pub mod menu;
+pub mod midi_overview;
 pub mod palette;
 pub mod pan;
 pub mod perf;

@@ -1308,7 +1308,7 @@ fn peaks(x: &[f32], sr: f64, (lo, hi): (usize, usize), db: f64) -> Vec<usize> {
 }
 
 /// The first channel of a 16- or 24-bit PCM or 32-bit float WAV (a bounce).
-fn read_wav_left(path: &std::path::Path) -> Res<Vec<f32>> {
+pub(crate) fn read_wav_left(path: &std::path::Path) -> Res<Vec<f32>> {
     let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let (mut at, mut fmt, mut data) = (12usize, None, None);
     while at + 8 <= b.len() {
@@ -1380,6 +1380,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_transpose().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_matrix().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_controllers().map(|b| format!("{a}; {b}")))
+        .and_then(|a| crate::midi_report::smoke().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

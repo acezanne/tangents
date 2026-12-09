@@ -123,6 +123,10 @@ impl Tangents {
             AudioMsg::Hover(on) => self.drop_hover = on,
             AudioMsg::Dropped(path) => {
                 self.drop_hover = false;
+                // A MIDI file becomes notes (see `midi_drop`).
+                if self.kits.editor.is_none() && self.midi_dropped(&path) {
+                    return Task::none();
+                }
                 // While the kit editor is open, drops are drum sounds for it.
                 if self.kits.editor.is_some() {
                     self.kit_drop(path);

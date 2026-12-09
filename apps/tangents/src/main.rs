@@ -27,6 +27,8 @@ mod extract;
 mod kits;
 mod live_tempo;
 mod llm_demo;
+mod midi_file;
+mod midi_report;
 mod mixer;
 mod model;
 mod pattern;
@@ -50,6 +52,7 @@ fn main() -> ExitCode {
         Some("--gamepads") if args.get(1).map(String::as_str) == Some("--raw") => controls::raw_probe::run(),
         Some("--gamepads") => controls::pads::probe(),
         Some("--llm-demo") => llm_demo::run(args.get(1..).unwrap_or(&[])),
+        Some("--midi-report") => midi_report::run(args.get(1..).unwrap_or(&[])),
         Some("--screenshot") => {
             let scene = args.get(2).map_or(Some(shot::Scene::Plain), |s| shot::Scene::parse(s));
             match (args.get(1), scene) {
@@ -70,7 +73,7 @@ fn main() -> ExitCode {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: tangents [--smoke | --probe | --gamepads [--raw] | --llm-demo [--list] [intent] | --screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed|canvas|canvas-shapes|canvas-playing|roll-ghosts] | --screenshot-surge <file.png>]"
+        "usage: tangents [--smoke | --probe | --gamepads [--raw] | --llm-demo [--list] [intent] | --midi-report <file.mid> [--import | --bounce] | --screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed|canvas|canvas-shapes|canvas-playing|roll-ghosts] | --screenshot-surge <file.png>]"
     );
     ExitCode::from(2)
 }

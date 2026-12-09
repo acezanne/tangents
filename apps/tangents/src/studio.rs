@@ -245,7 +245,7 @@ impl Studio {
 
     /// Finds the drum track (by name, else the second instrument track) and the instruments (the
     /// other instrument tracks, in order; the first is active) and their clips.
-    fn from_engine(engine: Engine) -> Res<Studio> {
+    pub(crate) fn from_engine(engine: Engine) -> Res<Studio> {
         let s = engine.session();
         let instruments: Vec<_> = s.tracks.iter().filter(|t| t.instrument.is_some()).collect();
         let drum_track = instruments.iter().find(|t| t.name == DRUM_TRACK).or_else(|| instruments.get(1)).ok_or("the session has no drum track")?;
@@ -818,6 +818,54 @@ impl Studio {
     pub fn change_notes(&mut self, key: &str, old: &[NoteKey], new: &[NoteKey]) -> Res<()> {
         let pairs: Vec<(NoteKey, NoteKey)> = old.iter().copied().zip(new.iter().copied()).collect();
         self.edit_in(key, self.synth_clip, &pairs, Layer::Hand)
+    }
+
+    /// Clip `clip`'s hand-layer notes with their velocities (an instrument's piano-roll notes, a
+    /// drum track's hits as notes).
+    pub fn hand_notes_of(&self, clip: ClipId) -> Vec<(NoteKey, u8)> {
+        self.raw(clip).into_iter().filter(|r| r.layer == Layer::Hand).map(|r| (r.key, r.velocity)).collect()
+    }
+
+    /// Takes every hand-layer note of `clip` away (the rendered and generated layers stay).
+    pub fn clear_hand_notes(&mut self, key: &str, clip: ClipId) -> Res<()> {
+        let indices: Vec<usize> = self.raw(clip).iter().enumerate().filter(|(_, r)| r.layer == Layer::Hand).map(|(i, _)| i).collect();
+        if indices.is_empty() {
+            return Ok(());
+        }
+        self.merged(key, "midi.note_delete", &json!({"clip": clip.0, "indices": indices})).map(drop)
+    }
+
+    /// Adds many hand-layer notes, each with its velocity, to `clip` in gesture `key` (a drum
+    /// track's as plain hits, sound variation 0). The first goes through the engine command,
+    /// which opens the gesture's undo step; the rest join the clip at once: a command per note
+    /// copies the session each time, too slow for a whole MIDI file.
+    pub fn add_hand_notes(&mut self, key: &str, clip: ClipId, notes: &[(NoteKey, u8)]) -> Res<()> {
+        let Some((first, rest)) = notes.split_first() else { return Ok(()) };
+        self.add_in(key, clip, &first.0, first.1.clamp(1, 127), 0)?;
+        if rest.is_empty() {
+            return Ok(());
+        }
+        let Some(ClipContent::Midi { sequence }) = self.engine.session_mut().find_clip_mut(clip).map(|c| &mut c.content) else {
+            return Err("not a MIDI clip".into());
+        };
+        sequence.notes.extend(rest.iter().map(|(k, v)| soundcraft_midi::Note {
+            pitch: k.pitch.min(127),
+            velocity: (*v).clamp(1, 127),
+            release_velocity: soundcraft_mix::release_for(0),
+            channel: 0,
+            start: k.start.max(0),
+            length: k.length.max(1),
+        }));
+        sequence.sort();
+        Ok(())
+    }
+
+    /// Renames track `t`.
+    pub fn rename_track(&mut self, key: &str, t: TrackId, name: &str) -> Res<()> {
+        if self.engine.session().track(t).is_some_and(|x| x.name == name) {
+            return Ok(());
+        }
+        self.merged(key, "track.rename", &json!({"track": t.0, "name": name})).map(drop)
     }
 
     // ---- drums ---------------------------------------------------------------------------------

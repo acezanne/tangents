@@ -32,6 +32,7 @@ pub mod matrix;
 mod matrix_view;
 pub mod matrix_window;
 mod midi;
+pub mod midi_drop;
 pub mod mixer;
 mod os_color;
 mod panel;
@@ -243,6 +244,8 @@ pub enum Message {
     Controls(controllers::ControlsMsg),
     /// The performance panel.
     Perf(perf::PerfMsg),
+    /// The dialog of a dropped MIDI file (see `midi_drop`).
+    MidiFile(midi_drop::MidiDropMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -342,6 +345,8 @@ pub struct Tangents {
     extract: extract::ExtractState,
     pattern: pattern::PatternState,
     pub(crate) kits: kits::KitsState,
+    /// A dropped MIDI file's dialog (see `midi_drop`).
+    pub(crate) midi_drop: midi_drop::MidiDropState,
     /// The global modulation matrix's table (see `matrix`).
     pub(crate) matrix: matrix::MatrixState,
     /// The controllers: their thread, the rows' cells (see `controllers`).
@@ -575,6 +580,7 @@ impl Tangents {
             extract: extract::ExtractState::default(),
             pattern: pattern::PatternState::default(),
             kits: kits_state,
+            midi_drop: midi_drop::MidiDropState::default(),
             matrix: matrix::MatrixState::default(),
             ctl,
             perf: perf::PerfUi::default(),
@@ -629,6 +635,14 @@ impl Tangents {
                 return self.dispatch(*m);
             }
             Message::Key(event) => {
+                // The MIDI import dialog takes no shortcuts but escape (a chooser closes, else
+                // it cancels).
+                if self.midi_drop.dialog.is_some() {
+                    if matches!(keys::shortcut(&event), Some(Message::Escape)) {
+                        self.midi_drop_escape();
+                    }
+                    return Task::none();
+                }
                 // The kit editor takes no shortcuts but escape (its choosers close).
                 if self.kits.editor.is_some() {
                     if matches!(keys::shortcut(&event), Some(Message::Escape)) {
@@ -664,6 +678,7 @@ impl Tangents {
             Message::Export(m) => return self.export_msg(m),
             Message::Devices(m) => return self.devices_msg(m),
             Message::Extract(m) => self.extract_msg(m),
+            Message::MidiFile(m) => self.midi_drop_msg(m),
             Message::Pattern(m) => self.pattern_msg(m),
             Message::Kits(m) => return self.kits_msg(m),
             Message::Variance(m) => self.variance_msg(m),

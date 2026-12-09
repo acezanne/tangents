@@ -316,7 +316,7 @@ impl Tangents {
         let ink = theme::audio(self.audio.len());
         let words = column![
             text("drop audio to add a track").size(theme::TEXT_MD).font(theme::WORDMARK).color(ink),
-            text("loops fit the tempo · longer files play once").size(theme::CAPTION).color(theme::TEXT_DIM)
+            text("loops fit the tempo · longer files play once · midi files become notes").size(theme::CAPTION).color(theme::TEXT_DIM)
         ]
         .spacing(6)
         .align_x(Alignment::Center);
