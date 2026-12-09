@@ -126,7 +126,18 @@ impl ClipFx {
 }
 
 pub(crate) fn render_clip(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], _scratch: &mut [f32]) {
-    render_clip_at(s, clip, pos, frames, buf, 0, None);
+    render_clip_at(s, clip, pos, frames, buf, 0, Speed::Plain);
+}
+
+/// tangents fork: how an audio clip's file plays.
+#[derive(Clone, Copy)]
+pub(crate) enum Speed<'a> {
+    /// At its vari-speed.
+    Plain,
+    /// Time-stretched in grains (see `grains`; the vari-speed is then its pitch only).
+    Grains(super::GrainSet),
+    /// From its track's pitch-keeping stretch (see `stretch`), when that is of this clip's file.
+    Kept(&'a super::Stretched),
 }
 
 /// Source sample at fractional position `f` (linear interpolation; silence outside the source).
@@ -139,9 +150,8 @@ fn sample_at(src: &[f32], f: f64) -> f32 {
 }
 
 /// [`render_clip`] into `buf` from index `at` on (tangents fork: a free-running clip's block is
-/// rendered in parts, see `free_run`), time-stretched by `grain` if given (see `grains`; the
-/// clip's vari-speed is then its pitch only).
-pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], at: usize, grain: Option<super::GrainSet>) {
+/// rendered in parts, see `free_run`), played as `speed` says.
+pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], at: usize, speed: Speed<'_>) {
     let ClipContent::Audio { source, offset } = clip.content else { return };
     let block = Range { start: pos, end: pos.saturating_add(frames as i64) };
     let Some(isect) = clip.range().intersect(&block) else { return };
@@ -151,7 +161,14 @@ pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usi
         return;
     }
     let stretch = if clip.stretch.is_finite() && clip.stretch > 0.0 { clip.stretch } else { 1.0 };
-    let cycle = grain.map(|g| super::grains::Cycle::new(g, s.sample_rate.as_f64(), stretch));
+    let cycle = match speed {
+        Speed::Grains(g) => Some(super::grains::Cycle::new(g, s.sample_rate.as_f64(), stretch)),
+        _ => None,
+    };
+    let kept = match speed {
+        Speed::Kept(k) => k.reader(source, offset, stretch).map(|r| (k, r)),
+        _ => None,
+    };
     let i0 = usize::try_from(isect.start - pos).unwrap_or(0);
     let i1 = usize::try_from(isect.end - pos).unwrap_or(0).min(frames);
     // Gain is evaluated every 32 samples and interpolated (fades and envelopes stay smooth).
@@ -170,7 +187,9 @@ pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usi
             let n = (seg_end - i).saturating_sub(1).max(1) as f32;
             for k in i..seg_end {
                 let rel = pos.saturating_add(k as i64).saturating_sub(clip.start);
-                let v = if let Some(c) = &cycle {
+                let v = if let Some((k, r)) = kept {
+                    k.sample(ch, r, rel)
+                } else if let Some(c) = &cycle {
                     let (now, prev) = c.read(rel);
                     let v = sample_at(src, offset as f64 + now);
                     match prev {

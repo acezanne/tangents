@@ -223,6 +223,8 @@ pub struct Tangents {
     pub view: View,
     pub projects: Projects,
     last_rev: u64,
+    /// The table of stretched loops last handed to the player (see `stretching`).
+    stretches_sent: Option<std::sync::Arc<soundcraft_mix::Stretches>>,
     /// Read from the studio at every revision: the active instrument's hand-drawn notes and its
     /// rendered ones (the piano roll's ghosts).
     notes: Vec<NoteKey>,
@@ -415,6 +417,7 @@ impl Tangents {
         let canvas = canvas::CanvasState::new(projects.meta.shapes.clone(), studio.canvas_mark(), projects.grid(), projects.meta.tracks.clone());
         let mut app = Tangents {
             last_rev: studio.engine.revision,
+            stretches_sent: None,
             notes: studio.notes(),
             ghosts: studio.ghosts(),
             canvas,
@@ -564,6 +567,7 @@ impl Tangents {
             || self.export.busy()
             || self.devices.scanning()
             || self.extract.busy()
+            || self.studio.stretching()
             || self.status.is_some()
         {
             time::every(BUSY_TICK).map(Message::Tick)
@@ -626,6 +630,7 @@ impl Tangents {
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
         self.refresh_lane();
         self.player.update_session(self.studio.engine.session_arc());
+        self.stretch_tick();
         if self.tempo_key.is_none() {
             self.tempo_text = fmt_bpm(self.studio.bpm());
         }
@@ -751,8 +756,22 @@ impl Tangents {
     }
 
     /// Player upkeep, auditions, autosave, following the playhead, then the screenshot modes.
+    /// Loops keeping their pitch: copies asked for or taken in, and a changed table (or another
+    /// studio's) handed to the player.
+    pub(super) fn stretch_tick(&mut self) {
+        self.studio.sync_stretches();
+        let table = self.studio.stretch_table();
+        if self.stretches_sent.as_ref().is_none_or(|s| !std::sync::Arc::ptr_eq(s, &table)) {
+            self.player.set_stretches(std::sync::Arc::clone(&table));
+            self.stretches_sent = Some(table);
+        }
+    }
+
     fn tick(&mut self, now: Instant) -> Task<Message> {
         self.poll_editor();
+        if self.studio.stretching() {
+            self.stretch_tick();
+        }
         self.poll_system_colors();
         self.audition.tick(now);
         self.sync();

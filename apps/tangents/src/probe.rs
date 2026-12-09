@@ -755,6 +755,62 @@ fn smoke_stretch() -> Res<String> {
     r
 }
 
+/// A loop keeping its pitch (see `stretching`): a one-bar 440 Hz loop at 100 bpm bounces at
+/// 440 Hz and exactly its bars, plays live as it bounces, and by speed (366.7 Hz) with it off.
+fn smoke_keep_pitch() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    use soundcraft_mix::MixEngine;
+    let dir = std::env::temp_dir().join(format!("tangents-smoke-keep-pitch-{}", std::process::id()));
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut s = Studio::new()?;
+        s.action("bars", |s, k| s.set_bars(k, 2))?;
+        let drums = s.drums;
+        s.action("quiet", |s, k| s.set_mute(k, drums, true))?;
+        let rate = s.engine.session().sample_rate.hz();
+        let sr = f64::from(rate);
+        let tone: Vec<f32> = (0..2 * rate as usize).map(|i| 0.5 * (std::f64::consts::TAU * 440.0 * i as f64 / sr).sin() as f32).collect();
+        let path = dir.join("tone.wav");
+        fixtures::write_wav(&path, &tone, rate)?;
+        let t = s.action("audio", |s, k| s.import_audio(k, path.to_str().unwrap_or_default()))?;
+        s.set_keep_pitch([t]);
+        s.action("tempo", |s, k| s.set_tempo(k, 100.0))?;
+        let started = std::time::Instant::now();
+        s.settle_stretches();
+        let took = started.elapsed().as_secs_f64() * 1000.0;
+        let end = s.samples_at(s.total_ticks()) as usize;
+        let wav = dir.join("keep.wav");
+        s.bounce(&wav)?;
+        let kept = read_wav_left(&wav)?;
+        let p_kept = pitch_of(&kept[end / 8..end * 7 / 8], sr);
+        check(&format!("keep pitch at 100 bpm: 440 Hz heard as {p_kept:.2}"), (p_kept - 440.0).abs() < 1.0)?;
+        check("two bars at 100 bpm, to the sample", kept.len() == end)?;
+        // Live, block by block, as the bounce.
+        let mut eng = MixEngine::new(rate as f32, 512);
+        eng.stretches = Some(s.stretch_table());
+        let mut out = vec![vec![0.0; 512]; 2];
+        let mut live = Vec::with_capacity(end);
+        let mut pos = 0i64;
+        while live.len() < end {
+            eng.render(s.engine.session(), pos, 512, &mut out);
+            live.extend_from_slice(&out[0]);
+            pos += 512;
+        }
+        live.truncate(end);
+        check("playback plays what the bounce plays", live.iter().zip(&kept).all(|(a, b)| (a - b).abs() < 1e-4))?;
+        s.set_keep_pitch([]);
+        s.sync_stretches();
+        let wav = dir.join("speed.wav");
+        s.bounce(&wav)?;
+        let by_speed = read_wav_left(&wav)?;
+        let p_speed = pitch_of(&by_speed[end / 8..end * 7 / 8], sr);
+        check(&format!("off: by speed, 366.7 Hz heard as {p_speed:.2}"), (p_speed - 440.0 * 100.0 / 120.0).abs() < 1.0)?;
+        Ok(format!("keep pitch: a one-bar 440 Hz loop at 100 bpm stays {p_kept:.1} Hz (by speed {p_speed:.1}), exact bars, live = bounce, copy made in {took:.0} ms"))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
 /// The add menu's audio choice: an empty audio track, which saves and reopens empty, then takes
 /// a file (one undo step) without a new track.
 fn smoke_add() -> Res<String> {
@@ -1018,6 +1074,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_audio().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_keep().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_stretch().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_keep_pitch().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_add().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_record().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_sixteen().map(|b| format!("{a}; {b}")))

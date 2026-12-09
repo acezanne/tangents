@@ -28,6 +28,7 @@ mod probe;
 mod recording;
 mod shot;
 mod state;
+mod stretching;
 mod studio;
 mod ui;
 

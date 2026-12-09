@@ -406,7 +406,8 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .with_free(&free)
         .with_evolve(&evolve)
         .with_silent(&silent)
-        .with_pitch_maps(&pitch_maps);
+        .with_pitch_maps(&pitch_maps)
+        .with_stretches(e.stretches.clone());
     // tangents fork: passes looped as playback loops them, and a tail (the export).
     match p.get("passes").and_then(Value::as_u64) {
         Some(n) => b.with_passes(u32::try_from(n).unwrap_or(1024), p.get("tail").and_then(Value::as_f64).unwrap_or(0.0)),

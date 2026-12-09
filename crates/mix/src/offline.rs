@@ -124,6 +124,11 @@ impl RangeRender {
         self.eng.midi_out = out;
     }
 
+    /// Plays audio loops from their pitch-keeping stretches (tangents fork, see `stretch`).
+    pub fn set_stretches(&mut self, stretches: Option<std::sync::Arc<super::Stretches>>) {
+        self.eng.stretches = stretches;
+    }
+
     /// Time-stretches audio tracks by `grains` (tangents fork, see `grains`).
     pub fn set_grains(&mut self, grains: Option<std::sync::Arc<super::Grains>>) {
         self.eng.grains = grains;

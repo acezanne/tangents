@@ -184,7 +184,18 @@ impl Tangents {
                 body = body.push(row![label("length"), value].spacing(8).align_y(Alignment::Center));
                 body = body.push(row![label("bars"), choices].spacing(8).align_y(Alignment::Center));
                 body = body.push(self.window_rows(a));
-                body = body.push(note("fitted to the tempo by speed: its pitch follows the tempo. it repeats to the end."));
+                let keep = self.studio.keeps_pitch(t);
+                let color = self.audio_color(t);
+                body = body.push(
+                    row![label("tempo"), controls::toggle_in("keep pitch", keep, color, Some(msg(AudioMsg::KeepPitch(id))))]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                );
+                body = body.push(note(if keep {
+                    "fitted to the tempo by a clean time stretch: its pitch stays as recorded. it repeats to the end."
+                } else {
+                    "fitted to the tempo by speed: its pitch follows the tempo. it repeats to the end."
+                }));
             }
             Mode::OneShot => {
                 let st = a.layout.semitones;

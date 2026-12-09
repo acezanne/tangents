@@ -156,6 +156,8 @@ enum Cmd {
     Grains(Arc<soundcraft_mix::Grains>),
     /// Instrument tracks re-pitched live (tangents fork, see `soundcraft_mix::PitchMaps`).
     PitchMaps(Arc<soundcraft_mix::PitchMaps>),
+    /// Audio loops that keep their pitch (tangents fork, see `soundcraft_mix::Stretches`).
+    Stretches(Arc<soundcraft_mix::Stretches>),
     /// The main output, captured while a session record runs (tangents fork, see `session_rec`).
     SessionTap(Arc<session_rec::SessionTap>),
     /// Recording on or off. Switching it off carries the number of the pass that ends
@@ -243,6 +245,10 @@ pub struct Handed {
     pub grains: Option<Arc<soundcraft_mix::Grains>>,
     pub pitch_maps: Option<Arc<soundcraft_mix::PitchMaps>>,
     pub session_tap: Option<Arc<session_rec::SessionTap>>,
+    pub stretches: Option<Arc<soundcraft_mix::Stretches>>,
+    /// Tables handed to the audio thread before, kept until it lets go of them, so their audio
+    /// is never freed there (see [`Player::set_stretches`]). Not handed over.
+    stretches_kept: Vec<Arc<soundcraft_mix::Stretches>>,
 }
 
 impl Player {
@@ -657,6 +663,18 @@ impl Player {
 
     /// tangents fork: audio tracks time-stretched the 90s sampler way (see
     /// `soundcraft_mix::Grains`). Shared like [`Player::set_note_mutes`].
+    /// tangents fork: the audio loops that keep their pitch (see `soundcraft_mix::Stretches`),
+    /// a new table for each change. The audio thread swaps it in at its next block; the tables
+    /// it held before are kept here until it has let go of them (only this side then holds
+    /// them), so their audio is always freed off the audio thread.
+    pub fn set_stretches(&self, stretches: Arc<soundcraft_mix::Stretches>) {
+        let mut h = self.handed();
+        h.stretches_kept.retain(|k| Arc::strong_count(k) > 1);
+        h.stretches_kept.push(Arc::clone(&stretches));
+        h.stretches = Some(Arc::clone(&stretches));
+        let _ = self.tx.send(Cmd::Stretches(stretches));
+    }
+
     pub fn set_grains(&self, grains: Arc<soundcraft_mix::Grains>) {
         self.handed().grains = Some(Arc::clone(&grains));
         let _ = self.tx.send(Cmd::Grains(grains));
@@ -690,7 +708,10 @@ impl Player {
     /// tangents fork: hands `h` (another player's, see [`Player::handed_over`]) to this one,
     /// so the tables, feeds and click survive a reopened audio device.
     pub fn hand_over(&self, h: &Handed) {
-        let Handed { input, midi, note_mutes, swing, live_targets, click, midi_out, free_run, grains, pitch_maps, session_tap } = h.clone();
+        let Handed { input, midi, note_mutes, swing, live_targets, click, midi_out, free_run, grains, pitch_maps, session_tap, stretches, stretches_kept: _ } = h.clone();
+        if let Some(x) = stretches {
+            self.set_stretches(x);
+        }
         if let Some(x) = input {
             self.set_input(x);
         }

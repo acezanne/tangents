@@ -441,6 +441,8 @@ impl Tangents {
         let r = (|| -> Result<(), String> {
             let mut s = self.settings_of(t);
             (s.phase, s.window) = (Some(phase), None);
+            // A take keeps its pitch when the tempo changes later (see `stretching`).
+            s.keep_pitch = true;
             let mut all = self.projects.meta.tracks.clone();
             crate::model::settings::put(&mut all, t.0, s);
             self.projects.set_tracks(all);

@@ -157,6 +157,10 @@ pub struct Studio {
     grains_told: Vec<TrackId>,
     /// Loops' windows and phases, as the settings say (see `audio_tracks::LoopExtra`).
     pub(crate) loop_extras: HashMap<TrackId, crate::audio_tracks::LoopExtra>,
+    /// Loops that keep their pitch at any tempo, as the settings say, and their stretched
+    /// copies (see `stretching`).
+    pub(crate) keep_pitch: Vec<TrackId>,
+    pub(crate) stretch: crate::stretching::Cache,
     /// The track each channel of the audition port reaches, shared with the player.
     targets: Arc<soundcraft_mix::LiveTargets>,
     /// Instrument tracks whose own sound is off (they only go to MIDI out): silent in a bounce.
@@ -252,6 +256,8 @@ impl Studio {
             grains: Arc::default(),
             grains_told: Vec::new(),
             loop_extras: HashMap::new(),
+            keep_pitch: Vec::new(),
+            stretch: crate::stretching::Cache::default(),
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
             silent: Vec::new(),
             chord_maps: Vec::new(),
@@ -433,6 +439,8 @@ impl Studio {
             grains: Arc::default(),
             grains_told: Vec::new(),
             loop_extras: HashMap::new(),
+            keep_pitch: Vec::new(),
+            stretch: crate::stretching::Cache::default(),
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
             silent: Vec::new(),
             chord_maps: Vec::new(),
@@ -1359,10 +1367,16 @@ impl Studio {
     /// bounced instead (the open document and its history stay as they are).
     pub fn bounce(&mut self, path: &std::path::Path) -> Res<f64> {
         let path = path.to_str().ok_or("the bounce path is not Unicode")?;
+        // Loops keeping their pitch play their stretched copies: all made first.
+        self.settle_stretches();
         let (p, session) = self.bounce_params(path);
         let v = match session {
             None => run(&mut self.engine, "file.bounce_mix", &p)?,
-            Some(session) => run(&mut Engine::new(session), "file.bounce_mix", &p)?,
+            Some(session) => {
+                let mut e = Engine::new(session);
+                e.stretches = self.engine.stretches.clone();
+                run(&mut e, "file.bounce_mix", &p)?
+            }
         };
         Ok(v["peak_db"].as_f64().unwrap_or(f64::NEG_INFINITY))
     }
@@ -1371,8 +1385,9 @@ impl Studio {
     /// the arrangement `passes` times as playback loops it, everything live playing applies, the
     /// one-shots in `free` keeping on across the wraps (track, repeats at its end), then a tail
     /// of at most `tail_secs` until silence. A 24-bit WAV at the session rate.
-    pub fn export_job(&self, path: &std::path::Path, passes: u32, tail_secs: f64, free: &[(TrackId, bool)]) -> Res<soundcraft_engine::io::Bounce> {
+    pub fn export_job(&mut self, path: &std::path::Path, passes: u32, tail_secs: f64, free: &[(TrackId, bool)]) -> Res<soundcraft_engine::io::Bounce> {
         let path = path.to_str().ok_or("the export path is not Unicode")?;
+        self.settle_stretches();
         let (mut p, session) = self.bounce_params(path);
         let free: serde_json::Map<String, Value> = free.iter().map(|(t, r)| (t.0.to_string(), json!(r))).collect();
         if let Some(o) = p.as_object_mut() {
@@ -1384,7 +1399,11 @@ impl Studio {
         }
         let job = match session {
             None => soundcraft_engine::cmd::bounce_job(&self.engine, &p),
-            Some(session) => soundcraft_engine::cmd::bounce_job(&Engine::new(session), &p),
+            Some(session) => {
+                let mut e = Engine::new(session);
+                e.stretches = self.engine.stretches.clone();
+                soundcraft_engine::cmd::bounce_job(&e, &p)
+            }
         };
         job.map_err(|e| e.to_string())
     }

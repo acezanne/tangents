@@ -228,6 +228,9 @@ pub struct Engine {
     pub last_selection: Option<(soundcraft_time::Range, Vec<TrackId>)>,
     /// Audio decoded off the UI thread, waiting for its `file.import_audio` (see `offer_import`).
     imports: Vec<io::DecodedImport>,
+    /// tangents fork: the audio loops that keep their pitch, which a bounce plays as playback
+    /// does (see `soundcraft_mix::Stretches`). Not part of the document.
+    pub stretches: Option<Arc<soundcraft_mix::Stretches>>,
 }
 
 impl Default for Engine {
@@ -260,6 +263,7 @@ impl Engine {
             messages: Vec::new(),
             last_selection: None,
             imports: Vec::new(),
+            stretches: None,
         }
     }
 

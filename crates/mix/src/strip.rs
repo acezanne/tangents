@@ -1,5 +1,5 @@
 use super::automation::{Level, apply_gain, transport_at, volume_level};
-use super::clips::{ClipFx, clip_fx_params, render_clip_at};
+use super::clips::{ClipFx, Speed, clip_fx_params, render_clip_at};
 use super::instances::{INSTRUMENT_SLOT, PluginFailures, PreparedInstance, create_instance_for, is_third_party};
 use super::instrument_automation::{INSTRUMENT_LANE_SLOT, apply_unmapped};
 use super::live_midi::{LiveMidi, LiveNotes, MidiPorts, midi_thru};
@@ -274,6 +274,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) free_clock: Option<Samples>,
     /// Time-stretched audio tracks (tangents fork, see `grains`).
     pub(crate) grains: Option<&'a super::Grains>,
+    /// Audio loops that keep their pitch (tangents fork, see `stretch`).
+    pub(crate) stretches: Option<&'a super::Stretches>,
     /// Instrument tracks re-pitched by the chord field (tangents fork, see `pitch_maps`).
     pub(crate) pitch_maps: Option<&'a super::PitchMaps>,
     /// Audio clips are silent from here on (tangents fork, an export's tail).
@@ -324,7 +326,7 @@ enum Free {
 
 /// A free-running clip's block (tangents fork, see `free_run`): from clock time `clock` on, in
 /// the parts where it plays without a jump, each as the transport there would hear it.
-fn render_free_clip(s: &Session, clip: &soundcraft_model::Clip, free: Free, frames: usize, buf: &mut [Vec<f32>], grain: Option<super::GrainSet>) {
+fn render_free_clip(s: &Session, clip: &soundcraft_model::Clip, free: Free, frames: usize, buf: &mut [Vec<f32>], speed: Speed<'_>) {
     let mut done = 0;
     while done < frames {
         let (at, run) = match free {
@@ -332,7 +334,7 @@ fn render_free_clip(s: &Session, clip: &soundcraft_model::Clip, free: Free, fram
             Free::Locked(clock, anchor) => super::free_run::locked_at(clip.start, clip.length, anchor, clock.saturating_add(done as i64), frames - done),
         };
         if let Some(p) = at {
-            render_clip_at(s, clip, p, run, buf, done, grain);
+            render_clip_at(s, clip, p, run, buf, done, speed);
         }
         done += run;
     }
@@ -348,14 +350,19 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
         Some(anchor) => Some(Free::Locked(live.free_clock.unwrap_or(pos), anchor)),
         None => live.free_clock.zip(live.free_run.and_then(|f| f.mode(t.id))).map(|(c, r)| Free::Cycle(c, r)),
     };
-    let grain = live.grains.and_then(|g| g.get(t.id));
+    // A loop keeping its pitch reads its stretched audio; a one-shot may stretch in grains.
+    let speed = match (live.stretches.and_then(|k| k.get(t.id)), live.grains.and_then(|g| g.get(t.id))) {
+        (Some(k), _) => Speed::Kept(k),
+        (None, Some(g)) => Speed::Grains(g),
+        (None, None) => Speed::Plain,
+    };
     for clip in t.clips() {
         if clip.muted || !clip.is_audio() || (free.is_none() && !clip.range().overlaps(&block)) {
             continue;
         }
         let render = |buf: &mut [Vec<f32>], _scratch: &mut [f32]| match free {
-            Some(clock) => render_free_clip(s, clip, clock, frames, buf, grain),
-            None => render_clip_at(s, clip, pos, frames, buf, 0, grain),
+            Some(clock) => render_free_clip(s, clip, clock, frames, buf, speed),
+            None => render_clip_at(s, clip, pos, frames, buf, 0, speed),
         };
         match clip_fx_params(s, clip.id.0) {
             None => render(&mut strip.buf, &mut strip.scratch),

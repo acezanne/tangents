@@ -70,6 +70,8 @@ pub enum AudioMsg {
     /// A loop's window into its file: shorter or longer by a bar, a bar earlier or later, or
     /// the whole file again. An undo step each.
     Window(u64, WindowStep),
+    /// A loop keeps its pitch at any tempo, or not (see `stretching`).
+    KeepPitch(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +166,7 @@ impl Tangents {
             AudioMsg::PitchReset(t) => self.change_audio("audio-pitch", t, |l| l.semitones = 0.0),
             AudioMsg::Stretch(t, input) => self.time_input(TrackId(t), TimeFader::Stretch, input),
             AudioMsg::Grain(t, input) => self.time_input(TrackId(t), TimeFader::Grain, input),
+            AudioMsg::KeepPitch(t) => self.audio_settings_step(TrackId(t), "keep pitch", |s| s.keep_pitch = !s.keep_pitch),
             AudioMsg::Window(t, step) => {
                 let t = TrackId(t);
                 let Some(a) = self.audio_of(t) else { return Task::none() };
@@ -324,7 +327,14 @@ impl Tangents {
         }
         let empty = |t: TrackId| self.audio_of(t).is_some_and(|a| a.source.is_none());
         let into = into.filter(|t| empty(*t)).or_else(|| self.studio.empty_audio_track());
-        let r = self.studio.action("audio", |st, k| st.import_audio_into(k, s, into));
+        let key = self.studio.gesture("audio");
+        // An imported file keeps its pitch as a loop when the tempo changes (see `stretching`):
+        // in the same undo step.
+        let r = self.studio.import_audio_into(&key, s, into).and_then(|t| {
+            let mark = self.new_mark();
+            self.set_audio_settings(&key, mark, t, |s| s.keep_pitch = true).map(|()| t)
+        });
+        self.studio.end_gesture();
         self.studio.engine.drop_offered_imports();
         match r {
             Ok(t) => {
@@ -698,6 +708,47 @@ mod tests {
         let b = Tangents::with(again, p2);
         assert_eq!(b.audio_of(t).unwrap().layout.stretch, Some(want));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn keep_pitch_is_on_for_new_loops_an_undo_step_reaches_the_player_and_reopens() {
+        use crate::app::projects::Projects;
+        use crate::model::project::Store;
+        let root = std::env::temp_dir().join(format!("tangents-keep-pitch-{}", crate::model::project::new_id()));
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.clone())));
+        let mut a = Tangents::with(studio, projects);
+        let t = add(&mut a, 2.0);
+        assert_eq!(a.audio_of(t).unwrap().layout.mode, Mode::Loop);
+        assert!(a.settings_of(t).keep_pitch && a.studio.keeps_pitch(t), "on for a new loop");
+        a.studio.settle_stretches();
+        a.stretch_tick();
+        let k = a.studio.stretch_table();
+        assert!(k.get(t).is_some());
+        assert!(a.player.handed_over().stretches.is_some_and(|h| std::sync::Arc::ptr_eq(&h, &k)), "the player has it");
+        // Off: an undo step; the copy goes, the player plays by speed.
+        let _ = a.audio(AudioMsg::KeepPitch(t.0));
+        a.sync();
+        assert!(!a.settings_of(t).keep_pitch && a.studio.stretch_table().get(t).is_none());
+        assert!(a.player.handed_over().stretches.is_some_and(|h| h.get(t).is_none()));
+        let _ = a.update(Message::Undo);
+        assert!(a.settings_of(t).keep_pitch && a.studio.keeps_pitch(t), "undo: on again");
+        let _ = a.update(Message::Redo);
+        assert!(!a.studio.keeps_pitch(t), "redo: off");
+        let _ = a.update(Message::Undo);
+        // Saved in the tangents file: it opens keeping its pitch.
+        a.projects.save(&mut a.studio).unwrap();
+        let (again, p2, _) = Projects::boot(Some(Store::new(root.clone())));
+        assert!(crate::model::settings::of(&p2.meta.tracks, t.0).keep_pitch && again.keeps_pitch(t));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_file_from_before_keep_pitch_plays_its_loops_by_speed() {
+        use crate::model::settings::TrackSettings;
+        let old: TrackSettings = serde_json::from_str(r#"{"phase":1.0}"#).unwrap();
+        assert!(!old.keep_pitch, "absent: off, as it sounded");
+        assert_eq!(serde_json::to_string(&TrackSettings { keep_pitch: true, ..TrackSettings::default() }).unwrap(), r#"{"keep_pitch":true}"#);
+        assert_eq!(serde_json::to_string(&TrackSettings::default()).unwrap(), "{}");
     }
 
     #[test]

@@ -507,6 +507,7 @@ impl Tangents {
         self.name_text = self.projects.meta.name.clone();
         self.last_rev = self.studio.engine.revision;
         self.player.update_session(self.studio.engine.session_arc());
+        self.stretch_tick();
         self.player.locate(0);
         // Centre the roll on the new notes, the canvas on its shapes.
         let size = self.view.roll_size;

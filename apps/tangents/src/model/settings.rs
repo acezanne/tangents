@@ -80,6 +80,11 @@ pub struct TrackSettings {
     /// recorded from). None: from its start, as laid out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<f64>,
+    /// An audio loop keeps its pitch at any tempo, playing a stretched copy (see `stretching`);
+    /// off: its vari-speed follows the tempo, pitch and all. Loops made in tangents start with
+    /// it on; projects from before it have it off, and sound as they did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_pitch: bool,
     /// An audio track's recording settings (none: the defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rec: Option<Rec>,
@@ -195,7 +200,7 @@ impl TrackSettings {
 
     /// Whether there is anything to keep: an override, or a code pattern or its text.
     pub fn keeps(&self) -> bool {
-        self.overrides() || self.pattern.is_some() || self.code.is_some()
+        self.overrides() || self.keep_pitch || self.pattern.is_some() || self.code.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

@@ -80,6 +80,8 @@ mod swing;
 mod free_run;
 // tangents fork: the 90s sampler's cyclic time stretch of audio tracks.
 mod grains;
+// tangents fork: the clean, pitch-keeping time stretch of audio loops.
+mod stretch;
 mod offline;
 mod pan;
 mod routing;
@@ -100,6 +102,7 @@ pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
 pub use swing::{SWING_TRACKS, Swing, swung_tick};
 pub use free_run::{FREE_RUN_TRACKS, FreeRun, PATTERN_CHANNELS, VERBATIM_CHANNEL, cycle_at, locked_at, pass_at};
 pub use grains::{GRAIN_RANGE, GRAIN_TRACKS, GrainSet, Grains, STRETCH_RANGE};
+pub use stretch::{Stretched, Stretches, onsets, stretch_loop};
 pub use offline::{
     MAX_RENDER_SAMPLES, RangeRender, fold_down_stereo, render_bus, render_clips, render_range, render_track_pre_fader, source_channels,
 };
@@ -204,6 +207,8 @@ pub struct MixEngine {
     pub grains: Option<Arc<Grains>>,
     /// Instrument tracks re-pitched live (tangents fork, see `pitch_maps`).
     pub pitch_maps: Option<Arc<PitchMaps>>,
+    /// Audio loops that keep their pitch at any tempo (tangents fork, see `stretch`).
+    pub stretches: Option<Arc<Stretches>>,
     /// tangents fork: from this timeline position on audio clips are silent (an export's tail:
     /// the transport has stopped; instruments and effects ring out).
     pub clips_until: Option<Samples>,
@@ -257,6 +262,7 @@ impl MixEngine {
             free_run: None,
             free_clock: None,
             grains: None,
+            stretches: None,
             pitch_maps: None,
             clips_until: None,
             external: false,
@@ -543,6 +549,7 @@ impl MixEngine {
             free_run: self.free_run.as_deref(),
             free_clock: self.free_clock,
             grains: self.grains.as_deref(),
+            stretches: self.stretches.as_deref(),
             pitch_maps: self.pitch_maps.as_deref(),
             clips_until: self.clips_until,
         }
@@ -871,3 +878,6 @@ mod send_age_tests;
 
 #[cfg(test)]
 mod grain_tests;
+
+#[cfg(test)]
+mod stretch_tests;

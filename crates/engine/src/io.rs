@@ -342,6 +342,8 @@ pub struct Bounce {
     swing: Option<Arc<soundcraft_mix::Swing>>,
     /// Time-stretched audio tracks (tangents fork, see `soundcraft_mix::Grains`).
     grains: Option<Arc<soundcraft_mix::Grains>>,
+    /// Audio loops that keep their pitch (tangents fork, see `soundcraft_mix::Stretches`).
+    stretches: Option<Arc<soundcraft_mix::Stretches>>,
     /// Bar-locked audio tracks (tangents fork, see `soundcraft_mix::FreeRun::set_locked`).
     locked: Option<Arc<soundcraft_mix::FreeRun>>,
     /// Instrument tracks kept silent (tangents fork, see `soundcraft_mix::MidiOut`).
@@ -431,6 +433,7 @@ impl Bounce {
             locked: None,
             silent: None,
             pitch_maps: None,
+            stretches: None,
             passes: 0,
             tail: 0,
         })
@@ -469,6 +472,14 @@ impl Bounce {
         });
         self.render.set_grains(grains.clone());
         self.grains = grains;
+        self
+    }
+
+    /// tangents fork: audio loops playing from their pitch-keeping stretches (see
+    /// `soundcraft_mix::Stretches`), as playback does.
+    pub fn with_stretches(mut self, stretches: Option<Arc<soundcraft_mix::Stretches>>) -> Bounce {
+        self.render.set_stretches(stretches.clone());
+        self.stretches = stretches;
         self
     }
 
@@ -621,6 +632,7 @@ impl Bounce {
                     self.render = soundcraft_mix::RangeRender::new(&self.session, self.bus, self.range, 1024);
                     self.render.set_swing(self.swing.clone());
                     self.render.set_grains(self.grains.clone());
+                    self.render.set_stretches(self.stretches.clone());
                     self.render.set_free_run(self.locked.clone());
                     self.render.set_midi_out(self.silent.clone());
                     self.render.set_pitch_maps(self.pitch_maps.clone());
