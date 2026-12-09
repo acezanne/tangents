@@ -325,7 +325,16 @@ impl Tangents {
             Part::Synth => s.set_synth_instrument(k, plugin),
             Part::Drums => s.set_drum_instrument(k, plugin),
         });
+        let chosen = r.is_ok();
         self.report(r);
+        // A plugin with a window of its own shows it at once; a built-in one has none.
+        if chosen {
+            self.player.update_session(self.studio.engine.session_arc());
+            if self.player.has_editor(t, INSTRUMENT_SLOT) {
+                let r = self.player.open_editor(t, INSTRUMENT_SLOT).map_err(|e| format!("editor: {e}"));
+                self.report(r);
+            }
+        }
     }
 
     fn open_editor(&mut self, part: Part) -> Result<(), String> {

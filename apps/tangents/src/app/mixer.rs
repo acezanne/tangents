@@ -168,7 +168,17 @@ impl Tangents {
                 let ch = self.tab();
                 self.view.popup = None;
                 match self.studio.action("fx-add", |s, k| s.add_effect(k, ch, &plugin)) {
-                    Ok(slot) => self.view.fx_open = Some(slot),
+                    Ok(slot) => {
+                        self.view.fx_open = Some(slot);
+                        // A plugin with a window of its own shows it at once.
+                        if let Some(t) = self.studio.channel_track(ch) {
+                            self.player.update_session(self.studio.engine.session_arc());
+                            if self.player.has_editor(t, slot) {
+                                let r = self.player.open_editor(t, slot).map_err(|e| format!("editor: {e}"));
+                                self.report(r);
+                            }
+                        }
+                    }
                     Err(e) => self.report(Err(e)),
                 }
             }
