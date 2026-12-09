@@ -196,6 +196,30 @@ impl Tangents {
                 } else {
                     "fitted to the tempo by speed: its pitch follows the tempo. it repeats to the end."
                 }));
+                // Transposing (experimental, see `transpose`): only while it keeps its pitch.
+                let tr = self.settings_of(t).transpose.unwrap_or_default();
+                let on = |m: AudioMsg| keep.then(|| msg(m));
+                body = body.push(
+                    row![
+                        label("transpose"),
+                        controls::toggle_in("follow key", keep && tr.follow_key, color, on(AudioMsg::FollowKey(id))),
+                        controls::toggle_in("follow chords", keep && tr.follow_chords, color, on(AudioMsg::FollowChords(id))),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                );
+                let pitch = controls::stepper(
+                    if tr.pitch == 0 { "0".to_string() } else { format!("{:+}", tr.pitch) },
+                    56.0,
+                    on(AudioMsg::LoopPitch(id, -1)),
+                    on(AudioMsg::LoopPitch(id, 1)),
+                );
+                body = body.push(row![label("pitch"), pitch].spacing(8).align_y(Alignment::Center));
+                if keep {
+                    body = body.push(iced::widget::text(self.transpose_note(t)).size(theme::CAPTION).color(theme::TEXT_FAINT));
+                } else {
+                    body = body.push(note("transposing needs keep pitch."));
+                }
             }
             Mode::OneShot => {
                 let st = a.layout.semitones;

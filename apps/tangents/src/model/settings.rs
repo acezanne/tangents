@@ -85,6 +85,10 @@ pub struct TrackSettings {
     /// it on; projects from before it have it off, and sound as they did.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_pitch: bool,
+    /// A keep-pitch loop's transposition: following the key, the chords, and its own pitch
+    /// (see `app::transpose`; none: as recorded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transpose: Option<Transpose>,
     /// An audio track's recording settings (none: the defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rec: Option<Rec>,
@@ -209,6 +213,35 @@ impl Keep {
     }
 }
 
+/// A loop's transposition settings (see `app::transpose`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transpose {
+    /// Moves with the project key's root (from `key`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_key: bool,
+    /// Moves with the chord field's root (the bass of the chord in force).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_chords: bool,
+    /// Its own transposition, semitones (−12…+12).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pitch: i8,
+    /// The key root it was recorded in (made or imported; for older loops, the key when
+    /// following was first switched on): no transposition in this key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<u8>,
+}
+
+fn is_zero(v: &i8) -> bool {
+    *v == 0
+}
+
+impl Transpose {
+    /// Moves the loop at all.
+    pub fn moves(&self) -> bool {
+        self.follow_key || self.follow_chords || self.pitch != 0
+    }
+}
+
 /// The project's own settings, which tracks follow unless they override them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Global {
@@ -235,7 +268,7 @@ impl TrackSettings {
 
     /// Whether there is anything to keep: an override, or a code pattern or its text.
     pub fn keeps(&self) -> bool {
-        self.overrides() || self.keep_pitch || self.pattern.is_some() || self.code.is_some() || self.variance.is_some() || self.kit.is_some()
+        self.overrides() || self.keep_pitch || self.transpose.is_some() || self.pattern.is_some() || self.code.is_some() || self.variance.is_some() || self.kit.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

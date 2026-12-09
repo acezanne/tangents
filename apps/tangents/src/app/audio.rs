@@ -72,6 +72,10 @@ pub enum AudioMsg {
     Window(u64, WindowStep),
     /// A loop keeps its pitch at any tempo, or not (see `stretching`).
     KeepPitch(u64),
+    /// A keep-pitch loop follows the key, the chords; its own pitch steps (see `transpose`).
+    FollowKey(u64),
+    FollowChords(u64),
+    LoopPitch(u64, i8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +176,22 @@ impl Tangents {
             AudioMsg::Stretch(t, input) => self.time_input(TrackId(t), TimeFader::Stretch, input),
             AudioMsg::Grain(t, input) => self.time_input(TrackId(t), TimeFader::Grain, input),
             AudioMsg::KeepPitch(t) => self.audio_settings_step(TrackId(t), "keep pitch", |s| s.keep_pitch = !s.keep_pitch),
+            AudioMsg::FollowKey(t) | AudioMsg::FollowChords(t) | AudioMsg::LoopPitch(t, _) => {
+                let root = self.effective(TrackId(t)).root;
+                self.audio_settings_step(TrackId(t), "transpose", |s| {
+                    let mut tr = s.transpose.unwrap_or_default();
+                    match m {
+                        AudioMsg::FollowKey(_) => tr.follow_key = !tr.follow_key,
+                        AudioMsg::FollowChords(_) => tr.follow_chords = !tr.follow_chords,
+                        AudioMsg::LoopPitch(_, d) => tr.pitch = (tr.pitch + d).clamp(-super::transpose::PITCH_RANGE, super::transpose::PITCH_RANGE),
+                        _ => {}
+                    }
+                    // A loop from before keeps the key it is in now as its own.
+                    tr.key.get_or_insert(root);
+                    s.transpose = Some(tr);
+                });
+                self.apply_transpose(None);
+            }
             AudioMsg::Window(t, step) => {
                 let t = TrackId(t);
                 let Some(a) = self.audio_of(t) else { return Task::none() };
@@ -337,7 +357,13 @@ impl Tangents {
         // in the same undo step.
         let r = self.studio.import_audio_into(&key, s, into).and_then(|t| {
             let mark = self.new_mark();
-            self.set_audio_settings(&key, mark, t, |s| s.keep_pitch = true).map(|()| t)
+            let root = self.studio.key().0;
+            self.set_audio_settings(&key, mark, t, |s| {
+                s.keep_pitch = true;
+                // The key it comes into is its own (see `transpose`).
+                s.transpose = Some(crate::model::settings::Transpose { key: Some(root), ..Default::default() });
+            })
+            .map(|()| t)
         });
         self.studio.end_gesture();
         self.studio.engine.drop_offered_imports();

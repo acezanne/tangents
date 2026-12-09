@@ -445,6 +445,12 @@ impl Tangents {
             (s.phase, s.window) = (Some(phase), None);
             // A take keeps its pitch when the tempo changes later (see `stretching`).
             s.keep_pitch = true;
+            // Recorded in this key (see `transpose`).
+            let root = self.studio.key().0;
+            s.transpose = Some(s.transpose.unwrap_or_default());
+            if let Some(tr) = s.transpose.as_mut() {
+                tr.key = Some(root);
+            }
             let mut all = self.projects.meta.tracks.clone();
             crate::model::settings::put(&mut all, t.0, s);
             self.projects.set_tracks(all);

@@ -120,7 +120,7 @@ pub use pitch_maps::{Maps as PitchMap, PITCH_MAP_TRACKS, PitchMaps};
 pub use routing::solo_mutes;
 use routing::{any_solo, processing_order, structure_fingerprint};
 pub use stops::{FADE_IN_SECS, FADE_OUT_SECS, Phase, STOP_TRACKS, Stops, bar_line_in};
-pub use stretch::{Stretched, Stretches, onsets, stretch_loop};
+pub use stretch::{KeptPlan, Stretched, Stretches, onsets, shift_loop, stretch_loop};
 use strip::{
     Block, BusBuf, LiveInput, SlotCtx, Strip, apply_params, contain_failure, note_insert_latency, process_strip, strip_channels, strip_format,
 };

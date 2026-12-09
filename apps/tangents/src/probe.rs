@@ -880,6 +880,79 @@ fn smoke_stretch() -> Res<String> {
 
 /// A loop keeping its pitch (see `stretching`): a one-bar 440 Hz loop at 100 bpm bounces at
 /// 440 Hz and exactly its bars, plays live as it bounces, and by speed (366.7 Hz) with it off.
+/// Transposed keep-pitch loops: a 440 Hz loop moved up a fifth at 100 bpm keeps its bars and
+/// sounds 659.3 Hz in a bounce; live, a change scheduled on the free clock lands on its sample
+/// (crossfading), and without a schedule the loop plays as it always did.
+fn smoke_transpose() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    use crate::stretching::LoopShift;
+    use soundcraft_mix::MixEngine;
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-transpose");
+    let mut s = Studio::new()?;
+    s.action("bars", |s, k| s.set_bars(k, 2))?;
+    let drums = s.drums;
+    s.action("quiet", |s, k| s.set_mute(k, drums, true))?;
+    let rate = s.engine.session().sample_rate.hz();
+    let sr = f64::from(rate);
+    let tone: Vec<f32> = (0..2 * rate as usize).map(|i| 0.5 * (std::f64::consts::TAU * 440.0 * i as f64 / sr).sin() as f32).collect();
+    let path = dir.join("tone.wav");
+    fixtures::write_wav(&path, &tone, rate)?;
+    let t = s.action("audio", |s, k| s.import_audio(k, path.to_str().unwrap_or_default()))?;
+    s.set_keep_pitch([t]);
+    s.action("tempo", |s, k| s.set_tempo(k, 100.0))?;
+    s.settle_stretches();
+    let end = s.samples_at(s.total_ticks()) as usize;
+    let wav = dir.join("plain.wav");
+    s.bounce(&wav)?;
+    let plain = read_wav_left(&wav)?;
+    // Up a fifth, in force.
+    s.set_loop_shifts([(t, LoopShift { schedule: vec![(i64::MIN, 7)], want: Vec::new() })].into_iter().collect());
+    let started = std::time::Instant::now();
+    s.settle_stretches();
+    let took = started.elapsed().as_secs_f64() * 1000.0;
+    s.bounce(&wav)?;
+    let up = read_wav_left(&wav)?;
+    let p = pitch_of(&up[end / 8..end * 7 / 8], sr);
+    let want = 440.0 * 2f64.powf(7.0 / 12.0);
+    check(&format!("up a fifth: {want:.1} Hz heard as {p:.2}"), (p / want - 1.0).abs() < 0.003)?;
+    check("still two bars, to the sample", up.len() == end)?;
+    // Live: from as recorded to the fifth on free-clock sample `land`.
+    let land = (end / 2 + 77) as i64;
+    s.set_loop_shifts([(t, LoopShift { schedule: vec![(i64::MIN, 0), (land, 7)], want: Vec::new() })].into_iter().collect());
+    s.settle_stretches();
+    // The copy before the landing comes from the worker, as in the app.
+    for _ in 0..1000 {
+        s.sync_stretches();
+        if !s.stretching() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let table = s.stretch_table();
+    check("both copies are there", table.copy(t, 0).is_some_and(|c| c.semis == 0) && table.copy(t, 7).is_some_and(|c| c.semis == 7))?;
+    let mut eng = MixEngine::new(rate as f32, 512);
+    eng.stretches = Some(table);
+    let mut out = vec![vec![0.0; 512]; 2];
+    let mut live = Vec::with_capacity(end);
+    let mut pos = 0i64;
+    while live.len() < end {
+        eng.free_clock = Some(pos);
+        eng.render(s.engine.session(), pos, 512, &mut out);
+        live.extend_from_slice(&out[0]);
+        pos += 512;
+    }
+    live.truncate(end);
+    let l = land as usize;
+    let fade = (soundcraft_mix::Stretches::FADE_SECS * sr).round() as usize;
+    check("before the landing: as recorded", live[..l].iter().zip(&plain).all(|(a, b)| (a - b).abs() < 1e-4))?;
+    check("after it: the fifth", live[l + fade..].iter().zip(&up[l + fade..]).all(|(a, b)| (a - b).abs() < 1e-4))?;
+    let step = |x: &[f32], i: usize| (x[i + 1] - x[i]).abs();
+    let steady = (l + fade..end - 1).map(|i| step(&live, i)).fold(0.0f32, f32::max);
+    let landing = (l - 1..l + fade).map(|i| step(&live, i)).fold(0.0f32, f32::max);
+    check(&format!("no click at the landing ({landing:.4} vs {steady:.4})"), landing <= steady * 1.5)?;
+    Ok(format!("transpose: a 440 Hz loop up a fifth sounds {p:.1} Hz, exact bars, lands on its sample (copy made in {took:.0} ms)"))
+}
+
 fn smoke_keep_pitch() -> Res<String> {
     use crate::audio_tracks::fixtures;
     use soundcraft_mix::MixEngine;
@@ -1211,6 +1284,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_extract().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_pattern().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_kits().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_transpose().map(|b| format!("{a}; {b}")))
     {
         Ok(summary) => {
             println!("tangents --smoke: ok: {summary}");

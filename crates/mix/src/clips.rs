@@ -136,8 +136,9 @@ pub(crate) enum Speed<'a> {
     Plain,
     /// Time-stretched in grains (see `grains`; the vari-speed is then its pitch only).
     Grains(super::GrainSet),
-    /// From its track's pitch-keeping stretch (see `stretch`), when that is of this clip's file.
-    Kept(&'a super::Stretched),
+    /// From its track's pitch-keeping stretch (see `stretch`), when that is of this clip's file;
+    /// a transposed loop crossfades from one copy to the next where its schedule says.
+    Kept(super::KeptPlan<'a>),
 }
 
 /// Source sample at fractional position `f` (linear interpolation; silence outside the source).
@@ -165,9 +166,14 @@ pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usi
         Speed::Grains(g) => Some(super::grains::Cycle::new(g, s.sample_rate.as_f64(), stretch)),
         _ => None,
     };
-    let kept = match speed {
-        Speed::Kept(k) => k.reader(source, offset, stretch).map(|r| (k, r)),
-        _ => None,
+    // Each step's copy and where this clip reads it (a step of other audio plays at speed).
+    let (kept, plan) = match speed {
+        Speed::Kept(p) => {
+            let readers: [Option<(&super::Stretched, super::stretch::Reader)>; 3] =
+                std::array::from_fn(|k| (k < p.n).then(|| p.steps[k].1).and_then(|c| c.reader(source, offset, stretch).map(|r| (c, r))));
+            if p.n == 1 { (readers[0], None) } else { (None, Some((p, readers))) }
+        }
+        _ => (None, None),
     };
     let i0 = usize::try_from(isect.start - pos).unwrap_or(0);
     let i1 = usize::try_from(isect.end - pos).unwrap_or(0).min(frames);
@@ -187,8 +193,26 @@ pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usi
             let n = (seg_end - i).saturating_sub(1).max(1) as f32;
             for k in i..seg_end {
                 let rel = pos.saturating_add(k as i64).saturating_sub(clip.start);
+                let plain = || {
+                    if (stretch - 1.0).abs() < 1e-9 {
+                        usize::try_from(offset.saturating_add(rel)).ok().and_then(|x| src.get(x)).copied().unwrap_or(0.0)
+                    } else {
+                        sample_at(src, offset as f64 + rel as f64 / stretch)
+                    }
+                };
                 let v = if let Some((k, r)) = kept {
                     k.sample(ch, r, rel)
+                } else if let Some((p, readers)) = &plan {
+                    // A transposed loop between copies: equal-power crossfade at a landing.
+                    let read = |j: usize| readers[j].map_or_else(plain, |(c, r)| c.sample(ch, r, rel));
+                    let (j, from) = p.step_at(at + k);
+                    let w = p.faded(j, from, at + k);
+                    if w >= 1.0 {
+                        read(j)
+                    } else {
+                        let a = w * std::f32::consts::FRAC_PI_2;
+                        read(j) * a.sin() + read(j - 1) * a.cos()
+                    }
                 } else if let Some(c) = &cycle {
                     let (now, prev) = c.read(rel);
                     let v = sample_at(src, offset as f64 + now);

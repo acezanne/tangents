@@ -207,6 +207,9 @@ impl Tangents {
             self.chords.at = at;
         }
         self.studio.chord_maps = want.into_iter().filter(|(_, m)| !m.is_identity()).collect();
+        // Loops following the chords land with them (see `transpose`).
+        let pending = self.chords.at.filter(|_| self.chords_pending());
+        self.apply_transpose(if changed { at } else { pending });
     }
 
     /// The free-clock sample a choice made now comes in at (none: at once).

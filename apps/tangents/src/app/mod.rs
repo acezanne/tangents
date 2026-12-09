@@ -40,6 +40,7 @@ mod settings;
 mod settings_view;
 mod shots;
 mod spectrum;
+mod transpose;
 mod tune;
 pub mod variance;
 mod view;
@@ -547,6 +548,7 @@ impl Tangents {
         app.load_midi_prefs();
         app.refresh_lane();
         app.use_kits(false);
+        app.apply_transpose(None);
         app
     }
 

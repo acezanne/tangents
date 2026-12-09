@@ -48,6 +48,8 @@ pub struct Stretched {
     pub ratio: f64,
     /// The channels, each `frames × ratio` long (rounded).
     pub audio: Vec<Vec<f32>>,
+    /// Its transposition, semitones (0: as recorded; see [`shift_loop`]).
+    pub semis: i8,
 }
 
 impl Stretched {
@@ -104,18 +106,114 @@ pub(crate) enum Reader {
 
 /// The loops that keep their pitch, by track. Not part of the session: the host makes a new
 /// table for each change and hands it over whole; the audio thread only reads it.
+///
+/// **Transposed loops** (tangents: "follow key", "follow chords", a loop's pitch). A track may
+/// have several copies, one per transposition, and a schedule: which transposition is in force
+/// from which free-clock sample on (the last few changes, oldest first; the first may be from
+/// `i64::MIN`: always). A change waiting for the bar is in the schedule before it comes, so it
+/// lands on its very sample whenever the table arrived; the audio there crossfades from the
+/// copy before to the copy after over [`Stretches::FADE_SECS`] (equal power), each read at the
+/// same place in the loop. A transposition without a copy (not rendered yet, or over the memory
+/// cap) plays the nearest one there is. Without a free clock (stopped, a bounce) the latest
+/// transposition plays throughout. A track without a schedule plays its copy as always.
 #[derive(Debug, Default, Clone)]
 pub struct Stretches {
     entries: Vec<(TrackId, Arc<Stretched>)>,
+    schedules: Vec<(TrackId, Vec<(i64, i8)>)>,
+}
+
+/// How a track's stretched copies play one block (see [`Stretches::plan`]): up to three steps
+/// of its schedule, each its copy and from when it plays, and the block's first free-clock
+/// sample (none: only the last step plays).
+#[derive(Clone, Copy, Debug)]
+pub struct KeptPlan<'a> {
+    pub(crate) steps: [(i64, &'a Stretched); 3],
+    pub(crate) n: usize,
+    pub(crate) clock0: Option<i64>,
+    pub(crate) fade: i64,
+}
+
+impl<'a> KeptPlan<'a> {
+    /// The step in force at block sample `i` (as `(index, from)`): the last whose time has come.
+    pub(crate) fn step_at(&self, i: usize) -> (usize, i64) {
+        let Some(c0) = self.clock0 else { return (self.n - 1, i64::MIN) };
+        let c = c0.saturating_add(i as i64);
+        let k = self.steps[..self.n].iter().rposition(|s| s.0 <= c).unwrap_or(0);
+        (k, self.steps[k].0)
+    }
+
+    /// Of step `k` (from `from`) at block sample `i`: how far its crossfade has come (1: done).
+    pub(crate) fn faded(&self, k: usize, from: i64, i: usize) -> f32 {
+        let (Some(c0), true) = (self.clock0, k > 0) else { return 1.0 };
+        let since = c0.saturating_add(i as i64).saturating_sub(from);
+        if since >= self.fade { 1.0 } else { (since.max(0) as f32 + 0.5) / self.fade.max(1) as f32 }
+    }
 }
 
 impl Stretches {
+    /// The crossfade between two transpositions, seconds.
+    pub const FADE_SECS: f64 = 0.008;
+
     pub fn new(entries: Vec<(TrackId, Arc<Stretched>)>) -> Stretches {
-        Stretches { entries }
+        Stretches { entries, schedules: Vec::new() }
     }
 
+    /// The same, with each transposed track's schedule (see the type's text).
+    pub fn with_schedules(mut self, schedules: Vec<(TrackId, Vec<(i64, i8)>)>) -> Stretches {
+        self.schedules = schedules.into_iter().filter(|(_, s)| !s.is_empty()).collect();
+        self
+    }
+
+    /// Every transposed track's schedule.
+    pub fn schedules(&self) -> Vec<(TrackId, Vec<(i64, i8)>)> {
+        self.schedules.clone()
+    }
+
+    fn schedule(&self, track: TrackId) -> &[(i64, i8)] {
+        self.schedules.iter().find(|(t, _)| *t == track).map_or(&[], |(_, s)| s.as_slice())
+    }
+
+    /// Track `track`'s copy of transposition `semis`, or the nearest it has (ties: the one
+    /// nearer to as recorded).
+    pub fn copy(&self, track: TrackId, semis: i8) -> Option<&Stretched> {
+        self.entries
+            .iter()
+            .filter(|(t, _)| *t == track)
+            .min_by_key(|(_, s)| ((i16::from(s.semis) - i16::from(semis)).abs(), i16::from(s.semis).abs()))
+            .map(|(_, s)| s.as_ref())
+    }
+
+    /// The copy track `track` plays when no clock says otherwise (its latest transposition).
     pub fn get(&self, track: TrackId) -> Option<&Stretched> {
-        self.entries.iter().find(|(t, _)| *t == track).map(|(_, s)| s.as_ref())
+        let latest = self.schedule(track).last().map_or(0, |s| s.1);
+        self.copy(track, latest)
+    }
+
+    /// How track `track` plays a block from free-clock sample `clock` (none: stopped or
+    /// offline) of `frames` samples, its crossfades `fade` samples long.
+    pub fn plan(&self, track: TrackId, clock: Option<i64>, frames: usize, fade: i64) -> Option<KeptPlan<'_>> {
+        let sched = self.schedule(track);
+        let latest = self.get(track)?;
+        let single = KeptPlan { steps: [(i64::MIN, latest); 3], n: 1, clock0: None, fade };
+        let (Some(c0), true) = (clock, sched.len() > 1) else { return Some(single) };
+        // The step in force at the block's start; the one before while its fade runs; those
+        // that come within the block.
+        let first = sched.iter().rposition(|s| s.0 <= c0).unwrap_or(0);
+        let from = if first > 0 && c0.saturating_sub(sched[first].0) < fade { first - 1 } else { first };
+        let end = c0.saturating_add(frames as i64);
+        let mut steps = [(i64::MIN, latest); 3];
+        let mut n = 0;
+        for (k, &(at, semis)) in sched.iter().enumerate().skip(from) {
+            if n == 3 || (k > first && at >= end) {
+                break;
+            }
+            steps[n] = (if n == 0 { i64::MIN } else { at }, self.copy(track, semis)?);
+            n += 1;
+        }
+        if n == 1 {
+            return Some(KeptPlan { steps, n, clock0: None, fade });
+        }
+        Some(KeptPlan { steps, n, clock0: Some(c0), fade })
     }
 
     pub fn entries(&self) -> &[(TrackId, Arc<Stretched>)] {
@@ -155,6 +253,71 @@ pub fn stretch_loop(channels: &[&[f32]], out_len: usize, sample_rate: f64) -> Ve
 }
 
 /// Linear resampling round the circle (the pitch moves): for loops shorter than two windows.
+/// Zero crossings of the resampler's kernel on each side (at the cutoff).
+const SINC_ZEROS: f64 = 16.0;
+
+/// [`stretch_loop`] transposed by `semis` semitones: the loop is first resampled as a circle by
+/// the pitch ratio (band-limited: a windowed sinc whose cutoff drops below the new Nyquist when
+/// it goes up, so nothing folds back), which moves its pitch and its length, and then stretched
+/// back to `out_len` keeping that new pitch. Formants move with the pitch (no formant
+/// correction). `semis == 0` is exactly [`stretch_loop`].
+pub fn shift_loop(channels: &[&[f32]], out_len: usize, sample_rate: f64, semis: i8) -> Vec<Vec<f32>> {
+    if semis == 0 {
+        return stretch_loop(channels, out_len, sample_rate);
+    }
+    let l_in = channels.iter().map(|c| c.len()).min().unwrap_or(0);
+    if l_in == 0 {
+        return stretch_loop(channels, out_len, sample_rate);
+    }
+    let ratio = 2f64.powf(f64::from(semis) / 12.0);
+    let m = ((l_in as f64 / ratio).round() as usize).max(1);
+    let moved: Vec<Vec<f32>> = channels.iter().map(|c| resample_circle(&c[..l_in], m)).collect();
+    let refs: Vec<&[f32]> = moved.iter().map(Vec::as_slice).collect();
+    stretch_loop(&refs, out_len, sample_rate)
+}
+
+/// `x` (a circle) resampled to `m` samples: windowed sinc (Blackman), cut off at the lower of
+/// the two Nyquists; the kernel is tabled finely (linear in between).
+fn resample_circle(x: &[f32], m: usize) -> Vec<f32> {
+    const OVER: f64 = 256.0;
+    let l = x.len();
+    let step = l as f64 / m as f64;
+    // Going up in pitch reads faster than a sample a sample: cut below the new Nyquist.
+    let fc = (1.0 / step).min(1.0);
+    let half = (SINC_ZEROS / fc).ceil() as i64;
+    let kernel = |d: f64| {
+        let w = d / half as f64;
+        if w.abs() >= 1.0 {
+            return 0.0;
+        }
+        let blackman = 0.42 + 0.5 * (std::f64::consts::PI * w).cos() + 0.08 * (std::f64::consts::TAU * w).cos();
+        let a = std::f64::consts::PI * fc * d;
+        let sinc = if a.abs() < 1e-12 { 1.0 } else { a.sin() / a };
+        (fc * sinc * blackman) as f32
+    };
+    let n_tab = (2.0 * half as f64 * OVER) as usize + 2;
+    let table: Vec<f32> = (0..n_tab).map(|j| kernel(j as f64 / OVER - half as f64)).collect();
+    let li = l as i64;
+    (0..m)
+        .map(|j| {
+            let pos = j as f64 * step;
+            let base = pos.floor() as i64;
+            let mut acc = 0.0f32;
+            let mut norm = 0.0f32;
+            for i in base - half + 1..=base + half {
+                let t = ((pos - i as f64) + half as f64) * OVER;
+                let ti = t.floor() as usize;
+                let (Some(&k0), Some(&k1)) = (table.get(ti), table.get(ti + 1)) else { continue };
+                let k = k0 + (k1 - k0) * (t - ti as f64) as f32;
+                acc += k * x[i.rem_euclid(li) as usize];
+                norm += k;
+            }
+            // Normalised to unit gain at DC (the kernel's sum is a hair off one).
+            if norm.abs() > 1e-9 { acc / norm } else { 0.0 }
+        })
+        .collect()
+}
+
 fn resampled(channels: &[&[f32]], l_in: usize, out_len: usize) -> Vec<Vec<f32>> {
     let step = l_in as f64 / out_len as f64;
     channels
@@ -497,6 +660,17 @@ mod tests {
     }
 
     /// Not a check: how long a render of 8 bars at 120 bpm (16 s, stereo, 48 kHz) takes.
+    #[test]
+    fn shift_render_time() {
+        // Eight bars at 120 bpm, stereo: 16 s.
+        let l: Vec<f32> = (0..768_000).map(|i| ((i as f64 * 0.031).sin() * 0.4) as f32 + if i % 24_000 < 40 { 0.5 } else { 0.0 }).collect();
+        for semis in [7i8, -5] {
+            let t = std::time::Instant::now();
+            let y = shift_loop(&[&l, &l], 768_000, SR, semis);
+            eprintln!("shift {semis:+}: 16 s stereo in {:?} ({} MB)", t.elapsed(), y.iter().map(Vec::len).sum::<usize>() * 4 / (1 << 20));
+        }
+    }
+
     #[test]
     fn render_time() {
         let l: Vec<f32> = (0..768_000).map(|i| ((i as f64 * 0.031).sin() * 0.4) as f32 + if i % 24_000 < 40 { 0.5 } else { 0.0 }).collect();

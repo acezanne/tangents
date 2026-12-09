@@ -408,7 +408,8 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
         }),
     };
     // A loop keeping its pitch reads its stretched audio; a one-shot may stretch in grains.
-    let speed = match (live.stretches.and_then(|k| k.get(t.id)), live.grains.and_then(|g| g.get(t.id))) {
+    let fade = (super::Stretches::FADE_SECS * f64::from(live.sample_rate)).round() as i64;
+    let speed = match (live.stretches.and_then(|k| k.plan(t.id, clock, frames, fade)), live.grains.and_then(|g| g.get(t.id))) {
         (Some(k), _) => Speed::Kept(k),
         (None, Some(g)) => Speed::Grains(g),
         (None, None) => Speed::Plain,
