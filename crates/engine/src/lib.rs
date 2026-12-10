@@ -445,6 +445,12 @@ impl Engine {
         self.redo.clear();
     }
 
+    /// tangents fork: forgets the next redo step (a step just undone that should leave no trace,
+    /// such as a cancelled take). Whether there was one.
+    pub fn drop_redo(&mut self) -> bool {
+        self.redo.pop().is_some()
+    }
+
     /// tangents fork: the serials of the undo stack (oldest first) and of the redo stack (the
     /// next redo last), for a history kept beside the engine's.
     pub fn stack_serials(&self) -> (Vec<u64>, Vec<u64>) {

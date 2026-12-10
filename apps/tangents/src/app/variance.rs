@@ -471,6 +471,9 @@ impl Tangents {
             .spacing(6)
             .align_y(Alignment::Center);
         let (x, y) = self.variance_at(t);
+        // Moved by rows while playing, the puck follows them.
+        let follow = |axis: usize, at: f32| self.moved_by(&Message::Variance(VarianceMsg::Pad(id, XyInput::Begin(None))), axis).unwrap_or(at);
+        let (x, y) = (follow(0, x), follow(1, y));
         let pad = crate::ui::variance::Pad { predict: x, intensity: y, on };
         let pad = self.pickable(crate::ui::variance::view(pad, move |i| Message::Variance(VarianceMsg::Pad(id, i))));
         let body = column![top, pad].spacing(6).padding(Padding { left: 6.0, right: 2.0, top: 2.0, bottom: 2.0 });

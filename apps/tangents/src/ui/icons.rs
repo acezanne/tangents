@@ -75,6 +75,8 @@ pub enum Icon {
     Perf,
     /// A wave tool mode: two cycles of that wave (see `model::wave`).
     Shape(crate::model::wave::WaveKind),
+    /// A new version: a stem with a branch off it, a dot at each end.
+    Version,
 }
 
 #[derive(Clone, Copy)]
@@ -337,6 +339,15 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(7.5, 15.5), (12.0, 20.0), (16.5, 15.5)]);
             for x in [4.0, 9.0, 14.0, 19.0] {
                 poly(b, &[(x, 12.0), (x + 1.5, 12.0)]);
+            }
+        }
+        Icon::Version => {
+            // The stem between its two ends, the branch leaving it for a third.
+            poly(b, &[(7.0, 7.5), (7.0, 16.5)]);
+            poly(b, &[(7.0, 14.0), (14.8, 9.6)]);
+            for (x, y) in [(7.0, 5.0), (7.0, 19.0), (17.0, 8.5)] {
+                b.move_to(p(x + 2.4, y));
+                b.circle(p(x, y), 2.4);
             }
         }
         Icon::Duplicate => {

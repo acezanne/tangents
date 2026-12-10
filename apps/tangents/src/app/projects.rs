@@ -559,6 +559,7 @@ mod tests {
         let (store, _dir) = temp_store();
         let (studio, projects, _) = Projects::boot(Some(store.clone()));
         let mut a = Tangents::with(studio, projects);
+        a.name_text = "night drive".into();
         a.projects.rename("night drive");
         let key = a.studio.gesture("t");
         a.studio.set_bars(&key, 3).unwrap();
@@ -569,11 +570,25 @@ mod tests {
         assert_eq!(store.read(&src).unwrap().bars, 3, "the open project saved first: the copy is what is on the screen");
         // The worker's part, as the task does it.
         let new = crate::model::project::new_id();
-        let made = store.copy_project(&src, &new, "night drive copy").map(|m| m.id);
+        let parent_step = a.projects.history.as_ref().and_then(|h| h.read(|t| t.head().map(str::to_string)));
+        assert!(parent_step.is_some());
+        let made = store.new_version(&src, &new, "night drive v2").map(|m| m.id);
         let _ = a.update(Message::ProjectCopied(made));
         assert!(!a.projects.copying);
-        assert_eq!(a.projects.meta.id, new, "the copy opens");
-        assert_eq!((a.projects.meta.name.as_str(), a.name_text.as_str()), ("night drive copy", "night drive copy"));
+        assert_eq!(a.projects.meta.id, new, "the version opens");
+        assert_eq!((a.projects.meta.name.as_str(), a.name_text.as_str()), ("night drive v2", "night drive v2"));
+        // It remembers where it came from; its history starts at the state copied, and opening
+        // it adds nothing (the state is that step's).
+        let l = a.projects.meta.lineage.clone().expect("lineage");
+        assert_eq!((l.parent.as_str(), l.parent_name.as_str(), l.family.as_str()), (src.as_str(), "night drive", src.as_str()));
+        assert_eq!(l.parent_step, parent_step, "the parent's step then");
+        let base = l.base.expect("the common ancestor");
+        let h = a.projects.history.as_ref().unwrap();
+        let first = h.read(|t| t.steps().next().cloned()).unwrap();
+        assert_eq!((first.id.as_str(), first.label.as_str()), (base.step.as_str(), "version of night drive"));
+        assert_eq!((first.session.as_str(), first.tangents.as_str()), (base.session.as_str(), base.tangents.as_str()));
+        assert_eq!(h.read(|t| (t.len(), t.head().map(str::to_string))), (1, Some(base.step.clone())), "opened at that very state");
+        assert!(store.read(&src).unwrap().lineage.is_none(), "the parent is not written to");
         assert_eq!(a.view.popup, Some(crate::state::Popup::Projects), "its name ready to type over");
         assert_eq!(a.studio.bars(), 3);
         assert!(!a.studio.engine.can_undo(), "no undo history");

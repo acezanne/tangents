@@ -618,6 +618,46 @@ impl Tangents {
         if self.movement.taking() {
             self.take_sample();
         }
+        self.follow_rows();
+    }
+
+    /// Where the rows move their targets at the playhead now (see `MatrixState::moved`).
+    fn follow_rows(&mut self) {
+        let mut v = std::mem::take(&mut self.matrix.moved);
+        v.clear();
+        // Playing (or a screenshot showing it playing, at its playhead).
+        if let Some(table) = self.matrix.table.as_ref().filter(|t| !t.is_empty() && self.playing()) {
+            let (clock, _) = self.heard_now();
+            let pos = self.shot_play.map_or_else(|| self.player.position(), |t| self.studio.samples_at(t));
+            let passes = table.passes_at(self.studio.engine.session(), pos, Some(clock));
+            table.look(passes, &mut v);
+        }
+        self.matrix.moved = v;
+    }
+
+    /// What control `press` (its press message: see `context::control_targets`) shows on
+    /// `axis`: while playing and moved by rows, where they move it (in its units), else
+    /// `stored`. The controls follow their modulation this way.
+    pub(super) fn moved_or(&self, press: &Message, axis: usize, stored: f32) -> f32 {
+        self.moved_by(press, axis).unwrap_or(stored)
+    }
+
+    pub(super) fn moved_by(&self, press: &Message, axis: usize) -> Option<f32> {
+        if self.matrix.moved.is_empty() {
+            return None;
+        }
+        self.moved_target(&self.control_targets(press)?.into_iter().nth(axis)?)
+    }
+
+    /// Where the rows move `t` at the playhead now (in its units), if they do.
+    pub(super) fn moved_target(&self, t: &Target) -> Option<f32> {
+        if self.matrix.moved.is_empty() {
+            return None;
+        }
+        let table = self.matrix.table.as_ref()?;
+        let m = self.resolve_target(t).ok()?;
+        let i = table.targets().iter().position(|x| x.track == m.track && x.param == m.param)?;
+        self.matrix.moved.get(i).copied().filter(|v| v.is_finite())
     }
 
     /// The hand off, the click off, the take's undo step taken back (the controls where they
@@ -631,7 +671,9 @@ impl Tangents {
         self.studio.engine.hold_merge(None);
         self.studio.end_gesture();
         if self.studio.engine.undo_history().len() > r.history {
+            // Undone and forgotten: a cancelled (or replaced) take leaves no redo step.
             self.history(false);
+            self.studio.engine.drop_redo();
         }
         self.matrix.hand.clear();
         self.hold_perf(&panel.targets, false);
@@ -988,6 +1030,11 @@ impl Tangents {
                     }
                 }
                 let _ = self.move_msg(MoveMsg::Curve(0, CurveInput::Release { at: Point::new(240.0, 60.0), size }));
+            }
+            // Shown playing with the playhead this far into the arrangement (the controls follow).
+            p if p.starts_with("move-playhead:") => {
+                let Ok(f) = p["move-playhead:".len()..].parse::<f64>() else { return false };
+                self.shot_play = Some((self.studio.total_ticks() as f64 * f.clamp(0.0, 1.0)) as i64);
             }
             _ => return false,
         }

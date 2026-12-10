@@ -175,6 +175,34 @@ pub fn make(app: &mut Tangents) -> Result<(), String> {
     std::fs::write(store.dir(&bad).join(project::META_FILE), "{ this is not a project").map_err(|e| e.to_string())?;
     std::fs::write(store.session_path(&bad), "{}").map_err(|e| e.to_string())?;
 
+    // Versions: a family of four in a small tree (night drive, two versions of it, a version
+    // of the second), a chain of three (kick study), and one whose first is deleted.
+    let id_of = |made: &[(String, i64)], i: usize| made[i].0.clone();
+    let version = |from: &str, name: &str, ago: i64, made: &mut Vec<(String, i64)>| -> Result<String, String> {
+        let id = project::new_id();
+        let mut m = store.new_version(from, &id, name)?;
+        if let Some(l) = &mut m.lineage {
+            l.forked = now - ago - 600;
+        }
+        store.write(&m)?;
+        made.push((id.clone(), ago));
+        Ok(id)
+    };
+    let night = id_of(&made, 0);
+    let v2 = version(&night, "night drive v2", 10 * 60, &mut made)?;
+    version(&night, "night drive v3", 2 * 3600, &mut made)?;
+    version(&v2, "night drive v4", 30 * 3600, &mut made)?;
+    let kick = id_of(&made, 2);
+    let k2 = version(&kick, "kick study v2", 20 * 3600, &mut made)?;
+    version(&k2, "kick study v3", 22 * 3600, &mut made)?;
+    setup(app, "sketch", 120.0, 2, 0, "minor")?;
+    drums(app, 2, &FOUR)?;
+    let sketch = save(app)?;
+    version(&sketch, "sketch v2", 5 * 86_400, &mut made)?;
+    app.welcome_as_at_start();
+    app.gallery.welcome = None;
+    store.delete(&sketch)?;
+
     // Their times set back, the newest first; the last one made is left out (it is the open
     // one, untitled and empty, made by the last "new project").
     for (id, ago) in made {

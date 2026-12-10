@@ -20,7 +20,8 @@
 //!   `dub-mode`, `play`, `escape`, `fixtures` (fake projects of different character in the data
 //!   folder), `welcome` (the welcome screen as at start), `welcome-back`, `filter:<text>` (the
 //!   projects dropdown's filter), `move-rec`, `move-draw` (a control's menu entries; right-click
-//!   the control first), `move-recording`, `move-take`, `move-shape` (a take or a stroke, made up));
+//!   the control first), `move-recording`, `move-take`, `move-shape` (a take or a stroke, made up), `move-playhead:<0..1>` (shown
+//!   playing there: modulated controls follow their rows));
 //! - `wait=<ms>`: time passing (a tooltip's delay), then frames;
 //! - `shot=<file.png>`: a picture now (the last one is `<out.png>`).
 //!

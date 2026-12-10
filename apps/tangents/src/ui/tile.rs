@@ -175,8 +175,90 @@ pub fn short(name: &str, max: usize) -> String {
     s
 }
 
-/// The face's words under (grid) or beside (row) the picture.
-pub fn words<'a, M: 'a>(face: &Face, max_name: usize) -> Element<'a, M> {
+/// A family of versions drawn small: each version a dot, lines from each to the versions made
+/// from it (down, then across), one dot lit (the tile's own). Tree order: see `model::family`.
+pub struct FamilyGlyph {
+    /// Each node's depth and its parent's index.
+    pub nodes: Vec<(usize, Option<usize>)>,
+    pub lit: usize,
+}
+
+/// The glyph's steps: across per generation, down per version (squeezed into `HEIGHT`).
+const GLYPH_DX: f32 = 7.0;
+const GLYPH_DY: f32 = 5.0;
+pub const GLYPH_H: f32 = 16.0;
+
+impl FamilyGlyph {
+    pub fn width(&self) -> f32 {
+        let deepest = self.nodes.iter().map(|n| n.0).max().unwrap_or(0);
+        deepest as f32 * GLYPH_DX + 6.0
+    }
+
+    fn at(&self, i: usize) -> Point {
+        let n = self.nodes.len().max(2) - 1;
+        let dy = GLYPH_DY.min((GLYPH_H - 5.0) / n as f32);
+        let depth = self.nodes.get(i).map_or(0, |n| n.0);
+        Point::new(3.0 + depth as f32 * GLYPH_DX, 2.5 + i as f32 * dy)
+    }
+
+    pub fn view<'a, M: 'a>(self) -> Element<'a, M> {
+        let w = self.width();
+        canvas::Canvas::new(self).width(w).height(GLYPH_H).into()
+    }
+}
+
+impl<M> canvas::Program<M> for FamilyGlyph {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let lines = Path::new(|b| {
+            for (i, (_, parent)) in self.nodes.iter().enumerate() {
+                if let Some(p) = parent {
+                    let (a, z) = (self.at(*p), self.at(i));
+                    b.move_to(a);
+                    b.line_to(Point::new(a.x, z.y));
+                    b.line_to(z);
+                }
+            }
+        });
+        f.stroke(&lines, Stroke::default().with_width(1.0).with_color(white(70)));
+        for i in 0..self.nodes.len() {
+            let lit = i == self.lit;
+            let dot = Path::circle(self.at(i), if lit { 2.3 } else { 1.6 });
+            f.fill(&dot, if lit { theme::ACCENT } else { white(150) });
+        }
+        vec![f.into_geometry()]
+    }
+}
+
+/// The edge of a tile behind a tile: a family's versions folded under the one standing for it.
+/// Drawn over the tile's corner area: its right and bottom edges, `STACK` beyond the tile's.
+pub struct StackEdge;
+
+/// How far the folded versions peek out.
+pub const STACK: f32 = 4.0;
+
+impl<M> canvas::Program<M> for StackEdge {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let (w, h, r) = (bounds.width - 0.5, bounds.height - 0.5, 10.0);
+        let edge = Path::new(|b| {
+            b.move_to(Point::new(w, STACK + r + 4.0));
+            b.line_to(Point::new(w, h - r));
+            b.arc_to(Point::new(w, h), Point::new(w - r, h), r);
+            b.line_to(Point::new(STACK + r + 4.0, h));
+        });
+        f.stroke(&edge, Stroke::default().with_width(1.0).with_color(white(34)));
+        vec![f.into_geometry()]
+    }
+}
+
+/// The face's words under (grid) or beside (row) the picture, and a line of its own under them
+/// (a version's lineage).
+pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, M>>) -> Element<'a, M> {
     let dim = face.damaged;
     let name_ink = if dim { theme::TEXT_DIM } else { theme::TEXT };
     let mut name = row![text(short(&face.name, max_name)).size(TEXT_SM + 1.0).color(name_ink).wrapping(text::Wrapping::None)]
@@ -199,5 +281,9 @@ pub fn words<'a, M: 'a>(face: &Face, max_name: usize) -> Element<'a, M> {
             .push(text(face.when.clone()).size(CAPTION).color(theme::TEXT_DIM))
             .align_y(Alignment::Center);
     }
-    column![name, facts, last].spacing(3).width(Length::Fill).into()
+    let mut c = column![name, facts, last].spacing(3).width(Length::Fill);
+    if let Some(e) = extra {
+        c = c.push(e);
+    }
+    c.into()
 }

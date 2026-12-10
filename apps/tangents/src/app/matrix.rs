@@ -47,6 +47,9 @@ pub struct MatrixState {
     /// The hand on targets (a take being recorded, or a modulated control held): each a live
     /// value that drives its target instead of the rows on it (see `movement`).
     pub hand: Vec<(Target, Arc<AtomicU32>)>,
+    /// The table's targets as they are moved at the playhead (in their units; NaN where no
+    /// row sets one), read each tick while playing: the controls follow them. Empty: stopped.
+    pub moved: Vec<f32>,
 }
 
 /// The engine's side of the matrix: connections, drivers of performance controls, and the

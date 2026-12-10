@@ -490,7 +490,14 @@ impl Tangents {
             return *at;
         }
         let head = self.player.position();
-        let v = |id: &str, d: f32| self.studio.fx_sounding(ch, slot, id, head).unwrap_or(d);
+        // Moved by rows while playing, the puck follows them.
+        let moved = |id: &str| {
+            let track = self.studio.channel_track(ch)?.0;
+            let plugin = self.studio.insert(ch, slot)?.plugin;
+            let slot = crate::model::matrix::Slot::Insert { slot: u8::try_from(slot).ok()?, plugin };
+            self.moved_target(&crate::model::matrix::Target { track, what: crate::model::matrix::What::Param { slot, param: id.to_string() } })
+        };
+        let v = |id: &str, d: f32| moved(id).or_else(|| self.studio.fx_sounding(ch, slot, id, head)).unwrap_or(d);
         (v(ids[0], defaults.0), v(ids[1], defaults.1))
     }
 

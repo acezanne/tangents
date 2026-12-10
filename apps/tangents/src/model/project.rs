@@ -10,6 +10,10 @@
 //! the first instrument the signature red by default: an older file opens with the old violet
 //! kept for it (pinned among its `colors`).
 //!
+//! Versions of a project (a "new version" of another) carry their `lineage`: the parent's id and
+//! name then, when, the parent's history step then, and the family (the root's id), so families
+//! group without walking chains and nothing is written to the parent. See `Store::new_version`.
+//!
 //! Beside the projects, `prefs.json` keeps the app's own settings (`Prefs`): whether the
 //! spectrum shows, the colour picker's custom colours, and so on.
 
@@ -187,6 +191,37 @@ pub struct ProjectFile {
     /// project list (see `history`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub history_bytes: u64,
+    /// Where it came from, when it is a version of another project (see [`Lineage`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<Lineage>,
+}
+
+/// A version's origin, recorded in the version alone when it is made (the parent is only read).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Lineage {
+    /// The family: the id of its first project, the same in every version of every version.
+    pub family: String,
+    /// The project it was made from, and that one's name then (shown when it is gone).
+    pub parent: String,
+    pub parent_name: String,
+    /// When it was made (unix seconds).
+    pub forked: i64,
+    /// The parent's current history step then (none: the parent had no history yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_step: Option<String>,
+    /// The common ancestor, kept in this project's own history: its first step, "version of
+    /// <parent>", and that state's root objects (so a later merge can always load it, however
+    /// the parent's history is trimmed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Base>,
+}
+
+/// A step in a project's own history and its state's root objects (see `history`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Base {
+    pub step: String,
+    pub session: String,
+    pub tangents: String,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -266,11 +301,17 @@ impl ProjectFile {
             perf: Perf::default(),
             spaces: std::collections::BTreeMap::new(),
             history_bytes: 0,
+            lineage: None,
         }
     }
 
     pub fn grid(&self) -> Grid {
         Grid::parse(&self.grid).unwrap_or_default()
+    }
+
+    /// Its family: the first project's id (its own when it is no one's version).
+    pub fn family(&self) -> &str {
+        self.lineage.as_ref().map_or(&self.id, |l| &l.family)
     }
 }
 
@@ -478,14 +519,63 @@ impl Store {
         std::fs::write(&path, text).map_err(|e| io_err(&path, e))
     }
 
+    /// A plain copy ([`Store::copy_with`], nothing added).
+    #[cfg(test)]
+    pub fn copy_project(&self, from: &str, id: &str, name: &str) -> Result<ProjectFile, String> {
+        self.copy_with(from, id, name, |_, _| Ok(()))
+    }
+
+    /// A new version `id` named `name` of project `from`: a copy ([`Store::copy_with`]) that
+    /// records where it came from ([`Lineage`]) and starts its history with the state copied,
+    /// "version of <parent>" (the common ancestor). The parent is only read: its current step
+    /// is read from its history on disk (flush an open project's history first).
+    pub fn new_version(&self, from: &str, id: &str, name: &str) -> Result<ProjectFile, String> {
+        let parent = self.read(from)?;
+        let head = crate::history::head_of(&self.dir(from));
+        let label = format!("version of {}", parent.name);
+        self.copy_with(from, id, name, |staging, meta| {
+            let mut lineage = Lineage {
+                family: parent.family().to_string(),
+                parent: parent.id.clone(),
+                parent_name: parent.name.clone(),
+                forked: meta.created,
+                parent_step: head.as_ref().map(|h| h.0.clone()),
+                base: None,
+            };
+            let text = std::fs::read_to_string(staging.join(SESSION_FILE)).map_err(|e| io_err(&staging.join(SESSION_FILE), e))?;
+            let session = soundcraft_engine::model::Session::from_json(&text).map_err(|e| format!("the session cannot be read: {e}"))?;
+            let mark = head.as_ref().map_or(0, |h| h.1);
+            let (step, s, t) = crate::history::write_first(staging, &label, session, meta, mark)?;
+            lineage.base = Some(Base { step, session: s, tangents: t });
+            meta.lineage = Some(lineage);
+            Ok(())
+        })
+    }
+
+    /// The name for a new version of `name` in a family whose names are `family`: "<name> v2",
+    /// then the next number the family has not used ("x" itself counts as v1; a version's
+    /// version counts on from the base name), and one no project in `taken` has.
+    pub fn version_name(name: &str, family: &[String], taken: &[String]) -> String {
+        let base = version_base(name.trim());
+        let base = if base.is_empty() { "untitled" } else { base };
+        let used = family.iter().filter_map(|n| version_number(n.trim(), base)).max().unwrap_or(1);
+        (used + 1..).map(|n| format!("{base} v{n}")).find(|c| !taken.iter().any(|t| t == c)).unwrap_or_else(|| format!("{base} v{}", used + 1))
+    }
+
     /// A new project `id` named `name`, a full copy of project `from`: its session, tangents
     /// file and its own audio (takes, recordings, imported loops: the session's `Audio Files`),
     /// so the two never share a file. Exports (the `Sessions` folder) stay behind, and so do
     /// kits (in the data folder, shared by design) and the editing history (`History`: the copy
-    /// starts its own, at the state copied). Made in a staging folder that becomes the
-    /// project only when complete: on any failure it is taken away and nothing is left. The
-    /// source is only read.
-    pub fn copy_project(&self, from: &str, id: &str, name: &str) -> Result<ProjectFile, String> {
+    /// starts its own). `finish` is given the staging folder and the new tangents file before
+    /// it is written. Made in a staging folder that becomes the project only when complete: on
+    /// any failure it is taken away and nothing is left. The source is only read.
+    fn copy_with(
+        &self,
+        from: &str,
+        id: &str,
+        name: &str,
+        finish: impl FnOnce(&Path, &mut ProjectFile) -> Result<(), String>,
+    ) -> Result<ProjectFile, String> {
         if !is_project_id(from) || !is_project_id(id) {
             return Err(format!("not a project id: {from} {id}"));
         }
@@ -508,6 +598,8 @@ impl Store {
             meta.created = now;
             meta.updated = now;
             meta.history_bytes = 0;
+            meta.lineage = None;
+            finish(&staging, &mut meta)?;
             let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
             let path = staging.join(META_FILE);
             std::fs::write(&path, text).map_err(|e| io_err(&path, e))?;
@@ -520,25 +612,27 @@ impl Store {
         Ok(meta)
     }
 
-    /// The name for a copy of `name`: "<name> copy", then "copy 2", "copy 3" … (one no project
-    /// in `taken` has; a copy's copy counts on from its base name).
-    pub fn copy_name(name: &str, taken: &[String]) -> String {
-        let base = name.trim();
-        let base = match base.rsplit_once(" copy") {
-            Some((b, rest)) if rest.is_empty() || rest.trim().parse::<u32>().is_ok() => b,
-            _ => base,
-        };
-        let base = if base.is_empty() { "untitled" } else { base };
-        (1..)
-            .map(|n| if n == 1 { format!("{base} copy") } else { format!("{base} copy {n}") })
-            .find(|c| !taken.iter().any(|t| t == c))
-            .unwrap_or_else(|| format!("{base} copy"))
-    }
-
     fn set_last(&self, id: &str) -> Result<(), String> {
         let path = self.root.join(LAST_FILE);
         std::fs::write(&path, id).map_err(|e| io_err(&path, e))
     }
+}
+
+/// `name` without a version number at its end ("night drive v3" → "night drive").
+fn version_base(name: &str) -> &str {
+    match name.rsplit_once(" v") {
+        Some((b, n)) if !b.trim().is_empty() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => b.trim_end(),
+        _ => name,
+    }
+}
+
+/// The version number of `name` in the versions of `base` ("x v3" → 3, "x" → 1).
+fn version_number(name: &str, base: &str) -> Option<u32> {
+    if name == base {
+        return Some(1);
+    }
+    let n = name.strip_prefix(base)?.strip_prefix(" v")?;
+    n.chars().all(|c| c.is_ascii_digit()).then(|| n.parse().ok()).flatten()
 }
 
 /// Whether `id` can name a project folder (no separators, no dots).
@@ -677,17 +771,6 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_is_named_after_its_source() {
-        let taken = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(Store::copy_name("night drive", &[]), "night drive copy");
-        assert_eq!(Store::copy_name("night drive", &taken(&["night drive copy"])), "night drive copy 2");
-        assert_eq!(Store::copy_name("night drive copy", &taken(&["night drive copy", "night drive copy 2"])), "night drive copy 3");
-        assert_eq!(Store::copy_name("night drive copy 2", &taken(&["night drive copy"])), "night drive copy 2");
-        assert_eq!(Store::copy_name("copyist", &[]), "copyist copy");
-        assert_eq!(Store::copy_name("", &[]), "untitled copy");
-    }
-
-    #[test]
     fn a_copy_is_whole_and_independent_and_leaves_its_source_alone() {
         let (store, _dir) = temp_store();
         let mut a = ProjectFile::new("src1".into(), 100);
@@ -720,6 +803,57 @@ mod tests {
         std::fs::remove_dir_all(dir.join("Audio Files")).unwrap();
         assert!(store.copy_project("src1", "dst3", "x").is_ok());
         assert!(!store.dir("dst3").join("Audio Files").exists());
+        let _ = std::fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn versions_are_numbered_within_their_family() {
+        let v = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(Store::version_name("night drive", &v(&["night drive"]), &v(&["night drive"])), "night drive v2", "the first counts as v1");
+        assert_eq!(Store::version_name("night drive", &v(&["night drive", "night drive v2", "night drive v3"]), &[]), "night drive v4");
+        assert_eq!(
+            Store::version_name("night drive v2", &v(&["night drive", "night drive v2"]), &[]),
+            "night drive v3",
+            "a version's version counts on"
+        );
+        // A renamed version does not hold its number; a name taken elsewhere is skipped.
+        assert_eq!(Store::version_name("night drive", &v(&["night drive", "late"]), &v(&["night drive v2"])), "night drive v3");
+        assert_eq!(Store::version_name("take v", &[], &[]), "take v v2");
+        assert_eq!(Store::version_name("", &[], &[]), "untitled v2");
+    }
+
+    #[test]
+    fn a_version_records_its_lineage_and_starts_its_history_at_the_common_ancestor() {
+        let (store, _dir) = temp_store();
+        let mut a = ProjectFile::new("root1".into(), 100);
+        a.name = "night drive".into();
+        store.write(&a).unwrap();
+        std::fs::write(store.session_path("root1"), crate::studio::Studio::new().unwrap().engine.session().to_json().unwrap()).unwrap();
+        let before = std::fs::read(store.dir("root1").join(super::META_FILE)).unwrap();
+        let v2 = store.new_version("root1", "v2id", "night drive v2").unwrap();
+        let l = v2.lineage.clone().unwrap();
+        assert_eq!((l.family.as_str(), l.parent.as_str(), l.parent_name.as_str()), ("root1", "root1", "night drive"));
+        assert_eq!(l.parent_step, None, "the parent had no history yet");
+        assert_eq!(store.read("v2id").unwrap(), v2, "read back");
+        assert_eq!(std::fs::read(store.dir("root1").join(super::META_FILE)).unwrap(), before, "the parent untouched");
+        assert!(!store.dir("root1").join(crate::history::DIR).exists(), "nothing written beside it either");
+        // The ancestor is the first step of the version's own history.
+        let base = l.base.unwrap();
+        let h = crate::history::History::open(&store.dir("v2id"));
+        let state = h.load(&base.step).unwrap();
+        assert_eq!(
+            h.read(|t| t.step(&base.step).map(|s| (s.label.clone(), s.session.clone()))),
+            Some(("version of night drive".into(), base.session))
+        );
+        assert_eq!(state.meta.name, "night drive v2");
+        drop(h);
+        // A version of the version: the same family, its parent's step recorded.
+        let v3 = store.new_version("v2id", "v3id", "night drive v3").unwrap();
+        let l3 = v3.lineage.unwrap();
+        assert_eq!((l3.family.as_str(), l3.parent.as_str()), ("root1", "v2id"));
+        assert_eq!(l3.parent_step.as_deref(), Some(base.step.as_str()));
+        assert_eq!(store.read("v3id").unwrap().family(), "root1");
+        assert_eq!(store.read("root1").unwrap().family(), "root1");
         let _ = std::fs::remove_dir_all(store.root());
     }
 

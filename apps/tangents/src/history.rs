@@ -537,9 +537,42 @@ impl Drop for History {
 }
 
 /// The tangents file as the history keeps it: without what a save writes into it (times, the
-/// list's summary, the history's size), which says nothing of the state.
+/// list's summary, the history's size) and without its lineage (where it came from, written
+/// once the first step is), which say nothing of the state.
 fn volatile_cleared(meta: &ProjectFile) -> ProjectFile {
-    ProjectFile { updated: 0, history_bytes: 0, bars: 0, bpm: 0.0, synth_instrument: String::new(), drum_instrument: String::new(), ..meta.clone() }
+    ProjectFile {
+        updated: 0,
+        history_bytes: 0,
+        bars: 0,
+        bpm: 0.0,
+        synth_instrument: String::new(),
+        drum_instrument: String::new(),
+        lineage: None,
+        ..meta.clone()
+    }
+}
+
+/// The current step of the history in project folder `project`, and its canvas mark (none: no
+/// history, or no step in it). Reads the log only.
+pub fn head_of(project: &Path) -> Option<(String, u64)> {
+    let bytes = std::fs::read(project.join(DIR).join(LOG)).ok()?;
+    let tree = Tree::parse(&String::from_utf8_lossy(&bytes));
+    let head = tree.head()?;
+    Some((head.to_string(), tree.step(head)?.mark))
+}
+
+/// Starts the history of project folder `project` (none there yet) with one step, `label`,
+/// leading to `session` and `meta`, and waits for it to be on disk: its id and its state's root
+/// objects (session, tangents file). A new version's common ancestor with its parent.
+pub fn write_first(project: &Path, label: &str, session: Session, meta: &ProjectFile, mark: u64) -> Result<(String, Hash, Hash), String> {
+    let h = History::open(project);
+    let id = h.append(None, label, Arc::new(session), meta, mark);
+    h.flush();
+    if let Some(e) = h.take_trouble() {
+        return Err(e);
+    }
+    let step = h.read(|t| t.step(&id).cloned()).filter(Step::written).ok_or("the first step was not written")?;
+    Ok((id, step.session, step.tangents))
 }
 
 fn folder_size(dir: &Path) -> u64 {

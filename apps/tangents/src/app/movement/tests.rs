@@ -137,6 +137,8 @@ fn escape_calls_a_take_off_and_leaves_nothing() {
     assert!(!a.movement.taking());
     assert!(a.projects.meta.matrix.rows.is_empty());
     assert_eq!(a.studio.volume(Channel::Inst(0)), before);
+    // Not even a redo step.
+    assert!(!a.studio.engine.can_redo());
 }
 
 #[test]
@@ -204,4 +206,40 @@ fn values_read_in_their_units() {
     assert!(a.target_text(&t, 1.0).ends_with("db"));
     let pan = Target { what: What::Pan, ..t };
     assert_eq!(a.target_text(&pan, 0.5), crate::model::mix::pan_text(0.0));
+}
+
+#[test]
+fn a_recorded_fader_follows_its_take_while_playing() {
+    let mut a = app();
+    let before = a.studio.volume(Channel::Inst(0));
+    fader(&mut a, KnobInput::Context(spot()));
+    mv(&mut a, MoveMsg::Record);
+    at(&mut a, 0);
+    mv(&mut a, MoveMsg::Start);
+    let len = a.studio.loop_range().1;
+    at(&mut a, len / 10);
+    fader(&mut a, KnobInput::Begin);
+    for k in 1..=4 {
+        at(&mut a, len / 10 + k * len / 20);
+        fader(&mut a, KnobInput::Drag { dy: 15.0, fine: false });
+    }
+    fader(&mut a, KnobInput::End);
+    at(&mut a, len * 6 / 10);
+    mv(&mut a, MoveMsg::Stop);
+    let press = Message::Mix(MixMsg::Volume(Channel::Inst(0), KnobInput::Begin));
+    // Stopped: the fader shows where it is set.
+    assert_eq!(a.moved_by(&press, 0), None);
+    let ticks = a.studio.total_ticks();
+    let shown = |a: &mut App, frac: f64| {
+        let t = (ticks as f64 * frac) as i64;
+        a.shot_play = Some(t);
+        let s = a.studio.samples_at(t);
+        at(a, s);
+        a.moved_by(&press, 0).expect("moved while playing")
+    };
+    let early = shown(&mut a, 0.05);
+    let low = shown(&mut a, 0.55);
+    assert!((early - before).abs() < 1.0, "before the movement: as it was ({early} vs {before})");
+    assert!(low < early - 3.0, "pulled down: the fader follows ({low} vs {early})");
+    assert_eq!(a.moved_or(&press, 0, before), low);
 }

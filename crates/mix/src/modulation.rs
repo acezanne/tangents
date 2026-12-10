@@ -112,12 +112,20 @@ impl ModRange {
         }
         let n = match *self {
             ModRange::Linear { min, max } | ModRange::Steps { min, max } => {
-                if (max - min).abs() < f32::EPSILON { 0.0 } else { (v - min) / (max - min) }
+                if (max - min).abs() < f32::EPSILON {
+                    0.0
+                } else {
+                    (v - min) / (max - min)
+                }
             }
             ModRange::Log { min, max } if min > 0.0 && max > 0.0 && v > 0.0 => (v / min).ln() / (max / min).ln(),
             ModRange::Log { min, max } => (v - min) / (max - min),
             ModRange::Fader { low, high } => {
-                if v < low { 0.0 } else { (v - low) / (high - low) }
+                if v < low {
+                    0.0
+                } else {
+                    (v - low) / (high - low)
+                }
             }
         };
         if n.is_finite() { n.clamp(0.0, 1.0) } else { 0.0 }
@@ -342,8 +350,9 @@ impl Modulation {
         self
     }
 
-    /// The slots' values at `passes` (NaN: not driven, or held), each echoed to its cell.
-    fn driven(&self, passes: f64) -> [f32; MAX_SLOTS] {
+    /// The slots' values at `passes` (NaN: not driven, or held), each echoed to its cell when
+    /// `echo`.
+    fn driven(&self, passes: f64, echo: bool) -> [f32; MAX_SLOTS] {
         let mut v = [f32::NAN; MAX_SLOTS];
         for d in &self.drivers {
             let o = shape(sample_signal(&d.signal, passes * d.ratio), d.depth, d.gain);
@@ -353,7 +362,9 @@ impl Modulation {
         }
         for (i, slot) in self.slots.iter().enumerate() {
             let x = if v[i].is_nan() { f32::NAN } else { v[i].clamp(0.0, 1.0) };
-            slot.shown.store(x.to_bits(), Ordering::Relaxed);
+            if echo {
+                slot.shown.store(x.to_bits(), Ordering::Relaxed);
+            }
             v[i] = if slot.held.load(Ordering::Relaxed) { f32::NAN } else { x };
         }
         v
@@ -401,7 +412,7 @@ impl Modulation {
 
     /// Connection `i`'s output (0..1) after `passes` arrangement passes.
     pub fn output(&self, i: usize, passes: f64) -> Option<f32> {
-        let slots = self.driven(passes);
+        let slots = self.driven(passes, true);
         self.output_with(i, passes, &slots)
     }
 
@@ -421,10 +432,20 @@ impl Modulation {
     /// Each target's value (in its units) at `passes`, into `out` (resized to the targets; keep
     /// its capacity at [`MAX_CONNECTIONS`] × [`MAX_TARGETS`] and this never allocates).
     pub fn evaluate(&self, passes: f64, out: &mut Vec<f32>) {
+        self.values(passes, out, true);
+    }
+
+    /// [`Self::evaluate`] for a display (the controls following their rows): the same values,
+    /// without echoing the driven slots.
+    pub fn look(&self, passes: f64, out: &mut Vec<f32>) {
+        self.values(passes, out, false);
+    }
+
+    fn values(&self, passes: f64, out: &mut Vec<f32>, echo: bool) {
         out.clear();
         // NaN: no connection has set the target yet.
         out.resize(self.targets.len(), f32::NAN);
-        let slots = self.driven(passes);
+        let slots = self.driven(passes, echo);
         for (i, c) in self.conns.iter().enumerate() {
             let Some(o) = self.output_with(i, passes, &slots) else { continue };
             for &(t, lo, hi) in &c.targets {
@@ -738,11 +759,7 @@ mod tests {
 
     #[test]
     fn travel_is_the_inverse_of_value() {
-        for r in [
-            ModRange::Linear { min: -1.0, max: 1.0 },
-            ModRange::Log { min: 20.0, max: 20_000.0 },
-            ModRange::Fader { low: -60.0, high: 6.0 },
-        ] {
+        for r in [ModRange::Linear { min: -1.0, max: 1.0 }, ModRange::Log { min: 20.0, max: 20_000.0 }, ModRange::Fader { low: -60.0, high: 6.0 }] {
             for n in [0.1f32, 0.5, 0.9] {
                 assert!((r.travel(r.value(n)) - n).abs() < 1e-4, "{r:?} {n}");
             }

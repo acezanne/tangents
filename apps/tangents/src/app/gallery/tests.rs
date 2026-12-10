@@ -128,3 +128,115 @@ fn renaming_another_project_writes_its_name() {
     let _ = a.update(Message::Gallery(GalleryMsg::RenameDone));
     assert_eq!(store.read(&one).unwrap().name, "first");
 }
+
+fn press(k: Key) -> iced::keyboard::Event {
+    iced::keyboard::Event::KeyPressed {
+        key: k.clone(),
+        modified_key: k,
+        physical_key: iced::keyboard::key::Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified),
+        location: iced::keyboard::Location::Standard,
+        modifiers: iced::keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    }
+}
+
+/// "one" with versions: one ── v2 ── v4, one ── v3; `updated` set so v3 is the newest.
+fn with_versions(a: &mut Tangents) -> (String, [String; 3]) {
+    let store = a.projects.store.clone().unwrap();
+    let one = store.entries().iter().find(|l| l.name() == "one").unwrap().id().to_string();
+    let v2 = store.new_version(&one, &project::new_id(), "one v2").unwrap().id;
+    let v3 = store.new_version(&one, &project::new_id(), "one v3").unwrap().id;
+    let v4 = store.new_version(&v2, &project::new_id(), "one v4").unwrap().id;
+    let newest = store.entries().iter().map(Listed::updated).max().unwrap();
+    for (id, later) in [(&one, 1), (&v2, 2), (&v4, 3), (&v3, 10)] {
+        let mut m = store.read(id).unwrap();
+        m.updated = newest + later;
+        store.write(&m).unwrap();
+    }
+    (one, [v2, v3, v4])
+}
+
+#[test]
+fn a_family_shows_once_by_its_newest_version_and_unfolds_in_tree_order() {
+    let (mut a, _dir) = app_with_projects();
+    let (one, [v2, v3, v4]) = with_versions(&mut a);
+    a.welcome_as_at_start();
+    let cells = a.gallery_cells();
+    let ids: Vec<String> = cells.iter().filter_map(|c| if let Slot::Project(id) = c { Some(id.clone()) } else { None }).collect();
+    assert_eq!(ids.len(), 3, "the family once, and two and three");
+    assert_eq!(ids[0], v3, "led by its newest version, sorted by it");
+    assert_eq!(a.gallery_cells()[a.gallery.focus], Slot::Project(v3.clone()));
+    // "e" shows the others after it, in tree order (a parent before its versions).
+    let _ = a.update(Message::Key(press(Key::Character("e".into()))));
+    let ids: Vec<String> = a.gallery_cells().iter().filter_map(|c| if let Slot::Project(id) = c { Some(id.clone()) } else { None }).collect();
+    assert_eq!(ids[..4], [v3.clone(), one.clone(), v2.clone(), v4.clone()]);
+    // The highlight moves onto a version; "e" folds the family, the highlight back on it.
+    let _ = a.update(Message::Key(press(Key::Named(Named::ArrowRight))));
+    assert_eq!(a.gallery_cells()[a.gallery.focus], Slot::Project(one.clone()));
+    let _ = a.update(Message::Key(press(Key::Character("e".into()))));
+    assert_eq!(a.gallery_cells()[a.gallery.focus], Slot::Project(v3.clone()));
+    assert_eq!(a.gallery_cells().len(), 4);
+    // Filtering in the dropdown finds every version.
+    a.gallery.welcome = None;
+    let _ = a.update(Message::Gallery(GalleryMsg::Filter("one".into())));
+    assert_eq!(a.gallery_cells().len(), 5);
+}
+
+#[test]
+fn the_dropdown_unfolds_a_family_with_right_and_folds_it_with_left() {
+    let (mut a, _dir) = app_with_projects();
+    let (_, [_, v3, _]) = with_versions(&mut a);
+    let _ = a.update(Message::Toggle(crate::state::Popup::Projects));
+    a.gallery.focus = a.gallery_cells().iter().position(|c| *c == Slot::Project(v3.clone())).unwrap();
+    let n = a.gallery_cells().len();
+    assert!(a.dropdown_key(&press(Key::Named(Named::ArrowRight))).is_some());
+    assert_eq!(a.gallery_cells().len(), n + 3);
+    // Right again does nothing more; left folds.
+    let _ = a.dropdown_key(&press(Key::Named(Named::ArrowRight)));
+    assert_eq!(a.gallery_cells().len(), n + 3);
+    let _ = a.dropdown_key(&press(Key::Named(Named::ArrowLeft)));
+    assert_eq!(a.gallery_cells().len(), n);
+    // On a project with no versions the arrows are not taken.
+    a.gallery.focus = 0;
+    assert!(a.dropdown_key(&press(Key::Named(Named::ArrowRight))).is_none());
+}
+
+#[test]
+fn a_version_names_its_parent_by_id_renamed_or_deleted() {
+    let (mut a, _dir) = app_with_projects();
+    let store = a.projects.store.clone().unwrap();
+    let (one, [v2, _, v4]) = with_versions(&mut a);
+    a.gallery_refresh();
+    let lineage = |a: &Tangents, id: &str| {
+        let m = store.read(id).unwrap();
+        a.parent_name(m.lineage.as_ref().unwrap())
+    };
+    assert_eq!(lineage(&a, &v2), "one");
+    let mut m = store.read(&one).unwrap();
+    m.name = "first".into();
+    store.write(&m).unwrap();
+    a.gallery_refresh();
+    assert_eq!(lineage(&a, &v2), "first", "renamed: the new name");
+    store.delete(&v2).unwrap();
+    a.gallery_refresh();
+    assert_eq!(lineage(&a, &v4), "one v2 (deleted)");
+    // Still in the family: the tree goes on without it.
+    let f = a.family_of(&v4).unwrap();
+    assert_eq!(f.len(), 3);
+    assert_eq!(f.nodes[f.index(&v4).unwrap()].depth, 0, "its parent gone: a root of the family");
+}
+
+#[test]
+fn new_version_names_it_after_the_family_and_records_it() {
+    let (mut a, _dir) = app_with_projects();
+    let store = a.projects.store.clone().unwrap();
+    let (one, _) = with_versions(&mut a);
+    // The message's work, as the task does it.
+    let _ = a.update(Message::CopyProject(one.clone()));
+    assert!(a.projects.copying);
+    let all = store.list();
+    let family: Vec<String> = all.iter().filter(|p| p.family() == one).map(|p| p.name.clone()).collect();
+    let names: Vec<String> = all.iter().map(|p| p.name.clone()).collect();
+    assert_eq!(project::Store::version_name("one", &family, &names), "one v5");
+}

@@ -645,10 +645,11 @@ impl Tangents {
         }
     }
 
-    /// A new project from project `id`. The open project is saved first, so the copy is what
-    /// is on the screen (its undo history is not copied: a new project starts without one). The
-    /// files are copied off the UI thread (audio may be large); the copy opens when it is made,
-    /// its name ready to type over.
+    /// A new version of project `id` (see `Store::new_version`). The open project is saved
+    /// first, so the version is what is on the screen (its undo history is not copied: the
+    /// version's starts at the state copied, "version of <parent>"). The files are copied off the
+    /// UI thread (audio may be large); the version opens when it is made, named "<name> v2" (the
+    /// family's next number), the name ready to type over.
     fn copy_project(&mut self, id: String) -> Task<Message> {
         self.delete_armed = None;
         if self.projects.copying {
@@ -658,15 +659,24 @@ impl Tangents {
         if id == self.projects.meta.id && !self.leave_current() {
             return Task::none();
         }
-        let names: Vec<String> = store.list().into_iter().map(|p| p.name).collect();
+        let all = store.list();
         let Ok(source) = store.read(&id) else {
             self.report(Err("that project cannot be read".into()));
             return Task::none();
         };
-        let name = crate::model::project::Store::copy_name(&source.name, &names);
+        let names: Vec<String> = all.iter().map(|p| p.name.clone()).collect();
+        let family: Vec<String> = all.iter().filter(|p| p.family() == source.family()).map(|p| p.name.clone()).collect();
+        let name = crate::model::project::Store::version_name(&source.name, &family, &names);
+        if id == self.projects.meta.id {
+            // Its current step on disk: the version records it.
+            self.history_sync();
+            if let Some(h) = &self.projects.history {
+                h.flush();
+            }
+        }
         let new = project::new_id();
         self.projects.copying = true;
-        Task::perform(async move { store.copy_project(&id, &new, &name).map(|m| m.id) }, Message::ProjectCopied)
+        Task::perform(async move { store.new_version(&id, &new, &name).map(|m| m.id) }, Message::ProjectCopied)
     }
 
     fn project_copied(&mut self, r: Result<String, String>) -> Task<Message> {
@@ -684,7 +694,7 @@ impl Tangents {
                 super::keys::select_all_in(super::keys::MAIN_ROOT, super::view::NAME_ID)
             }
             Err(e) => {
-                self.report(Err(format!("could not copy the project: {e}")));
+                self.report(Err(format!("could not make the version: {e}")));
                 Task::none()
             }
         }

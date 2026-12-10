@@ -8,6 +8,7 @@ pub mod chords;
 pub mod drum_select;
 pub mod drums;
 pub mod envelope;
+pub mod family;
 pub mod grid;
 pub mod harmony;
 pub mod matrix;

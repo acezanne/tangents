@@ -26,7 +26,7 @@ use crate::studio::SYNTH;
 use crate::ui::controls;
 use crate::ui::fader::{self, Fader};
 use crate::ui::icons::{Icon, icon};
-use crate::ui::knob::KnobEvent;
+use crate::ui::knob::{KnobEvent, KnobInput};
 use crate::ui::menu::{self, caption, item};
 use crate::ui::pan::{self, Pan};
 use crate::ui::popover::{Align, anchored};
@@ -297,7 +297,8 @@ impl Tangents {
         };
         let mute = bead(self.studio.muted(t), theme::MUTE, MixMsg::Mute(ch), "mute");
         let solo = bead(self.studio.soloed(t), theme::SOLO, MixMsg::Solo(ch), "solo");
-        let v = self.studio.pan(ch);
+        // Each control follows its rows while playing (see `moved_or`).
+        let v = self.moved_or(&mix(MixMsg::Pan(ch, KnobInput::Begin)), 0, self.studio.pan(ch));
         let small = self.pickable(pan::view(Pan { value: v, dim, width: w }, move |i| mix(MixMsg::Pan(ch, i))));
         let open = self.view.popup == Some(Popup::Pan(ch));
         let big = open.then(|| {
@@ -313,7 +314,7 @@ impl Tangents {
             )
         });
         let pan: Element<'_, Message> = anchored(small, big, Align::Start, Message::Dismiss).into();
-        let db = self.studio.volume(ch);
+        let db = self.moved_or(&mix(MixMsg::Volume(ch, KnobInput::Begin)), 0, self.studio.volume(ch));
         let mut f = Fader::new(db_to_pos(db), db_text(db));
         f.color = color;
         f.meter = Some(self.meters.of(Some(t)));
@@ -382,7 +383,7 @@ impl Tangents {
                 row![wire(Length::Fixed(3.0)), space().width(2), name].height(h).align_y(Alignment::Center).into()
             }
         };
-        let db = self.studio.volume(ch);
+        let db = self.moved_or(&mix(MixMsg::Volume(ch, KnobInput::Begin)), 0, self.studio.volume(ch));
         let mut f = Fader::new(db_to_pos(db), db_text(db));
         f.color = self.channel_color(ch);
         f.stereo = Some(self.meters.main_lr);
@@ -559,6 +560,9 @@ impl Tangents {
     /// A track's xy pad of aux sends, its colour dot the puck.
     fn sends_pad(&self, ch: Channel, color: Color) -> Element<'_, Message> {
         let (x, y) = self.sends_at(ch);
+        let follow =
+            |axis: usize, at: f32| self.moved_by(&mix(MixMsg::Sends(ch, xy::XyInput::Begin(None))), axis).map_or(at, crate::model::mix::send_pos);
+        let (x, y) = if self.xy.is_some() { (x, y) } else { (follow(0, x), follow(1, y)) };
         let quiet = match ch {
             Channel::Inst(i) => self.quiet().get(i).copied().unwrap_or(false),
             Channel::Audio(t) => self.studio.muted(soundcraft_engine::model::TrackId(t)),
@@ -627,6 +631,7 @@ impl Tangents {
                 let automated = self.automated.iter().any(|a| a == id);
                 // An automated fader shows what sounds at the playhead (it follows playback).
                 let v = if automated { self.studio.sounding(self.studio.synth, id, head) } else { self.studio.param(id) }.unwrap_or(p.default);
+                let v = self.moved_or(&Message::Knob(KnobEvent { id: p.id, input: KnobInput::Begin }), 0, v);
                 let mut f = param_fader(p, v, label);
                 f.automated = automated;
                 f.in_lane = self.view.lane_param == *id;
@@ -726,6 +731,7 @@ impl Tangents {
             let Some(p) = info.param(&format!("{name}_level")) else { continue };
             let muted = mutes.get(row_i).copied().unwrap_or(false);
             let v = self.studio.drum_param(p.id).unwrap_or(p.default);
+            let v = self.moved_or(&mix(MixMsg::Param(Target::Drums, p.id, KnobInput::Begin)), 0, v);
             let mut f = param_fader(p, v, name);
             f.color = pink;
             f.width = PAD_W;
@@ -751,6 +757,7 @@ impl Tangents {
         for (suffix, label) in [("tune", "tune"), ("decay", "decay"), ("pan", "pan"), ("level", "level")] {
             let Some(p) = info.param(&format!("{pad}_{suffix}")) else { continue };
             let v = self.studio.drum_param(p.id).unwrap_or(p.default);
+            let v = self.moved_or(&mix(MixMsg::Param(Target::Drums, p.id, KnobInput::Begin)), 0, v);
             let mut f = param_fader(p, v, label);
             f.color = pink;
             let id = p.id;
@@ -773,7 +780,7 @@ impl Tangents {
     fn faders(&self, info: &'static PluginInfo, skip: &[&str], value: impl Fn(&ParamInfo) -> Option<f32>, target: Target) -> Element<'_, Message> {
         let mut r = Row::new().spacing(4);
         for p in info.params.iter().filter(|p| p.choices.is_empty() && !skip.contains(&p.id)) {
-            let v = value(p).unwrap_or(p.default);
+            let v = self.moved_or(&mix(MixMsg::Param(target, p.id, KnobInput::Begin)), 0, value(p).unwrap_or(p.default));
             let short: String = p.name.to_lowercase().chars().take(9).collect();
             let id = p.id;
             r = r.push(self.pickable(fader::view(param_fader(p, v, &short), move |i| mix(MixMsg::Param(target, id, i)))));

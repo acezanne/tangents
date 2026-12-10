@@ -3,8 +3,14 @@
 //! highlighted; arrows move, enter opens). Each tile is drawn from the project's preview (see
 //! `model::preview`): the saved one, else one computed from its files off the UI thread and
 //! kept for the run.
+//!
+//! Versions of a project (see `model::family`) are grouped: the family's most recently changed
+//! version stands for it, drawn as a stack; "e" (the welcome screen), → and ← (the dropdown, its
+//! filter empty) or its "versions" chip show the others after it in tree order, each tile with
+//! the family's tree drawn small and its own place in it lit.
 
 use super::{Message, Tangents};
+use crate::model::family::{self, Family};
 use crate::model::preview::{self, Preview};
 use crate::model::project::{self, Listed};
 use crate::ui::backdrop::Backdrop;
@@ -29,6 +35,14 @@ pub const RECENT: usize = 12;
 const GAP: f32 = 18.0;
 /// A grid tile's height, about (for placing the grid).
 const TILE_H: f32 = 182.0;
+
+/// The project standing for family `fam` in `listed` (newest first): its newest version.
+fn cells_first_of(listed: &[Listed], fam: &str) -> Option<String> {
+    listed.iter().find_map(|l| match l {
+        Listed::Project(m) if m.family() == fam => Some(m.id.clone()),
+        _ => None,
+    })
+}
 
 /// A tile's menu button: three dots (a chevron this small reads as something else).
 fn more_button<'a>(on: Option<Message>) -> Element<'a, Message> {
@@ -80,6 +94,8 @@ pub enum GalleryMsg {
     All,
     /// Back to the open project (esc, when one was open in this run).
     Close,
+    /// Show or fold the versions of a family (by family id).
+    Versions(String),
 }
 
 /// A cell of the gallery: the new project, or a listed project.
@@ -116,6 +132,9 @@ pub struct Gallery {
     pub renaming: Option<(String, String)>,
     /// The welcome grid's columns, as last laid out.
     cols: Cell<usize>,
+    /// The families of the listed projects, by family id, and the ones whose versions show.
+    pub families: HashMap<String, Family>,
+    pub expanded: HashSet<String>,
 }
 
 impl Gallery {
@@ -185,6 +204,10 @@ impl Tangents {
             return;
         };
         self.gallery.listed = store.entries();
+        self.gallery.families = family::families(self.gallery.listed.iter().filter_map(|l| match l {
+            Listed::Project(m) => Some(m.as_ref()),
+            Listed::Damaged { .. } => None,
+        }));
         let ids: Vec<String> = self.gallery.listed.iter().filter(|l| matches!(l, Listed::Project(_))).map(|l| l.id().to_string()).collect();
         let mut wanted = Vec::new();
         for id in ids {
@@ -247,8 +270,62 @@ impl Tangents {
         let welcome = self.gallery.welcome;
         let max = if welcome.is_some_and(|w| !w.all) { RECENT } else { usize::MAX };
         let filter = if welcome.is_some() { "" } else { self.gallery.filter.as_str() };
-        out.extend(self.gallery.listed.iter().filter(|l| matches(l.name(), filter)).take(max).map(|l| Slot::Project(l.id().to_string())));
+        if !filter.trim().is_empty() {
+            // Filtered: every match, versions or not.
+            out.extend(self.gallery.listed.iter().filter(|l| matches(l.name(), filter)).take(max).map(|l| Slot::Project(l.id().to_string())));
+            return out;
+        }
+        // A family once, where its newest version is (the list is newest first); its other
+        // versions after it when shown.
+        let mut seen = HashSet::new();
+        let mut shown = 0;
+        for l in &self.gallery.listed {
+            if shown >= max {
+                break;
+            }
+            let fam = match l {
+                Listed::Project(m) => m.family(),
+                Listed::Damaged { id, .. } => id.as_str(),
+            };
+            if !seen.insert(fam) {
+                continue;
+            }
+            shown += 1;
+            out.push(Slot::Project(l.id().to_string()));
+            if let Some(f) = self.gallery.families.get(fam).filter(|f| f.len() > 1 && self.gallery.expanded.contains(fam)) {
+                out.extend(f.nodes.iter().filter(|n| n.id != l.id()).map(|n| Slot::Project(n.id.clone())));
+            }
+        }
         out
+    }
+
+    /// The family of listed project `id`, when it has other versions.
+    fn family_of(&self, id: &str) -> Option<&Family> {
+        let fam = self.gallery.listed.iter().find_map(|l| match l {
+            Listed::Project(m) if m.id == id => Some(m.family()),
+            _ => None,
+        })?;
+        self.gallery.families.get(fam).filter(|f| f.len() > 1)
+    }
+
+    /// Shows or folds the versions of family `fam`, the highlight staying on its project.
+    fn toggle_versions(&mut self, fam: &str) {
+        let at = self.gallery_cells().get(self.gallery.focus).cloned();
+        if !self.gallery.expanded.remove(fam) {
+            self.gallery.expanded.insert(fam.to_string());
+        }
+        let cells = self.gallery_cells();
+        // Folded away: the highlight goes to the family's project still shown.
+        let leader = self.gallery.families.get(fam).and_then(|f| cells.iter().position(|c| matches!(c, Slot::Project(id) if f.index(id).is_some())));
+        self.gallery.focus = at.and_then(|a| cells.iter().position(|c| *c == a)).or(leader).unwrap_or(0);
+    }
+
+    /// The family of the highlighted cell's project.
+    fn focused_family(&self) -> Option<String> {
+        match self.gallery_cells().get(self.gallery.focus)? {
+            Slot::Project(id) => self.family_of(id).map(|f| f.id.clone()),
+            Slot::New => None,
+        }
     }
 
     /// The welcome screen at start: nothing is open (a placeholder project that is not saved);
@@ -313,6 +390,10 @@ impl Tangents {
                 if self.gallery.welcome.is_some_and(|w| w.back) {
                     self.gallery.welcome = None;
                 }
+            }
+            GalleryMsg::Versions(fam) => {
+                self.gallery.menu = None;
+                self.toggle_versions(&fam);
             }
         }
         Task::none()
@@ -403,6 +484,11 @@ impl Tangents {
             }
             (_, Some('d'), Some(Slot::Project(id))) if modifiers.command() => return self.edit(Message::CopyProject(id)),
             (_, Some('r'), Some(Slot::Project(id))) => return self.gallery_msg(GalleryMsg::Rename(id)),
+            (_, Some('e'), Some(Slot::Project(_))) => {
+                if let Some(fam) = self.focused_family() {
+                    self.toggle_versions(&fam);
+                }
+            }
             _ => {}
         }
         Task::none()
@@ -426,6 +512,16 @@ impl Tangents {
             Key::Named(Named::ArrowDown) => (self.gallery.focus + 1).min(n.saturating_sub(1)),
             Key::Named(Named::ArrowUp) => self.gallery.focus.saturating_sub(1),
             Key::Named(Named::Enter) => return Some(self.dropdown_enter()),
+            // Right shows a family's versions, left folds them (the filter empty: the arrows
+            // have nothing to move in it).
+            Key::Named(arrow @ (Named::ArrowRight | Named::ArrowLeft)) if self.gallery.filter.is_empty() => {
+                let fam = self.focused_family()?;
+                let open = self.gallery.expanded.contains(&fam);
+                if open == (*arrow == Named::ArrowLeft) {
+                    self.toggle_versions(&fam);
+                }
+                return Some(Task::none());
+            }
             _ => return None,
         };
         self.gallery.focus = to;
@@ -488,6 +584,12 @@ impl Tangents {
                 if m.history_bytes > 0 {
                     lines.push(format!("history {}", size_text(m.history_bytes)));
                 }
+                if let Some(l) = &m.lineage {
+                    lines.push(format!("version of {}, made {}", self.parent_name(l), exact(l.forked)));
+                }
+                if let Some(f) = self.family_of(&m.id) {
+                    lines.push(format!("{} versions in its family", f.len()));
+                }
                 if let Some(e) = self.gallery.failed.get(&m.id) {
                     lines.push(format!("no picture: {e}"));
                 }
@@ -497,7 +599,57 @@ impl Tangents {
         }
     }
 
-    /// A tile's menu: open, new from this, rename, delete (each also by the keyboard).
+    /// The name of `l`'s parent as it is now (renamed: the new name), or as it was when the
+    /// version was made, "(deleted)", when it is gone.
+    fn parent_name(&self, l: &project::Lineage) -> String {
+        match self.gallery.listed.iter().find(|x| x.id() == l.parent) {
+            Some(Listed::Project(m)) => m.name.clone(),
+            Some(Listed::Damaged { .. }) => l.parent_name.clone(),
+            None => format!("{} (deleted)", l.parent_name),
+        }
+    }
+
+    /// A tile's line of lineage: the family's tree drawn small with this version lit, where it
+    /// came from, and (on the tile standing for the family) its versions to show or fold. On a
+    /// grid tile an empty line when there is none, so the tiles line up.
+    fn lineage_line(&self, l: &Listed, grid: bool) -> Option<Element<'_, Message>> {
+        let blank = || grid.then(|| space().height(tile::GLYPH_H).into());
+        let Listed::Project(m) = l else { return blank() };
+        let fam = self.family_of(&m.id);
+        if fam.is_none() && m.lineage.is_none() {
+            return blank();
+        }
+        let mut r = Row::new().spacing(6).align_y(Alignment::Center).height(tile::GLYPH_H);
+        if let Some(f) = fam {
+            let nodes = f.nodes.iter().map(|n| (n.depth, n.parent)).collect();
+            r = r.push(tile::FamilyGlyph { nodes, lit: f.index(&m.id).unwrap_or(0) }.view());
+        }
+        let stands = fam.is_some_and(|f| cells_first_of(&self.gallery.listed, &f.id).as_deref() == Some(m.id.as_str()));
+        let words = match (&m.lineage, fam) {
+            // Beside the family's chip, the time is left to the tooltip.
+            (Some(l), _) if stands => format!("from {}", self.parent_name(l)),
+            (Some(l), _) => format!("from {} · {}", self.parent_name(l), project::relative_time(l.forked, project::now())),
+            (None, Some(f)) => format!("first of {} versions", f.len()),
+            (None, None) => String::new(),
+        };
+        let max = match (grid, stands) {
+            (true, true) => 22,
+            (true, false) => 36,
+            (false, _) => 40,
+        };
+        r = r.push(text(tile::short(&words, max)).size(CAPTION).color(theme::TEXT_DIM).wrapping(text::Wrapping::None));
+        // The family's chip, on the tile standing for it.
+        if let (Some(f), true) = (fam, stands) {
+            let open = self.gallery.expanded.contains(&f.id);
+            let label = if open { "fold".to_string() } else { format!("{} versions", f.len()) };
+            let chip =
+                button(text(label).size(CAPTION)).padding([0, 6]).style(theme::pill).on_press(Message::Gallery(GalleryMsg::Versions(f.id.clone())));
+            r = r.push(space().width(Length::Fill)).push(chip);
+        }
+        Some(r.into())
+    }
+
+    /// A tile's menu: open, new version, versions, rename, delete (each also by the keyboard).
     fn tile_menu(&self, id: &str, damaged: bool) -> Element<'_, Message> {
         let g = |m: GalleryMsg| Message::Gallery(m);
         let current = id == self.projects.meta.id && !self.projects.placeholder;
@@ -505,7 +657,11 @@ impl Tangents {
         let mut items = Vec::new();
         if !damaged {
             items.push(menu::item("open  ⏎", g(GalleryMsg::Open(id.to_string())), false));
-            items.push(menu::item("new from this  ⌘d", Message::CopyProject(id.to_string()), false));
+            items.push(menu::item("new version  ⌘d", Message::CopyProject(id.to_string()), false));
+            if let Some(f) = self.family_of(id) {
+                let open = self.gallery.expanded.contains(&f.id);
+                items.push(menu::item(if open { "fold versions  e" } else { "show versions  e" }, g(GalleryMsg::Versions(f.id.clone())), false));
+            }
             items.push(menu::item("rename  r", g(GalleryMsg::Rename(id.to_string())), false));
         }
         if !current {
@@ -540,9 +696,23 @@ impl Tangents {
                 .padding([3, 6])
                 .style(theme::field)
                 .into(),
-            None => tile::words(&face, if grid { 30 } else { 34 }),
+            None => tile::words(&face, if grid { 30 } else { 34 }, self.lineage_line(l, grid)),
         };
         let more = more_button(Some(g(GalleryMsg::Menu(if self.gallery.menu.as_deref() == Some(id) { None } else { Some(id.clone()) }))));
+        let version = (!damaged).then(|| {
+            let b = iced::widget::button(container(icon(Icon::Version, 15.0, theme::TEXT_DIM)).center(Length::Fill))
+                .width(22)
+                .height(18)
+                .padding(0)
+                .style(theme::icon_button(false))
+                .on_press(Message::CopyProject(id.clone()));
+            iced::widget::tooltip(
+                b,
+                container(text("new version: a copy that remembers where it came from").size(CAPTION)).padding([4, 8]).style(theme::popover),
+                iced::widget::tooltip::Position::Top,
+            )
+            .gap(4)
+        });
         let body: Element<'_, Message> =
             if grid { column![pic, words].spacing(9).into() } else { row![pic, words].spacing(10).align_y(Alignment::Center).into() };
         let open = button(body)
@@ -568,15 +738,30 @@ impl Tangents {
         );
         // The "…" in the tile's corner: quiet, there for the pointer; the keyboard and the
         // right click reach the same menu.
-        let corner = container(more).padding(if grid {
+        let mut buttons = Row::new().spacing(2).align_y(Alignment::Center);
+        if let Some(v) = version {
+            buttons = buttons.push(v);
+        }
+        let corner = container(buttons.push(more)).padding(if grid {
             Padding { top: 13.0, right: 13.0, ..Padding::ZERO }
         } else {
             Padding { top: 6.0, right: 6.0, ..Padding::ZERO }
         });
+        // The family's versions folded under the tile standing for it: a tile's edge behind it.
+        let folded = self
+            .family_of(id)
+            .is_some_and(|f| !self.gallery.expanded.contains(&f.id) && cells_first_of(&self.gallery.listed, &f.id).as_deref() == Some(id.as_str()));
+        let open: Element<'_, Message> = if folded {
+            let pad = Padding { right: tile::STACK, bottom: tile::STACK, ..Padding::ZERO };
+            stack![container(open).padding(pad), canvas(tile::StackEdge).width(Length::Fill).height(Length::Fill)].into()
+        } else {
+            open.into()
+        };
         if !focused && !menu_open {
-            return open.into();
+            return open;
         }
-        stack![open, container(corner).align_right(Length::Fill).align_top(Length::Shrink)].into()
+        let corner = if folded { container(corner).padding(Padding { right: tile::STACK, ..Padding::ZERO }) } else { container(corner) };
+        stack![open, corner.align_right(Length::Fill).align_top(Length::Shrink)].into()
     }
 
     fn new_cell(&self, focused: bool, grid: bool) -> Element<'_, Message> {
@@ -637,8 +822,11 @@ impl Tangents {
         if !w.all && total > RECENT {
             foot = foot.push(crate::ui::controls::action(format!("all projects… {total}"), Some(g(GalleryMsg::All))));
         }
-        let keys =
-            if first_run { "enter: start" } else { "arrows: move · enter: open · n: new · r: rename · ⌫: delete · ⌘d: new from this" };
+        let keys = if first_run {
+            "enter: start"
+        } else {
+            "arrows: move · enter: open · n: new · r: rename · ⌫: delete · ⌘d: new version · e: versions"
+        };
         foot = foot.push(text(keys).size(CAPTION).color(theme::TEXT_FAINT));
         if w.back {
             foot = foot.push(crate::ui::controls::action("back  esc", Some(g(GalleryMsg::Close))));
@@ -664,7 +852,17 @@ impl Tangents {
         let cells = self.gallery_cells();
         let mut list = Column::new().spacing(6);
         for (i, c) in cells.iter().enumerate() {
-            list = list.push(self.cell_view(i, c, false));
+            // A family's other versions, shown: set in under the one standing for it.
+            let member = match c {
+                Slot::Project(id) => self.family_of(id).is_some_and(|f| {
+                    self.gallery.filter.is_empty()
+                        && self.gallery.expanded.contains(&f.id)
+                        && cells_first_of(&self.gallery.listed, &f.id).as_deref() != Some(id.as_str())
+                }),
+                Slot::New => false,
+            };
+            let cell = self.cell_view(i, c, false);
+            list = list.push(if member { container(cell).padding(Padding { left: 16.0, ..Padding::ZERO }).into() } else { cell });
         }
         if cells.len() == 1 && !self.gallery.filter.is_empty() {
             list = list.push(container(text("no project matches").size(CAPTION).color(theme::TEXT_DIM)).padding([4, 8]));
