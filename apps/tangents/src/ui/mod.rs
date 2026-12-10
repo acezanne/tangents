@@ -33,6 +33,7 @@ pub mod spectrum;
 pub mod synth_pane;
 pub mod take_overview;
 pub mod theme;
+pub mod tile;
 pub mod timeline;
 pub mod toolbar;
 pub mod tune;

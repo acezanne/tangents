@@ -393,7 +393,13 @@ impl Tangents {
 
     /// Window `id`'s view.
     pub fn view_window(&self, id: window::Id) -> iced::Element<'_, Message> {
-        if self.mx.window == Some(id) { self.matrix_view() } else { self.view() }
+        if self.mx.window == Some(id) {
+            self.matrix_view()
+        } else if self.gallery.welcome.is_some() {
+            self.welcome_view()
+        } else {
+            self.view()
+        }
     }
 
     pub fn title(&self, id: window::Id) -> String {

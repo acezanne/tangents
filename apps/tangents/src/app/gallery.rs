@@ -1,0 +1,680 @@
+//! The projects as tiles: in the projects dropdown (a list of rows, the newest first, filtered
+//! as you type) and on the welcome screen at start (a grid of the recent ones, the newest
+//! highlighted; arrows move, enter opens). Each tile is drawn from the project's preview (see
+//! `model::preview`): the saved one, else one computed from its files off the UI thread and
+//! kept for the run.
+
+use super::{Message, Tangents};
+use crate::model::preview::{self, Preview};
+use crate::model::project::{self, Listed};
+use crate::ui::backdrop::Backdrop;
+use crate::ui::icons::{Icon, icon};
+use crate::ui::menu;
+use crate::ui::theme::{self, CAPTION, TEXT_SM};
+use crate::ui::tile::{self, Face, Thumb};
+use iced::keyboard::{self, Key, key::Named};
+use iced::widget::{Column, Row, button, canvas, column, container, mouse_area, row, scrollable, space, stack, text, text_input};
+use iced::{Alignment, Element, Length, Padding, Task};
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+pub mod fixtures;
+
+/// The filter field in the dropdown, and the rename field on a tile.
+pub const FILTER_ID: &str = "projects-filter";
+pub const RENAME_ID: &str = "project-rename";
+/// The welcome screen shows this many recent projects ("all projects…" shows the rest).
+pub const RECENT: usize = 12;
+const GAP: f32 = 18.0;
+/// A grid tile's height, about (for placing the grid).
+const TILE_H: f32 = 182.0;
+
+/// A tile's menu button: three dots (a chevron this small reads as something else).
+fn more_button<'a>(on: Option<Message>) -> Element<'a, Message> {
+    iced::widget::button(container(text("•••").size(7).color(theme::TEXT_DIM)).center(Length::Fill))
+        .width(24)
+        .height(18)
+        .padding(0)
+        .style(theme::icon_button(false))
+        .on_press_maybe(on)
+        .into()
+}
+
+/// The welcome screen's line above the tiles (on the first run, its welcome).
+fn heading<'a>(first_run: bool, all: bool, total: usize) -> Element<'a, Message> {
+    if first_run {
+        column![
+            text("welcome. tangents keeps your projects here.").size(TEXT_SM + 2.0).color(theme::TEXT),
+            text("press enter to start the first one.").size(TEXT_SM).color(theme::TEXT_DIM)
+        ]
+        .spacing(6)
+        .into()
+    } else {
+        row![
+            text(if all { "all projects" } else { "recent projects" }).size(TEXT_SM).color(theme::TEXT_DIM),
+            text(total.to_string()).size(TEXT_SM).color(theme::TEXT_FAINT)
+        ]
+        .spacing(8)
+        .into()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum GalleryMsg {
+    /// Open the project (from a tile or the keyboard).
+    Open(String),
+    /// The new-project cell.
+    New,
+    /// The keyboard's highlight, by cell.
+    Focus(usize),
+    Filter(String),
+    /// A tile's menu (right click or its "…"), or none.
+    Menu(Option<String>),
+    Rename(String),
+    RenameInput(String),
+    RenameDone,
+    /// Enter in the dropdown's filter: the highlighted cell.
+    Enter,
+    /// The welcome screen with every project (from the dropdown).
+    All,
+    /// Back to the open project (esc, when one was open in this run).
+    Close,
+}
+
+/// A cell of the gallery: the new project, or a listed project.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Slot {
+    New,
+    Project(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Welcome {
+    /// Every project, not only the recent ones.
+    pub all: bool,
+    /// A project was open in this run: esc goes back to it.
+    pub back: bool,
+}
+
+type Done = Arc<Mutex<Vec<(String, Result<Preview, String>, u64)>>>;
+
+#[derive(Default)]
+pub struct Gallery {
+    pub listed: Vec<Listed>,
+    previews: HashMap<String, Arc<Preview>>,
+    sizes: HashMap<String, u64>,
+    /// Previews being made off the UI thread, and the ones that could not be.
+    asked: HashSet<String>,
+    failed: HashMap<String, String>,
+    done: Done,
+    /// The keyboard's highlight: a cell index.
+    pub focus: usize,
+    pub filter: String,
+    pub welcome: Option<Welcome>,
+    pub menu: Option<String>,
+    pub renaming: Option<(String, String)>,
+    /// The welcome grid's columns, as last laid out.
+    cols: Cell<usize>,
+}
+
+impl Gallery {
+    pub fn preview(&self, id: &str) -> Option<&Preview> {
+        self.previews.get(id).map(Arc::as_ref)
+    }
+}
+
+/// Lowercase containment of every word of `filter` in `name`.
+pub fn matches(name: &str, filter: &str) -> bool {
+    let name = name.to_lowercase();
+    filter.split_whitespace().all(|w| name.contains(&w.to_lowercase()))
+}
+
+/// The highlight after `key` in a grid of `n` cells, `cols` across: across rows by left and
+/// right, by a row by up and down (to the last cell from a short last row), home and end, tab
+/// and shift tab round. None: not a moving key.
+pub fn moved(at: usize, n: usize, cols: usize, key: &Key, shift: bool) -> Option<usize> {
+    if n == 0 {
+        return None;
+    }
+    let cols = cols.max(1);
+    let last = n - 1;
+    let at = at.min(last);
+    Some(match key {
+        Key::Named(Named::ArrowRight) => (at + 1).min(last),
+        Key::Named(Named::ArrowLeft) => at.saturating_sub(1),
+        Key::Named(Named::ArrowDown) if at + cols <= last => at + cols,
+        // Down from the row above a short last row: its last cell.
+        Key::Named(Named::ArrowDown) if at / cols < last / cols => last,
+        Key::Named(Named::ArrowDown) => at,
+        Key::Named(Named::ArrowUp) => at.checked_sub(cols).unwrap_or(at),
+        Key::Named(Named::Home) => 0,
+        Key::Named(Named::End) => last,
+        Key::Named(Named::Tab) if shift => (at + last) % n,
+        Key::Named(Named::Tab) => (at + 1) % n,
+        _ => return None,
+    })
+}
+
+/// "124 bpm · a minor · 8 bars".
+fn facts(m: &project::ProjectFile, p: Option<&Preview>) -> String {
+    let bpm = if m.bpm.fract().abs() < 1e-6 { format!("{:.0}", m.bpm) } else { format!("{:.1}", m.bpm) };
+    let bars = format!("{} {}", m.bars, if m.bars == 1 { "bar" } else { "bars" });
+    match p {
+        Some(p) => format!("{bpm} bpm · {} · {bars}", p.key),
+        None => format!("{bpm} bpm · {bars}"),
+    }
+}
+
+/// The exact time of unix second `ts` (UTC: the build has no time zone database).
+fn exact(ts: i64) -> String {
+    chrono::DateTime::from_timestamp(ts, 0).map_or_else(String::new, |d| d.format("%-d %b %Y, %H:%M utc").to_string().to_lowercase())
+}
+
+fn size_text(bytes: u64) -> String {
+    crate::history::size_text(bytes)
+}
+
+impl Tangents {
+    /// Lists the projects again (on opening the dropdown or the welcome screen, and after a
+    /// change to the list), and asks for the previews that are not there yet.
+    pub(super) fn gallery_refresh(&mut self) {
+        let Some(store) = self.projects.store.clone() else {
+            self.gallery.listed.clear();
+            return;
+        };
+        self.gallery.listed = store.entries();
+        let ids: Vec<String> = self.gallery.listed.iter().filter(|l| matches!(l, Listed::Project(_))).map(|l| l.id().to_string()).collect();
+        let mut wanted = Vec::new();
+        for id in ids {
+            // The open project's saved picture may be older than what is on the screen: it is
+            // made again on each save, so read it fresh.
+            if (!self.gallery.previews.contains_key(&id) || id == self.projects.meta.id)
+                && let Some(p) = preview::read(&store, &id)
+            {
+                self.gallery.previews.insert(id.clone(), Arc::new(p));
+            }
+            if (!self.gallery.previews.contains_key(&id) || !self.gallery.sizes.contains_key(&id)) && !self.gallery.asked.contains(&id) {
+                wanted.push(id);
+            }
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        self.gallery.asked.extend(wanted.iter().cloned());
+        let done = Arc::clone(&self.gallery.done);
+        let have: HashSet<String> = wanted.iter().filter(|id| self.gallery.previews.contains_key(*id)).cloned().collect();
+        let job = move || {
+            for id in wanted {
+                let p = if have.contains(&id) { Err(String::new()) } else { preview::compute(&store, &id) };
+                let size = preview::disk_size(&store, &id);
+                if let Ok(mut d) = done.lock() {
+                    d.push((id, p, size));
+                }
+            }
+        };
+        if cfg!(test) || crate::isolation::on() {
+            // Tests and the look-only instance want a settled picture at once.
+            job();
+            self.gallery_poll();
+        } else if let Err(e) = std::thread::Builder::new().name("tangents-previews".into()).spawn(job) {
+            crate::applog::line(&format!("previews: {e}"));
+        }
+    }
+
+    /// Takes the previews made off the UI thread.
+    pub(super) fn gallery_poll(&mut self) {
+        let Ok(mut d) = self.gallery.done.try_lock() else { return };
+        for (id, p, size) in d.drain(..) {
+            match p {
+                Ok(p) => {
+                    self.gallery.previews.insert(id.clone(), Arc::new(p));
+                }
+                Err(e) if !e.is_empty() => {
+                    self.gallery.failed.insert(id.clone(), e);
+                }
+                Err(_) => {}
+            }
+            self.gallery.sizes.insert(id, size);
+        }
+    }
+
+    /// The cells shown now: the new project first, then the projects (filtered in the
+    /// dropdown; the recent ones on the welcome screen unless all are asked for).
+    pub(super) fn gallery_cells(&self) -> Vec<Slot> {
+        let mut out = vec![Slot::New];
+        let welcome = self.gallery.welcome;
+        let max = if welcome.is_some_and(|w| !w.all) { RECENT } else { usize::MAX };
+        let filter = if welcome.is_some() { "" } else { self.gallery.filter.as_str() };
+        out.extend(self.gallery.listed.iter().filter(|l| matches(l.name(), filter)).take(max).map(|l| Slot::Project(l.id().to_string())));
+        out
+    }
+
+    /// The welcome screen at start: nothing is open (a placeholder project that is not saved);
+    /// the newest project is highlighted.
+    pub(super) fn show_welcome(&mut self, back: bool) {
+        self.view.popup = None;
+        self.gallery.welcome = Some(Welcome { all: false, back });
+        self.gallery.menu = None;
+        self.gallery.renaming = None;
+        self.gallery_refresh();
+        self.gallery.focus = usize::from(self.gallery.listed.iter().any(|l| matches!(l, Listed::Project(_))));
+        if self.gallery.focus == 1 {
+            // The newest that can be opened.
+            let cells = self.gallery_cells();
+            if let Some(i) = cells
+                .iter()
+                .position(|c| matches!(c, Slot::Project(id) if self.gallery.listed.iter().any(|l| l.id() == id && matches!(l, Listed::Project(_)))))
+            {
+                self.gallery.focus = i;
+            }
+        }
+    }
+
+    /// The welcome screen as at start: the open project saved and left for a stand-in.
+    pub(super) fn welcome_as_at_start(&mut self) {
+        let r = self.projects.autosave(&mut self.studio, std::time::Instant::now(), true);
+        self.report(r.map(|_| ()));
+        let (studio, projects, _) = super::projects::Projects::placeholder(self.projects.store.take());
+        self.install(studio, projects);
+        self.show_welcome(false);
+    }
+
+    pub(super) fn gallery_msg(&mut self, m: GalleryMsg) -> Task<Message> {
+        match m {
+            GalleryMsg::Open(id) => return self.gallery_open(&id),
+            GalleryMsg::New => self.gallery_new(),
+            GalleryMsg::Focus(i) => self.gallery.focus = i,
+            GalleryMsg::Filter(f) => {
+                self.gallery.filter = f;
+                // The best match: the first project.
+                self.gallery.focus = usize::from(self.gallery_cells().len() > 1);
+            }
+            GalleryMsg::Menu(id) => {
+                self.delete_armed = None;
+                self.gallery.menu = id;
+            }
+            GalleryMsg::Rename(id) => {
+                self.gallery.menu = None;
+                let name = self.gallery.listed.iter().find(|l| l.id() == id).map(|l| l.name().to_string()).unwrap_or_default();
+                self.gallery.renaming = Some((id, name));
+                return super::keys::focus_in(super::keys::MAIN_ROOT, RENAME_ID);
+            }
+            GalleryMsg::RenameInput(s) => {
+                if let Some((_, name)) = &mut self.gallery.renaming {
+                    *name = s;
+                }
+            }
+            GalleryMsg::RenameDone => self.rename_done(),
+            GalleryMsg::Enter => return self.dropdown_enter(),
+            GalleryMsg::All => self.show_welcome_all(),
+            GalleryMsg::Close => {
+                if self.gallery.welcome.is_some_and(|w| w.back) {
+                    self.gallery.welcome = None;
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn show_welcome_all(&mut self) {
+        let back = !self.projects.placeholder;
+        self.show_welcome(back);
+        self.gallery.welcome = Some(Welcome { all: true, back });
+    }
+
+    fn rename_done(&mut self) {
+        let Some((id, name)) = self.gallery.renaming.take() else { return };
+        let name = name.trim();
+        let name = if name.is_empty() { "untitled" } else { name };
+        if id == self.projects.meta.id {
+            self.name_text = name.to_string();
+            self.projects.rename(name);
+        } else if let Some(store) = &self.projects.store {
+            let r = store.read(&id).and_then(|mut m| {
+                m.name = name.to_string();
+                store.write(&m)
+            });
+            self.report(r);
+        }
+        self.gallery_refresh();
+    }
+
+    fn gallery_open(&mut self, id: &str) -> Task<Message> {
+        if let Some(Listed::Damaged { reason, .. }) = self.gallery.listed.iter().find(|l| l.id() == id) {
+            self.report(Err(format!("that project cannot be opened: {reason}")));
+            return Task::none();
+        }
+        self.gallery.menu = None;
+        // The welcome screen's stand-in is never saved: leaving it costs nothing.
+        let _ = self.edit(Message::OpenProject(id.to_string()));
+        if self.projects.meta.id == id {
+            self.gallery.welcome = None;
+        }
+        Task::none()
+    }
+
+    /// The new-project cell (on the welcome screen at start the stand-in, never saved, makes way
+    /// for it as any project would).
+    pub(super) fn gallery_new(&mut self) {
+        self.gallery.menu = None;
+        let _ = self.edit(Message::NewProject);
+        self.gallery.welcome = None;
+    }
+
+    /// A key on the welcome screen. Every key stops here: nothing else acts behind it.
+    pub(super) fn welcome_key(&mut self, e: &keyboard::Event) -> Task<Message> {
+        let keyboard::Event::KeyPressed { key, modifiers, .. } = e else { return Task::none() };
+        if self.gallery.renaming.is_some() {
+            if key == &Key::Named(Named::Escape) {
+                self.gallery.renaming = None;
+            }
+            return Task::none();
+        }
+        let cells = self.gallery_cells();
+        if let Some(to) = moved(self.gallery.focus, cells.len(), self.gallery.cols.get(), key, modifiers.shift()) {
+            self.gallery.focus = to;
+            self.gallery.menu = None;
+            self.delete_armed = None;
+            return Task::none();
+        }
+        let focused = cells.get(self.gallery.focus).cloned();
+        let latin = key.to_latin(keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified)).map(|c| c.to_ascii_lowercase());
+        match (key, latin, focused) {
+            (Key::Named(Named::Enter | Named::Space), _, Some(Slot::New)) => self.gallery_new(),
+            (Key::Named(Named::Enter | Named::Space), _, Some(Slot::Project(id))) => {
+                if self.delete_armed.as_deref() == Some(id.as_str()) {
+                    let _ = self.edit(Message::DeleteProject(id));
+                    self.after_delete();
+                } else {
+                    return self.gallery_open(&id);
+                }
+            }
+            (Key::Named(Named::Escape), ..) => {
+                if self.gallery.menu.take().is_none() && self.delete_armed.take().is_none() {
+                    return self.gallery_msg(GalleryMsg::Close);
+                }
+            }
+            (_, Some('n'), _) => self.gallery_new(),
+            (Key::Named(Named::Delete | Named::Backspace), _, Some(Slot::Project(id))) => {
+                let _ = self.edit(Message::DeleteProject(id));
+                self.after_delete();
+            }
+            (_, Some('d'), Some(Slot::Project(id))) if modifiers.command() => return self.edit(Message::CopyProject(id)),
+            (_, Some('r'), Some(Slot::Project(id))) => return self.gallery_msg(GalleryMsg::Rename(id)),
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// After a delete key: a second press deleted it (the list shrinks), the first armed it.
+    fn after_delete(&mut self) {
+        if self.delete_armed.is_none() {
+            self.gallery_refresh();
+            let n = self.gallery_cells().len();
+            self.gallery.focus = self.gallery.focus.min(n.saturating_sub(1));
+        }
+    }
+
+    /// A key while the projects dropdown is open (its filter has the typing): up and down move
+    /// the highlight, enter opens it. False: not one of those.
+    pub(super) fn dropdown_key(&mut self, e: &keyboard::Event) -> Option<Task<Message>> {
+        let keyboard::Event::KeyPressed { key, .. } = e else { return None };
+        let n = self.gallery_cells().len();
+        let to = match key {
+            Key::Named(Named::ArrowDown) => (self.gallery.focus + 1).min(n.saturating_sub(1)),
+            Key::Named(Named::ArrowUp) => self.gallery.focus.saturating_sub(1),
+            Key::Named(Named::Enter) => return Some(self.dropdown_enter()),
+            _ => return None,
+        };
+        self.gallery.focus = to;
+        Some(Task::none())
+    }
+
+    pub(super) fn dropdown_enter(&mut self) -> Task<Message> {
+        match self.gallery_cells().get(self.gallery.focus).cloned() {
+            Some(Slot::New) => {
+                self.gallery_new();
+                Task::none()
+            }
+            Some(Slot::Project(id)) => self.gallery_open(&id),
+            None => Task::none(),
+        }
+    }
+
+    /// A tile's face.
+    fn face(&self, l: &Listed) -> Face {
+        let now = project::now();
+        match l {
+            Listed::Project(m) => {
+                let p = self.gallery.preview(&m.id);
+                let missing = p.map_or(0, |p| p.missing);
+                Face {
+                    name: m.name.clone(),
+                    facts: facts(m, p),
+                    when: project::relative_time(m.updated, now),
+                    counts: p.map_or([0; 4], |p| p.counts),
+                    warning: (missing > 0)
+                        .then(|| if missing == 1 { "1 audio file missing".to_string() } else { format!("{missing} audio files missing") }),
+                    damaged: false,
+                    current: m.id == self.projects.meta.id && !self.projects.placeholder,
+                }
+            }
+            Listed::Damaged { reason, updated, .. } => Face {
+                name: "unreadable project".into(),
+                facts: "cannot be opened".into(),
+                when: project::relative_time(*updated, now),
+                counts: [0; 4],
+                warning: Some(reason.clone()),
+                damaged: true,
+                current: false,
+            },
+        }
+    }
+
+    /// The tooltip of a tile: the exact time, the length in time, the size on disk, history.
+    fn tile_tip(&self, l: &Listed) -> String {
+        match l {
+            Listed::Project(m) => {
+                let mut lines = vec![format!("edited {}", exact(m.updated))];
+                if let Some(p) = self.gallery.preview(&m.id) {
+                    let secs = f64::from(p.bars) * f64::from(p.beats_per_bar) * 60.0 / m.bpm.max(1.0);
+                    lines.push(format!("{}:{:02} long", (secs / 60.0) as u64, (secs % 60.0).round() as u64));
+                }
+                if let Some(b) = self.gallery.sizes.get(&m.id) {
+                    lines.push(format!("{} on disk", size_text(*b)));
+                }
+                if m.history_bytes > 0 {
+                    lines.push(format!("history {}", size_text(m.history_bytes)));
+                }
+                if let Some(e) = self.gallery.failed.get(&m.id) {
+                    lines.push(format!("no picture: {e}"));
+                }
+                lines.join("\n")
+            }
+            Listed::Damaged { id, reason, .. } => format!("cannot be opened: {reason}\nfolder {id}"),
+        }
+    }
+
+    /// A tile's menu: open, new from this, rename, delete (each also by the keyboard).
+    fn tile_menu(&self, id: &str, damaged: bool) -> Element<'_, Message> {
+        let g = |m: GalleryMsg| Message::Gallery(m);
+        let current = id == self.projects.meta.id && !self.projects.placeholder;
+        let armed = self.delete_armed.as_deref() == Some(id);
+        let mut items = Vec::new();
+        if !damaged {
+            items.push(menu::item("open  ⏎", g(GalleryMsg::Open(id.to_string())), false));
+            items.push(menu::item("new from this  ⌘d", Message::CopyProject(id.to_string()), false));
+            items.push(menu::item("rename  r", g(GalleryMsg::Rename(id.to_string())), false));
+        }
+        if !current {
+            items.push(menu::item(if armed { "delete: sure?" } else { "delete  ⌫" }, Message::DeleteProject(id.to_string()), armed));
+        }
+        menu::panel(menu::list(items, None, 180.0, 200.0))
+    }
+
+    /// One cell as a grid tile (welcome) or a row (dropdown).
+    fn cell_view(&self, i: usize, c: &Slot, grid: bool) -> Element<'_, Message> {
+        let g = |m: GalleryMsg| Message::Gallery(m);
+        let focused = self.gallery.focus == i;
+        let Slot::Project(id) = c else { return self.new_cell(focused, grid) };
+        let Some(l) = self.gallery.listed.iter().find(|l| l.id() == id) else { return space().into() };
+        let face = self.face(l);
+        let damaged = face.damaged;
+        let thumb_size = if grid { iced::Size::new(tile::TILE_W - 2.0 * 9.0, tile::THUMB_H) } else { tile::ROW_THUMB };
+        let pic = container(canvas(Thumb { preview: self.gallery.preview(id), dim: damaged }).width(thumb_size.width).height(thumb_size.height))
+            .style(|_: &iced::Theme| container::Style {
+                background: Some(iced::Background::Color(theme::GRID_FIELD)),
+                border: iced::Border { color: theme::white(14), width: 1.0, radius: 6.0.into() },
+                ..container::Style::default()
+            })
+            .clip(true);
+        let renaming = self.gallery.renaming.as_ref().filter(|(r, _)| r == id);
+        let words: Element<'_, Message> = match renaming {
+            Some((_, name)) => text_input("name", name)
+                .id(RENAME_ID)
+                .on_input(|s| Message::Gallery(GalleryMsg::RenameInput(s)))
+                .on_submit(Message::Gallery(GalleryMsg::RenameDone))
+                .size(TEXT_SM)
+                .padding([3, 6])
+                .style(theme::field)
+                .into(),
+            None => tile::words(&face, if grid { 30 } else { 34 }),
+        };
+        let more = more_button(Some(g(GalleryMsg::Menu(if self.gallery.menu.as_deref() == Some(id) { None } else { Some(id.clone()) }))));
+        let body: Element<'_, Message> =
+            if grid { column![pic, words].spacing(9).into() } else { row![pic, words].spacing(10).align_y(Alignment::Center).into() };
+        let open = button(body)
+            .padding(if grid { Padding::new(9.0) } else { Padding::new(6.0) })
+            .width(if grid { Length::Fixed(tile::TILE_W) } else { Length::Fill })
+            .style(tile::frame(focused, face.current))
+            .on_press(g(GalleryMsg::Open(id.clone())));
+        let open = mouse_area(open).on_right_press(g(GalleryMsg::Menu(Some(id.clone())))).on_enter(g(GalleryMsg::Focus(i)));
+        let tip = self.tile_tip(l);
+        let open = iced::widget::tooltip(
+            open,
+            container(text(tip).size(CAPTION)).padding([5, 9]).style(theme::popover),
+            if grid { iced::widget::tooltip::Position::Bottom } else { iced::widget::tooltip::Position::Right },
+        )
+        .gap(6)
+        .delay(std::time::Duration::from_millis(600));
+        let menu_open = self.gallery.menu.as_deref() == Some(id.as_str());
+        let more = crate::ui::popover::anchored(
+            more,
+            menu_open.then(|| self.tile_menu(id, damaged)),
+            crate::ui::popover::Align::End,
+            g(GalleryMsg::Menu(None)),
+        );
+        // The "…" in the tile's corner: quiet, there for the pointer; the keyboard and the
+        // right click reach the same menu.
+        let corner = container(more).padding(if grid {
+            Padding { top: 13.0, right: 13.0, ..Padding::ZERO }
+        } else {
+            Padding { top: 6.0, right: 6.0, ..Padding::ZERO }
+        });
+        if !focused && !menu_open {
+            return open.into();
+        }
+        stack![open, container(corner).align_right(Length::Fill).align_top(Length::Shrink)].into()
+    }
+
+    fn new_cell(&self, focused: bool, grid: bool) -> Element<'_, Message> {
+        let g = |m: GalleryMsg| Message::Gallery(m);
+        let plus =
+            container(icon(Icon::Plus, if grid { 18.0 } else { 14.0 }, if focused { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill);
+        let words = column![
+            text("new project").size(TEXT_SM + 1.0).color(theme::TEXT),
+            text(if grid { "n · an empty one, two bars" } else { "an empty one" }).size(CAPTION).color(theme::TEXT_DIM)
+        ]
+        .spacing(3);
+        let body: Element<'_, Message> = if grid {
+            column![container(plus).width(Length::Fill).height(tile::THUMB_H), words, space().height(14)].spacing(9).into()
+        } else {
+            row![container(plus).width(tile::ROW_THUMB.width).height(tile::ROW_THUMB.height), words].spacing(10).align_y(Alignment::Center).into()
+        };
+        let b = button(body)
+            .padding(if grid { 9 } else { 6 })
+            .width(if grid { Length::Fixed(tile::TILE_W) } else { Length::Fill })
+            .style(tile::frame(focused, false))
+            .on_press(g(GalleryMsg::New));
+        mouse_area(b).on_enter(g(GalleryMsg::Focus(0))).into()
+    }
+
+    /// The welcome screen: the wordmark, the tiles, a line of keys.
+    pub(super) fn welcome_view(&self) -> Element<'_, Message> {
+        let g = |m: GalleryMsg| Message::Gallery(m);
+        let cells = self.gallery_cells();
+        let first_run = cells.len() == 1;
+        let w = self.gallery.welcome.unwrap_or(Welcome { all: false, back: false });
+        let wordmark = text("tangents").size(15).color(theme::TEXT_DIM);
+        let total = self.gallery.listed.len();
+        let cols_cell = &self.gallery.cols;
+        let all = w.all;
+        let grid = iced::widget::responsive(move |size| {
+            let cols = (((size.width + GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(1, 5);
+            cols_cell.set(cols);
+            let mut rows = Column::new().spacing(GAP);
+            for (r, chunk) in cells.chunks(cols).enumerate() {
+                let mut line = Row::new().spacing(GAP).align_y(Alignment::Start);
+                for (j, c) in chunk.iter().enumerate() {
+                    line = line.push(self.cell_view(r * cols + j, c, true));
+                }
+                rows = rows.push(line);
+            }
+            let width = cols as f32 * (tile::TILE_W + GAP) - GAP;
+            // Short of the height: a little above the middle, as a page sits.
+            let n_rows = cells.len().div_ceil(cols) as f32;
+            let content = n_rows * (TILE_H + GAP) + 40.0;
+            let top = ((size.height - content) * 0.4).max(4.0);
+            let inner = container(column![heading(first_run, all, total), rows].spacing(16)).width(width);
+            scrollable(container(inner).center_x(Length::Fill).padding(Padding { top, bottom: 24.0, ..Padding::ZERO }))
+                .style(theme::scroller)
+                .height(Length::Fill)
+                .into()
+        });
+        let mut foot = row![].spacing(18).align_y(Alignment::Center);
+        if !w.all && total > RECENT {
+            foot = foot.push(crate::ui::controls::action(format!("all projects… {total}"), Some(g(GalleryMsg::All))));
+        }
+        let keys =
+            if first_run { "enter: start" } else { "arrows: move · enter: open · n: new · r: rename · ⌫: delete · ⌘d: new from this" };
+        foot = foot.push(text(keys).size(CAPTION).color(theme::TEXT_FAINT));
+        if w.back {
+            foot = foot.push(crate::ui::controls::action("back  esc", Some(g(GalleryMsg::Close))));
+        }
+        let page = column![
+            container(wordmark).padding(Padding { top: theme::TITLEBAR_CLEAR + 6.0, left: 28.0, ..Padding::ZERO }),
+            container(grid).center_x(Length::Fill).height(Length::Fill).padding([8, 40]),
+            container(foot).center_x(Length::Fill).padding(Padding { bottom: 22.0, ..Padding::ZERO }),
+        ];
+        stack![Backdrop, page].width(Length::Fill).height(Length::Fill).into()
+    }
+
+    /// The projects in the dropdown: a filter, then the rows (new project first).
+    pub(super) fn dropdown_tiles(&self) -> Element<'_, Message> {
+        let g = |m: GalleryMsg| Message::Gallery(m);
+        let filter = text_input("filter projects", &self.gallery.filter)
+            .id(FILTER_ID)
+            .on_input(|s| Message::Gallery(GalleryMsg::Filter(s)))
+            .on_submit(Message::Gallery(GalleryMsg::Enter))
+            .size(TEXT_SM)
+            .padding([5, 9])
+            .style(theme::field);
+        let cells = self.gallery_cells();
+        let mut list = Column::new().spacing(6);
+        for (i, c) in cells.iter().enumerate() {
+            list = list.push(self.cell_view(i, c, false));
+        }
+        if cells.len() == 1 && !self.gallery.filter.is_empty() {
+            list = list.push(container(text("no project matches").size(CAPTION).color(theme::TEXT_DIM)).padding([4, 8]));
+        }
+        let all = button(text(format!("all projects on the welcome screen  {}", self.gallery.listed.len())).size(CAPTION))
+            .padding([3, 8])
+            .style(theme::pill)
+            .on_press(g(GalleryMsg::All));
+        column![filter, scrollable(list).style(theme::scroller).height(Length::Shrink), all].spacing(8).into()
+    }
+}
+
+#[cfg(test)]
+mod tests;

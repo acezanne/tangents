@@ -10,7 +10,6 @@ use super::lane::LaneParams;
 use super::{Message, Part, Tangents};
 use crate::model::automation::LANE_H;
 use crate::model::drums::{DRUM_SYNTH, map_for};
-use crate::model::project::{self, meta_line};
 use crate::model::scales;
 use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::{Axis, CANVAS_TOOLS, CanvasTool, Editor, Focus, Popup, TOOLS, Tool};
@@ -665,51 +664,13 @@ impl Tangents {
             .size(theme::TEXT_MD)
             .padding([6, 10])
             .style(theme::field);
-        let mut list = Column::new().spacing(2);
-        let now = project::now();
-        let store = self.projects.store.as_ref();
-        let all = store.map(crate::model::project::Store::list).unwrap_or_default();
-        for p in &all {
-            let current = p.id == self.projects.meta.id;
-            let label = column![
-                text(p.name.clone()).size(TEXT_SM).color(if current { theme::ACCENT } else { theme::TEXT }),
-                text(meta_line(p, now)).size(theme::CAPTION).color(theme::TEXT_FAINT)
-            ]
-            .spacing(2);
-            let open =
-                button(label).padding([5, 10]).width(Length::Fill).style(theme::menu_item(current)).on_press(Message::OpenProject(p.id.clone()));
-            let armed = self.delete_armed.as_deref() == Some(p.id.as_str());
-            let del: Element<'_, Message> = if current {
-                space().width(0).into()
-            } else if armed {
-                crate::ui::controls::action("delete?", Some(Message::DeleteProject(p.id.clone())))
-            } else {
-                menu::icon_button(Icon::Trash, 13.0, Some(Message::DeleteProject(p.id.clone())), false)
-            };
-            let copy = iced::widget::tooltip(
-                menu::icon_button(Icon::Duplicate, 13.0, (!self.projects.copying).then(|| Message::CopyProject(p.id.clone())), false),
-                container(text("new project from this one (its history stays here)").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
-                iced::widget::tooltip::Position::Left,
-            );
-            list = list.push(row![open, copy, del].spacing(4).align_y(Alignment::Center));
-        }
-        let body: Element<'_, Message> = if store.is_none() {
-            caption("projects are not saved in this mode")
-        } else if all.is_empty() {
-            caption("no saved projects yet")
-        } else {
-            scrollable(list).style(theme::scroller).height(Length::Shrink).into()
-        };
-        let new = button(row![icon(Icon::Plus, 13.0, theme::TEXT_DIM), text("new project").size(TEXT_SM)].spacing(6).align_y(Alignment::Center))
-            .padding([5, 10])
-            .width(Length::Fill)
-            .style(theme::menu_item(false))
-            .on_press(Message::NewProject);
+        let body: Element<'_, Message> =
+            if self.projects.store.is_none() { caption("projects are not saved in this mode") } else { self.dropdown_tiles() };
         let history = self.history_section();
         menu::panel(
-            container(column![caption("name"), name, space().height(4), caption("projects"), body, new, history].spacing(6).padding(6))
-                .width(300)
-                .max_height(560),
+            container(column![caption("name"), name, space().height(4), caption("projects"), body, history].spacing(6).padding(6))
+                .width(420)
+                .max_height(640),
         )
     }
 

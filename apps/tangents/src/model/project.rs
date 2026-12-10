@@ -313,6 +313,36 @@ pub fn system_root() -> Option<PathBuf> {
     }
 }
 
+/// A project folder as listed: readable, or damaged (with why).
+#[derive(Debug, Clone)]
+pub enum Listed {
+    Project(Box<ProjectFile>),
+    Damaged { id: String, reason: String, updated: i64 },
+}
+
+impl Listed {
+    pub fn id(&self) -> &str {
+        match self {
+            Listed::Project(m) => &m.id,
+            Listed::Damaged { id, .. } => id,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Listed::Project(m) => &m.name,
+            Listed::Damaged { id, .. } => id,
+        }
+    }
+
+    pub fn updated(&self) -> i64 {
+        match self {
+            Listed::Project(m) => m.updated,
+            Listed::Damaged { updated, .. } => *updated,
+        }
+    }
+}
+
 /// The projects folder.
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -378,6 +408,47 @@ impl Store {
             .filter_map(|id| self.read(&id).ok())
             .collect();
         out.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.name.cmp(&b.name)));
+        out
+    }
+
+    /// Every project folder, readable or not, most recently changed first: a folder whose files
+    /// cannot be read is listed as damaged, with why (and its folder's time).
+    pub fn entries(&self) -> Vec<Listed> {
+        let Ok(entries) = std::fs::read_dir(self.root.join("projects")) else { return Vec::new() };
+        let mut out: Vec<Listed> = entries
+            .filter_map(Result::ok)
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+            .filter(|id| !id.starts_with('.'))
+            // A folder with neither file is not a project yet (a new one's history, say).
+            .filter(|id| self.dir(id).join(META_FILE).is_file() || self.session_path(id).is_file())
+            .map(|id| {
+                let read = self.read(&id).and_then(|m| if self.session_path(&id).is_file() { Ok(m) } else { Err("its session is missing".into()) });
+                match read {
+                    Ok(m) => Listed::Project(Box::new(m)),
+                    Err(_) => {
+                        let updated = std::fs::metadata(self.dir(&id))
+                            .and_then(|m| m.modified())
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+                        let reason = if !self.dir(&id).join(META_FILE).is_file() {
+                            "its tangents file is missing".to_string()
+                        } else if !self.session_path(&id).is_file() {
+                            "its session is missing".to_string()
+                        } else {
+                            "its tangents file is damaged".to_string()
+                        };
+                        Listed::Damaged { id, reason, updated }
+                    }
+                }
+            })
+            .collect();
+        // The damaged ones last: nothing to open there.
+        out.sort_by(|a, b| {
+            let damaged = |l: &Listed| matches!(l, Listed::Damaged { .. });
+            damaged(a).cmp(&damaged(b)).then_with(|| b.updated().cmp(&a.updated())).then_with(|| a.name().cmp(b.name()))
+        });
         out
     }
 
@@ -522,15 +593,9 @@ pub fn relative_time(ts: i64, now: i64) -> String {
     }
 }
 
-/// The list's second line: "5 min ago · 4 bars · 128 bpm".
-pub fn meta_line(m: &ProjectFile, now: i64) -> String {
-    let bpm = if m.bpm.fract().abs() < 1e-6 { format!("{:.0}", m.bpm) } else { format!("{:.1}", m.bpm) };
-    format!("{} · {} {} · {bpm} bpm", relative_time(m.updated, now), m.bars, if m.bars == 1 { "bar" } else { "bars" })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{ProjectFile, Store, meta_line, relative_time};
+    use super::{ProjectFile, Store, relative_time};
 
     /// A store in a temp folder (gone when the folder returned is dropped).
     fn temp_store() -> (Store, crate::tempdir::TempDir) {
@@ -609,8 +674,6 @@ mod tests {
         assert_eq!(relative_time(now - 300, now), "5 min ago");
         assert_eq!(relative_time(now - 90_000, now), "yesterday");
         assert!(relative_time(now - 40 * 86_400, now).split(' ').count() >= 2);
-        let m = ProjectFile { bars: 4, bpm: 128.0, updated: now, ..ProjectFile::new("x".into(), now) };
-        assert_eq!(meta_line(&m, now), "just now · 4 bars · 128 bpm");
     }
 
     #[test]

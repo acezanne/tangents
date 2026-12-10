@@ -280,6 +280,15 @@ impl Tangents {
         }
         if p == Popup::Projects {
             self.name_text = self.projects.meta.name.clone();
+            if self.view.popup == Some(Popup::Projects) {
+                self.gallery.filter.clear();
+                self.gallery.menu = None;
+                self.gallery_refresh();
+                // The open project highlighted (the newest when it is first).
+                let id = self.projects.meta.id.clone();
+                self.gallery.focus = self.gallery_cells().iter().position(|c| *c == super::gallery::Slot::Project(id.clone())).unwrap_or(0);
+                return super::keys::focus_in(super::keys::MAIN_ROOT, super::gallery::FILTER_ID);
+            }
         }
         if matches!(self.view.popup, Some(Popup::Mode | Popup::TuneMode))
             || (self.view.popup == Some(Popup::LaneParam) && matches!(self.lane_params, super::lane::LaneParams::Hosted(..)))
@@ -508,7 +517,7 @@ impl Tangents {
     }
 
     /// Makes `studio` the open project (the player, window and tools stay).
-    fn install(&mut self, mut studio: Studio, projects: Projects) {
+    pub(super) fn install(&mut self, mut studio: Studio, projects: Projects) {
         studio.share_note_mutes(self.studio.note_mutes());
         studio.share_swing(self.studio.swing_arc());
         studio.share_live_targets(self.studio.live_targets());
@@ -664,7 +673,9 @@ impl Tangents {
                     return Task::none();
                 }
                 self.name_text = self.projects.meta.name.clone();
+                self.gallery.welcome = None;
                 self.view.popup = Some(crate::state::Popup::Projects);
+                self.gallery_refresh();
                 super::keys::select_all_in(super::keys::MAIN_ROOT, super::view::NAME_ID)
             }
             Err(e) => {
@@ -685,6 +696,7 @@ impl Tangents {
         }
         let r = self.projects.store.as_ref().map_or(Ok(()), |s| s.delete(&id));
         self.report(r);
+        self.gallery_refresh();
     }
 }
 

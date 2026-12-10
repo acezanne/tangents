@@ -14,6 +14,7 @@ pub mod matrix;
 pub mod mix;
 pub mod notes;
 pub mod playing;
+pub mod preview;
 pub mod project;
 pub mod render;
 pub mod scales;

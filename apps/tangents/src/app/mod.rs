@@ -27,6 +27,7 @@ mod duplicate;
 mod edit;
 pub mod export;
 pub mod extract;
+pub mod gallery;
 pub mod history;
 pub mod keys;
 pub mod kits;
@@ -285,6 +286,8 @@ pub enum Message {
     Controls(controllers::ControlsMsg),
     /// The performance panel.
     Perf(perf::PerfMsg),
+    /// The projects as tiles: the dropdown and the welcome screen.
+    Gallery(gallery::GalleryMsg),
     /// The dialog of a dropped MIDI file (see `midi_drop`).
     MidiFile(midi_drop::MidiDropMsg),
     /// The phone link (see `phone`).
@@ -406,6 +409,7 @@ pub struct Tangents {
     pub(crate) ctl: controllers::CtlState,
     /// The performance panel's pointer state (see `perf`).
     pub(crate) perf: perf::PerfUi,
+    pub(crate) gallery: gallery::Gallery,
     /// The windows, and the matrix window's own state (see `matrix_window`).
     pub(crate) mx: matrix_window::MatrixUi,
     /// Drum variance: the player's table and what feeds it (see `variance`).
@@ -483,7 +487,10 @@ pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
     let store = std::cell::Cell::new(Some(store));
     let boot = move || {
         let shot = plan.clone().map(Shot::new);
-        let mut app = Tangents::boot(store.take().flatten());
+        // A plain launch with somewhere to keep projects starts on the welcome screen.
+        let store = store.take().flatten();
+        let welcome = shot.is_none() && store.is_some();
+        let mut app = if welcome { Tangents::boot_welcome(store) } else { Tangents::boot(store) };
         app.shot = shot;
         let mut task = Task::none();
         if let Some(plan) = app.shot.as_ref().map(|s| s.plan.clone()) {
@@ -531,6 +538,23 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "add-roll" => Message::AddRollTrack,
         "escape" => Message::Dismiss,
         "play" => Message::TogglePlay,
+        // The welcome screen as at start (the open project saved and left), and fake projects.
+        "welcome" => {
+            let _ = app.update(Message::Gallery(gallery::GalleryMsg::Close));
+            app.welcome_as_at_start();
+            return true;
+        }
+        // The projects' filter typed (in the app, the field has the keys when it opens).
+        f if f.starts_with("filter:") => Message::Gallery(gallery::GalleryMsg::Filter(f["filter:".len()..].into())),
+        "welcome-back" => {
+            app.show_welcome(true);
+            return true;
+        }
+        "fixtures" => {
+            let r = gallery::fixtures::make(app);
+            app.report(r);
+            return true;
+        }
         // An audio track with its recording helper open.
         "rec" => {
             let _ = app.update(Message::AddAudio);
@@ -589,6 +613,17 @@ pub fn main_window() -> window::Settings {
 
 impl Tangents {
     /// The app on the last project of `store` (or a new one).
+    /// The app at start on the welcome screen: a stand-in project (not saved) behind it.
+    pub fn boot_welcome(store: Option<Store>) -> Tangents {
+        let (studio, projects, note) = Projects::placeholder(store);
+        let mut app = Tangents::with(studio, projects);
+        if let Some(n) = note {
+            app.status = Some((n, Instant::now()));
+        }
+        app.show_welcome(false);
+        app
+    }
+
     pub fn boot(store: Option<Store>) -> Tangents {
         let (studio, projects, note) = Projects::boot(store);
         let mut app = Tangents::with(studio, projects);
@@ -732,6 +767,7 @@ impl Tangents {
             matrix: matrix::MatrixState::default(),
             ctl,
             perf: perf::PerfUi::default(),
+            gallery: gallery::Gallery::default(),
             mx: matrix_window::MatrixUi::new(matrix_place),
             variance,
             editors_h: std::cell::Cell::new(0.0),
@@ -803,6 +839,15 @@ impl Tangents {
                 if matches!(event, iced::keyboard::Event::KeyReleased { .. }) {
                     let _ = self.computer_key(&event);
                     return Task::none();
+                }
+                // The welcome screen takes every key; the projects dropdown its arrows and enter.
+                if self.gallery.welcome.is_some() {
+                    return self.welcome_key(&event);
+                }
+                if self.view.popup == Some(crate::state::Popup::Projects)
+                    && let Some(t) = self.dropdown_key(&event)
+                {
+                    return t;
                 }
                 // The MIDI import dialog takes no shortcuts but escape (a chooser closes, else
                 // it cancels).
@@ -884,6 +929,7 @@ impl Tangents {
             Message::Matrix(m) => return self.matrix_msg(m),
             Message::Controls(m) => self.controls_msg(m),
             Message::Perf(m) => self.perf_msg(m),
+            Message::Gallery(m) => return self.gallery_msg(m),
             Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
             Message::ToStart => self.jump_to_start(),
             Message::ToggleSpectrum => self.toggle_spectrum(),
@@ -1174,6 +1220,7 @@ impl Tangents {
 
     fn tick(&mut self, now: Instant) -> Task<Message> {
         self.last_tick = Some(now);
+        self.gallery_poll();
         self.poll_editor();
         if self.studio.stretching() {
             self.stretch_tick();

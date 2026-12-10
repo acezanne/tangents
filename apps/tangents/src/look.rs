@@ -17,7 +17,10 @@
 //! - `msg=<name>`: a few app actions (`perf`, `perf-pad`, `perf-slider`, `phone`, `settings`,
 //!   `projects`, `history` (the trim popup; open `projects` first), `matrix`, `add`, `export`,
 //!   `add-roll`, `rec` (an audio track with its recording helper), `space`, `space-pick`, `dub`,
-//!   `dub-mode`, `play`, `escape`);
+//!   `dub-mode`, `play`, `escape`, `fixtures` (fake projects of different character in the data
+//!   folder), `welcome` (the welcome screen as at start), `welcome-back`, `filter:<text>` (the
+//!   projects dropdown's filter));
+//! - `wait=<ms>`: time passing (a tooltip's delay), then frames;
 //! - `shot=<file.png>`: a picture now (the last one is `<out.png>`).
 //!
 //! Every step is followed by frames until the app settles (each one with a redraw and a tick).
@@ -87,6 +90,8 @@ fn look(args: &[String]) -> Result<(), String> {
     let store = crate::model::project::Store::new(root);
     let mut app = Tangents::boot(Some(store));
     crate::app::stage_scene(&mut app, script.scene);
+    // The scene's project is a stand-in: never saved (only `msg=fixtures` makes projects).
+    app.projects.placeholder = true;
     let mut look = Look::new(app)?;
     look.settle(&[]);
     for step in &script.steps {
@@ -255,6 +260,12 @@ impl Look {
                 self.settle(&[]);
             }
             "shot" => self.shot(Path::new(v))?,
+            // Time passing (a tooltip's delay, say), then frames.
+            "wait" => {
+                let ms: u64 = v.parse().map_err(|_| format!("wait=<ms>, not `{v}`"))?;
+                std::thread::sleep(std::time::Duration::from_millis(ms.min(5000)));
+                self.settle(&[]);
+            }
             _ => return Err(format!("no step `{step}`")),
         }
         Ok(())

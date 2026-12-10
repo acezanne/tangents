@@ -123,6 +123,10 @@ impl Tangents {
             AudioMsg::Hover(on) => self.drop_hover = on,
             AudioMsg::Dropped(path) => {
                 self.drop_hover = false;
+                // Dropped on the welcome screen: into a new project.
+                if self.gallery.welcome.is_some() {
+                    self.gallery_new();
+                }
                 // A MIDI file becomes notes (see `midi_drop`).
                 if self.kits.editor.is_none() && self.midi_dropped(&path) {
                     return Task::none();

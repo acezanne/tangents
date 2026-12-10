@@ -24,12 +24,30 @@ pub struct Projects {
     pub copying: bool,
     /// Its editing history on disk (see `history`; none without a store).
     pub history: Option<crate::history::History>,
+    /// The project behind the welcome screen at start: nothing chosen yet, so it is never
+    /// saved (and has no history) until "new project" makes it real.
+    pub placeholder: bool,
 }
 
 impl Projects {
     pub fn new(store: Option<Store>, meta: ProjectFile, rev: u64) -> Projects {
         let history = store.as_ref().map(|s| crate::history::History::open(&s.dir(&meta.id)));
-        Projects { store, meta, saved_rev: rev, changed_at: None, meta_dirty: false, copying: false, history }
+        Projects { store, meta, saved_rev: rev, changed_at: None, meta_dirty: false, copying: false, history, placeholder: false }
+    }
+
+    /// The welcome screen's stand-in: a new project that is not saved (see `placeholder`).
+    pub fn placeholder(store: Option<Store>) -> (Studio, Projects, Option<String>) {
+        let mut note = None;
+        let studio = Studio::new().unwrap_or_else(|e| {
+            note = Some(e);
+            Studio::empty()
+        });
+        let meta = ProjectFile::new(project::new_id(), project::now());
+        let rev = studio.engine.revision;
+        let mut p = Projects::new(store, meta, rev);
+        p.history = None;
+        p.placeholder = true;
+        (studio, p, note)
     }
 
     /// Opens the last project of `store`, or makes a new one. Falls back to a new project when
@@ -274,7 +292,7 @@ impl Projects {
     }
 
     pub fn pending(&self) -> bool {
-        self.store.is_some() && (self.changed_at.is_some() || self.meta_dirty)
+        !self.placeholder && self.store.is_some() && (self.changed_at.is_some() || self.meta_dirty)
     }
 
     /// Saves when the last change has settled (or at once with `force`).
@@ -291,7 +309,7 @@ impl Projects {
 
     /// Writes session and tangents file now.
     pub fn save(&mut self, studio: &mut Studio) -> Res<()> {
-        let Some(store) = self.store.clone() else { return Ok(()) };
+        let Some(store) = self.store.clone().filter(|_| !self.placeholder) else { return Ok(()) };
         studio.save(&store.session_path(&self.meta.id))?;
         let m = &mut self.meta;
         m.updated = project::now();
@@ -307,6 +325,12 @@ impl Projects {
             m.history_bytes = h.read(|t| t.bytes);
         }
         store.write(m)?;
+        // The tile's picture (a failure to write it costs only the picture: it is made again
+        // from the files when listed).
+        let preview = crate::model::preview::build(studio.engine.session(), m, Some(&store.dir(&m.id)));
+        if let Err(e) = crate::model::preview::write(&store, &m.id, &preview) {
+            crate::applog::line(&format!("preview: {e}"));
+        }
         // Where the saved session keeps its audio, for history steps that name it otherwise.
         if let Some(h) = &self.history {
             for (key, path) in crate::history::saved_audio(&store.session_path(&self.meta.id)) {
