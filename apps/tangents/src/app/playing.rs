@@ -38,6 +38,12 @@ impl Tangents {
         !self.studio.muted(t) && !self.studio.stopped(t) && !self.studio.armed(t) && (!any_solo || self.studio.soloed(t))
     }
 
+    /// Per instrument: heard now (see [`Self::heard_track`]); a silent one's shapes do not light
+    /// under the playhead.
+    pub(super) fn heard_instruments(&self) -> Vec<bool> {
+        self.studio.instruments().iter().map(|i| self.heard_track(i.track)).collect()
+    }
+
     fn swing_of(&self, t: TrackId) -> f64 {
         f64::from(self.studio.swing_arc().amount_for(t))
     }
@@ -267,5 +273,23 @@ mod tests {
         let t = a.studio.synth;
         a.studio.action("m", |s, k| s.set_mute(k, t, true)).unwrap();
         assert!(lit(&a, at).is_empty(), "muted: none");
+    }
+
+    #[test]
+    fn only_heard_instruments_light_their_shapes_under_the_playhead() {
+        let mut a = app();
+        let _ = a.update(Message::AddInstrument);
+        let (one, two) = (a.studio.instruments()[0].track, a.studio.instruments()[1].track);
+        assert_eq!(a.heard_instruments(), vec![true, true], "audible");
+        a.studio.action("m", |s, k| s.set_mute(k, one, true)).unwrap();
+        assert_eq!(a.heard_instruments(), vec![false, true], "muted");
+        a.studio.action("m", |s, k| s.set_mute(k, one, false)).unwrap();
+        a.studio.action("s", |s, k| s.set_solo(k, two, true)).unwrap();
+        assert_eq!(a.heard_instruments(), vec![false, true], "soloed away");
+        a.studio.action("s", |s, k| s.set_solo(k, two, false)).unwrap();
+        // Only the drums soloed: neither instrument is heard.
+        let d = a.studio.drums;
+        a.studio.action("s", |s, k| s.set_solo(k, d, true)).unwrap();
+        assert_eq!(a.heard_instruments(), vec![false, false], "soloed away by the drums");
     }
 }

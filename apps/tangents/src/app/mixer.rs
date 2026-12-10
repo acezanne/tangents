@@ -28,6 +28,9 @@ pub enum Target {
 #[derive(Clone, Debug)]
 pub enum MixMsg {
     Tab(Channel),
+    /// The next channel's inspector (false: the one before), in the tabs' order, round
+    /// (ctrl tab, shift ctrl tab).
+    CycleTab(bool),
     Volume(Channel, KnobInput),
     /// The strip's small pan.
     Pan(Channel, KnobInput),
@@ -205,6 +208,19 @@ impl Tangents {
     pub(super) fn mix(&mut self, m: MixMsg) {
         match m {
             MixMsg::Tab(ch) => self.set_tab(ch),
+            MixMsg::CycleTab(forward) => {
+                let order = self.tab_order();
+                // An aux (reached from main's inspector) sits where main does.
+                let now = match self.tab() {
+                    Channel::Aux(_) => Channel::Main,
+                    c => c,
+                };
+                let n = order.len();
+                if let Some(i) = order.iter().position(|c| *c == now).filter(|_| n > 0) {
+                    let next = if forward { (i + 1) % n } else { (i + n - 1) % n };
+                    self.set_tab(order[next]);
+                }
+            }
             MixMsg::Volume(ch, input) => self.volume_input(ch, input),
             MixMsg::Pan(ch, input) => self.pan_input(ch, input),
             MixMsg::PanSet(ch, v) => {
@@ -757,6 +773,36 @@ mod tests {
     use crate::app::roll::tests_support::app;
     use crate::model::mix::Channel;
     use crate::ui::knob::KnobInput;
+
+    #[test]
+    fn ctrl_tab_steps_through_the_inspectors_in_the_tabs_order_round() {
+        let mut a = app();
+        let _ = a.update(Message::AddAudio);
+        let _ = a.update(Message::AddRollTrack);
+        let order = a.tab_order();
+        assert_eq!(order.first(), Some(&Channel::Inst(0)));
+        assert_eq!(order.last(), Some(&Channel::Main));
+        assert!(order.iter().any(|c| matches!(c, Channel::Audio(_))) && order.iter().any(|c| matches!(c, Channel::Roll(_))));
+        assert!(order.iter().any(|c| matches!(c, Channel::Drums | Channel::DrumTrack(_))));
+        let _ = a.update(Message::Mix(MixMsg::Tab(order[0])));
+        // Forward through every channel and round to the first.
+        for want in order.iter().skip(1).chain(std::iter::once(&order[0])) {
+            let _ = a.update(Message::Mix(MixMsg::CycleTab(true)));
+            assert_eq!(a.tab(), *want);
+        }
+        // Back from the first: main, then the one before it.
+        let _ = a.update(Message::Mix(MixMsg::CycleTab(false)));
+        assert_eq!(a.tab(), Channel::Main);
+        let _ = a.update(Message::Mix(MixMsg::CycleTab(false)));
+        assert_eq!(a.tab(), order[order.len() - 2]);
+        // An aux sits where main does: on to the first, back to the one before main.
+        let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Aux(0))));
+        let _ = a.update(Message::Mix(MixMsg::CycleTab(true)));
+        assert_eq!(a.tab(), order[0]);
+        let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Aux(1))));
+        let _ = a.update(Message::Mix(MixMsg::CycleTab(false)));
+        assert_eq!(a.tab(), order[order.len() - 2]);
+    }
 
     fn drag(a: &mut crate::app::Tangents, m: impl Fn(KnobInput) -> MixMsg, dys: &[f32]) {
         let _ = a.update(Message::Mix(m(KnobInput::Begin)));

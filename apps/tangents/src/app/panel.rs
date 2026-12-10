@@ -39,7 +39,7 @@ use crate::ui::popover::{Align, anchored};
 use crate::ui::synth_pane::{WAVES, readout};
 use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::xy::{self, Xy};
-use iced::widget::{Column, Row, button, column, container, row, scrollable, slider, space, text};
+use iced::widget::{Column, Row, button, column, container, row, scrollable, slider, space, stack, text};
 use iced::{Alignment, Color, Element, Length, Padding};
 use soundcraft_dsp::plugins::dub::{DUB_INFO, MODES};
 use soundcraft_dsp::plugins::duck::DUCK_INFO;
@@ -53,16 +53,19 @@ const STRIP_W: f32 = 34.0;
 const STRIP_MIN_W: f32 = 16.0;
 const STRIP_FADER_H: f32 = 120.0;
 const WIRE_ROW_H: f32 = 13.0;
-const PLAY_ROW_H: f32 = 26.0;
-/// The play/stop glyph's size (no circle round it).
-const PLAY_GLYPH: f32 = 19.0;
+const PLAY_ROW_H: f32 = 22.0;
+/// The play/stop glyph's size (no circle round it): the triangle this tall, the square
+/// `icons::STOP_SIDE` of it.
+const PLAY_GLYPH: f32 = 15.0;
 /// The pan wire's distance under the solo wire: the pan sits midway between solo and the
 /// fader's top, the rows' rhythm even.
 const PAN_GAP: f32 = 11.0;
 /// The tabs under the mixer: a dot per channel; the inspected one's line drops from it.
 const TAB_DOT: f32 = 9.0;
 const TAB_ROW_H: f32 = 16.0;
-const TAB_DROP: f32 = 7.0;
+const TAB_DROP: f32 = 11.0;
+/// The inspected channel's lines (its dot's drop, the line across): its colour this strong.
+const TAB_LINE: f32 = 0.85;
 /// The inspector's right margin (its scrollbar's room).
 /// How far an option row's words sit inside its button (its horizontal padding).
 const ROW_INSET: f32 = 6.0;
@@ -310,12 +313,27 @@ impl Tangents {
     /// The tabs under the mixer's panel: a dot per strip, under its strip; from the inspected
     /// one a short line drops to a line across, both in its colour, and the inspector hangs from
     /// that. A dot is the tab's button; the tooltip names the channel.
-    fn tabs(&self) -> Element<'_, Message> {
-        let n = self.studio.instruments().len();
-        let quiet = self.quiet();
+    /// The channels in the tabs' order, left to right: the instruments, the audio tracks, the
+    /// piano roll tracks, the drums, main (ctrl tab steps through them).
+    pub(super) fn tab_order(&self) -> Vec<Channel> {
+        let mut order: Vec<Channel> = (0..self.studio.instruments().len()).map(Channel::Inst).collect();
+        order.extend(self.tab_others());
+        order.push(Channel::Main);
+        order
+    }
+
+    /// The tracks after the instruments' strips (and the separator).
+    fn tab_others(&self) -> Vec<Channel> {
         let mut others = self.studio.audio_channels();
         others.extend(self.studio.roll_channels());
         others.extend(self.studio.drum_channels());
+        others
+    }
+
+    fn tabs(&self) -> Element<'_, Message> {
+        let n = self.studio.instruments().len();
+        let quiet = self.quiet();
+        let others = self.tab_others();
         let w = strip_width(n + others.len() + 1, self.view.pane_w);
         let sel = self.tab();
         let cell = |ch: Channel, quiet: bool, width: f32, at: f32| -> Element<'_, Message> {
@@ -329,12 +347,15 @@ impl Tangents {
                 .on_press(mix(MixMsg::Tab(ch)));
             let tip = container(text(self.channel_name(ch)).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             let dot = iced::widget::tooltip(dot, tip, iced::widget::tooltip::Position::Bottom).gap(4);
-            let drop: Element<'_, Message> = if on {
-                row![space().width(at - 0.5), container(space()).width(1).height(TAB_DROP).style(theme::hairline(color))].into()
-            } else {
-                space().height(TAB_DROP).into()
-            };
-            column![dot, drop].width(width).into()
+            let cell = column![dot, space().height(TAB_DROP)].width(width);
+            if !on {
+                return cell.into();
+            }
+            // The drop starts under the dot's centre (the dot drawn over it) and runs on to the
+            // line across, with no gap at either end.
+            let drop = container(space()).width(1).height(TAB_ROW_H / 2.0 + TAB_DROP).style(theme::hairline(theme::fade(color, TAB_LINE)));
+            let under = column![space().height(TAB_ROW_H / 2.0), row![space().width(at - 0.5), drop]];
+            stack![under, cell].width(width).into()
         };
         let mut r = Row::new().spacing(0);
         for i in 0..n {
@@ -355,7 +376,7 @@ impl Tangents {
     fn tab_line(&self) -> Element<'_, Message> {
         let sel = self.tab();
         let color = if matches!(sel, Channel::Aux(_)) { theme::MAIN } else { self.channel_color(sel) };
-        container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::fade(color, 0.85))).into()
+        container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::fade(color, TAB_LINE))).into()
     }
 
     fn any_solo(&self) -> bool {
@@ -594,10 +615,12 @@ impl Tangents {
             _ => format!("{}  ·  pan {}", db_text(self.studio.volume(ch)), pan_text(self.studio.pan(ch))),
         };
         let readouts = text(readouts).size(theme::CAPTION).color(theme::TEXT_FAINT);
-        let mut name = row![text(self.channel_name(ch)).size(15).font(theme::WORDMARK)].spacing(8).align_y(Alignment::Center);
+        // The colour's swatch (its chooser) before the name.
+        let mut name = row![].spacing(8).align_y(Alignment::Center);
         if let Some(t) = self.studio.channel_track(ch).filter(|_| !matches!(ch, Channel::Aux(_))) {
             name = name.push(self.colour_trigger(t, color));
         }
+        name = name.push(text(self.channel_name(ch)).size(15).font(theme::WORDMARK));
         // Parameters of this track the matrix drives: a small mark, what they are under it.
         let driven = self.studio.channel_track(ch).map(|t| self.matrix_driven(t.0)).unwrap_or_default();
         if !driven.is_empty() {
@@ -656,7 +679,7 @@ impl Tangents {
             _ => self.studio.muted(self.studio.drums),
         };
         let pad = self.pickable(xy::view(
-            Xy { x, y, color, readout: (format!("1 {}", send_text(send_db(x))), format!("2 {}", send_text(send_db(y)))), dim: quiet },
+            Xy { x, y, color, readout: (format!("1 {}", send_text(send_db(x))), format!("2 {}", send_text(send_db(y)))), dim: quiet, lift: true },
             move |i| mix(MixMsg::Sends(ch, i)),
         ));
         iced::widget::tooltip(
@@ -1457,7 +1480,7 @@ mod tests {
     #[test]
     fn the_mixer_is_no_taller_than_before_the_play_stop_row() {
         // Mute and solo (2 × 13), the pan under its gap (11 + 12), the fader (120), 4, the
-        // play/stop glyph (26): 199, about as before. The tab's dot is under the strips now.
+        // play/stop glyph (22): 195, about as before. The tab's dot is under the strips now.
         assert!(strip_height() <= 200.0, "{}", strip_height());
     }
 }

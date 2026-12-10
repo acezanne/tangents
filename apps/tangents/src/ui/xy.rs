@@ -28,7 +28,11 @@ pub enum XyInput {
     /// Pressed: at this point of the field (0..1 each way), or on the puck (`None`).
     Begin(Option<(f32, f32)>),
     /// Moved by this much of the field (down positive) while held; shift held: `fine`.
-    Drag { dx: f32, dy: f32, fine: bool },
+    Drag {
+        dx: f32,
+        dy: f32,
+        fine: bool,
+    },
     End,
     Reset,
     /// A right click (it does not move the puck): the pad's automation menu.
@@ -43,6 +47,8 @@ pub struct Xy {
     /// What the two axes read while hovered or held ("1 off", "2 -12 db"): across, up.
     pub readout: (String, String),
     pub dim: bool,
+    /// On the mixer's lighter ground (the panel's sends), not the plain dark one.
+    pub lift: bool,
 }
 
 #[derive(Default)]
@@ -143,6 +149,10 @@ impl canvas::Program<XyInput> for Xy {
         let fl = field();
         // The outline and graticule.
         let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(WIDTH - 1.0, HEIGHT - 1.0), 4.0.into());
+        // The sends' pad wears the mixer's lighter ground (it sends to the mixer's auxes).
+        if self.lift {
+            f.fill(&outline, theme::MIXER_LIFT);
+        }
         f.fill(&outline, white(if hot { 8 } else { 4 }));
         f.stroke(&outline, line(1.0, white(if hot { 60 } else { 38 })));
         let (cx, cy) = ((fl.x + fl.width / 2.0).round() + 0.5, (fl.y + fl.height / 2.0).round() + 0.5);

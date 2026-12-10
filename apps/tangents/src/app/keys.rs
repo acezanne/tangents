@@ -7,6 +7,9 @@
 //! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt) · shift
 //! 1…9 the chord field's basic chord of degree 1…9, shift ` the field off.
 //!
+//! ctrl tab the next channel's inspector, shift ctrl tab the one before (round, in the mixer's
+//! order).
+//!
 //! The canvas: tab piano roll / canvas · b brush · l line · c curve · w wave (again: its next
 //! kind, shift w the one before) (b, l, c, w open the canvas;
 //! d and v pick brush and select there) · s snap on/off · return finish a curve · escape cancel
@@ -33,6 +36,20 @@ pub struct Nudge {
     pub semitones: i32,
 }
 
+/// Tab: piano roll / canvas. Ctrl tab (never cmd tab: the system's): the next channel's
+/// inspector, shift the one before; text fields let it through and it acts there too.
+fn tab_key(m: keyboard::Modifiers, repeat: bool) -> Option<Message> {
+    if m.alt() {
+        None
+    } else if m.control() && !m.logo() {
+        Some(Message::Mix(super::mixer::MixMsg::CycleTab(!m.shift())))
+    } else if !m.command() && !m.control() && !repeat {
+        Some(Message::ToggleEditor)
+    } else {
+        None
+    }
+}
+
 pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, physical_key, modifiers, repeat, .. } = event else { return None };
     let (cmd, shift) = (modifiers.command(), modifiers.shift());
@@ -46,7 +63,7 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
     }
     match key.as_ref() {
         Key::Named(Named::Escape) => Some(Message::Escape),
-        Key::Named(Named::Tab) if !cmd && !modifiers.control() && !modifiers.alt() && !*repeat => Some(Message::ToggleEditor),
+        Key::Named(Named::Tab) => tab_key(*modifiers, *repeat),
         Key::Named(Named::Enter) if !*repeat => Some(Message::Enter),
         Key::Named(Named::Delete | Named::Backspace) => Some(Message::DeleteSelection),
         Key::Named(Named::ArrowLeft) if !cmd => nudge(-1, 0),
@@ -196,6 +213,19 @@ mod tests {
         assert_eq!(n(Modifiers::SHIFT), Nudge { steps: 0, beats: 0, semitones: 12 });
         let left = named(key::Named::ArrowLeft, Code::ArrowLeft, Modifiers::SHIFT);
         assert!(matches!(left, Some(Message::Nudge(Nudge { steps: 0, beats: -1, semitones: 0 }))));
+    }
+
+    #[test]
+    fn ctrl_tab_steps_through_the_inspectors() {
+        use crate::app::mixer::MixMsg;
+        use key::Code;
+        assert!(matches!(named(key::Named::Tab, Code::Tab, Modifiers::CTRL), Some(Message::Mix(MixMsg::CycleTab(true)))));
+        assert!(matches!(named(key::Named::Tab, Code::Tab, Modifiers::CTRL | Modifiers::SHIFT), Some(Message::Mix(MixMsg::CycleTab(false)))));
+        // Cmd tab is the system's (on macOS cmd is the logo key).
+        if cfg!(target_os = "macos") {
+            assert!(named(key::Named::Tab, Code::Tab, Modifiers::LOGO).is_none());
+        }
+        assert!(!super::passes_text_fields(&Message::Mix(MixMsg::CycleTab(true))), "it acts in a text field too");
     }
 
     #[test]

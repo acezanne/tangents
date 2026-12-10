@@ -389,6 +389,7 @@ impl Tangents {
             generated: self.generated_marks(),
             curves: self.studio.instruments().iter().map(|i| super::pattern::follows_shapes(&self.projects.meta.tracks, i.track)).collect(),
             muted,
+            heard: self.heard_instruments(),
             colors: self.inst_colors(),
             active: self.studio.active,
             tool: self.view.canvas_tool,

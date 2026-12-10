@@ -132,6 +132,9 @@ pub struct Canvas<'a> {
     pub curves: Vec<bool>,
     /// Per instrument: muted (its shapes drawn faded).
     pub muted: Vec<bool>,
+    /// Per instrument: heard now (`Tangents::heard_track`): only those shapes light under the
+    /// playhead.
+    pub heard: Vec<bool>,
     /// Per instrument: its colour.
     pub colors: Vec<Color>,
     pub active: usize,
@@ -558,7 +561,7 @@ impl Canvas<'_> {
     fn draw_head_glow(&self, f: &mut Frame) {
         let t = self.head.ticks as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let x = self.view.x_of(t);
-        for s in self.shapes {
+        for s in self.shapes.iter().filter(|s| self.heard.get(s.inst).copied().unwrap_or(false)) {
             let Some(d) = degree_on(s, t) else { continue };
             let c = self.color(s.inst);
             let a = self.alpha_of(s.inst);

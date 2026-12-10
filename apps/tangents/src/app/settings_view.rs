@@ -153,10 +153,11 @@ impl Tangents {
             .width(13)
             .height(13)
             .style(move |_, status| {
+                // Always the track's own colour; a ring when it is about to be pressed.
                 let hot = open || matches!(status, button::Status::Hovered | button::Status::Pressed);
                 button::Style {
-                    background: Some(Background::Color(theme::fade(color, if hot { 0.9 } else { 0.55 }))),
-                    border: Border { color: if hot { theme::TEXT } else { theme::fade(theme::TEXT, 0.35) }, width: 1.0, radius: 3.5.into() },
+                    background: Some(Background::Color(color)),
+                    border: Border { color: if hot { theme::TEXT } else { Color::TRANSPARENT }, width: 1.0, radius: 3.5.into() },
                     ..button::Style::default()
                 }
             })
@@ -167,7 +168,7 @@ impl Tangents {
             iced::widget::tooltip::Position::Bottom,
         )
         .gap(4);
-        anchored(b, open.then(|| self.colour_menu(t, color)), Align::End, Message::Dismiss).into()
+        anchored(b, open.then(|| self.colour_menu(t, color)), Align::Start, Message::Dismiss).into()
     }
 
     /// The colour picker, top to bottom, its groups a little apart: the signature row, the
