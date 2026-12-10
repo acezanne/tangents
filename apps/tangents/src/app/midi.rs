@@ -154,7 +154,7 @@ impl Tangents {
     /// Reads the system's output ports (never in tests: they keep to their own sink).
     pub(super) fn scan_midi_ports(&mut self) {
         self.midi.scanned = Some(Instant::now());
-        if cfg!(test) || self.midi.test_sink.is_some() {
+        if crate::isolation::offline() || self.midi.test_sink.is_some() {
             return;
         }
         self.midi.ports = Some(soundcraft_playback::midi_out::output_ports());

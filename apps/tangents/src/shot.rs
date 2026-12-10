@@ -1,5 +1,6 @@
-//! `--screenshot <file.png> [scene]` and `--screenshot-surge <file.png>`: the window captures
-//! itself with iced's `window::screenshot`, writes a PNG and closes. A way to check the look, and
+//! The scenes, and the windowed captures (`--screenshot <file.png> typing` and
+//! `--screenshot-surge <file.png>`; every other `--screenshot` is drawn offscreen: see `look`):
+//! the window captures itself with iced's `window::screenshot`, writes a PNG and closes. A way to check the look, and
 //! plugin hosting under iced's event loop, without any outside tool. Nothing is read from or
 //! written to the user's projects.
 

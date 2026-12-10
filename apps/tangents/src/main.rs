@@ -8,8 +8,10 @@
 //!   saves and reopens it, bounces it offline and fails on any mismatch or a silent bounce;
 //! - `--probe`: plays through the audio device and prints the synth and drum tracks' meter peaks,
 //!   for the built-in instruments, a live audition, and Surge XT as the drum instrument;
-//! - `--screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed|canvas|canvas-shapes|canvas-playing|roll-ghosts|canvas-anchors|canvas-box|canvas-transformed|spectrum|panel-drums|panel-main|panel-xy|panel-fx-menu|panel-fx|panel-meters|drums2-mixer|drums2-stacked|drums2-hide|drums2-ghost|solo-dim]`: opens the window on a
-//!   scene, saves it once settled, closes; `--screenshot-surge <file.png>`: Surge XT as the synth,
+//! - `--screenshot <file.png> [scene] [--data-dir <dir>] [step]...`: the look-only instance, drawn
+//!   offscreen and isolated (its own data folder, no devices; see `look`), safe beside a running
+//!   tangents; the `typing` scene alone opens the window, saves it once settled, closes;
+//!   `--screenshot-surge <file.png>`: Surge XT as the synth,
 //!   playing, its editor open, reporting whether that worked;
 //! - `--gamepads [--raw]`: lists the gamepads there are and reads them for ten seconds (no
 //!   window); `--raw` says why none arrive (input access, the HID registry, gilrs's log);
@@ -26,9 +28,11 @@ mod drum_tracks;
 mod duplicate;
 mod extract;
 mod history;
+mod isolation;
 mod kits;
 mod live_tempo;
 mod llm_demo;
+mod look;
 mod midi_file;
 mod midi_rec;
 mod midi_report;
@@ -60,13 +64,13 @@ fn main() -> ExitCode {
         Some("--gamepads") => controls::pads::probe(),
         Some("--llm-demo") => llm_demo::run(args.get(1..).unwrap_or(&[])),
         Some("--midi-report") => midi_report::run(args.get(1..).unwrap_or(&[])),
-        Some("--screenshot") => {
-            let scene = args.get(2).map_or(Some(shot::Scene::Plain), |s| shot::Scene::parse(s));
-            match (args.get(1), scene) {
-                (Some(path), Some(scene)) => window(Some(shot::Plan { path: path.into(), scene })),
-                _ => usage(),
-            }
-        }
+        // The typing scene needs keys from outside: a real window. Every other look is drawn
+        // offscreen, isolated (see `look`).
+        Some("--screenshot") if args.get(2).map(String::as_str) == Some("typing") => match args.get(1) {
+            Some(path) => window(Some(shot::Plan { path: path.into(), scene: shot::Scene::Typing })),
+            None => usage(),
+        },
+        Some("--screenshot") => look::run(args.get(1..).unwrap_or(&[])),
         Some("--screenshot-surge") => match args.get(1) {
             Some(path) => window(Some(shot::Plan { path: path.into(), scene: shot::Scene::Surge })),
             None => usage(),
@@ -80,7 +84,7 @@ fn main() -> ExitCode {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: tangents [--smoke | --probe | --gamepads [--raw] | --llm-demo [--list] [intent] | --midi-report <file.mid> [--import | --bounce] | --screenshot <file.png> [plain|populated|collapsed|menu|drum-menu|drum-mute|automation|automation-collapsed|canvas|canvas-shapes|canvas-playing|roll-ghosts] | --screenshot-surge <file.png>]"
+        "usage: tangents [--smoke | --probe | --gamepads [--raw] | --llm-demo [--list] [intent] | --midi-report <file.mid> [--import | --bounce] | --screenshot <file.png> [scene] [--data-dir <dir>] [step]... | --screenshot-surge <file.png>]"
     );
     ExitCode::from(2)
 }

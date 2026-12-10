@@ -41,6 +41,8 @@ pub struct PhoneState {
     link: String,
     qr: Option<QrCode>,
     pub error: Option<String>,
+    /// The look-only instance: the address shown in place of a server's (none is started).
+    stand_in: Option<String>,
     /// The value of each control the devices have from the app (or sent themselves).
     sent: BTreeMap<u64, [f32; 2]>,
     /// When the network's address was last looked at (it may change while the link is on).
@@ -56,7 +58,7 @@ const RECHECK: std::time::Duration = std::time::Duration::from_secs(3);
 impl Tangents {
     pub(super) fn phone_msg(&mut self, m: PhoneMsg) {
         match m {
-            PhoneMsg::Toggle if self.phone.server.is_some() => self.phone_stop(),
+            PhoneMsg::Toggle if self.phone.server.is_some() || self.phone.stand_in.is_some() => self.phone_stop(),
             PhoneMsg::Toggle => match remote::lan_address() {
                 Ok(ip) => self.phone_start(ip),
                 Err(e) => self.phone.error = Some(e),
@@ -67,6 +69,15 @@ impl Tangents {
 
     /// Starts the server on `ip`.
     pub(super) fn phone_start(&mut self, ip: IpAddr) {
+        // The look-only instance serves nothing: a documentation address stands in, so the
+        // block shows as it would.
+        if crate::isolation::on() {
+            self.phone.stand_in = Some(format!("{ip}:8800"));
+            self.phone.link = format!("http://{ip}:8800/");
+            self.phone.qr = QrCode::encode(self.phone.link.as_bytes());
+            self.phone.error = None;
+            return;
+        }
         let hub = Arc::clone(&self.ctl.controls.hub);
         let sink: remote::Sink = Arc::new(move |id, v| {
             hub.set(Control::Panel { id, axis: 0 }, v[0]);
@@ -87,6 +98,7 @@ impl Tangents {
 
     pub(super) fn phone_stop(&mut self) {
         self.phone.server = None;
+        self.phone.stand_in = None;
         self.phone.qr = None;
         self.phone.error = None;
     }
@@ -143,7 +155,7 @@ impl Tangents {
 
     /// The LED and its word, for the panel's header.
     pub(super) fn phone_button(&self) -> Element<'_, Message> {
-        let on = self.phone.server.is_some();
+        let on = self.phone.server.is_some() || self.phone.stand_in.is_some();
         let word = text("phone").size(theme::CAPTION).color(if on { theme::TEXT } else { theme::TEXT_DIM });
         button(row![led(on, theme::SIGNATURE, true), word].spacing(5).align_y(Alignment::Center))
             .padding([3, 6])
@@ -157,15 +169,18 @@ impl Tangents {
         if let Some(e) = &self.phone.error {
             return Some(text(e.clone()).size(theme::CAPTION).color(theme::TEXT_DIM).into());
         }
-        let s = self.phone.server.as_ref()?;
-        let n = s.devices();
+        let (address, n) = match (&self.phone.server, &self.phone.stand_in) {
+            (Some(s), _) => (s.address().to_string(), s.devices()),
+            (None, Some(a)) => (a.clone(), 0),
+            (None, None) => return None,
+        };
         let devices = match n {
             0 => "no device yet".to_string(),
             1 => "1 device".to_string(),
             n => format!("{n} devices"),
         };
         let words = column![
-            text(format!("on · {}", s.address())).size(theme::TEXT_SM),
+            text(format!("on · {address}")).size(theme::TEXT_SM),
             text_input("", &self.phone.link).on_input(|t| Message::Phone(PhoneMsg::Link(t))).size(theme::CAPTION).padding([2, 4]).style(theme::field),
             text(format!("scan with a phone or tablet on the same network · {devices}")).size(theme::CAPTION).color(theme::TEXT_FAINT),
             text(format!("a new link each time; at most {} devices", remote::MAX_DEVICES)).size(theme::CAPTION).color(theme::TEXT_FAINT),

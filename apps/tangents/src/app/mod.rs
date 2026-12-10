@@ -459,7 +459,7 @@ pub(crate) fn hand_session(player: &Player, studio: &Studio) {
 /// A window's own events, tagged with the window: key presses no widget took (a focused text
 /// field keeps its typing), files dragged over it and dropped on it (on the main window they
 /// become audio tracks), its moves and resizes.
-fn window_event(e: iced::Event, status: iced::event::Status, id: window::Id) -> Option<Message> {
+pub(crate) fn window_event(e: iced::Event, status: iced::event::Status, id: window::Id) -> Option<Message> {
     let m = match e {
         iced::Event::Keyboard(k) if status == iced::event::Status::Ignored => Message::Key(k),
         // A key let go always counts (the computer keyboard's note ends), and so does focus
@@ -506,6 +506,69 @@ pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
         .style(|_: &Tangents, t| theme::base(t))
         .subscription(Tangents::subscription)
         .run()
+}
+
+/// The look-only instance (`look`): a scene staged as the windowed screenshots stage it.
+pub(crate) fn stage_scene(app: &mut Tangents, scene: crate::shot::Scene) {
+    shots::stage(app, &Plan { path: std::path::PathBuf::new(), scene });
+}
+
+/// The look-only instance's `msg=` steps: a few actions by name (false: no such name).
+pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
+    use crate::model::mix::Channel;
+    use crate::state::Popup;
+    let one = match name {
+        "perf" => Message::Perf(perf::PerfMsg::Toggle),
+        "perf-pad" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Pad)),
+        "perf-slider" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Slider)),
+        "phone" => Message::Phone(phone::PhoneMsg::Toggle),
+        "matrix" => Message::Matrix(matrix_window::MatrixMsg::Open),
+        "settings" => Message::Toggle(Popup::Settings),
+        "projects" => Message::Toggle(Popup::Projects),
+        "add" => Message::Toggle(Popup::Add),
+        "export" => Message::Toggle(Popup::Export),
+        "history" => Message::History(history::HistoryMsg::ToggleTrim),
+        "add-roll" => Message::AddRollTrack,
+        "escape" => Message::Dismiss,
+        "play" => Message::TogglePlay,
+        // An audio track with its recording helper open.
+        "rec" => {
+            let _ = app.update(Message::AddAudio);
+            let Some(t) = app.audio.last().map(|x| x.track.0) else { return false };
+            Message::Rec(record::RecMsg::Toggle(t))
+        }
+        // The main channel's effects with tg-space or tg-dub on, and its popover open.
+        "space" | "dub" | "space-pick" | "dub-mode" => {
+            let id = if name.starts_with("space") { "tg-space" } else { "tg-dub" };
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Main)));
+            let _ = app.update(Message::Mix(mixer::MixMsg::AddFx(id.into())));
+            let Some(slot) = app.studio.effects(Channel::Main).iter().find(|f| f.plugin == id).map(|f| f.slot) else { return false };
+            match name {
+                "space-pick" => Message::Toggle(Popup::Space(Channel::Main, slot)),
+                "dub-mode" => Message::Toggle(Popup::DubMode(Channel::Main, slot)),
+                _ => return true,
+            }
+        }
+        _ => return false,
+    };
+    let _ = app.update(one);
+    true
+}
+
+impl Tangents {
+    /// The look-only instance: the main window's id (no window is opened).
+    pub(crate) fn set_main_window(&mut self, id: window::Id) {
+        self.mx.main = Some(id);
+    }
+
+    /// The matrix window's id, while it is open.
+    pub(crate) fn matrix_window(&self) -> Option<window::Id> {
+        self.mx.window
+    }
+
+    pub(crate) fn theme(&self) -> &Theme {
+        &self.theme
+    }
 }
 
 /// The main window, as it always opened.
@@ -574,7 +637,7 @@ impl Tangents {
         player.set_pitch_maps(std::sync::Arc::clone(&chord_state.maps));
         // The MIDI devices, opened once: the instruments play them, the controllers read them
         // through a tap. Tests never open devices, even on a store.
-        let devices = projects.store.as_ref().filter(|_| !cfg!(test)).map(|s| s.prefs().midi_inputs_off);
+        let devices = projects.store.as_ref().filter(|_| !crate::isolation::offline()).map(|s| s.prefs().midi_inputs_off);
         let audition = Audition::new(&player, devices);
         // The piano roll's live display hears them too (see `audition::Held`).
         let controls_tap = crate::controls::midi_in::tap(std::sync::Arc::clone(&ctl.controls.hub), std::sync::Arc::clone(audition.feed().ports()));
@@ -1154,6 +1217,9 @@ pub fn fmt_bpm(bpm: f64) -> String {
 
 /// Opens `dir` in the system's file browser (Finder, Explorer, the desktop's).
 fn open_folder(dir: &std::path::Path) -> Result<(), String> {
+    if crate::isolation::on() {
+        return Err("the look-only instance opens nothing".into());
+    }
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(windows) {

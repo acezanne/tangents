@@ -1605,6 +1605,10 @@ impl Studio {
     /// The scanned third-party plugins (VST3, CLAP) that are instruments, or effects.
     pub fn hosted_plugins(&mut self, instruments: bool) -> Vec<Plugin> {
         let mut out = Vec::new();
+        // The look-only instance scans nobody's plugins.
+        if crate::isolation::on() {
+            return out;
+        }
         for cmd in ["engine.vst3_plugins", "engine.clap_plugins"] {
             let Ok(list) = run(&mut self.engine, cmd, &json!({})) else { continue };
             for p in list.as_array().into_iter().flatten() {
@@ -1631,6 +1635,9 @@ impl Studio {
 
     /// The id of an installed Surge XT VST3 instrument, from the engine's VST3 scan.
     pub fn find_surge_vst3(&mut self) -> Option<String> {
+        if crate::isolation::on() {
+            return None;
+        }
         let list = run(&mut self.engine, "engine.vst3_plugins", &json!({})).ok()?;
         list.as_array()?
             .iter()

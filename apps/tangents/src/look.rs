@@ -1,0 +1,401 @@
+//! `--screenshot`: the look-only instance. It renders the app offscreen (iced's headless wgpu
+//! renderer: a GPU device with no window, no surface and no event loop), so it never puts
+//! anything on screen, takes focus, or shows in the Dock; and it runs isolated (see
+//! `isolation`): its own data folder, no devices, no plugins. Safe beside the owner's tangents.
+//!
+//! `tangents --screenshot <out.png> [scene] [--data-dir <dir>] [step]...`
+//!
+//! The scene is one of `shot::Scene`'s (default `plain`); the data folder defaults to a fresh
+//! temporary one, removed afterwards (`--data-dir` keeps it, and is refused if it is the owner's
+//! data folder or inside it). Then the steps, in order, as the pointer and keyboard would do them:
+//!
+//! - `size=1440x900`, `scale=2`: the window's size in points, and its scale (1 or 2);
+//! - `move=x,y` (the pointer there: hover), `click=x,y`, `rclick=x,y`, `drag=x,y,x2,y2`,
+//!   `wheel=x,y,dy` (lines), in points;
+//! - `key=space`, `key=cmd+z`, `key=a`; `type=some text` (into the focused field);
+//! - `window=matrix` (opens the matrix window and looks at it) or `window=main`;
+//! - `msg=<name>`: a few app actions (`perf`, `perf-pad`, `perf-slider`, `phone`, `settings`,
+//!   `projects`, `history` (the trim popup; open `projects` first), `matrix`, `add`, `export`,
+//!   `add-roll`, `rec` (an audio track with its recording helper), `space`, `space-pick`, `dub`,
+//!   `dub-mode`, `play`, `escape`);
+//! - `shot=<file.png>`: a picture now (the last one is `<out.png>`).
+//!
+//! Every step is followed by frames until the app settles (each one with a redraw and a tick).
+//! The clock is the machine's, so anything animated (a pulse, a playhead) may differ between
+//! runs; the demo content is fixed. Tasks (file dialogs, background work such as the history's
+//! size) are not run: what waits on one shows its waiting state.
+
+use crate::app::{Message, Tangents};
+use crate::isolation;
+use iced::advanced::renderer::Headless;
+use iced::{Event, Point, Size, mouse, window};
+use iced_runtime::user_interface::{Cache, UserInterface};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Instant;
+
+/// Frames run after a step, at most, for the app to settle.
+const SETTLE_FRAMES: usize = 8;
+
+pub fn run(args: &[String]) -> ExitCode {
+    match look(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("tangents --screenshot: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The steps of a run: the picture's path, the scene, the data folder, the steps.
+#[derive(Debug, PartialEq)]
+pub struct Script {
+    pub out: PathBuf,
+    pub scene: crate::shot::Scene,
+    pub data: Option<PathBuf>,
+    pub steps: Vec<String>,
+}
+
+pub fn parse(args: &[String]) -> Result<Script, String> {
+    let mut it = args.iter();
+    let out = it.next().ok_or("usage: tangents --screenshot <out.png> [scene] [--data-dir <dir>] [step]...")?.into();
+    let mut scene = crate::shot::Scene::Plain;
+    let (mut data, mut steps) = (None, Vec::new());
+    let mut first = true;
+    while let Some(a) = it.next() {
+        if a == "--data-dir" {
+            data = Some(PathBuf::from(it.next().ok_or("--data-dir needs a folder")?));
+        } else if first && !a.contains('=') {
+            scene = crate::shot::Scene::parse(a).ok_or_else(|| format!("no scene `{a}`"))?;
+        } else {
+            steps.push(a.clone());
+        }
+        first = false;
+    }
+    Ok(Script { out, scene, data, steps })
+}
+
+fn look(args: &[String]) -> Result<(), String> {
+    let script = parse(args)?;
+    // The data folder: the one given (never the owner's), or a fresh one, removed afterwards.
+    let temp = script.data.is_none().then(|| crate::tempdir::TempDir::new("tangents-look"));
+    let data = script.data.clone().or_else(|| temp.as_ref().map(|t| t.to_path_buf())).ok_or("no data folder")?;
+    isolation::enter(&data)?;
+    let root = crate::model::project::default_root().ok_or("no data folder")?;
+    crate::applog::init(crate::applog::folder(&root));
+    soundcraft_dsp::plugins::space::start_worker();
+    let store = crate::model::project::Store::new(root);
+    let mut app = Tangents::boot(Some(store));
+    crate::app::stage_scene(&mut app, script.scene);
+    let mut look = Look::new(app)?;
+    look.settle(&[]);
+    for step in &script.steps {
+        look.step(step)?;
+    }
+    look.shot(&script.out)?;
+    drop(look);
+    drop(temp);
+    Ok(())
+}
+
+/// The app, drawn offscreen.
+pub struct Look {
+    pub app: Tangents,
+    renderer: iced::Renderer,
+    size: Size,
+    scale: f32,
+    main: window::Id,
+    /// The window looked at.
+    window: window::Id,
+    cache: Option<Cache>,
+    cursor: Point,
+}
+
+/// Runs a future that does not wait on anything outside (the headless renderer's setup).
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::yield_now();
+    }
+}
+
+impl Look {
+    pub fn new(mut app: Tangents) -> Result<Look, String> {
+        let renderer =
+            block_on(<iced::Renderer as Headless>::new(iced::Font::DEFAULT, iced::Pixels(16.0), None)).ok_or("no GPU for offscreen drawing")?;
+        let main = window::Id::unique();
+        app.set_main_window(main);
+        let size = Size::new(1440.0, 900.0);
+        let _ = app.update(Message::In(main, Box::new(Message::Resized(size))));
+        Ok(Look { app, renderer, size, scale: 2.0, main, window: main, cache: None, cursor: Point::new(-1.0, -1.0) })
+    }
+
+    fn cursor(&self) -> mouse::Cursor {
+        if self.cursor.x < 0.0 { mouse::Cursor::Unavailable } else { mouse::Cursor::Available(self.cursor) }
+    }
+
+    /// One frame: `events` go through the window's widgets; the messages they make (and those
+    /// the app makes of what no widget took, as the window would) go to the app.
+    fn frame(&mut self, events: &[Event]) -> usize {
+        let mut events = events.to_vec();
+        events.push(Event::Window(window::Event::RedrawRequested(Instant::now())));
+        let cursor = self.cursor();
+        let mut messages = Vec::new();
+        let statuses = {
+            let view = self.app.view_window(self.window);
+            let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
+            let (_, statuses) = ui.update(&events, cursor, &mut self.renderer, &mut iced_runtime::core::clipboard::Null, &mut messages);
+            self.cache = Some(ui.into_cache());
+            statuses
+        };
+        for (e, s) in events.into_iter().zip(statuses) {
+            if let Some(m) = crate::app::window_event(e, s, self.window) {
+                messages.push(m);
+            }
+        }
+        messages.push(Message::Tick(Instant::now()));
+        let n = messages.len();
+        for m in messages {
+            let _ = self.app.update(m);
+        }
+        n
+    }
+
+    /// `events`, then frames until nothing more comes of them.
+    pub fn settle(&mut self, events: &[Event]) {
+        self.frame(events);
+        for _ in 0..SETTLE_FRAMES {
+            // A redraw and a tick make two messages: anything more is the app still moving.
+            if self.frame(&[]) <= 2 {
+                break;
+            }
+        }
+    }
+
+    fn at(v: &str) -> Result<Vec<f32>, String> {
+        v.split(',').map(|x| x.trim().parse::<f32>().map_err(|_| format!("not a number: {x}"))).collect()
+    }
+
+    pub fn step(&mut self, step: &str) -> Result<(), String> {
+        let (what, v) = step.split_once('=').unwrap_or((step, ""));
+        let mouse_at = |p: Point| Event::Mouse(mouse::Event::CursorMoved { position: p });
+        match what {
+            "size" => {
+                let (w, h) = v.split_once('x').ok_or("size=WxH")?;
+                self.size = Size::new(w.parse().map_err(|_| "size=WxH")?, h.parse().map_err(|_| "size=WxH")?);
+                self.cache = None;
+                let _ = self.app.update(Message::In(self.window, Box::new(Message::Resized(self.size))));
+                self.settle(&[]);
+            }
+            "scale" => self.scale = v.parse().map_err(|_| "scale=1 or scale=2")?,
+            "move" | "click" | "rclick" => {
+                let p = Self::at(v)?;
+                let p = Point::new(*p.first().ok_or("x,y")?, *p.get(1).ok_or("x,y")?);
+                self.cursor = p;
+                self.settle(&[mouse_at(p)]);
+                if what != "move" {
+                    let b = if what == "click" { mouse::Button::Left } else { mouse::Button::Right };
+                    self.settle(&[Event::Mouse(mouse::Event::ButtonPressed(b))]);
+                    self.settle(&[Event::Mouse(mouse::Event::ButtonReleased(b))]);
+                }
+            }
+            "drag" => {
+                let p = Self::at(v)?;
+                let [x0, y0, x1, y1] = p[..] else { return Err("drag=x,y,x2,y2".into()) };
+                self.cursor = Point::new(x0, y0);
+                self.settle(&[mouse_at(self.cursor), Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))]);
+                for k in 1..=8 {
+                    let f = k as f32 / 8.0;
+                    self.cursor = Point::new(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
+                    self.settle(&[mouse_at(self.cursor)]);
+                }
+                self.settle(&[Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))]);
+            }
+            "wheel" => {
+                let p = Self::at(v)?;
+                let [x, y, dy] = p[..] else { return Err("wheel=x,y,dy".into()) };
+                self.cursor = Point::new(x, y);
+                let delta = mouse::ScrollDelta::Lines { x: 0.0, y: dy };
+                self.settle(&[mouse_at(self.cursor), Event::Mouse(mouse::Event::WheelScrolled { delta })]);
+            }
+            "key" => {
+                let (down, up) = keys::events(v)?;
+                self.settle(&[down]);
+                self.settle(&[up]);
+            }
+            "type" => {
+                for c in v.chars() {
+                    let (down, up) = keys::char_events(c);
+                    self.settle(&[down, up]);
+                }
+            }
+            "window" => {
+                self.window = match v {
+                    "main" => self.main,
+                    "matrix" => {
+                        if !self.app.matrix_open() {
+                            let _ = self.app.update(Message::Matrix(crate::app::matrix_window::MatrixMsg::Open));
+                        }
+                        self.app.matrix_window().ok_or("the matrix window did not open")?
+                    }
+                    _ => return Err("window=main or window=matrix".into()),
+                };
+                self.cache = None;
+                let _ = self.app.update(Message::In(self.window, Box::new(Message::Resized(self.size))));
+                self.settle(&[]);
+            }
+            "msg" => {
+                if !crate::app::look_step(&mut self.app, v) {
+                    return Err(format!("no msg `{v}`"));
+                }
+                self.settle(&[]);
+            }
+            "shot" => self.shot(Path::new(v))?,
+            _ => return Err(format!("no step `{step}`")),
+        }
+        Ok(())
+    }
+
+    /// The window as it is now, to a PNG.
+    pub fn shot(&mut self, path: &Path) -> Result<(), String> {
+        let theme = self.app.theme().clone();
+        let base = crate::ui::theme::base(&theme);
+        let cursor = self.cursor();
+        {
+            let view = self.app.view_window(self.window);
+            let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
+            // Overlays (menus, popovers) are laid out by an update: one with nothing in it.
+            let mut none = Vec::new();
+            let _ = ui.update(&[], cursor, &mut self.renderer, &mut iced_runtime::core::clipboard::Null, &mut none);
+            ui.draw(&mut self.renderer, &theme, &iced::advanced::renderer::Style { text_color: base.text_color }, cursor);
+            self.cache = Some(ui.into_cache());
+        }
+        let (w, h) = ((self.size.width * self.scale).round() as u32, (self.size.height * self.scale).round() as u32);
+        let rgba = Headless::screenshot(&mut self.renderer, Size::new(w, h), self.scale, base.background_color);
+        let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("the picture's size does not match its pixels")?;
+        img.save(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("screenshot: {} ({w}x{h} px, scale {})", path.display(), self.scale);
+        Ok(())
+    }
+}
+
+mod keys {
+    use iced::Event;
+    use iced::keyboard::{self, Key, Location, Modifiers, key};
+    use iced_runtime::core::SmolStr;
+
+    fn code(c: char) -> Option<key::Code> {
+        use key::Code as C;
+        Some(match c.to_ascii_lowercase() {
+            'a' => C::KeyA,
+            'b' => C::KeyB,
+            'c' => C::KeyC,
+            'd' => C::KeyD,
+            'e' => C::KeyE,
+            'f' => C::KeyF,
+            'g' => C::KeyG,
+            'h' => C::KeyH,
+            'i' => C::KeyI,
+            'j' => C::KeyJ,
+            'k' => C::KeyK,
+            'l' => C::KeyL,
+            'm' => C::KeyM,
+            'n' => C::KeyN,
+            'o' => C::KeyO,
+            'p' => C::KeyP,
+            'q' => C::KeyQ,
+            'r' => C::KeyR,
+            's' => C::KeyS,
+            't' => C::KeyT,
+            'u' => C::KeyU,
+            'v' => C::KeyV,
+            'w' => C::KeyW,
+            'x' => C::KeyX,
+            'y' => C::KeyY,
+            'z' => C::KeyZ,
+            '0' => C::Digit0,
+            '1' => C::Digit1,
+            '2' => C::Digit2,
+            '3' => C::Digit3,
+            '4' => C::Digit4,
+            '5' => C::Digit5,
+            '6' => C::Digit6,
+            '7' => C::Digit7,
+            '8' => C::Digit8,
+            '9' => C::Digit9,
+            ' ' => C::Space,
+            _ => return None,
+        })
+    }
+
+    fn pair(k: Key, physical: key::Physical, modifiers: Modifiers, text: Option<SmolStr>) -> (Event, Event) {
+        let down = keyboard::Event::KeyPressed {
+            key: k.clone(),
+            modified_key: k.clone(),
+            physical_key: physical,
+            location: Location::Standard,
+            modifiers,
+            text,
+            repeat: false,
+        };
+        let up = keyboard::Event::KeyReleased { key: k.clone(), modified_key: k, physical_key: physical, location: Location::Standard, modifiers };
+        (Event::Keyboard(down), Event::Keyboard(up))
+    }
+
+    fn physical(c: Option<key::Code>) -> key::Physical {
+        c.map_or(key::Physical::Unidentified(key::NativeCode::Unidentified), key::Physical::Code)
+    }
+
+    /// A character typed.
+    pub fn char_events(c: char) -> (Event, Event) {
+        let s: SmolStr = c.to_string().into();
+        pair(Key::Character(s.clone()), physical(code(c)), Modifiers::empty(), Some(s))
+    }
+
+    /// `cmd+shift+z`, `space`, `a`: the key's press and release.
+    pub fn events(spec: &str) -> Result<(Event, Event), String> {
+        let mut modifiers = Modifiers::empty();
+        let mut parts: Vec<&str> = spec.split('+').collect();
+        let name = parts.pop().ok_or("key=…")?;
+        for m in parts {
+            modifiers |= match m {
+                "cmd" => Modifiers::LOGO,
+                "shift" => Modifiers::SHIFT,
+                "alt" => Modifiers::ALT,
+                "ctrl" => Modifiers::CTRL,
+                _ => return Err(format!("no modifier `{m}`")),
+            };
+        }
+        use key::{Code as C, Named as N};
+        let named = |n: N, c: C| -> (Key, key::Physical) { (Key::Named(n), key::Physical::Code(c)) };
+        let (k, p) = match name {
+            "space" => named(N::Space, C::Space),
+            "escape" | "esc" => named(N::Escape, C::Escape),
+            "enter" | "return" => named(N::Enter, C::Enter),
+            "tab" => named(N::Tab, C::Tab),
+            "backspace" => named(N::Backspace, C::Backspace),
+            "delete" => named(N::Delete, C::Delete),
+            "left" => named(N::ArrowLeft, C::ArrowLeft),
+            "right" => named(N::ArrowRight, C::ArrowRight),
+            "up" => named(N::ArrowUp, C::ArrowUp),
+            "down" => named(N::ArrowDown, C::ArrowDown),
+            s if s.chars().count() == 1 => {
+                let c = s.chars().next().unwrap_or(' ');
+                (Key::Character(c.to_string().into()), physical(code(c)))
+            }
+            _ => return Err(format!("no key `{name}`")),
+        };
+        let text = match &k {
+            Key::Character(s) if modifiers.is_empty() || modifiers == Modifiers::SHIFT => Some(s.clone()),
+            _ => None,
+        };
+        Ok(pair(k, p, modifiers, text))
+    }
+}
+
+#[cfg(test)]
+mod tests;

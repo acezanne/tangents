@@ -295,8 +295,14 @@ pub fn new_id() -> String {
     s.chars().rev().collect()
 }
 
-/// The tangents data folder for this system.
+/// The tangents data folder: the look-only instance's own (see `isolation`), else the
+/// system's ([`system_root`]).
 pub fn default_root() -> Option<PathBuf> {
+    crate::isolation::resolve(crate::isolation::root(), crate::isolation::on(), system_root)
+}
+
+/// The tangents data folder for this system (the owner's).
+pub fn system_root() -> Option<PathBuf> {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     if cfg!(target_os = "macos") {
         env("HOME").map(|h| h.join("Library/Application Support/tangents"))

@@ -53,7 +53,7 @@ impl CtlState {
     pub fn new(prefs: Option<&crate::model::project::Prefs>) -> CtlState {
         // Tests never read devices, even on a store.
         let controls = match prefs {
-            Some(p) if !cfg!(test) => Controls::start(settings_of(p)),
+            Some(p) if !crate::isolation::offline() => Controls::start(settings_of(p)),
             Some(p) => Controls::manual(settings_of(p)),
             None => Controls::manual(Settings::default()),
         };

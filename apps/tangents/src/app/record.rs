@@ -277,7 +277,7 @@ impl Tangents {
     }
 
     /// The folder takes go into: the project's own, or (no projects folder) a temporary one.
-    fn takes_dir(&self) -> PathBuf {
+    pub(crate) fn takes_dir(&self) -> PathBuf {
         match &self.projects.store {
             Some(store) => store.session_path(&self.projects.meta.id).parent().map_or_else(std::env::temp_dir, Path::to_path_buf).join("Takes"),
             // Tests share one folder, so runs leave at most it behind.

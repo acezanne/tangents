@@ -131,6 +131,10 @@ pub struct Server {
 /// one, like many phone hotspots, where the IPv4 address is a 192.0.0.x stand-in) the link stays
 /// off and says why. Nothing is sent: connecting a UDP socket only picks the route.
 pub fn lan_address() -> Result<IpAddr, String> {
+    // The look-only instance asks no network: a documentation address (RFC 5737) stands in.
+    if crate::isolation::on() {
+        return Ok(IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 10)));
+    }
     let routes = ["10.254.254.254:9", "192.168.255.254:9", "172.31.255.254:9", "[fd00::1]:9"];
     let mut seen = Vec::new();
     for to in routes {

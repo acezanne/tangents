@@ -73,13 +73,13 @@ impl DeviceState {
 /// Opens the player on `cfg` (never a device in tests: the silent clock).
 pub(super) fn open_player(studio: &Studio, cfg: &AudioConfig) -> Player {
     let session = studio.engine.session_arc();
-    if cfg!(test) { Player::detached(session) } else { Player::with_config(session, cfg) }
+    if crate::isolation::offline() { Player::detached(session) } else { Player::with_config(session, cfg) }
 }
 
 /// Opens the take recorder on `cfg`'s system and input device (never a device in tests: a
 /// detached recorder named after the chosen input).
 fn open_recorder(cfg: &AudioConfig, rate: u32) -> Result<Recorder, String> {
-    if cfg!(test) {
+    if crate::isolation::offline() {
         let mut r = Recorder::detached(rate, 2);
         if let Some(name) = &cfg.input {
             r.device_name.clone_from(name);
@@ -294,7 +294,7 @@ impl Tangents {
     /// Lists the systems and devices on a thread of its own (never in tests).
     pub(super) fn scan_devices(&mut self) {
         self.devices.scanned = Some(Instant::now());
-        if cfg!(test) {
+        if crate::isolation::offline() {
             return;
         }
         let slot: Scan = Arc::default();
