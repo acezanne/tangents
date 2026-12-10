@@ -263,7 +263,7 @@ impl Tangents {
             Visual::Scope => Icon::Scope,
             Visual::Drift => Icon::Drift,
         };
-        let switch = menu::icon_button(glyph, 15.0, Some(Message::NextVisual), style != Visual::Off);
+        let switch = menu::icon_button(glyph, theme::ZOOM_ROW_H - 14.0, Some(Message::NextVisual), style != Visual::Off);
         let switch_tip = match style {
             Visual::Off => format!("background off · click: {}", style.next().name()),
             _ => format!("background: {} · click: {}", style.name(), style.next().name()),

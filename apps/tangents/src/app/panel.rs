@@ -878,8 +878,12 @@ impl Tangents {
                 .padding(0)
                 .style(controls::toggle_style(!muted))
                 .on_press(mix(MixMsg::PadMute(row_i)));
-            r = r.push(column![dot, fader].align_x(Alignment::Center));
+            // Each pad an equal share of the width, its fader centred in it: the pads span the
+            // inspector at any width (as the chosen pad's faders below do). 14 pads at their
+            // 18 points fit the narrowest inspector, so they never crowd.
+            r = r.push(container(column![dot, fader].align_x(Alignment::Center)).width(Length::Fill).center_x(Length::Fill));
         }
+        let r = r.width(Length::Fill);
         let pads = card("pads · level, on above".into(), r);
         let pad = ROWS.get(self.view.pad).copied().unwrap_or("bd");
         let full = info.param(&format!("{pad}_level")).map_or(pad, |p| p.name.trim_end_matches(" Level"));
