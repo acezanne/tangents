@@ -12,6 +12,7 @@ pub mod controls;
 pub mod drag_value;
 pub mod drum_header;
 pub mod drums;
+pub mod dub;
 pub mod fader;
 pub mod icons;
 pub mod knob;

@@ -19,8 +19,8 @@ mod tests {
     #[test]
     fn the_chooser_lists_it_in_the_tg_group() {
         let fx = crate::mixer::builtin_effects();
-        let names: Vec<&str> = fx.iter().take(3).map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["tg-brick", "tg-space", "tg-tune"]);
+        let names: Vec<&str> = fx.iter().take(4).map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["tg-brick", "tg-dub", "tg-space", "tg-tune"]);
     }
 
     fn add_tune(a: &mut crate::app::Tangents) -> usize {

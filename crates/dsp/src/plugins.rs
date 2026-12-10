@@ -4,6 +4,7 @@ pub mod auto_pan;
 pub mod brick;
 pub mod drum_sampler;
 pub mod drums;
+pub mod dub;
 pub mod dynamics;
 pub mod eq;
 pub mod freq_shifter;
@@ -25,6 +26,7 @@ pub(crate) static REGISTRY: &[&PluginInfo] = &[
     &brick::BRICK_INFO,
     &tune::TUNE_INFO,
     &space::SPACE_INFO,
+    &dub::DUB_INFO,
     &eq::EQ1_INFO,
     &eq::EQ7_INFO,
     &dynamics::COMP_INFO,
@@ -65,6 +67,7 @@ pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
         "tg-brick" => Box::new(brick::Brick::new()),
         "tg-tune" => Box::new(tune::Tune::new()),
         "tg-space" => Box::new(space::Space::new()),
+        "tg-dub" => Box::new(dub::Dub::new()),
         "eq_1band" => Box::new(eq::Eq1::new()),
         "eq_7band" => Box::new(eq::Eq7::new()),
         "compressor" => Box::new(dynamics::Compressor::new()),

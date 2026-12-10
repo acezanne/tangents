@@ -549,6 +549,54 @@ fn smoke_space() -> Res<String> {
     Ok(format!("tg-space: two taps back at once, the hall {drop_db:.0} db down after 2 s, main {dry:.1} -> {wet:.1} lufs"))
 }
 
+/// tg-dub: an impulse comes back at the first head's time; at full intensity the loop sings on
+/// by itself, bounded; on main of the demo the bounce is finite.
+fn smoke_dub() -> Res<String> {
+    use crate::model::mix::Channel;
+    use soundcraft_dsp::plugins::dub::head_ms;
+    let run = |params: &[(&str, f32)], n: usize| -> Res<Vec<f32>> {
+        let mut fx = soundcraft_dsp::create("tg-dub").ok_or("no tg-dub")?;
+        for (id, v) in params {
+            fx.set_param(id, *v);
+        }
+        fx.prepare(48_000.0, 512, 2);
+        let mut out = Vec::with_capacity(n);
+        let mut first = true;
+        while out.len() < n {
+            let mut io = vec![vec![0.0f32; 512], vec![0.0f32; 512]];
+            if first {
+                for c in &mut io {
+                    c[..240].iter_mut().enumerate().for_each(|(i, v)| *v = if i % 2 == 0 { 0.4 } else { -0.4 });
+                }
+                first = false;
+            }
+            fx.process(&mut io, 512);
+            out.extend_from_slice(&io[0]);
+        }
+        Ok(out)
+    };
+    let d1 = (head_ms(0.5) * 48.0) as usize;
+    let y = run(&[("mix", 100.0), ("intensity", 0.0), ("wow", 0.0)], 2 * d1)?;
+    let before = y[..d1 - 20].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    let echo = y[d1..d1 + 260].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    check(&format!("tg-dub repeats at {:.0} ms ({before:.4} before, {echo:.2} then)", head_ms(0.5)), before < 1e-4 && echo > 0.1)?;
+    let y = run(&[("mix", 100.0), ("intensity", 1.0), ("mode", 6.0)], 10 * 48_000)?;
+    let peak = y.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    let last = &y[9 * 48_000..];
+    let rms = (last.iter().map(|v| v * v).sum::<f32>() / last.len() as f32).sqrt();
+    check(
+        &format!("tg-dub at full intensity sings on ({rms:.3} rms after 9 s), bounded ({peak:.2})"),
+        rms > 0.02 && peak < 2.0 && y.iter().all(|v| v.is_finite()),
+    )?;
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    s.action("fx", |s, k| s.add_effect(k, Channel::Main, "tg-dub"))?;
+    let (a, b) = s.loop_range();
+    let x = soundcraft_mix::render_range(s.engine.session(), soundcraft_time::Range::new(a, b), 1024);
+    check("tg-dub on main is finite", x.iter().flatten().all(|v| v.is_finite()))?;
+    Ok(format!("tg-dub: repeats at {:.0} ms, sings bounded at full intensity ({peak:.2} peak)", head_ms(0.5)))
+}
+
 /// tg-tune: a saw sung 40 cents sharp of E3 comes out on E3 (in C major, at the centre), and on
 /// main of the demo it keeps the mix's loudness and stays finite.
 /// Drum variance on the demo's drums, rendered offline as an export renders it: at intensity 0
@@ -1498,6 +1546,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_space().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_dub().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_variance().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_cycles().map(|b| format!("{a}; {b}")))

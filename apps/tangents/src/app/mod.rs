@@ -21,6 +21,7 @@ pub mod context;
 pub mod controllers;
 pub mod devices;
 mod drums;
+mod dub;
 mod duplicate;
 mod edit;
 pub mod export;

@@ -71,12 +71,19 @@ pub enum MixMsg {
     /// tg-space's pad in insert `slot` of a channel (an aux's too, from the main tab): across
     /// size, up decay.
     Space(Channel, usize, XyInput),
+    /// tg-dub's pad in insert `slot` of a channel: across rate, up intensity.
+    Dub(Channel, usize, XyInput),
+    /// One of tg-dub's switches (mode, sync, hold) set: one undo step.
+    DubSet(Channel, usize, &'static str, f32),
 }
 
 /// tg-brick's pad: across character, up amount.
 const BRICK_PAD: [&str; 2] = ["character", "amount"];
 /// tg-space's pad: across size, up decay.
 pub(super) const SPACE_PAD: [&str; 2] = ["size", "decay"];
+/// tg-dub's pad: across rate, up intensity; and where a double-click puts it.
+pub(super) const DUB_PAD: [&str; 2] = ["rate", "intensity"];
+pub(super) const DUB_RESET: (f32, f32) = (0.5, 0.45);
 
 /// A change to tg-tune's own key.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,6 +104,8 @@ pub struct Meters {
     pub bricks: HashMap<TrackId, crate::ui::brick::Display>,
     /// The tg-tune pitch traces, by track (the first tg-tune of each).
     pub tunes: HashMap<TrackId, crate::ui::tune::Trace>,
+    /// The tg-dub tapes, by track (the first tg-dub of each).
+    pub dubs: HashMap<TrackId, crate::ui::dub::Display>,
     snap: MeterSnapshot,
     last: Option<Instant>,
     /// Fixed readings (screenshots): the player is not read.
@@ -128,6 +137,12 @@ impl Meters {
             if fresh && let Some((slot, r)) = m.tune {
                 self.tunes.entry(*id).or_default().feed(slot, r);
             }
+            if fresh && let Some((slot, r)) = m.dub {
+                self.dubs.entry(*id).or_default().feed(slot, r);
+            }
+        }
+        for d in self.dubs.values_mut() {
+            d.step(dt);
         }
         for b in self.bricks.values_mut() {
             b.step(dt);
@@ -164,7 +179,8 @@ impl Meters {
                 || self.main_lr.iter().any(Meter::live)
                 || self.tracks.values().any(Meter::live)
                 || self.bricks.values().any(crate::ui::brick::Display::live)
-                || self.tunes.values().any(crate::ui::tune::Trace::live))
+                || self.tunes.values().any(crate::ui::tune::Trace::live)
+                || self.dubs.values().any(crate::ui::dub::Display::live))
     }
 }
 
@@ -270,6 +286,12 @@ impl Tangents {
             MixMsg::Brick(slot, input) => self.pad_input(slot, BRICK_PAD, (0.5, 0.0), input),
             MixMsg::Tune(slot, which, input) => self.pad_input(slot, which.ids(), (0.5, 0.5), input),
             MixMsg::Space(ch, slot, input) => self.pad_input_on(ch, slot, SPACE_PAD, (0.5, 0.5), input),
+            MixMsg::Dub(ch, slot, input) => self.pad_input_on(ch, slot, DUB_PAD, DUB_RESET, input),
+            MixMsg::DubSet(ch, slot, id, v) => {
+                self.view.popup = None;
+                let r = self.studio.action("tg-dub", |s, k| s.set_fx_param(k, ch, slot, id, v));
+                self.report(r);
+            }
             MixMsg::TuneKey(slot, change) => self.tune_key(slot, change),
             MixMsg::BrickLufs => {
                 self.brick_lufs = !self.brick_lufs;

@@ -79,6 +79,7 @@ pub(crate) struct Strip {
     /// The first tg-brick insert's meters and slot, from the last block.
     pub(crate) brick: Option<(usize, soundcraft_dsp::BrickReading)>,
     pub(crate) tune: Option<(usize, soundcraft_dsp::TuneReading)>,
+    pub(crate) dub: Option<(usize, soundcraft_dsp::DubReading)>,
     /// A drum variation (tangents fork, see `variance`): whether it played last block, its
     /// note-offs to come, and room for a bar's written hits (both allocated once, here).
     pub(crate) var_on: bool,
@@ -195,6 +196,7 @@ impl Strip {
             gr: 0.0,
             brick: None,
             tune: None,
+            dub: None,
             var_on: false,
             var_offs: Vec::with_capacity(super::variance::OFFS),
             var_src: Vec::with_capacity(super::BAR_HITS),
@@ -639,6 +641,7 @@ fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, 
     let mut gr = 0.0f32;
     let mut brick = None;
     let mut tune = None;
+    let mut dub = None;
     let inst_latency = strip.instrument.as_ref().filter(|i| !i.failed).map_or(0, |i| i.plugin.latency());
     let mut latency = inst_latency;
     let mut send_age = input_age.delayed(inst_latency);
@@ -666,10 +669,14 @@ fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, 
         if tune.is_none() {
             tune = slot.plugin.tune_reading().map(|r| (i, r));
         }
+        if dub.is_none() {
+            dub = slot.plugin.dub_reading().map(|r| (i, r));
+        }
     }
     strip.gr = gr;
     strip.brick = brick;
     strip.tune = tune;
+    strip.dub = dub;
     strip.latency = latency.min(MAX_LATENCY);
     strip.send_pre_age = send_age;
     strip.send_post_age = send_age;

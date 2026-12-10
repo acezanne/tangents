@@ -35,6 +35,7 @@ use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::xy::{self, Xy};
 use iced::widget::{Column, Row, button, column, container, row, scrollable, slider, space, text};
 use iced::{Alignment, Color, Element, Length, Padding};
+use soundcraft_dsp::plugins::dub::{DUB_INFO, MODES};
 use soundcraft_dsp::plugins::space::SPACE_INFO;
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 
@@ -792,6 +793,7 @@ impl Tangents {
                     Some(info) if info.id == soundcraft_dsp::plugins::brick::BRICK_INFO.id => self.brick(ch, slot),
                     Some(info) if info.id == soundcraft_dsp::plugins::tune::TUNE_INFO.id => self.tune(ch, slot),
                     Some(info) if info.id == SPACE_INFO.id => self.space(ch, slot),
+                    Some(info) if info.id == DUB_INFO.id => self.dub(ch, slot),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)),
                     None => button(
                         row![icon(Icon::Window, 14.0, theme::TEXT_DIM), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center),
@@ -913,6 +915,49 @@ impl Tangents {
         let skip = ["space", "size", "decay"];
         col = col.push(self.faders(&SPACE_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)));
         col.into()
+    }
+
+    /// tg-dub: the mode chooser, sync and hold; the pad (rate across, intensity up) over the
+    /// moving tape; the other parameters' faders.
+    fn dub(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use super::mixer::{DUB_PAD, DUB_RESET};
+        let v = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
+        let mode = (v("mode").round().max(0.0) as usize).min(MODES.len() - 1);
+        let (sync, hold) = (v("sync") >= 0.5, v("hold") >= 0.5);
+        let open = self.view.popup == Some(Popup::DubMode(ch, slot));
+        let pick = button(controls::with_caret(text(format!("heads {}", MODES[mode])).size(TEXT_SM), open))
+            .padding([3, 6])
+            .style(theme::trigger(open))
+            .on_press(Message::Toggle(Popup::DubMode(ch, slot)));
+        let menu = open.then(|| {
+            let items = MODES.iter().enumerate().map(|(i, m)| item(*m, mix(MixMsg::DubSet(ch, slot, "mode", i as f32)), i == mode)).collect();
+            menu::panel(menu::grouped(items, &[7], 160.0, 320.0))
+        });
+        let pick = anchored(pick, menu, Align::Start, Message::Dismiss);
+        let switch = |name: &'static str, id: &'static str, on: bool| {
+            button(row![controls::led(on, theme::ACCENT, true), text(name).size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+                .padding([2, 4])
+                .style(controls::toggle_style(on))
+                .on_press(mix(MixMsg::DubSet(ch, slot, id, if on { 0.0 } else { 1.0 })))
+        };
+        let head =
+            row![pick, space().width(Length::Fill), switch("sync", "sync", sync), switch("hold", "hold", hold)].spacing(6).align_y(Alignment::Center);
+        let (rate, intensity) = self.pad_at(ch, slot, DUB_PAD, DUB_RESET);
+        let display = self.studio.channel_track(ch).and_then(|t| self.meters.dubs.get(&t)).filter(|d| d.slot == slot).copied();
+        let pad = crate::ui::dub::Pad {
+            rate,
+            intensity,
+            sync,
+            heads: soundcraft_dsp::plugins::dub::heads_of(mode),
+            spring: soundcraft_dsp::plugins::dub::has_spring(mode),
+            display,
+            ink: self.channel_color(ch),
+            automated: DUB_PAD.iter().any(|id| self.studio.fx_automated(ch, slot, id)),
+        };
+        let pad = self.pickable(crate::ui::dub::view(pad, move |i| mix(MixMsg::Dub(ch, slot, i))));
+        let skip = ["rate", "intensity", "sync", "hold"];
+        let faders = self.faders(&DUB_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot));
+        column![head, pad, faders].spacing(6).into()
     }
 
     /// tg-tune: its "pitch" pad over the pitch trace and its quiet "voice" pad, the note heard,
@@ -1048,6 +1093,7 @@ impl Tangents {
                 let ch = Channel::Aux(n);
                 entry = entry.push(match soundcraft_dsp::plugin_info(id) {
                     Some(info) if info.id == SPACE_INFO.id => self.space(ch, 0),
+                    Some(info) if info.id == DUB_INFO.id => self.dub(ch, 0),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0)),
                     None => text("this plugin is shaped in its own window (open it from a track's chain).")
                         .size(theme::CAPTION)
