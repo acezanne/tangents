@@ -250,9 +250,24 @@ impl canvas::Program<RangeInput> for RangeBar {
 /// What the pointer did on a curve's rectangle: positions in its own pixels, with its size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CurveInput {
-    Press { at: Point, size: Size, double: bool },
-    Drag { at: Point, size: Size },
-    Release { at: Point, size: Size },
+    Press {
+        at: Point,
+        size: Size,
+        double: bool,
+    },
+    Drag {
+        at: Point,
+        size: Size,
+    },
+    Release {
+        at: Point,
+        size: Size,
+    },
+    /// The wheel while a press is held (a wave's frequency): `lines` a mouse wheel's notches.
+    Wheel {
+        dy: f32,
+        lines: bool,
+    },
 }
 
 /// Curve space (t 0…1 across, d 0 bottom … 1 top) at a point of a rectangle `size`.
@@ -328,6 +343,13 @@ impl canvas::Program<CurveInput> for CurveCanvas<'_> {
                 state.pressed = false;
                 let at = cursor.position_from(bounds.position()).unwrap_or_default();
                 Some(Action::publish(CurveInput::Release { at, size }).and_capture())
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if state.pressed => {
+                let (dy, lines) = match *delta {
+                    mouse::ScrollDelta::Lines { y, .. } => (-y * 16.0, true),
+                    mouse::ScrollDelta::Pixels { y, .. } => (-y, false),
+                };
+                Some(Action::publish(CurveInput::Wheel { dy, lines }).and_capture())
             }
             _ => None,
         }

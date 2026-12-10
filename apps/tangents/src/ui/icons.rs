@@ -69,6 +69,8 @@ pub enum Icon {
     Matrix,
     /// The performance panel: a pad with its crosshair and puck, a slider beside it.
     Perf,
+    /// A wave tool mode: two cycles of that wave (see `model::wave`).
+    Shape(crate::model::wave::WaveKind),
 }
 
 #[derive(Clone, Copy)]
@@ -248,6 +250,21 @@ fn shape(icon: Icon) -> (Path, bool) {
         Icon::Window => {
             b.rectangle(p(4.0, 5.0), Size::new(16.0, 14.0));
             poly(b, &[(4.0, 9.0), (20.0, 9.0)]);
+        }
+        Icon::Shape(kind) => {
+            // Two cycles (random: six steps, perlin: three features) between x 3 and 21, y 6 to 18.
+            use crate::model::{
+                shapes::Pt,
+                wave::{Wave, WaveKind},
+            };
+            let cycles = match kind {
+                WaveKind::Random => 6.0,
+                WaveKind::Perlin => 3.0,
+                _ => 2.0,
+            };
+            let w = Wave::in_box(kind, Pt::new(3.0, 6.0), Pt::new(21.0, 18.0), cycles, 3);
+            let pts: Vec<(f32, f32)> = w.anchors().iter().map(|a| (a.at.t as f32, 24.0 - a.at.d as f32)).collect();
+            poly(b, &pts);
         }
         Icon::Saw => poly(b, &[(3.0, 16.0), (11.0, 7.0), (11.0, 16.0), (19.0, 7.0), (19.0, 16.0)]),
         Icon::Square => poly(b, &[(3.0, 16.0), (7.0, 16.0), (7.0, 8.0), (13.0, 8.0), (13.0, 16.0), (19.0, 16.0), (19.0, 8.0), (21.0, 8.0)]),

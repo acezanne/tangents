@@ -104,8 +104,31 @@ pub fn transformed(shape: &Shape, m: &Affine) -> Shape {
             Pt::new(t, d)
         })
     };
+    // A wave stretched or mirrored in pitch stays a wave, made again in its new box. A
+    // distorted shape (or a wave turned or skewed) keeps its drawing: its envelope's corners
+    // move (an affine map of the envelope's map is the envelope of the moved corners), as long
+    // as time still runs forward; else (reversed in time) it becomes a plain shape.
+    if let Some(w) = shape.wave
+        && shape.env.is_none()
+        && m.b.abs() < 1e-12
+        && m.c.abs() < 1e-12
+        && let Some(w) = w.mapped(m.a, m.e, m.d, m.f)
+    {
+        return Shape::of_wave(shape.inst, w);
+    }
+    if shape.is_made()
+        && let Some(e) = shape.envelope()
+    {
+        if let Some(s) = shape.distorted(e.moved(pt).quad) {
+            return s;
+        }
+        // Too far a turn or skew would fold time back: it holds (a time mirror makes it plain).
+        if m.a > 0.0 {
+            return shape.clone();
+        }
+    }
     let anchors = shape.anchors.iter().map(|a| Anchor { at: pt(a.at), h_in: dir(a.h_in), h_out: dir(a.h_out) }).collect();
-    Shape { inst: shape.inst, anchors }
+    Shape::new(shape.inst, anchors)
 }
 
 /// The shapes reversed in time about the middle of their span: the last note first. Each path
@@ -225,8 +248,20 @@ pub fn drag_map(h: BoxHandle, r: &Rect, from: (f64, f64), to: (f64, f64), m: Mod
     };
     let edge_x = if sx < 0 { r.x0 } else { r.x1 };
     let edge_y = if sy < 0 { r.y0 } else { r.y1 };
-    let fixed_x = if m.alt { cx } else if sx < 0 { r.x1 } else { r.x0 };
-    let fixed_y = if m.alt { cy } else if sy < 0 { r.y1 } else { r.y0 };
+    let fixed_x = if m.alt {
+        cx
+    } else if sx < 0 {
+        r.x1
+    } else {
+        r.x0
+    };
+    let fixed_y = if m.alt {
+        cy
+    } else if sy < 0 {
+        r.y1
+    } else {
+        r.y0
+    };
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     if m.cmd && !h.is_corner() {
         // Skew: the dragged edge slides along itself, the opposite one (or the middle) stays.
@@ -286,8 +321,8 @@ mod tests {
 
     fn shapes() -> Vec<Shape> {
         vec![
-            Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 2.0)]) },
-            Shape { inst: 1, anchors: vec![Anchor::corner(Pt::new(1.0, 4.0)), Anchor::corner(Pt::new(2.0, 6.0))] },
+            Shape { wave: None, env: None, inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 2.0)]) },
+            Shape { wave: None, env: None, inst: 1, anchors: vec![Anchor::corner(Pt::new(1.0, 4.0)), Anchor::corner(Pt::new(2.0, 6.0))] },
         ]
     }
 
@@ -332,7 +367,7 @@ mod tests {
     fn a_screen_rotation_is_a_rotation_on_the_screen() {
         // Rotating a quarter turn on screen: a flat line of 96 points becomes an upright one of
         // 96 points, i.e. 96 / 14 degrees tall, whatever the units.
-        let line = Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 0.0))] };
+        let line = Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 0.0))] };
         let (cx, cy) = VIEW.apply(0.5, 0.0);
         let m = Affine::rotate_about(-std::f64::consts::FRAC_PI_2, cx, cy).conjugate(&VIEW);
         let r = transformed(&line, &m);
@@ -354,8 +389,18 @@ mod tests {
     fn a_time_mirror_plays_the_pitches_backwards() {
         // A step up: a beat on c, then a beat on e (degrees 0 and 2 of c major).
         let scale = ScaleMap::new(0, "major");
-        let step = Shape { inst: 0, anchors: [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (2.0, 2.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect() };
-        let notes = |s: &[Shape]| render(s, &scale, crate::model::grid::Steps::per_cycle(16), 4 * 960).iter().map(|n| (n.key.pitch, n.key.start, n.key.length)).collect::<Vec<_>>();
+        let step = Shape {
+            wave: None,
+            env: None,
+            inst: 0,
+            anchors: [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (2.0, 2.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
+        };
+        let notes = |s: &[Shape]| {
+            render(s, &scale, crate::model::grid::Steps::per_cycle(16), 4 * 960)
+                .iter()
+                .map(|n| (n.key.pitch, n.key.start, n.key.length))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(notes(std::slice::from_ref(&step)), vec![(48, 0, 960), (52, 960, 960)]);
         let mut back = notes(&mirror_time(std::slice::from_ref(&step)));
         back.sort_by_key(|n| n.1);

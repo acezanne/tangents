@@ -42,6 +42,9 @@ impl Tangents {
             }
             Message::Undo | Message::Redo => self.history(matches!(message, Message::Redo)),
             Message::Escape => {
+                if self.ctx_escape() {
+                    return Task::none();
+                }
                 if self.view.popup.take().is_none() && !self.rec_escape() {
                     match self.view.focus {
                         Focus::Lane => self.view.lane_selection.clear(),
@@ -55,6 +58,18 @@ impl Tangents {
             Message::SetEditor(e) => self.set_editor(e),
             Message::ToggleEditor => self.set_editor(if self.view.editor == Editor::Canvas { Editor::Roll } else { Editor::Canvas }),
             Message::SetCanvasTool(t) => self.set_canvas_tool(t),
+            Message::WaveKind(k) => {
+                self.ctx.menu = None;
+                self.set_wave_kind(k);
+                self.set_canvas_tool(CanvasTool::Wave);
+            }
+            Message::WaveKey(back) => {
+                if self.view.editor == Editor::Canvas && self.view.canvas_tool == CanvasTool::Wave {
+                    self.set_wave_kind(self.view.wave_kind.cycled(back));
+                } else {
+                    self.set_canvas_tool(CanvasTool::Wave);
+                }
+            }
             Message::ToggleSnap => self.view.snap = !self.view.snap,
             Message::AddInstrument => {
                 self.view.popup = None;

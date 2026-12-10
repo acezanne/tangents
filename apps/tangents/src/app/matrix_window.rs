@@ -19,8 +19,8 @@
 //! opens its own rectangle to draw in, with the canvas' tools beside it.
 
 use super::matrix::{Kind, Missing, Offer};
-use crate::controls::{Control, Learn, PadInput, StickMode};
 use super::{Message, Tangents, keys};
+use crate::controls::{Control, Learn, PadInput, StickMode};
 use crate::model::matrix::{self, Link, MAX_ROWS, MAX_TARGETS, Source, Standard, Target};
 use crate::model::project::WindowPlace;
 use crate::model::shapes::{self, Anchor, Pt, Shape};
@@ -123,7 +123,6 @@ pub enum SourcePick {
     Motion,
     Is(Source),
 }
-
 
 /// What the picker is for: new rows, or more targets of a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,6 +235,9 @@ pub enum CurveDrag {
     Line(Pt, Pt),
     /// The selected stroke, moved from here.
     Move(Pt),
+    /// The wave tool's box (curve space), its cycle length (None: one across) and the wheel's
+    /// travel not yet a step.
+    Wave(Pt, Pt, Option<f64>, f32),
 }
 
 /// The curve being edited: the drag, the selected stroke, a curve being placed (its anchors).
@@ -265,6 +267,8 @@ pub struct MatrixUi {
     /// A live edit not yet kept as an undo step: what it is.
     live: Option<&'static str>,
     pub previews: HashMap<u64, Preview>,
+    /// A row lit (the arrangement's context menu opened the window on it).
+    pub flash: Option<u64>,
 }
 
 impl MatrixUi {
@@ -281,6 +285,7 @@ impl MatrixUi {
             pad: None,
             live: None,
             previews: HashMap::new(),
+            flash: None,
         }
     }
 }
@@ -409,6 +414,15 @@ impl Tangents {
                 Task::none()
             }
             Some(Message::SetCanvasTool(t)) => self.matrix_msg(MatrixMsg::CurveTool(t)),
+            // w: the wave tool, or its next kind (shift: the one before) when it is the tool.
+            Some(Message::WaveKey(back)) => {
+                if self.mx.tool == CanvasTool::Wave {
+                    self.set_wave_kind(self.view.wave_kind.cycled(back));
+                    Task::none()
+                } else {
+                    self.matrix_msg(MatrixMsg::CurveTool(CanvasTool::Wave))
+                }
+            }
             Some(Message::SetTool(t)) => {
                 self.matrix_msg(MatrixMsg::CurveTool(if t == Tool::Select { CanvasTool::Select } else { CanvasTool::Brush }))
             }
@@ -758,7 +772,8 @@ impl Tangents {
     /// A row's pad: the puck follows while held (snapped to the speed steps), one undo step
     /// when let go; a double-click puts it back (×1, as drawn).
     fn matrix_pad(&mut self, id: u64, input: XyInput) {
-        let Some((st, live)) = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map(|r| (r.standard(), r.source.control().is_some())) else {
+        let Some((st, live)) = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map(|r| (r.standard(), r.source.control().is_some()))
+        else {
             return;
         };
         // A controller has no speed: its pad moves the depth only.
@@ -848,7 +863,9 @@ impl Tangents {
                     let (source, new) = match s {
                         SourcePick::NewCurve => (Source::Curve { id: m.add_curve() }, true),
                         SourcePick::NewPad => (Source::Control { control: Control::Panel { id: m.add_perf(matrix::PerfKind::Pad), axis: 0 } }, false),
-                        SourcePick::NewSlider => (Source::Control { control: Control::Panel { id: m.add_perf(matrix::PerfKind::Slider), axis: 0 } }, false),
+                        SourcePick::NewSlider => {
+                            (Source::Control { control: Control::Panel { id: m.add_perf(matrix::PerfKind::Slider), axis: 0 } }, false)
+                        }
                         SourcePick::Learn(_) | SourcePick::Motion => continue,
                         SourcePick::Is(s) => (s.clone(), false),
                     };
@@ -888,9 +905,10 @@ impl Tangents {
         let anchors = match &e.drag {
             Some(CurveDrag::Brush(pts)) => pts.iter().map(|p| Anchor::corner(curve_pt(*p, e.size))).collect(),
             Some(CurveDrag::Line(a, b)) => vec![Anchor::corner(*a), Anchor::corner(*b)],
+            Some(CurveDrag::Wave(a, b, period, _)) => return Some(Shape::of_wave(0, self.curve_wave(*a, *b, *period))),
             _ => e.placing.clone()?,
         };
-        Some(Shape { inst: 0, anchors })
+        Some(Shape { wave: None, env: None, inst: 0, anchors })
     }
 
     fn curve_input(&mut self, cid: u64, input: CurveInput) {
@@ -907,6 +925,7 @@ impl Tangents {
                     }
                     CanvasTool::Brush => self.mx.curve.drag = Some(CurveDrag::Brush(vec![at])),
                     CanvasTool::Line => self.mx.curve.drag = Some(CurveDrag::Line(pt, pt)),
+                    CanvasTool::Wave => self.mx.curve.drag = Some(CurveDrag::Wave(pt, pt, None, 0.0)),
                     CanvasTool::Curve => {
                         if double && self.mx.curve.placing.is_some() {
                             self.finish_placing();
@@ -920,7 +939,7 @@ impl Tangents {
                 let pt = curve_pt(at, size);
                 match self.mx.curve.drag.as_mut() {
                     Some(CurveDrag::Brush(pts)) => pts.push(at),
-                    Some(CurveDrag::Line(_, b)) => *b = pt,
+                    Some(CurveDrag::Line(_, b) | CurveDrag::Wave(_, b, ..)) => *b = pt,
                     Some(CurveDrag::Move(from)) => {
                         let (dt, dd) = (pt.t - from.t, pt.d - from.d);
                         *from = pt;
@@ -946,18 +965,65 @@ impl Tangents {
                     }
                 }
                 Some(CurveDrag::Move(_)) => self.matrix_done(),
+                Some(CurveDrag::Wave(a, b, period, _)) if (b.t - a.t).abs() > 1e-3 => {
+                    let w = self.curve_wave(a, b, period);
+                    self.add_curve_shape(cid, Shape::of_wave(0, w));
+                }
+                Some(CurveDrag::Wave(..)) => {}
                 None => {}
             },
+            CurveInput::Wheel { dy, lines } => {
+                let bar = self.curve_bar();
+                let wave = self
+                    .mx
+                    .curve
+                    .drag
+                    .as_ref()
+                    .and_then(|d| if let CurveDrag::Wave(a, b, p, _) = d { Some(self.curve_wave(*a, *b, *p).period()) } else { None });
+                if let (Some(now), Some(CurveDrag::Wave(_, _, period, acc))) = (wave, self.mx.curve.drag.as_mut()) {
+                    *acc += dy;
+                    let unit = if lines { 16.0 } else { 40.0 };
+                    let notches = (*acc / unit).trunc();
+                    *acc -= notches * unit;
+                    if notches != 0.0 {
+                        *period = Some(crate::model::wave::stepped_period(now, bar, -(notches as i32)));
+                    }
+                }
+            }
         }
+    }
+
+    /// A bar in curve space (the curve spans the arrangement).
+    fn curve_bar(&self) -> f64 {
+        let total = self.studio.total_ticks().max(1);
+        (self.studio.ticks_per_bar() as f64 / total as f64).min(1.0)
+    }
+
+    /// The wave the wave tool draws in a curve from `a` to `b` (curve space), cycles `period`
+    /// long; a box with no height spans the middle half.
+    fn curve_wave(&self, a: Pt, b: Pt, period: Option<f64>) -> crate::model::wave::Wave {
+        let (a, b) = if (b.d - a.d).abs() < 0.02 { (Pt::new(a.t, 0.25), Pt::new(b.t, 0.75)) } else { (a, b) };
+        let w = crate::model::wave::Wave::in_box(self.view.wave_kind, a, b, 1.0, 1);
+        period.map_or(w, |p| w.with_period(p))
+    }
+
+    /// The readout of the wave being drawn in a curve.
+    pub fn curve_wave_label(&self) -> Option<String> {
+        let Some(CurveDrag::Wave(a, b, period, _)) = &self.mx.curve.drag else { return None };
+        Some(crate::model::wave::freq_label(&self.curve_wave(*a, *b, *period), self.curve_bar()))
     }
 
     fn add_stroke(&mut self, cid: u64, anchors: Vec<Anchor>) {
         if anchors.is_empty() {
             return;
         }
+        self.add_curve_shape(cid, Shape::new(0, anchors));
+    }
+
+    fn add_curve_shape(&mut self, cid: u64, s: Shape) {
         self.edit_matrix("matrix-curve", |m| {
             if let Some(c) = m.curve_mut(cid) {
-                c.strokes.push(Shape { inst: 0, anchors });
+                c.strokes.push(s);
             }
         });
     }

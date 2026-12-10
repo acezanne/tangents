@@ -46,11 +46,33 @@ pub enum CanvasTool {
     Brush,
     Line,
     Curve,
+    /// Waves in a box: sine, saw, pulse … (the kind is `View::wave_kind`; see `model::wave`).
+    Wave,
 }
 
-/// The canvas tools in the rail: tool, label, key. (`d` and `v` also pick brush and select.)
-pub const CANVAS_TOOLS: [(CanvasTool, &str, char); 4] =
-    [(CanvasTool::Select, "select · move", 'v'), (CanvasTool::Brush, "brush", 'b'), (CanvasTool::Line, "line", 'l'), (CanvasTool::Curve, "curve", 'c')];
+/// The canvas tools in the rail: tool, label, key. (`d` and `v` also pick brush and select;
+/// `w` again on the wave tool cycles its kind, shift-w back.)
+pub const CANVAS_TOOLS: [(CanvasTool, &str, char); 5] = [
+    (CanvasTool::Select, "select · move", 'v'),
+    (CanvasTool::Brush, "brush", 'b'),
+    (CanvasTool::Line, "line", 'l'),
+    (CanvasTool::Curve, "curve", 'c'),
+    (CanvasTool::Wave, "wave", 'w'),
+];
+
+impl CanvasTool {
+    /// Its glyph (the wave tool's shows its kind).
+    pub fn icon(self, kind: crate::model::wave::WaveKind) -> crate::ui::icons::Icon {
+        use crate::ui::icons::Icon;
+        match self {
+            CanvasTool::Select => Icon::Cursor,
+            CanvasTool::Brush => Icon::Brush,
+            CanvasTool::Line => Icon::Line,
+            CanvasTool::Curve => Icon::Curve,
+            CanvasTool::Wave => Icon::Shape(kind),
+        }
+    }
+}
 
 /// The popovers; at most one is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +182,8 @@ pub struct View {
     /// shape; its vertical scroll and row spacing.
     pub editor: Editor,
     pub canvas_tool: CanvasTool,
+    /// The wave tool's kind (kept in the prefs).
+    pub wave_kind: crate::model::wave::WaveKind,
     pub snap: bool,
     pub shape_sel: Vec<usize>,
     pub anchor_sel: Option<usize>,
@@ -216,6 +240,7 @@ impl Default for View {
             drum_sel: Vec::new(),
             editor: Editor::Roll,
             canvas_tool: CanvasTool::Brush,
+            wave_kind: crate::model::wave::WaveKind::Sine,
             snap: true,
             shape_sel: Vec::new(),
             anchor_sel: None,

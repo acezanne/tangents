@@ -44,10 +44,32 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 /// What the pointer did; positions are canvas-local.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CanvasInput {
-    Press { at: Point, mods: Mods, double: bool },
-    Drag { at: Point, mods: Mods },
-    Release { at: Point },
-    Wheel { at: Point, dx: f32, dy: f32, zoom: bool },
+    Press {
+        at: Point,
+        mods: Mods,
+        double: bool,
+    },
+    Drag {
+        at: Point,
+        mods: Mods,
+    },
+    Release {
+        at: Point,
+    },
+    /// `lines`: a mouse wheel's notches (else a trackpad's pixels); `mods` held.
+    Wheel {
+        at: Point,
+        dx: f32,
+        dy: f32,
+        zoom: bool,
+        lines: bool,
+        mods: Mods,
+    },
+    /// A right press: canvas-local and in the window.
+    Context {
+        at: Point,
+        window: Point,
+    },
     AddBar,
     RemoveBar,
     Resized(Size),
@@ -116,6 +138,8 @@ pub struct Canvas<'a> {
     pub tool: CanvasTool,
     /// The grid step in beats while snapping is on.
     pub snap: Option<f64>,
+    /// A readout by the pointer (a wave's frequency while it is drawn or its handle dragged).
+    pub label: Option<(Point, String)>,
     pub caches: &'a Caches,
 }
 
@@ -313,7 +337,11 @@ impl Canvas<'_> {
                 glow(f, &self.screen(s), self.color(s.inst), 1.7, self.alpha_of(s.inst) * curve(s.inst).max(0.75));
             }
             if let Some(s) = self.lone() {
-                self.draw_anchors(f, s, None);
+                if s.is_made() {
+                    self.draw_made(f, s, None);
+                } else {
+                    self.draw_anchors(f, s, None);
+                }
             }
         });
     }
@@ -342,6 +370,52 @@ impl Canvas<'_> {
             f.fill(&mark, if chosen { Color::WHITE } else { theme::BG_MID });
             f.stroke(&mark, line(if on || chosen { 1.0 } else { 0.8 }));
         }
+    }
+
+    /// A lone selected made shape: its envelope's outline (if distorted) and a wave's handles
+    /// (frequency: a ring on the centre line at the end of the first cycle; pulse width: a small
+    /// diamond on the top line); `hot` brightens the one the pointer is on.
+    fn draw_made(&self, f: &mut Frame, s: &Shape, hot: Option<Pick>) {
+        let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, a));
+        if let Some(q) = s.quad() {
+            let pts: Vec<Point> = [q[0], q[1], q[2], q[3], q[0]].iter().map(|p| self.at(*p)).collect();
+            f.stroke(&polyline(&pts), line(0.3));
+            for p in &pts[..4] {
+                f.fill(&Path::circle(*p, 2.2), fade(Color::WHITE, 0.55));
+            }
+        }
+        let Some(w) = &s.wave else { return };
+        let i = self.selected.first().copied().unwrap_or(0);
+        let p = self.at(s.shown(w.freq_handle()));
+        let on = hot == Some(Pick::Freq(i));
+        let r = if on { 5.0 } else { 4.2 };
+        f.fill(&Path::circle(p, r), theme::BG_MID);
+        f.stroke(&Path::circle(p, r), Stroke::default().with_width(1.5).with_color(if on { theme::ACCENT } else { fade(theme::ACCENT, 0.8) }));
+        f.fill(&Path::circle(p, 1.4), if on { Color::WHITE } else { fade(Color::WHITE, 0.8) });
+        if let Some(q) = w.width_handle() {
+            let p = self.at(s.shown(q));
+            let on = hot == Some(Pick::Width(i));
+            let r = if on { 4.2 } else { 3.4 };
+            let diamond = Path::new(|b| {
+                b.move_to(Point::new(p.x, p.y - r));
+                b.line_to(Point::new(p.x + r, p.y));
+                b.line_to(Point::new(p.x, p.y + r));
+                b.line_to(Point::new(p.x - r, p.y));
+                b.close();
+            });
+            f.fill(&diamond, theme::BG_MID);
+            f.stroke(&diamond, line(if on { 1.0 } else { 0.75 }));
+        }
+    }
+
+    /// A small readout by `at`.
+    fn draw_label(&self, f: &mut Frame, at: Point, words: &str, size: Size) {
+        let w = 6.2 * words.chars().count() as f32 + 14.0;
+        let x = (at.x + 14.0).min(size.width - w - 4.0).max(GUTTER);
+        let y = (at.y - 26.0).max(RULER_H + 2.0);
+        let r = Rectangle { x, y, width: w, height: 18.0 };
+        rounded(f, r, 9.0, fade(theme::BG_MID, 0.92));
+        label(f, words, Point::new(x + 7.0, y + 9.0), 10.5, theme::TEXT, Alignment::Left);
     }
 
     /// The selection's box: a thin frame standing off the shapes, square handles on its corners
@@ -462,6 +536,9 @@ impl Canvas<'_> {
             }
             self.draw_draft(f, state);
         });
+        if let Some((at, words)) = &self.label {
+            self.draw_label(f, *at, words, size);
+        }
         // The box may stand out past the grid's ends; it stays below the ruler.
         f.with_clip(Rectangle { x: 0.0, y: RULER_H, width: size.width, height: size.height - RULER_H }, |f| self.draw_selection(f, state));
         let hot = match state.hover {
@@ -478,7 +555,13 @@ impl Canvas<'_> {
         if self.tool != CanvasTool::Select {
             return;
         }
-        let hot = if state.pressed { state.grip } else if let Hover::Grid(p) = state.hover { p } else { Pick::Empty };
+        let hot = if state.pressed {
+            state.grip
+        } else if let Hover::Grid(p) = state.hover {
+            p
+        } else {
+            Pick::Empty
+        };
         if let Some(r) = self.view.sel_rect(self.shapes, self.selected) {
             self.draw_box(f, &r, if let Pick::Box(h) = hot { Some(h) } else { None });
         }
@@ -486,6 +569,23 @@ impl Canvas<'_> {
             && matches!(hot, Pick::Anchor(_) | Pick::Handle(..))
         {
             self.draw_anchors(f, s, Some(hot));
+        }
+        if let Some(s) = self.lone()
+            && s.is_made()
+            && matches!(hot, Pick::Freq(_) | Pick::Width(_))
+        {
+            self.draw_made(f, s, Some(hot));
+        }
+        // What cmd does on the box: distort a corner, taper with alt, skew on an edge.
+        if let (Pick::Box(BoxHandle::Scale { x, y }), Some(at), true) = (hot, state.at, state.mods.cmd) {
+            let words = match (x != 0 && y != 0, state.mods.alt) {
+                (true, true) => "taper",
+                (true, false) => "distort",
+                (false, _) => "skew",
+            };
+            if x == 0 || y == 0 || self.selected.len() == 1 {
+                self.draw_label(f, at, words, state.size);
+            }
         }
         self.draw_marquee(f);
     }
@@ -592,6 +692,11 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 state.grip = if let Hover::Grid(p) = self.hover_at(at, size) { p } else { Pick::Empty };
                 Some(Action::publish(CanvasInput::Press { at, mods: state.mods, double }).and_capture())
             }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if !state.pressed => {
+                let at = at.filter(|p| p.y >= RULER_H && p.x >= GUTTER && p.x <= timeline::right(size.width))?;
+                let window = cursor.position()?;
+                Some(Action::publish(CanvasInput::Context { at, window }).and_capture())
+            }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
                 state.hover = at.map_or(Hover::None, |p| self.hover_at(p, size));
@@ -607,12 +712,14 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 Some(Action::request_redraw())
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
-                let at = at?;
-                let (dx, dy) = match *delta {
-                    mouse::ScrollDelta::Lines { x, y } => (-x * 16.0, -y * 16.0),
-                    mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
+                let (dx, dy, lines) = match *delta {
+                    mouse::ScrollDelta::Lines { x, y } => (-x * 16.0, -y * 16.0, true),
+                    mouse::ScrollDelta::Pixels { x, y } => (-x, -y, false),
                 };
-                Some(Action::publish(CanvasInput::Wheel { at, dx, dy, zoom: state.zoom }).and_capture())
+                // While a press is held (a wave being drawn) the wheel goes to the app wherever
+                // the pointer is.
+                let at = if state.pressed { local? } else { at? };
+                Some(Action::publish(CanvasInput::Wheel { at, dx, dy, zoom: state.zoom, lines, mods: state.mods }).and_capture())
             }
             _ => None,
         }
@@ -665,7 +772,13 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         if cursor.position_in(bounds).is_none() && !state.pressed {
             return mouse::Interaction::default();
         }
-        let grip = if state.pressed { state.grip } else if let Hover::Grid(p) = state.hover { p } else { Pick::Empty };
+        let grip = if state.pressed {
+            state.grip
+        } else if let Hover::Grid(p) = state.hover {
+            p
+        } else {
+            Pick::Empty
+        };
         match state.hover {
             Hover::Add | Hover::Remove | Hover::Ruler => mouse::Interaction::Pointer,
             Hover::Grid(_) if self.tool != CanvasTool::Select => mouse::Interaction::Crosshair,
@@ -682,12 +795,39 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
 fn cursor_for(grip: Pick, pressed: bool, mods: Mods) -> mouse::Interaction {
     use mouse::Interaction as I;
     match grip {
-        Pick::Box(BoxHandle::Rotate) => if pressed { I::Grabbing } else { I::Pointer },
-        Pick::Box(BoxHandle::Scale { x, y }) if x != 0 && y != 0 => if x == y { I::ResizingDiagonallyDown } else { I::ResizingDiagonallyUp },
+        Pick::Box(BoxHandle::Rotate) => {
+            if pressed {
+                I::Grabbing
+            } else {
+                I::Pointer
+            }
+        }
+        // Cmd on a corner distorts it (alt: tapers its side).
+        Pick::Box(BoxHandle::Scale { x, y }) if x != 0 && y != 0 && mods.cmd => I::Crosshair,
+        Pick::Box(BoxHandle::Scale { x, y }) if x != 0 && y != 0 => {
+            if x == y {
+                I::ResizingDiagonallyDown
+            } else {
+                I::ResizingDiagonallyUp
+            }
+        }
         // Cmd on an edge skews: the edge slides along itself.
-        Pick::Box(BoxHandle::Scale { x: 0, .. }) => if mods.cmd { I::ResizingHorizontally } else { I::ResizingVertically },
-        Pick::Box(BoxHandle::Scale { .. }) => if mods.cmd { I::ResizingVertically } else { I::ResizingHorizontally },
+        Pick::Box(BoxHandle::Scale { x: 0, .. }) => {
+            if mods.cmd {
+                I::ResizingHorizontally
+            } else {
+                I::ResizingVertically
+            }
+        }
+        Pick::Box(BoxHandle::Scale { .. }) => {
+            if mods.cmd {
+                I::ResizingVertically
+            } else {
+                I::ResizingHorizontally
+            }
+        }
         Pick::Anchor(_) | Pick::Handle(..) => I::Move,
+        Pick::Freq(_) | Pick::Width(_) => I::ResizingHorizontally,
         Pick::Shape(_) if pressed => I::Grabbing,
         Pick::Shape(_) => I::Grab,
         Pick::Empty => I::default(),
@@ -701,7 +841,12 @@ mod tests {
 
     #[test]
     fn the_glow_sits_where_the_renderer_reads_the_path() {
-        let s = Shape { inst: 0, anchors: [(0.0, 0.0), (2.0, 4.0), (2.0, 6.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect() };
+        let s = Shape {
+            wave: None,
+            env: None,
+            inst: 0,
+            anchors: [(0.0, 0.0), (2.0, 4.0), (2.0, 6.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
+        };
         assert_eq!(degree_on(&s, 1.0), Some(2.0));
         assert_eq!(degree_on(&s, 2.0), Some(6.0), "the latest point at that time");
         assert_eq!(degree_on(&s, 3.0), None);

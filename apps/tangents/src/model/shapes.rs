@@ -15,6 +15,8 @@
 //! marquee), moving, simplifying, splitting a segment exactly, smooth/corner anchors, reversing.
 //! Affine transforms (scale, rotate, skew, mirror) are in [`crate::model::transform`].
 
+use crate::model::envelope::Envelope;
+use crate::model::wave::Wave;
 use serde::{Deserialize, Serialize};
 
 /// A point in canvas space: beats and scale degrees.
@@ -97,6 +99,12 @@ pub struct Shape {
     /// The instrument (its place in the instrument list, see `Studio::instruments`).
     pub inst: usize,
     pub anchors: Vec<Anchor>,
+    /// A wave's generator, when the wave tool drew it (see `model::wave`): it makes `anchors`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave: Option<Wave>,
+    /// A distortion (see `model::envelope`): `anchors` are the drawing mapped through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<Envelope>,
 }
 
 /// The shapes after "+" on the bars, which copies the last bar (`from` to `from + bar`, in
@@ -128,6 +136,111 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 }
 
 impl Shape {
+    /// A plain shape through `anchors`.
+    pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
+        Shape { inst, anchors, wave: None, env: None }
+    }
+
+    /// A wave shape: its points made by `w`.
+    pub fn of_wave(inst: usize, w: Wave) -> Shape {
+        Shape { inst, anchors: w.anchors(), wave: Some(w), env: None }
+    }
+
+    /// The same shape as a plain one: its points as they are, the generator and the envelope
+    /// gone (what editing its points by hand makes of a wave or a distorted shape).
+    pub fn plain(&self) -> Shape {
+        Shape::new(self.inst, self.anchors.clone())
+    }
+
+    /// Whether its points are made (by a wave's generator or an envelope), so they are not
+    /// edited by hand.
+    pub fn is_made(&self) -> bool {
+        self.wave.is_some() || self.env.is_some()
+    }
+
+    /// The drawing before any distortion: a wave's generator's points, else its own anchors.
+    pub fn drawing(&self) -> Vec<Anchor> {
+        match (&self.wave, &self.env) {
+            (Some(w), _) => w.anchors(),
+            (None, Some(e)) => e.base.clone(),
+            (None, None) => self.anchors.clone(),
+        }
+    }
+
+    /// The undistorted box of the drawing: t0, t1, d0, d1.
+    fn drawing_box(&self) -> Option<[f64; 4]> {
+        if let Some(w) = &self.wave {
+            return Some([w.t0, w.t1, w.mid - w.amp.abs(), w.mid + w.amp.abs()]);
+        }
+        Shape::new(self.inst, self.drawing()).bounds().map(|(t0, t1, d0, d1)| [t0, t1, d0, d1])
+    }
+
+    /// Makes its points again from its generator and envelope.
+    pub fn refill(&mut self) {
+        match &self.env {
+            Some(e) => {
+                let pts = Shape::new(self.inst, self.drawing()).flatten();
+                self.anchors = e.map_polyline(&pts);
+            }
+            None => {
+                if let Some(w) = &self.wave {
+                    self.anchors = w.anchors();
+                }
+            }
+        }
+    }
+
+    /// The same shape with its wave's generator `w` (inside its envelope, if it has one).
+    pub fn with_wave(&self, w: Wave) -> Shape {
+        let mut s = Shape { wave: Some(w), ..self.clone() };
+        s.refill();
+        s
+    }
+
+    /// Its envelope, a new one (undistorted) if it has none.
+    pub fn envelope(&self) -> Option<Envelope> {
+        if let Some(e) = &self.env {
+            return Some(e.clone());
+        }
+        let base = if self.wave.is_some() { Vec::new() } else { self.anchors.clone() };
+        self.drawing_box().map(|b| Envelope::new(b, base))
+    }
+
+    /// The same shape distorted into `quad` (corners of its box: bottom left, bottom right, top
+    /// right, top left); None when the quad would fold time back. Back to the box: no envelope.
+    pub fn distorted(&self, quad: [Pt; 4]) -> Option<Shape> {
+        let mut e = self.envelope()?;
+        let width = e.src[1] - e.src[0];
+        if !Envelope::keeps_time(&quad, width) {
+            return None;
+        }
+        e.quad = quad;
+        let mut s = self.clone();
+        if e.is_identity() {
+            return Some(s.reset());
+        }
+        s.env = Some(e);
+        s.refill();
+        Some(s)
+    }
+
+    /// Without its distortion: a wave as its generator makes it, a hand-drawn shape as drawn.
+    pub fn reset(&self) -> Shape {
+        let mut s = Shape { anchors: self.drawing(), env: None, ..self.clone() };
+        s.refill();
+        s
+    }
+
+    /// The envelope's corners (bottom left, bottom right, top right, top left), if distorted.
+    pub fn quad(&self) -> Option<[Pt; 4]> {
+        self.env.as_ref().map(|e| e.quad)
+    }
+
+    /// Maps a point of the drawing to where it shows (through the envelope, if any).
+    pub fn shown(&self, p: Pt) -> Pt {
+        self.env.as_ref().map_or(p, |e| e.map(p))
+    }
+
     /// The path as a polyline in canvas space, in drawing order.
     pub fn flatten(&self) -> Vec<Pt> {
         let mut out = Vec::new();
@@ -171,7 +284,7 @@ impl Shape {
         let mut anchors = self.anchors.clone();
         if self.is_straight(seg) {
             anchors.insert(seg + 1, Anchor::corner(p0.lerp(p3, u)));
-            return Shape { inst: self.inst, anchors };
+            return Shape::new(self.inst, anchors);
         }
         let (a, b, c) = (p0.lerp(p1, u), p1.lerp(p2, u), p2.lerp(p3, u));
         let (ab, bc) = (a.lerp(b, u), b.lerp(c, u));
@@ -179,19 +292,19 @@ impl Shape {
         anchors[seg].h_out = Some(a.sub(p0));
         anchors[seg + 1].h_in = Some(c.sub(p3));
         anchors.insert(seg + 1, Anchor { at: m, h_in: Some(ab.sub(m)), h_out: Some(bc.sub(m)) });
-        Shape { inst: self.inst, anchors }
+        Shape::new(self.inst, anchors)
     }
 
     /// The same path drawn the other way round (anchors reversed, in and out handles swapped).
     pub fn reversed(&self) -> Shape {
         let anchors = self.anchors.iter().rev().map(|a| Anchor { at: a.at, h_in: a.h_out, h_out: a.h_in }).collect();
-        Shape { inst: self.inst, anchors }
+        Shape::new(self.inst, anchors)
     }
 
     /// Anchor `i` toggled between a corner (no handles) and a smooth anchor (handles along the
     /// line between its neighbours, a third of the way to each; an end gets one handle).
     pub fn toggled_smooth(&self, i: usize) -> Shape {
-        let mut s = self.clone();
+        let mut s = self.plain();
         let Some(a) = s.anchors.get(i).copied() else { return s };
         if a.has_handles() {
             s.anchors[i] = Anchor::corner(a.at);
@@ -217,7 +330,7 @@ impl Shape {
         if self.anchors.len() <= 2 || i >= self.anchors.len() {
             return None;
         }
-        let mut s = self.clone();
+        let mut s = self.plain();
         s.anchors.remove(i);
         Some(s)
     }
@@ -225,7 +338,11 @@ impl Shape {
     /// Moved by `dt` beats and `dd` degrees (handles are relative and stay).
     pub fn shifted(&self, dt: f64, dd: f64) -> Shape {
         let anchors = self.anchors.iter().map(|a| Anchor { at: Pt::new(a.at.t + dt, a.at.d + dd), ..*a }).collect();
-        Shape { inst: self.inst, anchors }
+        match &self.env {
+            // A distorted shape: its envelope moves, the drawing in it stays.
+            Some(e) => Shape { inst: self.inst, anchors, wave: self.wave, env: Some(e.moved(|p| Pt::new(p.t + dt, p.d + dd))) },
+            None => Shape { inst: self.inst, anchors, wave: self.wave.map(|w| w.shifted(dt, dd)), env: None },
+        }
     }
 
     /// The earliest time and the lowest and highest degree the path reaches.
@@ -368,7 +485,12 @@ pub fn smooth(pts: &[Pt]) -> Vec<Anchor> {
 mod tests {
     #[test]
     fn the_last_bar_copied_takes_the_shapes_starting_in_it() {
-        let line = |t0: f64, t1: f64| Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(t0, 1.0)), Anchor::corner(Pt::new(t1, 2.0))] };
+        let line = |t0: f64, t1: f64| Shape {
+            wave: None,
+            env: None,
+            inst: 0,
+            anchors: vec![Anchor::corner(Pt::new(t0, 1.0)), Anchor::corner(Pt::new(t1, 2.0))],
+        };
         // Two bars (8 beats): one shape in the first, one starting in the last, one crossing in.
         let shapes = vec![line(0.0, 2.0), line(4.0, 7.5), line(3.0, 5.0)];
         let out = super::with_last_bar_copied(&shapes, 8.0, 4.0);
@@ -380,7 +502,7 @@ mod tests {
     use super::{Anchor, Pt, Shape, Side, hit_anchor, hit_handle, hit_test, meets_rect, nearest, simplify, smooth};
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
-        Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] }
+        Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] }
     }
 
     /// 100 px a beat, 10 px a degree (up is down on screen).
@@ -392,7 +514,7 @@ mod tests {
     fn straight_segments_flatten_to_their_ends_and_curves_pass_through_anchors() {
         assert_eq!(line((0.0, 0.0), (1.0, 2.0)).flatten(), vec![Pt::new(0.0, 0.0), Pt::new(1.0, 2.0)]);
         let pts = [Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)];
-        let s = Shape { inst: 1, anchors: smooth(&pts) };
+        let s = Shape { wave: None, env: None, inst: 1, anchors: smooth(&pts) };
         let flat = s.flatten();
         assert!(flat.len() > 10);
         assert!(flat.contains(&pts[1]) && flat.last() == Some(&pts[2]));
@@ -418,7 +540,7 @@ mod tests {
 
     #[test]
     fn shifting_moves_anchors_and_keeps_handles() {
-        let s = Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.0), Pt::new(2.0, 0.0)]) };
+        let s = Shape { wave: None, env: None, inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.0), Pt::new(2.0, 0.0)]) };
         let m = s.shifted(0.5, -2.0);
         assert_eq!(m.anchors[1].at, Pt::new(1.5, -1.0));
         assert_eq!(m.anchors[1].h_out, s.anchors[1].h_out);
@@ -430,7 +552,7 @@ mod tests {
     }
 
     fn curve() -> Shape {
-        Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 0.0)]) }
+        Shape { wave: None, env: None, inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 0.0)]) }
     }
 
     #[test]
@@ -469,7 +591,12 @@ mod tests {
 
     #[test]
     fn anchors_toggle_between_smooth_and_corner_and_can_be_deleted() {
-        let l = Shape { inst: 0, anchors: [(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect() };
+        let l = Shape {
+            wave: None,
+            env: None,
+            inst: 0,
+            anchors: [(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
+        };
         let smooth = l.toggled_smooth(1);
         let a = smooth.anchors[1];
         let (hi, ho) = (a.h_in.unwrap(), a.h_out.unwrap());
@@ -500,7 +627,7 @@ mod tests {
 
     #[test]
     fn shapes_round_trip_through_json() {
-        let s = Shape { inst: 2, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.5), Pt::new(2.0, 0.0)]) };
+        let s = Shape { wave: None, env: None, inst: 2, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.5), Pt::new(2.0, 0.0)]) };
         let text = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Shape>(&text).unwrap(), s);
         assert!(!serde_json::to_string(&line((0.0, 0.0), (1.0, 1.0))).unwrap().contains("h_in"), "corners stay small");

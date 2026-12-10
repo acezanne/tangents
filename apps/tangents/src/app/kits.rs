@@ -191,7 +191,11 @@ impl KitEditor {
                 name: i.name.clone(),
                 alias: i.alias.clone(),
                 row: i.row,
-                samples: i.samples.iter().filter_map(|s| store.sample_path(&kit.id, s).map(|p| ed_sample(kits::stem(s), s.clone(), Source::File(p)))).collect(),
+                samples: i
+                    .samples
+                    .iter()
+                    .filter_map(|s| store.sample_path(&kit.id, s).map(|p| ed_sample(kits::stem(s), s.clone(), Source::File(p))))
+                    .collect(),
             })
             .collect();
         KitEditor {
@@ -291,13 +295,20 @@ impl KitEditor {
             let mut srcs = Vec::new();
             for s in &i.samples {
                 // A file of this kit keeps its name; anything else gets one from where it came.
-                let stored = matches!(&s.source, Source::File(p) if p.starts_with(&mine)) && kits::is_file_name(&s.file) && !taken.iter().any(|t| t.eq_ignore_ascii_case(&s.file));
+                let stored = matches!(&s.source, Source::File(p) if p.starts_with(&mine))
+                    && kits::is_file_name(&s.file)
+                    && !taken.iter().any(|t| t.eq_ignore_ascii_case(&s.file));
                 let name = if stored { s.file.clone() } else { kits::sample_file_name(&s.file, &taken) };
                 taken.push(name.clone());
                 names.push(name);
                 srcs.push(s.source.clone());
             }
-            kit.instruments.push(kits::Instrument { name: i.name.trim().to_string(), alias: kits::pattern_name(&i.alias), row: i.row, samples: names });
+            kit.instruments.push(kits::Instrument {
+                name: i.name.trim().to_string(),
+                alias: kits::pattern_name(&i.alias),
+                row: i.row,
+                samples: names,
+            });
             sources.push(srcs);
         }
         kit.name = self.name.trim().to_string();
@@ -428,9 +439,7 @@ impl Tangents {
         let current = if fresh { None } else { self.kit_ref(t).and_then(|r| self.kits.find(&r.id).cloned()) };
         self.kits.editor = Some(match current {
             Some(k) => KitEditor::from_kit(t, &k, &store, true),
-            None => {
-                KitEditor::from_kit(t, &Kit::new(Store::new_id(), store.free_number(), "new kit"), &store, false)
-            }
+            None => KitEditor::from_kit(t, &Kit::new(Store::new_id(), store.free_number(), "new kit"), &store, false),
         });
     }
 
@@ -567,7 +576,13 @@ impl Tangents {
         if !self.dialogs {
             return Task::none();
         }
-        let title = if folder { "choose a folder of drum sounds" } else if zip { "choose a zip of drum sounds" } else { "choose drum sounds" };
+        let title = if folder {
+            "choose a folder of drum sounds"
+        } else if zip {
+            "choose a zip of drum sounds"
+        } else {
+            "choose drum sounds"
+        };
         let dialog = rfd::AsyncFileDialog::new().set_title(title);
         if folder {
             Task::perform(async move { dialog.pick_folder().await.map(|h| vec![h.path().to_path_buf()]) }, move |p| {
@@ -588,19 +603,21 @@ impl Tangents {
 
     /// A right click on drum grid `t` at `at`: the variation menu of the hit there, if its row
     /// has variations to choose from.
-    pub(super) fn hit_menu(&mut self, at: Point) {
+    /// A hit's variation menu, for a right click at `at`; false if there is none there.
+    pub(super) fn hit_menu(&mut self, at: Point) -> bool {
         let t = self.studio.drums;
         self.kits.menu = None;
-        let Some(kit) = self.custom_kit_of(t) else { return };
+        let Some(kit) = self.custom_kit_of(t) else { return false };
         let (rows, row_h, vp, steps) = (self.drum_rows(t), self.drum_row_h(), self.view.vp, self.grid_of(t).steps_in(self.studio.ticks_per_bar()));
         let l = crate::model::drum_select::Layout { rows: &rows, row_h, vp, steps };
-        let Some(hit) = l.hit_at(&self.hits, at.x, at.y) else { return };
+        let Some(hit) = l.hit_at(&self.hits, at.x, at.y) else { return false };
         if kit.variations(hit.0) < 2 {
-            return;
+            return false;
         }
         let hits = if self.view.drum_sel.contains(&hit) { self.view.drum_sel.iter().copied().filter(|h| h.0 == hit.0).collect() } else { vec![hit] };
         let current = self.studio.drum_hits_full(t).iter().find(|h| (h.0, h.1) == hit).map_or(0, |h| h.4);
         self.kits.menu = Some(HitMenu { track: t, row: hit.0, hits, at, current });
+        true
     }
 
     pub(super) fn kits_msg(&mut self, m: KitMsg) -> Task<Message> {
@@ -932,13 +949,21 @@ mod tests {
         assert!(other.iter().zip(&by_pattern).any(|(x, y)| (x - y).abs() > 1.0e-3));
         // Custom names: the snare's alias, and an unknown name lists the kit's.
         let c = super::super::pattern::compile_for(&a.projects.meta.tracks, t, "fat:0 bd", true).unwrap().unwrap();
-        let gens = crate::pattern::notes::generate(&c, &crate::pattern::notes::Target { bar: 3840, bars: 1, kind: crate::pattern::notes::Kind::Drums { map: &GM_MAP }, velocity: 100 }).0;
+        let gens = crate::pattern::notes::generate(
+            &c,
+            &crate::pattern::notes::Target { bar: 3840, bars: 1, kind: crate::pattern::notes::Kind::Drums { map: &GM_MAP }, velocity: 100 },
+        )
+        .0;
         assert_eq!(gens.iter().map(|g| g.pitch).collect::<Vec<_>>(), [38, 36]);
         let e = super::super::pattern::compile_for(&a.projects.meta.tracks, t, "conga", true).unwrap_err();
         assert!(e.msg.contains("fat") && e.msg.contains("kick"), "{}", e.msg);
         // bd:5 wraps round the kick's three.
         let c = super::super::pattern::compile_for(&a.projects.meta.tracks, t, "bd:5", true).unwrap().unwrap();
-        let g = crate::pattern::notes::generate(&c, &crate::pattern::notes::Target { bar: 3840, bars: 1, kind: crate::pattern::notes::Kind::Drums { map: &GM_MAP }, velocity: 100 }).0;
+        let g = crate::pattern::notes::generate(
+            &c,
+            &crate::pattern::notes::Target { bar: 3840, bars: 1, kind: crate::pattern::notes::Kind::Drums { map: &GM_MAP }, velocity: 100 },
+        )
+        .0;
         assert_eq!(g[0].var, 2);
     }
 

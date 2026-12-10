@@ -115,7 +115,8 @@ impl Tangents {
         {
             card = card.push(self.curve_editor(cid, color));
         }
-        container(card).padding(10).style(theme::card).width(Length::Fill).into()
+        let lit = self.mx.flash == Some(id);
+        container(card).padding(10).style(move |t| if lit { theme::card_lit(t) } else { theme::card(t) }).width(Length::Fill).into()
     }
 
     /// A row's colour: its shape's instrument's, the accent for a curve.
@@ -301,12 +302,7 @@ nudge: pushing moves the value along, let go it stays",
         let Some(c) = self.projects.meta.matrix.curve(cid) else { return space().into() };
         let mut tools = Column::new().spacing(2).align_x(Alignment::Center);
         for (t, name, key) in CANVAS_TOOLS {
-            let glyph = match t {
-                CanvasTool::Select => Icon::Cursor,
-                CanvasTool::Brush => Icon::Brush,
-                CanvasTool::Line => Icon::Line,
-                CanvasTool::Curve => Icon::Curve,
-            };
+            let glyph = t.icon(self.view.wave_kind);
             let on = self.mx.tool == t;
             let b = button(container(icon(glyph, 15.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
                 .width(30)
@@ -341,7 +337,10 @@ nudge: pushing moves the value along, let go it stays",
             CanvasTool::Brush => "draw freely; later strokes win where they overlap, the last value holds between",
             CanvasTool::Line => "drag a straight line",
             CanvasTool::Curve => "click anchors; return or a double-click ends it, escape drops it",
+            CanvasTool::Wave => "drag a box; the wheel while dragging sets the frequency",
         };
+        let label = self.curve_wave_label();
+        let hint = label.as_deref().unwrap_or(hint);
         let name = row![small(c.name.clone(), theme::TEXT_DIM), small(hint, theme::TEXT_FAINT)].spacing(12);
         row![tools, column![name, canvas].spacing(4)].spacing(8).into()
     }

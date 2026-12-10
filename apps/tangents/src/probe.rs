@@ -327,7 +327,10 @@ fn smoke_cycles() -> Res<String> {
     let (root, mode) = s.key();
     let notes = render(&crate::demo::shapes(), &ScaleMap::new(root, &mode), seven, s.total_ticks());
     let on_grid = notes.iter().all(|n| (0..=7).any(|k| seven.at(k) == n.key.start));
-    check(&format!("shapes render onto a 1/7 grid ({} notes, steps of {}..{} ticks)", notes.len(), seven.len(0), seven.len(1)), !notes.is_empty() && on_grid && seven.at(7) == CYCLE)?;
+    check(
+        &format!("shapes render onto a 1/7 grid ({} notes, steps of {}..{} ticks)", notes.len(), seven.len(0), seven.len(1)),
+        !notes.is_empty() && on_grid && seven.at(7) == CYCLE,
+    )?;
     let sixteenth = soundcraft_time::TICKS_PER_QUARTER / 4;
     s.action("hats", |s, k| {
         for i in 0..16 {
@@ -346,7 +349,10 @@ fn smoke_cycles() -> Res<String> {
         let read = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
         check("a drum track's own shuffle changes the bounce, the global one straight", read(&a)? != read(&b)? && s.swing() == 0.0)?;
         s.set_track_swing(drums, None);
-        check("back to the global: the bounce is straight again", { s.bounce(&b)?; read(&a)? == read(&b)? })?;
+        check("back to the global: the bounce is straight again", {
+            s.bounce(&b)?;
+            read(&a)? == read(&b)?
+        })?;
         let hits = s.drum_hits().len();
         s.action("duplicate-bar", |s, k| s.duplicate_last_bar(k).map(drop))?;
         check(&format!("\"+\" copies the last bar: {hits} hits become {}", s.drum_hits().len()), s.bars() == 2 && s.drum_hits().len() == 2 * hits)?;
@@ -397,12 +403,18 @@ fn smoke_mixer() -> Res<String> {
         let full = s.bounce(&wav)?;
         s.action("volume", |s, k| s.set_volume(k, ch, -12.0))?;
         let quieter = s.bounce(&wav)?;
-        check(&format!("the drums' fader at -12 db lowers the bounce by 12 db ({full:.1} -> {quieter:.1} dBFS)"), (full - quieter - 12.0).abs() < 0.6)?;
+        check(
+            &format!("the drums' fader at -12 db lowers the bounce by 12 db ({full:.1} -> {quieter:.1} dBFS)"),
+            (full - quieter - 12.0).abs() < 0.6,
+        )?;
         s.undo()?;
         let (l0, r0, _) = energy(&s, 0);
         s.action("pan", |s, k| s.set_pan(k, ch, -1.0))?;
         let (l1, r1, _) = energy(&s, 0);
-        check(&format!("panned hard left, the right channel empties ({r0:.2} -> {r1:.4}), the left keeps sounding ({l1:.2})"), r1 < r0 * 0.01 && l1 > l0 * 0.5)?;
+        check(
+            &format!("panned hard left, the right channel empties ({r0:.2} -> {r1:.4}), the left keeps sounding ({l1:.2})"),
+            r1 < r0 * 0.01 && l1 > l0 * 0.5,
+        )?;
         s.undo()?;
         let drums = s.drums;
         s.action("mute", |s, k| s.set_mute(k, drums, true))?;
@@ -434,7 +446,10 @@ fn smoke_mixer() -> Res<String> {
         let (_, _, verb) = energy(&s, tail);
         s.bounce(&wav)?;
         let sent = read(&wav)?;
-        check(&format!("a send to aux 1 with a plate reverb rings past the end ({before:.4} -> {verb:.4}) and changes the bounce"), verb > before * 2.0 + 1e-3 && sent != dry)?;
+        check(
+            &format!("a send to aux 1 with a plate reverb rings past the end ({before:.4} -> {verb:.4}) and changes the bounce"),
+            verb > before * 2.0 + 1e-3 && sent != dry,
+        )?;
         s.action("send", |s, k| s.set_send(k, ch, 0, crate::model::mix::DB_OFF))?;
         let (_, _, unsent) = energy(&s, tail);
         check(&format!("the send off: no tail again ({unsent:.4})"), (unsent - before).abs() < 1e-3)?;
@@ -594,7 +609,10 @@ fn smoke_drum_tracks() -> Res<String> {
         })?;
         let peak = s.bounce(&wav)?;
         let two = read(&wav)?;
-        check(&format!("a second drum track ({other}) with hats changes the bounce ({peak:.1} dBFS)"), two != one && s.instrument(t).as_deref() == Some(other))?;
+        check(
+            &format!("a second drum track ({other}) with hats changes the bounce ({peak:.1} dBFS)"),
+            two != one && s.instrument(t).as_deref() == Some(other),
+        )?;
         s.toggle_row_mute(7);
         s.bounce(&wav)?;
         check("muting its hats (its own row mute) leaves the default's kicks as they were", read(&wav)? == one)?;
@@ -613,7 +631,10 @@ fn smoke_drum_tracks() -> Res<String> {
         p.note_row_mutes(&s);
         p.save(&mut s)?;
         let (mut o, _) = crate::app::Projects::load(&store, &id)?;
-        let same = o.drum_tracks() == s.drum_tracks() && o.drum_hits_of(t) == s.drum_hits_of(t) && o.row_mutes_of(t) == s.row_mutes_of(t) && o.instrument(t) == s.instrument(t);
+        let same = o.drum_tracks() == s.drum_tracks()
+            && o.drum_hits_of(t) == s.drum_hits_of(t)
+            && o.row_mutes_of(t) == s.row_mutes_of(t)
+            && o.instrument(t) == s.instrument(t);
         o.bounce(&wav)?;
         let reopened = read(&wav)?;
         s.bounce(&wav)?;
@@ -658,7 +679,10 @@ fn smoke_audio() -> Res<String> {
         let field_only = s.bounce(&wav)?;
         s.action("m", |s, k| s.set_mute(k, o, true))?;
         let none = s.bounce(&wav)?;
-        check(&format!("both in the bounce ({both:.1} dBFS), the one-shot alone ({field_only:.1}), muted silent ({none:.1})"), both > -20.0 && field_only > -40.0 && none <= SILENT_DB && read(&wav)? != with_both)?;
+        check(
+            &format!("both in the bounce ({both:.1} dBFS), the one-shot alone ({field_only:.1}), muted silent ({none:.1})"),
+            both > -20.0 && field_only > -40.0 && none <= SILENT_DB && read(&wav)? != with_both,
+        )?;
         s.undo()?;
         s.undo()?;
         s.action("tempo", |s, k| s.set_tempo(k, 100.0))?;
@@ -667,7 +691,10 @@ fn smoke_audio() -> Res<String> {
         let shot = s.engine.session().track(o).and_then(|t| t.clips().first().cloned()).ok_or("no clip")?;
         check(
             &format!("at 100 bpm the loop still fills a bar a tile (stretch {:.3}), the one-shot keeps its speed", tile.stretch),
-            (tile.length - bar).abs() <= 1 && (tile.stretch - 1.2).abs() < 1e-3 && s.audio_track(l).map(|a| a.clips.len()) == Some(4) && shot.stretch == 1.0,
+            (tile.length - bar).abs() <= 1
+                && (tile.stretch - 1.2).abs() < 1e-3
+                && s.audio_track(l).map(|a| a.clips.len()) == Some(4)
+                && shot.stretch == 1.0,
         )?;
         s.action("rm", |s, k| s.remove_audio_track(k, l))?;
         check("removed", s.audio_tracks().len() == 1)?;
@@ -695,8 +722,13 @@ fn smoke_audio() -> Res<String> {
         }
         let (gone, _) = crate::app::Projects::load(&store, &id)?;
         let tracks = gone.audio_tracks();
-        check("without its audio it opens, the tracks kept and marked missing", tracks.len() == 2 && tracks.iter().all(|a| a.missing && !a.clips.is_empty()))?;
-        Ok(format!("audio: a one-bar loop and a 9.5 s one-shot, bounced ({both:.1} dBFS), loop follows 100 bpm, remove/undo, reopens equal, copied, missing file tolerated"))
+        check(
+            "without its audio it opens, the tracks kept and marked missing",
+            tracks.len() == 2 && tracks.iter().all(|a| a.missing && !a.clips.is_empty()),
+        )?;
+        Ok(format!(
+            "audio: a one-bar loop and a 9.5 s one-shot, bounced ({both:.1} dBFS), loop follows 100 bpm, remove/undo, reopens equal, copied, missing file tolerated"
+        ))
     })();
     let _ = std::fs::remove_dir_all(&dir);
     r
@@ -777,7 +809,10 @@ fn smoke_keep() -> Res<String> {
         let mut out = vec![vec![0.0; 512]; 2];
         eng.render(&session, end - 512, 512, &mut out);
         check("without a clock (offline, the bounce) it is the timeline's one pass", same(&out[0], &straight[e - 512..e]))?;
-        Ok(format!("keep playing: a 9.5 s one-shot over a {:.1} s loop plays on through wraps, repeats or stays silent at its end", end as f64 / f64::from(rate)))
+        Ok(format!(
+            "keep playing: a 9.5 s one-shot over a {:.1} s loop plays on through wraps, repeats or stays silent at its end",
+            end as f64 / f64::from(rate)
+        ))
     })();
     let _ = std::fs::remove_dir_all(&dir);
     r
@@ -847,7 +882,10 @@ fn smoke_stretch() -> Res<String> {
         let straight = play(&session, None, false, l + 4_800);
         let grain = (GRAIN_MS / 1000.0 * sr) as usize;
         let last = straight.iter().rposition(|v| v.abs() > 1e-4).unwrap_or(0);
-        check(&format!("it sounds to its stretched end ({:.2} s)", len as f64 / sr), last < l && last + grain + 100 > l && straight[l..].iter().all(|v| *v == 0.0))?;
+        check(
+            &format!("it sounds to its stretched end ({:.2} s)", len as f64 / sr),
+            last < l && last + grain + 100 > l && straight[l..].iter().all(|v| *v == 0.0),
+        )?;
         let pitch = pitch_of(&straight[..l - 2 * grain], sr);
         check(&format!("the stretch leaves the pitch alone (440 Hz heard as {pitch:.1})"), (pitch - 440.0).abs() < 2.0)?;
         let rate_hz = 1000.0 / GRAIN_MS;
@@ -865,14 +903,20 @@ fn smoke_stretch() -> Res<String> {
         // Keep playing: past the wrap the stretch plays on, and repeats at its own (stretched) end.
         let n = rate as usize / 2;
         let on = play(&session, Some(Keep::Repeat), true, l + n);
-        check("keep playing: it plays on stretched through the wrap and repeats at its stretched end", same(&on[e..e + n.min(l - e)], &straight[e..e + n.min(l - e)], 1e-5) && same(&on[l..l + n], &straight[..n], 1e-5))?;
+        check(
+            "keep playing: it plays on stretched through the wrap and repeats at its stretched end",
+            same(&on[e..e + n.min(l - e)], &straight[e..e + n.min(l - e)], 1e-5) && same(&on[l..l + n], &straight[..n], 1e-5),
+        )?;
         // An octave up: as long, an octave higher.
         s.action("pitch", |s, k| s.change_audio(k, t, |l| l.semitones = 12.0))?;
         let up = play(s.engine.session(), None, false, l);
         let len_up = s.engine.session().track(t).and_then(|x| x.clips().first().map(|c| c.length)).ok_or("no clip")?;
         let p_up = pitch_of(&up[..l - 2 * grain], sr);
         check(&format!("pitch +12 with the stretch: as long, an octave up ({p_up:.1} Hz)"), len_up == len && (p_up - 880.0).abs() < 4.0)?;
-        Ok(format!("stretch: a 0.6 s tone at 800 % is {:.1} s long, still 440 Hz, buzzing in lines {rate_hz:.1} Hz apart; the bounce matches", len as f64 / sr))
+        Ok(format!(
+            "stretch: a 0.6 s tone at 800 % is {:.1} s long, still 440 Hz, buzzing in lines {rate_hz:.1} Hz apart; the bounce matches",
+            len as f64 / sr
+        ))
     })();
     let _ = std::fs::remove_dir_all(&dir);
     r
@@ -903,10 +947,17 @@ fn smoke_matrix() -> Res<String> {
     fixtures::write_wav(&path, &tone, rate)?;
     let t = s.action("audio", |s, k| s.import_audio(k, path.to_str().unwrap_or_default()))?;
     let beats = s.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
-    let rise = Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 1.0))] };
+    let rise = Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 1.0))] };
     let signal = matrix::curve_signal(&[rise], matrix::points_for(beats));
     let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
-    let conn = ModConnection { signal: signal.into(), ratio: matrix::speed_ratio(2), depth: 1.0, gain: 1.0, targets: vec![soundcraft_mix::ModLink::full(target)], live: None };
+    let conn = ModConnection {
+        signal: signal.into(),
+        ratio: matrix::speed_ratio(2),
+        depth: 1.0,
+        gain: 1.0,
+        targets: vec![soundcraft_mix::ModLink::full(target)],
+        live: None,
+    };
     s.engine.modulation = Some(std::sync::Arc::new(Modulation::new(0, s.total_ticks(), vec![conn])));
     let db = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).max(1e-20).log10();
     let wav = dir.join("bounce.wav");
@@ -920,7 +971,10 @@ fn smoke_matrix() -> Res<String> {
     let two = read_wav_left(&out)?;
     check("the export: two passes", two.len() >= 2 * end)?;
     let (wrap_a, wrap_b, last) = (db(&two[end - end / 32..end]), db(&two[end..end + end / 32]), db(&two[2 * end - end / 16..2 * end]));
-    check(&format!("the curve goes on across the wrap ({wrap_a:.1} | {wrap_b:.1} dB) to loud ({last:.1} dB)"), (wrap_a - wrap_b).abs() < 3.0 && last > db(&tone) - 6.0)?;
+    check(
+        &format!("the curve goes on across the wrap ({wrap_a:.1} | {wrap_b:.1} dB) to loud ({last:.1} dB)"),
+        (wrap_a - wrap_b).abs() < 3.0 && last > db(&tone) - 6.0,
+    )?;
     Ok(format!("matrix: {head:.0} → {tail:.0} dB in a pass, on to {last:.0} dB in the second"))
 }
 
@@ -972,7 +1026,10 @@ fn smoke_controllers() -> Res<String> {
     check(&format!("the pad left: quiet ({left:.1} dB); right: loud ({right:.1} dB)"), right - left > 40.0 && right > db(&tone) - 6.0)?;
     let glide = at(0.0, 0.5, 25, &mut s)?;
     let held = live_value(&cell);
-    check(&format!("slewed: a tenth of a second on its way down ({glide:.1} dB, at {held:.2})"), glide < right - 1.0 && glide > left + 20.0 && held > 0.7)?;
+    check(
+        &format!("slewed: a tenth of a second on its way down ({glide:.1} dB, at {held:.2})"),
+        glide < right - 1.0 && glide > left + 20.0 && held > 0.7,
+    )?;
     Ok(format!("controllers: a pad across a fader {left:.0} → {right:.0} dB, slewed {glide:.0} dB on its way"))
 }
 
@@ -1094,7 +1151,9 @@ fn smoke_keep_pitch() -> Res<String> {
         let by_speed = read_wav_left(&wav)?;
         let p_speed = pitch_of(&by_speed[end / 8..end * 7 / 8], sr);
         check(&format!("off: by speed, 366.7 Hz heard as {p_speed:.2}"), (p_speed - 440.0 * 100.0 / 120.0).abs() < 1.0)?;
-        Ok(format!("keep pitch: a one-bar 440 Hz loop at 100 bpm stays {p_kept:.1} Hz (by speed {p_speed:.1}), exact bars, live = bounce, copy made in {took:.0} ms"))
+        Ok(format!(
+            "keep pitch: a one-bar 440 Hz loop at 100 bpm stays {p_kept:.1} Hz (by speed {p_speed:.1}), exact bars, live = bounce, copy made in {took:.0} ms"
+        ))
     })();
     let _ = std::fs::remove_dir_all(&dir);
     r
@@ -1119,7 +1178,10 @@ fn smoke_add() -> Res<String> {
         fixtures::write_wav(&wav, &fixtures::field(2.5, rate), rate)?;
         let n = back.engine.session().tracks.len();
         let got = back.action("fill", |s, k| s.import_audio_into(k, &wav.to_string_lossy(), Some(t)))?;
-        check("a file goes into it, no new track", got == t && back.engine.session().tracks.len() == n && back.audio_track(t).is_some_and(|a| a.source.is_some()))?;
+        check(
+            "a file goes into it, no new track",
+            got == t && back.engine.session().tracks.len() == n && back.audio_track(t).is_some_and(|a| a.source.is_some()),
+        )?;
         back.undo()?;
         check("one undo empties it again", back.audio_track(t).is_some_and(|a| a.source.is_none()))?;
         Ok("add: an empty audio track saves, reopens, takes a file and undoes".into())
@@ -1147,7 +1209,10 @@ fn smoke_record() -> Res<String> {
         check("a take starts on the next bar line", start == bar)?;
         let mut rec = Recorder::detached(rate, 1);
         let raw = dir.join("raw.wav");
-        rec.arm(vec![(t, vec![0], raw)], TakeFiles { samples: soundcraft_engine::io::take_file_samples(rate, rate), part: soundcraft_engine::io::take_part })?;
+        rec.arm(
+            vec![(t, vec![0], raw)],
+            TakeFiles { samples: soundcraft_engine::io::take_file_samples(rate, rate), part: soundcraft_engine::io::take_part },
+        )?;
         let mut p = 0;
         while p < 3 * bar + bar / 2 {
             let data: Vec<f32> = (p..p + 4096).map(|q| (q % 1000) as f32 / 1000.0).collect();
@@ -1171,7 +1236,15 @@ fn smoke_record() -> Res<String> {
         let take = dir.join("take.wav");
         recording::write_wav(&take, &kept, rate)?;
         let (phase, _) = recording::placement(start, 0, bar, keep, 4);
-        let layout = crate::audio_tracks::Layout { mode: crate::model::audio::Mode::Loop, start: 0.0, bars: f64::from(keep), semitones: 0.0, stretch: None, window: None, phase: Some(phase) };
+        let layout = crate::audio_tracks::Layout {
+            mode: crate::model::audio::Mode::Loop,
+            start: 0.0,
+            bars: f64::from(keep),
+            semitones: 0.0,
+            stretch: None,
+            window: None,
+            phase: Some(phase),
+        };
         let path = take.to_string_lossy().to_string();
         s.action("record", |s, k| s.place_take(k, t, &path, layout))?;
         check("the take is the track's loop", s.audio_track(t).is_some_and(|a| a.source.is_some() && !a.clips.is_empty()))?;
@@ -1232,7 +1305,9 @@ fn smoke_sixteen() -> Res<String> {
         check("it reopens with sixteen", back.track_count() == MAX_TRACKS && back.drum_tracks().len() == d && back.instruments().len() == i)?;
         let peak = back.bounce(&dir.join("b.wav"))?;
         check(&format!("it bounces ({peak:.1} dBFS)"), peak.is_finite() && peak > -60.0)?;
-        Ok(format!("sixteen: {i} instruments, {d} drum tracks, {a} audio, each auditioned on its own, the 17th refused, reopened, bounced ({peak:.1} dBFS)"))
+        Ok(format!(
+            "sixteen: {i} instruments, {d} drum tracks, {a} audio, each auditioned on its own, the 17th refused, reopened, bounced ({peak:.1} dBFS)"
+        ))
     })();
     let _ = std::fs::remove_dir_all(&dir);
     r
@@ -1275,7 +1350,9 @@ fn smoke_midi_out() -> Res<String> {
         let sent = log.0.lock().map_err(|_| "log")?.clone();
         let want: Vec<Vec<u8>> = vec![vec![0x99, 36, 100], vec![0x99, 37, 100], vec![0x89, 36, 0], vec![0x89, 37, 0], vec![0xB9, 123, 0]];
         check(&format!("in time order on channel 10, the rim as GM 37, ended at stop: {sent:?}"), sent == want)?;
-        Ok(format!("midi out: internal off silences the bounce ({heard:.1} -> {silent:.1} dBFS); events go out on their channel in time order, GM notes, ended at stop"))
+        Ok(format!(
+            "midi out: internal off silences the bounce ({heard:.1} -> {silent:.1} dBFS); events go out on their channel in time order, GM notes, ended at stop"
+        ))
     })();
     let _ = std::fs::remove_dir_all(&dir);
     r
@@ -1283,7 +1360,8 @@ fn smoke_midi_out() -> Res<String> {
 
 /// The median rising-zero-crossing period's frequency: the pitch within grains.
 fn pitch_of(x: &[f32], sr: f64) -> f64 {
-    let ups: Vec<f64> = x.windows(2).enumerate().filter(|(_, w)| w[0] < 0.0 && w[1] >= 0.0).map(|(i, w)| i as f64 + f64::from(w[0] / (w[0] - w[1]))).collect();
+    let ups: Vec<f64> =
+        x.windows(2).enumerate().filter(|(_, w)| w[0] < 0.0 && w[1] >= 0.0).map(|(i, w)| i as f64 + f64::from(w[0] / (w[0] - w[1]))).collect();
     let mut periods: Vec<f64> = ups.windows(2).map(|w| w[1] - w[0]).collect();
     periods.sort_by(f64::total_cmp);
     periods.get(periods.len() / 2).map_or(0.0, |p| sr / p)
@@ -1315,7 +1393,9 @@ pub(crate) fn read_wav_left(path: &std::path::Path) -> Res<Vec<f32>> {
         let size = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
         let body = b.get(at + 8..(at + 8 + size).min(b.len())).ok_or("a short wav")?;
         match &b[at..at + 4] {
-            b"fmt " if body.len() >= 16 => fmt = Some((u16::from_le_bytes([body[2], body[3]]) as usize, u16::from_le_bytes([body[14], body[15]]) as usize)),
+            b"fmt " if body.len() >= 16 => {
+                fmt = Some((u16::from_le_bytes([body[2], body[3]]) as usize, u16::from_le_bytes([body[14], body[15]]) as usize))
+            }
             b"data" => data = Some(body),
             _ => {}
         }
@@ -1355,7 +1435,9 @@ fn find_dirs(root: &std::path::Path, name: &str) -> Vec<std::path::PathBuf> {
 
 pub fn smoke() -> ExitCode {
     let steps = smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}")));
-    match steps.and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}"))).and_then(|a| smoke_canvas().map(|b| format!("{a}; {b}")))
+    match steps
+        .and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_canvas().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_swing().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
@@ -1489,7 +1571,17 @@ fn smoke_devices() -> Res<String> {
     new.hand_over(&old.handed_over());
     drop(old);
     let h = new.handed_over();
-    let n = [h.note_mutes.is_some(), h.swing.is_some(), h.live_targets.is_some(), h.grains.is_some(), h.free_run.is_some(), h.midi_out.is_some(), h.pitch_maps.is_some(), h.session_tap.is_some(), h.click.is_some()];
+    let n = [
+        h.note_mutes.is_some(),
+        h.swing.is_some(),
+        h.live_targets.is_some(),
+        h.grains.is_some(),
+        h.free_run.is_some(),
+        h.midi_out.is_some(),
+        h.pitch_maps.is_some(),
+        h.session_tap.is_some(),
+        h.click.is_some(),
+    ];
     check("every table handed over", n.iter().all(|x| *x))?;
     let dir = crate::tempdir::TempDir::new("tangents-smoke-devices");
     let r = (|| -> Res<(f64, f32)> {
@@ -1637,7 +1729,10 @@ fn smoke_pattern() -> Res<String> {
     s.action("setup", |s, k| s.set_mute(k, s.drums, true))?;
     let c = crate::pattern::compile("c4", false).map_err(|e| e.msg)?.ok_or("an empty pattern")?;
     let scale = crate::model::render::ScaleMap::new(0, "major");
-    let (gens, passes) = generate(&c, &Target { bar: s.ticks_per_bar(), bars: s.bars(), kind: Kind::Inst { scale: &scale, shapes: &[] }, velocity: crate::studio::VELOCITY });
+    let (gens, passes) = generate(
+        &c,
+        &Target { bar: s.ticks_per_bar(), bars: s.bars(), kind: Kind::Inst { scale: &scale, shapes: &[] }, velocity: crate::studio::VELOCITY },
+    );
     check("one c4 a bar, one pass", gens.len() as i64 == s.bars() && passes == 1 && gens.iter().all(|g| g.pitch == 60 && g.verbatim))?;
     let clip = s.synth_clip;
     s.action("pattern", |s, k| s.replace_generated(k, clip, &gens))?;
@@ -1673,7 +1768,8 @@ fn smoke_kits() -> Res<String> {
     let rate = s.engine.session().sample_rate.hz();
     let tone = |hz: f64| -> Res<Vec<u8>> {
         let n = rate as usize / 2;
-        let x: Vec<f32> = (0..n).map(|i| (0.6 * (std::f64::consts::TAU * hz * i as f64 / f64::from(rate)).sin() * (1.0 - i as f64 / n as f64)) as f32).collect();
+        let x: Vec<f32> =
+            (0..n).map(|i| (0.6 * (std::f64::consts::TAU * hz * i as f64 / f64::from(rate)).sin() * (1.0 - i as f64 / n as f64)) as f32).collect();
         let p = dir.join(format!("{hz}.wav"));
         crate::audio_tracks::fixtures::write_wav(&p, &x, rate)?;
         std::fs::read(&p).map_err(|e| e.to_string())
@@ -1700,7 +1796,10 @@ fn smoke_kits() -> Res<String> {
         let b = item.source.read().ok()?;
         kits::decode(item.name(), &b).ok().map(|d| import::listen(&d))
     });
-    check(&format!("the zip is named and sorted ({:?})", p.instruments.iter().map(|i| (i.row, i.items.len())).collect::<Vec<_>>()), g.name == "Smoke Kit" && p.tray.is_empty())?;
+    check(
+        &format!("the zip is named and sorted ({:?})", p.instruments.iter().map(|i| (i.row, i.items.len())).collect::<Vec<_>>()),
+        g.name == "Smoke Kit" && p.tray.is_empty(),
+    )?;
     let kick = p.instruments.iter().find(|i| i.row == 0).ok_or("no kick proposed")?;
     check("two kick variations, in order", kick.items.len() == 2 && g.items[kick.items[0]].stem() == "Kick 1")?;
     let store = Store::new(&dir.join("data"));
@@ -1743,7 +1842,10 @@ fn smoke_kits() -> Res<String> {
     let left = w.first().ok_or("no audio")?;
     let at = |sec: f64| left.get((r * sec) as usize..(r * (sec + 0.2)) as usize).map(<[f32]>::to_vec).ok_or("the bounce is too short");
     let (f0, f1) = (fundamental(&at(0.02)?, r, 80.0, 400.0), fundamental(&at(bar_s / 2.0 + 0.02)?, r, 80.0, 400.0));
-    check(&format!("each hit plays its variation ({f0:.0} Hz, then {f1:.0} Hz)"), (f0 / 110.0 - 1.0).abs() < 0.05 && (f1 / 220.0 - 1.0).abs() < 0.05)?;
+    check(
+        &format!("each hit plays its variation ({f0:.0} Hz, then {f1:.0} Hz)"),
+        (f0 / 110.0 - 1.0).abs() < 0.05 && (f1 / 220.0 - 1.0).abs() < 0.05,
+    )?;
     kits::withdraw(number);
     s.bounce(&wav)?;
     let (w, _) = crate::recording::read_wav(&wav)?;
@@ -1772,7 +1874,10 @@ fn smoke_chords() -> Res<String> {
         s.bounce(&b)?;
         let (wa, ra) = crate::recording::read_wav(&a)?;
         let (wb, _) = crate::recording::read_wav(&b)?;
-        check("a bounce with a chord differs from one without, at the same length", wa.len() == wb.len() && wa.first().map(Vec::len) == wb.first().map(Vec::len) && wa != wb)?;
+        check(
+            "a bounce with a chord differs from one without, at the same length",
+            wa.len() == wb.len() && wa.first().map(Vec::len) == wb.first().map(Vec::len) && wa != wb,
+        )?;
         let rate = f64::from(ra);
         let part = |w: &[Vec<f32>]| w.first().map(|c| c[(rate * 0.2) as usize..(rate * 0.6) as usize].to_vec()).unwrap_or_default();
         let (fa, fb) = (fundamental(&part(&wa), rate, 150.0, 500.0), fundamental(&part(&wb), rate, 150.0, 500.0));

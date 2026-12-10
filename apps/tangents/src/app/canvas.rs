@@ -32,6 +32,7 @@ use crate::model::settings::{self, Global, Tracks};
 use crate::model::shapes::{self, Anchor, Pt, Shape};
 use crate::model::transform::Mods;
 use crate::model::viewport::GUTTER;
+use crate::model::wave::{self, Wave, WaveKind};
 use crate::state::{CanvasTool, Editor, Focus};
 use crate::studio::{Res, VELOCITY};
 use crate::ui::canvas::{Caches, CanvasInput};
@@ -66,6 +67,23 @@ pub enum CanvasDrag {
     Pull {
         at: Point,
     },
+    /// Wave tool: the box from `from` to `to`, its cycle length (None: one cycle across the
+    /// box) and the pointer (for the readout).
+    Wave {
+        from: Pt,
+        to: Pt,
+        period: Option<f64>,
+        at: Point,
+    },
+    /// Select tool: a wave's frequency handle (or a pulse's width handle, `width`) held.
+    WaveGrip {
+        i: usize,
+        width: bool,
+        orig: Shape,
+        from: Point,
+        at: Point,
+        gesture: Option<(String, u64)>,
+    },
     /// Select tool: moving, bending or transforming shapes.
     Edit(EditDrag),
     /// Select tool: a marquee from `from` to `to`, adding to the shapes in `base`.
@@ -91,6 +109,10 @@ pub struct CanvasState {
     /// Every instrument's rendered notes (read at every revision).
     pub rendered: Vec<Rendered>,
     pub caches: Caches,
+    /// The wheel's travel not yet a whole frequency step (see `wave_wheel`).
+    wheel: f32,
+    /// The variation of the random or perlin wave being drawn.
+    seed: u64,
 }
 
 impl CanvasState {
@@ -100,6 +122,16 @@ impl CanvasState {
         history.insert(mark, Snapshot { shapes: shapes.clone(), grid, tracks, matrix });
         CanvasState { shapes, history, mark, next_mark: mark, ..CanvasState::default() }
     }
+}
+
+/// The time in a shape's drawing under canvas point `p`: through its envelope's middle line
+/// when it is distorted (where the frequency handle is dragged).
+pub fn drawing_time(s: &Shape, p: Pt) -> f64 {
+    let Some(e) = &s.env else { return p.t };
+    let q = e.quad;
+    let (left, right) = (q[0].lerp(q[3], 0.5), q[1].lerp(q[2], 0.5));
+    let u = if (right.t - left.t).abs() < 1e-9 { 0.0 } else { (p.t - left.t) / (right.t - left.t) };
+    e.src[0] + u * (e.src[1] - e.src[0])
 }
 
 /// The notes `shapes` render to in `studio`'s length: each instrument's in its own key, scale
@@ -167,7 +199,18 @@ impl Tangents {
             CanvasInput::Press { at, mods, double } => self.canvas_press(at, mods, double),
             CanvasInput::Drag { at, mods } => self.canvas_drag(at, mods),
             CanvasInput::Release { at } => self.canvas_release(at),
-            CanvasInput::Wheel { at, dx, dy, zoom } => {
+            CanvasInput::Context { at, window } => {
+                if matches!(self.canvas.drag, Some(CanvasDrag::Wave { .. })) {
+                    // A right click while a wave is drawn drops it.
+                    self.canvas.drag = None;
+                    return;
+                }
+                self.canvas_context(at, window);
+            }
+            CanvasInput::Wheel { at, dx, dy, zoom, lines, mods } => {
+                if self.wave_wheel(at, dy, lines, mods) {
+                    return;
+                }
                 if zoom || dx.abs() > dy.abs() {
                     let keep = self.view.scroll_y;
                     self.wheel(at, dx, if zoom { dy } else { 0.0 }, zoom);
@@ -231,6 +274,12 @@ impl Tangents {
                 let p = self.snap(pt);
                 self.canvas.drag = Some(CanvasDrag::Line { from: p, to: p });
             }
+            CanvasTool::Wave => {
+                let p = self.snap(pt);
+                self.canvas.seed = super::context::new_seed(self.canvas.seed);
+                self.canvas.wheel = 0.0;
+                self.canvas.drag = Some(CanvasDrag::Wave { from: p, to: p, period: None, at });
+            }
             CanvasTool::Curve => {
                 if double && self.canvas.curve.is_some() {
                     self.finish_curve();
@@ -258,6 +307,11 @@ impl Tangents {
                 self.canvas.drag = Some(CanvasDrag::Brush { pts });
             }
             Some(CanvasDrag::Line { from, .. }) => self.canvas.drag = Some(CanvasDrag::Line { from, to: self.snap(pt) }),
+            Some(CanvasDrag::Wave { from, period, .. }) => self.canvas.drag = Some(CanvasDrag::Wave { from, to: self.snap(pt), period, at }),
+            Some(CanvasDrag::WaveGrip { i, width, orig, from, gesture, .. }) => {
+                let gesture = self.wave_grip(i, width, &orig, from, at, mods, gesture);
+                self.canvas.drag = Some(CanvasDrag::WaveGrip { i, width, orig, from, at, gesture });
+            }
             Some(CanvasDrag::Pull { at: from }) => {
                 if from.distance(at) >= DRAG_THRESHOLD
                     && let Some(last) = self.canvas.curve.as_mut().and_then(|c| c.last_mut())
@@ -287,8 +341,131 @@ impl Tangents {
                     self.add_shape(vec![Anchor::corner(from), Anchor::corner(to)]);
                 }
             }
+            Some(CanvasDrag::Wave { from, to, period, .. }) => {
+                let v = self.canvas_view();
+                if (v.x_of(to.t) - v.x_of(from.t)).abs() >= DRAG_THRESHOLD {
+                    let w = self.draft_wave(from, to, period);
+                    self.add(Shape::of_wave(self.studio.active, w));
+                }
+            }
             Some(CanvasDrag::Edit(d)) if d.gesture.is_some() => self.studio.end_gesture(),
+            Some(CanvasDrag::WaveGrip { gesture: Some(_), .. }) => self.studio.end_gesture(),
             _ => {}
+        }
+    }
+
+    /// One beat … a bar: this project's bar in beats.
+    pub(super) fn bar_beats(&self) -> f64 {
+        self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64
+    }
+
+    /// The wave the wave tool draws from `from` to `to`, cycles `period` long (None: one cycle
+    /// across). A box with no height gets two degrees each way around the pointer's line.
+    pub(super) fn draft_wave(&self, from: Pt, to: Pt, period: Option<f64>) -> Wave {
+        let (a, b) = if (to.d - from.d).abs() < 0.5 { (Pt::new(from.t, from.d - 2.0), Pt::new(to.t, from.d + 2.0)) } else { (from, to) };
+        let w = Wave::in_box(self.view.wave_kind, a, b, 1.0, self.canvas.seed);
+        period.map_or(w, |p| w.with_period(p))
+    }
+
+    /// The wave tool's kind, kept in the prefs.
+    pub(super) fn set_wave_kind(&mut self, k: WaveKind) {
+        self.view.wave_kind = k;
+        if let Some(store) = &self.projects.store {
+            let mut prefs = store.prefs();
+            if prefs.wave_kind != Some(k) {
+                prefs.wave_kind = Some(k);
+                let r = store.write_prefs(&prefs);
+                self.report(r);
+            }
+        }
+    }
+
+    /// The wheel's frequency steps: while a wave is drawn, its cycles; with alt over the lone
+    /// selected wave (select tool), its frequency (an undo step a notch). A mouse wheel steps a
+    /// notch at a time, a trackpad every few points. False if the wheel is not for that.
+    fn wave_wheel(&mut self, at: Point, dy: f32, lines: bool, mods: Mods) -> bool {
+        let bar = self.bar_beats();
+        let drawing = matches!(self.canvas.drag, Some(CanvasDrag::Wave { .. }));
+        let target = match self.view.shape_sel.as_slice() {
+            [i] if !drawing && mods.alt && self.view.canvas_tool == CanvasTool::Select => {
+                let v = self.canvas_view();
+                let over = self.canvas.shapes.get(*i).is_some_and(|s| {
+                    s.wave.is_some()
+                        && shapes::hit_test(std::slice::from_ref(s), (at.x, at.y), canvas::HIT_TOL * 2.0, move |q| v.to_screen(q)).is_some()
+                });
+                over.then_some(*i)
+            }
+            _ => None,
+        };
+        if !drawing && target.is_none() {
+            return false;
+        }
+        self.canvas.wheel += dy;
+        let unit = if lines { 16.0 } else { 40.0 };
+        let notches = (self.canvas.wheel / unit).trunc();
+        self.canvas.wheel -= notches * unit;
+        // Up (the wheel away) is faster.
+        let by = -(notches as i32);
+        if by == 0 {
+            return true;
+        }
+        if let Some(CanvasDrag::Wave { from, to, period, at }) = self.canvas.drag.take() {
+            let now = self.draft_wave(from, to, period).period();
+            self.canvas.drag = Some(CanvasDrag::Wave { from, to, period: Some(wave::stepped_period(now, bar, by)), at });
+        } else if let Some(i) = target
+            && let Some(s) = self.canvas.shapes.get(i).cloned()
+            && let Some(w) = s.wave
+        {
+            let mut all = self.canvas.shapes.clone();
+            all[i] = s.with_wave(w.with_period(wave::stepped_period(w.period(), bar, by)));
+            self.edit_shapes("wave-frequency", all);
+        }
+        true
+    }
+
+    /// A wave's handle dragged to `at`: the frequency (stepped by the bar; shift: free) or the
+    /// pulse width. The drag is one undo step, begun once the pointer really moves.
+    #[allow(clippy::too_many_arguments)]
+    fn wave_grip(
+        &mut self,
+        i: usize,
+        width: bool,
+        orig: &Shape,
+        from: Point,
+        at: Point,
+        mods: Mods,
+        gesture: Option<(String, u64)>,
+    ) -> Option<(String, u64)> {
+        let Some(w) = orig.wave else { return gesture };
+        if gesture.is_none() && from.distance(at) < DRAG_THRESHOLD {
+            return None;
+        }
+        let gesture = gesture.or_else(|| Some((self.studio.gesture(if width { "pulse-width" } else { "wave-frequency" }), self.new_mark())));
+        let v = self.canvas_view();
+        let t = drawing_time(orig, v.to_pt(at.x, at.y));
+        let w = if width {
+            Wave { width: ((t - w.t0) / w.period().min(w.span())).clamp(0.02, 0.98), ..w }
+        } else {
+            let raw = (t - w.t0).max(w.span() / wave::MAX_CYCLES);
+            w.with_period(if mods.shift { raw } else { wave::ladder_period(raw, self.bar_beats()) })
+        };
+        if let Some((key, mark)) = &gesture {
+            let (key, mark) = (key.clone(), *mark);
+            self.replace(&key, mark, &[(i, orig.with_wave(w))]);
+        }
+        gesture
+    }
+
+    /// The readout by the pointer: the frequency of the wave being drawn or held.
+    pub(super) fn canvas_label(&self) -> Option<(Point, String)> {
+        let bar = self.bar_beats();
+        match &self.canvas.drag {
+            Some(CanvasDrag::Wave { from, to, period, at }) => Some((*at, wave::freq_label(&self.draft_wave(*from, *to, *period), bar))),
+            Some(CanvasDrag::WaveGrip { i, width, at, .. }) => {
+                let w = self.canvas.shapes.get(*i)?.wave?;
+                Some((*at, if *width { format!("width {:.0} %", w.width * 100.0) } else { wave::freq_label(&w, bar) }))
+            }
+            _ => None,
         }
     }
 
@@ -336,7 +513,11 @@ impl Tangents {
     }
 
     fn add_shape(&mut self, anchors: Vec<Anchor>) {
-        let shape = Shape { inst: self.studio.active, anchors };
+        self.add(Shape::new(self.studio.active, anchors));
+    }
+
+    /// Adds `shape`, selected: one undo step.
+    fn add(&mut self, shape: Shape) {
         let mut all = self.canvas.shapes.clone();
         all.push(shape.clone());
         self.edit_shapes("draw-shape", all);
@@ -466,10 +647,11 @@ impl Tangents {
                 pts.iter().map(|p| Anchor::corner(v.to_pt(p.x, p.y))).collect()
             }
             (Some(CanvasDrag::Line { from, to }), _) => vec![Anchor::corner(*from), Anchor::corner(*to)],
+            (Some(CanvasDrag::Wave { from, to, period, .. }), _) => return Some(Shape::of_wave(inst, self.draft_wave(*from, *to, *period))),
             (_, Some(c)) => c.clone(),
             _ => return None,
         };
-        Some(Shape { inst, anchors })
+        Some(Shape { wave: None, env: None, inst, anchors })
     }
 
     /// Briefly plays the first note a shape renders to.

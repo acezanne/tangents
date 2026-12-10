@@ -1,0 +1,429 @@
+//! The arrangement's context menu and the modulation pick mode.
+//!
+//! A right click on the arrangement (the editors and the space around them; not the rail, the
+//! panel, the toolbar or a dialog) opens a menu at the pointer: the drawing tools (and the wave
+//! tool's kinds), then the three new-track entries of the rail's "+", then, on a canvas shape,
+//! its modulation (the matrix rows it drives: a line opens the matrix window on that row, its
+//! LED bypasses it, × removes it; "add modulation target") and what can be done to a made shape
+//! (a new variation of a random or perlin wave, "reset shape" for a distorted one, "make plain
+//! shape"). A drum hit with variations keeps its own variation menu instead; escape, a click
+//! away or choosing closes it.
+//!
+//! "Add modulation target" starts *pick mode*: the next press on a fader, slider, knob or xy pad
+//! (mixer, inspector, synth pane, effect panels including tg-brick's and tg-tune's pads, the
+//! variance pad, the sends pad) connects the shape to it instead of moving it: a new matrix row
+//! (the standard transformer at its defaults, the full range), one undo step; the matrix window
+//! opens on it. An xy pad asks which axis (x, y or both) in the hint. Escape or a right click cancels; no
+//! other key acts meanwhile. Which control is which target is [`Tangents::control_targets`]:
+//! the matrix's own targets (`matrix_offers`), so a control the matrix cannot reach is not
+//! taken.
+
+use super::matrix::Offer;
+use super::matrix_window::MatrixMsg;
+use super::mixer::{self, MixMsg};
+use super::variance::VarianceMsg;
+use super::{Message, Tangents};
+use crate::model::matrix::{Slot, Source, Target, What};
+use crate::model::mix::Channel;
+use crate::model::shapes::{self, Shape};
+use crate::model::wave::WaveKind;
+use crate::state::CANVAS_TOOLS;
+use crate::ui::icons::icon;
+use crate::ui::knob::{KnobEvent, KnobInput};
+use crate::ui::menu;
+use crate::ui::theme::{self, TEXT_SM};
+use crate::ui::xy::XyInput;
+use iced::widget::{Column, button, column, container, row, space, text};
+use iced::{Alignment, Element, Length, Point, Task};
+
+/// The menu's width.
+const MENU_W: f32 = 250.0;
+/// The longest target name shown in the modulation list (characters).
+const NAME_MAX: usize = 30;
+
+#[derive(Default)]
+pub struct CtxState {
+    pub menu: Option<CtxMenu>,
+    /// Pick mode: the canvas shape (by index) a target is being picked for.
+    pub picking: Option<usize>,
+    /// The press pick mode took: the control's drag and release that follow do nothing.
+    swallow: bool,
+    /// An xy pad pressed in pick mode: its axes (label, target), to choose from in the hint.
+    pub axes: Vec<(String, Target)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CtxMenu {
+    /// Where it opened, in the window.
+    pub at: Point,
+    pub kind: MenuKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuKind {
+    /// The arrangement's menu; on a canvas shape (by index), its sections too.
+    Arrange { shape: Option<usize> },
+}
+
+#[derive(Clone, Debug)]
+pub enum CtxMsg {
+    /// A right click that nothing else took, at this place in the window.
+    Open(Point),
+    Close,
+    /// A menu entry: the menu closes, then this happens.
+    Do(Box<Message>),
+    /// A line of the modulation list: the matrix window, on that row.
+    ShowRow(u64),
+    /// "Add modulation target" for canvas shape `i`.
+    AddTarget(usize),
+    /// Connects canvas shape `i` to these targets (one row).
+    Connect(usize, Vec<Target>),
+    /// A random or perlin wave's next variation; a made shape plain; a distorted one undistorted.
+    Variation(usize),
+    Plain(usize),
+    Reset(usize),
+}
+
+fn wrap(m: Message) -> Message {
+    Message::Ctx(CtxMsg::Do(Box::new(m)))
+}
+
+/// A name cut to `max` characters (an ellipsis in the middle keeps both ends readable).
+fn short(s: &str, max: usize) -> String {
+    let n = s.chars().count();
+    if n <= max {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(max / 2).collect();
+    let tail: String = s.chars().skip(n - (max - max / 2 - 1)).collect();
+    format!("{head}…{tail}")
+}
+
+impl Tangents {
+    pub(super) fn ctx_msg(&mut self, m: CtxMsg) -> Task<Message> {
+        match m {
+            CtxMsg::Open(at) => self.open_context(at, None),
+            CtxMsg::Close => self.ctx.menu = None,
+            CtxMsg::Do(m) => {
+                self.ctx.menu = None;
+                return self.update(*m);
+            }
+            CtxMsg::ShowRow(id) => {
+                self.ctx.menu = None;
+                return self.show_row(id);
+            }
+            CtxMsg::AddTarget(i) => {
+                self.ctx.menu = None;
+                if i < self.canvas.shapes.len() {
+                    self.ctx.picking = Some(i);
+                    self.view.popup = None;
+                }
+            }
+            CtxMsg::Connect(i, targets) => {
+                self.ctx.menu = None;
+                return self.connect_shape(i, targets);
+            }
+            CtxMsg::Variation(i) => {
+                self.ctx.menu = None;
+                self.edit_one("wave-variation", i, |s| s.wave.map(|w| s.with_wave(crate::model::wave::Wave { seed: new_seed(w.seed), ..w })));
+            }
+            CtxMsg::Plain(i) => {
+                self.ctx.menu = None;
+                self.edit_one("shape-plain", i, |s| s.is_made().then(|| s.plain()));
+            }
+            CtxMsg::Reset(i) => {
+                self.ctx.menu = None;
+                self.edit_one("shape-reset", i, |s| s.env.is_some().then(|| s.reset()));
+            }
+        }
+        Task::none()
+    }
+
+    /// Canvas shape `i` becomes what `f` makes of it (if anything): one undo step.
+    fn edit_one(&mut self, what: &str, i: usize, f: impl FnOnce(&Shape) -> Option<Shape>) {
+        let Some(new) = self.canvas.shapes.get(i).and_then(f) else { return };
+        let mut all = self.canvas.shapes.clone();
+        all[i] = new;
+        self.edit_shapes(what, all);
+    }
+
+    /// A right click at `at` (window) on the arrangement, over canvas shape `shape` if any:
+    /// the menu, or in pick mode the end of it.
+    pub(super) fn open_context(&mut self, at: Point, shape: Option<usize>) {
+        if self.ctx.picking.take().is_some() {
+            self.ctx.menu = None;
+            self.ctx.axes.clear();
+            return;
+        }
+        self.view.popup = None;
+        self.ctx.menu = Some(CtxMenu { at, kind: MenuKind::Arrange { shape } });
+    }
+
+    /// A right click on the canvas at `at` (canvas) and `window`: the shape under it is
+    /// selected (alone, unless it is already selected) and the menu has its sections.
+    pub(super) fn canvas_context(&mut self, at: Point, window: Point) {
+        let v = self.canvas_view();
+        let hit = shapes::hit_test(&self.canvas.shapes, (at.x, at.y), crate::model::canvas::HIT_TOL, move |q| v.to_screen(q));
+        if self.ctx.picking.is_none()
+            && let Some(i) = hit
+            && !self.view.shape_sel.contains(&i)
+        {
+            self.view.shape_sel = vec![i];
+            self.view.anchor_sel = None;
+        }
+        self.open_context(window, hit);
+    }
+
+    /// Escape: closes the menu or ends pick mode. False if neither was open.
+    pub(super) fn ctx_escape(&mut self) -> bool {
+        self.ctx.axes.clear();
+        self.ctx.menu.take().is_some() | self.ctx.picking.take().is_some()
+    }
+
+    /// Opens the matrix window, row `id` lit.
+    fn show_row(&mut self, id: u64) -> Task<Message> {
+        self.mx.flash = Some(id);
+        self.matrix_msg(MatrixMsg::Open)
+    }
+
+    /// Connects canvas shape `i` to `targets`: a new row, one undo step; the matrix window opens
+    /// on it. Pick mode ends.
+    fn connect_shape(&mut self, i: usize, targets: Vec<Target>) -> Task<Message> {
+        self.ctx.picking = None;
+        self.ctx.axes.clear();
+        if i >= self.canvas.shapes.len() || targets.is_empty() {
+            return Task::none();
+        }
+        let mut id = None;
+        self.edit_matrix("modulation-add", |m| id = m.add_row(Source::Shape { index: i }, targets));
+        match id {
+            Some(id) => self.show_row(id),
+            None => {
+                self.report(Err(format!("{} matrix rows at most", crate::model::matrix::MAX_ROWS)));
+                Task::none()
+            }
+        }
+    }
+
+    /// The matrix targets a control's message is about, if it is a control's first press
+    /// (a fader, slider or knob: one; an xy pad: across, then up). Only the matrix's own
+    /// targets: a control the matrix cannot reach gives none. (Shaped for automation recording
+    /// to use the same way.)
+    pub(super) fn control_targets(&self, m: &Message) -> Option<Vec<Target>> {
+        let track = |ch: Channel| self.studio.channel_track(ch).map(|t| t.0);
+        let param = |track: u64, slot: Slot, id: &str| Target { track, what: What::Param { slot, param: id.to_string() } };
+        let insert = |ch: Channel, slot: usize| -> Option<(u64, Slot)> {
+            let plugin = self.studio.insert(ch, slot)?.plugin;
+            Some((track(ch)?, Slot::Insert { slot: u8::try_from(slot).ok()?, plugin }))
+        };
+        let targets = match m {
+            Message::Knob(KnobEvent { id, input: KnobInput::Begin }) => vec![param(self.studio.synth.0, Slot::Instrument, id)],
+            Message::Mix(MixMsg::Volume(ch, KnobInput::Begin)) => vec![Target { track: track(*ch)?, what: What::Volume }],
+            Message::Mix(MixMsg::Pan(ch, KnobInput::Begin)) => vec![Target { track: track(*ch)?, what: What::Pan }],
+            Message::Mix(MixMsg::Param(mixer::Target::Drums, id, KnobInput::Begin)) => vec![param(self.studio.drums.0, Slot::Instrument, id)],
+            Message::Mix(MixMsg::Param(mixer::Target::Fx(ch, slot), id, KnobInput::Begin)) => {
+                let (t, s) = insert(*ch, *slot)?;
+                vec![param(t, s, id)]
+            }
+            Message::Mix(MixMsg::Sends(ch, XyInput::Begin(_))) => {
+                let t = track(*ch)?;
+                vec![Target { track: t, what: What::Send { n: 0 } }, Target { track: t, what: What::Send { n: 1 } }]
+            }
+            Message::Mix(MixMsg::Brick(slot, XyInput::Begin(_))) => {
+                let (t, s) = insert(self.tab(), *slot)?;
+                vec![param(t, s.clone(), "character"), param(t, s, "amount")]
+            }
+            Message::Mix(MixMsg::Tune(slot, which, XyInput::Begin(_))) => {
+                let (t, s) = insert(self.tab(), *slot)?;
+                let [x, y] = which.ids();
+                vec![param(t, s.clone(), x), param(t, s, y)]
+            }
+            // The variance pad: predictability across, intensity up.
+            Message::Variance(VarianceMsg::Pad(t, XyInput::Begin(_))) => {
+                vec![Target { track: *t, what: What::Variance { which: 1 } }, Target { track: *t, what: What::Variance { which: 0 } }]
+            }
+            _ => return None,
+        };
+        Some(targets)
+    }
+
+    /// Whether `m` is a control's input (`Some(true)` its release).
+    fn control_input(m: &Message) -> Option<bool> {
+        let knob = |i: &KnobInput| Some(*i == KnobInput::End);
+        let xy = |i: &XyInput| Some(*i == XyInput::End);
+        match m {
+            Message::Knob(KnobEvent { input, .. }) => knob(input),
+            Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
+            Message::Mix(MixMsg::Sends(_, i) | MixMsg::Brick(_, i) | MixMsg::Tune(_, _, i)) => xy(i),
+            Message::Mix(MixMsg::PanSet(..) | MixMsg::PanRelease) => Some(matches!(m, Message::Mix(MixMsg::PanRelease))),
+            Message::Variance(VarianceMsg::Pad(_, i)) => xy(i),
+            _ => None,
+        }
+    }
+
+    /// In pick mode: takes `m` if it is a control's, and connects on its first press (an xy
+    /// pad's axes go to the hint to choose from). None when `m` was not taken.
+    pub(super) fn pick_takes(&mut self, m: &Message) -> Option<Task<Message>> {
+        if self.ctx.swallow {
+            let end = Self::control_input(m)?;
+            self.ctx.swallow = !end;
+            return Some(Task::none());
+        }
+        let shape = self.ctx.picking?;
+        let end = Self::control_input(m)?;
+        if end {
+            return Some(Task::none());
+        }
+        let Some(targets) = self.control_targets(m) else { return Some(Task::none()) };
+        self.ctx.swallow = true;
+        let offers = self.matrix_offers();
+        let mut named: Vec<(String, Target)> =
+            targets.into_iter().filter_map(|t| offers.iter().find(|o| o.target == t).map(|o| (o.label(), t))).collect();
+        match named.len() {
+            0 => self.report(Err("the matrix cannot reach that control".into())),
+            1 => return Some(self.connect_shape(shape, vec![named.remove(0).1])),
+            _ => self.ctx.axes = named,
+        }
+        Some(Task::none())
+    }
+
+    /// The menu as a layer over the window, at its place.
+    pub(super) fn context_layer(&self) -> Option<Element<'_, Message>> {
+        let menu = self.ctx.menu.as_ref()?;
+        let MenuKind::Arrange { shape } = &menu.kind;
+        let panel = self.arrange_menu(*shape);
+        let anchor =
+            crate::ui::popover::anchored(space().width(1).height(1), Some(panel), crate::ui::popover::Align::Start, Message::Ctx(CtxMsg::Close));
+        let layer =
+            iced::widget::Stack::new().width(Length::Fill).height(Length::Fill).push(iced::widget::pin(anchor).x(menu.at.x).y(menu.at.y - 6.0));
+        Some(layer.into())
+    }
+
+    /// Pick mode's hint, over the top of the window (with an xy pad's axes to choose from).
+    pub(super) fn pick_hint(&self) -> Option<Element<'_, Message>> {
+        let shape = self.ctx.picking?;
+        let body: Element<'_, Message> = if self.ctx.axes.is_empty() {
+            let mut words = String::from("click a fader or pad to connect · esc cancels");
+            if self.player.any_editor_open() {
+                words.push_str(" · plugin windows cannot be picked");
+            }
+            text(words).size(TEXT_SM).color(theme::TEXT).into()
+        } else {
+            let axes = &self.ctx.axes;
+            let mut r = row![text("connect to").size(TEXT_SM).color(theme::TEXT_DIM)].spacing(6).align_y(Alignment::Center);
+            for ((label, t), axis) in axes.iter().zip(["x", "y"]) {
+                r = r.push(chip(&short(&format!("{axis}: {label}"), NAME_MAX + 3), Message::Ctx(CtxMsg::Connect(shape, vec![t.clone()]))));
+            }
+            r = r.push(chip("both", Message::Ctx(CtxMsg::Connect(shape, axes.iter().map(|a| a.1.clone()).collect()))));
+            r.push(text("· esc cancels").size(TEXT_SM).color(theme::TEXT_FAINT)).into()
+        };
+        let hint = container(body).padding([8, 16]).style(theme::popover);
+        Some(
+            container(hint)
+                .center_x(Length::Fill)
+                .padding(iced::Padding { top: theme::TOOLBAR_TOP + theme::TOOLBAR_H + 14.0, ..iced::Padding::ZERO })
+                .into(),
+        )
+    }
+
+    fn arrange_menu(&self, shape: Option<usize>) -> Element<'_, Message> {
+        let canvas = self.view.editor == crate::state::Editor::Canvas;
+        let tools = iced::widget::Row::from_iter(CANVAS_TOOLS.iter().map(|(t, label, _)| {
+            let on = canvas && self.view.canvas_tool == *t;
+            let b = button(container(icon(t.icon(self.view.wave_kind), 16.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
+                .width(30)
+                .height(30)
+                .padding(0)
+                .style(theme::tool_button(on))
+                .on_press(wrap(Message::SetCanvasTool(*t)));
+            let tip = container(text(*label).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Bottom).gap(theme::GAP).into()
+        }))
+        .spacing(4);
+        let mut col = column![menu::caption("tools"), tools, self.wave_kinds(true)].spacing(6);
+        col = col.push(hairline());
+        col = col.push(menu::caption("new track"));
+        col = col.push(self.add_rows(wrap));
+        if let Some(i) = shape
+            && let Some(s) = self.canvas.shapes.get(i)
+        {
+            col = col.push(hairline());
+            col = col.push(menu::caption("modulation"));
+            col = col.push(self.modulation_list(i));
+            col = col.push(entry("add modulation target", Message::Ctx(CtxMsg::AddTarget(i))));
+            let mut made = Vec::new();
+            if s.wave.is_some_and(|w| matches!(w.kind, WaveKind::Random | WaveKind::Perlin)) {
+                made.push(entry("new variation", Message::Ctx(CtxMsg::Variation(i))));
+            }
+            if s.env.is_some() {
+                made.push(entry("reset shape", Message::Ctx(CtxMsg::Reset(i))));
+            }
+            if s.is_made() {
+                made.push(entry("make plain shape", Message::Ctx(CtxMsg::Plain(i))));
+            }
+            if !made.is_empty() {
+                col = col.push(hairline());
+                col = col.push(menu::caption("shape"));
+                col = col.push(Column::from_vec(made).spacing(1));
+            }
+        }
+        menu::panel(container(col).width(MENU_W))
+    }
+
+    /// The rows canvas shape `i` drives: target names, an LED, a ×.
+    fn modulation_list(&self, i: usize) -> Element<'_, Message> {
+        let offers = self.matrix_offers();
+        let name = |t: &Target| offers.iter().find(|o: &&Offer| o.target == *t).map_or_else(|| "missing target".to_string(), Offer::label);
+        let rows: Vec<_> = self.projects.meta.matrix.rows.iter().filter(|r| r.source == Source::Shape { index: i }).collect();
+        if rows.is_empty() {
+            return text("none yet").size(theme::CAPTION).color(theme::TEXT_FAINT).into();
+        }
+        let mut col = Column::new().spacing(1);
+        for r in rows {
+            let names: Vec<String> = r.targets.iter().map(|l| name(&l.target)).collect();
+            let label = if names.is_empty() { "no target".to_string() } else { names.join(", ") };
+            let led = button(crate::ui::controls::led(r.enabled, theme::ACCENT, true))
+                .padding(4)
+                .style(crate::ui::controls::toggle_style(r.enabled))
+                .on_press(wrap(Message::Matrix(MatrixMsg::Enable(r.id))));
+            let line = button(text(short(&label, NAME_MAX)).size(TEXT_SM).color(if r.enabled { theme::TEXT } else { theme::TEXT_DIM }))
+                .padding([4, 6])
+                .width(Length::Fill)
+                .style(theme::menu_item(false))
+                .on_press(Message::Ctx(CtxMsg::ShowRow(r.id)));
+            let remove = button(text("×").size(TEXT_SM).color(theme::TEXT_DIM))
+                .padding([2, 6])
+                .style(theme::menu_item(false))
+                .on_press(wrap(Message::Matrix(MatrixMsg::Remove(r.id))));
+            col = col.push(row![led, line, remove].spacing(2).align_y(Alignment::Center));
+        }
+        col.into()
+    }
+}
+
+fn chip<'a>(label: &str, on: Message) -> Element<'a, Message> {
+    button(text(label.to_string()).size(TEXT_SM).color(theme::TEXT)).padding([3, 8]).style(theme::menu_item(false)).on_press(on).into()
+}
+
+fn entry<'a>(label: &str, on: Message) -> Element<'a, Message> {
+    button(text(label.to_string()).size(TEXT_SM).color(theme::TEXT))
+        .padding([5, 10])
+        .width(Length::Fill)
+        .style(theme::menu_item(false))
+        .on_press(on)
+        .into()
+}
+
+fn hairline<'a>() -> Element<'a, Message> {
+    container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)).into()
+}
+
+/// A seed other than `old`, from the clock.
+pub(super) fn new_seed(old: u64) -> u64 {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+    let s = t.rotate_left(17) ^ 0x7761_7665;
+    if s == old { s.wrapping_add(1) } else { s }
+}
+
+#[cfg(test)]
+mod tests;

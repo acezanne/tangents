@@ -59,6 +59,9 @@ pub struct Prefs {
     /// The gamepads' sticks' dead zone (None: the default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_zone: Option<f32>,
+    /// The wave tool's mode (see `model::wave`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave_kind: Option<crate::model::wave::WaveKind>,
 }
 
 /// A window's place on screen (once it has moved) and size, in logical points.
@@ -92,6 +95,7 @@ impl Default for Prefs {
             matrix_window: None,
             midi_inputs_off: Vec::new(),
             dead_zone: None,
+            wave_kind: None,
         }
     }
 }
@@ -463,7 +467,8 @@ mod tests {
         use crate::model::shapes::{Anchor, Pt, Shape};
         let (store, _dir) = temp_store();
         let mut a = ProjectFile::new("c3".into(), 100);
-        a.shapes = vec![Shape { inst: 1, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 2.5))] }];
+        a.shapes =
+            vec![Shape { wave: None, env: None, inst: 1, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 2.5))] }];
         a.editor = "canvas".into();
         a.active = 1;
         store.write(&a).unwrap();

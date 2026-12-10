@@ -19,7 +19,7 @@ fn flat(a: &mut App, v: f64) -> u64 {
 }
 
 fn line(p: (f64, f64), q: (f64, f64)) -> Shape {
-    Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(p.0, p.1)), Anchor::corner(Pt::new(q.0, q.1))] }
+    Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(p.0, p.1)), Anchor::corner(Pt::new(q.0, q.1))] }
 }
 
 fn connect(a: &mut App, source: Source, targets: Vec<Target>) -> u64 {
@@ -415,4 +415,43 @@ fn the_stages_run_in_order_source_tangent_speed_depth_gain_range() {
     assert_eq!((a.projects.meta.matrix.rows[0].targets[0].min, a.projects.meta.matrix.rows[0].targets[0].max), (0.0, 1.0), "undo: the range");
     let _ = a.update(Message::Undo);
     assert_eq!(a.projects.meta.matrix.rows[0].standard(), matrix::Standard::default(), "undo: pad and gain");
+}
+
+#[test]
+fn sends_are_offered_before_they_exist_and_connecting_makes_them_in_the_same_step() {
+    let mut a = app();
+    content(&mut a);
+    let drums = a.studio.base_drums;
+    mute(&mut a, drums);
+    let synth = a.studio.synth;
+    let slot = |a: &App| a.studio.engine.session().track(synth).map(|t| t.mixer.sends.iter().flatten().count()).unwrap_or(0);
+    assert_eq!(slot(&a), 0, "no send made yet");
+    let send = on(synth, What::Send { n: 0 });
+    let offers = a.matrix_offers();
+    assert!(offers.iter().any(|o| o.target == send), "send 1 offered without a slot");
+    assert!(offers.iter().any(|o| o.target == on(synth, What::Send { n: 1 })), "send 2 too");
+    let main = a.studio.channel_track(Channel::Main);
+    assert!(!offers.iter().any(|o| Some(TrackId(o.target.track)) == main && matches!(o.target.what, What::Send { .. })), "main sends nowhere");
+    assert_eq!(a.target_status(&send), None, "not reported missing");
+    // Aux 1 with an effect (an empty aux return is silent).
+    let _ = a.studio.action("aux", |s, k| s.set_aux_effect(k, 0, "plate_reverb"));
+    a.sync();
+    let base = bounce(&a);
+    a.studio.reset_history();
+    let c = flat(&mut a, 1.0);
+    connect(&mut a, Source::Curve { id: c }, vec![send.clone()]);
+    assert_eq!(slot(&a), 1, "the send made on connecting");
+    assert_eq!(a.target_status(&send), None);
+    let got = bounce(&a);
+    assert!(max_diff(&base, &got) > 0.01, "the send heard in a bounce: {}", max_diff(&base, &got));
+    // Unconnected: nothing more is heard than before (the send stays, off).
+    let row = a.projects.meta.matrix.rows[0].id;
+    a.edit_matrix("remove", |m| m.rows.retain(|r| r.id != row));
+    assert_eq!(slot(&a), 1, "the send stays");
+    assert!(max_diff(&bounce(&a), &base) < 1e-4, "at off");
+    // The connection and the send were one undo step: undo the removal, then the connection.
+    let _ = a.update(Message::Undo);
+    assert_eq!((slot(&a), a.projects.meta.matrix.rows.len()), (1, 1));
+    let _ = a.update(Message::Undo);
+    assert_eq!((slot(&a), a.projects.meta.matrix.rows.len()), (0, 0), "row and send gone together");
 }

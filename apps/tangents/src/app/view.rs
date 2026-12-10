@@ -56,6 +56,8 @@ impl Tangents {
         let left = if self.view.avail_w > 0.0 { block.left } else { 0.0 };
         let placed = container(editors).padding(Padding { left, ..Padding::ZERO }).width(Length::Fill).height(Length::Fill);
         let editors = column![placed, self.scrollbar(), space().height(theme::BOTTOM_SPACE - theme::OUTER - theme::SCROLLBAR_H)];
+        // A right click on the arrangement (that nothing in it took): the context menu.
+        let editors = crate::ui::context_area::context_area(editors, |p| Message::Ctx(super::context::CtxMsg::Open(p)));
         // The rail and pane float over space: an outer margin, even gaps between them.
         let main = row![self.rail(), editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
         let main = container(main).padding(Padding { top: 0.0, ..Padding::new(theme::OUTER) });
@@ -85,6 +87,12 @@ impl Tangents {
         }
         if let Some(d) = self.midi_dialog() {
             layers = layers.push(d);
+        }
+        if let Some(h) = self.pick_hint() {
+            layers = layers.push(h);
+        }
+        if let Some(m) = self.context_layer() {
+            layers = layers.push(m);
         }
         if let Some((s, _)) = &self.status {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
@@ -158,13 +166,17 @@ impl Tangents {
         col = col.push(divider());
         if canvas {
             for (t, label, key) in CANVAS_TOOLS {
-                let glyph = match t {
-                    CanvasTool::Select => Icon::Cursor,
-                    CanvasTool::Brush => Icon::Brush,
-                    CanvasTool::Line => Icon::Line,
-                    CanvasTool::Curve => Icon::Curve,
+                let glyph = t.icon(self.view.wave_kind);
+                let tip = if t == CanvasTool::Wave {
+                    format!("wave: {}  w · w again: next kind", self.view.wave_kind.name())
+                } else {
+                    format!("{label}  {key}")
                 };
-                col = col.push(tool(glyph, self.view.canvas_tool == t, Message::SetCanvasTool(t), format!("{label}  {key}"), false));
+                col = col.push(tool(glyph, self.view.canvas_tool == t, Message::SetCanvasTool(t), tip, false));
+                // The wave tool's kinds, under it while it is the tool.
+                if t == CanvasTool::Wave && self.view.canvas_tool == CanvasTool::Wave {
+                    col = col.push(self.wave_kinds(false));
+                }
             }
             let snap = if self.view.snap { "snap on  s" } else { "snap off  s" };
             col = col.push(tool(Icon::Magnet, self.view.snap, Message::ToggleSnap, snap.into(), true));
@@ -185,9 +197,39 @@ impl Tangents {
         container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
     }
 
+    /// The wave tool's nine kinds as small glyph buttons, the current one lit: two to a row in
+    /// the rail, one row in the context menu (`wide`).
+    pub(super) fn wave_kinds(&self, wide: bool) -> Element<'static, Message> {
+        use crate::model::wave::WaveKind;
+        let kind = |k: WaveKind| -> Element<'static, Message> {
+            let on = self.view.wave_kind == k && self.view.canvas_tool == CanvasTool::Wave;
+            let b = button(container(icon(Icon::Shape(k), 14.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
+                .width(20)
+                .height(20)
+                .padding(0)
+                .style(theme::tool_button(on))
+                .on_press(Message::WaveKind(k));
+            let tip = container(text(k.name()).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Right).gap(theme::GAP).into()
+        };
+        if wide {
+            return iced::widget::Row::from_iter(WaveKind::ALL.into_iter().map(kind)).spacing(2).into();
+        }
+        let mut col = Column::new().spacing(2);
+        for pair in WaveKind::ALL.chunks(2) {
+            col = col.push(iced::widget::Row::from_iter(pair.iter().map(|k| kind(*k))).spacing(2));
+        }
+        container(col).center_x(theme::RAIL_BUTTON).into()
+    }
+
     /// The add menu: instrument, drums, audio, each with its glyph; one at its limit is dimmed
     /// and says why.
     fn add_menu(&self) -> Element<'_, Message> {
+        menu::panel(container(column![caption("add"), self.add_rows(|m| m)].spacing(4)).width(200))
+    }
+
+    /// The add menu's entries; `wrap` the message each sends (the context menu closes first).
+    pub(super) fn add_rows(&self, wrap: fn(Message) -> Message) -> Element<'_, Message> {
         let full = || (self.studio.track_count() >= crate::studio::MAX_TRACKS).then(|| format!("{} tracks at most", crate::studio::MAX_TRACKS));
         let rows = [
             (Icon::Keys, "instrument", Message::AddInstrument, full()),
@@ -206,9 +248,9 @@ impl Tangents {
                 line = line.push(space().width(Length::Fill)).push(text(why).size(theme::CAPTION).color(theme::TEXT_FAINT));
             }
             let b = button(line).padding([5, 10]).width(Length::Fill).style(theme::menu_item(false));
-            col = col.push(if at_limit { b } else { b.on_press(on) });
+            col = col.push(if at_limit { b } else { b.on_press(wrap(on)) });
         }
-        menu::panel(container(column![caption("add"), col].spacing(4)).width(200))
+        col.into()
     }
 
     /// A section header over the gutter and grid, then the tail's empty room. When the grid is
@@ -307,6 +349,7 @@ impl Tangents {
             active: self.studio.active,
             tool: self.view.canvas_tool,
             snap: self.view.snap.then(|| self.steps().beats()),
+            label: self.canvas_label(),
             caches: &self.canvas.caches,
         };
         let w = self.view.block(self.studio.total_ticks()).width();
@@ -542,8 +585,19 @@ impl Tangents {
                     .enumerate()
                     .map(|(v, name)| item(format!("{v}  {name}"), Message::Kits(super::kits::KitMsg::SetVariation(v as u8)), v == m.current as usize))
                     .collect();
-                let panel = menu::panel(column![caption(if m.hits.len() > 1 { format!("variation of {} hits", m.hits.len()) } else { "variation".into() }), menu::list(items, None, 220.0, 300.0)].spacing(6));
-                let anchor = crate::ui::popover::anchored(iced::widget::space().width(1).height(1), Some(panel), crate::ui::popover::Align::Start, Message::Kits(super::kits::KitMsg::CloseMenu));
+                let panel = menu::panel(
+                    column![
+                        caption(if m.hits.len() > 1 { format!("variation of {} hits", m.hits.len()) } else { "variation".into() }),
+                        menu::list(items, None, 220.0, 300.0)
+                    ]
+                    .spacing(6),
+                );
+                let anchor = crate::ui::popover::anchored(
+                    iced::widget::space().width(1).height(1),
+                    Some(panel),
+                    crate::ui::popover::Align::Start,
+                    Message::Kits(super::kits::KitMsg::CloseMenu),
+                );
                 let anchor = container(anchor).padding(iced::Padding { top: m.at.y, left: m.at.x, right: 0.0, bottom: 0.0 });
                 iced::widget::stack![e, anchor].width(w).height(h).into()
             }

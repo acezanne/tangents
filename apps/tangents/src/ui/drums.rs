@@ -41,12 +41,26 @@ use std::hash::{Hash, Hasher};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DrumInput {
     /// A press; `shift` adds to the selection (or takes away) with the select tool.
-    Press { at: Point, shift: bool },
-    /// A right click (a hit's variation menu).
-    Context { at: Point },
-    Drag { at: Point },
+    Press {
+        at: Point,
+        shift: bool,
+    },
+    /// A right click (a hit's variation menu, else the arrangement's menu): grid-local and in
+    /// the window.
+    Context {
+        at: Point,
+        window: Point,
+    },
+    Drag {
+        at: Point,
+    },
     Release,
-    Wheel { at: Point, dx: f32, dy: f32, zoom: bool },
+    Wheel {
+        at: Point,
+        dx: f32,
+        dy: f32,
+        zoom: bool,
+    },
     Resized(Size),
 }
 
@@ -420,7 +434,8 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if !self.collapsed && self.custom.is_some() => {
                 let at = at.filter(|p| p.x > GUTTER && p.x <= timeline::right(size.width))?;
-                Some(Action::publish(DrumInput::Context { at }).and_capture())
+                let window = cursor.position()?;
+                Some(Action::publish(DrumInput::Context { at, window }).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
@@ -481,7 +496,8 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
         } else {
             out.push(layer(renderer, size, grid, key(&|h| hover.hash(h)), |f| self.draw_grid(f, size, hover)));
             let hits_key = key(&|h| {
-                (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused, self.variation, &self.custom).hash(h)
+                (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused, self.variation, &self.custom)
+                    .hash(h)
             });
             out.push(layer(renderer, size, hits, hits_key, |f| self.draw_hits(f, size)));
         }

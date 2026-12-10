@@ -142,6 +142,8 @@ fn the_files_timing_and_velocities_survive_later_canvas_edits() {
     let i = a.studio.add_instrument(&key).unwrap();
     let mut all = a.canvas.shapes.clone();
     all.push(crate::model::shapes::Shape {
+        wave: None,
+        env: None,
         inst: i,
         anchors: vec![
             crate::model::shapes::Anchor::corner(crate::model::shapes::Pt::new(0.0, 3.0)),

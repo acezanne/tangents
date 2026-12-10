@@ -134,24 +134,61 @@ impl Tangents {
         let mut out = Vec::new();
         for ch in chans {
             let Some(t) = self.studio.channel_track(ch).and_then(|id| s.track(id)) else { continue };
-            self.offers_of(t, &mut out);
+            self.offers_of(t, sends_from(ch), &mut out);
         }
         out
     }
 
-    fn offers_of(&self, t: &Track, out: &mut Vec<Offer>) {
+    /// The channel of track `track` when it is one that sends to the auxes (an instrument, drum
+    /// or audio track).
+    fn sending_channel(&self, track: u64) -> Option<crate::model::mix::Channel> {
+        use crate::model::mix::Channel;
+        let id = TrackId(track);
+        if let Some(i) = self.studio.instruments().iter().position(|i| i.track == id) {
+            return Some(Channel::Inst(i));
+        }
+        if self.studio.is_drum_track(id) {
+            return Some(if id == self.studio.base_drums { Channel::Drums } else { Channel::DrumTrack(track) });
+        }
+        self.studio.is_audio_track(id).then_some(Channel::Audio(track))
+    }
+
+    /// Within gesture `key`: every send target of `m` on a track without that send yet gets
+    /// it, at "off" (as the sends pad shows it untouched), so the modulation has a send to move.
+    fn make_sends(&mut self, key: &str, m: &Matrix) -> crate::studio::Res<()> {
+        let mut wanted: Vec<(u64, u8)> = m
+            .rows
+            .iter()
+            .flat_map(|r| &r.targets)
+            .filter_map(|l| if let What::Send { n } = l.target.what { Some((l.target.track, n)) } else { None })
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        for (track, n) in wanted {
+            let missing = self.studio.engine.session().track(TrackId(track)).is_some_and(|t| self.send_slot(t, n).is_none());
+            if missing && let Some(ch) = self.sending_channel(track) {
+                self.studio.set_send(key, ch, usize::from(n), crate::model::mix::send_db(0.0))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn offers_of(&self, t: &Track, sends: bool, out: &mut Vec<Offer>) {
         let name = self.track_label(t);
         let id = t.id.0;
         let mut push = |thing: &str, param: &str, kind: Kind, what: What| {
             out.push(Offer { track: name.clone(), thing: thing.into(), param: param.into(), kind, target: Target { track: id, what } });
         };
         push("mixer", "volume", Kind::Mixer, What::Volume);
+        // Main's pan is not offered: the mixer applies a modulated pan where a track is routed,
+        // and main is not routed anywhere (see `soundcraft_mix`).
         if t.kind != TrackKind::Master {
             push("mixer", "pan", Kind::Mixer, What::Pan);
         }
-        for n in 0..crate::mixer::AUX.len() {
-            if self.send_slot(t, n as u8).is_some() {
-                push("mixer", &format!("send {}", crate::mixer::AUX[n]), Kind::Mixer, What::Send { n: n as u8 });
+        // Every track that can send offers both sends, made or not (connecting makes one).
+        if sends {
+            for (n, aux) in crate::mixer::AUX.iter().enumerate() {
+                push("mixer", &format!("send {aux}"), Kind::Mixer, What::Send { n: n as u8 });
             }
         }
         if let Some(ins) = &t.instrument {
@@ -209,7 +246,8 @@ impl Tangents {
             What::Volume => (ModParam::Volume, ModRange::Fader { low: crate::model::mix::DB_LOW, high: crate::model::mix::DB_HIGH }),
             What::Pan => (ModParam::Pan, ModRange::Linear { min: -1.0, max: 1.0 }),
             What::Send { n } => {
-                let i = self.send_slot(t, *n).ok_or("send gone")?;
+                // Connecting makes the send (`make_sends`): one missing is not made yet.
+                let i = self.send_slot(t, *n).ok_or(NO_SEND_YET)?;
                 (
                     ModParam::Send(u8::try_from(i).unwrap_or(u8::MAX)),
                     ModRange::Fader { low: crate::model::mix::SEND_LOW, high: crate::model::mix::SEND_HIGH },
@@ -241,9 +279,10 @@ impl Tangents {
         Ok(ModTarget { track: t.id, param, range })
     }
 
-    /// Why `target` does not play (None: it does).
+    /// Why `target` does not play (None: it does, or it is a send not made yet: connecting
+    /// makes it).
     pub fn target_status(&self, target: &Target) -> Option<Missing> {
-        self.resolve_target(target).err()
+        self.resolve_target(target).err().filter(|e| *e != NO_SEND_YET)
     }
 
     /// The label of `target`, as the picker offers it ("track · thing · parameter"), or a
@@ -419,7 +458,7 @@ impl Tangents {
         self.matrix.table = Some(table);
     }
 
-    /// Changes the matrix as one undo step.
+    /// Changes the matrix as one undo step (sends it now targets are made in the same step).
     pub fn edit_matrix(&mut self, what: &str, f: impl FnOnce(&mut Matrix)) {
         let mut m = self.projects.meta.matrix.clone();
         f(&mut m);
@@ -427,7 +466,7 @@ impl Tangents {
             return;
         }
         let key = self.studio.gesture(what);
-        let r = self.put_matrix(&key, m);
+        let r = self.make_sends(&key, &m).and_then(|()| self.put_matrix(&key, m));
         self.studio.end_gesture();
         self.report(r);
         self.apply_matrix();
@@ -505,6 +544,15 @@ fn same_connections(a: &[ModConnection], b: &[ModConnection]) -> bool {
                     _ => false,
                 }
         })
+}
+
+/// A send a track has not made yet (connecting makes it; not a missing target).
+const NO_SEND_YET: Missing = "send not made yet";
+
+/// Whether channel `ch` sends to the auxes (a track: not an aux return, not main).
+fn sends_from(ch: crate::model::mix::Channel) -> bool {
+    use crate::model::mix::Channel;
+    matches!(ch, Channel::Inst(_) | Channel::Drums | Channel::DrumTrack(_) | Channel::Audio(_))
 }
 
 #[cfg(test)]

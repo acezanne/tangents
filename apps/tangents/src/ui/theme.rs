@@ -567,6 +567,11 @@ pub fn card(_theme: &Theme) -> container::Style {
     container::Style { background: Some(Background::Color(white(6))), border: border(LINE, 1.0, RADIUS), ..container::Style::default() }
 }
 
+/// A card lit in the accent (a matrix row just made or asked for).
+pub fn card_lit(_theme: &Theme) -> container::Style {
+    container::Style { background: Some(Background::Color(white(9))), border: border(fade(ACCENT, 0.7), 1.0, RADIUS), ..container::Style::default() }
+}
+
 /// The status toast.
 pub fn toast(_theme: &Theme) -> container::Style {
     container::Style {

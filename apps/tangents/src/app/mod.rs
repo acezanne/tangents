@@ -16,17 +16,18 @@ mod audition;
 mod brick;
 mod canvas;
 mod canvas_edit;
-pub mod controllers;
 pub mod chords;
+pub mod context;
+pub mod controllers;
 pub mod devices;
 mod drums;
 mod duplicate;
 mod edit;
-pub mod kits;
-mod kits_view;
 pub mod export;
 pub mod extract;
 pub mod keys;
+pub mod kits;
+mod kits_view;
 mod lane;
 pub mod matrix;
 mod matrix_view;
@@ -36,9 +37,9 @@ pub mod midi_drop;
 pub mod mixer;
 mod os_color;
 mod panel;
+pub mod pattern;
 pub mod perf;
 pub mod phone;
-pub mod pattern;
 mod playing;
 mod projects;
 pub mod record;
@@ -195,6 +196,12 @@ pub enum Message {
     SetEditor(Editor),
     ToggleEditor,
     SetCanvasTool(CanvasTool),
+    /// The wave tool's kind (it becomes the tool); `w` (shift: back): the wave tool, or its
+    /// next kind when it is the tool.
+    WaveKind(crate::model::wave::WaveKind),
+    WaveKey(bool),
+    /// The arrangement's context menu and pick mode (see `context`).
+    Ctx(context::CtxMsg),
     ToggleSnap,
     /// Add an instrument (and make it active). With [`Message::AddDrumTrack`] and
     /// [`Message::AddAudio`], the choices of the rail's add menu.
@@ -294,6 +301,8 @@ pub struct Tangents {
     pad_written: Option<i64>,
     /// tg-brick shows its loudness readout (app-wide, in `prefs.json`).
     brick_lufs: bool,
+    /// The arrangement's context menu and the modulation pick mode.
+    ctx: context::CtxState,
     /// The meters in the mixer's faders.
     meters: mixer::Meters,
     lane_drag: Option<lane::LaneDrag>,
@@ -520,7 +529,9 @@ impl Tangents {
         let builtin = studio.builtin_instruments();
         studio.set_active(projects.meta.active);
         let tab = crate::model::mix::Channel::parse(&projects.meta.tab, studio.active);
-        let view = View { grid: projects.grid(), editor: Editor::parse(&projects.meta.editor), tab, ..View::default() }.with_zoom(projects.meta.zoom);
+        let wave_kind = projects.store.as_ref().and_then(|s| s.prefs().wave_kind).unwrap_or_default();
+        let view = View { grid: projects.grid(), editor: Editor::parse(&projects.meta.editor), tab, wave_kind, ..View::default() }
+            .with_zoom(projects.meta.zoom);
         let canvas = canvas::CanvasState::new(
             projects.meta.shapes.clone(),
             studio.canvas_mark(),
@@ -553,6 +564,7 @@ impl Tangents {
             pad_drag: None,
             pad_written: None,
             brick_lufs,
+            ctx: context::CtxState::default(),
             meters: mixer::Meters::default(),
             lane_drag: None,
             lane_params: lane::LaneParams::Unavailable(String::new()),
@@ -628,7 +640,12 @@ impl Tangents {
     }
 
     fn dispatch(&mut self, message: Message) -> Task<Message> {
+        // Pick mode takes a control's press (and what follows it).
+        if let Some(task) = self.pick_takes(&message) {
+            return task;
+        }
         match message {
+            Message::Ctx(m) => return self.ctx_msg(m),
             Message::Roll(input) => self.roll_input(input),
             Message::Canvas(input) => self.canvas_input(input),
             Message::Drums(input) => self.drum_input(input),
@@ -653,6 +670,13 @@ impl Tangents {
                 if self.kits.editor.is_some() {
                     if matches!(keys::shortcut(&event), Some(Message::Escape)) {
                         return self.kits_msg(kits::KitMsg::ClosePopup);
+                    }
+                    return Task::none();
+                }
+                // The context menu and pick mode take no shortcuts but escape.
+                if self.ctx.menu.is_some() || self.ctx.picking.is_some() {
+                    if matches!(keys::shortcut(&event), Some(Message::Escape)) {
+                        self.ctx_escape();
                     }
                     return Task::none();
                 }

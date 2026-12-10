@@ -7,7 +7,8 @@
 //! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt) · shift
 //! 1…9 the chord field's basic chord of degree 1…9, shift ` the field off.
 //!
-//! The canvas: tab piano roll / canvas · b brush · l line · c curve (b, l, c open the canvas;
+//! The canvas: tab piano roll / canvas · b brush · l line · c curve · w wave (again: its next
+//! kind, shift w the one before) (b, l, c, w open the canvas;
 //! d and v pick brush and select there) · s snap on/off · return finish a curve · escape cancel
 //! it, else drop the selected anchor, else the selection · ←/→ a grid step (shift: a beat) ·
 //! ↑/↓ a scale degree (shift: an octave) for the selected shapes, or the selected anchor ·
@@ -79,6 +80,9 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
             }
             if c == 's' {
                 return Some(Message::ToggleSnap);
+            }
+            if c == 'w' {
+                return Some(Message::WaveKey(shift));
             }
             if c == 'a' && !shift {
                 return Some(Message::Toggle(crate::state::Popup::Add));

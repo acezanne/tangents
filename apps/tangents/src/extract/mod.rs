@@ -57,27 +57,29 @@ pub struct Placed {
 
 /// The notes where the track plays them, by start.
 pub fn place_notes(notes: &[melody::Note], p: &Place) -> Vec<Placed> {
-    let mut out: Vec<Placed> = p
-        .at
-        .iter()
-        .flat_map(|&a| notes.iter().filter_map(move |n| p.span(a, n.start, n.end).map(|(start, end)| Placed { start, end, pitch: n.pitch + p.semitones, velocity: n.velocity })))
-        .collect();
+    let mut out: Vec<Placed> =
+        p.at.iter()
+            .flat_map(|&a| {
+                notes.iter().filter_map(move |n| {
+                    p.span(a, n.start, n.end).map(|(start, end)| Placed { start, end, pitch: n.pitch + p.semitones, velocity: n.velocity })
+                })
+            })
+            .collect();
     out.sort_by_key(|n| n.start);
     out
 }
 
 /// The hits where the track plays them: (tick, class, velocity), by tick.
 pub fn place_hits(hits: &[drums::Hit], p: &Place) -> Vec<(i64, drums::Class, u8)> {
-    let mut out: Vec<(i64, drums::Class, u8)> = p
-        .at
-        .iter()
-        .flat_map(|&a| {
-            hits.iter().filter_map(move |h| {
-                let t = a + (h.at * p.ticks_per_frame).round() as i64;
-                (h.at < p.frames && (0..p.total).contains(&t)).then_some((t, h.class, h.velocity))
+    let mut out: Vec<(i64, drums::Class, u8)> =
+        p.at.iter()
+            .flat_map(|&a| {
+                hits.iter().filter_map(move |h| {
+                    let t = a + (h.at * p.ticks_per_frame).round() as i64;
+                    (h.at < p.frames && (0..p.total).contains(&t)).then_some((t, h.class, h.velocity))
+                })
             })
-        })
-        .collect();
+            .collect();
     out.sort_by_key(|h| (h.0, h.1));
     out
 }
@@ -184,7 +186,7 @@ pub fn shapes_of(notes: &[NoteKey], scale: &ScaleMap, join: i64, inst: usize) ->
             anchors.push(Anchor::corner(Pt::new(beats(e), d)));
         }
         if !anchors.is_empty() {
-            out.push(Shape { inst, anchors });
+            out.push(Shape { wave: None, env: None, inst, anchors });
         }
         phrase.clear();
     };
@@ -227,7 +229,10 @@ mod tests {
     fn a_loop_places_its_window_on_every_repetition() {
         // Two bars of file (96 000 frames) a bar's window from bar 1, looping over 3 bars.
         let p = Place { at: vec![0, 3840, 7680], frames: 48_000.0, ticks_per_frame: 3840.0 / 48_000.0, total: 3 * 3840, semitones: 0.0 };
-        let notes = [melody::Note { start: 0.0, end: 12_000.0, pitch: 60.2, velocity: 100 }, melody::Note { start: 46_000.0, end: 60_000.0, pitch: 62.0, velocity: 90 }];
+        let notes = [
+            melody::Note { start: 0.0, end: 12_000.0, pitch: 60.2, velocity: 100 },
+            melody::Note { start: 46_000.0, end: 60_000.0, pitch: 62.0, velocity: 90 },
+        ];
         let placed = place_notes(&notes, &p);
         assert_eq!(placed.len(), 6);
         assert_eq!((placed[0].start, placed[0].end), (0, 960));
@@ -237,7 +242,8 @@ mod tests {
         let p = Place { at: vec![-1920, 1920], total: 3840, ..p };
         let placed = place_notes(&notes, &p);
         assert_eq!(placed.iter().map(|n| (n.start, n.end)).collect::<Vec<_>>(), vec![(1760, 1920), (1920, 2880)]);
-        let hits = [drums::Hit { at: 0.0, class: drums::Class::Kick, velocity: 100 }, drums::Hit { at: 30_000.0, class: drums::Class::Snare, velocity: 80 }];
+        let hits =
+            [drums::Hit { at: 0.0, class: drums::Class::Kick, velocity: 100 }, drums::Hit { at: 30_000.0, class: drums::Class::Snare, velocity: 80 }];
         let placed = place_hits(&hits, &Place { at: vec![0, 3840], total: 7680, ..p });
         assert_eq!(placed.iter().map(|h| h.0).collect::<Vec<_>>(), vec![0, 2400, 3840, 6240]);
     }
@@ -332,7 +338,8 @@ mod tests {
         assert_eq!(placed.len(), tune.len(), "{found:?}");
         let join = steps.nominal() / 2;
         // Snapped to grid and scale: the canvas plays exactly the snapped notes.
-        let snapped: Vec<NoteKey> = snap_notes(&placed, &Snapping { steps, grid: true, scale: &scale, in_scale: true }, total).into_iter().map(|n| n.0).collect();
+        let snapped: Vec<NoteKey> =
+            snap_notes(&placed, &Snapping { steps, grid: true, scale: &scale, in_scale: true }, total).into_iter().map(|n| n.0).collect();
         let want: Vec<NoteKey> = tune
             .iter()
             .map(|t| key(if t.2 == 63.8 { 63 } else { t.2 as u8 }, (t.0 * 1920.0) as i64, ((t.1 * 8.0).round() / 8.0 * 1920.0) as i64))
@@ -341,7 +348,8 @@ mod tests {
         assert_eq!(by_start(render(&shapes_of(&snapped, &scale, join, 0), &scale, steps, total)), snapped, "and the shape plays them");
         // Free: the shape's anchors are where the notes were found, and the canvas plays each
         // note within a grid step of them, the out-of-scale one on the scale note above.
-        let free: Vec<NoteKey> = snap_notes(&placed, &Snapping { steps, grid: false, scale: &scale, in_scale: false }, total).into_iter().map(|n| n.0).collect();
+        let free: Vec<NoteKey> =
+            snap_notes(&placed, &Snapping { steps, grid: false, scale: &scale, in_scale: false }, total).into_iter().map(|n| n.0).collect();
         let shapes = shapes_of(&free, &scale, join, 0);
         assert!((shapes[0].anchors[0].at.t * 960.0 - free[0].start as f64).abs() < 1.0, "unsnapped anchors");
         let back = by_start(render(&shapes, &scale, steps, total));

@@ -620,7 +620,7 @@ mod tests {
     use crate::model::shapes::Anchor;
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
-        Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] }
+        Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] }
     }
 
     #[test]

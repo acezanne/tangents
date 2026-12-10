@@ -160,8 +160,7 @@ pub fn cells_of(shape: &Shape, step: f64, cells: i64) -> Vec<(i64, f64)> {
 
 /// The length of the union of the segments' time spans inside `[c0, c1)`.
 fn coverage(segs: &[&(Pt, Pt)], c0: f64, c1: f64) -> f64 {
-    let mut spans: Vec<(f64, f64)> =
-        segs.iter().map(|(a, b)| (a.t.min(b.t).max(c0), a.t.max(b.t).min(c1))).filter(|(lo, hi)| hi > lo).collect();
+    let mut spans: Vec<(f64, f64)> = segs.iter().map(|(a, b)| (a.t.min(b.t).max(c0), a.t.max(b.t).min(c1))).filter(|(lo, hi)| hi > lo).collect();
     spans.sort_by(|x, y| x.0.total_cmp(&y.0));
     let mut total = 0.0;
     let mut cur: Option<(f64, f64)> = None;
@@ -235,7 +234,7 @@ pub fn render_with(shapes: &[Shape], scale: &ScaleMap, steps: Steps, total_ticks
 #[cfg(test)]
 mod tests {
     use super::{Gate, Mask, Rendered, ScaleMap, render, render_with};
-use crate::model::notes::NoteKey;
+    use crate::model::notes::NoteKey;
     use crate::model::shapes::{Anchor, Pt, Shape, smooth};
 
     const Q: i64 = 960;
@@ -247,7 +246,7 @@ use crate::model::notes::NoteKey;
     const BAR: i64 = 4 * Q;
 
     fn poly(pts: &[(f64, f64)]) -> Shape {
-        Shape { inst: 0, anchors: pts.iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect() }
+        Shape { wave: None, env: None, inst: 0, anchors: pts.iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect() }
     }
 
     fn c_major() -> ScaleMap {
@@ -279,7 +278,10 @@ use crate::model::notes::NoteKey;
             assert_eq!(g.degree_of(g.pitch(d).unwrap()), Some(d));
         }
         assert_eq!(c_major().degree_of(49), None, "c# is not in c major");
-        assert_eq!((c_major().rank(7), c_major().rank(4), c_major().rank(3), c_major().rank(2)), ((true, false), (false, true), (false, true), (false, false)));
+        assert_eq!(
+            (c_major().rank(7), c_major().rank(4), c_major().rank(3), c_major().rank(2)),
+            ((true, false), (false, true), (false, true), (false, false))
+        );
     }
 
     #[test]
@@ -323,7 +325,12 @@ use crate::model::notes::NoteKey;
         // The latest pass wins where the path overlaps itself: beat 1..3 plays degree 7.
         assert_eq!(keys(&r), vec![n(48, 0, Q), n(60, Q, 2 * Q)]);
         // A smooth loop too.
-        let lp = Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(2.0, 2.0), Pt::new(1.0, 5.0), Pt::new(0.5, 2.0), Pt::new(3.0, 1.0)]) };
+        let lp = Shape {
+            wave: None,
+            env: None,
+            inst: 0,
+            anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(2.0, 2.0), Pt::new(1.0, 5.0), Pt::new(0.5, 2.0), Pt::new(3.0, 1.0)]),
+        };
         assert!(monophonic(&render(&[lp], &c_major(), every(S), BAR)));
     }
 

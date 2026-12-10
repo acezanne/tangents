@@ -447,7 +447,7 @@ pub(super) mod tests {
         let mut a = app();
         let t = a.studio.synth;
         // A held line on degree 2 over the first bar.
-        let line = Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 2.0)), Anchor::corner(Pt::new(4.0, 2.0))] };
+        let line = Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 2.0)), Anchor::corner(Pt::new(4.0, 2.0))] };
         a.edit_shapes("draw", vec![line.clone()]);
         assert!(!a.studio.rendered().is_empty(), "the shape renders notes");
         apply(&mut a, t.0, "x(3,8)");

@@ -118,6 +118,9 @@ pub enum Pick {
     Box(BoxHandle),
     /// A shape's path.
     Shape(usize),
+    /// The lone selected wave's frequency handle, its pulse width handle.
+    Freq(usize),
+    Width(usize),
     #[default]
     Empty,
 }
@@ -129,12 +132,28 @@ pub fn pick(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize
     if let [only] = sel
         && let Some(s) = shapes.get(*only)
     {
-        if let Some(a) = anchor
+        // A wave's handles; a made shape's points are not edited by hand.
+        if let Some(w) = &s.wave {
+            let near = |q: Pt| {
+                let (x, y) = to(s.shown(q));
+                (x - p.0).hypot(y - p.1) <= GRIP_TOL
+            };
+            if w.width_handle().is_some_and(near) {
+                return Pick::Width(*only);
+            }
+            if near(w.freq_handle()) {
+                return Pick::Freq(*only);
+            }
+        }
+        if !s.is_made()
+            && let Some(a) = anchor
             && let Some(side) = shapes::hit_handle(s, a, p, GRIP_TOL, to)
         {
             return Pick::Handle(a, side);
         }
-        if let Some(a) = shapes::hit_anchor(s, p, GRIP_TOL, to) {
+        if !s.is_made()
+            && let Some(a) = shapes::hit_anchor(s, p, GRIP_TOL, to)
+        {
             return Pick::Anchor(a);
         }
     }
@@ -207,8 +226,8 @@ mod tests {
     #[test]
     fn picking_prefers_handles_then_anchors_then_the_box_then_shapes() {
         let v = view();
-        let curve = Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]) };
-        let line = Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 6.0)), Anchor::corner(Pt::new(2.0, 6.0))] };
+        let curve = Shape { wave: None, env: None, inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]) };
+        let line = Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 6.0)), Anchor::corner(Pt::new(2.0, 6.0))] };
         let shapes = [curve.clone(), line];
         let s = |p: Pt| v.to_screen(p);
         assert_eq!(pick(v, &shapes, &[], None, s(Pt::new(1.0, 6.0))), Pick::Shape(1));

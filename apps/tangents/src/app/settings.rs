@@ -317,7 +317,7 @@ mod tests {
     use crate::ui::palette;
 
     fn line(inst: usize, t0: f64, t1: f64, d: f64) -> Shape {
-        Shape { inst, anchors: vec![Anchor::corner(Pt::new(t0, d)), Anchor::corner(Pt::new(t1, d))] }
+        Shape { wave: None, env: None, inst, anchors: vec![Anchor::corner(Pt::new(t0, d)), Anchor::corner(Pt::new(t1, d))] }
     }
 
     #[test]

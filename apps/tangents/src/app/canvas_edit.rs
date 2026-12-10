@@ -14,7 +14,10 @@
 //!   left with one anchor goes), arrows move it.
 //! - **The box** around the selection: corners scale, edges stretch time or pitch, the knob
 //!   above (or below, near the top) rotates; shift keeps proportions (or turns in 15° steps), alt works about the centre,
-//!   cmd on an edge skews. Mirror in time or in pitch with the rail's buttons, shift h, shift v.
+//!   cmd on an edge skews. Cmd on a corner distorts (one shape): that corner of its envelope
+//!   moves alone; cmd alt tapers: the other corner on its side mirrors it about the side's
+//!   middle (a fading sine: cmd alt drag the top right corner down); shift keeps the move to
+//!   one axis; time never folds back (see `model::envelope`). Mirror in time or in pitch with the rail's buttons, shift h, shift v.
 //!   The geometry is in `model::transform`; rotate and skew happen on the screen, so they look
 //!   like the drag (see there).
 //!
@@ -32,6 +35,33 @@ use crate::state::Axis;
 use iced::Point;
 use soundcraft_time::TICKS_PER_QUARTER;
 
+/// Shape `s` with the corner of its envelope at box corner `(x, y)` (-1 left / top, 1 right /
+/// bottom on the screen) moved by the drag from `from` to `at`: alone (cmd), or with the other
+/// corner on its side mirrored (cmd alt: a taper); shift keeps the move to its larger axis.
+/// Held where time would fold back (see `model::envelope`).
+fn distort(v: CanvasView, s: &Shape, (x, y): (i8, i8), from: Point, at: Point, mods: Mods) -> Shape {
+    use crate::model::envelope::{Distort, clamped};
+    let Some(e) = s.envelope() else { return s.clone() };
+    let corner = match (x > 0, y > 0) {
+        (false, true) => 0,
+        (true, true) => 1,
+        (true, false) => 2,
+        (false, false) => 3,
+    };
+    let (mut dx, mut dy) = (at.x - from.x, at.y - from.y);
+    if mods.shift {
+        if dx.abs() >= dy.abs() {
+            dy = 0.0;
+        } else {
+            dx = 0.0;
+        }
+    }
+    let (a, b) = (v.to_pt(from.x, from.y), v.to_pt(from.x + dx, from.y + dy));
+    let how = if mods.alt { Distort::Taper } else { Distort::Free };
+    let q = clamped(&e.quad, e.src[1] - e.src[0], corner, b.sub(a), how);
+    s.distorted(q).unwrap_or_else(|| s.clone())
+}
+
 /// A drag that edits shapes: what it holds, the shapes as they were when it began, and, once
 /// the pointer has really moved, the engine gesture and canvas mark it commits under.
 #[derive(Clone, Debug)]
@@ -47,10 +77,20 @@ pub struct EditDrag {
 #[derive(Clone, Copy, Debug)]
 pub enum Grip {
     /// The selection, by shape `grab` (whose first anchor snaps to a line).
-    Move { grab: usize },
-    Anchor { anchor: usize },
-    Handle { anchor: usize, side: Side },
-    Box { handle: BoxHandle, rect: Rect },
+    Move {
+        grab: usize,
+    },
+    Anchor {
+        anchor: usize,
+    },
+    Handle {
+        anchor: usize,
+        side: Side,
+    },
+    Box {
+        handle: BoxHandle,
+        rect: Rect,
+    },
 }
 
 impl Tangents {
@@ -63,6 +103,11 @@ impl Tangents {
             Pick::Handle(anchor, side) => {
                 let shape = sel[0];
                 self.begin_edit(Grip::Handle { anchor, side }, &[shape], at, "bend");
+            }
+            Pick::Freq(i) | Pick::Width(i) => {
+                let Some(orig) = self.canvas.shapes.get(i).cloned() else { return };
+                let width = matches!(pick(v, &self.canvas.shapes, &sel, self.view.anchor_sel, p), Pick::Width(_));
+                self.canvas.drag = Some(CanvasDrag::WaveGrip { i, width, orig, from: at, at, gesture: None });
             }
             Pick::Anchor(anchor) if double => self.toggle_anchor(sel[0], anchor),
             Pick::Anchor(anchor) => {
@@ -125,9 +170,13 @@ impl Tangents {
             Grip::Move { grab } => self.moved(&d, grab, at),
             Grip::Anchor { anchor } => self.anchor_moved(&d, anchor, at),
             Grip::Handle { anchor, side } => d.orig.iter().map(|(i, s)| (*i, bend(v, s, anchor, side, v.to_pt(at.x, at.y), mods.alt))).collect(),
+            Grip::Box { handle: BoxHandle::Scale { x, y }, .. } if mods.cmd && x != 0 && y != 0 && d.orig.len() == 1 => {
+                d.orig.iter().map(|(i, s)| (*i, distort(v, s, (x, y), d.from, at, mods))).collect()
+            }
             Grip::Box { handle, rect } => {
                 let snap = |p: (f64, f64)| self.snap_screen(v, p);
-                let screen = transform::drag_map(handle, &rect, (f64::from(d.from.x), f64::from(d.from.y)), (f64::from(at.x), f64::from(at.y)), mods, snap);
+                let screen =
+                    transform::drag_map(handle, &rect, (f64::from(d.from.x), f64::from(d.from.y)), (f64::from(at.x), f64::from(at.y)), mods, snap);
                 let m = screen.conjugate(&v.affine());
                 d.orig.iter().map(|(i, s)| (*i, transform::transformed(s, &m))).collect()
             }
@@ -192,7 +241,7 @@ impl Tangents {
 
     /// Within gesture `key`: shapes `changed` (by index) replace theirs. False if nothing
     /// changed.
-    fn replace(&mut self, key: &str, mark: u64, changed: &[(usize, Shape)]) -> bool {
+    pub(super) fn replace(&mut self, key: &str, mark: u64, changed: &[(usize, Shape)]) -> bool {
         let mut all = self.canvas.shapes.clone();
         for (i, s) in changed {
             if let Some(t) = all.get_mut(*i) {
@@ -441,7 +490,7 @@ mod tests {
     }
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
-        Shape { inst: 0, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] }
+        Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] }
     }
 
     fn shift() -> Mods {
@@ -528,7 +577,7 @@ mod tests {
 
     #[test]
     fn anchors_move_bend_split_toggle_and_go() {
-        let curve = Shape { inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]) };
+        let curve = Shape { wave: None, env: None, inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]) };
         let mut a = canvas_app(vec![curve.clone()]);
         let p = at(&a, 0.0, 0.0);
         click(&mut a, p, Mods::default());
