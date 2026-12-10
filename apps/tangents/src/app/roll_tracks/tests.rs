@@ -260,3 +260,28 @@ fn snapped_pitches_become_one_where_they_meet() {
     let got = snapped_pitches([n(0, 100, 60), n(50, 100, 61), n(200, 10, 61)], &m);
     assert_eq!(got, [(NoteKey { pitch: 60, start: 0, length: 150 }, 90), (NoteKey { pitch: 60, start: 200, length: 10 }, 90)]);
 }
+
+/// A project with two piano roll tracks, opened from the store (as from the welcome screen):
+/// each lane has its own canvas layers from the first frame. Lanes drawing one shared layer in
+/// the same frame make iced reuse one text cache at two versions, and wgpu aborts the app
+/// ("StagingBelt staging buffer is still mapped").
+#[test]
+fn a_reopened_project_gives_every_piano_roll_lane_its_own_layers() {
+    let dir = crate::tempdir::TempDir::new("tangents-reopen-rolls");
+    let store = crate::model::project::Store::new(dir.to_path_buf());
+    let (studio, projects, _) = crate::app::projects::Projects::boot(Some(store));
+    let mut a = crate::app::Tangents::with(studio, projects);
+    a.dialogs = false;
+    let _ = a.update(Message::AddRollTrack);
+    let _ = a.update(Message::AddRollTrack);
+    let id = a.projects.meta.id.clone();
+    a.projects.save(&mut a.studio).unwrap();
+    a.new_project();
+    let _ = a.update(Message::OpenProject(id.clone()));
+    assert_eq!(a.projects.meta.id, id);
+    let rolls: Vec<u64> = a.studio.roll_tracks().iter().map(|i| i.track.0).collect();
+    assert_eq!(rolls.len(), 2);
+    for t in &rolls {
+        assert!(a.rolls_ui.has_caches(*t), "lane {t} has layers of its own");
+    }
+}

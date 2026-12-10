@@ -676,6 +676,9 @@ impl Tangents {
         self.hits = self.studio.drum_hits();
         self.read_drum_tracks();
         self.read_audio_tracks();
+        // Each piano roll lane its own layers before the first frame (`sync` does not run for
+        // an opening: the revision is taken as seen below).
+        self.sync_rolls();
         self.apply_free_run();
         self.apply_midi();
         if self.view.roll_size.width > 0.0 {
@@ -699,7 +702,7 @@ impl Tangents {
         self.report(r);
     }
 
-    fn new_project(&mut self) {
+    pub(super) fn new_project(&mut self) {
         self.view.popup = None;
         if !self.leave_current() {
             return;
@@ -714,7 +717,7 @@ impl Tangents {
         self.install(studio, Projects::new(store, meta, rev));
     }
 
-    fn open_project(&mut self, id: &str) {
+    pub(super) fn open_project(&mut self, id: &str) {
         self.view.popup = None;
         if id == self.projects.meta.id || !self.leave_current() {
             return;

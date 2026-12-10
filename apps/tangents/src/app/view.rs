@@ -338,7 +338,7 @@ impl Tangents {
             sounding: self.held_key,
             muted: self.quiet().get(self.studio.active).copied().unwrap_or(false),
             focused: self.view.focus == Focus::Notes,
-            caches: &self.roll_caches,
+            caches: Some(&self.roll_caches),
             lit: self.lit_notes(),
             lane: false,
             velocities: &[],

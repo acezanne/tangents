@@ -43,8 +43,10 @@ const ROW_MAX: f32 = 28.0;
 /// The lanes' own state (not in the document).
 #[derive(Default)]
 pub struct RollsUi {
+    /// Each lane's own canvas layers. Never shared: two lanes drawing one layer in a frame make
+    /// iced reuse one text cache at two versions, and wgpu aborts the app ("staging buffer is
+    /// still mapped"). A lane without its own draws uncached.
     caches: HashMap<u64, Caches>,
-    fallback: Caches,
     /// Each lane's size, as last laid out.
     pub sizes: HashMap<u64, Size>,
     pub folded: Vec<u64>,
@@ -67,8 +69,14 @@ pub struct LiveWords {
 }
 
 impl RollsUi {
-    fn caches(&self, t: u64) -> &Caches {
-        self.caches.get(&t).unwrap_or(&self.fallback)
+    fn caches(&self, t: u64) -> Option<&Caches> {
+        self.caches.get(&t)
+    }
+
+    /// Whether lane `t` has layers of its own (tests).
+    #[cfg(test)]
+    pub(super) fn has_caches(&self, t: u64) -> bool {
+        self.caches.contains_key(&t)
     }
 }
 
@@ -948,7 +956,7 @@ struct Lane<'a> {
     sounding: Option<u8>,
     muted: bool,
     focused: bool,
-    caches: &'a Caches,
+    caches: Option<&'a Caches>,
 }
 
 impl Lane<'_> {

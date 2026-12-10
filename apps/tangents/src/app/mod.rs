@@ -663,6 +663,22 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             app.use_rig(t, "look port", &name);
             return true;
         }
+        // The project left for a new one and opened again from the store (`install`), as the
+        // welcome screen and the projects list open one.
+        "reopen" => {
+            // Saved into the look's own data folder (a throwaway one unless given).
+            let id = app.projects.meta.id.clone();
+            app.projects.placeholder = false;
+            if app.projects.save(&mut app.studio).is_err() {
+                return false;
+            }
+            // Left for the welcome screen as at start, then opened from it.
+            app.welcome_as_at_start();
+            // As at start: the welcome screen is all that was ever laid out (no editor size).
+            app.view.roll_size = iced::Size::ZERO;
+            let _ = app.update(Message::Gallery(gallery::GalleryMsg::Open(id.clone())));
+            return app.projects.meta.id == id;
+        }
         "duck-more" => {
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Inst(0))));
             for _ in 0..2 {
@@ -1378,6 +1394,9 @@ impl Tangents {
         self.midi_tick();
         self.device_tick();
         self.rig_tick();
+        if crate::ui::gpu_guard::take_new() > 0 {
+            self.status = Some(("a frame could not be drawn (a graphics error, written to the log)".into(), Instant::now()));
+        }
         self.chords_tick();
         self.devices_tick();
         self.extract_tick();

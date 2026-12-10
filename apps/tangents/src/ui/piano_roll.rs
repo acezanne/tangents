@@ -158,7 +158,9 @@ pub struct PianoRoll<'a> {
     /// The keyboard acts on the notes (else on the automation lane): selected notes get their
     /// white edge only then.
     pub focused: bool,
-    pub caches: &'a Caches,
+    /// Its own layers (None: drawn uncached; a layer is never shared by two rolls, see
+    /// `RollsUi::caches`).
+    pub caches: Option<&'a Caches>,
     /// The notes lit as they are heard (see `model::playing`).
     pub lit: Vec<(NoteKey, f32)>,
     /// A piano roll instrument's lane: no ruler and no bar buttons; half-wide keys with the
@@ -658,9 +660,18 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             (self.bars, self.sounding, hovered_key, control, self.lane, self.root).hash(h);
             [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
         });
-        let lanes = self.caches.lanes.draw(renderer, size, lanes_key, |f| self.draw_lanes(f, size));
-        let notes = self.caches.notes.draw(renderer, size, notes_key, |f| self.draw_notes(f, size));
-        let chrome = self.caches.chrome.draw(renderer, size, chrome_key, |f| self.draw_chrome(f, size, self.sounding, hovered_key, control));
+        let layer = |l: Option<&Layer>, key: u64, f: &dyn Fn(&mut Frame)| match l {
+            Some(l) => l.draw(renderer, size, key, f),
+            None => {
+                let mut frame = Frame::new(renderer, size);
+                f(&mut frame);
+                frame.into_geometry()
+            }
+        };
+        let c = self.caches;
+        let lanes = layer(c.map(|c| &c.lanes), lanes_key, &|f| self.draw_lanes(f, size));
+        let notes = layer(c.map(|c| &c.notes), notes_key, &|f| self.draw_notes(f, size));
+        let chrome = layer(c.map(|c| &c.chrome), chrome_key, &|f| self.draw_chrome(f, size, self.sounding, hovered_key, control));
         let mut live = Frame::new(renderer, size);
         self.draw_live(&mut live, size, if state.pressed { Hover::None } else { state.hover });
         vec![lanes, notes, chrome, live.into_geometry()]

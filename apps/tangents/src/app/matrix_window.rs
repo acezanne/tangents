@@ -393,13 +393,15 @@ impl Tangents {
 
     /// Window `id`'s view.
     pub fn view_window(&self, id: window::Id) -> iced::Element<'_, Message> {
-        if self.mx.window == Some(id) {
+        let content = if self.mx.window == Some(id) {
             self.matrix_view()
         } else if self.gallery.welcome.is_some() {
             self.welcome_view()
         } else {
             self.view()
-        }
+        };
+        // A graphics error is logged and the frame dropped, not the app (see `gpu_guard`).
+        iced::widget::stack![content, crate::ui::gpu_guard::view()].into()
     }
 
     pub fn title(&self, id: window::Id) -> String {
