@@ -106,7 +106,7 @@ fn text_w(s: &str, ch: f32) -> f32 {
 fn left_fixed() -> f32 {
     let item = theme::ITEM_GAP / 2.0;
     // Trigger (padding, folder, gap, caret, padding), new project, export, the gap, undo, redo.
-    theme::PROJECT_PAD_X + 16.0 + 8.0 + CARET_W + 10.0 + item + 30.0 + item + 30.0 + UNDO_GAP + ROUND_D + item + ROUND_D
+    theme::PROJECT_PAD_X + theme::FOLDER_BOX + 8.0 + CARET_W + 10.0 + item + 30.0 + item + 30.0 + UNDO_GAP + ROUND_D + item + ROUND_D
 }
 
 /// The centre cluster's reach left and right of the window's centre.
@@ -234,7 +234,7 @@ impl<'a> Toolbar<'a> {
         let open = self.open(Popup::Projects);
         let name = button(
             row![
-                icon(Icon::Folder, 16.0, if open { theme::TEXT } else { theme::TEXT_DIM }),
+                icon(Icon::Folder, theme::FOLDER_BOX, if open { theme::TEXT } else { theme::TEXT_DIM }),
                 clipped(text(self.name.to_string()).size(theme::TEXT_MD).color(theme::TEXT_DIM), f.name_w),
                 crate::ui::controls::caret(open)
             ]
@@ -513,9 +513,10 @@ mod tests {
 
     #[test]
     fn the_folder_lines_up_with_the_rail_and_clears_the_window_controls() {
-        // The folder icon's ink starts where the rail's pill does (its icon's own margin
-        // taken off), the trigger 30 high centred in the row.
-        assert!((theme::TOOLBAR_LEFT + theme::PROJECT_PAD_X + theme::FOLDER_INK - theme::OUTER).abs() < 0.01);
+        // The folder icon's centre on the rail's centre line, the trigger 30 high centred in
+        // the row.
+        let folder_mid = theme::TOOLBAR_LEFT + theme::PROJECT_PAD_X + theme::FOLDER_BOX / 2.0;
+        assert!((folder_mid - (theme::OUTER + theme::RAIL_W / 2.0)).abs() < 0.01, "{folder_mid}");
         let trigger_top = theme::TOOLBAR_TOP + (theme::TOOLBAR_H - 30.0) / 2.0;
         assert!(trigger_top >= theme::TITLEBAR_CLEAR + 4.0 - 0.01, "{trigger_top}");
         if cfg!(target_os = "macos") {

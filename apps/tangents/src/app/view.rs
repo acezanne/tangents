@@ -68,16 +68,15 @@ impl Tangents {
         // (macOS). Under the content, the whole toolbar band drags the window: a press where no
         // control is falls through to it (`stack` hands on what the layer above ignores).
         let strip = iced::widget::mouse_area(space().width(Length::Fill).height(theme::TOOLBAR_TOP + theme::TOOLBAR_H)).on_press(Message::DragWindow);
-        // The spectrum over the backdrop, under everything else; its switch in the bottom-left
-        // corner (in the space under the rail), with the zoom: the vertical slider over the
-        // switch, the horizontal one and "fit" beside it.
-        let levels: &[f32] = if self.spectrum.on { self.spectrum.analyzer.levels() } else { &[] };
+        // The output's picture over the backdrop, under everything else; its button in the
+        // bottom-left corner (in the space under the rail), with the zoom: the vertical slider
+        // over "fit", the horizontal one and the button beside it.
         let corner = container(self.zoom_corner()).align_left(Length::Fill).align_bottom(Length::Fill).padding(Padding {
             left: theme::OUTER + 6.0,
             bottom: theme::OUTER,
             ..Padding::ZERO
         });
-        let mut layers = stack![Backdrop, crate::ui::spectrum::trace(levels), strip, content, corner];
+        let mut layers = stack![Backdrop, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, corner];
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }

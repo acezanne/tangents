@@ -422,3 +422,44 @@ impl<M> canvas::Program<M> for Glyph {
         vec![f.into_geometry()]
     }
 }
+
+/// A play triangle or a stop square drawn to fill `size` (no icon margin): the triangle `size`
+/// tall, the square [`STOP_SIDE`] of that, so the two weigh alike (a square reads heavier than
+/// a triangle of its height). For controls whose glyph is the whole button.
+pub fn play_stop<'a, M: 'a>(stop: bool, size: f32, color: Color) -> Element<'a, M> {
+    canvas::Canvas::new(PlayStop { stop, color }).width(size).height(size).into()
+}
+
+/// The stop square's side, as a part of the triangle's height.
+pub const STOP_SIDE: f32 = 0.72;
+
+struct PlayStop {
+    stop: bool,
+    color: Color,
+}
+
+impl<M> canvas::Program<M> for PlayStop {
+    type State = ();
+
+    fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let h = bounds.width.min(bounds.height);
+        let c = Point::new(bounds.width / 2.0, bounds.height / 2.0);
+        if self.stop {
+            let s = h * STOP_SIDE;
+            f.fill(&Path::rounded_rectangle(Point::new(c.x - s / 2.0, c.y - s / 2.0), Size::new(s, s), (s * 0.12).into()), self.color);
+        } else {
+            // Equilateral-ish (width 0.82 of its height), centred on its area's centre, not
+            // its box's, so it does not lean left.
+            let w = h * 0.82;
+            let x0 = c.x - w / 3.0;
+            let mut b = Builder::new();
+            b.move_to(Point::new(x0, c.y - h / 2.0));
+            b.line_to(Point::new(x0, c.y + h / 2.0));
+            b.line_to(Point::new(x0 + w, c.y));
+            b.close();
+            f.fill(&b.build(), self.color);
+        }
+        vec![f.into_geometry()]
+    }
+}

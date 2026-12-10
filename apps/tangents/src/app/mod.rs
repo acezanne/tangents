@@ -257,8 +257,8 @@ pub enum Message {
     OpenLogFolder,
     /// A press on the title strip: move the window.
     DragWindow,
-    /// The spectrum behind the window on or off (kept app-wide).
-    ToggleSpectrum,
+    /// The picture behind the window: the next style, or off (kept app-wide).
+    NextVisual,
     /// The window's close button: editors and a last save go first.
     CloseRequested,
     Screenshot(window::Screenshot),
@@ -454,7 +454,7 @@ pub struct Tangents {
     theme: Theme,
     fullscreen: bool,
     shot: Option<Shot>,
-    /// The spectrum of the main output behind the window.
+    /// The main output's picture behind the window.
     spectrum: spectrum::Spectrum,
     /// Stays true while every `update` so far ran on the thread named "main".
     on_main_thread: bool,
@@ -648,6 +648,14 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         }
         // "connected devices" with a minilogue xd on the look's port (channel 3), sent to by
         // the synth, and a generic box on an interface that is not there.
+        // The picture behind the window in a style, showing the test signal.
+        v if v.starts_with("visual:") => {
+            let Some(style) = crate::model::project::Visual::parse(&v["visual:".len()..]) else { return false };
+            app.spectrum.set_style(style);
+            let rate = app.studio.engine.session().sample_rate.as_f64() as f32;
+            app.spectrum.show(&crate::ui::spectrum::demo_signal(rate, crate::ui::spectrum::FFT_N), rate);
+            return true;
+        }
         "rig" => {
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Inst(0))));
             let Some(t) = app.studio.channel_track(Channel::Inst(0)) else { return false };
@@ -811,7 +819,7 @@ impl Tangents {
             held.hear(port, bytes);
             controls_tap(port, bytes);
         })));
-        let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
+        let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().map_or(crate::model::project::Visual::Spectrum, |s| s.prefs().visual()));
         let hosted = studio.hosted_instruments();
         let kits_state = kits::KitsState::new(projects.store.as_ref().map(|s| s.data()));
         let projects_data = projects.store.as_ref().map(|s| s.data().to_path_buf());
@@ -1088,7 +1096,7 @@ impl Tangents {
             Message::Move(m) => return self.move_msg(m),
             Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
             Message::ToStart => self.jump_to_start(),
-            Message::ToggleSpectrum => self.toggle_spectrum(),
+            Message::NextVisual => self.next_visual(),
             other => return self.edit(other),
         }
         Task::none()

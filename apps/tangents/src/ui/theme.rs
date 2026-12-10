@@ -39,9 +39,9 @@ pub const SURFACE_3: Color = white(38);
 /// light edge, a soft shadow beneath.
 pub const PANEL: Color = rgba(14, 11, 32, 188);
 pub const PANEL_EDGE: Color = rgba(196, 204, 255, 30);
-/// The mixer's panel (the connected devices and the strips over the inspector): a little lighter
-/// than the inspector's ground and than its old cards, so the tabs and the split read.
-pub const MIXER_PANEL: Color = rgba(30, 27, 54, 214);
+/// The upper part of the right panel (the connected devices, the strips, the tabs): a light
+/// wash over the panel's ground, down to the inspected channel's line.
+pub const MIXER_LIFT: Color = rgba(82, 79, 128, 51);
 pub const PANEL_SHADOW: Color = rgba(0, 0, 4, 170);
 /// The grid's own field, where the arrangement is: a faint lift off the background.
 pub const GRID_FIELD: Color = rgba(130, 140, 255, 7);
@@ -211,12 +211,11 @@ pub const TOOLBAR_TOP: f32 = {
 };
 /// The project trigger's own padding left of its folder icon.
 pub const PROJECT_PAD_X: f32 = 10.0;
-/// The toolbar's left inset: the folder icon then starts at `OUTER`, the rail's left edge (the
-/// trigger's hover pill reaches `PROJECT_PAD_X` further out).
-pub const TOOLBAR_LEFT: f32 = OUTER - PROJECT_PAD_X - FOLDER_INK;
-/// Where the folder icon's ink starts inside its 16-point box (`icons`: x 3.5 on the 24 grid,
-/// less half the 1.5 stroke).
-pub const FOLDER_INK: f32 = (3.5 - 0.75) * 16.0 / 24.0;
+/// The folder icon's box (in the project trigger), points.
+pub const FOLDER_BOX: f32 = 16.0;
+/// The toolbar's left inset: the folder icon (its ink centred in its box) then sits on the tool
+/// rail's centre line, `OUTER + RAIL_W / 2` from the window's left, at every size.
+pub const TOOLBAR_LEFT: f32 = OUTER + RAIL_W / 2.0 - PROJECT_PAD_X - FOLDER_BOX / 2.0;
 /// Space between the panels.
 pub const GAP: f32 = 12.0;
 /// Space inside a panel (synth pane).
@@ -521,9 +520,15 @@ pub fn panel(_theme: &Theme) -> container::Style {
     floating(PANEL, RADIUS_PANEL)
 }
 
-/// The mixer's panel, over the inspector's (see [`MIXER_PANEL`]).
-pub fn mixer_panel(_theme: &Theme) -> container::Style {
-    floating(MIXER_PANEL, RADIUS_PANEL)
+/// The right panel's upper part (see [`MIXER_LIFT`]): inside the panel's edge, its top corners
+/// following the panel's, square where the inspected channel's line closes it.
+pub fn mixer_lift(_theme: &Theme) -> container::Style {
+    let r = RADIUS_PANEL - 1.0;
+    container::Style {
+        background: Some(Background::Color(MIXER_LIFT)),
+        border: Border { radius: iced::border::Radius { top_left: r, top_right: r, bottom_right: 0.0, bottom_left: 0.0 }, ..Border::default() },
+        ..container::Style::default()
+    }
 }
 
 fn floating(fill: Color, radius: f32) -> container::Style {

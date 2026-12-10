@@ -1,13 +1,21 @@
-//! The spectrum of the main output, drawn behind the whole window: one thin glowing trace, like
-//! an oscilloscope's, low on the screen and low in contrast, over the backdrop and under
-//! everything else.
+//! The main output drawn behind the whole window, low on the screen and low in contrast, over
+//! the backdrop and under everything else, in one of three styles (`model::project::Visual`):
+//!
+//! - the spectrum: one thin glowing trace, like an oscilloscope's;
+//! - the waveform: the output's latest samples as an oscilloscope's line, held still on a rising
+//!   zero crossing (`Wave`);
+//! - drift: the spectrum's peaks given off as faint points that rise and fade into the stars
+//!   (`Drift`): a slow spectrogram made of starlight.
+//!
+//! All three read the player's scope (the main output folded to mono, see `app::spectrum`), on
+//! the UI thread.
 //!
 //! - `Analyzer` turns the latest samples of the output (the player's scope) into levels at
 //!   `POINTS` frequencies, spaced evenly in log frequency from 30 Hz to 18 kHz: a Hann-windowed
 //!   FFT (`fft`, radix 2, in this file: no dependency), levels in dB with a gentle tilt (+3 dB per
 //!   octave around 1 kHz, so music does not just slope away to the right), smoothed across
 //!   neighbouring points, then in time (quick to rise, slow to fall). Silence falls to 0.
-//! - `Trace` draws the levels as a polyline the width of the window.
+//! - `Picture` draws one of them the width of the window.
 
 use crate::ui::theme;
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
@@ -155,42 +163,224 @@ pub fn fft(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
-/// The trace, `HEIGHT` tall at most, its baseline `BASE` above the window's bottom.
-pub struct Trace<'a> {
-    pub levels: &'a [f32],
+/// What the layer draws.
+pub enum Picture<'a> {
+    None,
+    /// The spectrum's levels (0 to 1).
+    Spectrum(&'a [f32]),
+    /// The waveform's points (−1 to 1), and how far it shows (0 to 1).
+    Scope(&'a [f32], f32),
+    /// The drifting points.
+    Drift(&'a [Particle]),
 }
 
+/// The spectrum's height at most, its baseline `BASE` above the window's bottom.
 const HEIGHT: f32 = 80.0;
 const BASE: f32 = 10.0;
+/// The waveform: its centre line this far above the window's bottom, its swing either way.
+const SCOPE_MID: f32 = 52.0;
+const SCOPE_SWING: f32 = 34.0;
 
-impl<M> canvas::Program<M> for Trace<'_> {
+impl<M> canvas::Program<M> for Picture<'_> {
     type State = ();
 
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
-        if !self.levels.iter().any(|l| *l > QUIET) {
-            return Vec::new();
-        }
-        let mut f = Frame::new(renderer, bounds.size());
-        let base = bounds.height - BASE;
-        let n = self.levels.len().max(2);
-        let path = Path::new(|b| {
-            for (i, l) in self.levels.iter().enumerate() {
-                let p = Point::new(bounds.width * i as f32 / (n - 1) as f32, base - l * HEIGHT);
-                if i == 0 { b.move_to(p) } else { b.line_to(p) }
+        let line = |levels: &[f32], y: &dyn Fn(f32) -> f32, glow: f32| -> Geometry {
+            let mut f = Frame::new(renderer, bounds.size());
+            let n = levels.len().max(2);
+            let path = Path::new(|b| {
+                for (i, l) in levels.iter().enumerate() {
+                    let p = Point::new(bounds.width * i as f32 / (n - 1) as f32, y(*l));
+                    if i == 0 { b.move_to(p) } else { b.line_to(p) }
+                }
+            });
+            // A soft halo under a fine core: a vector beam on a dark tube.
+            for (width, alpha) in [(6.0, 0.025), (3.0, 0.05), (1.0, 0.22)] {
+                let style = Stroke::default()
+                    .with_width(width)
+                    .with_color(theme::fade(theme::SPECTRUM, alpha * glow))
+                    .with_line_join(LineJoin::Round)
+                    .with_line_cap(LineCap::Round);
+                f.stroke(&path, style);
             }
-        });
-        // A soft halo under a fine core: a vector beam on a dark tube.
-        for (width, alpha) in [(6.0, 0.025), (3.0, 0.05), (1.0, 0.22)] {
-            let style = Stroke::default().with_width(width).with_color(theme::fade(theme::SPECTRUM, alpha)).with_line_join(LineJoin::Round).with_line_cap(LineCap::Round);
-            f.stroke(&path, style);
+            f.into_geometry()
+        };
+        match self {
+            Picture::None => Vec::new(),
+            Picture::Spectrum(levels) => {
+                if !levels.iter().any(|l| *l > QUIET) {
+                    return Vec::new();
+                }
+                let base = bounds.height - BASE;
+                vec![line(levels, &|l| base - l * HEIGHT, 1.0)]
+            }
+            Picture::Scope(points, gain) => {
+                if *gain <= QUIET || points.is_empty() {
+                    return Vec::new();
+                }
+                let mid = bounds.height - SCOPE_MID;
+                vec![line(points, &|v| mid - v * gain * SCOPE_SWING, gain.sqrt())]
+            }
+            Picture::Drift(points) => {
+                if points.is_empty() {
+                    return Vec::new();
+                }
+                let mut f = Frame::new(renderer, bounds.size());
+                let base = bounds.height - BASE;
+                for p in *points {
+                    let a = p.alpha();
+                    if a <= 0.004 {
+                        continue;
+                    }
+                    let at = Point::new(p.x * bounds.width, base - p.y * HEIGHT - p.age * DRIFT_RISE);
+                    f.fill(&Path::circle(at, 0.7 + 0.8 * p.level), theme::fade(theme::SPECTRUM, a));
+                }
+                vec![f.into_geometry()]
+            }
         }
-        vec![f.into_geometry()]
     }
 }
 
-/// The trace as a layer the size of the window.
-pub fn trace<'a, M: 'a>(levels: &'a [f32]) -> Element<'a, M> {
-    canvas::Canvas::new(Trace { levels }).width(Length::Fill).height(Length::Fill).into()
+/// The layer, the size of the window (always there, so the layers above keep their places;
+/// it draws nothing when off).
+pub fn picture<'a, M: 'a>(p: Picture<'a>) -> Element<'a, M> {
+    canvas::Canvas::new(p).width(Length::Fill).height(Length::Fill).into()
+}
+
+// ---- the waveform -----------------------------------------------------------------------------
+
+/// Samples across the window (about 43 ms at 48 kHz), and the points drawn of them.
+pub const WAVE_N: usize = 2048;
+pub const WAVE_POINTS: usize = 320;
+
+/// The waveform shown: the latest samples held on a rising zero crossing (so a steady tone stands
+/// still), boxed down to `WAVE_POINTS`, eased in time; its gain rises with sound and falls away
+/// in silence like the spectrum's levels.
+#[derive(Default)]
+pub struct Wave {
+    pub points: Vec<f32>,
+    pub gain: f32,
+}
+
+impl Wave {
+    pub fn showing(&self) -> bool {
+        self.gain > QUIET
+    }
+
+    /// Moves on `dt` seconds: towards `samples` (the latest, oldest first, at least `WAVE_N`), or
+    /// away when `None` (nothing new sounded).
+    pub fn step(&mut self, samples: Option<&[f32]>, dt: f32) {
+        let target = if let Some(s) = samples.filter(|s| s.len() >= WAVE_N) {
+            let last = s.len() - WAVE_N;
+            // The newest rising crossing that still leaves a whole window after it.
+            let mut start = last;
+            for i in (1..=last).rev() {
+                if s[i - 1] < 0.0 && s[i] >= 0.0 {
+                    start = i;
+                    break;
+                }
+            }
+            let win = &s[start..start + WAVE_N];
+            let per = WAVE_N / WAVE_POINTS;
+            let fresh: Vec<f32> = (0..WAVE_POINTS).map(|k| win[k * per..(k + 1) * per].iter().sum::<f32>() / per as f32).collect();
+            if self.points.len() == WAVE_POINTS {
+                let k = 1.0 - (-dt / 0.03).exp();
+                for (p, n) in self.points.iter_mut().zip(fresh) {
+                    *p += (n.clamp(-1.5, 1.5).tanh() - *p) * k;
+                }
+            } else {
+                self.points = fresh.into_iter().map(|v| v.clamp(-1.5, 1.5).tanh()).collect();
+            }
+            1.0
+        } else {
+            0.0
+        };
+        let rate = if target > self.gain { ATTACK } else { RELEASE };
+        self.gain += (target - self.gain) * (1.0 - (-dt / rate).exp());
+        if self.gain < QUIET * 0.5 {
+            self.gain = 0.0;
+            self.points.clear();
+        }
+    }
+}
+
+// ---- drift --------------------------------------------------------------------------------------
+
+/// How fast the points rise (points a second), how long they live (seconds), how many at most.
+pub const DRIFT_RISE: f32 = 18.0;
+pub const DRIFT_LIFE: f32 = 6.0;
+const DRIFT_MAX: usize = 900;
+/// A peak gives off a point about this often (seconds), louder ones more surely.
+const DRIFT_EVERY: f32 = 0.08;
+/// Peaks under this level give off nothing.
+const DRIFT_FLOOR: f32 = 0.3;
+
+/// One drifting point: across (0 to 1), where it left the spectrum (0 to 1), its level then and
+/// its age.
+#[derive(Clone, Copy, Debug)]
+pub struct Particle {
+    pub x: f32,
+    pub y: f32,
+    pub level: f32,
+    pub age: f32,
+    /// Its sideways wander, a part of the width per second.
+    pub vx: f32,
+}
+
+impl Particle {
+    /// Its brightness: in quickly, out slowly over its life.
+    pub fn alpha(&self) -> f32 {
+        let life = (1.0 - self.age / DRIFT_LIFE).clamp(0.0, 1.0);
+        0.55 * self.level * life * life * (self.age / 0.15).min(1.0)
+    }
+}
+
+/// The drifting points, given off by the spectrum's peaks.
+#[derive(Default)]
+pub struct Drift {
+    pub points: Vec<Particle>,
+    since: f32,
+    seed: u32,
+}
+
+impl Drift {
+    pub fn showing(&self) -> bool {
+        !self.points.is_empty()
+    }
+
+    fn rand(&mut self) -> f32 {
+        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.seed >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// Moves on `dt` seconds with the spectrum's `levels` now: the points age and rise, the
+    /// peaks give off new ones.
+    pub fn step(&mut self, levels: &[f32], dt: f32) {
+        for p in &mut self.points {
+            p.age += dt;
+            p.x += p.vx * dt;
+        }
+        self.points.retain(|p| p.age < DRIFT_LIFE);
+        self.since += dt;
+        while self.since >= DRIFT_EVERY {
+            self.since -= DRIFT_EVERY;
+            let n = levels.len();
+            for i in 1..n.saturating_sub(1) {
+                let l = levels[i];
+                if l < DRIFT_FLOOR || l <= levels[i - 1] || l < levels[i + 1] || self.rand() > l * l {
+                    continue;
+                }
+                let x = (i as f32 + (self.rand() - 0.5) * 3.0) / (n - 1) as f32;
+                let vx = (self.rand() - 0.5) * 0.006;
+                let age = self.since;
+                self.points.push(Particle { x, y: l, level: l, age, vx });
+            }
+        }
+        if self.points.len() > DRIFT_MAX {
+            let extra = self.points.len() - DRIFT_MAX;
+            self.points.drain(..extra);
+        }
+    }
 }
 
 /// A test signal for screenshots: a bass note, a chord of saws and a little noise, `n` samples.

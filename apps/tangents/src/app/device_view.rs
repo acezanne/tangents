@@ -224,10 +224,14 @@ impl Tangents {
         let rest = span.default.unwrap_or(if p.orientation == Orientation::Centered { (span.min + span.max).div_ceil(2) } else { span.min });
         let v = set.unwrap_or(rest).clamp(span.min, span.max);
         let pinned = m.pinned.contains(&key);
-        let pin = button(controls::led(pinned, theme::ACCENT, true))
-            .padding([2, 3])
-            .style(theme::icon_button(false))
-            .on_press(msg(DeviceMsg::Pin(id, key.clone())));
+        // The pin's light on the inspector's left edge (its button's ground hangs out).
+        let pin = container(
+            button(controls::led(pinned, theme::ACCENT, true))
+                .padding([2, 3])
+                .style(theme::icon_button(false))
+                .on_press(msg(DeviceMsg::Pin(id, key.clone()))),
+        )
+        .padding(Padding { left: -3.0, ..Padding::ZERO });
         let mut name = p.name.to_lowercase();
         if p.placeholder() {
             name = format!("{name} ·");

@@ -30,9 +30,12 @@ const PREFS_FILE: &str = "prefs.json";
 /// The app's settings, the same whichever project is open.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prefs {
-    /// The spectrum behind the window.
+    /// The spectrum behind the window (older files; see `visual`).
     #[serde(default = "yes")]
     pub spectrum: bool,
+    /// What is drawn behind the window (None: from `spectrum`, as older files kept it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual: Option<Visual>,
     /// MIDI output ports the tracks may send to (by name); the others are left alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_outputs: Vec<String>,
@@ -80,6 +83,61 @@ pub struct Prefs {
     pub connected_folded: bool,
 }
 
+/// The picture of the main output behind the window: the bottom-left button steps through
+/// them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Visual {
+    /// The spectrum: one thin trace low on the window.
+    #[default]
+    Spectrum,
+    /// The waveform: an oscilloscope's line.
+    Scope,
+    /// The spectrum's peaks as faint points drifting up into the stars.
+    Drift,
+    Off,
+}
+
+impl Visual {
+    pub const ALL: [Visual; 4] = [Visual::Spectrum, Visual::Scope, Visual::Drift, Visual::Off];
+
+    /// The button's next one.
+    pub fn next(self) -> Visual {
+        match self {
+            Visual::Spectrum => Visual::Scope,
+            Visual::Scope => Visual::Drift,
+            Visual::Drift => Visual::Off,
+            Visual::Off => Visual::Spectrum,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Visual::Spectrum => "spectrum",
+            Visual::Scope => "waveform",
+            Visual::Drift => "drift",
+            Visual::Off => "off",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Visual> {
+        Visual::ALL.into_iter().find(|v| v.name() == s || format!("{v:?}").eq_ignore_ascii_case(s))
+    }
+}
+
+impl Prefs {
+    /// What is drawn behind the window.
+    pub fn visual(&self) -> Visual {
+        self.visual.unwrap_or(if self.spectrum { Visual::Spectrum } else { Visual::Off })
+    }
+
+    /// Keeps `v` (and `spectrum` for older builds reading the file).
+    pub fn set_visual(&mut self, v: Visual) {
+        self.visual = Some(v);
+        self.spectrum = v != Visual::Off;
+    }
+}
+
 /// A window's place on screen (once it has moved) and size, in logical points.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WindowPlace {
@@ -101,6 +159,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Prefs {
             spectrum: true,
+            visual: None,
             midi_outputs: Vec::new(),
             chords_open: false,
             export_dir: None,
@@ -721,6 +780,16 @@ mod tests {
         assert!(store.prefs().spectrum);
         store.write_prefs(&super::Prefs { spectrum: false, ..super::Prefs::default() }).unwrap();
         assert!(!store.prefs().spectrum);
+        assert_eq!(store.prefs().visual(), super::Visual::Off, "an older file's switch off: off");
+        let mut p = store.prefs();
+        p.set_visual(super::Visual::Drift);
+        store.write_prefs(&p).unwrap();
+        assert_eq!(store.prefs().visual(), super::Visual::Drift);
+        assert!(store.prefs().spectrum, "older builds see it on");
+        // The button steps through the three and off.
+        let mut v = super::Visual::Spectrum;
+        let seen: Vec<_> = (0..4).map(|_| { v = v.next(); v }).collect();
+        assert_eq!(seen, [super::Visual::Scope, super::Visual::Drift, super::Visual::Off, super::Visual::Spectrum]);
         let _ = std::fs::remove_dir_all(store.root());
     }
 

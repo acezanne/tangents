@@ -89,7 +89,9 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
         }
         Scene::Spectrum => {
             let rate = app.studio.engine.session().sample_rate.as_f64() as f32;
-            app.spectrum.on = true;
+            if app.spectrum.style == crate::model::project::Visual::Off {
+                app.spectrum.set_style(crate::model::project::Visual::Spectrum);
+            }
             app.spectrum.show(&crate::ui::spectrum::demo_signal(rate, crate::ui::spectrum::FFT_N), rate);
             let _ = app.dispatch(Message::SetSwing(0.54));
         }
