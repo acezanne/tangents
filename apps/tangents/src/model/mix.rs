@@ -15,6 +15,8 @@ pub enum Channel {
     DrumTrack(u64),
     /// An audio track (a dropped file), by its track id.
     Audio(u64),
+    /// A piano roll instrument, by its track id.
+    Roll(u64),
     Main,
     /// Aux return 1 or 2 (0-based): a send effect, fed by every track's send and returned into
     /// main. Not a strip or a tab of its own: it shows on the main tab.
@@ -25,7 +27,7 @@ impl Channel {
     /// The name kept in the tangents file ("inst", "drums", "main").
     pub fn name(self) -> &'static str {
         match self {
-            Channel::Inst(_) => "inst",
+            Channel::Inst(_) | Channel::Roll(_) => "inst",
             Channel::Drums | Channel::DrumTrack(_) => "drums",
             Channel::Audio(_) => "audio",
             Channel::Main | Channel::Aux(_) => "main",

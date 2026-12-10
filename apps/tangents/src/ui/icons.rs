@@ -32,6 +32,8 @@ pub enum Icon {
     Sine,
     /// The piano-roll mode: a few keys.
     Keys,
+    /// The computer keyboard as a MIDI keyboard: a keyboard's outline, keys and a space bar.
+    Typing,
     /// The canvas mode: a free vector stroke.
     Canvas,
     Brush,
@@ -282,6 +284,16 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(7.0, 5.5), (7.0, 12.0)]);
             poly(b, &[(12.0, 5.5), (12.0, 12.0)]);
             poly(b, &[(17.0, 5.5), (17.0, 12.0)]);
+        }
+        Icon::Typing => {
+            b.rounded_rectangle(p(3.5, 6.5), Size::new(17.0, 11.0), 2.0.into());
+            for x in [7.0, 10.0, 13.0, 16.0] {
+                poly(b, &[(x, 9.5), (x + 0.5, 9.5)]);
+            }
+            for x in [8.5, 11.5, 14.5] {
+                poly(b, &[(x, 12.0), (x + 0.5, 12.0)]);
+            }
+            poly(b, &[(8.5, 14.5), (15.5, 14.5)]);
         }
         Icon::Canvas => {
             b.rounded_rectangle(p(4.0, 5.0), Size::new(16.0, 14.0), 2.5.into());

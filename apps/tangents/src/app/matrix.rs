@@ -141,6 +141,7 @@ impl Tangents {
             self.studio.drum_tracks().iter().map(|d| if d.track == self.studio.base_drums { Channel::Drums } else { Channel::DrumTrack(d.track.0) }),
         );
         chans.extend(self.studio.audio_tracks().iter().map(|a| Channel::Audio(a.track.0)));
+        chans.extend(self.studio.roll_channels());
         chans.extend([Channel::Aux(0), Channel::Aux(1), Channel::Main]);
         chans
     }
@@ -155,6 +156,9 @@ impl Tangents {
         }
         if self.studio.is_drum_track(id) {
             return Some(if id == self.studio.base_drums { Channel::Drums } else { Channel::DrumTrack(track) });
+        }
+        if self.studio.is_roll_track(id) {
+            return Some(Channel::Roll(track));
         }
         self.studio.is_audio_track(id).then_some(Channel::Audio(track))
     }

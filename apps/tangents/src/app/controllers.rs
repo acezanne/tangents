@@ -133,6 +133,10 @@ impl Tangents {
         }
         if self.matrix_open() || self.view.popup == Some(crate::state::Popup::Settings) {
             self.ctl.status = self.ctl.controls.status();
+            // The MIDI devices are the engine's inputs' (see `audition`).
+            self.ctl.status.midi_ports = self.audition.all_devices();
+            self.ctl.status.midi_connected = self.audition.devices();
+            self.ctl.status.midi_error = self.audition.error();
         }
     }
 
@@ -151,11 +155,15 @@ impl Tangents {
         let mut s = self.ctl.controls.settings();
         match m {
             ControlsMsg::MidiIn(p) => {
+                let on = s.midi_off.contains(&p);
                 if let Some(i) = s.midi_off.iter().position(|x| *x == p) {
                     s.midi_off.remove(i);
                 } else {
-                    s.midi_off.push(p);
+                    s.midi_off.push(p.clone());
                 }
+                // One list for the instruments and the controllers.
+                self.audition.set_enabled(&p, on);
+                self.route_live_input();
                 self.ctl.controls.set_settings(s);
                 self.keep_controls_prefs();
             }
@@ -206,7 +214,7 @@ impl Tangents {
         } else if st.midi_ports.is_empty() {
             col = col.push(caption(if self.ctl.controls.running() { "no midi inputs found" } else { "midi inputs are not read in this mode" }));
         }
-        col.push(caption("inputs the matrix's controllers listen to.")).into()
+        col.push(caption("inputs the instruments and the matrix's controllers listen to.")).into()
     }
 
     /// The settings' gamepads: the ones connected, and the sticks' dead zone.

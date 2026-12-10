@@ -1,10 +1,11 @@
-//! MIDI input for controller sources: a connection to every input port the settings leave on,
-//! followed as devices come and go ([`MidiIn::sync`], from the controls thread). Each port's
-//! callback (on a thread of the system's MIDI service) turns channel messages into controller
-//! values in the [`Hub`]. tangents does not play these notes; they are values only.
+//! MIDI input for controller sources. The devices are opened once, by the engine's inputs
+//! (`app::audition`, the ports the settings leave on, followed as devices come and go); a tap
+//! on those connections ([`tap`], on a thread of the system's MIDI service) turns channel
+//! messages into controller values in the [`Hub`]. Here they are values only; the instruments
+//! play the notes through the engine.
 
 use super::{Control, Hub, MidiWhat};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// What a port's callback remembers: the notes held on each channel (for the velocity's 0).
 #[derive(Default)]
@@ -43,92 +44,17 @@ pub fn parse(port: &str, bytes: &[u8], notes: &mut Notes, mut out: impl FnMut(Co
     }
 }
 
-/// The input ports there are now (their names), or why there are none.
-pub fn ports() -> Result<Vec<String>, String> {
-    imp::ports()
-}
-
-/// The connections to the input ports.
-#[derive(Default)]
-pub struct MidiIn {
-    conns: Vec<imp::Conn>,
-    pub error: Option<String>,
-}
-
-impl MidiIn {
-    /// Connects to every port there is and not in `disabled`, drops the rest.
-    pub fn sync(&mut self, hub: &Arc<Hub>, disabled: &[String]) {
-        let names = match ports() {
-            Ok(n) => {
-                self.error = None;
-                n
-            }
-            Err(e) => {
-                self.error = Some(e);
-                Vec::new()
-            }
-        };
-        let want: Vec<&String> = names.iter().filter(|n| !disabled.contains(n)).collect();
-        self.conns.retain(|c| want.iter().any(|n| **n == c.name));
-        for n in want {
-            if self.conns.iter().any(|c| &c.name == n) {
-                continue;
-            }
-            match imp::connect(n, Arc::clone(hub)) {
-                Ok(c) => self.conns.push(c),
-                Err(e) => self.error = Some(e),
-            }
-        }
-    }
-
-    /// The ports connected now.
-    pub fn connected(&self) -> Vec<String> {
-        self.conns.iter().map(|c| c.name.clone()).collect()
-    }
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-mod imp {
-    use super::{Hub, Notes, parse};
-    use std::sync::Arc;
-
-    pub struct Conn {
-        pub name: String,
-        _conn: midir::MidiInputConnection<Notes>,
-    }
-
-    pub fn ports() -> Result<Vec<String>, String> {
-        let input = midir::MidiInput::new("tangents controls").map_err(|e| e.to_string())?;
-        Ok(input.ports().iter().filter_map(|p| input.port_name(p).ok()).collect())
-    }
-
-    pub fn connect(name: &str, hub: Arc<Hub>) -> Result<Conn, String> {
-        let input = midir::MidiInput::new("tangents controls").map_err(|e| e.to_string())?;
-        let port = input.ports().into_iter().find(|p| input.port_name(p).ok().as_deref() == Some(name)).ok_or_else(|| format!("{name}: gone"))?;
-        let port_name = name.to_string();
-        let conn = input
-            .connect(&port, "tangents controls in", move |_, bytes, notes| parse(&port_name, bytes, notes, |c, v| hub.set(c, v)), Notes::default())
-            .map_err(|e| format!("{name}: {e}"))?;
-        Ok(Conn { name: name.to_string(), _conn: conn })
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-mod imp {
-    use super::Hub;
-    use std::sync::Arc;
-
-    pub struct Conn {
-        pub name: String,
-    }
-
-    pub fn ports() -> Result<Vec<String>, String> {
-        Ok(Vec::new())
-    }
-
-    pub fn connect(name: &str, _hub: Arc<Hub>) -> Result<Conn, String> {
-        Err(format!("{name}: no MIDI input on this system"))
-    }
+/// The controllers' share of the MIDI devices: a tap on the connections the engine opened
+/// (`soundcraft_playback::midi::MidiFeed::set_tap`), so each device is opened once. It runs on
+/// the device's thread; `ports` names the port indices.
+pub fn tap(hub: Arc<Hub>, ports: Arc<soundcraft_mix::MidiPorts>) -> soundcraft_playback::midi::MidiTap {
+    let notes: Mutex<Vec<Notes>> = Mutex::new((0..soundcraft_mix::MAX_MIDI_PORTS).map(|_| Notes::default()).collect());
+    Arc::new(move |port: u8, bytes: &[u8]| {
+        let Some(name) = ports.name(port) else { return };
+        let mut held = notes.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(n) = held.get_mut(usize::from(port)) else { return };
+        parse(name, bytes, n, |c, v| hub.set(c, v));
+    })
 }
 
 #[cfg(test)]

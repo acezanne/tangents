@@ -36,7 +36,18 @@ impl Editor {
     pub fn parse(s: &str) -> Editor {
         if s == "canvas" { Editor::Canvas } else { Editor::Roll }
     }
+
+    /// The editor a project opens in: the canvas, unless the piano roll view is switched back
+    /// on ([`ROLL_VIEW`]); then the one it was left in.
+    pub fn opened(s: &str) -> Editor {
+        if ROLL_VIEW { Editor::parse(s) } else { Editor::Canvas }
+    }
 }
+
+/// The piano roll view over the drums (instead of the canvas): kept, compiled and tested, but
+/// not offered (the canvas is the one editor; piano roll instruments have lanes of their own).
+/// On, the toolbar's switch and the tab key bring it back.
+pub const ROLL_VIEW: bool = false;
 
 /// The canvas' tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -117,6 +128,8 @@ pub enum Popup {
     Space(crate::model::mix::Channel, usize),
     /// An audio track's "notes from audio" popup (by track id).
     Extract(u64),
+    /// A piano roll instrument's MIDI input chooser (by track id).
+    RollInput(u64),
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.
@@ -127,6 +140,8 @@ pub enum Focus {
     Lane,
     /// The edited drum track's grid (its selected hits).
     Drums,
+    /// The edited piano roll instrument's lane (its selected notes).
+    Roll,
 }
 
 /// A mirror's axis: time (reversed, last note first) or pitch (upside down).
@@ -151,6 +166,9 @@ pub struct View {
     pub v_zoom: f32,
     /// Last known piano roll size (for its vertical scroll).
     pub roll_size: Size,
+    /// Where the piano roll's rows begin (see `RollView::top`): under the ruler, or 0 while a
+    /// piano roll instrument's lane is being handled (see `app::roll_tracks`).
+    pub roll_top: f32,
     /// The width the editor block is laid out in (between the tool rail and the synth pane);
     /// 0 until the first layout.
     pub avail_w: f32,
@@ -226,6 +244,7 @@ impl Default for View {
             row_h: crate::app::zoom::ROLL_ROW_H,
             v_zoom: 1.0,
             roll_size: Size::ZERO,
+            roll_top: crate::model::notes::RULER_H,
             avail_w: 0.0,
             thumb_grab: None,
             folded_drums: Vec::new(),
@@ -300,7 +319,7 @@ impl View {
     }
 
     pub fn roll(&self) -> RollView {
-        RollView { vp: self.vp, scroll_y: self.scroll_y, row_h: self.row_h }
+        RollView { vp: self.vp, scroll_y: self.scroll_y, row_h: self.row_h, top: self.roll_top }
     }
 
     /// Where the canvas is looking, for a scale of `degrees` notes an octave.

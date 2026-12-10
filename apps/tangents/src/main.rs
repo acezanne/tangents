@@ -38,6 +38,7 @@ mod pattern;
 mod probe;
 mod recording;
 mod remote;
+mod roll_tracks;
 mod shot;
 mod spaces;
 mod state;

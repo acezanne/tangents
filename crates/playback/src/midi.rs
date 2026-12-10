@@ -144,10 +144,16 @@ fn lost_entry(port: u8) -> u32 {
     pack(&LiveMidi { offset: 0, port, status: RecordedMidi::LOST, data1: 0, data2: 0 })
 }
 
+/// What else hears the devices' messages ([`MidiFeed::set_tap`]): the port's index and the bytes,
+/// on the device's thread.
+pub type MidiTap = Arc<dyn Fn(u8, &[u8]) + Send + Sync>;
+
 /// The path of MIDI events from the device threads to the audio thread, and of recorded events
 /// from the audio thread to the UI.
 pub struct MidiFeed {
     ports: Arc<MidiPorts>,
+    /// tangents fork: what else hears the devices (see [`MidiFeed::set_tap`]).
+    tap: Mutex<Option<MidiTap>>,
     incoming: Ring,
     /// Device threads write one at a time. Holds the ports ([`midi_port_bit`]) whose loss from
     /// a full queue is not written into the queue yet.
@@ -198,6 +204,7 @@ impl Default for MidiFeed {
     fn default() -> Self {
         MidiFeed {
             ports: Arc::new(MidiPorts::default()),
+            tap: Mutex::new(None),
             incoming: Ring::new(INCOMING),
             writers: Mutex::new(0),
             recorded: Ring::new(RECORDED),
@@ -276,6 +283,19 @@ impl MidiFeed {
     /// ([`Self::close_port`]) the message is discarded.
     pub fn receive_while_open(&self, open: &AtomicBool, port: u8, bytes: &[u8]) {
         self.receive_from(Some(open), port, bytes);
+        if open.load(Ordering::Acquire) {
+            let tap = self.tap.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            if let Some(tap) = tap {
+                tap(port, bytes);
+            }
+        }
+    }
+
+    /// tangents fork: `tap` hears every message of the connected devices too, as it came, on
+    /// the device's thread (not the app's own messages, [`Self::receive`]). So another part of
+    /// the app reads the same connections instead of opening the devices a second time.
+    pub fn set_tap(&self, tap: Option<MidiTap>) {
+        *self.tap.lock().unwrap_or_else(PoisonError::into_inner) = tap;
     }
 
     fn receive_from(&self, open: Option<&AtomicBool>, port: u8, bytes: &[u8]) {
@@ -579,6 +599,8 @@ pub struct MidiInputs {
     backend: backend::Backend,
     /// A given list of port names stands in for the system's (see [`MidiInputs::with_port_names`]).
     stand_in: Option<Vec<String>>,
+    /// tangents fork: ports of the app's own, always open (see [`MidiInputs::add_app_port`]).
+    app_ports: Vec<String>,
 }
 
 impl MidiInputs {
@@ -591,6 +613,7 @@ impl MidiInputs {
             error: None,
             backend: backend::Backend::default(),
             stand_in: None,
+            app_ports: Vec::new(),
         };
         m.rescan();
         m
@@ -608,6 +631,7 @@ impl MidiInputs {
             error: None,
             backend: backend::Backend::default(),
             stand_in: Some(names),
+            app_ports: Vec::new(),
         };
         m.rescan();
         m
@@ -619,6 +643,16 @@ impl MidiInputs {
         if let Some(n) = &mut self.stand_in {
             *n = names;
         }
+    }
+
+    /// tangents fork: a port of the app's own named `name`, listed and open whatever the
+    /// devices do: the app puts its messages into the feed itself ([`MidiFeed::receive`]), and
+    /// the engine plays live input while it is there, with or without a device.
+    pub fn add_app_port(&mut self, name: &str) {
+        if !self.app_ports.iter().any(|p| p == name) {
+            self.app_ports.push(name.to_string());
+        }
+        self.rescan();
     }
 
     /// What the audio engine reads ([`crate::Player::set_midi`]).
@@ -675,6 +709,12 @@ impl MidiInputs {
                     log::warn!("MIDI input: {e}");
                 }
                 self.error = Some(e);
+            }
+        }
+        for name in &self.app_ports {
+            if !self.ports.iter().any(|p| &p.name == name) {
+                self.feed.ports().assign(name);
+                self.ports.push(MidiPort { name: name.clone(), enabled: true, open: true });
             }
         }
         // A port that is no longer open sends no releases: let go of what it holds.
@@ -920,6 +960,30 @@ mod backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_port_is_open_with_or_without_devices() {
+        let mut inputs = MidiInputs::with_port_names(vec!["keys".into()], vec!["keys".into()]);
+        assert_eq!(inputs.feed().connected(), 0);
+        inputs.add_app_port("app");
+        assert_eq!(inputs.feed().connected(), 1, "the app's port counts");
+        inputs.set_port_names(vec![]);
+        inputs.rescan();
+        assert_eq!(inputs.feed().connected(), 1);
+        assert!(inputs.ports().iter().any(|p| p.name == "app" && p.open));
+        // The tap hears devices' connections only, not the app's own messages.
+        let heard = Arc::new(AtomicUsize::new(0));
+        let h = Arc::clone(&heard);
+        inputs.feed().set_tap(Some(Arc::new(move |_, _| {
+            h.fetch_add(1, Ordering::Relaxed);
+        })));
+        let open = AtomicBool::new(true);
+        inputs.feed().receive(0, &[0x90, 60, 100]);
+        inputs.feed().receive_while_open(&open, 1, &[0x90, 60, 100]);
+        open.store(false, Ordering::Release);
+        inputs.feed().receive_while_open(&open, 1, &[0x80, 60, 0]);
+        assert_eq!(heard.load(Ordering::Relaxed), 1);
+    }
 
     #[test]
     fn port_names_lose_addresses_and_repeated_client_names() {

@@ -91,7 +91,9 @@ impl Tangents {
             let m = self.midi_of(*t);
             // A built-in kit with notes of its own goes out as General MIDI.
             let notes = match self.studio.instrument(*t) {
-                Some(id) if self.studio.is_drum_track(*t) => crate::model::drums::remap(crate::model::drums::map_for(&id), &crate::model::drums::GM_MAP),
+                Some(id) if self.studio.is_drum_track(*t) => {
+                    crate::model::drums::remap(crate::model::drums::map_for(&id), &crate::model::drums::GM_MAP)
+                }
                 _ => Vec::new(),
             };
             let r = route(&m, &enabled, notes);
@@ -125,12 +127,22 @@ impl Tangents {
     /// port list is read again while the settings are open.
     pub(super) fn midi_tick(&mut self) {
         let playing = self.player.is_playing();
-        if self.midi.was_playing && !playing
+        if self.midi.was_playing
+            && !playing
             && let Some(s) = &self.midi.sender
         {
             s.release_all();
         }
+        if self.midi.was_playing && !playing {
+            // The computer keyboard's notes end with the transport.
+            self.release_computer_keys();
+        }
         self.midi.was_playing = playing;
+        // MIDI devices plugged in or removed.
+        if self.audition.rescan(Instant::now(), crate::controls::thread::MIDI_SCAN) {
+            self.ctl.status.midi_ports = self.audition.all_devices();
+            self.ctl.status.midi_connected = self.audition.devices();
+        }
         if let Some(e) = self.midi.sender.as_ref().and_then(MidiSender::take_trouble) {
             self.report(Err(format!("midi out: {e}")));
         }
@@ -222,7 +234,8 @@ impl Tangents {
 
     /// Whether `port` is one a track can send to now: enabled, and there (as last read).
     pub(super) fn port_available(&self, port: &str) -> bool {
-        self.midi.enabled().iter().any(|p| p == port) && self.midi.ports.as_ref().is_none_or(|r| r.as_ref().map_or(true, |l| l.iter().any(|p| p == port)))
+        self.midi.enabled().iter().any(|p| p == port)
+            && self.midi.ports.as_ref().is_none_or(|r| r.as_ref().map_or(true, |l| l.iter().any(|p| p == port)))
     }
 }
 
@@ -324,6 +337,9 @@ mod tests {
         a.midi.was_playing = true;
         a.midi_tick();
         let sent = log.0.lock().unwrap().clone();
-        assert!(sent.contains(&("synth box".to_string(), vec![0x83, 60, 0])) && sent.contains(&("synth box".to_string(), vec![0xB3, 123, 0])), "{sent:?}");
+        assert!(
+            sent.contains(&("synth box".to_string(), vec![0x83, 60, 0])) && sent.contains(&("synth box".to_string(), vec![0xB3, 123, 0])),
+            "{sent:?}"
+        );
     }
 }

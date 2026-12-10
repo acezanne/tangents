@@ -43,6 +43,9 @@ pub fn restored(snapshot: &Tracks, current: &Tracks) -> Tracks {
         s.rec = current.get(id).and_then(|c| c.rec);
         // So is the text in a pattern editor (applying it is the undo step).
         s.code = current.get(id).and_then(|c| c.code.clone());
+        // A piano roll's view and input are of the moment too.
+        s.roll_view = current.get(id).and_then(|c| c.roll_view);
+        s.midi_in = current.get(id).and_then(|c| c.midi_in.clone());
         if s.keeps() {
             out.insert(id.clone(), s);
         }
@@ -117,6 +120,18 @@ pub struct TrackSettings {
     /// exact timing and velocities (see `crate::midi_shapes`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<Details>,
+    /// A piano roll instrument (its notes drawn in its own lane; see `app::roll_tracks`), not a
+    /// canvas shape instrument. The engine track is an instrument track either way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub roll: bool,
+    /// A piano roll instrument's lane view: its vertical scroll and row height (none: the key's
+    /// default octave). A view setting, not an undo step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll_view: Option<(f32, f32)>,
+    /// A piano roll instrument's MIDI input: none (every input), a port's name, or "" (no input).
+    /// A setting of the moment, not an undo step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_in: Option<String>,
 }
 
 /// A note a shape renders on the grid that sounds otherwise: `at` (as rendered) plays as `key`,
@@ -332,6 +347,9 @@ impl TrackSettings {
             || self.variance.is_some()
             || self.kit.is_some()
             || self.detail.is_some()
+            || self.roll
+            || self.roll_view.is_some()
+            || self.midi_in.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

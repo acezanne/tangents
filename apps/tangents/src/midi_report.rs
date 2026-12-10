@@ -71,6 +71,7 @@ fn report(path: &std::path::Path, import: bool, bounce: bool) -> Res<String> {
             Target::Track(t) if c.is_drums() => format!("the drum track \"{}\", its kicks replaced", name_of(t)),
             Target::Track(t) => format!("the synth track \"{}\", renamed \"{}\"", name_of(t), p.name.clone().unwrap_or_default()),
             Target::New => format!("a new instrument track \"{}\"", p.name.clone().unwrap_or_default()),
+            Target::NewRoll => format!("a new piano roll track \"{}\"", p.name.clone().unwrap_or_default()),
             Target::Skip => "nowhere".into(),
         };
         out.push(format!("  ch {:>2} {} → {to}", c.channel + 1, c.name));
@@ -177,7 +178,8 @@ fn check_notes(s: &Studio, f: &MidiFile, plan: &midi_drop::Plan, im: &midi_drop:
                 let i = new.next().ok_or("a new track is missing")?;
                 (i.clip, s.instruments().iter().position(|x| x.clip == i.clip))
             }
-            Target::Skip => continue,
+            // The automatic plan never makes piano roll tracks.
+            Target::Skip | Target::NewRoll => continue,
         };
         let cut = c.notes.iter().zip(&p.notes).filter(|(a, b)| a.length != b.length).count();
         let cut = if cut > 0 { format!(" ({cut} cut at the end)") } else { String::new() };

@@ -382,6 +382,15 @@ impl Tangents {
         }
         match ch {
             Channel::Inst(i) => self.set_active(i),
+            Channel::Roll(t) => {
+                if self.studio.synth != TrackId(t) {
+                    self.view.selection.clear();
+                }
+                self.studio.focus_roll(TrackId(t));
+                self.notes = self.studio.notes();
+                self.view.tab = ch;
+                self.projects.set_tab(ch);
+            }
             Channel::Drums | Channel::DrumTrack(_) => {
                 if let Some(t) = self.studio.channel_track(ch) {
                     self.focus_drums(t);
@@ -649,6 +658,7 @@ impl Tangents {
             Channel::Audio(t) => {
                 let _ = self.update(Message::Audio(super::audio::AudioMsg::Remove(t)));
             }
+            Channel::Roll(t) => self.roll_msg(t, super::roll_tracks::RollMsg::Remove),
             Channel::Drums | Channel::Main | Channel::Aux(_) => {}
         }
     }
@@ -658,7 +668,7 @@ impl Tangents {
     pub(super) fn removable(&self, ch: Channel) -> bool {
         match ch {
             Channel::Inst(_) => self.studio.instruments().len() > 1,
-            Channel::DrumTrack(_) | Channel::Audio(_) => true,
+            Channel::DrumTrack(_) | Channel::Audio(_) | Channel::Roll(_) => true,
             Channel::Drums | Channel::Main | Channel::Aux(_) => false,
         }
     }

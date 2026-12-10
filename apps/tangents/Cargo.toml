@@ -99,6 +99,4 @@ objc2-game-controller = { version = "0.3", default-features = false, features = 
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSEnumerator"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFRunLoop", "CFString", "CFDate"] }
 
-# MIDI input for the matrix's controller sources (CC, pitch bend, pressure, notes).
-[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
-midir.workspace = true
+# MIDI input (instruments and the matrix's controllers) comes through soundcraft-playback.

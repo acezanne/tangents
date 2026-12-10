@@ -17,6 +17,7 @@ mod brick;
 mod canvas;
 mod canvas_edit;
 pub mod chords;
+pub mod computer_keys;
 pub mod context;
 pub mod controllers;
 pub mod devices;
@@ -46,6 +47,7 @@ mod playing;
 mod projects;
 pub mod record;
 mod roll;
+pub mod roll_tracks;
 mod settings;
 mod settings_view;
 mod shots;
@@ -168,6 +170,14 @@ pub enum Message {
     /// A drum track's message: edit that drum track (`studio.drums`), then do it. Each drum
     /// track's header and grid send theirs through this.
     OnDrums(u64, Box<Message>),
+    /// Add a piano roll instrument (an undo step).
+    AddRollTrack,
+    /// The computer keyboard's notes end (the window lost focus).
+    KeysRelease,
+    /// A canvas instrument's hand-drawn notes to a new piano roll instrument (an undo step).
+    MoveHandNotes(u64),
+    /// A piano roll instrument's message (its header and lane), by track id.
+    OnRoll(u64, roll_tracks::RollMsg),
     /// Add a drum track (on top); remove the edited one (not the default; an undo step).
     AddDrumTrack,
     RemoveDrumTrack,
@@ -420,6 +430,8 @@ pub struct Tangents {
     custom_colors: crate::ui::palette::Customs,
     /// The editing history's link to the engine's undo (see `history`).
     pub(crate) hist: history::HistLink,
+    /// The piano roll instruments' lanes (see `roll_tracks`).
+    pub(crate) rolls_ui: roll_tracks::RollsUi,
     /// When upkeep last ran (see `Message::Backstop`).
     pub(crate) last_tick: Option<Instant>,
     /// The last save before quitting failed: the next close quits anyway.
@@ -443,6 +455,10 @@ pub(crate) fn hand_session(player: &Player, studio: &Studio) {
 fn window_event(e: iced::Event, status: iced::event::Status, id: window::Id) -> Option<Message> {
     let m = match e {
         iced::Event::Keyboard(k) if status == iced::event::Status::Ignored => Message::Key(k),
+        // A key let go always counts (the computer keyboard's note ends), and so does focus
+        // going to another app.
+        iced::Event::Keyboard(k @ iced::keyboard::Event::KeyReleased { .. }) => Message::Key(k),
+        iced::Event::Window(window::Event::Unfocused) => return Some(Message::KeysRelease),
         iced::Event::Window(window::Event::FileHovered(_)) => Message::Audio(audio::AudioMsg::Hover(true)),
         iced::Event::Window(window::Event::FilesHoveredLeft) => Message::Audio(audio::AudioMsg::Hover(false)),
         iced::Event::Window(window::Event::FileDropped(p)) => Message::Audio(audio::AudioMsg::Dropped(p)),
@@ -549,17 +565,25 @@ impl Tangents {
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
         let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         player.set_pitch_maps(std::sync::Arc::clone(&chord_state.maps));
-        let audition = Audition::new(&player);
+        // The MIDI devices, opened once: the instruments play them, the controllers read them
+        // through a tap. Tests never open devices, even on a store.
+        let devices = projects.store.as_ref().filter(|_| !cfg!(test)).map(|s| s.prefs().midi_inputs_off);
+        let audition = Audition::new(&player, devices);
+        audition
+            .feed()
+            .set_tap(Some(crate::controls::midi_in::tap(std::sync::Arc::clone(&ctl.controls.hub), std::sync::Arc::clone(audition.feed().ports()))));
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
         let hosted = studio.hosted_instruments();
         let kits_state = kits::KitsState::new(projects.store.as_ref().map(|s| s.data()));
         let projects_data = projects.store.as_ref().map(|s| s.data().to_path_buf());
         let hosted_fx = studio.hosted_effects();
         let builtin = studio.builtin_instruments();
+        // The piano roll instruments' kind first: the active instrument is one of the canvas'.
+        studio.rolls = roll_tracks::rolls_in(&projects.meta.tracks);
         studio.set_active(projects.meta.active);
         let tab = crate::model::mix::Channel::parse(&projects.meta.tab, studio.active);
         let wave_kind = projects.store.as_ref().and_then(|s| s.prefs().wave_kind).unwrap_or_default();
-        let view = View { grid: projects.grid(), editor: Editor::parse(&projects.meta.editor), tab, wave_kind, ..View::default() }
+        let view = View { grid: projects.grid(), editor: Editor::opened(&projects.meta.editor), tab, wave_kind, ..View::default() }
             .with_zoom(projects.meta.zoom);
         let canvas = canvas::CanvasState::new(
             projects.meta.shapes.clone(),
@@ -649,6 +673,7 @@ impl Tangents {
             spectrum,
             on_main_thread: true,
             hist: history::HistLink::default(),
+            rolls_ui: roll_tracks::RollsUi::default(),
             last_tick: None,
             quit_anyway: false,
         };
@@ -663,6 +688,7 @@ impl Tangents {
         app.apply_transpose(None);
         app.apply_matrix();
         app.attach_history();
+        app.sync_rolls();
         app
     }
 
@@ -670,6 +696,8 @@ impl Tangents {
         self.on_main_thread &= std::thread::current().name() == Some("main");
         let task = self.dispatch(message);
         self.sync();
+        self.route_live_input();
+        self.keys_follow();
         self.history_sync();
         self.feed_variance();
         task
@@ -694,6 +722,11 @@ impl Tangents {
                 return self.dispatch(*m);
             }
             Message::Key(event) => {
+                // A key let go ends its note wherever focus went meanwhile.
+                if matches!(event, iced::keyboard::Event::KeyReleased { .. }) {
+                    let _ = self.computer_key(&event);
+                    return Task::none();
+                }
                 // The MIDI import dialog takes no shortcuts but escape (a chooser closes, else
                 // it cancels).
                 if self.midi_drop.dialog.is_some() {
@@ -716,6 +749,10 @@ impl Tangents {
                     }
                     return Task::none();
                 }
+                // The computer keyboard takes its keys first (see `computer_keys`).
+                if self.computer_key(&event).is_some() {
+                    return Task::none();
+                }
                 return match keys::shortcut(&event) {
                     // Keys a text field lets through (tab, cmd d) act only when none has focus.
                     Some(m) if keys::passes_text_fields(&m) => keys::unless_typing(m),
@@ -730,6 +767,10 @@ impl Tangents {
                 }
             }
             Message::CloseRequested => return self.close_requested(),
+            Message::AddRollTrack => self.add_roll_track(),
+            Message::KeysRelease => self.release_computer_keys(),
+            Message::MoveHandNotes(t) => self.move_hand_notes(soundcraft_engine::model::TrackId(t)),
+            Message::OnRoll(t, m) => self.roll_msg(t, m),
             Message::OpenLogFolder => {
                 if let Some(d) = crate::applog::dir() {
                     let r = std::fs::create_dir_all(&d).map_err(|e| e.to_string()).and_then(|()| open_folder(&d));
@@ -888,6 +929,8 @@ impl Tangents {
         self.last_rev = self.studio.engine.revision;
         self.studio.refresh_active();
         self.adopt_canvas_mark();
+        // An undo may bring a piano roll instrument back (its kind is in the tangents file).
+        self.sync_rolls();
         // An undo may bring other stretches back, and a mode change makes a one-shot of a loop.
         settings::apply_grains(&mut self.studio, &self.projects.meta.tracks);
         // An undo may bring another MIDI setting back, a track may have come or gone.

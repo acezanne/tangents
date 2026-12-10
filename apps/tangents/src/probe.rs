@@ -141,6 +141,33 @@ fn smoke_automation() -> Res<String> {
 /// Drum row mutes: a muted kick leaves a kick-only bounce silent while its hits stay in the
 /// document (and no undo step is made), unmuting brings it back, other rows still sound with the
 /// kick muted, and the mutes survive save and reopen of the project. For each built-in kit.
+/// A piano roll instrument: a track of its own, not one of the canvas', whose drawn notes sound
+/// in the bounce (the kicks muted, so only it plays); removed by undo.
+fn smoke_rolls() -> Res<String> {
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-rolls");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let wav = dir.join("rolls.wav");
+    let mut s = Studio::new()?;
+    s.toggle_row_mute(0);
+    let silent = s.bounce(&wav)?;
+    let canvas = s.instruments().len();
+    let t = s.action("roll", |s, k| s.add_roll_track(k, None))?;
+    s.rolls.push(t);
+    let clip = s.roll_tracks().first().ok_or("no piano roll instrument")?.clip;
+    let notes: Vec<(NoteKey, u8)> = [48u8, 52, 55].iter().map(|&p| (NoteKey { pitch: p, start: 0, length: 960 }, 90)).collect();
+    s.action("notes", |s, k| s.add_hand_notes(k, clip, &notes))?;
+    let on = s.bounce(&wav)?;
+    check(
+        &format!("a piano roll instrument sounds alone ({silent:.1} -> {on:.1} dBFS) and is not a canvas instrument"),
+        silent <= SILENT_DB && on > SILENT_DB && s.instruments().len() == canvas,
+    )?;
+    s.undo()?;
+    s.undo()?;
+    s.rolls.retain(|r| *r != t);
+    check("undo takes the piano roll instrument away", s.engine.session().track(t).is_none())?;
+    Ok(format!("piano roll: a chord sounds alone ({on:.1} dBFS), not on the canvas, undone"))
+}
+
 fn smoke_row_mutes() -> Res<String> {
     let mut out = Vec::new();
     let dir = crate::tempdir::TempDir::new("tangents-smoke-mutes");
@@ -1572,6 +1599,7 @@ pub fn smoke() -> ExitCode {
     match steps
         .and_then(|a| smoke_row_mutes().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_canvas().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_rolls().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_swing().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))

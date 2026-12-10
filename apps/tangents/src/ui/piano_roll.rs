@@ -52,6 +52,61 @@ pub enum RollInput {
     RemoveBar,
     /// The canvas has a new size.
     Resized(Size),
+    /// A piano roll instrument's lane: one of the small controls left of its keys.
+    Control(LaneControl),
+    /// A lane: alt held on a note, its velocity to drag up or down (the drags follow as usual).
+    VelocityPress {
+        at: Point,
+    },
+    /// A lane: the wheel with alt held, rows taller or shorter.
+    RowsWheel {
+        at: Point,
+        dy: f32,
+    },
+}
+
+/// The small controls left of a lane's keys, top to bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LaneControl {
+    ZoomIn,
+    ZoomOut,
+    OctaveUp,
+    OctaveDown,
+    /// The rows fit the notes (or the key's default octave without notes).
+    Fit,
+}
+
+impl LaneControl {
+    pub const ALL: [LaneControl; 5] = [LaneControl::ZoomIn, LaneControl::ZoomOut, LaneControl::OctaveUp, LaneControl::OctaveDown, LaneControl::Fit];
+
+    fn tip(self) -> &'static str {
+        match self {
+            LaneControl::ZoomIn => "taller rows",
+            LaneControl::ZoomOut => "shorter rows",
+            LaneControl::OctaveUp => "an octave up",
+            LaneControl::OctaveDown => "an octave down",
+            LaneControl::Fit => "fit to the notes",
+        }
+    }
+}
+
+/// A lane's controls: their strip's width (the keys take the rest of the gutter) and each one's
+/// height.
+pub const STRIP_W: f32 = GUTTER / 2.0;
+const CONTROL_H: f32 = 18.0;
+
+/// The control at `p` in a lane `h` tall (the strip's buttons stand centred, top to bottom).
+pub fn control_at(p: Point, h: f32) -> Option<LaneControl> {
+    if p.x >= STRIP_W || p.x < 0.0 {
+        return None;
+    }
+    let top = control_top(h);
+    let i = ((p.y - top) / CONTROL_H).floor();
+    (p.y >= top && i >= 0.0).then(|| LaneControl::ALL.get(i as usize).copied()).flatten()
+}
+
+fn control_top(h: f32) -> f32 {
+    ((h - CONTROL_H * LaneControl::ALL.len() as f32) / 2.0).max(2.0)
 }
 
 /// A cached layer and the fingerprint of what it shows.
@@ -106,6 +161,11 @@ pub struct PianoRoll<'a> {
     pub caches: &'a Caches,
     /// The notes lit as they are heard (see `model::playing`).
     pub lit: Vec<(NoteKey, f32)>,
+    /// A piano roll instrument's lane: no ruler and no bar buttons; half-wide keys with the
+    /// lane's controls left of them; notes shown by velocity (brighter: louder).
+    pub lane: bool,
+    /// The notes' velocities, where they are not the default (a lane).
+    pub velocities: &'a [(NoteKey, u8)],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -117,6 +177,7 @@ enum Hover {
     Ruler,
     Add,
     Remove,
+    Control(LaneControl),
 }
 
 #[derive(Default)]
@@ -126,6 +187,8 @@ pub struct Pointer {
     shift: bool,
     /// cmd or ctrl held: the wheel zooms.
     zoom: bool,
+    /// alt held (a lane: velocity drags, row zoom).
+    alt: bool,
     size: Size,
 }
 
@@ -167,6 +230,19 @@ pub fn draw_tail_buttons(f: &mut Frame, bars: i64, size: Size, hot: Option<bool>
 
 impl PianoRoll<'_> {
     fn hover_at(&self, p: Point, size: Size) -> Hover {
+        if self.lane {
+            if p.x > timeline::right(size.width) {
+                return Hover::None;
+            }
+            if p.x < STRIP_W {
+                return control_at(p, size.height).map_or(Hover::None, Hover::Control);
+            }
+            if p.x < GUTTER {
+                let pitch = self.view.pitch_at(p.y);
+                return u8::try_from(pitch).ok().filter(|p| (PITCH_MIN..=PITCH_MAX).contains(p)).map_or(Hover::None, Hover::Key);
+            }
+            return notes::hit_test(self.notes, p, &self.view).map_or(Hover::None, |(n, z)| Hover::Note(n, z));
+        }
         match tail_button_at(self.bars, size, p) {
             Some(true) => return Hover::Add,
             Some(false) => return Hover::Remove,
@@ -186,7 +262,7 @@ impl PianoRoll<'_> {
     }
 
     fn visible_pitches(&self, height: f32) -> std::ops::RangeInclusive<u8> {
-        let top = self.view.pitch_at(RULER_H).clamp(i32::from(PITCH_MIN), i32::from(PITCH_MAX));
+        let top = self.view.pitch_at(self.view.top).clamp(i32::from(PITCH_MIN), i32::from(PITCH_MAX));
         let bottom = self.view.pitch_at(height - 1.0).clamp(i32::from(PITCH_MIN), i32::from(PITCH_MAX));
         u8::try_from(bottom).unwrap_or(PITCH_MIN)..=u8::try_from(top).unwrap_or(PITCH_MAX)
     }
@@ -195,7 +271,7 @@ impl PianoRoll<'_> {
     /// lines with brighter octave (C) boundaries, then the time lines over them.
     fn draw_lanes(&self, f: &mut Frame, size: Size) {
         let v = &self.view;
-        let area = timeline::body(size.width, RULER_H, size.height);
+        let area = timeline::body(size.width, self.view.top, size.height);
         f.with_clip(area, |f| {
             for pitch in self.visible_pitches(size.height) {
                 let pc = usize::from(pitch % 12);
@@ -220,7 +296,7 @@ impl PianoRoll<'_> {
     }
 
     fn draw_notes(&self, f: &mut Frame, size: Size) {
-        let area = timeline::body(size.width, RULER_H, size.height);
+        let area = timeline::body(size.width, self.view.top, size.height);
         let alpha = if self.muted { 0.5 } else { 1.0 };
         f.with_clip(area, |f| {
             let range = self.visible_pitches(size.height);
@@ -245,21 +321,53 @@ impl PianoRoll<'_> {
                     continue;
                 }
                 let selected = sel.iter().position(|s| s == n).map(|i| sel.swap_remove(i)).is_some();
-                note(f, r, self.color, selected, false, alpha, self.focused);
+                // In a lane, quieter notes are dimmer (velocity as brightness).
+                let a = match self.velocities.iter().find(|v| v.0 == *n) {
+                    Some(v) if self.lane => alpha * (0.35 + 0.65 * f32::from(v.1) / 127.0) / (0.35 + 0.65 * 100.0 / 127.0),
+                    _ => alpha,
+                };
+                note(f, r, self.color, selected, false, a.min(1.0), self.focused);
             }
         });
     }
 
-    fn draw_chrome(&self, f: &mut Frame, size: Size, sounding: Option<u8>, hovered: Option<u8>) {
-        timeline::gutter(f, RULER_H, size.height);
+    fn draw_chrome(&self, f: &mut Frame, size: Size, sounding: Option<u8>, hovered: Option<u8>, control: Option<LaneControl>) {
+        let top = self.view.top;
+        timeline::gutter(f, top, size.height);
         let v = &self.view;
-        let keys = Rectangle { x: 0.0, y: RULER_H, width: GUTTER, height: size.height - RULER_H };
+        // A lane's keys are half as wide: its controls stand left of them.
+        let left = if self.lane { STRIP_W } else { 0.0 };
+        if self.lane {
+            self.draw_controls(f, size.height, control);
+        }
+        let keys = Rectangle { x: left, y: top, width: GUTTER - left, height: size.height - top };
         f.with_clip(keys, |f| {
-            let key_w = GUTTER - 4.0;
+            let key_w = GUTTER - left - 4.0;
             for pitch in self.visible_pitches(size.height) {
                 let pc = usize::from(pitch % 12);
                 let black = BLACK[pc];
                 let y = v.y_of(pitch);
+                if self.lane {
+                    // Minimal keys: a hairline under each, the black ones a darker band; the root
+                    // a touch of the track's colour.
+                    if black {
+                        f.fill_rectangle(Point::new(left + 2.0, y), Size::new(key_w * 0.6, v.row_h), theme::rgba(10, 4, 24, 200));
+                    }
+                    if pc == usize::from(self.root % 12) {
+                        f.fill_rectangle(Point::new(GUTTER - 3.0, y + 1.0), Size::new(2.0, (v.row_h - 2.0).max(1.0)), fade(self.color, 0.7));
+                    }
+                    hline(f, y + v.row_h, left + 2.0, GUTTER - 2.0, if pc == 0 { white(46) } else { white(18) });
+                    if Some(pitch) == sounding {
+                        f.fill_rectangle(Point::new(left + 2.0, y + 0.5), Size::new(key_w, v.row_h - 1.0), fade(theme::ACCENT, 0.75));
+                    } else if Some(pitch) == hovered {
+                        f.fill_rectangle(Point::new(left + 2.0, y + 0.5), Size::new(key_w, v.row_h - 1.0), white(30));
+                    }
+                    if pc == 0 && v.row_h >= 7.0 {
+                        let name = crate::model::scales::pitch_name(pitch);
+                        label(f, &name, Point::new(GUTTER - 6.0, y + v.row_h / 2.0), 8.5, theme::TEXT_FAINT, Alignment::Right);
+                    }
+                    continue;
+                }
                 let r = Rectangle { x: 2.0, y: y + 0.5, width: if black { key_w * 0.58 } else { key_w }, height: v.row_h - 1.0 };
                 rounded(f, r, 2.5, if black { theme::rgba(10, 4, 24, 217) } else { white(30) });
                 if Some(pitch) == sounding {
@@ -280,7 +388,49 @@ impl PianoRoll<'_> {
                 }
             }
         });
-        ruler(f, &self.time, self.bars, size);
+        if !self.lane {
+            ruler(f, &self.time, self.bars, size);
+        }
+    }
+
+    /// A lane's controls: small vector glyphs stacked in the strip left of the keys.
+    fn draw_controls(&self, f: &mut Frame, h: f32, hot: Option<LaneControl>) {
+        let top = control_top(h);
+        for (i, c) in LaneControl::ALL.iter().enumerate() {
+            let cy = top + CONTROL_H * (i as f32 + 0.5);
+            let cx = STRIP_W / 2.0;
+            let ink = if hot == Some(*c) { theme::TEXT } else { theme::TEXT_FAINT };
+            if hot == Some(*c) {
+                rounded(f, Rectangle { x: 3.0, y: cy - CONTROL_H / 2.0 + 1.0, width: STRIP_W - 6.0, height: CONTROL_H - 2.0 }, 3.0, white(20));
+            }
+            let s = Stroke { line_cap: canvas::LineCap::Round, ..Stroke::default().with_width(1.3).with_color(ink) };
+            let line = |f: &mut Frame, a: (f32, f32), b: (f32, f32)| {
+                f.stroke(&Path::line(Point::new(cx + a.0, cy + a.1), Point::new(cx + b.0, cy + b.1)), s)
+            };
+            match c {
+                LaneControl::ZoomIn => {
+                    line(f, (-4.0, 0.0), (4.0, 0.0));
+                    line(f, (0.0, -4.0), (0.0, 4.0));
+                }
+                LaneControl::ZoomOut => line(f, (-4.0, 0.0), (4.0, 0.0)),
+                LaneControl::OctaveUp => {
+                    line(f, (-4.0, 2.0), (0.0, -2.0));
+                    line(f, (0.0, -2.0), (4.0, 2.0));
+                }
+                LaneControl::OctaveDown => {
+                    line(f, (-4.0, -2.0), (0.0, 2.0));
+                    line(f, (0.0, 2.0), (4.0, -2.0));
+                }
+                LaneControl::Fit => {
+                    line(f, (-4.0, -4.0), (4.0, -4.0));
+                    line(f, (-4.0, 4.0), (4.0, 4.0));
+                    line(f, (0.0, -2.0), (0.0, 2.0));
+                }
+            }
+            if hot == Some(*c) {
+                label(f, c.tip(), Point::new(GUTTER + 6.0, cy), 9.5, theme::TEXT_DIM, Alignment::Left);
+            }
+        }
     }
 }
 
@@ -317,7 +467,7 @@ pub fn ruler(f: &mut Frame, t: &Time, bars: i64, size: Size) {
 impl PianoRoll<'_> {
     fn draw_live(&self, f: &mut Frame, size: Size, hover: Hover) {
         if !self.lit.is_empty() {
-            let area = timeline::body(size.width, RULER_H, size.height);
+            let area = timeline::body(size.width, self.view.top, size.height);
             f.with_clip(area, |f| {
                 for (n, level) in &self.lit {
                     let r = self.view.note_rect(n);
@@ -327,7 +477,7 @@ impl PianoRoll<'_> {
             });
         }
         if let Hover::Note(n, _) = hover {
-            let area = timeline::body(size.width, RULER_H, size.height);
+            let area = timeline::body(size.width, self.view.top, size.height);
             f.with_clip(area, |f| {
                 note(f, self.view.note_rect(&n), self.color, self.selection.contains(&n), true, if self.muted { 0.5 } else { 1.0 }, self.focused);
             });
@@ -343,7 +493,9 @@ impl PianoRoll<'_> {
             Hover::Remove => Some(false),
             _ => None,
         };
-        draw_tail_buttons(f, self.bars, size, hot);
+        if !self.lane {
+            draw_tail_buttons(f, self.bars, size, hot);
+        }
         timeline::playhead(f, &self.time, self.head, (0.0, size.height), size.width);
     }
 }
@@ -416,11 +568,14 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.shift = m.shift();
                 state.zoom = m.command() || m.control();
+                state.alt = m.alt();
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = at?;
                 match self.hover_at(at, size) {
+                    Hover::Control(c) => return Some(Action::publish(RollInput::Control(c)).and_capture()),
+                    _ if self.lane && at.x < STRIP_W => return None,
                     Hover::Add => return Some(Action::publish(RollInput::AddBar).and_capture()),
                     Hover::Remove => return Some(Action::publish(RollInput::RemoveBar).and_capture()),
                     // The tail is outside the arrangement: nothing to press there.
@@ -428,6 +583,9 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                     _ => {}
                 }
                 state.pressed = true;
+                if self.lane && state.alt && matches!(self.hover_at(at, size), Hover::Note(..)) {
+                    return Some(Action::publish(RollInput::VelocityPress { at }).and_capture());
+                }
                 Some(Action::publish(RollInput::Press { at, shift: state.shift }).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
@@ -454,6 +612,9 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
                 };
                 let zoom = state.zoom;
+                if self.lane && state.alt && !zoom {
+                    return Some(Action::publish(RollInput::RowsWheel { at, dy: if dy == 0.0 { dx } else { dy } }).and_capture());
+                }
                 Some(Action::publish(RollInput::Wheel { at, dx, dy, zoom }).and_capture())
             }
             _ => None,
@@ -467,6 +628,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             size.height.to_bits().hash(h);
             self.view.scroll_y.to_bits().hash(h);
             self.view.row_h.to_bits().hash(h);
+            self.view.top.to_bits().hash(h);
             self.time.hash_into(h);
         };
         let lanes_key = hash_of(|h| {
@@ -475,20 +637,25 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
         });
         let notes_key = hash_of(|h| {
             view_key(h);
-            (self.notes, self.ghosts, &self.generated, self.selection, self.muted, self.focused).hash(h);
+            (self.notes, self.ghosts, &self.generated, self.selection, self.muted, self.focused, self.velocities).hash(h);
             [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
         });
         let hovered_key = match state.hover {
             Hover::Key(p) => Some(p),
             _ => None,
         };
+        let control = match state.hover {
+            Hover::Control(c) => Some(c),
+            _ => None,
+        };
         let chrome_key = hash_of(|h| {
             view_key(h);
-            (self.bars, self.sounding, hovered_key).hash(h);
+            (self.bars, self.sounding, hovered_key, control, self.lane, self.root).hash(h);
+            [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
         });
         let lanes = self.caches.lanes.draw(renderer, size, lanes_key, |f| self.draw_lanes(f, size));
         let notes = self.caches.notes.draw(renderer, size, notes_key, |f| self.draw_notes(f, size));
-        let chrome = self.caches.chrome.draw(renderer, size, chrome_key, |f| self.draw_chrome(f, size, self.sounding, hovered_key));
+        let chrome = self.caches.chrome.draw(renderer, size, chrome_key, |f| self.draw_chrome(f, size, self.sounding, hovered_key, control));
         let mut live = Frame::new(renderer, size);
         self.draw_live(&mut live, size, if state.pressed { Hover::None } else { state.hover });
         vec![lanes, notes, chrome, live.into_geometry()]
@@ -499,7 +666,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             return mouse::Interaction::default();
         }
         match state.hover {
-            Hover::Add | Hover::Remove | Hover::Ruler | Hover::Key(_) => mouse::Interaction::Pointer,
+            Hover::Add | Hover::Remove | Hover::Ruler | Hover::Key(_) | Hover::Control(_) => mouse::Interaction::Pointer,
             Hover::Note(_, Zone::End) => mouse::Interaction::ResizingHorizontally,
             Hover::Note(_, Zone::Body) if state.pressed => mouse::Interaction::Grabbing,
             Hover::Note(_, Zone::Body) => mouse::Interaction::Grab,

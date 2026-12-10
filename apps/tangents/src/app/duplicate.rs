@@ -60,8 +60,8 @@ impl Tangents {
             return None;
         }
         let inst = self.studio.instruments().iter().position(|x| x.track == t);
-        let (drums, audio) = (self.studio.is_drum_track(t), self.studio.is_audio_track(t));
-        if inst.is_none() && !drums && !audio {
+        let (drums, audio, roll) = (self.studio.is_drum_track(t), self.studio.is_audio_track(t), self.studio.is_roll_track(t));
+        if inst.is_none() && !drums && !audio && !roll {
             return None;
         }
         // The tracks' colours now: a default that follows the order must not change with it.
@@ -109,6 +109,10 @@ impl Tangents {
             self.view.anchor_sel = None;
             self.view.selection = self.studio.notes();
             self.view.focus = Focus::Notes;
+        } else if roll {
+            self.sync_rolls();
+            self.edit_roll(copy);
+            self.view.selection = self.studio.notes();
         } else {
             self.set_tab(Channel::Audio(copy.0));
         }
@@ -120,6 +124,7 @@ impl Tangents {
         let mut all: Vec<TrackId> = self.studio.instruments().iter().map(|i| i.track).collect();
         all.extend(self.studio.drum_tracks().iter().map(|d| d.track));
         all.extend(self.studio.audio_tracks().iter().map(|a| a.track));
+        all.extend(self.studio.roll_tracks().iter().map(|r| r.track));
         all
     }
 

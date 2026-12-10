@@ -182,6 +182,9 @@ pub struct Studio {
     /// Tracks stopped by their play/stop, and the table the player reads (see `track_stops`).
     pub(crate) stopped: Vec<TrackId>,
     pub(crate) stops: Arc<soundcraft_mix::Stops>,
+    /// The piano roll instruments (their kind is in the tangents file; the app keeps this in
+    /// step, see `app::roll_tracks`): left out of [`Studio::instruments`], the canvas' list.
+    pub rolls: Vec<TrackId>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -276,6 +279,7 @@ impl Studio {
             pattern_passes: Vec::new(),
             stopped: Vec::new(),
             stops: Arc::default(),
+            rolls: Vec::new(),
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -291,7 +295,7 @@ impl Studio {
 
     /// Turns input monitoring on for every instrument (after one is added).
     pub fn monitor_all(&mut self) {
-        let mut tracks: Vec<u64> = self.instruments().iter().map(|i| i.track.0).collect();
+        let mut tracks: Vec<u64> = self.instruments().iter().chain(self.roll_tracks().iter()).map(|i| i.track.0).collect();
         tracks.extend(self.drum_tracks().iter().map(|d| d.track.0));
         if let Err(e) = run(&mut self.engine, "mix.input_monitor", &json!({"tracks": tracks, "value": true})) {
             log_note(&e);
@@ -304,9 +308,35 @@ impl Studio {
         s.tracks
             .iter()
             .filter(|t| t.instrument.is_some() && t.id != self.base_drums && !crate::drum_tracks::is_extra_name(&t.name))
+            .filter(|t| !self.rolls.contains(&t.id))
             .filter_map(|t| t.clips().first().map(|c| (t.id, c.id)))
             .map(|(track, clip)| Inst { track, clip })
             .collect()
+    }
+
+    /// The piano roll instruments, top to bottom as shown: the newest on top.
+    pub fn roll_tracks(&self) -> Vec<Inst> {
+        let s = self.engine.session();
+        let mut out: Vec<Inst> = s
+            .tracks
+            .iter()
+            .filter(|t| t.instrument.is_some() && self.rolls.contains(&t.id))
+            .filter_map(|t| t.clips().first().map(|c| Inst { track: t.id, clip: c.id }))
+            .collect();
+        out.reverse();
+        out
+    }
+
+    pub fn is_roll_track(&self, t: TrackId) -> bool {
+        self.rolls.contains(&t) && self.engine.session().track(t).is_some()
+    }
+
+    /// Edits piano roll instrument `t` from now on (the notes, the panel): it is the "synth"
+    /// until a canvas instrument is made active again. Nothing if it is not one.
+    pub fn focus_roll(&mut self, t: TrackId) {
+        if let Some(i) = self.roll_tracks().into_iter().find(|i| i.track == t) {
+            (self.synth, self.synth_clip) = (i.track, i.clip);
+        }
     }
 
     /// Every instrument's written pitches (all its clips' notes, drawn and rendered), by track id.
@@ -338,6 +368,10 @@ impl Studio {
     pub fn refresh_active(&mut self) {
         if !self.drum_tracks().iter().any(|d| d.track == self.drums) {
             self.focus_drums(self.base_drums);
+        }
+        if let Some(r) = self.roll_tracks().into_iter().find(|i| i.track == self.synth) {
+            self.synth_clip = r.clip;
+            return;
         }
         let all = self.instruments();
         match all.iter().position(|i| i.track == self.synth) {
@@ -479,6 +513,7 @@ impl Studio {
             pattern_passes: Vec::new(),
             stopped: Vec::new(),
             stops: Arc::default(),
+            rolls: Vec::new(),
         }
     }
 
@@ -606,10 +641,13 @@ impl Studio {
     /// The canvas mark in session `s` of this project (one of its history's, say): on its first
     /// instrument, as [`Studio::instruments`] finds it.
     pub fn canvas_mark_in(&self, s: &soundcraft_engine::model::Session) -> u64 {
-        let first = s
-            .tracks
-            .iter()
-            .find(|t| t.instrument.is_some() && t.id != self.base_drums && !crate::drum_tracks::is_extra_name(&t.name) && !t.clips().is_empty());
+        let first = s.tracks.iter().find(|t| {
+            t.instrument.is_some()
+                && t.id != self.base_drums
+                && !crate::drum_tracks::is_extra_name(&t.name)
+                && !self.rolls.contains(&t.id)
+                && !t.clips().is_empty()
+        });
         first.and_then(|t| t.comments.strip_prefix(MARK_PREFIX)).and_then(|n| n.trim().parse().ok()).unwrap_or(0)
     }
 
@@ -831,6 +869,29 @@ impl Studio {
     /// drum track's hits as notes).
     pub fn hand_notes_of(&self, clip: ClipId) -> Vec<(NoteKey, u8)> {
         self.raw(clip).into_iter().filter(|r| r.layer == Layer::Hand).map(|r| (r.key, r.velocity)).collect()
+    }
+
+    /// Gives `clip`'s hand-layer notes the velocities `notes` name (1–127), in gesture `key`.
+    pub fn set_velocities(&mut self, key: &str, clip: ClipId, notes: &[(NoteKey, u8)]) -> Res<()> {
+        for (k, v) in notes {
+            let i = self.index_of(clip, k, Layer::Hand).ok_or("a note being edited is gone")?;
+            self.merged(key, "midi.note_edit", &json!({"clip": clip.0, "index": i, "velocity": (*v).clamp(1, 127)}))?;
+        }
+        Ok(())
+    }
+
+    /// Adds hand-layer notes with their velocities to the edited instrument's clip.
+    pub fn add_notes_with(&mut self, key: &str, notes: &[(NoteKey, u8)]) -> Res<()> {
+        self.add_notes(key, self.synth_clip, notes, 0)
+    }
+
+    /// Takes every note of `clip` but the hand-drawn ones away (rendered, generated).
+    pub fn keep_only_hand_notes(&mut self, key: &str, clip: ClipId) -> Res<()> {
+        let indices: Vec<usize> = self.raw(clip).iter().enumerate().filter(|(_, r)| r.layer != Layer::Hand).map(|(i, _)| i).collect();
+        if indices.is_empty() {
+            return Ok(());
+        }
+        self.merged(key, "midi.note_delete", &json!({"clip": clip.0, "indices": indices})).map(drop)
     }
 
     /// Takes every hand-layer note of `clip` away (the rendered and generated layers stay).

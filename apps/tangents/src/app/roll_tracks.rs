@@ -1,0 +1,653 @@
+//! Piano roll instruments in the app: their lanes (between the audio tracks and the drum tracks),
+//! each a header over a piano roll of its own (see `crate::roll_tracks` for the tracks).
+//!
+//! A lane is the piano roll's canvas (`ui::piano_roll`) in its lane form: no ruler, half-wide
+//! keys, and left of them small controls (taller / shorter rows, an octave up / down, fit). Its
+//! editing is the piano roll's (`app::roll`): while a lane is handled its track is the edited
+//! instrument (`Studio::focus_roll`) and its own view (scroll, row height, size) stands in for
+//! the editor's, so draw, select, move, resize, delete, nudge and undo are the same code. Velocity
+//! is an alt-drag up or down on a note, shown as brightness.
+//!
+//! Each lane looks at its own rows: by default an octave of the track's key from its root in
+//! octave 2 (c2 … b2), with three rows to spare above and below. The view is kept per track in
+//! the tangents file, never an undo step.
+
+use super::{Message, Tangents};
+use crate::model::notes::{NoteKey, PITCH_MAX, PITCH_MIN};
+use crate::model::scales;
+use crate::model::settings;
+use crate::state::Focus;
+use crate::ui::icons::{Icon, icon};
+use crate::ui::menu;
+use crate::ui::piano_roll::{Caches, LaneControl, PianoRoll, RollInput};
+use crate::ui::theme;
+use iced::widget::{button, canvas, column, container, row, space, text};
+use iced::{Alignment, Element, Length, Size};
+use soundcraft_engine::model::TrackId;
+use std::collections::HashMap;
+
+/// A lane's height.
+pub const LANE_H: f32 = 190.0;
+/// The rows a default view shows: an octave and its top note, three to spare on each side.
+pub const DEFAULT_ROWS: u8 = 19;
+/// Row heights a lane may have.
+const ROW_MIN: f32 = 4.0;
+const ROW_MAX: f32 = 28.0;
+
+/// The lanes' own state (not in the document).
+#[derive(Default)]
+pub struct RollsUi {
+    caches: HashMap<u64, Caches>,
+    fallback: Caches,
+    /// Each lane's size, as last laid out.
+    pub sizes: HashMap<u64, Size>,
+    pub folded: Vec<u64>,
+    /// Where live input was last sent ([`Tangents::live_track`]).
+    routed: Option<(Option<TrackId>, Option<String>)>,
+    /// The computer keyboard (see `computer_keys`).
+    pub keys: super::computer_keys::ComputerKeys,
+}
+
+impl RollsUi {
+    fn caches(&self, t: u64) -> &Caches {
+        self.caches.get(&t).unwrap_or(&self.fallback)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum RollMsg {
+    Lane(RollInput),
+    Fold,
+    Mute,
+    Remove,
+    /// The MIDI input it listens to: none for every input, `Some("")` for none.
+    Input(Option<String>),
+    /// The computer keyboard plays (one toggle for every instrument; see `computer_keys`).
+    Keys,
+}
+
+/// The piano roll instruments `tracks` names (in id order).
+pub fn rolls_in(tracks: &settings::Tracks) -> Vec<TrackId> {
+    let mut rolls: Vec<TrackId> = tracks.iter().filter(|(_, s)| s.roll).filter_map(|(id, _)| id.parse().ok().map(TrackId)).collect();
+    rolls.sort();
+    rolls
+}
+
+/// A default view: (scroll, row height) for a lane `h` tall showing the octave from `root`'s
+/// pitch class in octave 2, three rows to spare above and below.
+pub fn default_view(root: u8, h: f32) -> (f32, f32) {
+    let low = (36 + root % 12).saturating_sub(3);
+    view_on(low, low + DEFAULT_ROWS - 1, h)
+}
+
+/// The view showing pitches `lo..=hi` in a lane `h` tall.
+pub fn view_on(lo: u8, hi: u8, h: f32) -> (f32, f32) {
+    let (lo, hi) = (lo.max(PITCH_MIN), hi.min(PITCH_MAX).max(lo));
+    let rows = f32::from(hi - lo + 1);
+    let row_h = (h / rows).clamp(ROW_MIN, ROW_MAX);
+    (f32::from(PITCH_MAX - hi) * row_h, row_h)
+}
+
+/// The lowest and highest pitch a view shows in a lane `h` tall.
+#[cfg(test)]
+pub fn shown(view: (f32, f32), h: f32) -> (i32, i32) {
+    let top = i32::from(PITCH_MAX) - (view.0 / view.1).floor() as i32;
+    let bottom = i32::from(PITCH_MAX) - ((view.0 + h - 1.0) / view.1).floor() as i32;
+    (bottom, top)
+}
+
+fn max_scroll(row_h: f32, h: f32) -> f32 {
+    (crate::model::notes::rows() * row_h - h).max(0.0)
+}
+
+impl Tangents {
+    /// The piano roll instruments' kind, from the tangents file into the studio (after an undo
+    /// or redo, an add or a project opening).
+    pub(super) fn sync_rolls(&mut self) {
+        let rolls = rolls_in(&self.projects.meta.tracks);
+        if rolls != self.studio.rolls {
+            self.studio.rolls = rolls;
+            self.studio.refresh_active();
+        }
+        let live: Vec<u64> = self.studio.roll_tracks().iter().map(|i| i.track.0).collect();
+        self.rolls_ui.caches.retain(|t, _| live.contains(t));
+        for t in live {
+            self.rolls_ui.caches.entry(t).or_default();
+        }
+    }
+
+    /// Adds a piano roll instrument (an undo step) and edits it.
+    pub(super) fn add_roll_track(&mut self) {
+        self.view.popup = None;
+        let key = self.studio.gesture("keys-add");
+        let r = self.studio.add_roll_track(&key, None).and_then(|t| {
+            let mut tracks = self.projects.meta.tracks.clone();
+            let mut s = settings::of(&tracks, t.0);
+            s.roll = true;
+            settings::put(&mut tracks, t.0, s);
+            self.projects.set_tracks(tracks);
+            let mark = self.new_mark();
+            self.mark_settings(&key, mark)?;
+            Ok(t)
+        });
+        self.studio.end_gesture();
+        match r {
+            Ok(t) => {
+                self.sync_rolls();
+                self.studio.monitor_all();
+                self.player.update_session(self.studio.engine.session_arc());
+                self.edit_roll(t);
+            }
+            Err(e) => self.report(Err(e)),
+        }
+    }
+
+    /// Makes piano roll instrument `t` the edited one: its notes take the keys, the panel shows it.
+    pub(super) fn edit_roll(&mut self, t: TrackId) {
+        if self.studio.synth != t {
+            self.view.selection.clear();
+        }
+        self.studio.focus_roll(t);
+        self.notes = self.studio.notes();
+        self.ghosts = Vec::new();
+        self.view.focus = Focus::Roll;
+        self.set_tab(crate::model::mix::Channel::Roll(t.0));
+    }
+
+    pub(super) fn roll_msg(&mut self, t: u64, m: RollMsg) {
+        let track = TrackId(t);
+        if !self.studio.is_roll_track(track) {
+            return;
+        }
+        match m {
+            RollMsg::Lane(input) => self.roll_lane_input(track, input),
+            RollMsg::Fold => {
+                if let Some(i) = self.rolls_ui.folded.iter().position(|x| *x == t) {
+                    self.rolls_ui.folded.remove(i);
+                } else {
+                    self.rolls_ui.folded.push(t);
+                }
+            }
+            RollMsg::Mute => {
+                let on = !self.studio.muted(track);
+                let r = self.studio.action("mute", |s, k| s.set_mute(k, track, on));
+                self.report(r);
+            }
+            RollMsg::Remove => {
+                let name = self.studio.engine.session().track(track).map(|x| x.name.clone()).unwrap_or_default();
+                let r = self.studio.action("keys-remove", |s, k| s.remove_roll_track(k, track));
+                match r {
+                    Ok(()) => self.status = Some((format!("{name} removed  ·  ⌘z brings it back"), std::time::Instant::now())),
+                    Err(e) => self.report(Err(e)),
+                }
+                if self.view.focus == Focus::Roll && !self.studio.is_roll_track(self.studio.synth) {
+                    self.view.focus = Focus::Notes;
+                }
+            }
+            RollMsg::Keys => {
+                self.edit_roll(TrackId(t));
+                self.toggle_computer_keys();
+            }
+            RollMsg::Input(which) => {
+                self.view.popup = None;
+                let mut tracks = self.projects.meta.tracks.clone();
+                let mut s = settings::of(&tracks, t);
+                s.midi_in = which;
+                settings::put(&mut tracks, t, s);
+                self.projects.set_tracks(tracks);
+                self.route_live_input();
+            }
+        }
+    }
+
+    /// A canvas instrument's hand-drawn notes (from the piano roll view, no longer shown) move to
+    /// a new piano roll instrument: a copy of the track (its instrument, its plugin states, its
+    /// mixer and settings) holding only those notes, named "keys …"; the canvas instrument keeps
+    /// its shapes. One undo step.
+    pub(super) fn move_hand_notes(&mut self, src: TrackId) {
+        let Some(inst) = self.studio.instruments().into_iter().find(|i| i.track == src) else { return };
+        if self.studio.notes_of(inst.clip).is_empty() {
+            return;
+        }
+        if let Err(e) = self.studio.room_for_a_track() {
+            self.report(Err(format!("no room for a piano roll instrument: {e}")));
+            return;
+        }
+        let inserts = self.studio.engine.session().track(src).map_or(0, |x| x.mixer.inserts.len());
+        let mut slots = vec![(src, soundcraft_mix::INSTRUMENT_SLOT)];
+        slots.extend((0..inserts).map(|s| (src, s)));
+        let states = self.player.capture_states_of(&slots);
+        let key = self.studio.gesture("move-notes");
+        let r = self.studio.duplicate_track(&key, src, states).and_then(|copy| {
+            let clip = self.studio.engine.session().track(copy).and_then(|t| t.clips().first().map(|c| c.id)).ok_or("the copy has no clip")?;
+            self.studio.keep_only_hand_notes(&key, clip)?;
+            self.studio.clear_hand_notes(&key, inst.clip)?;
+            let names: Vec<String> = self.studio.engine.session().tracks.iter().map(|t| t.name.clone()).collect();
+            let name = std::iter::once(crate::roll_tracks::ROLL_TRACK.to_string())
+                .chain((2..).map(|k| format!("{} {k}", crate::roll_tracks::ROLL_TRACK)))
+                .find(|n| !names.contains(n))
+                .unwrap_or_default();
+            self.studio.rename_track(&key, copy, &name)?;
+            let mut tracks = self.projects.meta.tracks.clone();
+            let mut s = settings::of(&tracks, src.0);
+            // What belongs to the shapes stays with them.
+            (s.detail, s.pattern, s.code, s.chord_role) = (None, None, None, None);
+            s.roll = true;
+            settings::put(&mut tracks, copy.0, s);
+            self.projects.set_tracks(tracks);
+            if let Some(hex) = self.projects.meta.colors.get(&src.0.to_string()).cloned() {
+                self.projects.set_color(copy.0, Some(hex));
+            }
+            let mark = self.new_mark();
+            self.mark_settings(&key, mark)?;
+            Ok(copy)
+        });
+        self.studio.end_gesture();
+        match r {
+            Ok(copy) => {
+                self.sync_rolls();
+                self.studio.monitor_all();
+                self.player.update_session(self.studio.engine.session_arc());
+                self.edit_roll(copy);
+            }
+            Err(e) => self.report(Err(e)),
+        }
+    }
+
+    /// The inspector's line for a canvas instrument holding hand-drawn notes (none otherwise).
+    pub(super) fn hand_notes_line(&self) -> Option<Element<'_, Message>> {
+        let inst = self.studio.instruments().into_iter().find(|i| i.track == self.studio.synth)?;
+        let n = self.studio.notes_of(inst.clip).len();
+        (n > 0).then(|| {
+            let words = if n == 1 { "1 drawn note".to_string() } else { format!("{n} drawn notes") };
+            row![
+                text(words).size(theme::CAPTION).color(theme::TEXT_FAINT),
+                button(text("move notes to a piano roll track").size(theme::CAPTION))
+                    .padding([2, 8])
+                    .style(theme::pill)
+                    .on_press(Message::MoveHandNotes(inst.track.0)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
+        })
+    }
+
+    /// Cmd d in a lane: a copy of the selected notes a bar later (as far as fits, else a grid
+    /// step), velocities kept, selected. One undo step.
+    pub(super) fn duplicate_notes(&mut self) {
+        let sel = crate::model::notes::resolve(&self.view.selection, &self.notes);
+        if sel.is_empty() {
+            return;
+        }
+        let total = self.studio.total_ticks();
+        let bar = self.studio.ticks_per_bar();
+        let end = sel.iter().map(NoteKey::end).max().unwrap_or(0);
+        let start = sel.iter().map(|n| n.start).min().unwrap_or(0);
+        let d = if end + bar <= total { bar } else { (end - start).max(1) };
+        if end + d > total {
+            return;
+        }
+        let vel = self.studio.hand_notes_of(self.studio.synth_clip);
+        let copies: Vec<(NoteKey, u8)> = sel
+            .iter()
+            .map(|n| {
+                let v = vel.iter().find(|x| x.0 == *n).map_or(crate::studio::VELOCITY, |x| x.1);
+                (NoteKey { start: n.start + d, ..*n }, v)
+            })
+            .collect();
+        let r = self.studio.action("duplicate", |s, k| s.add_notes_with(k, &copies));
+        if r.is_ok() {
+            self.view.selection = copies.iter().map(|c| c.0).collect();
+        }
+        self.report(r);
+    }
+
+    /// The track live MIDI from the devices plays on, and the device it takes (None: every
+    /// one; Some(None): none). The rule: the instrument being edited plays, the way an audio
+    /// track hears its input only while its helper is open: the piano roll instrument being
+    /// edited, else the canvas instrument in front. A piano roll instrument takes the input its
+    /// header chooses; a canvas instrument every device.
+    pub(super) fn live_track(&self) -> (Option<TrackId>, Option<String>) {
+        let t = self.studio.synth;
+        if self.studio.engine.session().track(t).is_none() {
+            return (None, None);
+        }
+        if !self.studio.is_roll_track(t) {
+            return (Some(t), None);
+        }
+        match self.projects.meta.tracks.get(&t.0.to_string()).and_then(|s| s.midi_in.as_deref()) {
+            None => (Some(t), None),
+            Some("") => (None, None),
+            Some(d) => (Some(t), Some(d.to_string())),
+        }
+    }
+
+    /// Live MIDI input goes where [`Self::live_track`] says. A track that no longer hears a
+    /// device lets go of the notes it held (the engine does, at once).
+    pub(super) fn route_live_input(&mut self) {
+        let want = self.live_track();
+        if self.rolls_ui.routed.as_ref() == Some(&want) {
+            return;
+        }
+        self.studio.live_targets().set_devices(want.0, want.1.as_deref());
+        self.rolls_ui.routed = Some(want);
+    }
+
+    /// Lane `t`'s view: its own, or the key's default octave.
+    pub(super) fn roll_view_of(&self, t: TrackId) -> (f32, f32) {
+        let h = self.lane_height(t);
+        self.settings_of(t).roll_view.unwrap_or_else(|| default_view(self.effective(t).root, h))
+    }
+
+    pub(super) fn lane_height(&self, t: TrackId) -> f32 {
+        self.rolls_ui.sizes.get(&t.0).map_or(LANE_H, |s| s.height).max(1.0)
+    }
+
+    pub(super) fn set_roll_view(&mut self, t: TrackId, v: (f32, f32)) {
+        let h = self.lane_height(t);
+        let row_h = v.1.clamp(ROW_MIN, ROW_MAX);
+        let v = (v.0.clamp(0.0, max_scroll(row_h, h)), row_h);
+        let mut tracks = self.projects.meta.tracks.clone();
+        let mut s = settings::of(&tracks, t.0);
+        if s.roll_view == Some(v) {
+            return;
+        }
+        s.roll_view = Some(v);
+        settings::put(&mut tracks, t.0, s);
+        self.projects.set_tracks(tracks);
+    }
+
+    /// Runs `f` with lane `t` standing in for the piano roll editor (see the module text).
+    fn in_lane<T>(&mut self, t: TrackId, f: impl FnOnce(&mut Tangents) -> T) -> T {
+        let v = self.roll_view_of(t);
+        let size = self.rolls_ui.sizes.get(&t.0).copied().unwrap_or(Size::new(self.view.roll_size.width, LANE_H));
+        let saved = (self.view.scroll_y, self.view.row_h, self.view.roll_size, self.view.roll_top);
+        (self.view.scroll_y, self.view.row_h, self.view.roll_size, self.view.roll_top) = (v.0, v.1, size, 0.0);
+        let out = f(self);
+        let now = (self.view.scroll_y, self.view.row_h);
+        (self.view.scroll_y, self.view.row_h, self.view.roll_size, self.view.roll_top) = saved;
+        if now != v {
+            self.set_roll_view(t, now);
+        }
+        out
+    }
+
+    fn roll_lane_input(&mut self, t: TrackId, input: RollInput) {
+        match input {
+            RollInput::Resized(size) => {
+                self.rolls_ui.sizes.insert(t.0, size);
+            }
+            RollInput::Control(c) => self.lane_control(t, c),
+            RollInput::Wheel { at, dx, dy, zoom } => {
+                if zoom || dx.abs() > dy.abs() {
+                    // Across: as every lane (the shared zoom and scroll).
+                    self.wheel(at, dx, dy, zoom);
+                } else {
+                    let v = self.roll_view_of(t);
+                    self.set_roll_view(t, (v.0 + dy, v.1));
+                }
+            }
+            RollInput::RowsWheel { at, dy } => {
+                let v = self.roll_view_of(t);
+                let factor = (1.0 - dy * 0.004).clamp(0.5, 2.0);
+                self.zoom_rows(t, v, v.1 * factor, at.y);
+            }
+            RollInput::AddBar | RollInput::RemoveBar => {}
+            RollInput::Press { .. } | RollInput::VelocityPress { .. } => {
+                self.edit_roll(t);
+                self.in_lane(t, |a| a.roll_input(input));
+                self.view.focus = Focus::Roll;
+            }
+            RollInput::Drag { .. } | RollInput::Release { .. } => {
+                if self.studio.synth == t {
+                    self.in_lane(t, |a| a.roll_input(input));
+                }
+            }
+        }
+    }
+
+    /// Rows `row_h` tall, the row under `y` staying where it is.
+    fn zoom_rows(&mut self, t: TrackId, v: (f32, f32), row_h: f32, y: f32) {
+        let row_h = row_h.clamp(ROW_MIN, ROW_MAX);
+        let rows = (y + v.0) / v.1;
+        self.set_roll_view(t, (rows * row_h - y, row_h));
+    }
+
+    fn lane_control(&mut self, t: TrackId, c: LaneControl) {
+        let v = self.roll_view_of(t);
+        let h = self.lane_height(t);
+        match c {
+            LaneControl::ZoomIn => self.zoom_rows(t, v, v.1 * 1.25, h / 2.0),
+            LaneControl::ZoomOut => self.zoom_rows(t, v, v.1 / 1.25, h / 2.0),
+            LaneControl::OctaveUp => self.set_roll_view(t, (v.0 - 12.0 * v.1, v.1)),
+            LaneControl::OctaveDown => self.set_roll_view(t, (v.0 + 12.0 * v.1, v.1)),
+            LaneControl::Fit => {
+                let clip = self.studio.roll_tracks().into_iter().find(|i| i.track == t).map(|i| i.clip);
+                let notes = clip.map(|c| self.studio.notes_of(c)).unwrap_or_default();
+                let lo = notes.iter().map(|n| n.pitch).min();
+                let hi = notes.iter().map(|n| n.pitch).max();
+                let fit = match (lo, hi) {
+                    (Some(lo), Some(hi)) => view_on(lo.saturating_sub(2), hi.saturating_add(2), h),
+                    _ => default_view(self.effective(t).root, h),
+                };
+                self.set_roll_view(t, fit);
+            }
+        }
+    }
+
+    /// Piano roll instrument `t`'s colour.
+    pub(super) fn roll_color(&self, t: TrackId) -> iced::Color {
+        let n = self.studio.instruments().len() + self.studio.roll_tracks().iter().rev().position(|i| i.track == t).unwrap_or(0);
+        self.picked_color(t).unwrap_or_else(|| theme::instrument(n))
+    }
+
+    /// The piano roll instruments' headers and lanes, top to bottom, and their natural height.
+    pub(super) fn roll_rows(&self, unit: f32) -> (Vec<Element<'_, Message>>, f32) {
+        let mut out = Vec::new();
+        let mut natural = 0.0;
+        for inst in self.studio.roll_tracks() {
+            let t = inst.track;
+            let folded = self.rolls_ui.folded.contains(&t.0);
+            natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { LANE_H };
+            out.push(self.headed(self.roll_header(t, folded), unit));
+            if !folded {
+                out.push(self.roll_lane(t, inst.clip));
+            }
+        }
+        (out, natural)
+    }
+
+    fn roll_header(&self, t: TrackId, folded: bool) -> Element<'_, Message> {
+        let id = t.0;
+        let msg = move |m: RollMsg| Message::OnRoll(id, m);
+        let name = self.studio.engine.session().track(t).map_or_else(|| "keys".into(), |x| x.name.to_lowercase());
+        let chevron = button(
+            row![
+                icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::TEXT_DIM),
+                theme::dot(self.roll_color(t), 6.0),
+                text(name).size(theme::TEXT_MD).font(theme::WORDMARK).wrapping(text::Wrapping::None)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([4.0, theme::CHEVRON_PAD_X])
+        .style(theme::trigger(false))
+        .on_press(msg(RollMsg::Fold));
+        let muted = self.studio.muted(t);
+        let mut r = row![chevron].spacing(8).align_y(Alignment::Center);
+        r = r.push(space().width(Length::Fill));
+        let keys = self.rolls_ui.keys.on;
+        if keys && self.studio.synth == t {
+            r = r.push(text(self.keys_hint()).size(theme::CAPTION).color(theme::TEXT_DIM).wrapping(text::Wrapping::None));
+        }
+        r = r.push(crate::ui::audio_header::tip(
+            menu::icon_button(Icon::Typing, 14.0, Some(msg(RollMsg::Keys)), keys),
+            "computer keyboard: a–l white keys, w e t y u o p black keys, z x octave, c v velocity",
+        ));
+        r = r.push(self.input_chooser(t));
+        r = r.push(crate::ui::audio_header::tip(
+            menu::icon_button(if muted { Icon::SpeakerOff } else { Icon::Speaker }, 14.0, Some(msg(RollMsg::Mute)), muted),
+            "mute",
+        ));
+        r = r.push(crate::ui::audio_header::tip(
+            menu::icon_button(Icon::Trash, 13.0, Some(msg(RollMsg::Remove)), false),
+            "remove this piano roll instrument (undo brings it back)",
+        ));
+        let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
+        column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(crate::model::drums::HEADER_H - 1.0).align_y(Alignment::Center)].into()
+    }
+
+    /// The header's MIDI input chooser: "all inputs", each port, "none".
+    fn input_chooser(&self, t: TrackId) -> Element<'_, Message> {
+        let id = t.0;
+        let chosen = self.settings_of(t).midi_in;
+        let words = match chosen.as_deref() {
+            None => "all inputs".to_string(),
+            Some("") => "no input".to_string(),
+            Some(p) => p.to_lowercase(),
+        };
+        let open = self.view.popup == Some(crate::state::Popup::RollInput(id));
+        let trigger = button(crate::ui::controls::with_caret(text(words).size(theme::CAPTION).wrapping(text::Wrapping::None), open))
+            .padding([2, 8])
+            .style(theme::trigger(open))
+            .on_press(Message::Toggle(crate::state::Popup::RollInput(id)));
+        let list = open.then(|| {
+            let mut col = iced::widget::Column::new().spacing(1).width(Length::Fixed(220.0));
+            let mut entries: Vec<(String, Option<String>)> = vec![("all inputs".into(), None)];
+            let devices = self.audition.devices();
+            for p in &devices {
+                entries.push((p.to_lowercase(), Some(p.clone())));
+            }
+            // The device chosen stays listed while it is unplugged or switched off.
+            if let Some(c) = chosen.as_ref().filter(|c| !c.is_empty() && !devices.contains(c)) {
+                entries.push((format!("{} · not connected", c.to_lowercase()), Some(c.clone())));
+            }
+            entries.push(("none".into(), Some(String::new())));
+            for (label, v) in entries {
+                let on = v == chosen;
+                col = col.push(
+                    button(text(label).size(theme::TEXT_SM))
+                        .padding([5, 10])
+                        .width(Length::Fill)
+                        .style(theme::menu_item(on))
+                        .on_press(Message::OnRoll(id, RollMsg::Input(v))),
+                );
+            }
+            menu::panel(container(col))
+        });
+        crate::ui::popover::anchored(trigger, list, crate::ui::popover::Align::End, Message::Dismiss).into()
+    }
+
+    fn roll_lane(&self, t: TrackId, clip: soundcraft_engine::model::ClipId) -> Element<'_, Message> {
+        let id = t.0;
+        let e = self.effective(t);
+        let v = self.roll_view_of(t);
+        let editing = self.studio.synth == t;
+        let notes: Vec<NoteKey> = if editing { self.notes.clone() } else { self.studio.notes_of(clip) };
+        let velocities: Vec<(NoteKey, u8)> = self.studio.hand_notes_of(clip).into_iter().filter(|n| n.1 != crate::studio::VELOCITY).collect();
+        let lit = self.lit_in(t, &notes);
+        let program = Lane {
+            notes,
+            velocities,
+            lit,
+            selection: if editing { self.view.selection.clone() } else { Vec::new() },
+            color: self.roll_color(t),
+            view: crate::model::notes::RollView { vp: self.view.vp, scroll_y: v.0, row_h: v.1, top: 0.0 },
+            time: self.time_of(t),
+            bars: self.studio.bars(),
+            scale: scales::pitch_classes(e.root, &e.mode),
+            root: e.root,
+            head: self.head(),
+            tool: self.view.tool,
+            marquee: if editing { self.drag.as_ref().and_then(super::roll::Drag::marquee) } else { None },
+            sounding: if editing { self.held_key } else { None },
+            muted: self.studio.muted(t),
+            focused: editing && self.view.focus == Focus::Roll,
+            caches: self.rolls_ui.caches(id),
+        };
+        let w = self.view.block(self.studio.total_ticks()).width();
+        let e: Element<'_, RollInput> = canvas(program).width(w).height(LANE_H).into();
+        e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m)))
+    }
+}
+
+/// A lane's canvas: the piano roll in its lane form, over lists made for the frame.
+struct Lane<'a> {
+    notes: Vec<NoteKey>,
+    velocities: Vec<(NoteKey, u8)>,
+    lit: Vec<(NoteKey, f32)>,
+    selection: Vec<NoteKey>,
+    color: iced::Color,
+    view: crate::model::notes::RollView,
+    time: crate::ui::timeline::Time,
+    bars: i64,
+    scale: [bool; 12],
+    root: u8,
+    head: crate::ui::timeline::Head,
+    tool: crate::state::Tool,
+    marquee: Option<iced::Rectangle>,
+    sounding: Option<u8>,
+    muted: bool,
+    focused: bool,
+    caches: &'a Caches,
+}
+
+impl Lane<'_> {
+    fn roll(&self) -> PianoRoll<'_> {
+        PianoRoll {
+            notes: &self.notes,
+            ghosts: &[],
+            generated: Vec::new(),
+            color: self.color,
+            selection: &self.selection,
+            view: self.view,
+            time: self.time,
+            bars: self.bars,
+            scale: self.scale,
+            root: self.root,
+            head: self.head,
+            tool: self.tool,
+            marquee: self.marquee,
+            sounding: self.sounding,
+            muted: self.muted,
+            focused: self.focused,
+            caches: self.caches,
+            lit: self.lit.clone(),
+            lane: true,
+            velocities: &self.velocities,
+        }
+    }
+}
+
+impl canvas::Program<RollInput> for Lane<'_> {
+    type State = crate::ui::piano_roll::Pointer;
+
+    fn update(
+        &self,
+        state: &mut Self::State,
+        event: &canvas::Event,
+        bounds: iced::Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<canvas::Action<RollInput>> {
+        self.roll().update(state, event, bounds, cursor)
+    }
+
+    fn draw(
+        &self,
+        state: &Self::State,
+        renderer: &iced::Renderer,
+        theme: &iced::Theme,
+        bounds: iced::Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        self.roll().draw(state, renderer, theme, bounds, cursor)
+    }
+
+    fn mouse_interaction(&self, state: &Self::State, bounds: iced::Rectangle, cursor: iced::mouse::Cursor) -> iced::mouse::Interaction {
+        self.roll().mouse_interaction(state, bounds, cursor)
+    }
+}
+
+#[cfg(test)]
+mod tests;

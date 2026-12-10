@@ -99,7 +99,8 @@ fn on_wire<'a>(h: f32, mark: Element<'a, Message>) -> Element<'a, Message> {
 /// The icon of a channel's kind, in its tab pill.
 fn kind_icon(ch: Channel) -> Icon {
     match ch {
-        Channel::Inst(_) => Icon::Keys,
+        Channel::Inst(_) => Icon::Canvas,
+        Channel::Roll(_) => Icon::Keys,
         Channel::Drums | Channel::DrumTrack(_) => Icon::Pads,
         Channel::Audio(_) => Icon::Wave,
         Channel::Main | Channel::Aux(_) => Icon::Speaker,
@@ -177,7 +178,11 @@ impl Tangents {
 
     /// The mixer's strips: the instruments', the audio and drum tracks', the main output.
     pub(super) fn strip_count(&self) -> usize {
-        self.studio.instruments().len() + self.studio.audio_channels().len() + self.studio.drum_channels().len() + 1
+        self.studio.instruments().len()
+            + self.studio.audio_channels().len()
+            + self.studio.roll_channels().len()
+            + self.studio.drum_channels().len()
+            + 1
     }
 
     /// Widens or narrows the panel to its strips and the window (see [`pane_width`]). The room
@@ -202,6 +207,7 @@ impl Tangents {
             Channel::Inst(i) => self.inst_color(i),
             Channel::Drums | Channel::DrumTrack(_) => self.studio.channel_track(ch).map_or(theme::DRUM, |t| self.drum_color(t)),
             Channel::Audio(t) => self.audio_color(soundcraft_engine::model::TrackId(t)),
+            Channel::Roll(t) => self.roll_color(soundcraft_engine::model::TrackId(t)),
             Channel::Main => self.main_color(),
             Channel::Aux(_) => theme::MAIN,
         }
@@ -221,6 +227,9 @@ impl Tangents {
             Channel::Audio(t) => {
                 self.studio.engine.session().track(soundcraft_engine::model::TrackId(t)).map_or_else(|| "audio".into(), |t| t.name.to_lowercase())
             }
+            Channel::Roll(t) => {
+                self.studio.engine.session().track(soundcraft_engine::model::TrackId(t)).map_or_else(|| "keys".into(), |t| t.name.clone())
+            }
             Channel::Main => "main".into(),
             Channel::Aux(n) => crate::mixer::AUX.get(n).copied().unwrap_or("aux").into(),
         }
@@ -230,6 +239,7 @@ impl Tangents {
         let n = self.studio.instruments().len();
         let quiet = self.quiet();
         let mut drums = self.studio.audio_channels();
+        drums.extend(self.studio.roll_channels());
         drums.extend(self.studio.drum_channels());
         // The panel widens with the strips; they narrow only when the window leaves it no room.
         let w = strip_width(n + drums.len() + 1, self.view.pane_w);
@@ -495,7 +505,7 @@ impl Tangents {
             ));
         }
         let (popup, part) = match ch {
-            Channel::Inst(_) => (Popup::SynthInstrument, Part::Synth),
+            Channel::Inst(_) | Channel::Roll(_) => (Popup::SynthInstrument, Part::Synth),
             Channel::Drums | Channel::DrumTrack(_) => (Popup::PanelDrumInstrument, Part::Drums),
             // An audio track: no instrument; what it is (loop or one-shot) under its name.
             Channel::Audio(t) => {
@@ -550,11 +560,15 @@ impl Tangents {
 
     fn inspector(&self) -> Element<'_, Message> {
         match self.tab() {
-            Channel::Inst(_) => {
+            Channel::Inst(_) | Channel::Roll(_) => {
                 let id = self.studio.instrument(self.studio.synth);
-                match id.as_deref().filter(|id| *id == SYNTH).and_then(soundcraft_dsp::plugin_info) {
+                let body = match id.as_deref().filter(|id| *id == SYNTH).and_then(soundcraft_dsp::plugin_info) {
                     Some(info) => self.synth_faders(info),
                     None => self.hosted_note(Part::Synth),
+                };
+                match self.hand_notes_line() {
+                    Some(line) => column![line, body].spacing(8).into(),
+                    None => body,
                 }
             }
             Channel::Drums | Channel::DrumTrack(_) => match self.studio.instrument(self.studio.drums).as_deref() {

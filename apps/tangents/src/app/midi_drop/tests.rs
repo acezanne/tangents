@@ -351,3 +351,31 @@ fn drops_take_midi_by_name_or_header_one_file_at_a_time() {
     }
     assert!(!is_midi_path(&dir.join("kit.zip")) && !is_midi_path(&dir.join("riff.wav")) && is_midi_path(&dir.join("song.MIDI")));
 }
+
+/// A melodic channel may go to a new piano roll instrument as plain notes (no shapes).
+#[test]
+fn a_channel_goes_to_a_new_piano_roll_instrument_as_its_notes() {
+    let mut a = app();
+    touch(&mut a);
+    let bytes = riddim();
+    let f = midi_file::read(&bytes).unwrap();
+    let _dir = drop_file(&mut a, "riddim.mid", &bytes);
+    let _ = a.update(Message::MidiFile(MidiDropMsg::Target(0, Target::NewRoll)));
+    let _ = a.update(Message::MidiFile(MidiDropMsg::Target(1, Target::Skip)));
+    let _ = a.update(Message::MidiFile(MidiDropMsg::Target(2, Target::Skip)));
+    let _ = a.view();
+    let shapes = a.canvas.shapes.len();
+    let _ = a.update(Message::MidiFile(MidiDropMsg::Import));
+    assert!(a.midi_drop.dialog.is_none(), "{:?}", a.status);
+    let rolls = a.studio.roll_tracks();
+    assert_eq!(rolls.len(), 1, "a piano roll instrument");
+    let mut got: Vec<_> = a.studio.hand_notes_of(rolls[0].clip).into_iter().map(|(k, v)| (k.start, k.pitch, k.length, v)).collect();
+    got.sort_unstable();
+    let mut want: Vec<_> = file_notes(&f, 0).into_iter().filter(|n| n.0 < a.studio.total_ticks()).collect();
+    want.sort_unstable();
+    assert_eq!(got.len(), want.len());
+    assert_eq!(a.canvas.shapes.len(), shapes, "no shapes");
+    assert!(a.settings_of(rolls[0].track).roll);
+    let _ = a.update(Message::Undo);
+    assert!(a.studio.roll_tracks().is_empty());
+}

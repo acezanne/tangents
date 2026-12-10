@@ -42,6 +42,7 @@ impl Studio {
             Channel::Drums => Some(self.base_drums),
             Channel::DrumTrack(t) => Some(TrackId(t)).filter(|t| self.is_drum_track(*t)),
             Channel::Audio(t) => Some(TrackId(t)).filter(|t| self.is_audio_track(*t)),
+            Channel::Roll(t) => Some(TrackId(t)).filter(|t| self.is_roll_track(*t)),
             Channel::Main => self.main_track(),
             Channel::Aux(n) => self.aux_track(n),
         }
@@ -164,7 +165,14 @@ impl Studio {
 
     /// Whether a track other than the instruments (a drum or an audio track) is soloed.
     pub fn solo_outside_instruments(&self) -> bool {
-        self.drum_tracks().iter().any(|d| self.soloed(d.track)) || self.audio_tracks().iter().any(|a| self.soloed(a.track))
+        self.drum_tracks().iter().any(|d| self.soloed(d.track))
+            || self.audio_tracks().iter().any(|a| self.soloed(a.track))
+            || self.roll_tracks().iter().any(|r| self.soloed(r.track))
+    }
+
+    /// The piano roll instruments' channels, top to bottom (the newest first).
+    pub fn roll_channels(&self) -> Vec<Channel> {
+        self.roll_tracks().iter().map(|r| Channel::Roll(r.track.0)).collect()
     }
 
     /// The audio tracks' channels, top to bottom (the newest first).
@@ -198,7 +206,12 @@ impl Studio {
     /// The effects of `ch`'s track, in chain order.
     pub fn effects(&self, ch: Channel) -> Vec<Fx> {
         let Some(t) = self.channel_track(ch).and_then(|t| self.engine.session().track(t)) else { return Vec::new() };
-        t.mixer.inserts.iter().enumerate().filter_map(|(slot, i)| i.as_ref().map(|i| Fx { slot, plugin: i.plugin.clone(), bypass: i.bypass })).collect()
+        t.mixer
+            .inserts
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, i)| i.as_ref().map(|i| Fx { slot, plugin: i.plugin.clone(), bypass: i.bypass }))
+            .collect()
     }
 
     /// The insert in `slot` of `ch`'s track.
@@ -344,8 +357,8 @@ pub fn is_tg(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{AUX, builtin_effects};
-    use crate::model::mix::DB_OFF;
     use crate::model::mix::Channel;
+    use crate::model::mix::DB_OFF;
     use crate::studio::Studio;
 
     #[test]

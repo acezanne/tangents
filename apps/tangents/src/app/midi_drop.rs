@@ -70,7 +70,11 @@ const W: f32 = 860.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Skip,
+    /// A new track: a drum track for the drums, a canvas shape instrument (shapes) otherwise.
     New,
+    /// A new piano roll instrument: the notes as they are, no shapes.
+    NewRoll,
+    /// An existing track (a piano roll instrument takes plain notes).
     Track(TrackId),
 }
 
@@ -231,7 +235,20 @@ pub fn apply(s: &mut Studio, key: &str, plan: &Plan, kit: &str, now: &CanvasNow)
                 let inst = s.instruments().get(i).copied().ok_or("the new track is missing")?;
                 (inst.track, inst.clip)
             }
+            (Target::NewRoll, _) => {
+                let t = s.add_roll_track(key, None)?;
+                let name = track_name(s, p.name.as_deref().unwrap_or("midi"), Some(t));
+                s.rename_track(key, t, &name)?;
+                s.rolls.push(t);
+                let mut own = settings::of(&out.tracks, t.0);
+                own.roll = true;
+                settings::put(&mut out.tracks, t.0, own);
+                (t, s.roll_tracks().into_iter().find(|i| i.track == t).ok_or("the new track has no clip")?.clip)
+            }
             (Target::Track(t), true) => (t, s.drum_tracks().into_iter().find(|d| d.track == t).ok_or("that drum track is gone")?.clip),
+            (Target::Track(t), false) if s.is_roll_track(t) => {
+                (t, s.roll_tracks().into_iter().find(|i| i.track == t).ok_or("that track is gone")?.clip)
+            }
             (Target::Track(t), false) => {
                 let clip = s.instruments().into_iter().find(|i| i.track == t).ok_or("that track is gone")?.clip;
                 if let Some(name) = &p.name {
@@ -255,6 +272,18 @@ pub fn apply(s: &mut Studio, key: &str, plan: &Plan, kit: &str, now: &CanvasNow)
             s.add_hand_notes(key, clip, &hits)?;
             if !hits.is_empty() {
                 out.said.push(format!("{} hits → {name}", hits.len()));
+            }
+            continue;
+        }
+        if s.is_roll_track(track) {
+            // A piano roll instrument: the notes as they are.
+            if p.replace && matches!(p.target, Target::Track(_)) {
+                s.clear_hand_notes(key, clip)?;
+            }
+            let notes: Vec<(NoteKey, u8)> = p.notes.iter().map(|n| (n.key(), n.velocity)).collect();
+            s.add_hand_notes(key, clip, &notes)?;
+            if !notes.is_empty() {
+                out.said.push(format!("{} notes → {name}", notes.len()));
             }
             continue;
         }
@@ -479,7 +508,7 @@ impl Tangents {
             .map(|(c, r)| Part {
                 target: r.target,
                 replace: r.replace,
-                name: (r.target == Target::New && !c.is_drums()).then(|| c.name.clone()),
+                name: (matches!(r.target, Target::New | Target::NewRoll) && !c.is_drums()).then(|| c.name.clone()),
                 drums: c.is_drums(),
                 notes: midi_file::place(&c.notes, file_bars * tpb, len, fit, tpb),
             })
@@ -586,7 +615,7 @@ impl Tangents {
         self.stop_preview();
         let Some(d) = self.midi_drop.dialog.as_ref() else { return };
         let plan = self.dialog_plan(d);
-        let new = plan.parts.iter().filter(|p| p.target == Target::New).count();
+        let new = plan.parts.iter().filter(|p| matches!(p.target, Target::New | Target::NewRoll)).count();
         if self.studio.track_count() + new > crate::studio::MAX_TRACKS {
             let room = crate::studio::MAX_TRACKS.saturating_sub(self.studio.track_count());
             return self.report(Err(format!("room for {room} more tracks: send fewer channels to new tracks")));
@@ -739,8 +768,11 @@ impl Tangents {
 
         // The tracks it may go to.
         let s = &self.studio;
-        let tracks: Vec<TrackId> =
-            if c.is_drums() { s.drum_tracks().iter().map(|d| d.track).collect() } else { s.instruments().iter().map(|i| i.track).collect() };
+        let tracks: Vec<TrackId> = if c.is_drums() {
+            s.drum_tracks().iter().map(|d| d.track).collect()
+        } else {
+            s.instruments().iter().chain(s.roll_tracks().iter()).map(|i| i.track).collect()
+        };
         let name_of = |t: TrackId| s.engine.session().track(t).map_or_else(|| "?".into(), |x| x.name.to_lowercase());
         let label = match r.target {
             Target::Skip => "skip".to_string(),
@@ -748,9 +780,10 @@ impl Tangents {
                 if c.is_drums() {
                     "new drum track".into()
                 } else {
-                    "new track".into()
+                    "new shape track".into()
                 }
             }
+            Target::NewRoll => "new piano roll track".into(),
             Target::Track(t) => name_of(t),
         };
         let open = d.menu == Some(i);
@@ -763,13 +796,16 @@ impl Tangents {
             let mut items: Vec<menu::Item> =
                 tracks.iter().map(|&t| item(name_of(t), k(MidiDropMsg::Target(i, Target::Track(t))), r.target == Target::Track(t))).collect();
             items.push(item(
-                if c.is_drums() { "new drum track" } else { "new track" },
+                if c.is_drums() { "new drum track" } else { "new canvas shape instrument (shapes)" },
                 k(MidiDropMsg::Target(i, Target::New)),
                 r.target == Target::New,
             ));
+            if !c.is_drums() {
+                items.push(item("new piano roll instrument (notes)", k(MidiDropMsg::Target(i, Target::NewRoll)), r.target == Target::NewRoll));
+            }
             items.push(item("skip", k(MidiDropMsg::Target(i, Target::Skip)), r.target == Target::Skip));
             let divider = Some(tracks.len());
-            menu::panel(menu::list(items, divider, 200.0, 280.0))
+            menu::panel(menu::list(items, divider, 260.0, 280.0))
         });
         let target = anchored(trigger, panel, Align::End, k(MidiDropMsg::Menu(None)));
         let mode: Element<'_, Message> = if matches!(r.target, Target::Track(_)) {

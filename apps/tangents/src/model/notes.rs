@@ -39,6 +39,9 @@ pub struct RollView {
     pub vp: Viewport,
     pub scroll_y: f32,
     pub row_h: f32,
+    /// Where the rows begin: under the ruler ([`RULER_H`]) in the editor, at the top (0) in a
+    /// piano roll instrument's lane.
+    pub top: f32,
 }
 
 pub fn rows() -> f32 {
@@ -47,23 +50,23 @@ pub fn rows() -> f32 {
 
 impl RollView {
     pub fn y_of(&self, pitch: u8) -> f32 {
-        RULER_H + f32::from(PITCH_MAX.saturating_sub(pitch)) * self.row_h - self.scroll_y
+        self.top + f32::from(PITCH_MAX.saturating_sub(pitch)) * self.row_h - self.scroll_y
     }
 
     /// The pitch row under `y`; may lie outside the shown range.
     pub fn pitch_at(&self, y: f32) -> i32 {
-        i32::from(PITCH_MAX) - ((y - RULER_H + self.scroll_y) / self.row_h).floor() as i32
+        i32::from(PITCH_MAX) - ((y - self.top + self.scroll_y) / self.row_h).floor() as i32
     }
 
     /// The largest vertical scroll for an editor `view_h` tall.
     pub fn max_scroll_y(&self, view_h: f32) -> f32 {
-        (rows() * self.row_h - (view_h - RULER_H).max(0.0)).max(0.0)
+        (rows() * self.row_h - (view_h - self.top).max(0.0)).max(0.0)
     }
 
     /// The vertical scroll that centres pitches `lo..=hi`.
     pub fn centred_on(&self, lo: u8, hi: u8, view_h: f32) -> f32 {
         let centre = (f32::from(lo) + f32::from(hi)) / 2.0;
-        let vis = (view_h - RULER_H).max(0.0);
+        let vis = (view_h - self.top).max(0.0);
         let y = (f32::from(PITCH_MAX) - centre) * self.row_h + self.row_h / 2.0 - vis / 2.0;
         y.clamp(0.0, self.max_scroll_y(view_h))
     }
@@ -194,7 +197,7 @@ mod tests {
     }
 
     fn view() -> RollView {
-        RollView { vp: Viewport { px_per_beat: 160.0, scroll_x: 0.0 }, scroll_y: 1000.0, row_h: 18.0 }
+        RollView { vp: Viewport { px_per_beat: 160.0, scroll_x: 0.0 }, scroll_y: 1000.0, row_h: 18.0, top: super::RULER_H }
     }
 
     #[test]

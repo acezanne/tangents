@@ -44,6 +44,13 @@ pub enum Drag {
     },
     Ruler,
     Keys,
+    /// A lane's alt-drag on a note: the selection's velocities (as they were) follow the
+    /// pointer up and down.
+    Velocity {
+        at: Point,
+        origs: Vec<(NoteKey, u8)>,
+        key: String,
+    },
 }
 
 impl Drag {
@@ -74,6 +81,9 @@ impl Tangents {
             RollInput::Wheel { at, dx, dy, zoom } => self.wheel(at, dx, dy, zoom),
             RollInput::AddBar => self.add_bars(1),
             RollInput::RemoveBar => self.add_bars(-1),
+            RollInput::VelocityPress { at } => self.press_velocity(at),
+            // A lane's own (see `roll_tracks`).
+            RollInput::Control(_) | RollInput::RowsWheel { .. } => {}
             RollInput::Resized(size) => {
                 self.view.roll_size = size;
                 self.view.canvas_row_h = self.canvas_row_h_now();
@@ -132,7 +142,7 @@ impl Tangents {
     fn press(&mut self, at: Point, shift: bool) {
         self.view.popup = None;
         self.view.focus = crate::state::Focus::Notes;
-        if at.y < RULER_H {
+        if at.y < self.view.roll_top {
             if at.x >= GUTTER {
                 self.drag = Some(Drag::Ruler);
                 self.seek(at.x);
@@ -170,6 +180,21 @@ impl Tangents {
                 self.paint_at(step, clamp_pitch(pitch));
             }
         }
+    }
+
+    /// Alt on a note (a lane): its velocity, and the selection's if it is in it, to drag.
+    fn press_velocity(&mut self, at: Point) {
+        self.view.popup = None;
+        let v = self.view.roll();
+        let Some((n, _)) = notes::hit_test(&self.notes, at, &v) else { return };
+        if !self.view.selection.contains(&n) {
+            self.view.selection = vec![n];
+        }
+        let sel = notes::resolve(&self.view.selection, &self.notes);
+        let all = self.studio.hand_notes_of(self.studio.synth_clip);
+        let origs: Vec<(NoteKey, u8)> = all.into_iter().filter(|x| sel.contains(&x.0)).collect();
+        let key = self.studio.gesture("velocity");
+        self.drag = Some(Drag::Velocity { at, origs, key });
     }
 
     fn press_note(&mut self, n: NoteKey, zone: Zone, at: Point, shift: bool) {
@@ -259,6 +284,15 @@ impl Tangents {
                     }
                 }
             }
+            Some(Drag::Velocity { at: from, origs, key }) => {
+                // A point up is about one velocity step louder.
+                let d = ((from.y - at.y) * 0.75).round() as i32;
+                let want: Vec<(NoteKey, u8)> = origs.iter().map(|(n, v)| (*n, (i32::from(*v) + d).clamp(1, 127) as u8)).collect();
+                let clip = self.studio.synth_clip;
+                let r = self.studio.set_velocities(&key, clip, &want);
+                self.report(r);
+                self.drag = Some(Drag::Velocity { at: from, origs, key });
+            }
             Some(Drag::Notes { resize, at: from, started, origs, grabbed, now, key, remove_on_click }) => {
                 let started = started || at.distance(from) >= DRAG_THRESHOLD;
                 let now = if started { self.drag_notes(resize, from, at, &origs, &grabbed, &now, &key) } else { now };
@@ -307,7 +341,7 @@ impl Tangents {
         match self.drag.take() {
             Some(Drag::Keys) => self.hold_key(None),
             Some(Drag::Marquee { from, to, shift, .. }) if !shift && from.distance(to) < DRAG_THRESHOLD => self.view.selection.clear(),
-            Some(Drag::Paint { .. }) => self.studio.end_gesture(),
+            Some(Drag::Paint { .. } | Drag::Velocity { .. }) => self.studio.end_gesture(),
             Some(Drag::Notes { started, grabbed, remove_on_click, .. }) => {
                 self.studio.end_gesture();
                 if !started && remove_on_click {
@@ -382,6 +416,8 @@ pub mod tests_support {
         let mut app = Tangents::with(studio, projects);
         // No system dialogs in tests.
         app.dialogs = false;
+        // The piano roll view (not offered, see `state::ROLL_VIEW`), as its tests use it.
+        app.set_editor(crate::state::Editor::Roll);
         let _ = app.update(Message::Roll(RollInput::Resized(Size::new(1000.0, 600.0))));
         app
     }

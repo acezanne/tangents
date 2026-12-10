@@ -3,7 +3,6 @@
 //! every matrix row on a controller its value ([`Processor`]). The app owns it as [`Controls`];
 //! dropping that stops it.
 
-use super::midi_in::MidiIn;
 use super::pads::{self, PadBackend, PadInfo};
 use super::{DEAD_ZONE, Feed, Hub, Processor, TICK};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// How often the MIDI inputs are looked at again.
-const MIDI_SCAN: Duration = Duration::from_secs(2);
+pub const MIDI_SCAN: Duration = Duration::from_secs(2);
 /// The poll while no row is on a controller and nothing is being learnt: the gamepads are only
 /// watched coming and going then.
 const IDLE_TICK: Duration = Duration::from_millis(50);
@@ -42,7 +41,8 @@ impl Default for Settings {
 /// What the thread found.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
-    /// Every MIDI input port there is, and the ones connected.
+    /// Every MIDI input port there is, and the ones connected (the app fills these in from the
+    /// engine's inputs, which open the devices: see `app::audition`).
     pub midi_ports: Vec<String>,
     pub midi_connected: Vec<String>,
     pub midi_error: Option<String>,
@@ -152,8 +152,6 @@ fn run(hub: &Arc<Hub>, shared: &Shared) {
     let mut apple = lock(&shared.settings).apple_pads;
     let mut pads: Option<Box<dyn PadBackend>> = backend(shared, apple);
     let mut pad_list: Vec<PadInfo> = pads.as_ref().map(|p| p.pads()).unwrap_or_default();
-    let mut midi = MidiIn::default();
-    let mut scanned: Option<Instant> = None;
     let mut processor = Processor::default();
     let mut last = Instant::now();
     // The settings and rows, copied when they change (not every poll: nothing is allocated
@@ -177,15 +175,6 @@ fn run(hub: &Arc<Hub>, shared: &Shared) {
             if let Some(p) = pads.as_mut() {
                 p.want_motion(wants_motion(&feeds));
             }
-        }
-        if scanned.is_none_or(|t| t.elapsed() >= MIDI_SCAN) {
-            scanned = Some(Instant::now());
-            midi.sync(hub, &settings.midi_off);
-            let ports = super::midi_in::ports().unwrap_or_default();
-            let mut st = lock(&shared.status);
-            st.midi_ports = ports;
-            st.midi_connected = midi.connected();
-            st.midi_error.clone_from(&midi.error);
         }
         if let Some(p) = pads.as_mut() {
             p.poll(&mut |e| pads::apply(hub, e, settings.dead_zone, &mut pad_list));

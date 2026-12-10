@@ -32,6 +32,13 @@ fn appeared(before: &[NoteKey], after: &[NoteKey]) -> Vec<NoteKey> {
 }
 
 impl Tangents {
+    /// Tab: the piano roll view or the canvas (only while the roll view is kept, `ROLL_VIEW`).
+    fn toggle_editor(&mut self) {
+        if crate::state::ROLL_VIEW {
+            self.set_editor(if self.view.editor == Editor::Canvas { Editor::Roll } else { Editor::Canvas });
+        }
+    }
+
     pub(super) fn edit(&mut self, message: Message) -> Task<Message> {
         match message {
             // While a take is on its way, space ends it (the arrangement plays on).
@@ -50,13 +57,13 @@ impl Tangents {
                         Focus::Lane => self.view.lane_selection.clear(),
                         Focus::Drums => self.view.drum_sel.clear(),
                         Focus::Notes if self.view.editor == Editor::Canvas => self.canvas_escape(),
-                        Focus::Notes => self.view.selection.clear(),
+                        Focus::Notes | Focus::Roll => self.view.selection.clear(),
                     }
                 }
             }
             Message::Enter if self.view.editor == Editor::Canvas => self.finish_curve(),
             Message::SetEditor(e) => self.set_editor(e),
-            Message::ToggleEditor => self.set_editor(if self.view.editor == Editor::Canvas { Editor::Roll } else { Editor::Canvas }),
+            Message::ToggleEditor => self.toggle_editor(),
             Message::SetCanvasTool(t) => self.set_canvas_tool(t),
             Message::WaveKind(k) => {
                 self.ctx.menu = None;
@@ -87,6 +94,7 @@ impl Tangents {
             Message::DeleteSelection if self.view.focus == Focus::Drums => self.delete_drum_selection(),
             Message::Nudge(n) if self.view.focus == Focus::Drums => self.nudge_drum_selection(n),
             Message::Duplicate if self.view.focus == Focus::Drums => self.duplicate_drum_selection(),
+            Message::Duplicate if self.view.focus == Focus::Roll => self.duplicate_notes(),
             Message::SelectAll if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.select_all_shapes(),
             Message::DeleteSelection if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.delete_selection(),
             Message::Nudge(n) if self.view.editor == Editor::Canvas && self.view.focus == Focus::Notes => self.nudge_selection(n),
@@ -513,6 +521,12 @@ impl Tangents {
         self.projects = projects;
         // Tied to the new project's history at the end (`attach_history`).
         self.hist = super::history::HistLink::default();
+        self.studio.rolls = super::roll_tracks::rolls_in(&self.projects.meta.tracks);
+        // The computer keyboard stays on; its notes end.
+        self.release_computer_keys();
+        let keys = std::mem::take(&mut self.rolls_ui.keys);
+        self.rolls_ui = super::roll_tracks::RollsUi::default();
+        self.rolls_ui.keys = keys;
         self.studio.set_active(self.projects.meta.active);
         // The new project's chord field (its tracks are others).
         self.apply_chords(false);
@@ -534,7 +548,7 @@ impl Tangents {
         self.use_spaces();
         self.view = crate::state::View {
             grid: self.projects.grid(),
-            editor: Editor::parse(&self.projects.meta.editor),
+            editor: Editor::opened(&self.projects.meta.editor),
             canvas_tool: self.view.canvas_tool,
             snap: self.view.snap,
             tool: self.view.tool,

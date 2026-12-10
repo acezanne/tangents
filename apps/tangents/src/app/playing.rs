@@ -79,6 +79,22 @@ impl Tangents {
     }
 
     /// The active instrument's notes lit now, for the piano roll (at their written pitch).
+    /// Notes `notes` of track `t` lit as they are heard.
+    pub(super) fn lit_in(&self, t: TrackId, notes: &[crate::model::notes::NoteKey]) -> Vec<(crate::model::notes::NoteKey, f32)> {
+        let Some(ear) = self.ear() else { return Vec::new() };
+        if !self.heard_track(t) {
+            return Vec::new();
+        }
+        let swing = self.swing_of(t);
+        notes
+            .iter()
+            .filter_map(|n| {
+                let l = ear.level(n.start, n.length, swing);
+                (l > 0.0).then_some((*n, l))
+            })
+            .collect()
+    }
+
     pub(super) fn lit_notes(&self) -> Vec<(crate::model::notes::NoteKey, f32)> {
         use crate::model::notes::NoteKey;
         let Some(ear) = self.ear() else { return Vec::new() };

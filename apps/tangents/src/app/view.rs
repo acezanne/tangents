@@ -161,9 +161,11 @@ impl Tangents {
         };
         let canvas = self.view.editor == Editor::Canvas;
         let mut col = Column::new().spacing(4).padding(6);
-        col = col.push(tool(Icon::Keys, !canvas, Message::SetEditor(Editor::Roll), "piano roll  tab".into(), true));
-        col = col.push(tool(Icon::Canvas, canvas, Message::SetEditor(Editor::Canvas), "canvas  tab".into(), true));
-        col = col.push(divider());
+        if crate::state::ROLL_VIEW {
+            col = col.push(tool(Icon::Keys, !canvas, Message::SetEditor(Editor::Roll), "piano roll  tab".into(), true));
+            col = col.push(tool(Icon::Canvas, canvas, Message::SetEditor(Editor::Canvas), "canvas  tab".into(), true));
+            col = col.push(divider());
+        }
         if canvas {
             for (t, label, key) in CANVAS_TOOLS {
                 let glyph = t.icon(self.view.wave_kind);
@@ -225,14 +227,15 @@ impl Tangents {
     /// The add menu: instrument, drums, audio, each with its glyph; one at its limit is dimmed
     /// and says why.
     fn add_menu(&self) -> Element<'_, Message> {
-        menu::panel(container(column![caption("add"), self.add_rows(|m| m)].spacing(4)).width(200))
+        menu::panel(container(column![caption("add"), self.add_rows(|m| m)].spacing(4)).width(250))
     }
 
     /// The add menu's entries; `wrap` the message each sends (the context menu closes first).
     pub(super) fn add_rows(&self, wrap: fn(Message) -> Message) -> Element<'_, Message> {
         let full = || (self.studio.track_count() >= crate::studio::MAX_TRACKS).then(|| format!("{} tracks at most", crate::studio::MAX_TRACKS));
         let rows = [
-            (Icon::Keys, "instrument", Message::AddInstrument, full()),
+            (Icon::Canvas, "canvas shape instrument", Message::AddInstrument, full()),
+            (Icon::Keys, "piano roll instrument", Message::AddRollTrack, full()),
             (Icon::Pads, "drums", Message::AddDrumTrack, full()),
             (Icon::Wave, "audio", Message::AddAudio, full()),
         ];
@@ -315,6 +318,8 @@ impl Tangents {
             focused: self.view.focus == Focus::Notes,
             caches: &self.roll_caches,
             lit: self.lit_notes(),
+            lane: false,
+            velocities: &[],
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(roll).width(w).height(Length::Fill).into();
@@ -487,7 +492,9 @@ impl Tangents {
     fn drum_area(&self, unit: f32, room: f32) -> Element<'_, Message> {
         let tracks = self.studio.drum_tracks();
         let (audio, mut natural) = self.audio_rows(unit);
-        let mut col = Column::with_children(audio);
+        let (rolls, roll_h) = self.roll_rows(unit);
+        natural += roll_h;
+        let mut col = Column::with_children(audio).extend(rolls);
         for d in &tracks {
             let t = d.track;
             let folded = self.view.folded_drums.contains(&t.0);
@@ -789,7 +796,6 @@ impl Tangents {
             ("click", "keys follow the editor clicked last"),
             ("⌥ drag", "lane points off the grid"),
             ("⌘ + wheel", "zoom"),
-            ("tab", "piano roll / canvas"),
             ("b  l  c", "brush / line / curve"),
             ("s", "snap"),
             ("↩  esc", "finish / cancel a curve"),
