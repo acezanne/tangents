@@ -44,6 +44,7 @@ mod midi;
 pub mod midi_drop;
 pub mod mixer;
 pub mod movement;
+mod new_mix;
 mod os_color;
 mod panel;
 pub mod pattern;

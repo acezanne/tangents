@@ -707,7 +707,7 @@ impl Tangents {
         if !self.leave_current() {
             return;
         }
-        let studio = match Studio::new() {
+        let studio = match Studio::new_project() {
             Ok(s) => s,
             Err(e) => return self.report(Err(e)),
         };

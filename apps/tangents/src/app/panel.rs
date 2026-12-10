@@ -950,7 +950,7 @@ impl Tangents {
                 || self.hosted_fx.iter().find(|p| p.id == fx.plugin).map_or_else(|| "plugin".into(), |p| p.name.to_lowercase()),
                 |i| i.name.to_lowercase(),
             );
-            let expanded = self.view.fx_open == Some(fx.slot);
+            let expanded = self.brick_open(ch, fx.slot).unwrap_or(self.view.fx_open == Some(fx.slot));
             let chevron = button(icon(if expanded { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_DIM))
                 .padding(4)
                 .style(theme::icon_button(false))

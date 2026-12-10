@@ -129,7 +129,8 @@ fn tracks_come_over_whole_sound_the_same_and_undo_in_one_step() {
     let _ = a.bring_msg(BringMsg::Bring);
     assert!(a.bring.dialog.is_none(), "{:?}", a.status);
     let s = a.studio.engine.session();
-    assert_eq!(s.tracks.len(), tracks0 + 3, "the two, and the aux the drums send to");
+    // A new project has both aux returns already (see `Studio::new_project`).
+    assert_eq!(s.tracks.len(), tracks0 + 2, "the two (the aux the drums send to is here)");
     let (n2, nl) = (track_named(&a, "drums 2"), track_named(&a, "lead"));
     // New ids for all: clips, rows, curves.
     let clips: Vec<u64> = s.tracks.iter().flat_map(|t| t.clips().iter().map(|c| c.id.0)).collect();

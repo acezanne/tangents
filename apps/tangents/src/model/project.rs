@@ -247,6 +247,10 @@ pub struct ProjectFile {
     /// setting, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom: Option<Zoom>,
+    /// The user folded main's tg-brick (it shows open until they do). A view setting, not an
+    /// undo step.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub brick_folded: bool,
     /// The global modulation matrix (see `model::matrix`): an undo step each, through the
     /// canvas marks.
     #[serde(default, skip_serializing_if = "crate::model::matrix::Matrix::is_empty")]
@@ -293,6 +297,10 @@ pub struct Base {
     pub step: String,
     pub session: String,
     pub tangents: String,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -368,6 +376,7 @@ impl ProjectFile {
             extract_grid: true,
             extract_scale: true,
             zoom: None,
+            brick_folded: false,
             matrix: crate::model::matrix::Matrix::default(),
             perf: Perf::default(),
             spaces: std::collections::BTreeMap::new(),

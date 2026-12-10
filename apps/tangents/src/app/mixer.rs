@@ -298,7 +298,10 @@ impl Tangents {
                 let r = self.studio.action("fx-bypass", |s, k| s.set_bypass(k, ch, slot, on));
                 self.report(r);
             }
-            MixMsg::Expand(slot) => self.view.fx_open = if self.view.fx_open == Some(slot) { None } else { Some(slot) },
+            MixMsg::Expand(slot) => match self.brick_open(self.tab(), slot) {
+                Some(open) => self.projects.set_brick_folded(open),
+                None => self.view.fx_open = if self.view.fx_open == Some(slot) { None } else { Some(slot) },
+            },
             MixMsg::FxFilter(s) => self.view.fx_filter = s,
             MixMsg::FxEditor(slot) => {
                 let r = self.open_fx_editor(slot);
@@ -563,6 +566,13 @@ impl Tangents {
     }
 
     /// [`Self::pad_input`] for an effect of channel `ch` (not only the inspected one's).
+    /// Whether `ch`'s insert `slot` shows open, when it is main's tg-brick: open unless the
+    /// user folded it (kept with the project). None for any other effect (open when chosen).
+    pub(super) fn brick_open(&self, ch: Channel, slot: usize) -> Option<bool> {
+        let brick = soundcraft_dsp::plugins::brick::BRICK_INFO.id;
+        (ch == Channel::Main && self.studio.insert(ch, slot).is_some_and(|i| i.plugin == brick)).then_some(!self.projects.meta.brick_folded)
+    }
+
     fn pad_input_on(&mut self, ch: Channel, slot: usize, ids: [&'static str; 2], reset: (f32, f32), input: XyInput) {
         let set = |app: &mut Tangents, key: &str, (x, y): (f32, f32)| {
             let mut r = Ok(());

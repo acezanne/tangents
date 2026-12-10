@@ -210,6 +210,11 @@ fn builtin_instruments(e: &mut Engine) -> Vec<Plugin> {
         .collect()
 }
 
+/// A new project's aux 1 space: the generated plate (no files needed).
+pub const NEW_SPACE: u32 = 5;
+/// A new project's aux 2 echo, in sync: a dotted eighth (the fourth of tg-dub's note values).
+pub const NEW_DUB_RATE: f32 = 3.0 / 7.0;
+
 impl Studio {
     /// A new project: 120 bpm in 4/4, C minor, one bar, the subtractive synth (empty) and the
     /// built-in drum kit with a kick on every beat. The session is then handed to a fresh engine
@@ -239,6 +244,26 @@ impl Studio {
             run(&mut studio.engine, "midi.note_add", &p)?;
         }
         Ok(Studio::from_engine(Engine::new(studio.engine.session().clone()))?.monitored())
+    }
+
+    /// A new project as the app starts one: [`Studio::new`] with its mix set up. tg-space on
+    /// aux 1 (the generated plate), tg-dub on aux 2 (a dotted eighth, in time with the tempo),
+    /// both fully wet; tg-brick on main at its transparent default. No track sends yet, so it
+    /// sounds as before until a send is pushed. The defaults are the project's first state, not
+    /// steps to undo.
+    pub fn new_project() -> Res<Studio> {
+        let mut s = Studio::new()?;
+        s.action("new mix", |s, k| {
+            use crate::model::mix::Channel;
+            s.set_aux_effect(k, 0, soundcraft_dsp::plugins::space::SPACE_INFO.id)?;
+            s.set_fx_param(k, Channel::Aux(0), 0, "space", NEW_SPACE as f32)?;
+            s.set_aux_effect(k, 1, soundcraft_dsp::plugins::dub::DUB_INFO.id)?;
+            s.set_fx_param(k, Channel::Aux(1), 0, "sync", 1.0)?;
+            s.set_fx_param(k, Channel::Aux(1), 0, "rate", NEW_DUB_RATE)?;
+            let slot = s.add_effect(k, Channel::Main, soundcraft_dsp::plugins::brick::BRICK_INFO.id)?;
+            s.store_defaults(k, Channel::Main, slot)
+        })?;
+        Ok(Studio::from_engine(Engine::new(s.engine.session().clone()))?.monitored())
     }
 
     /// Opens a saved session (see [`Studio::save`]).

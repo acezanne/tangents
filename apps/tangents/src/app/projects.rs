@@ -38,6 +38,7 @@ impl Projects {
     /// The welcome screen's stand-in: a new project that is not saved (see `placeholder`).
     pub fn placeholder(store: Option<Store>) -> (Studio, Projects, Option<String>) {
         let mut note = None;
+        // Never heard, so without the new mix (its effects would start for nothing).
         let studio = Studio::new().unwrap_or_else(|e| {
             note = Some(e);
             Studio::empty()
@@ -65,7 +66,9 @@ impl Projects {
                 Err(e) => note = Some(format!("could not open the last project: {e}")),
             }
         }
-        let studio = Studio::new().unwrap_or_else(|e| {
+        // A new project (in the app: a store; without one, a test's plain studio).
+        let made = if store.is_some() { Studio::new_project() } else { Studio::new() };
+        let studio = made.unwrap_or_else(|e| {
             note = Some(e);
             Studio::empty()
         });
@@ -129,6 +132,15 @@ impl Projects {
     pub fn set_zoom(&mut self, z: crate::model::project::Zoom) {
         if self.meta.zoom != Some(z) {
             self.meta.zoom = Some(z);
+            self.meta_dirty = true;
+        }
+    }
+
+    /// Main's tg-brick folded or opened by the user (saved in the tangents file; not an undo
+    /// step).
+    pub fn set_brick_folded(&mut self, folded: bool) {
+        if self.meta.brick_folded != folded {
+            self.meta.brick_folded = folded;
             self.meta_dirty = true;
         }
     }
