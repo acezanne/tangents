@@ -551,6 +551,37 @@ fn smoke_space() -> Res<String> {
 
 /// tg-dub: an impulse comes back at the first head's time; at full intensity the loop sings on
 /// by itself, bounded; on main of the demo the bounce is finite.
+/// The editing history on disk, in a throwaway folder: steps written, the project "reopened",
+/// the first step read back whole, then trimmed to the project as it is.
+fn smoke_history() -> Res<String> {
+    use crate::history::{History, InUse, Keep};
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-history");
+    let mut studio = Studio::new()?;
+    let meta = crate::model::project::ProjectFile::new("smoke".into(), 1);
+    let first = studio.engine.session_arc();
+    {
+        let h = History::open(&dir);
+        let mut parent = Some(h.append(None, "start", Arc::clone(&first), &meta, 0));
+        for bars in 2..5 {
+            studio.action("bars", |s, k| s.set_bars(k, bars))?;
+            parent = Some(h.append(parent, "bars", studio.engine.session_arc(), &meta, 0));
+        }
+    }
+    let h = History::open(&dir);
+    let (n, root) = h.read(|t| (t.len(), t.line().first().map(|s| s.id.clone())));
+    let root = root.ok_or("no first step")?;
+    let back = h.load(&root)?;
+    let json = |s: &soundcraft_engine::model::Session| serde_json::to_value(s).map_err(|e| e.to_string());
+    if n != 4 || json(&back.session)? != json(&first)? {
+        return Err(format!("history: {n} steps, or the first did not read back"));
+    }
+    let freed = h.trim(Keep::Nothing, InUse::default(), None)?;
+    if h.read(|t| t.len()) != 1 || h.load(&root).is_ok() {
+        return Err("history: the trim kept too much".into());
+    }
+    Ok(format!("history: {n} steps read back after reopening, trimmed to 1 ({} freed)", crate::history::size_text(freed.total())))
+}
+
 fn smoke_dub() -> Res<String> {
     use crate::model::mix::Channel;
     use soundcraft_dsp::plugins::dub::head_ms;
@@ -1547,6 +1578,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_space().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_dub().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_history().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_variance().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_cycles().map(|b| format!("{a}; {b}")))

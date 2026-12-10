@@ -24,6 +24,7 @@ mod demo;
 mod drum_tracks;
 mod duplicate;
 mod extract;
+mod history;
 mod kits;
 mod live_tempo;
 mod llm_demo;

@@ -245,7 +245,13 @@ impl Tangents {
     fn history(&mut self, redo: bool) {
         self.finish_typing();
         let before = self.notes.clone();
-        let r = if redo { self.studio.redo() } else { self.studio.undo() };
+        // The engine's own steps first; older (or newer) ones from the history on disk.
+        let held = if redo { self.studio.engine.can_redo() } else { self.studio.engine.can_undo() };
+        let r = match (held, redo) {
+            (true, true) => self.studio.redo(),
+            (true, false) => self.studio.undo(),
+            (false, _) => self.history_jump(redo),
+        };
         self.report(r);
         let after = self.studio.notes();
         let back = appeared(&before, &after);
@@ -276,7 +282,7 @@ impl Tangents {
     }
 
     /// Ends a typing session in the tempo or name field.
-    fn finish_typing(&mut self) {
+    pub(super) fn finish_typing(&mut self) {
         self.tempo_drag = None;
         if self.tempo_key.take().is_some() {
             self.studio.end_gesture();
@@ -505,6 +511,8 @@ impl Tangents {
         self.pending_states.clear();
         self.studio = studio;
         self.projects = projects;
+        // Tied to the new project's history at the end (`attach_history`).
+        self.hist = super::history::HistLink::default();
         self.studio.set_active(self.projects.meta.active);
         // The new project's chord field (its tracks are others).
         self.apply_chords(false);
@@ -558,6 +566,7 @@ impl Tangents {
         }
         self.tempo_text = fmt_bpm(self.studio.bpm());
         self.name_text = self.projects.meta.name.clone();
+        self.attach_history();
         self.last_rev = self.studio.engine.revision;
         self.player.update_session(self.studio.engine.session_arc());
         self.stretch_tick();

@@ -26,6 +26,7 @@ mod duplicate;
 mod edit;
 pub mod export;
 pub mod extract;
+pub mod history;
 pub mod keys;
 pub mod kits;
 mod kits_view;
@@ -266,6 +267,8 @@ pub enum Message {
     MidiFile(midi_drop::MidiDropMsg),
     /// The phone link (see `phone`).
     Phone(phone::PhoneMsg),
+    /// The editing history: trimming it (see `history`).
+    History(history::HistoryMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -408,6 +411,8 @@ pub struct Tangents {
     color_panel: Option<settings::ColorPanel>,
     /// The colour picker's custom colours (app-wide, from the prefs).
     custom_colors: crate::ui::palette::Customs,
+    /// The editing history's link to the engine's undo (see `history`).
+    pub(crate) hist: history::HistLink,
 }
 
 /// Gives the player the studio's session after an edit. While it loops, the loop follows the
@@ -632,6 +637,7 @@ impl Tangents {
             custom_colors,
             spectrum,
             on_main_thread: true,
+            hist: history::HistLink::default(),
         };
         app.canvas.rendered = app.studio.rendered();
         app.read_drum_tracks();
@@ -643,6 +649,7 @@ impl Tangents {
         app.use_spaces();
         app.apply_transpose(None);
         app.apply_matrix();
+        app.attach_history();
         app
     }
 
@@ -650,6 +657,7 @@ impl Tangents {
         self.on_main_thread &= std::thread::current().name() == Some("main");
         let task = self.dispatch(message);
         self.sync();
+        self.history_sync();
         self.feed_variance();
         task
     }
@@ -726,6 +734,7 @@ impl Tangents {
             Message::Extract(m) => self.extract_msg(m),
             Message::MidiFile(m) => self.midi_drop_msg(m),
             Message::Phone(m) => self.phone_msg(m),
+            Message::History(m) => self.history_msg(m),
             Message::Pattern(m) => self.pattern_msg(m),
             Message::Kits(m) => return self.kits_msg(m),
             Message::Space(m) => return self.space_msg(m),
@@ -770,6 +779,7 @@ impl Tangents {
             || self.status.is_some()
             || self.controls_busy()
             || self.phone.server.is_some()
+            || self.hist.busy()
         {
             time::every(BUSY_TICK).map(Message::Tick)
         } else {
@@ -999,6 +1009,7 @@ impl Tangents {
         self.extract_tick();
         self.controls_tick();
         self.phone_tick();
+        self.history_tick();
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

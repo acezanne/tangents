@@ -66,6 +66,10 @@ image.workspace = true
 # the lockfile).
 craft-audio.workspace = true
 zip = { workspace = true, features = ["deflate-flate2", "deflate-flate2-zlib-rs"] }
+# The editing history (`history`): blobs compressed with the same deflate backend zip uses, and
+# named by their SHA-256 (both already in the lockfile).
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+sha2 = "0.10"
 
 # The system colour panel for a track's custom colour (macOS; safe bindings, the same crates the
 # main app and the VST3 host already use).

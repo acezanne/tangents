@@ -22,11 +22,14 @@ pub struct Projects {
     meta_dirty: bool,
     /// A copy of a project is being made (see `Store::copy_project`).
     pub copying: bool,
+    /// Its editing history on disk (see `history`; none without a store).
+    pub history: Option<crate::history::History>,
 }
 
 impl Projects {
     pub fn new(store: Option<Store>, meta: ProjectFile, rev: u64) -> Projects {
-        Projects { store, meta, saved_rev: rev, changed_at: None, meta_dirty: false, copying: false }
+        let history = store.as_ref().map(|s| crate::history::History::open(&s.dir(&meta.id)));
+        Projects { store, meta, saved_rev: rev, changed_at: None, meta_dirty: false, copying: false, history }
     }
 
     /// Opens the last project of `store`, or makes a new one. Falls back to a new project when
@@ -295,7 +298,16 @@ impl Projects {
         let m = &mut self.meta;
         m.active = studio.active;
         m.swing = f64::from(studio.swing());
+        if let Some(h) = &self.history {
+            m.history_bytes = h.read(|t| t.bytes);
+        }
         store.write(m)?;
+        // Where the saved session keeps its audio, for history steps that name it otherwise.
+        if let Some(h) = &self.history {
+            for (key, path) in crate::history::saved_audio(&store.session_path(&self.meta.id)) {
+                h.note_audio(key, &path);
+            }
+        }
         self.saved_rev = studio.engine.revision;
         self.changed_at = None;
         self.meta_dirty = false;

@@ -122,6 +122,22 @@ impl CanvasState {
         history.insert(mark, Snapshot { shapes: shapes.clone(), grid, tracks, matrix });
         CanvasState { shapes, history, mark, next_mark: mark, ..CanvasState::default() }
     }
+
+    /// The snapshot kept under `mark`, if any.
+    pub fn snapshot(&self, mark: u64) -> Option<&Snapshot> {
+        self.history.get(&mark)
+    }
+
+    /// Keeps `snap` under `mark` (a state read back from the editing history).
+    pub fn keep(&mut self, mark: u64, snap: Snapshot) {
+        self.history.insert(mark, snap);
+        self.reserve(mark);
+    }
+
+    /// Never hands out marks up to `mark` again (the history holds snapshots under them).
+    pub fn reserve(&mut self, mark: u64) {
+        self.next_mark = self.next_mark.max(mark);
+    }
 }
 
 /// Wave `w` of shape `s` with its handle held at `p` (the shape's space): the frequency handle

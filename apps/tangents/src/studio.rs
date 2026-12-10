@@ -600,9 +600,17 @@ impl Studio {
 
     /// The canvas mark in the session (0 if none).
     pub fn canvas_mark(&self) -> u64 {
-        let Some(first) = self.instruments().first().copied() else { return 0 };
-        let comment = self.engine.session().track(first.track).map(|t| t.comments.as_str()).unwrap_or("");
-        comment.strip_prefix(MARK_PREFIX).and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+        self.canvas_mark_in(self.engine.session())
+    }
+
+    /// The canvas mark in session `s` of this project (one of its history's, say): on its first
+    /// instrument, as [`Studio::instruments`] finds it.
+    pub fn canvas_mark_in(&self, s: &soundcraft_engine::model::Session) -> u64 {
+        let first = s
+            .tracks
+            .iter()
+            .find(|t| t.instrument.is_some() && t.id != self.base_drums && !crate::drum_tracks::is_extra_name(&t.name) && !t.clips().is_empty());
+        first.and_then(|t| t.comments.strip_prefix(MARK_PREFIX)).and_then(|n| n.trim().parse().ok()).unwrap_or(0)
     }
 
     pub fn set_canvas_mark(&mut self, key: &str, mark: u64) -> Res<()> {
@@ -1386,8 +1394,7 @@ impl Studio {
         }
         let r = run(&mut self.engine, "edit.undo", &json!({})).map(drop);
         // It may have switched the drum instrument back or forth, or taken an instrument away.
-        self.apply_row_mutes();
-        self.refresh_active();
+        self.after_history();
         r
     }
 
@@ -1398,9 +1405,15 @@ impl Studio {
         }
         let r = run(&mut self.engine, "edit.redo", &json!({})).map(drop);
         // It may have switched the drum instrument back or forth, or brought an instrument back.
+        self.after_history();
+        r
+    }
+
+    /// After the document went back or forth in its history (an undo, a redo, a step read back
+    /// from disk): the drum rows' mutes and the active instrument follow it.
+    pub fn after_history(&mut self) {
         self.apply_row_mutes();
         self.refresh_active();
-        r
     }
 
     // ---- automation -------------------------------------------------------------------------

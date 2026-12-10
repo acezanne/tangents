@@ -179,6 +179,14 @@ pub struct ProjectFile {
     /// each one's id and name, so it is found by id and named while missing.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub spaces: std::collections::BTreeMap<String, crate::spaces::SpaceRef>,
+    /// The size of the project's editing history on disk (bytes), as of the last save, for the
+    /// project list (see `history`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub history_bytes: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// The performance panel's state in a project: each control's values (across, up; a slider's
@@ -253,6 +261,7 @@ impl ProjectFile {
             matrix: crate::model::matrix::Matrix::default(),
             perf: Perf::default(),
             spaces: std::collections::BTreeMap::new(),
+            history_bytes: 0,
         }
     }
 
@@ -391,7 +400,8 @@ impl Store {
     /// A new project `id` named `name`, a full copy of project `from`: its session, tangents
     /// file and its own audio (takes, recordings, imported loops: the session's `Audio Files`),
     /// so the two never share a file. Exports (the `Sessions` folder) stay behind, and so do
-    /// kits (in the data folder, shared by design). Made in a staging folder that becomes the
+    /// kits (in the data folder, shared by design) and the editing history (`History`: the copy
+    /// starts its own, at the state copied). Made in a staging folder that becomes the
     /// project only when complete: on any failure it is taken away and nothing is left. The
     /// source is only read.
     pub fn copy_project(&self, from: &str, id: &str, name: &str) -> Result<ProjectFile, String> {
@@ -416,6 +426,7 @@ impl Store {
             meta.name = name.to_string();
             meta.created = now;
             meta.updated = now;
+            meta.history_bytes = 0;
             let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
             let path = staging.join(META_FILE);
             std::fs::write(&path, text).map_err(|e| io_err(&path, e))?;
@@ -463,7 +474,7 @@ fn copy_tree(from: &Path, to: &Path, top: bool) -> Result<(), String> {
         let name = entry.file_name();
         let (src, dst) = (entry.path(), to.join(&name));
         let kind = entry.file_type().map_err(|e| io_err(&src, e))?;
-        let skip = top && (name == EXPORTS_DIR || name.to_string_lossy().ends_with(".tmp"));
+        let skip = top && (name == EXPORTS_DIR || name == crate::history::DIR || name.to_string_lossy().ends_with(".tmp"));
         if skip || kind.is_symlink() {
             continue;
         }

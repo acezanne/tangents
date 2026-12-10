@@ -69,6 +69,25 @@ pub(crate) fn open_session_linked(e: &mut Engine, path: &Path, links: &Path) -> 
     Ok(missing)
 }
 
+/// tangents fork: decodes the audio of every source of `s` its pool lacks, following relative
+/// paths as if `s` were stored in the session file `links`, and sets its folder. Returns what
+/// could not be read (missing media is reported, not fatal, as on open).
+pub fn decode_missing_sources(s: &mut Session, links: &Path) -> Vec<String> {
+    let mut missing = Vec::new();
+    let mut files = DecodedFiles::new();
+    let rate = s.sample_rate.hz();
+    let wanted: Vec<(soundcraft_model::SourceId, String)> =
+        s.sources.iter().filter(|src| s.pool.get(src.id).is_none()).map(|src| (src.id, src.path.clone())).collect();
+    for (id, path) in wanted {
+        match stored_path(&path, links).map_err(|why| format!("{path}: {why}")).and_then(|p| decode_file(&mut files, &p, rate)) {
+            Ok(audio) => s.pool.insert(id, audio),
+            Err(err) => missing.push(err),
+        }
+    }
+    s.folder = links.parent().map(Path::to_path_buf);
+    missing
+}
+
 /// Decode one source's audio file at the session rate.
 pub(super) fn decode_source(bytes: &[u8], ext: Option<&str>, rate: u32) -> std::result::Result<Arc<SourceAudio>, String> {
     let (_, buf) = craft_audio::decode(bytes, ext).map_err(|err| err.to_string())?;

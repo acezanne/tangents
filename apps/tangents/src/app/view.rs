@@ -678,7 +678,7 @@ impl Tangents {
             };
             let copy = iced::widget::tooltip(
                 menu::icon_button(Icon::Duplicate, 13.0, (!self.projects.copying).then(|| Message::CopyProject(p.id.clone())), false),
-                container(text("new project from this one").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                container(text("new project from this one (its history stays here)").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
                 iced::widget::tooltip::Position::Left,
             );
             list = list.push(row![open, copy, del].spacing(4).align_y(Alignment::Center));
@@ -695,11 +695,61 @@ impl Tangents {
             .width(Length::Fill)
             .style(theme::menu_item(false))
             .on_press(Message::NewProject);
+        let history = self.history_section();
         menu::panel(
-            container(column![caption("name"), name, space().height(4), caption("projects"), body, new].spacing(6).padding(6))
+            container(column![caption("name"), name, space().height(4), caption("projects"), body, new, history].spacing(6).padding(6))
                 .width(300)
-                .max_height(460),
+                .max_height(560),
         )
+    }
+
+    /// The open project's editing history: its size, and trimming it.
+    fn history_section(&self) -> Element<'_, Message> {
+        use super::history::HistoryMsg;
+        use crate::history::size_text;
+        let Some(h) = &self.projects.history else { return space().height(0).into() };
+        let (steps, bytes) = h.read(|t| (t.len(), t.bytes));
+        let summary =
+            text(format!("{steps} {} · {}", if steps == 1 { "step" } else { "steps" }, size_text(bytes))).size(TEXT_SM).color(theme::TEXT_DIM);
+        let toggle = crate::ui::controls::action(if self.hist.trim_open { "close" } else { "trim…" }, Some(Message::History(HistoryMsg::ToggleTrim)));
+        let mut col = column![
+            space().height(4),
+            caption("history"),
+            row![container(summary).width(Length::Fill), toggle].spacing(6).align_y(Alignment::Center).padding([0, 10])
+        ]
+        .spacing(6);
+        if self.hist.trim_open {
+            let mut choices = Column::new().spacing(2);
+            match &self.hist.survey {
+                None => choices = choices.push(caption("measuring…")),
+                Some(s) => {
+                    for (i, (keep, freed)) in s.choices.iter().enumerate() {
+                        let armed = self.hist.armed == Some(i);
+                        let what = if armed { format!("trim now? frees {}", size_text(freed.total())) } else { keep.label() };
+                        let audio = if freed.audio_files > 0 { format!(" · {} audio files", freed.audio_files) } else { String::new() };
+                        let line = column![
+                            text(what).size(TEXT_SM).color(if armed { theme::ACCENT } else { theme::TEXT }),
+                            text(format!("frees {}{audio} · {} left", size_text(freed.total()), freed.steps_left))
+                                .size(theme::CAPTION)
+                                .color(theme::TEXT_FAINT)
+                        ]
+                        .spacing(2);
+                        choices = choices.push(
+                            button(line)
+                                .padding([5, 10])
+                                .width(Length::Fill)
+                                .style(theme::menu_item(armed))
+                                .on_press(Message::History(HistoryMsg::Trim(i))),
+                        );
+                    }
+                }
+            }
+            col = col.push(choices).push(
+                container(caption("trimming cannot be undone. the project as it is now always stays; audio nothing kept uses goes to the trash."))
+                    .padding([0, 10]),
+            );
+        }
+        col.into()
     }
 
     fn settings_panel(&self) -> Element<'_, Message> {

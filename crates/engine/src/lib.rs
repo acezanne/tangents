@@ -191,6 +191,22 @@ impl Clipboard {
 struct HistoryEntry {
     label: String,
     doc: Arc<Session>,
+    /// tangents fork: names the step for a history kept beside this one (see [`Engine::history_entry`]):
+    /// unique in this engine, kept when the entry moves between the undo and redo stacks.
+    serial: u64,
+    /// tangents fork: the key of the gesture that made the step, if it was one.
+    gesture: Option<String>,
+}
+
+/// tangents fork: one step of the undo or redo stack, for a history kept beside the engine's
+/// (see [`Engine::history_entry`]).
+#[derive(Debug, Clone)]
+pub struct StackEntry {
+    pub serial: u64,
+    pub label: String,
+    pub gesture: Option<String>,
+    /// On the undo stack: the document before the step. On the redo stack: the document after it.
+    pub doc: Arc<Session>,
 }
 
 /// Most decoded imports [`Engine::offer_import`] holds at once (each can be gigabytes).
@@ -201,6 +217,8 @@ pub struct Engine {
     doc: Arc<Session>,
     undo: Vec<HistoryEntry>,
     redo: Vec<HistoryEntry>,
+    /// The serial the next undo step gets.
+    next_serial: u64,
     pub history_limit: usize,
     pub clipboard: Clipboard,
     pub transport_requests: Vec<TransportRequest>,
@@ -256,6 +274,7 @@ impl Engine {
             doc,
             undo: Vec::new(),
             redo: Vec::new(),
+            next_serial: 1,
             history_limit: 200,
             clipboard: Clipboard::default(),
             transport_requests: Vec::new(),
@@ -394,7 +413,7 @@ impl Engine {
         let cur = std::mem::replace(&mut self.doc, h.doc);
         self.keep_edit_mode(&cur);
         self.keep_runtime_track_states(&cur);
-        self.redo.push(HistoryEntry { label: h.label, doc: cur });
+        self.redo.push(HistoryEntry { doc: cur, ..h });
         self.revision = self.revision.wrapping_add(1);
         self.dirty = true;
         true
@@ -406,10 +425,62 @@ impl Engine {
         let cur = std::mem::replace(&mut self.doc, h.doc);
         self.keep_edit_mode(&cur);
         self.keep_runtime_track_states(&cur);
-        self.undo.push(HistoryEntry { label: h.label, doc: cur });
+        self.undo.push(HistoryEntry { doc: cur, ..h });
         self.revision = self.revision.wrapping_add(1);
         self.dirty = true;
         true
+    }
+
+    fn take_serial(&mut self) -> u64 {
+        let serial = self.next_serial;
+        self.next_serial = self.next_serial.wrapping_add(1);
+        serial
+    }
+
+    /// tangents fork: empties the undo and redo stacks, leaving the document as it is (a history
+    /// kept beside the engine's takes over).
+    pub fn clear_undo(&mut self) {
+        self.end_merge();
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    /// tangents fork: the serials of the undo stack (oldest first) and of the redo stack (the
+    /// next redo last), for a history kept beside the engine's.
+    pub fn stack_serials(&self) -> (Vec<u64>, Vec<u64>) {
+        (self.undo.iter().map(|h| h.serial).collect(), self.redo.iter().map(|h| h.serial).collect())
+    }
+
+    /// tangents fork: the undo or redo step with `serial`, if either stack holds it.
+    pub fn history_entry(&self, serial: u64) -> Option<StackEntry> {
+        let h = self.undo.iter().chain(&self.redo).find(|h| h.serial == serial)?;
+        Some(StackEntry { serial, label: h.label.clone(), gesture: h.gesture.clone(), doc: Arc::clone(&h.doc) })
+    }
+
+    /// tangents fork: makes `s` the document as an undo (`forward` false) or a redo (`forward`
+    /// true) would, for a step older (or newer) than the stacks hold: the document now goes onto
+    /// the redo (undo) stack, as one step labelled `label`, and Edit mode and live input flags
+    /// are kept. Returns the serial of the entry pushed. The transport is left alone, as by Undo.
+    pub fn step_to(&mut self, mut s: Session, label: &str, forward: bool) -> u64 {
+        self.end_merge();
+        no_input::upgrade_legacy_inputs(&mut s);
+        let serial = self.take_serial();
+        let cur = std::mem::replace(&mut self.doc, Arc::new(s));
+        self.keep_edit_mode(&cur);
+        self.keep_runtime_track_states(&cur);
+        let entry = HistoryEntry { label: label.to_string(), doc: cur, serial, gesture: None };
+        if forward {
+            self.undo.push(entry);
+            if self.undo.len() > self.history_limit {
+                let excess = self.undo.len() - self.history_limit;
+                self.undo.drain(..excess);
+            }
+        } else {
+            self.redo.push(entry);
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.dirty = true;
+        serial
     }
 
     /// Undo and Redo never change the Edit mode or its settings (Shuffle Lock above all).
@@ -450,7 +521,8 @@ impl Engine {
         if Arc::ptr_eq(&before, &self.doc) {
             return;
         }
-        self.undo.push(HistoryEntry { label: label.to_string(), doc: before });
+        let serial = self.take_serial();
+        self.undo.push(HistoryEntry { label: label.to_string(), doc: before, serial, gesture: None });
         self.redo.clear();
         if self.undo.len() > self.history_limit {
             let excess = self.undo.len() - self.history_limit;
@@ -543,6 +615,7 @@ impl Engine {
         // The step pushed for a continuing tick is dropped again below, so it must not trim the
         // oldest entry first when the history is full.
         let limit = self.history_limit;
+        let serial_before = self.next_serial;
         if continuing && before_len > 0 {
             self.history_limit = limit.max(before_len.saturating_add(1));
         }
@@ -552,6 +625,12 @@ impl Engine {
         if continuing && self.undo.len() == before_len + 1 && before_len > 0 {
             // Drop the step just pushed; the earlier one still holds the pre-gesture document.
             self.undo.pop();
+        } else if !continuing
+            && let Some(top) = self.undo.last_mut()
+            && top.serial == serial_before
+        {
+            // The step this gesture just opened is named after it.
+            top.gesture = Some(key.clone());
         }
         self.merge_key = Some(key);
         Ok(r)
