@@ -528,7 +528,10 @@ impl Tangents {
                 let rest = (unit + crate::model::viewport::TAIL - left - w).max(0.0);
                 out.push(row![space().width(left), container(self.roll_rec_helper(t)).width(w), space().width(rest)].into());
             }
-            if !folded {
+            if folded {
+                natural += crate::model::drums::OVERVIEW_H;
+                out.push(self.roll_folded(t, inst.clip));
+            } else {
                 out.push(self.roll_strip(t, inst.clip));
                 out.push(self.roll_lane(t, inst.clip));
             }
@@ -825,6 +828,62 @@ impl Tangents {
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, RollInput> = canvas(program).width(w).height(LANE_H).into();
         e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m)))
+    }
+}
+
+impl Tangents {
+    /// A folded piano roll instrument's one line, as a folded drum track's: its notes drawn
+    /// small in its colour across the arrangement, pitch up over the track's own range (so a
+    /// bass line reads unlike chords), length as length, velocity as brightness.
+    fn roll_folded(&self, t: TrackId, clip: soundcraft_engine::model::ClipId) -> Element<'_, Message> {
+        let mut notes: Vec<(i64, i64, u8, u8)> = if self.studio.synth == t {
+            self.notes.iter().map(|n| (n.start, n.length, n.pitch, crate::studio::VELOCITY)).collect()
+        } else {
+            self.studio.notes_of(clip).into_iter().map(|n| (n.start, n.length, n.pitch, crate::studio::VELOCITY)).collect()
+        };
+        for (k, v) in self.studio.hand_notes_of(clip) {
+            if let Some(n) = notes.iter_mut().find(|n| (n.0, n.1, n.2) == (k.start, k.length, k.pitch)) {
+                n.3 = v;
+            }
+        }
+        notes.sort_unstable();
+        let program = Folded { notes, color: self.roll_color(t), time: self.time_of(t), head: self.head(), muted: self.studio.muted(t) };
+        let w = self.view.block(self.studio.total_ticks()).width();
+        canvas(program).width(w).height(crate::model::drums::OVERVIEW_H).into()
+    }
+}
+
+/// A folded piano roll lane: its notes in one line (see [`Tangents::roll_folded`]).
+struct Folded {
+    notes: Vec<(i64, i64, u8, u8)>,
+    color: iced::Color,
+    time: crate::ui::timeline::Time,
+    head: crate::ui::timeline::Head,
+    muted: bool,
+}
+
+impl canvas::Program<Message> for Folded {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &iced::Renderer, _: &iced::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<canvas::Geometry> {
+        use crate::ui::timeline;
+        let size = bounds.size();
+        let mut f = canvas::Frame::new(renderer, size);
+        let area = timeline::body(size.width, 0.0, size.height);
+        f.with_clip(area, |f| {
+            timeline::grid(f, &self.time, 0.0, size.height, size.width);
+            let lo = self.notes.iter().map(|n| n.2).min();
+            let hi = self.notes.iter().map(|n| n.2).max();
+            if let (Some(lo), Some(hi)) = (lo, hi) {
+                let r = iced::Rectangle { x: area.x, y: 1.0, width: area.width, height: (size.height - 2.0).max(1.0) };
+                let color = if self.muted { theme::fade(self.color, 0.35) } else { self.color };
+                let vp = &self.time.vp;
+                crate::ui::midi_overview::note_lines(f, self.notes.iter().copied(), (lo, hi), |t| vp.x_of(t), r, color);
+            }
+        });
+        timeline::gutter(&mut f, 0.0, size.height);
+        timeline::playhead(&mut f, &self.time, timeline::Head { marker: false, ..self.head }, (0.0, size.height), size.width);
+        vec![f.into_geometry()]
     }
 }
 

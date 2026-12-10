@@ -1174,6 +1174,34 @@ fn loop_recording_says_in_the_take_where_the_loop_went_round() {
 }
 
 #[test]
+fn a_key_held_over_the_loop_wrap_while_recording_sounds_on_unbroken() {
+    // Recording round a loop of four callbacks, a key held over the wrap: the take marks the
+    // wrap (see above), and the synth sounds on through it as without a loop (tangents fork:
+    // the wrap is not a seek). The same played straight on is the reference.
+    let run = |looped: Option<Range>| {
+        let (mut st, tx, feed, ..) = keyboard_session();
+        feed.set_clock(1);
+        tx.send(Cmd::Recording(true, 0)).unwrap();
+        tx.send(Cmd::Play { from: 0, end: None, looped }).unwrap();
+        let mut out = vec![0.0f32; 2048];
+        let mut all = Vec::new();
+        st.fill(&mut out, 2);
+        all.extend_from_slice(&out);
+        feed.receive(0, &[0x90, 60, 100]);
+        for _ in 0..6 {
+            st.fill(&mut out, 2);
+            all.extend_from_slice(&out);
+        }
+        all
+    };
+    let (straight, looped) = (run(None), run(Some(Range::new(0, 4096))));
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    assert!(rms(&looped[2 * 4096..]) > 0.01, "it sounds after the wrap");
+    let diff = straight.iter().zip(&looped).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    assert!(diff < 1e-6, "no dip, no retrigger: {diff}");
+}
+
+#[test]
 fn the_late_answer_to_an_earlier_pass_does_not_end_the_wait_for_a_later_one() {
     let (mut st, tx, feed, ..) = keyboard_session();
     let mut out = vec![0.0f32; 2048];

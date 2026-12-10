@@ -694,6 +694,8 @@ impl AudioState {
         if let Some(l) = self.looped
             && self.pos >= l.end
         {
+            // Round the loop: seamless, not a seek (nothing sounding is cut).
+            self.mix.loop_wrap(self.pos, l.start);
             self.pos = l.start;
             if self.playing && self.recording {
                 self.midi_wraps = self.midi_wraps.saturating_add(1);
@@ -737,6 +739,7 @@ impl AudioState {
         self.mix.monitor_only = !self.playing;
         self.mix.recording = self.recording;
         self.mix.free_clock = self.playing.then_some(self.free_pos);
+        self.mix.looped = self.looped.filter(|_| self.playing);
         // When this block is heard (tangents fork, for MIDI out): the free clock heard at the
         // device's last callback, moved on to where this block starts.
         self.mix.out_ns = if self.mix.midi_out.is_some() {

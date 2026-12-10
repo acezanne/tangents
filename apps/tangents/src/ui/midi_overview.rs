@@ -42,17 +42,35 @@ fn fingerprint(channels: &[Channel], len: i64, color: Color) -> u64 {
 
 /// Draws a channel's notes into `r`, `len` ticks across it, its range filling it from bottom to top.
 fn notes(f: &mut Frame, c: &Channel, r: Rectangle, len: i64, color: Color) {
-    let Some((lo, hi)) = c.range() else { return };
-    let span = f32::from(hi - lo).max(1.0);
+    let Some(range) = c.range() else { return };
     let len = len.max(1) as f32;
-    for n in &c.notes {
-        let x0 = r.x + n.start as f32 / len * r.width;
+    let x_of = |t: i64| r.x + t as f32 / len * r.width;
+    note_lines(f, c.notes.iter().map(|n| (n.start, n.length, n.pitch, n.velocity)), range, x_of, r, color);
+}
+
+/// Notes `(start, length, pitch, velocity)` as short lines in `r`: across at `x_of` their
+/// ticks (sorted by start: drawing stops past the right edge), up by pitch over `lo..=hi`,
+/// brighter the harder. The MIDI import's strips and a folded piano roll lane draw so.
+pub fn note_lines(
+    f: &mut Frame,
+    notes: impl Iterator<Item = (i64, i64, u8, u8)>,
+    (lo, hi): (u8, u8),
+    x_of: impl Fn(i64) -> f32,
+    r: Rectangle,
+    color: Color,
+) {
+    let span = f32::from(hi.saturating_sub(lo)).max(1.0);
+    for (start, length, pitch, velocity) in notes {
+        let x0 = x_of(start).max(r.x);
         if x0 > r.x + r.width {
             break;
         }
-        let x1 = (r.x + (n.start + n.length) as f32 / len * r.width).min(r.x + r.width).max(x0 + 1.0);
-        let y = r.y + r.height - 1.5 - f32::from(n.pitch - lo) / span * (r.height - 3.0);
-        let a = 0.35 + 0.65 * f32::from(n.velocity) / 127.0;
+        let x1 = x_of(start + length).min(r.x + r.width).max(x0 + 1.0);
+        if x1 < r.x {
+            continue;
+        }
+        let y = if hi > lo { r.y + r.height - 1.5 - f32::from(pitch.saturating_sub(lo)) / span * (r.height - 3.0) } else { r.y + r.height / 2.0 };
+        let a = 0.35 + 0.65 * f32::from(velocity.min(127)) / 127.0;
         f.stroke(&Path::line(Point::new(x0, y), Point::new(x1, y)), line(1.5, fade(color, a)));
     }
 }

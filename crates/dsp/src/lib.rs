@@ -29,6 +29,7 @@ pub use offline::FadeShape;
 pub use osc::Waveform;
 pub use plugins::brick::BrickReading;
 pub use plugins::dub::DubReading;
+pub use plugins::duck::DuckReading;
 pub use plugins::eq::{eq1_response, eq7_response};
 pub use plugins::tune::TuneReading;
 
@@ -241,6 +242,10 @@ pub trait Plugin: Send {
     }
     /// tg-dub's tape (none for every other plugin), read like [`Plugin::brick_reading`].
     fn dub_reading(&self) -> Option<DubReading> {
+        None
+    }
+    /// tg-duck's envelope (none for every other plugin), read like [`Plugin::brick_reading`].
+    fn duck_reading(&self) -> Option<DuckReading> {
         None
     }
     /// Gain reduction in dB for metering (a non-negative amount); 0 for non-dynamics plugins.

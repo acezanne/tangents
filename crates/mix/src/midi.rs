@@ -130,6 +130,7 @@ pub(crate) fn schedule_notes(
                     maps.map(t.id, n.pitch, strong, clock.map(|c| c.saturating_add(at as i64)))
                 });
                 sounding.on(n.pitch, p);
+                sounding.ends_at(n.pitch, off);
                 // A drum hit's sound variation rides on its release velocity (see `variation_of`).
                 // A row's velocity the modulation matrix scales (tangents fork, see `modulation`).
                 inst.note_on_variant(at, p, mods.velocity(n0.pitch, n.velocity), super::variation_of(n0.release_velocity));
@@ -170,13 +171,17 @@ pub(crate) fn schedule_notes(
 pub(crate) struct Sounding {
     of: [u8; 128],
     count: [u8; 128],
+    /// When each written clip note ends (its note-off's timeline sample), for a loop wrap
+    /// (tangents fork); [`NO_END`] for notes struck otherwise (a drum variation ends its own).
+    until: [Samples; 128],
 }
 
 const SILENT: u8 = u8::MAX;
+const NO_END: Samples = Samples::MIN;
 
 impl Default for Sounding {
     fn default() -> Sounding {
-        Sounding { of: [SILENT; 128], count: [0; 128] }
+        Sounding { of: [SILENT; 128], count: [0; 128], until: [NO_END; 128] }
     }
 }
 
@@ -185,6 +190,7 @@ impl Sounding {
     /// to the new pitch (the old one is counted out).
     pub(crate) fn on(&mut self, w: u8, p: u8) {
         let (w, p) = (usize::from(w & 0x7F), p & 0x7F);
+        self.until[w] = NO_END;
         if let Some(&old) = self.of.get(w).filter(|o| **o != SILENT) {
             let c = &mut self.count[usize::from(old)];
             *c = c.saturating_sub(1);
@@ -199,6 +205,7 @@ impl Sounding {
     /// pitch, unless a re-pitched note sounds there.
     pub(crate) fn off(&mut self, w: u8) -> Option<u8> {
         let wi = usize::from(w & 0x7F);
+        self.until[wi] = NO_END;
         let p = std::mem::replace(&mut self.of[wi], SILENT);
         if p == SILENT {
             return (self.count[wi] == 0).then_some(w & 0x7F);
@@ -211,6 +218,36 @@ impl Sounding {
     /// Nothing sounds (a stop or seek).
     pub(crate) fn clear(&mut self) {
         *self = Sounding::default();
+    }
+
+    /// Written clip note `w` (struck just now) ends at timeline sample `off`.
+    pub(crate) fn ends_at(&mut self, w: u8, off: Samples) {
+        self.until[usize::from(w & 0x7F)] = off;
+    }
+
+    /// Whether something sounds at pitch `p`.
+    pub(crate) fn sounds(&self, p: u8) -> bool {
+        self.count[usize::from(p & 0x7F)] > 0
+    }
+
+    /// The loop wraps at timeline sample `end` (tangents fork): every clip note still sounding is
+    /// counted out and handed to `carry` with how long it has left past `end` (0: it ended right
+    /// there, its note-off never reached) and the pitch it sounds at, so it can sound on for
+    /// that long into the next pass instead of being cut.
+    pub(crate) fn wrap(&mut self, end: Samples, mut carry: impl FnMut(Samples, u8)) {
+        for w in 0..128 {
+            let (p, until) = (self.of[w], self.until[w]);
+            if p == SILENT || until == NO_END {
+                continue;
+            }
+            self.of[w] = SILENT;
+            self.until[w] = NO_END;
+            let c = &mut self.count[usize::from(p)];
+            *c = c.saturating_sub(1);
+            if *c == 0 {
+                carry(until.saturating_sub(end).max(0), p);
+            }
+        }
     }
 }
 

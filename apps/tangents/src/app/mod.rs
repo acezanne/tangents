@@ -24,6 +24,7 @@ pub mod controllers;
 pub mod devices;
 mod drums;
 mod dub;
+mod duck;
 mod duplicate;
 mod edit;
 pub mod export;
@@ -545,6 +546,15 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "export" => Message::Toggle(Popup::Export),
         "history" => Message::History(history::HistoryMsg::ToggleTrim),
         "add-roll" => Message::AddRollTrack,
+        // The synth's drawn notes moved to a piano roll track of their own.
+        "move-notes" => Message::MoveHandNotes(app.studio.synth.0),
+        // Every drum, audio and piano roll lane folded to its one line.
+        "fold-all" => {
+            app.view.folded_drums = app.studio.drum_tracks().iter().map(|d| d.track.0).collect();
+            app.view.folded_audio = app.studio.audio_tracks().iter().map(|a| a.track.0).collect();
+            app.rolls_ui.folded = app.studio.roll_tracks().iter().map(|r| r.track.0).collect();
+            return true;
+        }
         "escape" => Message::Dismiss,
         "play" => Message::TogglePlay,
         // The welcome screen as at start (the open project saved and left), and fake projects.
@@ -593,6 +603,25 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             match name {
                 "space-pick" => Message::Toggle(Popup::Space(Channel::Main, slot)),
                 "dub-mode" => Message::Toggle(Popup::DubMode(Channel::Main, slot)),
+                _ => return true,
+            }
+        }
+        // The synth's effects with tg-duck on (its trace as two bars of kicks leave it), and
+        // its "ducked by" chooser open.
+        "duck" | "duck-pick" => {
+            let ch = Channel::Inst(0);
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
+            if !app.studio.effects(ch).iter().any(|f| f.plugin == "tg-duck") {
+                let _ = app.update(Message::Mix(mixer::MixMsg::AddFx("tg-duck".into())));
+            }
+            let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == "tg-duck").map(|f| f.slot) else { return false };
+            if let Some(t) = app.studio.channel_track(ch) {
+                let trace = duck::look_trace(&app.studio, ch, slot);
+                app.meters.ducks.insert(t, trace);
+                app.meters.frozen = true;
+            }
+            match name {
+                "duck-pick" => Message::Toggle(Popup::DuckSource(ch, slot)),
                 _ => return true,
             }
         }

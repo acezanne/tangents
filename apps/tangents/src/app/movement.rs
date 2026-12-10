@@ -243,6 +243,7 @@ fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
         Message::Mix(MixMsg::Sends(ch, i)) => (Message::Mix(MixMsg::Sends(*ch, p)), xy(i)),
         Message::Mix(MixMsg::Brick(slot, i)) => (Message::Mix(MixMsg::Brick(*slot, p)), xy(i)),
         Message::Mix(MixMsg::Dub(ch, slot, i)) => (Message::Mix(MixMsg::Dub(*ch, *slot, p)), xy(i)),
+        Message::Mix(MixMsg::Duck(ch, slot, w, i)) => (Message::Mix(MixMsg::Duck(*ch, *slot, *w, p)), xy(i)),
         Message::Mix(MixMsg::Space(ch, slot, i)) => (Message::Mix(MixMsg::Space(*ch, *slot, p)), xy(i)),
         Message::Mix(MixMsg::Tune(slot, w, i)) => (Message::Mix(MixMsg::Tune(*slot, *w, p)), xy(i)),
         Message::Variance(super::variance::VarianceMsg::Pad(t, i)) => (Message::Variance(super::variance::VarianceMsg::Pad(*t, p)), xy(i)),
@@ -270,7 +271,14 @@ fn phase(m: &Message) -> Option<i8> {
     match m {
         Message::Knob(KnobEvent { input, .. }) => knob(input),
         Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
-        Message::Mix(MixMsg::Sends(_, i) | MixMsg::Brick(_, i) | MixMsg::Tune(_, _, i) | MixMsg::Space(_, _, i) | MixMsg::Dub(_, _, i)) => xy(i),
+        Message::Mix(
+            MixMsg::Sends(_, i)
+            | MixMsg::Brick(_, i)
+            | MixMsg::Tune(_, _, i)
+            | MixMsg::Space(_, _, i)
+            | MixMsg::Dub(_, _, i)
+            | MixMsg::Duck(_, _, _, i),
+        ) => xy(i),
         Message::Variance(super::variance::VarianceMsg::Pad(_, i)) => xy(i),
         Message::Perf(super::perf::PerfMsg::Surface(_, i)) => match i {
             SurfaceInput::End => Some(1),

@@ -75,6 +75,14 @@ pub enum MixMsg {
     Dub(Channel, usize, XyInput),
     /// One of tg-dub's switches (mode, sync, hold) set: one undo step.
     DubSet(Channel, usize, &'static str, f32),
+    /// One of tg-duck's pads in insert `slot` of a channel: "duck" (across release, up depth)
+    /// or "shape" (across onset, up curve).
+    Duck(Channel, usize, crate::ui::duck::Which, XyInput),
+    /// tg-duck's sync switch set: one undo step.
+    DuckSet(Channel, usize, &'static str, f32),
+    /// tg-duck's source chosen ("ducked by"): a track and its note (none: every note), or
+    /// nothing. One undo step.
+    DuckSource(Channel, usize, Option<(TrackId, Option<u8>)>),
 }
 
 /// tg-brick's pad: across character, up amount.
@@ -106,6 +114,8 @@ pub struct Meters {
     pub tunes: HashMap<TrackId, crate::ui::tune::Trace>,
     /// The tg-dub tapes, by track (the first tg-dub of each).
     pub dubs: HashMap<TrackId, crate::ui::dub::Display>,
+    /// The tg-duck traces, by track (the first tg-duck of each).
+    pub ducks: HashMap<TrackId, crate::ui::duck::Trace>,
     snap: MeterSnapshot,
     last: Option<Instant>,
     /// Fixed readings (screenshots): the player is not read.
@@ -140,8 +150,14 @@ impl Meters {
             if fresh && let Some((slot, r)) = m.dub {
                 self.dubs.entry(*id).or_default().feed(slot, r);
             }
+            if fresh && let Some((slot, r)) = m.duck {
+                self.ducks.entry(*id).or_default().feed(slot, r);
+            }
         }
         for d in self.dubs.values_mut() {
+            d.step(dt);
+        }
+        for d in self.ducks.values_mut() {
             d.step(dt);
         }
         for b in self.bricks.values_mut() {
@@ -180,7 +196,8 @@ impl Meters {
                 || self.tracks.values().any(Meter::live)
                 || self.bricks.values().any(crate::ui::brick::Display::live)
                 || self.tunes.values().any(crate::ui::tune::Trace::live)
-                || self.dubs.values().any(crate::ui::dub::Display::live))
+                || self.dubs.values().any(crate::ui::dub::Display::live)
+                || self.ducks.values().any(crate::ui::duck::Trace::live))
     }
 }
 
@@ -290,6 +307,16 @@ impl Tangents {
             MixMsg::DubSet(ch, slot, id, v) => {
                 self.view.popup = None;
                 let r = self.studio.action("tg-dub", |s, k| s.set_fx_param(k, ch, slot, id, v));
+                self.report(r);
+            }
+            MixMsg::Duck(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
+            MixMsg::DuckSet(ch, slot, id, v) => {
+                let r = self.studio.action("tg-duck", |s, k| s.set_fx_param(k, ch, slot, id, v));
+                self.report(r);
+            }
+            MixMsg::DuckSource(ch, slot, source) => {
+                self.view.popup = None;
+                let r = self.studio.action("tg-duck", |s, k| s.set_duck_source(k, ch, slot, source));
                 self.report(r);
             }
             MixMsg::TuneKey(slot, change) => self.tune_key(slot, change),

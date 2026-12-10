@@ -26,6 +26,7 @@ mod bring;
 mod controls;
 mod demo;
 mod drum_tracks;
+mod ducking;
 mod duplicate;
 mod extract;
 mod history;

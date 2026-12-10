@@ -124,6 +124,8 @@ pub enum Popup {
     Export,
     /// tg-dub's mode chooser (its channel and insert slot).
     DubMode(crate::model::mix::Channel, usize),
+    /// tg-duck's "ducked by" chooser (its channel and insert slot).
+    DuckSource(crate::model::mix::Channel, usize),
     /// tg-space's space chooser (its channel and insert slot).
     Space(crate::model::mix::Channel, usize),
     /// An audio track's "notes from audio" popup (by track id).

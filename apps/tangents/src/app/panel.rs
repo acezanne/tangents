@@ -36,6 +36,7 @@ use crate::ui::xy::{self, Xy};
 use iced::widget::{Column, Row, button, column, container, row, scrollable, slider, space, text};
 use iced::{Alignment, Color, Element, Length, Padding};
 use soundcraft_dsp::plugins::dub::{DUB_INFO, MODES};
+use soundcraft_dsp::plugins::duck::DUCK_INFO;
 use soundcraft_dsp::plugins::space::SPACE_INFO;
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 
@@ -839,6 +840,7 @@ impl Tangents {
                     Some(info) if info.id == soundcraft_dsp::plugins::tune::TUNE_INFO.id => self.tune(ch, slot),
                     Some(info) if info.id == SPACE_INFO.id => self.space(ch, slot),
                     Some(info) if info.id == DUB_INFO.id => self.dub(ch, slot),
+                    Some(info) if info.id == DUCK_INFO.id => self.duck(ch, slot),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)),
                     None => button(
                         row![icon(Icon::Window, 14.0, theme::TEXT_DIM), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center),
@@ -1005,6 +1007,96 @@ impl Tangents {
         column![head, pad, faders].spacing(6).into()
     }
 
+    /// tg-duck: "ducked by" (its source chooser) and sync; the "duck" pad (release across, depth
+    /// up) over the gain reduction trace and the "shape" pad (onset across, curve up) over the
+    /// envelope; the other parameters' faders.
+    fn duck(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use crate::ui::duck::{self as duck_ui, Which};
+        let v = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
+        let sync = v("sync") >= 0.5;
+        let open = self.view.popup == Some(Popup::DuckSource(ch, slot));
+        let said = self.studio.duck_source_text(v("source"), v("note"));
+        let quiet = said == "none" || said == "source gone";
+        let pick = button(controls::with_caret(text(said).size(TEXT_SM).color(if quiet { theme::TEXT_DIM } else { theme::TEXT }), open))
+            .padding([3, 6])
+            .style(theme::trigger(open))
+            .on_press(Message::Toggle(Popup::DuckSource(ch, slot)));
+        let menu = open.then(|| self.duck_sources(ch, slot));
+        let pick = anchored(pick, menu, Align::Start, Message::Dismiss);
+        let switch = button(row![controls::led(sync, theme::ACCENT, true), text("sync").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+            .padding([2, 4])
+            .style(controls::toggle_style(sync))
+            .on_press(mix(MixMsg::DuckSet(ch, slot, "sync", if sync { 0.0 } else { 1.0 })));
+        let head = row![caption("ducked by"), pick, space().width(Length::Fill), switch].spacing(6).align_y(Alignment::Center);
+        let trace = self.studio.channel_track(ch).and_then(|t| self.meters.ducks.get(&t)).filter(|d| d.slot == slot).copied();
+        let (side, stacked) = duck_ui::layout(self.view.pane_w - 2.0 * theme::PANEL_PAD - 26.0);
+        let pad = |which: Which| {
+            let (x, y) = self.pad_at(ch, slot, which.ids(), which.reset());
+            let p = duck_ui::Pad {
+                which,
+                x,
+                y,
+                sync,
+                ink: self.channel_color(ch),
+                trace: (which == Which::Duck).then(|| trace.unwrap_or_default()),
+                automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
+            };
+            let name = match which {
+                Which::Duck => "duck",
+                Which::Shape => "shape",
+            };
+            column![caption(name), self.pickable(duck_ui::view(p, side, move |i| mix(MixMsg::Duck(ch, slot, which, i))))].spacing(3)
+        };
+        let pads: Element<'_, Message> = if stacked {
+            column![pad(Which::Duck), pad(Which::Shape)].spacing(6).into()
+        } else {
+            row![pad(Which::Duck), pad(Which::Shape)].spacing(crate::ui::tune::PAD_GAP).into()
+        };
+        let skip = ["source", "note", "release", "depth", "sync", "onset", "curve"];
+        let faders = self.faders(&DUCK_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot));
+        let mut col = column![head, pads, faders].spacing(6);
+        if v("low") >= 30.0 {
+            col = col.push(text(format!("only below {:.0} hz ducks", v("low"))).size(theme::CAPTION).color(theme::TEXT_FAINT));
+        }
+        col.into()
+    }
+
+    /// tg-duck's "ducked by" chooser: none, then each track's rows or notes, grouped; audio
+    /// tracks listed, not offered.
+    fn duck_sources(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        let v = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
+        let (now, note) = (v("source").round().max(0.0) as u64, crate::ducking::note_of(v("note")));
+        let pick = |label: String, to: Option<(soundcraft_engine::model::TrackId, Option<u8>)>, on: bool| {
+            button(text(label).size(TEXT_SM).wrapping(iced::widget::text::Wrapping::None))
+                .padding([3, 10])
+                .width(Length::Fill)
+                .style(theme::menu_item(on))
+                .on_press(mix(MixMsg::DuckSource(ch, slot, to)))
+        };
+        let mut col = Column::new().spacing(1).width(Length::Fill);
+        col = col.push(pick("none".into(), None, now == 0));
+        let groups = self.studio.duck_sources(ch);
+        if groups.is_empty() {
+            col = col.push(container(text("no track plays notes yet").size(theme::CAPTION).color(theme::TEXT_FAINT)).padding([4, 10]));
+        }
+        for g in groups {
+            col = col.push(container(caption(g.name.clone())).padding(Padding { top: 6.0, right: 10.0, bottom: 1.0, left: 10.0 }));
+            if g.audio {
+                col = col.push(container(text("extract to notes first").size(theme::CAPTION).color(theme::TEXT_FAINT)).padding([2, 10]));
+                continue;
+            }
+            let here = now == g.track.0;
+            let every = if g.rows.is_empty() { "every note" } else { "every hit" };
+            col = col.push(pick(every.into(), Some((g.track, None)), here && note.is_none()));
+            for (name, n) in &g.rows {
+                col = col.push(pick((*name).to_string(), Some((g.track, Some(*n))), here && note == Some(*n)));
+            }
+        }
+        let bar = scrollable::Scrollbar::new().width(4).scroller_width(4).margin(2);
+        let list = scrollable(col).direction(scrollable::Direction::Vertical(bar)).height(Length::Shrink);
+        menu::panel(container(list).width(200).max_height(340.0))
+    }
+
     /// tg-tune: its "pitch" pad over the pitch trace and its quiet "voice" pad, the note heard,
     /// and the key it tunes to (the project's, or its own with the override on).
     fn tune(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
@@ -1139,6 +1231,7 @@ impl Tangents {
                 entry = entry.push(match soundcraft_dsp::plugin_info(id) {
                     Some(info) if info.id == SPACE_INFO.id => self.space(ch, 0),
                     Some(info) if info.id == DUB_INFO.id => self.dub(ch, 0),
+                    Some(info) if info.id == DUCK_INFO.id => self.duck(ch, 0),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0)),
                     None => text("this plugin is shaped in its own window (open it from a track's chain).")
                         .size(theme::CAPTION)

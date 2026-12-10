@@ -85,6 +85,7 @@ impl Studio {
         if let Some(mix) = soundcraft_dsp::plugin_info(plugin).and_then(|i| i.param("mix")) {
             self.merged(key, "mix.insert_param", &json!({"track": t.0, "slot": 0, "param": "mix", "value": mix.max}))?;
         }
+        self.set_duck_defaults(key, Channel::Aux(n), 0)?;
         self.merged(key, "mix.mute", &json!({"tracks": [t.0], "value": false})).map(drop)
     }
 
@@ -274,6 +275,11 @@ impl Studio {
 
     pub fn set_fx_param(&mut self, key: &str, ch: Channel, slot: usize, id: &str, value: f32) -> Res<()> {
         let t = self.track_for_edit(key, ch)?;
+        self.set_track_fx_param(key, t, slot, id, value)
+    }
+
+    /// [`Self::set_fx_param`] on track `t`'s insert, whatever channel shows it.
+    pub fn set_track_fx_param(&mut self, key: &str, t: TrackId, slot: usize, id: &str, value: f32) -> Res<()> {
         self.merged(key, "mix.insert_param", &json!({"track": t.0, "slot": slot, "param": id, "value": value})).map(drop)
     }
 
@@ -287,7 +293,7 @@ impl Studio {
         for p in info.params {
             self.set_fx_param(key, ch, slot, p.id, p.default)?;
         }
-        Ok(())
+        self.set_duck_defaults(key, ch, slot)
     }
 
     /// Whether effect parameter `id` of `ch`'s insert `slot` has a lane with points that plays

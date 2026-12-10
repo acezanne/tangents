@@ -86,6 +86,7 @@ mod stretch;
 // tangents fork: the global modulation matrix.
 mod modulation;
 // tangents fork: tracks stopped, and started again on the bar.
+mod duck;
 mod offline;
 mod pan;
 mod routing;
@@ -247,6 +248,11 @@ pub struct MixEngine {
     /// speed whatever the tempo, so a tempo change that moves the free clock leaves theirs
     /// running on (tangents fork; 0 until the tempo changes while playing).
     pub free_shift: Samples,
+    /// The loop the transport goes round, if it does: set by the playback engine (tangents
+    /// fork, so tg-duck's lookahead goes round it too).
+    pub looped: Option<Range>,
+    /// The wrap the next block starts after, if it does (see [`MixEngine::loop_wrap`]).
+    wrap: Option<(Samples, Samples)>,
     /// Audio tracks time-stretched the 90s sampler way (tangents fork, see `grains`).
     pub grains: Option<Arc<Grains>>,
     /// Instrument tracks re-pitched live (tangents fork, see `pitch_maps`).
@@ -323,6 +329,8 @@ impl MixEngine {
             free_run: None,
             free_clock: None,
             free_shift: 0,
+            looped: None,
+            wrap: None,
             grains: None,
             stretches: None,
             stops: None,
@@ -427,6 +435,7 @@ impl MixEngine {
                 }
             }
             s.held.clear();
+            s.carry.clear();
             s.sounding.clear();
             s.chase = true;
             s.live.clear();
@@ -713,6 +722,7 @@ impl MixEngine {
             clips_until: self.clips_until,
             variance: self.variance.as_deref(),
             mods: self.mods(),
+            looped: self.looped.map(|r| (r.start, r.end)),
         }
     }
 
@@ -724,18 +734,41 @@ impl MixEngine {
         }
     }
 
+    /// tangents fork: the transport goes round its loop: the next block starts at `start` after
+    /// the last one ended at `end`. Not a seek: nothing is silenced (see `begin_block`).
+    pub fn loop_wrap(&mut self, end: Samples, start: Samples) {
+        self.wrap = Some((end, start));
+    }
+
     /// Silence what a seek leaves ringing, sync to the session and clear the block's accumulators.
     fn begin_block(&mut self, s: &Session, pos: Samples, frames: usize) {
         // While stopped (monitoring only) the position stands still: that is not a seek, and
         // notes played live keep sounding.
+        let wrap = self.wrap.take();
         if !self.monitor_only {
-            if pos != self.last_end {
+            if pos != self.last_end && wrap == Some((self.last_end, pos)) {
+                // Round the loop (tangents fork): seamless. Live keys go on sounding, voices
+                // ring on, and a clip note still sounding at the loop's end sounds on into the
+                // next pass for what it has left (see `Sounding::wrap`); notes already under way
+                // at the loop's start are not struck again.
+                let end = self.last_end;
+                for st in self.strips.values_mut() {
+                    let Strip { sounding, carry, .. } = st;
+                    sounding.wrap(end, |left, p| {
+                        if carry.len() < carry.capacity() {
+                            carry.push((left, p));
+                        }
+                    });
+                    st.wrapped = true;
+                }
+            } else if pos != self.last_end {
                 // Seek: silence held notes and ringing plugins.
                 for st in self.strips.values_mut() {
                     if let Some(i) = &mut st.instrument {
                         i.plugin.all_notes_off();
                     }
                     st.held.clear();
+                    st.carry.clear();
                     st.sounding.clear();
                     st.chase = true;
                     st.live.clear();
@@ -854,6 +887,24 @@ impl MixEngine {
         let transport = transport_at(s, pos, !self.monitor_only, self.recording);
         for t in s.tracks.iter().filter(|t| t.kind == TrackKind::Master && !t.inactive) {
             let mods = mods_of(&self.modulation, self.mod_live, &self.mod_at, &self.mod_end, self.mod_cell).track(t.id);
+            // tg-duck inserts hear of their sources' notes first (see `duck`).
+            let ducks = t.mixer.inserts.iter().flatten().any(|i| i.plugin == soundcraft_dsp::plugins::duck::DUCK_INFO.id);
+            if ducks && let Some(mut strip) = self.strips.remove(&t.id) {
+                let live = self.live_input();
+                duck::release(&mut strip.ducks, &strip.plugins);
+                for (i, ins) in t.mixer.inserts.iter().enumerate() {
+                    if let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i))
+                        && ins.active
+                        && !ins.bypass
+                        && !slot.failed
+                        && slot.plugin.info().id == soundcraft_dsp::plugins::duck::DUCK_INFO.id
+                    {
+                        apply_params(slot, ins, t, i, pos, mods.slot(i));
+                        duck::feed_one(s, t, i, slot, &mut strip.ducks, &live, blk);
+                    }
+                }
+                self.strips.insert(t.id, strip);
+            }
             if let Some(strip) = self.strips.get_mut(&t.id) {
                 for (dst, src) in strip.buf.iter_mut().zip(self.main.iter()) {
                     if let (Some(d), Some(sr)) = (dst.get_mut(..frames), src.get(..frames)) {
@@ -864,6 +915,7 @@ impl MixEngine {
                 let mut brick = None;
                 let mut tune = None;
                 let mut dub = None;
+                let mut duck = None;
                 for (i, ins) in t.mixer.inserts.iter().enumerate() {
                     if let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i))
                         && ins.active
@@ -889,6 +941,9 @@ impl MixEngine {
                         if dub.is_none() {
                             dub = slot.plugin.dub_reading().map(|r| (i, r));
                         }
+                        if duck.is_none() {
+                            duck = slot.plugin.duck_reading().map(|r| (i, r));
+                        }
                     }
                 }
                 // Read at every sample, like track faders: a breakpoint acts on its own sample.
@@ -899,6 +954,7 @@ impl MixEngine {
                 m.brick = brick;
                 m.tune = tune;
                 m.dub = dub;
+                m.duck = duck;
             }
         }
     }
@@ -972,6 +1028,7 @@ impl MixEngine {
         m.brick = strip.brick;
         m.tune = strip.tune;
         m.dub = strip.dub;
+        m.duck = strip.duck;
         let src_fmt = strip_format(t, strip.buf.len());
         let law = self.pan_law;
         for (i, snd) in t.mixer.sends.iter().enumerate() {
@@ -1091,6 +1148,12 @@ mod modulation_tests;
 
 #[cfg(test)]
 mod stops_tests;
+
+#[cfg(test)]
+mod duck_tests;
+
+#[cfg(test)]
+mod wrap_tests;
 
 /// The matrix as evaluated for the piece being rendered, from the engine's fields (so it can be
 /// read while other fields are borrowed).

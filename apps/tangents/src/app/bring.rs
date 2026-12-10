@@ -35,7 +35,9 @@ use std::sync::Arc;
 
 const W: f32 = 720.0;
 /// A track's strip in the dialog.
-const STRIP: iced::Size = iced::Size::new(168.0, 26.0);
+const STRIP_H: f32 = 28.0;
+/// The room kept at a row's right for "here too" and its choice (so the strips line up).
+const CHOICE_W: f32 = 270.0;
 
 /// Another project, as the chooser lists it.
 #[derive(Clone, Debug)]
@@ -362,6 +364,9 @@ impl Tangents {
             self.studio.take_place(key, new, old)?;
             replaced.push((old, new, plugin));
         }
+        // tg-duck's sources: the brought ones to their new tracks, mine to the replacements.
+        let swaps: Vec<(TrackId, TrackId)> = replaced.iter().map(|(old, new, _)| (*old, *new)).collect();
+        self.studio.fix_duck_sources(key, &pairs, &swaps)?;
         self.sync_rolls();
         // The shapes: mine where their instrument still is, then the brought ones.
         let after: Vec<TrackId> = self.studio.instruments().iter().map(|i| i.track).collect();
@@ -555,15 +560,17 @@ impl Tangents {
             body = body.push(caption(n.clone()));
         }
         let mut list = Column::new().spacing(4);
+        // The strips line up, using the room the choice column does not need.
+        let any_here = offer.tracks.iter().any(|o| o.here.is_some());
         for (i, (o, p)) in offer.tracks.iter().zip(picks).enumerate() {
-            list = list.push(self.offered_row(i, o, *p));
+            list = list.push(self.offered_row(i, o, *p, any_here));
         }
         if offer.tracks.is_empty() {
             list = list.push(caption("it has no tracks to bring"));
         }
         body = body.push(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)));
         // As tall as its rows, up to a point.
-        let rows = offer.tracks.len() as f32 * 39.0 + offer.tracks.iter().filter(|o| o.missing > 0 || !o.left.is_empty()).count() as f32 * 18.0;
+        let rows = offer.tracks.len() as f32 * 40.0 + offer.tracks.iter().filter(|o| o.missing > 0 || !o.left.is_empty()).count() as f32 * 18.0;
         body = body.push(
             scrollable(container(list).padding(Padding { right: 14.0, ..Padding::ZERO })).style(theme::scroller).height(rows.clamp(40.0, 440.0)),
         );
@@ -585,7 +592,7 @@ impl Tangents {
         (top.into(), body.into(), foot.into())
     }
 
-    fn offered_row<'a>(&'a self, i: usize, o: &'a Offered, p: Pick) -> Element<'a, Message> {
+    fn offered_row<'a>(&'a self, i: usize, o: &'a Offered, p: Pick, any_here: bool) -> Element<'a, Message> {
         let k = |m: BringMsg| Message::Bring(m);
         let color = iced::Color::from_rgb8(o.color[0], o.color[1], o.color[2]);
         let glyph = match o.kind {
@@ -595,27 +602,37 @@ impl Tangents {
             Kind::Audio => Icon::Wave,
         };
         let ink = if p.on { theme::TEXT } else { theme::TEXT_FAINT };
-        let strip = canvas(crate::ui::tile::Thumb { preview: Some(&o.preview), dim: !p.on }).width(STRIP.width).height(STRIP.height);
+        let strip = canvas(crate::ui::tile::Thumb { preview: Some(&o.preview), dim: !p.on }).width(Length::Fill).height(STRIP_H);
         let pick = button(
             row![
                 bead(p.on, color, false),
                 icon(glyph, 14.0, if p.on { color } else { theme::TEXT_FAINT }),
-                container(text(o.name.to_lowercase()).size(TEXT_SM).color(ink)).width(150),
+                container(text(o.name.to_lowercase()).size(TEXT_SM).color(ink)).width(130),
                 strip,
             ]
             .spacing(10)
             .align_y(Alignment::Center),
         )
         .padding([4, 8])
+        .width(Length::Fill)
         .style(theme::menu_item(false))
         .on_press(k(BringMsg::Toggle(i)));
-        let mut line = row![pick, space().width(Length::Fill)].spacing(10).align_y(Alignment::Center);
-        if o.here.is_some() {
-            line = line.push(caption("here too")).push(group(vec![
-                ("as new".to_string(), !p.replace, Some(k(BringMsg::Replace(i, false)))),
-                ("replace mine".to_string(), p.replace, Some(k(BringMsg::Replace(i, true)))),
-            ]));
-        }
+        let choice: Element<'a, Message> = if o.here.is_some() {
+            row![
+                space().width(Length::Fill),
+                caption("here too"),
+                group(vec![
+                    ("as new".to_string(), !p.replace, Some(k(BringMsg::Replace(i, false)))),
+                    ("replace mine".to_string(), p.replace, Some(k(BringMsg::Replace(i, true)))),
+                ])
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            space().into()
+        };
+        let line = row![pick, container(choice).width(if any_here { CHOICE_W } else { 0.0 })].spacing(10).align_y(Alignment::Center);
         let mut col = Column::new().spacing(2).push(line);
         let mut said = Vec::new();
         if o.missing > 0 {

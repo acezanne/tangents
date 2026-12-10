@@ -507,6 +507,51 @@ fn smoke_mixer() -> Res<String> {
     r
 }
 
+/// tg-duck on the demo's synth, ducked by the drums' kick (its default source), the drums
+/// muted so the synth is heard alone: a dip at each kick, back by the off-beat.
+fn smoke_duck() -> Res<String> {
+    use crate::model::mix::Channel;
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    let drums = s.base_drums;
+    s.action("mute", |s, k| s.set_mute(k, drums, true))?;
+    let (a, b) = s.loop_range();
+    let range = soundcraft_time::Range::new(a, b);
+    let dry = soundcraft_mix::render_range(s.engine.session(), range, 1024);
+    let ch = Channel::Inst(0);
+    s.action("fx", |s, k| {
+        let slot = s.add_effect(k, ch, "tg-duck")?;
+        s.store_defaults(k, ch, slot)
+    })?;
+    let wet = soundcraft_mix::render_range(s.engine.session(), range, 1024);
+    let rate = s.engine.session().sample_rate.as_f64();
+    let beat = rate * 60.0 / 124.0;
+    let ms = |x: f64| (x * rate / 1000.0) as usize;
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt();
+    let ratio = |from: usize, to: usize| {
+        let (d, w) = (rms(&dry[0][from..to]), rms(&wet[0][from..to]));
+        (d > 1e-3).then(|| 20.0 * (w / d).log10())
+    };
+    let (mut dips, mut backs) = (Vec::new(), Vec::new());
+    for k in 0..8 {
+        let at = (k as f64 * beat) as usize;
+        dips.extend(ratio(at + ms(1.5), at + ms(6.0)));
+        let off = at + (beat / 2.0) as usize;
+        backs.extend(ratio(off - ms(5.0), off));
+    }
+    let deepest = dips.iter().fold(0.0f32, |m, v| m.min(*v));
+    let shallowest = dips.iter().fold(-100.0f32, |m, v| m.max(*v));
+    let back = backs.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    check(
+        &format!(
+            "tg-duck dips the synth at each kick ({} kicks, {shallowest:.1} .. {deepest:.1} db) and it is back by the off-beat (within {back:.2} db)",
+            dips.len()
+        ),
+        dips.len() >= 6 && shallowest < -10.0 && back < 0.5 && !backs.is_empty(),
+    )?;
+    Ok(format!("tg-duck: {shallowest:.1} db at the kicks, back by the off-beats"))
+}
+
 /// tg-brick on main: at amount 0 the bounce is the dry one (delayed, the same peak); pushed, the
 /// bounce is louder and peaks under the ceiling.
 fn smoke_brick() -> Res<String> {
@@ -1709,6 +1754,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_space().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_dub().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_duck().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_history().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_variance().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))

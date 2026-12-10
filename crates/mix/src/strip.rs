@@ -80,6 +80,14 @@ pub(crate) struct Strip {
     pub(crate) brick: Option<(usize, soundcraft_dsp::BrickReading)>,
     pub(crate) tune: Option<(usize, soundcraft_dsp::TuneReading)>,
     pub(crate) dub: Option<(usize, soundcraft_dsp::DubReading)>,
+    pub(crate) duck: Option<(usize, soundcraft_dsp::DuckReading)>,
+    /// Clip notes that sounded on over a loop wrap (tangents fork): how many samples each has
+    /// left and its pitch. Allocated once, here.
+    pub(crate) carry: Vec<(Samples, u8)>,
+    /// The loop has just wrapped: the instrument gets the clips' controllers at the start.
+    pub(crate) wrapped: bool,
+    /// tg-duck inserts' shadows of their sources (tangents fork, see `duck`).
+    pub(crate) ducks: [super::duck::Feed; super::duck::FEEDS],
     /// A drum variation (tangents fork, see `variance`): whether it played last block, its
     /// note-offs to come, and room for a bar's written hits (both allocated once, here).
     pub(crate) var_on: bool,
@@ -197,6 +205,10 @@ impl Strip {
             brick: None,
             tune: None,
             dub: None,
+            duck: None,
+            carry: Vec::with_capacity(128),
+            wrapped: false,
+            ducks: [super::duck::Feed::new(), super::duck::Feed::new()],
             var_on: false,
             var_offs: Vec::with_capacity(super::variance::OFFS),
             var_src: Vec::with_capacity(super::BAR_HITS),
@@ -274,6 +286,7 @@ impl SlotCtx<'_> {
 /// Source → trim → inserts → (pre-fader copy) → mute/fader for one strip. Independent of other
 /// strips except that aux inputs read `busses`, so non-aux strips can run in parallel.
 /// Live input routed to monitored tracks.
+#[derive(Clone, Copy)]
 pub(crate) struct LiveInput<'a> {
     pub(crate) input: &'a [Vec<f32>],
     pub(crate) midi: &'a [LiveMidi],
@@ -312,6 +325,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) variance: Option<&'a super::Variance>,
     /// The modulation matrix as evaluated for this piece (tangents fork, see `modulation`).
     pub(crate) mods: super::Mods<'a>,
+    /// The loop the transport goes round, if it does (tangents fork, for `duck`).
+    pub(crate) looped: Option<(Samples, Samples)>,
 }
 
 /// How a block's drum variation plays (tangents fork, see `variance`): the muted pitches,
@@ -504,7 +519,14 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         if chased {
             let from_clips = chase_controllers(s, t, pos, &mut tap);
             strip.live.restore_defaults(from_clips, &mut tap);
+        } else if std::mem::take(&mut strip.wrapped) {
+            // Round the loop (tangents fork): the controllers as the clips have them at its
+            // start; nothing sounding is touched.
+            let _ = chase_controllers(s, t, pos, &mut tap);
         }
+        // Clip notes that sounded on over the loop wrap end when they would have, first (a note
+        // struck again at the same pitch since owns its own note-off).
+        end_carried((&mut strip.carry, &strip.sounding, &mut strip.held), &mut strip.live, &mut tap, frames);
         // Live sources that went away (a port that lost input, an input the track no longer
         // listens to) let go first, before anything of this block reaches the instrument. The
         // clip notes are the ones held when the block starts (told at the end of the last one).
@@ -526,6 +548,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             // out; nothing new is struck.
             if !std::mem::replace(&mut strip.stopped, true) {
                 strip.sounding.clear();
+                strip.carry.clear();
                 for note in strip.held.drain(..) {
                     if !strip.live.holds(note) {
                         tap.note_off(0, note);
@@ -589,6 +612,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             if let Some(m) = live.pitch_maps {
                 m.land(t.id, None);
             }
+            strip.carry.clear();
             for note in strip.held.drain(..) {
                 if !strip.live.holds(note) {
                     tap.note_off(0, note);
@@ -636,16 +660,48 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
     }
 }
 
+/// Ends the notes carried over a loop wrap that are due in the block of `frames`.
+fn end_carried(
+    (carry, sounding, held): (&mut Vec<(Samples, u8)>, &super::midi::Sounding, &mut Vec<u8>),
+    live: &mut LiveNotes,
+    inst: &mut dyn Plugin,
+    frames: usize,
+) {
+    let mut i = 0;
+    while let Some(&(left, p)) = carry.get(i) {
+        let n = frames as i64;
+        if left >= n {
+            carry[i].0 = left - n;
+            i += 1;
+            continue;
+        }
+        carry.swap_remove(i);
+        if sounding.sounds(p) {
+            continue;
+        }
+        let at = usize::try_from(left.max(0)).unwrap_or(0);
+        if live.holds(p) {
+            live.clip_off_held_back(p, at);
+        } else {
+            inst.note_off(at, p);
+        }
+        held.retain(|h| *h != p);
+    }
+}
+
 /// Run the active inserts in order; records their latency and the first gain reduction.
-fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, input_age: SignalAge, mods: super::Mods<'_>) {
+fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, input_age: SignalAge, live: &LiveInput<'_>) {
     let Block { pos, frames, .. } = blk;
+    let mods = live.mods.track(t.id);
     let mut gr = 0.0f32;
     let mut brick = None;
     let mut tune = None;
     let mut dub = None;
+    let mut duck = None;
     let inst_latency = strip.instrument.as_ref().filter(|i| !i.failed).map_or(0, |i| i.plugin.latency());
     let mut latency = inst_latency;
     let mut send_age = input_age.delayed(inst_latency);
+    super::duck::release(&mut strip.ducks, &strip.plugins);
     for (i, ins) in t.mixer.inserts.iter().enumerate() {
         let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i)) else { continue };
         if !ins.active || ins.bypass || slot.failed {
@@ -653,6 +709,9 @@ fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, 
         }
         apply_params(slot, ins, t, i, pos, mods.slot(i));
         slot.plugin.set_transport(transport);
+        if slot.plugin.info().id == soundcraft_dsp::plugins::duck::DUCK_INFO.id {
+            super::duck::feed_one(s, t, i, slot, &mut strip.ducks, live, blk);
+        }
         slot.plugin.process(&mut strip.buf, frames);
         if contain_failure(slot, &mut strip.buf, frames) {
             strip.failures.record(i);
@@ -673,11 +732,15 @@ fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, 
         if dub.is_none() {
             dub = slot.plugin.dub_reading().map(|r| (i, r));
         }
+        if duck.is_none() {
+            duck = slot.plugin.duck_reading().map(|r| (i, r));
+        }
     }
     strip.gr = gr;
     strip.brick = brick;
     strip.tune = tune;
     strip.dub = dub;
+    strip.duck = duck;
     strip.latency = latency.min(MAX_LATENCY);
     strip.send_pre_age = send_age;
     strip.send_post_age = send_age;
@@ -755,7 +818,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
             c.iter_mut().take(frames).for_each(|x| *x *= trim);
         }
     }
-    run_inserts(t, strip, blk, &transport, input_age, live.mods.track(t.id));
+    run_inserts(s, t, strip, blk, &transport, input_age, live);
     let soloed_out = solo_muted(s, t, any_solo);
     strip.muted = t.mixer.mute || soloed_out;
     if t.mixer.sends.iter().flatten().any(|x| x.pre_fader) {

@@ -182,6 +182,10 @@ impl RangeRender {
             }
         }
         let (pos, room, past) = self.place();
+        // Round the loop, as playback goes round it (seamless, see `MixEngine::loop_wrap`).
+        if self.passes > 0 && self.done > 0 && !past && pos == self.start && self.done.is_multiple_of(self.len.max(1)) {
+            self.eng.loop_wrap(self.start + self.len as i64, pos);
+        }
         let left = if tail { self.tail_max - self.tail_done } else { self.total - self.done };
         let n = left.min(room).min(self.eng.max_block());
         if self.passes > 0 {
