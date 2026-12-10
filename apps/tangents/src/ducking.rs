@@ -4,6 +4,12 @@
 //! ducks on every note it plays. Audio tracks have no notes: they are listed, not offered
 //! ("extract to notes first").
 //!
+//! A drum row is kept as its note, and follows its row when the kit's instrument changes (see
+//! [`Studio::follow_duck_rows`]): "drums · bd" stays on bd.
+//!
+//! A muted source still ducks (its track, or its drum row): muting silences what it plays, not
+//! its schedule, so a muted kick can drive the pump unheard. The chooser says so.
+//!
 //! A new tg-duck listens to the main drum track's kick (none on the main drum track itself). A
 //! channel never listens to itself. A source that has gone leaves the insert listening to
 //! nothing, and says so ("source gone"); bringing a track over from another project brings its
@@ -102,6 +108,52 @@ impl Studio {
         if self.insert(ch, slot).is_some_and(|i| i.plugin == DUCK_INFO.id) {
             let d = self.default_duck_source(ch);
             self.set_duck_source(key, ch, slot, d.map(|(t, n)| (t, Some(n))))?;
+        }
+        Ok(())
+    }
+
+    /// Whether tg-duck in `slot` of `ch` ducks: only the first
+    /// [`FED_PER_CHANNEL`](soundcraft_dsp::plugins::duck::FED_PER_CHANNEL) of a channel's that
+    /// run (on, not bypassed), in insert order, do; the engine leaves any further one still.
+    pub fn duck_fed(&self, ch: Channel, slot: usize) -> bool {
+        let Some(track) = self.channel_track(ch).and_then(|t| self.engine.session().track(t)) else { return false };
+        let runs = |i: &&soundcraft_engine::model::Insert| i.plugin == DUCK_INFO.id && i.active && !i.bypass;
+        let before = track.mixer.inserts.iter().take(slot).flatten().filter(runs).count();
+        before < soundcraft_dsp::plugins::duck::FED_PER_CHANNEL
+    }
+
+    /// Whether tg-duck in `slot` of `ch` listens to something muted (its track, or its drum
+    /// row): it still ducks, unheard (a "ghost kick").
+    pub fn duck_source_muted(&self, ch: Channel, slot: usize) -> bool {
+        let v = |id: &str| self.fx_param(ch, slot, id).unwrap_or(0.0);
+        let id = v("source").round().max(0.0) as u64;
+        if id == 0 {
+            return false;
+        }
+        let t = TrackId(id);
+        let row = note_of(v("note")).filter(|_| self.is_drum_track(t)).and_then(|n| self.drum_map_of(t).row_of(n));
+        self.muted(t) || row.is_some_and(|r| self.row_mutes_of(t).get(r).copied().unwrap_or(false))
+    }
+
+    /// In gesture `key`, after drum track `t`'s instrument changed and its notes moved (`moves`:
+    /// old note, new): the tg-ducks listening to one of its rows listen to the same row on its
+    /// new note, so "bd" stays on bd.
+    pub fn follow_duck_rows(&mut self, key: &str, t: TrackId, moves: &[(u8, u8)]) -> Res<()> {
+        let mut edits: Vec<(TrackId, usize, f32)> = Vec::new();
+        for track in &self.engine.session().tracks {
+            for (slot, ins) in track.mixer.inserts.iter().enumerate() {
+                let Some(ins) = ins.as_ref().filter(|i| i.plugin == DUCK_INFO.id) else { continue };
+                if ins.params.get("source").copied().unwrap_or(0.0).round() as u64 != t.0 {
+                    continue;
+                }
+                let Some(n) = note_of(ins.params.get("note").copied().unwrap_or(-1.0)) else { continue };
+                if let Some((_, to)) = moves.iter().find(|(from, _)| *from == n) {
+                    edits.push((track.id, slot, f32::from(*to)));
+                }
+            }
+        }
+        for (track, slot, v) in edits {
+            self.set_track_fx_param(key, track, slot, "note", v)?;
         }
         Ok(())
     }

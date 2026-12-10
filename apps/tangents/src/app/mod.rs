@@ -608,6 +608,14 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         }
         // The synth's effects with tg-duck on (its trace as two bars of kicks leave it), and
         // its "ducked by" chooser open.
+        // Two more tg-ducks on the synth (the third does not duck, and says so).
+        "duck-more" => {
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Inst(0))));
+            for _ in 0..2 {
+                let _ = app.update(Message::Mix(mixer::MixMsg::AddFx("tg-duck".into())));
+            }
+            return true;
+        }
         "duck" | "duck-pick" => {
             let ch = Channel::Inst(0);
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));

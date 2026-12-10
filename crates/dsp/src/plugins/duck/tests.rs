@@ -45,7 +45,7 @@ fn db(g: f32) -> f32 {
 #[test]
 fn a_hit_ducks_by_the_depth_and_comes_back_over_the_release() {
     // 12 dB, 100 ms, linear.
-    let mut d = duck(&[("depth", 0.25), ("release", 0.411_4), ("curve", 0.5), ("velocity", 0.0)]);
+    let mut d = duck(&[("depth", 0.5), ("release", 0.411_4), ("curve", 0.5), ("velocity", 0.0)]);
     let rel = d.release_samples() as usize;
     assert!((rel as f32 - ms(100.0) as f32).abs() < 200.0, "{rel}");
     let g = gains(&mut d, ms(300.0), 256, &[(1000, 127)], ms(32.0));
@@ -60,18 +60,18 @@ fn a_hit_ducks_by_the_depth_and_comes_back_over_the_release() {
 
 #[test]
 fn the_ramp_is_never_a_click_and_the_onset_anticipates_or_swells() {
-    let mut d = duck(&[("depth", 0.5)]);
+    let mut d = duck(&[("depth", std::f32::consts::FRAC_1_SQRT_2)]);
     let g = gains(&mut d, ms(50.0), 128, &[(2000, 127)], ms(32.0));
     let steps = g.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
     assert!(steps < 0.07, "at least a 1 ms ramp: {steps}");
     // Anticipation: 30 ms early, all the way down on the hit.
-    let mut d = duck(&[("depth", 0.5), ("onset", 0.0)]);
+    let mut d = duck(&[("depth", std::f32::consts::FRAC_1_SQRT_2), ("onset", 0.0)]);
     let g = gains(&mut d, ms(80.0), 128, &[(ms(40.0), 127)], ms(32.0));
     let start = g.iter().position(|v| *v < 1.0).unwrap();
     assert!((start as i64 - ms(10.0) as i64).abs() <= 2, "starts 30 ms before the hit: {start}");
     assert!((db(g[ms(40.0)]) + 24.0).abs() < 0.1, "down on the hit");
     // An attack: still on its way 30 ms after the hit.
-    let mut d = duck(&[("depth", 0.5), ("onset", 1.0)]);
+    let mut d = duck(&[("depth", std::f32::consts::FRAC_1_SQRT_2), ("onset", 1.0)]);
     let g = gains(&mut d, ms(150.0), 128, &[(ms(10.0), 127)], ms(32.0));
     assert_eq!(g[ms(10.0) - 1], 1.0);
     let mid = db(g[ms(40.0)]);
@@ -88,7 +88,7 @@ fn the_same_hits_duck_alike_whatever_the_block() {
 
 #[test]
 fn velocity_scales_the_depth_and_the_note_filters() {
-    let mut d = duck(&[("depth", 0.5), ("velocity", 100.0)]);
+    let mut d = duck(&[("depth", std::f32::consts::FRAC_1_SQRT_2), ("velocity", 100.0)]);
     let g = gains(&mut d, ms(20.0), 256, &[(100, 64)], 0);
     assert!((db(g[100 + ms(1.0)]) + 24.0 * 64.0 / 127.0).abs() < 0.2, "{}", db(g[100 + ms(1.0)]));
     let mut d = duck(&[("note", 38.0)]);

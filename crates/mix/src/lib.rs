@@ -892,6 +892,7 @@ impl MixEngine {
             if ducks && let Some(mut strip) = self.strips.remove(&t.id) {
                 let live = self.live_input();
                 duck::release(&mut strip.ducks, &strip.plugins);
+                let mut rank = 0;
                 for (i, ins) in t.mixer.inserts.iter().enumerate() {
                     if let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i))
                         && ins.active
@@ -900,7 +901,8 @@ impl MixEngine {
                         && slot.plugin.info().id == soundcraft_dsp::plugins::duck::DUCK_INFO.id
                     {
                         apply_params(slot, ins, t, i, pos, mods.slot(i));
-                        duck::feed_one(s, t, i, slot, &mut strip.ducks, &live, blk);
+                        duck::feed_one(s, t, i, rank, slot, &mut strip.ducks, &live, blk);
+                        rank += 1;
                     }
                 }
                 self.strips.insert(t.id, strip);

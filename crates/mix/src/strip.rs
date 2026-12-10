@@ -702,6 +702,7 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
     let mut latency = inst_latency;
     let mut send_age = input_age.delayed(inst_latency);
     super::duck::release(&mut strip.ducks, &strip.plugins);
+    let mut duck_rank = 0;
     for (i, ins) in t.mixer.inserts.iter().enumerate() {
         let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i)) else { continue };
         if !ins.active || ins.bypass || slot.failed {
@@ -710,7 +711,8 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
         apply_params(slot, ins, t, i, pos, mods.slot(i));
         slot.plugin.set_transport(transport);
         if slot.plugin.info().id == soundcraft_dsp::plugins::duck::DUCK_INFO.id {
-            super::duck::feed_one(s, t, i, slot, &mut strip.ducks, live, blk);
+            super::duck::feed_one(s, t, i, duck_rank, slot, &mut strip.ducks, live, blk);
+            duck_rank += 1;
         }
         slot.plugin.process(&mut strip.buf, frames);
         if contain_failure(slot, &mut strip.buf, frames) {

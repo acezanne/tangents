@@ -1021,6 +1021,9 @@ impl Tangents {
             .padding([3, 6])
             .style(theme::trigger(open))
             .on_press(Message::Toggle(Popup::DuckSource(ch, slot)));
+        let tip =
+            container(text("a muted source still ducks: its hits drive the pump unheard").size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+        let pick = iced::widget::tooltip(pick, tip, iced::widget::tooltip::Position::Bottom).gap(4);
         let menu = open.then(|| self.duck_sources(ch, slot));
         let pick = anchored(pick, menu, Align::Start, Message::Dismiss);
         let switch = button(row![controls::led(sync, theme::ACCENT, true), text("sync").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
@@ -1054,7 +1057,17 @@ impl Tangents {
         };
         let skip = ["source", "note", "release", "depth", "sync", "onset", "curve"];
         let faders = self.faders(&DUCK_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot));
-        let mut col = column![head, pads, faders].spacing(6);
+        let mut col = column![head].spacing(6);
+        // Why it may not move: a third tg-duck on the channel; a muted source (it still ducks).
+        let note = |s: String| text(s).size(theme::CAPTION).color(theme::TEXT_DIM);
+        if !self.studio.duck_fed(ch, slot) {
+            let n = soundcraft_dsp::plugins::duck::FED_PER_CHANNEL;
+            let n = ["no", "one", "two", "three", "four"].get(n).copied().unwrap_or("few");
+            col = col.push(note(format!("not ducking: only the first {n} tg-ducks on a channel duck")));
+        } else if self.studio.duck_source_muted(ch, slot) {
+            col = col.push(note("muted, still ducking: a ghost trigger".into()));
+        }
+        col = col.push(pads).push(faders);
         if v("low") >= 30.0 {
             col = col.push(text(format!("only below {:.0} hz ducks", v("low"))).size(theme::CAPTION).color(theme::TEXT_FAINT));
         }

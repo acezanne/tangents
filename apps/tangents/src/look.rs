@@ -17,7 +17,8 @@
 //! - `msg=<name>`: a few app actions (`perf`, `perf-pad`, `perf-slider`, `phone`, `settings`,
 //!   `projects`, `history` (the trim popup; open `projects` first), `matrix`, `add`, `export`,
 //!   `add-roll`, `rec` (an audio track with its recording helper), `space`, `space-pick`, `dub`,
-//!   `dub-mode`, `duck`, `duck-pick` (tg-duck on the synth, its trace made up; its chooser),
+//!   `dub-mode`, `duck`, `duck-pick` (tg-duck on the synth, its trace made up; its chooser), `duck-more`
+//!   (two more tg-ducks on the synth),
 //!   `move-notes` (the synth's notes to a piano roll track), `fold-all` (every lane folded), `play`, `escape`, `fixtures` (fake projects of different character in the data
 //!   folder), `welcome` (the welcome screen as at start), `welcome-back`, `filter:<text>` (the
 //!   projects dropdown's filter), `move-rec`, `move-draw` (a control's menu entries; right-click

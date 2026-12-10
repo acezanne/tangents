@@ -71,7 +71,7 @@ fn ms(x: f64) -> usize {
 #[test]
 fn a_kick_ducks_the_tone_on_its_own_sample_and_ahead_of_it_by_the_anticipation() {
     // 12 dB; onset all the way early (30 ms ahead).
-    let (s, ..) = session(&[1, 3], 127, &[("depth", 0.25), ("onset", 0.0)]);
+    let (s, ..) = session(&[1, 3], 127, &[("depth", 0.5), ("onset", 0.0)]);
     let out = play(&s, 512, None, 4 * BEAT as usize);
     let level = out[1000];
     assert!(level > 0.1, "the tone sounds: {level}");
@@ -89,7 +89,7 @@ fn a_kick_ducks_the_tone_on_its_own_sample_and_ahead_of_it_by_the_anticipation()
 fn round_a_loop_the_first_hit_is_anticipated_too() {
     // A two-beat loop with the kick on its first beat: after the first pass the duck starts 30
     // ms before the loop comes round.
-    let (s, ..) = session(&[0], 127, &[("depth", 0.25), ("onset", 0.0)]);
+    let (s, ..) = session(&[0], 127, &[("depth", 0.5), ("onset", 0.0)]);
     let out = play(&s, 480, Some(2 * BEAT), 5 * BEAT as usize);
     let level = out[ms(500.0)];
     let wrap = 2 * BEAT as usize;
@@ -100,7 +100,7 @@ fn round_a_loop_the_first_hit_is_anticipated_too() {
 
 #[test]
 fn velocity_scales_and_a_gone_source_or_another_note_leaves_the_tone_alone() {
-    let (s, ..) = session(&[1], 64, &[("depth", 0.5), ("velocity", 100.0)]);
+    let (s, ..) = session(&[1], 64, &[("depth", std::f32::consts::FRAC_1_SQRT_2), ("velocity", 100.0)]);
     let out = play(&s, 256, None, 2 * BEAT as usize);
     let db = 20.0 * (out[BEAT as usize + ms(1.0)] / out[1000]).log10();
     assert!((db + 24.0 * 64.0 / 127.0).abs() < 0.2, "{db}");
@@ -123,4 +123,35 @@ fn a_bounce_ducks_as_the_live_transport_does() {
     let bounced = render_range(&s, Range::new(0, n as i64), 1024);
     let diff = (0..n).map(|i| (live[i] - bounced[0][i]).abs()).fold(0.0f32, f32::max);
     assert!(diff < 1e-6, "bounce = live: {diff}");
+}
+
+#[test]
+fn a_muted_row_still_ducks_and_a_third_duck_on_a_strip_stays_still() {
+    // The source track is muted (see `session`) and now its kick's row too: still the pump.
+    let (s, src, bass) = session(&[1], 127, &[("depth", 0.5), ("onset", 0.0)]);
+    let mut eng = MixEngine::new(SR as f32, 512);
+    let mutes = Arc::new(NoteMutes::new());
+    assert!(mutes.set(src, 1 << 36));
+    eng.note_mutes = Some(mutes);
+    let mut out = vec![vec![0.0; 512]; 2];
+    let mut got = Vec::new();
+    let mut pos = 0i64;
+    while got.len() < 2 * BEAT as usize {
+        eng.free_clock = Some(pos);
+        eng.render(&s, pos, 512, &mut out);
+        got.extend_from_slice(&out[0]);
+        pos += 512;
+    }
+    let db = 20.0 * (got[BEAT as usize] / got[1000]).log10();
+    assert!((db + 12.0).abs() < 0.1, "a ghost kick: {db}");
+    // Three tg-ducks, each 12 dB: the first two duck (24 dB), the third stays still.
+    let mut s3 = s.clone();
+    let first = s3.track(bass).unwrap().mixer.inserts[0].clone();
+    if let Some(t) = s3.track_mut(bass) {
+        t.mixer.inserts[1] = first.clone();
+        t.mixer.inserts[2] = first;
+    }
+    let out = play(&s3, 512, None, 2 * BEAT as usize);
+    let db = 20.0 * (out[BEAT as usize] / out[1000]).log10();
+    assert!((db + 24.0).abs() < 0.1, "two of three: {db}");
 }

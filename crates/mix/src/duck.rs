@@ -8,7 +8,12 @@
 //! The shadow schedule covers each timeline sample once: from where the last block's reached to
 //! the lookahead past this block's end, round the loop when the transport loops. A jump (a seek,
 //! a start) drops what the insert was told and starts again from the block. Stopped, only live
-//! input ducks. At most [`FEEDS`] tg-duck inserts per strip are fed (the rest stay still).
+//! input ducks. The first [`FEEDS`] tg-duck inserts of a strip that run (active, not bypassed) are
+//! fed, in insert order; the rest stay still.
+//!
+//! A muted source still ducks: a track's mute, solo elsewhere and its drum rows' mutes silence
+//! what it plays, not its schedule, so a muted kick can drive the pump unheard (a "ghost
+//! kick"). Stopped (`stops`) or inactive tracks strike nothing, and so duck nothing.
 
 use super::live_midi::{LiveNotes, midi_thru};
 use super::live_targets::Listen;
@@ -21,7 +26,7 @@ use soundcraft_model::{Session, Track, TrackKind};
 use soundcraft_time::Samples;
 
 /// tg-duck inserts fed per strip.
-pub(crate) const FEEDS: usize = 2;
+pub(crate) const FEEDS: usize = soundcraft_dsp::plugins::duck::FED_PER_CHANNEL;
 
 /// One tg-duck insert's shadow of its source: where the schedule has reached, and the notes'
 /// bookkeeping (allocated once, with the strip).
@@ -102,20 +107,26 @@ pub(crate) fn release(feeds: &mut [Feed; FEEDS], plugins: &[Option<PluginSlot>])
     }
 }
 
-/// Feeds tg-duck insert `i` of track `t` the triggers of the block `blk` (call after its
-/// parameters are set and before it processes).
-pub(crate) fn feed_one(s: &Session, t: &Track, i: usize, slot: &mut PluginSlot, feeds: &mut [Feed; FEEDS], live: &LiveInput<'_>, blk: Block) {
-    // This insert's feed: its own, else a free one.
-    let k = match feeds.iter().position(|f| f.slot == i) {
-        Some(k) => k,
-        None => {
-            let Some(k) = feeds.iter().position(|f| f.slot == usize::MAX) else { return };
-            feeds[k].slot = i;
-            feeds[k].source = u64::MAX;
-            k
-        }
-    };
-    let Some(f) = feeds.get_mut(k) else { return };
+/// Feeds tg-duck insert `i` of track `t`, the `rank`th of the strip's that run (from 0), the
+/// triggers of the block `blk` (call after its parameters are set and before it processes).
+/// From the [`FEEDS`]th on, nothing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn feed_one(
+    s: &Session,
+    t: &Track,
+    i: usize,
+    rank: usize,
+    slot: &mut PluginSlot,
+    feeds: &mut [Feed; FEEDS],
+    live: &LiveInput<'_>,
+    blk: Block,
+) {
+    let Some(f) = feeds.get_mut(rank) else { return };
+    if f.slot != i {
+        // Another insert now (inserts moved, one went or came): start afresh.
+        f.slot = i;
+        f.source = u64::MAX;
+    }
     let id = slot.plugin.param("source").unwrap_or(0.0).round().max(0.0) as u64;
     let src = (id != 0 && id != t.id.0)
         .then(|| s.tracks.iter().find(|x| x.id.0 == id && matches!(x.kind, TrackKind::Instrument | TrackKind::Midi) && !x.inactive))
@@ -212,7 +223,8 @@ fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &L
     };
     let clock = live.free_clock.map(|c| c.saturating_add(d));
     let at = LiveInput { free_clock: clock, ..*live };
-    let muted = live.note_mutes.map_or(0, |m| m.get(t.id));
+    // Row mutes silence the source, not its schedule (see the module text).
+    let muted = 0;
     let swing = live.swing.map_or(0.0, |sw| f64::from(sw.amount_for(t.id)));
     let passes = live.free_run.and_then(|fr| fr.passes(t.id)).map(|(n, ticks)| {
         let len = s.tempo.tick_to_samples(ticks, s.sample_rate);

@@ -182,4 +182,70 @@ mod tests {
         assert!(peak > 0.05, "it sounds ({peak})");
         assert!(diff < 1e-4, "bounce = live: {diff}");
     }
+
+    #[test]
+    fn added_from_the_panel_it_ducks_the_moment_it_is_there() {
+        // The defaults alone: the main kick, 12 dB.
+        let mut a = crate::app::roll::tests_support::app();
+        let slot = add_duck(&mut a);
+        assert_eq!(
+            a.studio.duck_source_text(a.studio.fx_param(BASS, slot, "source").unwrap(), a.studio.fx_param(BASS, slot, "note").unwrap()),
+            "drums · bd"
+        );
+        let s = &a.studio;
+        let (player, mut driver) = Player::driven(s.engine.session_arc());
+        let (from, to) = s.loop_range();
+        player.play(from, None, Some(Range::new(from, to)));
+        let mut meters = crate::app::mixer::Meters::default();
+        let t = s.channel_track(BASS).unwrap();
+        let mut now = std::time::Instant::now();
+        for _ in 0..100 {
+            let _ = driver.render(512);
+            now += std::time::Duration::from_millis(11);
+            meters.tick(&player, now);
+        }
+        let d = meters.ducks.get(&t).copied().expect("a display for the synth");
+        let deepest = d.cols.iter().map(|c| c.0).fold(0.0f32, f32::max);
+        assert!(deepest > 11.0, "audibly, at once: {deepest} db");
+    }
+
+    #[test]
+    fn a_third_on_a_channel_says_it_does_not_duck_and_a_muted_source_says_it_still_does() {
+        let mut s = Studio::new().unwrap();
+        crate::demo::fill(&mut s).unwrap();
+        let slots: Vec<usize> = (0..3).map(|_| s.action("fx", |s, k| s.add_effect(k, BASS, DUCK)).unwrap()).collect();
+        assert_eq!(slots.iter().map(|k| s.duck_fed(BASS, *k)).collect::<Vec<_>>(), [true, true, false]);
+        // Bypass the first: the third takes its place.
+        s.action("fx", |s, k| s.set_bypass(k, BASS, slots[0], true)).unwrap();
+        assert!(s.duck_fed(BASS, slots[2]));
+        let slot = slots[1];
+        s.action("fx", |s, k| s.set_duck_defaults(k, BASS, slot)).unwrap();
+        assert!(!s.duck_source_muted(BASS, slot));
+        let drums = s.base_drums;
+        s.action("m", |s, k| s.set_mute(k, drums, true)).unwrap();
+        assert!(s.duck_source_muted(BASS, slot));
+    }
+
+    #[test]
+    fn a_kit_change_keeps_the_duck_on_its_row() {
+        let mut s = Studio::new().unwrap();
+        crate::demo::fill(&mut s).unwrap();
+        let slot = s.action("fx", |s, k| s.add_effect(k, BASS, DUCK)).unwrap();
+        let lt = s.drum_map().note(4);
+        let drums = s.base_drums;
+        s.action("fx", |s, k| s.set_duck_source(k, BASS, slot, Some((drums, Some(lt))))).unwrap();
+        let text = |s: &Studio| s.duck_source_text(s.fx_param(BASS, slot, "source").unwrap(), s.fx_param(BASS, slot, "note").unwrap());
+        assert_eq!(text(&s), "drums · lt");
+        let other = if s.instrument(drums).as_deref() == Some(crate::model::drums::DRUM_SYNTH) {
+            crate::model::drums::DRUM_SAMPLER
+        } else {
+            crate::model::drums::DRUM_SYNTH
+        };
+        s.action("kit", |s, k| s.set_drum_instrument(k, other)).unwrap();
+        assert_ne!(s.drum_map().note(4), lt, "the toms moved");
+        assert_eq!(s.fx_param(BASS, slot, "note"), Some(f32::from(s.drum_map().note(4))));
+        assert_eq!(text(&s), "drums · lt");
+        s.undo().unwrap();
+        assert_eq!(s.fx_param(BASS, slot, "note"), Some(f32::from(lt)), "one step with the switch");
+    }
 }

@@ -999,10 +999,10 @@ mod tests {
         }
         assert_eq!(unique_names(["Keys 20:0".to_string(), "Keys 24:0".into(), "Pad".into(), "Keys".into()]), ["Keys", "Keys (2)", "Pad", "Keys (3)"]);
         assert_eq!(unique_names(["Midi Through:Midi Through Port-0 14:0".to_string(), "Pad".into()]), ["Midi Through", "Pad"]);
-        assert_eq!(
-            unique_names(["Midi Through:Midi Through Port-0 14:0".to_string(), "Midi Through:Midi Through Port-1 14:1".into()]),
-            ["Midi Through 0", "Midi Through 1"]
-        );
+        assert_eq!(unique_names(["Midi Through:Midi Through Port-0 14:0".to_string(), "Midi Through:Midi Through Port-1 14:1".into()]), [
+            "Midi Through 0",
+            "Midi Through 1"
+        ]);
     }
 
     #[test]
@@ -1105,6 +1105,13 @@ mod tests {
         let port = found(&inputs).unwrap();
         assert!(port.enabled && port.open, "{port:?}");
         assert!(inputs.feed().connected() >= 1);
+        // Only this device is heard: every other input on the machine (a keyboard, another
+        // app's virtual port sending as the test runs) is switched off here, so the last event
+        // seen is the device's own. (Before, one sending at the same moment made the test fail.)
+        let others: Vec<String> = inputs.ports().iter().filter(|p| p.name != port.name).map(|p| p.name.clone()).collect();
+        for other in &others {
+            inputs.set_enabled(other, false);
+        }
         let index = inputs.feed().ports().assign(&port.name);
         // What it sends arrives, tagged with its port; a system message does not.
         let feed = Arc::clone(inputs.feed());
@@ -1119,8 +1126,9 @@ mod tests {
         inputs.set_enabled(&port.name, false);
         assert_eq!(found(&inputs).map(|p| (p.enabled, p.open)), Some((false, false)));
         assert_ne!(feed.take_lost() & midi_port_bit(index), 0);
-        assert_eq!(inputs.disabled(), std::slice::from_ref(&port.name));
+        assert_eq!(inputs.disabled().iter().filter(|d| **d == port.name).count(), 1);
         inputs.set_enabled(&port.name, true);
+        assert!(!inputs.disabled().contains(&port.name));
         assert_eq!(found(&inputs).map(|p| (p.enabled, p.open)), Some((true, true)));
         // Unplugged: it leaves the list on a rescan, and its port is marked.
         feed.take_lost();

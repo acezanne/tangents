@@ -20,7 +20,7 @@ use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
 use iced::{Color, Element, Point, Rectangle, Renderer, Theme, mouse};
 use soundcraft_dsp::DuckReading;
-use soundcraft_dsp::plugins::duck::{ANTICIPATE_MS, ATTACK_MS, DIVISIONS, MAX_DEPTH_DB, RING, curve, depth_db, division, onset_ms, release_ms};
+use soundcraft_dsp::plugins::duck::{ANTICIPATE_MS, ATTACK_MS, DIVISIONS, RING, curve, depth_db, depth_y, division, onset_ms, release_ms};
 
 /// Columns of trace kept: four seconds at 30 a second.
 pub const TRACE: usize = 120;
@@ -139,9 +139,13 @@ pub fn curve_text(y: f32) -> &'static str {
     }
 }
 
-/// The pads' side and whether they stack (as tg-tune's).
+/// The pads' width and whether they stack (as tg-tune's); stacked, each takes the card's width,
+/// as the other tg pads do.
 pub fn layout(inner: f32) -> (f32, bool) {
-    crate::ui::tune::layout(inner)
+    match crate::ui::tune::layout(inner) {
+        (_, true) => (inner.max(1.0), true),
+        beside => beside,
+    }
 }
 
 pub struct Pad {
@@ -156,22 +160,38 @@ pub struct Pad {
     pub automated: bool,
 }
 
-pub fn view<'a, M: 'a>(pad: Pad, side: f32, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(side).height(side).into();
+/// The trace's clearing round the puck (its glow and a little air).
+const CLEAR: f32 = 11.0;
+
+/// The tallest a pad gets: as tall as the other tg pads (tg-dub's, tg-space's).
+pub const MAX_H: f32 = 150.0;
+
+/// A pad `w` wide (see [`layout`]), as tall as wide up to [`MAX_H`].
+pub fn view<'a, M: 'a>(pad: Pad, w: f32, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(w).height(w.min(MAX_H)).into();
     e.map(on)
 }
 
 impl Pad {
-    fn trace(&self, f: &mut Frame, fl: Rectangle, t: &Trace) {
+    fn trace(&self, f: &mut Frame, fl: Rectangle, t: &Trace, puck: Point) {
         let n = TRACE as f32;
         let x_of = |k: usize| fl.x + fl.width * (k as f32 + 0.5) / n;
         // Rising from the bottom in the depth axis's own units: a dip reaches the puck's height
-        // when it goes as deep as the depth (silence: the top).
-        let y_of = |db: f32| fl.y + fl.height * (1.0 - (db / MAX_DEPTH_DB).clamp(0.0, 1.0));
+        // when it goes as deep as the depth (silence: the top). Around the puck the line gives
+        // way, so the handle never sits on it.
+        let y_of = |db: f32| fl.y + fl.height * (1.0 - depth_y(db));
         let line = Path::new(|b| {
+            let mut pen = false;
             for (k, (db, _)) in t.cols.iter().enumerate() {
                 let p = Point::new(x_of(k), y_of(*db));
-                if k == 0 { b.move_to(p) } else { b.line_to(p) }
+                if p.distance(puck) < CLEAR {
+                    pen = false;
+                } else if pen {
+                    b.line_to(p);
+                } else {
+                    b.move_to(p);
+                    pen = true;
+                }
             }
         });
         f.stroke(&line, Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.55)));
@@ -195,10 +215,10 @@ impl Pad {
         let bottom = fl.y + fl.height * 0.82;
         let y_of = |r: f32| top + (bottom - top) * r;
         let hit = x_of(0.0).round() + 0.5;
-        f.stroke(
-            &Path::line(Point::new(hit, top - 4.0), Point::new(hit, bottom + 4.0)),
-            Stroke { line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(white(40)) },
-        );
+        f.stroke(&Path::line(Point::new(hit, top - 4.0), Point::new(hit, bottom + 4.0)), Stroke {
+            line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 },
+            ..Stroke::default().with_width(1.0).with_color(white(40))
+        });
         let (start, ramp) = if onset < 0.0 { (onset, -onset) } else { (0.0, onset.max(1.0)) };
         let r_at = |ms: f32| {
             if ms < start {
@@ -238,7 +258,7 @@ impl canvas::Program<XyInput> for Pad {
         match self.which {
             Which::Duck => {
                 if let Some(t) = &self.trace {
-                    self.trace(&mut f, fl, t);
+                    self.trace(&mut f, fl, t, puck_at(size, (self.x, self.y)));
                 }
             }
             Which::Shape => self.envelope(&mut f, fl),
@@ -287,7 +307,7 @@ mod tests {
     fn the_readouts_name_the_values() {
         assert_eq!(release_text(0.0, false), "20 ms");
         assert_eq!(release_text(1.0 / 6.0, true), "1/8 · sync");
-        assert_eq!((depth_text(0.0), depth_text(0.25), depth_text(1.0)), ("none".to_string(), "-12 db".to_string(), "full".to_string()));
+        assert_eq!((depth_text(0.0), depth_text(0.5), depth_text(1.0)), ("none".to_string(), "-12 db".to_string(), "full".to_string()));
         assert_eq!(onset_text(0.0), "30 ms early");
         assert_eq!(onset_text(soundcraft_dsp::plugins::duck::ONSET_ZERO), "on the hit");
         assert_eq!(onset_text(1.0), "60 ms soft");

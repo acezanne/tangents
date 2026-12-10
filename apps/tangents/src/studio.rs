@@ -1461,6 +1461,8 @@ impl Studio {
                 .collect();
             r = r.and_then(|()| self.edit_in(key, self.drum_clip, &pairs, layer));
         }
+        // tg-ducks listening to a row stay on it.
+        r = r.and_then(|()| self.follow_duck_rows(key, self.drums, &moves));
         self.apply_row_mutes();
         r
     }

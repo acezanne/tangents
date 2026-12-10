@@ -33,6 +33,9 @@ use crate::{Category, ParamInfo, Plugin, PluginInfo, Transport, Unit};
 
 /// How early the host hands over scheduled notes (and so the most anticipation), ms.
 pub const LOOKAHEAD_MS: f32 = 32.0;
+/// tg-duck inserts a channel feeds: the first this many (active, not bypassed) in insert order
+/// duck; any further one stays still (its panel says so).
+pub const FED_PER_CHANNEL: usize = 2;
 /// The anticipation at the left of the onset travel, and the slowest attack at its right, ms.
 pub const ANTICIPATE_MS: f32 = 30.0;
 pub const ATTACK_MS: f32 = 60.0;
@@ -55,7 +58,7 @@ static DUCK_PARAMS: [ParamInfo; 11] = [
     lin("source", "Source", 0.0, 16_777_215.0, 0.0, Unit::None),
     lin("note", "Note", -1.0, 127.0, -1.0, Unit::None),
     lin("release", "Release", 0.0, 1.0, 0.45, Unit::None),
-    lin("depth", "Depth", 0.0, 1.0, 0.25, Unit::None),
+    lin("depth", "Depth", 0.0, 1.0, 0.5, Unit::None),
     toggle("sync", "Sync", false),
     lin("onset", "Onset", 0.0, 1.0, ONSET_ZERO, Unit::None),
     lin("curve", "Curve", 0.0, 1.0, 0.35, Unit::None),
@@ -100,10 +103,16 @@ pub fn onset_ms(x: f32) -> f32 {
     if x < ONSET_ZERO { -ANTICIPATE_MS * (1.0 - x / ONSET_ZERO) } else { ATTACK_MS * (x - ONSET_ZERO) / (1.0 - ONSET_ZERO) }
 }
 
-/// The reduction (dB, positive) for depth travel `y`; none at the top (silence).
+/// The reduction (dB, positive) for depth travel `y`; none at the top (silence). Square law, so
+/// the musical depths (6 to 18 dB) take the middle of the travel: 12 dB half way.
 pub fn depth_db(y: f32) -> Option<f32> {
     let y = y.clamp(0.0, 1.0);
-    (y < 0.999).then_some(MAX_DEPTH_DB * y)
+    (y < 0.999).then_some(MAX_DEPTH_DB * y * y)
+}
+
+/// The travel for a reduction of `db` (the inverse of [`depth_db`], for drawing).
+pub fn depth_y(db: f32) -> f32 {
+    (db / MAX_DEPTH_DB).clamp(0.0, 1.0).sqrt()
 }
 
 /// The release's shape: how much of the reduction is left when `u` (1 … 0) of the release is.
