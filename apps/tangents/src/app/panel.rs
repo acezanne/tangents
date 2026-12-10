@@ -422,7 +422,7 @@ impl Tangents {
     fn midi_row(&self) -> Option<Element<'_, Message>> {
         use super::midi::MidiMsg as M;
         let ch = self.tab();
-        if !matches!(ch, Channel::Inst(_) | Channel::Drums | Channel::DrumTrack(_)) {
+        if !matches!(ch, Channel::Inst(_) | Channel::Roll(_) | Channel::Drums | Channel::DrumTrack(_)) {
             return None;
         }
         let t = self.studio.channel_track(ch)?;
@@ -438,15 +438,34 @@ impl Tangents {
                 Some(p) => (format!("{} · unavailable", p.to_lowercase()), false),
                 None => ("no port: enable one in settings".into(), false),
             };
-            // The port steps to the next enabled one on each click (a chooser's caret all the
-            // same: it picks the port).
-            let port = button(controls::with_caret(
+            // The port chooser: the ports enabled in the settings.
+            let open = self.view.popup == Some(crate::state::Popup::MidiOutPort(id));
+            let trigger = button(controls::with_caret(
                 text(port).size(theme::CAPTION).color(if ok { theme::TEXT_DIM } else { theme::TEXT_FAINT }).wrapping(text::Wrapping::None),
-                false,
+                open,
             ))
             .padding([3, 6])
-            .style(theme::trigger(false))
-            .on_press(msg(M::Port(id)));
+            .style(theme::trigger(open))
+            .on_press(Message::Toggle(crate::state::Popup::MidiOutPort(id)));
+            let list = open.then(|| {
+                let mut col = iced::widget::Column::new().spacing(1).width(Length::Fixed(220.0));
+                let enabled = self.midi.enabled();
+                if enabled.is_empty() {
+                    col = col.push(menu::caption("no port: enable one in settings"));
+                }
+                for p in enabled {
+                    let on = m.port.as_ref() == Some(&p);
+                    col = col.push(
+                        button(text(p.to_lowercase()).size(theme::TEXT_SM))
+                            .padding([5, 10])
+                            .width(Length::Fill)
+                            .style(theme::menu_item(on))
+                            .on_press(msg(M::Port(id, p))),
+                    );
+                }
+                menu::panel(container(col))
+            });
+            let port = crate::ui::popover::anchored(trigger, list, crate::ui::popover::Align::Start, Message::Dismiss);
             let channel = controls::stepper(format!("ch {}", m.channel), 34.0, Some(msg(M::Channel(id, false))), Some(msg(M::Channel(id, true))));
             r = r.push(space().width(6)).push(channel).push(port);
         }

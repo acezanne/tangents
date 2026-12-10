@@ -31,8 +31,8 @@ pub enum MidiMsg {
     /// A track's own sound on or off; its MIDI out on or off.
     Internal(u64),
     Out(u64),
-    /// The next enabled port for a track (round).
-    Port(u64),
+    /// A track's port: one of the enabled ones.
+    Port(u64, String),
     /// A track's channel one up or down.
     Channel(u64, bool),
     /// An output port enabled or not (settings).
@@ -180,15 +180,9 @@ impl Tangents {
                     }
                 });
             }
-            MidiMsg::Port(t) => {
-                let enabled = self.midi.enabled();
-                self.midi_step(TrackId(t), "midi port", |m| {
-                    let at = m.port.as_ref().and_then(|p| enabled.iter().position(|e| e == p));
-                    m.port = match at {
-                        Some(i) => enabled.get((i + 1) % enabled.len().max(1)).cloned(),
-                        None => enabled.first().cloned().or_else(|| m.port.clone()),
-                    };
-                });
+            MidiMsg::Port(t, port) => {
+                self.view.popup = None;
+                self.midi_step(TrackId(t), "midi port", |m| m.port = Some(port));
             }
             MidiMsg::Channel(t, up) => self.midi_step(TrackId(t), "midi channel", |m| {
                 m.channel = if up { (m.channel + 1).min(16) } else { m.channel.saturating_sub(1).max(1) };

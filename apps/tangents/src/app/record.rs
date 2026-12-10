@@ -253,13 +253,13 @@ impl Tangents {
 
     /// The click on or off at the speakers (the player's metronome; never in a bounce, which
     /// renders offline without one, nor in a take, which records the input).
-    fn set_click(&mut self, on: bool) {
+    pub(super) fn set_click(&mut self, on: bool) {
         self.player.set_click(Some(on));
         self.rec.clicking = on;
     }
 
     /// The free clock now as heard, and when ([`clock::now_ns`]).
-    fn heard_now(&self) -> (i64, u64) {
+    pub(super) fn heard_now(&self) -> (i64, u64) {
         if let Some(c) = self.rec.fake_clock {
             return c;
         }
@@ -318,6 +318,9 @@ impl Tangents {
     /// at the last whole bar (none: nothing is kept). The arrangement plays on either way.
     /// Returns whether a take took the key.
     pub(super) fn rec_space(&mut self) -> bool {
+        if self.roll_rec_space() {
+            return true;
+        }
         let Some(take) = &self.rec.take else { return false };
         if take.stopping.is_some() {
             return true;
@@ -341,6 +344,9 @@ impl Tangents {
 
     /// Esc while a take is on its way: it is cancelled. Returns whether a take took the key.
     pub(super) fn rec_escape(&mut self) -> bool {
+        if self.roll_rec_escape() {
+            return true;
+        }
         if self.rec.take.is_none() {
             return false;
         }

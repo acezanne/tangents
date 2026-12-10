@@ -46,6 +46,7 @@ pub fn restored(snapshot: &Tracks, current: &Tracks) -> Tracks {
         // A piano roll's view and input are of the moment too.
         s.roll_view = current.get(id).and_then(|c| c.roll_view);
         s.midi_in = current.get(id).and_then(|c| c.midi_in.clone());
+        s.midi_rec = current.get(id).and_then(|c| c.midi_rec);
         if s.keeps() {
             out.insert(id.clone(), s);
         }
@@ -132,6 +133,10 @@ pub struct TrackSettings {
     /// A setting of the moment, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub midi_in: Option<String>,
+    /// A piano roll instrument's recording settings (none: the defaults). A setting of the
+    /// moment, not an undo step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_rec: Option<MidiRec>,
 }
 
 /// A note a shape renders on the grid that sounds otherwise: `at` (as rendered) plays as `key`,
@@ -253,6 +258,32 @@ impl Default for Rec {
     }
 }
 
+/// How a piano roll instrument records (see `app::roll_record`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MidiRec {
+    /// Bars to count in from the next bar line.
+    pub wait: u32,
+    /// Bars: in a loop, the window played over and over; playing through, the take's length
+    /// (none: the whole arrangement looped, or until stopped).
+    pub bars: Option<u32>,
+    /// Play through: the transport runs on past the arrangement's end and the arrangement grows
+    /// to hold the take. Off: the take loops over its window, each round adding to the last.
+    pub through: bool,
+    /// The take replaces the notes in its range (off: it adds to them).
+    pub replace: bool,
+    /// The notes' starts on the track's grid (off: as played).
+    pub snap: bool,
+    /// The click from start through the count-in and the take.
+    pub click: bool,
+}
+
+impl Default for MidiRec {
+    fn default() -> Self {
+        MidiRec { wait: 1, bars: None, through: false, replace: false, snap: false, click: true }
+    }
+}
+
 /// The grain length a one-shot stretches with unless it has its own, in milliseconds.
 pub const GRAIN_MS: f64 = 28.0;
 
@@ -350,6 +381,7 @@ impl TrackSettings {
             || self.roll
             || self.roll_view.is_some()
             || self.midi_in.is_some()
+            || self.midi_rec.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

@@ -219,6 +219,17 @@ fn midi_take_sequence(s: &Session, input: &MidiInput<'_>, range: Range, pass: Mi
     seq
 }
 
+/// tangents fork: what `events` played over `range`, as `pass` went over it, from every device
+/// and channel, in ticks from the start of `range`: the notes and controllers a take of one
+/// track would get ([`add_midi_recording_from`] reads them the same way), for an app that puts
+/// them into a clip of its own. The caller picks the events a track takes beforehand.
+pub fn midi_take_notes(s: &Session, range: Range, pass: MidiPass, events: &[MidiTakeEvent], devices: &[String]) -> Sequence {
+    if range.len() <= 0 {
+        return Sequence::default();
+    }
+    midi_take_sequence(s, &MidiInput::default(), range, pass, events, devices)
+}
+
 /// Follow the keys pressed and released before a record range starts, in `down` (as the take
 /// builder keeps them: start tick, velocity, round, the sample the key was pressed at, which for
 /// these keys alone is before `start`). A key still down when the range starts goes on from its

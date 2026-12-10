@@ -185,6 +185,9 @@ pub struct Studio {
     /// The piano roll instruments (their kind is in the tangents file; the app keeps this in
     /// step, see `app::roll_tracks`): left out of [`Studio::instruments`], the canvas' list.
     pub rolls: Vec<TrackId>,
+    /// While a piano roll take loops a window of its own or plays through, the range the
+    /// transport loops instead of the arrangement (see `app::roll_record`).
+    pub loop_hold: Option<(i64, i64)>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -280,6 +283,7 @@ impl Studio {
             stopped: Vec::new(),
             stops: Arc::default(),
             rolls: Vec::new(),
+            loop_hold: None,
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -514,6 +518,7 @@ impl Studio {
             stopped: Vec::new(),
             stops: Arc::default(),
             rolls: Vec::new(),
+            loop_hold: None,
         }
     }
 
@@ -1249,14 +1254,19 @@ impl Studio {
 
     // ---- arrangement -----------------------------------------------------------------------------
 
-    /// Every clip (instruments and drum tracks).
+    /// Every clip (instruments of both kinds and drum tracks).
     fn clips(&self) -> Vec<ClipId> {
-        self.instruments().iter().map(|i| i.clip).chain(self.drum_tracks().iter().map(|d| d.clip)).collect()
+        self.instruments().iter().chain(self.roll_tracks().iter()).map(|i| i.clip).chain(self.drum_tracks().iter().map(|d| d.clip)).collect()
     }
 
-    /// Every track (instruments and drum tracks).
+    /// Every track (instruments of both kinds and drum tracks).
     fn tracks(&self) -> Vec<TrackId> {
-        self.instruments().iter().map(|i| i.track).chain(self.drum_tracks().iter().map(|d| d.track)).collect()
+        self.instruments().iter().chain(self.roll_tracks().iter()).map(|i| i.track).chain(self.drum_tracks().iter().map(|d| d.track)).collect()
+    }
+
+    /// Takes the hand notes `keys` out of `clip`.
+    pub fn delete_hand_notes(&mut self, key: &str, clip: ClipId, keys: &[NoteKey]) -> Res<()> {
+        self.delete_in(key, clip, keys, Layer::Hand)
     }
 
     /// Sets every clip to `ticks` long.
@@ -1280,7 +1290,7 @@ impl Studio {
         let bars = bars.clamp(1, 999);
         let end = bars * self.ticks_per_bar();
         if bars < self.bars() {
-            for clip in self.instruments().iter().map(|i| i.clip) {
+            for clip in self.instruments().iter().chain(self.roll_tracks().iter()).map(|i| i.clip) {
                 for layer in [Layer::Hand, Layer::Rendered] {
                     let notes = self.layer(clip, layer);
                     let gone: Vec<NoteKey> = notes.iter().copied().filter(|n| n.start >= end).collect();

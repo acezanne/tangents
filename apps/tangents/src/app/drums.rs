@@ -424,7 +424,6 @@ mod tests {
         a.projects.toggle_hide_unused(t);
         a.projects.save(&mut a.studio).unwrap();
         let (o, m) = crate::app::Projects::load(&store, &id).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(o.drum_tracks().iter().map(|d| d.track).collect::<Vec<_>>(), vec![t, base]);
         assert_eq!((o.drum_hits_of(t), o.drum_hits_of(base)), (a.studio.drum_hits_of(t), a.studio.drum_hits_of(base)));
         assert_eq!((o.row_mutes_of(t), o.row_mutes_of(base)), (a.studio.row_mutes_of(t), a.studio.row_mutes_of(base)));
@@ -436,6 +435,9 @@ mod tests {
         assert_eq!(a.studio.drum_tracks().len(), 1, "the default stays");
         let _ = a.update(Message::Undo);
         assert_eq!(a.studio.drum_hits_of(t), vec![(1, 0)], "back, with its hit");
+        // The app first: its history writes until it goes, then the folder.
+        drop(a);
+        drop(dir);
     }
 
     #[test]

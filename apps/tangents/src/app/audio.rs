@@ -746,7 +746,9 @@ mod tests {
         assert!(again.grain_of(t).is_some() && again.grains_arc().get(t).is_some(), "reopened, it stretches");
         let b = Tangents::with(again, p2);
         assert_eq!(b.audio_of(t).unwrap().layout.stretch, Some(want));
-        let _ = std::fs::remove_dir_all(root);
+        // The apps first: their histories write until they go, then the folder.
+        drop((a, b));
+        drop(root);
     }
 
     #[test]

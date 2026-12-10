@@ -64,6 +64,8 @@ pub enum RollMsg {
     Input(Option<String>),
     /// The computer keyboard plays (one toggle for every instrument; see `computer_keys`).
     Keys,
+    /// Its notes as shapes on a new canvas shape instrument (an undo step).
+    Extract,
 }
 
 /// The piano roll instruments `tracks` names (in id order).
@@ -184,6 +186,10 @@ impl Tangents {
                     self.view.focus = Focus::Notes;
                 }
             }
+            RollMsg::Extract => match self.extract_roll(TrackId(t)) {
+                Ok(words) => self.status = Some((words, std::time::Instant::now())),
+                Err(e) => self.report(Err(format!("extract to shapes: {e}"))),
+            },
             RollMsg::Keys => {
                 self.edit_roll(TrackId(t));
                 self.toggle_computer_keys();
@@ -451,6 +457,13 @@ impl Tangents {
             let folded = self.rolls_ui.folded.contains(&t.0);
             natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { LANE_H };
             out.push(self.headed(self.roll_header(t, folded), unit));
+            // The recording helper under the header, as wide as the lane (as an audio track's).
+            if self.roll_rec.open == Some(t) {
+                natural += super::audio_view::HELPER_H;
+                let (left, w) = super::audio_view::helper_span(unit);
+                let rest = (unit + crate::model::viewport::TAIL - left - w).max(0.0);
+                out.push(row![space().width(left), container(self.roll_rec_helper(t)).width(w), space().width(rest)].into());
+            }
             if !folded {
                 out.push(self.roll_lane(t, inst.clip));
             }
@@ -486,6 +499,16 @@ impl Tangents {
             "computer keyboard: a–l white keys, w e t y u o p black keys, z x octave, c v velocity",
         ));
         r = r.push(self.input_chooser(t));
+        let rec_open = self.roll_rec.open == Some(t);
+        let recording = self.roll_rec.take.as_ref().is_some_and(|k| k.track == t);
+        r = r.push(crate::ui::audio_header::tip(
+            menu::icon_button(Icon::Record, 13.0, Some(super::roll_record::toggle(id)), rec_open || recording),
+            "record from the midi inputs and the computer keyboard",
+        ));
+        r = r.push(crate::ui::audio_header::tip(
+            menu::icon_button(Icon::Extract, 14.0, Some(msg(RollMsg::Extract)), false),
+            "extract to shapes: a canvas shape instrument with these notes (this track stays)",
+        ));
         r = r.push(crate::ui::audio_header::tip(
             menu::icon_button(if muted { Icon::SpeakerOff } else { Icon::Speaker }, 14.0, Some(msg(RollMsg::Mute)), muted),
             "mute",
@@ -646,6 +669,69 @@ impl canvas::Program<RollInput> for Lane<'_> {
 
     fn mouse_interaction(&self, state: &Self::State, bounds: iced::Rectangle, cursor: iced::mouse::Cursor) -> iced::mouse::Interaction {
         self.roll().mouse_interaction(state, bounds, cursor)
+    }
+}
+
+impl Tangents {
+    /// "extract to shapes": piano roll instrument `t`'s notes as canvas shapes on a new canvas
+    /// shape instrument named after it, through the MIDI import's shaping (`midi_shapes`: its
+    /// grid and scale fit to the notes, their timing and velocities kept as the track's detail).
+    /// One undo step; the source track stays as it is and keeps playing, as an audio track's
+    /// extract leaves its source.
+    pub(super) fn extract_roll(&mut self, t: TrackId) -> Result<String, String> {
+        let clip = self.studio.roll_tracks().into_iter().find(|i| i.track == t).ok_or("the piano roll instrument is gone")?.clip;
+        let notes: Vec<crate::midi_file::FileNote> = self
+            .studio
+            .hand_notes_of(clip)
+            .into_iter()
+            .map(|(k, v)| crate::midi_file::FileNote { start: k.start, pitch: k.pitch, length: k.length, velocity: v })
+            .collect();
+        if notes.is_empty() {
+            return Err("no notes to extract".into());
+        }
+        self.studio.room_for_a_track()?;
+        let source = self.studio.engine.session().track(t).map_or_else(|| "keys".into(), |x| x.name.clone());
+        let name = format!("{source} shapes");
+        let (root, mode) = self.studio.key();
+        let global = settings::Global { root, mode, grid: self.view.grid, swing: 0.0 };
+        let (bar, total) = (self.studio.ticks_per_bar(), self.studio.total_ticks());
+        let key = self.studio.gesture("extract-shapes");
+        let r = (|| -> Result<(usize, usize), String> {
+            let inst = self.studio.add_instrument_named(&key, &name)?;
+            let track = self.studio.instruments().get(inst).ok_or("the new track is missing")?.track;
+            let mut own = settings::of(&self.projects.meta.tracks, track.0);
+            let e = own.effective(&global);
+            let cx = crate::midi_shapes::Context { bar, total, grid: e.grid, root: e.root, mode: &e.mode, free: true };
+            let shaped = crate::midi_shapes::shape_channel(&notes, inst, &cx);
+            own.grid = Some(shaped.grid.label());
+            own.root = Some(shaped.scale.0);
+            own.mode = Some(shaped.scale.1.clone());
+            own.detail = (!shaped.notes.is_empty()).then(|| settings::Details(std::sync::Arc::new(shaped.notes.clone())));
+            let mut tracks = self.projects.meta.tracks.clone();
+            settings::put(&mut tracks, track.0, own);
+            self.projects.set_tracks(tracks);
+            let mut all = self.canvas.shapes.clone();
+            let n = shaped.shapes.len();
+            all.extend(shaped.shapes);
+            let mark = self.new_mark();
+            self.commit(&key, mark, all)?;
+            Ok((shaped.notes.len(), n))
+        })();
+        self.studio.end_gesture();
+        let (played, shapes) = match r {
+            Ok(x) => x,
+            Err(e) => {
+                if self.studio.engine.undo_label().is_some_and(|l| l.contains("extract-shapes")) {
+                    let _ = self.studio.undo();
+                }
+                self.sync();
+                return Err(e);
+            }
+        };
+        self.studio.monitor_all();
+        super::hand_session(&self.player, &self.studio);
+        self.sync();
+        Ok(format!("extract to shapes: {played} notes in {shapes} {} → {}", if shapes == 1 { "shape" } else { "shapes" }, name.to_lowercase()))
     }
 }
 

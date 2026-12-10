@@ -130,6 +130,8 @@ pub enum Popup {
     Extract(u64),
     /// A piano roll instrument's MIDI input chooser (by track id).
     RollInput(u64),
+    /// A track's MIDI out port chooser (by track id).
+    MidiOutPort(u64),
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.

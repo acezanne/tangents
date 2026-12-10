@@ -333,9 +333,9 @@ impl Tangents {
 
 /// The recording helper's height: two rows, the countdown or progress bar under them.
 pub const HELPER_H: f32 = 2.0 * HELPER_ROW_H + HELPER_GAP + 2.0 * HELPER_PAD + HELPER_BAR;
-const HELPER_ROW_H: f32 = 24.0;
-const HELPER_GAP: f32 = 6.0;
-const HELPER_PAD: f32 = 6.0;
+pub(super) const HELPER_ROW_H: f32 = 24.0;
+pub(super) const HELPER_GAP: f32 = 6.0;
+pub(super) const HELPER_PAD: f32 = 6.0;
 /// The bar and the room over it.
 const HELPER_BAR: f32 = 2.0 + 5.0;
 /// The least the helper's rows need; a lane narrower than this lends the helper its tail.
@@ -442,7 +442,7 @@ pub fn bar_look(p: Option<super::record::Progress>) -> Option<(iced::Color, f32)
     }
 }
 
-fn progress_bar<'a>(p: Option<super::record::Progress>) -> Element<'a, Message> {
+pub(super) fn progress_bar<'a>(p: Option<super::record::Progress>) -> Element<'a, Message> {
     let Some((color, t)) = bar_look(p) else { return space().height(2).into() };
     let lit = (t * 1000.0).round() as u16;
     row![
@@ -452,7 +452,7 @@ fn progress_bar<'a>(p: Option<super::record::Progress>) -> Element<'a, Message> 
     .into()
 }
 
-fn label<'a>(s: &'static str) -> Element<'a, Message> {
+pub(super) fn label<'a>(s: &'static str) -> Element<'a, Message> {
     container(text(s).size(TEXT_SM).color(theme::TEXT_DIM)).width(64).into()
 }
 

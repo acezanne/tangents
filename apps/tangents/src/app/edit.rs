@@ -522,6 +522,9 @@ impl Tangents {
         // Tied to the new project's history at the end (`attach_history`).
         self.hist = super::history::HistLink::default();
         self.studio.rolls = super::roll_tracks::rolls_in(&self.projects.meta.tracks);
+        // A piano roll take is called off; its helper closes.
+        self.cancel_roll_take(None);
+        self.roll_rec = super::roll_record::RollRec::default();
         // The computer keyboard stays on; its notes end.
         self.release_computer_keys();
         let keys = std::mem::take(&mut self.rolls_ui.keys);

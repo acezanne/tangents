@@ -53,6 +53,11 @@ impl Audition {
         Audition { inputs, scanned: Some(Instant::now()), feed, port, offs: Vec::new() }
     }
 
+    /// The app's own port (auditions, the computer keyboard) on the feed.
+    pub fn port(&self) -> u8 {
+        self.port
+    }
+
     /// The feed the devices and the auditions come in on.
     pub fn feed(&self) -> &Arc<MidiFeed> {
         &self.feed

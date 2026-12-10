@@ -161,6 +161,25 @@ fn smoke_rolls() -> Res<String> {
         &format!("a piano roll instrument sounds alone ({silent:.1} -> {on:.1} dBFS) and is not a canvas instrument"),
         silent <= SILENT_DB && on > SILENT_DB && s.instruments().len() == canvas,
     )?;
+    // A take as the record pass gives it: a key held by the pedal past its release, round a loop.
+    let bar = s.samples_at(s.ticks_per_bar());
+    let rec = |at: i64, status: u8, data1: u8, data2: u8| soundcraft_playback::midi::RecordedMidi { at, port: 0, status, data1, data2 };
+    let played =
+        [rec(0, 0x90, 60, 100), rec(bar / 8, 0xB0, 64, 127), rec(bar / 4, 0x80, 60, 0), rec(bar / 2, 0xB0, 64, 0), rec(bar * 3 / 4, 0x90, 62, 90)];
+    let events = crate::midi_rec::sustained(&crate::midi_rec::pick(&played, 5, 0, |_| true));
+    let range = soundcraft_time::Range::new(0, s.loop_range().1);
+    let seq = soundcraft_engine::io::midi_take_notes(
+        s.engine.session(),
+        range,
+        soundcraft_engine::io::MidiPass::Loop { stopped: Some(bar + bar / 4), marked: true },
+        &events,
+        &["keys".to_string()],
+    );
+    let lengths: Vec<i64> = seq.notes.iter().map(|n| n.length).collect();
+    check(
+        &format!("a recorded take reads as its notes, the pedal's length kept ({lengths:?})"),
+        seq.notes.len() == 2 && lengths.first() == Some(&(s.ticks_per_bar() / 2)) && seq.ctrls.is_empty(),
+    )?;
     s.undo()?;
     s.undo()?;
     s.rolls.retain(|r| *r != t);

@@ -47,6 +47,7 @@ mod playing;
 mod projects;
 pub mod record;
 mod roll;
+pub mod roll_record;
 pub mod roll_tracks;
 mod settings;
 mod settings_view;
@@ -255,6 +256,8 @@ pub enum Message {
     Audio(audio::AudioMsg),
     /// Recording into an audio track (its helper bar, see `record`).
     Rec(record::RecMsg),
+    /// A piano roll instrument's recording helper (see `roll_record`).
+    RollRec(roll_record::RollRecMsg),
     /// A track's MIDI out and own sound; the enabled output ports (see `midi`).
     Midi(midi::MidiMsg),
     /// The chord field (see `chords`).
@@ -375,6 +378,7 @@ pub struct Tangents {
     audio_drag: Option<audio::AudioDrag>,
     /// Recording: the helper, the input, a take on its way.
     rec: record::RecState,
+    roll_rec: roll_record::RollRec,
     /// MIDI out: the shared table, the sender, the ports.
     midi: midi::MidiState,
     /// The chord field's table and what it was told (see `chords`).
@@ -444,7 +448,7 @@ pub struct Tangents {
 pub(crate) fn hand_session(player: &Player, studio: &Studio) {
     player.update_session(studio.engine.session_arc());
     if player.is_playing() {
-        let (start, end) = studio.loop_range();
+        let (start, end) = studio.loop_hold.unwrap_or_else(|| studio.loop_range());
         player.set_loop(Some(soundcraft_time::Range::new(start, end)));
     }
 }
@@ -643,6 +647,7 @@ impl Tangents {
             onsets: std::collections::HashMap::new(),
             audio_drag: None,
             rec: record::RecState::default(),
+            roll_rec: roll_record::RollRec::default(),
             midi,
             chords: chord_state,
             export: export_state,
@@ -768,6 +773,7 @@ impl Tangents {
             }
             Message::CloseRequested => return self.close_requested(),
             Message::AddRollTrack => self.add_roll_track(),
+            Message::RollRec(m) => self.roll_record(m),
             Message::KeysRelease => self.release_computer_keys(),
             Message::MoveHandNotes(t) => self.move_hand_notes(soundcraft_engine::model::TrackId(t)),
             Message::OnRoll(t, m) => self.roll_msg(t, m),
@@ -1106,6 +1112,7 @@ impl Tangents {
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);
         self.meters.tick(&self.player, now);
         self.rec_tick();
+        self.roll_rec_tick();
         self.midi_tick();
         self.chords_tick();
         self.devices_tick();
