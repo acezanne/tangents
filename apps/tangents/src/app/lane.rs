@@ -146,6 +146,10 @@ impl Tangents {
         if self.view.lane_param.starts_with(crate::studio::VARIANCE_LANE) {
             return self.studio.lane_track.and_then(|_| super::variance::LANE_PARAMS.iter().find(|p| p.id == self.view.lane_param));
         }
+        // A "midi out" device's parameter (by address) on the lane's track.
+        if soundcraft_mix::device_out::DeviceAddr::parse(&self.view.lane_param).is_some() {
+            return self.device_lane_params(self.studio.lane_owner()).into_iter().find(|p| p.id == self.view.lane_param);
+        }
         self.lane_params.find(&self.view.lane_param)
     }
 
@@ -158,7 +162,8 @@ impl Tangents {
         self.automated = self.studio.automated(self.studio.synth);
         // A drum track's variance lane while that drum track is there; else the synth's.
         let drums: Vec<_> = self.studio.drum_tracks().iter().map(|d| d.track).collect();
-        if self.studio.lane_track.is_some_and(|t| !drums.contains(&t)) {
+        let device = soundcraft_mix::device_out::DeviceAddr::parse(&self.view.lane_param).is_some();
+        if self.studio.lane_track.is_some_and(|t| !drums.contains(&t) && !(device && !self.device_lane_params(t).is_empty())) {
             self.studio.lane_track = None;
         }
         if self.studio.lane_track.is_none() && self.view.lane_param.starts_with(crate::studio::VARIANCE_LANE) {

@@ -298,7 +298,8 @@ impl Tangents {
 
     /// Shows drum track `t`'s variance parameter `id` in the lane.
     pub(super) fn show_variance_lane(&mut self, t: TrackId, id: &str) {
-        if !id.starts_with(VARIANCE_LANE) {
+        // Also a "midi out" device's parameter, by its address (see `device`).
+        if !id.starts_with(VARIANCE_LANE) && soundcraft_mix::device_out::DeviceAddr::parse(id).is_none() {
             return;
         }
         if self.studio.lane_track != Some(t) || self.view.lane_param != id {

@@ -25,6 +25,7 @@ mod audio_tracks;
 mod bring;
 mod controls;
 mod demo;
+mod device_data;
 mod drum_tracks;
 mod ducking;
 mod duplicate;

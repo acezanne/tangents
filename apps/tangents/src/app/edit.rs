@@ -372,12 +372,23 @@ impl Tangents {
             return;
         }
         self.player.close_editor(t, INSTRUMENT_SLOT);
-        let r = self.studio.action("instrument", |s, k| match part {
-            Part::Synth => s.set_synth_instrument(k, plugin),
-            Part::Drums => s.set_drum_instrument(k, plugin),
-        });
+        let from = self.studio.drum_map_of(t);
+        let key = self.studio.gesture("instrument");
+        let r = match part {
+            Part::Synth => self.studio.set_synth_instrument(&key, plugin),
+            // The matrix's per-drum targets follow their rows, in the same step.
+            Part::Drums => self.studio.set_drum_instrument(&key, plugin).and_then(|()| {
+                let moves = crate::model::drums::remap(from, self.studio.drum_map_of(t));
+                let mut m = self.projects.meta.matrix.clone();
+                if m.follow_drum_rows(t.0, &moves) { self.put_matrix(&key, m) } else { Ok(()) }
+            }),
+        };
+        self.studio.end_gesture();
         let chosen = r.is_ok();
         self.report(r);
+        if chosen && part == Part::Drums {
+            self.apply_matrix();
+        }
         // A plugin with a window of its own shows it at once; a built-in one has none.
         if chosen {
             self.player.update_session(self.studio.engine.session_arc());

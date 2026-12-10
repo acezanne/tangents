@@ -391,6 +391,11 @@ impl Tangents {
             let name = self.studio.lane_track.and_then(|t| self.studio.engine.session().track(t).map(|tr| tr.name.clone())).unwrap_or_default();
             return format!("{name} · variance · {}", p.name);
         }
+        if soundcraft_mix::device_out::DeviceAddr::parse(p.id).is_some() {
+            let owner = self.studio.lane_owner();
+            let name = self.studio.engine.session().track(owner).map(|tr| tr.name.clone()).unwrap_or_default();
+            return format!("{name} · device · {}", self.device_param_name(owner, p.id).unwrap_or_else(|| p.name.to_string()));
+        }
         match (&self.lane_params, crate::ui::synth_pane::param_label(p.id)) {
             (LaneParams::Builtin(i), Some((group, label))) if i.id == SYNTH => format!("{group} · {label}"),
             _ => p.name.trim().to_lowercase(),
@@ -451,6 +456,21 @@ impl Tangents {
                 items.push(item(format!("{name} · variance · {}{mark}", p.name), Message::LaneVariance(d.track.0, p.id.to_string()), chosen));
             }
         }
+        // Each "midi out" track's device parameters (the lane on that track).
+        for t in self.midi_tracks_all() {
+            let params = self.device_lane_params(t);
+            if params.is_empty() {
+                continue;
+            }
+            let auto = self.studio.automated(t);
+            let name = self.studio.engine.session().track(t).map(|tr| tr.name.clone()).unwrap_or_default();
+            for p in params {
+                let mark = if auto.iter().any(|a| a == p.id) { format!("  {}", crate::ui::lane_header::MARK) } else { String::new() };
+                let chosen = self.studio.lane_owner() == t && p.id == self.view.lane_param;
+                let label = self.device_param_name(t, p.id).unwrap_or_else(|| p.name.to_string());
+                items.push(item(format!("{name} · device · {label}{mark}"), Message::LaneVariance(t.0, p.id.to_string()), chosen));
+            }
+        }
         let list = menu::list(items, None, 240.0, 360.0);
         if hosted { menu::panel(menu::filtered(&self.view.lane_filter, Message::LaneFilter, list)) } else { menu::panel(list) }
     }
@@ -469,6 +489,7 @@ impl Tangents {
             stored: param.and_then(|p| match p.id {
                 super::variance::INTENSITY_LANE => Some(self.variance_of(owner).unwrap_or_default().intensity),
                 super::variance::PREDICT_LANE => Some(self.variance_of(owner).unwrap_or_default().predict),
+                id if soundcraft_mix::device_out::DeviceAddr::parse(id).is_some() => self.device_value(owner, id),
                 _ => self.studio.param(p.id),
             }),
             time: self.time_of(owner),
@@ -863,6 +884,9 @@ impl Tangents {
                     space().height(4),
                     caption("keys"),
                     keys,
+                    space().height(4),
+                    caption("about"),
+                    super::device_view::credit(),
                     self.log_line()
                 ]
                 .spacing(6)

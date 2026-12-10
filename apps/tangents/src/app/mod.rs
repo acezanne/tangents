@@ -21,6 +21,8 @@ pub mod chords;
 pub mod computer_keys;
 pub mod context;
 pub mod controllers;
+mod device;
+mod device_view;
 pub mod devices;
 mod drums;
 mod dub;
@@ -266,6 +268,8 @@ pub enum Message {
     RollTake(roll_take::TakeMsg),
     /// A track's MIDI out and own sound; the enabled output ports (see `midi`).
     Midi(midi::MidiMsg),
+    /// A "midi out" track's device (see `device`).
+    Device(device::DeviceMsg),
     /// The chord field (see `chords`).
     Chords(chords::ChordMsg),
     /// The toolbar's export and session record (see `export`).
@@ -394,6 +398,8 @@ pub struct Tangents {
     take_drag: roll_take::TakeDrag,
     /// MIDI out: the shared table, the sender, the ports.
     midi: midi::MidiState,
+    /// "midi out" devices: their files, the parameter sends (see `device`).
+    pub(crate) gear: device::DeviceUi,
     /// The chord field's table and what it was told (see `chords`).
     chords: chords::ChordState,
     /// The export and the session record (see `export`).
@@ -609,6 +615,22 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         // The synth's effects with tg-duck on (its trace as two bars of kicks leave it), and
         // its "ducked by" chooser open.
         // Two more tg-ducks on the synth (the third does not duck, and says so).
+        // The synth sending to a MIDI device with its parameters by name (the dataset's minilogue
+        // xd), its chooser open; the drums on the TR-8S's notes.
+        "device" | "device-pick" | "device-drums" => {
+            let drums = name == "device-drums";
+            let ch = if drums { Channel::Drums } else { Channel::Inst(0) };
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
+            let Some(t) = app.studio.channel_track(ch) else { return false };
+            let (maker, device) = if drums { ("Roland", "TR-8S") } else { ("KORG", "minilogue xd") };
+            if !app.look_device(t, maker, device, name == "device-pick") {
+                return false;
+            }
+            if drums {
+                app.device_msg(device::DeviceMsg::DeviceNotes(t.0));
+            }
+            return true;
+        }
         "duck-more" => {
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Inst(0))));
             for _ in 0..2 {
@@ -815,6 +837,7 @@ impl Tangents {
             roll_rec: roll_record::RollRec::default(),
             take_drag: roll_take::TakeDrag::default(),
             midi,
+            gear: device::DeviceUi::default(),
             chords: chord_state,
             export: export_state,
             devices: devices::DeviceState::new(audio_cfg),
@@ -855,6 +878,7 @@ impl Tangents {
         app.read_drum_tracks();
         app.read_audio_tracks();
         app.apply_free_run();
+        app.load_device_prefs();
         app.load_midi_prefs();
         app.refresh_lane();
         app.use_kits(false);
@@ -980,6 +1004,7 @@ impl Tangents {
             }
             Message::Screenshot(s) => return shots::taken(self, &s),
             Message::Midi(m) => self.midi_msg(m),
+            Message::Device(m) => self.device_msg(m),
             Message::Chords(m) => self.chord_msg(m),
             Message::Export(m) => return self.export_msg(m),
             Message::Devices(m) => return self.devices_msg(m),
@@ -1315,6 +1340,7 @@ impl Tangents {
         self.rec_tick();
         self.roll_rec_tick();
         self.midi_tick();
+        self.device_tick();
         self.chords_tick();
         self.devices_tick();
         self.extract_tick();

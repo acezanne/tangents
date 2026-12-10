@@ -1651,7 +1651,7 @@ fn smoke_midi_out() -> Res<String> {
         let log = Log::default();
         let sender = MidiSender::manual(Arc::clone(&out), Box::new(log.clone()));
         let kit = crate::model::drums::remap(crate::model::drums::map_for("drum_synth"), &crate::model::drums::GM_MAP);
-        sender.set_routes(std::collections::HashMap::from([(t, OutRoute { port: "kit".into(), channel: 10, notes: kit })]));
+        sender.set_routes(std::collections::HashMap::from([(t, OutRoute { port: "kit".into(), channel: 10, notes: kit, nrpn_null: false })]));
         out.push(t, 10, [0x90, 31, 100]);
         out.push(t, 5, [0x90, 36, 100]);
         sender.step(20);

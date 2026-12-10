@@ -86,6 +86,8 @@ mod stretch;
 // tangents fork: the global modulation matrix.
 mod modulation;
 // tangents fork: tracks stopped, and started again on the bar.
+/// tangents fork: a MIDI device's parameters moved by the timeline, sent with the notes.
+pub mod device_out;
 mod duck;
 mod offline;
 mod pan;

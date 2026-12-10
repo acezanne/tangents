@@ -264,6 +264,11 @@ impl Tangents {
                 push("variance", "predictability", Kind::Variance, What::Variance { which: 1 });
             }
         }
+        // A "midi out" track's device parameters (by address, see `device`).
+        for p in self.device_lane_params(t.id) {
+            let name = self.device_param_name(t.id, p.id).unwrap_or_else(|| p.name.to_string());
+            push("device", &name, Kind::Plugin, What::Param { slot: Slot::Instrument, param: p.id.to_string() });
+        }
         for (slot, ins) in t.mixer.inserts.iter().enumerate() {
             let (Some(ins), Ok(slot)) = (ins, u8::try_from(slot)) else { continue };
             let kind = if ins.plugin.starts_with("vst3:") { Kind::Plugin } else { Kind::Effect };
@@ -300,6 +305,10 @@ impl Tangents {
                     ModParam::Send(u8::try_from(i).unwrap_or(u8::MAX)),
                     ModRange::Fader { low: crate::model::mix::SEND_LOW, high: crate::model::mix::SEND_HIGH },
                 )
+            }
+            What::Param { slot: Slot::Instrument, param } if soundcraft_mix::device_out::DeviceAddr::parse(param).is_some() => {
+                let p = self.device_lane_params(t.id).into_iter().find(|p| p.id == param).ok_or("device parameter gone")?;
+                (ModParam::Plugin { slot: INSTRUMENT_SLOT, param: param.clone() }, range_of(p))
             }
             What::Param { slot: Slot::Instrument, param } => {
                 let ins = t.instrument.as_ref().ok_or("instrument gone")?;

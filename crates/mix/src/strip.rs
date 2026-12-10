@@ -86,6 +86,8 @@ pub(crate) struct Strip {
     pub(crate) carry: Vec<(Samples, u8)>,
     /// The loop has just wrapped: the instrument gets the clips' controllers at the start.
     pub(crate) wrapped: bool,
+    /// What the track's moving device parameters last sent (tangents fork, see `device_out`).
+    pub(crate) device: super::device_out::Sent,
     /// tg-duck inserts' shadows of their sources (tangents fork, see `duck`).
     pub(crate) ducks: [super::duck::Feed; super::duck::FEEDS],
     /// A drum variation (tangents fork, see `variance`): whether it played last block, its
@@ -209,6 +211,7 @@ impl Strip {
             carry: Vec::with_capacity(128),
             wrapped: false,
             ducks: [super::duck::Feed::new(), super::duck::Feed::new()],
+            device: super::device_out::Sent::new(),
             var_on: false,
             var_offs: Vec::with_capacity(super::variance::OFFS),
             var_src: Vec::with_capacity(super::BAR_HITS),
@@ -497,6 +500,13 @@ fn read_aux_bus(t: &Track, strip: &mut Strip, busses: &HashMap<BusId, BusBuf>, f
 /// Render the track's instrument into the strip.
 fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput<'_>, blk: Block, transport: &Transport) {
     let Block { pos, frames, .. } = blk;
+    // A device's parameters on the timeline go out first, before the block's notes (tangents
+    // fork, see `device_out`). Stopped, nothing moves.
+    if !live.monitor_only {
+        let out = super::midi_out::OutBlock::of(live.midi_out, t.id, live.out_ns, live.sample_rate);
+        let mods = live.mods.track(t.id).slot(INSTRUMENT_SLOT);
+        super::device_out::send(t, pos, frames, live.sample_rate, mods.params(), &mut strip.device, out);
+    }
     if let Some(inst) = strip.instrument.as_mut().filter(|i| !i.failed) {
         // #152: push the instrument's stored parameter values into the live plugin
         // before processing, the same way inserts do below. Without this, the values

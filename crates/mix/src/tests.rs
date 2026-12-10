@@ -3022,3 +3022,60 @@ fn a_hits_variation_rides_on_its_release_velocity() {
     assert_eq!(release_for(0), 64);
     assert_eq!(variation_of(release_for(200)), MAX_VARIATIONS - 1, "clamped to the last");
 }
+
+/// tangents fork: a device parameter's lane goes out with the notes: at the block it changes in,
+/// as the device's messages (NRPN 99, 98, 6, 38 in order), thinned, and afresh after a jump.
+/// Stopped or rendered, nothing.
+#[test]
+fn a_device_parameter_lane_goes_out_in_the_tracks_ring_with_its_notes() {
+    let mut s = synth_session(-6.0);
+    let t = s.tracks[0].id;
+    let mut lane = soundcraft_model::AutomationLane::new(crate::instrument_automation::instrument_param("nrpn14:3:96"));
+    lane.set_point(0, 0.0);
+    lane.set_point(48_000, 16_383.0);
+    s.track_mut(t).unwrap().automation.push(lane);
+    let mut cc = soundcraft_model::AutomationLane::new(crate::instrument_automation::instrument_param("cc:74"));
+    cc.set_point(0, 10.0);
+    s.track_mut(t).unwrap().automation.push(cc);
+    let out = Arc::new(MidiOut::new());
+    assert!(out.set(t, Some(OutFlags { send: true, internal: true })));
+    let mut eng = MixEngine::new(48_000.0, 64);
+    eng.midi_out = Some(Arc::clone(&out));
+    let mut got = Vec::new();
+    for pos in (0..48_000).step_by(64) {
+        eng.out_ns = Some(pos as f64 * 1e9 / 48_000.0);
+        let mut o = vec![vec![0.0f32; 64]; 2];
+        eng.render(&s, pos, 64, &mut o);
+        out.drain(|_, ns, m| got.push((ns, m)));
+    }
+    let ccs: Vec<_> = got.iter().filter(|e| e.1[0] == 0xB0).copied().collect();
+    // The flat lane once; the ramp in whole NRPN sequences, before the first note.
+    assert_eq!(ccs.iter().filter(|e| e.1[1] == 74).count(), 1);
+    assert_eq!(ccs.iter().find(|e| e.1[1] == 74).map(|e| e.1[2]), Some(10));
+    let first_note = got.iter().position(|e| e.1[0] == 0x90).unwrap();
+    assert!(got[..first_note].iter().any(|e| e.1 == [0xB0, 99, 3]), "the parameters lead the notes");
+    let nrpn: Vec<[u8; 3]> = ccs.iter().filter(|e| matches!(e.1[1], 99 | 98 | 6 | 38)).map(|e| e.1).collect();
+    assert_eq!(nrpn.len() % 4, 0);
+    for q in nrpn.chunks(4) {
+        assert_eq!([q[0][1], q[1][1], q[2][1], q[3][1]], [99, 98, 6, 38]);
+        assert_eq!([q[0][2], q[1][2]], [3, 96]);
+    }
+    // Thinned: a second of ramp at 64-sample blocks would be 750 sends; at most one per 4 ms.
+    let sends = nrpn.len() / 4;
+    assert!(sends > 100 && sends <= 251, "{sends}");
+    // Rising.
+    let values: Vec<u16> = nrpn.chunks(4).map(|q| (u16::from(q[2][2]) << 7) | u16::from(q[3][2])).collect();
+    assert!(values.windows(2).all(|w| w[1] > w[0]), "{values:?}");
+    // A jump: sent afresh, once.
+    eng.out_ns = Some(2e9);
+    let mut o = vec![vec![0.0f32; 64]; 2];
+    eng.render(&s, 0, 64, &mut o);
+    let mut again = Vec::new();
+    out.drain(|_, _, m| again.push(m));
+    assert!(again.contains(&[0xB0, 74, 10]) && again.contains(&[0xB0, 99, 3]), "{again:?}");
+    // A render (no time): nothing.
+    let mut r = MixEngine::new(48_000.0, 64);
+    r.midi_out = Some(Arc::clone(&out));
+    r.render(&s, 0, 64, &mut o);
+    out.drain(|_, _, _| panic!("a render sends nothing"));
+}

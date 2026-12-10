@@ -255,6 +255,7 @@ impl Tangents {
             Message::Variance(VarianceMsg::Pad(t, XyInput::Begin(_))) => {
                 vec![Target { track: *t, what: What::Variance { which: 1 } }, Target { track: *t, what: What::Variance { which: 0 } }]
             }
+            Message::Device(super::device::DeviceMsg::Bar(t, key, crate::ui::device_bar::BarInput::Begin(_))) => vec![self.device_target(*t, key)?],
             _ => return None,
         };
         Some(targets)
@@ -277,6 +278,11 @@ impl Tangents {
             ) => xy(i),
             Message::Mix(MixMsg::PanSet(..) | MixMsg::PanRelease) => Some(matches!(m, Message::Mix(MixMsg::PanRelease))),
             Message::Variance(VarianceMsg::Pad(_, i)) => xy(i),
+            Message::Device(super::device::DeviceMsg::Bar(_, _, i)) => match i {
+                crate::ui::device_bar::BarInput::Begin(_) | crate::ui::device_bar::BarInput::Move(_) => Some(false),
+                crate::ui::device_bar::BarInput::End => Some(true),
+                crate::ui::device_bar::BarInput::Context(_) => None,
+            },
             _ => None,
         }
     }

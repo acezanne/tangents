@@ -69,6 +69,9 @@ pub struct Prefs {
     /// The wave tool's mode (see `model::wave`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wave_kind: Option<crate::model::wave::WaveKind>,
+    /// The devices chosen lately for "midi out" tracks, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_devices: Vec<crate::device_data::DeviceRef>,
 }
 
 /// A window's place on screen (once it has moved) and size, in logical points.
@@ -104,6 +107,7 @@ impl Default for Prefs {
             dead_zone: None,
             game_controller_off: false,
             wave_kind: None,
+            recent_devices: Vec::new(),
         }
     }
 }

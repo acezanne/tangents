@@ -36,6 +36,9 @@ pub struct OutRoute {
     pub port: String,
     pub channel: u8,
     pub notes: Vec<(u8, u8)>,
+    /// After each NRPN value, select the null parameter (99 and 98 at 127), for devices that
+    /// want it; off, an NRPN whose selection is already the device's skips 99 and 98.
+    pub nrpn_null: bool,
 }
 
 impl OutRoute {
@@ -74,6 +77,76 @@ struct State {
     held: HashMap<TrackId, Vec<(OutRoute, u8)>>,
     /// The last problem, for the app to show.
     trouble: Option<String>,
+    /// The NRPN selected on each port and channel (99, 98), as last sent: a value for the same
+    /// parameter needs no selection again.
+    selected: HashMap<(String, u8), (Option<u8>, Option<u8>)>,
+}
+
+impl State {
+    /// Whether `msg` (as it goes out on `r`) is a selection the device has already.
+    fn redundant(&mut self, r: &OutRoute, msg: [u8; 3]) -> bool {
+        if msg[0] & 0xF0 != 0xB0 {
+            return false;
+        }
+        let sel = self.selected.entry((r.port.clone(), r.channel)).or_default();
+        match msg[1] {
+            99 if !r.nrpn_null && sel.0 == Some(msg[2]) => true,
+            98 if !r.nrpn_null && sel.1 == Some(msg[2]) => true,
+            99 => {
+                sel.0 = Some(msg[2]);
+                false
+            }
+            98 => {
+                sel.1 = Some(msg[2]);
+                false
+            }
+            // An RPN selected: data entry means something else now.
+            100 | 101 => {
+                *sel = (None, None);
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Sends one message of track `t` on its route: notes kept track of, a selection the device
+/// has skipped, and the null selection after an NRPN value when the route asks for it (`then`:
+/// the message after this one, if it is the same track's).
+fn send_one(st: &mut State, sink: &mut Box<dyn Sink>, t: TrackId, r: &OutRoute, m: [u8; 3], then: Option<[u8; 3]>) {
+    let msg = r.message(m);
+    let held = st.held.entry(t).or_default();
+    match m[0] & 0xF0 {
+        0x90 if m[2] > 0 => held.push((r.clone(), msg[1])),
+        0x80 | 0x90 => {
+            if let Some(i) = held.iter().position(|h| h.0.same_place(r) && h.1 == msg[1]) {
+                held.remove(i);
+            }
+        }
+        0xB0 if m[1] == 123 || m[1] == 120 => held.retain(|h| !h.0.same_place(r)),
+        _ => {}
+    }
+    if st.redundant(r, msg) {
+        return;
+    }
+    let mut out = vec![msg];
+    // The value is complete: data entry LSB, or MSB with no LSB after it.
+    let value_done = msg[0] & 0xF0 == 0xB0 && (msg[1] == 38 || (msg[1] == 6 && !then.is_some_and(|n| n[0] & 0xF0 == 0xB0 && n[1] == 38)));
+    if r.nrpn_null && value_done {
+        out.push([msg[0], 99, 127]);
+        out.push([msg[0], 98, 127]);
+    }
+    for b in out {
+        if let Err(e) = sink.send(&r.port, &b) {
+            // The port is gone: what it held is gone with it.
+            for h in st.held.values_mut() {
+                h.retain(|x| x.0.port != r.port);
+            }
+            st.selected.retain(|k, _| k.0 != r.port);
+            st.trouble = Some(format!("{}: {e}", r.port));
+            return;
+        }
+    }
 }
 
 impl Shared {
@@ -100,27 +173,21 @@ impl Shared {
         let due = st.pending.iter().take_while(|e| e.0 <= now).count();
         let routes = self.routes.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let mut sink = self.sink();
-        for (_, _, t, m) in st.pending.drain(..due) {
-            let Some(r) = routes.get(&t) else { continue };
-            let msg = r.message(m);
-            let held = st.held.entry(t).or_default();
-            match m[0] & 0xF0 {
-                0x90 if m[2] > 0 => held.push((r.clone(), msg[1])),
-                0x80 | 0x90 => {
-                    if let Some(i) = held.iter().position(|h| h.0.same_place(r) && h.1 == msg[1]) {
-                        held.remove(i);
-                    }
-                }
-                0xB0 if m[1] == 123 || m[1] == 120 => held.retain(|h| !h.0.same_place(r)),
-                _ => {}
-            }
-            if let Err(e) = sink.send(&r.port, &msg) {
-                // The port is gone: what it held is gone with it.
-                for h in st.held.values_mut() {
-                    h.retain(|x| x.0.port != r.port);
-                }
-                st.trouble = Some(format!("{}: {e}", r.port));
-            }
+        let batch: Vec<(u64, u64, TrackId, [u8; 3])> = st.pending.drain(..due).collect();
+        for (i, (_, _, t, m)) in batch.iter().enumerate() {
+            let Some(r) = routes.get(t) else { continue };
+            let then = batch.get(i + 1).filter(|n| n.2 == *t).map(|n| n.3);
+            send_one(st, &mut sink, *t, r, *m, then);
+        }
+    }
+
+    /// Sends `msgs` of track `t` now, on its route (nothing when it has none).
+    fn send_now(&self, t: TrackId, msgs: &[[u8; 3]]) {
+        let Some(r) = self.routes.lock().unwrap_or_else(PoisonError::into_inner).get(&t).cloned() else { return };
+        let mut st = self.state();
+        let mut sink = self.sink();
+        for (i, m) in msgs.iter().enumerate() {
+            send_one(&mut st, &mut sink, t, &r, *m, msgs.get(i + 1).copied());
         }
     }
 
@@ -156,7 +223,8 @@ pub struct MidiSender {
 impl MidiSender {
     /// A sender of `out`'s events through `sink`, on a thread of its own.
     pub fn start(out: Arc<MidiOut>, sink: Box<dyn Sink>) -> MidiSender {
-        let shared = Arc::new(Shared { out, routes: Mutex::default(), sink: Mutex::new(sink), state: Mutex::default(), quit: AtomicBool::new(false) });
+        let shared =
+            Arc::new(Shared { out, routes: Mutex::default(), sink: Mutex::new(sink), state: Mutex::default(), quit: AtomicBool::new(false) });
         let s = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("tangents midi out".into())
@@ -172,7 +240,8 @@ impl MidiSender {
 
     /// A sender without a thread: [`Self::step`] sends (tests).
     pub fn manual(out: Arc<MidiOut>, sink: Box<dyn Sink>) -> MidiSender {
-        let shared = Arc::new(Shared { out, routes: Mutex::default(), sink: Mutex::new(sink), state: Mutex::default(), quit: AtomicBool::new(false) });
+        let shared =
+            Arc::new(Shared { out, routes: Mutex::default(), sink: Mutex::new(sink), state: Mutex::default(), quit: AtomicBool::new(false) });
         MidiSender { shared, thread: None }
     }
 
@@ -195,6 +264,12 @@ impl MidiSender {
     /// Ends every note left sounding (playback stopped, a panic).
     pub fn release_all(&self) {
         self.shared.release(|_| true);
+    }
+
+    /// Sends `msgs` for track `t` at once on its route (a device parameter moved by hand),
+    /// among the timeline's events. Channel 0: the route gives the channel.
+    pub fn send_now(&self, t: TrackId, msgs: &[[u8; 3]]) {
+        self.shared.send_now(t, msgs);
     }
 
     /// The last problem sending, once.
@@ -338,7 +413,7 @@ mod tests {
     }
 
     fn route(port: &str, channel: u8) -> OutRoute {
-        OutRoute { port: port.into(), channel, notes: Vec::new() }
+        OutRoute { port: port.into(), channel, notes: Vec::new(), nrpn_null: false }
     }
 
     #[test]
@@ -348,14 +423,18 @@ mod tests {
         assert!(out.set(t, Some(OutFlags { send: true, internal: true })));
         let log = Log::default();
         let s = MidiSender::manual(Arc::clone(&out), Box::new(log.clone()));
-        s.set_routes(HashMap::from([(t, OutRoute { port: "kit".into(), channel: 10, notes: vec![(31, 37)] })]));
+        s.set_routes(HashMap::from([(t, OutRoute { port: "kit".into(), channel: 10, notes: vec![(31, 37)], nrpn_null: false })]));
         push(&out, t, 0, [0x90, 31, 100]);
         push(&out, t, 1, [0x80, 31, 0]);
         push(&out, t, 2, [0x90, 36, 100]);
         s.step(10);
         assert_eq!(take(&log).into_iter().map(|e| e.1).collect::<Vec<_>>(), vec![vec![0x99, 37, 100], vec![0x89, 37, 0], vec![0x99, 36, 100]]);
         s.release_all();
-        assert_eq!(take(&log).into_iter().map(|e| e.1).collect::<Vec<_>>(), vec![vec![0x89, 36, 0], vec![0xB9, 123, 0]], "only the kick was still held");
+        assert_eq!(
+            take(&log).into_iter().map(|e| e.1).collect::<Vec<_>>(),
+            vec![vec![0x89, 36, 0], vec![0xB9, 123, 0]],
+            "only the kick was still held"
+        );
     }
 
     /// The audio thread fills the rings as it renders; here by hand.
@@ -429,6 +508,60 @@ mod tests {
         push(&out, t, 0, [0x90, 70, 1]);
         s.step(1);
         drop(s);
-        assert_eq!(take(&log), vec![("p".to_string(), vec![0x9F, 70, 1]), ("p".to_string(), vec![0x8F, 70, 0]), ("p".to_string(), vec![0xBF, 123, 0])]);
+        assert_eq!(
+            take(&log),
+            vec![("p".to_string(), vec![0x9F, 70, 1]), ("p".to_string(), vec![0x8F, 70, 0]), ("p".to_string(), vec![0xBF, 123, 0])]
+        );
+    }
+
+    /// tangents fork: device parameters. An NRPN goes 99, 98, 6, 38 on the track's channel; the
+    /// next value of the same parameter skips the selection the device already has, another
+    /// parameter (or another track's, on the same channel) selects again; hand moves and the
+    /// timeline's share that state; with the null reset, each value ends with 99 and 98 at 127.
+    #[test]
+    fn nrpn_values_select_once_per_parameter_and_the_null_reset_follows_each() {
+        let out = Arc::new(MidiOut::new());
+        let (a, b) = (TrackId(1), TrackId(2));
+        for t in [a, b] {
+            assert!(out.set(t, Some(OutFlags { send: true, internal: true })));
+        }
+        let log = Log::default();
+        let s = MidiSender::manual(Arc::clone(&out), Box::new(log.clone()));
+        s.set_routes(HashMap::from([(a, route("synth", 2)), (b, route("synth", 2))]));
+        let nrpn = |m: u8, l: u8, v: u16| [[0xB0, 99, m], [0xB0, 98, l], [0xB0, 6, (v >> 7) as u8], [0xB0, 38, (v & 127) as u8]];
+        let bytes = |log: &Log| take(log).into_iter().map(|e| (e.1[1], e.1[2])).collect::<Vec<_>>();
+        // By hand: all four, on channel 2.
+        s.send_now(a, &nrpn(3, 96, 8192));
+        let sent = take(&log);
+        assert!(sent.iter().all(|e| e.0 == "synth" && e.1[0] == 0xB1), "{sent:?}");
+        assert_eq!(sent.iter().map(|e| e.1[1]).collect::<Vec<_>>(), [99, 98, 6, 38]);
+        // The timeline, the same parameter: only the value.
+        for m in nrpn(3, 96, 100) {
+            push(&out, a, 10, m);
+        }
+        // The other track, another parameter on the same channel, then the first again.
+        for m in nrpn(3, 95, 3) {
+            push(&out, b, 20, m);
+        }
+        for m in nrpn(3, 96, 200) {
+            push(&out, a, 30, m);
+        }
+        s.step(100);
+        assert_eq!(bytes(&log), [(6, 0), (38, 100), (98, 95), (6, 0), (38, 3), (98, 96), (6, 1), (38, 72)]);
+        // 7-bit data entry only (no 38), and a CC pair: as they are.
+        s.send_now(a, &[[0xB0, 99, 3], [0xB0, 98, 96], [0xB0, 6, 9], [0xB0, 9, 64], [0xB0, 41, 5]]);
+        assert_eq!(bytes(&log), [(6, 9), (9, 64), (41, 5)]);
+        // An RPN in between: the NRPN is selected again.
+        s.send_now(a, &[[0xB0, 101, 0], [0xB0, 100, 0], [0xB0, 6, 2]]);
+        s.send_now(a, &[[0xB0, 99, 3], [0xB0, 98, 96], [0xB0, 6, 9]]);
+        assert_eq!(bytes(&log), [(101, 0), (100, 0), (6, 2), (99, 3), (98, 96), (6, 9)]);
+        // The null reset: every selection sent, and the null after each whole value.
+        s.set_routes(HashMap::from([(a, OutRoute { nrpn_null: true, ..route("synth", 2) })]));
+        s.send_now(a, &nrpn(3, 96, 5));
+        s.send_now(a, &[[0xB0, 99, 3], [0xB0, 98, 96], [0xB0, 6, 9]]);
+        assert_eq!(bytes(&log), [(99, 3), (98, 96), (6, 0), (38, 5), (99, 127), (98, 127), (99, 3), (98, 96), (6, 9), (99, 127), (98, 127)]);
+        // A track with no route: nothing.
+        s.send_now(TrackId(9), &nrpn(1, 1, 1));
+        assert!(take(&log).is_empty());
     }
 }

@@ -442,6 +442,25 @@ impl Matrix {
         });
     }
 
+    /// After drum track `track`'s instrument changed and its notes moved (`moves`: old note,
+    /// new), its per-drum targets follow their rows, so "velocity of bd" stays on bd. Whether
+    /// anything moved.
+    pub fn follow_drum_rows(&mut self, track: u64, moves: &[(u8, u8)]) -> bool {
+        let mut moved = false;
+        for link in self.rows.iter_mut().flat_map(|r| r.targets.iter_mut()) {
+            if link.target.track != track {
+                continue;
+            }
+            if let What::Velocity { pitch } = &mut link.target.what
+                && let Some((_, to)) = moves.iter().find(|(from, _)| from == pitch)
+            {
+                *pitch = *to;
+                moved = true;
+            }
+        }
+        moved
+    }
+
     /// The canvas' shapes changed from `old` to `new`: rows on shapes follow them to their new
     /// places. Unchanged shapes keep their pairing in order; an edited one stays where it was
     /// when as many come after it in both lists; one deleted is gone (its rows show the source

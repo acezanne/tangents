@@ -259,11 +259,46 @@ pub struct MidiSetting {
     pub port: Option<String>,
     /// 1–16.
     pub channel: u8,
+    /// The device it plays, by maker and name (it may be missing now: kept all the same; see
+    /// `device_data`). None: none chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<crate::device_data::DeviceRef>,
+    /// The device's parameters as set here, by parameter key, in the device's own numbers. A
+    /// parameter not here is unset: nothing is sent for it until it is moved.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, u16>,
+    /// Parameters pinned to the front, in the order pinned.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pinned: Vec<String>,
+    /// Parameters with a controller and an NRPN sent on the one named here (else the finer).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub via: BTreeMap<String, crate::device_data::Via>,
+    /// Send every set value when the project opens.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub send_on_open: bool,
+    /// Select the null parameter after each NRPN value (for devices that want it).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub nrpn_null: bool,
+    /// A drum track's rows go out on the device's own drum notes (its triggers file).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub device_notes: bool,
 }
 
 impl Default for MidiSetting {
     fn default() -> Self {
-        MidiSetting { internal: true, out: false, port: None, channel: 1 }
+        MidiSetting {
+            internal: true,
+            out: false,
+            port: None,
+            channel: 1,
+            device: None,
+            values: BTreeMap::new(),
+            pinned: Vec::new(),
+            via: BTreeMap::new(),
+            send_on_open: false,
+            nrpn_null: false,
+            device_notes: false,
+        }
     }
 }
 

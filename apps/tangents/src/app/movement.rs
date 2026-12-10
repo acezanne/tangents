@@ -48,6 +48,7 @@
 //! lane on it is unchanged (the matrix wins over a lane while it drives the parameter).
 
 use super::context::{entry, hairline, short, wrap};
+use super::device::DeviceMsg;
 use super::mixer::MixMsg;
 use super::{Message, Tangents};
 use crate::controls::Control;
@@ -55,6 +56,7 @@ use crate::model::matrix::{self, Link, Slot, Source, Target, What};
 use crate::model::movement::{self as mv, Length, Take, Wait};
 use crate::model::shapes::{Pt, Shape};
 use crate::state::{CANVAS_TOOLS, CanvasTool};
+use crate::ui::device_bar::BarInput;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::knob::{KnobEvent, KnobInput, Spot};
 use crate::ui::matrix::{CurveCanvas, CurveInput, Trace, curve_xy};
@@ -247,6 +249,13 @@ fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
         Message::Mix(MixMsg::Space(ch, slot, i)) => (Message::Mix(MixMsg::Space(*ch, *slot, p)), xy(i)),
         Message::Mix(MixMsg::Tune(slot, w, i)) => (Message::Mix(MixMsg::Tune(*slot, *w, p)), xy(i)),
         Message::Variance(super::variance::VarianceMsg::Pad(t, i)) => (Message::Variance(super::variance::VarianceMsg::Pad(*t, p)), xy(i)),
+        Message::Device(DeviceMsg::Bar(t, key, i)) => (
+            Message::Device(DeviceMsg::Bar(*t, key.clone(), BarInput::Begin(0.0))),
+            match i {
+                BarInput::Context(s) => Some(*s),
+                _ => None,
+            },
+        ),
         _ => return None,
     })
 }
@@ -280,6 +289,12 @@ fn phase(m: &Message) -> Option<i8> {
             | MixMsg::Duck(_, _, _, i),
         ) => xy(i),
         Message::Variance(super::variance::VarianceMsg::Pad(_, i)) => xy(i),
+        Message::Device(DeviceMsg::Bar(_, _, i)) => match i {
+            BarInput::Begin(_) => Some(-1),
+            BarInput::End => Some(1),
+            BarInput::Move(_) => Some(0),
+            BarInput::Context(_) => None,
+        },
         Message::Perf(super::perf::PerfMsg::Surface(_, i)) => match i {
             SurfaceInput::End => Some(1),
             SurfaceInput::Context(_) => None,
@@ -375,6 +390,10 @@ impl Tangents {
             What::Volume => self.studio.volume(ch?),
             What::Pan => self.studio.pan(ch?),
             What::Send { n } => self.studio.send(ch?, usize::from(*n)),
+            // A device parameter: its set value, else where it rests.
+            What::Param { slot: Slot::Instrument, param } if soundcraft_mix::device_out::DeviceAddr::parse(param).is_some() => self
+                .device_value(track, param)
+                .or_else(|| self.device_lane_params(track).iter().find(|p| p.id == param.as_str()).map(|p| p.default))?,
             What::Param { slot: Slot::Instrument, param } => self.studio.param_of(track, param)?,
             What::Param { slot: Slot::Insert { slot, plugin }, param } => {
                 let p = super::matrix::find_param(plugin, param)?;

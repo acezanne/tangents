@@ -63,7 +63,7 @@ impl MidiState {
 /// `t`'s route, if it sends to a port that is enabled.
 fn route(m: &MidiSetting, enabled: &[String], notes: Vec<(u8, u8)>) -> Option<OutRoute> {
     let port = m.port.as_ref().filter(|p| m.out && enabled.contains(p))?;
-    Some(OutRoute { port: port.clone(), channel: m.channel.clamp(1, 16), notes })
+    Some(OutRoute { port: port.clone(), channel: m.channel.clamp(1, 16), notes, nrpn_null: m.nrpn_null })
 }
 
 impl Tangents {
@@ -90,12 +90,18 @@ impl Tangents {
         for t in &tracks {
             let m = self.midi_of(*t);
             // A built-in kit with notes of its own goes out as General MIDI.
-            let notes = match self.studio.instrument(*t) {
+            let mut notes = match self.studio.instrument(*t) {
                 Some(id) if self.studio.is_drum_track(*t) => {
                     crate::model::drums::remap(crate::model::drums::map_for(&id), &crate::model::drums::GM_MAP)
                 }
                 _ => Vec::new(),
             };
+            // The rows found among the device's own drum sounds go out on its notes (the
+            // others as above).
+            if let Some(own) = self.device_notes(*t) {
+                notes.retain(|n| !own.iter().any(|o| o.0 == n.0));
+                notes.extend(own);
+            }
             let r = route(&m, &enabled, notes);
             let _ = self.midi.out.set(*t, Some(OutFlags { send: r.is_some(), internal: m.internal }));
             if !m.internal {
@@ -207,7 +213,7 @@ impl Tangents {
     }
 
     /// One change of track `t`'s MIDI setting, an undo step of its own.
-    fn midi_step(&mut self, t: TrackId, what: &str, f: impl FnOnce(&mut MidiSetting)) {
+    pub(super) fn midi_step(&mut self, t: TrackId, what: &str, f: impl FnOnce(&mut MidiSetting)) {
         let mut s = self.settings_of(t);
         let mut m = s.midi.clone().unwrap_or_default();
         f(&mut m);

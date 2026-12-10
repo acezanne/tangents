@@ -149,8 +149,12 @@ impl Tangents {
                 .on_press(Message::ToggleSynthPane);
             return container(handle).width(theme::PANE_HANDLE_W).height(Length::Fill).style(theme::panel).into();
         }
-        let inspector =
-            column![self.inspector(), self.effects()].spacing(theme::CARD_GAP).padding(Padding { bottom: 4.0, right: 10.0, ..Padding::ZERO });
+        let mut inspector = Column::new().spacing(theme::CARD_GAP).padding(Padding { bottom: 4.0, right: 10.0, ..Padding::ZERO });
+        // A "midi out" track's device and its parameters, first (see `device`).
+        if let Some(d) = self.inspected_track().and_then(|t| self.device_section(t)) {
+            inspector = inspector.push(d);
+        }
+        let inspector = inspector.push(self.inspector()).push(self.effects());
         let mut body =
             column![self.mixer(), container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)), self.inspector_head(),]
                 .spacing(theme::CARD_GAP);
@@ -418,6 +422,12 @@ impl Tangents {
     }
 
     // ---- inspector ------------------------------------------------------------------------
+
+    /// The inspected channel's track when it is an instrument or drum track.
+    fn inspected_track(&self) -> Option<soundcraft_engine::model::TrackId> {
+        let ch = self.tab();
+        matches!(ch, Channel::Inst(_) | Channel::Roll(_) | Channel::Drums | Channel::DrumTrack(_)).then(|| self.studio.channel_track(ch)).flatten()
+    }
 
     /// An instrument or drum track's sound: its own instrument ("internal") and a MIDI device
     /// ("midi out": its port and channel), each on or off.

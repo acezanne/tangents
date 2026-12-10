@@ -22,6 +22,10 @@ done
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 iconutil -c icns "$set" -o "$app/Contents/Resources/tangents.icns"
 cp "$bin" "$app/Contents/MacOS/tangents"
+# The MIDI Guide device data (CC BY-SA 4.0): its files as they are, its licence beside them.
+rm -rf "$app/Contents/Resources/devices"
+mkdir -p "$app/Contents/Resources/devices"
+cp -R "$here/assets/devices/midi-guide" "$app/Contents/Resources/devices/midi-guide"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

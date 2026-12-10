@@ -9,6 +9,7 @@ pub mod canvas;
 pub mod code;
 pub mod context_area;
 pub mod controls;
+pub mod device_bar;
 pub mod drag_value;
 pub mod drum_header;
 pub mod drums;

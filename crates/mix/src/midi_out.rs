@@ -224,6 +224,11 @@ impl<'a> OutBlock<'a> {
         Some(OutBlock { slot, ns: out_ns?, frame_ns: 1e9 / f64::from(sample_rate.max(1.0)) })
     }
 
+    /// A message of the track's own (a device parameter, see `device_out`), `offset` frames in.
+    pub(crate) fn push_msg(&self, offset: usize, msg: [u8; 3]) {
+        self.push(offset, msg);
+    }
+
     fn push(&self, offset: usize, msg: [u8; 3]) {
         let at = self.ns + offset as f64 * self.frame_ns;
         self.slot.push(if at.is_finite() && at > 0.0 { at as u64 } else { 0 }, msg);

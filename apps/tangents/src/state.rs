@@ -134,6 +134,8 @@ pub enum Popup {
     RollInput(u64),
     /// A track's MIDI out port chooser (by track id).
     MidiOutPort(u64),
+    /// A "midi out" track's device chooser (track id).
+    Device(u64),
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.

@@ -455,3 +455,28 @@ fn sends_are_offered_before_they_exist_and_connecting_makes_them_in_the_same_ste
     let _ = a.update(Message::Undo);
     assert_eq!((slot(&a), a.projects.meta.matrix.rows.len()), (0, 0), "row and send gone together");
 }
+
+#[test]
+fn a_drum_row_target_follows_its_row_when_the_kit_instrument_changes_in_the_same_step() {
+    let mut a = app();
+    let drums = a.studio.base_drums;
+    let lt = a.studio.drum_map_of(drums).note(4);
+    let curve = flat(&mut a, 0.5);
+    let id = connect(&mut a, Source::Curve { id: curve }, vec![on(drums, What::Velocity { pitch: lt })]);
+    let pitch = |a: &App| match &a.projects.meta.matrix.rows.iter().find(|r| r.id == id).unwrap().targets[0].target.what {
+        What::Velocity { pitch } => *pitch,
+        other => panic!("not a velocity target: {other:?}"),
+    };
+    let other = if a.studio.instrument(drums).as_deref() == Some(crate::model::drums::DRUM_SYNTH) {
+        crate::model::drums::DRUM_SAMPLER
+    } else {
+        crate::model::drums::DRUM_SYNTH
+    };
+    let _ = a.update(Message::SetInstrument(crate::app::Part::Drums, other.into()));
+    let now = a.studio.drum_map_of(drums).note(4);
+    assert_ne!(now, lt, "the toms moved");
+    assert_eq!(pitch(&a), now, "still lt");
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.studio.drum_map_of(drums).note(4), lt);
+    assert_eq!(pitch(&a), lt, "one step with the switch");
+}
