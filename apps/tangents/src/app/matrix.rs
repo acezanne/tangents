@@ -26,19 +26,35 @@
 //! connection goes (the engine decides this per parameter, every grid cell).
 
 use super::Tangents;
-use crate::model::matrix::{self, Matrix, Row, Slot, Source, Target, What};
+use crate::model::matrix::{self, Link, Matrix, Row, Slot, Source, Target, What};
 use soundcraft_dsp::{ParamInfo, Taper, Unit};
 use soundcraft_engine::model::{Route, Track, TrackId, TrackKind};
-use soundcraft_mix::{INSTRUMENT_SLOT, ModConnection, ModLink, ModParam, ModRange, ModTarget, Modulation};
+use soundcraft_mix::{INSTRUMENT_SLOT, ModConnection, ModDriver, ModLink, ModParam, ModRange, ModTarget, Modulation, PerfSlot};
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 /// The matrix's state in the app (the matrix itself is in the tangents file).
 #[derive(Default)]
 pub struct MatrixState {
     /// What the last table was built from, to skip rebuilding an equal one.
-    built: Option<(i64, Vec<ModConnection>)>,
+    built: Option<(i64, Vec<ModConnection>, Vec<ModDriver>, Vec<(u64, u8)>)>,
     /// The table last handed over.
     pub table: Option<Arc<Modulation>>,
+    /// The performance controls' axes as driven slots (see `soundcraft_mix::PerfSlot`), kept
+    /// for good: the panel holds them and reads them back.
+    pub slots: HashMap<(u64, u8), PerfSlot>,
+    /// The hand on targets (a take being recorded, or a modulated control held): each a live
+    /// value that drives its target instead of the rows on it (see `movement`).
+    pub hand: Vec<(Target, Arc<AtomicU32>)>,
+}
+
+/// The engine's side of the matrix: connections, drivers of performance controls, and the
+/// slots they drive (by control and axis).
+pub struct Built {
+    pub conns: Vec<ModConnection>,
+    pub drivers: Vec<ModDriver>,
+    pub slots: Vec<(u64, u8)>,
 }
 
 /// What kind of thing a target is (the picker's type filter).
@@ -50,6 +66,8 @@ pub enum Kind {
     Effect,
     Plugin,
     Variance,
+    /// A performance control (its value: the rows it feeds follow).
+    Perf,
 }
 
 impl Kind {
@@ -61,6 +79,7 @@ impl Kind {
             Kind::Effect => "effect",
             Kind::Plugin => "plugin",
             Kind::Variance => "variance",
+            Kind::Perf => "performance",
         }
     }
 }
@@ -104,7 +123,7 @@ pub fn plugin_params(id: &str) -> Vec<&'static ParamInfo> {
     super::lane::LaneParams::for_instrument(Some(id)).all()
 }
 
-fn find_param(id: &str, param: &str) -> Option<&'static ParamInfo> {
+pub(super) fn find_param(id: &str, param: &str) -> Option<&'static ParamInfo> {
     plugin_params(id).into_iter().find(|p| p.id == param)
 }
 
@@ -128,6 +147,19 @@ impl Tangents {
         for ch in self.every_channel() {
             let Some(t) = self.studio.channel_track(ch).and_then(|id| s.track(id)) else { continue };
             self.offers_of(t, sends_from(ch), &mut out);
+        }
+        // The performance panel's controls, last.
+        for c in &self.projects.meta.matrix.perf {
+            let axes: &[(u8, &str)] = if c.kind == matrix::PerfKind::Pad { &[(0, "across"), (1, "up")] } else { &[(0, "value")] };
+            for &(axis, word) in axes {
+                out.push(Offer {
+                    track: "performance".into(),
+                    thing: c.name.clone(),
+                    param: word.into(),
+                    kind: Kind::Perf,
+                    target: Target { track: 0, what: What::Perf { id: c.id, axis } },
+                });
+            }
         }
         out
     }
@@ -250,6 +282,9 @@ impl Tangents {
 
     /// The engine's target for `target`, or why it is missing.
     pub fn resolve_target(&self, target: &Target) -> Result<ModTarget, Missing> {
+        if let What::Perf { .. } = target.what {
+            return Err(PERF_TARGET);
+        }
         let s = self.studio.engine.session();
         let t = s.track(TrackId(target.track)).ok_or("track gone")?;
         let (param, range) = match &target.what {
@@ -285,6 +320,7 @@ impl Tangents {
                 }
                 (ModParam::Variance((*which).min(1)), ModRange::Linear { min: 0.0, max: 1.0 })
             }
+            What::Perf { .. } => return Err(PERF_TARGET),
         };
         Ok(ModTarget { track: t.id, param, range })
     }
@@ -292,6 +328,9 @@ impl Tangents {
     /// Why `target` does not play (None: it does, or it is a send not made yet: connecting
     /// makes it).
     pub fn target_status(&self, target: &Target) -> Option<Missing> {
+        if let What::Perf { id, .. } = target.what {
+            return self.projects.meta.matrix.perf_control(id).is_none().then_some("control gone");
+        }
         self.resolve_target(target).err().filter(|e| *e != NO_SEND_YET)
     }
 
@@ -308,6 +347,7 @@ impl Tangents {
             What::Param { param, .. } => param.clone(),
             What::Velocity { pitch } => format!("velocity {pitch}"),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.to_string(),
+            What::Perf { axis, .. } => return format!("performance · gone · {}", if *axis == 0 { "across" } else { "up" }),
         };
         format!("track {} · {what}", target.track)
     }
@@ -417,36 +457,98 @@ impl Tangents {
             What::Send { n } => format!("send {}", n + 1),
             What::Velocity { pitch } => format!("velocity {pitch}"),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.into(),
+            What::Perf { id, axis } => {
+                let c = self.projects.meta.matrix.perf_control(*id);
+                let name = c.map_or("control", |c| c.name.as_str());
+                let pad = c.is_some_and(|c| c.kind == matrix::PerfKind::Pad);
+                if pad { format!("{name} {}", if *axis == 0 { "across" } else { "up" }) } else { name.to_string() }
+            }
         }
     }
 
-    /// The engine's connections for the matrix (enabled rows with their source and at least one
-    /// target there).
-    pub fn matrix_connections(&self) -> Vec<ModConnection> {
+    /// The engine's side of the matrix (see [`Built`]): enabled rows with their source there
+    /// and a target there become connections; their links to performance controls become
+    /// drivers of those controls' slots (a controller's row drives no control: it would chase
+    /// itself); a controller row on a driven performance control reads the driven value. The
+    /// hand on a target ([`MatrixState::hand`]) takes it from the rows.
+    pub fn matrix_built(&self) -> Built {
         let m = &self.projects.meta.matrix;
-        m.rows
+        let held = |t: &Target| self.matrix.hand.iter().any(|(h, _)| h == t);
+        let mut slots: Vec<(u64, u8)> = Vec::new();
+        let mut drivers = Vec::new();
+        for r in m.rows.iter().filter(|r| r.enabled && r.source.control().is_none()) {
+            let perf: Vec<&Link> =
+                r.targets.iter().filter(|l| matches!(l.target.what, What::Perf { .. }) && self.target_status(&l.target).is_none()).collect();
+            if perf.is_empty() {
+                continue;
+            }
+            let Some(sig) = self.row_signal(r) else { continue };
+            let sig: Arc<[f32]> = sig.into();
+            let st = r.standard();
+            for l in perf {
+                let What::Perf { id, axis } = l.target.what else { continue };
+                let slot = slots.iter().position(|k| *k == (id, axis)).unwrap_or_else(|| {
+                    slots.push((id, axis));
+                    slots.len() - 1
+                });
+                let Ok(slot) = u8::try_from(slot) else { continue };
+                drivers.push(ModDriver {
+                    signal: Arc::clone(&sig),
+                    ratio: matrix::speed_ratio(st.speed),
+                    depth: st.depth,
+                    gain: st.gain,
+                    slot,
+                    min: l.min,
+                    max: l.max,
+                });
+            }
+        }
+        let mut conns: Vec<ModConnection> = m
+            .rows
             .iter()
             .filter(|r| r.enabled)
             .filter_map(|r| {
                 let targets: Vec<ModLink> = r
                     .targets
                     .iter()
+                    .filter(|l| !held(&l.target))
                     .filter_map(|l| self.resolve_target(&l.target).ok().map(|target| ModLink { target, min: l.min, max: l.max }))
                     .collect();
                 if targets.is_empty() {
                     return None;
                 }
                 let st = r.standard();
-                if let Source::Control { .. } = r.source {
+                if let Source::Control { control } = &r.source {
                     // Live: its cell (see `controllers`); no speed.
                     self.source_status(&r.source).is_none().then_some(())?;
                     let live = Some(Arc::clone(self.ctl.cells.get(&r.id)?));
-                    return Some(ModConnection { signal: Arc::from(Vec::new()), ratio: 1.0, depth: st.depth, gain: st.gain, targets, live });
+                    let driven = match control {
+                        crate::controls::Control::Panel { id, axis } => {
+                            slots.iter().position(|k| *k == (*id, *axis)).and_then(|i| u8::try_from(i).ok())
+                        }
+                        _ => None,
+                    };
+                    return Some(ModConnection { signal: Arc::from(Vec::new()), ratio: 1.0, depth: st.depth, gain: st.gain, targets, live, driven });
                 }
                 let (ratio, depth, gain) = (matrix::speed_ratio(st.speed), st.depth, st.gain);
-                Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets, live: None })
+                Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets, live: None, driven: None })
             })
-            .collect()
+            .collect();
+        // The hand last (a parameter's first connection sets it; it has the target alone).
+        for (t, cell) in &self.matrix.hand {
+            if let Ok(target) = self.resolve_target(t) {
+                conns.push(ModConnection {
+                    signal: Arc::from(Vec::new()),
+                    ratio: 1.0,
+                    depth: 1.0,
+                    gain: 1.0,
+                    targets: vec![ModLink::full(target)],
+                    live: Some(Arc::clone(cell)),
+                    driven: None,
+                });
+            }
+        }
+        Built { conns, drivers, slots }
     }
 
     /// Builds the matrix's table and hands it to the player and the engine, when it changed.
@@ -456,13 +558,18 @@ impl Tangents {
         // Controller rows: their cells, and the controls thread told what to serve.
         self.serve_controls();
         let len = self.studio.total_ticks();
-        let conns = self.matrix_connections();
-        let same = self.matrix.built.as_ref().is_some_and(|(l, c)| *l == len && same_connections(c, &conns));
+        let Built { conns, drivers, slots } = self.matrix_built();
+        let same = self
+            .matrix
+            .built
+            .as_ref()
+            .is_some_and(|(l, c, d, s)| *l == len && same_connections(c, &conns) && same_drivers(d, &drivers) && *s == slots);
         if same {
             return;
         }
-        let table = Arc::new(Modulation::new(0, len, conns.clone()));
-        self.matrix.built = Some((len, conns));
+        let cells: Vec<PerfSlot> = slots.iter().map(|k| self.matrix.slots.entry(*k).or_default().clone()).collect();
+        let table = Arc::new(Modulation::new(0, len, conns.clone()).with_drivers(drivers.clone(), cells));
+        self.matrix.built = Some((len, conns, drivers, slots));
         self.player.set_modulation(Arc::clone(&table));
         self.studio.engine.modulation = (!table.is_empty()).then(|| Arc::clone(&table));
         self.matrix.table = Some(table);
@@ -548,6 +655,7 @@ fn same_connections(a: &[ModConnection], b: &[ModConnection]) -> bool {
                 && x.gain == y.gain
                 && x.targets == y.targets
                 && (Arc::ptr_eq(&x.signal, &y.signal) || x.signal == y.signal)
+                && x.driven == y.driven
                 && match (&x.live, &y.live) {
                     (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                     (None, None) => true,
@@ -555,6 +663,17 @@ fn same_connections(a: &[ModConnection], b: &[ModConnection]) -> bool {
                 }
         })
 }
+
+fn same_drivers(a: &[ModDriver], b: &[ModDriver]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            (x.ratio, x.depth, x.gain, x.slot, x.min, x.max) == (y.ratio, y.depth, y.gain, y.slot, y.min, y.max)
+                && (Arc::ptr_eq(&x.signal, &y.signal) || x.signal == y.signal)
+        })
+}
+
+/// A performance control as a target: not one the engine sets (it drives the control's slot).
+const PERF_TARGET: Missing = "a performance control";
 
 /// A send a track has not made yet (connecting makes it; not a missing target).
 const NO_SEND_YET: Missing = "send not made yet";

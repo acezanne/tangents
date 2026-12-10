@@ -297,7 +297,7 @@ pub struct MatrixUi {
     /// A pad held: its row and the puck (unsnapped).
     pad: Option<(u64, (f32, f32))>,
     /// A live edit not yet kept as an undo step: what it is.
-    live: Option<&'static str>,
+    pub(super) live: Option<&'static str>,
     pub previews: HashMap<u64, Preview>,
     /// A row lit (the arrangement's context menu opened the window on it).
     pub flash: Option<u64>,
@@ -832,6 +832,8 @@ impl Tangents {
             });
         };
         match input {
+            // Taken before it gets here (see `movement`).
+            XyInput::Context(_) => {}
             XyInput::Begin(at) => {
                 let at = at.unwrap_or_else(|| st.puck());
                 self.mx.pad = Some((id, at));
@@ -957,7 +959,7 @@ impl Tangents {
         Some(Shape { wave: None, env: None, inst: 0, anchors })
     }
 
-    fn curve_input(&mut self, cid: u64, input: CurveInput) {
+    pub(super) fn curve_input(&mut self, cid: u64, input: CurveInput) {
         let Some(strokes) = self.projects.meta.matrix.curve(cid).map(|c| c.strokes.clone()) else { return };
         match input {
             CurveInput::Press { at, size, double, .. } => {

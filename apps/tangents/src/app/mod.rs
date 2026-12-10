@@ -39,6 +39,7 @@ pub mod matrix_window;
 mod midi;
 pub mod midi_drop;
 pub mod mixer;
+pub mod movement;
 mod os_color;
 mod panel;
 pub mod pattern;
@@ -288,6 +289,8 @@ pub enum Message {
     Perf(perf::PerfMsg),
     /// The projects as tiles: the dropdown and the welcome screen.
     Gallery(gallery::GalleryMsg),
+    /// A control's automation menu, its recording helper and curve editor.
+    Move(movement::MoveMsg),
     /// The dialog of a dropped MIDI file (see `midi_drop`).
     MidiFile(midi_drop::MidiDropMsg),
     /// The phone link (see `phone`).
@@ -410,6 +413,7 @@ pub struct Tangents {
     /// The performance panel's pointer state (see `perf`).
     pub(crate) perf: perf::PerfUi,
     pub(crate) gallery: gallery::Gallery,
+    pub(crate) movement: movement::MoveUi,
     /// The windows, and the matrix window's own state (see `matrix_window`).
     pub(crate) mx: matrix_window::MatrixUi,
     /// Drum variance: the player's table and what feeds it (see `variance`).
@@ -546,6 +550,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         }
         // The projects' filter typed (in the app, the field has the keys when it opens).
         f if f.starts_with("filter:") => Message::Gallery(gallery::GalleryMsg::Filter(f["filter:".len()..].into())),
+        m if m.starts_with("move-") => return app.look_movement(m),
         "welcome-back" => {
             app.show_welcome(true);
             return true;
@@ -768,6 +773,7 @@ impl Tangents {
             ctl,
             perf: perf::PerfUi::default(),
             gallery: gallery::Gallery::default(),
+            movement: movement::MoveUi::default(),
             mx: matrix_window::MatrixUi::new(matrix_place),
             variance,
             editors_h: std::cell::Cell::new(0.0),
@@ -806,7 +812,11 @@ impl Tangents {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         self.on_main_thread &= std::thread::current().name() == Some("main");
+        let control = movement::is_control(&message).then(|| message.clone());
         let task = self.dispatch(message);
+        if let Some(m) = control {
+            self.movement_after(&m);
+        }
         self.sync();
         self.route_live_input();
         self.roll_live_tick();
@@ -817,6 +827,10 @@ impl Tangents {
     }
 
     fn dispatch(&mut self, message: Message) -> Task<Message> {
+        // A control's right click (its automation menu), and the hand on a modulated control.
+        if let Some(task) = self.movement_takes(&message) {
+            return task;
+        }
         // Pick mode takes a control's press (and what follows it).
         if let Some(task) = self.pick_takes(&message) {
             return task;
@@ -930,6 +944,7 @@ impl Tangents {
             Message::Controls(m) => self.controls_msg(m),
             Message::Perf(m) => self.perf_msg(m),
             Message::Gallery(m) => return self.gallery_msg(m),
+            Message::Move(m) => return self.move_msg(m),
             Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
             Message::ToStart => self.jump_to_start(),
             Message::ToggleSpectrum => self.toggle_spectrum(),
@@ -1221,6 +1236,7 @@ impl Tangents {
     fn tick(&mut self, now: Instant) -> Task<Message> {
         self.last_tick = Some(now);
         self.gallery_poll();
+        self.move_tick();
         self.poll_editor();
         if self.studio.stretching() {
             self.stretch_tick();

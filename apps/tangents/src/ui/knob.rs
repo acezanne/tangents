@@ -24,6 +24,16 @@ pub enum KnobInput {
     },
     /// The label was clicked: show the parameter in the automation lane.
     Lane,
+    /// A right click (it does not move the control): its automation menu.
+    Context(Spot),
+}
+
+/// Where a right click was (window) and the control's bounds (window), for a menu at the
+/// pointer and a panel beside the control.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub at: iced::Point,
+    pub bounds: iced::Rectangle,
 }
 
 /// An input for the synth parameter `id`.

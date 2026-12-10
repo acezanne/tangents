@@ -347,6 +347,10 @@ impl Tangents {
 
     /// Which of `t`'s variance controls have a lane: (predictability, intensity).
     fn variance_lanes(&self, t: TrackId) -> (bool, bool) {
+        // During a take the pad sets the values (the take records them), lanes or not.
+        if self.movement.taking() {
+            return (false, false);
+        }
         let auto = self.studio.automated(t);
         (auto.iter().any(|a| a == PREDICT_LANE), auto.iter().any(|a| a == INTENSITY_LANE))
     }
@@ -375,6 +379,8 @@ impl Tangents {
         let v = self.variance_of(t).unwrap_or(VarianceSetting { seed: new_seed(), ..VarianceSetting::default() });
         let (px, py) = self.variance_lanes(t);
         match input {
+            // Taken before it gets here (see `movement`).
+            XyInput::Context(_) => {}
             XyInput::Begin(at) => {
                 let at = at.unwrap_or_else(|| self.variance_at(t));
                 let writing = (px || py).then(|| (self.studio.gesture("variance-write"), None));

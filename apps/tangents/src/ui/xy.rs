@@ -31,6 +31,8 @@ pub enum XyInput {
     Drag { dx: f32, dy: f32, fine: bool },
     End,
     Reset,
+    /// A right click (it does not move the puck): the pad's automation menu.
+    Context(crate::ui::knob::Spot),
 }
 
 pub struct Xy {
@@ -90,6 +92,11 @@ impl canvas::Program<XyInput> for Xy {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.shift = m.shift();
                 None
+            }
+            // A right click: its menu (automation), where it is.
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if cursor.is_over(bounds) => {
+                let at = cursor.position()?;
+                publish(XyInput::Context(crate::ui::knob::Spot { at, bounds }))
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = cursor.position_in(bounds)?;

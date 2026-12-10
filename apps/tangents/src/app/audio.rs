@@ -231,6 +231,8 @@ impl Tangents {
             TimeFader::Grain => (None, Some(n.map(audio::grain_at))),
         };
         match input {
+            // Taken before it gets here (see `movement`).
+            KnobInput::Context(_) => {}
             KnobInput::Begin => {
                 self.end_stretching();
                 let key = self.studio.gesture("stretch");

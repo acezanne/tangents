@@ -37,7 +37,15 @@ fn table(s: &Session, signal: Arc<[f32]>, ratio: f64, targets: Vec<ModTarget>) -
     Arc::new(Modulation::new(
         0,
         len_ticks(s),
-        vec![ModConnection { signal, ratio, depth: 1.0, gain: 1.0, targets: targets.into_iter().map(ModLink::full).collect(), live: None }],
+        vec![ModConnection {
+            signal,
+            ratio,
+            depth: 1.0,
+            gain: 1.0,
+            targets: targets.into_iter().map(ModLink::full).collect(),
+            live: None,
+            driven: None,
+        }],
     ))
 }
 

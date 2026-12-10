@@ -195,6 +195,8 @@ impl Tangents {
     fn gain_input(&mut self, t: TrackId, input: KnobInput) {
         let now = gain_travel(self.rec_of(t).gain_db);
         let n = match input {
+            // Taken before it gets here (see `movement`).
+            KnobInput::Context(_) => return,
             KnobInput::Begin => {
                 self.rec.gain_drag = Some(now);
                 return;

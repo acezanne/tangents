@@ -35,6 +35,16 @@
 //! speed does not apply to it; the depth, gain and targets do. An offline render plays a table
 //! frozen at the values the live sources hold when it starts ([`Modulation::frozen`]).
 //!
+//! **Driven live values** (the performance panel's controls as targets). A table may hold
+//! [`ModDriver`]s: connections whose output goes to a *slot* (one axis of a performance
+//! control) instead of a parameter. They are evaluated first, at each grid cell (several on
+//! one slot combine as targets do); a live connection marked [`ModConnection::driven`] by that
+//! slot then reads the slot's value instead of its live cell, unless the slot is *held* (the
+//! hand on the control: the hand wins). So the order is fixed: curves → performance values →
+//! the rows they feed. Each slot's value is also echoed to a cell the host reads to show the
+//! control moving ([`PerfSlot::shown`]). Everything here is atomics and fixed arrays: no lock,
+//! no allocation. An offline render keeps the drivers (a frozen table plays the automation).
+//!
 //! **Precedence.** A modulated parameter follows the matrix: its stored value (the knob) and an
 //! automation lane on it are ignored while it is connected, and come back when the last
 //! connection goes.
@@ -94,6 +104,25 @@ pub enum ModRange {
 }
 
 impl ModRange {
+    /// Where value `v` (in units) sits in the travel, 0…1: the inverse of [`ModRange::value`]
+    /// (a fader's off is 0).
+    pub fn travel(&self, v: f32) -> f32 {
+        if !v.is_finite() {
+            return if v > 0.0 { 1.0 } else { 0.0 };
+        }
+        let n = match *self {
+            ModRange::Linear { min, max } | ModRange::Steps { min, max } => {
+                if (max - min).abs() < f32::EPSILON { 0.0 } else { (v - min) / (max - min) }
+            }
+            ModRange::Log { min, max } if min > 0.0 && max > 0.0 && v > 0.0 => (v / min).ln() / (max / min).ln(),
+            ModRange::Log { min, max } => (v - min) / (max - min),
+            ModRange::Fader { low, high } => {
+                if v < low { 0.0 } else { (v - low) / (high - low) }
+            }
+        };
+        if n.is_finite() { n.clamp(0.0, 1.0) } else { 0.0 }
+    }
+
     pub fn value(&self, n: f32) -> f32 {
         let n = if n.is_nan() { 0.0 } else { n.clamp(0.0, 1.0) };
         match *self {
@@ -133,6 +162,51 @@ pub struct ModConnection {
     pub targets: Vec<ModLink>,
     /// A live value (0..1 as `f32` bits) read instead of the signal (see the module notes).
     pub live: Option<Arc<AtomicU32>>,
+    /// A live connection fed by a driven slot: that slot's value while it has one and is not
+    /// held (see the module notes).
+    pub driven: Option<u8>,
+}
+
+/// Performance slots (axes of performance controls) a table can drive.
+pub const MAX_SLOTS: usize = 32;
+
+/// A connection that drives a slot (see the module notes): a signal through the speed, depth
+/// and gain, into the window `min … max` of the slot's 0…1.
+#[derive(Clone, Debug)]
+pub struct ModDriver {
+    pub signal: Arc<[f32]>,
+    pub ratio: f64,
+    pub depth: f32,
+    pub gain: f32,
+    pub slot: u8,
+    pub min: f32,
+    pub max: f32,
+}
+
+/// One slot's cells, shared with the host: the hand on it, and its value as driven (NaN: not
+/// driven now).
+#[derive(Clone, Debug)]
+pub struct PerfSlot {
+    pub held: Arc<std::sync::atomic::AtomicBool>,
+    pub shown: Arc<AtomicU32>,
+}
+
+impl Default for PerfSlot {
+    fn default() -> PerfSlot {
+        PerfSlot { held: Arc::new(std::sync::atomic::AtomicBool::new(false)), shown: Arc::new(AtomicU32::new(f32::NAN.to_bits())) }
+    }
+}
+
+impl PerfSlot {
+    /// The value the table drives the slot to now, if it does.
+    pub fn shown(&self) -> Option<f32> {
+        let v = f32::from_bits(self.shown.load(Ordering::Relaxed));
+        v.is_finite().then_some(v)
+    }
+
+    pub fn hold(&self, on: bool) {
+        self.held.store(on, Ordering::Relaxed);
+    }
 }
 
 /// A live value's cell, at `v`.
@@ -164,6 +238,7 @@ impl ModLink {
 struct Conn {
     signal: Arc<[f32]>,
     live: Option<Arc<AtomicU32>>,
+    driven: Option<u8>,
     ratio: f64,
     depth: f32,
     gain: f32,
@@ -183,6 +258,9 @@ pub struct Modulation {
     conns: Vec<Conn>,
     /// Every target once, sorted by (track, param).
     targets: Vec<ModTarget>,
+    drivers: Vec<ModDriver>,
+    /// By slot number (at most [`MAX_SLOTS`]).
+    slots: Vec<PerfSlot>,
 }
 
 impl std::fmt::Debug for Modulation {
@@ -234,12 +312,51 @@ impl Modulation {
                 targets: c.targets.iter().take(MAX_TARGETS).filter_map(|l| Some((index(&l.target)?, unit(l.min, 0.0), unit(l.max, 1.0)))).collect(),
                 signal: c.signal,
                 live: c.live,
+                driven: c.driven,
                 ratio: if c.ratio.is_finite() && c.ratio > 0.0 { c.ratio } else { 1.0 },
                 depth: if c.depth.is_finite() { c.depth.clamp(-1.0, 1.0) } else { 1.0 },
                 gain: if c.gain.is_finite() { c.gain.clamp(0.0, 64.0) } else { 1.0 },
             })
             .collect();
-        Modulation { start, len: len.max(1), conns, targets }
+        Modulation { start, len: len.max(1), conns, targets, drivers: Vec::new(), slots: Vec::new() }
+    }
+
+    /// This table with `drivers` on `slots` (see the module notes; slots past [`MAX_SLOTS`]
+    /// and drivers on them are left out).
+    pub fn with_drivers(mut self, drivers: Vec<ModDriver>, mut slots: Vec<PerfSlot>) -> Modulation {
+        slots.truncate(MAX_SLOTS);
+        let n = slots.len();
+        self.drivers = drivers
+            .into_iter()
+            .filter(|d| usize::from(d.slot) < n && !d.signal.is_empty())
+            .map(|d| ModDriver {
+                ratio: if d.ratio.is_finite() && d.ratio > 0.0 { d.ratio } else { 1.0 },
+                depth: if d.depth.is_finite() { d.depth.clamp(-1.0, 1.0) } else { 1.0 },
+                gain: if d.gain.is_finite() { d.gain.clamp(0.0, 64.0) } else { 1.0 },
+                min: unit(d.min, 0.0),
+                max: unit(d.max, 1.0),
+                ..d
+            })
+            .collect();
+        self.slots = slots;
+        self
+    }
+
+    /// The slots' values at `passes` (NaN: not driven, or held), each echoed to its cell.
+    fn driven(&self, passes: f64) -> [f32; MAX_SLOTS] {
+        let mut v = [f32::NAN; MAX_SLOTS];
+        for d in &self.drivers {
+            let o = shape(sample_signal(&d.signal, passes * d.ratio), d.depth, d.gain);
+            let x = d.min + o * (d.max - d.min);
+            let s = &mut v[usize::from(d.slot)];
+            *s = if s.is_nan() { x } else { *s + x - (d.min + d.max) / 2.0 };
+        }
+        for (i, slot) in self.slots.iter().enumerate() {
+            let x = if v[i].is_nan() { f32::NAN } else { v[i].clamp(0.0, 1.0) };
+            slot.shown.store(x.to_bits(), Ordering::Relaxed);
+            v[i] = if slot.held.load(Ordering::Relaxed) { f32::NAN } else { x };
+        }
+        v
     }
 
     pub fn is_empty(&self) -> bool {
@@ -265,7 +382,9 @@ impl Modulation {
                 None => Conn { signal: Arc::clone(&c.signal), live: None, targets: c.targets.clone(), ..*c },
             })
             .collect();
-        Modulation { start: self.start, len: self.len, conns, targets: self.targets.clone() }
+        // The drivers stay (the automation renders); nothing is held, and nothing echoes.
+        let slots = self.slots.iter().map(|_| PerfSlot::default()).collect();
+        Modulation { start: self.start, len: self.len, conns, targets: self.targets.clone(), drivers: self.drivers.clone(), slots }
     }
 
     /// Arrangement passes (as a real number) from the arrangement's start to timeline `pos`, with
@@ -282,10 +401,19 @@ impl Modulation {
 
     /// Connection `i`'s output (0..1) after `passes` arrangement passes.
     pub fn output(&self, i: usize, passes: f64) -> Option<f32> {
+        let slots = self.driven(passes);
+        self.output_with(i, passes, &slots)
+    }
+
+    fn output_with(&self, i: usize, passes: f64, slots: &[f32; MAX_SLOTS]) -> Option<f32> {
         let c = self.conns.get(i)?;
-        let v = match &c.live {
-            Some(cell) => live_value(cell),
-            None => sample_signal(&c.signal, passes * c.ratio),
+        let fed = c.driven.map(|s| slots[usize::from(s).min(MAX_SLOTS - 1)]).filter(|v| !v.is_nan());
+        let v = match (&c.live, fed) {
+            (Some(_), Some(v)) => v,
+            // Frozen: the signal holds the live value, and a driven slot still feeds it.
+            (None, Some(v)) if c.driven.is_some() => v,
+            (Some(cell), None) => live_value(cell),
+            (None, _) => sample_signal(&c.signal, passes * c.ratio),
         };
         Some(shape(v, c.depth, c.gain))
     }
@@ -296,8 +424,9 @@ impl Modulation {
         out.clear();
         // NaN: no connection has set the target yet.
         out.resize(self.targets.len(), f32::NAN);
+        let slots = self.driven(passes);
         for (i, c) in self.conns.iter().enumerate() {
-            let Some(o) = self.output(i, passes) else { continue };
+            let Some(o) = self.output_with(i, passes, &slots) else { continue };
             for &(t, lo, hi) in &c.targets {
                 if let Some(v) = out.get_mut(t) {
                     let x = lo + o * (hi - lo);
@@ -402,7 +531,15 @@ mod tests {
     use super::*;
 
     fn conn(signal: &[f32], ratio: f64, depth: f32, targets: &[ModTarget]) -> ModConnection {
-        ModConnection { signal: signal.into(), ratio, depth, gain: 1.0, targets: targets.iter().cloned().map(ModLink::full).collect(), live: None }
+        ModConnection {
+            signal: signal.into(),
+            ratio,
+            depth,
+            gain: 1.0,
+            targets: targets.iter().cloned().map(ModLink::full).collect(),
+            live: None,
+            driven: None,
+        }
     }
 
     #[test]
@@ -414,8 +551,15 @@ mod tests {
         assert_eq!(shape(0.9, 1.0, 0.0), 0.5, "no gain: the middle");
         let a = target(1, ModParam::Volume);
         let link = |min, max| ModLink { target: a.clone(), min, max };
-        let one =
-            |sig: f32, gain: f32, l: ModLink| ModConnection { signal: Arc::from([sig].as_slice()), ratio: 1.0, depth: 1.0, gain, targets: vec![l], live: None };
+        let one = |sig: f32, gain: f32, l: ModLink| ModConnection {
+            signal: Arc::from([sig].as_slice()),
+            ratio: 1.0,
+            depth: 1.0,
+            gain,
+            targets: vec![l],
+            live: None,
+            driven: None,
+        };
         let mut out = Vec::new();
         // A window: 0.25 … 0.75 of the travel.
         Modulation::new(0, 960, vec![one(0.5, 1.0, link(0.25, 0.75))]).evaluate(0.0, &mut out);
@@ -440,6 +584,7 @@ mod tests {
             gain: 1.0,
             targets: vec![ModLink::full(target(2, ModParam::Pan))],
             live: None,
+            driven: None,
         };
         assert!(Modulation::new(0, 960, vec![none.clone()]).targets().is_empty());
         // A live value: read as it is now, whatever the time; frozen for an offline render.
@@ -557,5 +702,51 @@ mod tests {
         assert_eq!(names, ["cutoff"]);
         assert_eq!(mods.track(TrackId(2)).velocity(42, 100), 75);
         assert_eq!(mods.track(TrackId(2)).velocity(43, 100), 100);
+    }
+
+    #[test]
+    fn a_driven_slot_feeds_its_live_rows_unless_held_and_renders_frozen() {
+        let a = target(1, ModParam::Pan);
+        // A curve rising over the pass drives slot 0 in the window 0 … 0.5.
+        let driver = ModDriver { signal: Arc::from([0.0f32, 1.0].as_slice()), ratio: 1.0, depth: 1.0, gain: 1.0, slot: 0, min: 0.0, max: 0.5 };
+        let cell = live_cell(0.9);
+        let row = ModConnection {
+            signal: Arc::from(Vec::<f32>::new()),
+            ratio: 1.0,
+            depth: 1.0,
+            gain: 1.0,
+            targets: vec![ModLink::full(a)],
+            live: Some(Arc::clone(&cell)),
+            driven: Some(0),
+        };
+        let slot = PerfSlot::default();
+        let table = Modulation::new(0, 960, vec![row]).with_drivers(vec![driver], vec![slot.clone()]);
+        let mut out = Vec::new();
+        table.evaluate(0.25, &mut out);
+        // A quarter in: the signal at 0.5, into the window: 0.25 of the slot, so of the target.
+        assert!((out[0] - 0.25).abs() < 1e-5, "{out:?}");
+        assert!((slot.shown().unwrap() - 0.25).abs() < 1e-5, "echoed for the panel");
+        // The hand on the control: its live value wins.
+        slot.hold(true);
+        table.evaluate(0.25, &mut out);
+        assert!((out[0] - 0.9).abs() < 1e-5, "{out:?}");
+        // Frozen (an export): the automation still plays, nothing held.
+        let frozen = table.frozen();
+        frozen.evaluate(0.25, &mut out);
+        assert!((out[0] - 0.25).abs() < 1e-5, "{out:?}");
+    }
+
+    #[test]
+    fn travel_is_the_inverse_of_value() {
+        for r in [
+            ModRange::Linear { min: -1.0, max: 1.0 },
+            ModRange::Log { min: 20.0, max: 20_000.0 },
+            ModRange::Fader { low: -60.0, high: 6.0 },
+        ] {
+            for n in [0.1f32, 0.5, 0.9] {
+                assert!((r.travel(r.value(n)) - n).abs() < 1e-4, "{r:?} {n}");
+            }
+        }
+        assert_eq!(ModRange::Fader { low: -60.0, high: 6.0 }.travel(-200.0), 0.0);
     }
 }

@@ -72,6 +72,11 @@ impl canvas::Program<KnobInput> for Pan {
                 state.shift = m.shift();
                 None
             }
+            // A right click: its menu (automation), where it is.
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if cursor.is_over(bounds) => {
+                let at = cursor.position()?;
+                publish(KnobInput::Context(crate::ui::knob::Spot { at, bounds }))
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if cursor.is_over(bounds) => {
                 let now = Instant::now();
                 if state.last_press.is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK) {

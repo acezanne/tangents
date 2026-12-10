@@ -154,7 +154,15 @@ impl Tangents {
             }
             PerfMsg::Release => self.perf.grab = None,
             PerfMsg::Surface(id, input) => {
+                // The hand on the control wins over curves driving it while it is held.
+                let pad = self.projects.meta.matrix.perf_control(id).is_some_and(|c| c.kind == PerfKind::Pad);
+                let hold = matches!(input, SurfaceInput::Set(_)) || self.movement.taking();
+                for axis in if pad { 0..2u8 } else { 0..1 } {
+                    self.matrix.slots.entry((id, axis)).or_default().hold(hold);
+                }
                 let v = match input {
+                    // Taken before it gets here (see `movement`).
+                    SurfaceInput::Context(_) => return,
                     SurfaceInput::Set(v) => v,
                     SurfaceInput::Reset => [0.5, 0.5],
                     SurfaceInput::End => return,
@@ -256,10 +264,21 @@ impl Tangents {
         container(col.push(body).push(foot)).width(w).height(h).style(theme::popover).into()
     }
 
+    /// Where control `id` is now: as a curve drives it (each axis not held), else as set.
+    pub(super) fn perf_now(&self, id: u64) -> [f32; 2] {
+        let mut v = self.projects.meta.perf.value(id);
+        for (axis, x) in v.iter_mut().enumerate() {
+            if let Some(s) = self.matrix.slots.get(&(id, axis as u8)).filter(|_| self.player.is_playing()).and_then(|s| s.shown()) {
+                *x = s;
+            }
+        }
+        v
+    }
+
     fn perf_cell(&self, c: &PerfControl, side: f32) -> Element<'_, Message> {
         let id = c.id;
         let pad = c.kind == PerfKind::Pad;
-        let v = self.projects.meta.perf.value(id);
+        let v = self.perf_now(id);
         let w = if pad { side } else { SLIDER_W.max(side * 0.3) };
         let name = text_input("name", &c.name)
             .on_input(move |s| Message::Perf(PerfMsg::Name(id, s)))

@@ -84,12 +84,12 @@ pub enum CtxMsg {
     Reset(usize),
 }
 
-fn wrap(m: Message) -> Message {
+pub(super) fn wrap(m: Message) -> Message {
     Message::Ctx(CtxMsg::Do(Box::new(m)))
 }
 
 /// A name cut to `max` characters (an ellipsis in the middle keeps both ends readable).
-fn short(s: &str, max: usize) -> String {
+pub(super) fn short(s: &str, max: usize) -> String {
     let n = s.chars().count();
     if n <= max {
         return s.to_string();
@@ -181,7 +181,7 @@ impl Tangents {
     }
 
     /// Opens the matrix window, row `id` lit.
-    fn show_row(&mut self, id: u64) -> Task<Message> {
+    pub(super) fn show_row(&mut self, id: u64) -> Task<Message> {
         self.mx.flash = Some(id);
         self.matrix_msg(MatrixMsg::Open)
     }
@@ -423,11 +423,11 @@ impl Tangents {
     }
 }
 
-fn chip<'a>(label: &str, on: Message) -> Element<'a, Message> {
+pub(super) fn chip<'a>(label: &str, on: Message) -> Element<'a, Message> {
     button(text(label.to_string()).size(TEXT_SM).color(theme::TEXT)).padding([3, 8]).style(theme::menu_item(false)).on_press(on).into()
 }
 
-fn entry<'a>(label: &str, on: Message) -> Element<'a, Message> {
+pub(super) fn entry<'a>(label: &str, on: Message) -> Element<'a, Message> {
     button(text(label.to_string()).size(TEXT_SM).color(theme::TEXT))
         .padding([5, 10])
         .width(Length::Fill)
@@ -436,7 +436,7 @@ fn entry<'a>(label: &str, on: Message) -> Element<'a, Message> {
         .into()
 }
 
-fn hairline<'a>() -> Element<'a, Message> {
+pub(super) fn hairline<'a>() -> Element<'a, Message> {
     container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)).into()
 }
 

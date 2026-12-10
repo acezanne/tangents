@@ -46,7 +46,7 @@ soundcraft-mix.workspace = true
 soundcraft-dsp.workspace = true
 # The tangents project file next to the engine session, and its timestamps.
 serde.workspace = true
-chrono.workspace = true
+chrono = { workspace = true, features = ["clock"] }
 serde_json.workspace = true
 # `--llm-demo`: the model-call library, and the VST3 host for a hosted instrument's parameter
 # list (the engine resolves plugin descriptions internally but does not export that lookup).

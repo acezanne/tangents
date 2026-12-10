@@ -1137,6 +1137,7 @@ fn smoke_matrix() -> Res<String> {
         gain: 1.0,
         targets: vec![soundcraft_mix::ModLink::full(target)],
         live: None,
+        driven: None,
     };
     s.engine.modulation = Some(std::sync::Arc::new(Modulation::new(0, s.total_ticks(), vec![conn])));
     let db = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).max(1e-20).log10();
@@ -1156,6 +1157,88 @@ fn smoke_matrix() -> Res<String> {
         (wrap_a - wrap_b).abs() < 3.0 && last > db(&tone) - 6.0,
     )?;
     Ok(format!("matrix: {head:.0} → {tail:.0} dB in a pass, on to {last:.0} dB in the second"))
+}
+
+/// Automation recording: a hand's movement (made up: the fader pulled down, held, pushed up
+/// with a jump) recorded, fitted and thinned into a curve, played as a row on a tone's fader,
+/// and the same curve driving a performance slider whose controller row is on the fader (the
+/// audio thread's order: curves, performance values, rows). Both bounces follow the hand.
+fn smoke_movement() -> Res<String> {
+    use crate::audio_tracks::fixtures;
+    use crate::model::{matrix, movement as mv};
+    use soundcraft_mix::{ModConnection, ModDriver, ModLink, ModParam, ModRange, ModTarget, Modulation, PerfSlot, live_cell};
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-movement");
+    let mut s = Studio::new()?;
+    s.action("bars", |s, k| s.set_bars(k, 2))?;
+    let drums = s.drums;
+    s.action("quiet", |s, k| s.set_mute(k, drums, true))?;
+    let rate = s.engine.session().sample_rate.hz();
+    let end = s.samples_at(s.total_ticks()) as usize;
+    let tone: Vec<f32> = (0..end).map(|i| 0.25 * (std::f64::consts::TAU * 220.0 * i as f64 / f64::from(rate)).sin() as f32).collect();
+    let path = dir.join("tone.wav");
+    fixtures::write_wav(&path, &tone, rate)?;
+    let t = s.action("audio", |s, k| s.import_audio(k, path.to_str().unwrap_or_default()))?;
+    // The hand: loud, down to quiet by a third, held, a jump up at 0.7.
+    let mut take = mv::Take::default();
+    let vol = matrix::Target { track: t.0, what: matrix::What::Volume };
+    for i in 0..=600 {
+        let at = f64::from(i) / 600.0;
+        let v = if at < 0.33 {
+            1.0 - at as f32 * 2.7
+        } else if at < 0.7 {
+            0.1
+        } else {
+            1.0
+        };
+        take.touch(&vol, at, v);
+    }
+    let lane = take.lane(&vol).ok_or("no lane")?;
+    let f = mv::fit(&lane.points, mv::Length::Arrangement);
+    let thin = mv::thin(&f.points, mv::DETAIL[0].0);
+    check(&format!("the take thinned ({} → {} points)", lane.points.len(), thin.len()), thin.len() < 40)?;
+    let stroke = mv::stroke(&thin).ok_or("no stroke")?;
+    let beats = s.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+    let signal: std::sync::Arc<[f32]> = matrix::curve_signal(&[stroke], matrix::points_for(beats)).into();
+    let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
+    let db = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).max(1e-20).log10();
+    let bounce = |s: &mut Studio, name: &str| -> Res<Vec<f32>> {
+        let wav = dir.join(name);
+        s.bounce(&wav)?;
+        read_wav_left(&wav)
+    };
+    let at = |x: &[f32], a: f64| db(&x[(a * end as f64) as usize..((a + 0.04) * end as f64) as usize]);
+    // A row on the fader.
+    let row = ModConnection {
+        signal: std::sync::Arc::clone(&signal),
+        ratio: 1.0,
+        depth: 1.0,
+        gain: 1.0,
+        targets: vec![ModLink::full(target.clone())],
+        live: None,
+        driven: None,
+    };
+    s.engine.modulation = Some(std::sync::Arc::new(Modulation::new(0, s.total_ticks(), vec![row])));
+    let direct = bounce(&mut s, "direct.wav")?;
+    let (loud, low, back) = (at(&direct, 0.02), at(&direct, 0.5), at(&direct, 0.85));
+    check(&format!("the fader follows the take ({loud:.1} → {low:.1} → {back:.1} dB)"), loud - low > 30.0 && back - low > 30.0)?;
+    // The same curve on a performance slider; a controller row from it on the fader (its live
+    // cell elsewhere: the driven slot wins).
+    let driver = ModDriver { signal, ratio: 1.0, depth: 1.0, gain: 1.0, slot: 0, min: 0.0, max: 1.0 };
+    let fed = ModConnection {
+        signal: std::sync::Arc::from(Vec::new()),
+        ratio: 1.0,
+        depth: 1.0,
+        gain: 1.0,
+        targets: vec![ModLink::full(target)],
+        live: Some(live_cell(0.0)),
+        driven: Some(0),
+    };
+    let table = Modulation::new(0, s.total_ticks(), vec![fed]).with_drivers(vec![driver], vec![PerfSlot::default()]);
+    s.engine.modulation = Some(std::sync::Arc::new(table));
+    let slider = bounce(&mut s, "slider.wav")?;
+    let worst = [0.02, 0.5, 0.85].iter().map(|a| (at(&slider, *a) - at(&direct, *a)).abs()).fold(0.0f32, f32::max);
+    check(&format!("through a performance slider the same (within {worst:.2} dB)"), worst < 0.5)?;
+    Ok(format!("movement: {loud:.0} → {low:.0} → {back:.0} dB, the slider the same"))
 }
 
 /// Controllers: a performance pad's across on a tone's fader, through the hub, the controls
@@ -1189,6 +1272,7 @@ fn smoke_controllers() -> Res<String> {
         gain: 1.0,
         targets: vec![soundcraft_mix::ModLink::full(target)],
         live: Some(std::sync::Arc::clone(&cell)),
+        driven: None,
     };
     s.engine.modulation = Some(std::sync::Arc::new(Modulation::new(0, s.total_ticks(), vec![conn])));
     let db = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).max(1e-20).log10();
@@ -1645,6 +1729,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_kits().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_transpose().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_matrix().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_movement().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_controllers().map(|b| format!("{a}; {b}")))
         .and_then(|a| crate::midi_report::smoke().map(|b| format!("{a}; {b}")))
         .and_then(|a| crate::remote::smoke().map(|b| format!("{a}; {b}")))

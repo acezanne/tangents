@@ -12,6 +12,7 @@ pub mod grid;
 pub mod harmony;
 pub mod matrix;
 pub mod mix;
+pub mod movement;
 pub mod notes;
 pub mod playing;
 pub mod preview;

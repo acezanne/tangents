@@ -166,9 +166,10 @@ fn facts(m: &project::ProjectFile, p: Option<&Preview>) -> String {
     }
 }
 
-/// The exact time of unix second `ts` (UTC: the build has no time zone database).
+/// The exact time of unix second `ts`, in the machine's time zone.
 fn exact(ts: i64) -> String {
-    chrono::DateTime::from_timestamp(ts, 0).map_or_else(String::new, |d| d.format("%-d %b %Y, %H:%M utc").to_string().to_lowercase())
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map_or_else(String::new, |d| d.with_timezone(&chrono::Local).format("%-d %b %Y, %H:%M").to_string().to_lowercase())
 }
 
 fn size_text(bytes: u64) -> String {

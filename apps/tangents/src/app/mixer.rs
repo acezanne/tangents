@@ -321,6 +321,8 @@ impl Tangents {
             app.report(r);
         };
         match input {
+            // Taken before it gets here (see `movement`).
+            XyInput::Context(_) => {}
             XyInput::Begin(at) => {
                 self.end_xy();
                 let key = self.studio.gesture("sends");
@@ -417,6 +419,8 @@ impl Tangents {
             app.report(r);
         };
         match input {
+            // Taken before it gets here (see `movement`).
+            KnobInput::Context(_) => {}
             KnobInput::Begin => {
                 let key = self.studio.gesture("volume");
                 self.fader = Some((key, db_to_pos(self.studio.volume(ch))));
@@ -445,6 +449,8 @@ impl Tangents {
 
     fn pan_input(&mut self, ch: Channel, input: KnobInput) {
         match input {
+            // Taken before it gets here (see `movement`).
+            KnobInput::Context(_) => {}
             KnobInput::Begin => {
                 self.end_fader();
                 let key = self.studio.gesture("pan");
@@ -516,7 +522,7 @@ impl Tangents {
                 if r.is_err() {
                     break;
                 }
-                r = if app.studio.fx_automated(ch, slot, id) {
+                r = if app.studio.fx_automated(ch, slot, id) && !app.movement.taking() {
                     let from = if playing { app.pad_written } else { None };
                     app.studio.write_fx_point(key, (ch, slot), id, at, v, from)
                 } else {
@@ -527,6 +533,8 @@ impl Tangents {
             app.report(r);
         };
         match input {
+            // Taken before it gets here (see `movement`).
+            XyInput::Context(_) => {}
             XyInput::Begin(at) => {
                 self.end_pad();
                 let key = self.studio.gesture("pad");
@@ -605,6 +613,8 @@ impl Tangents {
             app.report(r);
         };
         match input {
+            // Taken before it gets here (see `movement`).
+            KnobInput::Context(_) => {}
             KnobInput::Begin => {
                 let key = self.studio.gesture("param");
                 self.fader = Some((key, info.to_normalized(current)));

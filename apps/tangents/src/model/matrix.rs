@@ -246,6 +246,12 @@ pub enum What {
     Variance {
         which: u8,
     },
+    /// Performance control `id`'s value (axis 0 across or a slider, 1 up): a curve moves the
+    /// control, and the rows the control feeds follow (its target's track is 0).
+    Perf {
+        id: u64,
+        axis: u8,
+    },
 }
 
 /// How rows on one parameter combine, as the owner reads it.

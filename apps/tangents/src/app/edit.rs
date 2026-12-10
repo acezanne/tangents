@@ -43,13 +43,13 @@ impl Tangents {
         match message {
             // While a take is on its way, space ends it (the arrangement plays on).
             Message::TogglePlay => {
-                if !self.rec_space() {
+                if !self.move_space() && !self.rec_space() {
                     self.toggle_play();
                 }
             }
             Message::Undo | Message::Redo => self.history(matches!(message, Message::Redo)),
             Message::Escape => {
-                if self.ctx_escape() {
+                if self.move_escape() || self.ctx_escape() {
                     return Task::none();
                 }
                 if self.view.popup.take().is_none() && !self.rec_escape() {
@@ -250,7 +250,7 @@ impl Tangents {
     }
 
     /// Undo or redo; the selection moves to the notes that came back or changed.
-    fn history(&mut self, redo: bool) {
+    pub(super) fn history(&mut self, redo: bool) {
         self.finish_typing();
         let before = self.notes.clone();
         // The engine's own steps first; older (or newer) ones from the history on disk.
@@ -417,7 +417,8 @@ impl Tangents {
             return;
         }
         let Some(info) = soundcraft_dsp::plugin_info(SYNTH).and_then(|p| p.param(id)) else { return };
-        let writes = self.automated.iter().any(|a| a == id);
+        // During a take the knob sets its parameter (the take records it), lane or not.
+        let writes = self.automated.iter().any(|a| a == id) && !self.movement.taking();
         if writes {
             if self.view.lane_param != id {
                 self.show_in_lane(id);
@@ -432,6 +433,8 @@ impl Tangents {
                 ok.then_some(at)
             };
             match input {
+                // Taken before it gets here (see `movement`).
+                KnobInput::Context(_) => {}
                 KnobInput::Begin => {
                     let key = self.studio.gesture("knob-write");
                     self.knob = Some(KnobTurn { n: info.to_normalized(current), key, last: None });
@@ -475,6 +478,8 @@ impl Tangents {
             app.report(r);
         };
         match input {
+            // Taken before it gets here (see `movement`).
+            KnobInput::Context(_) => {}
             KnobInput::Begin => {
                 let key = self.studio.gesture("knob");
                 self.knob = Some(KnobTurn { n: info.to_normalized(current), key, last: None });

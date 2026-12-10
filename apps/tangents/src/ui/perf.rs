@@ -19,6 +19,8 @@ pub enum SurfaceInput {
     End,
     /// Double-click: the middle.
     Reset,
+    /// A right click: the control's automation menu.
+    Context(crate::ui::knob::Spot),
 }
 
 pub struct Surface {
@@ -60,6 +62,11 @@ impl canvas::Program<SurfaceInput> for Surface {
     fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<SurfaceInput>> {
         let publish = |input| Some(Action::publish(input).and_capture());
         match event {
+            // A right click: its menu (automation), where it is.
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if cursor.is_over(bounds) => {
+                let at = cursor.position()?;
+                publish(SurfaceInput::Context(crate::ui::knob::Spot { at, bounds }))
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = cursor.position_in(bounds)?;
                 let now = Instant::now();

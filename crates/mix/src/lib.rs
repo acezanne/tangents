@@ -114,8 +114,8 @@ use midi::sync_sample;
 pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
 use modulation::Mods;
 pub use modulation::{
-    MAX_CONNECTIONS as MOD_MAX_CONNECTIONS, MAX_TARGETS as MOD_MAX_TARGETS, MOD_STEP, ModConnection, ModLink, ModParam, ModRange, ModTarget,
-    Modulation, live_cell, live_value, sample_signal, shape as mod_shape,
+    MAX_CONNECTIONS as MOD_MAX_CONNECTIONS, MAX_TARGETS as MOD_MAX_TARGETS, MOD_STEP, ModConnection, ModDriver, ModLink, ModParam, ModRange,
+    ModTarget, Modulation, PerfSlot, live_cell, live_value, sample_signal, shape as mod_shape,
 };
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
 pub use offline::{
