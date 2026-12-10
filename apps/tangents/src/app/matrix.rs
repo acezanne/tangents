@@ -123,6 +123,18 @@ impl Tangents {
     /// Every target the matrix offers, grouped by track (instruments, drum tracks, audio tracks,
     /// the auxes, main), within a track: mixer, instrument, drum rows, effects, variance.
     pub fn matrix_offers(&self) -> Vec<Offer> {
+        let s = self.studio.engine.session();
+        let mut out = Vec::new();
+        for ch in self.every_channel() {
+            let Some(t) = self.studio.channel_track(ch).and_then(|id| s.track(id)) else { continue };
+            self.offers_of(t, sends_from(ch), &mut out);
+        }
+        out
+    }
+
+    /// Every channel, in the mixer's order: instruments, drum tracks, audio tracks, the auxes,
+    /// main.
+    pub(super) fn every_channel(&self) -> Vec<crate::model::mix::Channel> {
         use crate::model::mix::Channel;
         let mut chans: Vec<Channel> = (0..self.studio.instruments().len()).map(Channel::Inst).collect();
         chans.extend(
@@ -130,13 +142,7 @@ impl Tangents {
         );
         chans.extend(self.studio.audio_tracks().iter().map(|a| Channel::Audio(a.track.0)));
         chans.extend([Channel::Aux(0), Channel::Aux(1), Channel::Main]);
-        let s = self.studio.engine.session();
-        let mut out = Vec::new();
-        for ch in chans {
-            let Some(t) = self.studio.channel_track(ch).and_then(|id| s.track(id)) else { continue };
-            self.offers_of(t, sends_from(ch), &mut out);
-        }
-        out
+        chans
     }
 
     /// The channel of track `track` when it is one that sends to the auxes (an instrument, drum

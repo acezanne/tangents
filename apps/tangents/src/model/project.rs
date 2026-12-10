@@ -175,6 +175,10 @@ pub struct ProjectFile {
     /// The performance panel: where its controls are set, and where it is (not undo steps).
     #[serde(default, skip_serializing_if = "Perf::is_default")]
     pub perf: Perf,
+    /// The spaces its tg-spaces play, by number (the session holds the number; see `spaces`):
+    /// each one's id and name, so it is found by id and named while missing.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub spaces: std::collections::BTreeMap<String, crate::spaces::SpaceRef>,
 }
 
 /// The performance panel's state in a project: each control's values (across, up; a slider's
@@ -248,6 +252,7 @@ impl ProjectFile {
             zoom: None,
             matrix: crate::model::matrix::Matrix::default(),
             perf: Perf::default(),
+            spaces: std::collections::BTreeMap::new(),
         }
     }
 

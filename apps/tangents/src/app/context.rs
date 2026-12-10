@@ -233,6 +233,10 @@ impl Tangents {
                 let (t, s) = insert(self.tab(), *slot)?;
                 vec![param(t, s.clone(), "character"), param(t, s, "amount")]
             }
+            Message::Mix(MixMsg::Space(ch, slot, XyInput::Begin(_))) => {
+                let (t, s) = insert(*ch, *slot)?;
+                vec![param(t, s.clone(), "size"), param(t, s, "decay")]
+            }
             Message::Mix(MixMsg::Tune(slot, which, XyInput::Begin(_))) => {
                 let (t, s) = insert(self.tab(), *slot)?;
                 let [x, y] = which.ids();
@@ -254,7 +258,7 @@ impl Tangents {
         match m {
             Message::Knob(KnobEvent { input, .. }) => knob(input),
             Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
-            Message::Mix(MixMsg::Sends(_, i) | MixMsg::Brick(_, i) | MixMsg::Tune(_, _, i)) => xy(i),
+            Message::Mix(MixMsg::Sends(_, i) | MixMsg::Brick(_, i) | MixMsg::Tune(_, _, i) | MixMsg::Space(_, _, i)) => xy(i),
             Message::Mix(MixMsg::PanSet(..) | MixMsg::PanRelease) => Some(matches!(m, Message::Mix(MixMsg::PanRelease))),
             Message::Variance(VarianceMsg::Pad(_, i)) => xy(i),
             _ => None,

@@ -494,6 +494,61 @@ fn smoke_brick() -> Res<String> {
     Ok(format!("tg-brick: transparent at 0 ({off:.1} lufs), {hot:.1} lufs at 0.8 peaking {hot_peak:.2} dbfs"))
 }
 
+/// tg-space: a file space (a temporary one, two taps) brought in as the app does gives back an
+/// impulse at once as its taps; the generated hall rings for seconds; on main of the demo at
+/// its default mix the bounce is finite and about as loud.
+fn smoke_space() -> Res<String> {
+    use crate::model::mix::Channel;
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-space");
+    let mut taps = vec![0.0f32; 4800];
+    taps[0] = 0.8;
+    taps[2400] = 0.4;
+    crate::recording::write_wav(&dir.join("two taps.wav"), &[taps.clone(), taps], 48_000)?;
+    let lib = crate::spaces::Library::scan(None, Some(&dir));
+    let e = lib.find("app:two taps.wav").ok_or("the space was not listed")?;
+    crate::spaces::load(e)?;
+    let impulse = |space: u32, n: usize| -> Res<Vec<f32>> {
+        let mut fx = soundcraft_dsp::create("tg-space").ok_or("no tg-space")?;
+        fx.set_offline(true);
+        fx.set_param("space", space as f32);
+        fx.set_param("mix", 100.0);
+        fx.prepare(48_000.0, 512, 2);
+        let mut io = vec![vec![0.0f32; n], vec![0.0f32; n]];
+        io[0][0] = 1.0;
+        io[1][0] = 1.0;
+        fx.process(&mut io, n);
+        Ok(io.swap_remove(0))
+    };
+    let y = impulse(e.number(), 4800)?;
+    let g = 1.0 / (0.8f32 * 0.8 + 0.4 * 0.4).sqrt();
+    check(
+        &format!("tg-space gives the file's taps back at once ({:.3} at 0, {:.3} at 50 ms)", y[0], y[2400]),
+        (y[0] - 0.8 * g).abs() < 1e-3 && (y[2400] - 0.4 * g).abs() < 1e-3 && y[1..2400].iter().all(|v| v.abs() < 1e-4),
+    )?;
+    crate::spaces::publish_none(e.number());
+    let hall = impulse(soundcraft_dsp::plugins::space::ir::DEFAULT_SPACE, 4 * 48_000)?;
+    let ring = |from: f32, to: f32| hall[(from * 48_000.0) as usize..(to * 48_000.0) as usize].iter().map(|v| v * v).sum::<f32>();
+    let (early, late) = (ring(0.0, 0.5), ring(2.0, 2.5));
+    let drop_db = 10.0 * (early / late.max(1e-30)).log10();
+    check(&format!("the hall rings on ({drop_db:.0} db down after 2 s)"), drop_db > 15.0 && drop_db < 80.0)?;
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    let (a, b) = s.loop_range();
+    let range = soundcraft_time::Range::new(a, b);
+    let rate = s.engine.session().sample_rate.as_f64() as f32;
+    let lufs = |s: &Studio| {
+        let x = soundcraft_mix::render_range(s.engine.session(), range, 1024);
+        let mut m = soundcraft_dsp::meter::LoudnessMeter::new(rate, x.len());
+        m.process(&x, x.first().map_or(0, Vec::len));
+        (m.integrated_lufs(), x.iter().flatten().all(|v| v.is_finite()))
+    };
+    let (dry, _) = lufs(&s);
+    s.action("fx", |s, k| s.add_effect(k, Channel::Main, "tg-space"))?;
+    let (wet, finite) = lufs(&s);
+    check(&format!("tg-space on main is finite and about as loud ({dry:.2} -> {wet:.2} lufs)"), finite && (dry - wet).abs() < 3.0)?;
+    Ok(format!("tg-space: two taps back at once, the hall {drop_db:.0} db down after 2 s, main {dry:.1} -> {wet:.1} lufs"))
+}
+
 /// tg-tune: a saw sung 40 cents sharp of E3 comes out on E3 (in C major, at the centre), and on
 /// main of the demo it keeps the mix's loudness and stays finite.
 /// Drum variance on the demo's drums, rendered offline as an export renders it: at intensity 0
@@ -1442,6 +1497,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_space().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_variance().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_drum_tracks().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_cycles().map(|b| format!("{a}; {b}")))

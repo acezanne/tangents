@@ -523,6 +523,7 @@ impl Tangents {
         self.kits.menu = None;
         self.kits.editor = None;
         self.use_kits(false);
+        self.use_spaces();
         self.view = crate::state::View {
             grid: self.projects.grid(),
             editor: Editor::parse(&self.projects.meta.editor),

@@ -27,6 +27,7 @@ pub mod piano_roll;
 pub mod popover;
 pub mod qr;
 pub mod scrollbar;
+pub mod space;
 pub mod spectrum;
 pub mod synth_pane;
 pub mod take_overview;

@@ -106,8 +106,9 @@ impl LaneParams {
 
     pub fn all(&self) -> Vec<&'static ParamInfo> {
         match self {
-            // The drum sampler's custom kit number is not a thing to automate.
-            LaneParams::Builtin(info) => info.params.iter().filter(|p| p.id != "custom").collect(),
+            // The drum sampler's custom kit number and tg-space's space number are not things
+            // to automate (a number names a kit or a file).
+            LaneParams::Builtin(info) => info.params.iter().filter(|p| p.id != "custom" && !(info.id == "tg-space" && p.id == "space")).collect(),
             LaneParams::Hosted(_, p) => p.clone(),
             LaneParams::Unavailable(_) => Vec::new(),
         }

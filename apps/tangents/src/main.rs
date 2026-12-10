@@ -37,6 +37,7 @@ mod probe;
 mod recording;
 mod remote;
 mod shot;
+mod spaces;
 mod state;
 mod stretching;
 mod studio;
@@ -81,6 +82,8 @@ fn usage() -> ExitCode {
 }
 
 fn window(plan: Option<shot::Plan>) -> ExitCode {
+    // tg-space's worker, here rather than where the first one is made (perhaps the audio thread).
+    soundcraft_dsp::plugins::space::start_worker();
     // Screenshots never read or write the user's projects.
     let store = if plan.is_some() { None } else { model::project::default_root().map(model::project::Store::new) };
     // A screenshot run fails unless it left a fresh PNG behind.

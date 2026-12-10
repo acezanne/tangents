@@ -68,10 +68,15 @@ pub enum MixMsg {
     Tune(usize, Which, XyInput),
     /// tg-tune's own key: the override on or off, its root or its scale.
     TuneKey(usize, TuneKey),
+    /// tg-space's pad in insert `slot` of a channel (an aux's too, from the main tab): across
+    /// size, up decay.
+    Space(Channel, usize, XyInput),
 }
 
 /// tg-brick's pad: across character, up amount.
 const BRICK_PAD: [&str; 2] = ["character", "amount"];
+/// tg-space's pad: across size, up decay.
+pub(super) const SPACE_PAD: [&str; 2] = ["size", "decay"];
 
 /// A change to tg-tune's own key.
 #[derive(Debug, Clone, PartialEq)]
@@ -264,6 +269,7 @@ impl Tangents {
             MixMsg::ExpandAux(n) => self.view.aux_open = if self.view.aux_open == Some(n) { None } else { Some(n) },
             MixMsg::Brick(slot, input) => self.pad_input(slot, BRICK_PAD, (0.5, 0.0), input),
             MixMsg::Tune(slot, which, input) => self.pad_input(slot, which.ids(), (0.5, 0.5), input),
+            MixMsg::Space(ch, slot, input) => self.pad_input_on(ch, slot, SPACE_PAD, (0.5, 0.5), input),
             MixMsg::TuneKey(slot, change) => self.tune_key(slot, change),
             MixMsg::BrickLufs => {
                 self.brick_lufs = !self.brick_lufs;
@@ -466,7 +472,11 @@ impl Tangents {
     /// parameter the pad writes lane points at the playhead instead (replacing what it passes
     /// while playing), as an automated knob does.
     fn pad_input(&mut self, slot: usize, ids: [&'static str; 2], reset: (f32, f32), input: XyInput) {
-        let ch = self.tab();
+        self.pad_input_on(self.tab(), slot, ids, reset, input);
+    }
+
+    /// [`Self::pad_input`] for an effect of channel `ch` (not only the inspected one's).
+    fn pad_input_on(&mut self, ch: Channel, slot: usize, ids: [&'static str; 2], reset: (f32, f32), input: XyInput) {
         let set = |app: &mut Tangents, key: &str, (x, y): (f32, f32)| {
             let mut r = Ok(());
             let playing = app.player.is_playing();

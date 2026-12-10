@@ -12,6 +12,7 @@ pub mod modulation;
 pub mod pitch;
 pub mod reverb;
 pub mod sampler;
+pub mod space;
 pub mod strip;
 pub mod synth;
 pub mod tune;
@@ -23,6 +24,7 @@ use crate::{Plugin, PluginInfo};
 pub(crate) static REGISTRY: &[&PluginInfo] = &[
     &brick::BRICK_INFO,
     &tune::TUNE_INFO,
+    &space::SPACE_INFO,
     &eq::EQ1_INFO,
     &eq::EQ7_INFO,
     &dynamics::COMP_INFO,
@@ -62,6 +64,7 @@ pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
     Some(match id {
         "tg-brick" => Box::new(brick::Brick::new()),
         "tg-tune" => Box::new(tune::Tune::new()),
+        "tg-space" => Box::new(space::Space::new()),
         "eq_1band" => Box::new(eq::Eq1::new()),
         "eq_7band" => Box::new(eq::Eq7::new()),
         "compressor" => Box::new(dynamics::Compressor::new()),

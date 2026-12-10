@@ -35,6 +35,7 @@ use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::xy::{self, Xy};
 use iced::widget::{Column, Row, button, column, container, row, scrollable, slider, space, text};
 use iced::{Alignment, Color, Element, Length, Padding};
+use soundcraft_dsp::plugins::space::SPACE_INFO;
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 
 /// A mixer strip's width, and the least it narrows to when the window leaves the panel no more
@@ -726,8 +727,13 @@ impl Tangents {
 
     /// Every number parameter of a built-in plugin as faders, wrapping.
     fn generic(&self, info: &'static PluginInfo, value: impl Fn(&ParamInfo) -> Option<f32>, target: Target) -> Element<'_, Message> {
+        self.faders(info, &[], value, target)
+    }
+
+    /// [`Self::generic`] without the parameters `skip` (shown otherwise).
+    fn faders(&self, info: &'static PluginInfo, skip: &[&str], value: impl Fn(&ParamInfo) -> Option<f32>, target: Target) -> Element<'_, Message> {
         let mut r = Row::new().spacing(4);
-        for p in info.params.iter().filter(|p| p.choices.is_empty()) {
+        for p in info.params.iter().filter(|p| p.choices.is_empty() && !skip.contains(&p.id)) {
             let v = value(p).unwrap_or(p.default);
             let short: String = p.name.to_lowercase().chars().take(9).collect();
             let id = p.id;
@@ -785,6 +791,7 @@ impl Tangents {
                 entry = entry.push(match info {
                     Some(info) if info.id == soundcraft_dsp::plugins::brick::BRICK_INFO.id => self.brick(ch, slot),
                     Some(info) if info.id == soundcraft_dsp::plugins::tune::TUNE_INFO.id => self.tune(ch, slot),
+                    Some(info) if info.id == SPACE_INFO.id => self.space(ch, slot),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)),
                     None => button(
                         row![icon(Icon::Window, 14.0, theme::TEXT_DIM), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center),
@@ -834,6 +841,78 @@ impl Tangents {
                 .push(text(format!("ceiling {:.1} dbtp", soundcraft_dsp::plugins::brick::CEILING_DB)).size(theme::CAPTION).color(theme::TEXT_FAINT));
         }
         column![pad, foot].spacing(6).into()
+    }
+
+    /// tg-space: the space chooser and its credits, the pad (size across, decay up) over the
+    /// space's shape, and the other parameters' faders.
+    fn space(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use super::space::SpaceMsg;
+        use crate::spaces::Group;
+        let number = self.space_number(ch, slot);
+        let (name, missing) = self.space_label(number);
+        let entry = self.space_entry(number);
+        let loaded = self.spaces.loaded.get(&number).and_then(|r| r.as_ref().ok());
+        let failed = self.spaces.loaded.get(&number).and_then(|r| r.as_ref().err());
+        // The chooser: generated, the app's, the user's; then "custom…" (a drop works too
+        // while it is open).
+        let open = self.view.popup == Some(Popup::Space(ch, slot));
+        let shown = if missing { format!("{name} (missing)") } else { name };
+        let pick = button(controls::with_caret(text(shown).size(TEXT_SM).color(if missing { theme::TEXT_FAINT } else { theme::TEXT }), open))
+            .padding([3, 6])
+            .style(theme::trigger(open))
+            .on_press(Message::Toggle(Popup::Space(ch, slot)));
+        let menu = open.then(|| {
+            let lib = &self.spaces.library;
+            let mut items: Vec<_> = lib
+                .entries
+                .iter()
+                .map(|e| item(e.name.clone(), Message::Space(SpaceMsg::Choose(ch, slot, e.id.clone())), e.number() == number))
+                .collect();
+            let count = |g: Group| lib.entries.iter().filter(|e| e.group <= g).count();
+            let mut groups = vec![count(Group::Generated)];
+            if count(Group::App) > groups[0] {
+                groups.push(count(Group::App));
+            }
+            groups.push(lib.entries.len());
+            groups.dedup();
+            items.push(item("custom… (or drop a file)", Message::Space(SpaceMsg::Custom(ch, slot)), false));
+            menu::panel(menu::grouped(items, &groups, 240.0, 320.0))
+        });
+        let pick = anchored(pick, menu, Align::Start, Message::Dismiss);
+        let credits_on = self.spaces.credits;
+        let credits = button(text("credits").size(theme::CAPTION).color(if credits_on { theme::TEXT } else { theme::TEXT_FAINT }))
+            .padding([2, 4])
+            .style(controls::toggle_style(credits_on))
+            .on_press(Message::Space(SpaceMsg::Credits));
+        let head = row![pick, space().width(Length::Fill), credits].spacing(6).align_y(Alignment::Center);
+        let mut col = Column::new().spacing(6).push(head);
+        if credits_on {
+            let lines = entry
+                .map(|e| crate::spaces::credits(e, loaded))
+                .unwrap_or_else(|| vec!["this space is not here: put its file in the spaces folder".into()]);
+            let mut c = Column::new().spacing(2);
+            for (i, l) in lines.into_iter().enumerate() {
+                c = c.push(text(l).size(theme::CAPTION).color(if i == 0 { theme::TEXT_DIM } else { theme::TEXT_FAINT }));
+            }
+            col = col.push(c);
+        }
+        if let Some(e) = failed {
+            col = col.push(text(e.clone()).size(theme::CAPTION).color(theme::TEXT_FAINT));
+        }
+        let (size, decay) = self.pad_at(ch, slot, super::mixer::SPACE_PAD, (0.5, 0.5));
+        let automated = super::mixer::SPACE_PAD.iter().any(|id| self.studio.fx_automated(ch, slot, id));
+        let pad = crate::ui::space::Pad {
+            size,
+            decay,
+            length: self.studio.fx_param(ch, slot, "length").unwrap_or(soundcraft_dsp::plugins::space::ir::MAX_SECONDS),
+            envelope: loaded.map(|l| (l.envelope.clone(), l.seconds)),
+            ink: self.channel_color(ch),
+            automated,
+        };
+        col = col.push(self.pickable(crate::ui::space::view(pad, move |i| mix(MixMsg::Space(ch, slot, i)))));
+        let skip = ["space", "size", "decay"];
+        col = col.push(self.faders(&SPACE_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)));
+        col.into()
     }
 
     /// tg-tune: its "pitch" pad over the pitch trace and its quiet "voice" pad, the note heard,
@@ -968,6 +1047,7 @@ impl Tangents {
             if expanded && let Some(id) = &effect {
                 let ch = Channel::Aux(n);
                 entry = entry.push(match soundcraft_dsp::plugin_info(id) {
+                    Some(info) if info.id == SPACE_INFO.id => self.space(ch, 0),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0)),
                     None => text("this plugin is shaped in its own window (open it from a track's chain).")
                         .size(theme::CAPTION)

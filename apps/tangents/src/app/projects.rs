@@ -144,6 +144,14 @@ impl Projects {
     }
 
     /// The chord field changed (see `model::chords`).
+    /// The project's names for its spaces (not an undo step: a superset is harmless).
+    pub fn set_spaces(&mut self, spaces: std::collections::BTreeMap<String, crate::spaces::SpaceRef>) {
+        if self.meta.spaces != spaces {
+            self.meta.spaces = spaces;
+            self.meta_dirty = true;
+        }
+    }
+
     pub fn set_matrix(&mut self, matrix: crate::model::matrix::Matrix) {
         if self.meta.matrix != matrix {
             self.meta.matrix = matrix;

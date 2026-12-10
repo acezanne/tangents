@@ -127,6 +127,10 @@ impl Tangents {
                 if self.kits.editor.is_none() && self.midi_dropped(&path) {
                     return Task::none();
                 }
+                // While a space chooser is open, a drop is a space for it.
+                if let Some(t) = self.space_drop(path.clone()) {
+                    return t;
+                }
                 // While the kit editor is open, drops are drum sounds for it.
                 if self.kits.editor.is_some() {
                     self.kit_drop(path);

@@ -47,6 +47,7 @@ mod roll;
 mod settings;
 mod settings_view;
 mod shots;
+mod space;
 mod spectrum;
 mod transpose;
 mod tune;
@@ -174,6 +175,8 @@ pub enum Message {
     DrumKit(f32),
     /// Custom drum kits: the chooser, the kit editor, a hit's variation (see `kits`).
     Kits(kits::KitMsg),
+    /// tg-space's chooser, custom spaces and credits (see `space`).
+    Space(space::SpaceMsg),
     ToggleSynthPane,
     ToggleDrums,
     Knob(KnobEvent),
@@ -363,6 +366,8 @@ pub struct Tangents {
     extract: extract::ExtractState,
     pattern: pattern::PatternState,
     pub(crate) kits: kits::KitsState,
+    /// tg-space's spaces (see `space`).
+    pub(crate) spaces: space::SpacesState,
     /// A dropped MIDI file's dialog (see `midi_drop`).
     pub(crate) midi_drop: midi_drop::MidiDropState,
     /// The phone link (see `phone`).
@@ -531,6 +536,7 @@ impl Tangents {
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
         let hosted = studio.hosted_instruments();
         let kits_state = kits::KitsState::new(projects.store.as_ref().map(|s| s.data()));
+        let projects_data = projects.store.as_ref().map(|s| s.data().to_path_buf());
         let hosted_fx = studio.hosted_effects();
         let builtin = studio.builtin_instruments();
         studio.set_active(projects.meta.active);
@@ -603,6 +609,7 @@ impl Tangents {
             extract: extract::ExtractState::default(),
             pattern: pattern::PatternState::default(),
             kits: kits_state,
+            spaces: space::SpacesState::new(projects_data.as_deref()),
             midi_drop: midi_drop::MidiDropState::default(),
             phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
@@ -632,6 +639,7 @@ impl Tangents {
         app.load_midi_prefs();
         app.refresh_lane();
         app.use_kits(false);
+        app.use_spaces();
         app.apply_transpose(None);
         app.apply_matrix();
         app
@@ -719,6 +727,7 @@ impl Tangents {
             Message::Phone(m) => self.phone_msg(m),
             Message::Pattern(m) => self.pattern_msg(m),
             Message::Kits(m) => return self.kits_msg(m),
+            Message::Space(m) => return self.space_msg(m),
             Message::Variance(m) => self.variance_msg(m),
             Message::Rec(m) => {
                 self.record(m);
@@ -978,6 +987,7 @@ impl Tangents {
         self.poll_system_colors();
         self.audition.tick(now);
         self.kits_tick(now);
+        self.spaces_tick();
         self.sync();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);
         self.meters.tick(&self.player, now);
