@@ -56,7 +56,7 @@ impl Studio {
 
     /// Aux return `n`'s track for an edit: made (with its bus, muted while it has no effect) if
     /// need be, in gesture `key`. A bus of that name already there is taken, not doubled.
-    fn aux_for_edit(&mut self, key: &str, n: usize) -> Res<TrackId> {
+    pub(crate) fn aux_for_edit(&mut self, key: &str, n: usize) -> Res<TrackId> {
         if let Some(t) = self.aux_track(n) {
             return Ok(t);
         }

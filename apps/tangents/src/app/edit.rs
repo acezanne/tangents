@@ -275,6 +275,9 @@ impl Tangents {
         }
         self.finish_typing();
         self.view.toggle(p);
+        if self.view.popup == Some(Popup::Add) {
+            self.bring_refresh();
+        }
         if self.view.popup == Some(Popup::Settings) {
             self.scan_midi_ports();
         }

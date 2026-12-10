@@ -90,6 +90,9 @@ impl Tangents {
         if let Some(d) = self.midi_dialog() {
             layers = layers.push(d);
         }
+        if let Some(d) = self.bring_dialog() {
+            layers = layers.push(d);
+        }
         if let Some(h) = self.pick_hint() {
             layers = layers.push(h);
         }
@@ -257,6 +260,20 @@ impl Tangents {
             }
             let b = button(line).padding([5, 10]).width(Length::Fill).style(theme::menu_item(false));
             col = col.push(if at_limit { b } else { b.on_press(wrap(on)) });
+        }
+        // Tracks of another project (see `bring`).
+        let versions = self.other_versions().next().is_some();
+        let others = !self.bring.others.is_empty();
+        if versions || others {
+            col = col.push(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)));
+        }
+        for (show, label, versions) in [(versions, "from another version…", true), (others, "from another project…", false)] {
+            if !show {
+                continue;
+            }
+            let line = row![icon(Icon::Version, 14.0, theme::TEXT_DIM), text(label).size(TEXT_SM)].spacing(10).align_y(Alignment::Center);
+            let b = button(line).padding([5, 10]).width(Length::Fill).style(theme::menu_item(false));
+            col = col.push(b.on_press(wrap(Message::Bring(super::bring::BringMsg::Choose(versions)))));
         }
         col.into()
     }

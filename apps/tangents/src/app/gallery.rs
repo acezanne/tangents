@@ -36,6 +36,25 @@ const GAP: f32 = 18.0;
 /// A grid tile's height, about (for placing the grid).
 const TILE_H: f32 = 182.0;
 
+/// The ground an unfolded family's cells share: a faint fill, rounded only where the family's
+/// run of cells starts and ends in the row.
+fn family_ground(left: bool, right: bool) -> container::Style {
+    let r = 14.0;
+    container::Style {
+        background: Some(iced::Background::Color(theme::white(7))),
+        border: iced::Border {
+            radius: iced::border::Radius {
+                top_left: if left { 0.0 } else { r },
+                bottom_left: if left { 0.0 } else { r },
+                top_right: if right { 0.0 } else { r },
+                bottom_right: if right { 0.0 } else { r },
+            },
+            ..iced::Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
 /// The project standing for family `fam` in `listed` (newest first): its newest version.
 fn cells_first_of(listed: &[Listed], fam: &str) -> Option<String> {
     listed.iter().find_map(|l| match l {
@@ -297,6 +316,17 @@ impl Tangents {
             }
         }
         out
+    }
+
+    /// For each cell, the family it belongs to when that family is unfolded.
+    fn unfolded_families(&self, cells: &[Slot]) -> Vec<Option<String>> {
+        cells
+            .iter()
+            .map(|c| match c {
+                Slot::Project(id) => self.family_of(id).filter(|f| self.gallery.expanded.contains(&f.id)).map(|f| f.id.clone()),
+                Slot::New => None,
+            })
+            .collect()
     }
 
     /// The family of listed project `id`, when it has other versions.
@@ -662,6 +692,11 @@ impl Tangents {
                 let open = self.gallery.expanded.contains(&f.id);
                 items.push(menu::item(if open { "fold versions  e" } else { "show versions  e" }, g(GalleryMsg::Versions(f.id.clone())), false));
             }
+            // A version of the open project: its tracks can come over.
+            let open = &self.projects.meta;
+            if !current && !self.projects.placeholder && self.family_of(id).is_some_and(|f| f.id == open.family()) {
+                items.push(menu::item("bring tracks into the open project…", Message::Bring(super::bring::BringMsg::From(id.to_string())), false));
+            }
             items.push(menu::item("rename  r", g(GalleryMsg::Rename(id.to_string())), false));
         }
         if !current {
@@ -799,15 +834,29 @@ impl Tangents {
         let grid = iced::widget::responsive(move |size| {
             let cols = (((size.width + GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(1, 5);
             cols_cell.set(cols);
-            let mut rows = Column::new().spacing(GAP);
+            // Each cell in half the gap all round, so an unfolded family's cells can share a
+            // quiet ground that runs through the gaps between them.
+            let fams = self.unfolded_families(&cells);
+            let mut rows = Column::new();
             for (r, chunk) in cells.chunks(cols).enumerate() {
-                let mut line = Row::new().spacing(GAP).align_y(Alignment::Start);
+                let mut line = Row::new().align_y(Alignment::Start);
                 for (j, c) in chunk.iter().enumerate() {
-                    line = line.push(self.cell_view(r * cols + j, c, true));
+                    let i = r * cols + j;
+                    let cell = container(self.cell_view(i, c, true)).padding(GAP / 2.0);
+                    let line_cell: Element<'_, Message> = match &fams[i] {
+                        Some(f) => {
+                            let joined =
+                                |k: Option<usize>| k.filter(|k| k / cols == r).and_then(|k| fams.get(k)).is_some_and(|x| x.as_ref() == Some(f));
+                            let (left, right) = (joined(i.checked_sub(1)), joined(Some(i + 1)));
+                            cell.style(move |_: &iced::Theme| family_ground(left, right)).into()
+                        }
+                        None => cell.into(),
+                    };
+                    line = line.push(line_cell);
                 }
                 rows = rows.push(line);
             }
-            let width = cols as f32 * (tile::TILE_W + GAP) - GAP;
+            let width = cols as f32 * (tile::TILE_W + GAP);
             // Short of the height: a little above the middle, as a page sits.
             let n_rows = cells.len().div_ceil(cols) as f32;
             let content = n_rows * (TILE_H + GAP) + 40.0;

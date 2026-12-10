@@ -120,7 +120,7 @@ impl Tangents {
     }
 
     /// Every instrument, drum and audio track.
-    fn all_tracks(&self) -> Vec<TrackId> {
+    pub(super) fn all_tracks(&self) -> Vec<TrackId> {
         let mut all: Vec<TrackId> = self.studio.instruments().iter().map(|i| i.track).collect();
         all.extend(self.studio.drum_tracks().iter().map(|d| d.track));
         all.extend(self.studio.audio_tracks().iter().map(|a| a.track));
@@ -132,7 +132,8 @@ impl Tangents {
     /// was given one (else the copy has a default of its own).
     fn copy_settings(&mut self, src: TrackId, copy: TrackId) {
         let mut all = self.projects.meta.tracks.clone();
-        let own = settings::of(&all, src.0);
+        // A copy is a new track: not the source across versions.
+        let own = settings::TrackSettings { lineage: None, ..settings::of(&all, src.0) };
         settings::put(&mut all, copy.0, own);
         self.projects.set_tracks(all);
         if let Some(hex) = self.projects.meta.colors.get(&src.0.to_string()).cloned() {
@@ -164,9 +165,18 @@ impl Tangents {
             self.projects.note_stopped(&self.studio);
         }
         super::settings::apply_swings(&mut self.studio, &self.projects.meta.tracks);
+        self.keep_colours(colours, &[copy]);
+    }
+
+    /// The tracks' colours as they were (`colours`, taken before tracks came or went): one whose
+    /// default follows the order and changed with it is given it (not the new tracks `new`).
+    pub(super) fn keep_colours(&mut self, colours: &[(TrackId, iced::Color)], new: &[TrackId]) {
         for &(t, c) in colours {
+            if self.studio.engine.session().track(t).is_none() {
+                continue;
+            }
             let own = self.projects.meta.colors.contains_key(&t.0.to_string());
-            if t != copy && !own && !crate::ui::palette::same(self.track_color(t), c) {
+            if !new.contains(&t) && !own && !crate::ui::palette::same(self.track_color(t), c) {
                 self.projects.set_color(t.0, Some(crate::ui::palette::hex(c)));
             }
         }

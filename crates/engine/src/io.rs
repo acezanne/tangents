@@ -191,7 +191,7 @@ pub(crate) fn session_size(name: impl std::fmt::Display, len: u64, saving: bool)
 }
 
 /// [`read_text`] for a session file: refused, unread, past [`session_limit`].
-pub(crate) fn read_session_text(path: impl AsRef<Path>) -> Result<String> {
+pub fn read_session_text(path: impl AsRef<Path>) -> Result<String> {
     let path = path.as_ref();
     craft_scraft_format::read_session_data(&path.display().to_string(), read_file_within(path, true)?, session_limit())
         .map_err(|error| EngineError::Io(error.to_string()))

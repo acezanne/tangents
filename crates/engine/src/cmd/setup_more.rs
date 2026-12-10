@@ -131,7 +131,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Session Data...",
             ["File", "Import"],
             Some("Alt+Shift+I"),
-            "{path, tracks?: [names]} — imports tracks (clips, playlists, mixer, automation, audio) from another session",
+            "{path, session?: json text, tracks?: [names], reuse?: {donor source id: source id}} — imports tracks (clips, playlists, mixer, automation, audio) from another session",
             always,
             import_session_data
         ),
@@ -483,7 +483,12 @@ fn midi_inputs(e: &mut Engine, p: &Value) -> Result<Value> {
 fn import_session_data(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = "file.import_session_data";
     let path = str_param(p, "path").filter(|x| !x.trim().is_empty()).ok_or_else(|| bad(id, "`path` required"))?.to_string();
-    let text_v = crate::io::read_session_text(&path)?;
+    // tangents fork: `session`, the donor's JSON given whole (`path` still places its relative
+    // file names), so a caller may import from a session it changed without writing it out.
+    let text_v = match str_param(p, "session") {
+        Some(t) => t.to_string(),
+        None => crate::io::read_session_text(&path)?,
+    };
     let mut other = Session::from_json(&text_v).map_err(|err| EngineError::Io(format!("{path}: {err}")))?;
     crate::no_input::upgrade_legacy_inputs(&mut other);
     let names: Option<Vec<String>> =
@@ -512,7 +517,18 @@ fn import_session_data(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut files = crate::io::DecodedFiles::new();
     let mut map: std::collections::BTreeMap<u64, SourceId> = Default::default();
     let mut missing = Vec::new();
+    // tangents fork: `reuse` maps donor sources to sources here with the same audio (by id):
+    // their clips play those, and no second copy is made.
+    let reuse: std::collections::BTreeMap<u64, SourceId> = p
+        .get("reuse")
+        .and_then(Value::as_object)
+        .map(|m| m.iter().filter_map(|(k, v)| Some((k.parse().ok()?, SourceId(v.as_u64()?)))).collect())
+        .unwrap_or_default();
     for src in needed.iter().filter_map(|sid| other.source(*sid)) {
+        if let Some(here) = reuse.get(&src.id.0).filter(|h| s.source(**h).is_some()) {
+            map.insert(src.id.0, *here);
+            continue;
+        }
         let mut ns = src.clone();
         ns.id = SourceId(s.alloc());
         match crate::io::stored_path(&src.path, Path::new(&path)) {
@@ -741,6 +757,28 @@ mod tests {
         assert!(e.session().pool.get(src).is_some());
         assert_eq!(e.session().track_by_name("Keys").unwrap().clips().len(), 1);
         assert!(e.execute("file.import_session_data", &json!({"path": path, "tracks": ["Nope"]})).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_session_data_reuses_sources_it_is_told_are_here_already() {
+        let dir = std::env::temp_dir().join(format!("sc-import-reuse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("donor.scraft").to_string_lossy().into_owned();
+        let mut donor = crate::demo::demo_engine();
+        crate::io::save_session(&mut donor, &path).unwrap();
+        let donor_src = donor.session().track_by_name("Kick").unwrap().clips()[0].source().unwrap();
+        // This session holds the same audio already (a copy of the donor).
+        let mut e = crate::demo::demo_engine();
+        let here = e.session().track_by_name("Kick").unwrap().clips()[0].source().unwrap();
+        let sources = e.session().sources.len();
+        // The donor given as text (its file is only where its relative paths start).
+        let text = std::fs::read_to_string(&path).unwrap();
+        let p = json!({"path": path, "session": text, "tracks": ["Kick"], "reuse": {donor_src.0.to_string(): here.0}});
+        let r = e.execute("file.import_session_data", &p).unwrap();
+        assert_eq!(e.session().sources.len(), sources, "no second copy");
+        let new = e.session().track(TrackId(r["tracks"][0].as_u64().unwrap())).unwrap();
+        assert!(new.clips().iter().all(|c| c.source() == Some(here)), "its clips play the source here");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

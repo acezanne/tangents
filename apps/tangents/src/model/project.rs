@@ -544,6 +544,12 @@ impl Store {
             };
             let text = std::fs::read_to_string(staging.join(SESSION_FILE)).map_err(|e| io_err(&staging.join(SESSION_FILE), e))?;
             let session = soundcraft_engine::model::Session::from_json(&text).map_err(|e| format!("the session cannot be read: {e}"))?;
+            // Its tracks are the parent's across versions: their lineage written down now.
+            for t in session.tracks.iter().filter(|t| t.kind != soundcraft_engine::model::TrackKind::Master) {
+                let id = crate::model::settings::lineage(&meta.tracks, &parent.id, t.id.0);
+                let own = crate::model::settings::of(&meta.tracks, t.id.0);
+                crate::model::settings::put(&mut meta.tracks, t.id.0, crate::model::settings::TrackSettings { lineage: Some(id), ..own });
+            }
             let mark = head.as_ref().map_or(0, |h| h.1);
             let (step, s, t) = crate::history::write_first(staging, &label, session, meta, mark)?;
             lineage.base = Some(Base { step, session: s, tangents: t });

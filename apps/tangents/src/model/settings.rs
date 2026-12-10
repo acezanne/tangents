@@ -146,6 +146,18 @@ pub struct TrackSettings {
     /// moment, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub midi_rec: Option<MidiRec>,
+    /// Who the track is across versions of its project (see [`lineage`]): set when a version is
+    /// made or a track is brought over; none, it is this project's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<String>,
+}
+
+/// The lineage id of track `id` of project `project`: the same track in every version of the
+/// project (a version records its tracks' when it is made, and a track brought over keeps its
+/// own), and a new one for a track added or duplicated since ("<project id>:<track id>", unique:
+/// track ids are never reused in a project).
+pub fn lineage(tracks: &Tracks, project: &str, id: u64) -> String {
+    tracks.get(&id.to_string()).and_then(|s| s.lineage.clone()).unwrap_or_else(|| format!("{project}:{id}"))
 }
 
 /// A piano roll take longer than the arrangement, kept whole (see `app::roll_take`).
@@ -400,7 +412,8 @@ impl TrackSettings {
 
     /// Whether there is anything to keep: an override, or a code pattern or its text.
     pub fn keeps(&self) -> bool {
-        self.overrides()
+        self.lineage.is_some()
+            || self.overrides()
             || self.keep_pitch
             || self.transpose.is_some()
             || self.pattern.is_some()

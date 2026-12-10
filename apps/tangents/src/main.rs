@@ -22,6 +22,7 @@
 mod app;
 mod applog;
 mod audio_tracks;
+mod bring;
 mod controls;
 mod demo;
 mod drum_tracks;

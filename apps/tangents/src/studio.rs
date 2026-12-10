@@ -370,6 +370,13 @@ impl Studio {
 
     /// Re-finds the active instrument after an undo or redo (one may have come or gone).
     pub fn refresh_active(&mut self) {
+        // The main drum track by name, should it have been replaced (a track brought over in its
+        // place, or that undone).
+        if self.engine.session().track(self.base_drums).is_none()
+            && let Some(t) = self.engine.session().track_by_name(DRUM_TRACK).filter(|t| t.instrument.is_some())
+        {
+            self.base_drums = t.id;
+        }
         if !self.drum_tracks().iter().any(|d| d.track == self.drums) {
             self.focus_drums(self.base_drums);
         }

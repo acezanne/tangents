@@ -14,6 +14,7 @@ pub mod audio;
 mod audio_view;
 mod audition;
 mod brick;
+pub mod bring;
 mod canvas;
 mod canvas_edit;
 pub mod chords;
@@ -293,6 +294,8 @@ pub enum Message {
     Move(movement::MoveMsg),
     /// The dialog of a dropped MIDI file (see `midi_drop`).
     MidiFile(midi_drop::MidiDropMsg),
+    /// Bringing tracks over from another project (see `bring`).
+    Bring(bring::BringMsg),
     /// The phone link (see `phone`).
     Phone(phone::PhoneMsg),
     /// The editing history: trimming it (see `history`).
@@ -404,6 +407,8 @@ pub struct Tangents {
     pub(crate) spaces: space::SpacesState,
     /// A dropped MIDI file's dialog (see `midi_drop`).
     pub(crate) midi_drop: midi_drop::MidiDropState,
+    /// Bringing tracks over from another project (see `bring`).
+    pub(crate) bring: bring::BringState,
     /// The phone link (see `phone`).
     pub(crate) phone: phone::PhoneState,
     /// The global modulation matrix's table (see `matrix`).
@@ -554,6 +559,19 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "welcome-back" => {
             app.show_welcome(true);
             return true;
+        }
+        // Bringing tracks over: the chooser, a project opened by name, a survey run here (the
+        // look runs no tasks).
+        "bring:versions" | "bring:projects" => Message::Bring(bring::BringMsg::Choose(name == "bring:versions")),
+        b if b.starts_with("open:") || b.starts_with("bring-from:") => {
+            let (verb, want) = b.split_once(':').unwrap_or_default();
+            let Some(store) = app.projects.store.clone() else { return false };
+            let Some(id) = store.list().into_iter().find(|p| p.name == want).map(|p| p.id) else { return false };
+            if verb == "open" {
+                Message::OpenProject(id)
+            } else {
+                return app.look_bring(&id);
+            }
         }
         "fixtures" => {
             let r = gallery::fixtures::make(app);
@@ -768,6 +786,7 @@ impl Tangents {
             kits: kits_state,
             spaces: space::SpacesState::new(projects_data.as_deref()),
             midi_drop: midi_drop::MidiDropState::default(),
+            bring: bring::BringState::default(),
             phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
             ctl,
@@ -871,6 +890,13 @@ impl Tangents {
                     }
                     return Task::none();
                 }
+                // The bring dialog takes no shortcuts but escape.
+                if self.bring.dialog.is_some() {
+                    if matches!(keys::shortcut(&event), Some(Message::Escape)) {
+                        self.bring.dialog = None;
+                    }
+                    return Task::none();
+                }
                 // The kit editor takes no shortcuts but escape (its choosers close).
                 if self.kits.editor.is_some() {
                     if matches!(keys::shortcut(&event), Some(Message::Escape)) {
@@ -922,6 +948,7 @@ impl Tangents {
             Message::Devices(m) => return self.devices_msg(m),
             Message::Extract(m) => self.extract_msg(m),
             Message::MidiFile(m) => self.midi_drop_msg(m),
+            Message::Bring(m) => return self.bring_msg(m),
             Message::Phone(m) => self.phone_msg(m),
             Message::History(m) => self.history_msg(m),
             Message::Pattern(m) => self.pattern_msg(m),
