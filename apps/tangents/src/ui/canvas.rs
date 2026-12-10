@@ -372,40 +372,10 @@ impl Canvas<'_> {
         }
     }
 
-    /// A lone selected made shape: its envelope's outline (if distorted) and a wave's handles
-    /// (frequency: a ring on the centre line at the end of the first cycle; pulse width: a small
-    /// diamond on the top line); `hot` brightens the one the pointer is on.
+    /// A lone selected made shape's marks (see [`made_marks`]).
     fn draw_made(&self, f: &mut Frame, s: &Shape, hot: Option<Pick>) {
-        let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, a));
-        if let Some(q) = s.quad() {
-            let pts: Vec<Point> = [q[0], q[1], q[2], q[3], q[0]].iter().map(|p| self.at(*p)).collect();
-            f.stroke(&polyline(&pts), line(0.3));
-            for p in &pts[..4] {
-                f.fill(&Path::circle(*p, 2.2), fade(Color::WHITE, 0.55));
-            }
-        }
-        let Some(w) = &s.wave else { return };
         let i = self.selected.first().copied().unwrap_or(0);
-        let p = self.at(s.shown(w.freq_handle()));
-        let on = hot == Some(Pick::Freq(i));
-        let r = if on { 5.0 } else { 4.2 };
-        f.fill(&Path::circle(p, r), theme::BG_MID);
-        f.stroke(&Path::circle(p, r), Stroke::default().with_width(1.5).with_color(if on { theme::ACCENT } else { fade(theme::ACCENT, 0.8) }));
-        f.fill(&Path::circle(p, 1.4), if on { Color::WHITE } else { fade(Color::WHITE, 0.8) });
-        if let Some(q) = w.width_handle() {
-            let p = self.at(s.shown(q));
-            let on = hot == Some(Pick::Width(i));
-            let r = if on { 4.2 } else { 3.4 };
-            let diamond = Path::new(|b| {
-                b.move_to(Point::new(p.x, p.y - r));
-                b.line_to(Point::new(p.x + r, p.y));
-                b.line_to(Point::new(p.x, p.y + r));
-                b.line_to(Point::new(p.x - r, p.y));
-                b.close();
-            });
-            f.fill(&diamond, theme::BG_MID);
-            f.stroke(&diamond, line(if on { 1.0 } else { 0.75 }));
-        }
+        made_marks(f, s, |p| self.at(p), hot == Some(Pick::Freq(i)), hot == Some(Pick::Width(i)));
     }
 
     /// A small readout by `at`.
@@ -418,31 +388,9 @@ impl Canvas<'_> {
         label(f, words, Point::new(x + 7.0, y + 9.0), 10.5, theme::TEXT, Alignment::Left);
     }
 
-    /// The selection's box: a thin frame standing off the shapes, square handles on its corners
-    /// and edges, a round knob above for rotating.
+    /// The selection's box (see [`box_marks`]).
     fn draw_box(&self, f: &mut Frame, r: &Rect, hot: Option<BoxHandle>) {
-        let g = r.grown(BOX_PAD);
-        let (x0, y0, x1, y1) = (g.x0 as f32, g.y0 as f32, g.x1 as f32, g.y1 as f32);
-        let thin = |a: f32| Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, a));
-        let frame = Path::rectangle(Point::new(x0.round() + 0.5, y0.round() + 0.5), Size::new((x1 - x0).round(), (y1 - y0).round()));
-        f.stroke(&frame, thin(0.22));
-        let cx = ((x0 + x1) / 2.0).round() + 0.5;
-        let ky = knob_y(r, f64::from(KNOB_TOP)) as f32;
-        let (from, to) = if ky < y0 { (y0, ky + 3.5) } else { (y1, ky - 3.5) };
-        f.stroke(&Path::line(Point::new(cx, from), Point::new(cx, to)), thin(0.22));
-        for (h, (x, y)) in box_handles(r, f64::from(KNOB_TOP)) {
-            let p = Point::new(x as f32, y as f32);
-            let on = hot == Some(h);
-            let a = if on { 1.0 } else { 0.62 };
-            let mark = if h == BoxHandle::Rotate {
-                Path::circle(p, if on { 4.2 } else { 3.4 })
-            } else {
-                let r = if on { 3.6 } else { 2.8 };
-                Path::rectangle(Point::new(p.x - r, p.y - r), Size::new(2.0 * r, 2.0 * r))
-            };
-            f.fill(&mark, theme::BG_MID);
-            f.stroke(&mark, thin(a));
-        }
+        box_marks(f, r, hot, f64::from(KNOB_TOP));
     }
 
     fn draw_marquee(&self, f: &mut Frame) {
@@ -831,6 +779,69 @@ fn cursor_for(grip: Pick, pressed: bool, mods: Mods) -> mouse::Interaction {
         Pick::Shape(_) if pressed => I::Grabbing,
         Pick::Shape(_) => I::Grab,
         Pick::Empty => I::default(),
+    }
+}
+
+/// A lone selected made shape: its envelope's outline (if distorted) and a wave's handles
+/// (frequency: a ring on the centre line at the end of the first cycle; pulse width: a small
+/// diamond on the top line); `freq_hot`, `width_hot` brighten the one the pointer is on. `at`
+/// takes the shape's space to the frame.
+pub fn made_marks(f: &mut Frame, s: &Shape, at: impl Fn(Pt) -> Point, freq_hot: bool, width_hot: bool) {
+    let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, a));
+    if let Some(q) = s.quad() {
+        let pts: Vec<Point> = [q[0], q[1], q[2], q[3], q[0]].iter().map(|p| at(*p)).collect();
+        f.stroke(&polyline(&pts), line(0.3));
+        for p in &pts[..4] {
+            f.fill(&Path::circle(*p, 2.2), fade(Color::WHITE, 0.55));
+        }
+    }
+    let Some(w) = &s.wave else { return };
+    let p = at(s.shown(w.freq_handle()));
+    let on = freq_hot;
+    let r = if on { 5.0 } else { 4.2 };
+    f.fill(&Path::circle(p, r), theme::BG_MID);
+    f.stroke(&Path::circle(p, r), Stroke::default().with_width(1.5).with_color(if on { theme::ACCENT } else { fade(theme::ACCENT, 0.8) }));
+    f.fill(&Path::circle(p, 1.4), if on { Color::WHITE } else { fade(Color::WHITE, 0.8) });
+    if let Some(q) = w.width_handle() {
+        let p = at(s.shown(q));
+        let on = width_hot;
+        let r = if on { 4.2 } else { 3.4 };
+        let diamond = Path::new(|b| {
+            b.move_to(Point::new(p.x, p.y - r));
+            b.line_to(Point::new(p.x + r, p.y));
+            b.line_to(Point::new(p.x, p.y + r));
+            b.line_to(Point::new(p.x - r, p.y));
+            b.close();
+        });
+        f.fill(&diamond, theme::BG_MID);
+        f.stroke(&diamond, line(if on { 1.0 } else { 0.75 }));
+    }
+}
+
+/// The selection's box: a thin frame standing off the shapes, square handles on its corners
+/// and edges, a round knob above for rotating (below when above is higher than `top`).
+pub fn box_marks(f: &mut Frame, r: &Rect, hot: Option<BoxHandle>, top: f64) {
+    let g = r.grown(BOX_PAD);
+    let (x0, y0, x1, y1) = (g.x0 as f32, g.y0 as f32, g.x1 as f32, g.y1 as f32);
+    let thin = |a: f32| Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, a));
+    let frame = Path::rectangle(Point::new(x0.round() + 0.5, y0.round() + 0.5), Size::new((x1 - x0).round(), (y1 - y0).round()));
+    f.stroke(&frame, thin(0.22));
+    let cx = ((x0 + x1) / 2.0).round() + 0.5;
+    let ky = knob_y(r, top) as f32;
+    let (from, to) = if ky < y0 { (y0, ky + 3.5) } else { (y1, ky - 3.5) };
+    f.stroke(&Path::line(Point::new(cx, from), Point::new(cx, to)), thin(0.22));
+    for (h, (x, y)) in box_handles(r, top) {
+        let p = Point::new(x as f32, y as f32);
+        let on = hot == Some(h);
+        let a = if on { 1.0 } else { 0.62 };
+        let mark = if h == BoxHandle::Rotate {
+            Path::circle(p, if on { 4.2 } else { 3.4 })
+        } else {
+            let r = if on { 3.6 } else { 2.8 };
+            Path::rectangle(Point::new(p.x - r, p.y - r), Size::new(2.0 * r, 2.0 * r))
+        };
+        f.fill(&mark, theme::BG_MID);
+        f.stroke(&mark, thin(a));
     }
 }
 

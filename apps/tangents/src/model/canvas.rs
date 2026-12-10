@@ -128,7 +128,20 @@ pub enum Pick {
 /// What is under the pointer at `p`, nearest the user's attention first: the selected anchor's
 /// handles, the selected shape's anchors, the box handles, then any shape (the topmost).
 pub fn pick(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize>, p: (f32, f32)) -> Pick {
-    let to = move |q: Pt| v.to_screen(q);
+    pick_with(move |q: Pt| v.to_screen(q), v.sel_rect(shapes, sel), f64::from(KNOB_TOP), shapes, sel, anchor, p)
+}
+
+/// [`pick`] on any view: `to` takes a point to the screen, `rect` is the selection's box there
+/// and `top` the highest the rotate knob may be (see [`transform::box_handles`]).
+pub fn pick_with(
+    to: impl Fn(Pt) -> (f32, f32) + Copy,
+    rect: Option<Rect>,
+    top: f64,
+    shapes: &[Shape],
+    sel: &[usize],
+    anchor: Option<usize>,
+    p: (f32, f32),
+) -> Pick {
     if let [only] = sel
         && let Some(s) = shapes.get(*only)
     {
@@ -157,8 +170,8 @@ pub fn pick(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize
             return Pick::Anchor(a);
         }
     }
-    if let Some(r) = v.sel_rect(shapes, sel)
-        && let Some(h) = transform::hit_box(&r, (f64::from(p.0), f64::from(p.1)), f64::from(GRIP_TOL), f64::from(KNOB_TOP))
+    if let Some(r) = rect
+        && let Some(h) = transform::hit_box(&r, (f64::from(p.0), f64::from(p.1)), f64::from(GRIP_TOL), top)
     {
         return Pick::Box(h);
     }

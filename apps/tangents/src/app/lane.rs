@@ -16,7 +16,9 @@
 use super::Tangents;
 use crate::model::automation::{self, LanePoint, LaneView, VALUE_STEP};
 use crate::model::notes::{DRAG_THRESHOLD, rect_from};
+use crate::model::shapes::Pt;
 use crate::model::viewport::GUTTER;
+use crate::model::wave::Wave;
 use crate::state::{Focus, Tool};
 use crate::ui::lane::LaneInput;
 use iced::{Point, Rectangle};
@@ -41,13 +43,21 @@ pub enum LaneDrag {
         base: Vec<i64>,
         shift: bool,
     },
+    /// The wave stamp's box (lane pixels), its cycle length in ticks (None: one across) and the
+    /// wheel's travel not yet a step.
+    Stamp {
+        from: Point,
+        to: Point,
+        period: Option<f64>,
+        wheel: f32,
+    },
 }
 
 impl LaneDrag {
     pub fn marquee(&self) -> Option<Rectangle> {
         match self {
             LaneDrag::Marquee { from, to, .. } => Some(rect_from(*from, *to)),
-            LaneDrag::Points { .. } => None,
+            LaneDrag::Points { .. } | LaneDrag::Stamp { .. } => None,
         }
     }
 
@@ -185,6 +195,7 @@ impl Tangents {
             LaneInput::Drag { at, free } => self.lane_drag_to(at, free),
             LaneInput::Release { .. } => self.lane_release(),
             LaneInput::DoubleClick { at } => self.lane_double_click(at),
+            LaneInput::Wheel { dy, .. } if matches!(self.lane_drag, Some(LaneDrag::Stamp { .. })) => self.stamp_wheel(dy),
             LaneInput::Wheel { at, dx, dy, zoom } => {
                 // As over the drums: the vertical wheel scrolls time.
                 let (dx, dy) = if zoom { (0.0, dy) } else { (if dx.abs() > dy.abs() { dx } else { dy }, 0.0) };
@@ -209,6 +220,10 @@ impl Tangents {
             return;
         }
         let v = self.lane_view();
+        if self.view.lane_stamp {
+            self.lane_drag = Some(LaneDrag::Stamp { from: at, to: at, period: None, wheel: 0.0 });
+            return;
+        }
         if let Some(i) = automation::hit(&self.lane_points, info, &v, at) {
             let p = self.lane_points[i];
             let selected = self.view.lane_selection.contains(&p.at);
@@ -272,6 +287,7 @@ impl Tangents {
                 }
                 self.lane_drag = Some(LaneDrag::Marquee { from, to: at, base, shift });
             }
+            Some(LaneDrag::Stamp { from, period, wheel, .. }) => self.lane_drag = Some(LaneDrag::Stamp { from, to: at, period, wheel }),
             Some(LaneDrag::Points { base, origs, grabbed, from, now, key, started }) => {
                 let started = started || at.distance(from) >= DRAG_THRESHOLD;
                 let now = if started { self.drag_points(&base, &origs, &grabbed, from, at, free, &now, &key) } else { now };
@@ -322,8 +338,89 @@ impl Tangents {
         match self.lane_drag.take() {
             Some(LaneDrag::Marquee { from, to, shift, .. }) if !shift && from.distance(to) < DRAG_THRESHOLD => self.view.lane_selection.clear(),
             Some(LaneDrag::Points { .. }) => self.studio.end_gesture(),
+            Some(LaneDrag::Stamp { from, to, period, .. }) => self.stamp(from, to, period),
             _ => {}
         }
+    }
+
+    /// The wave the stamp makes of a box from `from` to `to` (lane pixels): time in ticks
+    /// (snapped to the grid), value in the lane's normalised travel; a box with no height spans
+    /// the middle half. None if it has no length.
+    fn stamp_wave(&self, from: Point, to: Point, period: Option<f64>) -> Option<Wave> {
+        let v = self.lane_view();
+        let t = |x: f32| self.snapped(v.vp.ticks_at(x).max(0.0), false) as f64;
+        let (t0, t1) = (t(from.x), t(to.x));
+        if (t1 - t0).abs() < 1.0 {
+            return None;
+        }
+        let (d0, d1) = (f64::from(v.norm_at(from.y)), f64::from(v.norm_at(to.y)));
+        let (d0, d1) = if (d1 - d0).abs() < 0.02 { (0.25, 0.75) } else { (d0, d1) };
+        let seed = super::context::new_seed(t0 as u64 ^ (t1 as u64) << 20);
+        let w = Wave::in_box(self.view.wave_kind, Pt::new(t0, d0), Pt::new(t1, d1), 1.0, seed);
+        Some(period.map_or(w, |p| w.with_period(p)))
+    }
+
+    /// The points a stamped wave becomes: (ticks, normalised value), in time order, a jump as
+    /// two points a tick apart (positions are unique).
+    pub(super) fn stamp_points(w: &Wave) -> Vec<(i64, f32)> {
+        let mut out: Vec<(i64, f32)> = Vec::new();
+        for a in w.anchors() {
+            let mut t = a.at.t.round() as i64;
+            if let Some(&(last, _)) = out.last() {
+                t = t.max(last + 1);
+            }
+            out.push((t, a.at.d.clamp(0.0, 1.0) as f32));
+        }
+        out
+    }
+
+    /// Stamps the wave dragged: the lane's points across its span replaced by the wave's, one
+    /// undo step.
+    fn stamp(&mut self, from: Point, to: Point, period: Option<f64>) {
+        let (Some(info), Some(w)) = (self.lane_info(), self.stamp_wave(from, to, period)) else { return };
+        let pts = Self::stamp_points(&w);
+        let (Some(first), Some(last)) = (pts.first().map(|p| p.0), pts.last().map(|p| p.0)) else { return };
+        let param = self.view.lane_param.clone();
+        let r = self.studio.action("lane-wave", |s, k| {
+            s.clear_span(k, &param, first, last)?;
+            pts.iter().map(|(t, n)| s.add_point(k, &param, *t, info.from_normalized(*n))).collect::<Result<Vec<i64>, _>>()
+        });
+        match r {
+            Ok(ats) => {
+                self.refresh_lane();
+                self.view.lane_selection = ats;
+            }
+            Err(e) => self.report(Err(e)),
+        }
+    }
+
+    /// The wheel while a wave is stamped: its cycles, a step a notch (as the wave tool's).
+    fn stamp_wheel(&mut self, dy: f32) {
+        let bar = self.studio.ticks_per_bar() as f64;
+        let Some(LaneDrag::Stamp { from, to, period, wheel }) = self.lane_drag.clone() else { return };
+        let wheel = wheel + dy;
+        let notches = (wheel / 16.0).trunc();
+        let wheel = wheel - notches * 16.0;
+        let period = match (notches as i32, self.stamp_wave(from, to, period)) {
+            (0, _) | (_, None) => period,
+            (n, Some(w)) => Some(crate::model::wave::stepped_period(w.period(), bar, -n)),
+        };
+        self.lane_drag = Some(LaneDrag::Stamp { from, to, period, wheel });
+    }
+
+    /// The wave being stamped, in lane pixels (for drawing).
+    pub(super) fn lane_draft(&self) -> Vec<Point> {
+        let Some(LaneDrag::Stamp { from, to, period, .. }) = &self.lane_drag else { return Vec::new() };
+        let Some(w) = self.stamp_wave(*from, *to, *period) else { return Vec::new() };
+        let v = self.lane_view();
+        Self::stamp_points(&w).into_iter().map(|(t, n)| Point::new(v.vp.x_of(t), v.y_of(n))).collect()
+    }
+
+    /// The readout of the wave being stamped (its frequency).
+    pub(super) fn lane_stamp_label(&self) -> Option<String> {
+        let Some(LaneDrag::Stamp { from, to, period, .. }) = &self.lane_drag else { return None };
+        let w = self.stamp_wave(*from, *to, *period)?;
+        Some(crate::model::wave::freq_label(&w, self.studio.ticks_per_bar() as f64))
     }
 
     fn lane_double_click(&mut self, at: Point) {
@@ -504,5 +601,50 @@ mod tests {
         let _ = a.update(Message::Knob(KnobEvent { id: "resonance", input: KnobInput::Lane }));
         assert_eq!(a.view.lane_param, "resonance");
         assert!(a.lane_points.is_empty());
+    }
+
+    #[test]
+    fn the_wave_stamp_replaces_the_span_with_the_wave_as_points_in_one_step() {
+        use crate::model::wave::WaveKind;
+        let mut a = crate::app::roll::tests_support::app();
+        for (t, n) in [(2 * S, 0.5), (12 * S, 0.1)] {
+            let p = lane_at(&a, t, n);
+            click(&mut a, p);
+        }
+        assert_eq!(ticks(&a), vec![2 * S, 12 * S]);
+        let _ = a.update(Message::LaneStamp);
+        a.view.wave_kind = WaveKind::Sine;
+        // A box over the second half bar, the whole height; the wheel one notch up: two cycles.
+        let bar = a.studio.ticks_per_bar();
+        let (start, end) = (bar / 2, bar);
+        let (from, to) = (lane_at(&a, start, 0.0), lane_at(&a, end, 1.0));
+        let _ = a.update(Message::Lane(LaneInput::Press { at: from, shift: false, free: false }));
+        let _ = a.update(Message::Lane(LaneInput::Drag { at: to, free: false }));
+        assert!(a.lane_draft().len() > 8, "drawn while dragged");
+        assert_eq!(a.lane_stamp_label().as_deref(), Some("2 per bar · 1 cycles"));
+        let _ = a.update(Message::Lane(LaneInput::Wheel { at: to, dx: 0.0, dy: -16.0, zoom: false }));
+        assert_eq!(a.lane_stamp_label().as_deref(), Some("4 per bar · 2 cycles"));
+        let _ = a.update(Message::Lane(LaneInput::Release { at: to }));
+        let t = ticks(&a);
+        assert_eq!(t[0], 2 * S, "outside the span: kept");
+        assert_eq!((t[1], *t.last().unwrap()), (start, end));
+        assert!(t.len() > 10, "{t:?}");
+        assert!(t.windows(2).all(|w| w[0] < w[1]), "in time order");
+        // Two cycles: the top a sixteenth of the bar in, the bottom three sixteenths in.
+        let info = a.lane_info().unwrap();
+        let pts = a.studio.lane_points(a.studio.synth, "cutoff");
+        let norm_at = |tk: i64| pts.iter().min_by_key(|p| (p.ticks - tk).abs()).map(|p| info.to_normalized(p.value)).unwrap();
+        let (top, bottom) = (norm_at(start + bar / 16), norm_at(start + 3 * bar / 16));
+        assert!(top > 0.95 && bottom < 0.05, "{top} {bottom}");
+        let _ = a.update(Message::Undo);
+        assert_eq!(ticks(&a), vec![2 * S, 12 * S], "one undo step");
+        // A pulse: its jumps are pairs of points a tick apart.
+        a.view.wave_kind = WaveKind::Pulse;
+        let _ = a.update(Message::Lane(LaneInput::Press { at: from, shift: false, free: false }));
+        let _ = a.update(Message::Lane(LaneInput::Drag { at: to, free: false }));
+        let _ = a.update(Message::Lane(LaneInput::Release { at: to }));
+        let t = ticks(&a);
+        assert!(t.windows(2).any(|w| w[1] - w[0] == 1), "{t:?}");
+        assert!(a.status.is_none(), "{:?}", a.status);
     }
 }

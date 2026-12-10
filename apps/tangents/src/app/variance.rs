@@ -192,7 +192,14 @@ impl Tangents {
         let mut put = |start: i64, pitch: u8, length: i64, velocity: u8, var: u8| {
             let j = start.div_euclid(kit.bar_ticks);
             if let Some(bar) = usize::try_from(j).ok().and_then(|j| out.get_mut(j)) {
-                bar.push(SrcHit { tick: start - j * kit.bar_ticks, row: kit.row_of(pitch), pitch, length: length.max(1), velocity: velocity.max(1), var });
+                bar.push(SrcHit {
+                    tick: start - j * kit.bar_ticks,
+                    row: kit.row_of(pitch),
+                    pitch,
+                    length: length.max(1),
+                    velocity: velocity.max(1),
+                    var,
+                });
             }
         };
         let map = self.studio.drum_map_of(t);
@@ -459,7 +466,7 @@ impl Tangents {
             .align_y(Alignment::Center);
         let (x, y) = self.variance_at(t);
         let pad = crate::ui::variance::Pad { predict: x, intensity: y, on };
-        let pad = crate::ui::variance::view(pad, move |i| Message::Variance(VarianceMsg::Pad(id, i)));
+        let pad = self.pickable(crate::ui::variance::view(pad, move |i| Message::Variance(VarianceMsg::Pad(id, i))));
         let body = column![top, pad].spacing(6).padding(Padding { left: 6.0, right: 2.0, top: 2.0, bottom: 2.0 });
         Some(column![head, body].spacing(2).into())
     }

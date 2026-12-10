@@ -377,6 +377,9 @@ impl Tangents {
             popup: self.view.popup,
             param: info.map(|p| (self.lane_label(p), self.lane_automated(p.id))),
             has_points: !self.lane_points.is_empty(),
+            stamp: self.view.lane_stamp,
+            stamp_icon: crate::state::CanvasTool::Wave.icon(self.view.wave_kind),
+            stamp_label: self.lane_stamp_label(),
             focused: self.view.focus == Focus::Lane,
             choices: (self.view.popup == Some(Popup::LaneParam) && info.is_some()).then(|| self.lane_param_list()),
         }
@@ -446,6 +449,7 @@ impl Tangents {
             tool: self.view.tool,
             focused: self.view.focus == Focus::Lane,
             marquee: self.lane_drag.as_ref().and_then(super::lane::LaneDrag::marquee),
+            draft: self.lane_draft(),
             dragging: self.lane_drag.as_ref().and_then(super::lane::LaneDrag::dragging),
             unavailable,
             muted: self.studio.muted(owner),
@@ -672,7 +676,12 @@ impl Tangents {
             } else {
                 menu::icon_button(Icon::Trash, 13.0, Some(Message::DeleteProject(p.id.clone())), false)
             };
-            list = list.push(row![open, del].spacing(4).align_y(Alignment::Center));
+            let copy = iced::widget::tooltip(
+                menu::icon_button(Icon::Duplicate, 13.0, (!self.projects.copying).then(|| Message::CopyProject(p.id.clone())), false),
+                container(text("new project from this one").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                iced::widget::tooltip::Position::Left,
+            );
+            list = list.push(row![open, copy, del].spacing(4).align_y(Alignment::Center));
         }
         let body: Element<'_, Message> = if store.is_none() {
             caption("projects are not saved in this mode")

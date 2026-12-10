@@ -333,7 +333,9 @@ nudge: pushing moves the value along, let go it stays",
         }
         .view(CURVE_H, move |i| msg(MatrixMsg::Curve(cid, i)));
         let hint = match self.mx.tool {
-            CanvasTool::Select => "click a stroke to select it, drag to move it, delete removes it",
+            CanvasTool::Select => {
+                "click a stroke to select it, drag it or its box; cmd on a corner distorts, cmd alt tapers, cmd on an edge skews; alt wheel: a wave's frequency"
+            }
             CanvasTool::Brush => "draw freely; later strokes win where they overlap, the last value holds between",
             CanvasTool::Line => "drag a straight line",
             CanvasTool::Curve => "click anchors; return or a double-click ends it, escape drops it",
@@ -341,7 +343,11 @@ nudge: pushing moves the value along, let go it stays",
         };
         let label = self.curve_wave_label();
         let hint = label.as_deref().unwrap_or(hint);
-        let name = row![small(c.name.clone(), theme::TEXT_DIM), small(hint, theme::TEXT_FAINT)].spacing(12);
+        let mut name = row![small(c.name.clone(), theme::TEXT_DIM), small(hint, theme::TEXT_FAINT)].spacing(12).align_y(Alignment::Center);
+        // The selected stroke's shape menu (as the canvas' right-click menu has it).
+        for (words, op) in self.stroke_ops() {
+            name = name.push(controls::action(words, Some(msg(MatrixMsg::Stroke(op)))));
+        }
         row![tools, column![name, canvas].spacing(4)].spacing(8).into()
     }
 

@@ -56,6 +56,8 @@ pub struct Lane<'a> {
     /// The keyboard acts on the lane's points.
     pub focused: bool,
     pub marquee: Option<Rectangle>,
+    /// The wave being stamped, as it will be (screen points).
+    pub draft: Vec<Point>,
     /// The point being dragged (by position), whose value is shown beside it.
     pub dragging: Option<i64>,
     /// Shown instead of the lane when it cannot be used.
@@ -219,6 +221,15 @@ impl Lane<'_> {
                     label(f, &text, Point::new(x + w / 2.0, y + 9.0), theme::CAPTION, theme::TEXT, Alignment::Center);
                 }
             });
+        }
+        if self.draft.len() > 1 {
+            let path = Path::new(|b| {
+                b.move_to(self.draft[0]);
+                for p in &self.draft[1..] {
+                    b.line_to(*p);
+                }
+            });
+            f.stroke(&path, Stroke::default().with_width(1.5).with_color(theme::TEXT));
         }
         if let Some(r) = self.marquee {
             f.fill_rectangle(r.position(), r.size(), theme::rgba(201, 162, 255, 20));

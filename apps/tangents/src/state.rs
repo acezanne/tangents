@@ -174,6 +174,8 @@ pub struct View {
     pub lane_param: String,
     pub lane_selection: Vec<i64>,
     pub lane_filter: String,
+    /// The lane's wave stamp is on: a drag stamps the wave tool's kind as points.
+    pub lane_stamp: bool,
     pub focus: Focus,
     /// The edited drum track's selected hits (row, start): the select tool's.
     pub drum_sel: Vec<(usize, i64)>,
@@ -235,6 +237,7 @@ impl Default for View {
             lane_open: true,
             lane_param: String::from("cutoff"),
             lane_selection: Vec::new(),
+            lane_stamp: false,
             lane_filter: String::new(),
             focus: Focus::Notes,
             drum_sel: Vec::new(),

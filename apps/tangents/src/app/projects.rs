@@ -20,11 +20,13 @@ pub struct Projects {
     changed_at: Option<Instant>,
     /// The tangents file changed (name, grid) without an engine edit.
     meta_dirty: bool,
+    /// A copy of a project is being made (see `Store::copy_project`).
+    pub copying: bool,
 }
 
 impl Projects {
     pub fn new(store: Option<Store>, meta: ProjectFile, rev: u64) -> Projects {
-        Projects { store, meta, saved_rev: rev, changed_at: None, meta_dirty: false }
+        Projects { store, meta, saved_rev: rev, changed_at: None, meta_dirty: false, copying: false }
     }
 
     /// Opens the last project of `store`, or makes a new one. Falls back to a new project when
@@ -426,5 +428,42 @@ mod tests {
         studio.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
         assert!(!p.note(studio.engine.revision, Instant::now()));
         assert!(!p.autosave(&mut studio, Instant::now(), true).unwrap());
+    }
+
+    #[test]
+    fn new_from_the_open_project_saves_it_copies_it_and_opens_the_copy() {
+        use crate::app::{Message, Tangents};
+        let (store, _dir) = temp_store();
+        let (studio, projects, _) = Projects::boot(Some(store.clone()));
+        let mut a = Tangents::with(studio, projects);
+        a.projects.rename("night drive");
+        let key = a.studio.gesture("t");
+        a.studio.set_bars(&key, 3).unwrap();
+        a.studio.end_gesture();
+        let src = a.projects.meta.id.clone();
+        let _ = a.update(Message::CopyProject(src.clone()));
+        assert!(a.projects.copying, "copying");
+        assert_eq!(store.read(&src).unwrap().bars, 3, "the open project saved first: the copy is what is on the screen");
+        // The worker's part, as the task does it.
+        let new = crate::model::project::new_id();
+        let made = store.copy_project(&src, &new, "night drive copy").map(|m| m.id);
+        let _ = a.update(Message::ProjectCopied(made));
+        assert!(!a.projects.copying);
+        assert_eq!(a.projects.meta.id, new, "the copy opens");
+        assert_eq!((a.projects.meta.name.as_str(), a.name_text.as_str()), ("night drive copy", "night drive copy"));
+        assert_eq!(a.view.popup, Some(crate::state::Popup::Projects), "its name ready to type over");
+        assert_eq!(a.studio.bars(), 3);
+        assert!(!a.studio.engine.can_undo(), "no undo history");
+        // Changing the copy leaves the source as it was.
+        let key = a.studio.gesture("t");
+        a.studio.set_bars(&key, 5).unwrap();
+        a.studio.end_gesture();
+        a.projects.save(&mut a.studio).unwrap();
+        assert_eq!((store.read(&src).unwrap().bars, store.read(&new).unwrap().bars), (3, 5));
+        // A failure says so and leaves the open project open.
+        let _ = a.update(Message::ProjectCopied(Err("disk full".into())));
+        assert_eq!(a.projects.meta.id, new);
+        assert!(a.status.as_ref().is_some_and(|s| format!("{s:?}").contains("disk full")), "{:?}", a.status);
+        let _ = std::fs::remove_dir_all(store.root());
     }
 }

@@ -108,6 +108,7 @@ impl Tangents {
             Message::LaneVariance(t, id) => self.show_variance_lane(soundcraft_engine::model::TrackId(t), &id),
             Message::LaneFilter(f) => self.view.lane_filter = f,
             Message::ClearLane => self.clear_lane(),
+            Message::LaneStamp => self.view.lane_stamp = !self.view.lane_stamp,
             Message::DeleteSelection => {
                 let sel = notes::resolve(&self.view.selection, &self.notes);
                 if !sel.is_empty() {
@@ -128,6 +129,8 @@ impl Tangents {
             Message::NewProject => self.new_project(),
             Message::OpenProject(id) => self.open_project(&id),
             Message::DeleteProject(id) => self.delete_project(id),
+            Message::CopyProject(id) => return self.copy_project(id),
+            Message::ProjectCopied(r) => return self.project_copied(r),
             Message::NameInput(s) => self.name_text = s,
             Message::NameDone => {
                 self.projects.rename(&self.name_text);
@@ -597,6 +600,49 @@ impl Tangents {
             Err(e) => {
                 self.projects.store = Some(store);
                 self.report(Err(format!("could not open that project: {e}")));
+            }
+        }
+    }
+
+    /// A new project from project `id`. The open project is saved first, so the copy is what
+    /// is on the screen (its undo history is not copied: a new project starts without one). The
+    /// files are copied off the UI thread (audio may be large); the copy opens when it is made,
+    /// its name ready to type over.
+    fn copy_project(&mut self, id: String) -> Task<Message> {
+        self.delete_armed = None;
+        if self.projects.copying {
+            return Task::none();
+        }
+        let Some(store) = self.projects.store.clone() else { return Task::none() };
+        if id == self.projects.meta.id && !self.leave_current() {
+            return Task::none();
+        }
+        let names: Vec<String> = store.list().into_iter().map(|p| p.name).collect();
+        let Ok(source) = store.read(&id) else {
+            self.report(Err("that project cannot be read".into()));
+            return Task::none();
+        };
+        let name = crate::model::project::Store::copy_name(&source.name, &names);
+        let new = project::new_id();
+        self.projects.copying = true;
+        Task::perform(async move { store.copy_project(&id, &new, &name).map(|m| m.id) }, Message::ProjectCopied)
+    }
+
+    fn project_copied(&mut self, r: Result<String, String>) -> Task<Message> {
+        self.projects.copying = false;
+        match r {
+            Ok(id) => {
+                self.open_project(&id);
+                if self.projects.meta.id != id {
+                    return Task::none();
+                }
+                self.name_text = self.projects.meta.name.clone();
+                self.view.popup = Some(crate::state::Popup::Projects);
+                super::keys::select_all_in(super::keys::MAIN_ROOT, super::view::NAME_ID)
+            }
+            Err(e) => {
+                self.report(Err(format!("could not copy the project: {e}")));
+                Task::none()
             }
         }
     }

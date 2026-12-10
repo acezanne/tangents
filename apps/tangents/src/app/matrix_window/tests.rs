@@ -338,8 +338,8 @@ fn a_curve_is_drawn_moved_and_cleared_in_its_rectangle() {
     let strokes = |a: &App| a.projects.meta.matrix.curve(cid).unwrap().strokes.clone();
     // A line, low on the left to high on the right.
     send(&mut a, MatrixMsg::CurveTool(CanvasTool::Line));
-    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Press { at: Point::new(0.0, 100.0), size, double: false }));
-    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Drag { at: Point::new(400.0, 0.0), size }));
+    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Press { at: Point::new(0.0, 100.0), size, double: false, mods: Mods::default() }));
+    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Drag { at: Point::new(400.0, 0.0), size, mods: Mods::default() }));
     assert!(a.curve_draft().is_some(), "drawn while dragged");
     send(&mut a, MatrixMsg::Curve(cid, CurveInput::Release { at: Point::new(400.0, 0.0), size }));
     assert_eq!(strokes(&a), [line((0.0, 0.0), (1.0, 1.0))]);
@@ -348,10 +348,10 @@ fn a_curve_is_drawn_moved_and_cleared_in_its_rectangle() {
     assert!(a.mx.previews.contains_key(&row), "the miniature follows");
     // The brush: a wobbly stroke becomes a few smooth anchors.
     send(&mut a, MatrixMsg::CurveTool(CanvasTool::Brush));
-    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Press { at: Point::new(10.0, 50.0), size, double: false }));
+    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Press { at: Point::new(10.0, 50.0), size, double: false, mods: Mods::default() }));
     for k in 1..40 {
         let x = 10.0 + k as f32 * 5.0;
-        send(&mut a, MatrixMsg::Curve(cid, CurveInput::Drag { at: Point::new(x, 50.0 + (x / 20.0).sin() * 20.0), size }));
+        send(&mut a, MatrixMsg::Curve(cid, CurveInput::Drag { at: Point::new(x, 50.0 + (x / 20.0).sin() * 20.0), size, mods: Mods::default() }));
     }
     send(&mut a, MatrixMsg::Curve(cid, CurveInput::Release { at: Point::new(205.0, 50.0), size }));
     assert_eq!(strokes(&a).len(), 2);
@@ -359,7 +359,7 @@ fn a_curve_is_drawn_moved_and_cleared_in_its_rectangle() {
     // Placing a curve: anchors, return ends it.
     send(&mut a, MatrixMsg::CurveTool(CanvasTool::Curve));
     for x in [250.0, 300.0, 350.0] {
-        send(&mut a, MatrixMsg::Curve(cid, CurveInput::Press { at: Point::new(x, 20.0), size, double: false }));
+        send(&mut a, MatrixMsg::Curve(cid, CurveInput::Press { at: Point::new(x, 20.0), size, double: false, mods: Mods::default() }));
         send(&mut a, MatrixMsg::Curve(cid, CurveInput::Release { at: Point::new(x, 20.0), size }));
     }
     let _ = a.update(Message::In(mx, Box::new(named(key::Named::Enter, key::Code::Enter))));
@@ -367,10 +367,10 @@ fn a_curve_is_drawn_moved_and_cleared_in_its_rectangle() {
     assert_eq!(strokes(&a)[2].anchors.len(), 3);
     // Select the line by its middle and move it down: one undo step.
     send(&mut a, MatrixMsg::CurveTool(CanvasTool::Select));
-    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Press { at: Point::new(100.0, 75.0), size, double: false }));
+    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Press { at: Point::new(100.0, 75.0), size, double: false, mods: Mods::default() }));
     assert_eq!(a.mx.curve.selected, Some(0));
-    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Drag { at: Point::new(100.0, 80.0), size }));
-    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Drag { at: Point::new(100.0, 85.0), size }));
+    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Drag { at: Point::new(100.0, 80.0), size, mods: Mods::default() }));
+    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Drag { at: Point::new(100.0, 85.0), size, mods: Mods::default() }));
     send(&mut a, MatrixMsg::Curve(cid, CurveInput::Release { at: Point::new(100.0, 85.0), size }));
     let moved = strokes(&a)[0].anchors[0].at;
     assert!((moved.d + 0.1).abs() < 1e-6 && moved.t.abs() < 1e-9, "{moved:?}");
@@ -385,4 +385,108 @@ fn a_curve_is_drawn_moved_and_cleared_in_its_rectangle() {
     // Folded back to the miniature.
     send(&mut a, MatrixMsg::ToggleCurve(row));
     assert_eq!(a.open_curve(), None);
+}
+
+#[test]
+fn a_curve_wave_has_the_canvas_handles_distort_and_shape_menu() {
+    use crate::model::wave::WaveKind;
+    let (mut a, _, _) = two_windows();
+    let synth = a.studio.synth.0;
+    let mut ids = (0, 0);
+    a.edit_matrix("row", |m| {
+        ids.0 = m.add_curve();
+        ids.1 = m.add_row(Source::Curve { id: ids.0 }, vec![vol(synth)]).unwrap();
+    });
+    let (cid, row) = ids;
+    let size = Size::new(400.0, 100.0);
+    let send = |a: &mut App, m: MatrixMsg| {
+        let _ = a.update(Message::Matrix(m));
+    };
+    let none = Mods::default();
+    let press = |a: &mut App, x: f32, y: f32, mods: Mods| {
+        send(a, MatrixMsg::Curve(cid, CurveInput::Press { at: Point::new(x, y), size, double: false, mods }))
+    };
+    let drag = |a: &mut App, x: f32, y: f32, mods: Mods| send(a, MatrixMsg::Curve(cid, CurveInput::Drag { at: Point::new(x, y), size, mods }));
+    let release = |a: &mut App, x: f32, y: f32| send(a, MatrixMsg::Curve(cid, CurveInput::Release { at: Point::new(x, y), size }));
+    let stroke = |a: &App| a.projects.meta.matrix.curve(cid).unwrap().strokes[0].clone();
+    send(&mut a, MatrixMsg::ToggleCurve(row));
+    a.view.wave_kind = WaveKind::Sine;
+    // A sine across the whole curve, one cycle, in the middle 60 %.
+    send(&mut a, MatrixMsg::CurveTool(CanvasTool::Wave));
+    press(&mut a, 0.0, 80.0, none);
+    drag(&mut a, 400.0, 20.0, none);
+    release(&mut a, 400.0, 20.0);
+    let w = stroke(&a).wave.expect("a wave");
+    assert!((w.period() - 1.0).abs() < 1e-6);
+    assert!(a.stroke_ops().is_empty(), "nothing selected: no shape menu");
+    // Select it (a right click selects too), then drag its frequency handle (the end of the
+    // first cycle, on the middle line) to a quarter: four cycles (shift: not stepped).
+    send(&mut a, MatrixMsg::CurveTool(CanvasTool::Brush));
+    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Context { at: Point::new(1.0, 50.0), size }));
+    assert_eq!((a.mx.curve.selected, a.mx.tool), (Some(0), CanvasTool::Select));
+    assert_eq!(a.stroke_ops(), [("make plain", StrokeOp::Plain)]);
+    let shift = Mods { shift: true, ..none };
+    press(&mut a, 400.0, 50.0, none);
+    assert!(matches!(a.mx.curve.drag, Some(CurveDrag::Grip { width: false, .. })), "{:?}", a.mx.curve.drag);
+    drag(&mut a, 250.0, 50.0, shift);
+    drag(&mut a, 100.0, 50.0, shift);
+    release(&mut a, 100.0, 50.0);
+    assert!((stroke(&a).wave.unwrap().period() - 0.25).abs() < 1e-3, "{:?}", stroke(&a).wave);
+    let _ = a.update(Message::Undo);
+    assert!((stroke(&a).wave.unwrap().period() - 1.0).abs() < 1e-6, "one undo step");
+    let _ = a.update(Message::Redo);
+    // Alt and the wheel over the wave: its frequency a step at a time (an undo step a notch).
+    let before = stroke(&a).wave.unwrap().period();
+    send(
+        &mut a,
+        MatrixMsg::Curve(cid, CurveInput::Wheel { at: Point::new(1.0, 50.0), size, dy: -16.0, lines: true, mods: Mods { alt: true, ..none } }),
+    );
+    assert!(stroke(&a).wave.unwrap().period() < before, "up: faster");
+    send(&mut a, MatrixMsg::Curve(cid, CurveInput::Wheel { at: Point::new(1.0, 50.0), size, dy: -16.0, lines: true, mods: none }));
+    let stepped = stroke(&a).wave.unwrap().period();
+    let _ = a.update(Message::Undo);
+    assert!((stroke(&a).wave.unwrap().period() - before).abs() < 1e-9, "without alt nothing; one notch one step ({stepped})");
+    // Cmd alt on the box's top right corner, dragged down: a taper (a fading sine).
+    let r = curve_rect(&a.projects.meta.matrix.curve(cid).unwrap().strokes, Some(0), size).unwrap().grown(crate::model::transform::BOX_PAD);
+    let (cx, cy) = (r.x1 as f32, r.y0 as f32);
+    let taper = Mods { cmd: true, alt: true, ..none };
+    press(&mut a, cx, cy, taper);
+    assert!(matches!(a.mx.curve.drag, Some(CurveDrag::Box { .. })), "{:?}", a.mx.curve.drag);
+    drag(&mut a, cx, cy + 15.0, taper);
+    drag(&mut a, cx, cy + 25.0, taper);
+    release(&mut a, cx, cy + 25.0);
+    let q = stroke(&a).quad().expect("distorted");
+    assert!(q[2].d < 0.8 - 0.1 && q[1].d > 0.2 + 0.1, "the right side closes in, both ends: {q:?}");
+    assert!((q[3].d - 0.8).abs() < 1e-6 && (q[0].d - 0.2).abs() < 1e-6, "the left side stays: {q:?}");
+    assert_eq!(a.stroke_ops(), [("reset shape", StrokeOp::Reset), ("make plain", StrokeOp::Plain)]);
+    send(&mut a, MatrixMsg::Stroke(StrokeOp::Reset));
+    assert!(stroke(&a).env.is_none() && stroke(&a).wave.is_some(), "reset: the wave as drawn");
+    // Made plain: anchors only; then the right edge pulled to the middle halves it.
+    send(&mut a, MatrixMsg::Stroke(StrokeOp::Plain));
+    let plain = stroke(&a);
+    assert!(!plain.is_made() && plain.anchors.len() > 4);
+    let r = curve_rect(std::slice::from_ref(&plain), Some(0), size).unwrap().grown(crate::model::transform::BOX_PAD);
+    let mid = ((r.y0 + r.y1) / 2.0) as f32;
+    press(&mut a, r.x1 as f32, mid, none);
+    drag(&mut a, 300.0, mid, none);
+    drag(&mut a, 200.0, mid, none);
+    release(&mut a, 200.0, mid);
+    let (t0, t1, ..) = stroke(&a).bounds().unwrap();
+    assert!(t0.abs() < 0.03 && (0.45..0.55).contains(&t1), "{t0} {t1}");
+    // A random wave's next variation, from the shape menu.
+    a.view.wave_kind = WaveKind::Random;
+    send(&mut a, MatrixMsg::CurveTool(CanvasTool::Wave));
+    press(&mut a, 0.0, 90.0, none);
+    drag(&mut a, 400.0, 10.0, none);
+    release(&mut a, 400.0, 10.0);
+    a.mx.curve.selected = Some(1);
+    let strokes = |a: &App| a.projects.meta.matrix.curve(cid).unwrap().strokes.clone();
+    let seed = strokes(&a)[1].wave.unwrap().seed;
+    assert_eq!(a.stroke_ops()[0], ("new variation", StrokeOp::Variation));
+    send(&mut a, MatrixMsg::Stroke(StrokeOp::Variation));
+    assert_ne!(strokes(&a)[1].wave.unwrap().seed, seed);
+    assert_ne!(strokes(&a)[1].drawing(), {
+        let _ = a.update(Message::Undo);
+        strokes(&a)[1].drawing()
+    });
 }

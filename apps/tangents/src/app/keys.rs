@@ -132,6 +132,12 @@ pub fn focus_in(root: &'static str, id: &'static str) -> Task<Message> {
     iced::advanced::widget::operate(iced::advanced::widget::operation::scope(root.into(), focusable::focus(id.into())))
 }
 
+/// Focuses text field `id` in `root` with all its text selected (to type over).
+pub fn select_all_in(root: &'static str, id: &'static str) -> Task<Message> {
+    use iced::advanced::widget::operation::{scope, text_input};
+    focus_in(root, id).chain(iced::advanced::widget::operate(scope(root.into(), text_input::select_all(id.into()))))
+}
+
 /// The digit on a key of the number row.
 fn digit(key: &Physical) -> Option<u8> {
     let Physical::Code(code) = key else { return None };

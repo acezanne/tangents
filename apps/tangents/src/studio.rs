@@ -1495,6 +1495,12 @@ impl Studio {
         Ok(())
     }
 
+    /// Removes the lane owner's points on `param` from `from` to `to` ticks (both included).
+    pub fn clear_span(&mut self, key: &str, param: &str, from: i64, to: i64) -> Res<()> {
+        let (start, end) = (self.samples_at(from), self.samples_at(to) + 1);
+        self.merged(key, "automation.clear", &json!({"track": self.lane_owner().0, "param": lane_id(param), "start": start, "end": end})).map(drop)
+    }
+
     /// Removes every point of the lane owner's lane on `param`.
     pub fn clear_lane(&mut self, key: &str, param: &str) -> Res<()> {
         self.clear_lane_of(key, self.lane_owner(), param)

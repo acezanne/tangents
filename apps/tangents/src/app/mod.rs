@@ -117,6 +117,10 @@ pub enum Message {
     OpenProject(String),
     /// First press arms, second deletes.
     DeleteProject(String),
+    /// A new project from project `id`: a full copy (see `Store::copy_project`), then opened.
+    CopyProject(String),
+    /// The copy is made (its id), or why not.
+    ProjectCopied(Result<String, String>),
     NameInput(String),
     NameDone,
     SetRoot(u8),
@@ -192,6 +196,8 @@ pub enum Message {
     LaneFilter(String),
     /// Remove every point of the lane's parameter.
     ClearLane,
+    /// The lane's wave stamp on or off.
+    LaneStamp,
     /// Piano roll or canvas (tab toggles).
     SetEditor(Editor),
     ToggleEditor,

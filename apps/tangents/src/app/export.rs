@@ -212,7 +212,7 @@ impl Tangents {
     /// Where session records wait: the project's "Sessions" folder.
     fn sessions_dir(&self) -> PathBuf {
         match &self.projects.store {
-            Some(store) => store.dir(&self.projects.meta.id).join("Sessions"),
+            Some(store) => store.dir(&self.projects.meta.id).join(crate::model::project::EXPORTS_DIR),
             None => std::env::temp_dir().join("tangents-sessions"),
         }
     }

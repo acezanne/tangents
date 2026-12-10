@@ -19,6 +19,10 @@ pub struct Header<'a> {
     /// The parameter's label, and whether it has automation; `None` when the lane is unavailable.
     pub param: Option<(String, bool)>,
     pub has_points: bool,
+    /// The wave stamp: on, its icon, and the readout while one is dragged.
+    pub stamp: bool,
+    pub stamp_icon: Icon,
+    pub stamp_label: Option<String>,
     /// The keyboard acts on the lane.
     pub focused: bool,
     pub choices: Option<Element<'a, Message>>,
@@ -56,6 +60,26 @@ impl<'a> Header<'a> {
                     .style(theme::pill)
                     .on_press_maybe(self.has_points.then_some(Message::ClearLane)),
             );
+            let stamp = button(
+                row![icon(self.stamp_icon, 13.0, if self.stamp { theme::TEXT } else { theme::TEXT_DIM }), text("wave").size(theme::CAPTION)]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+            )
+            .padding([3, 10])
+            .style(theme::trigger(self.stamp))
+            .on_press(Message::LaneStamp);
+            r = r.push(iced::widget::tooltip(
+                stamp,
+                container(
+                    text("drag a box in the lane: the wave tool's kind as points; the wheel while dragging sets the frequency").size(theme::CAPTION),
+                )
+                .padding([4, 8])
+                .style(theme::popover),
+                iced::widget::tooltip::Position::Bottom,
+            ));
+            if let Some(l) = self.stamp_label.take() {
+                r = r.push(caption(l));
+            }
         }
         r = r.push(space().width(Length::Fill));
         if self.focused {

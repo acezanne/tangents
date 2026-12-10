@@ -124,6 +124,18 @@ impl CanvasState {
     }
 }
 
+/// Wave `w` of shape `s` with its handle held at `p` (the shape's space): the frequency handle
+/// sets the cycle (stepped by `bar`; `free`: not), the width handle a pulse's width.
+pub fn gripped(s: &Shape, w: Wave, p: Pt, width: bool, free: bool, bar: f64) -> Wave {
+    let t = drawing_time(s, p);
+    if width {
+        Wave { width: ((t - w.t0) / w.period().min(w.span())).clamp(0.02, 0.98), ..w }
+    } else {
+        let raw = (t - w.t0).max(w.span() / wave::MAX_CYCLES);
+        w.with_period(if free { raw } else { wave::ladder_period(raw, bar) })
+    }
+}
+
 /// The time in a shape's drawing under canvas point `p`: through its envelope's middle line
 /// when it is distorted (where the frequency handle is dragged).
 pub fn drawing_time(s: &Shape, p: Pt) -> f64 {
@@ -442,13 +454,7 @@ impl Tangents {
         }
         let gesture = gesture.or_else(|| Some((self.studio.gesture(if width { "pulse-width" } else { "wave-frequency" }), self.new_mark())));
         let v = self.canvas_view();
-        let t = drawing_time(orig, v.to_pt(at.x, at.y));
-        let w = if width {
-            Wave { width: ((t - w.t0) / w.period().min(w.span())).clamp(0.02, 0.98), ..w }
-        } else {
-            let raw = (t - w.t0).max(w.span() / wave::MAX_CYCLES);
-            w.with_period(if mods.shift { raw } else { wave::ladder_period(raw, self.bar_beats()) })
-        };
+        let w = gripped(orig, w, v.to_pt(at.x, at.y), width, mods.shift, self.bar_beats());
         if let Some((key, mark)) = &gesture {
             let (key, mark) = (key.clone(), *mark);
             self.replace(&key, mark, &[(i, orig.with_wave(w))]);

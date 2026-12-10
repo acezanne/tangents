@@ -36,10 +36,10 @@ use iced::Point;
 use soundcraft_time::TICKS_PER_QUARTER;
 
 /// Shape `s` with the corner of its envelope at box corner `(x, y)` (-1 left / top, 1 right /
-/// bottom on the screen) moved by the drag from `from` to `at`: alone (cmd), or with the other
+/// bottom on the screen; `to_pt` takes the screen to the shape's space) moved by the drag from `from` to `at`: alone (cmd), or with the other
 /// corner on its side mirrored (cmd alt: a taper); shift keeps the move to its larger axis.
 /// Held where time would fold back (see `model::envelope`).
-fn distort(v: CanvasView, s: &Shape, (x, y): (i8, i8), from: Point, at: Point, mods: Mods) -> Shape {
+pub(super) fn distort(to_pt: impl Fn(f32, f32) -> Pt, s: &Shape, (x, y): (i8, i8), from: Point, at: Point, mods: Mods) -> Shape {
     use crate::model::envelope::{Distort, clamped};
     let Some(e) = s.envelope() else { return s.clone() };
     let corner = match (x > 0, y > 0) {
@@ -56,7 +56,7 @@ fn distort(v: CanvasView, s: &Shape, (x, y): (i8, i8), from: Point, at: Point, m
             dx = 0.0;
         }
     }
-    let (a, b) = (v.to_pt(from.x, from.y), v.to_pt(from.x + dx, from.y + dy));
+    let (a, b) = (to_pt(from.x, from.y), to_pt(from.x + dx, from.y + dy));
     let how = if mods.alt { Distort::Taper } else { Distort::Free };
     let q = clamped(&e.quad, e.src[1] - e.src[0], corner, b.sub(a), how);
     s.distorted(q).unwrap_or_else(|| s.clone())
@@ -171,7 +171,7 @@ impl Tangents {
             Grip::Anchor { anchor } => self.anchor_moved(&d, anchor, at),
             Grip::Handle { anchor, side } => d.orig.iter().map(|(i, s)| (*i, bend(v, s, anchor, side, v.to_pt(at.x, at.y), mods.alt))).collect(),
             Grip::Box { handle: BoxHandle::Scale { x, y }, .. } if mods.cmd && x != 0 && y != 0 && d.orig.len() == 1 => {
-                d.orig.iter().map(|(i, s)| (*i, distort(v, s, (x, y), d.from, at, mods))).collect()
+                d.orig.iter().map(|(i, s)| (*i, distort(|x, y| v.to_pt(x, y), s, (x, y), d.from, at, mods))).collect()
             }
             Grip::Box { handle, rect } => {
                 let snap = |p: (f64, f64)| self.snap_screen(v, p);

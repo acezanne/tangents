@@ -383,11 +383,96 @@ impl Store {
         std::fs::write(&path, text).map_err(|e| io_err(&path, e))
     }
 
+    /// A new project `id` named `name`, a full copy of project `from`: its session, tangents
+    /// file and its own audio (takes, recordings, imported loops: the session's `Audio Files`),
+    /// so the two never share a file. Exports (the `Sessions` folder) stay behind, and so do
+    /// kits (in the data folder, shared by design). Made in a staging folder that becomes the
+    /// project only when complete: on any failure it is taken away and nothing is left. The
+    /// source is only read.
+    pub fn copy_project(&self, from: &str, id: &str, name: &str) -> Result<ProjectFile, String> {
+        if !is_project_id(from) || !is_project_id(id) {
+            return Err(format!("not a project id: {from} {id}"));
+        }
+        let mut meta = self.read(from)?;
+        let src = self.dir(from);
+        if !self.session_path(from).is_file() {
+            return Err(io_err(&self.session_path(from), "no session"));
+        }
+        let dest = self.dir(id);
+        if dest.exists() {
+            return Err(io_err(&dest, "is there already"));
+        }
+        let staging = self.root.join("projects").join(format!(".{id}.copying"));
+        let _ = std::fs::remove_dir_all(&staging);
+        let made = (|| {
+            copy_tree(&src, &staging, true)?;
+            let now = now();
+            meta.id = id.to_string();
+            meta.name = name.to_string();
+            meta.created = now;
+            meta.updated = now;
+            let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
+            let path = staging.join(META_FILE);
+            std::fs::write(&path, text).map_err(|e| io_err(&path, e))?;
+            std::fs::rename(&staging, &dest).map_err(|e| io_err(&dest, e))
+        })();
+        if let Err(e) = made {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+        Ok(meta)
+    }
+
+    /// The name for a copy of `name`: "<name> copy", then "copy 2", "copy 3" … (one no project
+    /// in `taken` has; a copy's copy counts on from its base name).
+    pub fn copy_name(name: &str, taken: &[String]) -> String {
+        let base = name.trim();
+        let base = match base.rsplit_once(" copy") {
+            Some((b, rest)) if rest.is_empty() || rest.trim().parse::<u32>().is_ok() => b,
+            _ => base,
+        };
+        let base = if base.is_empty() { "untitled" } else { base };
+        (1..)
+            .map(|n| if n == 1 { format!("{base} copy") } else { format!("{base} copy {n}") })
+            .find(|c| !taken.iter().any(|t| t == c))
+            .unwrap_or_else(|| format!("{base} copy"))
+    }
+
     fn set_last(&self, id: &str) -> Result<(), String> {
         let path = self.root.join(LAST_FILE);
         std::fs::write(&path, id).map_err(|e| io_err(&path, e))
     }
 }
+
+/// Whether `id` can name a project folder (no separators, no dots).
+fn is_project_id(id: &str) -> bool {
+    !id.is_empty() && !id.contains(['/', '\\', '.'])
+}
+
+/// Copies folder `from` into a new folder `to`, files and folders (links are not followed, and
+/// left out). At the top (`top`), the exports folder and temporary files stay behind.
+fn copy_tree(from: &Path, to: &Path, top: bool) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| io_err(to, e))?;
+    for entry in std::fs::read_dir(from).map_err(|e| io_err(from, e))? {
+        let entry = entry.map_err(|e| io_err(from, e))?;
+        let name = entry.file_name();
+        let (src, dst) = (entry.path(), to.join(&name));
+        let kind = entry.file_type().map_err(|e| io_err(&src, e))?;
+        let skip = top && (name == EXPORTS_DIR || name.to_string_lossy().ends_with(".tmp"));
+        if skip || kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
+            copy_tree(&src, &dst, false)?;
+        } else {
+            std::fs::copy(&src, &dst).map_err(|e| io_err(&src, e))?;
+        }
+    }
+    Ok(())
+}
+
+/// The folder in a project where its session exports go (not copied with it).
+pub const EXPORTS_DIR: &str = "Sessions";
 
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -500,5 +585,74 @@ mod tests {
         assert!(relative_time(now - 40 * 86_400, now).split(' ').count() >= 2);
         let m = ProjectFile { bars: 4, bpm: 128.0, updated: now, ..ProjectFile::new("x".into(), now) };
         assert_eq!(meta_line(&m, now), "just now · 4 bars · 128 bpm");
+    }
+
+    #[test]
+    fn a_copy_is_named_after_its_source() {
+        let taken = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(Store::copy_name("night drive", &[]), "night drive copy");
+        assert_eq!(Store::copy_name("night drive", &taken(&["night drive copy"])), "night drive copy 2");
+        assert_eq!(Store::copy_name("night drive copy", &taken(&["night drive copy", "night drive copy 2"])), "night drive copy 3");
+        assert_eq!(Store::copy_name("night drive copy 2", &taken(&["night drive copy"])), "night drive copy 2");
+        assert_eq!(Store::copy_name("copyist", &[]), "copyist copy");
+        assert_eq!(Store::copy_name("", &[]), "untitled copy");
+    }
+
+    #[test]
+    fn a_copy_is_whole_and_independent_and_leaves_its_source_alone() {
+        let (store, _dir) = temp_store();
+        let mut a = ProjectFile::new("src1".into(), 100);
+        a.name = "night drive".into();
+        store.write(&a).unwrap();
+        let dir = store.dir("src1");
+        std::fs::write(store.session_path("src1"), "{\"session\":1}").unwrap();
+        std::fs::create_dir_all(dir.join("Audio Files")).unwrap();
+        std::fs::write(dir.join("Audio Files").join("take 1.wav"), b"RIFF take").unwrap();
+        std::fs::create_dir_all(dir.join(super::EXPORTS_DIR)).unwrap();
+        std::fs::write(dir.join(super::EXPORTS_DIR).join("set.wav"), b"RIFF export").unwrap();
+        std::fs::write(dir.join("tangents.json.tmp"), b"half").unwrap();
+        let before = std::fs::read(dir.join(super::META_FILE)).unwrap();
+        let m = store.copy_project("src1", "dst1", "night drive copy").unwrap();
+        assert_eq!((m.id.as_str(), m.name.as_str()), ("dst1", "night drive copy"));
+        assert!(m.created > 100, "a new project, made now");
+        assert_eq!(store.read("dst1").unwrap(), m);
+        let new = store.dir("dst1");
+        assert_eq!(std::fs::read(store.session_path("dst1")).unwrap(), b"{\"session\":1}");
+        assert_eq!(std::fs::read(new.join("Audio Files").join("take 1.wav")).unwrap(), b"RIFF take");
+        assert!(!new.join(super::EXPORTS_DIR).exists() && !new.join("tangents.json.tmp").exists(), "exports and temporary files stay");
+        // Independent: changing the copy's audio leaves the source's.
+        std::fs::write(new.join("Audio Files").join("take 1.wav"), b"RIFF changed").unwrap();
+        assert_eq!(std::fs::read(dir.join("Audio Files").join("take 1.wav")).unwrap(), b"RIFF take");
+        assert_eq!(std::fs::read(dir.join(super::META_FILE)).unwrap(), before, "the source untouched");
+        assert_eq!(store.list().len(), 2);
+        assert!(store.copy_project("src1", "dst1", "again").is_err(), "never over a project");
+        assert!(store.copy_project("../src1", "dst2", "x").is_err());
+        // A project whose audio is gone still copies (its tracks say the file is missing).
+        std::fs::remove_dir_all(dir.join("Audio Files")).unwrap();
+        assert!(store.copy_project("src1", "dst3", "x").is_ok());
+        assert!(!store.dir("dst3").join("Audio Files").exists());
+        let _ = std::fs::remove_dir_all(store.root());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_copy_leaves_nothing_behind() {
+        use std::os::unix::fs::PermissionsExt;
+        let (store, _dir) = temp_store();
+        store.write(&ProjectFile::new("src2".into(), 100)).unwrap();
+        std::fs::write(store.session_path("src2"), "{}").unwrap();
+        let audio = store.dir("src2").join("Audio Files");
+        std::fs::create_dir_all(&audio).unwrap();
+        std::fs::write(audio.join("a.wav"), b"RIFF a").unwrap();
+        let locked = audio.join("b.wav");
+        std::fs::write(&locked, b"RIFF b").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let r = store.copy_project("src2", "dst4", "x");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(r.is_err(), "an unreadable file fails the copy");
+        let left: Vec<_> = std::fs::read_dir(store.root().join("projects")).unwrap().filter_map(Result::ok).map(|e| e.file_name()).collect();
+        assert_eq!(left, ["src2"], "no half-made project");
+        assert_eq!(store.list().len(), 1);
+        let _ = std::fs::remove_dir_all(store.root());
     }
 }

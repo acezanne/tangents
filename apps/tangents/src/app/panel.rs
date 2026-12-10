@@ -286,7 +286,7 @@ impl Tangents {
         let mute = bead(self.studio.muted(t), theme::MUTE, MixMsg::Mute(ch), "mute");
         let solo = bead(self.studio.soloed(t), theme::SOLO, MixMsg::Solo(ch), "solo");
         let v = self.studio.pan(ch);
-        let small = pan::view(Pan { value: v, dim, width: w }, move |i| mix(MixMsg::Pan(ch, i)));
+        let small = self.pickable(pan::view(Pan { value: v, dim, width: w }, move |i| mix(MixMsg::Pan(ch, i))));
         let open = self.view.popup == Some(Popup::Pan(ch));
         let big = open.then(|| {
             let s = slider(-1.0..=1.0, v, move |x| mix(MixMsg::PanSet(ch, x)))
@@ -311,7 +311,7 @@ impl Tangents {
         f.width = w;
         f.height = STRIP_FADER_H;
         f.sturdy = true;
-        let fader = fader::view(f, move |i| mix(MixMsg::Volume(ch, i)));
+        let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Volume(ch, i))));
         // Play/stop shows what a press does, as the transport's play does: a square while it
         // plays, a triangle while stopped; armed, the triangle pulses until the bar.
         let glow = if armed { self.pending_pulse() } else { 1.0 };
@@ -379,7 +379,7 @@ impl Tangents {
         f.width = w;
         f.height = STRIP_FADER_H;
         f.sturdy = true;
-        let fader = fader::view(f, move |i| mix(MixMsg::Volume(ch, i)));
+        let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Volume(ch, i))));
         let on = self.tab() == ch;
         let tab = button(container(text("main").size(theme::CAPTION).wrapping(text::Wrapping::None)).center(Length::Fill))
             .width(w)
@@ -533,10 +533,10 @@ impl Tangents {
             Channel::Audio(t) => self.studio.muted(soundcraft_engine::model::TrackId(t)),
             _ => self.studio.muted(self.studio.drums),
         };
-        let pad = xy::view(
+        let pad = self.pickable(xy::view(
             Xy { x, y, color, readout: (format!("1 {}", send_text(send_db(x))), format!("2 {}", send_text(send_db(y)))), dim: quiet },
             move |i| mix(MixMsg::Sends(ch, i)),
-        );
+        ));
         iced::widget::tooltip(
             pad,
             container(text("sends: across aux 1, up aux 2").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
@@ -592,7 +592,7 @@ impl Tangents {
                 f.in_lane = self.view.lane_param == *id;
                 let pid = p.id;
                 r = r.push(
-                    container(fader::view(f, move |input| Message::Knob(KnobEvent { id: pid, input })))
+                    container(self.pickable(fader::view(f, move |input| Message::Knob(KnobEvent { id: pid, input }))))
                         .width(Length::FillPortion(1))
                         .center_x(Length::FillPortion(1)),
                 );
@@ -694,7 +694,7 @@ impl Tangents {
             f.chosen = self.view.pad == row_i;
             f.readout = format!("{v:+.0}");
             let id = p.id;
-            let fader = fader::view(f, move |i| mix(MixMsg::Param(Target::Drums, id, i)));
+            let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Param(Target::Drums, id, i))));
             // The pad's toggle: lit while it plays, hollow when muted.
             let dot = button(container(controls::led(!muted, pink, true)).center(Length::Fill))
                 .width(PAD_W)
@@ -715,7 +715,7 @@ impl Tangents {
             f.color = pink;
             let id = p.id;
             sel = sel.push(
-                container(fader::view(f, move |i| mix(MixMsg::Param(Target::Drums, id, i))))
+                container(self.pickable(fader::view(f, move |i| mix(MixMsg::Param(Target::Drums, id, i)))))
                     .width(Length::FillPortion(1))
                     .center_x(Length::FillPortion(1)),
             );
@@ -731,7 +731,7 @@ impl Tangents {
             let v = value(p).unwrap_or(p.default);
             let short: String = p.name.to_lowercase().chars().take(9).collect();
             let id = p.id;
-            r = r.push(fader::view(param_fader(p, v, &short), move |i| mix(MixMsg::Param(target, id, i))));
+            r = r.push(self.pickable(fader::view(param_fader(p, v, &short), move |i| mix(MixMsg::Param(target, id, i)))));
         }
         r.wrap().vertical_spacing(8).into()
     }
@@ -807,7 +807,7 @@ impl Tangents {
         let d = shown.unwrap_or_default();
         let automated = ["amount", "character"].iter().any(|id| self.studio.fx_automated(ch, slot, id));
         let pad = crate::ui::brick::Pad { character, amount, ink: self.channel_color(ch), input: d.input, output: d.output, automated };
-        let pad = crate::ui::brick::view(pad, move |i| mix(MixMsg::Brick(slot, i)));
+        let pad = self.pickable(crate::ui::brick::view(pad, move |i| mix(MixMsg::Brick(slot, i))));
         let on = self.brick_lufs;
         let toggle = button(row![controls::led(on, theme::ACCENT, true), text("lufs").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
             .padding([2, 4])
@@ -869,7 +869,7 @@ impl Tangents {
                 Which::Pitch => "pitch",
                 Which::Voice => "voice",
             };
-            column![caption(name), tune_ui::view(p, side, move |i| mix(MixMsg::Tune(slot, which, i)))].spacing(3)
+            column![caption(name), self.pickable(tune_ui::view(p, side, move |i| mix(MixMsg::Tune(slot, which, i))))].spacing(3)
         };
         let pads: Element<'_, Message> = if stacked {
             column![pad(Which::Pitch), pad(Which::Voice)].spacing(6).into()

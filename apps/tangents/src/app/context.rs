@@ -287,6 +287,20 @@ impl Tangents {
         Some(Task::none())
     }
 
+    /// Control `e`, in pick mode outlined (a control the matrix can reach: a click connects it).
+    /// The outline sits on the control's own bounds, so nothing moves.
+    pub(super) fn pickable<'a>(&self, e: Element<'a, Message>) -> Element<'a, Message> {
+        if self.ctx.picking.is_none() || !self.ctx.axes.is_empty() {
+            return e;
+        }
+        container(e)
+            .style(|_| container::Style {
+                border: iced::Border { color: theme::fade(theme::ACCENT, 0.45), width: 1.0, radius: 4.0.into() },
+                ..container::Style::default()
+            })
+            .into()
+    }
+
     /// The menu as a layer over the window, at its place.
     pub(super) fn context_layer(&self) -> Option<Element<'_, Message>> {
         let menu = self.ctx.menu.as_ref()?;

@@ -21,11 +21,14 @@
 use super::matrix::{Kind, Missing, Offer};
 use super::{Message, Tangents, keys};
 use crate::controls::{Control, Learn, PadInput, StickMode};
+use crate::model::canvas::Pick;
 use crate::model::matrix::{self, Link, MAX_ROWS, MAX_TARGETS, Source, Standard, Target};
+use crate::model::notes::DRAG_THRESHOLD;
 use crate::model::project::WindowPlace;
 use crate::model::shapes::{self, Anchor, Pt, Shape};
+use crate::model::transform::{self, BoxHandle, Mods, Rect};
 use crate::state::{CanvasTool, Tool};
-use crate::ui::matrix::{CurveInput, End, RangeInput, curve_pt, curve_xy};
+use crate::ui::matrix::{CurveInput, End, RangeInput, curve_affine, curve_pick, curve_pt, curve_pt_free, curve_rect, curve_xy};
 use crate::ui::xy::{self, XyInput};
 use iced::{Point, Size, Task, window};
 use std::collections::HashMap;
@@ -94,6 +97,8 @@ pub enum MatrixMsg {
     /// The pointer on curve `id`'s rectangle.
     Curve(u64, CurveInput),
     ClearCurve(u64),
+    /// The open curve's selected stroke: a variation, reset, made plain.
+    Stroke(StrokeOp),
     Pick(PickMsg),
     /// The window opened: whether it is on a screen there is now (see `open_matrix`).
     Placed(window::Id, bool),
@@ -238,6 +243,32 @@ pub enum CurveDrag {
     /// The wave tool's box (curve space), its cycle length (None: one across) and the wheel's
     /// travel not yet a step.
     Wave(Pt, Pt, Option<f64>, f32),
+    /// The selected wave's frequency handle (or a pulse's width handle, `width`) held: the
+    /// stroke as it was, where the press was.
+    Grip {
+        width: bool,
+        orig: Shape,
+        from: Point,
+    },
+    /// A handle of the selected stroke's box held (scale, stretch, rotate, skew; cmd on a
+    /// corner distorts, cmd alt tapers): the box and the stroke as they were.
+    Box {
+        handle: BoxHandle,
+        rect: Rect,
+        orig: Shape,
+        from: Point,
+    },
+}
+
+/// What a curve's shape menu does to the selected stroke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrokeOp {
+    /// A random or perlin wave's next variation.
+    Variation,
+    /// A distorted stroke undistorted.
+    Reset,
+    /// A made stroke (a wave, or distorted) as plain anchors.
+    Plain,
 }
 
 /// The curve being edited: the drag, the selected stroke, a curve being placed (its anchors).
@@ -248,6 +279,7 @@ pub struct CurveEdit {
     pub placing: Option<Vec<Anchor>>,
     /// The rectangle's size at the last press.
     pub size: Size,
+    pub wheel: f32,
 }
 
 /// The windows, and the matrix window's own state.
@@ -763,6 +795,7 @@ impl Tangents {
                     }
                 });
             }
+            MatrixMsg::Stroke(op) => self.stroke_op(op),
             MatrixMsg::Pick(p) => return self.pick_msg(p),
             MatrixMsg::Placed(id, on_screen) => return self.placed(id, on_screen),
         }
@@ -914,15 +947,11 @@ impl Tangents {
     fn curve_input(&mut self, cid: u64, input: CurveInput) {
         let Some(strokes) = self.projects.meta.matrix.curve(cid).map(|c| c.strokes.clone()) else { return };
         match input {
-            CurveInput::Press { at, size, double } => {
+            CurveInput::Press { at, size, double, .. } => {
                 self.mx.curve.size = size;
                 let pt = curve_pt(at, size);
                 match self.mx.tool {
-                    CanvasTool::Select => {
-                        let hit = shapes::hit_test(&strokes, (at.x, at.y), HIT_TOL, |p| curve_xy(p, size));
-                        self.mx.curve.selected = hit;
-                        self.mx.curve.drag = hit.map(|_| CurveDrag::Move(pt));
-                    }
+                    CanvasTool::Select => self.curve_select(&strokes, at, size),
                     CanvasTool::Brush => self.mx.curve.drag = Some(CurveDrag::Brush(vec![at])),
                     CanvasTool::Line => self.mx.curve.drag = Some(CurveDrag::Line(pt, pt)),
                     CanvasTool::Wave => self.mx.curve.drag = Some(CurveDrag::Wave(pt, pt, None, 0.0)),
@@ -935,7 +964,7 @@ impl Tangents {
                     }
                 }
             }
-            CurveInput::Drag { at, size } => {
+            CurveInput::Drag { at, size, mods } => {
                 let pt = curve_pt(at, size);
                 match self.mx.curve.drag.as_mut() {
                     Some(CurveDrag::Brush(pts)) => pts.push(at),
@@ -949,6 +978,12 @@ impl Tangents {
                                 *s = s.shifted(dt, dd);
                             }
                         });
+                    }
+                    Some(CurveDrag::Grip { .. } | CurveDrag::Box { .. }) => {
+                        let Some(d) = self.mx.curve.drag.clone() else { return };
+                        if let Some(new) = self.curve_held(&d, at, size, mods) {
+                            self.set_stroke_live(cid, new);
+                        }
                     }
                     None => {}
                 }
@@ -964,7 +999,7 @@ impl Tangents {
                         self.add_stroke(cid, vec![Anchor::corner(a), Anchor::corner(b)]);
                     }
                 }
-                Some(CurveDrag::Move(_)) => self.matrix_done(),
+                Some(CurveDrag::Move(_) | CurveDrag::Grip { .. } | CurveDrag::Box { .. }) => self.matrix_done(),
                 Some(CurveDrag::Wave(a, b, period, _)) if (b.t - a.t).abs() > 1e-3 => {
                     let w = self.curve_wave(a, b, period);
                     self.add_curve_shape(cid, Shape::of_wave(0, w));
@@ -972,25 +1007,161 @@ impl Tangents {
                 Some(CurveDrag::Wave(..)) => {}
                 None => {}
             },
-            CurveInput::Wheel { dy, lines } => {
-                let bar = self.curve_bar();
-                let wave = self
-                    .mx
-                    .curve
-                    .drag
-                    .as_ref()
-                    .and_then(|d| if let CurveDrag::Wave(a, b, p, _) = d { Some(self.curve_wave(*a, *b, *p).period()) } else { None });
-                if let (Some(now), Some(CurveDrag::Wave(_, _, period, acc))) = (wave, self.mx.curve.drag.as_mut()) {
-                    *acc += dy;
-                    let unit = if lines { 16.0 } else { 40.0 };
-                    let notches = (*acc / unit).trunc();
-                    *acc -= notches * unit;
-                    if notches != 0.0 {
-                        *period = Some(crate::model::wave::stepped_period(now, bar, -(notches as i32)));
+            CurveInput::Wheel { at, size, dy, lines, mods } => self.curve_wheel(cid, &strokes, at, size, dy, lines, mods),
+            CurveInput::Context { at, size } => {
+                if self.mx.curve.drag.is_none() {
+                    let hit = shapes::hit_test(&strokes, (at.x, at.y), HIT_TOL, |p| curve_xy(p, size));
+                    if hit.is_some() {
+                        self.mx.tool = CanvasTool::Select;
                     }
+                    self.mx.curve.selected = hit;
                 }
             }
         }
+    }
+
+    /// A press with the select tool: a wave's handle, the box's, a stroke (selected and moved)
+    /// or nothing (the selection dropped).
+    fn curve_select(&mut self, strokes: &[Shape], at: Point, size: Size) {
+        let pt = curve_pt(at, size);
+        let sel = self.mx.curve.selected;
+        let held = sel.and_then(|i| strokes.get(i)).cloned();
+        self.mx.curve.drag = match (curve_pick(strokes, sel, size, at), held) {
+            (Pick::Freq(_), Some(orig)) => Some(CurveDrag::Grip { width: false, orig, from: at }),
+            (Pick::Width(_), Some(orig)) => Some(CurveDrag::Grip { width: true, orig, from: at }),
+            (Pick::Box(handle), Some(orig)) => curve_rect(strokes, sel, size).map(|rect| CurveDrag::Box { handle, rect, orig, from: at }),
+            (Pick::Shape(i), _) => {
+                self.mx.curve.selected = Some(i);
+                Some(CurveDrag::Move(pt))
+            }
+            _ => {
+                self.mx.curve.selected = None;
+                None
+            }
+        };
+    }
+
+    /// The held stroke as the pointer at `at` has it now (None before it has really moved).
+    fn curve_held(&self, d: &CurveDrag, at: Point, size: Size, mods: Mods) -> Option<Shape> {
+        let to_pt = move |x: f32, y: f32| curve_pt_free(Point::new(x, y), size);
+        match d {
+            CurveDrag::Grip { width, orig, from } => {
+                let w = orig.wave?;
+                (from.distance(at) >= DRAG_THRESHOLD)
+                    .then(|| orig.with_wave(super::canvas::gripped(orig, w, to_pt(at.x, at.y), *width, mods.shift, self.curve_bar())))
+            }
+            CurveDrag::Box { handle, rect, orig, from } => {
+                if from.distance(at) < DRAG_THRESHOLD {
+                    return None;
+                }
+                if let BoxHandle::Scale { x, y } = *handle
+                    && mods.cmd
+                    && x != 0
+                    && y != 0
+                {
+                    return Some(super::canvas_edit::distort(to_pt, orig, (x, y), *from, at, mods));
+                }
+                let screen =
+                    transform::drag_map(*handle, rect, (f64::from(from.x), f64::from(from.y)), (f64::from(at.x), f64::from(at.y)), mods, |p| p);
+                Some(transform::transformed(orig, &screen.conjugate(&curve_affine(size))))
+            }
+            _ => None,
+        }
+    }
+
+    /// The open curve's selected stroke becomes `new`, live (one undo step when let go).
+    fn set_stroke_live(&mut self, cid: u64, new: Shape) {
+        let Some(i) = self.mx.curve.selected else { return };
+        self.matrix_live("matrix-curve", |m| {
+            if let Some(s) = m.curve_mut(cid).and_then(|c| c.strokes.get_mut(i)) {
+                *s = new;
+            }
+        });
+    }
+
+    /// The wheel on a curve: while a wave is drawn, its cycles; with alt over the selected wave
+    /// (select tool), its frequency (an undo step a notch).
+    #[allow(clippy::too_many_arguments)]
+    fn curve_wheel(&mut self, cid: u64, strokes: &[Shape], at: Point, size: Size, dy: f32, lines: bool, mods: Mods) {
+        let bar = self.curve_bar();
+        let drawing = matches!(self.mx.curve.drag, Some(CurveDrag::Wave(..)));
+        let target = self.mx.curve.selected.filter(|i| {
+            !drawing
+                && mods.alt
+                && self.mx.tool == CanvasTool::Select
+                && strokes.get(*i).is_some_and(|s| {
+                    s.wave.is_some() && shapes::hit_test(std::slice::from_ref(s), (at.x, at.y), HIT_TOL * 2.0, |p| curve_xy(p, size)).is_some()
+                })
+        });
+        if !drawing && target.is_none() {
+            return;
+        }
+        self.mx.curve.wheel += dy;
+        let unit = if lines { 16.0 } else { 40.0 };
+        let notches = (self.mx.curve.wheel / unit).trunc();
+        self.mx.curve.wheel -= notches * unit;
+        // Up (the wheel away) is faster.
+        let by = -(notches as i32);
+        if by == 0 {
+            return;
+        }
+        if let Some(CurveDrag::Wave(a, b, period, _)) = self.mx.curve.drag.clone() {
+            let now = self.curve_wave(a, b, period).period();
+            if let Some(CurveDrag::Wave(_, _, p, _)) = self.mx.curve.drag.as_mut() {
+                *p = Some(crate::model::wave::stepped_period(now, bar, by));
+            }
+        } else if let Some(i) = target {
+            self.edit_matrix("wave-frequency", |m| {
+                if let Some(s) = m.curve_mut(cid).and_then(|c| c.strokes.get_mut(i))
+                    && let Some(w) = s.wave
+                {
+                    *s = s.with_wave(w.with_period(crate::model::wave::stepped_period(w.period(), bar, by)));
+                }
+            });
+        }
+    }
+
+    /// What the shape menu can do to the open curve's selected stroke (its words and op).
+    pub fn stroke_ops(&self) -> Vec<(&'static str, StrokeOp)> {
+        let Some(s) = self.selected_stroke() else { return Vec::new() };
+        let mut out = Vec::new();
+        if s.wave.is_some_and(|w| matches!(w.kind, crate::model::wave::WaveKind::Random | crate::model::wave::WaveKind::Perlin)) {
+            out.push(("new variation", StrokeOp::Variation));
+        }
+        if s.env.is_some() {
+            out.push(("reset shape", StrokeOp::Reset));
+        }
+        if s.is_made() {
+            out.push(("make plain", StrokeOp::Plain));
+        }
+        out
+    }
+
+    fn selected_stroke(&self) -> Option<&Shape> {
+        let cid = self.open_curve()?;
+        self.projects.meta.matrix.curve(cid)?.strokes.get(self.mx.curve.selected?)
+    }
+
+    /// The open curve's selected stroke changed by `op`: one undo step.
+    fn stroke_op(&mut self, op: StrokeOp) {
+        let (Some(cid), Some(i)) = (self.open_curve(), self.mx.curve.selected) else { return };
+        let Some(s) = self.selected_stroke().cloned() else { return };
+        let new = match op {
+            StrokeOp::Variation => s.wave.map(|w| s.with_wave(crate::model::wave::Wave { seed: super::context::new_seed(w.seed), ..w })),
+            StrokeOp::Reset => s.env.is_some().then(|| s.reset()),
+            StrokeOp::Plain => s.is_made().then(|| s.plain()),
+        };
+        let Some(new) = new else { return };
+        let what = match op {
+            StrokeOp::Variation => "wave-variation",
+            StrokeOp::Reset => "shape-reset",
+            StrokeOp::Plain => "shape-plain",
+        };
+        self.edit_matrix(what, |m| {
+            if let Some(slot) = m.curve_mut(cid).and_then(|c| c.strokes.get_mut(i)) {
+                *slot = new;
+            }
+        });
     }
 
     /// A bar in curve space (the curve spans the arrangement).
