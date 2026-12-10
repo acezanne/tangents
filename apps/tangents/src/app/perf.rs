@@ -26,7 +26,7 @@ use iced::{Alignment, Element, Length, Padding, Point, Size};
 use std::cell::Cell;
 
 /// The panel's size at first, its least and its most.
-pub const DEFAULT: Size = Size::new(330.0, 250.0);
+pub const DEFAULT: Size = Size::new(330.0, 296.0);
 pub const MIN: Size = Size::new(200.0, 140.0);
 pub const MAX: Size = Size::new(1000.0, 760.0);
 const HEADER_H: f32 = 30.0;
@@ -73,10 +73,14 @@ impl PerfUi {
     }
 }
 
-/// The panel's place at first: at the left under the toolbar.
+/// The panel's place at first: at the left under the toolbar, beside the tool rail and below
+/// the chord strip and the ruler, so it covers neither.
 pub fn default_at() -> (f32, f32) {
-    (theme::OUTER, theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP)
+    (theme::OUTER + theme::RAIL_W + theme::GAP, theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP + UNDER_STRIP)
 }
+
+/// The chord strip and the ruler's height, under the toolbar.
+const UNDER_STRIP: f32 = 48.0;
 
 /// Place `at`, size `size` kept inside `area` (an unknown area keeps them): the size within
 /// [`MIN`] … [`MAX`] and the area, then the place so the whole panel is in.
@@ -105,8 +109,11 @@ impl Tangents {
 
     /// The panel's place and size now (inside the window).
     pub fn perf_place(&self) -> ((f32, f32), (f32, f32)) {
+        // The phone's block, while it shows, adds to the height (the controls keep theirs).
         let p = &self.projects.meta.perf;
-        inside(p.at.unwrap_or_else(default_at), p.size.unwrap_or((DEFAULT.width, DEFAULT.height)), self.perf.area.get())
+        let (w, h) = p.size.unwrap_or((DEFAULT.width, DEFAULT.height));
+        let extra = self.phone_block_h();
+        inside(p.at.unwrap_or_else(default_at), (w, h + extra), self.perf.area.get())
     }
 
     pub(super) fn open_perf(&mut self, open: bool) {
@@ -228,9 +235,11 @@ impl Tangents {
             .padding(Padding { right: 6.0, ..Padding::ZERO })
             .align_y(Alignment::Center)
             .height(HEADER_H);
-        // Pads as big as two fit across (within reason); sliders as tall.
+        // Pads as big as two fit across (within reason); sliders as tall. The phone's block takes
+        // its own height above them.
         let inner = w - 24.0;
-        let side = ((inner - 12.0) / 2.0).clamp(90.0, 260.0).min(inner).min(h - HEADER_H - 64.0).max(60.0);
+        let room = h - self.phone_block_h();
+        let side = ((inner - 12.0) / 2.0).clamp(90.0, 260.0).min(inner).min(room - HEADER_H - 64.0).max(60.0);
         let cells = self.projects.meta.matrix.perf.iter().map(|c| self.perf_cell(c, side));
         let body = Row::from_iter(cells).spacing(12).wrap().vertical_spacing(10);
         let body = scrollable(container(body).padding(Padding { left: 12.0, right: 12.0, bottom: 10.0, top: 2.0 }))

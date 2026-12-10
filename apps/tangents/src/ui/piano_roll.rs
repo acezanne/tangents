@@ -364,7 +364,7 @@ impl PianoRoll<'_> {
                     }
                     if pc == 0 && v.row_h >= 7.0 {
                         let name = crate::model::scales::pitch_name(pitch);
-                        label(f, &name, Point::new(GUTTER - 6.0, y + v.row_h / 2.0), 8.5, theme::TEXT_FAINT, Alignment::Right);
+                        label(f, &name, Point::new(GUTTER - 6.0, y + v.row_h / 2.0), 9.0, theme::TEXT_DIM, Alignment::Right);
                     }
                     continue;
                 }
@@ -399,7 +399,7 @@ impl PianoRoll<'_> {
         for (i, c) in LaneControl::ALL.iter().enumerate() {
             let cy = top + CONTROL_H * (i as f32 + 0.5);
             let cx = STRIP_W / 2.0;
-            let ink = if hot == Some(*c) { theme::TEXT } else { theme::TEXT_FAINT };
+            let ink = if hot == Some(*c) { theme::TEXT } else { theme::TEXT_DIM };
             if hot == Some(*c) {
                 rounded(f, Rectangle { x: 3.0, y: cy - CONTROL_H / 2.0 + 1.0, width: STRIP_W - 6.0, height: CONTROL_H - 2.0 }, 3.0, white(20));
             }
@@ -413,18 +413,23 @@ impl PianoRoll<'_> {
                     line(f, (0.0, -4.0), (0.0, 4.0));
                 }
                 LaneControl::ZoomOut => line(f, (-4.0, 0.0), (4.0, 0.0)),
-                LaneControl::OctaveUp => {
-                    line(f, (-4.0, 2.0), (0.0, -2.0));
-                    line(f, (0.0, -2.0), (4.0, 2.0));
+                // An octave: an arrow with a small "8" beside it.
+                LaneControl::OctaveUp | LaneControl::OctaveDown => {
+                    let d = if *c == LaneControl::OctaveUp { -1.0 } else { 1.0 };
+                    line(f, (-3.0, -4.0 * d), (-3.0, 4.0 * d));
+                    line(f, (-6.0, 1.0 * d), (-3.0, 4.0 * d));
+                    line(f, (0.0, 1.0 * d), (-3.0, 4.0 * d));
+                    label(f, "8", Point::new(cx + 4.5, cy), 9.0, ink, Alignment::Center);
                 }
-                LaneControl::OctaveDown => {
-                    line(f, (-4.0, -2.0), (0.0, 2.0));
-                    line(f, (0.0, 2.0), (4.0, -2.0));
-                }
+                // Fit: two bars, an arrow between them reaching both.
                 LaneControl::Fit => {
-                    line(f, (-4.0, -4.0), (4.0, -4.0));
-                    line(f, (-4.0, 4.0), (4.0, 4.0));
-                    line(f, (0.0, -2.0), (0.0, 2.0));
+                    line(f, (-4.0, -5.0), (4.0, -5.0));
+                    line(f, (-4.0, 5.0), (4.0, 5.0));
+                    line(f, (0.0, -3.0), (0.0, 3.0));
+                    line(f, (-2.0, -1.0), (0.0, -3.0));
+                    line(f, (2.0, -1.0), (0.0, -3.0));
+                    line(f, (-2.0, 1.0), (0.0, 3.0));
+                    line(f, (2.0, 1.0), (0.0, 3.0));
                 }
             }
             if hot == Some(*c) {

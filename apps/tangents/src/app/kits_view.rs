@@ -146,7 +146,7 @@ impl Tangents {
             menu::panel(menu::list(items, None, 240.0, 340.0))
         });
         let armed = ed.armed == Some(i);
-        let target = button(text(if armed { "drop here ●" } else { "drop here" }).size(theme::CAPTION).color(if armed { theme::TEXT } else { theme::TEXT_FAINT }))
+        let target = button(text(if armed { "drop here ●" } else { "drop here" }).size(theme::CAPTION).color(if armed { theme::TEXT } else { theme::TEXT_DIM }))
             .padding([3, 8])
             .style(theme::trigger(armed))
             .on_press(k(KitMsg::Arm(i)));

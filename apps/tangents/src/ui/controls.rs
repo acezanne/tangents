@@ -102,14 +102,26 @@ pub fn capsule(_theme: &Theme) -> container::Style {
     container::Style { border: edge(LINE_STRONG, 1.0, 999.0), ..container::Style::default() }
 }
 
-/// One option of a group: lit when chosen.
+/// One option of a group: lit when chosen (full white on a lit pill), dim when not.
 pub fn option_style(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    option_style_in(on, true)
+}
+
+/// [`option_style`] in a group that is `live` (any option can be pressed). The chosen option of
+/// a live group is often not pressable (choosing it again does nothing): it stays lit. A group
+/// with nothing to press is disabled as a whole, its chosen option too.
+pub fn option_style_in(on: bool, live: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {
-        background: if on { Some(Background::Color(SURFACE_3)) } else { hot(status).then(|| Background::Color(white(12))) },
+        background: match status {
+            button::Status::Disabled if on && !live => Some(Background::Color(fade(SURFACE_3, DISABLED))),
+            _ if on => Some(Background::Color(SURFACE_3)),
+            _ => hot(status).then(|| Background::Color(white(12))),
+        },
         text_color: match status {
-            button::Status::Disabled => fade(TEXT_FAINT, DISABLED),
+            button::Status::Disabled if on && live => TEXT,
+            button::Status::Disabled => fade(TEXT_DIM, DISABLED),
             _ if on || hot(status) => TEXT,
-            _ => TEXT_FAINT,
+            _ => TEXT_DIM,
         },
         border: edge(Color::TRANSPARENT, 0.0, 999.0),
         shadow: Shadow::default(),
@@ -125,10 +137,11 @@ pub fn group<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>) -> Elem
 /// [`group`] with its options' own padding (vertical, horizontal).
 pub fn group_padded<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, pad: [f32; 2]) -> Element<'a, M> {
     let n = options.len();
+    let live = options.iter().any(|o| o.2.is_some());
     let mut r = Row::new().align_y(Alignment::Center);
     for (i, (label, on, press)) in options.into_iter().enumerate() {
-        r = r
-            .push(button(text(label).size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad).style(option_style(on)).on_press_maybe(press));
+        let b = button(text(label).size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad);
+        r = r.push(b.style(option_style_in(on, live)).on_press_maybe(press));
         if i + 1 < n {
             r = r.push(container(space()).width(1).height(10).style(theme::hairline(LINE_STRONG)));
         }

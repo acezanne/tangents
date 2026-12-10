@@ -268,9 +268,12 @@ impl Look {
         {
             let view = self.app.view_window(self.window);
             let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
-            // Overlays (menus, popovers) are laid out by an update: one with nothing in it.
+            // A redraw's update first, as a window's would be: it lays out the overlays (menus,
+            // popovers) and settles each widget's status (a button that never saw one is drawn
+            // disabled).
+            let redraw = [Event::Window(window::Event::RedrawRequested(Instant::now()))];
             let mut none = Vec::new();
-            let _ = ui.update(&[], cursor, &mut self.renderer, &mut iced_runtime::core::clipboard::Null, &mut none);
+            let _ = ui.update(&redraw, cursor, &mut self.renderer, &mut iced_runtime::core::clipboard::Null, &mut none);
             ui.draw(&mut self.renderer, &theme, &iced::advanced::renderer::Style { text_color: base.text_color }, cursor);
             self.cache = Some(ui.into_cache());
         }

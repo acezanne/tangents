@@ -42,7 +42,9 @@ pub const PANEL_EDGE: Color = rgba(196, 204, 255, 30);
 pub const PANEL_SHADOW: Color = rgba(0, 0, 4, 170);
 /// The grid's own field, where the arrangement is: a faint lift off the background.
 pub const GRID_FIELD: Color = rgba(130, 140, 255, 7);
-pub const POPOVER: Color = rgba(18, 14, 40, 248);
+/// Popovers, menus, dropdowns and dialog panels: one deep, opaque surface, so nothing behind
+/// shows through their text (even 97 % let bright text behind read as ghosts).
+pub const POPOVER: Color = rgba(18, 14, 40, 255);
 pub const LINE: Color = white(18);
 pub const LINE_STRONG: Color = white(41);
 

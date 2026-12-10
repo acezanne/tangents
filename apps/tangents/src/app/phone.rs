@@ -25,7 +25,12 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 /// The QR code's side on the panel.
-const QR_SIDE: f32 = 132.0;
+/// The code's side: small in the panel; clicked, large enough to scan from across a desk.
+const QR_SIDE: f32 = 76.0;
+const QR_BIG: f32 = 140.0;
+/// The block's words: three lines (and the gap under the block).
+const WORDS_H: f32 = 64.0;
+const BLOCK_PAD: f32 = 8.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhoneMsg {
@@ -33,6 +38,8 @@ pub enum PhoneMsg {
     Toggle,
     /// Typing in the link's field (it is there to be selected and copied; typing changes nothing).
     Link(String),
+    /// The code: small or large.
+    Enlarge,
 }
 
 #[derive(Default)]
@@ -41,6 +48,8 @@ pub struct PhoneState {
     link: String,
     qr: Option<QrCode>,
     pub error: Option<String>,
+    /// The code is shown large.
+    big: bool,
     /// The look-only instance: the address shown in place of a server's (none is started).
     stand_in: Option<String>,
     /// The value of each control the devices have from the app (or sent themselves).
@@ -64,6 +73,7 @@ impl Tangents {
                 Err(e) => self.phone.error = Some(e),
             },
             PhoneMsg::Link(_) => {}
+            PhoneMsg::Enlarge => self.phone.big = !self.phone.big,
         }
     }
 
@@ -180,18 +190,43 @@ impl Tangents {
             n => format!("{n} devices"),
         };
         let words = column![
-            text(format!("on · {address}")).size(theme::TEXT_SM),
+            text(format!("on · {address} · {devices}")).size(theme::CAPTION).wrapping(iced::widget::text::Wrapping::None),
             text_input("", &self.phone.link).on_input(|t| Message::Phone(PhoneMsg::Link(t))).size(theme::CAPTION).padding([2, 4]).style(theme::field),
-            text(format!("scan with a phone or tablet on the same network · {devices}")).size(theme::CAPTION).color(theme::TEXT_FAINT),
-            text(format!("a new link each time; at most {} devices", remote::MAX_DEVICES)).size(theme::CAPTION).color(theme::TEXT_FAINT),
+            text(format!("scan on the same network · a new link each time · at most {}", remote::MAX_DEVICES))
+                .size(theme::CAPTION)
+                .color(theme::TEXT_DIM),
         ]
         .spacing(4)
         .width(Length::Fill);
+        let side = if self.phone.big { QR_BIG } else { QR_SIDE };
         let code: Element<'_, Message> = match &self.phone.qr {
-            Some(q) => canvas(QrView { code: q }).width(QR_SIDE).height(QR_SIDE).into(),
+            Some(q) => {
+                let code = iced::widget::mouse_area(canvas(QrView { code: q }).width(side).height(side))
+                    .on_press(Message::Phone(PhoneMsg::Enlarge))
+                    .interaction(iced::mouse::Interaction::ZoomIn);
+                crate::ui::audio_header::tip(code.into(), if self.phone.big { "smaller" } else { "larger, to scan" })
+            }
             None => text("the link is too long for a code").size(theme::CAPTION).into(),
         };
         Some(row![code, words].spacing(12).align_y(Alignment::Center).into())
+    }
+
+    /// The block's height in the performance panel while it shows (none while it does not).
+    pub(super) fn phone_block_h(&self) -> f32 {
+        if self.phone.error.is_some() {
+            return 24.0;
+        }
+        if self.phone.server.is_none() && self.phone.stand_in.is_none() {
+            return 0.0;
+        }
+        let side = if self.phone.qr.is_none() {
+            0.0
+        } else if self.phone.big {
+            QR_BIG
+        } else {
+            QR_SIDE
+        };
+        side.max(WORDS_H) + BLOCK_PAD
     }
 }
 

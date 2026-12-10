@@ -36,6 +36,9 @@ use soundcraft_mix::INSTRUMENT_SLOT;
 
 /// The least height the piano roll or canvas keeps above the drums (they scroll instead).
 pub(super) const MIN_EDITOR_H: f32 = 200.0;
+/// ... and at least this share of the editors' height, so tracks added below (piano roll lanes,
+/// audio, drums) scroll before they squeeze it.
+const EDITOR_SHARE: f32 = 0.42;
 
 /// Id of the project name field.
 pub const NAME_ID: &str = "tangents-name";
@@ -474,7 +477,7 @@ impl Tangents {
         // The chord field over the editor, from the bars' left edge.
         let field = row![space().width(crate::model::viewport::GUTTER), container(self.chord_field()).width(Length::Fill)];
         let mut editors = column![field, top].width(block.width()).height(Length::Fill);
-        let mut used = MIN_EDITOR_H + self.chords_h();
+        let mut used = MIN_EDITOR_H.max(h * EDITOR_SHARE) + self.chords_h();
         if !canvas {
             editors = editors.push(self.headed(self.lane_header(), block.unit()));
             used += crate::model::automation::HEADER_H;

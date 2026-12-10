@@ -420,28 +420,45 @@ nudge: pushing moves the value along, let go it stays",
         let shown = filter_offers(&offers, &p.query, p.kind, p.track);
         let total = shown.len();
         let shown: Vec<_> = shown.into_iter().take(LIST_MAX).collect();
+        // Each track's things and their parameters in two columns (cut near the middle, the
+        // thing's name repeated atop the second when the cut falls inside it).
+        let param = |o: &super::matrix::Offer| -> Element<'static, Message> {
+            let on = p.targets.contains(&o.target);
+            let can = on || p.targets.len() < room;
+            let b = button(
+                row![led(on, theme::ACCENT, can), text(o.param.clone()).size(theme::CAPTION).wrapping(text::Wrapping::None)]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+            )
+            .padding(Padding { left: 10.0, right: 6.0, top: 2.0, bottom: 2.0 })
+            .width(Length::Fill)
+            .style(controls::toggle_style(on));
+            b.on_press_maybe(can.then(|| pick(PickMsg::Target(o.target.clone())))).into()
+        };
+        let thing_head = |t: &str| -> Element<'static, Message> {
+            container(small(t.to_string(), theme::TEXT_DIM)).padding(Padding { top: 4.0, ..Padding::ZERO }).into()
+        };
         let mut col = Column::new().spacing(1);
         for b in tree(&shown) {
-            col = col.push(container(small(b.track.to_string(), theme::TEXT)).padding(Padding { top: 8.0, ..Padding::ZERO }));
-            for (thing, params) in b.things {
-                col = col.push(container(small(thing.to_string(), theme::TEXT_FAINT)).padding(Padding { left: 10.0, top: 3.0, ..Padding::ZERO }));
-                for o in params {
-                    let on = p.targets.contains(&o.target);
-                    let can = on || p.targets.len() < room;
-                    let mut b = button(
-                        row![led(on, theme::ACCENT, can), text(o.param.clone()).size(theme::CAPTION).wrapping(text::Wrapping::None)]
-                            .spacing(6)
-                            .align_y(Alignment::Center),
-                    )
-                    .padding(Padding { left: 20.0, right: 6.0, top: 2.0, bottom: 2.0 })
-                    .width(Length::Fill)
-                    .style(controls::toggle_style(on));
-                    if can {
-                        b = b.on_press(pick(PickMsg::Target(o.target.clone())));
-                    }
-                    col = col.push(b);
+            col = col.push(container(small(b.track.to_string(), theme::TEXT)).padding(Padding { top: 10.0, bottom: 2.0, ..Padding::ZERO }));
+            let lines: Vec<(&str, Option<&super::matrix::Offer>)> = b
+                .things
+                .iter()
+                .flat_map(|(thing, params)| std::iter::once((*thing, None)).chain(params.iter().map(|o| (*thing, Some(*o)))))
+                .collect();
+            let cut = lines.len().div_ceil(2);
+            let mut halves: [Vec<Element<'static, Message>>; 2] = [Vec::new(), Vec::new()];
+            for (i, (thing, o)) in lines.iter().enumerate() {
+                if i == cut && o.is_some() {
+                    halves[1].push(thing_head(thing));
                 }
+                halves[usize::from(i >= cut)].push(match o {
+                    Some(o) => param(o),
+                    None => thing_head(thing),
+                });
             }
+            let [a, b2] = halves.map(|h| -> Column<'static, Message> { Column::with_children(h).spacing(1) });
+            col = col.push(row![a.width(Length::Fill), b2.width(Length::Fill)].spacing(16));
         }
         if total == 0 {
             col = col.push(container(small("nothing matches", theme::TEXT_FAINT)).padding([6, 0]));
@@ -450,18 +467,19 @@ nudge: pushing moves the value along, let go it stays",
         }
         let targets = scrollable(col).style(theme::scroller).height(Length::Fill);
 
-        let head = |s: &'static str, n: String| row![small(s, theme::TEXT_DIM), small(n, theme::TEXT_FAINT)].spacing(8);
+        let head = |s: &'static str, n: String| row![small(s, theme::TEXT), small(n, theme::TEXT_DIM)].spacing(8);
+        // Sources and targets as wide as their content asks; the transformer (one, for now) narrow.
         let columns = row![
             column![head("sources", format!("{} picked", p.sources.len())), sources].spacing(6).width(Length::FillPortion(3)),
             container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::LINE)),
-            column![head("transformers", String::new()), transformers].spacing(6).width(Length::FillPortion(2)),
+            column![head("transformers", String::new()), transformers].spacing(6).width(TRANSFORMERS_W),
             container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::LINE)),
-            column![head("targets", format!("{} / {room} picked", p.targets.len())), targets].spacing(6).width(Length::FillPortion(4)),
+            column![head("targets", format!("{} / {room} picked", p.targets.len())), targets].spacing(6).width(Length::FillPortion(5)),
         ]
         .spacing(14)
         .height(Length::Fill);
         let ready = match p.for_ {
-            PickFor::Rows => !p.sources.is_empty(),
+            PickFor::Rows => !p.sources.is_empty() && !p.targets.is_empty(),
             PickFor::Targets(_) => !p.targets.is_empty(),
         };
         let verb = match p.for_ {
@@ -479,6 +497,9 @@ nudge: pushing moves the value along, let go it stays",
         container(column![filters, columns, actions].spacing(12)).padding(14).style(theme::card).height(Length::Fill).into()
     }
 }
+
+/// The picker's transformers column: one choice, for now.
+const TRANSFORMERS_W: f32 = 180.0;
 
 /// One choice of a picker column: an LED and its label.
 fn choice<'a>(label: String, on: bool, ink: Color, press: Message) -> Element<'a, Message> {

@@ -920,7 +920,7 @@ impl Tangents {
         });
         let pick = anchored(pick, menu, Align::Start, Message::Dismiss);
         let credits_on = self.spaces.credits;
-        let credits = button(text("credits").size(theme::CAPTION).color(if credits_on { theme::TEXT } else { theme::TEXT_FAINT }))
+        let credits = button(text("credits").size(theme::CAPTION).color(if credits_on { theme::TEXT } else { theme::TEXT_DIM }))
             .padding([2, 4])
             .style(controls::toggle_style(credits_on))
             .on_press(Message::Space(SpaceMsg::Credits));
