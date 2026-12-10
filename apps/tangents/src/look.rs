@@ -183,6 +183,25 @@ impl Look {
         n
     }
 
+    /// The messages a press at `at` makes (the app is not given them).
+    #[cfg(test)]
+    pub fn press_messages(&mut self, at: Point) -> Vec<Message> {
+        self.cursor = at;
+        self.settle(&[Event::Mouse(mouse::Event::CursorMoved { position: at })]);
+        let mut messages = Vec::new();
+        let view = self.app.view_window(self.window);
+        let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
+        let _ = ui.update(
+            &[Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))],
+            self.cursor(),
+            &mut self.renderer,
+            &mut iced_runtime::core::clipboard::Null,
+            &mut messages,
+        );
+        self.cache = Some(ui.into_cache());
+        messages
+    }
+
     /// `events`, then frames until nothing more comes of them.
     pub fn settle(&mut self, events: &[Event]) {
         self.frame(events);

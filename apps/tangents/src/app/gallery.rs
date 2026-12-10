@@ -885,7 +885,9 @@ impl Tangents {
             container(grid).center_x(Length::Fill).height(Length::Fill).padding([8, 40]),
             container(foot).center_x(Length::Fill).padding(Padding { bottom: 22.0, ..Padding::ZERO }),
         ];
-        stack![Backdrop, page].width(Length::Fill).height(Length::Fill).into()
+        // No title bar: a press on the background (the wordmark's band, around and between the
+        // tiles) moves the window, as the toolbar's band does in the editor.
+        stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), page].width(Length::Fill).height(Length::Fill).into()
     }
 
     /// The projects in the dropdown: a filter, then the rows (new project first).

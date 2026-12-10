@@ -42,6 +42,15 @@ const EDITOR_SHARE: f32 = 0.42;
 /// Id of the project name field.
 pub const NAME_ID: &str = "tangents-name";
 
+/// A dialog's window-dragging band: the window's top, short of the dialog's 48-point inset.
+const MODAL_DRAG_H: f32 = 44.0;
+
+/// An empty area, `w` by `h`, that a press on moves the window (it has no title bar of its own:
+/// see `view`). Laid under the content, it takes only presses nothing above it took.
+pub(super) fn window_drag<'a>(w: impl Into<Length>, h: impl Into<Length>) -> Element<'a, Message> {
+    iced::widget::mouse_area(space().width(w).height(h)).on_press(Message::DragWindow).into()
+}
+
 /// The least a section header needs for its controls (the drum header's are the most).
 const HEADER_MIN_W: f32 = 600.0;
 
@@ -67,7 +76,7 @@ impl Tangents {
         // The window's own title bar is transparent, its title hidden, and the toolbar sits in it
         // (macOS). Under the content, the whole toolbar band drags the window: a press where no
         // control is falls through to it (`stack` hands on what the layer above ignores).
-        let strip = iced::widget::mouse_area(space().width(Length::Fill).height(theme::TOOLBAR_TOP + theme::TOOLBAR_H)).on_press(Message::DragWindow);
+        let strip = window_drag(Length::Fill, theme::TOOLBAR_TOP + theme::TOOLBAR_H);
         // The output's picture over the backdrop, under everything else; its button in the
         // bottom-left corner (in the space under the rail), with the zoom: the vertical slider
         // over "fit", the horizontal one and the button beside it.
@@ -83,14 +92,23 @@ impl Tangents {
         if let Some(panel) = self.perf_layer() {
             layers = layers.push(panel);
         }
+        let mut dialog = false;
         if let Some(ed) = &self.kits.editor {
             layers = layers.push(self.kit_editor(ed));
+            dialog = true;
         }
         if let Some(d) = self.midi_dialog() {
             layers = layers.push(d);
+            dialog = true;
         }
         if let Some(d) = self.bring_dialog() {
             layers = layers.push(d);
+            dialog = true;
+        }
+        // A dialog's scrim covers the toolbar band: a band over it still moves the window (short
+        // of the dialog's panel, which keeps 48 points from the window's edges).
+        if dialog {
+            layers = layers.push(window_drag(Length::Fill, MODAL_DRAG_H));
         }
         if let Some(h) = self.pick_hint() {
             layers = layers.push(h);

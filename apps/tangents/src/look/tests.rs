@@ -21,3 +21,28 @@ fn keys_read_as_the_window_would_send_them() {
     assert_eq!(physical_key, iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::KeyZ));
     assert!(keys::events("hyper+q").is_err());
 }
+
+#[test]
+fn the_window_moves_from_the_welcome_screen_and_the_toolbar_band() {
+    let drags = |look: &mut Look, x: f32, y: f32| look.press_messages(Point::new(x, y)).iter().any(|m| matches!(m, Message::DragWindow));
+    // No GPU here: nothing to check.
+    let Ok(mut look) = Look::new(Tangents::boot_welcome(None)) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    look.settle(&[]);
+    assert!(drags(&mut look, 720.0, 12.0), "the wordmark's band");
+    assert!(drags(&mut look, 1400.0, 500.0), "the empty background");
+    assert!(drags(&mut look, 200.0, 870.0), "under the tiles");
+    // The editor: its toolbar band, between its controls.
+    let Ok(mut look) = Look::new(Tangents::boot(None)) else { return };
+    look.settle(&[]);
+    assert!(drags(&mut look, 600.0, 12.0), "over the toolbar");
+    assert!(!drags(&mut look, 720.0, 500.0), "not from the editors");
+    // A dialog over it all (its scrim covers the toolbar): the window's top still moves it.
+    assert!(crate::app::look_step(&mut look.app, "bring:versions"));
+    look.settle(&[]);
+    assert!(look.app.bring.dialog.is_some(), "the dialog is open");
+    assert!(drags(&mut look, 720.0, 12.0), "over a dialog's scrim");
+    assert!(!drags(&mut look, 720.0, 450.0), "not from the dialog");
+}
