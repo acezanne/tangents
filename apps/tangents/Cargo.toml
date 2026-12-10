@@ -7,8 +7,21 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
-[lints]
-workspace = true
+# The workspace's lints, with one difference: `unsafe_code` is "deny" here, not "forbid", so the
+# one module that talks to Apple's GameController framework (`src/controls/apple_pads.rs`,
+# macOS only) can allow it for itself. Every other module still may not use `unsafe` (a test,
+# `controls::tests::no_unsafe_outside_apple_pads`, fails if it appears anywhere else). Kept in
+# step with `[workspace.lints]` by hand.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+too_many_arguments = "deny"
+type_complexity = "allow"
 
 [features]
 # ASIO audio devices on Windows (see soundcraft-playback's `asio` feature). Off by default: the
@@ -62,6 +75,25 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 # `--gamepads --raw`: asks (never requests) whether this process may read input devices
 # (`IOHIDCheckAccess`, a safe binding). Already in the tree through gilrs.
 objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "hidsystem"] }
+# Gamepads through Apple's GameController framework (Bluetooth pads, motion, the DualSense's
+# touchpad; see `controls::apple_pads`): read-only getters only. Foundation for its names and
+# lists; Core Foundation's run loop for `--gamepads`, which has no event loop of its own.
+objc2-game-controller = { version = "0.3", default-features = false, features = [
+    "std",
+    "GCController",
+    "GCDevice",
+    "GCExtendedGamepad",
+    "GCPhysicalInputProfile",
+    "GCDualSenseGamepad",
+    "GCDualShockGamepad",
+    "GCControllerDirectionPad",
+    "GCControllerAxisInput",
+    "GCControllerButtonInput",
+    "GCControllerElement",
+    "GCMotion",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSEnumerator"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFRunLoop", "CFString", "CFDate"] }
 
 # MIDI input for the matrix's controller sources (CC, pitch bend, pressure, notes).
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]

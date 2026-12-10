@@ -1,8 +1,14 @@
 //! Gamepads as controller sources: sticks (each axis a source, by position or nudging), analog
 //! triggers, buttons and the d-pad (on or off). A [`PadBackend`] reports what the pads do as
 //! [`PadEvent`]s; [`apply`] turns them into the [`Hub`]'s values through the dead zone. The real
-//! backend is gilrs ([`Gilrs`]: IOKit HID on macOS, Windows.Gaming.Input on Windows, evdev on
-//! Linux), polled by the controls thread; tests drive a [`FakePads`] feed.
+//! backends are gilrs ([`Gilrs`]: IOKit HID on macOS, Windows.Gaming.Input on Windows, evdev on
+//! Linux) and, on macOS, Apple's GameController framework (`apple_pads`: Bluetooth pads, motion,
+//! touchpads, button pressure), polled by the controls thread; tests drive a [`FakePads`] feed.
+//!
+//! **No pad twice.** On macOS both backends run, merged by [`Merged`]: a pad GameController
+//! knows is read from GameController only, and whatever gilrs says about a pad of the same name
+//! (by family, [`canonical`]) is dropped; gilrs still reads the pads GameController does not
+//! support. Names are compared by family so a row learnt on one backend works on the other.
 
 use super::{Axis, Control, Hub, PadButton, PadInput, Side, StickMode, dead_zone};
 
@@ -13,6 +19,10 @@ pub struct PadInfo {
     pub sticks: Vec<(Side, Axis)>,
     pub triggers: Vec<Side>,
     pub buttons: Vec<PadButton>,
+    /// Its other sources: button pressure, motion, touchpad (GameController's pads).
+    pub extra: Vec<PadInput>,
+    /// The backend that reads it ("gilrs", "gamecontroller").
+    pub backend: &'static str,
 }
 
 impl PadInfo {
@@ -27,6 +37,7 @@ impl PadInfo {
         }
         out.extend(self.triggers.iter().map(|&side| Control::Pad { pad: pad.clone(), input: PadInput::Trigger { side } }));
         out.extend(self.buttons.iter().map(|&button| Control::Pad { pad: pad.clone(), input: PadInput::Button { button } }));
+        out.extend(self.extra.iter().map(|&input| Control::Pad { pad: pad.clone(), input }));
         out
     }
 }
@@ -52,8 +63,42 @@ pub enum PadEvent {
         button: PadButton,
         pressed: bool,
     },
+    /// Any other source (pressure, motion, touchpad), its value 0 … 1.
+    Input {
+        pad: String,
+        input: PadInput,
+        value: f32,
+    },
     Connected(PadInfo),
     Disconnected(String),
+}
+
+impl PadEvent {
+    /// The pad it is about.
+    pub fn pad(&self) -> &str {
+        match self {
+            PadEvent::Stick { pad, .. } | PadEvent::Trigger { pad, .. } | PadEvent::Button { pad, .. } | PadEvent::Input { pad, .. } => pad,
+            PadEvent::Connected(i) => &i.name,
+            PadEvent::Disconnected(n) => n,
+        }
+    }
+}
+
+/// A pad's name by family, so the same pad has one name whichever backend reads it (gilrs
+/// names a DualSense after its mapping, "PS5 Controller"; GameController after the product,
+/// "DualSense Wireless Controller"). Other pads keep their own name.
+pub fn canonical(name: &str) -> String {
+    let l = name.to_lowercase();
+    let family = if l.contains("dualsense") || l.contains("ps5") {
+        "DualSense Wireless Controller"
+    } else if l.contains("dualshock") || l.contains("ps4") {
+        "DUALSHOCK 4 Wireless Controller"
+    } else if l.contains("xbox") {
+        "Xbox Wireless Controller"
+    } else {
+        return name.trim().to_string();
+    };
+    family.to_string()
 }
 
 /// Where gamepad events come from.
@@ -62,6 +107,39 @@ pub trait PadBackend {
     fn poll(&mut self, out: &mut dyn FnMut(PadEvent));
     /// The gamepads connected now.
     fn pads(&self) -> Vec<PadInfo>;
+    /// Whether a row reads the pads' motion (sensors that cost power are on only then).
+    fn want_motion(&mut self, _on: bool) {}
+}
+
+/// Two backends as one: every pad `first` knows is read from it alone; `second` adds the pads
+/// `first` does not know (see the module notes).
+pub struct Merged<A, B> {
+    pub first: A,
+    pub second: B,
+}
+
+impl<A: PadBackend, B: PadBackend> PadBackend for Merged<A, B> {
+    fn poll(&mut self, out: &mut dyn FnMut(PadEvent)) {
+        self.first.poll(out);
+        let mine: Vec<String> = self.first.pads().iter().map(|p| canonical(&p.name)).collect();
+        self.second.poll(&mut |e| {
+            if !mine.contains(&canonical(e.pad())) {
+                out(e);
+            }
+        });
+    }
+
+    fn pads(&self) -> Vec<PadInfo> {
+        let mut all = self.first.pads();
+        let mine: Vec<String> = all.iter().map(|p| canonical(&p.name)).collect();
+        all.extend(self.second.pads().into_iter().filter(|p| !mine.contains(&canonical(&p.name))));
+        all
+    }
+
+    fn want_motion(&mut self, on: bool) {
+        self.first.want_motion(on);
+        self.second.want_motion(on);
+    }
 }
 
 /// `e` into the hub (sticks through the dead zone `dz`); the pads' list kept in `pads`.
@@ -74,6 +152,7 @@ pub fn apply(hub: &Hub, e: PadEvent, dz: f32, pads: &mut Vec<PadInfo>) {
         }
         PadEvent::Trigger { pad, side, value } => hub.set(c(pad, PadInput::Trigger { side }), value.clamp(0.0, 1.0)),
         PadEvent::Button { pad, button, pressed } => hub.set(c(pad, PadInput::Button { button }), if pressed { 1.0 } else { 0.0 }),
+        PadEvent::Input { pad, input, value } => hub.set(c(pad, input), value.clamp(0.0, 1.0)),
         PadEvent::Connected(info) => {
             pads.retain(|p| p.name != info.name);
             pads.push(info);
@@ -137,7 +216,7 @@ impl Gilrs {
             .map(|(_, s)| s)
             .collect();
         let buttons = PadButton::ALL.into_iter().filter(|b| button_of(*b).is_some_and(|g| p.button_code(g).is_some())).collect();
-        PadInfo { name: p.name().to_string(), sticks, triggers, buttons }
+        PadInfo { name: canonical(p.name()), sticks, triggers, buttons, extra: Vec::new(), backend: "gilrs" }
     }
 }
 
@@ -171,7 +250,7 @@ impl PadBackend for Gilrs {
         use gilrs::{Axis as A, Button as B, EventType as E};
         while let Some(ev) = self.g.next_event() {
             let pad = self.g.gamepad(ev.id);
-            let name = pad.name().to_string();
+            let name = canonical(pad.name());
             match ev.event {
                 E::AxisChanged(a, v, _) => {
                     let (side, axis) = match a {
@@ -218,7 +297,7 @@ impl PadBackend for Gilrs {
 }
 
 /// How long `--gamepads` listens.
-const PROBE_SECONDS: u64 = 10;
+pub const PROBE_SECONDS: u64 = 10;
 
 /// One input's events in the probe: the first value (where it rested), the least, the most,
 /// the last, how many.
@@ -249,6 +328,10 @@ pub fn probe() -> std::process::ExitCode {
     use std::collections::BTreeMap;
     use std::io::Write;
     use std::time::{Duration, Instant};
+    #[cfg(target_os = "macos")]
+    let apple = super::apple_pads::probe();
+    #[cfg(not(target_os = "macos"))]
+    let apple: Vec<String> = Vec::new();
     let mut g = match gilrs::GilrsBuilder::new().with_default_filters(false).build() {
         Ok(g) => g,
         Err(e) => {
@@ -278,6 +361,8 @@ pub fn probe() -> std::process::ExitCode {
             p.power_info()
         );
         let info = Gilrs::info(&p);
+        let by = if apple.contains(&info.name) { "gamecontroller (the app reads it there; gilrs's events for it are dropped)" } else { "gilrs" };
+        println!("  backend in the app: {by}");
         println!("  maps: sticks {:?}; triggers {:?}; buttons {:?}", info.sticks, info.triggers, info.buttons);
     }
     println!("move the sticks and squeeze the triggers now (press a few buttons too): listening for {PROBE_SECONDS} s …");
@@ -354,8 +439,14 @@ mod tests {
     fn pad_events_reach_the_hub_through_the_dead_zone() {
         let hub = Hub::default();
         let mut fake = FakePads::default();
-        let info =
-            PadInfo { name: "dualshock".into(), sticks: vec![(Side::Left, Axis::X)], triggers: vec![Side::Right], buttons: vec![PadButton::South] };
+        let info = PadInfo {
+            name: "dualshock".into(),
+            sticks: vec![(Side::Left, Axis::X)],
+            triggers: vec![Side::Right],
+            buttons: vec![PadButton::South],
+            extra: Vec::new(),
+            backend: "fake",
+        };
         fake.queue = vec![
             PadEvent::Connected(info.clone()),
             PadEvent::Stick { pad: "dualshock".into(), side: Side::Left, axis: Axis::X, value: 0.05 },

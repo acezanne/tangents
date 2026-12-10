@@ -129,14 +129,8 @@ impl Drop for Controls {
 }
 
 fn run(hub: &Arc<Hub>, shared: &Shared) {
-    let mut pads: Option<pads::Gilrs> = match pads::Gilrs::new() {
-        Ok(g) => Some(g),
-        Err(e) => {
-            lock(&shared.status).pad_error = Some(e);
-            None
-        }
-    };
-    let mut pad_list: Vec<PadInfo> = pads.as_ref().map(PadBackend::pads).unwrap_or_default();
+    let mut pads: Option<Box<dyn PadBackend>> = backend(shared);
+    let mut pad_list: Vec<PadInfo> = pads.as_ref().map(|p| p.pads()).unwrap_or_default();
     let mut midi = MidiIn::default();
     let mut scanned: Option<Instant> = None;
     let mut processor = Processor::default();
@@ -152,7 +146,9 @@ fn run(hub: &Arc<Hub>, shared: &Shared) {
             st.midi_connected = midi.connected();
             st.midi_error.clone_from(&midi.error);
         }
+        let feeds = lock(&shared.feeds).clone();
         if let Some(p) = pads.as_mut() {
+            p.want_motion(wants_motion(&feeds));
             p.poll(&mut |e| pads::apply(hub, e, settings.dead_zone, &mut pad_list));
             let mut st = lock(&shared.status);
             if st.pads != pad_list {
@@ -162,8 +158,28 @@ fn run(hub: &Arc<Hub>, shared: &Shared) {
         let now = Instant::now();
         let dt = now.duration_since(last).as_secs_f32();
         last = now;
-        let feeds = lock(&shared.feeds).clone();
         hub.with_raw(|r| processor.step(dt, r, &feeds));
         std::thread::sleep(TICK);
     }
+}
+
+/// Whether a row reads a pad's motion (its sensors are on only then).
+pub fn wants_motion(feeds: &[Feed]) -> bool {
+    feeds.iter().any(|f| matches!(f.control, super::Control::Pad { input: super::PadInput::Motion { .. }, .. }))
+}
+
+/// The gamepads: on macOS GameController first and gilrs for the pads it does not know (see
+/// `pads::Merged`), elsewhere gilrs.
+fn backend(shared: &Shared) -> Option<Box<dyn PadBackend>> {
+    let gilrs = pads::Gilrs::new().map_err(|e| lock(&shared.status).pad_error = Some(e)).ok();
+    #[cfg(target_os = "macos")]
+    {
+        let apple = super::apple_pads::ApplePads::new();
+        Some(match gilrs {
+            Some(g) => Box::new(pads::Merged { first: apple, second: g }),
+            None => Box::new(apple),
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    gilrs.map(|g| Box::new(g) as Box<dyn PadBackend>)
 }

@@ -17,13 +17,19 @@
 //!
 //! **Offline renders** (bounce, export) hold each controller where it is when they start.
 //!
-//! **Device motion** (tilt, shake) is a category with no source yet: macOS has no public motion
+//! **A gamepad's own motion and touchpad** (a DualSense's or DualShock's) are pad sources,
+//! read through Apple's GameController framework on macOS (`apple_pads`); gilrs reads neither.
+//!
+//! **Device motion** (the computer's own tilt, shake) is a category with no source yet: macOS has no public motion
 //! sensor on Macs (the Apple Silicon IMU is private, behind IOKit HID without a public API);
 //! Windows offers `Windows.Devices.Sensors` on tablets and 2-in-1s only (the `windows` crate's
 //! WinRT bindings, a sizeable addition); Linux laptops with sensors expose them through
 //! iio-sensor-proxy (D-Bus) or `/sys/bus/iio`. A DualShock's gyro is not read by gilrs either.
 //! None of these is simple; the picker lists the category, disabled.
 
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub mod apple_pads;
 pub mod midi_in;
 pub mod pads;
 pub mod raw_probe;
@@ -166,7 +172,45 @@ pub enum PadInput {
     Button {
         button: PadButton,
     },
+    /// How hard a button is pressed, 0 … 1 (buttons that measure it).
+    Pressure {
+        button: PadButton,
+    },
+    /// The pad's own motion: tilted across or toward (the middle level), turned (the middle
+    /// still).
+    Motion {
+        what: PadMotion,
+    },
+    /// The touchpad: finger 0 or 1, across or up (the middle when not touched), touched (1).
+    Touch {
+        finger: u8,
+        what: TouchWhat,
+    },
 }
+
+/// What of a pad's motion a source reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PadMotion {
+    /// Tilted left (0) … right (1), from gravity.
+    TiltX,
+    /// Tilted toward the player (0) … away (1), from gravity.
+    TiltY,
+    /// Turning (yaw) left (0) … right (1), full at [`TWIST_FULL`]; still: the middle.
+    Twist,
+}
+
+/// What of a touchpad finger a source reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchWhat {
+    X,
+    Y,
+    Touched,
+}
+
+/// The turn rate (radians a second) that reads as full twist.
+pub const TWIST_FULL: f32 = 4.0;
 
 /// A controller a matrix row can read.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -198,7 +242,8 @@ impl Control {
     pub fn rest(&self) -> f32 {
         match self {
             Control::Midi { what: MidiWhat::PitchBend, .. } | Control::Motion { .. } => 0.5,
-            Control::Pad { input: PadInput::Stick { .. }, .. } => 0.5,
+            Control::Pad { input: PadInput::Stick { .. } | PadInput::Motion { .. }, .. } => 0.5,
+            Control::Pad { input: PadInput::Touch { what: TouchWhat::X | TouchWhat::Y, .. }, .. } => 0.5,
             Control::Panel { .. } => 0.5,
             _ => 0.0,
         }
@@ -212,7 +257,16 @@ impl Control {
             (Control::Midi { port: p, channel: c, what: w }, Control::Midi { port: sp, channel: sc, what: sw }) => {
                 w == sw && (p.is_none() || p == sp) && (c.is_none() || c == sc)
             }
-            (Control::Pad { pad: p, input: i }, Control::Pad { pad: sp, input: si }) => (p.is_none() || p == sp) && position_of(i) == position_of(si),
+            // Pads by their family's name, so a row learnt over USB (gilrs) keeps working over
+            // Bluetooth (GameController), whichever name each gave it (see `pads::canonical`).
+            (Control::Pad { pad: p, input: i }, Control::Pad { pad: sp, input: si }) => {
+                let same = match (p, sp) {
+                    (None, _) => true,
+                    (Some(a), Some(b)) => pads::canonical(a) == pads::canonical(b),
+                    (Some(_), None) => false,
+                };
+                same && position_of(i) == position_of(si)
+            }
             _ => self == sent,
         }
     }
@@ -242,6 +296,21 @@ impl Control {
                     ),
                     PadInput::Trigger { side } => format!("{} trigger", side_word(*side)),
                     PadInput::Button { button } => button.label().into(),
+                    PadInput::Pressure { button } => format!("{} pressure", button.label()),
+                    PadInput::Motion { what } => match what {
+                        PadMotion::TiltX => "tilt x".into(),
+                        PadMotion::TiltY => "tilt y".into(),
+                        PadMotion::Twist => "twist".into(),
+                    },
+                    PadInput::Touch { finger, what } => format!(
+                        "touchpad finger {} {}",
+                        finger + 1,
+                        match what {
+                            TouchWhat::X => "x",
+                            TouchWhat::Y => "y",
+                            TouchWhat::Touched => "touched",
+                        }
+                    ),
                 };
                 match pad {
                     Some(p) => format!("{what} · {}", p.to_lowercase()),
@@ -314,7 +383,11 @@ impl Hub {
         let armed = self.learning.load(Ordering::Relaxed);
         if armed != 0 {
             let moved = match &c {
-                Control::Pad { input: PadInput::Stick { .. }, .. } => armed == 2 && (v - 0.5).abs() * 2.0 >= LEARN_PAD,
+                // What centres is learnt when it moves well off the middle.
+                Control::Pad {
+                    input: PadInput::Stick { .. } | PadInput::Motion { .. } | PadInput::Touch { what: TouchWhat::X | TouchWhat::Y, .. },
+                    ..
+                } => armed == 2 && (v - 0.5).abs() * 2.0 >= LEARN_PAD,
                 Control::Pad { .. } => armed == 2 && v >= LEARN_PAD,
                 // A note's number is learnt from its velocity (sent with it).
                 Control::Midi { what: MidiWhat::NoteNumber, .. } => false,

@@ -97,3 +97,137 @@ fn learn_takes_the_next_controller_moved() {
     assert!((dead_zone(0.55, 0.1) - 0.5).abs() < 1e-6);
     assert_eq!(dead_zone(-1.0, 0.1), -1.0);
 }
+
+#[test]
+fn one_pad_is_read_from_one_backend_only() {
+    use super::pads::{FakePads, Merged, PadBackend, PadEvent, PadInfo};
+    let info = |name: &str, backend| PadInfo {
+        name: name.into(),
+        sticks: vec![(Side::Left, Axis::X)],
+        triggers: Vec::new(),
+        buttons: Vec::new(),
+        extra: Vec::new(),
+        backend,
+    };
+    let stick = |name: &str, value| PadEvent::Stick { pad: name.into(), side: Side::Left, axis: Axis::X, value };
+    // GameController knows the DualSense; gilrs knows it too (by its own name) and a second pad.
+    let apple = FakePads {
+        queue: vec![PadEvent::Connected(info("DualSense Wireless Controller", "gamecontroller")), stick("DualSense Wireless Controller", 1.0)],
+        connected: Vec::new(),
+    };
+    let gilrs = FakePads {
+        queue: vec![
+            PadEvent::Connected(info("PS5 Controller", "gilrs")),
+            stick("PS5 Controller", -1.0),
+            PadEvent::Connected(info("8BitDo Pro 2", "gilrs")),
+            stick("8BitDo Pro 2", 0.5),
+        ],
+        connected: Vec::new(),
+    };
+    let mut m = Merged { first: apple, second: gilrs };
+    let mut sent = Vec::new();
+    m.poll(&mut |e| sent.push(e));
+    let names: Vec<&str> = sent.iter().map(PadEvent::pad).collect();
+    assert_eq!(
+        names,
+        ["DualSense Wireless Controller", "DualSense Wireless Controller", "8BitDo Pro 2", "8BitDo Pro 2"],
+        "gilrs's DualSense is dropped"
+    );
+    let listed: Vec<(String, &str)> = m.pads().into_iter().map(|p| (p.name, p.backend)).collect();
+    assert_eq!(listed, [("DualSense Wireless Controller".to_string(), "gamecontroller"), ("8BitDo Pro 2".to_string(), "gilrs")]);
+}
+
+#[test]
+fn a_row_learnt_on_one_backend_reads_the_other() {
+    assert_eq!(super::pads::canonical("PS5 Controller"), super::pads::canonical("DualSense Wireless Controller"));
+    assert_eq!(super::pads::canonical("PS4 Controller"), super::pads::canonical("DUALSHOCK 4 Wireless Controller"));
+    assert_eq!(super::pads::canonical("8BitDo Pro 2"), "8BitDo Pro 2");
+    // A row saved with gilrs's old name for the pad, the value sent under GameController's.
+    let input = PadInput::Trigger { side: Side::Right };
+    let row = Control::Pad { pad: Some("PS5 Controller".into()), input };
+    let mut raw = Raw::default();
+    raw.set(Control::Pad { pad: Some("DualSense Wireless Controller".into()), input }, 0.8);
+    assert_eq!(raw.latest(&row), Some(0.8));
+    let other = Control::Pad { pad: Some("Xbox Wireless Controller".into()), input };
+    assert_eq!(raw.latest(&other), None, "another pad's row does not read it");
+}
+
+#[test]
+fn new_pad_sources_feed_rows_rest_and_learn() {
+    use super::pads::{FakePads, PadBackend, PadEvent, apply};
+    let hub = Hub::default();
+    let name = "DualSense Wireless Controller";
+    let tilt = Control::Pad { pad: Some(name.into()), input: PadInput::Motion { what: PadMotion::TiltX } };
+    let touch_x = Control::Pad { pad: None, input: PadInput::Touch { finger: 1, what: TouchWhat::X } };
+    let touched = Control::Pad { pad: None, input: PadInput::Touch { finger: 0, what: TouchWhat::Touched } };
+    let pressure = Control::Pad { pad: None, input: PadInput::Pressure { button: PadButton::South } };
+    // Before anything is sent: motion and a finger's position rest in the middle, the rest at 0.
+    assert_eq!((tilt.rest(), touch_x.rest(), touched.rest(), pressure.rest()), (0.5, 0.5, 0.0, 0.0));
+    let ev = |input, value| PadEvent::Input { pad: name.into(), input, value };
+    hub.learn(Some(Learn::Pad));
+    let mut fake = FakePads {
+        queue: vec![
+            ev(PadInput::Motion { what: PadMotion::TiltX }, 0.6),
+            ev(PadInput::Pressure { button: PadButton::South }, 0.3),
+            ev(PadInput::Motion { what: PadMotion::TiltX }, 0.9),
+            ev(PadInput::Touch { finger: 1, what: TouchWhat::X }, 2.0),
+        ],
+        connected: Vec::new(),
+    };
+    let mut pads = Vec::new();
+    fake.poll(&mut |e| apply(&hub, e, DEAD_ZONE, &mut pads));
+    assert_eq!(hub.take_learned(), Some(tilt.clone()), "a tilt well off level is learnt; slight moves are not");
+    let feeds = vec![feed(1, tilt.clone(), 0.0, false), feed(2, touch_x.clone(), 0.0, false), feed(3, pressure.clone(), 0.0, false)];
+    let mut p = Processor::default();
+    hub.with_raw(|r| p.step(0.004, r, &feeds));
+    assert_eq!(live_value(&feeds[0].cell), 0.9);
+    assert_eq!(live_value(&feeds[1].cell), 1.0, "held to the range");
+    assert_eq!(live_value(&feeds[2].cell), 0.3);
+    assert!(super::thread::wants_motion(&feeds), "a row on tilt: sensors on");
+    assert!(!super::thread::wants_motion(&feeds[1..]), "none: off");
+    assert_eq!(tilt.label(), "tilt x · dualsense wireless controller");
+    assert_eq!(touch_x.label(), "touchpad finger 2 x");
+    assert_eq!(pressure.label(), "south (a, cross) pressure");
+}
+
+/// `unsafe` is allowed in `controls/apple_pads.rs` only (the narrow exception; the crate's lint
+/// is "deny", not "forbid", for its sake): this fails if the word appears as code in any other
+/// source file of tangents.
+#[test]
+fn no_unsafe_outside_apple_pads() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).expect("src readable").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let allowed = src.join("controls").join("apple_pads.rs");
+    let declared = src.join("controls").join("mod.rs");
+    let mut files = Vec::new();
+    walk(&src, &mut files);
+    assert!(files.len() > 50, "found the sources ({})", files.len());
+    let mut found = Vec::new();
+    for f in files.iter().filter(|f| **f != allowed) {
+        let text = std::fs::read_to_string(f).expect("readable");
+        let lines: Vec<&str> = text.lines().collect();
+        for (n, line) in lines.iter().enumerate() {
+            // The one allowance: on the declaration of `apple_pads` itself.
+            if *f == declared && line.trim() == "#[allow(unsafe_code)]" && lines.get(n + 1).is_some_and(|l| l.trim() == "pub mod apple_pads;") {
+                continue;
+            }
+            // Code only: a comment or a string may say the word ("an unsafe path").
+            let code = line.split("//").next().unwrap_or("");
+            let code: String = code.split('"').step_by(2).collect();
+            let words = code.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+            if words.into_iter().any(|w| w == "unsafe" || w == "unsafe_code") {
+                found.push(format!("{}:{}: {line}", f.display(), n + 1));
+            }
+        }
+    }
+    assert!(found.is_empty(), "unsafe outside apple_pads.rs:\n{}", found.join("\n"));
+}
