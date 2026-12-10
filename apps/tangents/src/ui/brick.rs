@@ -21,7 +21,7 @@ use soundcraft_dsp::BrickReading;
 use soundcraft_dsp::plugins::brick::BANDS;
 use std::time::{Duration, Instant};
 
-pub const HEIGHT: f32 = 176.0;
+pub const HEIGHT: f32 = crate::ui::pads::PAD_H;
 /// Rows of bricks, 3 dB each, the top one ending at 0 dBFS.
 pub const ROWS: usize = 14;
 const STEP_DB: f32 = 3.0;
@@ -149,6 +149,12 @@ pub(crate) fn puck_at(size: Size, (x, y): (f32, f32)) -> Point {
 }
 
 impl Pad {
+    /// What it reads (see `pads::cell`): across the character, up the drive.
+    pub fn values(&self) -> (String, String) {
+        let drive = soundcraft_dsp::plugins::brick::drive_db(self.amount);
+        (format!("{:.0}% hard", self.character * 100.0), format!("+{drive:.1} db"))
+    }
+
     fn puck(&self, size: Size) -> Point {
         puck_at(size, (self.character, self.amount))
     }
@@ -162,6 +168,11 @@ pub(crate) fn interact(state: &mut State, event: &Event, bounds: Rectangle, curs
         Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
             state.shift = m.shift();
             None
+        }
+        // A right click (it does not move the puck): the pad's automation menu.
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if cursor.is_over(bounds) => {
+            let at = cursor.position()?;
+            publish(XyInput::Context(crate::ui::knob::Spot { at, bounds }))
         }
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
             let p = cursor.position_in(bounds)?;
@@ -239,9 +250,9 @@ pub(crate) fn draw_puck(f: &mut Frame, fl: Rectangle, p: Point, state: &State, a
     }
 }
 
-/// The four axis words (top, bottom, left and right along the bottom edge), and while hot the
-/// two values along the top edge.
-pub(crate) fn draw_axes(f: &mut Frame, size: Size, words: [&str; 4], values: Option<(&str, &str)>) {
+/// The four axis words (top, bottom, left and right along the bottom edge). The values go under
+/// the pad (see `pads::cell`).
+pub(crate) fn draw_axes(f: &mut Frame, size: Size, words: [&str; 4]) {
     let size_t = theme::CAPTION - 1.0;
     let (top_y, bottom_y) = (TOP / 2.0, size.height - BOTTOM / 2.0);
     let mid_x = size.width / 2.0;
@@ -250,10 +261,6 @@ pub(crate) fn draw_axes(f: &mut Frame, size: Size, words: [&str; 4], values: Opt
     label(f, bottom, Point::new(mid_x, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Center);
     label(f, left, Point::new(SIDE + 2.0, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Left);
     label(f, right, Point::new(size.width - SIDE - 2.0, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Right);
-    if let Some((a, b)) = values {
-        label(f, a, Point::new(SIDE + 2.0, top_y), size_t, theme::TEXT_DIM, Alignment::Left);
-        label(f, b, Point::new(size.width - SIDE - 2.0, top_y), size_t, theme::TEXT_DIM, Alignment::Right);
-    }
 }
 
 /// The pads' pointer: a grabbing hand while held, a crosshair over them.
@@ -303,12 +310,7 @@ impl canvas::Program<XyInput> for Pad {
         }
         // The crosshair (a dark line under a light one, readable over lit bricks) and the puck.
         draw_puck(&mut f, fl, self.puck(size), state, self.automated);
-        let values = hot.then(|| {
-            let drive = soundcraft_dsp::plugins::brick::drive_db(self.amount);
-            let auto = if self.automated { " · auto" } else { "" };
-            (format!("+{drive:.1} db{auto}"), format!("{:.0}%", self.character * 100.0))
-        });
-        draw_axes(&mut f, size, ["bricked", "open", "clean", "hard"], values.as_ref().map(|(a, b)| (a.as_str(), b.as_str())));
+        draw_axes(&mut f, size, ["bricked", "open", "clean", "hard"]);
         vec![f.into_geometry()]
     }
 

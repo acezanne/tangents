@@ -203,3 +203,11 @@ fn the_outbox_sends_each_value_once_and_at_most_every_gap() {
     o.forget(1);
     assert!(o.offer(1, c, 13, t0 + GAP * 3), "forgotten: sent again");
 }
+
+#[test]
+fn a_parameters_usage_reads_as_one_line_for_its_tooltip() {
+    use crate::app::device_view::usage_text;
+    use crate::device_data::usage;
+    assert_eq!(usage_text(&usage::parse("0-63: Off; 64-127: On")).as_deref(), Some("0–63 off; 64–127 on"));
+    assert_eq!(usage_text(&[]), None);
+}

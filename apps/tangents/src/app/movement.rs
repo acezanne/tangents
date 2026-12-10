@@ -249,6 +249,7 @@ fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
         Message::Mix(MixMsg::Space(ch, slot, i)) => (Message::Mix(MixMsg::Space(*ch, *slot, p)), xy(i)),
         Message::Mix(MixMsg::Tune(slot, w, i)) => (Message::Mix(MixMsg::Tune(*slot, *w, p)), xy(i)),
         Message::Variance(super::variance::VarianceMsg::Pad(t, i)) => (Message::Variance(super::variance::VarianceMsg::Pad(*t, p)), xy(i)),
+        Message::SynthPad(w, i) => (Message::SynthPad(*w, p), xy(i)),
         Message::Device(DeviceMsg::Bar(t, key, i)) => (
             Message::Device(DeviceMsg::Bar(*t, key.clone(), BarInput::Begin(0.0))),
             match i {
@@ -289,6 +290,7 @@ fn phase(m: &Message) -> Option<i8> {
             | MixMsg::Duck(_, _, _, i),
         ) => xy(i),
         Message::Variance(super::variance::VarianceMsg::Pad(_, i)) => xy(i),
+        Message::SynthPad(_, i) => xy(i),
         Message::Device(DeviceMsg::Bar(_, _, i)) => match i {
             BarInput::Begin(_) => Some(-1),
             BarInput::End => Some(1),

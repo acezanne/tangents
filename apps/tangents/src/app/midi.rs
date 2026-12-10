@@ -188,7 +188,10 @@ impl Tangents {
             }
             MidiMsg::Port(t, port) => {
                 self.view.popup = None;
-                self.midi_step(TrackId(t), "midi port", |m| m.port = Some(port));
+                self.midi_step(TrackId(t), "midi port", |m| {
+                    m.port = Some(port);
+                    m.rig = None;
+                });
             }
             MidiMsg::Channel(t, up) => self.midi_step(TrackId(t), "midi channel", |m| {
                 m.channel = if up { (m.channel + 1).min(16) } else { m.channel.saturating_sub(1).max(1) };

@@ -57,6 +57,8 @@ struct Shared {
     stop: AtomicBool,
     /// Bumped when the feeds or the settings change: the thread copies them only then.
     version: std::sync::atomic::AtomicU64,
+    /// Inputs the gamepads gave so far (an activity light).
+    activity: std::sync::atomic::AtomicU32,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -90,6 +92,7 @@ impl Controls {
             status: Mutex::default(),
             stop: AtomicBool::new(false),
             version: std::sync::atomic::AtomicU64::new(1),
+            activity: std::sync::atomic::AtomicU32::new(0),
         };
         Controls { hub: Arc::new(Hub::default()), shared: Arc::new(shared), thread: None, manual: Some(Processor::default()) }
     }
@@ -109,6 +112,11 @@ impl Controls {
         lock(&self.shared.settings).clone()
     }
 
+    /// Inputs the gamepads gave so far (it changes while one is played: an activity light).
+    pub fn pad_activity(&self) -> u32 {
+        self.shared.activity.load(Ordering::Relaxed)
+    }
+
     pub fn status(&self) -> Status {
         lock(&self.shared.status).clone()
     }
@@ -119,7 +127,11 @@ impl Controls {
         if let Some(b) = pads {
             let dz = lock(&self.shared.settings).dead_zone;
             let mut list = lock(&self.shared.status).pads.clone();
-            b.poll(&mut |e| pads::apply(&self.hub, e, dz, &mut list));
+            let shared = &self.shared;
+            b.poll(&mut |e| {
+                shared.activity.fetch_add(1, Ordering::Relaxed);
+                pads::apply(&self.hub, e, dz, &mut list);
+            });
             lock(&self.shared.status).pads = list;
         }
         let feeds = lock(&self.shared.feeds).clone();
@@ -177,7 +189,10 @@ fn run(hub: &Arc<Hub>, shared: &Shared) {
             }
         }
         if let Some(p) = pads.as_mut() {
-            p.poll(&mut |e| pads::apply(hub, e, settings.dead_zone, &mut pad_list));
+            p.poll(&mut |e| {
+                shared.activity.fetch_add(1, Ordering::Relaxed);
+                pads::apply(hub, e, settings.dead_zone, &mut pad_list);
+            });
             let mut st = lock(&shared.status);
             if st.pads != pad_list {
                 st.pads.clone_from(&pad_list);

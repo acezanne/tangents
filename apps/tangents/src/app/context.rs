@@ -256,6 +256,10 @@ impl Tangents {
                 vec![Target { track: *t, what: What::Variance { which: 1 } }, Target { track: *t, what: What::Variance { which: 0 } }]
             }
             Message::Device(super::device::DeviceMsg::Bar(t, key, crate::ui::device_bar::BarInput::Begin(_))) => vec![self.device_target(*t, key)?],
+            Message::SynthPad(w, XyInput::Begin(_)) => {
+                let [x, y] = w.ids();
+                vec![param(self.studio.synth.0, Slot::Instrument, x), param(self.studio.synth.0, Slot::Instrument, y)]
+            }
             _ => return None,
         };
         Some(targets)
@@ -278,6 +282,7 @@ impl Tangents {
             ) => xy(i),
             Message::Mix(MixMsg::PanSet(..) | MixMsg::PanRelease) => Some(matches!(m, Message::Mix(MixMsg::PanRelease))),
             Message::Variance(VarianceMsg::Pad(_, i)) => xy(i),
+            Message::SynthPad(_, i) => xy(i),
             Message::Device(super::device::DeviceMsg::Bar(_, _, i)) => match i {
                 crate::ui::device_bar::BarInput::Begin(_) | crate::ui::device_bar::BarInput::Move(_) => Some(false),
                 crate::ui::device_bar::BarInput::End => Some(true),

@@ -72,6 +72,12 @@ pub struct Prefs {
     /// The devices chosen lately for "midi out" tracks, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_devices: Vec<crate::device_data::DeviceRef>,
+    /// The devices behind this machine's MIDI interfaces, by port (see `model::rig`).
+    #[serde(default, skip_serializing_if = "crate::model::rig::Rig::is_empty")]
+    pub rig: crate::model::rig::Rig,
+    /// "connected devices" folded to its lights.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub connected_folded: bool,
 }
 
 /// A window's place on screen (once it has moved) and size, in logical points.
@@ -108,6 +114,8 @@ impl Default for Prefs {
             game_controller_off: false,
             wave_kind: None,
             recent_devices: Vec::new(),
+            rig: crate::model::rig::Rig::default(),
+            connected_folded: false,
         }
     }
 }

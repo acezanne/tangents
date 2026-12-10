@@ -13,7 +13,7 @@ use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 use soundcraft_dsp::plugins::space::ir::Shape;
 
-pub const HEIGHT: f32 = 150.0;
+pub const HEIGHT: f32 = crate::ui::pads::PAD_H;
 /// The level range drawn (dB under the loudest).
 const RANGE_DB: f32 = 60.0;
 
@@ -34,6 +34,13 @@ pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, 
 }
 
 impl Pad {
+    /// What it reads (see `pads::cell`): across the size, up the decay's tilt.
+    pub fn values(&self) -> (String, String) {
+        let shape = self.shape();
+        let db_s = -shape.slope() * 20.0 * std::f32::consts::LOG10_E;
+        (format!("size ×{:.2}", shape.stretch()), format!("{db_s:+.0} db/s"))
+    }
+
     fn shape(&self) -> Shape {
         Shape { size: self.size, decay: self.decay, length: self.length }
     }
@@ -107,10 +114,7 @@ impl canvas::Program<XyInput> for Pad {
             }
         }
         draw_puck(&mut f, fl, puck_at(size, (self.size, self.decay)), state, self.automated);
-        let auto = if self.automated { " · auto" } else { "" };
-        let db_s = -shape.slope() * 20.0 * std::f32::consts::LOG10_E;
-        let values = hot.then(|| (format!("size ×{:.2}{auto}", shape.stretch()), format!("decay {db_s:+.0} db/s")));
-        draw_axes(&mut f, size, ["longer", "shorter", "small", "large"], values.as_ref().map(|(a, b)| (a.as_str(), b.as_str())));
+        draw_axes(&mut f, size, ["longer", "shorter", "small", "large"]);
         vec![f.into_geometry()]
     }
 

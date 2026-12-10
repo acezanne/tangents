@@ -39,6 +39,9 @@ pub const SURFACE_3: Color = white(38);
 /// light edge, a soft shadow beneath.
 pub const PANEL: Color = rgba(14, 11, 32, 188);
 pub const PANEL_EDGE: Color = rgba(196, 204, 255, 30);
+/// The mixer's panel (the connected devices and the strips over the inspector): a little lighter
+/// than the inspector's ground and than its old cards, so the tabs and the split read.
+pub const MIXER_PANEL: Color = rgba(30, 27, 54, 214);
 pub const PANEL_SHADOW: Color = rgba(0, 0, 4, 170);
 /// The grid's own field, where the arrangement is: a faint lift off the background.
 pub const GRID_FIELD: Color = rgba(130, 140, 255, 7);
@@ -228,9 +231,8 @@ pub const POPOVER_PAD: f32 = 10.0;
 /// Between groups of toolbar controls, and between controls within one.
 pub const GROUP_GAP: f32 = 16.0;
 pub const ITEM_GAP: f32 = 8.0;
-/// Between the synth pane's cards, and inside them.
+/// Between the inspector's sections.
 pub const CARD_GAP: f32 = 12.0;
-pub const CARD_PAD: f32 = 12.0;
 
 /// Text sizes: body, small, caption.
 pub const TEXT_MD: f32 = 13.0;
@@ -517,6 +519,11 @@ pub fn zoom_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
 /// A floating panel (synth pane, closed pane handle).
 pub fn panel(_theme: &Theme) -> container::Style {
     floating(PANEL, RADIUS_PANEL)
+}
+
+/// The mixer's panel, over the inspector's (see [`MIXER_PANEL`]).
+pub fn mixer_panel(_theme: &Theme) -> container::Style {
+    floating(MIXER_PANEL, RADIUS_PANEL)
 }
 
 fn floating(fill: Color, radius: f32) -> container::Style {

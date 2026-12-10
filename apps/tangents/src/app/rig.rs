@@ -1,0 +1,488 @@
+//! "connected devices": the top of the mixer's panel, one quiet line per thing the app talks to,
+//! each a click away from its settings.
+//!
+//! - audio: the output device, its rate, buffer and latency (and the input's, when open); the
+//!   line turns the error tint for a few seconds after a dropout, and while there is no output.
+//! - midi: a line per port (outputs, inputs, and the interfaces with devices of the user's that
+//!   are not there: "not connected"), an in and an out light blinking on traffic. Under a port
+//!   its devices (see `model::rig`): name (click to rename), channel, ×; "+ device" adds one
+//!   from the device chooser (MIDI Guide, the user's, generic). A device is offered as a "midi
+//!   out" destination ("minilogue xd on usb midi · ch 3": port, channel and parameters at once)
+//!   and names its port in the MIDI input chooser.
+//! - gamepads: each by name, a light on its inputs.
+//! - browser (the phone link): off, or on with how many devices; a click turns it on or off.
+//!
+//! Folded, the section is one row of its lights. The lights are counters the senders, the input
+//! connections and the controls thread bump (atomics, nothing allocated there), read each tick.
+
+use super::device::generic_ref;
+use super::{Message, Tangents};
+use crate::device_data::DeviceRef;
+use crate::model::rig::{Blink, PortDevice, Rig};
+use crate::state::Popup;
+use crate::ui::controls;
+use crate::ui::menu::caption;
+use crate::ui::popover::{Align, anchored};
+use crate::ui::theme::{self, CAPTION};
+use iced::widget::{Column, button, container, row, space, text, text_input};
+use iced::{Alignment, Element, Length, Padding};
+use soundcraft_engine::model::TrackId;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// How long the audio line keeps its error tint after a dropout.
+const WARN: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Clone)]
+pub enum RigMsg {
+    Fold,
+    /// "+ device" on the port at this place of [`Tangents::rig_ports`]: its chooser.
+    OpenAdd(usize),
+    Add(usize, Option<DeviceRef>),
+    Remove(String, String),
+    /// A device's name: being edited (port, name), typed, done.
+    Edit(String, String),
+    Typed(String),
+    Renamed,
+    Channel(String, String, bool),
+    /// Track `t` sends to device `name` on `port`.
+    Use(u64, String, String),
+    Settings,
+    Browser,
+}
+
+/// A port as the section lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Port {
+    pub name: String,
+    pub input: bool,
+    pub output: bool,
+}
+
+#[derive(Default)]
+pub struct RigState {
+    /// The devices on the interfaces (the prefs').
+    pub rig: Rig,
+    pub folded: bool,
+    /// Each port's in and out lights.
+    lights: HashMap<String, (Blink, Blink)>,
+    pads: Blink,
+    /// Lit now (worked out in the tick).
+    pub lit: HashMap<String, (bool, bool)>,
+    pub pad_lit: bool,
+    /// Dropouts seen, and until when the audio line is tinted.
+    xruns: Option<u64>,
+    warn_until: Option<Instant>,
+    pub warn: bool,
+    /// A device's name being edited: port, its name, the text.
+    pub editing: Option<(String, String, String)>,
+}
+
+/// The audio line: device, rate, buffer and latency ("macbook speakers · 48 khz · 256 · 5.3 ms").
+pub fn audio_text(name: &str, rate: u32, buffer: Option<u32>) -> String {
+    let mut s = format!("{} · {}", name.to_lowercase(), super::devices::khz(rate));
+    if let Some(b) = buffer {
+        s.push_str(&format!(" · {b} · {:.1} ms", super::devices::latency_ms(b, rate)));
+    }
+    s
+}
+
+impl Tangents {
+    /// Loads the devices on the interfaces and the fold from the prefs (at start).
+    pub(super) fn load_rig_prefs(&mut self) {
+        if let Some(s) = &self.projects.store {
+            let p = s.prefs();
+            self.rig.rig = p.rig;
+            self.rig.folded = p.connected_folded;
+        }
+    }
+
+    fn save_rig(&mut self) {
+        let Some(store) = &self.projects.store else { return };
+        let mut prefs = store.prefs();
+        prefs.rig = self.rig.rig.clone();
+        prefs.connected_folded = self.rig.folded;
+        let r = store.write_prefs(&prefs);
+        self.report(r);
+    }
+
+    /// Every port: the outputs and inputs there are, and those with devices that are not there.
+    pub(super) fn rig_ports(&self) -> Vec<Port> {
+        let outs: Vec<String> = match &self.midi.ports {
+            Some(Ok(l)) => l.clone(),
+            _ => Vec::new(),
+        };
+        let ins = self.audition.devices();
+        let mut names: Vec<String> = outs.iter().chain(ins.iter()).cloned().collect();
+        names.extend(self.rig.rig.0.keys().cloned());
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup();
+        names.into_iter().map(|n| Port { input: ins.contains(&n), output: outs.contains(&n), name: n }).collect()
+    }
+
+    /// Every tick: the lights follow their counters; the audio line its dropouts.
+    pub(super) fn rig_tick(&mut self) {
+        let now = Instant::now();
+        let ports = self.rig_ports();
+        let mut lit = HashMap::new();
+        for p in &ports {
+            let input = self.audition.activity(&p.name);
+            let output = self.midi.sender.as_ref().map_or(0, |s| s.activity(&p.name));
+            let l = self.rig.lights.entry(p.name.clone()).or_default();
+            lit.insert(p.name.clone(), (l.0.feed(input, now), l.1.feed(output, now)));
+        }
+        self.rig.lit = lit;
+        self.rig.pad_lit = self.rig.pads.feed(self.ctl.controls.pad_activity(), now);
+        let xruns = self.player.health().xruns;
+        if self.rig.xruns.is_some_and(|x| xruns > x) {
+            self.rig.warn_until = Some(now + WARN);
+        }
+        self.rig.xruns = Some(xruns);
+        self.rig.warn = self.player.silent || self.rig.warn_until.is_some_and(|u| now < u);
+    }
+
+    pub(super) fn rig_msg(&mut self, m: RigMsg) {
+        match m {
+            RigMsg::Fold => {
+                self.rig.folded = !self.rig.folded;
+                self.save_rig();
+            }
+            RigMsg::OpenAdd(i) => {
+                self.scan_gear();
+                self.gear.filter.clear();
+                self.view.popup = if self.view.popup == Some(Popup::RigPort(i)) { None } else { Some(Popup::RigPort(i)) };
+            }
+            RigMsg::Add(i, device) => {
+                self.view.popup = None;
+                let Some(p) = self.rig_ports().into_iter().nth(i) else { return };
+                let device = device.filter(|d| *d != generic_ref());
+                self.rig.rig.add(&p.name, device);
+                self.save_rig();
+            }
+            RigMsg::Remove(port, name) => {
+                self.rig.rig.remove(&port, &name);
+                self.save_rig();
+            }
+            RigMsg::Edit(port, name) => self.rig.editing = Some((port, name.clone(), name)),
+            RigMsg::Typed(s) => {
+                if let Some(e) = &mut self.rig.editing {
+                    e.2 = s;
+                }
+            }
+            RigMsg::Renamed => {
+                let Some((port, from, to)) = self.rig.editing.take() else { return };
+                if self.rig.rig.rename(&port, &from, &to) {
+                    // The tracks that send to it follow the new name.
+                    let to = to.trim().to_string();
+                    for t in self.midi_tracks_all() {
+                        let m = self.midi_of(t);
+                        if m.port.as_deref() == Some(port.as_str()) && m.rig.as_deref() == Some(from.as_str()) {
+                            self.midi_step(t, "device name", |m| m.rig = Some(to.clone()));
+                        }
+                    }
+                    self.save_rig();
+                }
+            }
+            RigMsg::Channel(port, name, up) => {
+                self.rig.rig.step_channel(&port, &name, up);
+                self.save_rig();
+            }
+            RigMsg::Use(t, port, name) => {
+                self.view.popup = None;
+                self.use_rig(TrackId(t), &port, &name);
+            }
+            RigMsg::Settings => self.view.popup = Some(Popup::Settings),
+            RigMsg::Browser => {
+                let _ = self.update(Message::Phone(super::phone::PhoneMsg::Toggle));
+            }
+        }
+    }
+
+    /// Track `t` sends to device `name` on `port`: the port, the device's channel and its
+    /// parameters at once (one undo step).
+    pub(super) fn use_rig(&mut self, t: TrackId, port: &str, name: &str) {
+        let Some(d) = self.rig.rig.find(port, name).cloned() else { return };
+        let device = d.device.clone().or_else(|| Some(generic_ref()));
+        if let Some(id) = &device {
+            self.want_device(id);
+        }
+        self.midi_step(t, "midi device", |m| {
+            m.out = true;
+            m.port = Some(port.to_string());
+            if let Some(c) = d.channel {
+                m.channel = c;
+            }
+            if m.device != device {
+                m.values.clear();
+                m.pinned.clear();
+                m.via.clear();
+            }
+            m.device = device;
+            m.rig = Some(d.name.clone());
+        });
+        self.refresh_lane();
+    }
+
+    /// What track `t`'s "midi out" says it sends to: its device on its port, or the port.
+    pub(super) fn rig_destination(&self, t: TrackId) -> Option<(String, bool)> {
+        let m = self.midi_of(t);
+        let port = m.port.as_ref()?;
+        let name = m.rig.as_ref()?;
+        let there = self.port_available(port);
+        Some(match self.rig.rig.find(port, name) {
+            Some(d) if there => (format!("{} · {}", d.name, port.to_lowercase()), true),
+            Some(d) => (format!("{} · not connected", d.name), false),
+            None => (format!("{name} · not connected"), false),
+        })
+    }
+
+    /// The named devices a "midi out" track can send to: (label, port, name), on the ports
+    /// enabled for sending.
+    pub(super) fn rig_destinations(&self) -> Vec<(String, String, String)> {
+        let enabled = self.midi.enabled();
+        let mut out = Vec::new();
+        for (port, list) in &self.rig.rig.0 {
+            for d in list {
+                let there = enabled.contains(port);
+                let label = if there {
+                    format!("{} on {} · {}", d.name, port.to_lowercase(), d.channel_text())
+                } else {
+                    format!("{} · not connected", d.name)
+                };
+                out.push((label, port.clone(), d.name.clone()));
+            }
+        }
+        out
+    }
+
+    // ---- view -----------------------------------------------------------------------------
+
+    /// The section at the top of the mixer's panel.
+    pub(super) fn connected_section(&self) -> Element<'_, Message> {
+        let rig = |m: RigMsg| Message::Rig(m);
+        let ports = self.rig_ports();
+        let pads = &self.ctl.status.pads;
+        let browser_on = self.phone.server.is_some();
+        let chevron = if self.rig.folded { crate::ui::icons::Icon::ChevronRight } else { crate::ui::icons::Icon::ChevronDown };
+        let mut head = row![
+            button(row![crate::ui::icons::icon(chevron, 10.0, theme::TEXT_FAINT), caption("connected")].spacing(4).align_y(Alignment::Center))
+                .padding(0)
+                .style(theme::icon_button(false))
+                .on_press(rig(RigMsg::Fold))
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        let audio_color = if self.rig.warn { theme::ERROR } else { theme::ACCENT };
+        if self.rig.folded {
+            // One row of lights: audio, each port's in and out, the gamepads, the browser.
+            let mut lights = row![controls::led(!self.player.silent, audio_color, true)].spacing(5).align_y(Alignment::Center);
+            for p in &ports {
+                let (i, o) = self.rig.lit.get(&p.name).copied().unwrap_or_default();
+                lights = lights.push(controls::led(i || o, theme::ACCENT, p.input || p.output));
+            }
+            lights = lights.push(controls::led(self.rig.pad_lit, theme::ACCENT, !pads.is_empty()));
+            lights = lights.push(controls::led(browser_on, theme::ACCENT, true));
+            head = head.push(space().width(Length::Fill)).push(lights);
+            return head.into();
+        }
+        let mut col = Column::new().spacing(3).push(head);
+        // Audio.
+        let p = &self.player;
+        let (words, color) = if p.silent {
+            ("no output: silent clock".to_string(), theme::ERROR)
+        } else {
+            let t = audio_text(&p.device_name, p.device_rate, p.device_buffer_running.or(p.device_buffer));
+            (if self.rig.warn { format!("{t} · dropouts") } else { t }, if self.rig.warn { theme::ERROR } else { theme::TEXT_DIM })
+        };
+        col = col
+            .push(line("audio", quiet_button(text(words).size(CAPTION).color(color).wrapping(text::Wrapping::None).into(), rig(RigMsg::Settings))));
+        // MIDI: each port, its lights and its devices.
+        if ports.is_empty() {
+            col = col.push(line("midi", text("no midi devices").size(CAPTION).color(theme::TEXT_FAINT).into()));
+        }
+        for (i, port) in ports.iter().enumerate() {
+            let (lit_in, lit_out) = self.rig.lit.get(&port.name).copied().unwrap_or_default();
+            let there = port.input || port.output;
+            let name = if there { port.name.to_lowercase() } else { format!("{} · not connected", port.name.to_lowercase()) };
+            let lights = row![
+                text("in").size(CAPTION - 1.5).color(theme::TEXT_FAINT),
+                controls::led(lit_in, theme::ACCENT, port.input),
+                text("out").size(CAPTION - 1.5).color(theme::TEXT_FAINT),
+                controls::led(lit_out, theme::ACCENT, port.output)
+            ]
+            .spacing(3)
+            .align_y(Alignment::Center);
+            let open = self.view.popup == Some(Popup::RigPort(i));
+            let add = button(text("+ device").size(CAPTION).color(theme::TEXT_DIM))
+                .padding([0, 4])
+                .style(theme::icon_button(open))
+                .on_press(rig(RigMsg::OpenAdd(i)));
+            let chooser = open.then(|| self.device_list(None, false, move |to| Message::Rig(RigMsg::Add(i, to))));
+            let add = anchored(add, chooser, Align::End, Message::Dismiss);
+            let body = row![
+                lights,
+                container(quiet_button(
+                    text(name).size(CAPTION).color(if there { theme::TEXT_DIM } else { theme::TEXT_FAINT }).wrapping(text::Wrapping::None).into(),
+                    rig(RigMsg::Settings)
+                ))
+                .width(Length::Fill)
+                .clip(true),
+                add
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            col = col.push(line(if i == 0 { "midi" } else { "" }, body.into()));
+            for d in self.rig.rig.on(&port.name) {
+                col = col.push(self.rig_device_line(&port.name, d));
+            }
+        }
+        // Gamepads.
+        if pads.is_empty() {
+            col = col.push(line("gamepad", text("no gamepads").size(CAPTION).color(theme::TEXT_FAINT).into()));
+        }
+        for (i, pad) in pads.iter().enumerate() {
+            let body = row![
+                controls::led(self.rig.pad_lit, theme::ACCENT, true),
+                quiet_button(text(pad.name.to_lowercase()).size(CAPTION).color(theme::TEXT_DIM).into(), rig(RigMsg::Settings))
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            col = col.push(line(if i == 0 { "gamepad" } else { "" }, body.into()));
+        }
+        // The browser link.
+        let n = self.phone.server.as_ref().map_or(0, |s| s.devices());
+        let words = match (browser_on, n) {
+            (false, _) => "off".to_string(),
+            (true, 0) => "on · no devices yet".to_string(),
+            (true, 1) => "on · 1 device".to_string(),
+            (true, n) => format!("on · {n} devices"),
+        };
+        let body = row![
+            controls::led(browser_on, theme::ACCENT, true),
+            quiet_button(text(words).size(CAPTION).color(theme::TEXT_DIM).into(), rig(RigMsg::Browser))
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        col = col.push(line("browser", body.into()));
+        col.into()
+    }
+
+    /// A device under its port: its name (click to rename), its channel, ×.
+    fn rig_device_line(&self, port: &str, d: &PortDevice) -> Element<'_, Message> {
+        let rig = |m: RigMsg| Message::Rig(m);
+        let (p, n) = (port.to_string(), d.name.clone());
+        let editing = self.rig.editing.as_ref().filter(|e| e.0 == port && e.1 == d.name);
+        let name: Element<'_, Message> = match editing {
+            Some(e) => text_input("name", &e.2)
+                .on_input(|s| Message::Rig(RigMsg::Typed(s)))
+                .on_submit(rig(RigMsg::Renamed))
+                .size(CAPTION)
+                .padding([1, 4])
+                .style(theme::field)
+                .width(Length::Fill)
+                .into(),
+            None => container(quiet_button(
+                text(d.name.clone()).size(CAPTION).color(theme::TEXT).wrapping(text::Wrapping::None).into(),
+                rig(RigMsg::Edit(p.clone(), n.clone())),
+            ))
+            .width(Length::Fill)
+            .clip(true)
+            .into(),
+        };
+        let kind = d.device.as_ref().map_or_else(|| "generic".to_string(), |r| r.manufacturer.to_lowercase());
+        let channel = controls::stepper(
+            d.channel_text(),
+            36.0,
+            Some(rig(RigMsg::Channel(p.clone(), n.clone(), false))),
+            Some(rig(RigMsg::Channel(p.clone(), n.clone(), true))),
+        );
+        let remove = button(text("×").size(CAPTION).color(theme::TEXT_FAINT))
+            .padding([0, 4])
+            .style(theme::icon_button(false))
+            .on_press(rig(RigMsg::Remove(p, n)));
+        row![space().width(LABEL_W + 12.0), name, text(kind).size(CAPTION - 1.0).color(theme::TEXT_FAINT), channel, remove]
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .into()
+    }
+}
+
+/// A class's line: its label (or none, under the first), then what it says.
+fn line<'a>(label: &'static str, body: Element<'a, Message>) -> Element<'a, Message> {
+    row![container(text(label).size(CAPTION).color(theme::TEXT_FAINT)).width(LABEL_W), body].spacing(4).align_y(Alignment::Center).into()
+}
+
+/// The class labels' column.
+const LABEL_W: f32 = 50.0;
+
+/// A line's words as a quiet button (no ground until hovered).
+fn quiet_button(e: Element<'static, Message>, press: Message) -> Element<'static, Message> {
+    button(e).padding(Padding { top: 0.0, right: 2.0, bottom: 0.0, left: 2.0 }).style(theme::icon_button(false)).on_press(press).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::midi::MidiMsg;
+
+    #[test]
+    fn the_audio_line_says_the_latency_from_the_rate_and_the_buffer() {
+        assert_eq!(audio_text("MacBook Speakers", 48_000, Some(256)), "macbook speakers · 48 khz · 256 · 5.3 ms");
+        assert_eq!(audio_text("Interface", 44_100, Some(64)), "interface · 44.1 khz · 64 · 1.5 ms");
+        assert_eq!(audio_text("Interface", 96_000, None), "interface · 96 khz");
+    }
+
+    #[test]
+    fn a_track_sends_to_a_named_device_port_channel_and_parameters_at_once_and_says_when_it_is_gone() {
+        let mut a = crate::app::roll::tests_support::app();
+        a.midi.test_sink = Some(Box::new(|| Box::new(Nothing)));
+        a.midi_msg(MidiMsg::Enable("usb midi".into()));
+        let kit = DeviceRef { manufacturer: "Roland".into(), device: "TR-8S".into(), user: false };
+        a.rig.rig.add("usb midi", Some(kit.clone()));
+        for _ in 0..9 {
+            a.rig.rig.step_channel("usb midi", "tr-8s", true);
+        }
+        let t = a.studio.drums;
+        assert!(a.rig_destinations().iter().any(|d| d.0 == "tr-8s on usb midi · ch 10"));
+        a.rig_msg(RigMsg::Use(t.0, "usb midi".into(), "tr-8s".into()));
+        let m = a.midi_of(t);
+        assert!(m.out && m.port.as_deref() == Some("usb midi") && m.channel == 10 && m.device == Some(kit) && m.rig.as_deref() == Some("tr-8s"));
+        assert_eq!(a.rig_destination(t), Some(("tr-8s · usb midi".to_string(), true)));
+        // One undo step.
+        let _ = a.update(Message::Undo);
+        assert!(!a.midi_of(t).out && a.midi_of(t).rig.is_none());
+        let _ = a.update(Message::Redo);
+        // Renamed: the track follows.
+        a.rig_msg(RigMsg::Edit("usb midi".into(), "tr-8s".into()));
+        a.rig_msg(RigMsg::Typed("drums".into()));
+        a.rig_msg(RigMsg::Renamed);
+        assert_eq!(a.midi_of(t).rig.as_deref(), Some("drums"));
+        // The interface gone (disabled here): kept, and said so.
+        a.midi_msg(MidiMsg::Enable("usb midi".into()));
+        assert_eq!(a.rig_destination(t), Some(("drums · not connected".to_string(), false)));
+        assert_eq!(a.midi_of(t).port.as_deref(), Some("usb midi"));
+        // The device removed from the interface: still named, not connected.
+        a.rig_msg(RigMsg::Remove("usb midi".into(), "drums".into()));
+        assert_eq!(a.rig_destination(t), Some(("drums · not connected".to_string(), false)));
+    }
+
+    #[test]
+    fn a_port_with_devices_is_listed_while_it_is_not_there() {
+        let mut a = crate::app::roll::tests_support::app();
+        a.rig.rig.add("gone box", None);
+        let ports = a.rig_ports();
+        let p = ports.iter().find(|p| p.name == "gone box").unwrap();
+        assert!(!p.input && !p.output);
+        // Added through its "+ device": on that port.
+        let i = ports.iter().position(|p| p.name == "gone box").unwrap();
+        a.rig_msg(RigMsg::Add(i, Some(generic_ref())));
+        assert_eq!(a.rig.rig.on("gone box").iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["midi device", "midi device 2"]);
+    }
+
+    struct Nothing;
+    impl soundcraft_playback::midi_out::Sink for Nothing {
+        fn send(&mut self, _: &str, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+}

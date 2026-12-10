@@ -282,6 +282,9 @@ pub struct MidiSetting {
     /// A drum track's rows go out on the device's own drum notes (its triggers file).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub device_notes: bool,
+    /// The named device of the port this sends to (see `model::rig`), when one was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<String>,
 }
 
 impl Default for MidiSetting {
@@ -298,6 +301,7 @@ impl Default for MidiSetting {
             send_on_open: false,
             nrpn_null: false,
             device_notes: false,
+            rig: None,
         }
     }
 }

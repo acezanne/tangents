@@ -425,6 +425,79 @@ impl Tangents {
     /// with automation the lane wins over the stored value (as the engine plays it), so the knob
     /// writes lane points at the playhead instead (replacing what it passes while playing), and
     /// shows that parameter in the lane. One turn is one undo step either way.
+    /// Where the built-in synth's pad `which` is (travel 0..1 each): what sounds at the playhead
+    /// where a lane drives a parameter, and what the matrix moves it to while playing.
+    pub(super) fn synth_pad_at(&self, which: crate::ui::synth_pads::Which) -> (f32, f32) {
+        let Some(info) = soundcraft_dsp::plugin_info(SYNTH) else { return (0.5, 0.5) };
+        let head = self.player.position();
+        let press = Message::SynthPad(which, crate::ui::xy::XyInput::Begin(None));
+        let at = |axis: usize, id: &str| {
+            let Some(p) = info.param(id) else { return 0.5 };
+            let automated = self.automated.iter().any(|a| a == id);
+            let v = if automated { self.studio.sounding(self.studio.synth, id, head) } else { self.studio.param(id) }.unwrap_or(p.default);
+            p.to_normalized(self.moved_or(&press, axis, v))
+        };
+        let [x, y] = which.ids();
+        (at(0, x), at(1, y))
+    }
+
+    /// The built-in synth's pad `which` moved: both its parameters at once, one undo step a
+    /// gesture; a parameter a lane drives gets points written, as its fader writes them.
+    pub(super) fn synth_pad(&mut self, which: crate::ui::synth_pads::Which, input: crate::ui::xy::XyInput) {
+        use crate::ui::xy::{self, XyInput};
+        let Some(info) = soundcraft_dsp::plugin_info(SYNTH) else { return };
+        let ids = which.ids();
+        let set = |app: &mut Tangents, key: &str, (x, y): (f32, f32)| {
+            let playing = app.player.is_playing();
+            let at = app.write_at();
+            let mut r = Ok(());
+            for (id, n) in [(ids[0], x), (ids[1], y)] {
+                let Some(p) = info.param(id) else { continue };
+                if r.is_err() {
+                    break;
+                }
+                let v = p.from_normalized(n);
+                r = if app.automated.iter().any(|a| a == id) && !app.movement.taking() {
+                    let from = if playing { app.pad_written } else { None };
+                    app.studio.write_point(key, id, at, v, from).map(drop)
+                } else {
+                    app.studio.set_param(key, id, v)
+                };
+            }
+            app.pad_written = Some(at);
+            app.report(r);
+        };
+        match input {
+            // Taken before it gets here (see `movement`).
+            XyInput::Context(_) => {}
+            XyInput::Begin(at) => {
+                self.end_pad();
+                let key = self.studio.gesture("pad");
+                let from = self.synth_pad_at(which);
+                self.pad_drag = Some((key.clone(), (usize::MAX, ids), at.unwrap_or(from)));
+                if let Some(at) = at {
+                    set(self, &key, at);
+                }
+            }
+            XyInput::Drag { dx, dy, fine } => {
+                let Some((key, _, at)) = &mut self.pad_drag else { return };
+                *at = xy::dragged(*at, dx, dy, fine);
+                let (key, at) = (key.clone(), *at);
+                set(self, &key, at);
+            }
+            XyInput::End => self.end_pad(),
+            XyInput::Reset => {
+                self.end_pad();
+                let key = self.studio.gesture("pad");
+                let d = |id: &str| info.param(id).map_or(0.5, |p| p.to_normalized(p.default));
+                set(self, &key, (d(ids[0]), d(ids[1])));
+                self.studio.end_gesture();
+                self.pad_written = None;
+            }
+        }
+        self.refresh_lane();
+    }
+
     pub(super) fn knob(&mut self, KnobEvent { id, input }: KnobEvent) {
         if input == KnobInput::Lane {
             self.show_in_lane(id);

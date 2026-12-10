@@ -134,6 +134,8 @@ pub enum Popup {
     RollInput(u64),
     /// A track's MIDI out port chooser (by track id).
     MidiOutPort(u64),
+    /// "+ device" on a MIDI port of "connected devices" (by its place in the list).
+    RigPort(usize),
     /// A "midi out" track's device chooser (track id).
     Device(u64),
 }

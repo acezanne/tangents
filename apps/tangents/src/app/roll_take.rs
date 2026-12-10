@@ -24,7 +24,7 @@ use crate::ui::controls;
 use crate::ui::menu::caption;
 use crate::ui::theme;
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
-use iced::widget::{Column, canvas as canvas_widget, column, container, row, text};
+use iced::widget::{Column, canvas as canvas_widget, column, row, text};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
 use soundcraft_engine::model::TrackId;
 use std::collections::HashSet;
@@ -237,9 +237,7 @@ impl Tangents {
                 }
             }
         }
-        Some(
-            container(column![caption("take"), body].spacing(theme::ITEM_GAP)).padding(theme::CARD_PAD).width(Length::Fill).style(theme::card).into(),
-        )
+        Some(column![caption("take"), body].spacing(theme::ITEM_GAP).width(Length::Fill).into())
     }
 }
 

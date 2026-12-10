@@ -26,10 +26,6 @@ pub const TRACE: usize = 90;
 const FRAME_S: f32 = 1.0 / 30.0;
 /// Semitones the trace shows, top to bottom.
 const SPAN: f32 = 14.0;
-/// The widest a pad gets; under [`MIN_SIDE`] side by side they stack.
-pub const MAX_SIDE: f32 = 240.0;
-pub const MIN_SIDE: f32 = 150.0;
-pub const PAD_GAP: f32 = 8.0;
 
 /// Which of the two pads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,12 +126,6 @@ pub fn note_text(r: &TuneReading) -> String {
     }
 }
 
-/// The pads' side and whether they stack, for an inspector card `inner` wide.
-pub fn layout(inner: f32) -> (f32, bool) {
-    let beside = (inner - PAD_GAP) / 2.0;
-    if beside >= MIN_SIDE { (beside.min(MAX_SIDE), false) } else { (inner.clamp(1.0, MAX_SIDE), true) }
-}
-
 pub struct Pad {
     pub which: Which,
     pub x: f32,
@@ -148,9 +138,20 @@ pub struct Pad {
     pub automated: bool,
 }
 
-pub fn view<'a, M: 'a>(pad: Pad, side: f32, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(side).height(side).into();
+/// A pad across what it is given, [`crate::ui::pads::PAD_H`] tall.
+pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(iced::Length::Fill).height(crate::ui::pads::PAD_H).into();
     e.map(on)
+}
+
+impl Pad {
+    /// What it reads (see `pads::cell`): across, up.
+    pub fn values(&self) -> (String, String) {
+        match self.which {
+            Which::Pitch => (format!("{:.0} ms", retune_ms(self.x)), format!("{:.0}%", self.y * 100.0)),
+            Which::Voice => (format!("{:.0}%", self.x * 100.0), format!("{:.0}%", self.y * 100.0)),
+        }
+    }
 }
 
 /// The height of pitch `m` in a field `fl` centred on `centre`.
@@ -254,16 +255,11 @@ impl canvas::Program<XyInput> for Pad {
             Which::Voice => Pad::dots(&mut f, fl),
         }
         draw_puck(&mut f, fl, puck_at(size, (self.x, self.y)), state, self.automated);
-        let auto = if self.automated { " · auto" } else { "" };
-        let values = hot.then(|| match self.which {
-            Which::Pitch => (format!("{:.0} ms{auto}", retune_ms(self.x)), format!("{:.0}%", self.y * 100.0)),
-            Which::Voice => (format!("{:.0}%{auto}", self.x * 100.0), format!("{:.0}%", self.y * 100.0)),
-        });
         let words = match self.which {
             Which::Pitch => ["locked", "loose", "slow", "instant"],
             Which::Voice => ["glitch", "clean", "natural", "synthetic"],
         };
-        draw_axes(&mut f, size, words, values.as_ref().map(|(a, b)| (a.as_str(), b.as_str())));
+        draw_axes(&mut f, size, words);
         vec![f.into_geometry()]
     }
 
@@ -310,14 +306,5 @@ mod tests {
         let r = TuneReading { input: Some(56.8), ..r };
         assert_eq!(note_text(&r), "a3 -20 cents");
         assert_eq!(note_text(&TuneReading::default()), "–");
-    }
-
-    #[test]
-    fn the_pads_sit_side_by_side_unless_the_inspector_is_narrow() {
-        assert_eq!(layout(400.0), (196.0, false));
-        assert_eq!(layout(600.0), (MAX_SIDE, false));
-        let (side, stacked) = layout(280.0);
-        assert!(stacked && side == MAX_SIDE);
-        assert_eq!(layout(100.0), (100.0, true));
     }
 }

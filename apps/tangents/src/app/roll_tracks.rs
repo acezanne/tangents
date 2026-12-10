@@ -764,8 +764,9 @@ impl Tangents {
             let mut col = iced::widget::Column::new().spacing(1).width(Length::Fixed(220.0));
             let mut entries: Vec<(String, Option<String>)> = vec![("all inputs".into(), None)];
             let devices = self.audition.devices();
+            // A port is named with its devices (see `connected devices`).
             for p in &devices {
-                entries.push((p.to_lowercase(), Some(p.clone())));
+                entries.push((self.rig.rig.label(p), Some(p.clone())));
             }
             // The device chosen stays listed while it is unplugged or switched off.
             if let Some(c) = chosen.as_ref().filter(|c| !c.is_empty() && !devices.contains(c)) {

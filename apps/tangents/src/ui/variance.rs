@@ -10,13 +10,20 @@ use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 
-pub const HEIGHT: f32 = 150.0;
+pub const HEIGHT: f32 = crate::ui::pads::PAD_H;
 
 pub struct Pad {
     pub predict: f32,
     pub intensity: f32,
     /// Variance is on (off: the pad still moves, faintly).
     pub on: bool,
+}
+
+impl Pad {
+    /// What it reads (see `pads::cell`): across the predictability, up the intensity.
+    pub fn values(&self) -> (String, String) {
+        (format!("{:.0}% random", self.predict * 100.0), format!("{:.0}% busy", self.intensity * 100.0))
+    }
 }
 
 pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
@@ -51,8 +58,7 @@ impl canvas::Program<XyInput> for Pad {
             let p = puck_at(size, (self.predict, self.intensity));
             f.stroke(&Path::circle(p, crate::ui::brick::PUCK_R), Stroke::default().with_width(1.0).with_color(white(60)));
         }
-        let values = hot.then(|| (format!("{:.0}%", self.intensity * 100.0), format!("{:.0}%", self.predict * 100.0)));
-        draw_axes(&mut f, size, ["busy", "plain", "ruled", "random"], values.as_ref().map(|(a, b)| (a.as_str(), b.as_str())));
+        draw_axes(&mut f, size, ["busy", "plain", "ruled", "random"]);
         vec![f.into_geometry()]
     }
 

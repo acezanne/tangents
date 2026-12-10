@@ -296,7 +296,7 @@ impl Tangents {
     }
 
     /// Starts reading device `id` if it is not read or being read.
-    fn want_device(&mut self, id: &DeviceRef) {
+    pub(super) fn want_device(&mut self, id: &DeviceRef) {
         if self.gear.loaded.contains_key(id) || self.gear.loading.contains_key(id) {
             return;
         }
@@ -489,6 +489,7 @@ impl Tangents {
                 // Another device: its values are not the old one's.
                 self.midi_step(TrackId(t), "device", |m| {
                     if m.device != id {
+                        m.rig = None;
                         m.values.clear();
                         m.pinned.clear();
                         m.via.clear();

@@ -16,7 +16,7 @@ use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 use soundcraft_dsp::DubReading;
 use soundcraft_dsp::plugins::dub::{CELLS_PER_HEAD, DIVISIONS, MAX_FEEDBACK, TAPE_CELLS, division, head_ms};
 
-pub const HEIGHT: f32 = 150.0;
+pub const HEIGHT: f32 = crate::ui::pads::PAD_H;
 const FRAME_S: f32 = 1.0 / 30.0;
 
 /// The tape as shown: the latest reading of a track's first tg-dub.
@@ -81,6 +81,14 @@ pub struct Pad {
     pub display: Option<Display>,
     pub ink: Color,
     pub automated: bool,
+}
+
+impl Pad {
+    /// What it reads (see `pads::cell`): across the rate, up the intensity.
+    pub fn values(&self) -> (String, String) {
+        let up = if sings(self.intensity) { "sings".to_string() } else { format!("{:.0}%", self.intensity * 100.0) };
+        (rate_text(self.rate, self.sync), up)
+    }
 }
 
 pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
@@ -157,12 +165,7 @@ impl canvas::Program<XyInput> for Pad {
         );
         self.tape(&mut f, fl);
         draw_puck(&mut f, fl, puck_at(size, (self.rate, self.intensity)), state, self.automated);
-        let auto = if self.automated { " · auto" } else { "" };
-        let values = hot.then(|| {
-            let up = if sings(self.intensity) { "sings".to_string() } else { format!("{:.0}%", self.intensity * 100.0) };
-            (format!("{}{auto}", rate_text(self.rate, self.sync)), up)
-        });
-        draw_axes(&mut f, size, ["endless", "once", "slow", "fast"], values.as_ref().map(|(a, b)| (a.as_str(), b.as_str())));
+        draw_axes(&mut f, size, ["endless", "once", "slow", "fast"]);
         vec![f.into_geometry()]
     }
 

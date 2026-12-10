@@ -252,7 +252,7 @@ impl Tangents {
                 }));
             }
         }
-        container(column![caption("playback"), body].spacing(theme::ITEM_GAP)).padding(theme::CARD_PAD).width(Length::Fill).style(theme::card).into()
+        column![caption("playback"), body].spacing(theme::ITEM_GAP).width(Length::Fill).into()
     }
 
     /// A loop's window into its file: the whole file faint, the window lit; its length and where

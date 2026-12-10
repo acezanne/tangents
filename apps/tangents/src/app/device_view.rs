@@ -14,7 +14,10 @@ use iced::{Alignment, Element, Length, Padding};
 use soundcraft_engine::model::TrackId;
 
 /// The parameter name's column, and the value's.
-const NAME_W: f32 = 112.0;
+/// A parameter's bar, on the right of its row (under its name when that is long).
+const BAR_W: f32 = 64.0;
+/// About how wide a character of a parameter's name is.
+const CHAR_W: f32 = 5.8;
 const VALUE_W: f32 = 56.0;
 /// The "×" (unset) at a row's end, kept when it is not there so the bars line up.
 const UNSET_W: f32 = 18.0;
@@ -29,6 +32,26 @@ fn msg(m: DeviceMsg) -> Message {
 
 fn small(s: impl Into<String>, color: iced::Color) -> Element<'static, Message> {
     text(s.into()).size(CAPTION).color(color).into()
+}
+
+/// A parameter's usage as one line for its tooltip ("0–63 off; 64–127 on"), shortened when long.
+pub fn usage_text(items: &[usage::Usage]) -> Option<String> {
+    let parts: Vec<String> = items
+        .iter()
+        .map(|u| match u {
+            usage::Usage::Range { from, to, label, .. } => format!("{from}–{to} {}", label.to_lowercase()),
+            usage::Usage::Value { at, label } => format!("{at} {}", label.to_lowercase()),
+            usage::Usage::Note(s) => s.to_lowercase(),
+        })
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let mut s = parts.join("; ");
+    if s.chars().count() > 400 {
+        s = s.chars().take(399).collect::<String>() + "…";
+    }
+    Some(s)
 }
 
 /// The words for `p` at raw `v`: its usage's, else the number (from the middle when it rests
@@ -209,9 +232,16 @@ impl Tangents {
         if p.placeholder() {
             name = format!("{name} ·");
         }
+        // The name takes the row; the bar and the value sit compact on its right, or on a line
+        // of their own under a long name.
+        let extras = UNSET_W + if p.cc.is_some() && p.nrpn.is_some() { 34.0 } else { 0.0 };
+        // The pane less its chrome and the scrollbar's gutter, less the pin, the bar, the value,
+        // the buttons and the gaps between them.
+        let room = self.view.pane_w - 2.0 * theme::PANEL_PAD - 14.0 - (20.0 + BAR_W + VALUE_W + extras + 24.0);
+        let long = name.chars().count() as f32 * CHAR_W > room;
         let name_el =
             container(text(name).size(TEXT_SM).color(if set.is_some() { theme::TEXT } else { theme::TEXT_DIM }).wrapping(text::Wrapping::None))
-                .width(NAME_W)
+                .width(Length::Fill)
                 .clip(true);
         let steps = if p.discrete() { usage::steps(&p.usage) } else { Vec::new() };
         let at = if steps.len() >= 2 {
@@ -222,7 +252,7 @@ impl Tangents {
         let shape =
             Bar { at, set: set.is_some(), steps: if steps.len() >= 2 { steps.len() } else { 0 }, centred: p.orientation == Orientation::Centered };
         let k1 = key.clone();
-        let bar: Element<'_, BarInput> = iced::widget::canvas(shape).width(Length::Fill).height(device_bar::HEIGHT).into();
+        let bar: Element<'_, BarInput> = iced::widget::canvas(shape).width(BAR_W).height(device_bar::HEIGHT).into();
         let bar = self.pickable(bar.map(move |i| msg(DeviceMsg::Bar(id, k1.clone(), i))));
         let readout = if set.is_some() { value_text(p, span, v) } else { "unset".into() };
         let value = container(
@@ -230,7 +260,7 @@ impl Tangents {
         )
         .width(VALUE_W)
         .clip(true);
-        let mut r = row![pin, name_el, bar, value].spacing(6).align_y(Alignment::Center).width(Length::Fill);
+        let mut r = row![bar, value].spacing(6).align_y(Alignment::Center);
         if p.cc.is_some() && p.nrpn.is_some() {
             let now = if matches!(addr, soundcraft_mix::device_out::DeviceAddr::Nrpn7(..) | soundcraft_mix::device_out::DeviceAddr::Nrpn14(..)) {
                 Via::Nrpn
@@ -256,16 +286,24 @@ impl Tangents {
         } else {
             space().width(UNSET_W).into()
         });
-        let tip = if p.description.is_empty() && p.notes.is_empty() {
-            format!("{} · {}", p.section.to_lowercase(), addr.id())
+        let r: Element<'_, Message> = if long {
+            column![row![pin, name_el].spacing(6).align_y(Alignment::Center), row![space().width(Length::Fill), r]]
+                .spacing(1)
+                .width(Length::Fill)
+                .into()
         } else {
-            format!(
-                "{} · {}\n{}",
-                p.section.to_lowercase(),
-                addr.id(),
-                [p.description.as_str(), p.notes.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n")
-            )
+            row![pin, name_el, r].spacing(6).align_y(Alignment::Center).width(Length::Fill).into()
         };
+        let mut tip = format!("{} · {}", p.section.to_lowercase(), addr.id());
+        for s in [p.description.as_str(), p.notes.as_str()].into_iter().filter(|s| !s.is_empty()) {
+            tip.push('\n');
+            tip.push_str(s);
+        }
+        // What its values mean (the dataset's usage), when it says.
+        if let Some(u) = usage_text(&p.usage) {
+            tip.push('\n');
+            tip.push_str(&u);
+        }
         iced::widget::tooltip(
             r,
             container(text(tip).size(CAPTION)).padding([4, 8]).max_width(320).style(theme::popover),
@@ -277,7 +315,14 @@ impl Tangents {
 
     /// The chooser: a filter, none, the generic controllers, recent, the user's, the dataset's by
     /// maker; the credit and the user's folder at the foot.
+    /// The chooser for track `id`'s device.
     fn device_chooser(&self, id: u64, m: &MidiSetting) -> Element<'_, Message> {
+        self.device_list(m.device.clone(), true, move |to| msg(DeviceMsg::Choose(id, to)))
+    }
+
+    /// The device chooser (a track's, or a MIDI interface's "+ device"): `now` marked, "none"
+    /// offered when `none`, a choice sent through `on`.
+    pub(super) fn device_list(&self, now: Option<DeviceRef>, none: bool, choose: impl Fn(Option<DeviceRef>) -> Message) -> Element<'_, Message> {
         let field = text_input("type a maker or a device", &self.gear.filter)
             .id(menu::FILTER_ID)
             .on_input(|s| msg(DeviceMsg::Filter(s)))
@@ -289,14 +334,15 @@ impl Tangents {
                 .padding([3, 10])
                 .width(Length::Fill)
                 .style(theme::menu_item(on))
-                .on_press(msg(DeviceMsg::Choose(id, to)))
+                .on_press(choose(to))
         };
         let group = |name: &str| container(menu::caption(name.to_string())).padding(Padding { top: 6.0, right: 10.0, bottom: 1.0, left: 10.0 });
-        let now = m.device.clone();
         let mut col = Column::new().spacing(1).width(Length::Fill);
         let filtering = !self.gear.filter.trim().is_empty();
         if !filtering {
-            col = col.push(pick("none".into(), None, now.is_none()));
+            if none {
+                col = col.push(pick("none".into(), None, now.is_none()));
+            }
             col = col.push(pick("generic midi controllers".into(), Some(generic_ref()), now == Some(generic_ref())));
         }
         match &self.gear.index {

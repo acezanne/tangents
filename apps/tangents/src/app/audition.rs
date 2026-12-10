@@ -128,6 +128,12 @@ impl Audition {
         self.inputs.ports().iter().filter(|p| p.open && p.name != PORT_NAME).map(|p| p.name.clone()).collect()
     }
 
+    /// Messages input device `name` sent so far (an activity light; 0 when it is not open).
+    pub fn activity(&self, name: &str) -> u32 {
+        let feed = self.inputs.feed();
+        (0..u8::MAX).find(|i| feed.ports().name(*i) == Some(name)).map_or(0, |i| feed.port_seen(i))
+    }
+
     /// Every device there is, on or off, by name.
     pub fn all_devices(&self) -> Vec<String> {
         self.inputs.ports().iter().filter(|p| p.name != PORT_NAME).map(|p| p.name.clone()).collect()

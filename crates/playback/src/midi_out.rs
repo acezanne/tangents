@@ -80,6 +80,8 @@ struct State {
     /// The NRPN selected on each port and channel (99, 98), as last sent: a value for the same
     /// parameter needs no selection again.
     selected: HashMap<(String, u8), (Option<u8>, Option<u8>)>,
+    /// Messages sent to each port so far (for the app's activity light).
+    sent: HashMap<String, u32>,
 }
 
 impl State {
@@ -137,6 +139,12 @@ fn send_one(st: &mut State, sink: &mut Box<dyn Sink>, t: TrackId, r: &OutRoute, 
         out.push([msg[0], 98, 127]);
     }
     for b in out {
+        match st.sent.get_mut(&r.port) {
+            Some(n) => *n = n.wrapping_add(1),
+            None => {
+                st.sent.insert(r.port.clone(), 1);
+            }
+        }
         if let Err(e) = sink.send(&r.port, &b) {
             // The port is gone: what it held is gone with it.
             for h in st.held.values_mut() {
@@ -270,6 +278,11 @@ impl MidiSender {
     /// among the timeline's events. Channel 0: the route gives the channel.
     pub fn send_now(&self, t: TrackId, msgs: &[[u8; 3]]) {
         self.shared.send_now(t, msgs);
+    }
+
+    /// Messages sent to `port` so far (it changes while the port is busy: an activity light).
+    pub fn activity(&self, port: &str) -> u32 {
+        self.shared.state().sent.get(port).copied().unwrap_or(0)
     }
 
     /// The last problem sending, once.

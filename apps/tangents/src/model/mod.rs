@@ -19,6 +19,7 @@ pub mod playing;
 pub mod preview;
 pub mod project;
 pub mod render;
+pub mod rig;
 pub mod scales;
 pub mod settings;
 pub mod shapes;

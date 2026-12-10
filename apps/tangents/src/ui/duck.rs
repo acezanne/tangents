@@ -139,15 +139,6 @@ pub fn curve_text(y: f32) -> &'static str {
     }
 }
 
-/// The pads' width and whether they stack (as tg-tune's); stacked, each takes the card's width,
-/// as the other tg pads do.
-pub fn layout(inner: f32) -> (f32, bool) {
-    match crate::ui::tune::layout(inner) {
-        (_, true) => (inner.max(1.0), true),
-        beside => beside,
-    }
-}
-
 pub struct Pad {
     pub which: Which,
     pub x: f32,
@@ -163,16 +154,21 @@ pub struct Pad {
 /// The trace's clearing round the puck (its glow and a little air).
 const CLEAR: f32 = 11.0;
 
-/// The tallest a pad gets: as tall as the other tg pads (tg-dub's, tg-space's).
-pub const MAX_H: f32 = 150.0;
-
-/// A pad `w` wide (see [`layout`]), as tall as wide up to [`MAX_H`].
-pub fn view<'a, M: 'a>(pad: Pad, w: f32, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(w).height(w.min(MAX_H)).into();
+/// A pad across what it is given, [`crate::ui::pads::PAD_H`] tall.
+pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(iced::Length::Fill).height(crate::ui::pads::PAD_H).into();
     e.map(on)
 }
 
 impl Pad {
+    /// What it reads (see `pads::cell`): across, up.
+    pub fn values(&self) -> (String, String) {
+        match self.which {
+            Which::Duck => (release_text(self.x, self.sync), depth_text(self.y)),
+            Which::Shape => (onset_text(self.x), curve_text(self.y).to_string()),
+        }
+    }
+
     fn trace(&self, f: &mut Frame, fl: Rectangle, t: &Trace, puck: Point) {
         let n = TRACE as f32;
         let x_of = |k: usize| fl.x + fl.width * (k as f32 + 0.5) / n;
@@ -215,10 +211,10 @@ impl Pad {
         let bottom = fl.y + fl.height * 0.82;
         let y_of = |r: f32| top + (bottom - top) * r;
         let hit = x_of(0.0).round() + 0.5;
-        f.stroke(&Path::line(Point::new(hit, top - 4.0), Point::new(hit, bottom + 4.0)), Stroke {
-            line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 },
-            ..Stroke::default().with_width(1.0).with_color(white(40))
-        });
+        f.stroke(
+            &Path::line(Point::new(hit, top - 4.0), Point::new(hit, bottom + 4.0)),
+            Stroke { line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(white(40)) },
+        );
         let (start, ramp) = if onset < 0.0 { (onset, -onset) } else { (0.0, onset.max(1.0)) };
         let r_at = |ms: f32| {
             if ms < start {
@@ -264,12 +260,11 @@ impl canvas::Program<XyInput> for Pad {
             Which::Shape => self.envelope(&mut f, fl),
         }
         draw_puck(&mut f, fl, puck_at(size, (self.x, self.y)), state, self.automated);
-        let auto = if self.automated { " · auto" } else { "" };
-        let (words, values) = match self.which {
-            Which::Duck => (["full", "none", "short", "long"], (format!("{}{auto}", release_text(self.x, self.sync)), depth_text(self.y))),
-            Which::Shape => (["pump", "snap", "early", "soft"], (format!("{}{auto}", onset_text(self.x)), curve_text(self.y).to_string())),
+        let words = match self.which {
+            Which::Duck => ["full", "none", "short", "long"],
+            Which::Shape => ["pump", "snap", "early", "soft"],
         };
-        draw_axes(&mut f, size, words, hot.then_some((values.0.as_str(), values.1.as_str())));
+        draw_axes(&mut f, size, words);
         vec![f.into_geometry()]
     }
 

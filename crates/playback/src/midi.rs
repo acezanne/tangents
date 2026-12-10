@@ -173,6 +173,8 @@ pub struct MidiFeed {
     lost_at: Vec<AtomicI64>,
     /// Events dropped on the way to the audio thread so far.
     dropped: AtomicU64,
+    /// tangents fork: messages each device port sent so far (an activity light; by port index).
+    seen: Vec<AtomicU32>,
     /// Recorded events the UI thread never got, until it asks.
     recorded_lost: AtomicU32,
     /// The last recorded event was dropped: the next one is preceded by a [`RecordedMidi::LOST`].
@@ -215,6 +217,7 @@ impl Default for MidiFeed {
             lost: AtomicU64::new(0),
             lost_at: (0..64).map(|_| AtomicI64::new(i64::MIN)).collect(),
             dropped: AtomicU64::new(0),
+            seen: (0..64).map(|_| AtomicU32::new(0)).collect(),
             recorded_lost: AtomicU32::new(0),
             record_gap: AtomicBool::new(false),
             captures_done: AtomicU64::new(0),
@@ -283,6 +286,9 @@ impl MidiFeed {
     /// ([`Self::close_port`]) the message is discarded.
     pub fn receive_while_open(&self, open: &AtomicBool, port: u8, bytes: &[u8]) {
         self.receive_from(Some(open), port, bytes);
+        if let Some(n) = self.seen.get(usize::from(port)) {
+            n.fetch_add(1, Ordering::Relaxed);
+        }
         if open.load(Ordering::Acquire) {
             let tap = self.tap.lock().unwrap_or_else(PoisonError::into_inner).clone();
             if let Some(tap) = tap {
@@ -397,6 +403,12 @@ impl MidiFeed {
     /// The mark of that loss in the queue is stamped with this time.
     pub(crate) fn overflow_at(&self, port: u8) -> i64 {
         self.overflow_at.get(lost_bit(port)).map_or(i64::MIN, |at| at.load(Ordering::Acquire))
+    }
+
+    /// tangents fork: messages device port `port` sent so far (it changes while the device
+    /// plays: an activity light).
+    pub fn port_seen(&self, port: u8) -> u32 {
+        self.seen.get(usize::from(port)).map_or(0, |n| n.load(Ordering::Relaxed))
     }
 
     /// Events dropped on the way to the audio thread so far (a full queue).

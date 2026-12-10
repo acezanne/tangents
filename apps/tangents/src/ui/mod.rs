@@ -1,6 +1,7 @@
 //! The window's pieces. Canvases (piano roll, drum grid, knobs, icons) draw and report pointer
 //! input; the rest are stock iced widgets in tangents' styles (`theme`).
 
+pub mod adsr;
 pub mod audio_header;
 pub mod audio_lane;
 pub mod backdrop;
@@ -23,6 +24,7 @@ pub mod lane_header;
 pub mod matrix;
 pub mod menu;
 pub mod midi_overview;
+pub mod pads;
 pub mod palette;
 pub mod pan;
 pub mod perf;
@@ -32,6 +34,7 @@ pub mod qr;
 pub mod scrollbar;
 pub mod space;
 pub mod spectrum;
+pub mod synth_pads;
 pub mod synth_pane;
 pub mod take_overview;
 pub mod theme;

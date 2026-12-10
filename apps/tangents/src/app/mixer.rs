@@ -595,7 +595,7 @@ impl Tangents {
         }
     }
 
-    fn end_pad(&mut self) {
+    pub(super) fn end_pad(&mut self) {
         if self.pad_drag.take().is_some() {
             self.studio.end_gesture();
         }

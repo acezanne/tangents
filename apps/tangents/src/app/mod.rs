@@ -52,6 +52,7 @@ pub mod phone;
 mod playing;
 mod projects;
 pub mod record;
+mod rig;
 mod roll;
 pub mod roll_record;
 pub mod roll_take;
@@ -202,6 +203,8 @@ pub enum Message {
     ToggleSynthPane,
     ToggleDrums,
     Knob(KnobEvent),
+    /// One of the built-in synth's two pads (filter, filter envelope; see `ui::synth_pads`).
+    SynthPad(crate::ui::synth_pads::Which, crate::ui::xy::XyInput),
     /// The panel's mixer and inspector.
     Mix(mixer::MixMsg),
     /// A choice parameter (wave shape) set to an index.
@@ -270,6 +273,8 @@ pub enum Message {
     Midi(midi::MidiMsg),
     /// A "midi out" track's device (see `device`).
     Device(device::DeviceMsg),
+    /// "connected devices" (see `rig`).
+    Rig(rig::RigMsg),
     /// The chord field (see `chords`).
     Chords(chords::ChordMsg),
     /// The toolbar's export and session record (see `export`).
@@ -400,6 +405,8 @@ pub struct Tangents {
     midi: midi::MidiState,
     /// "midi out" devices: their files, the parameter sends (see `device`).
     pub(crate) gear: device::DeviceUi,
+    /// "connected devices" and the devices on the MIDI interfaces (see `rig`).
+    pub(crate) rig: rig::RigState,
     /// The chord field's table and what it was told (see `chords`).
     chords: chords::ChordState,
     /// The export and the session record (see `export`).
@@ -552,6 +559,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "export" => Message::Toggle(Popup::Export),
         "history" => Message::History(history::HistoryMsg::ToggleTrim),
         "add-roll" => Message::AddRollTrack,
+        // The inspector on the drums, on main.
+        "tab:drums" => Message::Mix(mixer::MixMsg::Tab(Channel::Drums)),
+        "tab:main" => Message::Mix(mixer::MixMsg::Tab(Channel::Main)),
         // The synth's drawn notes moved to a piano roll track of their own.
         "move-notes" => Message::MoveHandNotes(app.studio.synth.0),
         // Every drum, audio and piano roll lane folded to its one line.
@@ -601,8 +611,13 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             Message::Rec(record::RecMsg::Toggle(t))
         }
         // The main channel's effects with tg-space or tg-dub on, and its popover open.
-        "space" | "dub" | "space-pick" | "dub-mode" => {
-            let id = if name.starts_with("space") { "tg-space" } else { "tg-dub" };
+        "space" | "dub" | "space-pick" | "dub-mode" | "brick" | "tune" => {
+            let id = match name {
+                "brick" => "tg-brick",
+                "tune" => "tg-tune",
+                n if n.starts_with("space") => "tg-space",
+                _ => "tg-dub",
+            };
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Main)));
             let _ = app.update(Message::Mix(mixer::MixMsg::AddFx(id.into())));
             let Some(slot) = app.studio.effects(Channel::Main).iter().find(|f| f.plugin == id).map(|f| f.slot) else { return false };
@@ -629,6 +644,23 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             if drums {
                 app.device_msg(device::DeviceMsg::DeviceNotes(t.0));
             }
+            return true;
+        }
+        // "connected devices" with a minilogue xd on the look's port (channel 3), sent to by
+        // the synth, and a generic box on an interface that is not there.
+        "rig" => {
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Inst(0))));
+            let Some(t) = app.studio.channel_track(Channel::Inst(0)) else { return false };
+            if !app.look_device(t, "KORG", "minilogue xd", false) {
+                return false;
+            }
+            let id = crate::device_data::DeviceRef { manufacturer: "KORG".into(), device: "minilogue xd".into(), user: false };
+            let name = app.rig.rig.add("look port", Some(id));
+            for _ in 0..2 {
+                app.rig.rig.step_channel("look port", &name, true);
+            }
+            app.rig.rig.add("studio box", None);
+            app.use_rig(t, "look port", &name);
             return true;
         }
         "duck-more" => {
@@ -838,6 +870,7 @@ impl Tangents {
             take_drag: roll_take::TakeDrag::default(),
             midi,
             gear: device::DeviceUi::default(),
+            rig: rig::RigState::default(),
             chords: chord_state,
             export: export_state,
             devices: devices::DeviceState::new(audio_cfg),
@@ -879,6 +912,7 @@ impl Tangents {
         app.read_audio_tracks();
         app.apply_free_run();
         app.load_device_prefs();
+        app.load_rig_prefs();
         app.load_midi_prefs();
         app.refresh_lane();
         app.use_kits(false);
@@ -923,6 +957,7 @@ impl Tangents {
             Message::Lane(input) => self.lane_input(input),
             Message::Scroll(input) => self.scroll_input(input),
             Message::Knob(k) => self.knob(k),
+            Message::SynthPad(w, i) => self.synth_pad(w, i),
             Message::Mix(m) => self.mix(m),
             Message::OnDrums(t, m) => {
                 self.focus_drums(soundcraft_engine::model::TrackId(t));
@@ -1005,6 +1040,7 @@ impl Tangents {
             Message::Screenshot(s) => return shots::taken(self, &s),
             Message::Midi(m) => self.midi_msg(m),
             Message::Device(m) => self.device_msg(m),
+            Message::Rig(m) => self.rig_msg(m),
             Message::Chords(m) => self.chord_msg(m),
             Message::Export(m) => return self.export_msg(m),
             Message::Devices(m) => return self.devices_msg(m),
@@ -1341,6 +1377,7 @@ impl Tangents {
         self.roll_rec_tick();
         self.midi_tick();
         self.device_tick();
+        self.rig_tick();
         self.chords_tick();
         self.devices_tick();
         self.extract_tick();
