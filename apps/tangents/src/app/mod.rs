@@ -48,6 +48,7 @@ mod projects;
 pub mod record;
 mod roll;
 pub mod roll_record;
+pub mod roll_take;
 pub mod roll_tracks;
 mod settings;
 mod settings_view;
@@ -258,6 +259,7 @@ pub enum Message {
     Rec(record::RecMsg),
     /// A piano roll instrument's recording helper (see `roll_record`).
     RollRec(roll_record::RollRecMsg),
+    RollTake(roll_take::TakeMsg),
     /// A track's MIDI out and own sound; the enabled output ports (see `midi`).
     Midi(midi::MidiMsg),
     /// The chord field (see `chords`).
@@ -379,6 +381,7 @@ pub struct Tangents {
     /// Recording: the helper, the input, a take on its way.
     rec: record::RecState,
     roll_rec: roll_record::RollRec,
+    take_drag: roll_take::TakeDrag,
     /// MIDI out: the shared table, the sender, the ports.
     midi: midi::MidiState,
     /// The chord field's table and what it was told (see `chords`).
@@ -652,6 +655,7 @@ impl Tangents {
             audio_drag: None,
             rec: record::RecState::default(),
             roll_rec: roll_record::RollRec::default(),
+            take_drag: roll_take::TakeDrag::default(),
             midi,
             chords: chord_state,
             export: export_state,
@@ -779,6 +783,7 @@ impl Tangents {
             Message::CloseRequested => return self.close_requested(),
             Message::AddRollTrack => self.add_roll_track(),
             Message::RollRec(m) => self.roll_record(m),
+            Message::RollTake(m) => self.roll_take(m),
             Message::KeysRelease => self.release_computer_keys(),
             Message::MoveHandNotes(t) => self.move_hand_notes(soundcraft_engine::model::TrackId(t)),
             Message::OnRoll(t, m) => self.roll_msg(t, m),

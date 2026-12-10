@@ -585,8 +585,13 @@ impl Tangents {
                     Some(info) => self.synth_faders(info),
                     None => self.hosted_note(Part::Synth),
                 };
-                match self.hand_notes_line() {
+                let body = match self.hand_notes_line() {
                     Some(line) => column![line, body].spacing(8).into(),
+                    None => body,
+                };
+                // A piano roll instrument's kept take (see `roll_take`).
+                match self.take_card(self.studio.synth) {
+                    Some(card) => column![card, body].spacing(theme::CARD_GAP).into(),
                     None => body,
                 }
             }

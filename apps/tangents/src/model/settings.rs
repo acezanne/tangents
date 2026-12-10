@@ -130,6 +130,10 @@ pub struct TrackSettings {
     /// notes stay as written (see `app::roll_tracks`). An undo step.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snap: bool,
+    /// A piano roll instrument's take that ran longer than the arrangement, kept whole: it
+    /// plays through, or a window of it loops (see `app::roll_take`). An undo step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take: Option<Arc<KeptTake>>,
     /// A piano roll instrument's lane view: its vertical scroll and row height (none: the key's
     /// default octave). A view setting, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,6 +146,27 @@ pub struct TrackSettings {
     /// moment, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub midi_rec: Option<MidiRec>,
+}
+
+/// A piano roll take longer than the arrangement, kept whole (see `app::roll_take`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptTake {
+    /// Its notes as played through: (start, length, pitch, velocity), in ticks on the timeline.
+    pub notes: Vec<(i64, i64, u8, u8)>,
+    /// The bars it spans: from the bar it began on up to its end.
+    pub first_bar: i64,
+    pub end_bar: i64,
+    /// The arrangement's bars without it (what a loop keeps) and with it (playing through).
+    pub bars: i64,
+    pub grown: i64,
+    /// A bar's ticks when it was made.
+    pub bar_ticks: i64,
+    /// Looping: the window's first bar (the window is `bars` long). None: it plays through.
+    pub window: Option<i64>,
+    /// The notes it put in the clip, (pitch, start, length). While they are all there the take
+    /// is what the track plays; once one of them is edited by hand, the notes are the track's
+    /// own and the take no longer chooses.
+    pub placed: Vec<(u8, i64, i64)>,
 }
 
 /// A note a shape renders on the grid that sounds otherwise: `at` (as rendered) plays as `key`,
@@ -385,6 +410,7 @@ impl TrackSettings {
             || self.detail.is_some()
             || self.roll
             || self.snap
+            || self.take.is_some()
             || self.roll_view.is_some()
             || self.midi_in.is_some()
             || self.midi_rec.is_some()

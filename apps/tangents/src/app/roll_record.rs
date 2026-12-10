@@ -22,7 +22,7 @@ use super::{Message, Tangents};
 use crate::midi_rec;
 use crate::model::audio::bars_text;
 use crate::model::notes::NoteKey;
-use crate::model::settings::MidiRec;
+use crate::model::settings::{self, MidiRec};
 use crate::recording;
 use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
@@ -382,6 +382,10 @@ impl Tangents {
         let grow = midi_rec::bars_holding(if take.rec.through { end } else { to }, self.studio.ticks_per_bar(), self.studio.bars());
         let replace = take.rec.replace;
         let n = notes.len();
+        // Longer than the arrangement: the take is kept whole, to loop a window of it instead
+        // (see `roll_take`). Any other take lets a kept one go.
+        let before = self.studio.bars();
+        let long = take.rec.through && grow > before;
         let key = self.studio.gesture("record");
         let r = (|| -> Result<(), String> {
             let (s, k) = (&mut self.studio, key.as_str());
@@ -402,10 +406,36 @@ impl Tangents {
             s.add_hand_notes(k, clip, &notes)?;
             self.rerender(&key)
         })();
+        let r = r.and_then(|()| {
+            if long {
+                let bar = self.studio.ticks_per_bar();
+                let total = self.studio.total_ticks();
+                let kept = settings::KeptTake {
+                    notes: notes.iter().map(|(n, v)| (n.start, n.length, n.pitch, *v)).collect(),
+                    first_bar: from.div_euclid(bar),
+                    end_bar: grow,
+                    bars: before,
+                    grown: grow,
+                    bar_ticks: bar,
+                    window: None,
+                    placed: notes
+                        .iter()
+                        .filter(|(n, _)| n.start < total)
+                        .map(|(n, _)| (n.pitch, n.start, n.length.min(total - n.start).max(1)))
+                        .collect(),
+                };
+                self.keep_take(&key, t, Some(kept))
+            } else if self.settings_of(t).take.is_some() {
+                self.keep_take(&key, t, None)
+            } else {
+                Ok(())
+            }
+        });
         self.studio.end_gesture();
         r?;
         self.sync();
         let words = format!("kept {n} {}", if n == 1 { "note" } else { "notes" });
+        let words = if long { format!("{words} · longer than the arrangement: it plays through, or loop a part of it under take") } else { words };
         self.roll_rec.note = Some(if incomplete { format!("{words} (some input was lost: the take may lack notes)") } else { words });
         Ok(())
     }

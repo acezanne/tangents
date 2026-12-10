@@ -93,6 +93,10 @@ fn playing_through_grows_the_arrangement_to_hold_the_take() {
     r.take(end, events, end + bar + bar / 2);
     assert_eq!(r.a.studio.bars(), bars + 2);
     assert_eq!(r.notes(), [(r.a.studio.ticks_at(end + bar), 60, q)]);
+    // Kept whole: it plays through, and could loop a window instead.
+    let kept = r.a.kept_take(r.t).expect("kept");
+    assert_eq!((kept.0.window, kept.0.bars, kept.0.grown, kept.1), (None, bars, bars + 2, true));
+    assert!(r.a.roll_rec.note.as_deref().is_some_and(|n| n.contains("longer than the arrangement")));
     let _ = r.a.update(Message::Undo);
     assert_eq!((r.a.studio.bars(), r.notes().len()), (bars, 0), "one undo step takes both back");
 }
