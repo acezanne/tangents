@@ -256,7 +256,18 @@ impl Plugin for AuPlugin {
     }
 
     fn state_reader(&mut self) -> Option<Box<dyn soundcraft_dsp::PluginStateReader>> {
-        let link = self.inst.state_link();
-        Some(Box::new(move || link.save_state()))
+        Some(Box::new(AuState(self.inst.state_link())))
+    }
+}
+
+/// An Audio Unit's state, read and restored from the UI thread.
+struct AuState(std::sync::Arc<crate::ffi::StateLink>);
+
+impl soundcraft_dsp::PluginStateReader for AuState {
+    fn save_state(&mut self) -> Option<Vec<u8>> {
+        self.0.save_state()
+    }
+    fn load_state(&mut self, data: &[u8]) -> bool {
+        self.0.load_state(data)
     }
 }

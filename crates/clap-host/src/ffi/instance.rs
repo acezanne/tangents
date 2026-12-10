@@ -152,12 +152,7 @@ impl Instance {
 
     /// `clap_plugin_state.load` from memory. `false` without the extension or when refused.
     pub fn load_state(&self, data: &[u8]) -> bool {
-        // SAFETY: the extension pointer, when non-null, points to a static vtable in the plugin.
-        let Some(load) = (unsafe { self.state_ext.as_ref() }).and_then(|s| s.load) else { return false };
-        let mut cursor = ReadCursor { data, pos: 0 };
-        let stream = clap_istream { ctx: (&mut cursor as *mut ReadCursor<'_>).cast::<c_void>(), read: Some(istream_read) };
-        // SAFETY: valid instance; the stream and its cursor live on this frame for the call.
-        unsafe { load(self.plugin, &stream) }
+        load_state_of(self.plugin, self.state_ext, data)
     }
 
     /// `clap_plugin_render.set`: offline (no realtime pressure) or realtime. `false` without the
@@ -418,4 +413,16 @@ impl Drop for Instance {
         }
         self.created = false;
     }
+}
+
+/// `clap_plugin_state.load` of `plugin` from memory (`state_ext`: its state extension or null).
+/// The caller keeps `plugin` live for the call (an instance, or a link while it is alive).
+pub(super) fn load_state_of(plugin: *const clap_plugin, state_ext: *const clap_plugin_state, data: &[u8]) -> bool {
+    // SAFETY: the extension pointer, when non-null, points to a static vtable in the plugin.
+    let Some(load) = (unsafe { state_ext.as_ref() }).and_then(|s| s.load) else { return false };
+    let mut cursor = ReadCursor { data, pos: 0 };
+    let stream = clap_istream { ctx: (&mut cursor as *mut ReadCursor<'_>).cast::<c_void>(), read: Some(istream_read) };
+    // SAFETY: a live instance (the caller's promise); the stream and its cursor live on this
+    // frame for the call.
+    unsafe { load(plugin, &stream) }
 }

@@ -43,7 +43,15 @@ pub struct PhoneState {
     pub error: Option<String>,
     /// The value of each control the devices have from the app (or sent themselves).
     sent: BTreeMap<u64, [f32; 2]>,
+    /// When the network's address was last looked at (it may change while the link is on).
+    checked: Option<std::time::Instant>,
+    /// Tests: a link on loopback follows the "network" too.
+    #[cfg(test)]
+    follow_loopback: bool,
 }
+
+/// How often the link looks whether the computer's address on the network changed.
+const RECHECK: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl Tangents {
     pub(super) fn phone_msg(&mut self, m: PhoneMsg) {
@@ -83,8 +91,31 @@ impl Tangents {
         self.phone.error = None;
     }
 
+    /// The network changed under the link (`now`: the computer's address now): on the new
+    /// address it starts again, with a new link to show; with none it says so and waits.
+    pub(super) fn phone_recheck(&mut self, now: Result<IpAddr, String>) {
+        let Some(on) = self.phone.server.as_ref().map(Server::ip) else { return };
+        // A link on this computer only (tests) does not follow the network.
+        #[cfg(test)]
+        let loopback_too = self.phone.follow_loopback;
+        #[cfg(not(test))]
+        let loopback_too = false;
+        if on.is_some_and(|ip| ip.is_loopback()) && !loopback_too {
+            return;
+        }
+        match now {
+            Ok(ip) if Some(ip) != on => self.phone_start(ip),
+            Ok(_) => self.phone.error = None,
+            Err(e) => self.phone.error = Some(format!("the network changed: {e}")),
+        }
+    }
+
     /// The panel and the server meet (see the module text).
     pub(super) fn phone_tick(&mut self) {
+        if self.phone.server.is_some() && self.phone.checked.is_none_or(|t| t.elapsed() >= RECHECK) {
+            self.phone.checked = Some(std::time::Instant::now());
+            self.phone_recheck(remote::lan_address());
+        }
         let moved = match &self.phone.server {
             Some(s) => s.take_from_devices(),
             None => return,

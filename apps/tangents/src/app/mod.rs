@@ -88,6 +88,8 @@ const PLAY_TICK: Duration = Duration::from_millis(33);
 const IDLE_TICK: Duration = Duration::from_millis(500);
 /// How long an error stays in the toast.
 const STATUS_FOR: Duration = Duration::from_secs(6);
+/// A change waiting this long is saved even while a gesture goes on.
+const GESTURE_SAVE_AFTER: Duration = Duration::from_secs(30);
 
 /// One of the two tracks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +229,11 @@ pub enum Message {
     Key(keyboard::Event),
     /// Player upkeep (and the screenshot modes' clock).
     Tick(Instant),
+    /// The timer beside the frames while playing: a tick only when frames have stopped coming
+    /// (a hidden window), so upkeep does not run twice a frame.
+    Backstop(Instant),
+    /// The settings' "open log folder".
+    OpenLogFolder,
     /// A press on the title strip: move the window.
     DragWindow,
     /// The spectrum behind the window on or off (kept app-wide).
@@ -413,6 +420,10 @@ pub struct Tangents {
     custom_colors: crate::ui::palette::Customs,
     /// The editing history's link to the engine's undo (see `history`).
     pub(crate) hist: history::HistLink,
+    /// When upkeep last ran (see `Message::Backstop`).
+    pub(crate) last_tick: Option<Instant>,
+    /// The last save before quitting failed: the next close quits anyway.
+    pub(crate) quit_anyway: bool,
 }
 
 /// Gives the player the studio's session after an edit. While it loops, the loop follows the
@@ -638,6 +649,8 @@ impl Tangents {
             spectrum,
             on_main_thread: true,
             hist: history::HistLink::default(),
+            last_tick: None,
+            quit_anyway: false,
         };
         app.canvas.rendered = app.studio.rendered();
         app.read_drum_tracks();
@@ -711,20 +724,17 @@ impl Tangents {
                 };
             }
             Message::Tick(now) => return self.tick(now),
-            Message::CloseRequested => {
-                // The matrix window's place is kept for next time.
-                self.keep_matrix_place();
-                // A running session record is completed and kept in the project.
-                self.end_session_on_quit();
-                // What MIDI out left sounding ends; the controllers let go of their devices.
-                self.midi.sender = None;
-                self.ctl.controls.stop();
-                self.phone_stop();
-                self.player.close_editors();
-                self.poll_editor();
-                let r = self.projects.save(&mut self.studio);
-                self.report(r);
-                return iced::exit();
+            Message::Backstop(now) => {
+                if self.last_tick.is_none_or(|t| now.saturating_duration_since(t) >= PLAY_TICK) {
+                    return self.tick(now);
+                }
+            }
+            Message::CloseRequested => return self.close_requested(),
+            Message::OpenLogFolder => {
+                if let Some(d) = crate::applog::dir() {
+                    let r = std::fs::create_dir_all(&d).map_err(|e| e.to_string()).and_then(|()| open_folder(&d));
+                    self.report(r);
+                }
             }
             Message::Screenshot(s) => return shots::taken(self, &s),
             Message::Midi(m) => self.midi_msg(m),
@@ -765,7 +775,7 @@ impl Tangents {
     pub fn subscription(&self) -> Subscription<Message> {
         let upkeep = if self.player.is_playing() || self.shot.is_some() || self.spectrum.live() || self.meters.live() {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
-            Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Tick)])
+            Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Backstop)])
         } else if self.player.any_editor_open()
             || self.color_panel.is_some()
             || !self.pending_states.is_empty()
@@ -793,9 +803,58 @@ impl Tangents {
         ])
     }
 
+    /// The window's close button: plugin editors close (their last states kept), a running
+    /// session record is completed, the project is saved, then the app quits. When that last
+    /// save fails the app stays open with the reason shown: closing again quits anyway.
+    fn close_requested(&mut self) -> Task<Message> {
+        // The matrix window's place is kept for next time.
+        self.keep_matrix_place();
+        // A running session record is completed and kept in the project.
+        self.end_session_on_quit();
+        self.player.close_editors();
+        self.poll_editor();
+        if let Err(e) = self.projects.save(&mut self.studio)
+            && !self.quit_anyway
+        {
+            self.quit_anyway = true;
+            self.report(Err(format!("could not save: {e}. close again to quit without saving")));
+            return Task::none();
+        }
+        // What MIDI out left sounding ends; the controllers let go of their devices.
+        self.midi.sender = None;
+        self.ctl.controls.stop();
+        self.phone_stop();
+        iced::exit()
+    }
+
+    /// A gesture is in progress: an engine gesture still open (a drag, a typed tempo, a pass),
+    /// or a press held on an editor, a control, the panel or the matrix window.
+    pub(crate) fn gesture_in_progress(&self) -> bool {
+        self.studio.engine.merge_key().is_some()
+            || self.drag.is_some()
+            || self.canvas.drag.is_some()
+            || self.paint.is_some()
+            || self.drum_drag.is_some()
+            || self.knob.is_some()
+            || self.fader.is_some()
+            || self.stretching.is_some()
+            || self.xy.is_some()
+            || self.pad_drag.is_some()
+            || self.lane_drag.is_some()
+            || self.tempo_key.is_some()
+            || self.audio_drag.is_some()
+            || self.mx.held()
+            || self.perf.held()
+    }
+
+    /// The log folder (see `crate::applog`), when there is one.
+    pub fn log_folder(&self) -> Option<std::path::PathBuf> {
+        crate::applog::dir()
+    }
+
     pub fn report(&mut self, r: Result<(), String>) {
         if let Err(e) = r {
-            eprintln!("tangents: {e}");
+            crate::applog::line(&e);
             self.status = Some((e, Instant::now()));
         }
     }
@@ -991,6 +1050,7 @@ impl Tangents {
     }
 
     fn tick(&mut self, now: Instant) -> Task<Message> {
+        self.last_tick = Some(now);
         self.poll_editor();
         if self.studio.stretching() {
             self.stretch_tick();
@@ -1013,13 +1073,9 @@ impl Tangents {
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }
-        if self.drag.is_none()
-            && self.canvas.drag.is_none()
-            && self.paint.is_none()
-            && self.knob.is_none()
-            && self.lane_drag.is_none()
-            && self.tempo_key.is_none()
-        {
+        // Not in the middle of a gesture (a save there would write a whole, consistent state,
+        // only a needless one, and stall the drag); one held very long is saved through.
+        if !self.gesture_in_progress() || self.projects.waiting(now) > GESTURE_SAVE_AFTER {
             let r = self.projects.autosave(&mut self.studio, now, false).map(drop);
             self.report(r);
         }
@@ -1033,4 +1089,19 @@ impl Tangents {
 
 pub fn fmt_bpm(bpm: f64) -> String {
     if (bpm - bpm.round()).abs() < 0.05 { format!("{:.0}", bpm.round()) } else { format!("{bpm:.1}") }
+}
+
+/// Opens `dir` in the system's file browser (Finder, Explorer, the desktop's).
+fn open_folder(dir: &std::path::Path) -> Result<(), String> {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(opener).arg(dir).spawn().map_err(|e| format!("could not open {}: {e}", dir.display()))?;
+    // Waited for elsewhere, so it is not left behind.
+    let _ = std::thread::Builder::new().name("tangents opener".into()).spawn(move || child.wait());
+    Ok(())
 }

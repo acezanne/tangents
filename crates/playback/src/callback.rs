@@ -1085,6 +1085,10 @@ pub(crate) struct Side {
     /// Instances that refused their stored state: saves keep that state until the plugin's editor
     /// is opened.
     pub(crate) refused: HashSet<(TrackId, usize)>,
+    /// A digest of the state each live instance was last known to hold (created with, reported,
+    /// or loaded): a session whose stored state differs (an undo, a restored history step) has
+    /// that state pushed into the instance that stays.
+    pub(crate) known: HashMap<(TrackId, usize), u64>,
     garbage: Receiver<Vec<Box<dyn Plugin>>>,
     old_sessions: Option<Receiver<Arc<Session>>>,
     /// The tracks of the session last sent, to tell the audio thread which ones went.
@@ -1099,6 +1103,7 @@ impl Side {
             editors: HashMap::new(),
             states: BTreeMap::new(),
             refused: HashSet::new(),
+            known: HashMap::new(),
             garbage,
             old_sessions: None,
             tracks: HashSet::new(),
@@ -1137,6 +1142,7 @@ impl Side {
         self.shadow.remove(&key);
         self.states.remove(&key);
         self.refused.remove(&key);
+        self.known.remove(&key);
         if let Some(mut e) = self.editors.remove(&key) {
             e.close();
         }
@@ -1165,7 +1171,40 @@ pub(crate) fn copy_meter_snapshot(source: &MeterSnapshot, out: &mut MeterSnapsho
 
 impl Side {
     pub(crate) fn capture_states(&mut self) -> PluginStates {
-        self.states.iter_mut().filter(|(k, _)| !self.refused.contains(*k)).filter_map(|(&(t, slot), r)| Some((t, slot, r.save_state()?))).collect()
+        let out: PluginStates = self
+            .states
+            .iter_mut()
+            .filter(|(k, _)| !self.refused.contains(*k))
+            .filter_map(|(&(t, slot), r)| Some((t, slot, r.save_state()?)))
+            .collect();
+        self.note_known(&out);
+        out
+    }
+
+    fn note_known(&mut self, states: &PluginStates) {
+        for (t, slot, s) in states {
+            self.known.insert((*t, *slot), digest(s));
+        }
+    }
+
+    /// A stored state `stored` for the live instance at `key`: loaded into it when it differs
+    /// from what the instance was last known to hold (on this thread, as creating one is).
+    pub(crate) fn push_state(&mut self, key: (TrackId, usize), stored: Option<&[u8]>) {
+        let Some(stored) = stored else { return };
+        let d = digest(stored);
+        if self.known.get(&key) == Some(&d) {
+            return;
+        }
+        let Some(r) = self.states.get_mut(&key) else { return };
+        let loaded = r.load_state(stored);
+        log::debug!("plugin state pushed into {:?} slot {}: {}", key.0, key.1, if loaded { "loaded" } else { "refused" });
+        // Refused, the stored state stays the one saved (as at creation) until the editor opens.
+        if loaded {
+            self.refused.remove(&key);
+        } else {
+            self.refused.insert(key);
+        }
+        self.known.insert(key, d);
     }
 
     pub(crate) fn changed_states(&mut self) -> Vec<(TrackId, usize)> {
@@ -1173,11 +1212,14 @@ impl Side {
     }
 
     pub(crate) fn capture_states_of(&mut self, slots: &[(TrackId, usize)]) -> PluginStates {
-        self.states
+        let out: PluginStates = self
+            .states
             .iter_mut()
             .filter(|(k, _)| !self.refused.contains(*k) && slots.contains(k))
             .filter_map(|(&(t, slot), r)| Some((t, slot, r.save_state()?)))
-            .collect()
+            .collect();
+        self.note_known(&out);
+        out
     }
 
     /// A plugin that marks its state changed while it loads or restores it hasn't changed.
@@ -1214,6 +1256,7 @@ impl Side {
         for spec in specs {
             let key = (spec.track, spec.slot);
             if self.shadow.get(&key).is_some_and(|(id, ch, _)| *id == spec.id && *ch == spec.ch) {
+                self.push_state(key, spec.state.as_deref());
                 continue;
             }
             self.forget(key);
@@ -1230,11 +1273,22 @@ impl Side {
                 if refused_state {
                     self.refused.insert(key);
                 }
+                if let Some(s) = &spec.state {
+                    self.known.insert(key, digest(s));
+                }
                 out.push(PreparedInstance { track: spec.track, slot: spec.slot, id: spec.id, ch: spec.ch, plugin });
             }
         }
         out
     }
+}
+
+/// A state's digest (to tell whether a stored state is the one an instance holds).
+pub(crate) fn digest(s: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
 }
 
 /// ITU stereo fold-down gains for each main channel of a session.

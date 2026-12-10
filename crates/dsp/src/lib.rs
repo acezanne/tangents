@@ -332,6 +332,11 @@ pub trait PluginEditor: Send {
 pub trait PluginStateReader: Send {
     /// What [`Plugin::save_state`] would return; `None` once the instance is gone.
     fn save_state(&mut self) -> Option<Vec<u8>>;
+    /// Restores a state into the live instance (as [`Plugin::load_state`], from the UI thread);
+    /// `false` when refused or not supported.
+    fn load_state(&mut self, _data: &[u8]) -> bool {
+        false
+    }
 }
 
 impl<F: FnMut() -> Option<Vec<u8>> + Send> PluginStateReader for F {

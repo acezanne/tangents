@@ -752,6 +752,19 @@ impl Tangents {
         col.into()
     }
 
+    /// The log's place, and a way to it (nothing without one: tests, screenshots).
+    fn log_line(&self) -> Element<'_, Message> {
+        let Some(d) = self.log_folder() else { return space().height(0).into() };
+        column![
+            space().height(4),
+            caption("log"),
+            text(d.display().to_string()).size(theme::CAPTION).color(theme::TEXT_FAINT),
+            button(text("open log folder").size(TEXT_SM)).padding([4, 10]).style(theme::trigger(false)).on_press(Message::OpenLogFolder),
+        ]
+        .spacing(6)
+        .into()
+    }
+
     fn settings_panel(&self) -> Element<'_, Message> {
         let lines = self.audio_section();
         let inst = column![
@@ -859,7 +872,8 @@ impl Tangents {
                     switch,
                     space().height(4),
                     caption("keys"),
-                    keys
+                    keys,
+                    self.log_line()
                 ]
                 .spacing(6)
                 .padding(4),

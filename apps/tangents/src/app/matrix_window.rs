@@ -304,6 +304,13 @@ pub struct MatrixUi {
 }
 
 impl MatrixUi {
+    /// Something in the matrix window is held or being edited live.
+    pub fn held(&self) -> bool {
+        self.curve.drag.is_some() || self.pad.is_some() || self.live.is_some()
+    }
+}
+
+impl MatrixUi {
     pub fn new(place: Option<WindowPlace>) -> MatrixUi {
         MatrixUi {
             main: None,

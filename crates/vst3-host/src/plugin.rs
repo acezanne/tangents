@@ -472,18 +472,35 @@ impl Plugin for Vst3Plugin {
     }
 
     fn state_reader(&mut self) -> Option<Box<dyn soundcraft_dsp::PluginStateReader>> {
-        let (link, ids, unsynced) = (self.inst.state_link(), self.ids.clone(), Arc::clone(&self.unsynced));
-        Some(Box::new(move || {
-            // A parameter only the controller stores (no processor state) would otherwise be
-            // saved with the controller's stale value.
-            for (&id, u) in ids.iter().zip(unsynced.iter()) {
-                let bits = u.swap(SYNCED, Ordering::Relaxed);
-                if bits != SYNCED {
-                    link.sync_param(id, f64::from_bits(bits));
-                }
+        Some(Box::new(Vst3State { link: self.inst.state_link(), ids: self.ids.clone(), unsynced: Arc::clone(&self.unsynced) }))
+    }
+}
+
+/// A VST3 instance's state, read and restored from the UI thread.
+struct Vst3State {
+    link: Arc<EditorLink>,
+    ids: Vec<u32>,
+    unsynced: Arc<[AtomicU64]>,
+}
+
+impl soundcraft_dsp::PluginStateReader for Vst3State {
+    fn save_state(&mut self) -> Option<Vec<u8>> {
+        // A parameter only the controller stores (no processor state) would otherwise be saved
+        // with the controller's stale value.
+        for (&id, u) in self.ids.iter().zip(self.unsynced.iter()) {
+            let bits = u.swap(SYNCED, Ordering::Relaxed);
+            if bits != SYNCED {
+                self.link.sync_param(id, f64::from_bits(bits));
             }
-            link.save_state()
-        }))
+        }
+        self.link.save_state()
+    }
+    fn load_state(&mut self, data: &[u8]) -> bool {
+        // Values waiting to reach the controller belong to the state being replaced.
+        for u in self.unsynced.iter() {
+            u.store(SYNCED, Ordering::Relaxed);
+        }
+        self.link.load_state(data)
     }
 }
 

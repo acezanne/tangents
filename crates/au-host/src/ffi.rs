@@ -865,28 +865,42 @@ impl Instance {
     /// Restores a blob from [`StateLink::save_state`] (hostile input: parsed by CoreFoundation,
     /// must be a dictionary, and the unit validates it).
     pub fn load_state(&self, bytes: &[u8]) -> bool {
-        if bytes.is_empty() || bytes.len() > MAX_STATE {
-            return false;
-        }
-        // SAFETY: `bytes` is a live slice of `len` bytes (copied by CFDataCreate).
-        let data = unsafe { CFDataCreate(ptr::null(), bytes.as_ptr(), bytes.len() as CFIndex) };
-        if data.is_null() {
-            return false;
-        }
-        let mut err: CFTypeRef = ptr::null();
-        // SAFETY: `data` is a live CFData; the format out pointer may be null; `err` is local.
-        let plist = unsafe { CFPropertyListCreateWithData(ptr::null(), data, 0, ptr::null_mut(), &mut err) };
-        release(err);
-        release(data);
-        if plist.is_null() {
-            return false;
-        }
-        // SAFETY: `plist` is a live CF object we own.
-        let is_dict = unsafe { CFGetTypeID(plist) == CFDictionaryGetTypeID() };
-        let st = if is_dict { self.set_property(PROP_CLASS_INFO, SCOPE_GLOBAL, 0, &plist) } else { -50 };
-        release(plist);
-        st == 0
+        load_state_of(self.unit, bytes)
     }
+}
+
+/// [`Instance::load_state`] into `unit` (live for the call: the instance's, or a link's while it
+/// holds it).
+fn load_state_of(unit: AudioUnit, bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > MAX_STATE {
+        return false;
+    }
+    // SAFETY: `bytes` is a live slice of `len` bytes (copied by CFDataCreate).
+    let data = unsafe { CFDataCreate(ptr::null(), bytes.as_ptr(), bytes.len() as CFIndex) };
+    if data.is_null() {
+        return false;
+    }
+    let mut err: CFTypeRef = ptr::null();
+    // SAFETY: `data` is a live CFData; the format out pointer may be null; `err` is local.
+    let plist = unsafe { CFPropertyListCreateWithData(ptr::null(), data, 0, ptr::null_mut(), &mut err) };
+    release(err);
+    release(data);
+    if plist.is_null() {
+        return false;
+    }
+    // SAFETY: `plist` is a live CF object we own.
+    let is_dict = unsafe { CFGetTypeID(plist) == CFDictionaryGetTypeID() };
+    let st = if is_dict {
+        // SAFETY: a live unit (the caller's promise); the property is a `CFPropertyListRef`
+        // and `plist` a live one, passed by pointer with its size.
+        unsafe {
+            AudioUnitSetProperty(unit, PROP_CLASS_INFO, SCOPE_GLOBAL, 0, (&plist as *const CFTypeRef).cast(), std::mem::size_of::<CFTypeRef>() as u32)
+        }
+    } else {
+        -50
+    };
+    release(plist);
+    st == 0
 }
 
 struct LinkedUnit(Option<AudioUnit>);
@@ -934,6 +948,13 @@ impl StateLink {
         };
         release(data);
         out
+    }
+
+    /// Restores a [`StateLink::save_state`] blob into the live unit, from the main thread
+    /// (hostile input, as [`Instance::load_state`]); `false` when refused or once it is gone.
+    pub fn load_state(&self, bytes: &[u8]) -> bool {
+        let g = self.lock();
+        g.0.is_some_and(|unit| load_state_of(unit, bytes))
     }
 
     fn kill(&self) {

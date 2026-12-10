@@ -132,28 +132,36 @@ impl Instance {
     /// `setState`, then the controller's `setComponentState` and `setState`. `false` when the
     /// blob is malformed or the component refuses it.
     pub fn load_state(&self, data: &[u8]) -> bool {
-        let Some((comp, ctrl)) = split_state(data) else { return false };
-        let stream = MemoryStream::new(comp.to_vec());
-        let Some(s) = stream.as_com_ref::<sb::IBStream>() else { return false };
-        // SAFETY: valid component; the stream lives on this frame for the call.
-        if !ok(unsafe { self.component.setState(s.as_ptr()) }) {
-            return false;
-        }
-        if let Some(c) = &self.controller {
-            stream.lock().1 = 0;
-            // SAFETY: valid controller; the same stream, rewound.
-            unsafe { c.setComponentState(s.as_ptr()) };
-            if !ctrl.is_empty() {
-                let cs = MemoryStream::new(ctrl.to_vec());
-                if let Some(r) = cs.as_com_ref::<sb::IBStream>() {
-                    // SAFETY: valid controller; the stream lives on this frame for the call.
-                    unsafe { c.setState(r.as_ptr()) };
-                }
+        load_state_into(&self.component, self.controller.as_ref(), data)
+    }
+}
+
+/// [`Instance::load_state`] into a component and its controller (both valid for the call: the
+/// instance's, or a link's while it holds them).
+pub(super) fn load_state_into(component: &ComPtr<sv::IComponent>, controller: Option<&ComPtr<sv::IEditController>>, data: &[u8]) -> bool {
+    let Some((comp, ctrl)) = split_state(data) else { return false };
+    let stream = MemoryStream::new(comp.to_vec());
+    let Some(s) = stream.as_com_ref::<sb::IBStream>() else { return false };
+    // SAFETY: valid component; the stream lives on this frame for the call.
+    if !ok(unsafe { component.setState(s.as_ptr()) }) {
+        return false;
+    }
+    if let Some(c) = controller {
+        stream.lock().1 = 0;
+        // SAFETY: valid controller; the same stream, rewound.
+        unsafe { c.setComponentState(s.as_ptr()) };
+        if !ctrl.is_empty() {
+            let cs = MemoryStream::new(ctrl.to_vec());
+            if let Some(r) = cs.as_com_ref::<sb::IBStream>() {
+                // SAFETY: valid controller; the stream lives on this frame for the call.
+                unsafe { c.setState(r.as_ptr()) };
             }
         }
-        true
     }
+    true
+}
 
+impl Instance {
     /// Copies the component's state into the controller (`getState` → `setComponentState`).
     pub(super) fn sync_controller_state(&self) {
         let Some(c) = &self.controller else { return };

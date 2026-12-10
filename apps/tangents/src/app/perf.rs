@@ -66,6 +66,13 @@ pub struct PerfUi {
     pub area: Cell<Size>,
 }
 
+impl PerfUi {
+    /// The panel (or one of its controls) is held.
+    pub fn held(&self) -> bool {
+        self.grab.is_some()
+    }
+}
+
 /// The panel's place at first: at the left under the toolbar.
 pub fn default_at() -> (f32, f32) {
     (theme::OUTER, theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP)

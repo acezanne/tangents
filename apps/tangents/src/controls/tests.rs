@@ -231,3 +231,12 @@ fn no_unsafe_outside_apple_pads() {
     }
     assert!(found.is_empty(), "unsafe outside apple_pads.rs:\n{}", found.join("\n"));
 }
+
+/// The thread polls fast only while a row is on a controller or learning is armed.
+#[test]
+fn the_thread_polls_slowly_when_nothing_is_served() {
+    use super::thread::wait;
+    assert_eq!(wait(true, false), TICK);
+    assert_eq!(wait(false, true), TICK);
+    assert!(wait(false, false) >= TICK * 10);
+}

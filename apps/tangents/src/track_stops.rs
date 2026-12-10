@@ -36,7 +36,7 @@ impl Studio {
                 self.stopped.push(t);
             }
             if !self.stops.stop(t) {
-                eprintln!("tangents: too many stopped tracks: this one plays on");
+                crate::applog::line("too many stopped tracks: this one plays on");
             }
         } else {
             self.stopped.retain(|x| *x != t);

@@ -254,6 +254,13 @@ impl GuiLink {
         unsafe { save(g.plugin, &stream) }.then_some(out)
     }
 
+    /// `clap_plugin_state.load` from memory, from the main thread as [`GuiLink::save_state`]
+    /// (`false` without the extension, when refused, or once the plugin is gone).
+    pub fn load_state(&self, data: &[u8]) -> bool {
+        let g = self.lock();
+        g.alive && super::instance::load_state_of(g.plugin, g.state, data)
+    }
+
     /// Closes (destroys) the editor.
     pub fn close(&self) {
         if !on_main_thread() {

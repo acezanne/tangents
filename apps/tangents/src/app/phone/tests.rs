@@ -74,3 +74,26 @@ fn the_link_is_off_until_switched_on_and_a_phone_plays_the_panel() {
     }
     let _ = a.view();
 }
+
+/// When the computer's address changes the link moves to the new one (a new link to show); when
+/// it has none the panel says so and the link waits.
+#[test]
+fn the_link_follows_the_network() {
+    let mut a = app();
+    a.phone_recheck(Err("no network".into()));
+    assert!(a.phone.error.is_none(), "nothing to follow while off");
+    // Loopback addresses stand in for the network's: the link is on one, the network gives another.
+    a.phone.follow_loopback = true;
+    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    a.phone_start(ip);
+    let first = a.phone.link.clone();
+    a.phone_recheck(Err("no network: join a wi-fi or wired network".into()));
+    assert!(a.phone.error.as_ref().is_some_and(|e| e.starts_with("the network changed")), "{:?}", a.phone.error);
+    assert_eq!(a.phone.link, first, "it waits on the old address");
+    a.phone_recheck(Ok(ip));
+    assert!(a.phone.error.is_none(), "back");
+    a.phone_recheck(Ok(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)));
+    assert_ne!(a.phone.link, first, "a new link");
+    assert!(a.phone.link.contains("[::1]"), "{}", a.phone.link);
+    a.phone_stop();
+}

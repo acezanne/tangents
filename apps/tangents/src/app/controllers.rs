@@ -32,6 +32,8 @@ pub enum ControlsMsg {
     /// The gamepads' dead zone (its slider: 0 … 0.3), and let go.
     DeadZone(f32),
     DeadZoneDone,
+    /// macOS: Apple's GameController for the gamepads, or gilrs only.
+    ApplePads,
 }
 
 pub struct CtlState {
@@ -60,7 +62,7 @@ impl CtlState {
 }
 
 fn settings_of(p: &crate::model::project::Prefs) -> Settings {
-    Settings { midi_off: p.midi_inputs_off.clone(), dead_zone: p.dead_zone.unwrap_or(crate::controls::DEAD_ZONE) }
+    Settings { midi_off: p.midi_inputs_off.clone(), dead_zone: p.dead_zone.unwrap_or(crate::controls::DEAD_ZONE), apple_pads: !p.game_controller_off }
 }
 
 impl Tangents {
@@ -162,6 +164,11 @@ impl Tangents {
                 self.ctl.controls.set_settings(s);
             }
             ControlsMsg::DeadZoneDone => self.keep_controls_prefs(),
+            ControlsMsg::ApplePads => {
+                s.apple_pads = !s.apple_pads;
+                self.ctl.controls.set_settings(s);
+                self.keep_controls_prefs();
+            }
         }
     }
 
@@ -171,6 +178,7 @@ impl Tangents {
             let mut prefs = store.prefs();
             prefs.midi_inputs_off = s.midi_off;
             prefs.dead_zone = (s.dead_zone != crate::controls::DEAD_ZONE).then_some(s.dead_zone);
+            prefs.game_controller_off = !s.apple_pads;
             let r = store.write_prefs(&prefs);
             self.report(r);
         }
@@ -223,7 +231,15 @@ impl Tangents {
         let line = row![caption("dead zone"), s, text(format!("{:.0} %", dz * 100.0)).size(theme::CAPTION).color(theme::TEXT_DIM)]
             .spacing(6)
             .align_y(Alignment::Center);
-        col.push(line).into()
+        let col = col.push(line);
+        if cfg!(target_os = "macos") {
+            let on = self.ctl.controls.settings().apple_pads;
+            col.push(toggle_line("apple game controller support".into(), on, Message::Controls(ControlsMsg::ApplePads)))
+                .push(caption("off: gamepads are read over usb and bluetooth directly (gilrs) — for a pad apple's support misreads."))
+                .into()
+        } else {
+            col.into()
+        }
     }
 }
 

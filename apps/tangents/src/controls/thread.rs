@@ -13,6 +13,14 @@ use std::time::{Duration, Instant};
 
 /// How often the MIDI inputs are looked at again.
 const MIDI_SCAN: Duration = Duration::from_secs(2);
+/// The poll while no row is on a controller and nothing is being learnt: the gamepads are only
+/// watched coming and going then.
+const IDLE_TICK: Duration = Duration::from_millis(50);
+
+/// How long the thread waits between polls.
+pub fn wait(serving: bool, learning: bool) -> Duration {
+    if serving || learning { TICK } else { IDLE_TICK }
+}
 
 /// What the settings say (app-wide, in the prefs).
 #[derive(Clone, Debug, PartialEq)]
@@ -21,11 +29,13 @@ pub struct Settings {
     pub midi_off: Vec<String>,
     /// The gamepads' sticks' dead zone.
     pub dead_zone: f32,
+    /// macOS: gamepads through Apple's GameController first (off: gilrs only).
+    pub apple_pads: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { midi_off: Vec::new(), dead_zone: DEAD_ZONE }
+        Settings { midi_off: Vec::new(), dead_zone: DEAD_ZONE, apple_pads: true }
     }
 }
 
@@ -45,6 +55,8 @@ struct Shared {
     settings: Mutex<Settings>,
     status: Mutex<Status>,
     stop: AtomicBool,
+    /// Bumped when the feeds or the settings change: the thread copies them only then.
+    version: std::sync::atomic::AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -72,17 +84,25 @@ impl Controls {
 
     /// Without a thread, no device read: [`Controls::step`] serves the rows.
     pub fn manual(settings: Settings) -> Controls {
-        let shared = Shared { feeds: Mutex::default(), settings: Mutex::new(settings), status: Mutex::default(), stop: AtomicBool::new(false) };
+        let shared = Shared {
+            feeds: Mutex::default(),
+            settings: Mutex::new(settings),
+            status: Mutex::default(),
+            stop: AtomicBool::new(false),
+            version: std::sync::atomic::AtomicU64::new(1),
+        };
         Controls { hub: Arc::new(Hub::default()), shared: Arc::new(shared), thread: None, manual: Some(Processor::default()) }
     }
 
     /// The rows on controllers now.
     pub fn set_feeds(&self, feeds: Vec<Feed>) {
         *lock(&self.shared.feeds) = feeds;
+        self.shared.version.fetch_add(1, Ordering::Release);
     }
 
     pub fn set_settings(&self, s: Settings) {
         *lock(&self.shared.settings) = s;
+        self.shared.version.fetch_add(1, Ordering::Release);
     }
 
     pub fn settings(&self) -> Settings {
@@ -129,14 +149,35 @@ impl Drop for Controls {
 }
 
 fn run(hub: &Arc<Hub>, shared: &Shared) {
-    let mut pads: Option<Box<dyn PadBackend>> = backend(shared);
+    let mut apple = lock(&shared.settings).apple_pads;
+    let mut pads: Option<Box<dyn PadBackend>> = backend(shared, apple);
     let mut pad_list: Vec<PadInfo> = pads.as_ref().map(|p| p.pads()).unwrap_or_default();
     let mut midi = MidiIn::default();
     let mut scanned: Option<Instant> = None;
     let mut processor = Processor::default();
     let mut last = Instant::now();
+    // The settings and rows, copied when they change (not every poll: nothing is allocated
+    // while nothing changes).
+    let (mut settings, mut feeds, mut seen) = (Settings::default(), Vec::new(), 0u64);
     while !shared.stop.load(Ordering::Relaxed) {
-        let settings = lock(&shared.settings).clone();
+        let version = shared.version.load(Ordering::Acquire);
+        if version != seen {
+            seen = version;
+            settings = lock(&shared.settings).clone();
+            feeds = lock(&shared.feeds).clone();
+            if settings.apple_pads != apple {
+                // The gamepads read another way: the old backend lets go first.
+                apple = settings.apple_pads;
+                drop(pads.take());
+                lock(&shared.status).pad_error = None;
+                pads = backend(shared, apple);
+                pad_list = pads.as_ref().map(|p| p.pads()).unwrap_or_default();
+                lock(&shared.status).pads.clone_from(&pad_list);
+            }
+            if let Some(p) = pads.as_mut() {
+                p.want_motion(wants_motion(&feeds));
+            }
+        }
         if scanned.is_none_or(|t| t.elapsed() >= MIDI_SCAN) {
             scanned = Some(Instant::now());
             midi.sync(hub, &settings.midi_off);
@@ -146,9 +187,7 @@ fn run(hub: &Arc<Hub>, shared: &Shared) {
             st.midi_connected = midi.connected();
             st.midi_error.clone_from(&midi.error);
         }
-        let feeds = lock(&shared.feeds).clone();
         if let Some(p) = pads.as_mut() {
-            p.want_motion(wants_motion(&feeds));
             p.poll(&mut |e| pads::apply(hub, e, settings.dead_zone, &mut pad_list));
             let mut st = lock(&shared.status);
             if st.pads != pad_list {
@@ -158,8 +197,10 @@ fn run(hub: &Arc<Hub>, shared: &Shared) {
         let now = Instant::now();
         let dt = now.duration_since(last).as_secs_f32();
         last = now;
-        hub.with_raw(|r| processor.step(dt, r, &feeds));
-        std::thread::sleep(TICK);
+        if !feeds.is_empty() {
+            hub.with_raw(|r| processor.step(dt, r, &feeds));
+        }
+        std::thread::sleep(wait(!feeds.is_empty(), hub.learning().is_some()));
     }
 }
 
@@ -169,17 +210,18 @@ pub fn wants_motion(feeds: &[Feed]) -> bool {
 }
 
 /// The gamepads: on macOS GameController first and gilrs for the pads it does not know (see
-/// `pads::Merged`), elsewhere gilrs.
-fn backend(shared: &Shared) -> Option<Box<dyn PadBackend>> {
+/// `pads::Merged`), unless `apple` is off; elsewhere gilrs.
+fn backend(shared: &Shared, apple: bool) -> Option<Box<dyn PadBackend>> {
     let gilrs = pads::Gilrs::new().map_err(|e| lock(&shared.status).pad_error = Some(e)).ok();
     #[cfg(target_os = "macos")]
-    {
+    if apple {
         let apple = super::apple_pads::ApplePads::new();
-        Some(match gilrs {
-            Some(g) => Box::new(pads::Merged { first: apple, second: g }),
-            None => Box::new(apple),
-        })
+        return Some(match gilrs {
+            Some(g) => Box::new(pads::Merged { first: apple, second: g }) as Box<dyn PadBackend>,
+            None => Box::new(apple) as Box<dyn PadBackend>,
+        });
     }
     #[cfg(not(target_os = "macos"))]
+    let _ = apple;
     gilrs.map(|g| Box::new(g) as Box<dyn PadBackend>)
 }

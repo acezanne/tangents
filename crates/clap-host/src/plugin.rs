@@ -451,7 +451,19 @@ impl Plugin for ClapPlugin {
 
     fn state_reader(&mut self) -> Option<Box<dyn soundcraft_dsp::PluginStateReader>> {
         let link = self.inst.state_link()?;
-        Some(Box::new(move || link.save_state()))
+        Some(Box::new(ClapState(link)))
+    }
+}
+
+/// A CLAP instance's state, read and restored from the UI thread.
+struct ClapState(Arc<GuiLink>);
+
+impl soundcraft_dsp::PluginStateReader for ClapState {
+    fn save_state(&mut self) -> Option<Vec<u8>> {
+        self.0.save_state()
+    }
+    fn load_state(&mut self, data: &[u8]) -> bool {
+        self.0.load_state(data)
     }
 }
 

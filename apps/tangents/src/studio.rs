@@ -1731,7 +1731,7 @@ fn auto_param(param: &str) -> soundcraft_engine::model::AutoParam {
 }
 
 fn log_note(e: &str) {
-    eprintln!("tangents: {e}");
+    crate::applog::line(e);
 }
 
 #[cfg(test)]

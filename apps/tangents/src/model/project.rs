@@ -59,6 +59,9 @@ pub struct Prefs {
     /// The gamepads' sticks' dead zone (None: the default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_zone: Option<f32>,
+    /// macOS: gamepads through gilrs only, not Apple's GameController.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub game_controller_off: bool,
     /// The wave tool's mode (see `model::wave`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wave_kind: Option<crate::model::wave::WaveKind>,
@@ -95,6 +98,7 @@ impl Default for Prefs {
             matrix_window: None,
             midi_inputs_off: Vec::new(),
             dead_zone: None,
+            game_controller_off: false,
             wave_kind: None,
         }
     }

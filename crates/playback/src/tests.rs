@@ -728,7 +728,7 @@ fn locate_while_playing_drops_the_old_position_audio() {
         let shared = Arc::new(Shared {
             position: AtomicI64::new(0),
             free_position: AtomicI64::new(0),
-        heard: crate::clock::Heard::default(),
+            heard: crate::clock::Heard::default(),
             playing: AtomicBool::new(false),
             speed: AtomicU32::new(1000),
             meters: Mutex::new(MeterSnapshot::default()),
@@ -2157,4 +2157,51 @@ fn new_loop_bounds_reach_a_looping_transport_only() {
         st.fill(&mut out, 2);
     }
     assert!(!shared.playing.load(Ordering::Relaxed), "it ran to its end");
+}
+
+/// A plugin instance's state as the UI thread sees it: what it holds, and what was loaded.
+struct Held(Arc<Mutex<(Vec<u8>, Vec<Vec<u8>>)>>);
+
+impl soundcraft_dsp::PluginStateReader for Held {
+    fn save_state(&mut self) -> Option<Vec<u8>> {
+        Some(self.0.lock().unwrap().0.clone())
+    }
+    fn load_state(&mut self, data: &[u8]) -> bool {
+        let mut g = self.0.lock().unwrap();
+        g.0 = data.to_vec();
+        g.1.push(data.to_vec());
+        true
+    }
+}
+
+/// An undo (or a restored history step) brings back a stored state that differs from what the
+/// instance staying in place holds: it is loaded into it, once; the same state is not.
+#[test]
+fn a_restored_state_is_pushed_into_the_instance_that_stays() {
+    let mut side = Side::new(48_000.0, channel().1);
+    let k = (TrackId(1), 0);
+    let held = Arc::new(Mutex::new((b"one".to_vec(), Vec::new())));
+    side.states.insert(k, Box::new(Held(Arc::clone(&held))));
+    side.known.insert(k, crate::callback::digest(b"one"));
+    // The same state as the instance's: nothing is loaded.
+    side.push_state(k, Some(b"one"));
+    assert!(held.lock().unwrap().1.is_empty());
+    // The plugin's editor changed it, and it was read (saved into the session).
+    held.lock().unwrap().0 = b"two".to_vec();
+    assert_eq!(side.capture_states(), vec![(TrackId(1), 0, b"two".to_vec())]);
+    side.push_state(k, Some(b"two"));
+    assert!(held.lock().unwrap().1.is_empty(), "the session has what the instance holds");
+    // Undo: the session's stored state is the earlier one.
+    side.push_state(k, Some(b"one"));
+    assert_eq!(held.lock().unwrap().1, vec![b"one".to_vec()]);
+    assert_eq!(held.lock().unwrap().0, b"one");
+    side.push_state(k, Some(b"one"));
+    assert_eq!(held.lock().unwrap().1.len(), 1, "once");
+    side.push_state(k, None);
+    assert_eq!(held.lock().unwrap().1.len(), 1, "no stored state: left alone");
+    // A reader that cannot load: the stored state is the one kept (refused) until the editor opens.
+    let k2 = (TrackId(2), 0);
+    side.states.insert(k2, Box::new(|| Some(b"x".to_vec())));
+    side.push_state(k2, Some(b"y"));
+    assert!(side.refused.contains(&k2));
 }

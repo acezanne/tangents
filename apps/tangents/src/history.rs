@@ -857,7 +857,7 @@ impl Worker {
     }
 
     fn trouble(&self, e: String) {
-        log::warn!("history: {e}");
+        crate::applog::line(&format!("history: {e}"));
         lock(&self.shared).trouble = Some(format!("history not written: {e}"));
     }
 

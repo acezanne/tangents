@@ -69,6 +69,8 @@ const FLOOD: u32 = 1000;
 const IDLE: Duration = Duration::from_secs(20);
 /// How often a connection looks for news (its read timeout).
 const POLL: Duration = Duration::from_millis(10);
+/// The longest a write to a device may wait.
+const WRITE_TIME: Duration = Duration::from_secs(2);
 /// The longest control name sent.
 const NAME_LEN: usize = 40;
 
@@ -103,6 +105,8 @@ struct Shared {
     state: Mutex<State>,
     stop: AtomicBool,
     connections: AtomicUsize,
+    /// Turns of the devices' loops so far (each waits up to `POLL` for the device).
+    turns: std::sync::atomic::AtomicU64,
     /// "address:port", as the Host header must say.
     host: String,
     token: String,
@@ -190,6 +194,7 @@ impl Server {
             state: Mutex::new(State::default()),
             stop: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
+            turns: std::sync::atomic::AtomicU64::new(0),
             host,
             token,
             sink,
@@ -250,6 +255,11 @@ impl Server {
         self.shared.state().seq
     }
 
+    /// The address it listens on.
+    pub fn ip(&self) -> Option<IpAddr> {
+        self.address().parse::<SocketAddr>().ok().map(|a| a.ip())
+    }
+
     /// Stops listening and lets every device go.
     pub fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
@@ -265,6 +275,24 @@ impl Drop for Server {
     }
 }
 
+/// A connection's place among `MAX_CONNECTIONS`, given back when dropped.
+struct Slot(Arc<Shared>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.connections.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// A device's place among `MAX_DEVICES`, given back when dropped.
+struct DeviceSlot<'a>(&'a Shared);
+
+impl Drop for DeviceSlot<'_> {
+    fn drop(&mut self) {
+        self.0.state().devices -= 1;
+    }
+}
+
 fn accept(listener: &TcpListener, sh: &Arc<Shared>) {
     while !sh.stop.load(Ordering::Relaxed) {
         match listener.accept() {
@@ -272,15 +300,18 @@ fn accept(listener: &TcpListener, sh: &Arc<Shared>) {
                 if !private(peer.ip()) || sh.connections.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
                     continue;
                 }
-                sh.connections.fetch_add(1, Ordering::Relaxed);
-                let sh2 = Arc::clone(sh);
-                let spawned = std::thread::Builder::new().name("tangents phone".into()).spawn(move || {
-                    serve(stream, &sh2);
-                    sh2.connections.fetch_sub(1, Ordering::Relaxed);
-                });
-                if spawned.is_err() {
-                    sh.connections.fetch_sub(1, Ordering::Relaxed);
+                // The listener does not block (so stopping is noticed); on macOS and Windows an
+                // accepted socket inherits that, and its read timeouts would never wait: the
+                // device's loop would spin a core. Blocking, with timeouts, it waits. A device
+                // that stops reading cannot hold a write for long either.
+                if stream.set_nonblocking(false).is_err() || stream.set_write_timeout(Some(WRITE_TIME)).is_err() {
+                    continue;
                 }
+                sh.connections.fetch_add(1, Ordering::Relaxed);
+                let slot = Slot(Arc::clone(sh));
+                // The slot goes back however the connection ends (a panic in it, too), or when
+                // its thread could not start (the closure, holding it, is dropped).
+                let _ = std::thread::Builder::new().name("tangents phone".into()).spawn(move || serve(stream, &slot.0));
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(POLL),
             Err(_) => std::thread::sleep(POLL),
@@ -381,6 +412,7 @@ fn serve(mut s: TcpStream, sh: &Shared) {
         }
         st.devices += 1;
     }
+    let _slot = DeviceSlot(sh);
     let reply = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
         ws::accept_key(key)
@@ -388,7 +420,6 @@ fn serve(mut s: TcpStream, sh: &Shared) {
     if s.write_all(reply.as_bytes()).is_ok() {
         session(s, sh, rest);
     }
-    sh.state().devices -= 1;
 }
 
 /// The layout message: every control with its value.
@@ -416,6 +447,7 @@ fn session(mut s: TcpStream, sh: &Shared, mut rx: Vec<u8>) {
     let (mut bucket, mut refilled, mut dropped) = (BURST, Instant::now(), 0u32);
     let mut chunk = [0u8; 2048];
     loop {
+        sh.turns.fetch_add(1, Ordering::Relaxed);
         if sh.stop.load(Ordering::Relaxed) {
             let _ = s.write_all(&ws::frame(0x8, &1001u16.to_be_bytes()));
             return;

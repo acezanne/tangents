@@ -254,6 +254,13 @@ impl EditorLink {
         Some(out)
     }
 
+    /// Restores a [`EditorLink::save_state`] blob into the live instance, from the main thread
+    /// (as `save_state`); `false` when refused or once the instance is gone.
+    pub fn load_state(&self, data: &[u8]) -> bool {
+        let g = self.lock();
+        g.component.as_ref().is_some_and(|c| super::instance::load_state_into(c, g.controller.as_ref(), data))
+    }
+
     /// Closes the editor. Main thread only (no-op elsewhere).
     pub fn close(&self) {
         if window::on_main_thread() {

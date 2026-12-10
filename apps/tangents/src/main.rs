@@ -18,6 +18,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod app;
+mod applog;
 mod audio_tracks;
 mod controls;
 mod demo;
@@ -85,8 +86,13 @@ fn usage() -> ExitCode {
 fn window(plan: Option<shot::Plan>) -> ExitCode {
     // tg-space's worker, here rather than where the first one is made (perhaps the audio thread).
     soundcraft_dsp::plugins::space::start_worker();
-    // Screenshots never read or write the user's projects.
-    let store = if plan.is_some() { None } else { model::project::default_root().map(model::project::Store::new) };
+    // Screenshots never read or write the user's projects (nor its log).
+    let root = if plan.is_some() { None } else { model::project::default_root() };
+    if let Some(r) = &root {
+        applog::init(applog::folder(r));
+    }
+    let store = root.map(model::project::Store::new);
+    applog::install_panic_hook();
     // A screenshot run fails unless it left a fresh PNG behind.
     let target = plan.as_ref().map(|p| p.path.clone());
     if let Some(path) = &target {
@@ -99,7 +105,7 @@ fn window(plan: Option<shot::Plan>) -> ExitCode {
             ExitCode::FAILURE
         }
         Err(e) => {
-            eprintln!("tangents: {e}");
+            applog::line(&e.to_string());
             ExitCode::FAILURE
         }
     }

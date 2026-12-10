@@ -302,3 +302,18 @@ fn only_private_addresses_are_served() {
     assert_ne!(new_token().unwrap(), new_token().unwrap());
     assert_eq!(new_token().unwrap().len(), 22);
 }
+
+/// A connected device that says nothing costs nothing: its loop waits for it (an accepted
+/// socket must not keep the listener's non-blocking mode, as it does on macOS and Windows).
+#[test]
+fn an_idle_device_does_not_spin() {
+    let (s, _) = server();
+    let mut d = Device::open(&s, &format!("/{TOKEN}/ws"), &origin(&s)).unwrap();
+    let _ = d.message();
+    std::thread::sleep(Duration::from_millis(50));
+    let before = s.shared.turns.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(200));
+    let turns = s.shared.turns.load(Ordering::Relaxed) - before;
+    // One turn per 10 ms wait: about 20; a spinning loop makes hundreds of thousands.
+    assert!(turns <= 40, "{turns} turns in 200 ms");
+}

@@ -187,8 +187,12 @@ impl Default for ApplePads {
 
 impl ApplePads {
     pub fn new() -> ApplePads {
-        // SAFETY: a class property setter taking a plain BOOL; no object or pointer passes.
-        unsafe { GCController::setShouldMonitorBackgroundEvents(true) };
+        // The property is there from macOS 11.3 (before it, background events are monitored
+        // anyway); on 11.0 … 11.2 the setter would be an unknown selector, so it is asked first.
+        if <GCController as objc2::ClassType>::class().responds_to(objc2::sel!(setShouldMonitorBackgroundEvents:)) {
+            // SAFETY: a class property setter taking a plain BOOL; no object or pointer passes.
+            unsafe { GCController::setShouldMonitorBackgroundEvents(true) };
+        }
         ApplePads { known: Vec::new(), motion: false }
     }
 

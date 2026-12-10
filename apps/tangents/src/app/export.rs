@@ -330,8 +330,8 @@ impl Tangents {
     pub(super) fn end_session_on_quit(&mut self) {
         if let Some(cap) = self.export.capture.take() {
             match self.finish_session(cap) {
-                Ok(done) => eprintln!("tangents: session record kept at {}", done.path.display()),
-                Err(e) => eprintln!("tangents: {e}"),
+                Ok(done) => crate::applog::line(&format!("session record kept at {}", done.path.display())),
+                Err(e) => crate::applog::line(&e),
             }
         }
     }

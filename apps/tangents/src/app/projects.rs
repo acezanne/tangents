@@ -268,6 +268,11 @@ impl Projects {
         self.pending()
     }
 
+    /// How long the oldest unsaved change has waited (zero when none).
+    pub fn waiting(&self, now: Instant) -> Duration {
+        self.changed_at.map_or(Duration::ZERO, |t| now.saturating_duration_since(t))
+    }
+
     pub fn pending(&self) -> bool {
         self.store.is_some() && (self.changed_at.is_some() || self.meta_dirty)
     }
@@ -448,6 +453,80 @@ mod tests {
         studio.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
         assert!(!p.note(studio.engine.revision, Instant::now()));
         assert!(!p.autosave(&mut studio, Instant::now(), true).unwrap());
+    }
+
+    /// While playing, the timer beside the frames ticks only when no frame has for a while.
+    #[test]
+    fn the_backstop_does_not_tick_twice() {
+        use crate::app::{Message, Tangents};
+        let (studio, projects, _) = Projects::boot(None);
+        let mut a = Tangents::with(studio, projects);
+        let t0 = Instant::now();
+        let _ = a.update(Message::Tick(t0));
+        let _ = a.update(Message::Backstop(t0 + Duration::from_millis(2)));
+        assert_eq!(a.last_tick, Some(t0), "a frame just ticked");
+        let later = t0 + Duration::from_millis(500);
+        let _ = a.update(Message::Backstop(later));
+        assert_eq!(a.last_tick, Some(later), "no frames: the timer ticks");
+    }
+
+    /// The GameController switch is kept in the prefs and read back at the next start.
+    #[test]
+    fn the_game_controller_switch_is_kept() {
+        use crate::app::controllers::ControlsMsg;
+        use crate::app::{Message, Tangents};
+        let (store, _dir) = temp_store();
+        let (studio, projects, _) = Projects::boot(Some(store.clone()));
+        let mut a = Tangents::with(studio, projects);
+        assert!(a.ctl.controls.settings().apple_pads, "on by default");
+        let _ = a.update(Message::Controls(ControlsMsg::ApplePads));
+        assert!(!a.ctl.controls.settings().apple_pads);
+        assert!(store.prefs().game_controller_off);
+        assert!(!crate::app::controllers::CtlState::new(Some(&store.prefs())).controls.settings().apple_pads);
+    }
+
+    /// Autosave waits while a gesture goes on (any of them: the engine's open gesture says so),
+    /// unless the change has waited very long.
+    #[test]
+    fn autosave_waits_for_a_gesture_to_end() {
+        use crate::app::{Message, Tangents};
+        let (store, _dir) = temp_store();
+        let (studio, projects, _) = Projects::boot(Some(store.clone()));
+        let mut a = Tangents::with(studio, projects);
+        let _ = a.update(Message::Tick(Instant::now()));
+        let id = a.projects.meta.id.clone();
+        let key = a.studio.gesture("t");
+        a.studio.set_bars(&key, 3).unwrap();
+        let _ = a.update(Message::Tick(Instant::now()));
+        assert!(a.gesture_in_progress());
+        let _ = a.update(Message::Tick(Instant::now() + Duration::from_secs(5)));
+        assert_ne!(store.read(&id).map(|m| m.bars).unwrap_or(0), 3, "not mid-gesture");
+        let _ = a.update(Message::Tick(Instant::now() + Duration::from_secs(40)));
+        assert_eq!(store.read(&id).unwrap().bars, 3, "a gesture held very long is saved through");
+        a.studio.set_bars(&key, 4).unwrap();
+        a.studio.end_gesture();
+        assert!(!a.gesture_in_progress());
+        let _ = a.update(Message::Tick(Instant::now() + Duration::from_secs(5)));
+        assert_eq!(store.read(&id).unwrap().bars, 4, "saved once it ends");
+    }
+
+    /// A last save that fails keeps the app open and says why; closing again quits anyway.
+    #[test]
+    fn a_failed_save_on_quit_is_shown_and_a_second_close_quits() {
+        use crate::app::{Message, Tangents};
+        let dir = crate::tempdir::TempDir::new("tangents-quit");
+        // The projects folder cannot be made: a file is where it would be.
+        let blocked = dir.join("blocked");
+        std::fs::write(&blocked, b"").unwrap();
+        let studio = crate::studio::Studio::new().unwrap();
+        let rev = studio.engine.revision;
+        let projects = Projects::new(Some(Store::new(blocked)), crate::model::project::ProjectFile::new("q".into(), 1), rev);
+        let mut a = Tangents::with(studio, projects);
+        let _ = a.update(Message::CloseRequested);
+        assert!(a.status.as_ref().is_some_and(|s| s.0.starts_with("could not save") && s.0.contains("close again")), "{:?}", a.status);
+        assert!(a.quit_anyway);
+        let _ = a.update(Message::CloseRequested);
+        assert!(a.quit_anyway, "the second close quits (the exit task is iced's)");
     }
 
     #[test]

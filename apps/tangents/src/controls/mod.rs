@@ -469,12 +469,16 @@ impl Processor {
     /// One step of `dt` seconds: every row's cell from the hub's raw values.
     pub fn step(&mut self, dt: f32, raw: &Raw, feeds: &[Feed]) {
         let dt = dt.max(1e-4);
-        // Nudged sticks: each moves along while its stick is pushed.
-        let nudged: Vec<Control> = feeds.iter().map(|f| &f.control).filter(|c| is_nudge(c)).cloned().collect();
-        for c in nudged {
-            let push = raw.latest(&c).map_or(0.0, |u| 2.0 * u - 1.0);
-            let v = self.nudges.entry(c).or_insert(0.5);
-            *v = (*v + push * dt / NUDGE_SECONDS).clamp(0.0, 1.0);
+        // Nudged sticks: each moves along while its stick is pushed. (Nothing is allocated once
+        // a nudge is known: this runs every few milliseconds.)
+        for c in feeds.iter().map(|f| &f.control).filter(|c| is_nudge(c)) {
+            let push = raw.latest(c).map_or(0.0, |u| 2.0 * u - 1.0);
+            if !self.nudges.contains_key(c) {
+                self.nudges.insert(c.clone(), 0.5);
+            }
+            if let Some(v) = self.nudges.get_mut(c) {
+                *v = (*v + push * dt / NUDGE_SECONDS).clamp(0.0, 1.0);
+            }
         }
         self.nudges.retain(|c, _| feeds.iter().any(|f| &f.control == c));
         for f in feeds {

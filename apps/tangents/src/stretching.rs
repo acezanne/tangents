@@ -143,7 +143,7 @@ impl Cache {
             });
             match spawned {
                 Ok(_) => self.tx = Some(tx),
-                Err(e) => eprintln!("tangents: no stretch worker: {e}"),
+                Err(e) => crate::applog::line(&format!("no stretch worker: {e}")),
             }
         }
         self.tx.as_ref()
@@ -221,7 +221,14 @@ impl Studio {
                 }
             }
         }
-        let channels = |t: TrackId| self.audio_tracks().iter().find(|a| a.track == t).and_then(|a| a.source).and_then(|s| self.engine.session().pool.get(s)).map_or(2, |a| a.buffer.channels.len());
+        let channels = |t: TrackId| {
+            self.audio_tracks()
+                .iter()
+                .find(|a| a.track == t)
+                .and_then(|a| a.source)
+                .and_then(|s| self.engine.session().pool.get(s))
+                .map_or(2, |a| a.buffer.channels.len())
+        };
         let mut used: usize = first.iter().filter(|(k, _)| k.1 != 0).map(|(k, s)| s.bytes(channels(k.0))).sum();
         for w in later {
             let b = w.1.bytes(channels(w.0.0));
@@ -314,7 +321,14 @@ impl Studio {
     }
 
     fn schedules(&self) -> Vec<(TrackId, Vec<(i64, i8)>)> {
-        let mut v: Vec<_> = self.stretch.shifts.iter().filter(|(t, _)| self.keeps_pitch(**t)).map(|(t, s)| (*t, s.schedule.clone())).filter(|(_, s)| !s.is_empty()).collect();
+        let mut v: Vec<_> = self
+            .stretch
+            .shifts
+            .iter()
+            .filter(|(t, _)| self.keeps_pitch(**t))
+            .map(|(t, s)| (*t, s.schedule.clone()))
+            .filter(|(_, s)| !s.is_empty())
+            .collect();
         v.sort_by_key(|(t, _)| t.0);
         v
     }
