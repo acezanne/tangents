@@ -605,7 +605,8 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         }
         strip.live.set_clip_notes(&strip.held);
         if midi_thru(t) {
-            strip.live.play_to(t, live.targets, &mut tap, live.midi, live.ports, frames);
+            let map = live.pitch_maps.and_then(|m| m.live_map(t.id));
+            strip.live.play_to(t, live.targets, &mut tap, live.midi, live.ports, frames, map.as_ref());
         } else if strip.live.touched() && strip.live.release(&mut tap) {
             // Live controllers moved the instrument: the next block sets them from the clips.
             strip.restore_controllers = true;

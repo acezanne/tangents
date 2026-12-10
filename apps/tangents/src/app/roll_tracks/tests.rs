@@ -161,3 +161,102 @@ fn drawn_notes_move_from_a_canvas_instrument_to_a_piano_roll_track() {
     let inst = a.studio.instruments().into_iter().find(|i| i.track == src).unwrap();
     assert_eq!(a.studio.notes_of(inst.clip), vec![n]);
 }
+
+#[test]
+fn snap_to_scale_sounds_the_notes_on_the_scale_without_changing_them() {
+    let (mut a, t) = with_roll();
+    let clip = a.studio.roll_tracks()[0].clip;
+    let q = a.studio.ticks_per_beat();
+    let k = |start, pitch| (NoteKey { pitch, start, length: q }, 100);
+    a.studio.action("notes", |s, key| s.add_hand_notes(key, clip, &[k(0, 61), k(q, 64)])).unwrap();
+    let _ = a.update(Message::SetRoot(0));
+    let _ = a.update(Message::SetMode("major".into()));
+    let written = notes_of(&a, t);
+    assert_eq!(a.chords.maps.map(t, 61, false, None), 61, "off: as written");
+    let undo = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::OnRoll(t.0, RollMsg::Snap));
+    assert!(a.settings_of(t).snap);
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "an undo step");
+    assert_eq!(notes_of(&a, t), written, "the notes stay as written");
+    assert_eq!(a.chords.maps.map(t, 61, false, None), 60, "c# sounds as c (ties go down)");
+    assert_eq!(a.chords.maps.map(t, 64, true, None), 64);
+    assert!(a.chords.maps.live_map(t).is_some_and(|m| m[66] == 65), "live input plays through it");
+    // The lane: a ghost where the note sounds; the labels and extract hear the same.
+    assert_eq!(a.sounding_notes(t, &written).iter().map(|n| n.pitch).collect::<Vec<_>>(), [60, 64]);
+    // A key change snaps again: d major has c#.
+    let _ = a.update(Message::SetRoot(2));
+    assert_eq!(a.chords.maps.map(t, 61, false, None), 61);
+    assert_eq!(a.chords.maps.map(t, 60, false, None), 59, "c between b and c#: down");
+    // Its own scale overrides the project's.
+    a.set_override(t, crate::app::settings::Ov::Mode(Some("minor pentatonic".into())));
+    assert_eq!(a.chords.maps.map(t, 64, false, None), 65, "d f g a c: e is nearer f");
+    let _ = a.update(Message::Undo);
+    let _ = a.update(Message::Undo);
+    let _ = a.update(Message::Undo);
+    assert!(!a.settings_of(t).snap, "undo turns it off");
+    assert_eq!(a.chords.maps.map(t, 61, false, None), 61, "and it sounds as written again");
+    assert!(a.chords.maps.live_map(t).is_none());
+}
+
+#[test]
+fn drawing_with_snap_lands_on_the_scale() {
+    let (mut a, t) = with_roll();
+    let _ = a.update(Message::SetRoot(0));
+    let _ = a.update(Message::SetMode("major".into()));
+    let _ = a.update(Message::OnRoll(t.0, RollMsg::Snap));
+    a.view.tool = crate::state::Tool::Draw;
+    let p = at(&a, t, 42, 0);
+    lane(&mut a, t, RollInput::Press { at: p, shift: false });
+    lane(&mut a, t, RollInput::Release { at: p });
+    assert_eq!(notes_of(&a, t).iter().map(|n| n.pitch).collect::<Vec<_>>(), [41], "f# drawn as f");
+}
+
+#[test]
+fn the_live_display_names_what_is_held_and_offers_its_key() {
+    let (mut a, t) = with_roll();
+    let _ = a.update(Message::SetRoot(0));
+    let ch = a.studio.audition_channel(t);
+    a.audition.key_down(ch, 40, 100);
+    a.roll_live_tick();
+    assert_eq!(a.rolls_ui.live.pitches, [40]);
+    assert_eq!(crate::model::harmony::held_words(&a.rolls_ui.live.pitches, false).as_deref(), Some("e2"));
+    // Not the key's root: the button sets it, one undo step.
+    let undo = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::SetRoot(40 % 12));
+    assert_eq!(a.studio.key().0, 4);
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 1);
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.studio.key().0, 0);
+    // A chord.
+    a.audition.key_down(ch, 45, 100);
+    a.audition.key_down(ch, 48, 100);
+    a.roll_live_tick();
+    assert_eq!(crate::model::harmony::held_words(&a.rolls_ui.live.pitches, false).as_deref(), Some("am/e"));
+    // Let go: it lingers a moment, then clears.
+    for p in [40, 45, 48] {
+        a.audition.key_up(ch, p);
+    }
+    a.roll_live_tick();
+    assert_eq!(a.rolls_ui.live.pitches.len(), 3);
+    assert!(a.rolls_ui.live.gone.is_some());
+    a.rolls_ui.live.gone = Some(std::time::Instant::now() - LINGER);
+    a.roll_live_tick();
+    assert!(a.rolls_ui.live.pitches.is_empty());
+    // Another track's channel is not this track's input.
+    a.audition.key_down(ch % 16 + 1, 50, 100);
+    a.roll_live_tick();
+    assert!(a.rolls_ui.live.pitches.is_empty());
+    // Snapping, it shows what sounds.
+    let _ = a.update(Message::OnRoll(t.0, RollMsg::Snap));
+    a.audition.key_down(ch, 42, 100);
+    a.roll_live_tick();
+    assert_eq!(a.rolls_ui.live.pitches, [41]);
+}
+
+#[test]
+fn snapped_pitches_become_one_where_they_meet() {
+    let m = crate::model::harmony::snap_map(0, "major");
+    let n = |start, length, pitch| (NoteKey { pitch, start, length }, 90);
+    let got = snapped_pitches([n(0, 100, 60), n(50, 100, 61), n(200, 10, 61)], &m);
+    assert_eq!(got, [(NoteKey { pitch: 60, start: 0, length: 150 }, 90), (NoteKey { pitch: 60, start: 200, length: 10 }, 90)]);
+}

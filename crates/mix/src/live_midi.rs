@@ -301,6 +301,73 @@ pub(crate) struct LiveNotes {
     defaults_owed: u8,
     /// Pitches the track's clips hold on the same instrument right now ([`Self::set_clip_notes`]).
     clip: NoteSet,
+    /// tangents fork: keys played at another pitch than their own ([`Self::play_to`]'s map).
+    remap: Remap,
+}
+
+/// Most keys held at once that a strip plays at another pitch; past that a key plays as it is.
+const MAX_REMAPPED: usize = 64;
+
+/// tangents fork: live keys played at another pitch (the app's snap to scale). Each key keeps the
+/// pitch it was struck at until it is let go, whatever the map says by then, so its release
+/// always ends what it started. Two keys of one owner that land on one pitch sound once: the
+/// pitch ends when the last of them is let go.
+#[derive(Debug, Clone, Copy)]
+struct Remap {
+    /// (port, channel, key, pitch sounding); key `u8::MAX`: free.
+    keys: [(u8, u8, u8, u8); MAX_REMAPPED],
+}
+
+impl Default for Remap {
+    fn default() -> Self {
+        Remap { keys: [(0, 0, u8::MAX, 0); MAX_REMAPPED] }
+    }
+}
+
+impl Remap {
+    fn find(&self, port: u8, channel: u8, key: u8) -> Option<usize> {
+        self.keys.iter().position(|k| k.2 == key && k.0 == port && k.1 == channel)
+    }
+
+    /// Whether another key of the owner sounds at `pitch`.
+    fn shared(&self, port: u8, channel: u8, pitch: u8) -> bool {
+        self.keys.iter().any(|k| k.2 != u8::MAX && k.0 == port && k.1 == channel && k.3 == pitch)
+    }
+
+    /// Key `key` struck: the pitch it sounds at (`map`, none: as it is), and whether it is to be
+    /// struck (not when another key of the owner already sounds there).
+    fn press(&mut self, port: u8, channel: u8, key: u8, map: Option<&[u8; 128]>) -> (u8, bool) {
+        if let Some(i) = self.find(port, channel, key) {
+            self.keys[i].2 = u8::MAX;
+        }
+        let Some(map) = map else { return (key, true) };
+        let pitch = map[usize::from(key & 0x7F)] & 0x7F;
+        let strike = !self.shared(port, channel, pitch);
+        if pitch != key || !strike {
+            match self.keys.iter_mut().find(|k| k.2 == u8::MAX) {
+                Some(free) => *free = (port, channel, key, pitch),
+                // The table is full: this key plays as it is.
+                None => return (key, true),
+            }
+        }
+        (pitch, strike)
+    }
+
+    /// Key `key` let go: the pitch to release, and whether to (not while another key of the
+    /// owner still sounds there).
+    fn release(&mut self, port: u8, channel: u8, key: u8) -> (u8, bool) {
+        let Some(i) = self.find(port, channel, key) else { return (key, !self.shared(port, channel, key)) };
+        let pitch = self.keys[i].3;
+        self.keys[i].2 = u8::MAX;
+        (pitch, !self.shared(port, channel, pitch))
+    }
+
+    /// The ports in `lost` hold nothing any more.
+    fn forget_ports(&mut self, lost: u64) {
+        for k in self.keys.iter_mut().filter(|k| lost & midi_port_bit(k.0) != 0) {
+            k.2 = u8::MAX;
+        }
+    }
 }
 
 impl Default for LiveNotes {
@@ -317,6 +384,7 @@ impl Default for LiveNotes {
             clip_offs_len: 0,
             defaults_owed: 0,
             clip: NoteSet::default(),
+            remap: Remap::default(),
         }
     }
 }
@@ -648,6 +716,7 @@ impl LiveNotes {
         if lost == 0 {
             return false;
         }
+        self.remap.forget_ports(lost);
         if self.active() {
             self.drop_owners(inst, 0, |o| lost & o.ports != 0);
         }
@@ -660,19 +729,50 @@ impl LiveNotes {
     /// Play the block's events that `t` listens to, after [`Self::reconcile`].
     #[cfg(test)]
     pub(crate) fn play(&mut self, t: &Track, inst: &mut dyn Plugin, events: &[LiveMidi], ports: Option<&MidiPorts>, frames: usize) {
-        self.play_to(t, None, inst, events, ports, frames);
+        self.play_to(t, None, inst, events, ports, frames, None);
     }
 
     /// [`Self::play`], with the app's own port addressed by `targets` ([`LiveTargets`]).
-    pub(crate) fn play_to(&mut self, t: &Track, targets: Option<&LiveTargets>, inst: &mut dyn Plugin, events: &[LiveMidi], ports: Option<&MidiPorts>, frames: usize) {
+    /// tangents fork: `map` plays each key at another pitch (see [`Remap`]).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn play_to(
+        &mut self,
+        t: &Track,
+        targets: Option<&LiveTargets>,
+        inst: &mut dyn Plugin,
+        events: &[LiveMidi],
+        ports: Option<&MidiPorts>,
+        frames: usize,
+        map: Option<&[u8; 128]>,
+    ) {
         let input = Listen::of(t, targets);
+        // Keys whose owner was let go meanwhile (a route changed, All Notes Off) hold nothing.
+        for i in 0..MAX_REMAPPED {
+            let (port, channel, key, pitch) = self.remap.keys[i];
+            if key != u8::MAX && !self.find(port, channel).and_then(|o| self.owners.get(o)).is_some_and(|o| o.down.has(pitch)) {
+                self.remap.keys[i].2 = u8::MAX;
+            }
+        }
         for e in events {
             let channel = e.channel();
             if !input.accepts(ports.and_then(|p| p.name(e.port)), channel) {
                 continue;
             }
             let at = usize::try_from(e.offset).unwrap_or(0).min(frames.saturating_sub(1));
-            let (d1, d2) = (e.data1 & 0x7F, e.data2 & 0x7F);
+            let (mut d1, d2) = (e.data1 & 0x7F, e.data2 & 0x7F);
+            // Keys at the pitch they sound at (tangents fork): struck once per pitch, ended by
+            // the last key that holds it.
+            if matches!(e.status & 0xF0, 0x80 | 0x90) {
+                let (pitch, go) = if e.status & 0xF0 == 0x90 && d2 > 0 {
+                    self.remap.press(e.port, channel, d1, map)
+                } else {
+                    self.remap.release(e.port, channel, d1)
+                };
+                if !go {
+                    continue;
+                }
+                d1 = pitch;
+            }
             match e.status & 0xF0 {
                 0x90 if d2 > 0 => {
                     let Some(o) = self.place(e.port, channel).and_then(|i| self.owners.get_mut(i)) else { continue };
@@ -820,6 +920,35 @@ mod tests {
         assert_eq!(step(&s, &[ev(pad, 0x94, 70, 100)]), [(true, 70)]);
         assert_eq!(step(&s, &[]), []);
         assert_eq!(step(&s, &[ev(pad, 0x84, 70, 0)]), [(false, 70)]);
+    }
+
+    #[test]
+    fn mapped_keys_sound_at_their_pitch_and_end_it_whatever_the_map_says_by_then() {
+        let mut s = soundcraft_model::Session::default();
+        let id = s.add_track(soundcraft_model::TrackKind::Instrument, soundcraft_model::ChannelFormat::Stereo, None);
+        let mut live = LiveNotes::default();
+        let mut step = |events: &[LiveMidi], map: Option<&[u8; 128]>| {
+            let mut log = Log::default();
+            live.play_to(s.track(id).unwrap(), None, &mut log, events, None, 512, map);
+            log.0
+        };
+        // C major: c# down to c, f# down to f.
+        let snap: [u8; 128] = std::array::from_fn(|p| if matches!(p % 12, 1 | 3 | 6 | 8 | 10) { p as u8 - 1 } else { p as u8 });
+        assert_eq!(step(&[ev(0, 0x90, 61, 100)], Some(&snap)), [(true, 60)]);
+        // c too: the same pitch sounds once; it ends with the last of the two keys.
+        assert_eq!(step(&[ev(0, 0x90, 60, 100)], Some(&snap)), []);
+        assert_eq!(step(&[ev(0, 0x80, 61, 0)], Some(&snap)), []);
+        // The map gone meanwhile: the key still ends the pitch it struck.
+        assert_eq!(step(&[ev(0, 0x80, 60, 0)], None), [(false, 60)]);
+        assert_eq!(step(&[ev(0, 0x90, 66, 100)], Some(&snap)), [(true, 65)]);
+        assert_eq!(step(&[ev(0, 0x80, 66, 0)], None), [(false, 65)]);
+        // A key whose owner went (All Notes Off) holds nothing: the pitch strikes again.
+        assert_eq!(step(&[ev(0, 0x90, 61, 100)], Some(&snap)), [(true, 60)]);
+        assert_eq!(step(&[ev(0, 0xB0, 123, 0)], None), [(false, 60)]);
+        assert_eq!(step(&[ev(0, 0x90, 60, 100)], Some(&snap)), [(true, 60)]);
+        assert_eq!(step(&[ev(0, 0x80, 60, 0)], None), [(false, 60)]);
+        // Without a map, as played.
+        assert_eq!(step(&[ev(0, 0x90, 61, 100), ev(0, 0x80, 61, 0)], None), [(true, 61), (false, 61)]);
     }
 
     #[test]

@@ -89,7 +89,7 @@ impl Tangents {
         use crate::model::mix::Channel;
         let ch = self.tab();
         let drums = matches!(ch, Channel::Drums | Channel::DrumTrack(_));
-        if !drums && !matches!(ch, Channel::Inst(_)) {
+        if !drums && !matches!(ch, Channel::Inst(_) | Channel::Roll(_)) {
             return None;
         }
         self.studio.channel_track(ch).map(|t| (t, drums))
@@ -124,6 +124,8 @@ impl Tangents {
         let shapes = self.canvas.shapes.clone();
         self.edit_shapes("override", shapes);
         self.clamp_view();
+        // A piano roll instrument's snap follows its key and scale.
+        self.apply_chords(false);
     }
 
     // ---- colours ---------------------------------------------------------------------------

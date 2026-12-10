@@ -573,9 +573,13 @@ impl Tangents {
         // through a tap. Tests never open devices, even on a store.
         let devices = projects.store.as_ref().filter(|_| !cfg!(test)).map(|s| s.prefs().midi_inputs_off);
         let audition = Audition::new(&player, devices);
-        audition
-            .feed()
-            .set_tap(Some(crate::controls::midi_in::tap(std::sync::Arc::clone(&ctl.controls.hub), std::sync::Arc::clone(audition.feed().ports()))));
+        // The piano roll's live display hears them too (see `audition::Held`).
+        let controls_tap = crate::controls::midi_in::tap(std::sync::Arc::clone(&ctl.controls.hub), std::sync::Arc::clone(audition.feed().ports()));
+        let held = std::sync::Arc::clone(audition.held());
+        audition.feed().set_tap(Some(std::sync::Arc::new(move |port: u8, bytes: &[u8]| {
+            held.hear(port, bytes);
+            controls_tap(port, bytes);
+        })));
         let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().is_none_or(|s| s.prefs().spectrum));
         let hosted = studio.hosted_instruments();
         let kits_state = kits::KitsState::new(projects.store.as_ref().map(|s| s.data()));
@@ -702,6 +706,7 @@ impl Tangents {
         let task = self.dispatch(message);
         self.sync();
         self.route_live_input();
+        self.roll_live_tick();
         self.keys_follow();
         self.history_sync();
         self.feed_variance();
@@ -835,6 +840,7 @@ impl Tangents {
             || self.studio.stretching()
             || self.status.is_some()
             || self.controls_busy()
+            || self.roll_live_busy()
             || self.phone.server.is_some()
             || self.hist.busy()
         {

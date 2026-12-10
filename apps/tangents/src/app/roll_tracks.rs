@@ -13,6 +13,7 @@
 //! the tangents file, never an undo step.
 
 use super::{Message, Tangents};
+use crate::model::harmony;
 use crate::model::notes::{NoteKey, PITCH_MAX, PITCH_MIN};
 use crate::model::scales;
 use crate::model::settings;
@@ -28,6 +29,11 @@ use std::collections::HashMap;
 
 /// A lane's height.
 pub const LANE_H: f32 = 190.0;
+/// The strip over a lane: what is played live (over the keys) and what the notes spell (over
+/// the grid).
+pub const STRIP_H: f32 = 16.0;
+/// How long the live display keeps what was played after the keys went up.
+pub const LINGER: std::time::Duration = std::time::Duration::from_millis(1200);
 /// The rows a default view shows: an octave and its top note, three to spare on each side.
 pub const DEFAULT_ROWS: u8 = 19;
 /// Row heights a lane may have.
@@ -46,6 +52,18 @@ pub struct RollsUi {
     routed: Option<(Option<TrackId>, Option<String>)>,
     /// The computer keyboard (see `computer_keys`).
     pub keys: super::computer_keys::ComputerKeys,
+    /// What the live display shows (see [`Tangents::roll_live_tick`]).
+    pub live: LiveWords,
+    /// Each lane's labels, with what they were worked out from (a hash): drawn every frame,
+    /// worked out when the notes, the bars or the key change.
+    labels: std::cell::RefCell<HashMap<u64, (u64, std::rc::Rc<Vec<harmony::Label>>)>>,
+}
+
+/// The live display's pitches (as they sound), and since when no key is down.
+#[derive(Default)]
+pub struct LiveWords {
+    pub pitches: Vec<u8>,
+    pub gone: Option<std::time::Instant>,
 }
 
 impl RollsUi {
@@ -66,6 +84,10 @@ pub enum RollMsg {
     Keys,
     /// Its notes as shapes on a new canvas shape instrument (an undo step).
     Extract,
+    /// Snap to scale on or off (an undo step).
+    Snap,
+    /// Its key and scale: the inspector's overrides, open.
+    Scale,
 }
 
 /// The piano roll instruments `tracks` names (in id order).
@@ -190,6 +212,11 @@ impl Tangents {
                 Ok(words) => self.status = Some((words, std::time::Instant::now())),
                 Err(e) => self.report(Err(format!("extract to shapes: {e}"))),
             },
+            RollMsg::Snap => self.toggle_roll_snap(track),
+            RollMsg::Scale => {
+                self.edit_roll(track);
+                self.view.overrides_open = true;
+            }
             RollMsg::Keys => {
                 self.edit_roll(TrackId(t));
                 self.toggle_computer_keys();
@@ -258,6 +285,43 @@ impl Tangents {
             }
             Err(e) => self.report(Err(e)),
         }
+    }
+
+    /// Piano roll instrument `t`'s snap to scale, when it is on: the pitch each written pitch
+    /// sounds at. The key and scale are the track's (its override, else the project's); the
+    /// nearest pitch of the scale, ties going down (`harmony::snap_map`).
+    pub(super) fn roll_snap(&self, t: TrackId) -> Option<[u8; 128]> {
+        if !self.studio.is_roll_track(t) || !self.settings_of(t).snap {
+            return None;
+        }
+        let e = self.effective(t);
+        Some(crate::model::harmony::snap_map(e.root, &e.mode))
+    }
+
+    /// Notes as they sound on piano roll instrument `t` (its snap to scale; as written without).
+    /// Notes landing on one pitch where they overlap become one, from the first start to the
+    /// last end.
+    pub(super) fn sounding_notes(&self, t: TrackId, notes: &[NoteKey]) -> Vec<NoteKey> {
+        match self.roll_snap(t) {
+            Some(m) => snapped_pitches(notes.iter().map(|n| (*n, 0)), &m).into_iter().map(|n| n.0).collect(),
+            None => notes.to_vec(),
+        }
+    }
+
+    /// Snap to scale on or off for piano roll instrument `t`: one undo step. The notes stay as
+    /// written; they sound snapped (see [`Self::roll_snap`]).
+    fn toggle_roll_snap(&mut self, t: TrackId) {
+        let mut s = self.settings_of(t);
+        s.snap = !s.snap;
+        let key = self.studio.gesture("snap to scale");
+        let mark = self.new_mark();
+        let mut all = self.projects.meta.tracks.clone();
+        settings::put(&mut all, t.0, s);
+        self.projects.set_tracks(all);
+        let r = self.mark_settings(&key, mark);
+        self.studio.end_gesture();
+        self.report(r);
+        self.apply_chords(false);
     }
 
     /// The inspector's line for a canvas instrument holding hand-drawn notes (none otherwise).
@@ -455,7 +519,7 @@ impl Tangents {
         for inst in self.studio.roll_tracks() {
             let t = inst.track;
             let folded = self.rolls_ui.folded.contains(&t.0);
-            natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { LANE_H };
+            natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { LANE_H + STRIP_H };
             out.push(self.headed(self.roll_header(t, folded), unit));
             // The recording helper under the header, as wide as the lane (as an audio track's).
             if self.roll_rec.open == Some(t) {
@@ -465,6 +529,7 @@ impl Tangents {
                 out.push(row![space().width(left), container(self.roll_rec_helper(t)).width(w), space().width(rest)].into());
             }
             if !folded {
+                out.push(self.roll_strip(t, inst.clip));
                 out.push(self.roll_lane(t, inst.clip));
             }
         }
@@ -498,6 +563,7 @@ impl Tangents {
             menu::icon_button(Icon::Typing, 14.0, Some(msg(RollMsg::Keys)), keys),
             "computer keyboard: a–l white keys, w e t y u o p black keys, z x octave, c v velocity",
         ));
+        r = r.push(self.snap_toggle(t));
         r = r.push(self.input_chooser(t));
         let rec_open = self.roll_rec.open == Some(t);
         let recording = self.roll_rec.take.as_ref().is_some_and(|k| k.track == t);
@@ -519,6 +585,162 @@ impl Tangents {
         ));
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
         column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(crate::model::drums::HEADER_H - 1.0).align_y(Alignment::Center)].into()
+    }
+
+    /// The pitches held on the inputs that play the edited piano roll instrument, as they sound
+    /// (snapped to its scale when it snaps): the computer keyboard and auditions on its channel,
+    /// and the connected devices its input takes.
+    pub(super) fn live_pitches(&self) -> Vec<u8> {
+        let t = self.studio.synth;
+        if !self.studio.is_roll_track(t) {
+            return Vec::new();
+        }
+        let app = self.audition.port();
+        let channel = self.studio.audition_channel(t).saturating_sub(1);
+        let (target, device) = self.live_track();
+        let devices = self.audition.devices();
+        let ports = self.audition.feed().ports();
+        let held = self.audition.held().pitches(|port, ch| {
+            if port == app {
+                return ch == channel;
+            }
+            target == Some(t) && ports.name(port).is_some_and(|n| devices.iter().any(|d| d == n) && device.as_deref().is_none_or(|d| d == n))
+        });
+        let Some(m) = self.roll_snap(t) else { return held };
+        let mut p: Vec<u8> = held.iter().map(|x| m[usize::from(*x)]).collect();
+        p.dedup();
+        p
+    }
+
+    /// After every update: what the live display shows. It follows the keys; once they are all
+    /// up it keeps the last for [`LINGER`], so it can be read (and its key button pressed).
+    pub(super) fn roll_live_tick(&mut self) {
+        // Keys a device held when it went away are let go.
+        let app = self.audition.port();
+        let devices = self.audition.devices();
+        let ports = std::sync::Arc::clone(self.audition.feed().ports());
+        self.audition.held().forget(|p| p == app || ports.name(p).is_some_and(|n| devices.iter().any(|d| d == n)));
+        let now = self.live_pitches();
+        let live = &mut self.rolls_ui.live;
+        if !now.is_empty() {
+            (live.pitches, live.gone) = (now, None);
+        } else if !live.pitches.is_empty() {
+            let since = *live.gone.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= LINGER {
+                (live.pitches, live.gone) = (Vec::new(), None);
+            }
+        }
+    }
+
+    /// Whether the live display wants frequent ticks: a piano roll instrument is edited and a
+    /// device may play it, or it shows something.
+    pub(super) fn roll_live_busy(&self) -> bool {
+        self.studio.is_roll_track(self.studio.synth) && (!self.rolls_ui.live.pitches.is_empty() || !self.audition.devices().is_empty())
+    }
+
+    /// The strip over lane `t`: left, over the keys, what is played live (the edited lane only)
+    /// with the key button; over the grid, what its notes spell.
+    fn roll_strip(&self, t: TrackId, clip: soundcraft_engine::model::ClipId) -> Element<'_, Message> {
+        let (root, mode) = self.studio.key();
+        let e = self.effective(t);
+        let flats = harmony::flat_key(e.root, &e.mode);
+        let editing = self.studio.synth == t;
+        let notes: Vec<NoteKey> = if editing { self.notes.clone() } else { self.studio.notes_of(clip) };
+        let sounding = self.sounding_notes(t, &notes);
+        let bar = self.studio.ticks_per_bar();
+        let labels = self.labels_of(t, &sounding, bar, flats);
+        let strip = Strip { labels, vp: self.view.vp, muted: self.studio.muted(t) };
+        let w = self.view.block(self.studio.total_ticks()).width();
+        let labels: Element<'_, Message> = canvas(strip).width(w).height(STRIP_H).into();
+        // Over the keys.
+        let live = &self.rolls_ui.live;
+        let shown = if editing { live.pitches.as_slice() } else { &[] };
+        let words = harmony::held_words(shown, flats).unwrap_or_default();
+        let color = if live.gone.is_some() { theme::TEXT_FAINT } else { theme::TEXT_DIM };
+        // The key button's place is kept when it is not there: nothing moves when it comes.
+        let key: Element<'_, Message> = match shown {
+            [one] if one % 12 != root % 12 => {
+                let pc = one % 12;
+                let name = harmony::pc_name(pc, harmony::flat_key(pc, &mode));
+                let b = button(icon(Icon::Tonic, 11.0, theme::TEXT_DIM))
+                    .padding(0)
+                    .width(14)
+                    .height(14)
+                    .style(theme::icon_button(false))
+                    .on_press(Message::SetRoot(pc));
+                iced::widget::tooltip(
+                    b,
+                    container(text(format!("set key to {name}")).size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                    iced::widget::tooltip::Position::Top,
+                )
+                .gap(4)
+                .into()
+            }
+            _ => space().width(14).height(14).into(),
+        };
+        let cell = row![text(words).size(theme::CAPTION).color(color).wrapping(text::Wrapping::None).width(Length::Fill), key]
+            .spacing(2)
+            .align_y(Alignment::Center)
+            .padding([0.0, 4.0]);
+        let cell = container(cell).width(crate::model::viewport::GUTTER).height(STRIP_H).clip(true);
+        iced::widget::stack![labels, cell].into()
+    }
+
+    /// Lane `t`'s labels (see `harmony::labels`), worked out again only when what they come
+    /// from changed.
+    fn labels_of(&self, t: TrackId, sounding: &[NoteKey], bar: i64, flats: bool) -> std::rc::Rc<Vec<harmony::Label>> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (sounding, bar, flats).hash(&mut h);
+        let h = h.finish();
+        let mut cache = self.rolls_ui.labels.borrow_mut();
+        if let Some((k, l)) = cache.get(&t.0)
+            && *k == h
+        {
+            return std::rc::Rc::clone(l);
+        }
+        let l = std::rc::Rc::new(harmony::labels(sounding, bar, flats));
+        cache.insert(t.0, (h, std::rc::Rc::clone(&l)));
+        l
+    }
+
+    /// The header's snap to scale: its LED and "snap", then the scale it snaps to, which opens
+    /// the inspector's key and scale (faint while it follows the project's).
+    fn snap_toggle(&self, t: TrackId) -> Element<'_, Message> {
+        let id = t.0;
+        let own = self.settings_of(t);
+        let on = own.snap;
+        let e = self.effective(t);
+        let toggle = button(
+            row![
+                crate::ui::controls::led(on, theme::ACCENT, true),
+                text("snap").size(theme::CAPTION).color(if on { theme::TEXT } else { theme::TEXT_DIM })
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding([2, 4])
+        .style(theme::trigger(false))
+        .on_press(Message::OnRoll(id, RollMsg::Snap));
+        let follows = own.root.is_none() && own.mode.is_none();
+        let flats = crate::model::harmony::flat_key(e.root, &e.mode);
+        let words = format!("{} {}", crate::model::harmony::pc_name(e.root, flats), e.mode);
+        let scale =
+            button(text(words).size(theme::CAPTION).color(if follows { theme::TEXT_FAINT } else { theme::TEXT_DIM }).wrapping(text::Wrapping::None))
+                .padding([2, 4])
+                .style(theme::trigger(false))
+                .on_press(Message::OnRoll(id, RollMsg::Scale));
+        let tip = if follows { "snaps to the project's key and scale: click to give this track its own" } else { "this track's own key and scale" };
+        row![
+            crate::ui::audio_header::tip(
+                toggle.into(),
+                "snap to scale: notes and live input sound at the nearest pitch of the scale (the notes stay as written)"
+            ),
+            crate::ui::audio_header::tip(scale.into(), tip),
+        ]
+        .spacing(0)
+        .align_y(Alignment::Center)
+        .into()
     }
 
     /// The header's MIDI input chooser: "all inputs", each port, "none".
@@ -570,7 +792,18 @@ impl Tangents {
         let notes: Vec<NoteKey> = if editing { self.notes.clone() } else { self.studio.notes_of(clip) };
         let velocities: Vec<(NoteKey, u8)> = self.studio.hand_notes_of(clip).into_iter().filter(|n| n.1 != crate::studio::VELOCITY).collect();
         let lit = self.lit_in(t, &notes);
+        // Snapped, where a note sounds is drawn faintly beside it (the note stays where it is
+        // written, which is what is edited).
+        let ghosts: Vec<NoteKey> = match self.roll_snap(t) {
+            Some(m) => {
+                notes.iter().filter(|n| m[usize::from(n.pitch)] != n.pitch).map(|n| NoteKey { pitch: m[usize::from(n.pitch)], ..*n }).collect()
+            }
+            None => Vec::new(),
+        };
         let program = Lane {
+            // A take on its way shows what is played as it is played, faintly (as it sounds).
+            provisional: self.provisional_notes(t),
+            ghosts,
             notes,
             velocities,
             lit,
@@ -595,9 +828,51 @@ impl Tangents {
     }
 }
 
+/// The labels over a lane's grid: quiet words where each harmony starts, as many as fit
+/// without touching (the longest lasting first; see `harmony::lay_out`).
+struct Strip {
+    labels: std::rc::Rc<Vec<harmony::Label>>,
+    vp: crate::model::viewport::Viewport,
+    muted: bool,
+}
+
+/// About how wide a caption's character is.
+const CHAR_W: f32 = 6.0;
+
+impl canvas::Program<Message> for Strip {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &iced::Renderer, _: &iced::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<canvas::Geometry> {
+        let mut f = canvas::Frame::new(renderer, bounds.size());
+        let gutter = crate::model::viewport::GUTTER;
+        let color = if self.muted { theme::fade(theme::TEXT_FAINT, 0.5) } else { theme::TEXT_FAINT };
+        let kept = harmony::lay_out(&self.labels, |t| self.vp.x_of(t), |s| s.chars().count() as f32 * CHAR_W, 6.0);
+        f.with_clip(iced::Rectangle::new(iced::Point::new(gutter, 0.0), iced::Size::new((bounds.width - gutter).max(0.0), bounds.height)), |f| {
+            for i in kept {
+                let l = &self.labels[i];
+                let x = self.vp.x_of(l.start) + 2.0;
+                if x > bounds.width || x + l.text.len() as f32 * CHAR_W < gutter {
+                    continue;
+                }
+                crate::ui::piano_roll::label(
+                    f,
+                    &l.text,
+                    iced::Point::new(x, bounds.height / 2.0),
+                    theme::CAPTION,
+                    color,
+                    iced::alignment::Horizontal::Left.into(),
+                );
+            }
+        });
+        vec![f.into_geometry()]
+    }
+}
+
 /// A lane's canvas: the piano roll in its lane form, over lists made for the frame.
 struct Lane<'a> {
     notes: Vec<NoteKey>,
+    ghosts: Vec<NoteKey>,
+    provisional: Vec<NoteKey>,
     velocities: Vec<(NoteKey, u8)>,
     lit: Vec<(NoteKey, f32)>,
     selection: Vec<NoteKey>,
@@ -620,8 +895,8 @@ impl Lane<'_> {
     fn roll(&self) -> PianoRoll<'_> {
         PianoRoll {
             notes: &self.notes,
-            ghosts: &[],
-            generated: Vec::new(),
+            ghosts: &self.ghosts,
+            generated: self.provisional.clone(),
             color: self.color,
             selection: &self.selection,
             view: self.view,
@@ -680,12 +955,14 @@ impl Tangents {
     /// extract leaves its source.
     pub(super) fn extract_roll(&mut self, t: TrackId) -> Result<String, String> {
         let clip = self.studio.roll_tracks().into_iter().find(|i| i.track == t).ok_or("the piano roll instrument is gone")?.clip;
-        let notes: Vec<crate::midi_file::FileNote> = self
-            .studio
-            .hand_notes_of(clip)
-            .into_iter()
-            .map(|(k, v)| crate::midi_file::FileNote { start: k.start, pitch: k.pitch, length: k.length, velocity: v })
-            .collect();
+        // As they sound: snapped to the scale when the track snaps.
+        let hand = self.studio.hand_notes_of(clip);
+        let hand = match self.roll_snap(t) {
+            Some(m) => snapped_pitches(hand, &m),
+            None => hand,
+        };
+        let notes: Vec<crate::midi_file::FileNote> =
+            hand.into_iter().map(|(k, v)| crate::midi_file::FileNote { start: k.start, pitch: k.pitch, length: k.length, velocity: v }).collect();
         if notes.is_empty() {
             return Err("no notes to extract".into());
         }
@@ -733,6 +1010,25 @@ impl Tangents {
         self.sync();
         Ok(format!("extract to shapes: {played} notes in {shapes} {} → {}", if shapes == 1 { "shape" } else { "shapes" }, name.to_lowercase()))
     }
+}
+
+/// `notes` at the pitches `map` gives them; where two then overlap on one pitch they become
+/// one, from the first start to the last end, at the louder velocity. In start order.
+pub fn snapped_pitches(notes: impl IntoIterator<Item = (NoteKey, u8)>, map: &[u8; 128]) -> Vec<(NoteKey, u8)> {
+    let mut moved: Vec<(NoteKey, u8)> = notes.into_iter().map(|(n, v)| (NoteKey { pitch: map[usize::from(n.pitch & 0x7F)], ..n }, v)).collect();
+    moved.sort_by_key(|(n, _)| (n.pitch, n.start));
+    let mut out: Vec<(NoteKey, u8)> = Vec::with_capacity(moved.len());
+    for (n, v) in moved {
+        match out.last_mut() {
+            Some((last, lv)) if last.pitch == n.pitch && n.start < last.end() => {
+                last.length = last.length.max(n.end() - last.start);
+                *lv = (*lv).max(v);
+            }
+            _ => out.push((n, v)),
+        }
+    }
+    out.sort_by_key(|(n, _)| (n.start, n.pitch));
+    out
 }
 
 #[cfg(test)]

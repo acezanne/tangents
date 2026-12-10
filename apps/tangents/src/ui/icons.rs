@@ -34,6 +34,8 @@ pub enum Icon {
     Keys,
     /// The computer keyboard as a MIDI keyboard: a keyboard's outline, keys and a space bar.
     Typing,
+    /// Set the key to this note: a note head standing on the tonic's line, a bar above.
+    Tonic,
     /// The canvas mode: a free vector stroke.
     Canvas,
     Brush,
@@ -294,6 +296,12 @@ fn shape(icon: Icon) -> (Path, bool) {
                 poly(b, &[(x, 12.0), (x + 0.5, 12.0)]);
             }
             poly(b, &[(8.5, 14.5), (15.5, 14.5)]);
+        }
+        Icon::Tonic => {
+            b.circle(p(12.0, 15.5), 3.5);
+            poly(b, &[(12.0, 12.0), (12.0, 5.5)]);
+            poly(b, &[(8.0, 5.5), (16.0, 5.5)]);
+            poly(b, &[(6.0, 20.5), (18.0, 20.5)]);
         }
         Icon::Canvas => {
             b.rounded_rectangle(p(4.0, 5.0), Size::new(16.0, 14.0), 2.5.into());

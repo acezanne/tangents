@@ -225,6 +225,8 @@ impl Tangents {
 
     /// Adds a note at grid step `s` unless one starts there.
     fn paint_at(&mut self, s: i64, pitch: u8) {
+        // A piano roll instrument snapping to its scale: drawn on the scale's rows.
+        let pitch = self.roll_snap(self.studio.synth).map_or(pitch, |m| m[usize::from(pitch & 0x7F)]);
         let steps = self.steps();
         let total = self.studio.total_ticks();
         let start = steps.at(s);
@@ -313,6 +315,17 @@ impl Tangents {
             notes::resized(origs, notes::resize_delta(origs, grabbed, raw, step, total))
         } else {
             let (dt, dp) = notes::move_delta(origs, grabbed, raw, v.pitch_at(at.y) - v.pitch_at(from.y), step, total);
+            // Snapping to its scale, the grabbed note lands on a scale row; the others move with
+            // it, as far (their intervals kept; each sounds snapped).
+            let dp = match self.roll_snap(self.studio.synth) {
+                Some(m) if dp != 0 => {
+                    let to = (i32::from(grabbed.pitch) + dp).clamp(i32::from(PITCH_MIN), i32::from(PITCH_MAX));
+                    let landed = i32::from(m[to as usize]) - i32::from(grabbed.pitch);
+                    let (lo, hi) = (origs.iter().map(|n| n.pitch).min().unwrap_or(0), origs.iter().map(|n| n.pitch).max().unwrap_or(0));
+                    if i32::from(lo) + landed >= i32::from(PITCH_MIN) && i32::from(hi) + landed <= i32::from(PITCH_MAX) { landed } else { dp }
+                }
+                _ => dp,
+            };
             notes::shifted(origs, dt, dp)
         };
         if target == now {

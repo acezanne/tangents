@@ -190,7 +190,7 @@ impl Tangents {
     /// change waits for the moment the last choice waits for, if it still does, else comes in
     /// at once.
     pub(super) fn apply_chords(&mut self, timed: bool) {
-        let want = self.chord_maps();
+        let mut want = self.chord_maps();
         let at = if timed { self.chord_landing() } else { self.chords.at.filter(|_| self.chords_pending()) };
         let mut changed = false;
         for (t, m) in &want {
@@ -199,6 +199,17 @@ impl Tangents {
                 self.chords.told.insert(*t, *m);
                 changed = true;
             }
+        }
+        // The piano roll instruments' snap to scale shares the table: it comes in at once, and
+        // live input plays through it too (see `roll_tracks`).
+        for t in self.studio.roll_tracks().iter().map(|i| i.track) {
+            let m = self.roll_snap(t).map_or_else(Maps::identity, |s| Maps { weak: s, strong: s });
+            let cur = self.chords.told.get(&t).copied().unwrap_or_else(Maps::identity);
+            if cur != m && self.chords.maps.set(t, &soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong }, None) {
+                self.chords.told.insert(t, m);
+            }
+            self.chords.maps.set_live(t, !m.is_identity());
+            want.push((t, m));
         }
         let keep: Vec<TrackId> = want.iter().map(|w| w.0).collect();
         self.chords.maps.retain(|t| keep.contains(&t));

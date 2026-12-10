@@ -15,7 +15,7 @@
 //! thread reads, and turns the next into the current once its moment has passed.
 
 use soundcraft_model::TrackId;
-use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
 
 /// Tracks the table holds.
 pub const PITCH_MAP_TRACKS: usize = 16;
@@ -26,6 +26,8 @@ const NONE: i64 = i64::MAX;
 
 struct Slot {
     track: AtomicU64,
+    /// Live input plays through the maps too (the weak one), not only the clips.
+    live: AtomicBool,
     /// Which of the two sets plays.
     cur: AtomicU8,
     /// From when (free clock) the other one plays; `NONE`: no change waits.
@@ -36,7 +38,13 @@ struct Slot {
 impl Default for Slot {
     fn default() -> Slot {
         let identity = || (0..SET).map(|i| AtomicU8::new((i % 128) as u8)).collect();
-        Slot { track: AtomicU64::new(FREE), cur: AtomicU8::new(0), next_at: AtomicI64::new(NONE), sets: [identity(), identity()] }
+        Slot {
+            track: AtomicU64::new(FREE),
+            live: AtomicBool::new(false),
+            cur: AtomicU8::new(0),
+            next_at: AtomicI64::new(NONE),
+            sets: [identity(), identity()],
+        }
     }
 }
 
@@ -99,6 +107,7 @@ impl PitchMaps {
                     write(set, &id);
                 }
                 s.next_at.store(NONE, Ordering::Release);
+                s.live.store(false, Ordering::Release);
                 if s.track.compare_exchange(FREE, track.0, Ordering::AcqRel, Ordering::Acquire).is_err() {
                     return false;
                 }
@@ -111,6 +120,24 @@ impl PitchMaps {
         write(slot.set_of(other), maps);
         slot.next_at.store(at.unwrap_or(i64::MIN), Ordering::Release);
         true
+    }
+
+    /// Live input on `track` plays through its maps (the weak one, the latest) too, or not
+    /// (the default). False when the track has no maps.
+    pub fn set_live(&self, track: TrackId, on: bool) -> bool {
+        let Some(s) = self.slot(track) else { return false };
+        s.live.store(on, Ordering::Release);
+        true
+    }
+
+    /// The map live input on `track` plays through, when it does ([`Self::set_live`]). Each
+    /// key keeps the pitch it was struck at (see `live_midi`).
+    pub fn live_map(&self, track: TrackId) -> Option<[u8; 128]> {
+        let s = self.slot(track)?;
+        if !s.live.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(std::array::from_fn(|p| self.map(track, p as u8, false, None)))
     }
 
     /// Frees the slots of the tracks `keep` says no to.

@@ -125,6 +125,11 @@ pub struct TrackSettings {
     /// canvas shape instrument. The engine track is an instrument track either way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub roll: bool,
+    /// A piano roll instrument's snap to scale: its notes sound at the nearest pitch of its key
+    /// and scale (its own, or the project's), and live input plays and records that way. The
+    /// notes stay as written (see `app::roll_tracks`). An undo step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snap: bool,
     /// A piano roll instrument's lane view: its vertical scroll and row height (none: the key's
     /// default octave). A view setting, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -379,6 +384,7 @@ impl TrackSettings {
             || self.kit.is_some()
             || self.detail.is_some()
             || self.roll
+            || self.snap
             || self.roll_view.is_some()
             || self.midi_in.is_some()
             || self.midi_rec.is_some()

@@ -361,6 +361,10 @@ impl Tangents {
         let base = self.studio.ticks_at(range.start);
         let mut notes: Vec<(NoteKey, u8)> =
             seq.notes.iter().map(|n| (NoteKey { pitch: n.pitch, start: base + n.start, length: n.length.max(1) }, n.velocity.max(1))).collect();
+        // Snapping to its scale, the track keeps what was heard: the corrected pitches.
+        if let Some(m) = self.roll_snap(t) {
+            notes = super::roll_tracks::snapped_pitches(notes, &m);
+        }
         if take.rec.snap {
             notes = midi_rec::snapped(&notes, self.effective(t).grid.steps_in(self.studio.ticks_per_bar()));
         }
@@ -404,6 +408,34 @@ impl Tangents {
         let words = format!("kept {n} {}", if n == 1 { "note" } else { "notes" });
         self.roll_rec.note = Some(if incomplete { format!("{words} (some input was lost: the take may lack notes)") } else { words });
         Ok(())
+    }
+
+    /// Track `t`'s take so far as notes, to show in its lane while it records: what has been
+    /// played since the take began, a key still down lasting until now (at the pitch it
+    /// sounds at, snapping to the scale). Where the loop went round, a note held across the
+    /// wrap is shown to the window's end.
+    pub(super) fn provisional_notes(&self, t: TrackId) -> Vec<NoteKey> {
+        let Some(take) = self.roll_rec.take.as_ref().filter(|k| k.track == t && k.stopping.is_none()) else { return Vec::new() };
+        if take.began.is_none() {
+            return Vec::new();
+        }
+        let app = self.audition.port();
+        let channel = self.studio.audition_channel(t).saturating_sub(1);
+        let input = self.settings_of(t).midi_in;
+        let ports = self.audition.feed().ports();
+        let picked = midi_rec::pick(&take.events, app, channel, |p| match input.as_deref() {
+            None => true,
+            Some("") => false,
+            Some(d) => ports.name(p) == Some(d),
+        });
+        let now = self.studio.ticks_at(self.timeline_now());
+        let end = match self.studio.loop_hold {
+            Some((_, b)) if b < THROUGH_END => self.studio.ticks_at(b),
+            Some(_) => i64::MAX / 8,
+            None => self.studio.total_ticks(),
+        };
+        let snap = self.roll_snap(t);
+        provisional(&picked, |at| self.studio.ticks_at(at), (now, end), snap.as_ref())
     }
 
     /// The helper's words and how far the take is along (see `record::Progress`).
@@ -494,6 +526,33 @@ impl Tangents {
 }
 
 /// The rec button's message.
+/// Notes from a take's events (see [`Tangents::provisional_notes`]): `ticks` places a moment,
+/// `(now, end)` are where the timeline is and where the take's window ends.
+pub fn provisional(events: &[MidiTakeEvent], ticks: impl Fn(i64) -> i64, (now, end): (i64, i64), snap: Option<&[u8; 128]>) -> Vec<NoteKey> {
+    let mut out = Vec::new();
+    let mut down: Vec<(u8, u8, i64)> = Vec::new();
+    for e in events {
+        let (kind, key) = (e.status & 0xF0, e.data1 & 0x7F);
+        let id = e.device ^ (e.status & 0x0F) << 4;
+        if kind == 0x90 && e.data2 > 0 {
+            down.retain(|d| (d.0, d.1) != (id, key));
+            down.push((id, key, ticks(e.at)));
+        } else if matches!(kind, 0x80 | 0x90)
+            && let Some(i) = down.iter().position(|d| (d.0, d.1) == (id, key))
+        {
+            let (_, _, start) = down.remove(i);
+            let stop = ticks(e.at);
+            out.push((key, start, if stop > start { stop } else { end }));
+        }
+    }
+    for (_, key, start) in down {
+        out.push((key, start, if now > start { now } else { end }));
+    }
+    out.into_iter()
+        .map(|(key, start, stop)| NoteKey { pitch: snap.map_or(key, |m| m[usize::from(key)]), start: start.max(0), length: (stop - start).max(1) })
+        .collect()
+}
+
 pub fn toggle(t: u64) -> Message {
     Message::RollRec(RollRecMsg::Toggle(t))
 }

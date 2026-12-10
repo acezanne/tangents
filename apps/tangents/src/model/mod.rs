@@ -9,6 +9,7 @@ pub mod drum_select;
 pub mod drums;
 pub mod envelope;
 pub mod grid;
+pub mod harmony;
 pub mod matrix;
 pub mod mix;
 pub mod notes;

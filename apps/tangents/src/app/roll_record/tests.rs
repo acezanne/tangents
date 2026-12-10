@@ -162,3 +162,31 @@ fn extract_to_shapes_makes_a_canvas_instrument_and_leaves_the_source() {
     let _ = r.a.update(Message::Undo);
     assert_eq!((r.a.studio.instruments().len(), r.a.canvas.shapes.len()), (insts, shapes));
 }
+
+#[test]
+fn snapping_to_the_scale_records_the_pitches_heard_and_shows_them_as_played() {
+    let mut r = rig(|_| {});
+    let _ = r.a.update(Message::SetRoot(0));
+    let _ = r.a.update(Message::SetMode("major".into()));
+    let _ = r.a.update(Message::OnRoll(r.t.0, RollMsg::Snap));
+    let (bar, q) = (r.bar, r.bar_ticks / 4);
+    // While it records: what is played so far, a key still down lasting until now.
+    let t = r.t;
+    let _ = r.a.update(Message::RollRec(RollRecMsg::Start(t.0)));
+    let start = r.a.roll_rec.take.as_ref().unwrap().start;
+    r.a.rec.fake_clock = Some((start, 0));
+    r.a.roll_rec.test_position = Some(bar);
+    r.a.roll_rec_tick();
+    let played = vec![r.ev(bar, true, 61), r.ev(bar + bar / 4, false, 61), r.ev(bar + bar / 2, true, 66)];
+    r.a.roll_rec.take.as_mut().unwrap().events = played;
+    r.a.roll_rec.test_position = Some(bar + bar * 3 / 4);
+    let shown: Vec<(i64, u8, i64)> = r.a.provisional_notes(t).iter().map(|n| (n.start, n.pitch, n.length)).collect();
+    assert_eq!(shown, [(r.bar_ticks, 60, q), (r.bar_ticks + 2 * q, 65, q)], "as they sound");
+    r.a.cancel_roll_take(None);
+    assert!(r.a.provisional_notes(t).is_empty());
+    r.a.audition.feed().forgive_passes();
+    (r.a.rec.fake_clock, r.a.roll_rec.test_position) = (Some((0, 0)), None);
+    // Kept: the corrected pitches.
+    r.take(bar, vec![r.ev(bar, true, 61), r.ev(bar + bar / 4, false, 61)], bar + bar / 2);
+    assert_eq!(r.notes(), [(r.bar_ticks, 60, q)]);
+}

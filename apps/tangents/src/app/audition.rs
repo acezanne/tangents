@@ -16,8 +16,54 @@
 
 use soundcraft_playback::Player;
 use soundcraft_playback::midi::{MidiFeed, MidiInputs};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+/// The keys held down on every input right now, for the piano roll's live note display: the
+/// devices' (heard through the feed's tap, on their threads) and the app's own (the computer
+/// keyboard, auditions). `(port, channel 0..16, pitch)`.
+#[derive(Default)]
+pub struct Held {
+    keys: Mutex<Vec<(u8, u8, u8)>>,
+}
+
+/// Most keys kept; past that a new one is not shown.
+const MAX_HELD: usize = 128;
+
+impl Held {
+    /// A message from `port`.
+    pub fn hear(&self, port: u8, bytes: &[u8]) {
+        let (Some(&status), Some(&d1)) = (bytes.first(), bytes.get(1)) else { return };
+        let d2 = bytes.get(2).copied().unwrap_or(0);
+        let (kind, ch, key) = (status & 0xF0, status & 0x0F, d1 & 0x7F);
+        let mut keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+        match kind {
+            0x90 if d2 > 0 => {
+                if !keys.contains(&(port, ch, key)) && keys.len() < MAX_HELD {
+                    keys.push((port, ch, key));
+                }
+            }
+            0x80 | 0x90 => keys.retain(|k| *k != (port, ch, key)),
+            // All Sound Off, All Notes Off.
+            0xB0 if d1 == 120 || d1 == 123 => keys.retain(|k| (k.0, k.1) != (port, ch)),
+            _ => {}
+        }
+    }
+
+    /// The pitches held where `from(port, channel)` says yes, low to high, each once.
+    pub fn pitches(&self, from: impl Fn(u8, u8) -> bool) -> Vec<u8> {
+        let keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut p: Vec<u8> = keys.iter().filter(|k| from(k.0, k.1)).map(|k| k.2).collect();
+        p.sort_unstable();
+        p.dedup();
+        p
+    }
+
+    /// A port went away: what it held is let go.
+    pub fn forget(&self, keep: impl Fn(u8) -> bool) {
+        self.keys.lock().unwrap_or_else(PoisonError::into_inner).retain(|k| keep(k.0));
+    }
+}
 
 /// How long an audition sounds.
 pub const LENGTH: Duration = Duration::from_millis(220);
@@ -33,6 +79,8 @@ pub struct Audition {
     port: u8,
     /// (when, channel 1-based, pitch) of notes still to end.
     offs: Vec<(Instant, u8, u8)>,
+    /// The keys held on every input (see [`Held`]).
+    held: Arc<Held>,
 }
 
 fn status(kind: u8, channel: u8) -> u8 {
@@ -50,7 +98,19 @@ impl Audition {
         let feed = Arc::clone(inputs.feed());
         let port = feed.ports().assign(PORT_NAME);
         player.set_midi(Arc::clone(&feed));
-        Audition { inputs, scanned: Some(Instant::now()), feed, port, offs: Vec::new() }
+        Audition { inputs, scanned: Some(Instant::now()), feed, port, offs: Vec::new(), held: Arc::new(Held::default()) }
+    }
+
+    /// The keys held on every input. The devices' come in through the feed's tap (see
+    /// `Tangents::new`); the app's own port's through [`Self::send`].
+    pub fn held(&self) -> &Arc<Held> {
+        &self.held
+    }
+
+    /// A message on the app's own port.
+    fn send(&self, bytes: &[u8]) {
+        self.feed.receive(self.port, bytes);
+        self.held.hear(self.port, bytes);
     }
 
     /// The app's own port (auditions, the computer keyboard) on the feed.
@@ -104,25 +164,25 @@ impl Audition {
     pub fn play(&mut self, channel: u8, pitch: u8, velocity: u8, length: Duration) {
         if let Some(i) = self.offs.iter().position(|o| o.1 == channel && o.2 == pitch) {
             self.offs.swap_remove(i);
-            self.feed.receive(self.port, &[status(0x80, channel), pitch & 0x7f, 0]);
+            self.send(&[status(0x80, channel), pitch & 0x7f, 0]);
         }
-        self.feed.receive(self.port, &[status(0x90, channel), pitch & 0x7f, velocity.clamp(1, 127)]);
+        self.send(&[status(0x90, channel), pitch & 0x7f, velocity.clamp(1, 127)]);
         self.offs.push((Instant::now() + length, channel, pitch));
     }
 
     /// Sends control change `cc` (value `value`) on `channel`: what the next note plays (the
     /// drum sampler's variation controller).
     pub fn control(&mut self, channel: u8, cc: u8, value: u8) {
-        self.feed.receive(self.port, &[status(0xB0, channel), cc & 0x7f, value & 0x7f]);
+        self.send(&[status(0xB0, channel), cc & 0x7f, value & 0x7f]);
     }
 
     /// A key of the computer keyboard goes down: the note sounds until [`Audition::key_up`].
     pub fn key_down(&mut self, channel: u8, pitch: u8, velocity: u8) {
-        self.feed.receive(self.port, &[status(0x90, channel), pitch & 0x7f, velocity.clamp(1, 127)]);
+        self.send(&[status(0x90, channel), pitch & 0x7f, velocity.clamp(1, 127)]);
     }
 
     pub fn key_up(&mut self, channel: u8, pitch: u8) {
-        self.feed.receive(self.port, &[status(0x80, channel), pitch & 0x7f, 0]);
+        self.send(&[status(0x80, channel), pitch & 0x7f, 0]);
     }
 
     /// Plays a note until [`Audition::release`] (keys held on the gutter).
@@ -133,16 +193,17 @@ impl Audition {
     pub fn release(&mut self, channel: u8, pitch: u8) {
         if let Some(i) = self.offs.iter().position(|o| o.1 == channel && o.2 == pitch) {
             self.offs.swap_remove(i);
-            self.feed.receive(self.port, &[status(0x80, channel), pitch & 0x7f, 0]);
+            self.send(&[status(0x80, channel), pitch & 0x7f, 0]);
         }
     }
 
     /// Ends the notes whose time is up; true while some are still sounding.
     pub fn tick(&mut self, now: Instant) -> bool {
-        let (feed, port) = (&self.feed, self.port);
+        let (feed, port, held) = (&self.feed, self.port, &self.held);
         self.offs.retain(|&(at, ch, p)| {
             if at <= now {
                 feed.receive(port, &[status(0x80, ch), p & 0x7f, 0]);
+                held.hear(port, &[status(0x80, ch), p & 0x7f, 0]);
                 false
             } else {
                 true
