@@ -29,6 +29,7 @@ mod live_tempo;
 mod llm_demo;
 mod midi_file;
 mod midi_report;
+mod midi_shapes;
 mod mixer;
 mod model;
 mod pattern;

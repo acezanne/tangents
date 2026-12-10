@@ -26,7 +26,7 @@ use super::Tangents;
 use super::canvas_edit::EditDrag;
 use crate::model::canvas::{self, snapped};
 use crate::model::grid::Grid;
-use crate::model::notes::{DRAG_THRESHOLD, RULER_H};
+use crate::model::notes::{DRAG_THRESHOLD, NoteKey, RULER_H};
 use crate::model::render::{self, Rendered, ScaleMap};
 use crate::model::settings::{self, Global, Tracks};
 use crate::model::shapes::{self, Anchor, Pt, Shape};
@@ -115,11 +115,31 @@ pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tra
         if mine.is_empty() || super::pattern::follows_shapes(tracks, inst.track) {
             continue;
         }
-        let e = settings::of(tracks, inst.track.0).effective(&global);
-        out.extend(render::render(&mine, &ScaleMap::new(e.root, &e.mode), e.grid.steps_in(bar), total));
+        let own = settings::of(tracks, inst.track.0);
+        let e = own.effective(&global);
+        let notes = render::render(&mine, &ScaleMap::new(e.root, &e.mode), e.grid.steps_in(bar), total);
+        match &own.detail {
+            Some(d) if !d.0.is_empty() => {
+                let to: HashMap<NoteKey, NoteKey> = d.0.iter().map(|x| (x.at(), x.key())).collect();
+                out.extend(notes.into_iter().map(|r| Rendered { inst: r.inst, key: to.get(&r.key).copied().unwrap_or(r.key) }));
+            }
+            _ => out.extend(notes),
+        }
     }
     out.sort();
     out
+}
+
+/// Within a gesture that rendered: the rendered notes a track's detail names take its
+/// velocities (see `TrackSettings::detail`; the others keep theirs).
+pub fn set_detail_velocities(studio: &mut crate::studio::Studio, tracks: &Tracks) -> Res<()> {
+    for inst in studio.instruments() {
+        if let Some(d) = settings::of(tracks, inst.track.0).detail.filter(|d| !d.0.is_empty()) {
+            let v: Vec<(NoteKey, u8)> = d.0.iter().map(|x| (x.key(), x.velocity())).collect();
+            studio.set_rendered_velocities(inst.clip, &v)?;
+        }
+    }
+    Ok(())
 }
 
 impl Tangents {
@@ -383,6 +403,7 @@ impl Tangents {
     pub(super) fn rerender(&mut self, key: &str) -> Res<()> {
         let notes = render_for(&self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks);
         self.studio.replace_rendered(key, &notes)?;
+        set_detail_velocities(&mut self.studio, &self.projects.meta.tracks)?;
         // Code patterns follow the shapes (`x`), the scale and the bars too.
         self.regenerate(key)
     }

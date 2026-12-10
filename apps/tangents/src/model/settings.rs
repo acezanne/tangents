@@ -7,8 +7,10 @@
 //! track id ([`Tracks`]).
 
 use crate::model::grid::Grid;
+use crate::model::notes::NoteKey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Every track's own settings, by track id (as text, for the JSON file). Tracks without any are
 /// left out.
@@ -111,6 +113,49 @@ pub struct TrackSettings {
     /// missing, so the project still names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kit: Option<crate::kits::KitRef>,
+    /// An instrument's notes its shapes render that sound otherwise: an imported MIDI file's
+    /// exact timing and velocities (see `crate::midi_shapes`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Details>,
+}
+
+/// A note a shape renders on the grid that sounds otherwise: `at` (as rendered) plays as `key`,
+/// at `velocity`. Saved as seven numbers: at's pitch, start, length, key's, the velocity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Detail(pub u8, pub i64, pub i64, pub u8, pub i64, pub i64, pub u8);
+
+impl Detail {
+    pub fn new(at: NoteKey, key: NoteKey, velocity: u8) -> Detail {
+        Detail(at.pitch, at.start, at.length, key.pitch, key.start, key.length, velocity)
+    }
+
+    pub fn at(&self) -> NoteKey {
+        NoteKey { pitch: self.0, start: self.1, length: self.2 }
+    }
+
+    pub fn key(&self) -> NoteKey {
+        NoteKey { pitch: self.3, start: self.4, length: self.5 }
+    }
+
+    pub fn velocity(&self) -> u8 {
+        self.6
+    }
+}
+
+/// A track's [`Detail`]s, shared: settings are copied often, and a long file has thousands.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Details(pub Arc<Vec<Detail>>);
+
+impl Serialize for Details {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Details {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Vec::<Detail>::deserialize(d).map(|v| Details(Arc::new(v)))
+    }
 }
 
 /// A drum track's variance: on or off, where its pad's puck is, and its seed.
@@ -263,12 +308,30 @@ pub struct Effective {
 impl TrackSettings {
     /// Whether any of key, scale, grid or shuffle is overridden.
     pub fn overrides(&self) -> bool {
-        self.root.is_some() || self.mode.is_some() || self.grid.is_some() || self.swing.is_some() || self.keep.is_some() || self.stretch.is_some() || self.grain.is_some() || self.window.is_some() || self.phase.is_some() || self.rec.is_some() || self.midi.is_some() || self.chord_role.is_some()
+        self.root.is_some()
+            || self.mode.is_some()
+            || self.grid.is_some()
+            || self.swing.is_some()
+            || self.keep.is_some()
+            || self.stretch.is_some()
+            || self.grain.is_some()
+            || self.window.is_some()
+            || self.phase.is_some()
+            || self.rec.is_some()
+            || self.midi.is_some()
+            || self.chord_role.is_some()
     }
 
     /// Whether there is anything to keep: an override, or a code pattern or its text.
     pub fn keeps(&self) -> bool {
-        self.overrides() || self.keep_pitch || self.transpose.is_some() || self.pattern.is_some() || self.code.is_some() || self.variance.is_some() || self.kit.is_some()
+        self.overrides()
+            || self.keep_pitch
+            || self.transpose.is_some()
+            || self.pattern.is_some()
+            || self.code.is_some()
+            || self.variance.is_some()
+            || self.kit.is_some()
+            || self.detail.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

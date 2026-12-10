@@ -622,9 +622,8 @@ impl Studio {
             let gone = multiset_minus(&have, &want);
             let new = multiset_minus(&want, &have);
             self.delete_in(key, inst.clip, &gone, Layer::Rendered)?;
-            for n in &new {
-                self.add_in(key, inst.clip, n, VELOCITY, RENDER_CHANNEL)?;
-            }
+            let new: Vec<(NoteKey, u8)> = new.into_iter().map(|n| (n, VELOCITY)).collect();
+            self.add_notes(key, inst.clip, &new, RENDER_CHANNEL)?;
         }
         Ok(())
     }
@@ -781,14 +780,14 @@ impl Studio {
 
     /// Deletes notes of one layer.
     fn delete_in(&mut self, key: &str, clip: ClipId, keys: &[NoteKey], layer: Layer) -> Res<()> {
-        let mut pool: Vec<Option<NoteKey>> = self.raw(clip).into_iter().map(|r| (r.layer == layer).then_some(r.key)).collect();
-        let mut indices = Vec::new();
-        for k in keys {
-            if let Some(i) = pool.iter().position(|p| p.as_ref() == Some(k)) {
-                pool[i] = None;
-                indices.push(i);
+        let mut pool: HashMap<NoteKey, Vec<usize>> = HashMap::new();
+        for (i, r) in self.raw(clip).into_iter().enumerate().rev() {
+            if r.layer == layer {
+                pool.entry(r.key).or_default().push(i);
             }
         }
+        let mut indices: Vec<usize> = keys.iter().filter_map(|k| pool.get_mut(k).and_then(Vec::pop)).collect();
+        indices.sort_unstable();
         if indices.is_empty() {
             return Ok(());
         }
@@ -836,12 +835,18 @@ impl Studio {
     }
 
     /// Adds many hand-layer notes, each with its velocity, to `clip` in gesture `key` (a drum
-    /// track's as plain hits, sound variation 0). The first goes through the engine command,
-    /// which opens the gesture's undo step; the rest join the clip at once: a command per note
-    /// copies the session each time, too slow for a whole MIDI file.
+    /// track's as plain hits, sound variation 0).
     pub fn add_hand_notes(&mut self, key: &str, clip: ClipId, notes: &[(NoteKey, u8)]) -> Res<()> {
+        self.add_notes(key, clip, notes, 0)
+    }
+
+    /// Adds many notes on `channel` (so of its layer), each with its velocity, to `clip` in
+    /// gesture `key`. The first goes through the engine command, which opens the gesture's undo
+    /// step; the rest join the clip at once: a command per note copies the session each time,
+    /// too slow for a whole MIDI file.
+    fn add_notes(&mut self, key: &str, clip: ClipId, notes: &[(NoteKey, u8)], channel: u8) -> Res<()> {
         let Some((first, rest)) = notes.split_first() else { return Ok(()) };
-        self.add_in(key, clip, &first.0, first.1.clamp(1, 127), 0)?;
+        self.add_in(key, clip, &first.0, first.1.clamp(1, 127), channel)?;
         if rest.is_empty() {
             return Ok(());
         }
@@ -852,11 +857,36 @@ impl Studio {
             pitch: k.pitch.min(127),
             velocity: (*v).clamp(1, 127),
             release_velocity: soundcraft_mix::release_for(0),
-            channel: 0,
+            channel,
             start: k.start.max(0),
             length: k.length.max(1),
         }));
         sequence.sort();
+        Ok(())
+    }
+
+    /// A clip's rendered notes with their velocities.
+    pub fn rendered_notes_of(&self, clip: ClipId) -> Vec<(NoteKey, u8)> {
+        self.raw(clip).into_iter().filter(|r| r.layer == Layer::Rendered).map(|r| (r.key, r.velocity)).collect()
+    }
+
+    /// Gives `clip`'s rendered notes that still have the velocity a render gives
+    /// ([`VELOCITY`]) the velocities `notes` name. Only inside a gesture that added them (its undo
+    /// step holds the document from before): the velocities join that step.
+    pub fn set_rendered_velocities(&mut self, clip: ClipId, notes: &[(NoteKey, u8)]) -> Res<()> {
+        let want: HashMap<NoteKey, u8> = notes.iter().copied().collect();
+        let stale = |r: &Raw| r.layer == Layer::Rendered && r.velocity == VELOCITY && want.get(&r.key).is_some_and(|v| *v != VELOCITY);
+        if !self.raw(clip).iter().any(stale) {
+            return Ok(());
+        }
+        let Some(ClipContent::Midi { sequence }) = self.engine.session_mut().find_clip_mut(clip).map(|c| &mut c.content) else {
+            return Err("not a MIDI clip".into());
+        };
+        for n in sequence.notes.iter_mut().filter(|n| Layer::of(n.channel) == Layer::Rendered && n.velocity == VELOCITY) {
+            if let Some(v) = want.get(&NoteKey { pitch: n.pitch, start: n.start, length: n.length }) {
+                n.velocity = (*v).clamp(1, 127);
+            }
+        }
         Ok(())
     }
 
@@ -898,7 +928,8 @@ impl Studio {
         for &(row, start) in hits {
             let pitch = map.note(row);
             // Looked up afresh each time: an edit re-sorts the clip.
-            let at = self.raw(clip).iter().position(|r| r.layer == Layer::Hand && r.key.pitch == pitch && r.key.start == start && r.release != release);
+            let at =
+                self.raw(clip).iter().position(|r| r.layer == Layer::Hand && r.key.pitch == pitch && r.key.start == start && r.release != release);
             if let Some(i) = at {
                 self.merged(key, "midi.note_edit", &json!({"clip": clip.0, "index": i, "release_velocity": release}))?;
             }
@@ -1647,14 +1678,17 @@ impl Studio {
 
 /// `a` without the notes of `b` (each note of `b` takes away one equal note of `a`).
 fn multiset_minus(a: &[NoteKey], b: &[NoteKey]) -> Vec<NoteKey> {
-    let mut pool: Vec<Option<&NoteKey>> = b.iter().map(Some).collect();
+    let mut pool: HashMap<NoteKey, usize> = HashMap::new();
+    for k in b {
+        *pool.entry(*k).or_default() += 1;
+    }
     a.iter()
-        .filter(|n| match pool.iter().position(|p| *p == Some(*n)) {
-            Some(i) => {
-                pool[i] = None;
+        .filter(|n| match pool.get_mut(*n) {
+            Some(c) if *c > 0 => {
+                *c -= 1;
                 false
             }
-            None => true,
+            _ => true,
         })
         .copied()
         .collect()

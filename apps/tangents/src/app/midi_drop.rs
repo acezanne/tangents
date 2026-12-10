@@ -28,17 +28,26 @@
 //! instruments and new tracks' default synth included, without touching the project; "import"
 //! makes it one undo step, escape or "cancel" leave.
 //!
-//! # Notes stay notes
+//! # Melodies become shapes
 //!
-//! A channel's notes go onto the track's piano roll as they are in the file: every note of a
-//! chord, overlaps, exact starts and lengths, velocities. They are not turned into canvas
-//! shapes: a shape plays one note at a time on the grid, so a skank's chords, a bass line's
-//! off-grid pushes and every velocity would be lost (and a shape drawn over them would play them
-//! a second time). The notes stay editable in the piano roll like any drawn there.
+//! As "extract melody to shape" does, every melodic channel goes onto the canvas as shapes of
+//! its track (in the track's colour, playing like any drawn shape and usable as a matrix
+//! source); the drums go onto the drum grid as hits. The shapes are the notes' only source, so
+//! nothing plays twice. Unlike extract nothing is snapped to the project's grid or scale where
+//! it can be helped: the track takes a grid and a scale its notes lie on, a chord is split into
+//! voices, long lines into a section's shapes at most, and the rendered notes take the file's
+//! velocities; see `crate::midi_shapes` for the rules and what is snapped when they cannot
+//! hold. An untouched project also takes the file's key (the major or minor one that holds most
+//! of its notes). "replaces" takes the track's shapes and piano-roll notes away first.
+//!
 
 use super::{Message, Tangents};
 use crate::midi_file::{self, Fit, MidiFile};
+use crate::midi_shapes;
+use crate::model::grid::Grid;
 use crate::model::notes::NoteKey;
+use crate::model::settings::{self, Detail, Details, Global, Tracks};
+use crate::model::shapes::Shape;
 use crate::studio::{DRUM_TRACK, Res, Studio, VELOCITY};
 use crate::ui::controls::group;
 use crate::ui::menu::{self, caption, item};
@@ -48,7 +57,7 @@ use crate::ui::theme::{self, TEXT_SM};
 use iced::widget::{Column, button, canvas, column, container, mouse_area, row, scrollable, space, text};
 use iced::{Alignment, Element, Length, Padding};
 use soundcraft_engine::Engine;
-use soundcraft_engine::model::{ClipContent, TrackId};
+use soundcraft_engine::model::{ClipContent, ClipId, TrackId};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -126,6 +135,8 @@ pub struct Part {
 /// the parts.
 pub struct Plan {
     pub meter: Option<(u32, u32)>,
+    /// The project's key (an untouched project takes the file's).
+    pub key: Option<(u8, String)>,
     pub bpm: Option<f64>,
     pub bars: Option<i64>,
     pub parts: Vec<Part>,
@@ -161,8 +172,28 @@ fn track_name(s: &Studio, name: &str, but: Option<TrackId>) -> String {
     midi_file::unique(name, &taken)
 }
 
-/// Carries `plan` out on `s` in gesture `key`; says what went where.
-pub fn apply(s: &mut Studio, key: &str, plan: &Plan, kit: &str) -> Res<Vec<String>> {
+/// What an import leaves besides the engine's changes: the canvas' shapes and the tracks'
+/// settings as they are to be, details included (the shapes still to be rendered, see
+/// [`render_into`] and `Tangents::commit`).
+pub struct Imported {
+    pub said: Vec<String>,
+    pub shapes: Vec<Shape>,
+    pub tracks: Tracks,
+    /// Per melodic track: the notes its new shapes render and play.
+    pub shaped: Vec<(ClipId, Vec<Detail>)>,
+}
+
+/// The canvas and its grid as an import finds them.
+pub struct CanvasNow<'a> {
+    pub shapes: &'a [Shape],
+    pub tracks: &'a Tracks,
+    pub grid: Grid,
+}
+
+/// Carries `plan` out on `s` in gesture `key`: the arrangement, the tracks, the drum hits; the
+/// melodic channels become shapes (see `crate::midi_shapes`), returned with the settings their
+/// tracks need, for the caller to render.
+pub fn apply(s: &mut Studio, key: &str, plan: &Plan, kit: &str, now: &CanvasNow) -> Res<Imported> {
     if let Some((n, d)) = plan.meter
         && s.meter() != (n, d)
     {
@@ -178,7 +209,15 @@ pub fn apply(s: &mut Studio, key: &str, plan: &Plan, kit: &str) -> Res<Vec<Strin
     {
         s.set_bars(key, bars)?;
     }
-    let mut said = Vec::new();
+    if let Some((root, mode)) = &plan.key
+        && s.key() != (*root, mode.clone())
+    {
+        s.set_key(key, *root, mode)?;
+    }
+    let (root, mode) = s.key();
+    let global = Global { root, mode, grid: now.grid, swing: 0.0 };
+    let (bar, total) = (s.ticks_per_bar(), s.total_ticks());
+    let mut out = Imported { said: Vec::new(), shapes: now.shapes.to_vec(), tracks: now.tracks.clone(), shaped: Vec::new() };
     for p in &plan.parts {
         let (track, clip) = match (p.target, p.drums) {
             (Target::Skip, _) => continue,
@@ -202,22 +241,68 @@ pub fn apply(s: &mut Studio, key: &str, plan: &Plan, kit: &str) -> Res<Vec<Strin
                 (t, clip)
             }
         };
+        let name = s.engine.session().track(track).map(|t| t.name.clone()).unwrap_or_default();
+        if p.drums {
+            if p.replace && matches!(p.target, Target::Track(_)) {
+                s.clear_hand_notes(key, clip)?;
+            }
+            let map = s.drum_map_of(track);
+            let hits: Vec<(NoteKey, u8)> = midi_file::drum_hits(&p.notes)
+                .0
+                .iter()
+                .map(|&(row, start, length, v)| (NoteKey { pitch: map.note(row), start, length }, v))
+                .collect();
+            s.add_hand_notes(key, clip, &hits)?;
+            if !hits.is_empty() {
+                out.said.push(format!("{} hits → {name}", hits.len()));
+            }
+            continue;
+        }
+        let inst = s.instruments().iter().position(|i| i.track == track).ok_or("that track is gone")?;
         if p.replace && matches!(p.target, Target::Track(_)) {
             s.clear_hand_notes(key, clip)?;
+            out.shapes.retain(|x| x.inst != inst);
         }
-        let notes: Vec<(NoteKey, u8)> = if p.drums {
-            let map = s.drum_map_of(track);
-            midi_file::drum_hits(&p.notes).0.iter().map(|&(row, start, length, v)| (NoteKey { pitch: map.note(row), start, length }, v)).collect()
-        } else {
-            midi_file::Channel::keyed(&p.notes)
-        };
-        s.add_hand_notes(key, clip, &notes)?;
-        if !notes.is_empty() {
-            let name = s.engine.session().track(track).map(|t| t.name.clone()).unwrap_or_default();
-            said.push(format!("{} {} → {name}", notes.len(), if p.drums { "hits" } else { "notes" }));
+        // A track keeping shapes of its own keeps its grid and scale too: they would move them.
+        let own = settings::of(&out.tracks, track.0);
+        let e = own.effective(&global);
+        let free = !out.shapes.iter().any(|x| x.inst == inst);
+        let cx = midi_shapes::Context { bar, total, grid: e.grid, root: e.root, mode: &e.mode, free };
+        let shaped = midi_shapes::shape_channel(&p.notes, inst, &cx);
+        let mut own = own;
+        if free {
+            own.grid = Some(shaped.grid.label());
+            own.root = Some(shaped.scale.0);
+            own.mode = Some(shaped.scale.1.clone());
         }
+        // The track's detail: what it had for shapes it keeps, and the file's.
+        let mut detail: Vec<Detail> = if p.replace { Vec::new() } else { own.detail.as_ref().map(|d| d.0.to_vec()).unwrap_or_default() };
+        detail.extend(shaped.notes.iter().copied());
+        own.detail = (!detail.is_empty()).then(|| Details(std::sync::Arc::new(detail)));
+        settings::put(&mut out.tracks, track.0, own);
+        if shaped.notes.is_empty() {
+            continue;
+        }
+        let mut words = format!("{} notes in {} shapes", shaped.notes.len(), shaped.shapes.len());
+        if shaped.voices > 1 {
+            words += &format!(" ({} voices)", shaped.voices);
+        }
+        if shaped.lost + shaped.doubled > 0 {
+            words += &format!(", {} not played", shaped.lost + shaped.doubled);
+        }
+        out.said.push(format!("{words} → {name}"));
+        out.shapes.extend(shaped.shapes);
+        out.shaped.push((clip, shaped.notes));
     }
-    Ok(said)
+    Ok(out)
+}
+
+/// Renders an import's shapes into `s` (in gesture `key`) without the app: what
+/// `Tangents::commit` does, for the preview and the headless report.
+pub fn render_into(s: &mut Studio, key: &str, im: &Imported, grid: Grid) -> Res<()> {
+    let notes = super::canvas::render_for(s, &im.shapes, grid, &im.tracks);
+    s.replace_rendered(key, &notes)?;
+    super::canvas::set_detail_velocities(s, &im.tracks)
 }
 
 /// The whole file into an untouched project (see the module text).
@@ -242,8 +327,11 @@ pub fn auto_plan(s: &Studio, f: &MidiFile) -> Plan {
         };
         parts.push(Part { target, replace: true, name, drums: c.is_drums(), notes });
     }
+    let melodic = f.channels.iter().filter(|c| !c.is_drums()).flat_map(|c| c.notes.iter());
+    let key = (f.channels.iter().any(|c| !c.is_drums())).then(|| midi_shapes::key_of(melodic)).map(|(r, m)| (r, m.to_string()));
     Plan {
         meter: f.meter.filter(|&(n, d)| midi_file::meter_ok(n, d)),
+        key,
         bpm: f.bpm.map(clamp_bpm),
         bars: Some(f.bars(tpb).min(midi_file::MAX_BARS)),
         parts,
@@ -314,8 +402,7 @@ impl Tangents {
 
     fn auto_import(&mut self, name: &str, f: &MidiFile) {
         let plan = auto_plan(&self.studio, f);
-        let kit = self.kit();
-        match self.studio.action("midi-import", |s, k| apply(s, k, &plan, kit)) {
+        match self.run_import(&plan) {
             Ok(said) => {
                 self.after_import();
                 let tempo = f.bpm.map_or_else(String::new, |b| format!(" at {} bpm", super::fmt_bpm(clamp_bpm(b))));
@@ -324,6 +411,23 @@ impl Tangents {
             }
             Err(e) => self.import_failed(e),
         }
+    }
+
+    /// `plan` as one undo step: the engine's changes, then the shapes onto the canvas under a
+    /// fresh mark (with the tracks' settings and details they need), rendered.
+    fn run_import(&mut self, plan: &Plan) -> Res<Vec<String>> {
+        let kit = self.kit();
+        let key = self.studio.gesture("midi-import");
+        let r = (|| -> Res<Vec<String>> {
+            let now = CanvasNow { shapes: &self.canvas.shapes, tracks: &self.projects.meta.tracks, grid: self.view.grid };
+            let im = apply(&mut self.studio, &key, plan, kit, &now)?;
+            self.projects.set_tracks(im.tracks.clone());
+            let mark = self.new_mark();
+            self.commit(&key, mark, im.shapes.clone())?;
+            Ok(im.said)
+        })();
+        self.studio.end_gesture();
+        r
     }
 
     /// The studio changed under the player and the views.
@@ -380,7 +484,7 @@ impl Tangents {
                 notes: midi_file::place(&c.notes, file_bars * tpb, len, fit, tpb),
             })
             .collect();
-        Plan { meter: None, bpm: d.take_tempo.then_some(d.file.bpm).flatten().map(clamp_bpm), bars, parts }
+        Plan { meter: None, key: None, bpm: d.take_tempo.then_some(d.file.bpm).flatten().map(clamp_bpm), bars, parts }
     }
 
     pub(super) fn midi_drop_msg(&mut self, m: MidiDropMsg) {
@@ -440,7 +544,8 @@ impl Tangents {
         let plan = self.dialog_plan(d);
         let mut s = Studio::from_engine(Engine::new(self.studio.engine.session().clone()))?;
         let key = s.gesture("midi-preview");
-        let r = apply(&mut s, &key, &plan, self.kit());
+        let now = CanvasNow { shapes: &self.canvas.shapes, tracks: &self.projects.meta.tracks, grid: self.view.grid };
+        let r = apply(&mut s, &key, &plan, self.kit(), &now).and_then(|im| render_into(&mut s, &key, &im, self.view.grid));
         s.end_gesture();
         r?;
         s.monitor_all();
@@ -490,8 +595,7 @@ impl Tangents {
             return self.report(Err("every channel is skipped: nothing to import".into()));
         }
         let name = d.name.clone();
-        let kit = self.kit();
-        match self.studio.action("midi-import", |s, k| apply(s, k, &plan, kit)) {
+        match self.run_import(&plan) {
             Ok(said) => {
                 self.midi_drop.dialog = None;
                 self.after_import();

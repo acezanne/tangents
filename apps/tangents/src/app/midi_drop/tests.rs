@@ -19,12 +19,27 @@ fn drop_file(a: &mut Tangents, name: &str, bytes: &[u8]) -> crate::tempdir::Temp
     dir
 }
 
-/// The hand notes of instrument track `t`, as (start, pitch, length, velocity).
+/// What instrument track `t`'s shapes play (its rendered notes), as (start, pitch, length,
+/// velocity).
 fn notes_of(a: &Tangents, t: TrackId) -> Vec<(i64, u8, i64, u8)> {
+    let clip = a.studio.instruments().into_iter().find(|i| i.track == t).unwrap().clip;
+    let mut v: Vec<_> = a.studio.rendered_notes_of(clip).into_iter().map(|(k, vel)| (k.start, k.pitch, k.length, vel)).collect();
+    v.sort_unstable();
+    v
+}
+
+/// Instrument track `t`'s piano-roll notes.
+fn hand_of(a: &Tangents, t: TrackId) -> Vec<(i64, u8, i64, u8)> {
     let clip = a.studio.instruments().into_iter().find(|i| i.track == t).unwrap().clip;
     let mut v: Vec<_> = a.studio.hand_notes_of(clip).into_iter().map(|(k, vel)| (k.start, k.pitch, k.length, vel)).collect();
     v.sort_unstable();
     v
+}
+
+/// Instrument track `t`'s canvas shapes.
+fn shapes_of(a: &Tangents, t: TrackId) -> usize {
+    let i = a.studio.instruments().iter().position(|x| x.track == t).unwrap();
+    a.canvas.shapes.iter().filter(|s| s.inst == i).count()
 }
 
 /// What the file says a channel plays, as (start, pitch, length, velocity).
@@ -72,8 +87,19 @@ fn an_untouched_project_takes_a_reasonable_file_whole_in_one_undo_step() {
     assert_eq!((a.studio.bars(), a.studio.bpm(), a.studio.meter()), (2, 90.0, (4, 4)), "{:?}", a.status);
     // The synth took the first channel and its name; the next has a new track.
     assert_eq!(a.studio.engine.session().track(synth).unwrap().name, "bass");
+    // Both are shapes on the canvas now, playing the file note for note, velocities kept; no
+    // piano-roll notes besides (nothing plays twice).
+    let skank = named(&a, "skank organ");
     assert_eq!(notes_of(&a, synth), file_notes(&f, 0), "the bass, note for note");
-    assert_eq!(notes_of(&a, named(&a, "skank organ")), file_notes(&f, 1), "every note of the chords, velocities kept");
+    assert_eq!(notes_of(&a, skank), file_notes(&f, 1), "every note of the chords, velocities kept");
+    assert!(shapes_of(&a, synth) > 0 && shapes_of(&a, skank) >= 3, "{} {}", shapes_of(&a, synth), shapes_of(&a, skank));
+    assert!(hand_of(&a, synth).is_empty() && hand_of(&a, skank).is_empty());
+    assert_eq!(a.projects.meta.shapes, a.canvas.shapes, "saved with the project");
+    let pinned = a.settings_of(skank);
+    assert!(pinned.grid.is_some() && pinned.mode.is_some() && pinned.detail.is_some(), "{pinned:?}");
+    // The canvas shows them as it shows any shape's notes.
+    let skank_inst = a.studio.instruments().iter().position(|i| i.track == skank).unwrap();
+    assert_eq!(a.canvas.rendered.iter().filter(|r| r.inst == skank_inst).count(), file_notes(&f, 1).len());
     // Channel 10 replaced the kicks, each on its row.
     let row = |n: &str| ROWS.iter().position(|r| *r == n).unwrap();
     let mut hits: Vec<(usize, i64, u8)> = a.studio.drum_hits_full(a.studio.base_drums).into_iter().map(|h| (h.0, h.1, h.3)).collect();
@@ -88,6 +114,76 @@ fn an_untouched_project_takes_a_reasonable_file_whole_in_one_undo_step() {
     assert_eq!((a.studio.bars(), a.studio.bpm(), a.studio.instruments().len()), (1, 120.0, 1));
     assert_eq!(a.studio.engine.session().track(synth).unwrap().name, "synth");
     assert_eq!(a.studio.drum_hits_full(a.studio.base_drums).len(), 4, "the kicks are back");
+    assert!(a.canvas.shapes.is_empty(), "the shapes are gone");
+    assert_eq!(a.settings_of(synth), crate::model::settings::TrackSettings::default(), "the synth's settings are its own again");
+    // Redo brings everything back, playing as before.
+    a.studio.redo().unwrap();
+    a.sync();
+    assert_eq!(notes_of(&a, synth), file_notes(&f, 0));
+    assert!(shapes_of(&a, synth) > 0);
+}
+
+#[test]
+fn the_files_timing_and_velocities_survive_later_canvas_edits() {
+    let mut a = app();
+    // Humanised: the second note 9 ticks late and short, the third early.
+    let bytes = file(1, 960, &[track(Some("bass"), &[], &[(0, 0, 200, 36, 120), (0, 489, 150, 39, 70), (0, 950, 400, 43, 99)], None)]);
+    let f = midi_file::read(&bytes).unwrap();
+    let _dir = drop_file(&mut a, "bass.mid", &bytes);
+    let synth = a.studio.instruments()[0].track;
+    let mut want = file_notes(&f, 0);
+    want.sort_unstable();
+    assert_eq!(notes_of(&a, synth), want);
+    // The project's grid changes (the track keeps its own), and a shape is drawn on another
+    // track: both render the canvas again.
+    a.set_grid(crate::model::grid::Grid { den: 8, triplet: false });
+    a.sync();
+    let key = a.studio.gesture("draw");
+    let i = a.studio.add_instrument(&key).unwrap();
+    let mut all = a.canvas.shapes.clone();
+    all.push(crate::model::shapes::Shape {
+        inst: i,
+        anchors: vec![
+            crate::model::shapes::Anchor::corner(crate::model::shapes::Pt::new(0.0, 3.0)),
+            crate::model::shapes::Anchor::corner(crate::model::shapes::Pt::new(2.0, 3.0)),
+        ],
+    });
+    let mark = a.new_mark();
+    a.commit(&key, mark, all).unwrap();
+    a.studio.end_gesture();
+    a.sync();
+    assert_eq!(notes_of(&a, synth), want, "as the file has them still");
+    // A shape moved on the grid plays what it renders: its notes leave the file's timing.
+    let key = a.studio.gesture("move");
+    let mut all = a.canvas.shapes.clone();
+    for s in all.iter_mut().filter(|s| s.inst == 0) {
+        *s = s.shifted(1.0, 0.0);
+    }
+    let mark = a.new_mark();
+    a.commit(&key, mark, all).unwrap();
+    a.studio.end_gesture();
+    a.sync();
+    assert!(notes_of(&a, synth).iter().all(|n| n.0 % 240 == 0), "on the grid now: {:?}", notes_of(&a, synth));
+    assert_eq!(notes_of(&a, synth).len(), 3);
+}
+
+#[test]
+fn the_imported_shapes_are_matrix_sources_like_any() {
+    let mut a = app();
+    let _dir = drop_file(&mut a, "riddim.mid", &riddim());
+    let n = a.canvas.shapes.len();
+    assert!(n > 0);
+    let mut m = a.projects.meta.matrix.clone();
+    m.rows.push(crate::model::matrix::Row::new(1, crate::model::matrix::Source::Shape { index: n - 1 }, Vec::new()));
+    a.projects.set_matrix(m);
+    // Taking the first shape away moves the row's source with the shape it named.
+    let key = a.studio.gesture("delete");
+    let all = a.canvas.shapes[1..].to_vec();
+    let mark = a.new_mark();
+    a.commit(&key, mark, all).unwrap();
+    a.studio.end_gesture();
+    let row = a.projects.meta.matrix.rows.last().unwrap();
+    assert_eq!(row.source, crate::model::matrix::Source::Shape { index: n - 2 });
 }
 
 #[test]
@@ -148,8 +244,10 @@ fn a_short_file_repeats_and_replace_or_add_say_what_happens_to_the_notes_there()
     assert!(a.midi_drop.dialog.is_none(), "{:?}", a.status);
     assert_eq!(a.studio.engine.undo_history().len(), undo_depth + 1, "one undo step");
     assert_eq!(a.studio.bars(), 5, "the arrangement keeps its length");
-    // The two-bar bass three times over (the last time its first bar only), after the note there.
-    let mut want = vec![(0, 60, 480, VELOCITY)];
+    // The two-bar bass three times over (the last time its first bar only), as shapes beside
+    // the note there.
+    assert_eq!(hand_of(&a, synth), [(0, 60, 480, VELOCITY)], "the note stays");
+    let mut want = vec![];
     for rep in 0..3 {
         for n in file_notes(&f, 0) {
             if rep * 2 * BAR + n.0 < 5 * BAR {
@@ -171,8 +269,8 @@ fn a_short_file_repeats_and_replace_or_add_say_what_happens_to_the_notes_there()
     let _ = a.update(Message::MidiFile(MidiDropMsg::Target(0, Target::Track(synth))));
     let _ = a.update(Message::MidiFile(MidiDropMsg::Replace(0, true)));
     let _ = a.update(Message::MidiFile(MidiDropMsg::Import));
-    assert!(!notes_of(&a, synth).contains(&(0, 60, 480, VELOCITY)));
-    assert_eq!(notes_of(&a, synth).len(), want.len() - 1);
+    assert!(hand_of(&a, synth).is_empty(), "replace takes the note away");
+    assert_eq!(notes_of(&a, synth), want);
     // The new tracks are named after the channels.
     assert_eq!(a.studio.engine.session().track(named(&a, "skank organ")).map(|t| t.name.as_str()), Some("skank organ"));
 }

@@ -83,6 +83,7 @@ impl Projects {
             let generated = super::pattern::generate_for(&studio, &meta.shapes, meta.grid(), &meta.tracks);
             studio.action("repair", |s, k| {
                 s.replace_rendered(k, &want)?;
+                super::canvas::set_detail_velocities(s, &meta.tracks)?;
                 for (_, clip, gens, _) in &generated {
                     s.replace_generated(k, *clip, gens)?;
                 }
