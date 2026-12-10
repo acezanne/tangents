@@ -316,7 +316,8 @@ fn panel(app: &mut Tangents, scene: Scene) {
             let _ = app.dispatch(Message::Mix(MixMsg::Tab(Channel::Drums)));
             app.view.pad = 1;
             let r = app.studio.action("pads", |s, k| {
-                for (id, v) in [("sd_tune", 3.0), ("sd_decay", 62.0), ("sd_pan", -20.0), ("hh_level", -9.0), ("oh_level", -12.0), ("cp_level", -4.0)] {
+                for (id, v) in [("sd_tune", 3.0), ("sd_decay", 62.0), ("sd_pan", -20.0), ("hh_level", -9.0), ("oh_level", -12.0), ("cp_level", -4.0)]
+                {
                     s.set_drum_param(k, id, v)?;
                 }
                 Ok(())
@@ -363,7 +364,13 @@ fn mixed(app: &mut Tangents, scene: Scene) {
     use crate::app::mixer::MixMsg;
     use crate::model::mix::Channel;
     let r = app.studio.action("mix", |s, k| {
-        for (ch, db, pan) in [(Channel::Inst(0), -2.0, -0.3), (Channel::Inst(1), -6.5, 0.4), (Channel::Inst(2), -4.0, 0.0), (Channel::Drums, -1.5, 0.0), (Channel::Main, -3.0, 0.0)] {
+        for (ch, db, pan) in [
+            (Channel::Inst(0), -2.0, -0.3),
+            (Channel::Inst(1), -6.5, 0.4),
+            (Channel::Inst(2), -4.0, 0.0),
+            (Channel::Drums, -1.5, 0.0),
+            (Channel::Main, -3.0, 0.0),
+        ] {
             s.set_volume(k, ch, db)?;
             if ch != Channel::Main {
                 s.set_pan(k, ch, pan)?;

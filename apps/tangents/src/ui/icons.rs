@@ -51,6 +51,10 @@ pub enum Icon {
     Duplicate,
     /// The spectrum behind the window: a peaked trace over a baseline.
     Spectrum,
+    /// The waveform behind the window: a wave over a baseline.
+    Scope,
+    /// The drifting points behind the window: a trace giving off points.
+    Drift,
     /// Hide unused rows: two rows kept, the empty one between them dotted away.
     Rows,
     /// Back to the global setting (or the default): a small cross.
@@ -358,6 +362,25 @@ fn shape(icon: Icon) -> (Path, bool) {
         Icon::Spectrum => {
             poly(b, &[(3.5, 16.0), (8.0, 9.0), (11.5, 13.5), (15.0, 7.0), (20.5, 16.0)]);
             poly(b, &[(3.5, 19.5), (20.5, 19.5)]);
+        }
+        Icon::Scope => {
+            // A cycle and a half of a sine, clear of the baseline.
+            let pts: Vec<(f32, f32)> = (0..=32)
+                .map(|i| {
+                    let t = i as f32 / 32.0;
+                    (3.5 + 17.0 * t, 10.5 - 4.5 * (std::f32::consts::TAU * 1.5 * t).sin())
+                })
+                .collect();
+            poly(b, &pts);
+            poly(b, &[(3.5, 19.5), (20.5, 19.5)]);
+        }
+        Icon::Drift => {
+            // A low trace, points rising from its peaks.
+            poly(b, &[(3.5, 19.5), (8.0, 16.0), (12.0, 18.0), (16.0, 15.0), (20.5, 19.5)]);
+            for (x, y) in [(8.0, 10.0), (16.0, 6.0)] {
+                b.move_to(p(x + 0.5, y));
+                b.circle(p(x, y), 0.5);
+            }
         }
         Icon::Matrix => {
             for y in [6.0, 12.0, 18.0] {

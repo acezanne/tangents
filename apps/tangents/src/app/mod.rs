@@ -819,7 +819,8 @@ impl Tangents {
             held.hear(port, bytes);
             controls_tap(port, bytes);
         })));
-        let spectrum = spectrum::Spectrum::new(player.scope(), projects.store.as_ref().map_or(crate::model::project::Visual::Spectrum, |s| s.prefs().visual()));
+        let spectrum =
+            spectrum::Spectrum::new(player.scope(), projects.store.as_ref().map_or(crate::model::project::Visual::Spectrum, |s| s.prefs().visual()));
         let hosted = studio.hosted_instruments();
         let kits_state = kits::KitsState::new(projects.store.as_ref().map(|s| s.data()));
         let projects_data = projects.store.as_ref().map(|s| s.data().to_path_buf());

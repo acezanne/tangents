@@ -4,8 +4,8 @@
 //! factor (`View::v_zoom`) for the canvas' line spacing, the piano roll's rows and the drum
 //! rows. Both are view settings: kept in the tangents file, never undo steps.
 //!
-//! In the bottom-left corner: a vertical slider (vertical zoom) over the spectrum switch, and
-//! beside the switch a horizontal slider (horizontal zoom) and "fit". The sliders run on a log
+//! In the bottom-left corner: a vertical slider (vertical zoom) over "fit", and beside "fit" a
+//! horizontal slider (horizontal zoom), then the button of the picture behind the window. The sliders run on a log
 //! scale, so each step looks alike. Horizontal zoom keeps the playhead where it is when it is in
 //! view, else the middle of the view; vertical zoom keeps the middle of the canvas or piano roll.
 //! The gestures (cmd/ctrl + scroll, cmd + / −) change the same values, so the sliders follow
@@ -16,14 +16,18 @@ use super::{Message, Tangents};
 use crate::model::canvas::row_h_for;
 use crate::model::drums::{HEADER_H, ROW_H};
 use crate::model::notes::{NoteKey, RULER_H, initial_range};
+use crate::model::project::Visual;
 use crate::model::project::Zoom;
 use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, MIN_PX_PER_BEAT, grid_room};
 use crate::state::Editor;
 use crate::ui::icons::Icon;
 use crate::ui::menu;
 use crate::ui::theme;
-use iced::widget::{button, column, container, row, slider, text, vertical_slider};
+use iced::widget::{button, column, container, row, slider, space, text, vertical_slider};
 use iced::{Alignment, Element, Length};
+
+/// The picture's button: this much further from the horizontal slider than the slider's gaps.
+const SWITCH_GAP: f32 = 6.0;
 
 /// The vertical factor's range.
 pub const V_MIN: f32 = 0.5;
@@ -229,8 +233,8 @@ impl Tangents {
         self.view.scroll_y = self.view.roll().centred_on(lo, hi, h);
     }
 
-    /// The bottom-left corner: the vertical zoom over the spectrum switch, the horizontal zoom
-    /// and "fit" beside it.
+    /// The bottom-left corner: the vertical zoom over "fit", the horizontal zoom beside it, then
+    /// the picture's button.
     pub(super) fn zoom_corner(&self) -> Element<'_, Message> {
         let tip = |e: Element<'static, Message>, t: &'static str| -> Element<'static, Message> {
             iced::widget::tooltip(
@@ -251,10 +255,28 @@ impl Tangents {
             .width(H_SLIDER_W)
             .style(theme::zoom_slider);
         let fit = button(text("fit").size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(Message::ZoomFit);
-        let switch = menu::icon_button(Icon::Spectrum, 15.0, Some(Message::ToggleSpectrum), self.spectrum.on);
+        // "fit" in the corner, under the vertical slider; the picture's button after the
+        // horizontal one.
+        let style = self.spectrum.style;
+        let glyph = match style {
+            Visual::Spectrum | Visual::Off => Icon::Spectrum,
+            Visual::Scope => Icon::Scope,
+            Visual::Drift => Icon::Drift,
+        };
+        let switch = menu::icon_button(glyph, 15.0, Some(Message::NextVisual), style != Visual::Off);
+        let switch_tip = match style {
+            Visual::Off => format!("background off · click: {}", style.next().name()),
+            _ => format!("background: {} · click: {}", style.name(), style.next().name()),
+        };
+        let switch = iced::widget::tooltip(
+            switch,
+            container(text(switch_tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(4);
         let up = container(tip(v.into(), "zoom up and down")).center_x(theme::RAIL_BUTTON);
-        let across =
-            row![switch, tip(h.into(), "zoom across  ⌘ + / −"), tip(fit.into(), "fit the arrangement")].spacing(10).align_y(Alignment::Center);
+        let corner = container(tip(fit.into(), "fit the arrangement")).center_x(theme::RAIL_BUTTON);
+        let across = row![corner, tip(h.into(), "zoom across  ⌘ + / −"), space().width(SWITCH_GAP), switch].spacing(10).align_y(Alignment::Center);
         column![up, across].spacing(10).align_x(Alignment::Start).width(Length::Shrink).into()
     }
 }

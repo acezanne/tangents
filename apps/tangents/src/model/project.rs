@@ -788,7 +788,12 @@ mod tests {
         assert!(store.prefs().spectrum, "older builds see it on");
         // The button steps through the three and off.
         let mut v = super::Visual::Spectrum;
-        let seen: Vec<_> = (0..4).map(|_| { v = v.next(); v }).collect();
+        let seen: Vec<_> = (0..4)
+            .map(|_| {
+                v = v.next();
+                v
+            })
+            .collect();
         assert_eq!(seen, [super::Visual::Scope, super::Visual::Drift, super::Visual::Off, super::Visual::Spectrum]);
         let _ = std::fs::remove_dir_all(store.root());
     }

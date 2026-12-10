@@ -79,7 +79,9 @@ const MODE_MIN_W: f32 = 56.0;
 const CARET_W: f32 = 9.0 + 6.0;
 /// The least window width (`app::run`'s `min_size`).
 pub const MIN_WINDOW_W: f32 = 960.0;
-const NAME_MIN_W: f32 = 40.0;
+/// The project name's least room (a few letters; at the least width, recording, the folder on
+/// the rail's centre line leaves no more).
+const NAME_MIN_W: f32 = 30.0;
 /// Between the side groups and the centre cluster, at the least.
 const MIN_GAP: f32 = 16.0;
 /// The centre cluster: the play button, and the gaps and buttons beside it.
