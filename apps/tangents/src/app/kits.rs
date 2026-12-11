@@ -758,14 +758,14 @@ fn edit_editor(ed: &mut KitEditor, m: KitMsg) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app::Message;
     use crate::kits::tests::{sample_kit, tone_wav};
     use crate::tempdir::TempDir;
 
     /// An app with a kits folder in a temp dir holding the sample kit.
-    fn app_with_kit() -> (crate::app::Tangents, TempDir, Kit) {
+    pub(crate) fn app_with_kit() -> (crate::app::Tangents, TempDir, Kit) {
         let dir = TempDir::new("tangents-app-kits");
         let store = Store::new(&dir);
         let kit = sample_kit(&store);
@@ -776,7 +776,7 @@ mod tests {
     }
 
     /// The left channel of the arrangement's first half second, bounced.
-    fn render_drums(a: &mut crate::app::Tangents) -> Vec<f32> {
+    pub(crate) fn render_drums(a: &mut crate::app::Tangents) -> Vec<f32> {
         let (s, _) = a.studio.loop_range();
         let range = soundcraft_time::Range::new(s, s + 24_000);
         let mut r = soundcraft_mix::RangeRender::new(a.studio.engine.session(), None, range, 1024);

@@ -1107,10 +1107,15 @@ impl Studio {
 
     /// Puts a hit in a cell (`on`) or takes the one there away.
     pub fn set_drum_hit(&mut self, key: &str, row: usize, start: i64, step: i64, on: bool) -> Res<bool> {
+        self.set_drum_hit_in(key, row, start, step, on, 0)
+    }
+
+    /// [`Studio::set_drum_hit`], a new hit playing variation `var`.
+    pub fn set_drum_hit_in(&mut self, key: &str, row: usize, start: i64, step: i64, on: bool, var: u8) -> Res<bool> {
         match (on, self.drum_hit_in(row, start, step)) {
             (true, None) => {
                 let n = NoteKey { pitch: self.drum_map().note(row), start, length: step.max(1) };
-                self.add_in(key, self.drum_clip, &n, VELOCITY, 0).map(|()| true)
+                self.add_in_var(key, self.drum_clip, &n, VELOCITY, 0, var).map(|()| true)
             }
             (false, Some(k)) => self.delete_in(key, self.drum_clip, &[k], Layer::Hand).map(|()| true),
             _ => Ok(false),

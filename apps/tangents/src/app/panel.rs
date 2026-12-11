@@ -901,8 +901,37 @@ impl Tangents {
                     .center_x(Length::FillPortion(1)),
             );
         }
-        let chosen = card(format!("{pad} · {}", full.to_lowercase()), sel);
+        // Its variations, when it has more than one: a switch on top (see `drum_variations`).
+        let body: Element<'_, Message> = match self.variation_switch(self.view.pad) {
+            Some(switch) => column![switch, sel].spacing(10).into(),
+            None => sel.into(),
+        };
+        let chosen = card(format!("{pad} · {}", full.to_lowercase()), body);
         column![pads, rule(), chosen].spacing(theme::CARD_GAP).into()
+    }
+
+    /// The chosen drum sound's variations, one of a few: none with fewer than two. Long rows
+    /// come in groups of eight that wrap to the inspector's width.
+    pub(super) fn variation_switch(&self, row: usize) -> Option<Element<'_, Message>> {
+        let t = self.studio.drums;
+        let labels = self.variation_labels(t, row);
+        if labels.len() < 2 {
+            return None;
+        }
+        let active = usize::from(self.active_variation(t, row));
+        let mut r = Row::new().spacing(6);
+        for (g, chunk) in labels.chunks(8).enumerate() {
+            let opts = chunk
+                .iter()
+                .enumerate()
+                .map(|(j, l)| {
+                    let v = g * 8 + j;
+                    (l.clone(), v == active, Some(super::drum_variations::choose(row, u8::try_from(v).unwrap_or(0))))
+                })
+                .collect();
+            r = r.push(controls::group(opts));
+        }
+        Some(r.wrap().vertical_spacing(6).into())
     }
 
     /// Every number parameter of a built-in plugin as faders, wrapping.

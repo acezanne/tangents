@@ -54,6 +54,18 @@ pub fn restored(snapshot: &Tracks, current: &Tracks) -> Tracks {
     out
 }
 
+/// A drum sound's variations: the one it plays (none: the one most of its hits play, as before
+/// there was a choice), and each variation's tune, decay, pan and level as last left (by
+/// variation number; one never chosen plays the defaults). The variation playing has its values
+/// in the session (the sampler's pad parameters): these are the others'.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PadVariations {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<u8>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<u8, [f32; 4]>,
+}
+
 /// What one track overrides (none: everything follows the project).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TrackSettings {
@@ -117,6 +129,11 @@ pub struct TrackSettings {
     /// missing, so the project still names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kit: Option<crate::kits::KitRef>,
+    /// A drum track's sounds with variations (a custom kit's): by sound ("bd"), the variation
+    /// its panel plays and each variation's own values (see `app::drum_variations`). An undo
+    /// step with the hits it moves.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variations: BTreeMap<String, PadVariations>,
     /// An instrument's notes its shapes render that sound otherwise: an imported MIDI file's
     /// exact timing and velocities (see `crate::midi_shapes`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

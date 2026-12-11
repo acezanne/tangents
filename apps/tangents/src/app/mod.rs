@@ -24,6 +24,7 @@ pub mod controllers;
 mod device;
 mod device_view;
 pub mod devices;
+mod drum_variations;
 mod drums;
 mod dub;
 mod duck;
@@ -618,6 +619,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 return app.look_bring(&id);
             }
         }
+        // A custom kit whose kick has three variations, its panel showing them.
+        "variations" => return app.look_variations(),
         "fixtures" => {
             let r = gallery::fixtures::make(app);
             app.report(r);

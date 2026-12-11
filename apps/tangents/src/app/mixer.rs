@@ -49,6 +49,8 @@ pub enum MixMsg {
     Param(Target, &'static str, KnobInput),
     /// A drum pad's mute (its row's).
     PadMute(usize),
+    /// A drum sound's variation chosen in its panel (sound row, variation).
+    Variation(usize, u8),
     AddFx(String),
     RemoveFx(usize),
     Bypass(usize),
@@ -259,6 +261,7 @@ impl Tangents {
             MixMsg::RemoveTrack(ch) => self.remove_track(ch),
             MixMsg::DuplicateTrack(ch) => self.duplicate_channel(ch),
             MixMsg::Param(target, id, input) => self.param_input(target, id, input),
+            MixMsg::Variation(row, v) => self.choose_variation(row, v),
             MixMsg::PadMute(row) => {
                 self.studio.toggle_row_mute(row);
                 self.projects.note_row_mutes(&self.studio);

@@ -144,6 +144,12 @@ impl Tangents {
         self.paint = Some(Paint { row, step, on, key });
         self.drum_cell(step);
         if on {
+            // The variation its sound plays (see `drum_variations`).
+            let var = self.active_variation(self.studio.drums, row);
+            if var > 0 {
+                let ch = self.studio.audition_channel(self.studio.drums);
+                self.audition.control(ch, soundcraft_dsp::plugins::drum_sampler::VARIATION_CC, var);
+            }
             self.audition(Part::Drums, note);
         }
     }
@@ -317,7 +323,8 @@ impl Tangents {
         if s < 0 || steps.at(s) >= self.studio.total_ticks() {
             return;
         }
-        let r = self.studio.set_drum_hit(&key, row, steps.at(s), steps.len(s), on).map(drop);
+        let var = self.active_variation(self.studio.drums, row);
+        let r = self.studio.set_drum_hit_in(&key, row, steps.at(s), steps.len(s), on, var).map(drop);
         self.report(r);
     }
 }
