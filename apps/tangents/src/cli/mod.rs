@@ -17,7 +17,7 @@ pub mod measure;
 
 use crate::app::agent::{self, Command, Reply, TrackKind2};
 use crate::model::project::{Listed, ProjectFile, Store};
-use args::{Cli, Command as Cmd, Global, PatternCmd, PatternKind, ProjectCmd, TrackCmd, TrackKindArg};
+use args::{Cli, Command as Cmd, Global, PatternCmd, PatternKind, ProjectCmd, SessionArg, SessionCmd, TrackCmd, TrackKindArg};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::Write;
@@ -40,6 +40,7 @@ const WORDS: &[&str] = &[
     "bounce",
     "render",
     "screenshot",
+    "session",
     "guide",
     "commands",
     "help",
@@ -288,6 +289,7 @@ fn dispatch(cli: &Cli, out: &mut dyn Write) -> Result<(), Fail> {
             };
         }
         Cmd::Project(p) => return project_cmd(p, g, out),
+        Cmd::Session(c) => return session_cmd(c, g, out),
         Cmd::Screenshot(s) => return screenshot(g, &s.project, &s.out, s.size.as_deref()),
         Cmd::State(p) => on(&p.project, Command::State),
         Cmd::History(p) => on(&p.project, Command::History),
@@ -428,6 +430,117 @@ fn project_cmd(p: &ProjectCmd, g: &Global, out: &mut dyn Write) -> Result<(), Fa
                     let _ = writeln!(out, "  {k}: {}", v[k].as_str().map_or_else(|| v[k].to_string(), str::to_string));
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// A session of project `p` by id, name (any case) or number.
+fn find_session(store: &Store, p: &ProjectFile, what: &str) -> Result<crate::model::sessions::SessionMeta, Fail> {
+    let all = crate::model::sessions::list(&store.dir(&p.id), None);
+    let w = what.trim();
+    let hit = all.iter().find(|m| m.id == w).or_else(|| all.iter().find(|m| m.name.eq_ignore_ascii_case(w))).or_else(|| {
+        let n: u32 = w.trim_start_matches("session").trim().parse().ok()?;
+        all.iter().find(|m| m.number == n)
+    });
+    hit.cloned().ok_or_else(|| Fail::Failed(format!("no session `{what}` in {} (see `tangents session list`)", p.name)))
+}
+
+/// A progress printer for `--progress` (lines on stdout as they come), or a silent one.
+fn progress_to<'a>(on: bool, out: &'a mut dyn Write) -> impl FnMut(f32, &str) -> bool + 'a {
+    let mut last = -1.0f32;
+    move |f: f32, what: &str| {
+        if on && (f - last >= 0.01 || f >= 1.0) {
+            last = f;
+            let _ = writeln!(out, "progress {f:.3} {what}");
+            let _ = out.flush();
+        }
+        true
+    }
+}
+
+fn session_json(store: &Store, p: &ProjectFile, m: &crate::model::sessions::SessionMeta) -> Value {
+    let dir = crate::app::arrangement::session_dir(store, &p.id, &m.id);
+    let arr = crate::model::unroll::ArrangeMeta::read(&dir).ok();
+    json!({
+        "id": m.id, "number": m.number, "name": m.name, "seconds": m.seconds, "bars": m.bars, "passes": m.passes,
+        "edited": m.edited, "arrangement": arr.is_some(),
+        "comparison": arr.as_ref().and_then(crate::model::unroll::ArrangeMeta::comparison_text),
+    })
+}
+
+fn session_cmd(c: &SessionCmd, g: &Global, out: &mut dyn Write) -> Result<(), Fail> {
+    let store = open_store(g)?;
+    let (on, file) = match c {
+        SessionCmd::List(a) => {
+            let p = find_project(&store, &a.project)?;
+            let rows: Vec<Value> = crate::model::sessions::list(&store.dir(&p.id), None).iter().map(|m| session_json(&store, &p, m)).collect();
+            if g.json {
+                print_json(out, &json!({"sessions": rows}), g.compact);
+            } else if rows.is_empty() {
+                let _ = writeln!(out, "no sessions in {}", p.name);
+            }
+            for r in rows.iter().filter(|_| !g.json) {
+                let arr = if r["arrangement"] == true { "  · unrolled" } else { "" };
+                let _ = writeln!(out, "{}  {}  {:.1} s  {:.1} bars{arr}", r["id"].as_str().unwrap_or_default(), r["name"].as_str().unwrap_or_default(), r["seconds"].as_f64().unwrap_or(0.0), r["bars"].as_f64().unwrap_or(0.0));
+            }
+            return Ok(());
+        }
+        SessionCmd::Unroll(a) | SessionCmd::Compare(a) => (a, None),
+        SessionCmd::Export(e) => (&e.on, Some(&e.out)),
+    };
+    let SessionArg { project, session, progress } = on;
+    let p = find_project(&store, project)?;
+    let m = find_session(&store, &p, session)?;
+    let dir = crate::app::arrangement::session_dir(&store, &p.id, &m.id);
+    let v = match (c, file) {
+        (SessionCmd::Unroll(_), _) => {
+            let am = crate::app::arrangement::make(&store, &p.id, &m.id, &mut progress_to(*progress, out))?;
+            serde_json::to_value(&am).map_err(|e| e.to_string())?
+        }
+        (_, Some(to)) => {
+            if !crate::app::arrangement::exists(&dir) {
+                return Err(Fail::Failed(format!("{} has no arrangement yet: `tangents session unroll` it first", m.name)));
+            }
+            let files = crate::app::arrangement::export(&dir, to, &mut progress_to(*progress, out))?;
+            json!({"out": to.display().to_string(), "files": files})
+        }
+        _ => {
+            if !crate::app::arrangement::exists(&dir) {
+                return Err(Fail::Failed(format!("{} has no arrangement yet: `tangents session unroll` it first", m.name)));
+            }
+            let c = crate::app::arrangement::compare(&dir.join(crate::model::sessions::MASTER), &dir.join(crate::model::unroll::BOUNCE_FILE))?;
+            let am = crate::model::unroll::ArrangeMeta { comparison: Some(c), ..crate::model::unroll::ArrangeMeta::default() };
+            json!({"comparison": am.comparison, "text": am.comparison_text()})
+        }
+    };
+    if g.json {
+        print_json(out, &v, g.compact);
+        return Ok(());
+    }
+    match c {
+        SessionCmd::Unroll(_) => {
+            let am: crate::model::unroll::ArrangeMeta = serde_json::from_value(v).map_err(|e| e.to_string())?;
+            let _ = writeln!(out, "unrolled {} into {}", m.name, dir.join(crate::model::unroll::SESSION_FILE).display());
+            for t in &am.tracks {
+                let _ = writeln!(out, "  {}: {} clips{}", t.name, t.clips, if t.lanes.is_empty() { String::new() } else { format!(", lanes: {}", t.lanes.join(", ")) });
+            }
+            let _ = writeln!(out, "{}", am.comparison_text().unwrap_or_default());
+            for n in &am.not_carried {
+                let _ = writeln!(out, "not carried over: {n}");
+            }
+            for n in &am.caveats {
+                let _ = writeln!(out, "note: {n}");
+            }
+        }
+        SessionCmd::Export(_) => {
+            let _ = writeln!(out, "exported {}", v["out"].as_str().unwrap_or_default());
+            for f in v["files"].as_array().into_iter().flatten() {
+                let _ = writeln!(out, "  {}", f.as_str().unwrap_or_default());
+            }
+        }
+        _ => {
+            let _ = writeln!(out, "{}", v["text"].as_str().unwrap_or_default());
         }
     }
     Ok(())

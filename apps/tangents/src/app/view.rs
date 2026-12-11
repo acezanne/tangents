@@ -73,9 +73,10 @@ impl Tangents {
             .on_left(Message::MarginPress, Message::MarginRelease);
         // The rail and pane float over space: an outer margin, even gaps between them. A
         // session's page takes their place.
-        let main: Element<'_, Message> = match &self.sess.page {
-            Some(p) => self.session_page(p),
-            None => {
+        let main: Element<'_, Message> = match (&self.sess.arr, &self.sess.page) {
+            (Some(v), _) => self.arrange_view(v),
+            (None, Some(p)) => self.session_page(p),
+            (None, None) => {
                 let main = row![self.rail(), editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
                 container(main).padding(Padding { top: 0.0, ..Padding::new(theme::OUTER) }).into()
             }

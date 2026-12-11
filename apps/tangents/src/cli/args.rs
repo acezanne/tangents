@@ -81,6 +81,9 @@ pub enum Command {
     Render(RenderArgs),
     /// A picture of the project as the app shows it (drawn offscreen)
     Screenshot(ShotArgs),
+    /// A project's recorded sessions: list them, unroll one into an arrangement, compare, export
+    #[command(subcommand)]
+    Session(SessionCmd),
     /// A one-page guide for agents: the model, the pattern notation, a safe workflow
     Guide,
     /// The command catalog (with --json: each command's usage and whether it edits)
@@ -106,6 +109,40 @@ pub enum ProjectCmd {
     },
     /// A project's facts: id, name, folder, lineage, lock, history
     Info(ProjectArg),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SessionCmd {
+    /// The project's sessions, oldest first (and whether each has an arrangement)
+    List(ProjectArg),
+    /// Unroll a session into a linear arrangement, kept in the session's folder (replaces one
+    /// made before; the project itself is never written), and compare it with the recording
+    Unroll(SessionArg),
+    /// Compare a session's arrangement with its recorded master, window by window
+    Compare(SessionArg),
+    /// Export a session's arrangement: a .zip (mixdown, stems, MIDI, master, README) or a .wav
+    /// (the mixdown alone)
+    Export(SessionExport),
+}
+
+#[derive(Debug, Args)]
+pub struct SessionArg {
+    /// The project, by id or name
+    pub project: String,
+    /// The session, by id, name or number
+    pub session: String,
+    /// Print "progress <0..1> <what>" lines while it works
+    #[arg(long)]
+    pub progress: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SessionExport {
+    #[command(flatten)]
+    pub on: SessionArg,
+    /// The file to write: .zip or .wav
+    #[arg(long, value_name = "FILE")]
+    pub out: PathBuf,
 }
 
 #[derive(Debug, Args)]

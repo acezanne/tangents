@@ -85,12 +85,19 @@ impl Projects {
     /// to (a session saved without its tangents file, say), they are rendered again, and the
     /// history starts after that repair.
     pub fn load(store: &Store, id: &str) -> Res<(Studio, ProjectFile)> {
-        let mut meta = store.read(id)?;
+        let meta = store.read(id)?;
+        let studio = Studio::open(&store.session_path(id))?;
+        Projects::prepare(store, studio, meta)
+    }
+
+    /// A project's studio made ready from its session and tangents file (as saved, or a step of
+    /// its history): kits, row mutes, the active instrument, stops, shuffles, grains, and the
+    /// rendered and generated notes made again when they do not match.
+    pub fn prepare(store: &Store, mut studio: Studio, mut meta: ProjectFile) -> Res<(Studio, ProjectFile)> {
         // Its custom kits' names and sounds, before its patterns are checked.
         for k in crate::kits::Store::new(store.data()).list() {
             crate::kits::remember(&k);
         }
-        let mut studio = Studio::open(&store.session_path(id))?;
         pin_old_default(&mut meta, studio.instruments().first().map(|i| i.track));
         let base = studio.base_drums;
         studio.set_row_mutes_of(base, drums::mutes_from_names(&meta.muted_rows));

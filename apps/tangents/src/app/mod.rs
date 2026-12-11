@@ -70,6 +70,9 @@ pub mod roll_take;
 pub mod roll_tracks;
 mod session_page;
 pub mod sessions;
+pub mod unroll;
+pub mod arrangement;
+mod arrange_view;
 mod settings;
 mod settings_view;
 mod shots;
@@ -656,6 +659,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "session-arm" => return app.look_session(None),
         "session-rec" => return app.look_session(Some((83.0, 3))),
         "session-made" => return app.look_session_made(),
+        // Sessions, stage 2: one unrolled (its page), its arrangement, a lane open, zoomed in.
+        "session-unrolled" => return app.look_session_unrolled(),
+        "arrangement" | "arr-lane" | "arr-zoom-in" => return app.look_arrangement(name),
         "sessions" => Message::Toggle(Popup::Sessions),
         // Copy and paste, a drag across editors (see `note_clip`, `carry`): the first bar's
         // hits selected and copied, four bars, the playhead in bar 3; a paste; a hit dragged

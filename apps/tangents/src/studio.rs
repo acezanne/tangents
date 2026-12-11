@@ -302,6 +302,14 @@ impl Studio {
         Ok(s)
     }
 
+    /// A session read some other way (a step of the history), its audio decoded, as
+    /// [`Studio::open`] makes it.
+    pub fn from_session(s: soundcraft_engine::model::Session) -> Res<Studio> {
+        let mut st = Studio::from_engine(Engine::new(s))?.monitored();
+        st.basics_on_new = true;
+        Ok(st)
+    }
+
     /// Finds the drum track (by name, else the second instrument track) and the instruments (the
     /// other instrument tracks, in order; the first is active) and their clips.
     pub(crate) fn from_engine(engine: Engine) -> Res<Studio> {
@@ -1349,7 +1357,7 @@ impl Studio {
     }
 
     /// The one-shots that stretch, as played: (track, stretch).
-    fn stretched_one_shots(&self) -> Vec<(TrackId, soundcraft_mix::GrainSet)> {
+    pub(crate) fn stretched_one_shots(&self) -> Vec<(TrackId, soundcraft_mix::GrainSet)> {
         let s = self.engine.session();
         let one_shot = |t: TrackId| s.track(t).and_then(|t| t.clips().iter().find(|c| c.is_audio()).map(|c| c.loop_id.is_none())).unwrap_or(false);
         let mut out: Vec<_> = self.grain_sets.iter().filter(|(t, _)| one_shot(**t)).map(|(t, g)| (*t, *g)).collect();

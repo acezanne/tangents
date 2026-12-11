@@ -68,6 +68,8 @@ pub enum SessMsg {
     BounceTo(Option<PathBuf>),
     /// First press arms, second deletes.
     Delete,
+    /// The session's arrangement (see `arrange_view`).
+    Arr(super::arrange_view::ArrMsg),
 }
 
 /// When an armed session begins.
@@ -152,6 +154,9 @@ pub struct SessState {
     /// The open project's sessions.
     pub listed: Vec<SessionMeta>,
     pub page: Option<super::session_page::Page>,
+    /// Unrolling or exporting in the background, and the arrangement view.
+    pub job: Option<super::arrange_view::Job>,
+    pub arr: Option<super::arrange_view::ArrView>,
 }
 
 impl SessState {
@@ -163,12 +168,14 @@ impl SessState {
             cancel_armed: false,
             listed: Vec::new(),
             page: None,
+            job: None,
+            arr: None,
         }
     }
 
     /// Wants quick ticks: armed, recording, or listening.
     pub fn busy(&self) -> bool {
-        self.live.is_some() || self.page.as_ref().is_some_and(|p| p.listening.is_some())
+        self.live.is_some() || self.page.as_ref().is_some_and(|p| p.listening.is_some()) || self.job.is_some() || self.arr.as_ref().is_some_and(|v| v.listening.is_some())
     }
 }
 
@@ -185,7 +192,7 @@ pub struct Readout {
 
 impl Tangents {
     /// The open project's folder, when it has one on disk.
-    fn project_dir(&self) -> Option<PathBuf> {
+    pub(super) fn project_dir(&self) -> Option<PathBuf> {
         let store = self.projects.store.as_ref()?;
         (!self.projects.placeholder).then(|| store.dir(&self.projects.meta.id))
     }
@@ -486,6 +493,7 @@ impl Tangents {
     /// the transport and passes logged, the log flushed; a change of rate ends it.
     pub(super) fn session_tick(&mut self, now: Instant) {
         self.page_tick();
+        self.arr_tick();
         let Some(live) = &self.sess.live else { return };
         if live.cap.ended() {
             self.end_session(Some("the sample rate changed"), true);

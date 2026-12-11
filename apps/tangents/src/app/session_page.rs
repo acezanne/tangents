@@ -40,6 +40,9 @@ pub struct Page {
     pub at: u64,
     /// A scrub paused playback: it goes on where the scrub ends.
     resume: bool,
+    /// Its arrangement's description, when it has one; "unroll again" pressed once.
+    pub arrangement: Option<crate::model::unroll::ArrangeMeta>,
+    pub unroll_armed: bool,
 }
 
 impl Page {
@@ -102,10 +105,24 @@ impl Tangents {
         self.view.popup = None;
         self.player.stop();
         let peaks = read_peaks(&dir.join(ss::PEAKS));
-        self.sess.page = Some(Page { dir, name: meta.name.clone(), meta, peaks, delete_armed: false, listening: None, at: 0, resume: false });
+        let arrangement = crate::model::unroll::ArrangeMeta::read(&dir).ok();
+        self.sess.arr = None;
+        self.sess.page = Some(Page {
+            dir,
+            name: meta.name.clone(),
+            meta,
+            peaks,
+            delete_armed: false,
+            listening: None,
+            at: 0,
+            resume: false,
+            arrangement,
+            unroll_armed: false,
+        });
     }
 
     pub(super) fn close_session_page(&mut self) {
+        self.sess.arr = None;
         self.sess.page = None;
     }
 
@@ -115,7 +132,12 @@ impl Tangents {
         if self.sess.page.is_none() || self.view.popup.is_some() {
             return false;
         }
+        let arr = self.sess.arr.is_some();
         match m {
+            Message::Escape if arr => self.sess.arr = None,
+            Message::TogglePlay if arr => {
+                let _ = self.arr_msg(super::arrange_view::ArrMsg::Play);
+            }
             Message::Escape => self.close_session_page(),
             Message::TogglePlay => {
                 let _ = self.page_msg(SessMsg::Listen);
@@ -168,6 +190,7 @@ impl Tangents {
                 self.report(r);
             }
             SessMsg::Delete => self.delete_session(),
+            SessMsg::Arr(m) => return self.arr_msg(m),
             SessMsg::Toggle | SessMsg::Cancel => {}
         }
         Task::none()
@@ -314,15 +337,14 @@ impl Tangents {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let next = text("next: this session unrolled into an arrangement you can edit").size(CAPTION).color(theme::TEXT_FAINT);
         let page = column![
             back,
             column![name, text(facts).size(TEXT_SM).color(theme::TEXT_DIM)].spacing(6),
             column![wave, transport].spacing(10),
             notes,
             actions,
+            self.page_arrangement(p),
             space().height(Length::Fill),
-            next,
         ]
         .spacing(22)
         .max_width(PAGE_W);
@@ -346,13 +368,28 @@ impl Tangents {
             ]
             .spacing(8)
             .align_y(Alignment::Center);
-            let when = text(crate::model::project::relative_time(m.created, now)).size(CAPTION).color(theme::TEXT_FAINT);
+            let unrolled = self.project_dir().is_some_and(|d: PathBuf| super::arrangement::exists(&ss::dir_of(&d).join(&m.id)));
+            let when = text(format!(
+                "{}{}",
+                crate::model::project::relative_time(m.created, now),
+                if unrolled { " · unrolled" } else { "" }
+            ))
+            .size(CAPTION)
+            .color(theme::TEXT_FAINT);
             let b = button(column![line, when].spacing(1))
                 .padding([5, 8])
                 .width(Length::Fill)
                 .style(theme::menu_item(false))
                 .on_press(Message::Sess(SessMsg::Open(m.id.clone())));
-            list = list.push(b);
+            if unrolled {
+                let arr = button(text("arrangement").size(CAPTION))
+                    .padding([0, 6])
+                    .style(theme::pill)
+                    .on_press(Message::Sess(SessMsg::Arr(super::arrange_view::ArrMsg::OpenOf(m.id.clone()))));
+                list = list.push(row![b, arr].spacing(4).align_y(Alignment::Center));
+            } else {
+                list = list.push(b);
+            }
         }
         menu::panel(iced::widget::scrollable(list).style(theme::scroller).height(Length::Shrink))
     }
