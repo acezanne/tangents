@@ -193,6 +193,14 @@ impl Projects {
         }
     }
 
+    /// The extract popup's octave changed (none: auto).
+    pub fn set_extract_octave(&mut self, octave: Option<i8>) {
+        if self.meta.extract_octave != octave {
+            self.meta.extract_octave = octave;
+            self.meta_dirty = true;
+        }
+    }
+
     /// The device panels' gamepad state changed (saved in the tangents file; not an undo step).
     pub fn set_pad_devices(&mut self, d: Vec<super::pad_map::PadDevice>) {
         if self.meta.pad_devices != d {

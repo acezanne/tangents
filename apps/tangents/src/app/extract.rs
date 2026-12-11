@@ -1,13 +1,18 @@
-//! "extract melody to shape" and "extract drums": notes from an audio track's sound, from the
-//! track header's popup (see `crate::extract` for the analysis).
+//! "extract melody to shape", "extract bass to canvas" and "extract drums": notes from an audio
+//! track's sound, from the track header's popup (see `crate::extract` for the analysis).
 //!
 //! The sounding part of the track (a loop's window, a one-shot's file) is mixed to mono here and
 //! analysed on a thread of its own; the status bar says "extracting…" meanwhile. What comes back
 //! is placed where the track plays it, snapped as the popup says (remembered in the tangents
 //! file), and added in one undo step:
 //!
-//! - a melody becomes canvas shapes on a new instrument track named after the source, which the
-//!   canvas renders into its notes (see `crate::extract::shapes_of`);
+//! - a melody becomes canvas shapes on a new instrument track named after the source ("… melody"),
+//!   which the canvas renders into its notes (see `crate::extract::shapes_of`);
+//! - a sung bass line the same ("… bass"), found syllable by syllable (`crate::extract::bass`):
+//!   every note kept when snapping (one snapped onto another's grid line moves to the next), a
+//!   shape per run of touching notes, so each renders exactly as found;
+//! - either is retuned first and moved by the popup's octave (auto: a bass line into c2-b2, a
+//!   melody as sung; see `crate::extract::retune`);
 //! - drums become a new drum track ("drums N", the default kit, as the add menu makes it), its
 //!   kick, snare and hat rows holding the hits at their velocities.
 //!
@@ -15,7 +20,7 @@
 
 use super::{Message, Tangents};
 use crate::audio_tracks::window_in;
-use crate::extract::{self, Place, Snapping, drums, melody};
+use crate::extract::{self, Place, Snapping, bass, drums, melody};
 use crate::model::audio::Mode;
 use crate::model::render::ScaleMap;
 use crate::state::Popup;
@@ -31,6 +36,7 @@ use std::time::Instant;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Melody,
+    Bass,
     Drums,
 }
 
@@ -40,6 +46,8 @@ pub enum ExtractMsg {
     Grid,
     /// Snap a melody to the scale on or off.
     Scale,
+    /// The octaves a melody or bass line moves (none: auto).
+    Octave(Option<i8>),
     /// Extract from audio track (id).
     Run(u64, Kind),
 }
@@ -52,6 +60,7 @@ enum Found {
 
 /// An extraction under way.
 pub struct Job {
+    kind: Kind,
     /// The source track's name.
     name: String,
     place: Place,
@@ -113,6 +122,7 @@ impl Tangents {
         match m {
             ExtractMsg::Grid => self.projects.set_extract_snap(!grid, scale),
             ExtractMsg::Scale => self.projects.set_extract_snap(grid, !scale),
+            ExtractMsg::Octave(o) => self.projects.set_extract_octave(o),
             ExtractMsg::Run(t, kind) => {
                 self.view.popup = None;
                 self.start_extract(TrackId(t), kind);
@@ -142,13 +152,14 @@ impl Tangents {
         let spawned = std::thread::Builder::new().name("tangents-extract".into()).spawn(move || {
             let found = match kind {
                 Kind::Melody => Found::Melody(melody::melody(&mono, rate)),
+                Kind::Bass => Found::Melody(bass::bass(&mono, rate)),
                 Kind::Drums => Found::Drums(drums::hits(&mono, rate)),
             };
             *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
         });
         match spawned {
             Ok(_) => {
-                self.extract.job = Some(Job { name, place, done });
+                self.extract.job = Some(Job { kind, name, place, done });
                 self.status = Some(("extracting…".into(), Instant::now()));
             }
             Err(e) => self.report(Err(format!("extract: {e}"))),
@@ -182,21 +193,29 @@ impl Tangents {
         (self.view.grid.steps_in(self.studio.ticks_per_bar()), ScaleMap::new(root, &mode))
     }
 
+    /// A melody or a bass line (`job.kind`) as shapes on a new instrument track.
     fn add_melody(&mut self, job: &Job, found: &[melody::Note]) -> Res<String> {
-        let what = "extract melody to shape";
+        let is_bass = job.kind == Kind::Bass;
+        let (what, line, gesture) =
+            if is_bass { ("extract bass to canvas", "bass", "extract-bass") } else { ("extract melody to shape", "melody", "extract-melody") };
         let (steps, scale) = self.snapping_parts();
-        let snap = Snapping { steps, grid: self.projects.meta.extract_grid, scale: &scale, in_scale: self.projects.meta.extract_scale };
-        let notes: Vec<_> = extract::snap_notes(&extract::place_notes(found, &job.place), &snap, job.place.total).into_iter().map(|n| n.0).collect();
+        let meta = &self.projects.meta;
+        let snap = Snapping { steps, grid: meta.extract_grid, scale: &scale, in_scale: meta.extract_scale, keep_all: is_bass };
+        let found = extract::retune(found, is_bass, meta.extract_octave);
+        let notes: Vec<_> = extract::snap_notes(&extract::place_notes(&found, &job.place), &snap, job.place.total).into_iter().map(|n| n.0).collect();
         if notes.is_empty() {
             return Ok(format!("{what}: nothing found"));
         }
         self.studio.room_for_a_track()?;
-        let name = format!("{} melody", job.name);
-        let key = self.studio.gesture("extract-melody");
+        let name = format!("{} {line}", job.name);
+        let key = self.studio.gesture(gesture);
         let r = (|| -> Res<usize> {
             let inst = self.studio.add_instrument_named(&key, &name)?;
             let mut all = self.canvas.shapes.clone();
-            let new = extract::shapes_of(&notes, &scale, steps.nominal() / 2, inst);
+            // A bass line's notes as found (a shape per run of touching notes); a melody's
+            // phrases bridge short rests.
+            let join = if is_bass { 0 } else { steps.nominal() / 2 };
+            let new = extract::shapes_of(&notes, &scale, join, inst);
             let n = new.len();
             all.extend(new);
             let mark = self.new_mark();
@@ -258,20 +277,47 @@ impl Tangents {
         ]
         .spacing(6)
         .align_y(Alignment::Center);
+        let choices: Vec<(String, bool, Option<Message>)> = [None, Some(0), Some(-1), Some(-2)]
+            .into_iter()
+            .map(|o: Option<i8>| (o.map_or_else(|| "auto".into(), |o| o.to_string()), meta.extract_octave == o, Some(msg(ExtractMsg::Octave(o)))))
+            .collect();
+        let octave = row![caption("octave"), space().width(Length::Fill), crate::ui::controls::group(choices)].spacing(6).align_y(Alignment::Center);
         let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1);
         let mut col = column![
             caption("notes from this audio"),
             go("extract melody to shape", Kind::Melody),
+            go("extract bass to canvas", Kind::Bass),
             go("extract drums", Kind::Drums),
             rule,
             snaps,
-            text("scale: the melody only").size(theme::CAPTION).color(theme::TEXT_FAINT)
+            octave,
+            text("scale, octave: melody and bass only").size(theme::CAPTION).color(theme::TEXT_FAINT)
         ]
         .spacing(8);
         if busy {
             col = col.push(text("extracting…").size(theme::CAPTION).color(theme::TEXT_DIM));
         }
         menu::panel(col.padding(6).width(240))
+    }
+
+    /// The look's `msg=extract:<track>:<melody|bass|drums>`: the extraction run to its end here
+    /// (the look runs no background upkeep while a step waits).
+    pub(super) fn look_extract(&mut self, what: &str) -> bool {
+        let mut it = what.split(':');
+        let (Some(t), Some(kind)) = (it.next().and_then(|t| t.parse::<u64>().ok()), it.next()) else { return false };
+        let kind = match kind {
+            "melody" => Kind::Melody,
+            "bass" => Kind::Bass,
+            "drums" => Kind::Drums,
+            _ => return false,
+        };
+        self.start_extract(TrackId(t), kind);
+        let until = Instant::now() + std::time::Duration::from_secs(60);
+        while self.extract.busy() && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.extract_tick();
+        }
+        !self.extract.busy()
     }
 
     /// Whether audio track `t`'s extract popup is open.
@@ -347,6 +393,39 @@ mod tests {
         a.studio.undo().unwrap();
         a.sync();
         assert_eq!((a.studio.instruments().len(), a.canvas.shapes.len(), a.studio.track_count()), (instruments, shapes, tracks));
+    }
+
+    #[test]
+    fn a_sung_bass_line_becomes_every_note_and_the_octave_is_kept() {
+        use crate::extract::bass::tests::{LINE, sung};
+        let mut a = app();
+        let rate = a.studio.engine.session().sample_rate.hz();
+        // The first five notes: a bar at 120 bpm, the arrangement's length.
+        let line = &LINE[..5];
+        let x = sung(line, a.studio.bar_seconds(), rate, 30.0, 40.0);
+        let t = audio(&mut a, "sung.wav", &x);
+        let _ = a.update(Message::Toggle(Popup::Extract(t.0)));
+        let _ = a.view();
+        let instruments = a.studio.instruments().len();
+        run(&mut a, t, Kind::Bass);
+        let inst = a.studio.instruments()[instruments];
+        assert_eq!(a.studio.engine.session().track(inst.track).unwrap().name, "sung bass");
+        let pitches = |a: &Tangents, i: usize| {
+            let mut got: Vec<_> = a.canvas.rendered.iter().filter(|r| r.inst == i).map(|r| (r.key.start, r.key.pitch)).collect();
+            got.sort_unstable();
+            got.into_iter().map(|g| g.1).collect::<Vec<u8>>()
+        };
+        // Every syllable, in c2-b2 (auto).
+        let got = pitches(&a, instruments);
+        assert_eq!(got.len(), line.len(), "{:?}", a.status);
+        assert!(got.iter().zip(line).all(|(g, w)| (f64::from(*g) - w.2).abs() <= 1.0), "within a semitone of the sung: {got:?}");
+        assert!(a.status.as_ref().is_some_and(|s| s.0.starts_with("extract bass to canvas: 5 notes")), "{:?}", a.status);
+        // An octave down, remembered.
+        let _ = a.update(Message::Extract(ExtractMsg::Octave(Some(-1))));
+        assert_eq!(a.projects.meta.extract_octave, Some(-1));
+        run(&mut a, t, Kind::Bass);
+        let lower = pitches(&a, instruments + 1);
+        assert_eq!(lower, got.iter().map(|p| p - 12).collect::<Vec<u8>>(), "sung in c2-b2 here: auto left it, -1 is an octave down");
     }
 
     #[test]

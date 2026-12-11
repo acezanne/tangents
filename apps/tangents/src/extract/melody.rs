@@ -4,7 +4,8 @@
 //! note runs over consecutive sounding frames and ends at silence, at a pitch that moves more than
 //! 0.6 semitone off the note's own (and stays off for two frames: one stray frame does not cut a
 //! note), or at a fresh attack (the level jumping up), so a repeated note is two notes. Its pitch
-//! is the median of its frames (fractional: rounding to a semitone or the scale is the caller's);
+//! is the median of its frames where most of them agree, an octave up winning where nearly as
+//! many say so (see [`consensus`]; fractional: rounding to a semitone or the scale is the caller's);
 //! its velocity follows its loudest frame, relative to the loudest note. Notes shorter than 40 ms
 //! are dropped.
 
@@ -21,7 +22,9 @@ pub struct Note {
     pub velocity: u8,
 }
 
-/// Quietest sounding frame under the loudest, in dB.
+/// Quietest sounding frame under the loudest, in dB. (Against the 95th percentile instead, a
+/// take with thumps louder than its singing kept more of the singing but gained more junk from the
+/// thumps' rumble: "extract bass to canvas" reads such a take in the voice's own band instead.)
 const GATE_DB: f32 = -24.0;
 /// How far the pitch may move before a new note begins (semitones).
 const SPLIT: f64 = 0.6;
@@ -42,6 +45,28 @@ pub fn velocity_of(db: f32) -> u8 {
 fn median(v: &mut [f64]) -> f64 {
     v.sort_by(f64::total_cmp);
     v.get(v.len() / 2).copied().unwrap_or(0.0)
+}
+
+/// The value at fraction `q` (0..=1) of `v` sorted.
+pub fn percentile(v: &[f32], q: f64) -> f32 {
+    let mut s = v.to_vec();
+    s.sort_by(f32::total_cmp);
+    let i = ((s.len().saturating_sub(1)) as f64 * q.clamp(0.0, 1.0)).round() as usize;
+    s.get(i).copied().unwrap_or(0.0)
+}
+
+/// The pitch most of `weighted` (MIDI pitch, weight) agree on: the one with the most weight
+/// within 3/4 semitone of it; then, of the pitches an octave or two above it with at least 60 %
+/// of that support, the highest (a weak fundamental reads as a multiple of its period, so an
+/// octave low, far more often than the other way); then the median of those within a semitone.
+pub fn consensus(weighted: &[(f64, f64)]) -> Option<f64> {
+    let support = |m: f64| weighted.iter().filter(|w| (w.0 - m).abs() <= 0.75).map(|w| w.1).sum::<f64>();
+    let scored: Vec<(f64, f64)> = weighted.iter().map(|w| (w.0, support(w.0))).collect();
+    let best = scored.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let up = |m: f64| [12.0, 24.0].iter().any(|o| (m - best.0 - o).abs() <= 1.0);
+    let top = scored.iter().filter(|s| s.1 >= 0.6 * best.1 && up(s.0)).map(|s| s.0).fold(best.0, f64::max);
+    let mut near: Vec<f64> = weighted.iter().map(|w| w.0).filter(|m| (m - top).abs() <= 1.0).collect();
+    Some(median(&mut near))
 }
 
 /// A run of pitched frames `a..=b`: begun by an attack, and where it begins and ends when a dip
@@ -121,8 +146,8 @@ pub fn notes_of(x: &[f32], frames: &[Frame], window: f64, rate: u32) -> Vec<Note
         runs.push((a, frames.len() - 1, fresh));
     }
     let pitch_of = |a: usize, b: usize| {
-        let mut ps: Vec<f64> = (a..=b).filter_map(|j| pitches[j]).collect();
-        median(&mut ps)
+        let ps: Vec<(f64, f64)> = (a..=b).filter_map(|j| pitches[j].map(|p| (p, frames[j].clarity.max(0.05)))).collect();
+        consensus(&ps).unwrap_or(0.0)
     };
     // The waveform's level in blocks of at least 2 ms and a period and a bit of the note (so a
     // low note's own cycles do not read as dips): where notes really begin and end (the pitch
@@ -209,6 +234,15 @@ pub fn notes_of(x: &[f32], frames: &[Frame], window: f64, rate: u32) -> Vec<Note
                 (lo..hi).find(|&j| f64::from(env[j]) < level / 3.0).map_or((hi * block) as f64, |j| (j * block) as f64)
             }
             None => fb + hop / 2.0,
+        };
+        // Notes one at a time: the one before ends where this one begins (it keeps the shortest
+        // note's length).
+        let start = match out.last_mut() {
+            Some(p) if start < p.1 => {
+                p.1 = start.max(p.0 + min);
+                start.max(p.1)
+            }
+            _ => start,
         };
         let peak = (a..=b).map(|j| frames[j].rms).fold(0.0f32, f32::max);
         if end - start >= min {

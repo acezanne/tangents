@@ -247,6 +247,10 @@ pub struct ProjectFile {
     pub extract_grid: bool,
     #[serde(default = "yes")]
     pub extract_scale: bool,
+    /// The octaves extracted notes move (none: auto, a bass line into c2-b2; see
+    /// `extract::octave_shift`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extract_octave: Option<i8>,
     /// The arrangement's zoom as last left (none: fit the arrangement when it opens). A view
     /// setting, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -395,6 +399,7 @@ impl ProjectFile {
             chords: crate::model::chords::Field::default(),
             extract_grid: true,
             extract_scale: true,
+            extract_octave: None,
             zoom: None,
             brick_folded: false,
             folded: std::collections::BTreeSet::new(),

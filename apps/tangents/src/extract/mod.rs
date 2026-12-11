@@ -1,10 +1,14 @@
-//! Notes from audio: "extract melody to shape" and "extract drums" on an audio track.
+//! Notes from audio: "extract melody to shape", "extract bass to canvas" and "extract drums" on an
+//! audio track.
 //!
-//! The analysis ([`melody`], [`drums`], on [`pitch`]) works on the sounding part of a track's file
+//! The analysis ([`melody`], [`bass`], [`drums`], on [`pitch`]) works on the sounding part of a track's file
 //! (a loop's window, a one-shot's whole file) in the file's own frames. [`Place`] puts what it
 //! finds where the track plays it: each repetition of a loop, the one-shot at its start, in ticks,
 //! inside the arrangement. Then the snapping the user chose ([`Snapping`]): starts and ends to the
-//! grid (or left where they are), pitches to the scale (or to the nearest semitone).
+//! grid (or left where they are), pitches to the scale (or to the nearest semitone). Before that
+//! a line is retuned ([`retune`]): its common offset from the semitones taken out (a take sung a
+//! little flat throughout), and moved by whole octaves as the popup's "octave" says (auto: a bass
+//! line into c2-b2, a melody where it was sung).
 //!
 //! A melody becomes canvas shapes ([`shapes_of`]): a shape is one phrase, a stepped line through
 //! its notes (along each note at its pitch, straight up or down to the next where it begins), so
@@ -13,9 +17,12 @@
 //!
 //! Everything here is pure; the app runs the analysis on a thread of its own.
 
+pub mod bass;
 pub mod drums;
 pub mod melody;
 pub mod pitch;
+#[cfg(test)]
+mod real;
 
 use crate::model::grid::Steps;
 use crate::model::notes::NoteKey;
@@ -95,6 +102,60 @@ pub struct Snapping<'a> {
     pub scale: &'a ScaleMap,
     /// Pitches in it (else the nearest semitone).
     pub in_scale: bool,
+    /// Every note kept: one snapped onto the start of the one before moves to the next grid line
+    /// (else the longer of the two stays).
+    pub keep_all: bool,
+}
+
+/// The common offset (semitones, within half of one) of `notes` from the semitones, by length:
+/// 0 unless they agree on it (the mean's resultant at least a half) and it is 0.15 to 0.35.
+pub fn tuning_of(notes: &[melody::Note]) -> f64 {
+    let (mut c, mut s, mut w) = (0.0, 0.0, 0.0);
+    for n in notes {
+        let d = (n.end - n.start).max(0.0);
+        let a = std::f64::consts::TAU * (n.pitch - n.pitch.round());
+        (c, s, w) = (c + d * a.cos(), s + d * a.sin(), w + d);
+    }
+    if w <= 0.0 {
+        return 0.0;
+    }
+    let off = s.atan2(c) / std::f64::consts::TAU;
+    // Nearer half a semitone it could be either way: left as sung.
+    if c.hypot(s) / w >= 0.5 && (0.15..=0.35).contains(&off.abs()) { off } else { 0.0 }
+}
+
+/// The middle pitch of `notes` by length.
+fn middle(notes: &[melody::Note]) -> Option<f64> {
+    let mut v: Vec<(f64, f64)> = notes.iter().map(|n| (n.pitch, (n.end - n.start).max(0.0))).collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let half = v.iter().map(|x| x.1).sum::<f64>() / 2.0;
+    let mut run = 0.0;
+    v.iter()
+        .find(|x| {
+            run += x.1;
+            run >= half
+        })
+        .or(v.last())
+        .map(|x| x.0)
+}
+
+/// The lowest pitch auto puts a bass line's middle at (c2), and an octave up the highest.
+pub const BASS_FROM: f64 = 36.0;
+
+/// The semitones `notes` move: `octave` octaves when given; else (auto) for a bass line the whole
+/// octaves that bring its middle pitch into c2-b2, for a melody none.
+pub fn octave_shift(notes: &[melody::Note], bass: bool, octave: Option<i8>) -> f64 {
+    match octave {
+        Some(o) => 12.0 * f64::from(o),
+        None if bass => middle(notes).map_or(0.0, |m| -12.0 * ((m - BASS_FROM) / 12.0).floor()),
+        None => 0.0,
+    }
+}
+
+/// `notes` retuned (see [`tuning_of`]) and moved by octaves (see [`octave_shift`]).
+pub fn retune(notes: &[melody::Note], bass: bool, octave: Option<i8>) -> Vec<melody::Note> {
+    let by = octave_shift(notes, bass, octave) - tuning_of(notes);
+    notes.iter().map(|n| melody::Note { pitch: n.pitch + by, ..*n }).collect()
 }
 
 /// The pitch of the scale nearest `m` (fractional MIDI pitch); the lower of two as near.
@@ -109,7 +170,7 @@ pub fn nearest_in_scale(scale: &ScaleMap, m: f64) -> u8 {
 /// Notes snapped as `s` says, inside `0..total`: one at a time (a note that would overlap the
 /// next ends where it begins; of two snapped to one start the longer stays). With velocities.
 pub fn snap_notes(notes: &[Placed], s: &Snapping, total: i64) -> Vec<(NoteKey, u8)> {
-    let mut out: Vec<(NoteKey, u8, i64)> = notes
+    let mut out: Vec<(NoteKey, u8, i64, i64)> = notes
         .iter()
         .filter_map(|n| {
             let pitch = if s.in_scale { nearest_in_scale(s.scale, n.pitch) } else { n.pitch.round().clamp(0.0, 127.0) as u8 };
@@ -122,11 +183,24 @@ pub fn snap_notes(notes: &[Placed], s: &Snapping, total: i64) -> Vec<(NoteKey, u
                 }
             }
             let b = b.min(total);
-            (b > a && a >= 0).then_some((NoteKey { pitch, start: a, length: b - a }, n.velocity, n.end - n.start))
+            (b > a && a >= 0).then_some((NoteKey { pitch, start: a, length: b - a }, n.velocity, n.end - n.start, n.start))
         })
         .collect();
-    // By start, the longer first where two start together.
-    out.sort_by_key(|x| (x.0.start, -x.2));
+    // By start, the longer first where two start together (keeping all: the earlier found first).
+    out.sort_by_key(|x| (x.0.start, if s.keep_all { x.3 } else { -x.2 }));
+    if s.keep_all {
+        // A note on the one before's start moves to the next line (past the end: gone after all).
+        for i in 1..out.len() {
+            let prev = out[i - 1].0.start;
+            let n = &mut out[i].0;
+            if n.start <= prev {
+                let end = n.start + n.length;
+                n.start = if s.grid { s.steps.at(s.steps.index(prev) + 1) } else { prev + 1 };
+                n.length = (end - n.start).max(if s.grid { s.steps.len(s.steps.index(n.start)) } else { 1 }).min(total - n.start);
+            }
+        }
+        out.retain(|x| x.0.start < total && x.0.length > 0);
+    }
     out.dedup_by_key(|x| x.0.start);
     for i in 1..out.len() {
         let next = out[i].0.start;
@@ -258,20 +332,51 @@ mod tests {
             // the scale is 63).
             Placed { start: 500, end: 950, pitch: 63.6, velocity: 90 },
         ];
-        let both = snap_notes(&notes, &Snapping { steps, grid: true, scale: &scale, in_scale: true }, 3840);
+        let both = snap_notes(&notes, &Snapping { steps, grid: true, scale: &scale, in_scale: true, keep_all: false }, 3840);
         assert_eq!(both.iter().map(|n| n.0).collect::<Vec<_>>(), vec![key(60, 0, 480), key(63, 480, 480)]);
-        let free = snap_notes(&notes, &Snapping { steps, grid: false, scale: &scale, in_scale: false }, 3840);
+        let free = snap_notes(&notes, &Snapping { steps, grid: false, scale: &scale, in_scale: false, keep_all: false }, 3840);
         assert_eq!(free.iter().map(|n| n.0).collect::<Vec<_>>(), vec![key(60, 10, 460), key(64, 500, 450)]);
-        let grid_only = snap_notes(&notes, &Snapping { steps, grid: true, scale: &scale, in_scale: false }, 3840);
+        let grid_only = snap_notes(&notes, &Snapping { steps, grid: true, scale: &scale, in_scale: false, keep_all: false }, 3840);
         assert_eq!(grid_only[1].0, key(64, 480, 480));
-        let scale_only = snap_notes(&notes, &Snapping { steps, grid: false, scale: &scale, in_scale: true }, 3840);
+        let scale_only = snap_notes(&notes, &Snapping { steps, grid: false, scale: &scale, in_scale: true, keep_all: false }, 3840);
         assert_eq!(scale_only[1].0, key(63, 500, 450));
         // Two notes snapped to one start: the longer stays; overlaps end where the next begins.
         let crowd = [Placed { start: 0, end: 100, pitch: 60.0, velocity: 1 }, Placed { start: 100, end: 900, pitch: 62.0, velocity: 1 }];
-        let s = snap_notes(&crowd, &Snapping { steps, grid: true, scale: &scale, in_scale: true }, 3840);
+        let s = snap_notes(&crowd, &Snapping { steps, grid: true, scale: &scale, in_scale: true, keep_all: false }, 3840);
         assert_eq!(s.iter().map(|n| n.0).collect::<Vec<_>>(), vec![key(62, 0, 960)]);
         assert_eq!(nearest_in_scale(&scale, 61.5), 62);
         assert_eq!(nearest_in_scale(&scale, 61.0), 60, "between two as near: the lower");
+    }
+
+    #[test]
+    fn a_line_is_retuned_and_moved_by_octaves() {
+        let n = |s: f64, p: f64| melody::Note { start: s, end: s + 1.0, pitch: p, velocity: 100 };
+        // A quarter tone flat throughout: back on the semitones.
+        let flat = [n(0.0, 39.75), n(1.0, 42.8), n(2.0, 44.7)];
+        assert!((tuning_of(&flat) + 0.25).abs() < 0.05);
+        let back = retune(&flat, false, None);
+        assert!(back.iter().zip([40.0, 43.0, 45.0]).all(|(b, w)| (b.pitch - w).abs() < 0.1), "{back:?}");
+        // In tune, scattered, or near half a semitone off: left alone.
+        assert_eq!(tuning_of(&[n(0.0, 40.05), n(1.0, 43.0)]), 0.0);
+        assert_eq!(tuning_of(&[n(0.0, 40.3), n(1.0, 43.7), n(2.0, 45.0)]), 0.0);
+        assert_eq!(tuning_of(&[n(0.0, 40.55), n(1.0, 43.45)]), 0.0);
+        // Octaves: auto puts a bass line's middle (by length) in c2-b2, leaves a melody.
+        let high = [n(0.0, 57.0), n(1.0, 60.0), n(2.0, 64.0)];
+        assert_eq!(octave_shift(&high, true, None), -24.0);
+        assert_eq!(octave_shift(&[n(0.0, 30.0)], true, None), 12.0);
+        assert_eq!(octave_shift(&[n(0.0, 40.0)], true, None), 0.0);
+        assert_eq!(octave_shift(&high, false, None), 0.0);
+        assert_eq!(octave_shift(&high, false, Some(-1)), -12.0);
+        assert_eq!(retune(&high, true, Some(0))[0].pitch, 57.0);
+    }
+
+    #[test]
+    fn keep_all_moves_a_crowded_note_to_the_next_line() {
+        let scale = ScaleMap::new(0, "minor");
+        let steps = Grid::default().steps_in(3840);
+        let crowd = [Placed { start: 0, end: 100, pitch: 60.0, velocity: 1 }, Placed { start: 100, end: 900, pitch: 62.0, velocity: 1 }];
+        let s = snap_notes(&crowd, &Snapping { steps, grid: true, scale: &scale, in_scale: true, keep_all: true }, 3840);
+        assert_eq!(s.iter().map(|n| n.0).collect::<Vec<_>>(), vec![key(60, 0, 240), key(62, 240, 720)]);
     }
 
     #[test]
@@ -338,8 +443,10 @@ mod tests {
         assert_eq!(placed.len(), tune.len(), "{found:?}");
         let join = steps.nominal() / 2;
         // Snapped to grid and scale: the canvas plays exactly the snapped notes.
-        let snapped: Vec<NoteKey> =
-            snap_notes(&placed, &Snapping { steps, grid: true, scale: &scale, in_scale: true }, total).into_iter().map(|n| n.0).collect();
+        let snapped: Vec<NoteKey> = snap_notes(&placed, &Snapping { steps, grid: true, scale: &scale, in_scale: true, keep_all: false }, total)
+            .into_iter()
+            .map(|n| n.0)
+            .collect();
         let want: Vec<NoteKey> = tune
             .iter()
             .map(|t| key(if t.2 == 63.8 { 63 } else { t.2 as u8 }, (t.0 * 1920.0) as i64, ((t.1 * 8.0).round() / 8.0 * 1920.0) as i64))
@@ -348,8 +455,10 @@ mod tests {
         assert_eq!(by_start(render(&shapes_of(&snapped, &scale, join, 0), &scale, steps, total)), snapped, "and the shape plays them");
         // Free: the shape's anchors are where the notes were found, and the canvas plays each
         // note within a grid step of them, the out-of-scale one on the scale note above.
-        let free: Vec<NoteKey> =
-            snap_notes(&placed, &Snapping { steps, grid: false, scale: &scale, in_scale: false }, total).into_iter().map(|n| n.0).collect();
+        let free: Vec<NoteKey> = snap_notes(&placed, &Snapping { steps, grid: false, scale: &scale, in_scale: false, keep_all: false }, total)
+            .into_iter()
+            .map(|n| n.0)
+            .collect();
         let shapes = shapes_of(&free, &scale, join, 0);
         assert!((shapes[0].anchors[0].at.t * 960.0 - free[0].start as f64).abs() < 1.0, "unsnapped anchors");
         let back = by_start(render(&shapes, &scale, steps, total));

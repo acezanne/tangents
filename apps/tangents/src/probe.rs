@@ -1848,7 +1848,7 @@ fn smoke_extract() -> Res<String> {
         let scale = ScaleMap::new(0, "minor");
         let (mono, rate_a, place, _) = crate::app::extract::sounding(&s, ta)?;
         let found = extract::melody::melody(&mono, rate_a);
-        let snap = Snapping { steps, grid: true, scale: &scale, in_scale: true };
+        let snap = Snapping { steps, grid: true, scale: &scale, in_scale: true, keep_all: false };
         let notes: Vec<NoteKey> = extract::snap_notes(&extract::place_notes(&found, &place), &snap, place.total).into_iter().map(|n| n.0).collect();
         let q = soundcraft_time::TICKS_PER_QUARTER;
         let starts: Vec<(i64, u8)> = notes.iter().map(|n| (n.start, n.pitch)).collect();

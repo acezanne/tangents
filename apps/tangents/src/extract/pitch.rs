@@ -4,16 +4,36 @@
 //!
 //! Each frame gives the window's centre, its fundamental when the window is periodic enough, how
 //! periodic it is, and its level. Pure; the caller runs it off the UI thread.
+//!
+//! The lag taken is the first dip under the threshold or, in a noisy window where nothing dips
+//! that far, the first dip within [`Search::relative`] of the deepest: a window whose fundamental
+//! is weak against its noise (a laptop microphone, a voice) would otherwise read an octave or
+//! more low, at a multiple of its period.
 
-/// Lowest and highest fundamentals looked for.
-pub const MIN_HZ: f64 = 30.0;
-pub const MAX_HZ: f64 = 1600.0;
+/// What a track looks for (see [`MELODY`] and [`VOICE`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Search {
+    /// Lowest and highest fundamentals looked for.
+    pub min_hz: f64,
+    pub max_hz: f64,
+    /// YIN's absolute threshold on the cumulative mean normalised difference.
+    pub threshold: f64,
+    /// Above this the window is called unpitched (noise, a chord, silence).
+    pub unvoiced: f64,
+    /// A dip this close to the deepest one counts as under the threshold (0: off).
+    pub relative: f64,
+    /// The integration window, at least (seconds; else one longest period).
+    pub min_window: f64,
+}
+
+/// Any melody: a low bass (30 Hz) to a high voice (1.6 kHz).
+pub const MELODY: Search = Search { min_hz: 30.0, max_hz: 1600.0, threshold: 0.15, unvoiced: 0.35, relative: 0.1, min_window: 0.0 };
+
+/// A voice singing a bass line (or a line meant for one): 50 to 500 Hz, noisier windows taken.
+pub const VOICE: Search = Search { min_hz: 50.0, max_hz: 500.0, threshold: 0.2, unvoiced: 0.4, relative: 0.1, min_window: 0.04 };
+
 /// The decimated rate aimed at (at least this, so 44.1 and 48 kHz go down by 4).
 const TARGET_RATE: u32 = 11_025;
-/// YIN's absolute threshold on the cumulative mean normalised difference.
-const THRESHOLD: f64 = 0.15;
-/// Above this the window is called unpitched (noise, a chord, silence).
-const UNVOICED: f64 = 0.35;
 /// Frames every 5 ms.
 const HOP_SECONDS: f64 = 0.005;
 
@@ -30,18 +50,24 @@ pub struct Frame {
     pub rms: f32,
 }
 
-/// The track of `x` (mono, `rate` Hz), and the window length in input frames.
+/// The track of `x` (mono, `rate` Hz) for any melody ([`MELODY`]), and the window length in
+/// input frames.
 pub fn track(x: &[f32], rate: u32) -> (Vec<Frame>, f64) {
+    track_with(x, rate, &MELODY)
+}
+
+/// [`track`] looking for what `s` says.
+pub fn track_with(x: &[f32], rate: u32, s: &Search) -> (Vec<Frame>, f64) {
     if rate == 0 || x.is_empty() {
         return (Vec::new(), 0.0);
     }
     let factor = (rate / TARGET_RATE).max(1) as usize;
     let y = decimate(x, factor);
     let out_rate = f64::from(rate) / factor as f64;
-    let max_lag = (out_rate / MIN_HZ).ceil() as usize;
-    let min_lag = ((out_rate / MAX_HZ).floor() as usize).max(2);
-    // The integration window: one longest period.
-    let w = max_lag;
+    let max_lag = (out_rate / s.min_hz).ceil() as usize;
+    let min_lag = ((out_rate / s.max_hz).floor() as usize).max(2);
+    // The integration window: one longest period (or the least asked for).
+    let w = max_lag.max((s.min_window * out_rate).round() as usize);
     let len = w + max_lag + 1;
     let hop = ((out_rate * HOP_SECONDS).round() as usize).max(1);
     let mut frames = Vec::new();
@@ -73,10 +99,12 @@ pub fn track(x: &[f32], rate: u32) -> (Vec<Frame>, f64) {
             run += d[tau];
             cmnd[tau] = if run > 0.0 && d[tau].is_finite() { d[tau] * tau as f64 / run } else { 1.0 };
         }
+        let deepest = cmnd[min_lag..=max_lag].iter().copied().fold(f64::INFINITY, f64::min);
+        let under = if s.relative > 0.0 { s.threshold.max(deepest + s.relative) } else { s.threshold };
         let mut pick = None;
         let mut tau = min_lag;
         while tau <= max_lag {
-            if cmnd[tau] < THRESHOLD {
+            if cmnd[tau] < under {
                 while tau < max_lag && cmnd[tau + 1] < cmnd[tau] {
                     tau += 1;
                 }
@@ -95,7 +123,7 @@ pub fn track(x: &[f32], rate: u32) -> (Vec<Frame>, f64) {
         } else {
             tau as f64
         };
-        let f0 = (value < UNVOICED && refined > 0.0).then(|| out_rate / refined);
+        let f0 = (value < s.unvoiced && refined > 0.0).then(|| out_rate / refined);
         frames.push(Frame { at: (p as f64 + len as f64 / 2.0) * factor as f64, f0, clarity: 1.0 - value.min(1.0), rms });
         p += hop;
     }

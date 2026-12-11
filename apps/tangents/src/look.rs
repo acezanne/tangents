@@ -30,6 +30,7 @@
 //!   finished session in the project), `sessions` (the toolbar's list), `session-page` (the
 //!   newest session's page), `paste-setup` (the first bar's hits copied, four bars, the
 //!   playhead in bar 3), `paste`, `carry-ghost` (a hit dragged over a second drum track));
+//! - `msg=extract:<track id>:<melody|bass|drums>`: an audio track's extraction, run to its end;
 //! - `msg=pad:<left|right|up|down|cross|triangle|square|circle>`: a gamepad's general control
 //!   pressed on the made-up pad (see `app::pad_keys`; `msg=chop-pad` first: held by tg-chop).
 //! - `msg=bring:versions` / `msg=bring:projects` (the chooser of tracks to bring over),

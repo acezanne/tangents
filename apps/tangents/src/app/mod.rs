@@ -743,6 +743,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 return app.look_bring(&id);
             }
         }
+        // An extraction from an audio track, run to its end: `extract:<track>:<melody|bass|drums>`.
+        b if b.starts_with("extract:") => return app.look_extract(&b["extract:".len()..]),
         // A custom kit whose kick has three variations, its panel showing them.
         "variations" => return app.look_variations(),
         "fixtures" => {
