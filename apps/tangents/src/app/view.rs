@@ -260,11 +260,14 @@ impl Tangents {
         let Some(rw) = &self.hist.rewind else { return space().into() };
         let rows = self.rewind_rows();
         let now = chrono::Local::now();
-        let times: Vec<String> = rows.iter().map(|r| super::history::timeline::when(&r.time, now)).collect();
+        // Relative, so worked out at every view (the timeline redraws with the app's ticks).
+        let times: Vec<String> = rows.iter().map(|r| super::history::timeline::ago(&r.time, now)).collect();
+        let inks = self.rewind_inks(&rows);
         let w = self.rewind_width();
         let tl = crate::ui::rewind::Rewind {
             rows,
             times,
+            inks,
             track_x: self.rewind_track_x(),
             scroll: rw.scroll,
             handle: if rw.dragging { rw.handle } else { None },

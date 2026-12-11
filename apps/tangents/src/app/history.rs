@@ -160,7 +160,9 @@ impl Tangents {
                 (next.doc, m)
             };
             let label = format!("{}{}", self.hist.prefix, label_of(&entry));
-            parent = Some(self.add_step(parent, &label, doc, &meta, *s));
+            // On the undo stack an entry holds the document before its step.
+            let row = self.drum_row_changed(&entry.doc, &doc);
+            parent = Some(self.add_step(parent, (&label, row), doc, &meta, *s));
             made = true;
         }
         let head = match u.last() {
@@ -178,7 +180,7 @@ impl Tangents {
             let Some(entry) = self.studio.engine.history_entry(*s) else { break };
             let meta = self.meta_at(&entry.doc);
             let label = format!("{}{}", self.hist.prefix, label_of(&entry));
-            after = Some(self.add_step(after, &label, Arc::clone(&entry.doc), &meta, *s));
+            after = Some(self.add_step(after, (&label, None), Arc::clone(&entry.doc), &meta, *s));
             made = true;
         }
         if let (Some(h), Some(id)) = (&self.projects.history, &head)
@@ -190,13 +192,53 @@ impl Tangents {
         self.hist.seen = (u, r, open);
     }
 
-    fn add_step(&mut self, parent: Option<String>, label: &str, doc: Arc<Session>, meta: &crate::model::project::ProjectFile, serial: u64) -> String {
+    /// A new history step: `what` is its label and the drum row it changed (if one alone).
+    fn add_step(
+        &mut self,
+        parent: Option<String>,
+        what: (&str, Option<String>),
+        doc: Arc<Session>,
+        meta: &crate::model::project::ProjectFile,
+        serial: u64,
+    ) -> String {
         self.keep_audio(&doc);
         let mark = self.studio.canvas_mark_in(&doc);
         let Some(h) = &self.projects.history else { return String::new() };
-        let id = h.append(parent, label, doc, meta, mark);
+        let id = h.append_about(parent, what.0, what.1, doc, meta, mark);
         self.hist.steps.insert(serial, id.clone());
         id
+    }
+
+    /// The drum row a step from `before` to `after` changed, when it changed one row alone (of
+    /// one drum track): its shorthand ("bd"). The timeline shows it beside the step.
+    fn drum_row_changed(&self, before: &Session, after: &Session) -> Option<String> {
+        use soundcraft_engine::model::ClipContent;
+        let mut found: Option<&'static str> = None;
+        for d in self.studio.drum_tracks() {
+            let notes = |s: &Session| match s.find_clip(d.clip).map(|(_, c)| &c.content) {
+                Some(ClipContent::Midi { sequence }) => sequence.notes.clone(),
+                _ => Vec::new(),
+            };
+            let (a, b) = (notes(before), notes(after));
+            if a == b {
+                continue;
+            }
+            let mut pitches: Vec<u8> = a.iter().chain(b.iter()).map(|n| n.pitch).collect();
+            pitches.sort_unstable();
+            pitches.dedup();
+            let map = self.studio.drum_map_of(d.track);
+            for p in pitches {
+                if a.iter().filter(|n| n.pitch == p).eq(b.iter().filter(|n| n.pitch == p)) {
+                    continue;
+                }
+                let name = map.row_of(p).and_then(|r| crate::model::drums::ROWS.get(r).copied())?;
+                if found.is_some_and(|f| f != name) {
+                    return None;
+                }
+                found = Some(name);
+            }
+        }
+        found.map(str::to_string)
     }
 
     /// Undo (`redo` false) or redo past what the engine holds: the step before (or after) the

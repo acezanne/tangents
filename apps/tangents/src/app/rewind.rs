@@ -10,6 +10,10 @@
 //! starts a fork, and the later steps stay as the other line (a "shadow version"), shown offset
 //! beside the step it left from. A press on a fork switches to that line. Any row's version
 //! button makes a new version of the project from that step, the project staying where it is.
+//!
+//! A drag held near the top or bottom edge scrolls the timeline (at every frame, faster nearer
+//! the edge), the handle following the row under the still pointer; the up and down keys keep
+//! the current row in view.
 
 use super::history::timeline::{self, Row};
 use super::{Message, Tangents};
@@ -42,6 +46,9 @@ pub struct Rewind {
     pub pending: Option<String>,
     /// The row the handle is drawn on while dragging (ahead of the loads).
     pub handle: Option<usize>,
+    /// Where a drag's pointer is (its height in the timeline), and when the last frame was.
+    pub pointer: Option<f32>,
+    last_frame: Option<std::time::Instant>,
     /// The editors' zoom before it opened, and whether it folded the synth pane.
     vp: Viewport,
     folded_pane: bool,
@@ -134,8 +141,18 @@ impl Tangents {
         if folded_pane {
             self.view.synth_open = false;
         }
-        self.hist.rewind =
-            Some(Rewind { scroll: 0.0, height: 0.0, dragging: false, pending: None, handle: None, vp: self.view.vp, folded_pane, loads: (0, 0.0) });
+        self.hist.rewind = Some(Rewind {
+            scroll: 0.0,
+            height: 0.0,
+            dragging: false,
+            pending: None,
+            handle: None,
+            pointer: None,
+            last_frame: None,
+            vp: self.view.vp,
+            folded_pane,
+            loads: (0, 0.0),
+        });
         // The editors are re-fitted to the room left once laid out (see `fit_if_needed`).
         self.view.needs_fit = true;
         self.rewind_follow();
@@ -158,6 +175,7 @@ impl Tangents {
         let pending = self.hist.rewind.as_mut().and_then(|r| {
             r.dragging = false;
             r.handle = None;
+            r.pointer = None;
             r.pending.take()
         });
         if let Some(id) = pending {
@@ -168,10 +186,55 @@ impl Tangents {
         }
     }
 
-    /// At every frame while open: the step a drag left the handle on, loaded.
+    /// At every frame while open: a drag held near an edge scrolls, and the step a drag left the
+    /// handle on is loaded.
     pub(super) fn rewind_tick(&mut self) {
+        let now = std::time::Instant::now();
+        let dt = self.hist.rewind.as_mut().map_or(0.0, |r| r.last_frame.replace(now).map_or(0.0, |t| (now - t).as_secs_f32()));
+        // A stall (or the first frame) is not a long scroll.
+        self.rewind_edge_scroll(dt.min(0.1));
         let Some(id) = self.hist.rewind.as_mut().and_then(|r| r.pending.take()) else { return };
         self.rewind_load(&id, false);
+    }
+
+    /// `dt` seconds of a drag held near an edge: scrolled that way, the handle on the line row
+    /// now under the pointer.
+    pub(super) fn rewind_edge_scroll(&mut self, dt: f32) {
+        let Some(rw) = self.hist.rewind.as_ref() else { return };
+        let Some(y) = rw.pointer.filter(|_| rw.dragging) else { return };
+        let v = crate::ui::rewind::edge_speed(y, rw.height);
+        if v == 0.0 || dt <= 0.0 {
+            return;
+        }
+        let rows = self.rewind_rows();
+        let Some(rw) = self.hist.rewind.as_mut() else { return };
+        rw.scroll = (rw.scroll + v * dt).clamp(0.0, crate::ui::rewind::max_scroll(rows.len(), rw.height));
+        Self::rewind_aim(rw, &rows, y);
+    }
+
+    /// The handle onto the line row under a drag at `y` (loaded at the next frame).
+    fn rewind_aim(rw: &mut Rewind, rows: &[Row], y: f32) {
+        if let Some(i) = crate::ui::rewind::line_row(rows, y, rw.scroll)
+            && rw.handle != Some(i)
+        {
+            rw.handle = Some(i);
+            rw.pending = Some(rows[i].id.clone());
+        }
+    }
+
+    /// Each row's tracks' colours as drawn, for the tracks still in the project.
+    pub(super) fn rewind_inks(&self, rows: &[Row]) -> Vec<Vec<iced::Color>> {
+        let session = self.studio.engine.session();
+        rows.iter()
+            .map(|r| {
+                r.tracks
+                    .iter()
+                    .map(|t| soundcraft_engine::model::TrackId(*t))
+                    .filter(|t| session.track(*t).is_some())
+                    .map(|t| theme::track_ink(self.track_color(t)))
+                    .collect()
+            })
+            .collect()
     }
 
     fn rewind_load(&mut self, id: &str, write: bool) {
@@ -217,11 +280,11 @@ impl Tangents {
                     self.rewind_load(&id, false);
                 }
             }
-            RewindInput::Drag(row) if dragging => {
+            RewindInput::Drag(y) if dragging => {
                 let rows = self.rewind_rows();
-                if let (Some(r), Some(rw)) = (rows.get(row).filter(|r| !r.is_fork()), self.hist.rewind.as_mut()) {
-                    rw.handle = Some(row);
-                    rw.pending = Some(r.id.clone());
+                if let Some(rw) = self.hist.rewind.as_mut() {
+                    rw.pointer = Some(y);
+                    Self::rewind_aim(rw, &rows, y);
                 }
             }
             RewindInput::Drag(_) => {}

@@ -7,31 +7,48 @@
 //! step's label and time; a press on it switches to that line. Every row has a small "make a
 //! version" button at its right end, shown on the row under the pointer and on the current one.
 //! Floats straight on the background, no panel. Rows outside the visible height are not drawn
-//! (hundreds of steps stay cheap); the wheel scrolls.
+//! (hundreds of steps stay cheap); the wheel scrolls, and so does a drag held near the top or the
+//! bottom edge (faster nearer the edge, see [`edge_speed`]).
+//!
+//! Each step's dot on the track is the colour of the track it changed (several: the first, the
+//! others as small dots beside it), a drum row's shorthand ("bd") beside it when it changed one
+//! row; changes to the project as a whole (tempo, key, bars...) are in the accent colour; a step
+//! whose track is gone keeps the plain dot. A faint icon left of the track says what kind of edit
+//! it was (`timeline::Category`; none when not known). Times are relative ("4 min", "yesterday");
+//! the current row and the one under the pointer add the full date and time.
 
-use crate::app::history::timeline::{Kind, Row};
+use crate::app::history::timeline::{Category, Kind, Row};
 use crate::ui::icons::{self, Icon};
 use crate::ui::piano_roll::label;
 use crate::ui::theme::{self, fade};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::text::Alignment;
-use iced::{Point, Rectangle, Renderer, Size, Theme, mouse};
+use iced::{Color, Point, Rectangle, Renderer, Size, Theme, mouse};
 
 /// A row's height.
 pub const ROW_H: f32 = 24.0;
 /// Room above the first row.
 pub const TOP: f32 = 10.0;
-/// From the track to the times (past a fork's offset).
-const TIME_DX: f32 = 30.0;
+/// From the track to the times (past a fork's offset and a drum row's shorthand).
+const TIME_DX: f32 = 40.0;
 /// A fork's offset right of the track.
 const FORK_DX: f32 = 14.0;
-/// The times' room, and the version button's.
-const TIME_W: f32 = 78.0;
+/// The times' room (a relative time and, on the current row, the full one), and the version
+/// button's.
+const TIME_W: f32 = 124.0;
 const VERSION_W: f32 = 24.0;
 /// The timeline's room right of its track: the times and the version button.
 pub const RIGHT_W: f32 = TIME_DX + TIME_W + VERSION_W;
 /// A label's room is cut to what fits: roughly this per character at its size.
 const CH: f32 = 6.4;
+/// The same at the times' size.
+const CAPTION_CH: f32 = 5.6;
+/// From the track to the right end of the labels (the category icon between).
+const LABEL_DX: f32 = 28.0;
+const ICON_DX: f32 = 16.0;
+/// A drag held this near the top or bottom edge scrolls, up to `EDGE_SPEED` points a second.
+pub const EDGE: f32 = 48.0;
+pub const EDGE_SPEED: f32 = 1200.0;
 const HANDLE_R: f32 = 11.0;
 
 /// What the pointer did over the timeline.
@@ -39,8 +56,8 @@ const HANDLE_R: f32 = 11.0;
 pub enum RewindInput {
     /// A press on a row (not its version button).
     Press(usize),
-    /// The press dragged over another row.
-    Drag(usize),
+    /// The press dragged: the pointer's height in the timeline (may be past its edges).
+    Drag(f32),
     Release,
     /// A row's "make a version" button.
     Version(usize),
@@ -52,8 +69,10 @@ pub enum RewindInput {
 
 pub struct Rewind {
     pub rows: Vec<Row>,
-    /// Each row's time as shown.
+    /// Each row's time as shown (relative).
     pub times: Vec<String>,
+    /// Each row's tracks' colours (those still in the project).
+    pub inks: Vec<Vec<Color>>,
     /// The track's x in the timeline.
     pub track_x: f32,
     /// Points scrolled off the top.
@@ -82,14 +101,60 @@ pub fn row_at(y: f32, scroll: f32, rows: usize) -> Option<usize> {
     (r >= 0.0 && (r as usize) < rows).then_some(r as usize)
 }
 
+/// The row a drag at `y` lands on: the nearest step of the current line (forks are chosen with
+/// a press, never on the way).
+pub fn line_row(rows: &[Row], y: f32, scroll: f32) -> Option<usize> {
+    let n = rows.len();
+    if n == 0 {
+        return None;
+    }
+    let at = ((y + scroll - TOP) / ROW_H).floor().clamp(0.0, (n - 1) as f32) as usize;
+    let line = |i: &usize| !rows[*i].is_fork();
+    (at..n).find(line).into_iter().chain((0..at).rev().find(line)).min_by_key(|i| i.abs_diff(at))
+}
+
+/// How fast a drag held at `y` scrolls a timeline `h` tall (points a second; up is negative):
+/// nothing away from the edges, growing to [`EDGE_SPEED`] at them and past them.
+pub fn edge_speed(y: f32, h: f32) -> f32 {
+    if h <= 2.0 * EDGE {
+        return 0.0;
+    }
+    let t = if y < EDGE {
+        -((EDGE - y) / EDGE).min(1.0)
+    } else if y > h - EDGE {
+        ((y - (h - EDGE)) / EDGE).min(1.0)
+    } else {
+        0.0
+    };
+    t * t.abs() * EDGE_SPEED
+}
+
+/// The icon of a kind of edit.
+fn category_icon(c: Category) -> Icon {
+    match c {
+        Category::Draw => Icon::Pencil,
+        Category::Param => Icon::Knob,
+        Category::Mix => Icon::Speaker,
+        Category::Structure => Icon::Bars,
+        Category::Sound => Icon::Sine,
+        Category::Record => Icon::Record,
+        Category::Agent => Icon::Agent,
+    }
+}
+
 /// How far to scroll at the most for `rows` rows in a timeline `h` tall.
 pub fn max_scroll(rows: usize, h: f32) -> f32 {
     (TOP * 2.0 + rows as f32 * ROW_H - h).max(0.0)
 }
 
-/// `s` cut to `w` points (an ellipsis at its end).
+/// `s` cut to `w` points (an ellipsis at its end), at a label's size.
 fn fit(s: &str, w: f32) -> String {
-    let n = (w / CH).floor().max(1.0) as usize;
+    fit_at(s, w, CH)
+}
+
+/// [`fit`] for text `ch` points a character.
+fn fit_at(s: &str, w: f32, ch: f32) -> String {
+    let n = (w / ch).floor().max(1.0) as usize;
     if s.chars().count() <= n {
         return s.to_string();
     }
@@ -99,20 +164,45 @@ fn fit(s: &str, w: f32) -> String {
 }
 
 impl Rewind {
-    /// The row a drag over `y` lands on: the nearest step of the current line (forks are
-    /// chosen with a press, never on the way).
-    fn line_row(&self, y: f32) -> Option<usize> {
-        let n = self.rows.len();
-        if n == 0 {
-            return None;
-        }
-        let at = ((y + self.scroll - TOP) / ROW_H).floor().clamp(0.0, (n - 1) as f32) as usize;
-        let line = |i: &usize| !self.rows[*i].is_fork();
-        (at..n).find(line).into_iter().chain((0..at).rev().find(line)).min_by_key(|i| i.abs_diff(at))
-    }
-
     fn on_version(&self, x: f32, w: f32) -> bool {
         x >= w - VERSION_W
+    }
+
+    /// Row `i`'s dot at `at`: its track's colour (several tracks: the first, the others as small
+    /// dots beside it; a drum row's shorthand there instead), the accent for a change to the whole
+    /// project, `ink` when neither is known. Quiet rows and forks are rings.
+    fn draw_dot(&self, f: &mut Frame, i: usize, at: Point, ink: Color) {
+        let r = &self.rows[i];
+        let strength = if r.here {
+            1.0
+        } else if r.later || r.is_fork() || r.quiet {
+            0.5
+        } else {
+            0.9
+        };
+        let inks: &[Color] = self.inks.get(i).map_or(&[], Vec::as_slice);
+        let first = if r.general && !r.quiet { Some(theme::accent()) } else { inks.first().copied() };
+        let color = first.map_or(ink, |c| fade(c, strength));
+        let ring = r.is_fork() || r.quiet;
+        let dot = Path::circle(at, if ring { 3.0 } else { 2.5 });
+        if ring {
+            f.fill(&dot, theme::background());
+            f.stroke(&dot, Stroke::default().with_width(1.2).with_color(color));
+        } else {
+            f.fill(&dot, color);
+        }
+        if r.general || r.quiet {
+            return;
+        }
+        if let Some(row) = &r.row {
+            // Clear of the handle on the current row.
+            let dx = if r.here { HANDLE_R + 3.0 } else { 6.0 };
+            label(f, row, Point::new(at.x + dx, at.y), theme::CAPTION, color, Alignment::Left);
+            return;
+        }
+        for (k, c) in inks.iter().skip(1).take(2).enumerate() {
+            f.fill(&Path::circle(Point::new(at.x + 7.0 + k as f32 * 4.5, at.y), 1.6), fade(*c, strength));
+        }
     }
 
     /// The line row below fork row `i` (the step it leaves from).
@@ -148,14 +238,13 @@ impl canvas::Program<RewindInput> for Rewind {
                 Some(Action::publish(RewindInput::Release).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
+                // Every move is told (the app scrolls while it is held near an edge).
                 let p = cursor.position()?;
-                let r = self.line_row(p.y - bounds.y)?;
+                let y = p.y - bounds.y;
+                let r = line_row(&self.rows, y, self.scroll)?;
                 state.hover = Some(r);
-                if state.last == Some(r) {
-                    return Some(Action::capture());
-                }
                 state.last = Some(r);
-                Some(Action::publish(RewindInput::Drag(r)).and_capture())
+                Some(Action::publish(RewindInput::Drag(y)).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
                 let hover = at.and_then(|p| row_at(p.y, self.scroll, self.rows.len()));
@@ -224,12 +313,10 @@ impl canvas::Program<RewindInput> for Rewind {
                 b.bezier_curve_to(Point::new(x, from - ROW_H * 0.6), Point::new(dot_x, y + ROW_H * 0.5), Point::new(dot_x, y + 3.0));
                 f.stroke(&b.build(), Stroke::default().with_width(1.2).with_color(theme::line_strong()));
             }
-            let dot = Path::circle(Point::new(dot_x, y), if r.is_fork() || r.quiet { 3.0 } else { 2.5 });
-            if r.is_fork() || r.quiet {
-                f.fill(&dot, theme::background());
-                f.stroke(&dot, Stroke::default().with_width(1.2).with_color(ink));
-            } else {
-                f.fill(&dot, ink);
+            self.draw_dot(&mut f, i, Point::new(dot_x, y), ink);
+            if let Some(c) = r.category {
+                // Faint: a hint, under the label.
+                icons::draw(&mut f, category_icon(c), Point::new(x - ICON_DX, y), 12.0, fade(theme::text_faint(), 0.7));
             }
             let text = match r.kind {
                 Kind::Fork { steps } => {
@@ -239,17 +326,31 @@ impl canvas::Program<RewindInput> for Rewind {
                 Kind::Line => r.label.clone(),
             };
             let text = if text.is_empty() { "edit".to_string() } else { text };
-            let room = x - 18.0;
-            label(&mut f, &fit(&text, room), Point::new(x - 14.0, y), theme::TEXT_SM, ink, Alignment::Right);
+            let room = x - LABEL_DX - 4.0;
+            label(&mut f, &fit(&text, room), Point::new(x - LABEL_DX, y), theme::TEXT_SM, ink, Alignment::Right);
             let time = self.times.get(i).map_or("", String::as_str);
+            let time_x = x + TIME_DX;
             label(
                 &mut f,
-                &fit(time, TIME_W),
-                Point::new(x + TIME_DX, y),
+                &fit_at(time, TIME_W, CAPTION_CH),
+                Point::new(time_x, y),
                 theme::CAPTION,
                 if r.here { theme::text_dim() } else { theme::text_faint() },
                 Alignment::Left,
             );
+            if hover || r.here {
+                // The full date and time after it.
+                let used = time.chars().count() as f32 * CAPTION_CH + 8.0;
+                let whole = crate::app::history::timeline::full(&r.time);
+                label(
+                    &mut f,
+                    &fit_at(&whole, TIME_W - used, CAPTION_CH),
+                    Point::new(time_x + used, y),
+                    theme::CAPTION,
+                    theme::text_faint(),
+                    Alignment::Left,
+                );
+            }
             if hover || r.here {
                 let c = if hover { theme::text_dim() } else { theme::text_faint() };
                 icons::draw(&mut f, Icon::Version, Point::new(w - VERSION_W / 2.0, y), 14.0, c);
@@ -284,7 +385,7 @@ impl canvas::Program<RewindInput> for Rewind {
 
 #[cfg(test)]
 mod tests {
-    use super::{fit, max_scroll, row_at, row_y};
+    use super::{EDGE, EDGE_SPEED, edge_speed, fit, max_scroll, row_at, row_y};
 
     #[test]
     fn rows_and_positions_agree() {
@@ -296,5 +397,19 @@ mod tests {
         assert!(max_scroll(300, 500.0) > 6000.0);
         assert_eq!(fit("draw shape", 200.0), "draw shape");
         assert!(fit("a very long label that will not fit", 60.0).ends_with('…'));
+    }
+
+    /// A drag held near an edge scrolls that way, faster nearer it; away from them, not at all.
+    #[test]
+    fn a_drag_near_an_edge_scrolls_faster_nearer_it() {
+        let h = 600.0;
+        assert_eq!(edge_speed(300.0, h), 0.0);
+        assert_eq!(edge_speed(EDGE + 1.0, h), 0.0);
+        let (near, nearer) = (edge_speed(h - EDGE / 2.0, h), edge_speed(h - 4.0, h));
+        assert!(near > 0.0 && nearer > near, "down: {near} {nearer}");
+        assert!(edge_speed(10.0, h) < edge_speed(30.0, h) && edge_speed(30.0, h) < 0.0, "up");
+        assert_eq!(edge_speed(-200.0, h), -EDGE_SPEED, "past the edge: the most");
+        assert_eq!(edge_speed(h + 200.0, h), EDGE_SPEED);
+        assert_eq!(edge_speed(10.0, 80.0), 0.0, "too short to have edges");
     }
 }

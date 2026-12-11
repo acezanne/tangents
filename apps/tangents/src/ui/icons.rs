@@ -85,6 +85,12 @@ pub enum Icon {
     Version,
     /// The history: a clock face, its hands at ten to two, an arrow going back round its rim.
     Clock,
+    /// A parameter changed: a knob, its pointer up and to the right, ticks round it.
+    Knob,
+    /// The arrangement's frame (tracks, bars, tempo): a bar of music, its lines and bar lines.
+    Bars,
+    /// Made by an agent (the command line): a four-pointed spark.
+    Agent,
 }
 
 #[derive(Clone, Copy)]
@@ -376,6 +382,24 @@ fn shape(icon: Icon) -> (Path, bool) {
                 b.move_to(p(x + 2.4, y));
                 b.circle(p(x, y), 2.4);
             }
+        }
+        Icon::Knob => {
+            b.circle(p(12.0, 13.0), 6.0);
+            poly(b, &[(12.0, 13.0), (15.0, 9.5)]);
+            poly(b, &[(5.0, 19.5), (4.0, 20.5)]);
+            poly(b, &[(19.0, 19.5), (20.0, 20.5)]);
+            poly(b, &[(12.0, 4.5), (12.0, 3.0)]);
+        }
+        Icon::Bars => {
+            poly(b, &[(3.5, 8.0), (20.5, 8.0)]);
+            poly(b, &[(3.5, 16.0), (20.5, 16.0)]);
+            for x in [3.5, 12.0, 20.5] {
+                poly(b, &[(x, 8.0), (x, 16.0)]);
+            }
+        }
+        Icon::Agent => {
+            poly(b, &[(12.0, 3.5), (13.6, 10.4), (20.5, 12.0), (13.6, 13.6), (12.0, 20.5), (10.4, 13.6), (3.5, 12.0), (10.4, 10.4)]);
+            b.close();
         }
         Icon::Duplicate => {
             b.rounded_rectangle(p(4.5, 8.5), Size::new(11.0, 11.0), 2.0.into());

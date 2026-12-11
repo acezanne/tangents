@@ -21,10 +21,12 @@
 //!   A line that is not a complete record (a torn last line after a crash, or a kind this version
 //!   does not know) is skipped. Kinds:
 //!   - `{"kind":"history","format":1}`: the first line.
-//!   - `{"kind":"step","id","parent","time","label","tracks","session","tangents","mark","bytes"}`:
+//!   - `{"kind":"step","id","parent","time","label","tracks","row","session","tangents","mark","bytes"}`:
 //!     a step. `id` is 16 hex digits, unique; `parent` the step it follows (null: the first one
 //!     kept); `time` UTC, RFC 3339 to the second; `label` what was done (may be empty); `tracks`
-//!     the ids of the tracks it changed; `session` and `tangents` the root objects of the state it
+//!     the ids of the tracks it changed; `row` (optional, newer steps only) the drum row it changed
+//!     when it changed one row alone, by its shorthand ("bd"); `session` and `tangents` the root
+//!     objects of the state it
 //!     leads to; `mark` the canvas mark that state holds; `bytes` what the step added on disk.
 //!     A step record makes it the current step.
 //!   - `{"kind":"head","id","time"}`: the current step moved (undo, redo).
@@ -137,6 +139,9 @@ pub struct Step {
     pub label: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<u64>,
+    /// The drum row it changed, when one row alone ("bd"; none in older logs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
     /// Empty while the step is still being written.
     pub session: Hash,
     pub tangents: Hash,
@@ -494,12 +499,26 @@ impl History {
     /// A new step after `parent`, leading to `session` and `meta`: current at once, written in
     /// the background.
     pub fn append(&self, parent: Option<String>, label: &str, session: Arc<Session>, meta: &ProjectFile, mark: u64) -> String {
+        self.append_about(parent, label, None, session, meta, mark)
+    }
+
+    /// [`History::append`], noting the drum row the step changed (see [`Step::row`]).
+    pub fn append_about(
+        &self,
+        parent: Option<String>,
+        label: &str,
+        row: Option<String>,
+        session: Arc<Session>,
+        meta: &ProjectFile,
+        mark: u64,
+    ) -> String {
         let step = Step {
             id: new_step_id(),
             parent,
             time: now_utc(),
             label: label.to_string(),
             tracks: Vec::new(),
+            row,
             session: String::new(),
             tangents: String::new(),
             mark,
@@ -1168,6 +1187,7 @@ impl Worker {
             time: now_utc(),
             label: label.into(),
             tracks: Vec::new(),
+            row: None,
             session: String::new(),
             tangents: String::new(),
             mark,

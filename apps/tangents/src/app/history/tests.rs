@@ -195,6 +195,11 @@ fn rows(a: &Tangents) -> Vec<timeline::Row> {
     h.read(timeline::rows)
 }
 
+/// A drag over row `r` (not scrolled).
+fn drag_to(r: usize) -> RewindInput {
+    RewindInput::Drag(crate::ui::rewind::row_y(r, 0.0))
+}
+
 fn input(a: &mut Tangents, i: RewindInput) {
     let _ = a.update(Message::Rewind(RewindMsg::Input(i)));
 }
@@ -311,14 +316,14 @@ fn scrubbing_moves_the_project_and_leaves_no_stray_steps() {
     // Rows newest first: row k is state 6 - k.
     input(&mut a, RewindInput::Press(0));
     for r in 1..=4 {
-        input(&mut a, RewindInput::Drag(r));
+        input(&mut a, drag_to(r));
         // Moves come faster than frames: only the latest is loaded, at the frame.
-        input(&mut a, RewindInput::Drag(r));
+        input(&mut a, drag_to(r));
         a.rewind_tick();
         settle(&mut a);
         assert_eq!(doc(&a), states[6 - r], "live at row {r}");
     }
-    input(&mut a, RewindInput::Drag(5));
+    input(&mut a, drag_to(5));
     input(&mut a, RewindInput::Release);
     assert_eq!(doc(&a), states[1], "the release loads where it stopped");
     assert_eq!(steps(&a), made, "scrubbing adds no step");
@@ -340,8 +345,8 @@ fn scrubbing_moves_the_project_and_leaves_no_stray_steps() {
     assert_eq!(steps(&a), made);
 }
 
-/// The rows: newest at the top, the current one marked, redo-able ones above it; times today
-/// show the time alone, earlier days the day too.
+/// The rows: newest at the top, the current one marked, redo-able ones above it; times are
+/// relative, and the full date and time is there for the current row.
 #[test]
 fn the_timeline_lists_steps_newest_first_with_their_times() {
     let dir = TempDir::new("tangents-history-rows");
@@ -355,12 +360,10 @@ fn the_timeline_lists_steps_newest_first_with_their_times() {
     assert_eq!(row_labels(&a), ["bars later", "bars <", "bars", "history starts"]);
     let now = chrono::Local::now();
     let r = rows(&a);
-    assert_eq!(timeline::when(&r[0].time, now).len(), 5, "today: the time alone");
-    let yesterday = now - chrono::Duration::days(1);
-    let t = yesterday.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let shown = timeline::when(&t, now);
-    assert!(shown.ends_with(&yesterday.format("%H:%M").to_string()) && shown.contains(' '), "{shown}");
-    assert_eq!(timeline::when("2020-03-04T10:00:00Z", now), "4 mar 2020");
+    assert_eq!(timeline::ago(&r[0].time, now), "now");
+    let full = timeline::full(&r[0].time);
+    assert!(full.ends_with(&now.format("%H:%M").to_string()) || full.len() > 12, "{full}");
+    assert!(full.contains(&now.format("%Y").to_string()), "the full date has the year: {full}");
 }
 
 /// A version made from a past step holds that step's state; the project stays where it is.
@@ -463,4 +466,218 @@ fn hundreds_of_steps_stay_quick_to_scrub() {
     eprintln!("history scrub: {n} steps, rows {rows_ms:.2} ms, load avg {avg:.1} ms, max {max:.1} ms");
     assert!(rows_ms < 50.0 && avg < 150.0, "rows {rows_ms} ms, load avg {avg} ms");
     assert_eq!(steps(&a), n, "no step added");
+}
+
+// ---- timeline tweaks: toggles folded, subjects, times, edge scrolling ---------------------------
+
+fn mute(a: &mut Tangents, on: bool) {
+    a.studio.action("mute", |s, k| s.set_mute(k, s.synth, on)).unwrap();
+    settle(a);
+}
+
+fn solo_drums(a: &mut Tangents, on: bool) {
+    a.studio.action("solo", |s, k| s.set_solo(k, s.drums, on)).unwrap();
+    settle(a);
+}
+
+fn tempo(a: &mut Tangents, bpm: f64) {
+    a.studio.action("tempo", |s, k| s.set_tempo(k, bpm)).unwrap();
+    settle(a);
+}
+
+/// Mute and solo toggles one after another are one row; a run that ends where it began shows
+/// none (unless the project is at its end); the steps stay, undo walks them one by one, and the
+/// row below a run is the state before it.
+#[test]
+fn runs_of_mute_and_solo_toggles_fold_into_one_row() {
+    let dir = TempDir::new("tangents-history-toggles");
+    let store = Store::new(dir.to_path_buf());
+    let mut a = boot(&store);
+    tempo(&mut a, 100.0);
+    for on in [true, false, true, false] {
+        mute(&mut a, on);
+    }
+    assert_eq!(row_labels(&a), ["mute · 4 toggles, no change <", "tempo", "history starts"], "at its end: shown, honestly");
+    tempo(&mut a, 110.0);
+    assert_eq!(row_labels(&a), ["tempo <", "tempo", "history starts"], "no net change: no row");
+    let before_run = doc(&a);
+    mute(&mut a, true);
+    solo_drums(&mut a, true);
+    mute(&mut a, false);
+    let after_run = doc(&a);
+    tempo(&mut a, 120.0);
+    assert_eq!(row_labels(&a), ["tempo <", "mute, solo · 3 toggles", "tempo", "tempo", "history starts"]);
+    let h = a.projects.history.as_ref().unwrap();
+    let all = h.read(|t| crate::app::history::timeline::rows_with(t, false)).len();
+    assert_eq!(all, 11, "every step is still there, one row each unfolded");
+    assert_eq!(steps(&a), 11);
+    let run = &rows(&a)[1];
+    assert_eq!(run.toggles, 3);
+    assert!(run.tracks.contains(&a.studio.synth.0) && run.tracks.contains(&a.studio.drums.0), "its tracks: the synth's and the drums'");
+    // The timeline: down from the run's row is the state before the run.
+    a.rewind_open();
+    let down = crate::app::keys::Nudge { steps: 0, beats: 0, semitones: -1 };
+    let _ = a.update(Message::Nudge(down));
+    assert_eq!(doc(&a), after_run, "the run's row: its end");
+    let _ = a.update(Message::Nudge(down));
+    assert_eq!(doc(&a), before_run, "the row below: before the run");
+    let up = crate::app::keys::Nudge { semitones: 1, ..down };
+    let _ = a.update(Message::Nudge(up));
+    assert_eq!(doc(&a), after_run, "and up again: the run's end in one step");
+    a.rewind_close();
+    // Undo from the run's end walks its toggles one by one (the steps are kept as they were).
+    let _ = a.update(Message::Undo);
+    assert!(a.studio.soloed(a.studio.drums) && a.studio.muted(a.studio.synth), "one toggle back");
+    assert_eq!(
+        row_labels(&a)[..3],
+        ["tempo later".to_string(), "mute later".to_string(), "mute, solo · 2 toggles <".to_string()],
+        "split at the current step"
+    );
+}
+
+/// Each row knows its subject: the track it changed (its colour as the lanes draw it), the drum
+/// row it changed ("bd"), or the whole project (tempo: accent); and its kind of edit.
+#[test]
+fn rows_know_their_track_drum_row_and_kind() {
+    let dir = TempDir::new("tangents-history-subjects");
+    let store = Store::new(dir.to_path_buf());
+    let mut a = boot(&store);
+    tempo(&mut a, 100.0);
+    mute(&mut a, true);
+    a.studio.action("hits", |s, k| s.add_drum_hits(k, s.drums, &[(0, 0, 120, 100, 0)])).unwrap();
+    settle(&mut a);
+    a.studio.action("hits", |s, k| s.add_drum_hits(k, s.drums, &[(1, 480, 120, 100, 0), (7, 960, 60, 90, 0)])).unwrap();
+    settle(&mut a);
+    let r = rows(&a);
+    let labels: Vec<&str> = r.iter().map(|r| r.label.as_str()).collect();
+    assert_eq!(labels, ["hits", "hits", "mute", "tempo", "history starts"]);
+    assert_eq!((r[0].row.as_deref(), r[1].row.as_deref()), (None, Some("bd")), "one row changed: its shorthand; two: none");
+    assert_eq!(r[1].tracks, [a.studio.drums.0]);
+    assert_eq!(r[2].tracks, [a.studio.synth.0]);
+    assert!(r[3].general && !r[2].general && !r[1].general, "tempo is the whole project's");
+    use crate::app::history::timeline::Category;
+    assert_eq!(
+        [r[1].category, r[2].category, r[3].category, r[4].category],
+        [Some(Category::Draw), Some(Category::Mix), Some(Category::Structure), None]
+    );
+    let inks = a.rewind_inks(&r);
+    let synth = crate::ui::theme::track_ink(a.track_color(a.studio.synth));
+    assert_eq!(inks[2], [synth], "the synth's colour");
+    assert_eq!(inks[1], [crate::ui::theme::track_ink(a.track_color(a.studio.drums))]);
+    // Reopened from disk, the row is still known; a step written before rows were recorded has none.
+    a.projects.save(&mut a.studio).unwrap();
+    drop(a);
+    let a = boot(&store);
+    assert_eq!(rows(&a)[1].row.as_deref(), Some("bd"));
+    let old: crate::history::Step = serde_json::from_str(
+        r#"{"id":"0123456789abcdef","parent":null,"time":"2026-01-01T00:00:00Z","label":"hits","tracks":[2],"session":"","tangents":""}"#,
+    )
+    .unwrap();
+    assert_eq!((old.row, old.tracks), (None, vec![2]));
+}
+
+#[test]
+fn categories_come_from_labels() {
+    use crate::app::history::timeline::{Category, category, general};
+    for (label, c) in [
+        ("draw shape", Some(Category::Draw)),
+        ("move anchor", Some(Category::Draw)),
+        ("drums", Some(Category::Draw)),
+        ("drums remove", Some(Category::Structure)),
+        ("knob", Some(Category::Param)),
+        ("automation take", Some(Category::Record)),
+        ("extract melody", Some(Category::Record)),
+        ("fx add", Some(Category::Sound)),
+        ("instrument remove", Some(Category::Structure)),
+        ("volume", Some(Category::Mix)),
+        ("agent: bars", Some(Category::Agent)),
+        ("keep pitch", Some(Category::Param)),
+        ("opened", None),
+        ("something new", None),
+    ] {
+        assert_eq!(category(label), c, "{label}");
+    }
+    assert!(general("tempo") && general("key") && general("bars") && general("part window") && general("agent: bars"));
+    assert!(!general("mute") && !general("keep pitch") && !general("draw shape"));
+}
+
+/// Times are relative ("now", "4 min", "2 h", "yesterday", "3 d", "12 dec"), the full date and
+/// time beside the current row's.
+#[test]
+fn times_are_relative() {
+    use crate::app::history::timeline::{ago, full};
+    use chrono::TimeZone;
+    let now = chrono::Local.with_ymd_and_hms(2026, 12, 11, 15, 0, 0).unwrap();
+    let at = |d: chrono::Duration| (now - d).with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    assert_eq!(ago(&at(chrono::Duration::seconds(20)), now), "now");
+    assert_eq!(ago(&at(chrono::Duration::minutes(4)), now), "4 min");
+    assert_eq!(ago(&at(chrono::Duration::minutes(130)), now), "2 h");
+    assert_eq!(ago(&at(chrono::Duration::hours(20)), now), "yesterday");
+    assert_eq!(ago(&at(chrono::Duration::days(3)), now), "3 d");
+    assert_eq!(ago(&at(chrono::Duration::days(20)), now), "21 nov");
+    assert_eq!(ago(&at(chrono::Duration::days(400)), now), "6 nov 2025");
+    assert_eq!(ago("not a time", now), "");
+    assert_eq!(full(&at(chrono::Duration::minutes(4))), "11 dec 2026 14:56");
+}
+
+/// A drag held near the bottom edge scrolls on, at every frame, the handle following the row
+/// under the still pointer (loaded at the frame); the keys keep the current row in view.
+#[test]
+fn a_drag_held_near_an_edge_scrolls_and_keys_keep_the_row_in_view() {
+    let dir = TempDir::new("tangents-history-edge");
+    let store = Store::new(dir.to_path_buf());
+    let mut a = boot(&store);
+    for i in 0..60 {
+        tempo(&mut a, 80.0 + f64::from(i));
+    }
+    a.rewind_open();
+    let h = 240.0;
+    input(&mut a, RewindInput::Resized(iced::Size::new(300.0, h)));
+    input(&mut a, RewindInput::Press(0));
+    let y = h - 4.0;
+    input(&mut a, RewindInput::Drag(y));
+    let under = a.hist.rewind.as_ref().unwrap().handle.unwrap();
+    assert_eq!(a.hist.rewind.as_ref().unwrap().scroll, 0.0);
+    for _ in 0..5 {
+        a.rewind_edge_scroll(0.05);
+        a.rewind_tick();
+        settle(&mut a);
+    }
+    let rw = a.hist.rewind.as_ref().unwrap();
+    assert!(rw.scroll > 100.0, "scrolled: {}", rw.scroll);
+    let at = rw.handle.unwrap();
+    assert!(at > under + 3, "the handle follows: row {at} (was {under})");
+    let id = rows(&a)[at].id.clone();
+    assert_eq!(a.hist.head.as_deref(), Some(id.as_str()), "and the project with it");
+    // Away from the edges: no more scrolling.
+    input(&mut a, RewindInput::Drag(h / 2.0));
+    let s = a.hist.rewind.as_ref().unwrap().scroll;
+    a.rewind_edge_scroll(0.05);
+    assert_eq!(a.hist.rewind.as_ref().unwrap().scroll, s);
+    input(&mut a, RewindInput::Release);
+    // The keys: down to the oldest steps, the current row always shown.
+    let down = crate::app::keys::Nudge { steps: 0, beats: 0, semitones: -1 };
+    for _ in 0..40 {
+        let _ = a.update(Message::Nudge(down));
+        let r = rows(&a);
+        let i = r.iter().position(|r| r.here).unwrap();
+        let rw = a.hist.rewind.as_ref().unwrap();
+        let y = crate::ui::rewind::row_y(i, rw.scroll);
+        assert!((0.0..=h).contains(&y), "row {i} at {y}");
+    }
+    a.rewind_close();
+}
+
+/// The owner's history (a copy, read only), when `TANGENTS_HISTORY_PROJECT` names its folder:
+/// its steps, mute and solo steps, and the timeline's rows unfolded and folded.
+#[test]
+#[ignore = "measures a project given by its folder"]
+fn measure_a_projects_timeline() {
+    let Some(dir) = std::env::var_os("TANGENTS_HISTORY_PROJECT") else { return };
+    let h = crate::history::History::open(std::path::Path::new(&dir));
+    let (n, toggles, before, after) = h.read(|t| {
+        let toggles = t.steps().filter(|s| s.label == "mute" || s.label == "solo").count();
+        (t.len(), toggles, crate::app::history::timeline::rows_with(t, false).len(), crate::app::history::timeline::rows(t).len())
+    });
+    eprintln!("history: {n} steps, {toggles} mute/solo, rows {before} unfolded, {after} folded");
 }
