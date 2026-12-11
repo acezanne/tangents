@@ -107,6 +107,10 @@ impl Tangents {
                 if let Some(t) = self.space_drop(path.clone()) {
                     return t;
                 }
+                // On a tg-chop slot (the one last pointed at), a drop is its sample.
+                if let Some(t) = self.chop_drop(path.clone()) {
+                    return t;
+                }
                 // While the kit editor is open, drops are drum sounds for it.
                 if self.kits.editor.is_some() {
                     self.kit_drop(path);

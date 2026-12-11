@@ -348,8 +348,6 @@ pub fn builtin_effects() -> Vec<crate::studio::Plugin> {
     let mut out: Vec<_> = soundcraft_dsp::plugins()
         .iter()
         .filter(|p| !p.is_instrument)
-        // tg-chop waits for its panel and gamepad layout (built in steps) before it is offered.
-        .filter(|p| p.id != soundcraft_dsp::plugins::chop::CHOP_INFO.id)
         .map(|p| crate::studio::Plugin { id: p.id.to_string(), name: p.name.to_lowercase() })
         .collect();
     // The tg- family first (their own group in the chooser), then the rest by name.

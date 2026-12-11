@@ -193,6 +193,8 @@ pub struct Chop {
     written: u64,
     fade: f32,
     rep: Option<Rep>,
+    /// The repeat before a length change and its grains, fading out (samples left).
+    old: Option<(Rep, [Grain; 2], u32)>,
     grains: [Grain; 2],
     grain_len: u32,
     lp: [[Biquad; 2]; 2],
@@ -224,6 +226,7 @@ impl Chop {
             written: 0,
             fade: 0.0,
             rep: None,
+            old: None,
             grains: [Grain::default(); 2],
             grain_len: 1440,
             lp: Default::default(),
@@ -312,6 +315,8 @@ impl Chop {
         // (Re)captured on a new step; kept while it fades out.
         match (step, self.rep) {
             (Some((q, ..)), r) if r.is_none_or(|r| r.q != q) => {
+                // A length change while heard: the old repeat fades out under the new one.
+                self.old = r.filter(|_| self.fade > 0.0).map(|r| (r, self.grains, ms_to_samples(FADE_MS, self.sr).max(1.0) as u32));
                 let spq = self.spq();
                 let qn = self.quarters + n as f64 / spq;
                 let period = (q * spq).round().max(1.0) as u64;
@@ -328,44 +333,23 @@ impl Chop {
         }
         let ratio = 2f64.powf(f64::from(semis) / 12.0);
         let wet = if let Some(r) = self.rep {
-            let x_shape = self.p.v(3);
-            let st = f64::from(stretch(x_shape));
-            let (s, shift) = self.slice_start(&r, shift_quarters(self.p.v(5)));
-            let t = r.t % r.period;
-            let edge = ms_to_samples(EDGE_MS, self.sr).max(1.0);
-            // Each loop point is eased (the first pass begins mid-slice, live: not there).
-            let rise = if r.t < r.period { 1.0 } else { (t as f32 / edge).min(1.0) };
-            let mut env = rise.min((r.period - t) as f32 / edge).min(1.0);
-            if let Some(ms) = decay_ms(x_shape) {
-                env *= (-(t as f32) / ms_to_samples(ms, self.sr).max(1.0)).exp();
-            }
-            let newest = now as f64;
-            let mut out = [0.0f32; 2];
-            if semis == 0 && (st - 1.0).abs() < 1e-9 {
-                let i = (s + t) as f64;
-                for (c, o) in out.iter_mut().enumerate() {
-                    *o = self.read(c, i.min(newest));
+            let mut g = self.grains;
+            let (mut out, shift) = self.repeat_out(r, &mut g, ratio, semis, now);
+            self.grains = g;
+            self.reading.shift = shift;
+            // The step before a change, faded out under the new one (no click).
+            if let Some((o, mut g, left)) = self.old {
+                let (prev, _) = self.repeat_out(o, &mut g, ratio, semis, now);
+                let k = left as f32 / ms_to_samples(FADE_MS, self.sr).max(1.0);
+                for c in 0..2 {
+                    out[c] = out[c] * (1.0 - k) + prev[c] * k;
                 }
-            } else {
-                let src = t as f64 / st;
-                let p = r.period as f64;
-                for g in 0..2 {
-                    let gr = self.grains[g];
-                    let base = if gr.age == 0 { src } else { gr.base };
-                    let pos = (base + f64::from(gr.age) * ratio).rem_euclid(p);
-                    let w = hann(gr.age, self.grain_len);
-                    let i = (s as f64 + pos).min(newest);
-                    for (c, o) in out.iter_mut().enumerate() {
-                        *o += w * self.read(c, i);
-                    }
-                    self.grains[g] = Grain { age: (gr.age + 1) % self.grain_len, base };
-                }
+                self.old = (left > 1).then_some((Rep { t: o.t + 1, ..o }, g, left - 1));
             }
             self.rep = Some(Rep { t: r.t + 1, ..r });
             self.reading.repeat = step.map(|s| s.2);
-            self.reading.phase = t as f32 / r.period as f32;
-            self.reading.shift = shift;
-            out.map(|o| o * env)
+            self.reading.phase = (r.t % r.period) as f32 / r.period as f32;
+            out
         } else {
             // Live pitch: grains reading behind now, far enough not to pass it.
             let d = f64::from(self.grain_len) * (ratio.max(1.0) - 1.0) + 2.0;
@@ -386,6 +370,43 @@ impl Chop {
         for c in 0..2 {
             x[c] = flush(x[c] + (wet[c] - x[c]) * self.fade);
         }
+    }
+
+    /// One sample of repeat `r` with its grains `g` (moved on), and the slice's move as heard.
+    fn repeat_out(&self, r: Rep, g: &mut [Grain; 2], ratio: f64, semis: i32, now: u64) -> ([f32; 2], i32) {
+        let x_shape = self.p.v(3);
+        let st = f64::from(stretch(x_shape));
+        let (s, shift) = self.slice_start(&r, shift_quarters(self.p.v(5)));
+        let t = r.t % r.period;
+        let edge = ms_to_samples(EDGE_MS, self.sr).max(1.0);
+        // Each loop point is eased (the first pass begins mid-slice, live: not there).
+        let rise = if r.t < r.period { 1.0 } else { (t as f32 / edge).min(1.0) };
+        let mut env = rise.min((r.period - t) as f32 / edge).min(1.0);
+        if let Some(ms) = decay_ms(x_shape) {
+            env *= (-(t as f32) / ms_to_samples(ms, self.sr).max(1.0)).exp();
+        }
+        let newest = now as f64;
+        let mut out = [0.0f32; 2];
+        if semis == 0 && (st - 1.0).abs() < 1e-9 {
+            let i = (s + t) as f64;
+            for (c, o) in out.iter_mut().enumerate() {
+                *o = self.read(c, i.min(newest));
+            }
+        } else {
+            let src = t as f64 / st;
+            let p = r.period as f64;
+            for gr in g.iter_mut() {
+                let base = if gr.age == 0 { src } else { gr.base };
+                let pos = (base + f64::from(gr.age) * ratio).rem_euclid(p);
+                let w = hann(gr.age, self.grain_len);
+                let i = (s as f64 + pos).min(newest);
+                for (c, o) in out.iter_mut().enumerate() {
+                    *o += w * self.read(c, i);
+                }
+                *gr = Grain { age: (gr.age + 1) % self.grain_len, base };
+            }
+        }
+        (out.map(|o| o * env), shift)
     }
 
     /// The samples' gates: a press starts the slot's sample from its start, a release fades it.
@@ -470,6 +491,7 @@ impl Plugin for Chop {
         self.written = 0;
         self.fade = 0.0;
         self.rep = None;
+        self.old = None;
         self.grains = [Grain::default(); 2];
         self.lp_s = self.p.v(0);
         self.hp_s = self.p.v(1);
@@ -490,6 +512,10 @@ impl Plugin for Chop {
         if t.playing && t.quarters.is_finite() {
             self.quarters = t.quarters;
         }
+    }
+
+    fn chop_reading(&self) -> Option<ChopReading> {
+        Some(self.reading)
     }
 
     fn all_notes_off(&mut self) {

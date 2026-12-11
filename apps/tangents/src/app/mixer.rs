@@ -83,6 +83,9 @@ pub enum MixMsg {
     /// One of tg-duck's pads in insert `slot` of a channel: "duck" (across release, up depth)
     /// or "shape" (across onset, up curve).
     Duck(Channel, usize, crate::ui::duck::Which, XyInput),
+    /// One of tg-chop's pads in insert `slot` of a channel: "pitch · shape" (across shape, up
+    /// pitch) or "repeat" (across repeat, up the slice's move).
+    Chop(Channel, usize, crate::ui::chop::Which, XyInput),
     /// tg-duck's sync switch set: one undo step.
     DuckSet(Channel, usize, &'static str, f32),
     /// tg-duck's source chosen ("ducked by"): a track and its note (none: every note), or
@@ -121,6 +124,8 @@ pub struct Meters {
     pub dubs: HashMap<TrackId, crate::ui::dub::Display>,
     /// The tg-duck traces, by track (the first tg-duck of each).
     pub ducks: HashMap<TrackId, crate::ui::duck::Trace>,
+    /// The tg-chop states, by track (the first tg-chop of each): its slot and reading.
+    pub chops: HashMap<TrackId, (usize, soundcraft_dsp::ChopReading)>,
     snap: MeterSnapshot,
     last: Option<Instant>,
     /// Fixed readings (screenshots): the player is not read.
@@ -157,6 +162,16 @@ impl Meters {
             }
             if fresh && let Some((slot, r)) = m.duck {
                 self.ducks.entry(*id).or_default().feed(slot, r);
+            }
+            if fresh {
+                match m.chop {
+                    Some(c) => {
+                        self.chops.insert(*id, c);
+                    }
+                    None => {
+                        self.chops.remove(id);
+                    }
+                }
             }
         }
         for d in self.dubs.values_mut() {
@@ -202,7 +217,8 @@ impl Meters {
                 || self.bricks.values().any(crate::ui::brick::Display::live)
                 || self.tunes.values().any(crate::ui::tune::Trace::live)
                 || self.dubs.values().any(crate::ui::dub::Display::live)
-                || self.ducks.values().any(crate::ui::duck::Trace::live))
+                || self.ducks.values().any(crate::ui::duck::Trace::live)
+                || self.chops.values().any(|(_, r)| r.repeat.is_some() || r.sounding.iter().any(|s| *s)))
     }
 }
 
@@ -332,6 +348,7 @@ impl Tangents {
                 self.report(r);
             }
             MixMsg::Duck(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
+            MixMsg::Chop(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
             MixMsg::DuckSet(ch, slot, id, v) => {
                 let r = self.studio.action("tg-duck", |s, k| s.set_fx_param(k, ch, slot, id, v));
                 self.report(r);
@@ -546,8 +563,18 @@ impl Tangents {
             let slot = crate::model::matrix::Slot::Insert { slot: u8::try_from(slot).ok()?, plugin };
             self.moved_target(&crate::model::matrix::Target { track, what: crate::model::matrix::What::Param { slot, param: id.to_string() } })
         };
-        let v = |id: &str, d: f32| moved(id).or_else(|| self.studio.fx_sounding(ch, slot, id, head)).unwrap_or(d);
+        // As pad travel (0 … 1) over the parameter's range (most pads' parameters are 0 … 1).
+        let v = |id: &str, d: f32| {
+            let (lo, hi) = self.pad_range(ch, slot, id);
+            moved(id).or_else(|| self.studio.fx_sounding(ch, slot, id, head)).map_or(d, |v| ((v - lo) / (hi - lo).max(1e-9)).clamp(0.0, 1.0))
+        };
         (v(ids[0], defaults.0), v(ids[1], defaults.1))
+    }
+
+    /// The range a pad's travel covers for parameter `id` of `ch`'s insert `slot`: its own.
+    fn pad_range(&self, ch: Channel, slot: usize, id: &str) -> (f32, f32) {
+        let info = self.studio.insert(ch, slot).and_then(|i| soundcraft_dsp::plugin_info(&i.plugin)).and_then(|i| i.param(id));
+        info.map_or((0.0, 1.0), |p| (p.min, p.max))
     }
 
     /// Where tg-brick's puck sits: (character, amount).
@@ -581,10 +608,12 @@ impl Tangents {
             let mut r = Ok(());
             let playing = app.player.is_playing();
             let at = app.write_at();
-            for (id, v) in [(ids[0], x), (ids[1], y)] {
+            for (id, t) in [(ids[0], x), (ids[1], y)] {
                 if r.is_err() {
                     break;
                 }
+                let (lo, hi) = app.pad_range(ch, slot, id);
+                let v = lo + t * (hi - lo);
                 r = if app.studio.fx_automated(ch, slot, id) && !app.movement.taking() {
                     let from = if playing { app.pad_written } else { None };
                     app.studio.write_fx_point(key, (ch, slot), id, at, v, from)

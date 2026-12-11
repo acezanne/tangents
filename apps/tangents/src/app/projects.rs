@@ -179,6 +179,14 @@ impl Projects {
         }
     }
 
+    /// tg-chop's samples' names changed (saved in the tangents file; not an undo step).
+    pub fn set_chop(&mut self, chop: std::collections::BTreeMap<String, crate::chop_samples::ChopRef>) {
+        if self.meta.chop != chop {
+            self.meta.chop = chop;
+            self.meta_dirty = true;
+        }
+    }
+
     /// The chord field changed (see `model::chords`).
     /// The project's names for its spaces (not an undo step: a superset is harmless).
     pub fn set_spaces(&mut self, spaces: std::collections::BTreeMap<String, crate::spaces::SpaceRef>) {

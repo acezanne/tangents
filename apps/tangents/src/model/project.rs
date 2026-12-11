@@ -262,6 +262,10 @@ pub struct ProjectFile {
     /// each one's id and name, so it is found by id and named while missing.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub spaces: std::collections::BTreeMap<String, crate::spaces::SpaceRef>,
+    /// tg-chop's samples the project brought in (number → its file in the project's folder and
+    /// name; see `chop_samples`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub chop: std::collections::BTreeMap<String, crate::chop_samples::ChopRef>,
     /// The size of the project's editing history on disk (bytes), as of the last save, for the
     /// project list (see `history`).
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -380,6 +384,7 @@ impl ProjectFile {
             matrix: crate::model::matrix::Matrix::default(),
             perf: Perf::default(),
             spaces: std::collections::BTreeMap::new(),
+            chop: std::collections::BTreeMap::new(),
             history_bytes: 0,
             lineage: None,
         }

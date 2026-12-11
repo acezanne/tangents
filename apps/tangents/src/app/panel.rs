@@ -41,6 +41,7 @@ use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::xy::{self, Xy};
 use iced::widget::{Column, Row, button, column, container, row, scrollable, slider, space, stack, text};
 use iced::{Alignment, Color, Element, Length, Padding};
+use soundcraft_dsp::plugins::chop::CHOP_INFO;
 use soundcraft_dsp::plugins::dub::{DUB_INFO, MODES};
 use soundcraft_dsp::plugins::duck::DUCK_INFO;
 use soundcraft_dsp::plugins::space::SPACE_INFO;
@@ -143,6 +144,14 @@ fn param_fader(p: &ParamInfo, v: f32, label: &str) -> Fader {
     f.width = PARAM_W;
     f.height = PARAM_H;
     f
+}
+
+/// tg-chop's filter faders' width.
+const CHOP_FADER_W: f32 = 26.0;
+
+/// A filter's corner: "150 hz", "1.2 khz".
+fn chop_hz(hz: f32) -> String {
+    if hz >= 1000.0 { format!("{:.1} khz", hz / 1000.0) } else { format!("{hz:.0} hz") }
 }
 
 /// A hairline between the inspector's sections.
@@ -1006,6 +1015,7 @@ impl Tangents {
                     Some(info) if info.id == SPACE_INFO.id => self.space(ch, slot),
                     Some(info) if info.id == DUB_INFO.id => self.dub(ch, slot),
                     Some(info) if info.id == DUCK_INFO.id => self.duck(ch, slot),
+                    Some(info) if info.id == CHOP_INFO.id => self.chop(ch, slot),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)),
                     None => button(
                         row![icon(Icon::Window, 14.0, theme::TEXT_DIM), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center),
@@ -1239,6 +1249,109 @@ impl Tangents {
         col.into()
     }
 
+    /// tg-chop: the lowpass fader, the two pads ("pitch · shape" for the left stick, "repeat"
+    /// for the right), the highpass fader; under them the two sample slots.
+    fn chop(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use crate::ui::chop::{self as chop_ui, Which};
+        let target = Target::Fx(ch, slot);
+        let reading = self.studio.channel_track(ch).and_then(|t| self.meters.chops.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r);
+        // The filters as the triggers play them: up closes (at rest open).
+        let filter = |id: &'static str, short: &str| {
+            let stored = self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
+            let v = self.moved_or(&mix(MixMsg::Param(target, id, KnobInput::Begin)), 0, stored);
+            let hz = if id == "lowpass" { soundcraft_dsp::plugins::chop::lowpass_hz(v) } else { soundcraft_dsp::plugins::chop::highpass_hz(v) };
+            let words = if v <= 0.0 { "open".to_string() } else { chop_hz(hz) };
+            let mut f = Fader::new(v, words);
+            f.label = Some(short.to_string());
+            f.width = CHOP_FADER_W;
+            f.height = pads::PAD_H + 34.0;
+            f.automated = self.studio.fx_automated(ch, slot, id);
+            f.color = self.channel_color(ch);
+            self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, id, i))))
+        };
+        let pad = |which: Which| {
+            let (x, y) = self.pad_at(ch, slot, which.ids(), which.reset());
+            let p = chop_ui::Pad {
+                which,
+                x,
+                y,
+                ink: self.channel_color(ch),
+                reading,
+                automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
+            };
+            let values = p.values();
+            pads::cell(Some(which.name()), self.pickable(chop_ui::view(p, move |i| mix(MixMsg::Chop(ch, slot, which, i)))), values)
+        };
+        let top =
+            row![filter("lowpass", "lp"), container(pads::pair(pad(Which::Shape), pad(Which::Repeat))).width(Length::Fill), filter("highpass", "hp")]
+                .spacing(4)
+                .align_y(Alignment::Start);
+        let sounding = reading.map_or([false; 2], |r| r.sounding);
+        let slots = column![self.chop_slot(ch, slot, 0, sounding[0]), self.chop_slot(ch, slot, 1, sounding[1])].spacing(4);
+        column![top, slots].spacing(8).into()
+    }
+
+    /// One of tg-chop's sample slots: its button (held: it plays), its sample's name (a file
+    /// dropped while it was last pointed at replaces it), the trim, and the file button.
+    fn chop_slot(&self, ch: Channel, slot: usize, side: usize, sounding: bool) -> Element<'_, Message> {
+        use super::chop::{ChopMsg, SLOT_IDS, SLOT_KEYS};
+        let held = self.chop_held(ch, slot, side);
+        let lit = held || sounding;
+        let key = container(
+            row![
+                controls::led(lit, self.channel_color(ch), true),
+                text(SLOT_KEYS[side]).size(TEXT_SM).color(if lit { theme::TEXT } else { theme::TEXT_DIM })
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding([2, 6])
+        .style(move |_: &iced::Theme| iced::widget::container::Style {
+            background: Some(iced::Background::Color(theme::white(if held { 22 } else { 8 }))),
+            border: iced::Border { color: theme::white(if held { 90 } else { 40 }), width: 1.0, radius: 999.0.into() },
+            ..iced::widget::container::Style::default()
+        });
+        let key = iced::widget::mouse_area(key)
+            .on_press(Message::Chop(ChopMsg::Hold(ch, slot, side, true)))
+            .on_release(Message::Chop(ChopMsg::Hold(ch, slot, side, false)))
+            .on_exit(Message::Chop(ChopMsg::Hold(ch, slot, side, false)))
+            .interaction(iced::mouse::Interaction::Pointer);
+        let name = self.chop_name(ch, slot, side);
+        let bundled = self.chop_number(ch, slot, side) == crate::chop_samples::BUNDLED[side].number;
+        let mut line =
+            row![key, text(name).size(TEXT_SM).color(theme::TEXT).wrapping(iced::widget::text::Wrapping::None)].spacing(8).align_y(Alignment::Center);
+        if !bundled {
+            line = line.push(
+                button(text("default").size(theme::CAPTION).color(theme::TEXT_FAINT))
+                    .padding([1, 4])
+                    .style(theme::icon_button(false))
+                    .on_press(Message::Chop(ChopMsg::Default(ch, slot, side))),
+            );
+        }
+        let trim_id = SLOT_IDS[side][1];
+        let target = Target::Fx(ch, slot);
+        let info = CHOP_INFO.param(trim_id);
+        let stored = self.studio.fx_param(ch, slot, trim_id).unwrap_or(0.0);
+        let v = self.moved_or(&mix(MixMsg::Param(target, trim_id, KnobInput::Begin)), 0, stored);
+        let mut f = Fader::new(info.map_or(0.5, |p| p.to_normalized(v)), String::new());
+        f.horizontal = true;
+        f.origin = info.map_or(0.0, |p| p.to_normalized(0.0));
+        f.width = 72.0;
+        f.height = 18.0;
+        f.automated = self.studio.fx_automated(ch, slot, trim_id);
+        let trim = self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, trim_id, i))));
+        let file = button(icon(Icon::Folder, 12.0, theme::TEXT_DIM))
+            .padding(4)
+            .style(theme::icon_button(false))
+            .on_press(Message::Chop(ChopMsg::File(ch, slot, side)));
+        let line = line
+            .push(space().width(Length::Fill))
+            .push(trim)
+            .push(text(format!("{v:+.1} db")).size(theme::CAPTION).color(theme::TEXT_DIM).width(46))
+            .push(file);
+        iced::widget::mouse_area(line).on_enter(Message::Chop(ChopMsg::Point(Some((ch, slot, side))))).into()
+    }
+
     /// tg-duck's "ducked by" chooser: none, then each track's rows or notes, grouped; audio
     /// tracks listed, not offered.
     fn duck_sources(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
@@ -1405,6 +1518,7 @@ impl Tangents {
                     Some(info) if info.id == SPACE_INFO.id => self.space(ch, 0),
                     Some(info) if info.id == DUB_INFO.id => self.dub(ch, 0),
                     Some(info) if info.id == DUCK_INFO.id => self.duck(ch, 0),
+                    Some(info) if info.id == CHOP_INFO.id => self.chop(ch, 0),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0)),
                     None => text("this plugin is shaped in its own window (open it from a track's chain).")
                         .size(theme::CAPTION)

@@ -23,6 +23,7 @@ mod app;
 mod applog;
 mod audio_tracks;
 mod bring;
+mod chop_samples;
 mod controls;
 mod demo;
 mod device_data;

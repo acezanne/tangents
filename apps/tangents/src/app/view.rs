@@ -922,6 +922,7 @@ impl Tangents {
             .push(space().height(4))
             .push(caption("about"))
             .push(super::device_view::credit())
+            .push(text(crate::chop_samples::CREDIT).size(theme::CAPTION).color(theme::TEXT_FAINT))
             .push(self.log_line());
         menu::panel(container(col).width(300))
     }

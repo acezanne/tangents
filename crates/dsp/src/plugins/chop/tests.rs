@@ -223,3 +223,30 @@ fn samples_play_while_held_with_their_trim_and_fade_on_release() {
     });
     assert!(out.iter().all(|x| *x == 0.0));
 }
+
+/// The largest step between neighbouring samples of `x`.
+fn jump(x: &[f32]) -> f32 {
+    x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn a_length_change_while_repeating_crossfades_without_a_click() {
+    // 230 Hz: a 1/8 repeat (57.5 cycles) is out of phase with the live sine when it changes.
+    let input = sine(230.0, 3 * Q);
+    let smooth = jump(&input);
+    let at = Q + 240 * 7;
+    let mut c = chop(&[]);
+    let out = run(&mut c, &input, |c, f| {
+        if f == Q / 2 {
+            c.set_param("repeat", -0.55);
+        }
+        if f == at {
+            c.set_param("repeat", -0.75);
+        }
+    });
+    let around = &out[at - 480..at + 4800];
+    assert!(jump(around) < smooth * 2.5, "{} vs a sine's {}", jump(around), smooth);
+    // (Without the crossfade the step is about 0.3 here: the old repeat and the new meet at once.)
+    let k = ms_to_samples(FADE_MS, SR) as usize;
+    assert!(rms(&out[at + k..at + k + 2400]) > 0.2, "the new repeat plays");
+}

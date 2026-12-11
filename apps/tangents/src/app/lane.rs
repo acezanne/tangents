@@ -108,12 +108,16 @@ impl LaneParams {
         match self {
             // The drum sampler's custom kit number and tg-space's space number are not things
             // to automate (a number names a kit or a file).
-            // tg-duck's source and note name a track and a pitch.
+            // tg-duck's source and note name a track and a pitch; tg-chop's sample numbers name
+            // its slots' files.
             LaneParams::Builtin(info) => info
                 .params
                 .iter()
                 .filter(|p| {
-                    p.id != "custom" && !(info.id == "tg-space" && p.id == "space") && !(info.id == "tg-duck" && matches!(p.id, "source" | "note"))
+                    p.id != "custom"
+                        && !(info.id == "tg-space" && p.id == "space")
+                        && !(info.id == "tg-duck" && matches!(p.id, "source" | "note"))
+                        && !(info.id == "tg-chop" && matches!(p.id, "left_sample" | "right_sample"))
                 })
                 .collect(),
             LaneParams::Hosted(_, p) => p.clone(),

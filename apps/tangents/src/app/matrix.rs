@@ -47,6 +47,9 @@ pub struct MatrixState {
     /// The hand on targets (a take being recorded, or a modulated control held): each a live
     /// value that drives its target instead of the rows on it (see `movement`).
     pub hand: Vec<(Target, Arc<AtomicU32>)>,
+    /// Targets a device panel holds for now (tg-chop's sample buttons held down): each driven
+    /// by its live value, out of the history; under the hand.
+    pub held: Vec<(Target, Arc<AtomicU32>)>,
     /// The table's targets as they are moved at the playhead (in their units; NaN where no
     /// row sets one), read each tick while playing: the controls follow them. Empty: stopped.
     pub moved: Vec<f32>,
@@ -546,6 +549,23 @@ impl Tangents {
                 Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets, live: None, driven: None })
             })
             .collect();
+        // Then what a device panel holds (it has the target alone, unless the hand is on it).
+        for (t, cell) in self.matrix.held.iter().filter(|(t, _)| !held(t)) {
+            if let Ok(target) = self.resolve_target(t) {
+                conns.insert(
+                    0,
+                    ModConnection {
+                        signal: Arc::from(Vec::new()),
+                        ratio: 1.0,
+                        depth: 1.0,
+                        gain: 1.0,
+                        targets: vec![ModLink::full(target)],
+                        live: Some(Arc::clone(cell)),
+                        driven: None,
+                    },
+                );
+            }
+        }
         // The hand last (a parameter's first connection sets it; it has the target alone).
         for (t, cell) in &self.matrix.hand {
             if let Ok(target) = self.resolve_target(t) {

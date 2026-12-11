@@ -26,6 +26,10 @@ cp "$bin" "$app/Contents/MacOS/tangents"
 rm -rf "$app/Contents/Resources/devices"
 mkdir -p "$app/Contents/Resources/devices"
 cp -R "$here/assets/devices/midi-guide" "$app/Contents/Resources/devices/midi-guide"
+# tg-chop's two default samples (CC0, from freesound), their README beside them.
+rm -rf "$app/Contents/Resources/samples"
+mkdir -p "$app/Contents/Resources/samples"
+cp -R "$here/assets/samples/chop" "$app/Contents/Resources/samples/chop"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

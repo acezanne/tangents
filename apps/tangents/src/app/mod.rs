@@ -18,6 +18,7 @@ mod brick;
 pub mod bring;
 mod canvas;
 mod canvas_edit;
+mod chop;
 pub mod chords;
 pub mod computer_keys;
 pub mod context;
@@ -206,6 +207,8 @@ pub enum Message {
     Kits(kits::KitMsg),
     /// tg-space's chooser, custom spaces and credits (see `space`).
     Space(space::SpaceMsg),
+    /// tg-chop's samples and its slots' buttons (see `chop`).
+    Chop(chop::ChopMsg),
     ToggleSynthPane,
     ToggleDrums,
     Knob(KnobEvent),
@@ -437,6 +440,8 @@ pub struct Tangents {
     pub(crate) kits: kits::KitsState,
     /// tg-space's spaces (see `space`).
     pub(crate) spaces: space::SpacesState,
+    /// tg-chop's samples (see `chop`).
+    pub(crate) chop: chop::ChopState,
     /// A dropped MIDI file's dialog (see `midi_drop`).
     pub(crate) midi_drop: midi_drop::MidiDropState,
     /// Bringing tracks over from another project (see `bring`).
@@ -758,6 +763,32 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             }
             return true;
         }
+        // The synth's effects with tg-chop on; busy: its pads off centre, a 1/16 repeat
+        // playing (made up) and its left slot held.
+        "chop" | "chop-busy" => {
+            let ch = Channel::Inst(0);
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
+            if !app.studio.effects(ch).iter().any(|f| f.plugin == "tg-chop") {
+                let _ = app.update(Message::Mix(mixer::MixMsg::AddFx("tg-chop".into())));
+            }
+            let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == "tg-chop").map(|f| f.slot) else { return false };
+            if name == "chop-busy" {
+                let r = app.studio.action("look", |s, k| {
+                    for (id, v) in [("repeat", -0.5), ("shift", 0.3), ("pitch", 5.0), ("shape", -0.4), ("lowpass", 0.35), ("left_trim", -4.5)] {
+                        s.set_fx_param(k, ch, slot, id, v)?;
+                    }
+                    Ok(())
+                });
+                app.report(r);
+                if let Some(t) = app.studio.channel_track(ch) {
+                    let reading = soundcraft_dsp::ChopReading { repeat: Some("1/16"), phase: 0.4, shift: -2, sounding: [true, false] };
+                    app.meters.chops.insert(t, (slot, reading));
+                    app.meters.frozen = true;
+                }
+                let _ = app.update(Message::Chop(chop::ChopMsg::Hold(ch, slot, 0, true)));
+            }
+            return true;
+        }
         "duck" | "duck-pick" => {
             let ch = Channel::Inst(0);
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
@@ -972,6 +1003,7 @@ impl Tangents {
             pattern: pattern::PatternState::default(),
             kits: kits_state,
             spaces: space::SpacesState::new(projects_data.as_deref()),
+            chop: chop::ChopState::default(),
             midi_drop: midi_drop::MidiDropState::default(),
             bring: bring::BringState::default(),
             phone: phone::PhoneState::default(),
@@ -1011,6 +1043,7 @@ impl Tangents {
         app.refresh_lane();
         app.use_kits(false);
         app.use_spaces();
+        app.load_chop(true);
         app.apply_transpose(None);
         app.apply_matrix();
         app.attach_history();
@@ -1161,6 +1194,7 @@ impl Tangents {
             Message::Pattern(m) => self.pattern_msg(m),
             Message::Kits(m) => return self.kits_msg(m),
             Message::Space(m) => return self.space_msg(m),
+            Message::Chop(m) => return self.chop_msg(m),
             Message::Variance(m) => self.variance_msg(m),
             Message::Rec(m) => {
                 self.record(m);
@@ -1496,6 +1530,7 @@ impl Tangents {
         self.audition.tick(now);
         self.kits_tick(now);
         self.spaces_tick();
+        self.chop_tick();
         self.sync();
         self.follow_parts();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);

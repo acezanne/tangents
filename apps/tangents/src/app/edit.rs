@@ -650,6 +650,7 @@ impl Tangents {
         self.kits.editor = None;
         self.use_kits(false);
         self.use_spaces();
+        self.load_chop(true);
         self.view = crate::state::View {
             grid: self.projects.grid(),
             editor: Editor::opened(&self.projects.meta.editor),
