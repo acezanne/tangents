@@ -28,7 +28,8 @@
 //!   playing there: modulated controls follow their rows), `session-arm` (a session armed),
 //!   `session-rec` (recording, 1:23 on its third pass, made up), `session-made` (a made-up
 //!   finished session in the project), `sessions` (the toolbar's list), `session-page` (the
-//!   newest session's page));
+//!   newest session's page), `paste-setup` (the first bar's hits copied, four bars, the
+//!   playhead in bar 3), `paste`, `carry-ghost` (a hit dragged over a second drum track));
 //! - `msg=bring:versions` / `msg=bring:projects` (the chooser of tracks to bring over),
 //!   `msg=open:<name>` (a project by name), `msg=bring-from:<name>` (its tracks offered);
 //! - `wait=<ms>`: time passing (a tooltip's delay), then frames;

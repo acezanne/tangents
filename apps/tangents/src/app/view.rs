@@ -100,6 +100,11 @@ impl Tangents {
         if let Some(panel) = self.perf_layer() {
             layers = layers.push(panel);
         }
+        // Notes or hits carried over another editor: a ghost at the pointer (see `carry`).
+        if let Some((at, words)) = self.carry_ghost() {
+            let ghost = container(text(words).size(theme::CAPTION).color(theme::TEXT)).padding([3, 8]).style(theme::toast);
+            layers = layers.push(iced::widget::pin(ghost).x(at.x + 14.0).y(at.y + 10.0));
+        }
         let mut dialog = false;
         if let Some(ed) = &self.kits.editor {
             layers = layers.push(self.kit_editor(ed));

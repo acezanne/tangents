@@ -75,7 +75,7 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         _ if cmd && latin == Some('z') => Some(if shift { Message::Redo } else { Message::Undo }),
         _ if modifiers.control() && latin == Some('y') => Some(Message::Redo),
         _ if cmd && latin == Some('a') => Some(Message::SelectAll),
-        _ if cmd && !shift && latin == Some('d') => Some(Message::Duplicate),
+        _ if cmd && !shift && latin.and_then(edit_letter).is_some() => latin.and_then(edit_letter),
         _ if cmd && matches!(key.as_ref(), Key::Character("=" | "+")) => Some(Message::Zoom(1.25)),
         _ if cmd && matches!(key.as_ref(), Key::Character("-")) => Some(Message::Zoom(0.8)),
         _ if !cmd && !modifiers.control() && !modifiers.alt() => {
@@ -109,6 +109,17 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
             }
             CANVAS_TOOLS.iter().find(|t| t.2 == c && t.0 != CanvasTool::Select).map(|t| Message::SetCanvasTool(t.0))
         }
+        _ => None,
+    }
+}
+
+/// Cmd and a letter: duplicate, copy, cut, paste.
+fn edit_letter(c: char) -> Option<Message> {
+    match c {
+        'd' => Some(Message::Duplicate),
+        'c' => Some(Message::Copy),
+        'x' => Some(Message::Cut),
+        'v' => Some(Message::Paste),
         _ => None,
     }
 }
@@ -201,7 +212,7 @@ mod tests {
         assert!(matches!(ch("a", Code::KeyA, Modifiers::empty()), Some(Message::Toggle(crate::state::Popup::Add))), "a: the add menu");
         assert!(matches!(ch("a", Code::KeyA, Modifiers::COMMAND), Some(Message::SelectAll)));
         assert!(matches!(ch("d", Code::KeyD, Modifiers::empty()), Some(Message::SetTool(Tool::Draw))));
-        assert!(matches!(ch("v", Code::KeyV, Modifiers::empty()), Some(Message::SetTool(Tool::Select))));
+        assert!(matches!(ch("v", key::Code::KeyV, Modifiers::empty()), Some(Message::SetTool(Tool::Select))));
         assert!(matches!(ch("a", Code::KeyA, Modifiers::COMMAND), Some(Message::SelectAll)));
         assert!(matches!(named(key::Named::Space, Code::Space, Modifiers::empty()), Some(Message::TogglePlay)));
         assert!(matches!(named(key::Named::Backspace, Code::Backspace, Modifiers::empty()), Some(Message::DeleteSelection)));
@@ -233,8 +244,8 @@ mod tests {
         use key::Code;
         assert!(matches!(ch("b", Code::KeyB, Modifiers::empty()), Some(Message::SetCanvasTool(crate::state::CanvasTool::Brush))));
         assert!(matches!(ch("l", Code::KeyL, Modifiers::empty()), Some(Message::SetCanvasTool(crate::state::CanvasTool::Line))));
-        assert!(matches!(ch("c", Code::KeyC, Modifiers::empty()), Some(Message::SetCanvasTool(crate::state::CanvasTool::Curve))));
-        assert!(!matches!(ch("c", Code::KeyC, Modifiers::COMMAND), Some(Message::SetCanvasTool(_))), "cmd c is not the curve");
+        assert!(matches!(ch("c", key::Code::KeyC, Modifiers::empty()), Some(Message::SetCanvasTool(crate::state::CanvasTool::Curve))));
+        assert!(!matches!(ch("c", key::Code::KeyC, Modifiers::COMMAND), Some(Message::SetCanvasTool(_))), "cmd c is not the curve");
         assert!(matches!(ch("s", Code::KeyS, Modifiers::empty()), Some(Message::ToggleSnap)));
         assert!(matches!(named(key::Named::Tab, Code::Tab, Modifiers::empty()), Some(Message::ToggleEditor)));
         assert!(matches!(named(key::Named::Enter, Code::Enter, Modifiers::empty()), Some(Message::Enter)));
@@ -243,8 +254,8 @@ mod tests {
         assert!(matches!(shortcut(&press(Key::Named(key::Named::ArrowLeft), Code::ArrowLeft, Modifiers::COMMAND)), Some(Message::ToStart)));
         assert!(matches!(shortcut(&press(Key::Named(key::Named::ArrowLeft), Code::ArrowLeft, Modifiers::empty())), Some(Message::Nudge(_))));
         assert!(matches!(ch("h", Code::KeyH, Modifiers::SHIFT), Some(Message::Mirror(crate::state::Axis::Time))));
-        assert!(matches!(ch("v", Code::KeyV, Modifiers::SHIFT), Some(Message::Mirror(crate::state::Axis::Pitch))));
-        assert!(matches!(ch("v", Code::KeyV, Modifiers::empty()), Some(Message::SetTool(Tool::Select))));
+        assert!(matches!(ch("v", key::Code::KeyV, Modifiers::SHIFT), Some(Message::Mirror(crate::state::Axis::Pitch))));
+        assert!(matches!(ch("v", key::Code::KeyV, Modifiers::empty()), Some(Message::SetTool(Tool::Select))));
         assert!(super::passes_text_fields(&Message::ToggleEditor) && !super::passes_text_fields(&Message::ToggleSnap));
     }
 
@@ -269,5 +280,13 @@ mod tests {
             *repeat = true;
         }
         assert!(shortcut(&held).is_none(), "a held key toggles once");
+    }
+
+    #[test]
+    fn cmd_c_x_and_v_copy_cut_and_paste() {
+        assert!(matches!(ch("c", key::Code::KeyC, Modifiers::COMMAND), Some(Message::Copy)));
+        assert!(matches!(ch("x", key::Code::KeyX, Modifiers::COMMAND), Some(Message::Cut)));
+        assert!(matches!(ch("v", key::Code::KeyV, Modifiers::COMMAND), Some(Message::Paste)));
+        assert!(!matches!(ch("v", key::Code::KeyV, Modifiers::empty()), Some(Message::Paste)));
     }
 }

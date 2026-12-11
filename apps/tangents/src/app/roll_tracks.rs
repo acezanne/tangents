@@ -472,6 +472,8 @@ impl Tangents {
                 self.zoom_rows(t, v, v.1 * factor, at.y);
             }
             RollInput::Bars(_) => {}
+            RollInput::CarryOver { at, window } => self.carry_over(super::carry::Dest::Lane(t.0), at, window),
+            RollInput::CarryDrop { at, copy } => self.carry_drop(super::carry::Dest::Lane(t.0), at, copy),
             RollInput::Hover(k) => self.hover_item(super::margin::Owner::Lane(t.0), k.map(super::tips::Item::Note)),
             RollInput::Outside { at, dist, shift } => {
                 self.margin_candidate(super::margin::Owner::Lane(t.0), dist, Message::OnRoll(t.0, RollMsg::Lane(RollInput::Marquee { at, shift })));

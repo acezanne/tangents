@@ -64,7 +64,9 @@ impl Tangents {
                     self.open_context(window, None);
                 }
             }
+            DrumInput::Drag { .. } if self.carried_away() => {}
             DrumInput::Drag { at } if self.drum_drag.is_some() => self.drum_select_drag(at),
+            DrumInput::CarryOver { .. } | DrumInput::CarryDrop { .. } => {}
             DrumInput::Drag { at } => self.drum_drag(at),
             DrumInput::Release => {
                 if self.paint.take().is_some() {
@@ -192,7 +194,7 @@ impl Tangents {
 
     /// The edited drum track's grid geometry: its shown rows (and their height), the view, its
     /// steps.
-    fn drum_layout(&self) -> (Vec<usize>, f32, crate::model::viewport::Viewport, crate::model::grid::Steps) {
+    pub(super) fn drum_layout(&self) -> (Vec<usize>, f32, crate::model::viewport::Viewport, crate::model::grid::Steps) {
         (self.drum_rows(self.studio.drums), self.drum_row_h(), self.view.vp, self.drum_steps())
     }
 
@@ -258,6 +260,15 @@ impl Tangents {
     }
 
     fn drum_select_release(&mut self) {
+        if self.carried_away()
+            && let Some(DrumDrag::Move { at, from, now, key }) = self.drum_drag.take()
+        {
+            // Let go over another editor: held for its drop (see `carry`).
+            let key = key.unwrap_or_else(|| self.studio.gesture("drums-move"));
+            let what = super::carry::Carried::Hits { track: self.studio.drums, from, now };
+            self.hold_carry(what, key, at.x);
+            return;
+        }
         if let Some(DrumDrag::Move { now, key: Some(key), .. }) = self.drum_drag.take() {
             // Landed on other hits: one stays in each place.
             let r = self.studio.dedupe_drum_hits(&key, self.studio.drums, &now);

@@ -101,6 +101,11 @@ impl Tangents {
             Message::Duplicate if self.view.editor == Editor::Canvas => self.duplicate(),
             Message::Mirror(axis) if self.view.editor == Editor::Canvas => self.mirror(axis),
             Message::Duplicate | Message::Mirror(_) => {}
+            Message::Copy => {
+                let _ = self.copy_notes();
+            }
+            Message::Cut => self.cut_notes(),
+            Message::Paste => self.paste_notes(),
             Message::SelectAll if self.view.focus == Focus::Lane => self.view.lane_selection = self.lane_points.iter().map(|p| p.at).collect(),
             Message::SelectAll => self.view.selection = self.notes.clone(),
             Message::DeleteSelection if self.view.focus == Focus::Lane => self.delete_lane_selection(),

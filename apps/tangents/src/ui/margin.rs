@@ -18,6 +18,9 @@ use iced::{Point, Rectangle};
 pub struct Margin {
     pub armed: bool,
     pub owner: bool,
+    /// Notes or hits are being dragged in another editor: this one reports the pointer over it
+    /// and a release on it (a drop, see `app::carry`).
+    pub carry: bool,
 }
 
 /// `p` moved into `r` (onto its nearest edge from outside).

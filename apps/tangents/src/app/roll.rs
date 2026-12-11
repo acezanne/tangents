@@ -76,6 +76,8 @@ impl Tangents {
     pub(super) fn roll_input(&mut self, input: RollInput) {
         match input {
             RollInput::Press { at, shift } => self.press(at, shift),
+            RollInput::CarryOver { at, window } => self.carry_over(super::carry::Dest::Roll, at, window),
+            RollInput::CarryDrop { at, copy } => self.carry_drop(super::carry::Dest::Roll, at, copy),
             RollInput::Outside { at, dist, shift } => {
                 self.margin_candidate(super::margin::Owner::Roll, dist, super::Message::Roll(RollInput::Marquee { at, shift }));
             }
@@ -282,7 +284,8 @@ impl Tangents {
             }
             Some(Drag::Notes { resize, at: from, started, origs, grabbed, now, key, remove_on_click }) => {
                 let started = started || at.distance(from) >= DRAG_THRESHOLD;
-                let now = if started { self.drag_notes(resize, from, at, &origs, &grabbed, &now, &key) } else { now };
+                // Over another editor (see `carry`) the notes wait where they are.
+                let now = if started && !self.carried_away() { self.drag_notes(resize, from, at, &origs, &grabbed, &now, &key) } else { now };
                 self.drag = Some(Drag::Notes { resize, at: from, started, origs, grabbed, now, key, remove_on_click });
             }
             None => {}
@@ -338,8 +341,20 @@ impl Tangents {
     fn release(&mut self, _at: Point) {
         match self.drag.take() {
             Some(Drag::Keys) => self.hold_key(None),
-            Some(Drag::Marquee { from, to, shift, .. }) if !shift && from.distance(to) < DRAG_THRESHOLD => self.view.selection.clear(),
+            Some(Drag::Marquee { from, to, shift, .. }) if !shift && from.distance(to) < DRAG_THRESHOLD => {
+                self.view.selection.clear();
+                // A click on the empty grid while stopped: the playhead there (where a paste
+                // goes, see `note_clip`).
+                if !self.player.is_playing() {
+                    self.seek(to.x);
+                }
+            }
             Some(Drag::Paint { .. } | Drag::Velocity { .. }) => self.studio.end_gesture(),
+            Some(Drag::Notes { resize: false, started: true, at, origs, now, key, .. }) if self.carried_away() => {
+                // Let go over another editor: held for its drop (see `carry`).
+                let what = super::carry::Carried::Notes { track: self.studio.synth, origs, now };
+                self.hold_carry(what, key, at.x);
+            }
             Some(Drag::Notes { started, grabbed, remove_on_click, .. }) => {
                 self.studio.end_gesture();
                 if !started && remove_on_click {

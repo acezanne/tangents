@@ -18,6 +18,7 @@ mod basics;
 mod brick;
 pub mod bring;
 mod canvas;
+mod carry;
 mod canvas_edit;
 mod chop;
 pub mod chords;
@@ -49,6 +50,7 @@ mod midi;
 pub mod midi_drop;
 pub mod mixer;
 pub mod movement;
+mod note_clip;
 mod new_mix;
 mod os_color;
 pub(crate) mod pad_map;
@@ -261,6 +263,11 @@ pub enum Message {
     Enter,
     /// The canvas: duplicate the selected shapes; mirror them in time or in pitch.
     Duplicate,
+    /// Cmd c, cmd x, cmd v: the selected notes or hits to the app's clipboard, and back into the
+    /// playhead's bar (see `note_clip`).
+    Copy,
+    Cut,
+    Paste,
     Mirror(crate::state::Axis),
     Key(keyboard::Event),
     /// Player upkeep (and the screenshot modes' clock).
@@ -474,6 +481,10 @@ pub struct Tangents {
     editors_h: std::cell::Cell<f32>,
     /// Session recording, the open project's sessions, a session's page (see `sessions`).
     pub(crate) sess: sessions::SessState,
+    /// Copied notes or hits (see `note_clip`): the app's own clipboard, kept across projects.
+    pub(crate) note_clip: Option<note_clip::NoteClip>,
+    /// Notes or hits dragged to another editor (see `carry`).
+    carry: carry::CarryState,
     /// System dialogs may open (never in tests).
     dialogs: bool,
     /// A file is being dragged over the window.
@@ -639,6 +650,12 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "session-rec" => return app.look_session(Some((83.0, 3))),
         "session-made" => return app.look_session_made(),
         "sessions" => Message::Toggle(Popup::Sessions),
+        // Copy and paste, a drag across editors (see `note_clip`, `carry`): the first bar's
+        // hits selected and copied, four bars, the playhead in bar 3; a paste; a hit dragged
+        // over a second drum track (the ghost).
+        "paste-setup" => return app.look_paste_setup(),
+        "paste" => Message::Paste,
+        "carry-ghost" => return app.look_carry_ghost(),
         "session-page" => {
             let Some(id) = app.sess.listed.last().map(|m| m.id.clone()) else { return false };
             Message::Sess(sessions::SessMsg::Open(id))
@@ -1122,6 +1139,8 @@ impl Tangents {
             variance,
             editors_h: std::cell::Cell::new(0.0),
             sess,
+            note_clip: None,
+            carry: carry::CarryState::default(),
             dialogs: true,
             drop_hover: false,
             free_run,
@@ -1172,6 +1191,7 @@ impl Tangents {
         self.history_sync();
         self.feed_variance();
         self.session_after(control.as_ref());
+        self.carry_settle(false);
         task
     }
 
@@ -1204,6 +1224,18 @@ impl Tangents {
                     let start = Message::OnDrums(t, Box::new(Message::Drums(crate::ui::drums::DrumInput::Marquee { at, shift })));
                     self.margin_candidate(margin::Owner::Drums(t), dist, start);
                     return Task::none();
+                }
+                // Nor is a drag from another editor passing over, or let go on it (see `carry`).
+                match *m {
+                    Message::Drums(crate::ui::drums::DrumInput::CarryOver { at, window }) => {
+                        self.carry_over(carry::Dest::Drums(t), at, window);
+                        return Task::none();
+                    }
+                    Message::Drums(crate::ui::drums::DrumInput::CarryDrop { at, copy }) => {
+                        self.carry_drop(carry::Dest::Drums(t), at, copy);
+                        return Task::none();
+                    }
+                    _ => {}
                 }
                 // Hovering is no edit either.
                 if let Message::Drums(crate::ui::drums::DrumInput::Hover(hit)) = *m {
@@ -1666,6 +1698,7 @@ impl Tangents {
         self.phone_tick();
         self.history_tick();
         self.session_tick(now);
+        self.carry_settle(true);
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }

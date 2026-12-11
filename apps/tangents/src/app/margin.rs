@@ -59,7 +59,7 @@ impl Tangents {
             Owner::Roll | Owner::Lane(_) => self.view.editor == Editor::Roll && self.view.tool == Tool::Select,
             Owner::Drums(_) => self.drum_selecting(),
         };
-        Margin { armed: selecting && self.margin.owner.is_none(), owner: self.margin.owner == Some(o) }
+        Margin { armed: selecting && self.margin.owner.is_none(), owner: self.margin.owner == Some(o), carry: self.carrying() }
     }
 }
 

@@ -40,6 +40,16 @@ use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DrumInput {
+    /// Notes or hits dragged from another editor: the pointer over this grid (none: it left),
+    /// in its coordinates and the window's; let go on it (`copy`: alt or shift held).
+    CarryOver {
+        at: Option<Point>,
+        window: Point,
+    },
+    CarryDrop {
+        at: Point,
+        copy: bool,
+    },
     /// A press; `shift` adds to the selection (or takes away) with the select tool.
     Press {
         at: Point,
@@ -165,6 +175,9 @@ pub struct Pointer {
     size: Size,
     /// The hit under the pointer, as last told (its tooltip).
     hit: Option<(usize, i64)>,
+    alt: bool,
+    /// A carried drag's pointer is over this grid.
+    carry_in: bool,
 }
 
 impl DrumGrid<'_> {
@@ -447,7 +460,21 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.zoom = m.command() || m.control();
                 state.shift = m.shift();
+                state.alt = m.alt();
                 None
+            }
+            // Notes or hits dragged in another editor (see `app::carry`): the pointer over this
+            // one, and a drop on it.
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if self.margin.carry && !state.pressed => {
+                if at.is_none() && !state.carry_in {
+                    return None;
+                }
+                state.carry_in = at.is_some();
+                Some(Action::publish(DrumInput::CarryOver { at, window: cursor.position().unwrap_or(Point::ORIGIN) }))
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.margin.carry && !state.pressed => {
+                state.carry_in = false;
+                at.map(|at| Action::publish(DrumInput::CarryDrop { at, copy: state.alt || state.shift }))
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !self.collapsed => {
                 let Some(at) = at.filter(|p| p.x <= timeline::right(size.width)) else {

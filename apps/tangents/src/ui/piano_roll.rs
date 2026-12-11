@@ -33,6 +33,16 @@ const BLACK: [bool; 12] = [false, true, false, true, false, false, true, false, 
 /// What the pointer did; positions are canvas-local.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RollInput {
+    /// Notes or hits dragged from another editor: the pointer over this one (none: it left),
+    /// in its coordinates and the window's; let go on it (`copy`: alt or shift held).
+    CarryOver {
+        at: Option<Point>,
+        window: Point,
+    },
+    CarryDrop {
+        at: Point,
+        copy: bool,
+    },
     Press {
         at: Point,
         shift: bool,
@@ -209,6 +219,8 @@ pub struct Pointer {
     /// alt held (a lane: velocity drags, row zoom).
     alt: bool,
     size: Size,
+    /// A carried drag's pointer is over this editor.
+    carry_in: bool,
 }
 
 fn hash_of(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
@@ -627,6 +639,19 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                     return Some(Action::publish(RollInput::VelocityPress { at }).and_capture());
                 }
                 Some(Action::publish(RollInput::Press { at, shift: state.shift }).and_capture())
+            }
+            // Notes or hits dragged in another editor (see `app::carry`): the pointer over this
+            // one, and a drop on it.
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if self.margin.carry && !state.pressed => {
+                if at.is_none() && !state.carry_in {
+                    return None;
+                }
+                state.carry_in = at.is_some();
+                Some(Action::publish(RollInput::CarryOver { at, window: cursor.position().unwrap_or(Point::ORIGIN) }))
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.margin.carry && !state.pressed => {
+                state.carry_in = false;
+                at.map(|at| Action::publish(RollInput::CarryDrop { at, copy: state.alt || state.shift }))
             }
             // A marquee begun in the margin (see `ui::margin`): its moves and release.
             Event::Mouse(mouse::Event::CursorMoved { .. }) if self.margin.owner && !state.pressed => {
