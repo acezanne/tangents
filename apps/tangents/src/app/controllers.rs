@@ -34,6 +34,8 @@ pub enum ControlsMsg {
     DeadZoneDone,
     /// macOS: Apple's GameController for the gamepads, or gilrs only.
     ApplePads,
+    /// A gamepad's general controls (d-pad, face buttons) on or off, by its name.
+    PadKeys(String),
 }
 
 pub struct CtlState {
@@ -62,7 +64,12 @@ impl CtlState {
 }
 
 fn settings_of(p: &crate::model::project::Prefs) -> Settings {
-    Settings { midi_off: p.midi_inputs_off.clone(), dead_zone: p.dead_zone.unwrap_or(crate::controls::DEAD_ZONE), apple_pads: !p.game_controller_off }
+    Settings {
+        midi_off: p.midi_inputs_off.clone(),
+        dead_zone: p.dead_zone.unwrap_or(crate::controls::DEAD_ZONE),
+        apple_pads: !p.game_controller_off,
+        pad_keys_off: p.gamepad_keys_off.clone(),
+    }
 }
 
 impl Tangents {
@@ -180,6 +187,16 @@ impl Tangents {
                 self.ctl.controls.set_settings(s);
                 self.keep_controls_prefs();
             }
+            ControlsMsg::PadKeys(name) => {
+                let name = crate::controls::pads::canonical(&name);
+                if let Some(i) = s.pad_keys_off.iter().position(|x| *x == name) {
+                    s.pad_keys_off.remove(i);
+                } else {
+                    s.pad_keys_off.push(name);
+                }
+                self.ctl.controls.set_settings(s);
+                self.keep_controls_prefs();
+            }
         }
     }
 
@@ -190,6 +207,7 @@ impl Tangents {
             prefs.midi_inputs_off = s.midi_off;
             prefs.dead_zone = (s.dead_zone != crate::controls::DEAD_ZONE).then_some(s.dead_zone);
             prefs.game_controller_off = !s.apple_pads;
+            prefs.gamepad_keys_off = s.pad_keys_off;
             let r = store.write_prefs(&prefs);
             self.report(r);
         }
@@ -224,13 +242,18 @@ impl Tangents {
     pub(super) fn gamepads_section(&self) -> Element<'_, Message> {
         let st = &self.ctl.status;
         let mut col = Column::new().spacing(2);
-        for p in &st.pads {
+        let off = self.ctl.controls.settings().pad_keys_off;
+        for p in self.pad_map.shown.iter().chain(&st.pads) {
             let what = format!("{} sticks · {} triggers · {} buttons", p.sticks.len() / 2, p.triggers.len(), p.buttons.len());
             col = col.push(row![text(p.name.to_lowercase()).size(theme::CAPTION).color(theme::TEXT), caption(what)].spacing(8));
+            // Its general controls (see `pad_keys`), on unless switched off.
+            let on = !off.contains(&crate::controls::pads::canonical(&p.name));
+            let words = "d-pad: channels · ✕ mute · △ solo · □ play · ○ record".to_string();
+            col = col.push(toggle_line(words, on, Message::Controls(ControlsMsg::PadKeys(p.name.clone()))));
         }
         if let Some(e) = &st.pad_error {
             col = col.push(caption(e.to_lowercase()));
-        } else if st.pads.is_empty() {
+        } else if st.pads.is_empty() && self.pad_map.shown.is_none() {
             col = col.push(caption(if self.ctl.controls.running() { "no gamepad connected" } else { "gamepads are not read in this mode" }));
         }
         let dz = self.ctl.controls.settings().dead_zone;

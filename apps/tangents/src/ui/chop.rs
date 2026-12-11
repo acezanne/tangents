@@ -1,18 +1,20 @@
 //! tg-chop's two pads, side by side, in tg-brick's family: the same plate, puck, crosshair and
-//! mouse ([`crate::ui::brick::interact`]). With the mouse a pad is sticky: the puck stays where
-//! it is left, and a double-click puts it back in the centre (at rest). A gamepad's sticks move
-//! the pucks too, and spring back.
+//! mouse ([`crate::ui::brick::interact`]). Like the sticks, a pad springs back to its centre (at
+//! rest) when let go; with the panel's "spring" switch off it is sticky: the puck stays where
+//! it is left, and a double-click puts it back in the centre. A gamepad's sticks move the
+//! pucks too.
 //!
-//! "pitch / shape" (the left stick): up and down the pitch in semitones (a tick for each, a longer
-//! one at the octaves); left of the centre a shorter decay for each repeat, right of it a
-//! slower slice (stretch).
+//! "pitch · move" (the left stick): up and down the pitch in semitones (a tick for each, a
+//! longer one at the octaves); left of the centre the slice moves back in quarter notes, right
+//! of it forward (a tick a quarter, longer every bar).
 //!
-//! "repeat" (the right stick): left of the centre the straight steps, halving as it goes (1/4 to
-//! 1/64), right of it the triplets (1/4t to 1/32t), each a column of the stepped grid; up moves
-//! the slice back in quarter notes, down forward. The repeat playing lights its column and a
-//! thin line runs through it with the phase.
+//! "repeat · shape" (the right stick): left of the centre the straight steps, halving as it goes
+//! (1/4 to 1/64), right of it the triplets (1/4t to 1/32t), each a column of the stepped grid;
+//! up stretches the slice (1.5×, 2×, 3×, 4×: the loop as much longer, a tick each), down
+//! shortens each fragment's decay (a gate, the whole fragment down to 5 % of it). The repeat
+//! playing lights its column and a thin line runs through it with the phase.
 //!
-//! The centre band of each axis is the dead zone (a stick's rest): there nothing happens.
+//! The centre band of each stepped axis is the dead zone (a stick's rest): there nothing happens.
 
 use crate::ui::brick::{State, draw_plate, draw_puck, field, interact, pointer, puck_at};
 use crate::ui::piano_roll::label;
@@ -22,15 +24,15 @@ use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::text::Alignment;
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 use soundcraft_dsp::plugins::chop::{
-    CHOP_INFO, ChopReading, DEAD, MAX_SHIFT, STRAIGHT, TRIPLETS, decay_ms, repeat_step, semitones, shift_quarters, stretch,
+    CHOP_INFO, ChopReading, DEAD, MAX_SHIFT, STRAIGHT, STRETCH, TRIPLETS, decay_fraction, repeat_step, semitones, shift_quarters, stretch,
 };
 
 /// Which of the two pads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Which {
-    /// Pad 1: shape across, pitch up.
-    Shape,
-    /// Pad 2: repeat across, the slice's move up.
+    /// Pad 1 (the left stick): the slice's move across, pitch up.
+    Pitch,
+    /// Pad 2 (the right stick): repeat across, decay (down) and stretch (up).
     Repeat,
 }
 
@@ -38,8 +40,8 @@ impl Which {
     /// The parameters across and up.
     pub fn ids(self) -> [&'static str; 2] {
         match self {
-            Which::Shape => ["shape", "pitch"],
-            Which::Repeat => ["repeat", "shift"],
+            Which::Pitch => ["shift", "pitch"],
+            Which::Repeat => ["repeat", "shape"],
         }
     }
 
@@ -50,8 +52,8 @@ impl Which {
 
     pub fn name(self) -> &'static str {
         match self {
-            Which::Shape => "pitch · shape",
-            Which::Repeat => "repeat",
+            Which::Pitch => "pitch · move",
+            Which::Repeat => "repeat · shape",
         }
     }
 }
@@ -68,11 +70,11 @@ pub fn travel(id: &str, v: f32) -> f32 {
 }
 
 /// What the shape axis reads (its value −1 … 1).
-pub fn shape_text(x: f32) -> String {
-    if let Some(ms) = decay_ms(x) {
-        format!("decay {ms:.0} ms")
-    } else if x > DEAD {
-        format!("stretch {:.1}×", stretch(x))
+pub fn shape_text(y: f32) -> String {
+    if let Some(f) = decay_fraction(y) {
+        format!("decay {:.0}%", f * 100.0)
+    } else if y > DEAD {
+        format!("stretch {}×", stretch(y))
     } else {
         "as played".into()
     }
@@ -92,8 +94,8 @@ pub fn repeat_text(x: f32) -> String {
 }
 
 /// What the move axis reads.
-pub fn shift_text(y: f32) -> String {
-    match shift_quarters(y) {
+pub fn shift_text(x: f32) -> String {
+    match shift_quarters(x) {
         0 => "now".into(),
         q if q < 0 => format!("{} q back", -q),
         q => format!("{q} q fwd"),
@@ -129,32 +131,44 @@ impl Pad {
         let [a, b] = self.which.ids();
         let (x, y) = (value(a, self.x), value(b, self.y));
         match self.which {
-            Which::Shape => (shape_text(x), pitch_text(y)),
-            Which::Repeat => (repeat_text(x), shift_text(y)),
+            Which::Pitch => (shift_text(x), pitch_text(y)),
+            Which::Repeat => (repeat_text(x), shape_text(y)),
         }
     }
 
-    /// The stepped grid: the dead zone a faint band, the steps' edges hairlines (the repeat's
-    /// columns; the pitch's semitones as ticks at the sides).
+    /// The stepped grid: the dead zones faint bands, the steps' edges hairlines (the repeat's
+    /// columns), the other steps ticks at the edges (the pitch's semitones at the sides, the
+    /// slice's quarters at the top and bottom, the stretch's steps at the sides of the top half).
     fn grid(&self, f: &mut Frame, fl: Rectangle) {
         let x_of = |v: f32| fl.x + fl.width * (v + 1.0) / 2.0;
         let y_of = |v: f32| fl.y + fl.height * (1.0 - (v + 1.0) / 2.0);
         let faint = Stroke::default().with_width(1.0).with_color(white(16));
         let dead = white(6);
+        let side_tick = |f: &mut Frame, y: f32, long: f32| {
+            let y = y.round() + 0.5;
+            for (a, b) in [(fl.x, fl.x + long), (fl.x + fl.width - long, fl.x + fl.width)] {
+                f.stroke(&Path::line(Point::new(a, y), Point::new(b, y)), faint);
+            }
+        };
+        // The dead band across (no move, no repeat).
+        f.fill_rectangle(Point::new(x_of(-DEAD), fl.y), Size::new(x_of(DEAD) - x_of(-DEAD), fl.height), dead);
         match self.which {
-            Which::Shape => {
-                // The dead band across (neither decay nor stretch) and the semitones up.
-                f.fill_rectangle(Point::new(x_of(-DEAD), fl.y), Size::new(x_of(DEAD) - x_of(-DEAD), fl.height), dead);
+            Which::Pitch => {
                 for s in -12..=12 {
-                    let y = (y_of(s as f32 / 12.0)).round() + 0.5;
-                    let long = if s % 12 == 0 { 7.0 } else { 3.0 };
-                    for (a, b) in [(fl.x, fl.x + long), (fl.x + fl.width - long, fl.x + fl.width)] {
-                        f.stroke(&Path::line(Point::new(a, y), Point::new(b, y)), faint);
+                    side_tick(f, y_of(s as f32 / 12.0), if s % 12 == 0 { 7.0 } else { 3.0 });
+                }
+                // A quarter's tick at the top and bottom, longer every bar.
+                for side in [-1.0, 1.0] {
+                    for (k, e) in edges(MAX_SHIFT as usize).enumerate().skip(1) {
+                        let x = x_of(side * e).round() + 0.5;
+                        let long = if k % 4 == 0 { 6.0 } else { 3.0 };
+                        for (a, b) in [(fl.y, fl.y + long), (fl.y + fl.height - long, fl.y + fl.height)] {
+                            f.stroke(&Path::line(Point::new(x, a), Point::new(x, b)), faint);
+                        }
                     }
                 }
             }
             Which::Repeat => {
-                f.fill_rectangle(Point::new(x_of(-DEAD), fl.y), Size::new(x_of(DEAD) - x_of(-DEAD), fl.height), dead);
                 f.fill_rectangle(Point::new(fl.x, y_of(DEAD)), Size::new(fl.width, y_of(-DEAD) - y_of(DEAD)), dead);
                 for (side, n) in [(-1.0, STRAIGHT.len()), (1.0, TRIPLETS.len())] {
                     for e in edges(n).skip(1) {
@@ -162,15 +176,9 @@ impl Pad {
                         f.stroke(&Path::line(Point::new(x, fl.y), Point::new(x, fl.y + fl.height)), faint);
                     }
                 }
-                // A quarter's tick at the sides, longer every bar.
-                for side in [-1.0, 1.0] {
-                    for (k, e) in edges(MAX_SHIFT as usize).enumerate().skip(1) {
-                        let y = y_of(side * e).round() + 0.5;
-                        let long = if k % 4 == 0 { 6.0 } else { 3.0 };
-                        for (a, b) in [(fl.x, fl.x + long), (fl.x + fl.width - long, fl.x + fl.width)] {
-                            f.stroke(&Path::line(Point::new(a, y), Point::new(b, y)), faint);
-                        }
-                    }
+                // The stretch's steps up.
+                for e in edges(STRETCH.len()).skip(1) {
+                    side_tick(f, y_of(e), 5.0);
                 }
                 self.playing(f, fl, x_of);
             }
@@ -232,8 +240,8 @@ impl canvas::Program<XyInput> for Pad {
         self.grid(&mut f, fl);
         draw_puck(&mut f, fl, puck_at(size, (self.x, self.y)), state, self.automated);
         let words = match self.which {
-            Which::Shape => ["pitch ↑", "↓", "← decay", "stretch →"],
-            Which::Repeat => ["back ↑", "↓ forward", "← ½ steps", "triplets →"],
+            Which::Pitch => ["pitch ↑", "↓", "← back", "forward →"],
+            Which::Repeat => ["stretch ↑", "↓ decay", "← ½ steps", "triplets →"],
         };
         axes(&mut f, size, fl, words);
         vec![f.into_geometry()]
@@ -253,12 +261,13 @@ mod tests {
         assert_eq!((value("pitch", 0.5), value("pitch", 1.0), value("shape", 0.0)), (0.0, 12.0, -1.0));
         assert!((travel("repeat", value("repeat", 0.3)) - 0.3).abs() < 1e-6);
         let p = |which, x, y| Pad { which, x, y, ink: Color::WHITE, reading: None, automated: false }.values();
-        assert_eq!(p(Which::Shape, 0.5, 0.5), ("as played".to_string(), "pitch 0".to_string()), "at rest");
-        assert_eq!(p(Which::Shape, 0.5, 1.0).1, "+12 st");
-        assert!(p(Which::Shape, 0.0, 0.5).0.starts_with("decay 8 ms"), "{:?}", p(Which::Shape, 0.0, 0.5));
-        assert_eq!(p(Which::Shape, 1.0, 0.5).0, "stretch 4.0×");
-        assert_eq!(p(Which::Repeat, 0.5, 0.5), ("off".to_string(), "now".to_string()));
-        assert_eq!(p(Which::Repeat, 0.0, 1.0), ("1/64".to_string(), "16 q back".to_string()));
-        assert_eq!(p(Which::Repeat, 1.0, 0.0), ("1/32t".to_string(), "16 q fwd".to_string()));
+        assert_eq!(p(Which::Pitch, 0.5, 0.5), ("now".to_string(), "pitch 0".to_string()), "at rest");
+        assert_eq!(p(Which::Pitch, 0.5, 1.0).1, "+12 st");
+        assert_eq!(p(Which::Pitch, 0.0, 0.5).0, "16 q back", "left: back");
+        assert_eq!(p(Which::Pitch, 1.0, 0.5).0, "16 q fwd");
+        assert_eq!(p(Which::Repeat, 0.5, 0.5), ("off".to_string(), "as played".to_string()));
+        assert_eq!(p(Which::Repeat, 0.0, 0.0), ("1/64".to_string(), "decay 5%".to_string()), "down: decay");
+        assert_eq!(p(Which::Repeat, 1.0, 1.0), ("1/32t".to_string(), "stretch 4×".to_string()), "up: stretch");
+        assert_eq!(p(Which::Repeat, 0.5, 0.7).1, "stretch 2×");
     }
 }

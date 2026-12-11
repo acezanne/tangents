@@ -261,7 +261,7 @@ impl Tangents {
         }
     }
 
-    fn channel_name(&self, ch: Channel) -> String {
+    pub(super) fn channel_name(&self, ch: Channel) -> String {
         match ch {
             Channel::Inst(i) => self
                 .studio
@@ -1256,8 +1256,9 @@ impl Tangents {
         col.into()
     }
 
-    /// tg-chop: the lowpass fader, the two pads ("pitch · shape" for the left stick, "repeat"
-    /// for the right), the highpass fader; under them the two sample slots.
+    /// tg-chop: the lowpass fader, the two pads ("pitch · move" for the left stick, "repeat ·
+    /// shape" for the right), the highpass fader; under them the two sample slots, the gyro and
+    /// spring switches.
     fn chop(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
         use crate::ui::chop::{self as chop_ui, Which};
         let target = Target::Fx(ch, slot);
@@ -1290,7 +1291,7 @@ impl Tangents {
             pads::cell(Some(which.name()), self.pickable(chop_ui::view(p, move |i| mix(MixMsg::Chop(ch, slot, which, i)))), values)
         };
         let top =
-            row![filter("lowpass", "lp"), container(pads::pair(pad(Which::Shape), pad(Which::Repeat))).width(Length::Fill), filter("highpass", "hp")]
+            row![filter("lowpass", "lp"), container(pads::pair(pad(Which::Pitch), pad(Which::Repeat))).width(Length::Fill), filter("highpass", "hp")]
                 .spacing(4)
                 .align_y(Alignment::Start);
         let sounding = reading.map_or([false; 2], |r| r.sounding);
@@ -1388,7 +1389,9 @@ impl Tangents {
         let press = available.is_ok().then_some(Message::PadMap(PadMapMsg::Gyro(ch, slot)));
         // Switched on earlier, it can always be switched off.
         let press = if on { Some(Message::PadMap(PadMapMsg::Gyro(ch, slot))) } else { press };
-        let mut line = row![controls::toggle("gyro → sends", on, press)].spacing(8).align_y(Alignment::Center);
+        let spring = self.springs(ch, slot);
+        let spring = controls::toggle("spring", spring, Some(Message::PadMap(PadMapMsg::Spring(ch, slot))));
+        let mut line = row![spring, controls::toggle("gyro → sends", on, press)].spacing(8).align_y(Alignment::Center);
         let note = match available {
             Err(why) => why.to_string(),
             Ok(()) if on && !self.holds_pad(ch, slot) => "while the gamepad icon is on".into(),

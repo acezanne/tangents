@@ -116,7 +116,7 @@ impl Tangents {
         self.save_zoom();
     }
 
-    fn save_zoom(&mut self) {
+    pub(super) fn save_zoom(&mut self) {
         self.projects.set_zoom(Zoom { h: self.view.vp.px_per_beat, v: self.view.v_zoom });
     }
 

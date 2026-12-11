@@ -108,7 +108,7 @@ fn the_icon_maps_the_first_pad_to_every_control_and_holds_every_other_mapping_of
         ],
     );
     let want =
-        [("lowpass", 1.0), ("highpass", 0.5), ("shape", -1.0), ("pitch", 12.0), ("repeat", 1.0), ("shift", -1.0), ("left", 1.0), ("right", 1.0)];
+        [("lowpass", 1.0), ("highpass", 0.5), ("shift", -1.0), ("pitch", 12.0), ("repeat", 1.0), ("shape", -1.0), ("left", 1.0), ("right", 1.0)];
     for (id, v) in want {
         assert!((param(&a, slot, id) - v).abs() < 1e-4, "{id}: {} not {v}", param(&a, slot, id));
     }
@@ -166,8 +166,15 @@ fn the_mouse_still_moves_a_held_pad_and_a_resting_stick_does_not_take_it_back() 
     let _ = a.update(Message::PadMap(PadMapMsg::Toggle(BASS, slot)));
     let steps = a.studio.engine.undo_history().len();
     let _ = a.update(Message::Mix(MixMsg::Chop(BASS, slot, Which::Repeat, XyInput::Begin(Some((0.0, 0.5))))));
-    let _ = a.update(Message::Mix(MixMsg::Chop(BASS, slot, Which::Repeat, XyInput::End)));
     assert!((param(&a, slot, "repeat") + 1.0).abs() < 1e-4, "1/64 by hand");
+    // Let go, it springs back like the stick.
+    let _ = a.update(Message::Mix(MixMsg::Chop(BASS, slot, Which::Repeat, XyInput::End)));
+    assert!(param(&a, slot, "repeat").abs() < 1e-4, "{}", param(&a, slot, "repeat"));
+    // Sticky with the spring off.
+    let _ = a.update(Message::PadMap(PadMapMsg::Spring(BASS, slot)));
+    let _ = a.update(Message::Mix(MixMsg::Chop(BASS, slot, Which::Repeat, XyInput::Begin(Some((0.0, 0.5))))));
+    let _ = a.update(Message::Mix(MixMsg::Chop(BASS, slot, Which::Repeat, XyInput::End)));
+    assert!((param(&a, slot, "repeat") + 1.0).abs() < 1e-4, "1/64 by hand, left there");
     // A resting stick keeps sending its middle: the hand's value stays.
     send(&mut a, vec![stick(Side::Right, Axis::X, 0.01), stick(Side::Right, Axis::X, 0.02)]);
     assert!((param(&a, slot, "repeat") + 1.0).abs() < 1e-4, "sticky");

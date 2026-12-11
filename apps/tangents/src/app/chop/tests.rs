@@ -42,22 +42,60 @@ fn it_is_offered_and_starts_at_rest_with_the_bundled_samples() {
 fn the_pads_reach_the_effects_ranges_in_one_step_and_a_double_click_rests_them() {
     let mut a = crate::app::roll::tests_support::app();
     let slot = add_chop(&mut a);
+    // Sticky: the spring switch off (kept with the project, no undo step).
+    let steps = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::PadMap(crate::app::pad_map::PadMapMsg::Spring(BASS, slot)));
+    assert!(!a.springs(BASS, slot) && a.pad_device(BASS, slot).is_some_and(|d| d.sticky));
+    assert_eq!(a.studio.engine.undo_history().len(), steps);
     let v = |a: &Tangents, id: &str| a.studio.fx_param(BASS, slot, id).unwrap();
     let pad = |a: &mut Tangents, which, input| {
         let _ = a.update(Message::Mix(MixMsg::Chop(BASS, slot, which, input)));
     };
     pad(&mut a, Which::Repeat, XyInput::Begin(Some((0.0, 1.0))));
     pad(&mut a, Which::Repeat, XyInput::End);
-    assert_eq!((v(&a, "repeat"), v(&a, "shift")), (-1.0, 1.0), "1/64, sixteen quarters back");
-    pad(&mut a, Which::Shape, XyInput::Begin(Some((0.75, 1.0))));
-    pad(&mut a, Which::Shape, XyInput::End);
-    assert_eq!((v(&a, "shape"), v(&a, "pitch")), (0.5, 12.0));
+    assert_eq!((v(&a, "repeat"), v(&a, "shape")), (-1.0, 1.0), "1/64, stretched 4×");
+    pad(&mut a, Which::Pitch, XyInput::Begin(Some((0.0, 1.0))));
+    pad(&mut a, Which::Pitch, XyInput::End);
+    assert_eq!((v(&a, "shift"), v(&a, "pitch")), (-1.0, 12.0), "left: sixteen quarters back");
+    pad(&mut a, Which::Pitch, XyInput::Begin(Some((0.75, 1.0))));
+    pad(&mut a, Which::Pitch, XyInput::End);
     // The puck shows where the values are.
-    assert_eq!(a.pad_at(BASS, slot, Which::Shape.ids(), Which::Shape.reset()), (0.75, 1.0));
+    assert_eq!(a.pad_at(BASS, slot, Which::Pitch.ids(), Which::Pitch.reset()), (0.75, 1.0));
     a.studio.undo().unwrap();
-    assert_eq!((v(&a, "shape"), v(&a, "pitch")), (0.0, 0.0), "one step for both");
+    assert_eq!((v(&a, "shift"), v(&a, "pitch")), (-1.0, 12.0), "one step for both");
     pad(&mut a, Which::Repeat, XyInput::Reset);
-    assert_eq!((v(&a, "repeat"), v(&a, "shift")), (0.0, 0.0), "the centre: at rest");
+    assert_eq!((v(&a, "repeat"), v(&a, "shape")), (0.0, 0.0), "the centre: at rest");
+}
+
+#[test]
+fn by_default_a_pad_springs_back_when_let_go_and_leaves_no_step() {
+    let mut a = crate::app::roll::tests_support::app();
+    let slot = add_chop(&mut a);
+    assert!(a.springs(BASS, slot), "on by default");
+    let v = |a: &Tangents, id: &str| a.studio.fx_param(BASS, slot, id).unwrap();
+    let steps = a.studio.engine.undo_history().len();
+    let pad = |a: &mut Tangents, input| {
+        let _ = a.update(Message::Mix(MixMsg::Chop(BASS, slot, Which::Repeat, input)));
+    };
+    pad(&mut a, XyInput::Begin(Some((0.0, 0.0))));
+    pad(&mut a, XyInput::Drag { dx: 0.1, dy: 0.0, fine: false });
+    assert!(v(&a, "repeat") < -0.5 && v(&a, "shape") < -0.5, "held: it plays");
+    pad(&mut a, XyInput::End);
+    assert_eq!((v(&a, "repeat"), v(&a, "shape")), (0.0, 0.0), "let go: at rest");
+    assert_eq!(a.pad_at(BASS, slot, Which::Repeat.ids(), Which::Repeat.reset()), (0.5, 0.5));
+    assert_eq!(a.studio.engine.undo_history().len(), steps, "played, not an edit");
+    assert!(!a.studio.engine.can_redo());
+    // Left off the centre while sticky, then the spring on: the next let-go rests it, one step.
+    let _ = a.update(Message::PadMap(crate::app::pad_map::PadMapMsg::Spring(BASS, slot)));
+    pad(&mut a, XyInput::Begin(Some((1.0, 1.0))));
+    pad(&mut a, XyInput::End);
+    let _ = a.update(Message::PadMap(crate::app::pad_map::PadMapMsg::Spring(BASS, slot)));
+    assert!(a.springs(BASS, slot) && a.pad_device(BASS, slot).is_none(), "nothing left to keep");
+    let steps = a.studio.engine.undo_history().len();
+    pad(&mut a, XyInput::Begin(Some((0.2, 0.2))));
+    pad(&mut a, XyInput::End);
+    assert_eq!((v(&a, "repeat"), v(&a, "shape")), (0.0, 0.0));
+    assert_eq!(a.studio.engine.undo_history().len(), steps + 1);
 }
 
 #[test]

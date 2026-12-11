@@ -75,6 +75,8 @@ const PANEL_W: f32 = 330.0;
 /// A curve's height in the editor (each, on a pad).
 const CURVE_H: f32 = 120.0;
 const PAD_CURVE_H: f32 = 84.0;
+/// Each of a gamepad layout's curves.
+const MANY_CURVE_H: f32 = 44.0;
 /// The running trace's points (one a tick).
 const TRACE_N: usize = 180;
 /// How near (pixels) a press must be to drag a point.
@@ -88,6 +90,23 @@ pub struct MoveUi {
     /// A modulated control held (the hand wins): its targets.
     held: Vec<Target>,
 }
+
+/// The helper as a gamepad's record button reads it (see `pad_keys`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadRec {
+    /// No helper (or a curve being drawn or edited from a menu).
+    None,
+    /// The helper, not started.
+    Setup,
+    /// A take armed or recording.
+    Taking,
+    /// A take's result shown.
+    Shown,
+}
+
+/// More targets than this (a gamepad layout's): only those that moved are kept, and the
+/// helper draws them small.
+const FEW: usize = 2;
 
 impl MoveUi {
     /// Whether a take is on its way (armed or recording).
@@ -413,6 +432,10 @@ impl Tangents {
                 .or_else(|| self.device_lane_params(track).iter().find(|p| p.id == param.as_str()).map(|p| p.default))?,
             What::Param { slot: Slot::Instrument, param } => self.studio.param_of(track, param)?,
             What::Param { slot: Slot::Insert { slot, plugin }, param } => {
+                // Driven by a gamepad layout: where the pad has it.
+                if let Some(v) = self.device_travel(ch?, usize::from(*slot), param) {
+                    return Some(v);
+                }
                 let p = super::matrix::find_param(plugin, param)?;
                 self.studio.fx_param(ch?, usize::from(*slot), param).unwrap_or(p.default)
             }
@@ -510,6 +533,31 @@ impl Tangents {
             MoveMsg::Close => self.close_move_panel(),
         }
         Task::none()
+    }
+
+    /// What the helper is doing, for a gamepad's record button.
+    pub(super) fn pad_rec(&self) -> PadRec {
+        match &self.movement.panel {
+            Some(Panel { stage: Stage::Rec(r), .. }) if r.state == RecState::Setup => PadRec::Setup,
+            Some(Panel { stage: Stage::Rec(_), .. }) => PadRec::Taking,
+            Some(Panel { stage: Stage::Edit(e), .. }) if e.raw.is_some() => PadRec::Shown,
+            _ => PadRec::None,
+        }
+    }
+
+    /// The helper on `targets` (a gamepad layout's), opened by the pad: near the window's
+    /// top left, over the editors (the panel and its pads stay in view).
+    pub(super) fn open_rec_helper(&mut self, targets: Vec<Target>) {
+        self.close_move_panel();
+        self.movement.menu = None;
+        let at = Point::new(PANEL_W / 2.0 + 60.0, theme::TOOLBAR_TOP + theme::TOOLBAR_H + 24.0);
+        let spot = Spot { at, bounds: Rectangle::new(at, Size::ZERO) };
+        self.movement.panel = Some(Panel { spot, targets, stage: Stage::Rec(Rec::new()) });
+    }
+
+    /// The helper's start, from the pad.
+    pub(super) fn start_pad_take(&mut self) {
+        let _ = self.move_msg(MoveMsg::Start);
     }
 
     fn with_setup(&mut self, f: impl FnOnce(&mut Rec)) {
@@ -745,6 +793,12 @@ impl Tangents {
         }
         let begin = r.began.unwrap_or(0.0);
         let (axes, note) = self.keep_movement(&targets, &take, r.length, 0);
+        if axes.iter().all(Option::is_none) {
+            if let Some(Panel { stage: Stage::Rec(again), .. }) = &mut self.movement.panel {
+                again.note = Some(note.unwrap_or_else(|| "nothing moved: nothing kept".into()));
+            }
+            return;
+        }
         let rec = r.again();
         if let Some(p) = &mut self.movement.panel {
             p.stage = Stage::Edit(Edit { axes, raw: Some(take), length: r.length, detail: 0, note, rec: Some(rec), drag: None });
@@ -762,8 +816,14 @@ impl Tangents {
         let mut m = before.clone();
         let mut axes = Vec::new();
         let mut note = None;
+        let many = targets.len() > FEW;
         for (k, t) in targets.iter().enumerate() {
-            let Some(lane) = take.lane(t).filter(|l| !l.points.is_empty()) else {
+            // A gamepad layout's take: what did not move keeps its own setting.
+            let moved = |l: &mv::Lane| {
+                let (lo, hi) = l.points.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+                !many || hi - lo > 1e-3
+            };
+            let Some(lane) = take.lane(t).filter(|l| !l.points.is_empty() && moved(l)) else {
                 axes.push(None);
                 continue;
             };
@@ -1271,12 +1331,21 @@ impl Tangents {
             let now = values.last().copied().or_else(|| self.target_travel(t)).unwrap_or(0.5);
             let tr = Trace { values, dot: Some((1.0, now)), color: colors[k.min(1)], rails: true, dim: r.state != RecState::Recording };
             let readout = format!("{}  {}", self.param_short(t), self.target_text(t, now));
+            if p.targets.len() > FEW {
+                // A gamepad layout's: a small trace a parameter, its readout beside it.
+                let words = text(readout).size(CAPTION - 1.0).color(theme::TEXT_FAINT).width(110);
+                traces = traces.push(row![words, tr.view(w - 116.0, 16.0)].spacing(6).align_y(Alignment::Center));
+                continue;
+            }
             traces = traces.push(
                 column![tr.view(w, if p.targets.len() > 1 { 34.0 } else { 44.0 }), text(readout).size(CAPTION).color(theme::TEXT_FAINT)].spacing(2),
             );
         }
         col = col.push(traces);
         let state = match r.state {
+            RecState::Setup if p.targets.len() > FEW => {
+                r.note.clone().unwrap_or_else(|| "○ or start plays the arrangement; then play the pad".into())
+            }
             RecState::Setup => r.note.clone().unwrap_or_else(|| "start plays the arrangement; then move the control".into()),
             RecState::Armed if r.begin.is_none() => "waiting for the first movement · space calls it off".into(),
             RecState::Armed => "counting in · space calls it off".into(),
@@ -1297,7 +1366,11 @@ impl Tangents {
         };
         col = col.push(text(state).size(CAPTION).color(if r.state == RecState::Recording { theme::TEXT } else { theme::TEXT_DIM }));
         col = col.push(action.spacing(6).align_y(Alignment::Center));
-        let traces_h = if p.targets.len() > 1 { 2.0 * 52.0 } else { 62.0 };
+        let traces_h = match p.targets.len() {
+            n if n > FEW => n as f32 * 20.0,
+            2 => 2.0 * 52.0,
+            _ => 62.0,
+        };
         (col.into(), 26.0 + 26.0 + traces_h + 18.0 + 30.0 + 7.0 * 4.0)
     }
 
@@ -1320,7 +1393,14 @@ impl Tangents {
         let mut col = Column::new().spacing(6);
         let mut h = 30.0;
         let pad = p.targets.len() > 1;
-        let ch = if pad { PAD_CURVE_H } else { CURVE_H };
+        let many = p.targets.len() > FEW;
+        let ch = if many {
+            MANY_CURVE_H
+        } else if pad {
+            PAD_CURVE_H
+        } else {
+            CURVE_H
+        };
         let len = self.studio.total_ticks();
         let head = (len > 0 && self.player.is_playing()).then(|| (self.player.position() as f64 / self.studio.loop_range().1.max(1) as f64) as f32);
         let bars = (self.arrangement_beats() / 4.0).round().max(1.0) as usize;
@@ -1335,6 +1415,10 @@ impl Tangents {
         col = col.push(top);
         for (k, t) in p.targets.iter().enumerate() {
             let rc = self.axis_curve(k);
+            // A gamepad layout's take: only what moved.
+            if many && rc.is_none() {
+                continue;
+            }
             let strokes: &[Shape] = rc.and_then(|(_, c)| self.projects.meta.matrix.curve(c)).map_or(&[], |c| c.strokes.as_slice());
             let this = rc.is_some_and(|(row, _)| self.mx.curve_open == Some(row));
             let canvas = CurveCanvas {

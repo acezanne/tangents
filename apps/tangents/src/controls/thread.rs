@@ -30,11 +30,14 @@ pub struct Settings {
     pub dead_zone: f32,
     /// macOS: gamepads through Apple's GameController first (off: gilrs only).
     pub apple_pads: bool,
+    /// Gamepads whose general controls (d-pad, face buttons: see `app::pad_keys`) are off, by
+    /// name (as `pads::canonical` gives it).
+    pub pad_keys_off: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { midi_off: Vec::new(), dead_zone: DEAD_ZONE, apple_pads: true }
+        Settings { midi_off: Vec::new(), dead_zone: DEAD_ZONE, apple_pads: true, pad_keys_off: Vec::new() }
     }
 }
 

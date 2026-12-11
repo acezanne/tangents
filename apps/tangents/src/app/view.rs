@@ -426,7 +426,12 @@ impl Tangents {
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(c).width(w).height(Length::Fill).into();
-        self.with_tips(super::margin::Owner::Canvas, e.map(Message::Canvas), w)
+        let e = self.with_tips(super::margin::Owner::Canvas, e.map(Message::Canvas), w);
+        // Its instruments, small in the lower left corner (see `canvas_list`).
+        match self.canvas_list() {
+            Some(list) => stack![e, list].width(w).height(Length::Fill).into(),
+            None => e,
+        }
     }
 
     /// The lane parameter's label: the synth pane's short name with its group, else the
@@ -597,7 +602,7 @@ impl Tangents {
         if natural <= room {
             return col.into();
         }
-        scrollable(col).style(theme::scroller).height(room).into()
+        scrollable(col).id(super::pad_keys::LANES).style(theme::scroller).height(room).into()
     }
 
     fn drum_header(&self, t: TrackId) -> Element<'_, Message> {

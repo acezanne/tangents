@@ -699,6 +699,10 @@ impl Tangents {
             XyInput::Context(_) => {}
             XyInput::Begin(at) => {
                 self.end_pad();
+                // A springing pad's drag is played, not kept: its step is taken back when let go
+                // (unless a lane or a take records it).
+                let kept = self.movement.taking() || ids.iter().any(|id| self.studio.fx_automated(ch, slot, id));
+                self.pad_spring = (self.springs(ch, slot) && !kept).then(|| self.studio.engine.undo_history().len());
                 let key = self.studio.gesture("pad");
                 let from = self.pad_at(ch, slot, ids, reset);
                 self.pad_drag = Some((key.clone(), (slot, ids), at.unwrap_or(from)));
@@ -712,7 +716,30 @@ impl Tangents {
                 let (key, at) = (key.clone(), *at);
                 set(self, &key, at);
             }
-            XyInput::End => self.end_pad(),
+            XyInput::End => {
+                let key = self.pad_drag.as_ref().map(|d| d.0.clone());
+                if let Some(before) = self.pad_spring.take() {
+                    // Played: the drag's step taken back (the values where they were, at rest).
+                    self.end_pad();
+                    if self.studio.engine.undo_history().len() > before {
+                        let r = self.studio.undo().map(|_| ());
+                        self.report(r);
+                        self.studio.engine.drop_redo();
+                    }
+                    let (x, y) = self.pad_at(ch, slot, ids, reset);
+                    if (x - reset.0).abs() > 1e-6 || (y - reset.1).abs() > 1e-6 {
+                        let key = self.studio.gesture("pad");
+                        set(self, &key, reset);
+                        self.studio.end_gesture();
+                    }
+                    return;
+                }
+                // Springing back as part of what is recorded (a lane's points, a take).
+                if let Some(key) = key.filter(|_| self.springs(ch, slot)) {
+                    set(self, &key, reset);
+                }
+                self.end_pad();
+            }
             XyInput::Reset => {
                 self.end_pad();
                 let key = self.studio.gesture("pad");
@@ -859,7 +886,7 @@ impl Tangents {
     }
 
     /// Scrolls the canvas so instrument `i`'s shapes show (nothing if they do, or it has none).
-    fn show_instrument(&mut self, i: usize) {
+    pub(super) fn show_instrument(&mut self, i: usize) {
         if self.view.editor != Editor::Canvas {
             return;
         }

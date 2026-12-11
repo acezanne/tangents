@@ -22,6 +22,11 @@
 //! value too (the hub keeps it until the stick really moves), so the mouse still works, and the
 //! pucks follow the sticks.
 //!
+//! **Recorded movement wins at rest.** A binding whose parameter has an enabled matrix row on it
+//! (a recorded take, a drawn curve) lets that row play while its input rests (a stick centred, a
+//! trigger or button let go), and takes the parameter back as soon as the input moves: the hand
+//! wins, as on the screen. While a take records, the bindings never let go.
+//!
 //! **Gyro → sends** (tg-chop): with its switch on, while the pad is held, the pad's motion moves
 //! this track's two aux sends: rolling it (tilt across) send 1, pitching it (tilt toward) send
 //! 2. Relative: each send starts where it is and moves as the pad tilts from where it was when
@@ -58,16 +63,18 @@ const fn stick(side: Side, axis: Axis) -> PadInput {
 }
 
 /// tg-chop: the triggers close the filters, the sticks are the pads (spring-centred: let go,
-/// they rest), the bumpers play the samples while held.
+/// they rest): the left stick across moves the slice (left back), up and down the pitch; the
+/// right stick across the repeat, up stretch and down decay. The bumpers play the samples while
+/// held.
 pub static CHOP: Layout = Layout {
     plugin: "tg-chop",
     bindings: &[
         Binding { input: PadInput::Trigger { side: Side::Left }, param: "lowpass" },
         Binding { input: PadInput::Trigger { side: Side::Right }, param: "highpass" },
-        Binding { input: stick(Side::Left, Axis::X), param: "shape" },
+        Binding { input: stick(Side::Left, Axis::X), param: "shift" },
         Binding { input: stick(Side::Left, Axis::Y), param: "pitch" },
         Binding { input: stick(Side::Right, Axis::X), param: "repeat" },
-        Binding { input: stick(Side::Right, Axis::Y), param: "shift" },
+        Binding { input: stick(Side::Right, Axis::Y), param: "shape" },
         Binding { input: PadInput::Button { button: PadButton::LeftShoulder }, param: "left" },
         Binding { input: PadInput::Button { button: PadButton::RightShoulder }, param: "right" },
     ],
@@ -100,6 +107,10 @@ pub struct PadDevice {
     pub armed: bool,
     #[serde(default)]
     pub gyro: bool,
+    /// The panel's pads stay where they are let go (the "spring" switch off; by default they
+    /// spring back to their centre, as the sticks do).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sticky: bool,
 }
 
 #[derive(Default)]
@@ -113,6 +124,8 @@ pub struct PadMapState {
     drag: Option<(usize, [&'static str; 2], (f32, f32))>,
     /// A made-up pad shown connected (the look tool's pictures), ahead of the real ones.
     pub(crate) shown: Option<crate::controls::pads::PadInfo>,
+    /// Which bindings let their parameter's rows play (see the module notes), as last applied.
+    yields: Vec<bool>,
 }
 
 /// A DualSense as Apple's GameController reports one (the look tool's made-up pad).
@@ -145,6 +158,8 @@ pub enum PadMapMsg {
     Toggle(Channel, usize),
     /// Its gyro switch.
     Gyro(Channel, usize),
+    /// Its pads' spring switch.
+    Spring(Channel, usize),
 }
 
 impl Tangents {
@@ -152,6 +167,7 @@ impl Tangents {
         match m {
             PadMapMsg::Toggle(ch, slot) => self.toggle_pad_map(ch, slot),
             PadMapMsg::Gyro(ch, slot) => self.toggle_gyro(ch, slot),
+            PadMapMsg::Spring(ch, slot) => self.toggle_spring(ch, slot),
         }
     }
 
@@ -172,7 +188,7 @@ impl Tangents {
         let mut d = self.projects.meta.pad_devices.clone();
         f(&mut d);
         // Nothing worth keeping: gone.
-        d.retain(|x| x.armed || x.gyro);
+        d.retain(|x| x.armed || x.gyro || x.sticky);
         self.projects.set_pad_devices(d);
         self.apply_matrix();
     }
@@ -185,7 +201,7 @@ impl Tangents {
             d.iter_mut().for_each(|x| x.armed = false);
             match d.iter_mut().find(|x| x.track == track && x.slot == s && x.plugin == plugin) {
                 Some(x) => x.armed = on,
-                None => d.push(PadDevice { track, slot: s, plugin, armed: on, gyro: false }),
+                None => d.push(PadDevice { track, slot: s, plugin, armed: on, gyro: false, sticky: false }),
             }
         });
     }
@@ -209,8 +225,23 @@ impl Tangents {
         self.pad_map.gyro = None;
         self.edit_devices(|d| match d.iter_mut().find(|x| x.track == track && x.slot == s && x.plugin == plugin) {
             Some(x) => x.gyro = on,
-            None => d.push(PadDevice { track, slot: s, plugin, armed: false, gyro: on }),
+            None => d.push(PadDevice { track, slot: s, plugin, armed: false, gyro: on, sticky: false }),
         });
+    }
+
+    fn toggle_spring(&mut self, ch: Channel, slot: usize) {
+        let Some((track, s, plugin)) = self.device_key(ch, slot) else { return };
+        let sticky = !self.pad_device(ch, slot).is_some_and(|d| d.sticky);
+        self.edit_devices(|d| match d.iter_mut().find(|x| x.track == track && x.slot == s && x.plugin == plugin) {
+            Some(x) => x.sticky = sticky,
+            None => d.push(PadDevice { track, slot: s, plugin, armed: false, gyro: false, sticky }),
+        });
+    }
+
+    /// Whether the pads of `ch`'s insert `slot` spring back to their centre when let go (a
+    /// device with a gamepad layout, its spring switch on).
+    pub(super) fn springs(&self, ch: Channel, slot: usize) -> bool {
+        self.device_key(ch, slot).is_some() && !self.pad_device(ch, slot).is_some_and(|d| d.sticky)
     }
 
     fn has_send(&self, track: u64, n: usize) -> bool {
@@ -273,10 +304,12 @@ impl Tangents {
         let Some(l) = layout(h.layout) else { return Vec::new() };
         let pad = Some(h.pad.clone());
         let slot = Slot::Insert { slot: h.slot, plugin: h.layout.to_string() };
+        let yields = self.device_yields();
         let mut out: Vec<(u64, Control, f32, f32, Target)> = l
             .bindings
             .iter()
             .enumerate()
+            .filter(|(i, _)| !yields.get(*i).copied().unwrap_or(false))
             .map(|(i, b)| {
                 let t = Target { track: h.track, what: What::Param { slot: slot.clone(), param: b.param.to_string() } };
                 (ROW_BASE + i as u64, Control::Pad { pad: pad.clone(), input: b.input }, 0.0, 0.0, t)
@@ -291,6 +324,34 @@ impl Tangents {
             }
         }
         out
+    }
+
+    /// Per binding of the mapping in force: whether it lets its parameter's rows play (its
+    /// input at rest, an enabled row on the parameter, no take recording).
+    fn device_yields(&self) -> Vec<bool> {
+        let Some(h) = self.pad_holder() else { return Vec::new() };
+        let Some(l) = layout(h.layout) else { return Vec::new() };
+        let taking = self.movement.taking();
+        let slot = Slot::Insert { slot: h.slot, plugin: h.layout.to_string() };
+        l.bindings
+            .iter()
+            .map(|b| {
+                let c = Control::Pad { pad: Some(h.pad.clone()), input: b.input };
+                let rest = self.ctl.controls.hub.latest(&c).is_none_or(|v| (v - c.rest()).abs() < 0.02);
+                let t = Target { track: h.track, what: What::Param { slot: slot.clone(), param: b.param.to_string() } };
+                let rows = self.projects.meta.matrix.rows.iter().any(|r| r.enabled && r.targets.iter().any(|x| x.target == t));
+                !taking && rest && rows
+            })
+            .collect()
+    }
+
+    /// The table built again when a binding lets go of its parameter or takes it back.
+    fn refresh_yields(&mut self) {
+        let y = self.device_yields();
+        if y != self.pad_map.yields {
+            self.pad_map.yields = y;
+            self.apply_matrix();
+        }
     }
 
     /// The gyro's offsets, taken when it comes on for a device and pad (each send's travel
@@ -375,12 +436,14 @@ impl Tangents {
     pub(super) fn device_set(&mut self, ch: Channel, slot: usize, id: &str, travel: f32) -> bool {
         let Some((_, control)) = self.bound(ch, slot, id) else { return false };
         self.ctl.controls.hub.set(control, travel.clamp(0.0, 1.0));
+        self.refresh_yields();
         self.ctl.controls.step(0.0, None);
         true
     }
 
     /// A pad on the screen of the device holding the pad: it moves the sticks' values (no undo
-    /// step), sticky; a double-click rests them. False when the pad does not drive `ids`.
+    /// step); let go, it springs back to `reset` (sticky with the spring off); a double-click
+    /// rests it. False when the pad does not drive `ids`.
     pub(super) fn device_pad(&mut self, ch: Channel, slot: usize, ids: [&'static str; 2], reset: (f32, f32), input: crate::ui::xy::XyInput) -> bool {
         use crate::ui::xy::XyInput;
         if ids.iter().any(|id| self.bound(ch, slot, id).is_none()) {
@@ -404,7 +467,12 @@ impl Tangents {
                 let at = *at;
                 put(self, at);
             }
-            XyInput::End => self.pad_map.drag = None,
+            XyInput::End => {
+                self.pad_map.drag = None;
+                if self.springs(ch, slot) {
+                    put(self, reset);
+                }
+            }
             XyInput::Reset => {
                 self.pad_map.drag = None;
                 put(self, reset);
@@ -459,6 +527,7 @@ impl Tangents {
             self.pad_map.seen = first;
             self.apply_matrix();
         }
+        self.refresh_yields();
     }
 
     /// The panel's header icon: lit while it holds the pad; dim while armed with no pad, or off.

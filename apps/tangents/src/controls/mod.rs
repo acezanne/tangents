@@ -36,7 +36,7 @@ pub mod raw_probe;
 pub mod thread;
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -375,7 +375,13 @@ pub struct Hub {
     /// in `learned`.
     learning: AtomicU8,
     learned: Mutex<Option<Control>>,
+    /// Gamepad buttons pressed (each a button going down), oldest first, for the app's general
+    /// gamepad controls (`app::pad_keys`); the oldest dropped past [`PRESSES_MAX`].
+    presses: Mutex<VecDeque<Control>>,
 }
+
+/// The most button presses kept for the app between its ticks.
+pub const PRESSES_MAX: usize = 32;
 
 /// How far a pad input must move to be learned (a stick past half way, a trigger half down).
 const LEARN_PAD: f32 = 0.5;
@@ -402,7 +408,20 @@ impl Hub {
                 *self.learned.lock().unwrap_or_else(PoisonError::into_inner) = Some(c.clone());
             }
         }
-        self.raw.lock().unwrap_or_else(PoisonError::into_inner).set(c, v);
+        let mut raw = self.raw.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(c, Control::Pad { input: PadInput::Button { .. }, .. }) && v >= 0.5 && raw.values.get(&c).is_none_or(|(was, _)| *was < 0.5) {
+            let mut q = self.presses.lock().unwrap_or_else(PoisonError::into_inner);
+            if q.len() >= PRESSES_MAX {
+                q.pop_front();
+            }
+            q.push_back(c.clone());
+        }
+        raw.set(c, v);
+    }
+
+    /// The gamepad buttons pressed since the last call, oldest first.
+    pub fn take_presses(&self) -> Vec<Control> {
+        self.presses.lock().unwrap_or_else(PoisonError::into_inner).drain(..).collect()
     }
 
     /// A device's value: set only when it differs from what the device last sent, so a value

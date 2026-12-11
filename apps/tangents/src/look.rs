@@ -30,6 +30,8 @@
 //!   finished session in the project), `sessions` (the toolbar's list), `session-page` (the
 //!   newest session's page), `paste-setup` (the first bar's hits copied, four bars, the
 //!   playhead in bar 3), `paste`, `carry-ghost` (a hit dragged over a second drum track));
+//! - `msg=pad:<left|right|up|down|cross|triangle|square|circle>`: a gamepad's general control
+//!   pressed on the made-up pad (see `app::pad_keys`; `msg=chop-pad` first: held by tg-chop).
 //! - `msg=bring:versions` / `msg=bring:projects` (the chooser of tracks to bring over),
 //!   `msg=open:<name>` (a project by name), `msg=bring-from:<name>` (its tracks offered);
 //! - `wait=<ms>`: time passing (a tooltip's delay), then frames;

@@ -81,12 +81,19 @@ fn steps_shifts_and_pitch_read_from_the_axes() {
     assert_eq!(repeat_step(1.0).map(|s| s.2), Some("1/32t"));
     assert_eq!(repeat_step(0.5).map(|s| s.2), Some("1/8t"));
     assert_eq!(shift_quarters(0.0), 0);
-    assert_eq!(shift_quarters(1.0), -MAX_SHIFT);
-    assert_eq!(shift_quarters(-0.15), 1);
+    assert_eq!(shift_quarters(1.0), MAX_SHIFT, "right: forward");
+    assert_eq!(shift_quarters(-0.15), -1, "left: back");
     assert_eq!((semitones(0.6), semitones(-12.4), semitones(7.49)), (1, -12, 7));
     assert_eq!(stretch(0.0), 1.0);
-    assert!((stretch(1.0) - 4.0).abs() < 1e-6);
-    assert!(decay_ms(0.5).is_none() && decay_ms(-1.0).is_some_and(|ms| (ms - 8.0).abs() < 0.01));
+    assert_eq!(stretch(-0.8), 1.0, "down is decay");
+    // Up: four steps over the travel.
+    let band = |k: f32| DEAD + (1.0 - DEAD) * (k - 0.5) / 4.0;
+    assert_eq!([band(1.0), band(2.0), band(3.0), band(4.0)].map(stretch), [1.5, 2.0, 3.0, 4.0]);
+    assert!(decay_fraction(0.5).is_none() && decay_fraction(0.0).is_none());
+    assert!(decay_fraction(-1.0).is_some_and(|f| (f - DECAY_MIN).abs() < 1e-6));
+    assert!(decay_fraction(-DEAD - 0.001).is_some_and(|f| f > 0.99), "just past the centre: the whole fragment");
+    let half = decay_fraction(-(DEAD + (1.0 - DEAD) / 2.0)).unwrap_or(0.0);
+    assert!((half - DECAY_MIN.sqrt()).abs() < 1e-4, "{half}");
 }
 
 /// The output's period: the smallest lag at which it repeats exactly over `span`.
@@ -121,7 +128,7 @@ fn the_slice_moves_back_a_quarter_at_a_time_and_forward_only_as_far_as_recorded(
     let out = run(&mut c, &input, |c, at| {
         if at == 2 * Q {
             c.set_param("repeat", -0.2);
-            c.set_param("shift", 0.15);
+            c.set_param("shift", -0.15);
         }
     });
     let at = 3 * Q + Q / 2;
@@ -132,7 +139,7 @@ fn the_slice_moves_back_a_quarter_at_a_time_and_forward_only_as_far_as_recorded(
     let out = run(&mut c, &input, |c, at| {
         if at == 2 * Q {
             c.set_param("repeat", -0.2);
-            c.set_param("shift", -1.0);
+            c.set_param("shift", 1.0);
         }
     });
     assert_eq!(out[2 * Q + 100], (2 * Q + 100) as f32, "first pass: live");
@@ -265,8 +272,152 @@ fn stepped_axes_hold_their_step_near_an_edge() {
     for x in [-0.9f32, -0.5, 0.0, 0.3, 0.8] {
         assert_eq!(step_of(k(x, 0)).map(|s| s.2), repeat_step(x).map(|s| s.2), "{x}");
     }
-    assert_eq!(-stepped(0.5, 16, 16, 0), shift_quarters(0.5));
+    assert_eq!(stepped(0.5, 16, 16, 0), shift_quarters(0.5));
     // The dead centre has its hysteresis too.
     assert_eq!(k(-DEAD - 0.01, 0), 0, "a stick resting near the centre stays off");
     assert_eq!(k(-DEAD + 0.01, -1), -1);
+}
+
+/// Runs a constant 0.5 through with `params` set a quarter in, and gives what came out.
+fn dc_with(params: &[(&str, f32)], quarters: usize) -> Vec<f32> {
+    let mut c = chop(&[]);
+    let input = vec![0.5f32; quarters * Q];
+    let p: Vec<(String, f32)> = params.iter().map(|(a, b)| ((*a).to_string(), *b)).collect();
+    run(&mut c, &input, |c, at| {
+        if at == Q {
+            for (id, v) in &p {
+                c.set_param(id, *v);
+            }
+        }
+    })
+}
+
+/// Where each gate opens in `x` (a sample after silence), and how long it sounds.
+fn gates(x: &[f32]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut open: Option<usize> = None;
+    for (i, v) in x.iter().enumerate() {
+        match (open, v.abs() > 1e-6) {
+            (None, true) if i > 0 => open = Some(i),
+            (Some(a), false) => {
+                out.push((a, i - a));
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The repeat's Y down to `y` (decay), its X at `x`: each fragment's gate is the decay's fraction
+/// of the fragment, starting again at every loop point.
+#[test]
+fn decay_is_a_gate_on_each_fragment_relative_to_its_length() {
+    let min = ms_to_samples(MIN_GATE_MS, SR) as usize;
+    for (x, frag) in [(-0.2, Q), (-0.55, Q / 4), (-0.9, Q / 16), (0.45, Q / 3)] {
+        for y in [-0.2f32, -0.5, -0.75, -1.0] {
+            let f = decay_fraction(y).unwrap_or(1.0);
+            let out = dc_with(&[("repeat", x), ("shape", y)], 5);
+            // Past the first pass and the fade in: whole fragments.
+            let g: Vec<(usize, usize)> = gates(&out[2 * Q + frag..]).into_iter().take(3).collect();
+            assert!(g.len() >= 2 || frag >= Q, "{x} {y}: {g:?}");
+            let want = ((frag as f32 * f) as usize).max(min);
+            for w in g.windows(2) {
+                assert_eq!(w[1].0 - w[0].0, frag, "{x} {y}: a gate every fragment");
+            }
+            for (_, len) in &g {
+                // (Its last two thousandths are under the threshold: (1 − u)² ends softly.)
+                assert!(len.abs_diff(want.min(frag)) <= 2 + want / 200, "{x} {y}: gate {len} of {frag}, want {want}");
+            }
+            // Each reaches full level (after its millisecond's rise).
+            let (a, _) = g[0];
+            let edge = ms_to_samples(EDGE_MS, SR) as usize;
+            let top = out[2 * Q + frag + a..2 * Q + frag + a + edge + 2].iter().fold(0.0f32, |m, v| m.max(*v));
+            assert!(top > 0.49, "{x} {y}: {top}");
+        }
+    }
+    // Clearly heard just past the centre: half way through each fragment it is down by 12 db.
+    let out = dc_with(&[("repeat", -0.55), ("shape", -(DEAD + 0.02))], 4);
+    let frag = Q / 4;
+    let mid = out[3 * Q + frag / 2];
+    assert!(mid > 0.05 && mid < 0.15, "{mid}");
+}
+
+#[test]
+fn decay_without_a_repeat_gates_the_live_audio_on_the_grid() {
+    // No repeat used yet: the 1/8 grid.
+    let out = dc_with(&[("shape", -1.0)], 4);
+    let g = gates(&out[2 * Q..]);
+    let frag = (GATE_DEFAULT_Q * Q as f64) as usize;
+    assert!(g.len() >= 3, "{g:?}");
+    for w in g.windows(2) {
+        assert_eq!(w[1].0 - w[0].0, frag);
+    }
+    let want = (frag as f32 * DECAY_MIN) as usize;
+    assert!(g.iter().all(|(_, l)| l.abs_diff(want) <= 2 + want / 200), "{g:?} {want}");
+    // On the beat: each gate opens on the grid (the transport's quarter clock; its first
+    // sample is the rise's zero).
+    assert!((2 * Q + g[0].0) % frag <= 1);
+}
+
+#[test]
+fn decay_is_click_free_at_its_shortest() {
+    let input = sine(441.0, 4 * Q);
+    let mut c = chop(&[]);
+    let out = run(&mut c, &input, |c, at| {
+        if at == Q {
+            c.set_param("repeat", -1.0);
+            c.set_param("shape", -1.0);
+        }
+    });
+    assert!(jump(&out[Q..]) < jump(&input) * 1.6, "{} vs {}", jump(&out[Q..]), jump(&input));
+}
+
+#[test]
+fn stretch_lengthens_the_loop_by_its_step() {
+    // Up and a decay can not be had at once: the stretch shows by its gates' spacing through the
+    // grains' level (a constant comes through them as a constant).
+    for (k, want) in STRETCH.iter().enumerate() {
+        let y = DEAD + (1.0 - DEAD) * (k as f32 + 0.5) / 4.0;
+        assert_eq!(stretch(y), *want);
+        // A counting input: what plays says where it was read.
+        let input: Vec<f32> = (0..8 * Q).map(|i| i as f32).collect();
+        let mut c = chop(&[]);
+        let frag = Q / 4;
+        let out = run(&mut c, &input, |c, at| {
+            if at == Q {
+                c.set_param("repeat", -0.55);
+                c.set_param("shape", y);
+            }
+        });
+        let len = (frag as f64 * want).round() as usize;
+        // Two whole loops later: three quarters through, the slice three quarters read, the
+        // same in the next loop (the grains blur it by up to a grain).
+        let grain = ms_to_samples(GRAIN_MS, SR);
+        let start = Q + 2 * len;
+        let at = |n: usize| out[start + n * len + len * 3 / 4];
+        let slice = Q as f32;
+        assert!((at(0) - at(1)).abs() < grain * 1.5, "{want}: {} {}", at(0), at(1));
+        assert!((at(0) - (slice + 0.75 * frag as f32)).abs() < grain * 1.5, "{want}: {} from {slice}", at(0));
+        // It loops at its stretched length, not at the slice's.
+        assert!(c.reading().repeat == Some("1/16"));
+    }
+}
+
+#[test]
+fn a_released_repeat_with_pitch_held_lets_the_live_audio_through() {
+    let input: Vec<f32> = (0..4 * Q).map(|i| i as f32).collect();
+    let mut c = chop(&[]);
+    let out = run(&mut c, &input, |c, at| {
+        if at == Q {
+            c.set_param("repeat", -0.55);
+            c.set_param("pitch", 12.0);
+        }
+        if at == 2 * Q {
+            c.set_param("repeat", 0.0);
+        }
+    });
+    // An octave up through the grains, live: reading near now, not the old slice.
+    let i = 3 * Q;
+    assert!((out[i] - i as f32).abs() < ms_to_samples(GRAIN_MS, SR) * 2.5, "{} at {i}", out[i]);
 }

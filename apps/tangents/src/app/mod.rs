@@ -19,6 +19,7 @@ mod basics;
 mod brick;
 pub mod bring;
 mod canvas;
+mod canvas_list;
 mod carry;
 mod canvas_edit;
 mod chop;
@@ -55,6 +56,7 @@ mod note_clip;
 mod new_mix;
 mod os_color;
 pub(crate) mod pad_map;
+mod pad_keys;
 mod panel;
 pub mod parts;
 pub mod pattern;
@@ -329,6 +331,10 @@ pub enum Message {
     Matrix(matrix_window::MatrixMsg),
     /// The controllers' settings (MIDI inputs, the gamepads' dead zone).
     Controls(controllers::ControlsMsg),
+    /// A gamepad's general control pressed: its name and the button (see `pad_keys`).
+    PadKey(String, crate::controls::PadButton),
+    /// The canvas's instrument list: instrument `.0` active, its shapes selected and in view.
+    CanvasInst(usize),
     /// The performance panel.
     Perf(perf::PerfMsg),
     /// The projects as tiles: the dropdown and the welcome screen.
@@ -388,6 +394,8 @@ pub struct Tangents {
     pad_drag: Option<(String, (usize, [&'static str; 2]), (f32, f32))>,
     /// The last lane point the pad wrote while playing, in samples.
     pad_written: Option<i64>,
+    /// A springing pad's drag (see `pad_input_on`): the undo history's length when it began.
+    pad_spring: Option<usize>,
     /// tg-brick shows its loudness readout (app-wide, in `prefs.json`).
     brick_lufs: bool,
     /// The arrangement's context menu and the modulation pick mode.
@@ -628,6 +636,24 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         let _ = app.dispatch(Message::SetEditor(e));
         return true;
     }
+    // A gamepad's general control pressed (see `pad_keys`), on the made-up pad.
+    if let Some(b) = name.strip_prefix("pad:") {
+        use crate::controls::PadButton;
+        let button = match b {
+            "left" => PadButton::DPadLeft,
+            "right" => PadButton::DPadRight,
+            "up" => PadButton::DPadUp,
+            "down" => PadButton::DPadDown,
+            "cross" => PadButton::South,
+            "triangle" => PadButton::North,
+            "square" => PadButton::West,
+            "circle" => PadButton::East,
+            _ => return false,
+        };
+        let pad = app.pad_map.shown.clone().unwrap_or_else(pad_map::made_up_pad).name;
+        let _ = app.update(Message::PadKey(pad, button));
+        return true;
+    }
     let one = match name {
         "perf" => Message::Perf(perf::PerfMsg::Toggle),
         "perf-pad" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Pad)),
@@ -825,7 +851,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == "tg-chop").map(|f| f.slot) else { return false };
             if name == "chop-busy" {
                 let r = app.studio.action("look", |s, k| {
-                    for (id, v) in [("repeat", -0.5), ("shift", 0.3), ("pitch", 5.0), ("shape", -0.4), ("lowpass", 0.35), ("left_trim", -4.5)] {
+                    for (id, v) in [("repeat", -0.5), ("shift", -0.3), ("pitch", 5.0), ("shape", -0.4), ("lowpass", 0.35), ("left_trim", -4.5)] {
                         s.set_fx_param(k, ch, slot, id, v)?;
                     }
                     Ok(())
@@ -1094,6 +1120,7 @@ impl Tangents {
             xy: None,
             pad_drag: None,
             pad_written: None,
+            pad_spring: None,
             brick_lufs,
             ctx: context::CtxState::default(),
             meters: mixer::Meters::default(),
@@ -1374,6 +1401,8 @@ impl Tangents {
             Message::Moved(_) | Message::Resized(_) => {}
             Message::Matrix(m) => return self.matrix_msg(m),
             Message::Controls(m) => self.controls_msg(m),
+            Message::PadKey(pad, button) => return self.pad_key(&pad, button),
+            Message::CanvasInst(i) => self.canvas_inst(i),
             Message::Perf(m) => self.perf_msg(m),
             Message::Gallery(m) => return self.gallery_msg(m),
             Message::Move(m) => return self.move_msg(m),
@@ -1403,6 +1432,7 @@ impl Tangents {
             || self.studio.stretching()
             || self.status.is_some()
             || self.controls_busy()
+            || self.pads_listen()
             || self.roll_live_busy()
             || self.phone.server.is_some()
             || self.hist.busy()
@@ -1732,8 +1762,15 @@ impl Tangents {
         if self.player.is_playing() && self.drag.is_none() && self.canvas.drag.is_none() && self.lane_drag.is_none() && self.view.avail_w > 0.0 {
             self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.avail_w);
         }
+        // The gamepads' general controls (see `pad_keys`), as if pressed in the window.
+        let mut tasks = Vec::new();
+        for m in self.pad_keys_tick() {
+            tasks.push(self.update(m));
+        }
         let export = self.export_tick();
-        Task::batch([export, shots::tick(self, now)])
+        tasks.push(export);
+        tasks.push(shots::tick(self, now));
+        Task::batch(tasks)
     }
 }
 

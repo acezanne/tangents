@@ -69,6 +69,9 @@ pub struct Prefs {
     /// macOS: gamepads through gilrs only, not Apple's GameController.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub game_controller_off: bool,
+    /// Gamepads whose general controls (d-pad and face buttons) are off, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gamepad_keys_off: Vec<String>,
     /// The wave tool's mode (see `model::wave`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wave_kind: Option<crate::model::wave::WaveKind>,
@@ -171,6 +174,7 @@ impl Default for Prefs {
             midi_inputs_off: Vec::new(),
             dead_zone: None,
             game_controller_off: false,
+            gamepad_keys_off: Vec::new(),
             wave_kind: None,
             recent_devices: Vec::new(),
             rig: crate::model::rig::Rig::default(),
