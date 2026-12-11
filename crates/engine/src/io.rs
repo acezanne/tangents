@@ -583,6 +583,21 @@ impl Bounce {
         self
     }
 
+    /// tangents fork: piano roll parts that play a window of their clip (see
+    /// `soundcraft_mix::FreeRun::set_part`): track, (from, len, anchor) ticks, on the free clock.
+    pub fn with_parts(mut self, tracks: &[(soundcraft_model::TrackId, soundcraft_mix::PartWindow)]) -> Bounce {
+        if tracks.is_empty() {
+            return self;
+        }
+        let free = self.locked.take().unwrap_or_default();
+        for (t, w) in tracks {
+            free.set_part(*t, Some(*w));
+        }
+        self.render.set_free_run(Some(Arc::clone(&free)));
+        self.locked = Some(free);
+        self
+    }
+
     /// tangents fork: drum tracks that play a variation, decided step by step as playback
     /// decides it (see `soundcraft_mix::Variance`): their kits and resting controls, their lanes
     /// from the session.

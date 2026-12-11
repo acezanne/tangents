@@ -382,22 +382,31 @@ impl Tangents {
         let grow = midi_rec::bars_holding(if take.rec.through { end } else { to }, self.studio.ticks_per_bar(), self.studio.bars());
         let replace = take.rec.replace;
         let n = notes.len();
-        // Longer than the arrangement: the take is kept whole, to loop a window of it instead
-        // (see `roll_take`). Any other take lets a kept one go.
+        // Longer than the arrangement: the part is kept whole and plays through at its own
+        // length, as a long audio loop does (see `parts`); the arrangement stays as it is.
         let before = self.studio.bars();
         let long = take.rec.through && grow > before;
+        let had = self.studio.parts.get(&t).copied();
+        let part = if long {
+            let len = grow * self.studio.ticks_per_bar();
+            Some(settings::Part::whole(len.max(had.map_or(0, |p| p.len))))
+        } else {
+            had
+        };
         let key = self.studio.gesture("record");
         let r = (|| -> Result<(), String> {
             let (s, k) = (&mut self.studio, key.as_str());
-            if grow != s.bars() {
+            if long || part.is_some() {
+                s.hold_part(k, t, part)?;
+            } else if grow != s.bars() {
                 s.set_bars(k, grow)?;
             }
             if replace {
                 let gone: Vec<NoteKey> = s.hand_notes_of(clip).into_iter().map(|n| n.0).filter(|n| n.start >= from && n.start < to).collect();
                 s.delete_hand_notes(k, clip, &gone)?;
             }
-            // Nothing reaches past the end (a note held there ends with it).
-            let total = s.total_ticks();
+            // Nothing reaches past the end, or the part's (a note held there ends with it).
+            let total = part.map_or(0, |p| p.len).max(s.total_ticks());
             let notes: Vec<(NoteKey, u8)> = notes
                 .iter()
                 .filter(|(n, _)| n.start < total)
@@ -407,35 +416,25 @@ impl Tangents {
             self.rerender(&key)
         })();
         let r = r.and_then(|()| {
-            if long {
-                let bar = self.studio.ticks_per_bar();
-                let total = self.studio.total_ticks();
-                let kept = settings::KeptTake {
-                    notes: notes.iter().map(|(n, v)| (n.start, n.length, n.pitch, *v)).collect(),
-                    first_bar: from.div_euclid(bar),
-                    end_bar: grow,
-                    bars: before,
-                    grown: grow,
-                    bar_ticks: bar,
-                    window: None,
-                    placed: notes
-                        .iter()
-                        .filter(|(n, _)| n.start < total)
-                        .map(|(n, _)| (n.pitch, n.start, n.length.min(total - n.start).max(1)))
-                        .collect(),
-                };
-                self.keep_take(&key, t, Some(kept))
-            } else if self.settings_of(t).take.is_some() {
-                self.keep_take(&key, t, None)
-            } else {
-                Ok(())
+            // A part as the settings say (an undo step with the notes); a take kept the old way
+            // goes (see `roll_take`).
+            let mut all = self.projects.meta.tracks.clone();
+            let mut s = settings::of(&all, t.0);
+            if s.part == part && s.take.is_none() {
+                return Ok(());
             }
+            s.part = part;
+            s.take = None;
+            settings::put(&mut all, t.0, s);
+            self.projects.set_tracks(all);
+            let mark = self.new_mark();
+            self.mark_settings(&key, mark)
         });
         self.studio.end_gesture();
         r?;
         self.sync();
         let words = format!("kept {n} {}", if n == 1 { "note" } else { "notes" });
-        let words = if long { format!("{words} · longer than the arrangement: it plays through, or loop a part of it under take") } else { words };
+        let words = if long { format!("{words} · longer than the arrangement: it plays through; loop a part of it under part") } else { words };
         self.roll_rec.note = Some(if incomplete { format!("{words} (some input was lost: the take may lack notes)") } else { words });
         Ok(())
     }

@@ -83,7 +83,7 @@ fn a_loop_take_goes_round_the_arrangement_each_round_adding_in_one_undo_step() {
 }
 
 #[test]
-fn playing_through_grows_the_arrangement_to_hold_the_take() {
+fn playing_through_past_the_end_keeps_the_part_whole_to_play_through() {
     let mut r = rig(|m| m.through = true);
     let (bar, q) = (r.bar, r.bar_ticks / 4);
     let bars = r.a.studio.bars();
@@ -91,14 +91,22 @@ fn playing_through_grows_the_arrangement_to_hold_the_take() {
     // From the end of the arrangement on, straight: a note a bar past its end.
     let events = vec![r.ev(end + bar, true, 60), r.ev(end + bar + bar / 4, false, 60)];
     r.take(end, events, end + bar + bar / 2);
-    assert_eq!(r.a.studio.bars(), bars + 2);
-    assert_eq!(r.notes(), [(r.a.studio.ticks_at(end + bar), 60, q)]);
-    // Kept whole: it plays through, and could loop a window instead.
-    let kept = r.a.kept_take(r.t).expect("kept");
-    assert_eq!((kept.0.window, kept.0.bars, kept.0.grown, kept.1), (None, bars, bars + 2, true));
+    // The arrangement stays; the part is the whole take, in whole bars, and plays through on
+    // the free clock.
+    assert_eq!(r.a.studio.bars(), bars);
+    let part = settings::Part::whole(4 * r.bar_ticks);
+    assert_eq!(r.a.settings_of(r.t).part, Some(part));
+    assert_eq!(r.notes(), [(r.a.studio.ticks_at(end + bar), 60, q)], "intact past the end");
+    assert_eq!(r.a.free_run.part(r.t), Some(soundcraft_mix::PartWindow { from: 0, len: 4 * r.bar_ticks, anchor: 0, free: true }));
+    assert!(r.a.kept_take(r.t).is_none(), "no take kept the old way");
     assert!(r.a.roll_rec.note.as_deref().is_some_and(|n| n.contains("longer than the arrangement")));
+    // Saved with the track's settings.
+    let json = serde_json::to_string(&r.a.projects.meta.tracks).unwrap();
+    let back: settings::Tracks = serde_json::from_str(&json).unwrap();
+    assert_eq!(settings::of(&back, r.t.0).part, Some(part));
     let _ = r.a.update(Message::Undo);
-    assert_eq!((r.a.studio.bars(), r.notes().len()), (bars, 0), "one undo step takes both back");
+    assert_eq!((r.a.studio.bars(), r.notes().len(), r.a.settings_of(r.t).part), (bars, 0, None), "one undo step takes both back");
+    assert_eq!(r.a.free_run.part(r.t), None);
 }
 
 #[test]

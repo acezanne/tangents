@@ -67,40 +67,12 @@ pub enum AudioMsg {
     /// A one-shot's time stretch and grain faders (see `crate::model::audio::stretch_travel`).
     Stretch(u64, KnobInput),
     Grain(u64, KnobInput),
-    /// A loop's window into its file: shorter or longer by a bar, a bar earlier or later, or
-    /// the whole file again. An undo step each.
-    Window(u64, WindowStep),
     /// A loop keeps its pitch at any tempo, or not (see `stretching`).
     KeepPitch(u64),
     /// A keep-pitch loop follows the key, the chords; its own pitch steps (see `transpose`).
     FollowKey(u64),
     FollowChords(u64),
     LoopPitch(u64, i8),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowStep {
-    Shorter,
-    Longer,
-    Earlier,
-    Later,
-    Whole,
-}
-
-/// `window` (from, bars) of a file `whole` bars long after `step`: a bar at a time (half a bar
-/// below one bar), inside the file. None: the whole file.
-pub fn stepped_window(window: Option<(f64, f64)>, whole: f64, step: WindowStep) -> Option<(f64, f64)> {
-    let (from, bars) = crate::audio_tracks::window_in(window, whole);
-    let unit = |b: f64| if b <= 1.0 { 0.5 } else { 1.0 };
-    let (from, bars) = match step {
-        WindowStep::Whole => return None,
-        WindowStep::Shorter => (from, (bars - unit(bars - 0.5)).max(0.5_f64.min(whole))),
-        WindowStep::Longer => (from, (bars + unit(bars)).min(whole)),
-        WindowStep::Earlier => ((from - 1.0).max(0.0), bars),
-        WindowStep::Later => ((from + 1.0).min((whole - bars).max(0.0)), bars),
-    };
-    let (from, bars) = crate::audio_tracks::window_in(Some((from, bars)), whole);
-    (from > 1e-9 || bars < whole - 1e-9).then_some((from, bars))
 }
 
 /// Which of a one-shot's time-stretch faders.
@@ -204,12 +176,6 @@ impl Tangents {
                 });
                 self.apply_transpose(None);
             }
-            AudioMsg::Window(t, step) => {
-                let t = TrackId(t);
-                let Some(a) = self.audio_of(t) else { return Task::none() };
-                let w = stepped_window(a.layout.window, a.layout.bars, step);
-                self.audio_settings_step(t, "window", |s| s.window = w.map(|(from, bars)| crate::model::settings::Window { from, bars }));
-            }
         }
         Task::none()
     }
@@ -279,7 +245,13 @@ impl Tangents {
 
     /// Within gesture `key`: changes `t`'s settings with `f`, keeps them under canvas mark
     /// `mark` (one undo step with the clips) and lays its clips out again.
-    pub(super) fn set_audio_settings(&mut self, key: &str, mark: u64, t: TrackId, f: impl FnOnce(&mut crate::model::settings::TrackSettings)) -> crate::studio::Res<()> {
+    pub(super) fn set_audio_settings(
+        &mut self,
+        key: &str,
+        mark: u64,
+        t: TrackId,
+        f: impl FnOnce(&mut crate::model::settings::TrackSettings),
+    ) -> crate::studio::Res<()> {
         let old = self.settings_of(t);
         let mut s = old.clone();
         f(&mut s);
@@ -307,7 +279,14 @@ impl Tangents {
     /// Within gesture `key`: sets one-shot `t`'s stretch and/or grain (`Some(None)`: off /
     /// default), keeps the settings under canvas mark `mark` (one undo step with the clip's new
     /// length), and lays the clip out again: as long as the stretch says.
-    pub(super) fn set_time(&mut self, key: &str, mark: u64, t: TrackId, stretch: Option<Option<f64>>, grain: Option<Option<f64>>) -> crate::studio::Res<()> {
+    pub(super) fn set_time(
+        &mut self,
+        key: &str,
+        mark: u64,
+        t: TrackId,
+        stretch: Option<Option<f64>>,
+        grain: Option<Option<f64>>,
+    ) -> crate::studio::Res<()> {
         let old = self.settings_of(t);
         let mut s = old.clone();
         if let Some(v) = stretch {
@@ -351,7 +330,9 @@ impl Tangents {
         Task::perform(
             async move {
                 let Some(s) = p.to_str() else { return Err(format!("{}: the file's name is not text", p.display())) };
-                soundcraft_engine::io::decode_import(s, rate).map(|d| Parcel(Arc::new(Mutex::new(Some(d))))).map_err(|e| format!("couldn't read {}: {e}", short(&p)))
+                soundcraft_engine::io::decode_import(s, rate)
+                    .map(|d| Parcel(Arc::new(Mutex::new(Some(d)))))
+                    .map_err(|e| format!("couldn't read {}: {e}", short(&p)))
             },
             move |r| Message::Audio(AudioMsg::Decoded(path.clone(), into, r)),
         )
@@ -399,7 +380,11 @@ impl Tangents {
                 }
                 let Some(a) = self.audio_of(t) else { return };
                 let ticks = self.view.vp.ticks_at(at.x).round() as i64;
-                if a.layout.mode == Mode::OneShot && let Some(&(start, len)) = a.clips.first() && ticks >= start && ticks <= start + len {
+                if a.layout.mode == Mode::OneShot
+                    && let Some(&(start, len)) = a.clips.first()
+                    && ticks >= start
+                    && ticks <= start + len
+                {
                     self.audio_drag = Some(AudioDrag { key: None, track: t, grab: ticks - start });
                 }
             }
@@ -465,6 +450,16 @@ impl Tangents {
             let _ = self.free_run.set_locked(*t, Some(*anchor));
         }
         self.free_told = want;
+        // Piano roll parts play their window (see `parts`).
+        self.apply_parts();
+        let parts = self.studio.part_windows();
+        for t in self.parts_told.iter().filter(|t| !parts.iter().any(|p| p.0 == **t)) {
+            self.free_run.set_part(*t, None);
+        }
+        for (t, w) in &parts {
+            let _ = self.free_run.set_part(*t, Some(*w));
+        }
+        self.parts_told = parts.into_iter().map(|p| p.0).collect();
     }
 
     /// Audio track `t` as read at the last revision.
@@ -601,9 +596,11 @@ mod tests {
         assert!(a.view.room - a.view.pane_w >= crate::app::panel::MIN_CENTRAL_W);
         // Every drum track has its grid's layers, every lane its colour of its own.
         assert!(a.studio.drum_tracks().iter().all(|d| a.drum_caches.contains_key(&d.track)));
-        let colours: std::collections::BTreeSet<String> = a.studio.drum_tracks().iter().map(|d| crate::ui::palette::hex(a.drum_color(d.track))).collect();
+        let colours: std::collections::BTreeSet<String> =
+            a.studio.drum_tracks().iter().map(|d| crate::ui::palette::hex(a.drum_color(d.track))).collect();
         assert_eq!(colours.len(), a.studio.drum_tracks().len());
-        let colours: std::collections::BTreeSet<String> = (0..a.studio.instruments().len()).map(|i| crate::ui::palette::hex(a.inst_color(i))).collect();
+        let colours: std::collections::BTreeSet<String> =
+            (0..a.studio.instruments().len()).map(|i| crate::ui::palette::hex(a.inst_color(i))).collect();
         assert_eq!(colours.len(), a.studio.instruments().len());
         // A small window: the panel gives way to the editors' least, the strips narrow, nothing
         // overflows.
@@ -703,7 +700,8 @@ mod tests {
         assert_eq!((clip_len(&a).0, a.studio.grains_arc().get(t)), (frames, None), "off: plain speed");
         // A drag up: one undo step, the clip as long as the stretch says.
         let drag = |a: &mut Tangents, m: fn(u64, KnobInput) -> AudioMsg, dy: f32| {
-            for i in [KnobInput::Begin, KnobInput::Drag { dy: dy / 2.0, fine: false }, KnobInput::Drag { dy: dy / 2.0, fine: false }, KnobInput::End] {
+            for i in [KnobInput::Begin, KnobInput::Drag { dy: dy / 2.0, fine: false }, KnobInput::Drag { dy: dy / 2.0, fine: false }, KnobInput::End]
+            {
                 let _ = a.update(Message::Audio(m(t.0, i)));
             }
         };

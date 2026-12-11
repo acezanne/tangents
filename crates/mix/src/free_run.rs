@@ -27,6 +27,15 @@
 //! notes inside the clip play, which is the first pass too. These slots are their own: a
 //! track's audio mode and its passes never share one.
 //!
+//! **Part windows.** A piano roll instrument whose recorded part is longer than the arrangement
+//! (tangents fork, see the app's `parts`) keeps the whole part in its clip, and plays a window
+//! of it ([`PartWindow`], [`FreeRun::set_part`]): clip ticks `from .. from + len`, cycling at the
+//! window's length with its beginning at `anchor` on the timeline. `free`, the window runs on
+//! the free clock (it is longer than the arrangement: it plays through the loop wraps, as a
+//! bar-locked audio loop does; offline, the timeline position is the clock); else on the
+//! timeline (tiled from `anchor` within each pass). At the window's end every note still sounding
+//! gets its note-off. These slots are their own too.
+//!
 //! Not part of the session: the host keeps an `Arc` and changes it from any thread; the audio
 //! thread only loads atomics.
 
@@ -58,6 +67,26 @@ pub struct FreeRun {
     pass_tracks: [AtomicU64; FREE_RUN_TRACKS],
     passes: [AtomicU32; FREE_RUN_TRACKS],
     pass_ticks: [AtomicI64; FREE_RUN_TRACKS],
+    /// Tracks with a part window (slots of their own): the window, written under a sequence
+    /// count (odd while it changes) so a block never reads half of one.
+    part_tracks: [AtomicU64; FREE_RUN_TRACKS],
+    part_seq: [AtomicU64; FREE_RUN_TRACKS],
+    part_from: [AtomicI64; FREE_RUN_TRACKS],
+    part_len: [AtomicI64; FREE_RUN_TRACKS],
+    part_anchor: [AtomicI64; FREE_RUN_TRACKS],
+    part_free: [AtomicBool; FREE_RUN_TRACKS],
+}
+
+/// A part's loop window (see the module text), in ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartWindow {
+    /// Where the window begins in the clip, and how long it is.
+    pub from: i64,
+    pub len: i64,
+    /// The timeline tick where the window's beginning sounds (and every `len` from it).
+    pub anchor: i64,
+    /// On the free clock (playing through the loop wraps), else on the timeline.
+    pub free: bool,
 }
 
 impl Default for FreeRun {
@@ -70,6 +99,12 @@ impl Default for FreeRun {
             pass_tracks: std::array::from_fn(|_| AtomicU64::new(FREE)),
             passes: std::array::from_fn(|_| AtomicU32::new(1)),
             pass_ticks: std::array::from_fn(|_| AtomicI64::new(0)),
+            part_tracks: std::array::from_fn(|_| AtomicU64::new(FREE)),
+            part_seq: std::array::from_fn(|_| AtomicU64::new(0)),
+            part_from: std::array::from_fn(|_| AtomicI64::new(0)),
+            part_len: std::array::from_fn(|_| AtomicI64::new(0)),
+            part_anchor: std::array::from_fn(|_| AtomicI64::new(0)),
+            part_free: std::array::from_fn(|_| AtomicBool::new(false)),
         }
     }
 }
@@ -138,9 +173,9 @@ impl FreeRun {
         (!self.locked[i].load(Ordering::Acquire)).then(|| !self.once[i].load(Ordering::Acquire))
     }
 
-    /// Every track off (pattern passes too).
+    /// Every track off (pattern passes and part windows too).
     pub fn clear(&self) {
-        for s in self.tracks.iter().chain(&self.pass_tracks) {
+        for s in self.tracks.iter().chain(&self.pass_tracks).chain(&self.part_tracks) {
             s.store(FREE, Ordering::Release);
         }
     }
@@ -178,6 +213,71 @@ impl FreeRun {
                 false
             }
         }
+    }
+
+    /// `track` plays window `w` of its clip (see the module text), or its clip as written
+    /// (`None`). False when every slot is taken by other tracks.
+    pub fn set_part(&self, track: TrackId, w: Option<PartWindow>) -> bool {
+        let at = self.part_tracks.iter().position(|s| s.load(Ordering::Acquire) == track.0);
+        let w = w.filter(|w| w.len > 0);
+        let write = |i: usize, w: PartWindow| {
+            self.part_seq[i].fetch_add(1, Ordering::AcqRel);
+            self.part_from[i].store(w.from, Ordering::Release);
+            self.part_len[i].store(w.len, Ordering::Release);
+            self.part_anchor[i].store(w.anchor, Ordering::Release);
+            self.part_free[i].store(w.free, Ordering::Release);
+            self.part_seq[i].fetch_add(1, Ordering::AcqRel);
+        };
+        match (at, w) {
+            (None, None) => true,
+            (Some(i), None) => {
+                self.part_tracks[i].store(FREE, Ordering::Release);
+                true
+            }
+            (Some(i), Some(w)) => {
+                write(i, w);
+                true
+            }
+            (None, Some(w)) => {
+                for (i, s) in self.part_tracks.iter().enumerate() {
+                    if s.load(Ordering::Acquire) == FREE {
+                        write(i, w);
+                        if s.compare_exchange(FREE, track.0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    /// `track`'s part window, if it has one.
+    pub fn part(&self, track: TrackId) -> Option<PartWindow> {
+        if track.0 == FREE {
+            return None;
+        }
+        let i = self.part_tracks.iter().position(|s| s.load(Ordering::Acquire) == track.0)?;
+        let read = || PartWindow {
+            from: self.part_from[i].load(Ordering::Acquire),
+            len: self.part_len[i].load(Ordering::Acquire),
+            anchor: self.part_anchor[i].load(Ordering::Acquire),
+            free: self.part_free[i].load(Ordering::Acquire),
+        };
+        // A window being written is read again (a writer is done in a few stores).
+        let mut w = read();
+        for _ in 0..64 {
+            let a = self.part_seq[i].load(Ordering::Acquire);
+            if a % 2 == 1 {
+                std::hint::spin_loop();
+                continue;
+            }
+            w = read();
+            if self.part_seq[i].load(Ordering::Acquire) == a {
+                break;
+            }
+        }
+        (w.len > 0).then_some(w)
     }
 
     /// `track`'s pattern passes: (how many, ticks each), if it has more than one.

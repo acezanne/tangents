@@ -74,6 +74,9 @@ pub(crate) struct Strip {
     pub(crate) restore_controllers: bool,
     /// The last block played the clips: stopped monitoring has their sustain pedal to let go of.
     pub(crate) clips_played: bool,
+    /// The part window the last block played (tangents fork, see `free_run`): when it changes,
+    /// what sounds ends.
+    pub(crate) part: Option<super::PartWindow>,
     pub(crate) muted: bool,
     pub(crate) gr: f32,
     /// The first tg-brick insert's meters and slot, from the last block.
@@ -202,6 +205,7 @@ impl Strip {
             chase: true,
             restore_controllers: false,
             clips_played: false,
+            part: None,
             muted: false,
             gr: 0.0,
             brick: None,
@@ -498,6 +502,25 @@ fn read_aux_bus(t: &Track, strip: &mut Strip, busses: &HashMap<BusId, BusBuf>, f
 }
 
 /// Render the track's instrument into the strip.
+/// A piano roll part's window as the block finds it (tangents fork): another one, or none, ends
+/// what sounds now (a key held live goes on); the new one plays from here.
+fn switch_part(
+    (was, held, sounding): (&mut Option<super::PartWindow>, &mut Vec<u8>, &mut super::midi::Sounding),
+    live: &LiveNotes,
+    part: Option<super::PartWindow>,
+    tap: &mut dyn Plugin,
+) {
+    if was.is_some() && *was != part {
+        for p in held.drain(..) {
+            if !live.holds(p) {
+                tap.note_off(0, p);
+            }
+        }
+        sounding.clear();
+    }
+    *was = part;
+}
+
 fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput<'_>, blk: Block, transport: &Transport) {
     let Block { pos, frames, .. } = blk;
     // A device's parameters on the timeline go out first, before the block's notes (tangents
@@ -586,6 +609,10 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                 let k = k - origin.map_or(0, |(_, ahead)| super::free_run::pass_at(ahead, 0, len));
                 (k.rem_euclid(i64::from(n.max(1))), ticks)
             });
+            // A piano roll part's window (tangents fork, see `free_run`): on the free clock while
+            // it plays through, else on the timeline; offline the timeline is the clock.
+            let part = live.free_run.and_then(|f| f.part(t.id));
+            switch_part((&mut strip.part, &mut strip.held, &mut strip.sounding), &strip.live, part, &mut tap);
             // A drum variation (tangents fork, see `variance`): step by step, else the written
             // notes. Switching between them ends what sounds, so nothing hangs.
             let var = live.variance.and_then(|v| v.get(t.id));
@@ -595,6 +622,18 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             if let Some(kit) = var {
                 let notes = Notes { muted, swing, from, passes };
                 super::variance::schedule(s, t, (pos, frames), &mut tap, state, live, kit, (notes, origin));
+            } else if let Some(w) = part {
+                super::midi::schedule_part(
+                    s,
+                    t,
+                    (pos, live.free_clock, frames),
+                    w,
+                    &mut tap,
+                    (&mut strip.held, &mut strip.sounding),
+                    &mut strip.live,
+                    (chase, muted, swing, pitch, from),
+                    live.mods.track(t.id),
+                );
             } else {
                 schedule_notes(
                     s,

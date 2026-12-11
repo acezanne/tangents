@@ -68,53 +68,66 @@ impl Tangents {
     /// "×2" (see the module notes).
     fn double_bars(&mut self) {
         let key = self.studio.gesture("double-bars");
-        let r = self.studio.double(&key).and_then(|end| {
-            let beats = end as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
-            let shapes = bars::doubled_shapes(&self.canvas.shapes, beats);
-            let mut matrix = self.projects.meta.matrix.clone();
-            for c in &mut matrix.curves {
-                c.strokes = bars::doubled_strokes(&c.strokes);
-            }
-            let mut tracks = self.projects.meta.tracks.clone();
-            for s in tracks.values_mut() {
-                s.take = None;
-                if let Some(d) = &s.detail {
-                    s.detail = Some(Details(Arc::new(bars::doubled_details(&d.0, end))));
-                }
-            }
-            self.projects.set_tracks(tracks);
-            self.projects.set_matrix(matrix);
-            // A fresh mark: undo brings back the shapes, the curves and the settings before.
-            let mark = self.new_mark();
-            self.commit(&key, mark, shapes)
-        });
+        let r = self.grow_in(&key, 2 * self.studio.bars());
         self.studio.end_gesture();
         self.report(r);
+    }
+
+    /// Within gesture `key`: the arrangement `bars` long (more than now), the old one played over
+    /// and over into the new bars (the ×2 copy, generalised: 4 → 12 triples, 4 → 6 copies the
+    /// first half once more; see the module notes and `Studio::tile`).
+    pub(super) fn grow_in(&mut self, key: &str, bars: i64) -> Result<(), String> {
+        let new_end = bars * self.studio.ticks_per_bar();
+        let end = self.studio.tile(key, new_end)?;
+        let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+        let shapes = bars::tiled_shapes(&self.canvas.shapes, end as f64 / q, new_end as f64 / q);
+        let times = new_end as f64 / end.max(1) as f64;
+        let mut matrix = self.projects.meta.matrix.clone();
+        for c in &mut matrix.curves {
+            c.strokes = bars::tiled_strokes(&c.strokes, times);
+        }
+        let mut tracks = self.projects.meta.tracks.clone();
+        for s in tracks.values_mut() {
+            s.take = None;
+            if let Some(d) = &s.detail {
+                s.detail = Some(Details(Arc::new(bars::tiled_details(&d.0, end, new_end))));
+            }
+        }
+        self.projects.set_tracks(tracks);
+        self.projects.set_matrix(matrix);
+        // A fresh mark: undo brings back the shapes, the curves and the settings before.
+        let mark = self.new_mark();
+        self.commit(key, mark, shapes)
     }
 
     /// "−1" and "/2": the arrangement `bars` long (see the module notes); `halve`, the matrix's
     /// curves keep their first half.
     fn cut_bars(&mut self, bars: i64, halve: bool) {
         let key = self.studio.gesture("bars");
-        let r = self.studio.set_bars(&key, bars).and_then(|()| {
-            let beats = self.studio.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
-            let shapes = bars::cut_shapes(&self.canvas.shapes, beats);
-            let mut matrix = self.projects.meta.matrix.clone();
-            if halve {
-                for c in &mut matrix.curves {
-                    c.strokes = bars::halved_strokes(&c.strokes);
-                }
-            }
-            if shapes == self.canvas.shapes && matrix == self.projects.meta.matrix {
-                return self.rerender(&key);
-            }
-            self.projects.set_matrix(matrix);
-            let mark = self.new_mark();
-            self.commit(&key, mark, shapes)
-        });
+        let r = self.cut_in(&key, bars, halve);
         self.studio.end_gesture();
         self.report(r);
         super::keep_the_beat(&self.player, &self.studio);
+    }
+
+    /// Within gesture `key`: the arrangement `bars` long (fewer than now), what starts past the
+    /// new end removed (see the module notes).
+    pub(super) fn cut_in(&mut self, key: &str, bars: i64, halve: bool) -> Result<(), String> {
+        self.studio.set_bars(key, bars)?;
+        let beats = self.studio.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+        let shapes = bars::cut_shapes(&self.canvas.shapes, beats);
+        let mut matrix = self.projects.meta.matrix.clone();
+        if halve {
+            for c in &mut matrix.curves {
+                c.strokes = bars::halved_strokes(&c.strokes);
+            }
+        }
+        if shapes == self.canvas.shapes && matrix == self.projects.meta.matrix {
+            return self.rerender(key);
+        }
+        self.projects.set_matrix(matrix);
+        let mark = self.new_mark();
+        self.commit(key, mark, shapes)
     }
 }
 
@@ -255,6 +268,67 @@ mod tests {
     fn lane(a: &Tangents, end: i64) -> Vec<f32> {
         let pts = a.studio.lane_points(a.studio.synth, "cutoff");
         (0..end).step_by(Q as usize / 4).map(|t| crate::model::automation::value_at(&pts, t as f64).unwrap_or(0.0)).collect()
+    }
+
+    /// `got` is `one` (an arrangement `l` ticks long) played over and over to `new_end`: the
+    /// shapes tiled, the notes and hits of each pass those of the first (cut at the new end),
+    /// the lane the same in every pass.
+    fn assert_tiled(one: &Content, got: &Content, l: i64, new_end: i64) {
+        let beats = |t: i64| t as f64 / Q as f64;
+        assert_eq!(got.bars * l / one.bars, new_end);
+        assert_eq!(got.shapes, crate::model::bars::tiled_shapes(&one.shapes, beats(l), beats(new_end)));
+        let passes = |v: Vec<(i64, i64, String)>, first: Vec<(i64, i64, String)>| {
+            let mut want: Vec<String> = Vec::new();
+            let mut by = 0;
+            while by < new_end {
+                want.extend(first.iter().filter(|x| x.0 + by < new_end).map(|x| format!("{} {} {}", x.0 + by, x.1.min(new_end - x.0 - by), x.2)));
+                by += l;
+            }
+            let mut got: Vec<String> = v.iter().map(|x| format!("{} {} {}", x.0, x.1, x.2)).collect();
+            want.sort();
+            got.sort();
+            assert_eq!(got, want);
+        };
+        let hand = |c: &Content| c.hand.iter().map(|(n, v)| (n.start, n.length, format!("{} {v}", n.pitch))).collect::<Vec<_>>();
+        let hits = |c: &Content| c.hits.iter().map(|h| (h.1, h.2, format!("{} {} {}", h.0, h.3, h.4))).collect::<Vec<_>>();
+        passes(hand(got), hand(one));
+        passes(hits(got), hits(one));
+        let n = one.lane.len();
+        assert!(got.lane.iter().enumerate().all(|(i, v)| (v - one.lane[i % n]).abs() < 1e-3), "the lane, pass by pass");
+    }
+
+    /// "fit arrangement" on a piano roll part: the arrangement the part's bars, the other tracks
+    /// tiled (×2, ×3, and one and a half times), the part not; one undo step.
+    #[test]
+    fn fitting_to_a_part_tiles_the_other_tracks_into_any_length() {
+        for bars in [4, 6, 3] {
+            let (mut a, _wav) = filled();
+            let t = crate::app::parts::tests::give_part(&mut a, bars);
+            let one = content(&a);
+            let l = a.studio.total_ticks();
+            let clip = a.studio.roll_tracks().into_iter().find(|i| i.track == t).unwrap().clip;
+            let part = a.studio.hand_notes_of(clip);
+            let _ = a.update(Message::Part(crate::app::parts::PartMsg::Fit(t.0)));
+            assert!(a.status.is_none(), "{:?}", a.status);
+            let got = content(&a);
+            assert_eq!(got.bars, bars);
+            assert_tiled(&one, &got, l, bars * a.studio.ticks_per_bar());
+            assert_eq!(a.studio.hand_notes_of(clip), part, "the part is not copied");
+            let _ = a.update(Message::Undo);
+            assert_eq!(content(&a), one, "one undo step");
+        }
+    }
+
+    /// Fitting to a shorter part cuts as "/2" does.
+    #[test]
+    fn fitting_to_a_shorter_part_cuts() {
+        let (mut a, _wav) = filled();
+        let t = crate::app::parts::tests::give_part(&mut a, 1);
+        let (mut b, _wav2) = filled();
+        let _ = crate::app::parts::tests::give_part(&mut b, 1);
+        let _ = a.update(Message::Part(crate::app::parts::PartMsg::Fit(t.0)));
+        press(&mut b, BarStep::Halve);
+        assert_eq!(content(&a), content(&b));
     }
 
     #[test]

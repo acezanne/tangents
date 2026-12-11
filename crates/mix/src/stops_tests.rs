@@ -320,3 +320,64 @@ fn a_tempo_change_moves_landed_origins_with_the_free_clock_but_not_a_clock_of_th
     assert_eq!(stops.phase(b), Phase::Landed { origin: 3 * BAR, ahead: BAR }, "a keep-playing one-shot's own clock");
     assert_eq!(stops.phase(c), Phase::Playing, "one that plays has no origin to move");
 }
+
+/// Note-ons and note-offs heard, in order: (on, pitch).
+fn heard_seq(heard: &Arc<Mutex<Vec<(bool, usize, u8)>>>) -> Vec<(bool, u8)> {
+    heard.lock().unwrap().iter().map(|e| (e.0, e.2)).collect()
+}
+
+#[test]
+fn a_part_window_plays_through_the_loop_wraps_and_ends_its_notes_at_its_edge() {
+    // A four-bar part: pitch 60 + bar on each bar's first beat, under a one-bar arrangement.
+    let notes: Vec<(u8, u8, i64, i64)> = (0..4).map(|b| (60 + b as u8, 0, b * 3840, 960)).collect();
+    let (s, t, mut eng, heard) = logged(&notes, 4 * BAR, 500);
+    let free = Arc::new(FreeRun::default());
+    assert!(free.set_part(t, Some(PartWindow { from: 0, len: 4 * 3840, anchor: 0, free: true })));
+    eng.free_run = Some(Arc::clone(&free));
+    let _ = play(&s, &mut eng, 500, Some(BAR), 8 * BAR as usize, |_, _| {});
+    let on: Vec<u8> = heard_seq(&heard).into_iter().filter(|e| e.0).map(|e| e.1).collect();
+    assert_eq!(on, vec![60, 61, 62, 63, 60, 61, 62, 63], "its whole length, round and round, the arrangement wrapping under it");
+    // A window of bars 2 and 3, and a note across its end: cut there, every on has its off.
+    let notes = [(61, 0, 3840, 960), (62, 0, 2 * 3840 + 2880, 3840)];
+    let (s, t, mut eng, heard) = logged(&notes, 4 * BAR, 500);
+    let free = Arc::new(FreeRun::default());
+    free.set_part(t, Some(PartWindow { from: 3840, len: 2 * 3840, anchor: 0, free: true }));
+    eng.free_run = Some(free);
+    let _ = play(&s, &mut eng, 500, Some(BAR), 4 * BAR as usize, |_, _| {});
+    let seq = heard_seq(&heard);
+    assert_eq!(seq, vec![(true, 61), (false, 61), (true, 62), (false, 62), (true, 61), (false, 61), (true, 62), (false, 62)], "{seq:?}");
+}
+
+#[test]
+fn a_part_window_shorter_than_the_arrangement_tiles_from_its_anchor_on_the_timeline() {
+    let notes: Vec<(u8, u8, i64, i64)> = (0..4).map(|b| (60 + b as u8, 0, b * 3840, 960)).collect();
+    let (s, t, mut eng, heard) = logged(&notes, 4 * BAR, 512);
+    let free = Arc::new(FreeRun::default());
+    // Bar 3 of the part, one bar long, from the timeline's start, in a two-bar arrangement.
+    free.set_part(t, Some(PartWindow { from: 2 * 3840, len: 3840, anchor: 0, free: false }));
+    eng.free_run = Some(Arc::clone(&free));
+    let _ = play(&s, &mut eng, 512, Some(2 * BAR), 4 * BAR as usize, |_, _| {});
+    let on: Vec<u8> = heard_seq(&heard).into_iter().filter(|e| e.0).map(|e| e.1).collect();
+    assert_eq!(on, vec![62, 62, 62, 62]);
+    // Moved while playing (the window slides a bar later): heard from the next note on.
+    let heard2 = Arc::clone(&heard);
+    heard2.lock().unwrap().clear();
+    let _ = play(&s, &mut eng, 512, Some(2 * BAR), 2 * BAR as usize, |_, clock| {
+        if clock == 512 * 10 {
+            free.set_part(t, Some(PartWindow { from: 3 * 3840, len: 3840, anchor: 0, free: false }));
+        }
+    });
+    let seq = heard_seq(&heard2);
+    assert_eq!(seq.iter().filter(|e| e.0).map(|e| e.1).collect::<Vec<_>>(), vec![62, 63]);
+    // Nothing left on (an extra note-off for a note the move skipped is harmless).
+    let mut on = std::collections::BTreeSet::new();
+    for (o, p) in &seq {
+        if *o {
+            on.insert(*p)
+        } else {
+            on.remove(p)
+        };
+    }
+    assert!(on.is_empty(), "left on: {on:?} in {seq:?}");
+    assert_eq!(seq[..2], [(true, 62), (false, 62)], "the old window's note ends at the move");
+}

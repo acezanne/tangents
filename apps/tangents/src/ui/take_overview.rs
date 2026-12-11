@@ -31,7 +31,7 @@ impl<M> canvas::Program<M> for Overview {
 }
 
 impl Overview {
-    fn paint(&self, f: &mut Frame, size: Size) {
+    pub(crate) fn paint(&self, f: &mut Frame, size: Size) {
         let (w, h) = (size.width, size.height);
         let mid = h / 2.0;
         let (lo, hi) = (self.window.0 as f32 * w, (self.window.0 + self.window.1) as f32 * w);
@@ -45,7 +45,10 @@ impl Overview {
             let n = self.bars.floor() as usize;
             for b in 1..n {
                 let x = (b as f64 / self.bars) as f32 * w;
-                f.stroke(&Path::line(Point::new(x, h - 3.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, 0.18)));
+                f.stroke(
+                    &Path::line(Point::new(x, h - 3.0), Point::new(x, h)),
+                    Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, 0.18)),
+                );
             }
         }
         let Some(audio) = &self.audio else { return };

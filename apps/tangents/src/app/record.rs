@@ -534,7 +534,6 @@ pub fn toggle(t: u64) -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::audio::{WindowStep, stepped_window};
 
     const T0: u64 = 1_000_000_000;
 
@@ -738,18 +737,6 @@ mod tests {
         let first = r.app.audio_of(r.t).unwrap().source;
         assert!(first.is_some() && first != second);
         assert_eq!(r.app.audio_of(r.t).unwrap().clips.len(), r.app.studio.audio_track(r.t).unwrap().clips.len());
-    }
-
-    #[test]
-    fn the_window_steps_a_bar_or_back_to_the_whole() {
-        use WindowStep as W;
-        assert_eq!(stepped_window(None, 8.0, W::Shorter), Some((0.0, 7.0)));
-        assert_eq!(stepped_window(Some((0.0, 2.0)), 8.0, W::Later), Some((1.0, 2.0)));
-        assert_eq!(stepped_window(Some((6.0, 2.0)), 8.0, W::Later), Some((6.0, 2.0)), "not past the end");
-        assert_eq!(stepped_window(Some((1.0, 2.0)), 8.0, W::Earlier), Some((0.0, 2.0)));
-        assert_eq!(stepped_window(Some((0.0, 7.0)), 8.0, W::Longer), None, "the whole file again");
-        assert_eq!(stepped_window(Some((3.0, 2.0)), 8.0, W::Whole), None);
-        assert_eq!(stepped_window(Some((0.0, 1.0)), 8.0, W::Shorter), Some((0.0, 0.5)));
     }
 
     #[test]

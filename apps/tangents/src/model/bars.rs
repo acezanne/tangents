@@ -78,14 +78,27 @@ fn start_of(s: &Shape) -> Option<f64> {
     s.bounds().map(|b| b.0)
 }
 
-/// The canvas shapes after "×2" on an arrangement `end` beats long: every shape that starts in
-/// it is copied `end` later, whole, with everything it carries (its instrument, wave, envelope);
-/// the copies come after the shapes, so the old ones keep their places. A shape that starts at or
-/// past the end (none is shown there) moves `end` later, so it stays past the new end.
+/// The canvas shapes after "×2" on an arrangement `end` beats long (see [`tiled_shapes`]).
+#[cfg(test)]
 pub fn doubled_shapes(shapes: &[Shape], end: f64) -> Vec<Shape> {
+    tiled_shapes(shapes, end, 2.0 * end)
+}
+
+/// The canvas shapes after an arrangement `end` beats long grows to `new_end`, played over and
+/// over: every shape that starts in it is copied every `end` on, whole, with everything it
+/// carries (its instrument, wave, envelope), while the copy starts before the new end (the last
+/// one renders cut there); the copies come after the shapes, so the old ones keep their places.
+/// A shape that starts at or past the end (none is shown there) moves as far as the end did, so
+/// it stays past it.
+pub fn tiled_shapes(shapes: &[Shape], end: f64, new_end: f64) -> Vec<Shape> {
     let inside = |s: &Shape| start_of(s).is_some_and(|t| t < end - 1e-9);
-    let mut out: Vec<Shape> = shapes.iter().map(|s| if inside(s) || start_of(s).is_none() { s.clone() } else { s.shifted(end, 0.0) }).collect();
-    out.extend(shapes.iter().filter(|s| inside(s)).map(|s| s.shifted(end, 0.0)));
+    let grow = new_end - end;
+    let mut out: Vec<Shape> = shapes.iter().map(|s| if inside(s) || start_of(s).is_none() { s.clone() } else { s.shifted(grow, 0.0) }).collect();
+    let mut by = end;
+    while by < new_end - 1e-9 {
+        out.extend(shapes.iter().filter(|s| inside(s) && start_of(s).is_some_and(|t| t + by < new_end - 1e-9)).map(|s| s.shifted(by, 0.0)));
+        by += end;
+    }
     out
 }
 
@@ -103,29 +116,43 @@ fn retimed(s: &Shape, k: f64, off: f64) -> Shape {
     Shape::new(s.inst, anchors)
 }
 
-/// A matrix curve's strokes after "×2". A curve spans one pass of the arrangement (`t` 0…1), so
-/// the doubled pass holds it twice: squeezed into each half. Where the curve starts later than
-/// the pass (it holds its first value until its first stroke), a flat stroke at that value fills
-/// the second half's start, as the wrap did before. At any speed the row then plays as it did.
-/// Strokes that start past the pass (never heard) go.
+/// A matrix curve's strokes after "×2" (see [`tiled_strokes`]).
+#[cfg(test)]
 pub fn doubled_strokes(strokes: &[Shape]) -> Vec<Shape> {
+    tiled_strokes(strokes, 2.0)
+}
+
+/// A matrix curve's strokes after the arrangement grows `times` as long (more than 1), played
+/// over and over. A curve spans one pass of the arrangement (`t` 0…1), so the new pass holds it
+/// `times` over: squeezed into each old length, the last cut where the pass ends. Where the
+/// curve starts later than the pass (it holds its first value until its first stroke), a flat
+/// stroke at that value fills each seam, as the wrap did before. At any speed the row then
+/// plays as it did. Strokes that start past the pass (never heard) go.
+pub fn tiled_strokes(strokes: &[Shape], times: f64) -> Vec<Shape> {
     let kept: Vec<&Shape> = strokes.iter().filter(|s| start_of(s).is_some_and(|t| t < 1.0)).collect();
-    if kept.is_empty() {
-        return Vec::new();
+    if kept.is_empty() || times <= 1.0 {
+        return kept.into_iter().cloned().collect();
     }
     let all: Vec<Shape> = kept.iter().map(|s| (*s).clone()).collect();
     let curve = Strokes::new(&all);
     let first = kept.iter().filter_map(|s| start_of(s)).fold(f64::INFINITY, f64::min);
     let (head, tail) = (value_at(&curve, 0.0), value_at(&curve, 1.0));
-    let mut out: Vec<Shape> = kept.iter().map(|s| retimed(s, 0.5, 0.0)).collect();
-    if let (Some(v), Some(end)) = (head, tail)
-        && first > 1e-9
-        && (v - end).abs() > 1e-9
-    {
-        let hold = [Anchor::corner(Pt::new(0.5, v)), Anchor::corner(Pt::new(0.5 + first / 2.0, v))];
-        out.push(Shape::new(kept[0].inst, hold.to_vec()));
+    let r = 1.0 / times;
+    let hold = match (head, tail) {
+        (Some(v), Some(end)) if first > 1e-9 && (v - end).abs() > 1e-9 => Some(v),
+        _ => None,
+    };
+    let mut out: Vec<Shape> = kept.iter().map(|s| retimed(s, r, 0.0)).collect();
+    let mut k = 1.0;
+    while k * r < 1.0 - 1e-9 {
+        let off = k * r;
+        if let Some(v) = hold {
+            let pts = [Anchor::corner(Pt::new(off, v)), Anchor::corner(Pt::new((off + first * r).min(1.0), v))];
+            out.push(Shape::new(kept[0].inst, pts.to_vec()));
+        }
+        out.extend(kept.iter().filter(|s| start_of(s).is_some_and(|t| t * r + off < 1.0 - 1e-9)).map(|s| retimed(s, r, off)));
+        k += 1.0;
     }
-    out.extend(kept.iter().map(|s| retimed(s, 0.5, 0.5)));
     out
 }
 
@@ -135,15 +162,25 @@ pub fn halved_strokes(strokes: &[Shape]) -> Vec<Shape> {
     strokes.iter().filter(|s| start_of(s).is_some_and(|t| t < 0.5)).map(|s| retimed(s, 2.0, 0.0)).collect()
 }
 
-/// A track's rendered-note details after "×2" on an arrangement `end` ticks long: those on notes
-/// that start in it are copied `end` later, onto the copied shapes' notes.
+/// A track's rendered-note details after "×2" on an arrangement `end` ticks long.
+#[cfg(test)]
 pub fn doubled_details(details: &[Detail], end: i64) -> Vec<Detail> {
+    tiled_details(details, end, 2 * end)
+}
+
+/// A track's rendered-note details after an arrangement `end` ticks long grows to `new_end`:
+/// those on notes that start in it are copied every `end` on, onto the copied shapes' notes.
+pub fn tiled_details(details: &[Detail], end: i64, new_end: i64) -> Vec<Detail> {
     let mut out = details.to_vec();
-    for d in details.iter().filter(|d| d.at().start < end) {
-        let (mut at, mut key) = (d.at(), d.key());
-        at.start += end;
-        key.start += end;
-        out.push(Detail::new(at, key, d.velocity()));
+    let mut by = end;
+    while by < new_end {
+        for d in details.iter().filter(|d| d.at().start < end && d.at().start + by < new_end) {
+            let (mut at, mut key) = (d.at(), d.key());
+            at.start += by;
+            key.start += by;
+            out.push(Detail::new(at, key, d.velocity()));
+        }
+        by += end;
     }
     out
 }
@@ -192,6 +229,23 @@ mod tests {
         }
         assert_eq!(halved_strokes(&d), c, "×2 then /2 is the curve again");
         assert!(doubled_strokes(&[line(0, &[(1.2, 0.5), (1.4, 0.5)])]).is_empty(), "past the pass: never heard, gone");
+    }
+
+    #[test]
+    fn tiling_repeats_into_any_length_and_cuts_at_its_end() {
+        let a = line(0, &[(0.0, 1.0), (3.0, 2.0)]);
+        let b = line(1, &[(4.5, 0.0), (7.5, 3.0)]);
+        // 8 beats to 20: two more whole copies of `a`, and of `b` only those starting before 20.
+        let t = tiled_shapes(&[a.clone(), b.clone()], 8.0, 20.0);
+        let starts: Vec<f64> = t.iter().map(|s| s.bounds().unwrap().0).collect();
+        assert_eq!(starts, vec![0.0, 4.5, 8.0, 12.5, 16.0]);
+        // A curve three times over plays as it did, each pass.
+        let c = vec![line(0, &[(0.25, 0.2), (0.75, 0.9)])];
+        let (one, three) = (curve_signal(&c, 300), curve_signal(&tiled_strokes(&c, 3.0), 900));
+        assert!((0..900).all(|k| (three[k] - one[k % 300]).abs() < 0.01));
+        // One and a half times: the second copy's first half only.
+        let half = curve_signal(&tiled_strokes(&c, 1.5), 450);
+        assert!((0..450).all(|k| (half[k] - one[k % 300]).abs() < 0.01));
     }
 
     #[test]

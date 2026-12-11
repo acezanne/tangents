@@ -183,7 +183,9 @@ impl Tangents {
                 );
                 body = body.push(row![label("length"), value].spacing(8).align_y(Alignment::Center));
                 body = body.push(row![label("bars"), choices].spacing(8).align_y(Alignment::Center));
-                body = body.push(self.window_rows(a));
+                if let Some(part) = self.part_section(t) {
+                    body = body.push(part);
+                }
                 let keep = self.studio.keeps_pitch(t);
                 let color = self.audio_color(t);
                 body = body.push(
@@ -253,36 +255,6 @@ impl Tangents {
             }
         }
         column![caption("playback"), body].spacing(theme::ITEM_GAP).width(Length::Fill).into()
-    }
-
-    /// A loop's window into its file: the whole file faint, the window lit; its length and where
-    /// it sits, a bar at a time.
-    fn window_rows<'a>(&'a self, a: &'a AudioTrack) -> Element<'a, Message> {
-        use super::audio::WindowStep as W;
-        let id = a.track.0;
-        let whole = a.layout.bars;
-        let (from, bars) = crate::audio_tracks::window_in(a.layout.window, whole);
-        let step = |m: W, on: bool| on.then(|| msg(AudioMsg::Window(id, m)));
-        let audio = a.source.and_then(|s| self.studio.engine.session().pool.get(s)).cloned();
-        let overview = crate::ui::take_overview::Overview {
-            audio,
-            window: (from / whole.max(1e-9), bars / whole.max(1e-9)),
-            bars: whole,
-            color: self.audio_color(a.track),
-        };
-        let strip: Element<'_, Message> = canvas(overview).width(Length::Fill).height(26).into();
-        let length = controls::stepper(audio::bars_text(bars), 56.0, step(W::Shorter, bars > 0.5 + 1e-9), step(W::Longer, bars < whole - 1e-9));
-        let place = controls::stepper(
-            format!("bar {}", (from + 1.0).floor()),
-            56.0,
-            step(W::Earlier, from > 1e-9),
-            step(W::Later, from + bars < whole - 1e-9),
-        );
-        let mut r = row![label("plays"), length, place].spacing(8).align_y(Alignment::Center);
-        if a.layout.window.is_some() {
-            r = r.push(controls::action("whole", Some(msg(AudioMsg::Window(id, W::Whole)))));
-        }
-        column![strip, r].spacing(6).into()
     }
 
     /// A one-shot's time stretch: its length (25 to 800 %; off: vari-speed) and grain (5 to
@@ -456,7 +428,7 @@ pub(super) fn label<'a>(s: &'static str) -> Element<'a, Message> {
     container(text(s).size(TEXT_SM).color(theme::TEXT_DIM)).width(64).into()
 }
 
-fn note<'a>(s: &'static str) -> Element<'a, Message> {
+pub(super) fn note<'a>(s: &'static str) -> Element<'a, Message> {
     text(s).size(theme::CAPTION).color(theme::TEXT_FAINT).into()
 }
 

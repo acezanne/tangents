@@ -225,6 +225,12 @@ impl Sounding {
         self.until[usize::from(w & 0x7F)] = off;
     }
 
+    /// No note's end is known any more: a loop wrap leaves every note alone (tangents fork: a
+    /// part window plays on its own time, its note-offs come from its notes).
+    pub(crate) fn forget_ends(&mut self) {
+        self.until = [NO_END; 128];
+    }
+
     /// Whether something sounds at pitch `p`.
     pub(crate) fn sounds(&self, p: u8) -> bool {
         self.count[usize::from(p & 0x7F)] > 0
@@ -373,4 +379,103 @@ pub(crate) fn sync_sample(strip: &mut Strip, want: Option<&soundcraft_model::Ins
         inst.plugin.set_sample(shared);
     }
     strip.sample = audio.cloned();
+}
+
+/// Hands everything to `inner` `shift` frames later (tangents fork: a piece of the block).
+struct Shifted<'a> {
+    inner: &'a mut dyn Plugin,
+    shift: usize,
+}
+
+impl Plugin for Shifted<'_> {
+    fn info(&self) -> &'static soundcraft_dsp::PluginInfo {
+        self.inner.info()
+    }
+    fn prepare(&mut self, _sample_rate: f32, _max_block: usize, _channels: usize) {}
+    fn reset(&mut self) {}
+    fn set_param(&mut self, id: &str, value: f32) -> bool {
+        self.inner.set_param(id, value)
+    }
+    fn param(&self, id: &str) -> Option<f32> {
+        self.inner.param(id)
+    }
+    fn process(&mut self, _io: &mut [Vec<f32>], _frames: usize) {}
+    fn note_on(&mut self, offset: usize, note: u8, velocity: u8) {
+        self.inner.note_on(offset.saturating_add(self.shift), note, velocity);
+    }
+    fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, variant: u8) {
+        self.inner.note_on_variant(offset.saturating_add(self.shift), note, velocity, variant);
+    }
+    fn note_off(&mut self, offset: usize, note: u8) {
+        self.inner.note_off(offset.saturating_add(self.shift), note);
+    }
+    fn midi(&mut self, offset: usize, msg: [u8; 3]) {
+        self.inner.midi(offset.saturating_add(self.shift), msg);
+    }
+    fn all_notes_off(&mut self) {
+        self.inner.all_notes_off();
+    }
+}
+
+/// A part window's block (tangents fork, see `free_run`): from the free clock while it plays through, else
+/// from the timeline position `pos`, in the pieces where the window plays without a jump, each scheduled as
+/// the transport there would; where the window ends, every clip note still sounding gets its
+/// note-off (a pitch a live key holds is left to the key). Notes keep no end a loop wrap would
+/// act on: they end by their own note-offs, in the window's time.
+// The same block state as `schedule_notes`, one call per block from `render_instrument`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn schedule_part(
+    s: &Session,
+    t: &Track,
+    (pos, free_clock, frames): (Samples, Option<Samples>, usize),
+    w: super::PartWindow,
+    inst: &mut dyn Plugin,
+    (held, sounding): (&mut Vec<u8>, &mut Sounding),
+    live: &mut LiveNotes,
+    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>, usize),
+    mods: super::Mods<'_>,
+) {
+    // Playing through, on the free clock (offline, none: the timeline).
+    let clock = if w.free { free_clock.unwrap_or(pos) } else { pos };
+    let sr = s.sample_rate;
+    let start = s.tempo.tick_to_samples(w.from, sr);
+    let len = s.tempo.tick_to_samples(w.from.saturating_add(w.len), sr).saturating_sub(start);
+    let anchor = s.tempo.tick_to_samples(w.anchor, sr);
+    if len <= 0 {
+        return;
+    }
+    let mut done = 0usize;
+    while done < frames {
+        let rel = clock.saturating_add(done as i64).saturating_sub(anchor).rem_euclid(len);
+        let run = usize::try_from(len - rel).unwrap_or(frames).min(frames - done).max(1);
+        let mut shifted = Shifted { inner: &mut *inst, shift: done };
+        let pitch = pitch.map(|(m, c)| (m, c.map(|c| c.saturating_add(done as i64))));
+        let first = from.saturating_sub(done);
+        schedule_notes(
+            s,
+            t,
+            start.saturating_add(rel),
+            run,
+            &mut shifted,
+            (&mut *held, &mut *sounding),
+            &mut *live,
+            (chase && done == 0, muted, swing, pitch, first),
+            None,
+            mods,
+        );
+        done += run;
+        if rel.saturating_add(run as i64) >= len {
+            // The window's end: what sounds ends here (the next piece starts it over).
+            let at = done.min(frames.saturating_sub(1));
+            for p in held.drain(..) {
+                if live.holds(p) {
+                    live.clip_off_held_back(p, at);
+                } else {
+                    inst.note_off(at, p);
+                }
+            }
+            sounding.clear();
+        }
+    }
+    sounding.forget_ends();
 }

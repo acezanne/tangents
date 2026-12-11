@@ -703,8 +703,9 @@ impl Tangents {
                     Some(line) => column![line, body].spacing(8).into(),
                     None => body,
                 };
-                // A piano roll instrument's kept take (see `roll_take`).
-                match self.take_card(self.studio.synth) {
+                // A piano roll instrument's part (see `parts`), or a take kept the old way (see
+                // `roll_take`).
+                match self.part_section(self.studio.synth).or_else(|| self.take_card(self.studio.synth)) {
                     Some(card) => column![card, rule(), body].spacing(theme::CARD_GAP).into(),
                     None => body,
                 }

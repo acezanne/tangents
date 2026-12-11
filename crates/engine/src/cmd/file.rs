@@ -400,12 +400,30 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .flatten()
         .filter_map(|(k, v)| Some((soundcraft_model::TrackId(k.parse().ok()?), u32::try_from(v.get(0)?.as_u64()?).ok()?, v.get(1)?.as_i64()?)))
         .collect();
+    // tangents fork: piano roll parts playing a window of their clip (`soundcraft_mix::FreeRun::set_part`):
+    // {"track id": [from, len, anchor, free]} in ticks.
+    let parts: Vec<(soundcraft_model::TrackId, soundcraft_mix::PartWindow)> = p
+        .get("parts")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| {
+            let w = soundcraft_mix::PartWindow {
+                from: v.get(0)?.as_i64()?,
+                len: v.get(1)?.as_i64()?,
+                anchor: v.get(2)?.as_i64()?,
+                free: v.get(3)?.as_bool()?,
+            };
+            Some((soundcraft_model::TrackId(k.parse().ok()?), w))
+        })
+        .collect();
     let b = crate::io::Bounce::new(e.session_arc(), std::path::Path::new(&path), r, &opts, bus, normalize, fold)?
         .with_swings(swing, &tracks)
         .with_grains(&grains)
         .with_locked(&locked)
         .with_free(&free)
         .with_evolve(&evolve)
+        .with_parts(&parts)
         .with_silent(&silent)
         .with_pitch_maps(&pitch_maps)
         .with_stretches(e.stretches.clone())

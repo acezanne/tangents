@@ -165,6 +165,9 @@ pub struct Studio {
     grains_told: Vec<TrackId>,
     /// Loops' windows and phases, as the settings say (see `audio_tracks::LoopExtra`).
     pub(crate) loop_extras: HashMap<TrackId, crate::audio_tracks::LoopExtra>,
+    /// Piano roll parts, as the settings say (see `app::parts`): their clips hold the whole part
+    /// (at least the arrangement long), are not cut or copied with the bars, and play a window.
+    pub(crate) parts: HashMap<TrackId, crate::model::settings::Part>,
     /// Loops that keep their pitch at any tempo, as the settings say, and their stretched
     /// copies (see `stretching`).
     pub(crate) keep_pitch: Vec<TrackId>,
@@ -299,6 +302,7 @@ impl Studio {
             grains: Arc::default(),
             grains_told: Vec::new(),
             loop_extras: HashMap::new(),
+            parts: HashMap::new(),
             keep_pitch: Vec::new(),
             stretch: crate::stretching::Cache::default(),
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
@@ -541,6 +545,7 @@ impl Studio {
             grains: Arc::default(),
             grains_told: Vec::new(),
             loop_extras: HashMap::new(),
+            parts: HashMap::new(),
             keep_pitch: Vec::new(),
             stretch: crate::stretching::Cache::default(),
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
@@ -753,7 +758,9 @@ impl Studio {
     /// Length of the synth clip in ticks.
     fn clip_ticks(&self) -> i64 {
         let s = self.engine.session();
-        s.find_clip(self.synth_clip).map_or(0, |(_, c)| {
+        // A piano roll part's clip may be longer (see [`Studio::parts`]): the drums' then.
+        let clip = if self.parts.contains_key(&self.synth) { self.drum_clip } else { self.synth_clip };
+        s.find_clip(clip).map_or(0, |(_, c)| {
             s.tempo.samples_to_ticks(c.start.saturating_add(c.length), s.sample_rate) - s.tempo.samples_to_ticks(c.start, s.sample_rate)
         })
     }
@@ -1307,12 +1314,56 @@ impl Studio {
     }
 
     /// Sets every clip to `ticks` long.
+    /// A piano roll part's clip holds the whole part (see [`Studio::parts`]).
     fn fit_clips(&mut self, key: &str, ticks: i64) -> Res<()> {
-        let end = self.samples_at(ticks);
+        let owned: Vec<(ClipId, i64)> = self.part_clips().into_iter().map(|(c, p)| (c, p.len)).collect();
         for clip in self.clips() {
+            let len = owned.iter().find(|(c, _)| *c == clip).map_or(ticks, |(_, l)| ticks.max(*l));
+            let end = self.samples_at(len);
             self.merged(key, "edit.trim_clip", &json!({"clip": clip.0, "end": end}))?;
         }
         Ok(())
+    }
+
+    /// The piano roll parts' clips and parts.
+    pub(crate) fn part_clips(&self) -> Vec<(ClipId, crate::model::settings::Part)> {
+        self.roll_tracks().into_iter().filter_map(|i| self.parts.get(&i.track).map(|p| (i.clip, *p))).collect()
+    }
+
+    /// The piano roll parts' windows as the player plays them: on the free clock while longer
+    /// than the arrangement (see `soundcraft_mix::FreeRun::set_part`).
+    pub fn part_windows(&self) -> Vec<(TrackId, soundcraft_mix::PartWindow)> {
+        let total = self.total_ticks();
+        let have: Vec<TrackId> = self.roll_tracks().into_iter().map(|i| i.track).collect();
+        let mut out: Vec<(TrackId, soundcraft_mix::PartWindow)> = self
+            .parts
+            .iter()
+            .filter(|(t, _)| have.contains(t))
+            .map(|(t, p)| (*t, soundcraft_mix::PartWindow { from: p.from, len: p.window.max(1), anchor: p.anchor, free: p.window > total }))
+            .collect();
+        out.sort_by_key(|(t, _)| t.0);
+        out
+    }
+
+    /// The piano roll parts, as the settings say (see [`Studio::parts`]).
+    pub fn set_parts(&mut self, parts: HashMap<TrackId, crate::model::settings::Part>) {
+        self.parts = parts;
+    }
+
+    /// Within gesture `key`: piano roll track `t`'s part `part` (none: it has none), its clip as
+    /// long as the part (at least the arrangement).
+    pub(crate) fn hold_part(&mut self, key: &str, t: TrackId, part: Option<crate::model::settings::Part>) -> Res<()> {
+        match part {
+            Some(p) => self.parts.insert(t, p),
+            None => self.parts.remove(&t),
+        };
+        let total = self.total_ticks();
+        self.fit_clips(key, total)
+    }
+
+    /// A clip's notes, every layer: (start, length, pitch), ticks from its start.
+    pub(crate) fn part_notes(&self, clip: ClipId) -> Vec<(i64, i64, u8)> {
+        self.raw(clip).into_iter().map(|r| (r.key.start, r.key.length, r.key.pitch)).collect()
     }
 
     /// Makes the arrangement `bars` long. Shortening drops notes and hits that start after the new
@@ -1327,7 +1378,8 @@ impl Studio {
         let bars = bars.clamp(1, 999);
         let end = bars * self.ticks_per_bar();
         if bars < self.bars() {
-            for clip in self.instruments().iter().chain(self.roll_tracks().iter()).map(|i| i.clip) {
+            let owned: Vec<ClipId> = self.part_clips().into_iter().map(|(c, _)| c).collect();
+            for clip in self.instruments().iter().chain(self.roll_tracks().iter()).map(|i| i.clip).filter(|c| !owned.contains(c)) {
                 for layer in [Layer::Hand, Layer::Rendered] {
                     let notes = self.layer(clip, layer);
                     let gone: Vec<NoteKey> = notes.iter().copied().filter(|n| n.start >= end).collect();
@@ -1387,7 +1439,9 @@ impl Studio {
     /// `by` later, all of it (velocity, channel, a hit's variation); a copy reaching past `end`
     /// is cut there.
     fn copy_hand_notes(&mut self, key: &str, from: i64, to: i64, by: i64, end: i64) -> Res<()> {
-        for clip in self.clips() {
+        // A piano roll part plays its own window: its notes are not copied.
+        let owned: Vec<ClipId> = self.part_clips().into_iter().map(|(c, _)| c).collect();
+        for clip in self.clips().into_iter().filter(|c| !owned.contains(c)) {
             let Some(ClipContent::Midi { sequence }) = self.engine.session().find_clip(clip).map(|(_, c)| &c.content) else { continue };
             let copies: Vec<(u8, u8, u8, u8, i64, i64)> = sequence
                 .notes
@@ -1407,28 +1461,41 @@ impl Studio {
         Ok(())
     }
 
-    /// "×2" on the bars: twice as long, the first half copied into the second, so it plays as
-    /// the old arrangement twice: every hand-drawn note and drum hit (with its velocity and
-    /// variation) and every automation lane (see [`Studio::repeat_lanes`]); audio loops run on
-    /// into the new half, one-shots stay where they are. The rendered and generated notes are
-    /// left to the app (it copies the canvas shapes and renders them again). Returns the old end
-    /// (ticks).
+    /// "×2" on the bars (see [`Studio::tile`]). Returns the old end (ticks).
+    #[cfg(test)]
     pub fn double(&mut self, key: &str) -> Res<i64> {
         let end = self.total_ticks();
+        self.tile(key, 2 * end)
+    }
+
+    /// The arrangement `new_end` ticks long (whole bars, longer than now), the old one played
+    /// over and over into it, so it plays as the old arrangement round and round: every
+    /// hand-drawn note and drum hit (with its velocity and variation; the last copy cut at the
+    /// new end) and every automation lane (see [`Studio::tile_lanes`]); audio loops run on into
+    /// the new bars, one-shots stay where they are; a piano roll part plays its own window (not
+    /// copied). The rendered and generated notes are left to the app (it copies the canvas
+    /// shapes and renders them again). Returns the old end (ticks).
+    pub fn tile(&mut self, key: &str, new_end: i64) -> Res<i64> {
+        let end = self.total_ticks();
         let audio = self.audio_layouts();
-        self.fit_clips(key, 2 * end)?;
+        self.fit_clips(key, new_end)?;
         self.lay_out_all(key, &audio)?;
-        self.copy_hand_notes(key, 0, end, end, 2 * end)?;
-        self.repeat_lanes(key, end)?;
+        let mut at = end;
+        while at < new_end {
+            self.copy_hand_notes(key, 0, end.min(new_end - at), at, new_end)?;
+            at += end;
+        }
+        self.tile_lanes(key, end, new_end)?;
         Ok(end)
     }
 
-    /// Every automation lane played twice over: its points up to `end` (ticks) copied `end`
-    /// later. The wrap is kept as it sounded: where the value just before the end is not the
-    /// value at the start, a point just before the end holds it and one at the end starts the
-    /// copy (a lane holds its first value before its first point and ramps between points).
-    fn repeat_lanes(&mut self, key: &str, end: i64) -> Res<()> {
-        let l = self.samples_at(end);
+    /// Every automation lane played over and over from `end` to `new_end` (ticks): its points up
+    /// to `end` copied every `end` on, those reaching the new end left out. The wraps are kept as
+    /// they sounded: where the value just before the end is not the value at the start, a point
+    /// just before each seam holds it and one on the seam starts the copy (a lane holds its first
+    /// value before its first point and ramps between points).
+    fn tile_lanes(&mut self, key: &str, end: i64, new_end: i64) -> Res<()> {
+        let (l, last) = (self.samples_at(end), self.samples_at(new_end));
         for t in self.tracks() {
             for param in self.automated(t) {
                 let mut pts: Vec<(i64, f32)> = self.lane_points(t, &param).into_iter().filter(|p| p.at <= l).map(|p| (p.at, p.value)).collect();
@@ -1445,11 +1512,15 @@ impl Studio {
                     self.write_point_of(key, t, &param, l - 1, before, None)?;
                     pts.push((l - 1, before));
                 }
-                if seam && first_at > 0 {
-                    self.write_point_of(key, t, &param, l, head, None)?;
-                }
-                for (at, value) in pts {
-                    self.write_point_of(key, t, &param, at + l, value, None)?;
+                let mut by = l;
+                while by < last {
+                    if seam && first_at > 0 {
+                        self.write_point_of(key, t, &param, by, head, None)?;
+                    }
+                    for &(at, value) in pts.iter().filter(|p| p.0 + by < last) {
+                        self.write_point_of(key, t, &param, at + by, value, None)?;
+                    }
+                    by += l;
                 }
             }
         }
@@ -1775,6 +1846,9 @@ impl Studio {
             self.stretched_one_shots().iter().map(|(t, g)| (t.0.to_string(), json!([g.stretch, g.grain]))).collect();
         // And loops longer than the arrangement play their first pass, bar-locked.
         let locked: serde_json::Map<String, Value> = self.locked_loops().iter().map(|(t, a)| (t.0.to_string(), json!(a))).collect();
+        // And piano roll parts play their window.
+        let parts: serde_json::Map<String, Value> =
+            self.part_windows().into_iter().map(|(t, w)| (t.0.to_string(), json!([w.from, w.len, w.anchor, w.free]))).collect();
         // And tracks whose own sound is off are silent (they only go to MIDI out).
         let silent: Vec<u64> = self.silent.iter().filter(|t| self.engine.session().track(**t).is_some()).map(|t| t.0).collect();
         // And the chord field's chord, as chosen now.
@@ -1792,7 +1866,7 @@ impl Studio {
             .filter(|(t, n)| *n > 1 && self.engine.session().track(*t).is_some())
             .map(|(t, n)| (t.0.to_string(), json!([n, pass])))
             .collect();
-        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "evolve": evolve});
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "evolve": evolve, "parts": parts});
         let muted: Vec<(ClipId, u128)> =
             self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
         if muted.is_empty() && self.stopped.is_empty() {

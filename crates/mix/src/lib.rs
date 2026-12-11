@@ -98,7 +98,7 @@ mod strip;
 mod threads;
 
 use automation::{copy_with_gain, pan_at, pan_segment, send_level, transport_at, volume_level};
-pub use free_run::{FREE_RUN_TRACKS, FreeRun, PATTERN_CHANNELS, VERBATIM_CHANNEL, cycle_at, locked_at, pass_at};
+pub use free_run::{FREE_RUN_TRACKS, FreeRun, PATTERN_CHANNELS, PartWindow, VERBATIM_CHANNEL, cycle_at, locked_at, pass_at};
 pub use variance::{
     BAR_HITS, INTENSITY as VARIANCE_INTENSITY, OTHER as VARIANCE_OTHER, PREDICT as VARIANCE_PREDICT, VARIANCE_LANE_SLOT, VARIANCE_ROWS,
     VARIANCE_TRACKS, Variance, controls_at as variance_controls_at, variance_lane, variance_lane_param, variance_param,

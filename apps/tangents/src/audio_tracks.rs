@@ -67,7 +67,8 @@ pub fn window_in(window: Option<(f64, f64)>, whole: f64) -> (f64, f64) {
     match window {
         None => (0.0, whole),
         Some((from, bars)) => {
-            let bars = bars.clamp(0.5_f64.min(whole), whole);
+            // At least a sixteenth note (the part editor's shortest loop).
+            let bars = bars.clamp((1.0 / 16.0_f64).min(whole), whole);
             (from.clamp(0.0, (whole - bars).max(0.0)), bars)
         }
     }
@@ -128,7 +129,15 @@ impl Studio {
                     let bars = tidy(self.loop_bars_from(first.stretch, frames).unwrap_or(ticks[0].1 as f64 / tpb));
                     Layout { mode: Mode::Loop, start, bars, semitones: 0.0, stretch, window: extra.window, phase: extra.phase }
                 } else {
-                    Layout { mode: Mode::OneShot, start, bars: 1.0, semitones: audio::semitones_of(first.stretch), stretch, window: extra.window, phase: extra.phase }
+                    Layout {
+                        mode: Mode::OneShot,
+                        start,
+                        bars: 1.0,
+                        semitones: audio::semitones_of(first.stretch),
+                        stretch,
+                        window: extra.window,
+                        phase: extra.phase,
+                    }
                 }
             }
         };
@@ -269,7 +278,11 @@ impl Studio {
         let a = self.audio_track(t).ok_or("no such audio track")?;
         let seconds = a.frames as f64 / f64::from(self.engine.session().sample_rate.hz().max(1));
         let natural = seconds / self.bar_seconds().max(1e-6);
-        let bars = audio::loop_bars(seconds, self.bar_seconds()).unwrap_or(if natural < 0.75 { 0.5 } else { natural.round().clamp(1.0, audio::MAX_SET_BARS) });
+        let bars = audio::loop_bars(seconds, self.bar_seconds()).unwrap_or(if natural < 0.75 {
+            0.5
+        } else {
+            natural.round().clamp(1.0, audio::MAX_SET_BARS)
+        });
         self.change_audio(key, t, |l| {
             if l.mode != mode {
                 l.mode = mode;
@@ -379,7 +392,11 @@ pub mod fixtures {
             .map(|i| {
                 let (k, h) = (i % beat.max(1), (i + half) % beat.max(1));
                 let t = k as f32 / rate as f32;
-                let kick = if k < beat / 2 { (t * 2.0 * std::f32::consts::PI * (48.0 + 90.0 * (-t * 30.0).exp())).sin() * (-t * 9.0).exp() * 0.8 } else { 0.0 };
+                let kick = if k < beat / 2 {
+                    (t * 2.0 * std::f32::consts::PI * (48.0 + 90.0 * (-t * 30.0).exp())).sin() * (-t * 9.0).exp() * 0.8
+                } else {
+                    0.0
+                };
                 let tick = if h < 900 { noise(i) * (-(h as f32) / 140.0).exp() * 0.35 } else { 0.0 };
                 kick + tick + (i as f32 * 0.0123).sin() * 0.03
             })
@@ -520,7 +537,10 @@ pub mod tests {
         assert_eq!((a.layout.mode, a.layout.bars), (Mode::Loop, 2.0), "5 s at 90 bpm is 1.875 bars: the nearest, 2");
         s.action("mode", |s, k| s.set_audio_mode(k, t, Mode::OneShot)).unwrap();
         // A loop has no pitch of its own (it is fitted to the tempo): back as a one-shot, none.
-        assert_eq!(s.audio_track(t).unwrap().layout, Layout { mode: Mode::OneShot, start: 2.0, bars: 1.0, semitones: 0.0, stretch: None, window: None, phase: None });
+        assert_eq!(
+            s.audio_track(t).unwrap().layout,
+            Layout { mode: Mode::OneShot, start: 2.0, bars: 1.0, semitones: 0.0, stretch: None, window: None, phase: None }
+        );
     }
 
     #[test]
@@ -553,4 +573,3 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-

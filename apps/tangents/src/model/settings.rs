@@ -151,6 +151,14 @@ pub struct TrackSettings {
     /// plays through, or a window of it loops (see `app::roll_take`). An undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub take: Option<Arc<KeptTake>>,
+    /// A piano roll instrument's recorded part longer than the arrangement, kept whole in its
+    /// clip, and the window of it that plays (see `app::parts`). An undo step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<Part>,
+    /// The part editor's snap, for a piano roll part or an audio loop's window (none: a quarter
+    /// note). A setting of the moment, not an undo step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_snap: Option<PartSnap>,
     /// A piano roll instrument's lane view: its vertical scroll and row height (none: the key's
     /// default octave). A view setting, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,6 +183,66 @@ pub struct TrackSettings {
 /// track ids are never reused in a project).
 pub fn lineage(tracks: &Tracks, project: &str, id: u64) -> String {
     tracks.get(&id.to_string()).and_then(|s| s.lineage.clone()).unwrap_or_else(|| format!("{project}:{id}"))
+}
+
+/// A piano roll instrument's recorded part (see `app::parts`), in ticks from its clip's start:
+/// the whole of it is in the clip; the window `from .. from + window` plays, cycling at its own
+/// length, its beginning sounding at timeline tick `anchor` (longer than the arrangement it
+/// plays through the loop wraps, as a long audio loop does).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub len: i64,
+    pub from: i64,
+    pub window: i64,
+    pub anchor: i64,
+}
+
+impl Part {
+    /// The whole part, `len` ticks, from the arrangement's start.
+    pub fn whole(len: i64) -> Part {
+        Part { len, from: 0, window: len, anchor: 0 }
+    }
+}
+
+/// The part editor's snap: off, or a note value (see [`PartSnap::beats`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartSnap {
+    Off,
+    Sixteenth,
+    Eighth,
+    #[default]
+    Quarter,
+    Half,
+    Bar,
+}
+
+impl PartSnap {
+    pub const ALL: [PartSnap; 6] = [PartSnap::Off, PartSnap::Sixteenth, PartSnap::Eighth, PartSnap::Quarter, PartSnap::Half, PartSnap::Bar];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PartSnap::Off => "off",
+            PartSnap::Sixteenth => "1/16",
+            PartSnap::Eighth => "1/8",
+            PartSnap::Quarter => "1/4",
+            PartSnap::Half => "1/2",
+            PartSnap::Bar => "bar",
+        }
+    }
+
+    /// Its step in ticks for bars `bar` ticks long (off: none).
+    pub fn ticks(self, bar: i64) -> Option<i64> {
+        let q = soundcraft_time::TICKS_PER_QUARTER;
+        match self {
+            PartSnap::Off => None,
+            PartSnap::Sixteenth => Some(q / 4),
+            PartSnap::Eighth => Some(q / 2),
+            PartSnap::Quarter => Some(q),
+            PartSnap::Half => Some(2 * q),
+            PartSnap::Bar => Some(bar.max(1)),
+        }
+    }
 }
 
 /// A piano roll take longer than the arrangement, kept whole (see `app::roll_take`).
@@ -480,6 +548,8 @@ impl TrackSettings {
             || self.roll
             || self.snap
             || self.take.is_some()
+            || self.part.is_some()
+            || self.part_snap.is_some()
             || self.roll_view.is_some()
             || self.midi_in.is_some()
             || self.midi_rec.is_some()

@@ -49,6 +49,7 @@ pub mod movement;
 mod new_mix;
 mod os_color;
 mod panel;
+pub mod parts;
 pub mod pattern;
 pub mod perf;
 pub mod phone;
@@ -272,6 +273,8 @@ pub enum Message {
     /// A piano roll instrument's recording helper (see `roll_record`).
     RollRec(roll_record::RollRecMsg),
     RollTake(roll_take::TakeMsg),
+    /// The inspector's part editor (see `parts`).
+    Part(parts::PartMsg),
     /// A track's MIDI out and own sound; the enabled output ports (see `midi`).
     Midi(midi::MidiMsg),
     /// A "midi out" track's device (see `device`).
@@ -404,6 +407,7 @@ pub struct Tangents {
     rec: record::RecState,
     roll_rec: roll_record::RollRec,
     take_drag: roll_take::TakeDrag,
+    part_drag: Option<parts::PartDrag>,
     /// MIDI out: the shared table, the sender, the ports.
     midi: midi::MidiState,
     /// "midi out" devices: their files, the parameter sends (see `device`).
@@ -452,6 +456,8 @@ pub struct Tangents {
     /// last told (track, repeats).
     free_run: std::sync::Arc<soundcraft_mix::FreeRun>,
     free_told: Vec<TrackId>,
+    /// The piano roll parts the player has been told of (see `parts`).
+    parts_told: Vec<TrackId>,
     /// Screenshots only: the pointer as if over this point of a drum track's grid.
     shot_point: Option<(TrackId, iced::Point)>,
     theme: Theme,
@@ -561,6 +567,9 @@ pub(crate) fn stage_scene(app: &mut Tangents, scene: crate::shot::Scene) {
 pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     use crate::model::mix::Channel;
     use crate::state::Popup;
+    if name.starts_with("part") {
+        return app.look_part(name);
+    }
     let one = match name {
         "perf" => Message::Perf(perf::PerfMsg::Toggle),
         "perf-pad" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Pad)),
@@ -927,6 +936,8 @@ impl Tangents {
             rec: record::RecState::default(),
             roll_rec: roll_record::RollRec::default(),
             take_drag: roll_take::TakeDrag::default(),
+            part_drag: None,
+            parts_told: Vec::new(),
             midi,
             gear: device::DeviceUi::default(),
             rig: rig::RigState::default(),
@@ -1087,6 +1098,7 @@ impl Tangents {
             Message::AddRollTrack => self.add_roll_track(),
             Message::RollRec(m) => self.roll_record(m),
             Message::RollTake(m) => self.roll_take(m),
+            Message::Part(m) => self.part(m),
             Message::KeysRelease => self.release_computer_keys(),
             Message::MoveHandNotes(t) => self.move_hand_notes(soundcraft_engine::model::TrackId(t)),
             Message::OnRoll(t, m) => self.roll_msg(t, m),
