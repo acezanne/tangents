@@ -220,6 +220,8 @@ pub struct View {
     pub canvas_tool: CanvasTool,
     /// The wave tool's kind (kept in the prefs).
     pub wave_kind: crate::model::wave::WaveKind,
+    /// The smoothing new brush strokes get, 0 to 1 (kept in the prefs; see `app::brush`).
+    pub brush_smooth: f32,
     pub snap: bool,
     pub shape_sel: Vec<usize>,
     pub anchor_sel: Option<usize>,
@@ -280,6 +282,7 @@ impl Default for View {
             editor: Editor::Roll,
             canvas_tool: CanvasTool::Brush,
             wave_kind: crate::model::wave::WaveKind::Sine,
+            brush_smooth: crate::model::tidy::BRUSH_SMOOTH,
             snap: true,
             shape_sel: Vec::new(),
             anchor_sel: None,

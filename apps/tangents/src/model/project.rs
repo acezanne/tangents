@@ -75,6 +75,9 @@ pub struct Prefs {
     /// The wave tool's mode (see `model::wave`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wave_kind: Option<crate::model::wave::WaveKind>,
+    /// The smoothing new brush strokes get, 0 to 1 (None: the default; see `app::brush`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brush_smooth: Option<f32>,
     /// The devices chosen lately for "midi out" tracks, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_devices: Vec<crate::device_data::DeviceRef>,
@@ -179,6 +182,7 @@ impl Default for Prefs {
             game_controller_off: false,
             gamepad_keys_off: Vec::new(),
             wave_kind: None,
+            brush_smooth: None,
             recent_devices: Vec::new(),
             rig: crate::model::rig::Rig::default(),
             connected_folded: false,

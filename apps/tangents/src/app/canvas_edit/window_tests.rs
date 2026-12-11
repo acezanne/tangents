@@ -242,3 +242,38 @@ fn the_brush_shows_the_systems_crosshair_over_the_grid() {
         assert_eq!(look.interaction(), Some(mouse::Interaction::Crosshair), "a real cursor, never hidden");
     }
 }
+
+#[test]
+fn a_brush_stroke_right_after_the_brush_smoothing_slider_draws_at_the_first_try() {
+    let Some((mut look, off)) = window(vec![]) else { return };
+    let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Brush));
+    look.settle(&[]);
+    // The pop-out's slider: found along its middle, beside the brush's button.
+    let (x0, y0) = super::super::brush::popout_at();
+    let y = y0 + crate::ui::theme::RAIL_BUTTON / 2.0;
+    let on_slider = |look: &mut Look, x: f32| look.press_messages(Point::new(x, y)).iter().any(|m| matches!(m, Message::BrushSmooth(_)));
+    let mut grip = None;
+    for k in 0..40 {
+        let x = x0 + 4.0 * k as f32;
+        let hit = on_slider(&mut look, x);
+        look.settle(&[RELEASE]);
+        if hit {
+            grip = Some(x + 6.0);
+            break;
+        }
+    }
+    let grip = grip.expect("the slider beside the brush");
+    // Moved up, let go.
+    to(&mut look, Point::new(grip, y));
+    drag(&mut look, Point::new(grip, y), Point::new(grip + 60.0, y), |_| {});
+    let set = look.app.view.brush_smooth;
+    assert!(set > 0.3, "the slider moved: {set}");
+    // At once, a stroke on the canvas.
+    let from = win(&look, off, 1.0, 0.0);
+    to(&mut look, from);
+    let end = win(&look, off, 4.0, 3.0);
+    drag(&mut look, from, end, |_| {});
+    assert_eq!(look.app.canvas.shapes.len(), 1, "the stroke became a shape at the first try");
+    assert!(look.app.canvas.drag.is_none());
+    assert_eq!(look.app.canvas.shapes[0].tidy.as_ref().map(|t| t.smooth), Some(set), "with the slider's smoothing");
+}

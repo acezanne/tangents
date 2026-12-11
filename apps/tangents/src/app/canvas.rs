@@ -520,21 +520,33 @@ impl Tangents {
     fn finish_brush(&mut self, pts: &[Point]) {
         let v = self.canvas_view();
         let travel: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
-        let anchors = if travel < DRAG_THRESHOLD {
+        if travel < DRAG_THRESHOLD {
             let Some(p) = pts.first() else { return };
-            vec![Anchor::corner(self.snap(v.to_pt(p.x, p.y)))]
-        } else {
-            let raw: Vec<(f32, f32)> = pts.iter().map(|p| (p.x, p.y)).collect();
-            let mut kept: Vec<Pt> = shapes::simplify(&raw, BRUSH_TOLERANCE).into_iter().map(|(x, y)| v.to_pt(x, y)).collect();
+            self.add_shape(vec![Anchor::corner(self.snap(v.to_pt(p.x, p.y)))]);
+            return;
+        }
+        let shape = self.brush_shape(pts, true);
+        self.add(shape);
+    }
+
+    /// The shape a brush stroke along `pts` (screen points) makes: simplified within a hair of
+    /// the pointer's path and curved through what is left (its ends snapped, if `snap`); that is
+    /// its drawing, and it gets the brush's smoothing on top (see `model::tidy`, so the shape's
+    /// own smooth back at 0 gives the drawing back).
+    pub(super) fn brush_shape(&self, pts: &[Point], snap: bool) -> Shape {
+        let v = self.canvas_view();
+        let raw: Vec<(f32, f32)> = pts.iter().map(|p| (p.x, p.y)).collect();
+        let mut kept: Vec<Pt> = shapes::simplify(&raw, BRUSH_TOLERANCE).into_iter().map(|(x, y)| v.to_pt(x, y)).collect();
+        if snap {
             let last = kept.len().saturating_sub(1);
             for i in [0, last] {
                 if let Some(p) = kept.get_mut(i) {
                     *p = self.snap(*p);
                 }
             }
-            shapes::smooth(&kept)
-        };
-        self.add_shape(anchors);
+        }
+        let drawn = Shape::new(self.studio.active, shapes::smooth(&kept));
+        crate::model::tidy::tidy(&drawn, Some(self.view.brush_smooth), None)
     }
 
     /// Ends the curve being placed: a shape if it has two anchors or more.
@@ -691,10 +703,8 @@ impl Tangents {
     pub(super) fn draft(&self) -> Option<Shape> {
         let inst = self.studio.active;
         let anchors = match (&self.canvas.drag, &self.canvas.curve) {
-            (Some(CanvasDrag::Brush { pts }), _) => {
-                let v = self.canvas_view();
-                pts.iter().map(|p| Anchor::corner(v.to_pt(p.x, p.y))).collect()
-            }
+            // As it will be, smoothed, but its ends with the pointer (snapped at the release).
+            (Some(CanvasDrag::Brush { pts }), _) => return Some(self.brush_shape(pts, false)),
             (Some(CanvasDrag::Line { from, to }), _) => vec![Anchor::corner(*from), Anchor::corner(*to)],
             (Some(CanvasDrag::Wave { from, to, period, .. }), _) => return Some(Shape::of_wave(inst, self.draft_wave(*from, *to, *period))),
             (_, Some(c)) => c.clone(),

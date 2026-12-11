@@ -15,6 +15,8 @@
 use crate::model::shapes::{Anchor, Pt, Shape, simplify, smooth};
 use serde::{Deserialize, Serialize};
 
+/// The smoothing a new brush stroke gets unless set otherwise (the brush's own slider).
+pub const BRUSH_SMOOTH: f32 = 0.1;
 /// Most smoothing passes (at smooth 1).
 const PASSES: f32 = 12.0;
 /// The tolerance at simplify 1, as a share of the drawing's size (each axis on its own scale).

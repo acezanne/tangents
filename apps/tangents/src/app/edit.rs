@@ -65,6 +65,8 @@ impl Tangents {
             Message::SetEditor(e) => self.set_editor(e),
             Message::ToggleEditor => self.toggle_editor(),
             Message::SetCanvasTool(t) => self.set_canvas_tool(t),
+            Message::BrushSmooth(v) => self.view.brush_smooth = v.clamp(0.0, 1.0),
+            Message::BrushSmoothDone => self.keep_brush_smooth(),
             Message::WaveKind(k) => {
                 self.ctx.menu = None;
                 self.set_wave_kind(k);

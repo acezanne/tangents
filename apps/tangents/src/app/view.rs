@@ -96,7 +96,8 @@ impl Tangents {
             bottom: theme::OUTER,
             ..Padding::ZERO
         });
-        let mut layers = stack![Backdrop, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, corner];
+        // The brush's smoothing beside its button while it is the tool (see `brush`).
+        let mut layers = stack![Backdrop, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, corner, self.brush_popout()];
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }

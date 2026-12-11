@@ -17,6 +17,7 @@ mod audition;
 mod bars;
 mod basics;
 mod brick;
+mod brush;
 pub mod bring;
 mod canvas;
 mod canvas_list;
@@ -255,6 +256,9 @@ pub enum Message {
     SetEditor(Editor),
     ToggleEditor,
     SetCanvasTool(CanvasTool),
+    /// The smoothing new brush strokes get (the brush's slider); `BrushSmoothDone` keeps it.
+    BrushSmooth(f32),
+    BrushSmoothDone,
     /// The wave tool's kind (it becomes the tool); `w` (shift: back): the wave tool, or its
     /// next kind when it is the tool.
     WaveKind(crate::model::wave::WaveKind),
@@ -1169,7 +1173,8 @@ impl Tangents {
         studio.set_active(projects.meta.active);
         let tab = crate::model::mix::Channel::parse(&projects.meta.tab, studio.active);
         let wave_kind = projects.store.as_ref().and_then(|s| s.prefs().wave_kind).unwrap_or_default();
-        let view = View { grid: projects.grid(), editor: Editor::opened(&projects.meta.editor), tab, wave_kind, ..View::default() }
+        let brush_smooth = brush::saved(projects.store.as_ref().map(|s| s.prefs()).as_ref());
+        let view = View { grid: projects.grid(), editor: Editor::opened(&projects.meta.editor), tab, wave_kind, brush_smooth, ..View::default() }
             .with_zoom(projects.meta.zoom);
         let canvas = canvas::CanvasState::new(
             projects.meta.shapes.clone(),
