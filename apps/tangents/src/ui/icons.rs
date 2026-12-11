@@ -61,6 +61,8 @@ pub enum Icon {
     Reset,
     /// Drums: four pads.
     Pads,
+    /// A gamepad: its body, a cross at the left, two buttons at the right.
+    Gamepad,
     /// Audio: a short waveform of upright strokes.
     Wave,
     /// Record: a ring with a dot.
@@ -177,6 +179,13 @@ fn shape(icon: Icon) -> (Path, bool) {
             for (x, y) in [(5.0, 5.0), (13.0, 5.0), (5.0, 13.0), (13.0, 13.0)] {
                 b.rounded_rectangle(p(x, y), Size::new(6.0, 6.0), 1.5.into());
             }
+        }
+        Icon::Gamepad => {
+            b.rounded_rectangle(p(2.5, 7.0), Size::new(19.0, 11.0), 5.0.into());
+            poly(b, &[(6.0, 12.5), (10.0, 12.5)]);
+            poly(b, &[(8.0, 10.5), (8.0, 14.5)]);
+            b.circle(p(15.0, 11.5), 0.9);
+            b.circle(p(17.5, 13.5), 0.9);
         }
         Icon::Wave => {
             for (x, h) in [(4.0, 3.0), (7.0, 8.0), (10.0, 13.0), (13.0, 6.0), (16.0, 10.0), (19.0, 4.0)] {

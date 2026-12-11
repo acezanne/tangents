@@ -369,6 +369,8 @@ pub enum Learn {
 #[derive(Default)]
 pub struct Hub {
     raw: Mutex<Raw>,
+    /// What each device last sent (see [`Hub::set_from_device`]).
+    sent: Mutex<HashMap<Control, f32>>,
     /// "Learn" is armed (0: no, 1: MIDI, 2: a gamepad): the next such controller moved is kept
     /// in `learned`.
     learning: AtomicU8,
@@ -401,6 +403,26 @@ impl Hub {
             }
         }
         self.raw.lock().unwrap_or_else(PoisonError::into_inner).set(c, v);
+    }
+
+    /// A device's value: set only when it differs from what the device last sent, so a value
+    /// put there by hand (a pad on the screen moving a mapped stick) stays until the device
+    /// really moves (a stick resting in its dead zone keeps sending the middle).
+    pub fn set_from_device(&self, c: Control, v: f32) {
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        // Never sent yet: as if at rest (where the rows start); only a value the hub has none for
+        // yet is set then.
+        if sent.get(&c).copied().unwrap_or_else(|| c.rest()) == v {
+            let mut raw = self.raw.lock().unwrap_or_else(PoisonError::into_inner);
+            if !raw.values.contains_key(&c) {
+                raw.set(c.clone(), v);
+            }
+            sent.insert(c, v);
+            return;
+        }
+        sent.insert(c.clone(), v);
+        drop(sent);
+        self.set(c, v);
     }
 
     pub fn with_raw<T>(&self, f: impl FnOnce(&Raw) -> T) -> T {
@@ -449,6 +471,9 @@ pub struct Feed {
     /// The rate of change instead of the value.
     pub rate: bool,
     pub cell: Arc<AtomicU32>,
+    /// Added to the value (clipped to 0 … 1): a relative mapping, as tg-chop's gyro, which
+    /// takes its send from where it was.
+    pub offset: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -494,7 +519,7 @@ impl Processor {
             let speed = (now - before) / dt / RATE_FULL;
             st.rate += (speed.clamp(-1.0, 1.0) - st.rate) * (1.0 - (-dt / RATE_SMOOTH).exp());
             st.value = Some(now);
-            let out = if f.rate { 0.5 + 0.5 * st.rate } else { now };
+            let out = if f.rate { 0.5 + 0.5 * st.rate } else { now + f.offset };
             f.cell.store(out.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         }
         self.rows.retain(|r, _| feeds.iter().any(|f| f.row == *r));

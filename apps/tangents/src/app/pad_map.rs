@@ -1,0 +1,496 @@
+//! A device panel's gamepad layout: a table a device declares ([`Layout`]: which pad input
+//! drives which of its parameters), switched on by the small gamepad icon in its panel's header.
+//!
+//! **Arming.** A click arms the panel: the FIRST connected gamepad drives the device's controls
+//! at once; the icon is lit while it does. A click again disarms it. Only one panel holds a pad:
+//! arming one disarms the other. Armed with no gamepad connected, the icon stays dim (its tooltip
+//! says so) and the layout maps the first pad that appears. Whether a panel is armed, and its
+//! gyro switch, are kept in the tangents file per device ([`PadDevice`]: its track and slot).
+//!
+//! **Held.** While a panel holds a pad, EVERY other mapping of that pad is suspended: the matrix
+//! rows on it (shown dim, "held by tg-chop", see `Tangents::source_status`), and anything else
+//! that would read it; its unclaimed buttons do nothing. Nothing about them is changed: they
+//! resume as they were when the icon goes off, the device is removed, or the project closes.
+//! Other gamepads, MIDI and the performance panel are not affected. (Today the matrix rows are
+//! the only other mappings a gamepad has: neither the performance panel nor the transport reads a
+//! gamepad.)
+//!
+//! **The path.** Each binding is a live connection like a controller row's: the controls thread
+//! writes its cell from the pad (through the dead zone from the settings), the player reads it;
+//! no undo steps. The binding has its parameter alone (it is the parameter's first connection);
+//! a sample button held on the screen goes over it. A pad on the screen moves the mapped stick's
+//! value too (the hub keeps it until the stick really moves), so the mouse still works, and the
+//! pucks follow the sticks.
+//!
+//! **Gyro → sends** (tg-chop): with its switch on, while the pad is held, the pad's motion moves
+//! this track's two aux sends: rolling it (tilt across) send 1, pitching it (tilt toward) send
+//! 2. Relative: each send starts where it is and moves as the pad tilts from where it was when
+//! the gyro came on (no jump), smoothed ([`GYRO_SLEW`]). Motion is read only through Apple's
+//! GameController (a DualSense or DualShock); gilrs reads none, so there the switch is
+//! unavailable.
+
+use super::{Message, Tangents};
+use crate::controls::{Axis, Control, PadButton, PadInput, PadMotion, Side, StickMode};
+use crate::model::matrix::{Slot, Target, What};
+use crate::model::mix::Channel;
+use serde::{Deserialize, Serialize};
+use soundcraft_mix::{ModConnection, ModLink};
+use std::sync::Arc;
+
+/// A pad input and the device parameter it drives over its whole range.
+pub struct Binding {
+    pub input: PadInput,
+    pub param: &'static str,
+}
+
+/// A device's gamepad layout.
+pub struct Layout {
+    pub plugin: &'static str,
+    pub bindings: &'static [Binding],
+    /// Whether it offers gyro → sends.
+    pub gyro: bool,
+    /// What a suspended mapping says.
+    pub held: &'static str,
+}
+
+const fn stick(side: Side, axis: Axis) -> PadInput {
+    PadInput::Stick { side, axis, mode: StickMode::Position }
+}
+
+/// tg-chop: the triggers close the filters, the sticks are the pads (spring-centred: let go,
+/// they rest), the bumpers play the samples while held.
+pub static CHOP: Layout = Layout {
+    plugin: "tg-chop",
+    bindings: &[
+        Binding { input: PadInput::Trigger { side: Side::Left }, param: "lowpass" },
+        Binding { input: PadInput::Trigger { side: Side::Right }, param: "highpass" },
+        Binding { input: stick(Side::Left, Axis::X), param: "shape" },
+        Binding { input: stick(Side::Left, Axis::Y), param: "pitch" },
+        Binding { input: stick(Side::Right, Axis::X), param: "repeat" },
+        Binding { input: stick(Side::Right, Axis::Y), param: "shift" },
+        Binding { input: PadInput::Button { button: PadButton::LeftShoulder }, param: "left" },
+        Binding { input: PadInput::Button { button: PadButton::RightShoulder }, param: "right" },
+    ],
+    gyro: true,
+    held: "held by tg-chop",
+};
+
+/// The layout a device declares, if any.
+pub fn layout(plugin: &str) -> Option<&'static Layout> {
+    [&CHOP].into_iter().find(|l| l.plugin == plugin)
+}
+
+/// The live rows' ids (out of the matrix's way): a binding's is this plus its index; the gyro's
+/// follow the bindings.
+pub const ROW_BASE: u64 = 1 << 62;
+/// The gyro's motions and the sends they move.
+pub const GYRO: [(PadMotion, u8); 2] = [(PadMotion::TiltX, 0), (PadMotion::TiltY, 1)];
+/// The gyro's smoothing (seconds).
+pub const GYRO_SLEW: f32 = 0.12;
+/// Why the gyro switch is unavailable.
+pub const NO_GYRO: &str = "gyro needs a dualsense or dualshock read through apple's game controller";
+
+/// A device's gamepad state, kept in the tangents file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PadDevice {
+    pub track: u64,
+    pub slot: u8,
+    pub plugin: String,
+    #[serde(default)]
+    pub armed: bool,
+    #[serde(default)]
+    pub gyro: bool,
+}
+
+#[derive(Default)]
+pub struct PadMapState {
+    /// The gyro's offsets (each send's travel less the tilt when it came on), for the device and
+    /// pad they were taken for.
+    gyro: Option<((u64, u8, String), [f32; 2])>,
+    /// The first pad as last seen (a new one remaps).
+    seen: Option<String>,
+    /// A pad on the screen dragged while the gamepad drives it: its slot, parameters and travel.
+    drag: Option<(usize, [&'static str; 2], (f32, f32))>,
+    /// A made-up pad shown connected (the look tool's pictures), ahead of the real ones.
+    pub(crate) shown: Option<crate::controls::pads::PadInfo>,
+}
+
+/// A DualSense as Apple's GameController reports one (the look tool's made-up pad).
+pub fn made_up_pad() -> crate::controls::pads::PadInfo {
+    crate::controls::pads::PadInfo {
+        name: "DualSense Wireless Controller".into(),
+        sticks: vec![(Side::Left, Axis::X), (Side::Left, Axis::Y), (Side::Right, Axis::X), (Side::Right, Axis::Y)],
+        triggers: vec![Side::Left, Side::Right],
+        buttons: PadButton::ALL.to_vec(),
+        extra: [PadMotion::TiltX, PadMotion::TiltY, PadMotion::Twist].map(|what| PadInput::Motion { what }).to_vec(),
+        backend: "gamecontroller",
+    }
+}
+
+/// The mapping in force.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Holder {
+    pub track: u64,
+    pub slot: u8,
+    pub layout: &'static str,
+    /// The pad held (its name).
+    pub pad: String,
+    /// Gyro → sends on (and available).
+    pub gyro: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum PadMapMsg {
+    /// The icon: arm or disarm the device in insert `slot` of a channel.
+    Toggle(Channel, usize),
+    /// Its gyro switch.
+    Gyro(Channel, usize),
+}
+
+impl Tangents {
+    pub(super) fn pad_map_msg(&mut self, m: PadMapMsg) {
+        match m {
+            PadMapMsg::Toggle(ch, slot) => self.toggle_pad_map(ch, slot),
+            PadMapMsg::Gyro(ch, slot) => self.toggle_gyro(ch, slot),
+        }
+    }
+
+    /// The device in insert `slot` of `ch`, as (track, slot, plugin), when it has a layout.
+    fn device_key(&self, ch: Channel, slot: usize) -> Option<(u64, u8, String)> {
+        let plugin = self.studio.insert(ch, slot)?.plugin;
+        layout(&plugin)?;
+        Some((self.studio.channel_track(ch)?.0, u8::try_from(slot).ok()?, plugin))
+    }
+
+    /// The kept state of the device in insert `slot` of `ch`.
+    pub(super) fn pad_device(&self, ch: Channel, slot: usize) -> Option<&PadDevice> {
+        let (track, slot, plugin) = self.device_key(ch, slot)?;
+        self.projects.meta.pad_devices.iter().find(|d| d.track == track && d.slot == slot && d.plugin == plugin)
+    }
+
+    fn edit_devices(&mut self, f: impl FnOnce(&mut Vec<PadDevice>)) {
+        let mut d = self.projects.meta.pad_devices.clone();
+        f(&mut d);
+        // Nothing worth keeping: gone.
+        d.retain(|x| x.armed || x.gyro);
+        self.projects.set_pad_devices(d);
+        self.apply_matrix();
+    }
+
+    fn toggle_pad_map(&mut self, ch: Channel, slot: usize) {
+        let Some((track, s, plugin)) = self.device_key(ch, slot) else { return };
+        let on = !self.pad_device(ch, slot).is_some_and(|d| d.armed);
+        self.edit_devices(|d| {
+            // One panel holds the pad.
+            d.iter_mut().for_each(|x| x.armed = false);
+            match d.iter_mut().find(|x| x.track == track && x.slot == s && x.plugin == plugin) {
+                Some(x) => x.armed = on,
+                None => d.push(PadDevice { track, slot: s, plugin, armed: on, gyro: false }),
+            }
+        });
+    }
+
+    fn toggle_gyro(&mut self, ch: Channel, slot: usize) {
+        let Some((track, s, plugin)) = self.device_key(ch, slot) else { return };
+        let on = !self.pad_device(ch, slot).is_some_and(|d| d.gyro);
+        if on {
+            // Its sends are made (at off) if need be: one undo step.
+            let missing: Vec<usize> = (0..2).filter(|n| !self.has_send(track, *n)).collect();
+            if !missing.is_empty() {
+                let r = self.studio.action("gyro sends", |st, k| {
+                    for n in &missing {
+                        st.set_send(k, ch, *n, crate::model::mix::send_db(0.0))?;
+                    }
+                    Ok(())
+                });
+                self.report(r);
+            }
+        }
+        self.pad_map.gyro = None;
+        self.edit_devices(|d| match d.iter_mut().find(|x| x.track == track && x.slot == s && x.plugin == plugin) {
+            Some(x) => x.gyro = on,
+            None => d.push(PadDevice { track, slot: s, plugin, armed: false, gyro: on }),
+        });
+    }
+
+    fn has_send(&self, track: u64, n: usize) -> bool {
+        let s = self.studio.engine.session();
+        let bus = crate::mixer::AUX.get(n).and_then(|name| s.bus_by_name(name)).map(|b| b.id);
+        let t = s.track(soundcraft_engine::model::TrackId(track));
+        t.and_then(|t| t.mixer.sends.get(n))
+            .and_then(Option::as_ref)
+            .is_some_and(|x| bus.is_some_and(|b| x.target == soundcraft_engine::model::Route::Bus(b)))
+    }
+
+    /// The first connected gamepad.
+    pub(super) fn first_pad(&self) -> Option<&crate::controls::pads::PadInfo> {
+        self.pad_map.shown.as_ref().or_else(|| self.ctl.status.pads.first())
+    }
+
+    /// Whether the first pad's motion can be read (else why not).
+    pub(super) fn gyro_available(&self) -> Result<(), &'static str> {
+        let p = self.first_pad().ok_or(NO_GYRO)?;
+        let motion = p.extra.iter().any(|i| matches!(i, PadInput::Motion { .. }));
+        (motion && p.backend == "gamecontroller").then_some(()).ok_or(NO_GYRO)
+    }
+
+    /// The armed device, if its effect is still there.
+    pub(super) fn armed_device(&self) -> Option<&PadDevice> {
+        let d = self.projects.meta.pad_devices.iter().find(|d| d.armed)?;
+        let s = self.studio.engine.session();
+        let t = s.track(soundcraft_engine::model::TrackId(d.track))?;
+        t.mixer.inserts.get(usize::from(d.slot)).and_then(Option::as_ref).filter(|i| i.plugin == d.plugin)?;
+        layout(&d.plugin)?;
+        Some(d)
+    }
+
+    /// The mapping in force: the armed device and the first pad.
+    pub(super) fn pad_holder(&self) -> Option<Holder> {
+        let d = self.armed_device()?;
+        let l = layout(&d.plugin)?;
+        let pad = self.first_pad()?.name.clone();
+        let gyro = l.gyro && d.gyro && self.gyro_available().is_ok();
+        Some(Holder { track: d.track, slot: d.slot, layout: l.plugin, pad, gyro })
+    }
+
+    /// Whether `ch`'s insert `slot` holds the pad now.
+    pub(super) fn holds_pad(&self, ch: Channel, slot: usize) -> bool {
+        let Some(h) = self.pad_holder() else { return false };
+        self.device_key(ch, slot).is_some_and(|(t, s, p)| t == h.track && s == h.slot && p == h.layout)
+    }
+
+    /// What suspends `control` (a mapping of the held pad), if anything.
+    pub(super) fn held_by(&self, control: &Control) -> Option<&'static str> {
+        let Control::Pad { pad, .. } = control else { return None };
+        let h = self.pad_holder()?;
+        let same = pad.as_deref().is_none_or(|p| crate::controls::pads::canonical(p) == crate::controls::pads::canonical(&h.pad));
+        same.then(|| layout(h.layout).map_or("held by a device", |l| l.held))
+    }
+
+    /// The live rows of the mapping: (row id, control, slew, offset, target, link range).
+    fn device_rows(&self) -> Vec<(u64, Control, f32, f32, Target)> {
+        let Some(h) = self.pad_holder() else { return Vec::new() };
+        let Some(l) = layout(h.layout) else { return Vec::new() };
+        let pad = Some(h.pad.clone());
+        let slot = Slot::Insert { slot: h.slot, plugin: h.layout.to_string() };
+        let mut out: Vec<(u64, Control, f32, f32, Target)> = l
+            .bindings
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let t = Target { track: h.track, what: What::Param { slot: slot.clone(), param: b.param.to_string() } };
+                (ROW_BASE + i as u64, Control::Pad { pad: pad.clone(), input: b.input }, 0.0, 0.0, t)
+            })
+            .collect();
+        if h.gyro {
+            let offsets = self.pad_map.gyro.as_ref().filter(|(k, _)| *k == (h.track, h.slot, h.pad.clone())).map_or([0.0; 2], |(_, o)| *o);
+            for (k, (what, n)) in GYRO.iter().enumerate() {
+                let t = Target { track: h.track, what: What::Send { n: *n } };
+                let c = Control::Pad { pad: pad.clone(), input: PadInput::Motion { what: *what } };
+                out.push((ROW_BASE + (l.bindings.len() + k) as u64, c, GYRO_SLEW, offsets[k], t));
+            }
+        }
+        out
+    }
+
+    /// The gyro's offsets, taken when it comes on for a device and pad (each send's travel
+    /// less the pad's tilt then): no jump.
+    fn take_gyro_offsets(&mut self) {
+        let Some(h) = self.pad_holder().filter(|h| h.gyro) else {
+            self.pad_map.gyro = None;
+            return;
+        };
+        let key = (h.track, h.slot, h.pad.clone());
+        if self.pad_map.gyro.as_ref().is_some_and(|(k, _)| *k == key) {
+            return;
+        }
+        let mut o = [0.0; 2];
+        for (k, (what, n)) in GYRO.iter().enumerate() {
+            let c = Control::Pad { pad: Some(h.pad.clone()), input: PadInput::Motion { what: *what } };
+            let tilt = self.ctl.controls.hub.latest(&c).unwrap_or(0.5);
+            let send = self.target_travel(&Target { track: h.track, what: What::Send { n: *n } }).unwrap_or(0.0);
+            o[k] = send - tilt;
+        }
+        self.pad_map.gyro = Some((key, o));
+    }
+
+    /// The mapping's feeds for the controls thread (their cells made), before the table.
+    pub(super) fn device_feeds(&mut self) -> Vec<crate::controls::Feed> {
+        self.take_gyro_offsets();
+        let rows = self.device_rows();
+        rows.into_iter()
+            .map(|(id, control, slew, offset, _)| {
+                let start = (self.ctl.controls.hub.latest(&control).unwrap_or_else(|| control.rest()) + offset).clamp(0.0, 1.0);
+                let cell = Arc::clone(self.ctl.cells.entry(id).or_insert_with(|| soundcraft_mix::live_cell(start)));
+                crate::controls::Feed { row: id, control, slew, rate: false, cell, offset }
+            })
+            .collect()
+    }
+
+    /// The live rows' ids now.
+    pub(super) fn device_row_ids(&self) -> Vec<u64> {
+        self.device_rows().into_iter().map(|r| r.0).collect()
+    }
+
+    /// The mapping's connections for the table (each its target alone).
+    pub(super) fn device_conns(&self) -> Vec<ModConnection> {
+        self.device_rows()
+            .into_iter()
+            .filter_map(|(id, _, _, _, t)| {
+                let target = self.resolve_target(&t).ok()?;
+                let live = Some(Arc::clone(self.ctl.cells.get(&id)?));
+                Some(ModConnection {
+                    signal: Arc::from(Vec::new()),
+                    ratio: 1.0,
+                    depth: 1.0,
+                    gain: 1.0,
+                    targets: vec![ModLink::full(target)],
+                    live,
+                    driven: None,
+                })
+            })
+            .collect()
+    }
+
+    /// The binding of parameter `id` of `ch`'s insert `slot` while it holds the pad: its row and
+    /// control.
+    fn bound(&self, ch: Channel, slot: usize, id: &str) -> Option<(u64, Control)> {
+        if !self.holds_pad(ch, slot) {
+            return None;
+        }
+        let h = self.pad_holder()?;
+        let l = layout(h.layout)?;
+        let i = l.bindings.iter().position(|b| b.param == id)?;
+        Some((ROW_BASE + i as u64, Control::Pad { pad: Some(h.pad), input: l.bindings[i].input }))
+    }
+
+    /// Where a held parameter is (its travel, 0 … 1), when the pad drives it.
+    pub(super) fn device_travel(&self, ch: Channel, slot: usize, id: &str) -> Option<f32> {
+        let (row, _) = self.bound(ch, slot, id)?;
+        self.live_value(row)
+    }
+
+    /// Moves a held parameter by hand (a pad or fader on the screen): the pad's control takes the
+    /// value until the pad really moves. False when the pad does not drive it.
+    pub(super) fn device_set(&mut self, ch: Channel, slot: usize, id: &str, travel: f32) -> bool {
+        let Some((_, control)) = self.bound(ch, slot, id) else { return false };
+        self.ctl.controls.hub.set(control, travel.clamp(0.0, 1.0));
+        self.ctl.controls.step(0.0, None);
+        true
+    }
+
+    /// A pad on the screen of the device holding the pad: it moves the sticks' values (no undo
+    /// step), sticky; a double-click rests them. False when the pad does not drive `ids`.
+    pub(super) fn device_pad(&mut self, ch: Channel, slot: usize, ids: [&'static str; 2], reset: (f32, f32), input: crate::ui::xy::XyInput) -> bool {
+        use crate::ui::xy::XyInput;
+        if ids.iter().any(|id| self.bound(ch, slot, id).is_none()) {
+            return false;
+        }
+        let put = |app: &mut Tangents, (x, y): (f32, f32)| {
+            app.device_set(ch, slot, ids[0], x);
+            app.device_set(ch, slot, ids[1], y);
+        };
+        match input {
+            XyInput::Context(_) => {}
+            XyInput::Begin(at) => {
+                let from = self.device_at(ch, slot, ids).unwrap_or(reset);
+                let at = at.unwrap_or(from);
+                self.pad_map.drag = Some((slot, ids, at));
+                put(self, at);
+            }
+            XyInput::Drag { dx, dy, fine } => {
+                let Some((_, _, at)) = &mut self.pad_map.drag else { return true };
+                *at = crate::ui::xy::dragged(*at, dx, dy, fine);
+                let at = *at;
+                put(self, at);
+            }
+            XyInput::End => self.pad_map.drag = None,
+            XyInput::Reset => {
+                self.pad_map.drag = None;
+                put(self, reset);
+            }
+        }
+        true
+    }
+
+    /// Where the pad drives a pad on the screen (as travel), while it holds it.
+    pub(super) fn device_at(&self, ch: Channel, slot: usize, ids: [&'static str; 2]) -> Option<(f32, f32)> {
+        if let Some((s, i, at)) = self.pad_map.drag
+            && s == slot
+            && i == ids
+        {
+            return Some(at);
+        }
+        Some((self.device_travel(ch, slot, ids[0])?, self.device_travel(ch, slot, ids[1])?))
+    }
+
+    /// A fader on the screen of a parameter the pad drives (a trigger's): it moves the
+    /// trigger's value. False when the pad does not drive it.
+    pub(super) fn device_knob(&mut self, ch: Channel, slot: usize, id: &str, input: crate::ui::knob::KnobInput) -> bool {
+        use crate::ui::knob::KnobInput;
+        let Some(now) = self.device_travel(ch, slot, id) else { return false };
+        match input {
+            KnobInput::Drag { dy, fine } => {
+                self.device_set(ch, slot, id, crate::ui::fader::dragged(now, dy, fine));
+            }
+            KnobInput::Reset => {
+                self.device_set(ch, slot, id, 0.0);
+            }
+            KnobInput::Step { dir, .. } => {
+                self.device_set(ch, slot, id, now + f32::from(dir) * 0.05);
+            }
+            // Its lane and its menu as ever.
+            KnobInput::Lane | KnobInput::Context(_) => return false,
+            KnobInput::Begin | KnobInput::End => {}
+        }
+        true
+    }
+
+    /// At each tick, while a device is armed: the pads are read again, and a pad appearing or
+    /// going remaps.
+    pub(super) fn pad_map_tick(&mut self) {
+        if self.projects.meta.pad_devices.iter().all(|d| !d.armed) {
+            self.pad_map.seen = None;
+            return;
+        }
+        self.ctl.status.pads = self.ctl.controls.status().pads;
+        let first = self.first_pad().map(|p| p.name.clone());
+        if first != self.pad_map.seen {
+            self.pad_map.seen = first;
+            self.apply_matrix();
+        }
+    }
+
+    /// The panel's header icon: lit while it holds the pad; dim while armed with no pad, or off.
+    pub(super) fn pad_icon(&self, ch: Channel, slot: usize) -> Option<iced::Element<'_, Message>> {
+        use crate::ui::icons::{Icon, icon};
+        use crate::ui::theme;
+        use iced::widget::{button, container, text, tooltip};
+        let plugin = self.studio.insert(ch, slot)?.plugin;
+        layout(&plugin)?;
+        let armed = self.pad_device(ch, slot).is_some_and(|d| d.armed);
+        let held = self.holds_pad(ch, slot);
+        let color = if held {
+            theme::TEXT
+        } else if armed {
+            theme::TEXT_DIM
+        } else {
+            theme::TEXT_FAINT
+        };
+        let b = button(icon(Icon::Gamepad, 16.0, color))
+            .padding(3)
+            .style(theme::icon_button(held))
+            .on_press(Message::PadMap(PadMapMsg::Toggle(ch, slot)));
+        let words = match (held, armed, self.first_pad()) {
+            (true, _, Some(p)) => format!("{} drives this panel · every other mapping of it waits", p.name.to_lowercase()),
+            (false, true, None) => "armed: no gamepad connected; the first one connected drives this panel".into(),
+            (false, _, None) => "no gamepad connected: arm it, and the first one connected drives this panel".into(),
+            _ => "map the first gamepad to this panel's controls".into(),
+        };
+        let tip = container(text(words).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+        Some(tooltip(b, tip, tooltip::Position::Bottom).gap(4).into())
+    }
+}
+
+#[cfg(test)]
+mod tests;

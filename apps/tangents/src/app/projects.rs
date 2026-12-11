@@ -179,6 +179,14 @@ impl Projects {
         }
     }
 
+    /// The device panels' gamepad state changed (saved in the tangents file; not an undo step).
+    pub fn set_pad_devices(&mut self, d: Vec<super::pad_map::PadDevice>) {
+        if self.meta.pad_devices != d {
+            self.meta.pad_devices = d;
+            self.meta_dirty = true;
+        }
+    }
+
     /// tg-chop's samples' names changed (saved in the tangents file; not an undo step).
     pub fn set_chop(&mut self, chop: std::collections::BTreeMap<String, crate::chop_samples::ChopRef>) {
         if self.meta.chop != chop {

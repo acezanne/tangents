@@ -555,6 +555,10 @@ impl Tangents {
         {
             return *at;
         }
+        // A gamepad drives it: the puck follows the sticks.
+        if let Some(at) = self.device_at(ch, slot, ids) {
+            return at;
+        }
         let head = self.player.position();
         // Moved by rows while playing, the puck follows them.
         let moved = |id: &str| {
@@ -604,6 +608,10 @@ impl Tangents {
     }
 
     fn pad_input_on(&mut self, ch: Channel, slot: usize, ids: [&'static str; 2], reset: (f32, f32), input: XyInput) {
+        // A gamepad drives it: the mouse moves the sticks' values (see `pad_map`).
+        if self.device_pad(ch, slot, ids, reset, input) {
+            return;
+        }
         let set = |app: &mut Tangents, key: &str, (x, y): (f32, f32)| {
             let mut r = Ok(());
             let playing = app.player.is_playing();
@@ -685,6 +693,11 @@ impl Tangents {
 
     /// A drum or effect parameter fader. A click on a pad level's label picks the pad.
     fn param_input(&mut self, target: Target, id: &'static str, input: KnobInput) {
+        if let Target::Fx(ch, slot) = target
+            && self.device_knob(ch, slot, id, input)
+        {
+            return;
+        }
         let info = match target {
             Target::Drums => self.studio.instrument(self.studio.drums),
             Target::Fx(ch, slot) => self.studio.insert(ch, slot).map(|i| i.plugin),

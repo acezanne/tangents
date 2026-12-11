@@ -148,11 +148,11 @@ pub fn apply(hub: &Hub, e: PadEvent, dz: f32, pads: &mut Vec<PadInfo>) {
     match e {
         PadEvent::Stick { pad, side, axis, value } => {
             let v = 0.5 + 0.5 * dead_zone(value, dz);
-            hub.set(c(pad, PadInput::Stick { side, axis, mode: StickMode::Position }), v);
+            hub.set_from_device(c(pad, PadInput::Stick { side, axis, mode: StickMode::Position }), v);
         }
-        PadEvent::Trigger { pad, side, value } => hub.set(c(pad, PadInput::Trigger { side }), value.clamp(0.0, 1.0)),
-        PadEvent::Button { pad, button, pressed } => hub.set(c(pad, PadInput::Button { button }), if pressed { 1.0 } else { 0.0 }),
-        PadEvent::Input { pad, input, value } => hub.set(c(pad, input), value.clamp(0.0, 1.0)),
+        PadEvent::Trigger { pad, side, value } => hub.set_from_device(c(pad, PadInput::Trigger { side }), value.clamp(0.0, 1.0)),
+        PadEvent::Button { pad, button, pressed } => hub.set_from_device(c(pad, PadInput::Button { button }), if pressed { 1.0 } else { 0.0 }),
+        PadEvent::Input { pad, input, value } => hub.set_from_device(c(pad, input), value.clamp(0.0, 1.0)),
         PadEvent::Connected(info) => {
             pads.retain(|p| p.name != info.name);
             pads.push(info);

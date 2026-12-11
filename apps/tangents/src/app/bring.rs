@@ -334,6 +334,55 @@ impl Tangents {
             Some((format!("{what} brought from {}  ·  ⌘z takes {} back", offer.name, if n == 1 { "it" } else { "them" }), std::time::Instant::now()));
     }
 
+    /// The brought tracks' tg-chops playing the other project's own samples: each file copied
+    /// into this project's sample folder (once, under a new number here) and the chop pointed at
+    /// it. The copies stay if the bringing is undone (harmless: unused files).
+    fn bring_chop_samples(&mut self, key: &str, offer: &Offer, pairs: &[(u64, TrackId)]) -> Res<()> {
+        use crate::chop_samples::{self, FIRST_USER};
+        let chop = soundcraft_dsp::plugins::chop::CHOP_INFO.id;
+        let (Some(from), Some(store)) = (offer.session_path.parent(), self.projects.store.as_ref()) else { return Ok(()) };
+        let here = store.dir(&self.projects.meta.id);
+        let mut refs = self.projects.meta.chop.clone();
+        let mut renumbered: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        let mut sets: Vec<(TrackId, usize, &'static str, u32)> = Vec::new();
+        for (_, new) in pairs {
+            let Some(t) = self.studio.engine.session().track(*new) else { continue };
+            for (slot, ins) in t.mixer.inserts.iter().enumerate() {
+                let Some(ins) = ins.as_ref().filter(|i| i.plugin == chop) else { continue };
+                for side in super::chop::SLOT_IDS {
+                    let Some(n) = ins.params.get(side[2]).map(|v| v.round().max(0.0) as u32).filter(|n| *n >= FIRST_USER) else { continue };
+                    let Some(r) = offer.meta.chop.get(&n.to_string()) else { continue };
+                    let m = match renumbered.get(&n) {
+                        Some(m) => *m,
+                        None => {
+                            let file = match chop_samples::import(&here, &from.join(chop_samples::DIR).join(&r.file)) {
+                                Ok(f) => f,
+                                // Not found there: the chop keeps its number (silent, as there).
+                                Err(e) => {
+                                    crate::applog::line(&format!("bring: tg-chop sample {e}"));
+                                    continue;
+                                }
+                            };
+                            let m = chop_samples::next_number(&refs);
+                            refs.insert(m.to_string(), chop_samples::ChopRef { file, name: r.name.clone() });
+                            renumbered.insert(n, m);
+                            m
+                        }
+                    };
+                    sets.push((*new, slot, side[2], m));
+                }
+            }
+        }
+        for (t, slot, id, m) in sets {
+            self.studio.set_track_fx_param(key, t, slot, id, m as f32)?;
+        }
+        if !renumbered.is_empty() {
+            self.projects.set_chop(refs);
+            self.load_chop(true);
+        }
+        Ok(())
+    }
+
     /// Within gesture `key`: the engine's import, then tangents' part (see the module notes).
     /// Each brought track: the other project's id and its new one.
     fn bring_apply(&mut self, key: &str, offer: &Offer, chosen: &[(Offered, bool)]) -> Res<Vec<(u64, TrackId)>> {
@@ -368,6 +417,7 @@ impl Tangents {
         // tg-duck's sources: the brought ones to their new tracks, mine to the replacements.
         let swaps: Vec<(TrackId, TrackId)> = replaced.iter().map(|(old, new, _)| (*old, *new)).collect();
         self.studio.fix_duck_sources(key, &pairs, &swaps)?;
+        self.bring_chop_samples(key, offer, &pairs)?;
         self.sync_rolls();
         // The shapes: mine where their instrument still is, then the brought ones.
         let after: Vec<TrackId> = self.studio.instruments().iter().map(|i| i.track).collect();

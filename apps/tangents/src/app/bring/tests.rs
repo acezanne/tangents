@@ -326,3 +326,42 @@ fn the_add_menu_offers_versions_only_when_there_are_some() {
     let _ = a.update(Message::Bring(BringMsg::Cancel));
     assert!(a.bring.dialog.is_none());
 }
+
+#[test]
+fn a_brought_chop_brings_its_own_samples_under_new_numbers() {
+    use crate::chop_samples::{ChopRef, DIR, FIRST_USER};
+    let (store, _dir) = temp_store();
+    let mut a = app_in(&store);
+    // A project whose synth's tg-chop plays a sample of its own (number 1000).
+    let lead = a.studio.instruments()[0].track;
+    let ch = crate::model::mix::Channel::Inst(0);
+    let slot = a.studio.action("fx", |s, k| s.add_effect(k, ch, soundcraft_dsp::plugins::chop::CHOP_INFO.id)).unwrap();
+    let from = a.projects.meta.id.clone();
+    let folder = store.dir(&from).join(DIR);
+    std::fs::create_dir_all(&folder).unwrap();
+    let tone: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+    crate::recording::write_wav(&folder.join("yell.wav"), &[tone], 48_000).unwrap();
+    a.projects.set_chop([(FIRST_USER.to_string(), ChopRef { file: "yell.wav".into(), name: "yell".into() })].into());
+    a.studio.action("sample", |s, k| s.set_fx_param(k, ch, slot, "left_sample", FIRST_USER as f32)).unwrap();
+    let name = a.studio.engine.session().track(lead).unwrap().name.clone();
+    save(&mut a);
+    // Another project with a sample of its own at 1000 already.
+    let _ = a.update(Message::NewProject);
+    let here = store.dir(&a.projects.meta.id).join(DIR);
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::write(here.join("yell.wav"), b"mine").unwrap();
+    a.projects.set_chop([(FIRST_USER.to_string(), ChopRef { file: "yell.wav".into(), name: "mine".into() })].into());
+    let _ = offer_from(&mut a, &from);
+    pick(&mut a, &[(&name, false)]);
+    let _ = a.bring_msg(BringMsg::Bring);
+    assert!(a.bring.dialog.is_none(), "{:?}", a.status);
+    let new = a.studio.instruments().last().unwrap().track;
+    let ins = a.studio.engine.session().track(new).unwrap().mixer.inserts.iter().flatten().find(|i| i.plugin == "tg-chop").cloned().unwrap();
+    let n = ins.params.get("left_sample").copied().unwrap();
+    assert_eq!(n, (FIRST_USER + 1) as f32, "a new number: 1000 is mine");
+    let r = &a.projects.meta.chop[&(FIRST_USER + 1).to_string()];
+    assert_eq!((r.file.as_str(), r.name.as_str()), ("yell 2.wav", "yell"));
+    assert_eq!(std::fs::read(here.join("yell 2.wav")).unwrap(), std::fs::read(folder.join("yell.wav")).unwrap(), "the file copied");
+    assert_eq!(std::fs::read(here.join("yell.wav")).unwrap(), b"mine", "mine untouched");
+    assert_eq!(a.projects.meta.chop[&FIRST_USER.to_string()].name, "mine");
+}

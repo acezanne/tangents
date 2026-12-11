@@ -375,6 +375,8 @@ impl Tangents {
             Source::Control { control } => match control {
                 crate::controls::Control::Panel { id, .. } => self.projects.meta.matrix.perf_control(*id).is_none().then_some("control gone"),
                 crate::controls::Control::Motion { .. } => Some("not available on this computer"),
+                // A device panel holds its pad: every other mapping of it waits.
+                c @ crate::controls::Control::Pad { .. } if self.held_by(c).is_some() => self.held_by(c),
                 // Not connected: it rests where it was (or where it starts) until it is.
                 _ => None,
             },
@@ -549,6 +551,10 @@ impl Tangents {
                 Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets, live: None, driven: None })
             })
             .collect();
+        // A device panel's gamepad layout: each binding has its parameter alone.
+        for (i, c) in self.device_conns().into_iter().enumerate() {
+            conns.insert(i, c);
+        }
         // Then what a device panel holds (it has the target alone, unless the hand is on it).
         for (t, cell) in self.matrix.held.iter().filter(|(t, _)| !held(t)) {
             if let Ok(target) = self.resolve_target(t) {

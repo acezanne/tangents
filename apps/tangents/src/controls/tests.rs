@@ -6,7 +6,7 @@ fn cc(n: u8) -> Control {
 }
 
 fn feed(row: u64, control: Control, slew: f32, rate: bool) -> Feed {
-    Feed { row, control, slew, rate, cell: live_cell(0.5) }
+    Feed { row, control, slew, rate, cell: live_cell(0.5), offset: 0.0 }
 }
 
 #[test]

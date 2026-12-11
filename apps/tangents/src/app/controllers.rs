@@ -77,7 +77,8 @@ impl Tangents {
     pub(super) fn serve_controls(&mut self) {
         let rows: Vec<(u64, Control, bool, crate::model::matrix::Standard)> =
             self.projects.meta.matrix.rows.iter().filter_map(|r| r.source.control().map(|c| (r.id, c.clone(), r.enabled, r.standard()))).collect();
-        self.ctl.cells.retain(|id, _| rows.iter().any(|r| r.0 == *id));
+        let devices = self.device_row_ids();
+        self.ctl.cells.retain(|id, _| rows.iter().any(|r| r.0 == *id) || devices.contains(id));
         self.ctl.history.retain(|id, _| rows.iter().any(|r| r.0 == *id));
         // The panel's values (kept in the project) are where its controls are.
         for c in &self.projects.meta.matrix.perf {
@@ -90,9 +91,11 @@ impl Tangents {
             let start = if st.tangent { 0.5 } else { self.ctl.controls.hub.latest(&control).unwrap_or_else(|| control.rest()) };
             let cell = Arc::clone(self.ctl.cells.entry(id).or_insert_with(|| soundcraft_mix::live_cell(start)));
             if enabled {
-                feeds.push(Feed { row: id, control, slew: st.slew, rate: st.tangent, cell });
+                feeds.push(Feed { row: id, control, slew: st.slew, rate: st.tangent, cell, offset: 0.0 });
             }
         }
+        // A device panel's gamepad layout (see `pad_map`).
+        feeds.extend(self.device_feeds());
         self.ctl.controls.set_feeds(feeds);
         self.ctl.controls.step(0.0, None);
     }

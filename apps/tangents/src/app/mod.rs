@@ -50,6 +50,7 @@ pub mod mixer;
 pub mod movement;
 mod new_mix;
 mod os_color;
+pub(crate) mod pad_map;
 mod panel;
 pub mod parts;
 pub mod pattern;
@@ -209,6 +210,8 @@ pub enum Message {
     Space(space::SpaceMsg),
     /// tg-chop's samples and its slots' buttons (see `chop`).
     Chop(chop::ChopMsg),
+    /// A device panel's gamepad icon and gyro switch (see `pad_map`).
+    PadMap(pad_map::PadMapMsg),
     ToggleSynthPane,
     ToggleDrums,
     Knob(KnobEvent),
@@ -442,6 +445,8 @@ pub struct Tangents {
     pub(crate) spaces: space::SpacesState,
     /// tg-chop's samples (see `chop`).
     pub(crate) chop: chop::ChopState,
+    /// The device panels' gamepad mapping (see `pad_map`).
+    pub(crate) pad_map: pad_map::PadMapState,
     /// A dropped MIDI file's dialog (see `midi_drop`).
     pub(crate) midi_drop: midi_drop::MidiDropState,
     /// Bringing tracks over from another project (see `bring`).
@@ -581,6 +586,7 @@ pub(crate) fn stage_scene(app: &mut Tangents, scene: crate::shot::Scene) {
 
 /// The look-only instance's `msg=` steps: a few actions by name (false: no such name).
 pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
+    use crate::controls::{Axis, Control, PadInput, Side, StickMode};
     use crate::model::mix::Channel;
     use crate::state::Popup;
     if name.starts_with("part") {
@@ -787,6 +793,37 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 }
                 let _ = app.update(Message::Chop(chop::ChopMsg::Hold(ch, slot, 0, true)));
             }
+            return true;
+        }
+        // tg-chop's gamepad icon: armed with no pad (dim); held by a made-up DualSense, its
+        // sticks and left trigger moved, the gyro on.
+        "chop-pad-armed" | "chop-pad" => {
+            let ch = Channel::Inst(0);
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
+            if !app.studio.effects(ch).iter().any(|f| f.plugin == "tg-chop") {
+                let _ = app.update(Message::Mix(mixer::MixMsg::AddFx("tg-chop".into())));
+            }
+            let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == "tg-chop").map(|f| f.slot) else { return false };
+            if name == "chop-pad" {
+                let pad = pad_map::made_up_pad();
+                let hub = &app.ctl.controls.hub;
+                for (input, v) in [
+                    (PadInput::Stick { side: Side::Left, axis: Axis::X, mode: StickMode::Position }, 0.25),
+                    (PadInput::Stick { side: Side::Left, axis: Axis::Y, mode: StickMode::Position }, 0.7),
+                    (PadInput::Stick { side: Side::Right, axis: Axis::X, mode: StickMode::Position }, 0.8),
+                    (PadInput::Trigger { side: Side::Left }, 0.45),
+                ] {
+                    hub.set(Control::Pad { pad: Some(pad.name.clone()), input }, v);
+                }
+                app.pad_map.shown = Some(pad);
+            }
+            if !app.pad_device(ch, slot).is_some_and(|d| d.armed) {
+                let _ = app.update(Message::PadMap(pad_map::PadMapMsg::Toggle(ch, slot)));
+            }
+            if name == "chop-pad" && !app.pad_device(ch, slot).is_some_and(|d| d.gyro) {
+                let _ = app.update(Message::PadMap(pad_map::PadMapMsg::Gyro(ch, slot)));
+            }
+            app.ctl.controls.step(0.0, None);
             return true;
         }
         "duck" | "duck-pick" => {
@@ -1004,6 +1041,7 @@ impl Tangents {
             kits: kits_state,
             spaces: space::SpacesState::new(projects_data.as_deref()),
             chop: chop::ChopState::default(),
+            pad_map: pad_map::PadMapState::default(),
             midi_drop: midi_drop::MidiDropState::default(),
             bring: bring::BringState::default(),
             phone: phone::PhoneState::default(),
@@ -1195,6 +1233,7 @@ impl Tangents {
             Message::Kits(m) => return self.kits_msg(m),
             Message::Space(m) => return self.space_msg(m),
             Message::Chop(m) => return self.chop_msg(m),
+            Message::PadMap(m) => self.pad_map_msg(m),
             Message::Variance(m) => self.variance_msg(m),
             Message::Rec(m) => {
                 self.record(m);
@@ -1531,6 +1570,7 @@ impl Tangents {
         self.kits_tick(now);
         self.spaces_tick();
         self.chop_tick();
+        self.pad_map_tick();
         self.sync();
         self.follow_parts();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);

@@ -109,6 +109,32 @@ pub fn repeat_step(x: f32) -> Option<(f64, bool, &'static str)> {
     steps.get(i).map(|(q, name)| (*q, x > 0.0, *name))
 }
 
+/// The stepped axes' hysteresis (of an axis's −1 … 1): a step changes only once the axis is
+/// this far past its edge, so a stick resting on an edge does not flicker between two.
+pub const HYSTERESIS: f32 = 0.03;
+
+/// The step of a stepped axis at `x` (−1 … 1): 0 in the dead centre, −k (1 … `left`) left of
+/// it, k (1 … `right`) right of it, keeping `held` while `x` is within [`HYSTERESIS`] of it.
+pub fn stepped(x: f32, left: usize, right: usize, held: i32) -> i32 {
+    let raw = |x: f32| -> i32 {
+        if !x.is_finite() || x.abs() <= DEAD {
+            return 0;
+        }
+        let n = if x < 0.0 { left } else { right };
+        let k = ((travel(x) * n as f32).ceil() as i32).clamp(1, n.max(1) as i32);
+        if x < 0.0 { -k } else { k }
+    };
+    let (lo, hi) = (raw(x - HYSTERESIS), raw(x + HYSTERESIS));
+    if (lo..=hi).contains(&held) { held } else { raw(x) }
+}
+
+/// The repeat of step `k` (see [`stepped`]: straight left, triplets right).
+fn step_of(k: i32) -> Option<(f64, bool, &'static str)> {
+    let list: &[(f64, &str)] = if k < 0 { &STRAIGHT } else { &TRIPLETS };
+    let i = usize::try_from(k.unsigned_abs()).ok()?.checked_sub(1)?;
+    list.get(i).map(|(q, name)| (*q, k > 0, *name))
+}
+
 /// The slice's move for pad 2's Y in quarter notes: negative back (up), positive forward
 /// (down).
 pub fn shift_quarters(y: f32) -> i32 {
@@ -193,6 +219,9 @@ pub struct Chop {
     written: u64,
     fade: f32,
     rep: Option<Rep>,
+    /// The stepped axes' steps (see [`stepped`]): the repeat's, the slice move's (up positive).
+    rep_k: i32,
+    shift_k: i32,
     /// The repeat before a length change and its grains, fading out (samples left).
     old: Option<(Rep, [Grain; 2], u32)>,
     grains: [Grain; 2],
@@ -226,6 +255,8 @@ impl Chop {
             written: 0,
             fade: 0.0,
             rep: None,
+            rep_k: 0,
+            shift_k: 0,
             old: None,
             grains: [Grain::default(); 2],
             grain_len: 1440,
@@ -306,7 +337,7 @@ impl Chop {
 
     /// One sample of the effect for channels `x` (recorded already), into `x`.
     fn chop(&mut self, x: &mut [f32; 2], n: usize) {
-        let step = repeat_step(self.p.v(4));
+        let step = step_of(self.rep_k);
         let semis = semitones(self.p.v(2));
         let want = step.is_some() || semis != 0;
         let fade_step = 1.0 / ms_to_samples(FADE_MS, self.sr).max(1.0);
@@ -376,7 +407,7 @@ impl Chop {
     fn repeat_out(&self, r: Rep, g: &mut [Grain; 2], ratio: f64, semis: i32, now: u64) -> ([f32; 2], i32) {
         let x_shape = self.p.v(3);
         let st = f64::from(stretch(x_shape));
-        let (s, shift) = self.slice_start(&r, shift_quarters(self.p.v(5)));
+        let (s, shift) = self.slice_start(&r, -self.shift_k);
         let t = r.t % r.period;
         let edge = ms_to_samples(EDGE_MS, self.sr).max(1.0);
         // Each loop point is eased (the first pass begins mid-slice, live: not there).
@@ -410,6 +441,12 @@ impl Chop {
     }
 
     /// The samples' gates: a press starts the slot's sample from its start, a release fades it.
+    /// The stepped axes, with their hysteresis (at block rate).
+    fn steps(&mut self) {
+        self.rep_k = stepped(self.p.v(4), STRAIGHT.len(), TRIPLETS.len(), self.rep_k);
+        self.shift_k = stepped(self.p.v(5), MAX_SHIFT as usize, MAX_SHIFT as usize, self.shift_k);
+    }
+
     fn gate(&mut self) {
         for k in 0..2 {
             let on = self.p.on(6 + k);
@@ -491,6 +528,8 @@ impl Plugin for Chop {
         self.written = 0;
         self.fade = 0.0;
         self.rep = None;
+        self.rep_k = 0;
+        self.shift_k = 0;
         self.old = None;
         self.grains = [Grain::default(); 2];
         self.lp_s = self.p.v(0);
@@ -530,6 +569,7 @@ impl Plugin for Chop {
             return;
         }
         let frames = frames_in(io, frames, ch);
+        self.steps();
         self.gate();
         let cap = self.cap();
         let (lp_t, hp_t) = (self.p.v(0), self.p.v(1));

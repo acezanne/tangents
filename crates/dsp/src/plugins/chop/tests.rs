@@ -250,3 +250,23 @@ fn a_length_change_while_repeating_crossfades_without_a_click() {
     let k = ms_to_samples(FADE_MS, SR) as usize;
     assert!(rms(&out[at + k..at + k + 2400]) > 0.2, "the new repeat plays");
 }
+
+#[test]
+fn stepped_axes_hold_their_step_near_an_edge() {
+    // The first straight step's edge (1/4 to 1/8) on the left.
+    let edge = -(DEAD + (1.0 - DEAD) / STRAIGHT.len() as f32);
+    let k = |x: f32, held: i32| stepped(x, STRAIGHT.len(), TRIPLETS.len(), held);
+    assert_eq!(k(edge + 0.01, 0), -1, "1/4 from rest");
+    assert_eq!(k(edge - 0.01, -1), -1, "just over the edge: held");
+    assert_eq!(k(edge - 0.05, -1), -2, "well over: 1/8");
+    assert_eq!(k(edge + 0.01, -2), -2, "back just over: held");
+    assert_eq!(k(edge + 0.05, -2), -1);
+    // Agrees with the plain steps away from the edges.
+    for x in [-0.9f32, -0.5, 0.0, 0.3, 0.8] {
+        assert_eq!(step_of(k(x, 0)).map(|s| s.2), repeat_step(x).map(|s| s.2), "{x}");
+    }
+    assert_eq!(-stepped(0.5, 16, 16, 0), shift_quarters(0.5));
+    // The dead centre has its hysteresis too.
+    assert_eq!(k(-DEAD - 0.01, 0), 0, "a stick resting near the centre stays off");
+    assert_eq!(k(-DEAD + 0.01, -1), -1);
+}

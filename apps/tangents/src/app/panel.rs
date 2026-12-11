@@ -1005,7 +1005,12 @@ impl Tangents {
                 .style(theme::icon_button(false))
                 .on_press(mix(MixMsg::RemoveFx(fx.slot)));
             // The chevron on the left edge, the bin on the right (their padding hangs out).
-            let head = hang(row![chevron, title, space().width(Length::Fill), remove].spacing(4).align_y(Alignment::Center), 5.5, 6.0);
+            // A device with a gamepad layout: its gamepad icon (see `pad_map`).
+            let mut head = row![chevron, title, space().width(Length::Fill)].spacing(4).align_y(Alignment::Center);
+            if let Some(pad) = self.pad_icon(ch, fx.slot) {
+                head = head.push(pad);
+            }
+            let head = hang(head.push(remove), 5.5, 6.0);
             let mut entry = Column::new().push(head).spacing(6);
             if expanded {
                 let slot = fx.slot;
@@ -1258,7 +1263,7 @@ impl Tangents {
         // The filters as the triggers play them: up closes (at rest open).
         let filter = |id: &'static str, short: &str| {
             let stored = self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
-            let v = self.moved_or(&mix(MixMsg::Param(target, id, KnobInput::Begin)), 0, stored);
+            let v = self.device_travel(ch, slot, id).unwrap_or_else(|| self.moved_or(&mix(MixMsg::Param(target, id, KnobInput::Begin)), 0, stored));
             let hz = if id == "lowpass" { soundcraft_dsp::plugins::chop::lowpass_hz(v) } else { soundcraft_dsp::plugins::chop::highpass_hz(v) };
             let words = if v <= 0.0 { "open".to_string() } else { chop_hz(hz) };
             let mut f = Fader::new(v, words);
@@ -1288,7 +1293,26 @@ impl Tangents {
                 .align_y(Alignment::Start);
         let sounding = reading.map_or([false; 2], |r| r.sounding);
         let slots = column![self.chop_slot(ch, slot, 0, sounding[0]), self.chop_slot(ch, slot, 1, sounding[1])].spacing(4);
-        column![top, slots].spacing(8).into()
+        column![top, slots, self.gyro_switch(ch, slot)].spacing(8).into()
+    }
+
+    /// A device's "gyro → sends" switch (see `pad_map`): available with a pad whose motion is
+    /// read; on, its sends follow the pad's tilt while the pad is held.
+    fn gyro_switch(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use super::pad_map::PadMapMsg;
+        let on = self.pad_device(ch, slot).is_some_and(|d| d.gyro);
+        let available = self.gyro_available();
+        let press = available.is_ok().then_some(Message::PadMap(PadMapMsg::Gyro(ch, slot)));
+        // Switched on earlier, it can always be switched off.
+        let press = if on { Some(Message::PadMap(PadMapMsg::Gyro(ch, slot))) } else { press };
+        let mut line = row![controls::toggle("gyro → sends", on, press)].spacing(8).align_y(Alignment::Center);
+        let note = match available {
+            Err(why) => why.to_string(),
+            Ok(()) if on && !self.holds_pad(ch, slot) => "while the gamepad icon is on".into(),
+            Ok(()) => "roll: send 1 · pitch: send 2".into(),
+        };
+        line = line.push(text(note).size(theme::CAPTION).color(theme::TEXT_FAINT));
+        line.into()
     }
 
     /// One of tg-chop's sample slots: its button (held: it plays), its sample's name (a file

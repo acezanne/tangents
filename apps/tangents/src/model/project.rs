@@ -266,6 +266,10 @@ pub struct ProjectFile {
     /// name; see `chop_samples`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub chop: std::collections::BTreeMap<String, crate::chop_samples::ChopRef>,
+    /// Device panels' gamepad state: armed (at most one) and the gyro switch (see
+    /// `app::pad_map`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pad_devices: Vec<crate::app::pad_map::PadDevice>,
     /// The size of the project's editing history on disk (bytes), as of the last save, for the
     /// project list (see `history`).
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -385,6 +389,7 @@ impl ProjectFile {
             perf: Perf::default(),
             spaces: std::collections::BTreeMap::new(),
             chop: std::collections::BTreeMap::new(),
+            pad_devices: Vec::new(),
             history_bytes: 0,
             lineage: None,
         }
