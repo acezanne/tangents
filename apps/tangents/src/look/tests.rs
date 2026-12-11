@@ -46,3 +46,35 @@ fn the_window_moves_from_the_welcome_screen_and_the_toolbar_band() {
     assert!(drags(&mut look, 720.0, 12.0), "over a dialog's scrim");
     assert!(!drags(&mut look, 720.0, 450.0), "not from the dialog");
 }
+
+/// The welcome wordmark's handles take their drags (the window does not move), the band
+/// around them still moves the window, and a drag bends the word.
+#[test]
+fn the_wordmarks_handles_take_their_drags_and_the_band_still_moves_the_window() {
+    let Ok(mut look) = Look::new(Tangents::boot_welcome(None)) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    look.step("size=1440x900").unwrap();
+    // A press and its release (a handle pressed lets go before the next).
+    let drags = |look: &mut Look, x: f32, y: f32| {
+        let moved = look.press_messages(Point::new(x, y)).iter().any(|m| matches!(m, Message::DragWindow));
+        look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+        moved
+    };
+    // Where the g's loop ends and the crossbar's hook start, as drawn at this size (found within
+    // a few points, should the layout shift a little).
+    let handle_near = |look: &mut Look, x: f32, y: f32| {
+        (-6..=6).flat_map(|i| (-6..=6).map(move |j| (x + i as f32, y + j as f32))).find(|(x, y)| !drags(look, *x, *y))
+    };
+    let g = handle_near(&mut look, 663.0, 252.0).expect("the g's handle takes the press");
+    assert!(handle_near(&mut look, 400.0, 98.0).is_some(), "the hook's handle too");
+    assert!(drags(&mut look, 720.0, 12.0), "the band's top moves the window");
+    assert!(drags(&mut look, 1200.0, 200.0), "beside the word too");
+    assert!(drags(&mut look, 760.0, 190.0), "so does the line itself, off its handles");
+    // A drag bends it (and the welcome screen goes on working).
+    look.app.gallery.mark.bend = crate::ui::wordmark::Bend::default();
+    look.step(&format!("drag={},{},{},{}", g.0, g.1, g.0 + 30.0, g.1 + 20.0)).unwrap();
+    assert_ne!(look.app.gallery.mark.bend, crate::ui::wordmark::Bend::default(), "bent");
+    assert!(look.app.gallery.welcome.is_some());
+}

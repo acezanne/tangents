@@ -18,6 +18,7 @@ pub mod notes;
 pub mod playing;
 pub mod preview;
 pub mod project;
+pub mod quotes;
 pub mod render;
 pub mod rig;
 pub mod scales;

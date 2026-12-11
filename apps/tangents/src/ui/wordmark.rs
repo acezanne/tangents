@@ -1,0 +1,505 @@
+//! The welcome screen's wordmark: "tangents" in the owner's hand, as a neon tube on a vector
+//! display. A thin bright core under soft halos (layered translucent strokes, as the canvas
+//! shapes glow), its colour a gradient along the line that drifts slowly through the
+//! instruments' cool inks, brighter at the line's ends.
+//!
+//! **The line** is hand-traced from a photo of the handwriting: a few strokes, each a list of
+//! points the pen passed through, joined by cubic Béziers (Catmull-Rom: each point's tangent
+//! runs from the point before to the point after). Design units are the photo's pixels, y down.
+//! No font and no picture: only these points.
+//!
+//! **Bending.** A few handles sit on the line at irregular spots. Each carries an offset; every
+//! point of the line moves by the sum of the offsets, each weighed by a Gaussian of the point's
+//! distance from that handle (at rest), so the word bends like a heated tube rather than a
+//! vertex moving alone. A handle follows the pointer exactly ([`bend_to`]). The offsets are the
+//! app's (see `GalleryState`), for this run only.
+
+use crate::ui::theme::{self, fade};
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
+use iced::{Color, Point, Rectangle, Renderer, Size, Theme, mouse};
+use std::cell::Cell;
+use std::sync::OnceLock;
+
+/// A point in design units.
+pub type Pt = (f32, f32);
+
+/// The strokes, as the pen went: points it passed through.
+const STROKES: [&[Pt]; 4] = [
+    // The first t's long crossbar, from its little hook on the left.
+    &[
+        (34.0, 108.0),
+        (15.0, 116.0),
+        (2.0, 134.0),
+        (8.0, 156.0),
+        (28.0, 168.0),
+        (70.0, 169.0),
+        (102.0, 160.0),
+        (140.0, 151.0),
+        (180.0, 142.0),
+        (222.0, 134.0),
+    ],
+    // The first t's stem.
+    &[(146.0, 4.0), (133.0, 55.0), (118.0, 110.0), (104.0, 165.0), (101.0, 205.0), (105.0, 246.0)],
+    // One line: a, n, g (its deep loop), e, n, the second t's loop running into its bar, which
+    // sweeps up into the s and its flourish.
+    &[
+        (354.0, 83.0),
+        (332.0, 84.0),
+        (298.0, 110.0),
+        (262.0, 154.0),
+        (232.0, 200.0),
+        (228.0, 218.0),
+        (244.0, 220.0),
+        (274.0, 188.0),
+        (310.0, 132.0),
+        (334.0, 90.0),
+        (326.0, 120.0),
+        (316.0, 170.0),
+        (310.0, 200.0),
+        (316.0, 216.0),
+        (332.0, 208.0),
+        (362.0, 175.0),
+        (400.0, 126.0),
+        (426.0, 102.0),
+        (420.0, 126.0),
+        (408.0, 166.0),
+        (398.0, 196.0),
+        (410.0, 198.0),
+        (440.0, 162.0),
+        (475.0, 124.0),
+        (500.0, 105.0),
+        (496.0, 132.0),
+        (490.0, 166.0),
+        (492.0, 188.0),
+        (508.0, 182.0),
+        (540.0, 154.0),
+        (575.0, 125.0),
+        (607.0, 102.0),
+        (585.0, 110.0),
+        (562.0, 138.0),
+        (554.0, 162.0),
+        (566.0, 172.0),
+        (588.0, 160.0),
+        (608.0, 134.0),
+        (606.0, 170.0),
+        (592.0, 235.0),
+        (565.0, 300.0),
+        (536.0, 350.0),
+        (516.0, 382.0),
+        (510.0, 386.0),
+        (518.0, 370.0),
+        (538.0, 320.0),
+        (570.0, 260.0),
+        (605.0, 215.0),
+        (640.0, 180.0),
+        (665.0, 150.0),
+        (688.0, 118.0),
+        (694.0, 110.0),
+        (686.0, 120.0),
+        (670.0, 150.0),
+        (656.0, 180.0),
+        (655.0, 196.0),
+        (670.0, 188.0),
+        (710.0, 158.0),
+        (745.0, 134.0),
+        (760.0, 126.0),
+        (756.0, 146.0),
+        (750.0, 175.0),
+        (746.0, 196.0),
+        (760.0, 188.0),
+        (790.0, 162.0),
+        (820.0, 142.0),
+        (828.0, 150.0),
+        (830.0, 190.0),
+        (832.0, 232.0),
+        (842.0, 228.0),
+        (870.0, 195.0),
+        (900.0, 155.0),
+        (904.0, 120.0),
+        (902.0, 92.0),
+        (910.0, 68.0),
+        (932.0, 53.0),
+        (954.0, 62.0),
+        (962.0, 90.0),
+        (961.0, 118.0),
+        (970.0, 126.0),
+        (1000.0, 122.0),
+        (1040.0, 115.0),
+        (1075.0, 100.0),
+        (1102.0, 75.0),
+        (1115.0, 55.0),
+        (1120.0, 42.0),
+        (1110.0, 36.0),
+        (1103.0, 46.0),
+        (1112.0, 62.0),
+        (1140.0, 90.0),
+        (1175.0, 132.0),
+        (1205.0, 165.0),
+        (1220.0, 192.0),
+        (1215.0, 206.0),
+        (1180.0, 211.0),
+        (1140.0, 203.0),
+        (1108.0, 188.0),
+        (1086.0, 165.0),
+        (1082.0, 145.0),
+        (1095.0, 128.0),
+        (1112.0, 120.0),
+    ],
+    // The second t's stem.
+    &[(992.0, 7.0), (982.0, 50.0), (970.0, 110.0), (960.0, 160.0), (956.0, 186.0)],
+];
+
+/// The handles: (stroke, point) of [`STROKES`]. The crossbar's hook, the a's foot, the bottom
+/// of the g's loop, the last n's shoulder, the second t's top, the s's far curl.
+pub const HANDLES: [(usize, usize); 6] = [(0, 0), (2, 5), (2, 43), (2, 59), (3, 0), (2, 92)];
+
+/// The handles' offsets (design units).
+pub type Bend = [Pt; HANDLES.len()];
+
+/// How far a handle's pull reaches (the Gaussian's deviation, design units).
+pub const REACH: f32 = 110.0;
+/// Points per Bézier segment when the line is flattened.
+const STEPS: usize = 10;
+/// The empty room around the word (design units).
+const MARGIN: f32 = 24.0;
+/// A handle's radius at rest, and how near the pointer takes it (pixels).
+const HANDLE_R: f32 = 3.0;
+const HANDLE_HIT: f32 = 10.0;
+/// The gradient: how much of the colour cycle the line spans, and the cycle's length (s).
+const SPAN: f32 = 0.55;
+pub const CYCLE_S: f32 = 48.0;
+
+/// The inks the gradient drifts through (a cycle): cyan, periwinkle, violet, lilac, pink.
+const INKS: [Color; 5] = [
+    Color::from_rgb8(0x7f, 0xe3, 0xff),
+    Color::from_rgb8(0x7f, 0x9b, 0xff),
+    Color::from_rgb8(0xa7, 0x7b, 0xff),
+    Color::from_rgb8(0xc9, 0xa2, 0xff),
+    Color::from_rgb8(0xff, 0x8f, 0xd8),
+];
+
+/// Stroke `s` as cubic Béziers through its points.
+fn segments(points: &[Pt]) -> Vec<[Pt; 4]> {
+    let at = |i: usize| points[i.min(points.len() - 1)];
+    (0..points.len().saturating_sub(1))
+        .map(|i| {
+            let (a, b, c, d) = (at(i.saturating_sub(1)), at(i), at(i + 1), at(i + 2));
+            [b, (b.0 + (c.0 - a.0) / 6.0, b.1 + (c.1 - a.1) / 6.0), (c.0 - (d.0 - b.0) / 6.0, c.1 - (d.1 - b.1) / 6.0), c]
+        })
+        .collect()
+}
+
+fn cubic([p0, p1, p2, p3]: [Pt; 4], t: f32) -> Pt {
+    let u = 1.0 - t;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    (a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0, a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1)
+}
+
+/// The line at rest, flattened: each stroke's points.
+pub fn rest() -> &'static [Vec<Pt>] {
+    static REST: OnceLock<Vec<Vec<Pt>>> = OnceLock::new();
+    REST.get_or_init(|| {
+        STROKES
+            .iter()
+            .map(|s| {
+                let mut out = vec![s[0]];
+                for seg in segments(s) {
+                    out.extend((1..=STEPS).map(|k| cubic(seg, k as f32 / STEPS as f32)));
+                }
+                out
+            })
+            .collect()
+    })
+}
+
+/// The word's box at rest: (left top, right bottom).
+pub fn extent() -> (Pt, Pt) {
+    rest()
+        .iter()
+        .flatten()
+        .fold(((f32::MAX, f32::MAX), (f32::MIN, f32::MIN)), |(lo, hi), p| ((lo.0.min(p.0), lo.1.min(p.1)), (hi.0.max(p.0), hi.1.max(p.1))))
+}
+
+/// Handle `i` at rest.
+pub fn handle_rest(i: usize) -> Pt {
+    let (s, k) = HANDLES[i];
+    STROKES[s][k]
+}
+
+/// Handle `j`'s pull on a point at `p` (at rest): 1 at the handle, fading with distance.
+fn weight(j: usize, p: Pt) -> f32 {
+    let h = handle_rest(j);
+    let d2 = (p.0 - h.0).powi(2) + (p.1 - h.1).powi(2);
+    (-d2 / (2.0 * REACH * REACH)).exp()
+}
+
+/// Where the point at rest `p` is with `bend`.
+pub fn moved(bend: &Bend, p: Pt) -> Pt {
+    bend.iter().enumerate().fold(p, |q, (j, o)| {
+        let w = weight(j, p);
+        (q.0 + w * o.0, q.1 + w * o.1)
+    })
+}
+
+/// The line with `bend`.
+pub fn bent(bend: &Bend) -> Vec<Vec<Pt>> {
+    rest().iter().map(|s| s.iter().map(|p| moved(bend, *p)).collect()).collect()
+}
+
+/// Handle `i` with `bend` (on the line, as it moved).
+pub fn handle_at(bend: &Bend, i: usize) -> Pt {
+    moved(bend, handle_rest(i))
+}
+
+/// Moves handle `i` to `to` (the others' offsets kept): its offset is what is left once theirs
+/// pull it.
+pub fn bend_to(bend: &mut Bend, i: usize, to: Pt) {
+    let h = handle_rest(i);
+    let others = bend.iter().enumerate().filter(|(j, _)| *j != i).fold((0.0, 0.0), |a, (j, o)| {
+        let w = weight(j, h);
+        (a.0 + w * o.0, a.1 + w * o.1)
+    });
+    bend[i] = (to.0 - h.0 - others.0, to.1 - h.1 - others.1);
+}
+
+/// The ink at `x` along the cycle (wraps).
+pub fn ink(x: f32) -> Color {
+    let x = x.rem_euclid(1.0) * INKS.len() as f32;
+    let i = x.floor() as usize % INKS.len();
+    let (a, b, t) = (INKS[i], INKS[(i + 1) % INKS.len()], x.fract());
+    // Smoothstep between inks: no visible kinks where one gives way to the next.
+    let t = t * t * (3.0 - 2.0 * t);
+    Color::from_rgb(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t)
+}
+
+/// What a drag on a handle says: handle `i` to `to` (design units).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Moved {
+    pub handle: usize,
+    pub to: Pt,
+}
+
+/// The wordmark: the line with `bend`, its gradient at `phase` (seconds).
+pub struct Wordmark<'a> {
+    pub bend: &'a Bend,
+    pub phase: f32,
+}
+
+#[derive(Default)]
+pub struct State {
+    hover: Option<usize>,
+    drag: Option<usize>,
+    line: canvas::Cache,
+    /// What the cached line was drawn for: the phase, the offsets.
+    drawn: Cell<Option<(f32, Bend)>>,
+}
+
+/// Design units to the canvas: (scale, offset), the word centred.
+fn fit(size: Size) -> (f32, Pt) {
+    let ((x0, y0), (x1, y1)) = extent();
+    let (w, h) = (x1 - x0 + 2.0 * MARGIN, y1 - y0 + 2.0 * MARGIN);
+    let k = (size.width / w).min(size.height / h).max(1e-3);
+    (k, ((size.width - k * (x1 - x0)) / 2.0 - k * x0, (size.height - k * (y1 - y0)) / 2.0 - k * y0))
+}
+
+impl Wordmark<'_> {
+    fn screen(size: Size, p: Pt) -> Point {
+        let (k, o) = fit(size);
+        Point::new(o.0 + k * p.0, o.1 + k * p.1)
+    }
+
+    fn design(size: Size, p: Point) -> Pt {
+        let (k, o) = fit(size);
+        ((p.x - o.0) / k, (p.y - o.1) / k)
+    }
+
+    /// The handle under `p` (canvas pixels), the nearest.
+    fn handle_under(&self, size: Size, p: Point) -> Option<usize> {
+        (0..HANDLES.len())
+            .map(|i| (i, Self::screen(size, handle_at(self.bend, i)).distance(p)))
+            .filter(|(_, d)| *d <= HANDLE_HIT)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    fn draw_line(&self, f: &mut Frame, size: Size) {
+        let line = bent(self.bend);
+        let lengths: Vec<f32> =
+            line.iter().map(|s| s.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum()).collect();
+        let total: f32 = lengths.iter().sum::<f32>().max(1.0);
+        let shift = self.phase / CYCLE_S;
+        let style = |w: f32, c: Color| Stroke { width: w, line_cap: LineCap::Butt, line_join: LineJoin::Round, ..Stroke::default().with_color(c) };
+        let mut run = 0.0;
+        for stroke in &line {
+            let pts: Vec<Point> = stroke.iter().map(|p| Self::screen(size, *p)).collect();
+            let mut along = vec![run];
+            for w in stroke.windows(2) {
+                run += ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+                along.push(run);
+            }
+            // In short runs, each in its own ink (the halos and the core alike).
+            let mut i = 0;
+            while i + 1 < pts.len() {
+                let j = (i + 6).min(pts.len() - 1);
+                let c = ink(shift + SPAN * along[(i + j) / 2] / total);
+                let path = Path::new(|b| {
+                    b.move_to(pts[i]);
+                    for p in &pts[i + 1..=j] {
+                        b.line_to(*p);
+                    }
+                });
+                for (w, a) in [(11.0, 0.04), (6.0, 0.08), (3.2, 0.2)] {
+                    f.stroke(&path, style(w, fade(c, a)));
+                }
+                f.stroke(&path, style(1.6, mix(c, Color::WHITE, 0.35)));
+                i = j;
+            }
+            // The tube's ends glow a little brighter.
+            for (k, p) in [(0, pts[0]), (pts.len() - 1, pts[pts.len() - 1])] {
+                let c = ink(shift + SPAN * along[k] / total);
+                f.fill(&Path::circle(p, 5.0), fade(c, 0.12));
+                f.fill(&Path::circle(p, 1.6), mix(c, Color::WHITE, 0.6));
+            }
+        }
+    }
+}
+
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    Color::from_rgb(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t)
+}
+
+impl canvas::Program<Moved> for Wordmark<'_> {
+    type State = State;
+
+    fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<Moved>> {
+        let size = bounds.size();
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                // A drag whose release was lost (outside the window) ends here.
+                state.drag = None;
+                // Only a handle takes the press: elsewhere it moves the window (beneath).
+                let i = self.handle_under(size, cursor.position_in(bounds)?)?;
+                state.drag = Some(i);
+                Some(Action::request_redraw().and_capture())
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.drag.is_some() => {
+                let i = state.drag?;
+                let p = cursor.position_from(bounds.position())?;
+                // Kept on the canvas.
+                let p = Point::new(p.x.clamp(0.0, size.width), p.y.clamp(0.0, size.height));
+                Some(Action::publish(Moved { handle: i, to: Self::design(size, p) }).and_capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.drag.is_some() => {
+                state.drag = None;
+                Some(Action::request_redraw().and_capture())
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                let hover = cursor.position_in(bounds).and_then(|p| self.handle_under(size, p));
+                (hover != state.hover).then(|| {
+                    state.hover = hover;
+                    Action::request_redraw()
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let size = bounds.size();
+        let key = (self.phase, *self.bend);
+        if state.drawn.get() != Some(key) {
+            state.line.clear();
+            state.drawn.set(Some(key));
+        }
+        let line = state.line.draw(renderer, size, |f| self.draw_line(f, size));
+        let mut f = Frame::new(renderer, size);
+        for i in 0..HANDLES.len() {
+            let p = Self::screen(size, handle_at(self.bend, i));
+            let hot = state.hover == Some(i) || state.drag == Some(i);
+            if hot {
+                f.fill(&Path::circle(p, HANDLE_R + 1.5), fade(Color::WHITE, 0.22));
+            }
+            let ring = Stroke { width: 1.0, ..Stroke::default().with_color(theme::white(if hot { 220 } else { 70 })) };
+            f.stroke(&Path::circle(p, if hot { HANDLE_R + 1.0 } else { HANDLE_R }), ring);
+        }
+        vec![line, f.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        if state.drag.is_some() {
+            mouse::Interaction::Grabbing
+        } else if cursor.position_in(bounds).and_then(|p| self.handle_under(bounds.size(), p)).is_some() {
+            mouse::Interaction::Grab
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dist(a: Pt, b: Pt) -> f32 {
+        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+    }
+
+    #[test]
+    fn the_line_is_a_few_connected_strokes_inside_its_box() {
+        let line = rest();
+        assert_eq!(line.len(), STROKES.len());
+        let ((x0, y0), (x1, y1)) = extent();
+        assert!(x1 - x0 > 3.0 * (y1 - y0) * 0.9 && y1 - y0 > 300.0, "a word's proportions: {x0} {y0} {x1} {y1}");
+        for s in line {
+            assert!(s.len() > STEPS, "a stroke, not a dot");
+            // Connected: no jump between neighbours longer than a short step.
+            assert!(s.windows(2).all(|w| dist(w[0], w[1]) < 30.0), "connected");
+            assert!(s.iter().all(|p| p.0.is_finite() && p.1.is_finite()));
+        }
+        // Each handle sits on the line.
+        for i in 0..HANDLES.len() {
+            let h = handle_rest(i);
+            assert!(line.iter().flatten().any(|p| dist(*p, h) < 0.01), "handle {i} on the line");
+        }
+    }
+
+    #[test]
+    fn a_dragged_handle_moves_near_points_more_than_far_ones() {
+        let mut bend = Bend::default();
+        let h = handle_rest(2);
+        bend_to(&mut bend, 2, (h.0 + 40.0, h.1 - 60.0));
+        let at = handle_at(&bend, 2);
+        assert!(dist(at, (h.0 + 40.0, h.1 - 60.0)) < 1e-3, "the handle follows the pointer");
+        let shifts: Vec<(f32, f32)> = rest().iter().flatten().map(|p| (dist(*p, h), dist(*p, moved(&bend, *p)))).collect();
+        let near = shifts.iter().filter(|(d, _)| *d < 30.0).map(|s| s.1).fold(f32::MAX, f32::min);
+        let mid = shifts.iter().filter(|(d, _)| (150.0..200.0).contains(d)).map(|s| s.1).fold(0.0, f32::max);
+        let far = shifts.iter().filter(|(d, _)| *d > 500.0).map(|s| s.1).fold(0.0, f32::max);
+        assert!(near > 50.0 && mid < near && mid > 5.0 && far < 0.01, "{near} {mid} {far}");
+        // A second handle, the first kept where it was put.
+        let h4 = handle_rest(4);
+        bend_to(&mut bend, 4, (h4.0 - 30.0, h4.1 + 20.0));
+        assert!(dist(handle_at(&bend, 4), (h4.0 - 30.0, h4.1 + 20.0)) < 1e-3);
+        assert!(dist(handle_at(&bend, 2), at) < 1e-3, "far apart: the first does not move");
+    }
+
+    #[test]
+    fn the_gradient_wraps_and_stays_in_the_inks() {
+        for k in 0..100 {
+            let x = k as f32 / 37.0 - 1.0;
+            let c = ink(x);
+            assert!(c.r >= 0.49 && c.b >= 0.84, "cool inks only: {c:?}");
+        }
+        let (a, b) = (ink(0.0), ink(1.0));
+        assert!((a.r - b.r).abs() < 1e-5 && (a.g - b.g).abs() < 1e-5);
+    }
+
+    #[test]
+    fn it_fits_any_size_centred() {
+        for size in [Size::new(900.0, 260.0), Size::new(300.0, 300.0)] {
+            let ((x0, y0), (x1, y1)) = extent();
+            let (a, b) = (Wordmark::screen(size, (x0, y0)), Wordmark::screen(size, (x1, y1)));
+            assert!(a.x >= 0.0 && a.y >= 0.0 && b.x <= size.width && b.y <= size.height);
+            assert!(((a.x + b.x) / 2.0 - size.width / 2.0).abs() < 0.5 && ((a.y + b.y) / 2.0 - size.height / 2.0).abs() < 0.5);
+        }
+    }
+}

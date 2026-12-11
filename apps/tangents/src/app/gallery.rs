@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub mod fixtures;
+pub mod mark;
 
 /// The filter field in the dropdown, and the rename field on a tile.
 pub const FILTER_ID: &str = "projects-filter";
@@ -115,6 +116,10 @@ pub enum GalleryMsg {
     Close,
     /// Show or fold the versions of a family (by family id).
     Versions(String),
+    /// A wordmark handle dragged (see `mark`).
+    Bend(crate::ui::wordmark::Moved),
+    /// The wordmark's gradient moves on (a tick while the welcome screen shows).
+    Glow(std::time::Instant),
 }
 
 /// A cell of the gallery: the new project, or a listed project.
@@ -154,6 +159,8 @@ pub struct Gallery {
     /// The families of the listed projects, by family id, and the ones whose versions show.
     pub families: HashMap<String, Family>,
     pub expanded: HashSet<String>,
+    /// The wordmark as bent by its handles, and its gradient's phase (see `mark`).
+    pub mark: mark::Mark,
 }
 
 impl Gallery {
@@ -425,6 +432,8 @@ impl Tangents {
                 self.gallery.menu = None;
                 self.toggle_versions(&fam);
             }
+            GalleryMsg::Bend(m) => self.gallery.mark.bend(m),
+            GalleryMsg::Glow(now) => self.gallery.mark.glow(now),
         }
         Task::none()
     }
@@ -821,13 +830,12 @@ impl Tangents {
         mouse_area(b).on_enter(g(GalleryMsg::Focus(0))).into()
     }
 
-    /// The welcome screen: the wordmark, the tiles, a line of keys.
+    /// The welcome screen: the wordmark and the quote of the day, the tiles, a line of keys.
     pub(super) fn welcome_view(&self) -> Element<'_, Message> {
         let g = |m: GalleryMsg| Message::Gallery(m);
         let cells = self.gallery_cells();
         let first_run = cells.len() == 1;
         let w = self.gallery.welcome.unwrap_or(Welcome { all: false, back: false });
-        let wordmark = text("tangents").size(15).color(theme::TEXT_DIM);
         let total = self.gallery.listed.len();
         let cols_cell = &self.gallery.cols;
         let all = w.all;
@@ -880,13 +888,15 @@ impl Tangents {
         if w.back {
             foot = foot.push(crate::ui::controls::action("back  esc", Some(g(GalleryMsg::Close))));
         }
+        // The wordmark and the quote in the upper third, the tiles under them.
         let page = column![
-            container(wordmark).padding(Padding { top: theme::TITLEBAR_CLEAR + 6.0, left: 28.0, ..Padding::ZERO }),
-            container(grid).center_x(Length::Fill).height(Length::Fill).padding([8, 40]),
+            container(self.gallery.mark.view()).height(Length::FillPortion(1)).padding(Padding { top: theme::TITLEBAR_CLEAR, ..Padding::ZERO }),
+            container(grid).center_x(Length::Fill).height(Length::FillPortion(2)).padding([8, 40]),
             container(foot).center_x(Length::Fill).padding(Padding { bottom: 22.0, ..Padding::ZERO }),
         ];
-        // No title bar: a press on the background (the wordmark's band, around and between the
-        // tiles) moves the window, as the toolbar's band does in the editor.
+        // No title bar: a press on the background (the wordmark's band but for its handles,
+        // around and between the tiles) moves the window, as the toolbar's band does in the
+        // editor.
         stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), page].width(Length::Fill).height(Length::Fill).into()
     }
 

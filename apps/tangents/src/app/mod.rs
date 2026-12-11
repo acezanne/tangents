@@ -583,6 +583,24 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         // The projects' filter typed (in the app, the field has the keys when it opens).
         f if f.starts_with("filter:") => Message::Gallery(gallery::GalleryMsg::Filter(f["filter:".len()..].into())),
         m if m.starts_with("move-") => return app.look_movement(m),
+        // The welcome wordmark: its gradient at a phase (seconds), a handle moved by (dx, dy)
+        // design units.
+        g if g.starts_with("glow:") => {
+            let Ok(s) = g["glow:".len()..].parse::<f32>() else { return false };
+            app.gallery.mark.set_phase(s);
+            return true;
+        }
+        b if b.starts_with("bend:") => {
+            let v: Vec<f32> = b["bend:".len()..].split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            let [i, dx, dy] = v[..] else { return false };
+            let i = i as usize;
+            if i >= crate::ui::wordmark::HANDLES.len() {
+                return false;
+            }
+            let at = crate::ui::wordmark::handle_at(&app.gallery.mark.bend, i);
+            app.gallery.mark.bend(crate::ui::wordmark::Moved { handle: i, to: (at.0 + dx, at.1 + dy) });
+            return true;
+        }
         "welcome-back" => {
             app.show_welcome(true);
             return true;
@@ -1128,8 +1146,15 @@ impl Tangents {
         } else {
             time::every(IDLE_TICK).map(Message::Tick)
         };
+        // The welcome wordmark's gradient, only while it shows.
+        let glow = if self.gallery.welcome.is_some() {
+            time::every(gallery::mark::GLOW_TICK).map(|t| Message::Gallery(gallery::GalleryMsg::Glow(t)))
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             upkeep,
+            glow,
             // Keys, close buttons, drops and moves by window: each window's go to it.
             iced::event::listen_with(window_event),
             window::close_requests().map(|id| Message::In(id, Box::new(Message::CloseRequested))),

@@ -44,4 +44,5 @@ pub mod timeline;
 pub mod toolbar;
 pub mod tune;
 pub mod variance;
+pub mod wordmark;
 pub mod xy;
