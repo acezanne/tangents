@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod automation;
+pub mod bars;
 pub mod canvas;
 pub mod chords;
 pub mod drum_select;

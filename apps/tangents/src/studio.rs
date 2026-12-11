@@ -1356,10 +1356,10 @@ impl Studio {
     }
 
     /// "+" on the bars: one bar more, a copy of the last. Every hand-drawn note and drum hit that
-    /// starts in the last bar is copied a bar later (with its velocity; a copy reaching past the
-    /// new end is cut there), and so is every automation point in it. The rendered notes are left
-    /// to the canvas (its shapes are copied by the app, which renders them again). Returns the
-    /// start of the copied bar (ticks).
+    /// starts in the last bar is copied a bar later (with its velocity and variation; a copy
+    /// reaching past the new end is cut there), and so is every automation point in it. The
+    /// rendered notes are left to the canvas (its shapes are copied by the app, which renders them
+    /// again). Returns the start of the copied bar (ticks).
     pub fn duplicate_last_bar(&mut self, key: &str) -> Res<i64> {
         let bar = self.ticks_per_bar();
         let end = self.total_ticks();
@@ -1369,22 +1369,7 @@ impl Studio {
         self.fit_clips(key, new_end)?;
         // Loops go on into the new bar; one-shots stay where they are (not copied).
         self.lay_out_all(key, &audio)?;
-        for clip in self.clips() {
-            let Some(ClipContent::Midi { sequence }) = self.engine.session().find_clip(clip).map(|(_, c)| &c.content) else { continue };
-            let copies: Vec<(u8, u8, u8, i64, i64)> = sequence
-                .notes
-                .iter()
-                .filter(|n| Layer::of(n.channel) == Layer::Hand && n.start >= from && n.start < end)
-                .map(|n| (n.pitch, n.velocity, n.channel, n.start, n.length))
-                .collect();
-            for (pitch, velocity, channel, start, length) in copies {
-                let start = start + bar;
-                let length = length.min(new_end - start).max(1);
-                let p =
-                    json!({"clip": clip.0, "pitch": pitch, "start_ticks": start, "length_ticks": length, "velocity": velocity, "channel": channel});
-                self.merged(key, "midi.note_add", &p)?;
-            }
-        }
+        self.copy_hand_notes(key, from, end, bar, new_end)?;
         let (a, b) = (self.samples_at(from), self.samples_at(end));
         for t in self.tracks() {
             for param in self.automated(t) {
@@ -1396,6 +1381,79 @@ impl Studio {
             }
         }
         Ok(end)
+    }
+
+    /// Copies every hand-drawn note and drum hit of every clip that starts in `from..to` (ticks)
+    /// `by` later, all of it (velocity, channel, a hit's variation); a copy reaching past `end`
+    /// is cut there.
+    fn copy_hand_notes(&mut self, key: &str, from: i64, to: i64, by: i64, end: i64) -> Res<()> {
+        for clip in self.clips() {
+            let Some(ClipContent::Midi { sequence }) = self.engine.session().find_clip(clip).map(|(_, c)| &c.content) else { continue };
+            let copies: Vec<(u8, u8, u8, u8, i64, i64)> = sequence
+                .notes
+                .iter()
+                .filter(|n| Layer::of(n.channel) == Layer::Hand && n.start >= from && n.start < to)
+                .map(|n| (n.pitch, n.velocity, n.release_velocity, n.channel, n.start, n.length))
+                .collect();
+            for (pitch, velocity, release, channel, start, length) in copies {
+                let start = start + by;
+                let p = json!({
+                    "clip": clip.0, "pitch": pitch, "start_ticks": start, "length_ticks": length.min(end - start).max(1),
+                    "velocity": velocity, "channel": channel, "release_velocity": release,
+                });
+                self.merged(key, "midi.note_add", &p)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// "×2" on the bars: twice as long, the first half copied into the second, so it plays as
+    /// the old arrangement twice: every hand-drawn note and drum hit (with its velocity and
+    /// variation) and every automation lane (see [`Studio::repeat_lanes`]); audio loops run on
+    /// into the new half, one-shots stay where they are. The rendered and generated notes are
+    /// left to the app (it copies the canvas shapes and renders them again). Returns the old end
+    /// (ticks).
+    pub fn double(&mut self, key: &str) -> Res<i64> {
+        let end = self.total_ticks();
+        let audio = self.audio_layouts();
+        self.fit_clips(key, 2 * end)?;
+        self.lay_out_all(key, &audio)?;
+        self.copy_hand_notes(key, 0, end, end, 2 * end)?;
+        self.repeat_lanes(key, end)?;
+        Ok(end)
+    }
+
+    /// Every automation lane played twice over: its points up to `end` (ticks) copied `end`
+    /// later. The wrap is kept as it sounded: where the value just before the end is not the
+    /// value at the start, a point just before the end holds it and one at the end starts the
+    /// copy (a lane holds its first value before its first point and ramps between points).
+    fn repeat_lanes(&mut self, key: &str, end: i64) -> Res<()> {
+        let l = self.samples_at(end);
+        for t in self.tracks() {
+            for param in self.automated(t) {
+                let mut pts: Vec<(i64, f32)> = self.lane_points(t, &param).into_iter().filter(|p| p.at <= l).map(|p| (p.at, p.value)).collect();
+                let Some(&(first_at, head)) = pts.first() else { continue };
+                let before = lane_value(&pts, l - 1);
+                let at_end = pts.len() > 1 && pts.last().is_some_and(|p| p.0 == l);
+                if at_end {
+                    // The copy of the start (or the point below) takes its place.
+                    self.delete_points_of(key, t, &param, &[l])?;
+                    pts.pop();
+                }
+                let seam = (before - head).abs() > 1e-6;
+                if (seam || at_end) && pts.last().is_some_and(|p| p.0 < l - 1) {
+                    self.write_point_of(key, t, &param, l - 1, before, None)?;
+                    pts.push((l - 1, before));
+                }
+                if seam && first_at > 0 {
+                    self.write_point_of(key, t, &param, l, head, None)?;
+                }
+                for (at, value) in pts {
+                    self.write_point_of(key, t, &param, at + l, value, None)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Tempo at the start; the clips are kept the same number of bars long, and automation
@@ -1833,6 +1891,18 @@ fn multiset_minus(a: &[NoteKey], b: &[NoteKey]) -> Vec<NoteKey> {
 /// How the lane names a drum track's variance parameters: `variance:intensity`,
 /// `variance:predict` (the automation commands' name too).
 pub const VARIANCE_LANE: &str = "variance:";
+
+/// A lane's value at `at` (samples) from its points `(at, value)` in time order: the first value
+/// before the first point, the last after the last, a straight ramp between.
+fn lane_value(points: &[(i64, f32)], at: i64) -> f32 {
+    let i = points.partition_point(|p| p.0 <= at);
+    match (i.checked_sub(1).and_then(|j| points.get(j)), points.get(i)) {
+        (Some(a), Some(b)) if b.0 > a.0 => a.1 + (b.1 - a.1) * ((at - a.0) as f64 / (b.0 - a.0) as f64) as f32,
+        (Some(a), _) => a.1,
+        (None, Some(b)) => b.1,
+        (None, None) => 0.0,
+    }
+}
 
 /// The automation commands' name for the lane on parameter `param` (see [`Studio::lane_points`]).
 fn lane_id(param: &str) -> String {

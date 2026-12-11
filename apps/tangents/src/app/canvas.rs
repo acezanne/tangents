@@ -248,8 +248,7 @@ impl Tangents {
                     self.view.canvas_scroll_y = (self.view.canvas_scroll_y + dy).clamp(0.0, max);
                 }
             }
-            CanvasInput::AddBar => self.add_bars(1),
-            CanvasInput::RemoveBar => self.add_bars(-1),
+            CanvasInput::Bars(step) => self.bar_step(step),
             CanvasInput::Resized(size) => {
                 self.view.roll_size = size;
                 self.fit_if_needed();
@@ -930,7 +929,7 @@ mod tests {
         let (p0, p1) = (at(&a, 0.0, 2.0), at(&a, 8.0, 2.0));
         stroke(&mut a, &[p0, p1]);
         assert_eq!(rendered(&a).iter().find(|n| n.pitch == 51).map(|n| n.length), Some(16 * S), "cut at the one bar");
-        let _ = a.update(Message::Canvas(CanvasInput::AddBar));
+        let _ = a.update(Message::Canvas(CanvasInput::Bars(crate::model::bars::BarStep::Add)));
         assert_eq!(rendered(&a).iter().find(|n| n.pitch == 51).map(|n| n.length), Some(32 * S), "grows with the bars");
     }
 

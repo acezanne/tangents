@@ -20,6 +20,7 @@
 //! (`app::canvas`). Layers: graph paper, the quiet notes and the shapes are cached; the rest is
 //! drawn per frame.
 
+use crate::model::bars::BarStep;
 use crate::model::canvas::{CanvasView, HIT_TOL, KNOB_TOP, Pick, pick, snapped};
 use crate::model::notes::RULER_H;
 use crate::model::render::{ScaleMap, line_of};
@@ -70,8 +71,8 @@ pub enum CanvasInput {
         at: Point,
         window: Point,
     },
-    AddBar,
-    RemoveBar,
+    /// One of the bar buttons right of the grid.
+    Bars(BarStep),
     Resized(Size),
 }
 
@@ -151,8 +152,7 @@ enum Hover {
     #[default]
     None,
     Ruler,
-    Add,
-    Remove,
+    Bar(BarStep),
     /// On the grid; what the select tool would take hold of there.
     Grid(Pick),
 }
@@ -259,10 +259,8 @@ impl Canvas<'_> {
     }
 
     fn hover_at(&self, p: Point, size: Size) -> Hover {
-        match tail_button_at(self.bars, size, p) {
-            Some(true) => return Hover::Add,
-            Some(false) => return Hover::Remove,
-            None => {}
+        if let Some(step) = tail_button_at(size, p) {
+            return Hover::Bar(step);
         }
         if p.x > timeline::right(size.width) || p.x < GUTTER {
             return Hover::None;
@@ -492,11 +490,7 @@ impl Canvas<'_> {
         }
         // The box may stand out past the grid's ends; it stays below the ruler.
         f.with_clip(Rectangle { x: 0.0, y: RULER_H, width: size.width, height: size.height - RULER_H }, |f| self.draw_selection(f, state));
-        let hot = match state.hover {
-            Hover::Add => Some(true),
-            Hover::Remove => Some(false),
-            _ => None,
-        };
+        let hot = if let Hover::Bar(s) = state.hover { Some(s) } else { None };
         draw_tail_buttons(f, self.bars, size, hot);
         self.draw_playhead(f, size);
     }
@@ -631,8 +625,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = at?;
                 match self.hover_at(at, size) {
-                    Hover::Add => return Some(Action::publish(CanvasInput::AddBar).and_capture()),
-                    Hover::Remove => return Some(Action::publish(CanvasInput::RemoveBar).and_capture()),
+                    Hover::Bar(s) => return Some(Action::publish(CanvasInput::Bars(s)).and_capture()),
                     _ if at.x > timeline::right(size.width) => return None,
                     _ => {}
                 }
@@ -731,7 +724,8 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             Pick::Empty
         };
         match state.hover {
-            Hover::Add | Hover::Remove | Hover::Ruler => mouse::Interaction::Pointer,
+            Hover::Bar(s) if s.refusal(self.bars).is_some() => mouse::Interaction::NotAllowed,
+            Hover::Bar(_) | Hover::Ruler => mouse::Interaction::Pointer,
             Hover::Grid(_) if self.tool != CanvasTool::Select => mouse::Interaction::Crosshair,
             Hover::Grid(_) => cursor_for(grip, state.pressed, state.mods),
             _ if state.pressed => cursor_for(grip, true, state.mods),

@@ -79,8 +79,7 @@ impl Tangents {
             RollInput::Drag { at, shift } => self.drag_to(at, shift),
             RollInput::Release { at } => self.release(at),
             RollInput::Wheel { at, dx, dy, zoom } => self.wheel(at, dx, dy, zoom),
-            RollInput::AddBar => self.add_bars(1),
-            RollInput::RemoveBar => self.add_bars(-1),
+            RollInput::Bars(step) => self.bar_step(step),
             RollInput::VelocityPress { at } => self.press_velocity(at),
             // A lane's own (see `roll_tracks`).
             RollInput::Control(_) | RollInput::RowsWheel { .. } => {}
@@ -97,31 +96,6 @@ impl Tangents {
                 self.clamp_view();
             }
         }
-    }
-
-    /// Adds (or removes) bars; canvas shapes render into the new length in the same undo step.
-    /// "+" adds a bar that copies the last one (see `Studio::duplicate_last_bar`; the canvas
-    /// shapes starting in the last bar are copied too, whole); "−" takes the last bar away. Each
-    /// is one undo step.
-    pub(super) fn add_bars(&mut self, d: i64) {
-        if d <= 0 {
-            let bars = self.studio.bars() + d;
-            self.rendered_action("bars", |s, k| s.set_bars(k, bars));
-            return;
-        }
-        if self.studio.bars() >= 999 {
-            return;
-        }
-        let key = self.studio.gesture("duplicate-bar");
-        let r = self.studio.duplicate_last_bar(&key).and_then(|end| {
-            let q = soundcraft_time::TICKS_PER_QUARTER as f64;
-            let shapes = crate::model::shapes::with_last_bar_copied(&self.canvas.shapes, end as f64 / q, self.studio.ticks_per_bar() as f64 / q);
-            // A fresh mark: undo takes the copied shapes away with the bar.
-            let mark = self.new_mark();
-            self.commit(&key, mark, shapes)
-        });
-        self.studio.end_gesture();
-        self.report(r);
     }
 
     pub(super) fn wheel(&mut self, at: Point, dx: f32, dy: f32, zoom: bool) {
@@ -537,9 +511,9 @@ mod tests {
         // Out of range: refused, nothing changes.
         let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: -5, beats: 0, semitones: 0 }));
         assert_eq!(a.studio.notes()[0].start, S);
-        let _ = a.update(Message::Roll(RollInput::AddBar));
+        let _ = a.update(Message::Roll(RollInput::Bars(crate::model::bars::BarStep::Add)));
         assert_eq!(a.studio.bars(), 2);
-        let _ = a.update(Message::Roll(RollInput::RemoveBar));
+        let _ = a.update(Message::Roll(RollInput::Bars(crate::model::bars::BarStep::Remove)));
         assert_eq!(a.studio.bars(), 1);
         // The ruler moves the playhead.
         let x = a.view.vp.x_of(960);

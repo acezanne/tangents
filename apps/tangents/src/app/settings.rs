@@ -348,7 +348,7 @@ mod tests {
         let hits = |a: &crate::app::Tangents| a.studio.drum_hits_of(a.studio.base_drums).len() + a.studio.drum_hits_of(extra).len();
         let (notes, rendered, h, points) =
             (a.studio.notes().len(), a.studio.rendered().len(), hits(&a), a.studio.lane_points(a.studio.synth, "cutoff").len());
-        let _ = a.update(Message::Canvas(CanvasInput::AddBar));
+        let _ = a.update(Message::Canvas(CanvasInput::Bars(crate::model::bars::BarStep::Add)));
         assert_eq!(a.studio.bars(), 2);
         assert_eq!(a.studio.notes().len(), 2 * notes);
         assert!(a.studio.notes().contains(&NoteKey { pitch: 60, start: 3 * 960 + CYCLE, length: 960 }));

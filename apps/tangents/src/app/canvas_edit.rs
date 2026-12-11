@@ -561,7 +561,7 @@ mod tests {
         let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 0, beats: 0, semitones: 12 }));
         assert_eq!(a.canvas.shapes[1].anchors[0].at, Pt::new(0.0, 11.0), "shift up: an octave of c minor");
         // "+" copies the last bar, its shapes with it.
-        let _ = a.update(Message::Canvas(CanvasInput::AddBar));
+        let _ = a.update(Message::Canvas(CanvasInput::Bars(crate::model::bars::BarStep::Add)));
         assert_eq!(a.canvas.shapes.len(), 4);
         assert_eq!(a.canvas.shapes[3].anchors[0].at, Pt::new(4.0, 11.0), "the bar's copy");
         let _ = a.update(Message::Duplicate);

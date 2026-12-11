@@ -1,13 +1,14 @@
 //! The piano roll canvas: a bar ruler on top, a piano-key gutter with note names on the left,
 //! scale-aware pitch lanes, the shared time grid, the notes (in the active instrument's colour;
-//! the notes its canvas shapes render shown as dim read-only ghosts), the playhead, and the "+ bar" button
-//! right of the grid (after the last bar, or at the right edge while the grid scrolls).
+//! the notes its canvas shapes render shown as dim read-only ghosts), the playhead, and the bar
+//! buttons right of the grid ("+1", "×2", "/2", "−1" under "bars", see `model::bars`).
 //!
 //! The canvas only draws and reports the pointer ([`RollInput`]); what a press or drag does is
 //! decided by the app (`app::roll`), so it can be tested without a window. Hover is the canvas's
 //! own state. Three cached layers (lanes and lines, notes, gutter and ruler) are redrawn only when
 //! what they show changes; the rest is cheap and drawn every frame.
 
+use crate::model::bars::BarStep;
 use crate::model::notes::{self, NoteKey, PITCH_MAX, PITCH_MIN, RULER_H, RollView, Zone};
 use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::Tool;
@@ -22,9 +23,10 @@ use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-/// The add-bar and remove-bar buttons' sizes.
-const ADD_D: f32 = 36.0;
-const REMOVE_D: f32 = 22.0;
+/// The bar buttons' size and spacing, and the height of the "bars" label's line above them.
+const BAR_D: f32 = 28.0;
+const BAR_GAP: f32 = 8.0;
+const BAR_LABEL: f32 = 22.0;
 const BLACK: [bool; 12] = [false, true, false, true, false, false, true, false, true, false, true, false];
 
 /// What the pointer did; positions are canvas-local.
@@ -48,8 +50,8 @@ pub enum RollInput {
         dy: f32,
         zoom: bool,
     },
-    AddBar,
-    RemoveBar,
+    /// One of the bar buttons right of the grid.
+    Bars(BarStep),
     /// The canvas has a new size.
     Resized(Size),
     /// A piano roll instrument's lane: one of the small controls left of its keys.
@@ -177,8 +179,7 @@ enum Hover {
     Note(NoteKey, Zone),
     Key(u8),
     Ruler,
-    Add,
-    Remove,
+    Bar(BarStep),
     Control(LaneControl),
 }
 
@@ -200,34 +201,57 @@ fn hash_of(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
     h.finish()
 }
 
-/// Centres of the tail buttons ("+ bar", and "− bar" when there is more than one): just right
-/// of the visible grid, in an editor with a ruler.
-pub fn tail_buttons(bars: i64, size: Size) -> (Point, Option<Point>) {
+/// The bar buttons' column (see `model::bars`): the "bars" label's centre and the buttons'
+/// centres top to bottom, just right of the visible grid, in the middle of an editor with a
+/// ruler. A short editor packs them closer.
+pub fn tail_buttons(size: Size) -> (Point, [(BarStep, Point); 4]) {
     let x = timeline::right(size.width) + TAIL / 2.0;
-    let mid = RULER_H + (size.height - RULER_H) / 2.0;
-    let remove = (bars > 1).then(|| Point::new(x, mid + ADD_D / 2.0 + 10.0 + REMOVE_D / 2.0));
-    (Point::new(x, mid), remove)
+    let room = size.height - RULER_H;
+    let gap = ((room - BAR_LABEL - 4.0 * BAR_D - 8.0) / 3.0).clamp(2.0, BAR_GAP);
+    let total = BAR_LABEL + 4.0 * BAR_D + 3.0 * gap;
+    let top = RULER_H + ((room - total) / 2.0).max(2.0);
+    let mut i = 0.0;
+    let at = BarStep::ALL.map(|s| {
+        let c = Point::new(x, top + BAR_LABEL + BAR_D / 2.0 + i * (BAR_D + gap));
+        i += 1.0;
+        (s, c)
+    });
+    (Point::new(x, top + BAR_LABEL / 2.0 - 1.0), at)
 }
 
-/// Which tail button `p` is on: `Some(true)` add, `Some(false)` remove.
-pub fn tail_button_at(bars: i64, size: Size, p: Point) -> Option<bool> {
-    let (add, remove) = tail_buttons(bars, size);
-    if p.distance(add) <= ADD_D / 2.0 {
-        Some(true)
-    } else if remove.is_some_and(|r| p.distance(r) <= REMOVE_D / 2.0) {
-        Some(false)
-    } else {
-        None
-    }
+/// Which bar button `p` is on (a disabled one too: it takes the click and says why).
+pub fn tail_button_at(size: Size, p: Point) -> Option<BarStep> {
+    tail_buttons(size).1.into_iter().find(|(_, c)| p.distance(*c) <= BAR_D / 2.0 + 1.0).map(|(s, _)| s)
 }
 
-/// Draws the tail buttons; `hot`: the one under the pointer.
-pub fn draw_tail_buttons(f: &mut Frame, bars: i64, size: Size, hot: Option<bool>) {
-    let (add, remove) = tail_buttons(bars, size);
-    round_button(f, add, ADD_D, hot == Some(true), true);
-    if let Some(r) = remove {
-        round_button(f, r, REMOVE_D, hot == Some(false), false);
+/// Draws the bar buttons at `bars` bars; `hot`: the one under the pointer, which says what it
+/// does (or why not) beside it.
+pub fn draw_tail_buttons(f: &mut Frame, bars: i64, size: Size, hot: Option<BarStep>) {
+    let (top, buttons) = tail_buttons(size);
+    label(f, &format!("bars {bars}"), top, 10.0, theme::TEXT_FAINT, Alignment::Center);
+    for (step, c) in buttons {
+        let on = step.refusal(bars).is_none();
+        bar_button(f, c, step.glyph(), on, hot == Some(step));
     }
+    let Some((step, c)) = buttons.into_iter().find(|(s, _)| hot == Some(*s)) else { return };
+    let words = step.refusal(bars).unwrap_or(step.hint());
+    let w = 6.0 * words.chars().count() as f32 + 16.0;
+    let r = Rectangle { x: (c.x - BAR_D / 2.0 - 8.0 - w).max(2.0), y: c.y - 10.0, width: w, height: 20.0 };
+    rounded(f, r, 10.0, fade(theme::BG_MID, 0.94));
+    label(f, words, Point::new(r.x + w / 2.0, c.y), 10.5, theme::TEXT_DIM, Alignment::Center);
+}
+
+/// One bar button: a ghost circle with its text; a disabled one fainter, not lit.
+fn bar_button(f: &mut Frame, c: Point, glyph: &str, on: bool, hot: bool) {
+    let disc = Path::circle(c, BAR_D / 2.0);
+    f.fill(&disc, if on && hot { theme::SURFACE_3 } else { theme::SURFACE });
+    f.stroke(&disc, Stroke::default().with_width(1.0).with_color(if on { theme::LINE_STRONG } else { theme::LINE }));
+    let color = match (on, hot) {
+        (false, _) => fade(theme::TEXT_FAINT, 0.5),
+        (true, true) => theme::TEXT,
+        (true, false) => theme::TEXT_DIM,
+    };
+    label(f, glyph, Point::new(c.x, c.y - 0.5), 11.5, color, Alignment::Center);
 }
 
 impl PianoRoll<'_> {
@@ -245,10 +269,8 @@ impl PianoRoll<'_> {
             }
             return notes::hit_test(self.notes, p, &self.view).map_or(Hover::None, |(n, z)| Hover::Note(n, z));
         }
-        match tail_button_at(self.bars, size, p) {
-            Some(true) => return Hover::Add,
-            Some(false) => return Hover::Remove,
-            None => {}
+        if let Some(step) = tail_button_at(size, p) {
+            return Hover::Bar(step);
         }
         if p.x > timeline::right(size.width) {
             return Hover::None;
@@ -495,11 +517,7 @@ impl PianoRoll<'_> {
             let rect = Path::rectangle(Point::new(r.x.round() + 0.5, r.y.round() + 0.5), Size::new(r.width.round(), r.height.round()));
             f.stroke(&rect, Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(white(140)) });
         }
-        let hot = match hover {
-            Hover::Add => Some(true),
-            Hover::Remove => Some(false),
-            _ => None,
-        };
+        let hot = if let Hover::Bar(s) = hover { Some(s) } else { None };
         if !self.lane {
             draw_tail_buttons(f, self.bars, size, hot);
         }
@@ -536,19 +554,6 @@ fn note(f: &mut Frame, r: Rectangle, color: Color, selected: bool, hovered: bool
 }
 
 /// The "+" (or "−") button in the tail.
-pub fn round_button(f: &mut Frame, c: Point, d: f32, hot: bool, plus: bool) {
-    let disc = Path::circle(c, d / 2.0);
-    f.fill(&disc, if hot { theme::SURFACE_3 } else { theme::SURFACE });
-    f.stroke(&disc, Stroke::default().with_width(1.0).with_color(theme::LINE_STRONG));
-    let arm = if plus { 5.0 } else { 3.5 };
-    let color = if hot { theme::TEXT } else { theme::TEXT_DIM };
-    let s = Stroke { line_cap: canvas::LineCap::Round, ..Stroke::default().with_width(1.6).with_color(color) };
-    f.stroke(&Path::line(Point::new(c.x - arm, c.y), Point::new(c.x + arm, c.y)), s);
-    if plus {
-        f.stroke(&Path::line(Point::new(c.x, c.y - arm), Point::new(c.x, c.y + arm)), s);
-    }
-}
-
 pub fn label(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: Alignment) {
     f.fill_text(Text {
         content: s.to_string(),
@@ -583,8 +588,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                 match self.hover_at(at, size) {
                     Hover::Control(c) => return Some(Action::publish(RollInput::Control(c)).and_capture()),
                     _ if self.lane && at.x < STRIP_W => return None,
-                    Hover::Add => return Some(Action::publish(RollInput::AddBar).and_capture()),
-                    Hover::Remove => return Some(Action::publish(RollInput::RemoveBar).and_capture()),
+                    Hover::Bar(s) => return Some(Action::publish(RollInput::Bars(s)).and_capture()),
                     // The tail is outside the arrangement: nothing to press there.
                     _ if at.x > timeline::right(size.width) => return None,
                     _ => {}
@@ -682,7 +686,8 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             return mouse::Interaction::default();
         }
         match state.hover {
-            Hover::Add | Hover::Remove | Hover::Ruler | Hover::Key(_) | Hover::Control(_) => mouse::Interaction::Pointer,
+            Hover::Bar(s) if s.refusal(self.bars).is_some() => mouse::Interaction::NotAllowed,
+            Hover::Bar(_) | Hover::Ruler | Hover::Key(_) | Hover::Control(_) => mouse::Interaction::Pointer,
             Hover::Note(_, Zone::End) => mouse::Interaction::ResizingHorizontally,
             Hover::Note(_, Zone::Body) if state.pressed => mouse::Interaction::Grabbing,
             Hover::Note(_, Zone::Body) => mouse::Interaction::Grab,

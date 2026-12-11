@@ -1,0 +1,338 @@
+//! The bar buttons right of the canvas and the piano roll (see `model::bars`): "+1", "×2", "/2"
+//! and "−1", each one undo step.
+//!
+//! **×2** copies everything in the first half into the second, so the doubled arrangement plays
+//! as the old one twice:
+//! - the canvas shapes (each whole, with its instrument, wave and envelope; the instruments'
+//!   mutes and modes are the tracks', and cover the copies), and the notes they render;
+//! - the hand-drawn notes of every instrument (canvas and piano roll) and every drum hit, with
+//!   velocity and variation; a note or hit that would reach past the new end is cut there;
+//! - every automation lane (synth parameters and drum variance), wrap and all;
+//! - the matrix's curves (they span the arrangement: each is squeezed into both halves, so a row
+//!   plays as it did at any speed); a movement take is a curve, so it repeats too;
+//! - the details of notes an imported MIDI file rendered (timing and velocity), onto the copies;
+//! - audio loops run on into the second half (as long as the loop divides the old length, it is
+//!   the same); code patterns render again over the new length.
+//!
+//! What cannot be: an audio one-shot is one clip and plays once; a matrix row that reads a canvas
+//! shape reads that one shape (the copy is another); drum variance is decided step by step and
+//! plays a variation of its own in the second half; a piano roll take kept whole lets go (its
+//! notes, doubled, are the track's own). A shape that starts before the end and runs past it
+//! keeps running into the second half (only its copy is cut, at the new end). The loop is the
+//! arrangement, so it stays the whole of it.
+//!
+//! **/2** and **−1** cut the arrangement: everything that starts at or past the new end goes
+//! (notes, hits, automation points, the canvas shapes, and for /2 the second half of every
+//! matrix curve, the first stretched over the pass); notes reaching past it are cut; an undo
+//! brings it all back. ×2 then /2 is the arrangement as it was.
+//!
+//! **Playing**, the loop follows the new length at once (`hand_session`): ×2 plays on into the
+//! second half; a cut with the playhead past the new end moves it to the same place in the bar
+//! a whole number of the new lengths earlier, so the beat goes on.
+
+use super::Tangents;
+use crate::model::bars::{self, BarStep};
+use crate::model::settings::Details;
+use std::sync::Arc;
+
+impl Tangents {
+    /// A bar button pressed: what it does, unless it cannot (then it says why).
+    pub(super) fn bar_step(&mut self, step: BarStep) {
+        let bars = self.studio.bars();
+        if let Some(why) = step.refusal(bars) {
+            self.status = Some((why.to_string(), std::time::Instant::now()));
+            return;
+        }
+        match step {
+            BarStep::Add => self.add_bar(),
+            BarStep::Double => self.double_bars(),
+            BarStep::Halve | BarStep::Remove => self.cut_bars(step.bars_after(bars), step == BarStep::Halve),
+        }
+    }
+
+    /// "+1": a bar that copies the last one (see `Studio::duplicate_last_bar`; the canvas shapes
+    /// starting in the last bar are copied too, whole).
+    fn add_bar(&mut self) {
+        let key = self.studio.gesture("duplicate-bar");
+        let r = self.studio.duplicate_last_bar(&key).and_then(|end| {
+            let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+            let shapes = crate::model::shapes::with_last_bar_copied(&self.canvas.shapes, end as f64 / q, self.studio.ticks_per_bar() as f64 / q);
+            // A fresh mark: undo takes the copied shapes away with the bar.
+            let mark = self.new_mark();
+            self.commit(&key, mark, shapes)
+        });
+        self.studio.end_gesture();
+        self.report(r);
+    }
+
+    /// "×2" (see the module notes).
+    fn double_bars(&mut self) {
+        let key = self.studio.gesture("double-bars");
+        let r = self.studio.double(&key).and_then(|end| {
+            let beats = end as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+            let shapes = bars::doubled_shapes(&self.canvas.shapes, beats);
+            let mut matrix = self.projects.meta.matrix.clone();
+            for c in &mut matrix.curves {
+                c.strokes = bars::doubled_strokes(&c.strokes);
+            }
+            let mut tracks = self.projects.meta.tracks.clone();
+            for s in tracks.values_mut() {
+                s.take = None;
+                if let Some(d) = &s.detail {
+                    s.detail = Some(Details(Arc::new(bars::doubled_details(&d.0, end))));
+                }
+            }
+            self.projects.set_tracks(tracks);
+            self.projects.set_matrix(matrix);
+            // A fresh mark: undo brings back the shapes, the curves and the settings before.
+            let mark = self.new_mark();
+            self.commit(&key, mark, shapes)
+        });
+        self.studio.end_gesture();
+        self.report(r);
+    }
+
+    /// "−1" and "/2": the arrangement `bars` long (see the module notes); `halve`, the matrix's
+    /// curves keep their first half.
+    fn cut_bars(&mut self, bars: i64, halve: bool) {
+        let key = self.studio.gesture("bars");
+        let r = self.studio.set_bars(&key, bars).and_then(|()| {
+            let beats = self.studio.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+            let shapes = bars::cut_shapes(&self.canvas.shapes, beats);
+            let mut matrix = self.projects.meta.matrix.clone();
+            if halve {
+                for c in &mut matrix.curves {
+                    c.strokes = bars::halved_strokes(&c.strokes);
+                }
+            }
+            if shapes == self.canvas.shapes && matrix == self.projects.meta.matrix {
+                return self.rerender(&key);
+            }
+            self.projects.set_matrix(matrix);
+            let mark = self.new_mark();
+            self.commit(&key, mark, shapes)
+        });
+        self.studio.end_gesture();
+        self.report(r);
+        super::keep_the_beat(&self.player, &self.studio);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::roll::tests_support::app;
+    use crate::app::{Message, Tangents};
+    use crate::model::bars::BarStep;
+    use crate::model::matrix::Curve;
+    use crate::model::notes::NoteKey;
+    use crate::model::shapes::{Anchor, Pt, Shape};
+    use crate::ui::canvas::CanvasInput;
+
+    const Q: i64 = soundcraft_time::TICKS_PER_QUARTER;
+
+    fn press(a: &mut Tangents, step: BarStep) {
+        let _ = a.update(Message::Canvas(CanvasInput::Bars(step)));
+    }
+
+    fn line(inst: usize, pts: &[(f64, f64)]) -> Shape {
+        Shape::new(inst, pts.iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect())
+    }
+
+    /// Everything time-based, as compared: shapes, curves, hand notes, rendered notes, drum hits
+    /// (with variation), the cutoff lane's value every sixteenth over the arrangement (its points
+    /// may differ where they sound the same), the audio clips, the bars.
+    #[derive(Debug, PartialEq)]
+    struct Content {
+        bars: i64,
+        shapes: Vec<Shape>,
+        curves: Vec<Vec<Shape>>,
+        hand: Vec<(NoteKey, u8)>,
+        rendered: Vec<NoteKey>,
+        hits: Vec<crate::studio::FullHit>,
+        lane: Vec<f32>,
+        audio: Vec<(i64, i64)>,
+    }
+
+    fn content(a: &Tangents) -> Content {
+        let s = &a.studio;
+        let clip = s.instruments()[0].clip;
+        let mut hand = s.hand_notes_of(clip);
+        hand.sort_by_key(|(n, _)| (n.start, n.pitch));
+        let mut rendered: Vec<NoteKey> = s.rendered().into_iter().map(|r| r.key).collect();
+        rendered.sort_by_key(|n| (n.start, n.pitch));
+        let mut hits = s.drum_hits_full(s.drums);
+        hits.sort_by_key(|h| (h.1, h.0));
+        Content {
+            bars: s.bars(),
+            shapes: a.canvas.shapes.clone(),
+            curves: a.projects.meta.matrix.curves.iter().map(|c| c.strokes.clone()).collect(),
+            hand,
+            rendered,
+            hits,
+            lane: lane(a, s.total_ticks()),
+            audio: s.audio_tracks().into_iter().flat_map(|t| t.clips).collect(),
+        }
+    }
+
+    /// Two bars of everything: shapes, a curve, hand notes, drum hits on two variations, a cutoff
+    /// lane that starts late and ends high (so the wrap jumps), a bar-long audio loop.
+    fn filled() -> (Tangents, crate::tempdir::TempFile) {
+        let mut a = app();
+        let bar = a.studio.ticks_per_bar();
+        a.studio.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
+        let rate = a.studio.engine.session().sample_rate.hz();
+        let wav = crate::audio_tracks::tests::wav("loop.wav", 2.0, rate);
+        let r = a.studio.action("fill", |s, k| {
+            s.add_note(k, &NoteKey { pitch: 60, start: 0, length: Q })?;
+            s.add_note(k, &NoteKey { pitch: 67, start: bar + Q, length: 2 * Q })?;
+            let d = s.drums;
+            s.add_drum_hits(k, d, &[(0, 0, Q / 4, 110, 0), (1, Q, Q / 4, 90, 2), (0, bar + 2 * Q, Q / 4, 70, 1)])?;
+            s.add_point(k, "cutoff", Q, 400.0)?;
+            s.add_point(k, "cutoff", bar + 3 * Q, 6000.0)?;
+            s.import_audio(k, wav.to_str().unwrap()).map(drop)
+        });
+        r.unwrap();
+        // The curve first, so the shapes' mark keeps it (an undo goes back to that mark).
+        let mut m = a.projects.meta.matrix.clone();
+        m.curves.push(Curve { id: 7, name: "sweep".into(), strokes: vec![line(0, &[(0.1, 0.3), (0.8, 0.9)])] });
+        a.projects.set_matrix(m);
+        a.edit_shapes("shapes", vec![line(0, &[(0.0, 0.0), (2.0, 3.0)]), line(0, &[(4.5, 1.0), (7.0, 2.0)])]);
+        assert!(a.status.is_none(), "{:?}", a.status);
+        (a, wav)
+    }
+
+    #[test]
+    fn doubling_copies_every_kind_into_the_second_half() {
+        let (mut a, _wav) = filled();
+        let one = content(&a);
+        let l = a.studio.total_ticks();
+        press(&mut a, BarStep::Double);
+        assert!(a.status.is_none(), "{:?}", a.status);
+        let two = content(&a);
+        assert_eq!(two.bars, 4);
+        let beats = l as f64 / Q as f64;
+        // Shapes: the old ones, then each a pass later.
+        let moved: Vec<Shape> = one.shapes.iter().map(|s| s.shifted(beats, 0.0)).collect();
+        assert_eq!(two.shapes, [one.shapes.clone(), moved].concat());
+        // Notes, rendered notes and hits: the first half as before, the second the same a pass on.
+        let halves = |v: &[(i64, String)]| -> (Vec<String>, Vec<String>) {
+            let first = v.iter().filter(|x| x.0 < l).map(|x| format!("{} {}", x.0, x.1)).collect();
+            let second = v.iter().filter(|x| x.0 >= l).map(|x| format!("{} {}", x.0 - l, x.1)).collect();
+            (first, second)
+        };
+        let hand: Vec<(i64, String)> = two.hand.iter().map(|(n, v)| (n.start, format!("{} {} {v}", n.pitch, n.length))).collect();
+        let rendered: Vec<(i64, String)> = two.rendered.iter().map(|n| (n.start, format!("{} {}", n.pitch, n.length))).collect();
+        let hits: Vec<(i64, String)> = two.hits.iter().map(|h| (h.1, format!("{} {} {} {}", h.0, h.2, h.3, h.4))).collect();
+        for (what, v, n) in [("hand notes", hand, one.hand.len()), ("rendered", rendered, one.rendered.len()), ("hits", hits, one.hits.len())] {
+            let (first, second) = halves(&v);
+            assert_eq!(first.len(), n, "{what}: the first half as it was");
+            assert_eq!(first, second, "{what}: the second half is the first");
+        }
+        assert!(two.hits.iter().any(|h| h.1 >= l && h.4 == 2), "a hit's variation is copied");
+        // The lane: the first pass as before, the wrap's jump kept, then the same again.
+        assert_eq!(two.lane.len(), 2 * one.lane.len());
+        for (k, v) in one.lane.iter().enumerate() {
+            let (a1, a2) = (two.lane[k], two.lane[k + one.lane.len()]);
+            assert!((v - a1).abs() < 1.0 && (v - a2).abs() < 1.0, "cutoff at sixteenth {k}: {v} | {a1} | {a2}");
+        }
+        // The curve plays twice over; the audio loop runs on.
+        let c1 = crate::model::matrix::curve_signal(&one.curves[0], 400);
+        let c2 = crate::model::matrix::curve_signal(&two.curves[0], 800);
+        assert!((0..800).all(|k| (c2[k] - c1[k % 400]).abs() < 0.01), "the curve twice");
+        assert_eq!(two.audio.len(), 2 * one.audio.len(), "the loop fills the new half: {:?}", two.audio);
+        // ×2 then /2: as it was. Undo and redo of the doubling.
+        press(&mut a, BarStep::Halve);
+        assert_eq!(content(&a), one, "×2 then /2");
+        let _ = a.update(Message::Undo);
+        assert_eq!(content(&a), two, "undo of /2");
+        let _ = a.update(Message::Undo);
+        assert_eq!(content(&a), one, "undo of ×2: everything as it was");
+        let _ = a.update(Message::Redo);
+        assert_eq!(content(&a), two, "redo");
+    }
+
+    /// The synth's cutoff lane every sixteenth up to `end` (ticks).
+    fn lane(a: &Tangents, end: i64) -> Vec<f32> {
+        let pts = a.studio.lane_points(a.studio.synth, "cutoff");
+        (0..end).step_by(Q as usize / 4).map(|t| crate::model::automation::value_at(&pts, t as f64).unwrap_or(0.0)).collect()
+    }
+
+    #[test]
+    fn cutting_removes_what_starts_past_the_end_and_undo_brings_it_back() {
+        let (mut a, _wav) = filled();
+        let one = content(&a);
+        press(&mut a, BarStep::Remove);
+        let cut = content(&a);
+        assert_eq!(cut.bars, 1);
+        assert_eq!(cut.shapes.len(), 1, "the shape in the second bar goes, as its notes do");
+        let bar = a.studio.ticks_per_bar();
+        assert_eq!(cut.hand, one.hand.iter().filter(|n| n.0.start < bar).copied().collect::<Vec<_>>());
+        assert_eq!(cut.hits, one.hits.iter().filter(|h| h.1 < bar).copied().collect::<Vec<_>>());
+        assert!(cut.hits.len() < one.hits.len());
+        let _ = a.update(Message::Undo);
+        assert_eq!(content(&a), one);
+        press(&mut a, BarStep::Halve);
+        assert_eq!(content(&a).curves[0], crate::model::bars::halved_strokes(&one.curves[0]), "the curve's first half over the pass");
+    }
+
+    /// The doubled arrangement bounced is the old one exported as two passes (no tail).
+    #[test]
+    fn a_doubled_bounce_is_the_old_one_played_twice() {
+        use crate::studio::Studio;
+        let dir = crate::tempdir::TempDir::new("tangents-double-bounce");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Studio::new().unwrap();
+        let bar = s.ticks_per_bar();
+        s.action("fill", |s, k| {
+            s.set_bars(k, 2)?;
+            s.add_note(k, &NoteKey { pitch: 57, start: Q / 2, length: Q })?;
+            s.add_note(k, &NoteKey { pitch: 64, start: bar + Q, length: 3 * Q })?;
+            let d = s.drums;
+            s.add_drum_hits(k, d, &[(1, Q, Q / 4, 100, 0), (2, bar + 2 * Q, Q / 4, 80, 0)])?;
+            s.add_point(k, "cutoff", Q, 300.0)?;
+            s.add_point(k, "cutoff", 2 * bar - Q, 7000.0).map(drop)
+        })
+        .unwrap();
+        let twice = dir.join("twice.wav");
+        let mut job = s.export_job(&twice, 2, 0.0, &[]).unwrap();
+        while job.step(|| true).unwrap().is_none() {}
+        s.action("double", |s, k| s.double(k).map(drop)).unwrap();
+        let doubled = dir.join("doubled.wav");
+        s.bounce(&doubled).unwrap();
+        let (a, b) = (crate::probe::read_wav_left(&twice).unwrap(), crate::probe::read_wav_left(&doubled).unwrap());
+        let n = usize::try_from(s.loop_range().1).unwrap();
+        assert!(a.len() >= n && b.len() >= n, "{} {} {n}", a.len(), b.len());
+        let rms = |x: &mut dyn Iterator<Item = f32>| -> f32 {
+            let (sum, k) = x.fold((0.0f64, 0usize), |(s, k), v| (s + f64::from(v * v), k + 1));
+            (sum / k.max(1) as f64).sqrt() as f32
+        };
+        let level = rms(&mut a[..n].iter().copied());
+        let diff = rms(&mut a[..n].iter().zip(&b[..n]).map(|(x, y)| x - y));
+        assert!(level > 0.01, "it sounds: {level}");
+        assert!(diff < level * 0.01, "the same within 1%: {diff} against {level}");
+    }
+
+    #[test]
+    fn the_buttons_refuse_at_their_limits() {
+        let mut a = app();
+        assert_eq!(a.studio.bars(), 1);
+        for step in [BarStep::Halve, BarStep::Remove] {
+            press(&mut a, step);
+            assert_eq!(a.studio.bars(), 1, "{step:?} at one bar");
+            assert!(a.status.take().is_some(), "it says why");
+        }
+        press(&mut a, BarStep::Add);
+        press(&mut a, BarStep::Add);
+        press(&mut a, BarStep::Halve);
+        assert_eq!(a.studio.bars(), 3, "an odd count does not halve");
+        a.status = None;
+        a.studio.action("bars", |s, k| s.set_bars(k, 500)).unwrap();
+        press(&mut a, BarStep::Double);
+        assert_eq!(a.studio.bars(), 500, "doubled would pass 999");
+        a.studio.action("bars", |s, k| s.set_bars(k, 499)).unwrap();
+        press(&mut a, BarStep::Double);
+        assert_eq!(a.studio.bars(), 998);
+        press(&mut a, BarStep::Halve);
+        assert_eq!(a.studio.bars(), 499);
+    }
+}

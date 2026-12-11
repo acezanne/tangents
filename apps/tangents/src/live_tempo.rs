@@ -311,6 +311,35 @@ mod tests {
     }
 
     #[test]
+    fn doubling_plays_on_and_halving_keeps_the_beat() {
+        let mut s = studio_at(120.0);
+        let mut live = Live::start(&s, FreeRun::default());
+        let b = beat(&s) as f64;
+        // One bar of kicks; at beat 3.5 it doubles: the kicks go on into the copied bar.
+        live.run((3.5 * b) as usize);
+        let t = live.out.len() as i64;
+        s.action("double", |s, k| s.double(k).map(drop)).unwrap();
+        crate::app::hand_session(&live.player, &s);
+        live.run((2.0 * b) as usize);
+        let got: Vec<i64> = onsets(&live.out).into_iter().filter(|x| *x > t + 64).map(|x| x - t).collect();
+        let want: Vec<i64> = [0.5, 1.5].iter().map(|x| (x * b) as i64).collect();
+        assert_eq!(got.len(), want.len(), "doubled: heard {got:?}, want {want:?}");
+        assert!(got.iter().zip(&want).all(|(g, w)| (g - w).abs() <= TOL), "doubled: heard {got:?}, want {want:?}");
+        // Now at beat 1.5 of the second bar: halved, it plays on from beat 1.5 of the first
+        // (not from the start).
+        let t = live.out.len() as i64;
+        s.action("halve", |s, k| s.set_bars(k, 1)).unwrap();
+        crate::app::hand_session(&live.player, &s);
+        crate::app::keep_the_beat(&live.player, &s);
+        live.run((4.0 * b) as usize);
+        let got: Vec<i64> = onsets(&live.out).into_iter().filter(|x| *x > t + 64).map(|x| x - t).collect();
+        let want: Vec<i64> = [0.5, 1.5, 2.5, 3.5].iter().map(|x| (x * b) as i64).collect();
+        assert_eq!(got.len(), want.len(), "halved: heard {got:?}, want {want:?}");
+        assert!(got.iter().zip(&want).all(|(g, w)| (g - w).abs() <= TOL), "halved: heard {got:?}, want {want:?}");
+        assert!(live.player.position() < s.loop_range().1);
+    }
+
+    #[test]
     fn more_bars_while_playing_loop_at_the_new_length() {
         let mut s = studio_at(120.0);
         let mut live = Live::start(&s, FreeRun::default());

@@ -13,6 +13,7 @@
 pub mod audio;
 mod audio_view;
 mod audition;
+mod bars;
 mod brick;
 pub mod bring;
 mod canvas;
@@ -482,6 +483,17 @@ pub(crate) fn hand_session(player: &Player, studio: &Studio) {
     if player.is_playing() {
         let (start, end) = studio.loop_hold.unwrap_or_else(|| studio.loop_range());
         player.set_loop(Some(soundcraft_time::Range::new(start, end)));
+    }
+}
+
+/// After the arrangement got shorter while playing with the playhead past its new end: the
+/// playhead moves a whole number of the new lengths back, to the same place in the bar, so the
+/// beat goes on (left alone, the player would wrap to the start at once).
+pub(crate) fn keep_the_beat(player: &Player, studio: &Studio) {
+    let end = studio.loop_range().1;
+    let at = player.position();
+    if player.is_playing() && end > 0 && at >= end {
+        player.locate(at % end);
     }
 }
 

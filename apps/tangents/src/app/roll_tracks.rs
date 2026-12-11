@@ -471,7 +471,7 @@ impl Tangents {
                 let factor = (1.0 - dy * 0.004).clamp(0.5, 2.0);
                 self.zoom_rows(t, v, v.1 * factor, at.y);
             }
-            RollInput::AddBar | RollInput::RemoveBar => {}
+            RollInput::Bars(_) => {}
             RollInput::Press { .. } | RollInput::VelocityPress { .. } => {
                 self.edit_roll(t);
                 self.in_lane(t, |a| a.roll_input(input));
