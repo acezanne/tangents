@@ -306,9 +306,16 @@ impl Tangents {
             MixMsg::AddFx(plugin) => {
                 let ch = self.tab();
                 self.view.popup = None;
+                // tg-chop cranks the track's two sends: made (at off) if missing.
+                let chop = plugin == soundcraft_dsp::plugins::chop::CHOP_INFO.id;
+                let track = self.studio.channel_track(ch).map(|t| t.0);
+                let missing: Vec<usize> = track.filter(|_| chop).map_or_else(Vec::new, |t| (0..2).filter(|n| !self.has_send(t, *n)).collect());
                 match self.studio.action("fx-add", |s, k| {
                     let slot = s.add_effect(k, ch, &plugin)?;
                     s.store_defaults(k, ch, slot)?;
+                    for n in &missing {
+                        s.set_send(k, ch, *n, crate::model::mix::send_db(0.0))?;
+                    }
                     Ok(slot)
                 }) {
                     Ok(slot) => {
@@ -369,7 +376,13 @@ impl Tangents {
                 self.report(r);
             }
             MixMsg::Duck(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
-            MixMsg::Chop(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
+            MixMsg::Chop(ch, slot, which, input) => {
+                self.pad_input_on(ch, slot, which.ids(), which.reset(), input);
+                // The right pad's last fifth down cranks the sends (see `chop`).
+                if which == crate::ui::chop::Which::Repeat {
+                    self.crank_tick();
+                }
+            }
             MixMsg::Basics(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
             MixMsg::BasicsEq(ch, slot, input) => self.basics_eq(ch, slot, input),
             MixMsg::BasicsOverride(ch, slot, db) => {

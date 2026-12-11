@@ -544,8 +544,11 @@ impl Tangents {
         let Some(live) = self.sess.live.as_ref() else { return };
         let changed_cells: Vec<(u64, f32)> =
             cells.into_iter().filter(|(id, v)| live.last.cells.get(id).is_none_or(|x| (x - v).abs() >= EPS)).collect();
-        let devices: HashMap<u64, Target> =
-            if changed_cells.is_empty() { HashMap::new() } else { self.device_rows().into_iter().map(|r| (r.0, r.4)).collect() };
+        let devices: HashMap<u64, Target> = if changed_cells.is_empty() {
+            HashMap::new()
+        } else {
+            self.device_rows().into_iter().map(|r| (r.0, r.4)).chain(self.crank_rows().into_iter().map(|r| (r.0, r.1))).collect()
+        };
         let hub = Arc::clone(&self.ctl.controls.hub);
         let Some(live) = self.sess.live.as_mut() else { return };
         hub.with_raw(|r| {

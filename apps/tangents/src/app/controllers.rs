@@ -98,7 +98,7 @@ impl Tangents {
             let start = if st.tangent { 0.5 } else { self.ctl.controls.hub.latest(&control).unwrap_or_else(|| control.rest()) };
             let cell = Arc::clone(self.ctl.cells.entry(id).or_insert_with(|| soundcraft_mix::live_cell(start)));
             if enabled {
-                feeds.push(Feed { row: id, control, slew: st.slew, rate: st.tangent, cell, offset: 0.0 });
+                feeds.push(Feed { row: id, control, slew: st.slew, rate: st.tangent, cell, offset: 0.0, lift: None });
             }
         }
         // A device panel's gamepad layout (see `pad_map`).

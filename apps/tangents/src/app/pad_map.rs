@@ -32,7 +32,8 @@
 //! 2. Relative: each send starts where it is and moves as the pad tilts from where it was when
 //! the gyro came on (no jump), smoothed ([`GYRO_SLEW`]). Motion is read only through Apple's
 //! GameController (a DualSense or DualShock); gilrs reads none, so there the switch is
-//! unavailable.
+//! unavailable. tg-chop's sends crank (the right stick's last fifth down, see `app::chop`) lifts
+//! the gyro's sends towards full on top of where the gyro has them.
 
 use super::{Message, Tangents};
 use crate::controls::{Axis, Control, PadButton, PadInput, PadMotion, Side, StickMode};
@@ -64,8 +65,8 @@ const fn stick(side: Side, axis: Axis) -> PadInput {
 
 /// tg-chop: the triggers close the filters, the sticks are the pads (spring-centred: let go,
 /// they rest): the left stick across moves the slice (left back), up and down the pitch; the
-/// right stick across the repeat, up stretch and down decay. The bumpers play the samples while
-/// held.
+/// right stick across the repeat, up the gate (and the level down), down the phaser, its last
+/// fifth cranking the track's aux sends up. The bumpers play the samples while held.
 pub static CHOP: Layout = Layout {
     plugin: "tg-chop",
     bindings: &[
@@ -244,7 +245,7 @@ impl Tangents {
         self.device_key(ch, slot).is_some() && !self.pad_device(ch, slot).is_some_and(|d| d.sticky)
     }
 
-    fn has_send(&self, track: u64, n: usize) -> bool {
+    pub(super) fn has_send(&self, track: u64, n: usize) -> bool {
         let s = self.studio.engine.session();
         let bus = crate::mixer::AUX.get(n).and_then(|name| s.bus_by_name(name)).map(|b| b.id);
         let t = s.track(soundcraft_engine::model::TrackId(track));
@@ -379,23 +380,28 @@ impl Tangents {
     pub(super) fn device_feeds(&mut self) -> Vec<crate::controls::Feed> {
         self.take_gyro_offsets();
         let rows = self.device_rows();
+        // The gyro's sends lifted by the track's sends crank.
+        let lift = self.pad_holder().filter(|h| h.gyro).map(|h| self.crank_lift(h.track));
         rows.into_iter()
-            .map(|(id, control, slew, offset, _)| {
+            .map(|(id, control, slew, offset, t)| {
                 let start = (self.ctl.controls.hub.latest(&control).unwrap_or_else(|| control.rest()) + offset).clamp(0.0, 1.0);
                 let cell = Arc::clone(self.ctl.cells.entry(id).or_insert_with(|| soundcraft_mix::live_cell(start)));
-                crate::controls::Feed { row: id, control, slew, rate: false, cell, offset }
+                let lift = lift.clone().filter(|_| matches!(t.what, What::Send { .. }));
+                crate::controls::Feed { row: id, control, slew, rate: false, cell, offset, lift }
             })
             .collect()
     }
 
-    /// The live rows' ids now.
+    /// The live rows' ids now (tg-chop's sends crank's too).
     pub(super) fn device_row_ids(&self) -> Vec<u64> {
-        self.device_rows().into_iter().map(|r| r.0).collect()
+        self.device_rows().into_iter().map(|r| r.0).chain(self.crank_rows().into_iter().map(|r| r.0)).collect()
     }
 
-    /// The mapping's connections for the table (each its target alone).
+    /// The mapping's connections for the table (each its target alone), then tg-chop's sends
+    /// crank's.
     pub(super) fn device_conns(&self) -> Vec<ModConnection> {
-        self.device_rows()
+        let mut conns: Vec<ModConnection> = self
+            .device_rows()
             .into_iter()
             .filter_map(|(id, _, _, _, t)| {
                 let target = self.resolve_target(&t).ok()?;
@@ -410,7 +416,9 @@ impl Tangents {
                     driven: None,
                 })
             })
-            .collect()
+            .collect();
+        conns.extend(self.crank_conns());
+        conns
     }
 
     /// The binding of parameter `id` of `ch`'s insert `slot` while it holds the pad: its row and

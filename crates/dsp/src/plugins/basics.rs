@@ -477,16 +477,7 @@ impl Basics {
             // Phaser: four first-order allpasses swept 200 Hz … 3.2 kHz, some feedback.
             0 => {
                 let hz = 200.0 * 16f32.powf(0.5 + 0.5 * s);
-                let t = (std::f32::consts::PI * hz / sr).tan();
-                let a = (t - 1.0) / (t + 1.0);
-                let mut y = x + 0.5 * d * e.fb[c];
-                for z in &mut e.ap[c] {
-                    let out = a * y + *z;
-                    *z = flush(y - a * out);
-                    y = out;
-                }
-                e.fb[c] = flush(y);
-                y
+                phaser(&mut e.ap[c], &mut e.fb[c], x, hz, 0.5 * d, sr)
             }
             // Flanger: 0.5 … 4 ms, feedback with depth.
             1 => {
@@ -504,6 +495,23 @@ impl Basics {
             }
         }
     }
+}
+
+/// One sample through a phaser (tg-basics' and tg-chop's): four first-order allpasses `ap`
+/// with their corner at `hz`, `feedback` of the last one's output `fb` fed back into the
+/// first. The wet signal alone: mixed half and half with the dry, its notches are deepest.
+#[inline]
+pub(crate) fn phaser(ap: &mut [f32; 4], fb: &mut f32, x: f32, hz: f32, feedback: f32, sr: f32) -> f32 {
+    let t = (std::f32::consts::PI * hz.min(0.45 * sr) / sr).tan();
+    let a = (t - 1.0) / (t + 1.0);
+    let mut y = x + feedback * *fb;
+    for z in ap.iter_mut() {
+        let out = a * y + *z;
+        *z = flush(y - a * out);
+        y = out;
+    }
+    *fb = flush(y);
+    y
 }
 
 impl Plugin for Basics {

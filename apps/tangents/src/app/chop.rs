@@ -1,21 +1,57 @@
 //! tg-chop in the app: its samples (the bundled two, a user's file chosen or dropped on a slot,
-//! copied into the project), the slots' buttons held to audition, and loading the samples off
-//! the interface's thread (see `crate::chop_samples`). The panel is drawn in `panel`.
+//! copied into the project), the slots' buttons held to audition, loading the samples off the
+//! interface's thread (see `crate::chop_samples`), and the sends crank. The panel is drawn in
+//! `panel`.
+//!
+//! **The sends crank.** The right pad's last fifth down (the phaser full) cranks the track's two
+//! aux sends from their set levels up to full (0 dB) at the bottom ([`sends_crank`]). The sends
+//! are the track's, so the app does it, not the effect: at each tick (and as a pad on the screen
+//! moves) it reads where each tg-chop's right pad is, as the puck shows it (the gamepad, the
+//! mouse, a curve or a lane playing it), and for each track takes the deepest. While it is past
+//! the edge, each send of the track has a live connection of its own (the first on it), its
+//! window from the level the send was at when the crank began to full, its cell the crank; back
+//! above the edge, the connections go and the sends are their set levels again. Nothing is
+//! written to the project and no undo step is made: the set levels are never touched (a send
+//! moved by hand while it cranks is heard at its new level when the crank lets go). With the
+//! gyro → sends switch on, the gyro has the sends instead and the crank lifts its value towards
+//! full, `g + (1 − g) · crank` (in the controls thread, see `controls::Feed::lift`). Adding a
+//! tg-chop makes the track's two sends (at off) if they are missing, in the same undo step; a
+//! track without them is not cranked. A send's crank is at the tick's pace (a frame while
+//! playing, 30 ms otherwise); an export plays the connections as they are when it starts.
 
 use super::{Message, Tangents};
 use crate::chop_samples::{self, ChopRef};
 use crate::model::matrix::{Slot, Target, What};
 use crate::model::mix::Channel;
+use crate::ui::chop::Which;
 use iced::Task;
-use soundcraft_dsp::plugins::chop::CHOP_INFO;
+use soundcraft_dsp::plugins::chop::{CHOP_INFO, sends_crank};
+use soundcraft_mix::{ModConnection, ModLink};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// A slot's parameters: its gate, trim and sample number.
 pub const SLOT_IDS: [[&str; 3]; 2] = [["left", "left_trim", "left_sample"], ["right", "right_trim", "right_sample"]];
 /// The slots' buttons, as the gamepad's bumpers name them.
 pub const SLOT_KEYS: [&str; 2] = ["l1", "r1"];
+/// The sends crank's live rows' ids (out of the matrix's and the gamepad layouts' way).
+pub const CRANK_BASE: u64 = 3 << 61;
+
+/// The sends crank's row for send `n` of `track`.
+pub fn crank_row(track: u64, n: u8) -> u64 {
+    CRANK_BASE | (((track << 1) | u64::from(n & 1)) & ((1 << 61) - 1))
+}
+
+/// A track's sends crank (see the module notes).
+#[derive(Default)]
+pub struct Crank {
+    /// How far it is cranked (0 … 1, as bits): what the gyro's sends are lifted by.
+    pub lift: Arc<AtomicU32>,
+    /// The sends it drives itself while it cranks: each with the level (travel) it began from.
+    pub sends: Vec<(u8, f32)>,
+}
 
 #[derive(Default)]
 pub struct ChopState {
@@ -27,6 +63,8 @@ pub struct ChopState {
     pub pointed: Option<(Channel, usize, usize)>,
     /// Loads on the calling thread (tests).
     pub sync: bool,
+    /// Each track's sends crank.
+    pub crank: HashMap<u64, Crank>,
 }
 
 #[derive(Clone, Debug)]
@@ -70,6 +108,99 @@ impl Tangents {
             }
         }
         Task::none()
+    }
+
+    /// The cell a track's sends crank keeps (made if need be).
+    pub(super) fn crank_lift(&mut self, track: u64) -> Arc<AtomicU32> {
+        Arc::clone(&self.chop.crank.entry(track).or_default().lift)
+    }
+
+    /// The sends crank's own rows now: (row id, target, the level it began from).
+    pub(super) fn crank_rows(&self) -> Vec<(u64, Target, f32)> {
+        let mut out = Vec::new();
+        for (track, c) in &self.chop.crank {
+            for (n, base) in &c.sends {
+                out.push((crank_row(*track, *n), Target { track: *track, what: What::Send { n: *n } }, *base));
+            }
+        }
+        out
+    }
+
+    /// Its connections for the table: each its send from where it began to full (none on a
+    /// send the hand has).
+    pub(super) fn crank_conns(&self) -> Vec<ModConnection> {
+        self.crank_rows()
+            .into_iter()
+            .filter(|(_, t, _)| !self.matrix.hand.iter().any(|(h, _)| h == t))
+            .filter_map(|(id, t, base)| {
+                let target = self.resolve_target(&t).ok()?;
+                let live = Some(Arc::clone(self.ctl.cells.get(&id)?));
+                Some(ModConnection {
+                    signal: Arc::from(Vec::new()),
+                    ratio: 1.0,
+                    depth: 1.0,
+                    gain: 1.0,
+                    targets: vec![ModLink { target, min: base, max: 1.0 }],
+                    live,
+                    driven: None,
+                })
+            })
+            .collect()
+    }
+
+    /// How far each track's tg-chops crank its sends now (the deepest of them; bypassed ones
+    /// not), and every track cranked before.
+    fn crank_wanted(&self) -> HashMap<u64, f32> {
+        let mut want: HashMap<u64, f32> = self.chop.crank.keys().map(|t| (*t, 0.0)).collect();
+        for ch in self.every_channel() {
+            let Some(track) = self.studio.channel_track(ch) else { continue };
+            for fx in self.studio.effects(ch).into_iter().filter(|f| f.plugin == CHOP_INFO.id && !f.bypass) {
+                let (_, y) = self.pad_at(ch, fx.slot, Which::Repeat.ids(), Which::Repeat.reset());
+                let c = sends_crank(crate::ui::chop::value("shape", y));
+                let w = want.entry(track.0).or_insert(0.0);
+                *w = w.max(c);
+            }
+        }
+        want
+    }
+
+    /// The sends crank followed (see the module notes): at each tick and as a pad on the
+    /// screen moves.
+    pub(super) fn crank_tick(&mut self) {
+        let want = self.crank_wanted();
+        let gyro = self.pad_holder().filter(|h| h.gyro).map(|h| h.track);
+        let mut changed = false;
+        for (track, c) in want {
+            let own = c > 0.0 && gyro != Some(track);
+            let engaged = self.chop.crank.get(&track).is_some_and(|k| !k.sends.is_empty());
+            if own && !engaged {
+                let sends: Vec<(u8, f32)> = (0..2u8)
+                    .filter(|n| self.has_send(track, usize::from(*n)))
+                    .map(|n| (n, self.target_travel(&Target { track, what: What::Send { n } }).unwrap_or(0.0)))
+                    .collect();
+                for (n, _) in &sends {
+                    self.ctl.cells.insert(crank_row(track, *n), soundcraft_mix::live_cell(c));
+                }
+                changed |= !sends.is_empty();
+                self.chop.crank.entry(track).or_default().sends = sends;
+            } else if !own && engaged {
+                let k = self.chop.crank.entry(track).or_default();
+                for (n, _) in k.sends.drain(..) {
+                    self.ctl.cells.remove(&crank_row(track, n));
+                }
+                changed = true;
+            }
+            let k = self.chop.crank.entry(track).or_default();
+            k.lift.store(c.to_bits(), Ordering::Relaxed);
+            for (n, _) in &k.sends {
+                if let Some(cell) = self.ctl.cells.get(&crank_row(track, *n)) {
+                    cell.store(c.to_bits(), Ordering::Relaxed);
+                }
+            }
+        }
+        if changed {
+            self.apply_matrix();
+        }
     }
 
     /// The sample number a slot plays.

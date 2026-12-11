@@ -10,9 +10,10 @@
 //!
 //! "repeat · shape" (the right stick): left of the centre the straight steps, halving as it goes
 //! (1/4 to 1/64), right of it the triplets (1/4t to 1/32t), each a column of the stepped grid;
-//! up stretches the slice (1.5×, 2×, 3×, 4×: the loop as much longer, a tick each), down
-//! shortens each fragment's decay (a gate, the whole fragment down to 5 % of it). The repeat
-//! playing lights its column and a thin line runs through it with the phase.
+//! up the gate (an aggressive noise gate, the level down to −10 dB at the top), down the phaser
+//! growing over four fifths of the travel; the last fifth (a faint band at the bottom, a tick at
+//! its edge) also cranks the track's aux sends up to full. The repeat playing lights its column
+//! and a thin line runs through it with the phase.
 //!
 //! The centre band of each stepped axis is the dead zone (a stick's rest): there nothing happens.
 
@@ -24,7 +25,8 @@ use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::text::Alignment;
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 use soundcraft_dsp::plugins::chop::{
-    CHOP_INFO, ChopReading, DEAD, MAX_SHIFT, STRAIGHT, STRETCH, TRIPLETS, decay_fraction, repeat_step, semitones, shift_quarters, stretch,
+    CHOP_INFO, ChopReading, DEAD, MAX_SHIFT, PHASER_SPAN, STRAIGHT, TRIPLETS, gate_amount, phaser_amount, repeat_step, semitones, sends_crank,
+    shift_quarters,
 };
 
 /// Which of the two pads.
@@ -32,7 +34,8 @@ use soundcraft_dsp::plugins::chop::{
 pub enum Which {
     /// Pad 1 (the left stick): the slice's move across, pitch up.
     Pitch,
-    /// Pad 2 (the right stick): repeat across, decay (down) and stretch (up).
+    /// Pad 2 (the right stick): repeat across, the gate (up) and the phaser (down; then the
+    /// sends).
     Repeat,
 }
 
@@ -71,10 +74,13 @@ pub fn travel(id: &str, v: f32) -> f32 {
 
 /// What the shape axis reads (its value −1 … 1).
 pub fn shape_text(y: f32) -> String {
-    if let Some(f) = decay_fraction(y) {
-        format!("decay {:.0}%", f * 100.0)
-    } else if y > DEAD {
-        format!("stretch {}×", stretch(y))
+    let (gate, phaser) = (gate_amount(y), phaser_amount(y));
+    if sends_crank(y) > 0.0 {
+        "phaser + sends".into()
+    } else if phaser > 0.0 {
+        format!("phaser {:.0}%", phaser * 100.0)
+    } else if gate > 0.0 {
+        format!("gate {:.0}%", gate * 100.0)
     } else {
         "as played".into()
     }
@@ -138,7 +144,7 @@ impl Pad {
 
     /// The stepped grid: the dead zones faint bands, the steps' edges hairlines (the repeat's
     /// columns), the other steps ticks at the edges (the pitch's semitones at the sides, the
-    /// slice's quarters at the top and bottom, the stretch's steps at the sides of the top half).
+    /// slice's quarters at the top and bottom; the sends' band at the bottom of the repeat pad).
     fn grid(&self, f: &mut Frame, fl: Rectangle) {
         let x_of = |v: f32| fl.x + fl.width * (v + 1.0) / 2.0;
         let y_of = |v: f32| fl.y + fl.height * (1.0 - (v + 1.0) / 2.0);
@@ -176,10 +182,10 @@ impl Pad {
                         f.stroke(&Path::line(Point::new(x, fl.y), Point::new(x, fl.y + fl.height)), faint);
                     }
                 }
-                // The stretch's steps up.
-                for e in edges(STRETCH.len()).skip(1) {
-                    side_tick(f, y_of(e), 5.0);
-                }
+                // The last fifth down: the phaser full, the sends cranked.
+                let edge = y_of(-(DEAD + (1.0 - DEAD) * PHASER_SPAN));
+                f.fill_rectangle(Point::new(fl.x, edge), Size::new(fl.width, fl.y + fl.height - edge), dead);
+                side_tick(f, edge, 7.0);
                 self.playing(f, fl, x_of);
             }
         }
@@ -241,7 +247,7 @@ impl canvas::Program<XyInput> for Pad {
         draw_puck(&mut f, fl, puck_at(size, (self.x, self.y)), state, self.automated);
         let words = match self.which {
             Which::Pitch => ["pitch ↑", "↓", "← back", "forward →"],
-            Which::Repeat => ["stretch ↑", "↓ decay", "← ½ steps", "triplets →"],
+            Which::Repeat => ["gate ↑", "↓ phaser", "← ½ steps", "triplets →"],
         };
         axes(&mut f, size, fl, words);
         vec![f.into_geometry()]
@@ -266,8 +272,12 @@ mod tests {
         assert_eq!(p(Which::Pitch, 0.0, 0.5).0, "16 q back", "left: back");
         assert_eq!(p(Which::Pitch, 1.0, 0.5).0, "16 q fwd");
         assert_eq!(p(Which::Repeat, 0.5, 0.5), ("off".to_string(), "as played".to_string()));
-        assert_eq!(p(Which::Repeat, 0.0, 0.0), ("1/64".to_string(), "decay 5%".to_string()), "down: decay");
-        assert_eq!(p(Which::Repeat, 1.0, 1.0), ("1/32t".to_string(), "stretch 4×".to_string()), "up: stretch");
-        assert_eq!(p(Which::Repeat, 0.5, 0.7).1, "stretch 2×");
+        assert_eq!(p(Which::Repeat, 0.0, 0.0), ("1/64".to_string(), "phaser + sends".to_string()), "down: the phaser, then the sends");
+        assert_eq!(p(Which::Repeat, 1.0, 1.0), ("1/32t".to_string(), "gate 100%".to_string()), "up: the gate");
+        // Pad travel for a part of the axis's travel past the dead zone, up or down.
+        let y = |t: f32| 0.5 + 0.5 * (DEAD + (1.0 - DEAD) * t);
+        assert_eq!(p(Which::Repeat, 0.5, y(0.6)).1, "gate 60%");
+        assert_eq!(p(Which::Repeat, 0.5, 1.0 - y(0.36)).1, "phaser 45%");
+        assert_eq!(p(Which::Repeat, 0.5, 1.0 - y(0.85)).1, "phaser + sends");
     }
 }

@@ -19,7 +19,8 @@
 //!   `add-roll`, `editor:<roll|canvas>`, `tab:drums`, `tab:main`, `rec` (an audio track with its recording helper), `space`, `brick`, `tune`, `space-pick`, `dub`,
 //!   `dub-mode`, `duck`, `duck-pick` (tg-duck on the synth, its trace made up; its chooser), `duck-more`
 //!   (two more tg-ducks on the synth), `chop`, `chop-busy` (tg-chop on the synth; busy: its pads
-//!   off centre, a repeat playing (made up), its left slot held), `chop-pad-armed`, `chop-pad`, `basics`, `basics-busy` (the synth's tg-basics; busy: bands, filters, compressing, a chorus) (its gamepad icon armed with no pad; held by a made-up DualSense, gyro on), `rig` ("connected devices" with named devices), `visual:<spectrum|waveform|drift|off>` (the picture behind the window in that style, on a test signal), `reopen` (the project opened again from the store, as from the welcome screen), `device`, `device-pick`, `device-drums` (the synth on a
+//!   off centre, a repeat playing (made up), its left slot held), `chop-gate`, `chop-sends` (so,
+//!   the right pad up in the gate, down in the phaser's last fifth), `chop-pad-armed`, `chop-pad`, `basics`, `basics-busy` (the synth's tg-basics; busy: bands, filters, compressing, a chorus) (its gamepad icon armed with no pad; held by a made-up DualSense, gyro on), `rig` ("connected devices" with named devices), `visual:<spectrum|waveform|drift|off>` (the picture behind the window in that style, on a test signal), `reopen` (the project opened again from the store, as from the welcome screen), `device`, `device-pick`, `device-drums` (the synth on a
 //!   midi out device with its parameters, its chooser; the drums on the TR-8S's notes),
 //!   `move-notes` (the synth's notes to a piano roll track), `fold-all` (every lane folded), `play`, `escape`, `fixtures` (fake projects of different character in the data
 //!   folder), `welcome` (the welcome screen as at start), `welcome-back`, `filter:<text>` (the

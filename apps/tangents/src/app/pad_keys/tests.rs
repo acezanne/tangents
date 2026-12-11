@@ -187,7 +187,7 @@ fn held_by_a_panel_circle_records_every_pad_action_and_square_stops() {
     // Second: started (waiting for the first move).
     tap(&mut a, PadButton::East);
     assert_eq!(a.pad_rec(), PadRec::Taking);
-    // The pad plays: the right stick (repeat, then decay), the left bumper (a sample).
+    // The pad plays: the right stick (repeat, then the phaser), the left bumper (a sample).
     at(&mut a, 1000);
     send(&mut a, vec![stick(Side::Right, Axis::X, -0.6)]);
     at(&mut a, 20_000);

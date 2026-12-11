@@ -11,29 +11,38 @@
 //! stay in time: its first pass is the audio as it is recorded, then it loops. Centred again,
 //! the audio passes.
 //!
-//! **Pad 2 (right stick) Y: decay ↓ / stretch ↑** (the `shape` parameter, −1 … 1).
-//! - *Down: decay*, a gate on each fragment: every time the loop comes round the fragment
-//!   starts at full level (after its [`EDGE_MS`] rise) and fades to silence, `(1 − u)²`, the
-//!   whole gate a fraction of
-//!   the fragment ([`decay_fraction`]: the whole fragment just past the dead zone, 5 % at the
-//!   end; exponential between, 22 % half way). Relative to the fragment, it is the same gesture
-//!   at every repeat length: short stabs with silence between. Never shorter than
-//!   [`MIN_GATE_MS`] (no click). With no repeat engaged, the decay gates the live audio the same
-//!   way on the grid of the last repeat length used (1/8 until one is).
-//! - *Up: stretch*, the fragment played slower without changing its pitch, in steps
-//!   ([`STRETCH`]: 1.5×, 2×, 3×, 4×), and the loop made as much longer: the whole stretched
-//!   fragment is heard before it repeats (a 1/16 at 2× loops every 1/8, at 1.5× every dotted
-//!   1/16). With no repeat engaged, stretch does nothing.
+//! **Pad 2 (right stick) Y: gate ↑ / phaser ↓** (the `shape` parameter, −1 … 1; until December
+//! 2026 it was decay ↓ / stretch ↑, and old automation of it now plays this). Both work on the
+//! effect's output (the repeat, or the live audio with none), before the samples and the
+//! filters: the samples come in clean on top.
+//! - *Up: the gate* ([`gate_amount`], 0 … 1 past the dead zone): an aggressive noise gate and a
+//!   level drop. The gate opens where the signal's peak (an instant-attack detector falling over
+//!   [`GATE_DETECT_MS`]) reaches its threshold, which is relative to the signal's recent peak (a
+//!   peak hold falling with a [`GATE_PEAK_S`] time constant), so it works at any input level:
+//!   [`GATE_THRESHOLD_DB`] under it, from −36 dB just past the dead zone to −6 dB at the top
+//!   (and never under [`GATE_FLOOR_DB`] full scale). It closes [`GATE_HYSTERESIS_DB`] lower,
+//!   once its hold is over; it opens over [`GATE_ATTACK_MS`] and closes over its release (both
+//!   linear ramps, no click), hold and release tightening with the travel ([`GATE_HOLD_MS`],
+//!   [`GATE_RELEASE_MS`]: 40 → 6 ms and 60 → 6 ms). Closed, it is silent. So only the loud
+//!   transients of a break punch through, and less of their tails the further up. The level
+//!   falls with the travel, linearly in dB to [`GATE_LEVEL_DB`] (−10 dB, about half as loud) at
+//!   the top. The travel is smoothed over 20 ms.
+//! - *Down: the phaser* ([`phaser_amount`]: 0 at the dead zone, full at [`PHASER_SPAN`] of the
+//!   travel): tg-basics' four allpasses (see `basics::phaser`), swept once a bar on the
+//!   transport's clock (in time with the break; the right side a quarter of a cycle behind the
+//!   left), around [`PHASER_CENTRE_HZ`]. Its mix (half wet at full: the deepest notches), its
+//!   sweep's width (to 200 Hz … 4 kHz at full) and its feedback (to 0.7) grow together with the
+//!   amount. The last fifth of the travel keeps the phaser full; there the host cranks the
+//!   track's aux sends up ([`sends_crank`], 0 … 1; the sends are the track's, not the effect's).
 //!
 //! **Pad 1 (left stick): the slice's pitch and place.** Y is pitch in semitones, an octave each
 //! way ([`semitones`]). X moves the looped slice over the recording in quarter notes
 //! (`shift`): left, back into the past (up to [`MAX_SHIFT`] quarters); right, forward, towards
 //! now, as far as the audio recorded since the capture reaches (a slice cannot play audio not
-//! yet heard: further right holds at the newest whole quarter there is). Pitch and stretch play
-//! the slice through two overlapping grains ([`GRAIN_MS`], Hann windows), the grainy jungle
-//! stretch; at no pitch and no stretch the slice plays sample for sample. With no repeat, pitch
-//! shifts the live audio through the same grains (heard [`GRAIN_MS`] late, an effect, not
-//! reported as latency).
+//! yet heard: further right holds at the newest whole quarter there is). Pitch plays the slice
+//! through two overlapping grains ([`GRAIN_MS`], Hann windows); at no pitch the slice plays
+//! sample for sample. With no repeat, pitch shifts the live audio through the same grains (heard
+//! [`GRAIN_MS`] late, an effect, not reported as latency).
 //!
 //! **The filters**: a lowpass (`lowpass` 0 open … 1 at 150 Hz) and a highpass (`highpass` 0
 //! open … 1 at 4 kHz), each 24 dB/oct with a little resonance, swept smoothly (20 ms, no
@@ -41,17 +50,18 @@
 //!
 //! **The samples**: two slots, `left` and `right`, each a sample published under a number (see
 //! [`samples`]), held to play (`left`/`right` 1: from the start, again on each press; 0: a
-//! [`SAMPLE_FADE_MS`] fade), each with its trim. A mono sample plays on both sides; any rate is
-//! resampled (linear).
+//! [`SAMPLE_FADE_MS`] fade), each with its trim ([`TRIM_DEFAULT_DB`] for a new instance). A
+//! mono sample plays on both sides; any rate is resampled (linear).
 //!
-//! Entering and leaving the repeat, pitch or gate crossfade over [`FADE_MS`], and so does a
-//! change of the repeat's length or stretch. Latency 0. The process allocates nothing (the ring
-//! and grains are made in `prepare`); denormals are flushed.
+//! Entering and leaving the repeat or pitch crossfade over [`FADE_MS`], and so does a change of
+//! the repeat's length. Latency 0. The process allocates nothing (the ring and grains are made in
+//! `prepare`); denormals are flushed.
 
 pub mod samples;
 
 use crate::biquad::{Biquad, FilterType};
 use crate::params::{Params, lin, param_plumbing, toggle};
+use crate::plugins::basics::phaser;
 use crate::util::{flush, frames_in, ms_to_samples, sane_channels, sane_sr};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Transport, Unit};
 use samples::ChopSample;
@@ -69,14 +79,34 @@ pub const FADE_MS: f32 = 5.0;
 pub const EDGE_MS: f32 = 1.0;
 /// A released sample's fade.
 pub const SAMPLE_FADE_MS: f32 = 10.0;
-/// The stretch steps (how much slower, and how much longer the loop).
-pub const STRETCH: [f64; 4] = [1.5, 2.0, 3.0, 4.0];
-/// The decay's shortest gate, as a fraction of the fragment (at the end of the travel).
-pub const DECAY_MIN: f32 = 0.05;
-/// The decay's shortest gate in time, whatever the fragment.
-pub const MIN_GATE_MS: f32 = 2.0;
-/// The repeat length the decay gates the live audio on before any repeat was used.
-pub const GATE_DEFAULT_Q: f64 = 0.5;
+/// The gate's threshold under the recent peak (dB), just past the dead zone and at the top.
+pub const GATE_THRESHOLD_DB: (f32, f32) = (-36.0, -6.0);
+/// How much lower than it opens the gate closes (dB).
+pub const GATE_HYSTERESIS_DB: f32 = 4.0;
+/// Under this (dB full scale) the gate stays closed, whatever the recent peak.
+pub const GATE_FLOOR_DB: f32 = -60.0;
+/// The gate's opening ramp.
+pub const GATE_ATTACK_MS: f32 = 1.0;
+/// The gate's hold and its closing ramp, just past the dead zone and at the top.
+pub const GATE_HOLD_MS: (f32, f32) = (40.0, 6.0);
+pub const GATE_RELEASE_MS: (f32, f32) = (60.0, 6.0);
+/// The gate's peak detector's fall (its time constant).
+pub const GATE_DETECT_MS: f32 = 8.0;
+/// The recent peak's fall (its time constant, seconds).
+pub const GATE_PEAK_S: f32 = 1.0;
+/// The level at the top of the gate's travel (dB): about half as loud.
+pub const GATE_LEVEL_DB: f32 = -10.0;
+/// The part of the phaser's travel it grows over; the rest cranks the sends.
+pub const PHASER_SPAN: f32 = 0.8;
+/// The phaser's sweep: its centre, and how far either side at full (a ratio: 200 Hz … 4 kHz).
+pub const PHASER_CENTRE_HZ: f32 = 900.0;
+pub const PHASER_WIDTH: f32 = 4.5;
+/// One sweep of the phaser in quarter notes (a bar).
+pub const PHASER_QUARTERS: f64 = 4.0;
+/// The phaser's feedback at full.
+pub const PHASER_FEEDBACK: f32 = 0.7;
+/// The samples' trim for a new instance (dB).
+pub const TRIM_DEFAULT_DB: f32 = -14.0;
 /// How far back (quarter notes) the slice moves.
 pub const MAX_SHIFT: i32 = 16;
 /// The repeat lengths in quarter notes, left of centre and right of it.
@@ -93,13 +123,14 @@ static CHOP_PARAMS: [ParamInfo; 12] = [
     lin("lowpass", "Lowpass", 0.0, 1.0, 0.0, Unit::None),
     lin("highpass", "Highpass", 0.0, 1.0, 0.0, Unit::None),
     lin("pitch", "Pitch", -12.0, 12.0, 0.0, Unit::Semitones),
-    lin("shape", "Decay / stretch", -1.0, 1.0, 0.0, Unit::None),
+    // (Its id kept from when it was decay and stretch, so old projects load.)
+    lin("shape", "Gate / phaser", -1.0, 1.0, 0.0, Unit::None),
     lin("repeat", "Repeat", -1.0, 1.0, 0.0, Unit::None),
     lin("shift", "Slice move", -1.0, 1.0, 0.0, Unit::None),
     toggle("left", "Left sample", false),
     toggle("right", "Right sample", false),
-    lin("left_trim", "Left trim", -24.0, 6.0, 0.0, Unit::Db),
-    lin("right_trim", "Right trim", -24.0, 6.0, 0.0, Unit::Db),
+    lin("left_trim", "Left trim", -24.0, 6.0, TRIM_DEFAULT_DB, Unit::Db),
+    lin("right_trim", "Right trim", -24.0, 6.0, TRIM_DEFAULT_DB, Unit::Db),
     lin("left_sample", "Left sample number", 0.0, 16_777_215.0, LEFT_DEFAULT as f32, Unit::None),
     lin("right_sample", "Right sample number", 0.0, 16_777_215.0, RIGHT_DEFAULT as f32, Unit::None),
 ];
@@ -167,34 +198,42 @@ pub fn semitones(p: f32) -> i32 {
     if p.is_finite() { p.round().clamp(-12.0, 12.0) as i32 } else { 0 }
 }
 
-/// The stretch of step `k` (see [`stepped`]; 1 at the centre or below it).
-fn stretch_of(k: i32) -> f64 {
-    usize::try_from(k).ok().and_then(|k| k.checked_sub(1)).and_then(|i| STRETCH.get(i)).copied().unwrap_or(1.0)
+/// The gate's amount for pad 2's Y: 0 at the centre or below it, 1 at the top.
+pub fn gate_amount(y: f32) -> f32 {
+    if y.is_finite() && y > 0.0 { travel(y) } else { 0.0 }
 }
 
-/// How much slower the slice plays (and how much longer its loop) for pad 2's Y: 1 at the
-/// centre or below it, then the [`STRETCH`] steps up to 4 at the top.
-pub fn stretch(y: f32) -> f64 {
-    stretch_of(stepped(y, 1, STRETCH.len(), 0))
+/// How far down pad 2's Y is past the dead zone, 0 … 1.
+fn down(y: f32) -> f32 {
+    if y.is_finite() && y < 0.0 { travel(y) } else { 0.0 }
 }
 
-/// Each fragment's gate for pad 2's Y, as a fraction of the fragment (1 just past the centre,
-/// [`DECAY_MIN`] at the bottom); none at the centre or above it.
-pub fn decay_fraction(y: f32) -> Option<f32> {
-    (y.is_finite() && y < -DEAD).then(|| DECAY_MIN.powf(travel(y)))
+/// The phaser's amount for pad 2's Y: 0 at the centre or above it, growing linearly to 1 at
+/// [`PHASER_SPAN`] of the travel down, full below.
+pub fn phaser_amount(y: f32) -> f32 {
+    (down(y) / PHASER_SPAN).min(1.0)
 }
 
-/// The gate's level `t` samples into a fragment of `len`, gated to `fraction` of it (no
-/// shorter than `min` samples): full for the first `hold` samples (the loop point's rise), then
-/// `(1 − u)²` down to silence at the gate's end.
-pub fn gate_level(t: u64, len: u64, fraction: f32, min: f32, hold: f32) -> f32 {
-    let g = (len as f32 * fraction).max(min).max(hold + 1.0);
-    let t = t as f32;
-    if t < hold {
-        return 1.0;
-    }
-    let u = (t - hold) / (g - hold);
-    if u >= 1.0 { 0.0 } else { (1.0 - u) * (1.0 - u) }
+/// The phaser's mix (its wet share) for its amount: half at full.
+pub fn phaser_mix(amount: f32) -> f32 {
+    0.5 * amount.clamp(0.0, 1.0)
+}
+
+/// How far the track's aux sends are cranked for pad 2's Y (0: as set … 1: full): 0 until
+/// [`PHASER_SPAN`] of the travel down, then linearly to 1 at the bottom.
+pub fn sends_crank(y: f32) -> f32 {
+    ((down(y) - PHASER_SPAN) / (1.0 - PHASER_SPAN)).clamp(0.0, 1.0)
+}
+
+/// The gate's level at its amount (as gain): linear in dB to [`GATE_LEVEL_DB`] at the top.
+pub fn gate_level(amount: f32) -> f32 {
+    10f32.powf(GATE_LEVEL_DB * amount.clamp(0.0, 1.0) / 20.0)
+}
+
+/// The gate's threshold under the recent peak at its amount (dB).
+pub fn gate_threshold_db(amount: f32) -> f32 {
+    let a = amount.clamp(0.0, 1.0);
+    GATE_THRESHOLD_DB.0 + (GATE_THRESHOLD_DB.1 - GATE_THRESHOLD_DB.0) * a
 }
 
 /// The lowpass's corner for its travel (0 open).
@@ -219,23 +258,45 @@ pub struct ChopReading {
     pub sounding: [bool; 2],
 }
 
-/// The repeat being played: its step, its slice's length (samples), its stretch (the loop is
-/// `period × k` long), where in it (samples since the capture), and where its slice began (the
-/// recording's sample count).
+/// The repeat being played: its step, its slice's length (samples), where in it (samples since
+/// the capture), and where its slice began (the recording's sample count).
 #[derive(Debug, Clone, Copy)]
 struct Rep {
     q: f64,
     period: u64,
-    k: f64,
     t: u64,
     anchor: u64,
 }
 
 impl Rep {
-    /// The loop's length: the slice stretched.
+    /// The loop's length.
     fn len(&self) -> u64 {
-        ((self.period as f64 * self.k).round() as u64).max(1)
+        self.period.max(1)
     }
+}
+
+/// The gate's state: its detector, the recent peak, its gain (0 closed … 1 open), whether it
+/// is open, and the hold left (samples).
+#[derive(Debug, Clone, Copy)]
+struct GateState {
+    det: f32,
+    peak: f32,
+    gain: f32,
+    open: bool,
+    hold: f32,
+}
+
+impl Default for GateState {
+    fn default() -> Self {
+        GateState { det: 0.0, peak: 0.0, gain: 1.0, open: true, hold: 0.0 }
+    }
+}
+
+/// The phaser's state, per side: its allpasses and its feedback.
+#[derive(Debug, Clone, Copy, Default)]
+struct PhaserState {
+    ap: [[f32; 4]; 2],
+    fb: [f32; 2],
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -266,12 +327,17 @@ pub struct Chop {
     fade: f32,
     rep: Option<Rep>,
     /// The stepped axes' steps (see [`stepped`]): the repeat's, the slice move's (forward
-    /// positive), the stretch's (up positive).
+    /// positive).
     rep_k: i32,
     shift_k: i32,
-    stretch_k: i32,
-    /// The last repeat's length (quarters): the grid the decay gates live audio on.
-    last_q: f64,
+    /// The gate's and the phaser's amounts, smoothed, and their states.
+    gate_s: f32,
+    phaser_s: f32,
+    gate: GateState,
+    phaser: PhaserState,
+    /// The gate's detector's and recent peak's falls (per sample).
+    det_fall: f32,
+    peak_fall: f32,
     /// The repeat before a length change and its grains, fading out (samples left).
     old: Option<(Rep, [Grain; 2], u32)>,
     grains: [Grain; 2],
@@ -307,8 +373,12 @@ impl Chop {
             rep: None,
             rep_k: 0,
             shift_k: 0,
-            stretch_k: 0,
-            last_q: GATE_DEFAULT_Q,
+            gate_s: 0.0,
+            phaser_s: 0.0,
+            gate: GateState::default(),
+            phaser: PhaserState::default(),
+            det_fall: 0.997,
+            peak_fall: 0.99998,
             old: None,
             grains: [Grain::default(); 2],
             grain_len: 1440,
@@ -391,9 +461,7 @@ impl Chop {
     fn chop(&mut self, x: &mut [f32; 2], n: usize) {
         let step = step_of(self.rep_k);
         let semis = semitones(self.p.v(2));
-        let decay = decay_fraction(self.p.v(3));
-        let k = stretch_of(self.stretch_k);
-        let want = step.is_some() || semis != 0 || decay.is_some();
+        let want = step.is_some() || semis != 0;
         let xfade = ms_to_samples(FADE_MS, self.sr).max(1.0);
         let fade_step = 1.0 / xfade;
         self.fade = if want { (self.fade + fade_step).min(1.0) } else { (self.fade - fade_step).max(0.0) };
@@ -407,14 +475,8 @@ impl Chop {
                 let qn = self.quarters + n as f64 / spq;
                 let period = (q * spq).round().max(1.0) as u64;
                 let into = ((qn.rem_euclid(q)) * spq).round() as u64 % period;
-                self.rep = Some(Rep { q, period, k, t: into, anchor: now.saturating_sub(into) });
-                self.last_q = q;
-                self.grains = [Grain { age: 0, base: into as f64 / k }, Grain { age: self.grain_len / 2, base: into as f64 / k }];
-            }
-            // A stretch change: the same slice, its loop longer or shorter, the old faded out.
-            (Some(_), Some(r)) if (r.k - k).abs() > 1e-9 => {
-                self.old = (self.fade > 0.0).then_some((r, self.grains, xfade as u32));
-                self.rep = Some(Rep { k, ..r });
+                self.rep = Some(Rep { q, period, t: into, anchor: now.saturating_sub(into) });
+                self.grains = [Grain { age: 0, base: into as f64 }, Grain { age: self.grain_len / 2, base: into as f64 }];
             }
             // Let go: the repeat fades out under what is wanted now (or the dry).
             (None, Some(r)) => {
@@ -432,7 +494,7 @@ impl Chop {
         let ratio = 2f64.powf(f64::from(semis) / 12.0);
         let mut wet = if let Some(r) = self.rep {
             let mut g = self.grains;
-            let (out, shift) = self.repeat_out(r, &mut g, ratio, semis, decay, now);
+            let (out, shift) = self.repeat_out(r, &mut g, ratio, semis, now);
             self.grains = g;
             self.reading.shift = shift;
             self.rep = Some(Rep { t: r.t + 1, ..r });
@@ -441,11 +503,11 @@ impl Chop {
             out
         } else {
             self.reading.repeat = None;
-            self.live_out(*x, ratio, semis, decay, now, n)
+            self.live_out(*x, ratio, semis, now)
         };
         // The repeat before a change, faded out under what plays now (no click).
         if let Some((o, mut g, left)) = self.old {
-            let (prev, _) = self.repeat_out(o, &mut g, ratio, semis, decay, now);
+            let (prev, _) = self.repeat_out(o, &mut g, ratio, semis, now);
             let k = left as f32 / xfade;
             for c in 0..2 {
                 wet[c] = wet[c] * (1.0 - k) + prev[c] * k;
@@ -458,8 +520,8 @@ impl Chop {
     }
 
     /// One sample of the live audio `x` with no repeat: pitched through the grains (reading
-    /// behind now, far enough not to pass it), gated by the decay on the last repeat's grid.
-    fn live_out(&mut self, x: [f32; 2], ratio: f64, semis: i32, decay: Option<f32>, now: u64, n: usize) -> [f32; 2] {
+    /// behind now, far enough not to pass it).
+    fn live_out(&mut self, x: [f32; 2], ratio: f64, semis: i32, now: u64) -> [f32; 2] {
         let mut out = x;
         if semis != 0 {
             let d = f64::from(self.grain_len) * (ratio.max(1.0) - 1.0) + 2.0;
@@ -475,39 +537,27 @@ impl Chop {
                 self.grains[g] = Grain { age: (gr.age + 1) % self.grain_len, base };
             }
         }
-        if let Some(f) = decay {
-            let spq = self.spq();
-            let len = (self.last_q * spq).round().max(1.0) as u64;
-            let qn = self.quarters + n as f64 / spq;
-            let t = ((qn.rem_euclid(self.last_q)) * spq).round() as u64 % len;
-            let edge = ms_to_samples(EDGE_MS, self.sr).max(1.0);
-            let env = gate_level(t, len, f, ms_to_samples(MIN_GATE_MS, self.sr), edge) * (t as f32 / edge).min(1.0);
-            out = out.map(|o| o * env);
-        }
         out
     }
 
     /// One sample of repeat `r` with its grains `g` (moved on), and the slice's move as heard.
-    fn repeat_out(&self, r: Rep, g: &mut [Grain; 2], ratio: f64, semis: i32, decay: Option<f32>, now: u64) -> ([f32; 2], i32) {
+    fn repeat_out(&self, r: Rep, g: &mut [Grain; 2], ratio: f64, semis: i32, now: u64) -> ([f32; 2], i32) {
         let (s, shift) = self.slice_start(&r, self.shift_k);
         let len = r.len();
         let t = r.t % len;
         let edge = ms_to_samples(EDGE_MS, self.sr).max(1.0);
         // Each loop point is eased (the first pass begins mid-slice, live: not there).
         let rise = if r.t < len { 1.0 } else { (t as f32 / edge).min(1.0) };
-        let mut env = rise.min((len - t) as f32 / edge).min(1.0);
-        if let Some(f) = decay {
-            env *= gate_level(t, len, f, ms_to_samples(MIN_GATE_MS, self.sr), edge);
-        }
+        let env = rise.min((len - t) as f32 / edge).min(1.0);
         let newest = now as f64;
         let mut out = [0.0f32; 2];
-        if semis == 0 && (r.k - 1.0).abs() < 1e-9 {
+        if semis == 0 {
             let i = (s + t) as f64;
             for (c, o) in out.iter_mut().enumerate() {
                 *o = self.read(c, i.min(newest));
             }
         } else {
-            let src = t as f64 / r.k;
+            let src = t as f64;
             let p = r.period as f64;
             for gr in g.iter_mut() {
                 let base = if gr.age == 0 { src } else { gr.base };
@@ -527,7 +577,72 @@ impl Chop {
     fn steps(&mut self) {
         self.rep_k = stepped(self.p.v(4), STRAIGHT.len(), TRIPLETS.len(), self.rep_k);
         self.shift_k = stepped(self.p.v(5), MAX_SHIFT as usize, MAX_SHIFT as usize, self.shift_k);
-        self.stretch_k = stepped(self.p.v(3), 1, STRETCH.len(), self.stretch_k).max(0);
+    }
+
+    /// One sample of the gate and its level on `x` (see the module notes), its amount moved
+    /// towards `want`.
+    fn noise_gate(&mut self, x: &mut [f32; 2], want: f32) {
+        self.gate_s += (want - self.gate_s) * self.smooth_k;
+        if want == 0.0 && self.gate_s < 1e-4 {
+            self.gate_s = 0.0;
+        }
+        let a = self.gate_s;
+        let st = &mut self.gate;
+        let level = x[0].abs().max(x[1].abs());
+        st.det = if level > st.det { level } else { flush(st.det * self.det_fall) };
+        st.peak = if level > st.peak { level } else { flush(st.peak * self.peak_fall) };
+        if a <= 0.0 && st.gain >= 1.0 {
+            st.open = true;
+            st.hold = 0.0;
+            return;
+        }
+        let sr = self.sr;
+        let lerp = |(from, to): (f32, f32)| from + (to - from) * a;
+        let open_at = (st.peak * 10f32.powf(gate_threshold_db(a) / 20.0)).max(10f32.powf(GATE_FLOOR_DB / 20.0));
+        let close_at = open_at * 10f32.powf(-GATE_HYSTERESIS_DB / 20.0);
+        if st.det >= open_at {
+            st.open = true;
+            st.hold = ms_to_samples(lerp(GATE_HOLD_MS), sr);
+        } else if st.det < close_at {
+            if st.hold > 0.0 {
+                st.hold -= 1.0;
+            } else {
+                st.open = false;
+            }
+        }
+        // In the dead zone (the amount let go) it opens and stays open.
+        st.gain = if st.open || a <= 0.0 {
+            (st.gain + 1.0 / ms_to_samples(GATE_ATTACK_MS, sr).max(1.0)).min(1.0)
+        } else {
+            (st.gain - 1.0 / ms_to_samples(lerp(GATE_RELEASE_MS), sr).max(1.0)).max(0.0)
+        };
+        let g = st.gain * gate_level(a);
+        for v in x.iter_mut() {
+            *v = flush(*v * g);
+        }
+    }
+
+    /// One sample of the phaser on `x` (see the module notes), its amount moved towards `want`,
+    /// at quarter `qn` of the transport.
+    fn phasing(&mut self, x: &mut [f32; 2], want: f32, qn: f64) {
+        self.phaser_s += (want - self.phaser_s) * self.smooth_k;
+        if want == 0.0 && self.phaser_s < 1e-4 {
+            if self.phaser_s > 0.0 {
+                self.phaser = PhaserState::default();
+            }
+            self.phaser_s = 0.0;
+            return;
+        }
+        let a = self.phaser_s;
+        let turn = (qn / PHASER_QUARTERS).rem_euclid(1.0) as f32;
+        let mix = phaser_mix(a);
+        for (c, v) in x.iter_mut().enumerate() {
+            let s = ((turn + 0.25 * c as f32) * std::f32::consts::TAU).sin();
+            let hz = PHASER_CENTRE_HZ * PHASER_WIDTH.powf(a * s);
+            let st = &mut self.phaser;
+            let wet = phaser(&mut st.ap[c], &mut st.fb[c], *v, hz, PHASER_FEEDBACK * a, self.sr);
+            *v = flush(*v + (wet - *v) * mix);
+        }
     }
 
     /// The samples' gates: a press starts the slot's sample from its start, a release fades it.
@@ -604,6 +719,8 @@ impl Plugin for Chop {
         self.ring = [vec![0.0; cap], vec![0.0; cap]];
         self.grain_len = ms_to_samples(GRAIN_MS, self.sr).max(16.0) as u32;
         self.smooth_k = 1.0 - (-1.0 / ms_to_samples(20.0, self.sr).max(1.0)).exp();
+        self.det_fall = (-1.0 / ms_to_samples(GATE_DETECT_MS, self.sr).max(1.0)).exp();
+        self.peak_fall = (-1.0 / (GATE_PEAK_S * self.sr).max(1.0)).exp();
         self.reset();
     }
 
@@ -614,8 +731,10 @@ impl Plugin for Chop {
         self.rep = None;
         self.rep_k = 0;
         self.shift_k = 0;
-        self.stretch_k = 0;
-        self.last_q = GATE_DEFAULT_Q;
+        self.gate_s = gate_amount(self.p.v(3));
+        self.phaser_s = phaser_amount(self.p.v(3));
+        self.gate = GateState::default();
+        self.phaser = PhaserState::default();
         self.old = None;
         self.grains = [Grain::default(); 2];
         self.lp_s = self.p.v(0);
@@ -659,6 +778,8 @@ impl Plugin for Chop {
         self.gate();
         let cap = self.cap();
         let (lp_t, hp_t) = (self.p.v(0), self.p.v(1));
+        let (gate_t, phaser_t) = (gate_amount(self.p.v(3)), phaser_amount(self.p.v(3)));
+        let spq = self.spq();
         for n in 0..frames {
             let mut x = [0.0f32; 2];
             for (c, v) in x.iter_mut().enumerate() {
@@ -672,6 +793,8 @@ impl Plugin for Chop {
             }
             self.written += 1;
             self.chop(&mut x, n);
+            self.noise_gate(&mut x, gate_t);
+            self.phasing(&mut x, phaser_t, self.quarters + n as f64 / spq);
             self.play(&mut x);
             // The filters, swept smoothly; run open all the time, heard only when closed.
             self.lp_s += (lp_t - self.lp_s) * self.smooth_k;
@@ -697,7 +820,7 @@ impl Plugin for Chop {
                     *v = flush(h);
                 }
             }
-            if x != dry || self.fade > 0.0 {
+            if x != dry || self.fade > 0.0 || self.gate_s > 0.0 || self.phaser_s > 0.0 {
                 for (c, b) in io.iter_mut().enumerate().take(ch) {
                     if let Some(s) = b.get_mut(n) {
                         *s = x[c];

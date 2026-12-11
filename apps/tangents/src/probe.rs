@@ -1315,7 +1315,7 @@ fn smoke_controllers() -> Res<String> {
     let mut p = Processor::default();
     let pad = Control::Panel { id: 1, axis: 0 };
     let cell = live_cell(0.5);
-    let feed = |slew| [Feed { row: 1, control: pad.clone(), slew, rate: false, cell: std::sync::Arc::clone(&cell), offset: 0.0 }];
+    let feed = |slew| [Feed { row: 1, control: pad.clone(), slew, rate: false, cell: std::sync::Arc::clone(&cell), offset: 0.0, lift: None }];
     let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
     let conn = ModConnection {
         signal: std::sync::Arc::from(Vec::new()),

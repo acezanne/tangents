@@ -882,17 +882,23 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             return true;
         }
         // The synth's effects with tg-chop on; busy: its pads off centre, a 1/16 repeat
-        // playing (made up) and its left slot held.
-        "chop" | "chop-busy" => {
+        // playing (made up) and its left slot held; gate: so, the right pad up (the gate);
+        // sends: so, the right pad in its last fifth down (the phaser, the sends cranked).
+        "chop" | "chop-busy" | "chop-gate" | "chop-sends" => {
             let ch = Channel::Inst(0);
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
             if !app.studio.effects(ch).iter().any(|f| f.plugin == "tg-chop") {
                 let _ = app.update(Message::Mix(mixer::MixMsg::AddFx("tg-chop".into())));
             }
             let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == "tg-chop").map(|f| f.slot) else { return false };
-            if name == "chop-busy" {
+            if name != "chop" {
+                let shape = match name {
+                    "chop-gate" => 0.6,
+                    "chop-sends" => -0.95,
+                    _ => -0.4,
+                };
                 let r = app.studio.action("look", |s, k| {
-                    for (id, v) in [("repeat", -0.5), ("shift", -0.3), ("pitch", 5.0), ("shape", -0.4), ("lowpass", 0.35), ("left_trim", -4.5)] {
+                    for (id, v) in [("repeat", -0.5), ("shift", -0.3), ("pitch", 5.0), ("shape", shape), ("lowpass", 0.35), ("left_trim", -4.5)] {
                         s.set_fx_param(k, ch, slot, id, v)?;
                     }
                     Ok(())
@@ -904,6 +910,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                     app.meters.frozen = true;
                 }
                 let _ = app.update(Message::Chop(chop::ChopMsg::Hold(ch, slot, 0, true)));
+                app.crank_tick();
             }
             return true;
         }
@@ -1798,6 +1805,7 @@ impl Tangents {
         self.spaces_tick();
         self.chop_tick();
         self.pad_map_tick();
+        self.crank_tick();
         self.sync();
         self.follow_parts();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);

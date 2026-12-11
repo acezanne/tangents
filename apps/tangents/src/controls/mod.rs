@@ -493,6 +493,9 @@ pub struct Feed {
     /// Added to the value (clipped to 0 … 1): a relative mapping, as tg-chop's gyro, which
     /// takes its send from where it was.
     pub offset: f32,
+    /// A cell (0 … 1, as bits) the value is lifted towards 1 by, `v + (1 − v) · lift`: tg-chop's
+    /// sends crank on the gyro's sends (the app keeps it, see `app::chop`).
+    pub lift: Option<Arc<AtomicU32>>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -538,7 +541,9 @@ impl Processor {
             let speed = (now - before) / dt / RATE_FULL;
             st.rate += (speed.clamp(-1.0, 1.0) - st.rate) * (1.0 - (-dt / RATE_SMOOTH).exp());
             st.value = Some(now);
-            let out = if f.rate { 0.5 + 0.5 * st.rate } else { now + f.offset };
+            let out = if f.rate { 0.5 + 0.5 * st.rate } else { now + f.offset }.clamp(0.0, 1.0);
+            let lift = f.lift.as_ref().map_or(0.0, |l| f32::from_bits(l.load(Ordering::Relaxed)));
+            let out = if lift.is_finite() && lift > 0.0 { out + (1.0 - out) * lift.min(1.0) } else { out };
             f.cell.store(out.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         }
         self.rows.retain(|r, _| feeds.iter().any(|f| f.row == *r));

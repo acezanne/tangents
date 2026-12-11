@@ -53,7 +53,7 @@ fn the_pads_reach_the_effects_ranges_in_one_step_and_a_double_click_rests_them()
     };
     pad(&mut a, Which::Repeat, XyInput::Begin(Some((0.0, 1.0))));
     pad(&mut a, Which::Repeat, XyInput::End);
-    assert_eq!((v(&a, "repeat"), v(&a, "shape")), (-1.0, 1.0), "1/64, stretched 4×");
+    assert_eq!((v(&a, "repeat"), v(&a, "shape")), (-1.0, 1.0), "1/64, the gate full");
     pad(&mut a, Which::Pitch, XyInput::Begin(Some((0.0, 1.0))));
     pad(&mut a, Which::Pitch, XyInput::End);
     assert_eq!((v(&a, "shift"), v(&a, "pitch")), (-1.0, 12.0), "left: sixteen quarters back");
@@ -140,4 +140,101 @@ fn a_chosen_or_dropped_file_is_copied_into_the_project_and_kept_with_it() {
     // Back to the bundled sample.
     let _ = a.update(Message::Chop(ChopMsg::Default(BASS, slot, 0)));
     assert_eq!(a.chop_name(BASS, slot, 0), "siren");
+}
+
+/// What the table sets send `n` of the bass to (dB), NaN when nothing drives it.
+fn send_heard(a: &Tangents, n: u8) -> f32 {
+    let t = Target { track: a.studio.channel_track(BASS).unwrap().0, what: What::Send { n } };
+    let Some(table) = a.matrix.table.as_ref() else { return f32::NAN };
+    let m = a.resolve_target(&t).unwrap();
+    let Some(i) = table.targets().iter().position(|x| x.track == m.track && x.param == m.param) else { return f32::NAN };
+    let mut v = Vec::new();
+    table.look(0.0, &mut v);
+    v[i]
+}
+
+/// Pad travel up for `t` of the shape axis's travel down past its dead zone.
+fn down(t: f32) -> f32 {
+    use soundcraft_dsp::plugins::chop::DEAD;
+    0.5 - 0.5 * (DEAD + (1.0 - DEAD) * t)
+}
+
+#[test]
+fn the_right_pads_last_fifth_cranks_the_sends_live_and_gives_them_back() {
+    let dir = crate::tempdir::TempDir::new("tangents-chop-crank");
+    let store = Store::new(dir.to_path_buf());
+    let mut a = stored(&store);
+    let slot = add_chop(&mut a);
+    // Its sends made with it (at off), in the same step; then set.
+    let track = a.studio.channel_track(BASS).unwrap().0;
+    assert!(a.has_send(track, 0) && a.has_send(track, 1));
+    a.studio
+        .action("sends", |s, k| {
+            s.set_send(k, BASS, 0, -24.0)?;
+            s.set_send(k, BASS, 1, -12.0)
+        })
+        .unwrap();
+    let steps = a.studio.engine.undo_history().len();
+    let pad = |a: &mut Tangents, input| {
+        let _ = a.update(Message::Mix(MixMsg::Chop(BASS, slot, Which::Repeat, input)));
+    };
+    // Down to just above the last fifth: the phaser only, the sends their own.
+    pad(&mut a, XyInput::Begin(Some((0.5, down(0.78)))));
+    assert!(send_heard(&a, 0).is_nan() && send_heard(&a, 1).is_nan(), "nothing drives the sends");
+    // Half way through the last fifth: half way from where they were to full.
+    pad(&mut a, XyInput::Drag { dx: 0.0, dy: down(0.78) - down(0.9), fine: false });
+    assert!((send_heard(&a, 0) + 12.0).abs() < 0.2, "-24 db half way to 0: {}", send_heard(&a, 0));
+    assert!((send_heard(&a, 1) + 6.0).abs() < 0.2, "{}", send_heard(&a, 1));
+    // At the bottom: full.
+    pad(&mut a, XyInput::Drag { dx: 0.0, dy: 1.0, fine: false });
+    assert!(send_heard(&a, 0).abs() < 0.01 && send_heard(&a, 1).abs() < 0.01, "{} {}", send_heard(&a, 0), send_heard(&a, 1));
+    // Saved while cranked: the set levels are what is kept.
+    a.projects.save(&mut a.studio).unwrap();
+    let (again, _) = Projects::load(&store, "c").unwrap();
+    assert_eq!((again.send(BASS, 0), again.send(BASS, 1)), (-24.0, -12.0));
+    // Let go: the pad springs back, the sends are theirs again; nothing to undo.
+    pad(&mut a, XyInput::End);
+    assert!(send_heard(&a, 0).is_nan() && send_heard(&a, 1).is_nan());
+    assert_eq!((a.studio.send(BASS, 0), a.studio.send(BASS, 1)), (-24.0, -12.0));
+    assert_eq!(a.studio.engine.undo_history().len(), steps, "played, not an edit");
+    assert!(a.crank_rows().is_empty() && a.ctl.cells.keys().all(|id| *id < CRANK_BASE));
+}
+
+#[test]
+fn the_sends_follow_the_right_pad_wherever_it_is_left() {
+    let mut a = crate::app::roll::tests_support::app();
+    let slot = add_chop(&mut a);
+    // As the right pad on the screen would leave it (the spring off): the shape at the bottom,
+    // as a lane, a curve or the pad itself might; each tick follows where the puck is.
+    let _ = a.update(Message::PadMap(crate::app::pad_map::PadMapMsg::Spring(BASS, slot)));
+    let _ = a.update(Message::Mix(MixMsg::Chop(BASS, slot, Which::Repeat, XyInput::Begin(Some((0.5, 0.0))))));
+    let _ = a.update(Message::Mix(MixMsg::Chop(BASS, slot, Which::Repeat, XyInput::End)));
+    a.crank_tick();
+    assert!(send_heard(&a, 0).abs() < 0.01, "left at the bottom: cranked, {}", send_heard(&a, 0));
+    // Undone (the drag's step): back at rest, at the next tick the sends are their own.
+    a.studio.undo().unwrap();
+    a.crank_tick();
+    assert!(send_heard(&a, 0).is_nan());
+}
+
+#[test]
+fn new_slots_are_trimmed_to_minus_14_db_and_old_projects_keep_theirs() {
+    let dir = crate::tempdir::TempDir::new("tangents-chop-trim");
+    let store = Store::new(dir.to_path_buf());
+    let mut a = stored(&store);
+    let slot = add_chop(&mut a);
+    assert_eq!((a.studio.fx_param(BASS, slot, "left_trim"), a.studio.fx_param(BASS, slot, "right_trim")), (Some(-14.0), Some(-14.0)));
+    // An old project: its trims stored at the old default (0 dB, set or not: the same in the
+    // file), its shape at an old decay; it loads as it was.
+    a.studio
+        .action("old", |s, k| {
+            s.set_fx_param(k, BASS, slot, "left_trim", 0.0)?;
+            s.set_fx_param(k, BASS, slot, "right_trim", 0.0)?;
+            s.set_fx_param(k, BASS, slot, "shape", -0.5)
+        })
+        .unwrap();
+    a.projects.save(&mut a.studio).unwrap();
+    let (again, _) = Projects::load(&store, "c").unwrap();
+    assert_eq!((again.fx_param(BASS, slot, "left_trim"), again.fx_param(BASS, slot, "right_trim")), (Some(0.0), Some(0.0)));
+    assert_eq!(again.fx_param(BASS, slot, "shape"), Some(-0.5), "the axis's id kept: now the phaser");
 }

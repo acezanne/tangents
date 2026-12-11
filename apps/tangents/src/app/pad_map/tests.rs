@@ -6,7 +6,7 @@ use crate::controls::pads::{FakePads, PadEvent, PadInfo};
 use crate::model::matrix::{Row, Source};
 use crate::ui::chop::Which;
 use crate::ui::xy::XyInput;
-use soundcraft_dsp::plugins::chop::CHOP_INFO;
+use soundcraft_dsp::plugins::chop::{CHOP_INFO, DEAD};
 
 const BASS: Channel = Channel::Inst(0);
 const PAD: &str = "DualSense Wireless Controller";
@@ -220,4 +220,47 @@ fn the_gyro_moves_this_tracks_sends_from_where_they_were() {
     assert!(back.pad_devices.iter().any(|d| d.armed && d.gyro));
     a.ctl.status.pads[0].backend = "gilrs";
     assert_eq!(a.gyro_available(), Err(NO_GYRO));
+}
+
+#[test]
+fn the_right_sticks_last_fifth_cranks_the_sends_and_lifts_the_gyros() {
+    let (mut a, slot) = app_with_chop();
+    send(&mut a, vec![PadEvent::Connected(dualsense())]);
+    let _ = a.update(Message::PadMap(PadMapMsg::Toggle(BASS, slot)));
+    a.studio.action("send", |s, k| s.set_send(k, BASS, 0, -24.0)).unwrap();
+    let steps = a.studio.engine.undo_history().len();
+    let send_of = |a: &Tangents, n: u8| sounding(a, slot, What::Send { n });
+    let crank = |a: &mut Tangents, y: f32| {
+        send(a, vec![stick(Side::Right, Axis::Y, y)]);
+        a.crank_tick();
+        a.ctl.controls.step(0.01, None);
+    };
+    // Gyro off: the stick down to the bottom cranks the sends (from -24 db and from off) to full.
+    crank(&mut a, -0.5);
+    assert!(send_of(&a, 0).is_nan(), "the phaser only");
+    crank(&mut a, -1.0);
+    assert!(send_of(&a, 0).abs() < 0.01 && send_of(&a, 1).abs() < 0.01, "{} {}", send_of(&a, 0), send_of(&a, 1));
+    crank(&mut a, 0.0);
+    assert!(send_of(&a, 0).is_nan(), "let go: the sends their own");
+    assert_eq!(a.studio.send(BASS, 0), -24.0);
+    // Gyro on: it has the sends; the crank lifts them towards full on top of the tilt.
+    let motion = |what, value| PadEvent::Input { pad: PAD.into(), input: PadInput::Motion { what }, value };
+    let _ = a.update(Message::PadMap(PadMapMsg::Gyro(BASS, slot)));
+    send(&mut a, vec![motion(PadMotion::TiltX, 0.5), motion(PadMotion::TiltY, 0.5)]);
+    for _ in 0..100 {
+        a.ctl.controls.step(0.01, None);
+    }
+    let tilted = send_of(&a, 0);
+    assert!((tilted + 24.0).abs() < 0.5, "where it was: {tilted}");
+    crank(&mut a, -(DEAD + (1.0 - DEAD) * 0.9));
+    let lifted = send_of(&a, 0);
+    // (The settings' dead zone narrows the stick a little: the crank as the effect has it.)
+    let c = soundcraft_dsp::plugins::chop::sends_crank(param(&a, slot, "shape"));
+    assert!(c > 0.3 && c < 0.6, "{c}");
+    let want = crate::model::mix::send_db(0.5 + 0.5 * c);
+    assert!((lifted - want).abs() < 0.2, "from the gyro's -24 db towards full: {lifted}, want {want}");
+    assert!(a.crank_rows().is_empty(), "no rows of its own: the gyro's are lifted");
+    crank(&mut a, 0.0);
+    assert!((send_of(&a, 0) - tilted).abs() < 0.01, "back to the gyro's: {}", send_of(&a, 0));
+    assert_eq!(a.studio.engine.undo_history().len(), steps, "no steps (the gyro's sends existed)");
 }

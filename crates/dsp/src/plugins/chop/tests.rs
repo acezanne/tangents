@@ -84,16 +84,11 @@ fn steps_shifts_and_pitch_read_from_the_axes() {
     assert_eq!(shift_quarters(1.0), MAX_SHIFT, "right: forward");
     assert_eq!(shift_quarters(-0.15), -1, "left: back");
     assert_eq!((semitones(0.6), semitones(-12.4), semitones(7.49)), (1, -12, 7));
-    assert_eq!(stretch(0.0), 1.0);
-    assert_eq!(stretch(-0.8), 1.0, "down is decay");
-    // Up: four steps over the travel.
-    let band = |k: f32| DEAD + (1.0 - DEAD) * (k - 0.5) / 4.0;
-    assert_eq!([band(1.0), band(2.0), band(3.0), band(4.0)].map(stretch), [1.5, 2.0, 3.0, 4.0]);
-    assert!(decay_fraction(0.5).is_none() && decay_fraction(0.0).is_none());
-    assert!(decay_fraction(-1.0).is_some_and(|f| (f - DECAY_MIN).abs() < 1e-6));
-    assert!(decay_fraction(-DEAD - 0.001).is_some_and(|f| f > 0.99), "just past the centre: the whole fragment");
-    let half = decay_fraction(-(DEAD + (1.0 - DEAD) / 2.0)).unwrap_or(0.0);
-    assert!((half - DECAY_MIN.sqrt()).abs() < 1e-4, "{half}");
+    // Pad 2's Y: up the gate, down the phaser, its last fifth the sends.
+    let past = |t: f32| DEAD + (1.0 - DEAD) * t;
+    assert_eq!((gate_amount(0.0), gate_amount(DEAD), gate_amount(-0.8), gate_amount(1.0)), (0.0, 0.0, 0.0, 1.0));
+    assert!((gate_amount(past(0.6)) - 0.6).abs() < 1e-5);
+    assert_eq!((phaser_amount(0.0), phaser_amount(0.9), sends_crank(0.9), sends_crank(-DEAD)), (0.0, 0.0, 0.0, 0.0));
 }
 
 /// The output's period: the smallest lag at which it repeats exactly over `span`.
@@ -147,7 +142,7 @@ fn the_slice_moves_back_a_quarter_at_a_time_and_forward_only_as_far_as_recorded(
 }
 
 #[test]
-fn pitch_moves_by_semitones_and_stretch_keeps_it() {
+fn pitch_moves_by_semitones() {
     let input = sine(441.0, 4 * Q);
     let measure = |params: &[(&str, f32)]| {
         let mut c = chop(&[]);
@@ -167,26 +162,9 @@ fn pitch_moves_by_semitones_and_stretch_keeps_it() {
     assert!((up / plain - 2.0).abs() < 0.12, "an octave up: {up}");
     let down = measure(&[("repeat", -0.2), ("pitch", -7.0)]);
     assert!((down / plain - 2f32.powf(-7.0 / 12.0)).abs() < 0.06, "a fifth down: {down}");
-    let slow = measure(&[("repeat", -0.2), ("shape", 1.0)]);
-    assert!((slow / plain - 1.0).abs() < 0.06, "stretched, the same pitch: {slow}");
     // Live, no repeat: shifted too.
     let live = measure(&[("pitch", 12.0)]);
     assert!((live / plain - 2.0).abs() < 0.12, "{live}");
-}
-
-#[test]
-fn decay_gates_each_repeat() {
-    let input = sine(441.0, 4 * Q);
-    let mut c = chop(&[]);
-    let out = run(&mut c, &input, |c, at| {
-        if at == Q {
-            c.set_param("repeat", -0.2);
-            c.set_param("shape", -1.0);
-        }
-    });
-    let pass = &out[2 * Q..3 * Q];
-    assert!(rms(&pass[..Q / 50]) > 0.1);
-    assert!(rms(&pass[Q / 2..]) < 1e-3, "a short stab, then quiet");
 }
 
 #[test]
@@ -278,132 +256,6 @@ fn stepped_axes_hold_their_step_near_an_edge() {
     assert_eq!(k(-DEAD + 0.01, -1), -1);
 }
 
-/// Runs a constant 0.5 through with `params` set a quarter in, and gives what came out.
-fn dc_with(params: &[(&str, f32)], quarters: usize) -> Vec<f32> {
-    let mut c = chop(&[]);
-    let input = vec![0.5f32; quarters * Q];
-    let p: Vec<(String, f32)> = params.iter().map(|(a, b)| ((*a).to_string(), *b)).collect();
-    run(&mut c, &input, |c, at| {
-        if at == Q {
-            for (id, v) in &p {
-                c.set_param(id, *v);
-            }
-        }
-    })
-}
-
-/// Where each gate opens in `x` (a sample after silence), and how long it sounds.
-fn gates(x: &[f32]) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut open: Option<usize> = None;
-    for (i, v) in x.iter().enumerate() {
-        match (open, v.abs() > 1e-6) {
-            (None, true) if i > 0 => open = Some(i),
-            (Some(a), false) => {
-                out.push((a, i - a));
-                open = None;
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// The repeat's Y down to `y` (decay), its X at `x`: each fragment's gate is the decay's fraction
-/// of the fragment, starting again at every loop point.
-#[test]
-fn decay_is_a_gate_on_each_fragment_relative_to_its_length() {
-    let min = ms_to_samples(MIN_GATE_MS, SR) as usize;
-    for (x, frag) in [(-0.2, Q), (-0.55, Q / 4), (-0.9, Q / 16), (0.45, Q / 3)] {
-        for y in [-0.2f32, -0.5, -0.75, -1.0] {
-            let f = decay_fraction(y).unwrap_or(1.0);
-            let out = dc_with(&[("repeat", x), ("shape", y)], 5);
-            // Past the first pass and the fade in: whole fragments.
-            let g: Vec<(usize, usize)> = gates(&out[2 * Q + frag..]).into_iter().take(3).collect();
-            assert!(g.len() >= 2 || frag >= Q, "{x} {y}: {g:?}");
-            let want = ((frag as f32 * f) as usize).max(min);
-            for w in g.windows(2) {
-                assert_eq!(w[1].0 - w[0].0, frag, "{x} {y}: a gate every fragment");
-            }
-            for (_, len) in &g {
-                // (Its last two thousandths are under the threshold: (1 − u)² ends softly.)
-                assert!(len.abs_diff(want.min(frag)) <= 2 + want / 200, "{x} {y}: gate {len} of {frag}, want {want}");
-            }
-            // Each reaches full level (after its millisecond's rise).
-            let (a, _) = g[0];
-            let edge = ms_to_samples(EDGE_MS, SR) as usize;
-            let top = out[2 * Q + frag + a..2 * Q + frag + a + edge + 2].iter().fold(0.0f32, |m, v| m.max(*v));
-            assert!(top > 0.49, "{x} {y}: {top}");
-        }
-    }
-    // Clearly heard just past the centre: half way through each fragment it is down by 12 db.
-    let out = dc_with(&[("repeat", -0.55), ("shape", -(DEAD + 0.02))], 4);
-    let frag = Q / 4;
-    let mid = out[3 * Q + frag / 2];
-    assert!(mid > 0.05 && mid < 0.15, "{mid}");
-}
-
-#[test]
-fn decay_without_a_repeat_gates_the_live_audio_on_the_grid() {
-    // No repeat used yet: the 1/8 grid.
-    let out = dc_with(&[("shape", -1.0)], 4);
-    let g = gates(&out[2 * Q..]);
-    let frag = (GATE_DEFAULT_Q * Q as f64) as usize;
-    assert!(g.len() >= 3, "{g:?}");
-    for w in g.windows(2) {
-        assert_eq!(w[1].0 - w[0].0, frag);
-    }
-    let want = (frag as f32 * DECAY_MIN) as usize;
-    assert!(g.iter().all(|(_, l)| l.abs_diff(want) <= 2 + want / 200), "{g:?} {want}");
-    // On the beat: each gate opens on the grid (the transport's quarter clock; its first
-    // sample is the rise's zero).
-    assert!((2 * Q + g[0].0) % frag <= 1);
-}
-
-#[test]
-fn decay_is_click_free_at_its_shortest() {
-    let input = sine(441.0, 4 * Q);
-    let mut c = chop(&[]);
-    let out = run(&mut c, &input, |c, at| {
-        if at == Q {
-            c.set_param("repeat", -1.0);
-            c.set_param("shape", -1.0);
-        }
-    });
-    assert!(jump(&out[Q..]) < jump(&input) * 1.6, "{} vs {}", jump(&out[Q..]), jump(&input));
-}
-
-#[test]
-fn stretch_lengthens_the_loop_by_its_step() {
-    // Up and a decay can not be had at once: the stretch shows by its gates' spacing through the
-    // grains' level (a constant comes through them as a constant).
-    for (k, want) in STRETCH.iter().enumerate() {
-        let y = DEAD + (1.0 - DEAD) * (k as f32 + 0.5) / 4.0;
-        assert_eq!(stretch(y), *want);
-        // A counting input: what plays says where it was read.
-        let input: Vec<f32> = (0..8 * Q).map(|i| i as f32).collect();
-        let mut c = chop(&[]);
-        let frag = Q / 4;
-        let out = run(&mut c, &input, |c, at| {
-            if at == Q {
-                c.set_param("repeat", -0.55);
-                c.set_param("shape", y);
-            }
-        });
-        let len = (frag as f64 * want).round() as usize;
-        // Two whole loops later: three quarters through, the slice three quarters read, the
-        // same in the next loop (the grains blur it by up to a grain).
-        let grain = ms_to_samples(GRAIN_MS, SR);
-        let start = Q + 2 * len;
-        let at = |n: usize| out[start + n * len + len * 3 / 4];
-        let slice = Q as f32;
-        assert!((at(0) - at(1)).abs() < grain * 1.5, "{want}: {} {}", at(0), at(1));
-        assert!((at(0) - (slice + 0.75 * frag as f32)).abs() < grain * 1.5, "{want}: {} from {slice}", at(0));
-        // It loops at its stretched length, not at the slice's.
-        assert!(c.reading().repeat == Some("1/16"));
-    }
-}
-
 #[test]
 fn a_released_repeat_with_pitch_held_lets_the_live_audio_through() {
     let input: Vec<f32> = (0..4 * Q).map(|i| i as f32).collect();
@@ -420,4 +272,143 @@ fn a_released_repeat_with_pitch_held_lets_the_live_audio_through() {
     // An octave up through the grains, live: reading near now, not the old slice.
     let i = 3 * Q;
     assert!((out[i] - i as f32).abs() < ms_to_samples(GRAIN_MS, SR) * 2.5, "{} at {i}", out[i]);
+}
+
+/// Noise bursts, one a quarter, each falling with a 60 ms time constant (a break's hits and
+/// their tails).
+fn bursts(quarters: usize) -> Vec<f32> {
+    let n = noise(quarters * Q);
+    let tau = 0.06 * SR;
+    n.iter().enumerate().map(|(i, v)| v * (-((i % Q) as f32) / tau).exp()).collect()
+}
+
+fn db(x: f32) -> f32 {
+    20.0 * x.max(1e-12).log10()
+}
+
+/// Pad 2 up to `y` from the start (`repeat` engaged a quarter in, if any).
+fn gated(input: &[f32], y: f32, repeat: Option<f32>) -> Vec<f32> {
+    let mut c = chop(&[("shape", y)]);
+    run(&mut c, input, |c, at| {
+        if let Some(x) = repeat.filter(|_| at == Q) {
+            c.set_param("repeat", x);
+        }
+    })
+}
+
+#[test]
+fn the_gate_lets_the_hits_through_and_cuts_their_tails() {
+    let input = bursts(6);
+    let ms = |m: f32| (m * SR / 1000.0) as usize;
+    for repeat in [None, Some(-0.2)] {
+        let out = gated(&input, 1.0, repeat);
+        // Past the first quarters (the recent peak known; a repeat's first pass over).
+        for q in 3..6 {
+            let at = q * Q;
+            let hit = db(rms(&out[at + ms(1.0)..at + ms(10.0)]) / rms(&input[at + ms(1.0)..at + ms(10.0)]));
+            assert!((hit - GATE_LEVEL_DB).abs() < 1.0, "{repeat:?} quarter {q}: the hit at {hit} db");
+            let tail = &out[at + ms(150.0)..at + ms(450.0)];
+            assert!(tail.iter().all(|v| *v == 0.0), "{repeat:?} quarter {q}: the tail cut, {}", rms(tail));
+            assert!(rms(&input[at + ms(150.0)..at + ms(450.0)]) > 1e-3, "(there was a tail)");
+        }
+    }
+    // A little way up, more of the tail stays.
+    let out = gated(&input, DEAD + (1.0 - DEAD) * 0.2, None);
+    let at = 4 * Q;
+    assert!(rms(&out[at + ms(150.0)..at + ms(250.0)]) > 1e-3, "a gentle gate keeps some of the tail");
+}
+
+#[test]
+fn the_gates_level_falls_to_about_half_as_loud_and_it_is_click_free() {
+    let input = sine(441.0, 4 * Q);
+    let level = |y: f32| {
+        let out = gated(&input, y, None);
+        db(rms(&out[2 * Q..]) / rms(&input[2 * Q..]))
+    };
+    let top = level(1.0);
+    assert!((top - GATE_LEVEL_DB).abs() < 0.2, "steady, open at the top: {top} db");
+    let half = level(DEAD + (1.0 - DEAD) * 0.5);
+    assert!((half - GATE_LEVEL_DB / 2.0).abs() < 0.2, "half way: {half} db");
+    assert!((gate_level(1.0) - 10f32.powf(-0.5)).abs() < 1e-6);
+    // Moved up and down and back while it plays: no step bigger than the sine's own.
+    let mut c = chop(&[]);
+    let out = run(&mut c, &input, |c, at| {
+        let u = at as f32 / (2 * Q) as f32;
+        c.set_param("shape", if u < 1.0 { u } else { (2.0 - u).max(0.0) });
+    });
+    assert!(jump(&out) <= jump(&input) * 1.05, "{} vs {}", jump(&out), jump(&input));
+    // A hit after silence opens it smoothly too.
+    let mut hits = vec![0.0f32; 2 * Q];
+    hits.extend(sine(441.0, Q));
+    let out = gated(&hits, 1.0, None);
+    assert!(jump(&out) <= jump(&input) * 1.05, "{}", jump(&out));
+}
+
+#[test]
+fn let_go_the_gate_and_phaser_leave_the_audio_untouched_again() {
+    let input = noise(6 * Q);
+    for y in [1.0f32, -1.0] {
+        let mut c = chop(&[]);
+        let out = run(&mut c, &input, |c, at| {
+            c.set_param("shape", if at < 2 * Q { y } else { 0.0 });
+        });
+        assert!(out[..2 * Q].iter().zip(&input).any(|(a, b)| a != b), "{y}: it did something");
+        assert!(out[4 * Q..].iter().zip(&input[4 * Q..]).all(|(a, b)| a.to_bits() == b.to_bits()), "{y}: then bit for bit");
+    }
+}
+
+#[test]
+fn the_phaser_grows_over_four_fifths_of_the_travel_and_the_sends_crank_in_the_rest() {
+    let at = |t: f32| -(DEAD + (1.0 - DEAD) * t);
+    for (t, amount, crank) in [(0.0, 0.0, 0.0), (0.2, 0.25, 0.0), (0.4, 0.5, 0.0), (0.8, 1.0, 0.0), (0.9, 1.0, 0.5), (1.0, 1.0, 1.0)] {
+        assert!((phaser_amount(at(t)) - amount).abs() < 1e-5, "{t}: {}", phaser_amount(at(t)));
+        assert!((sends_crank(at(t)) - crank).abs() < 1e-4, "{t}: {}", sends_crank(at(t)));
+        assert!((phaser_mix(phaser_amount(at(t))) - 0.5 * amount).abs() < 1e-5);
+    }
+    assert_eq!((phaser_amount(-0.05), sends_crank(-0.05), phaser_amount(-DEAD)), (0.0, 0.0, 0.0), "the dead zone");
+    // Heard: noise through it is coloured (notches), about as loud, and stays finite.
+    let input = noise(4 * Q);
+    let heard = |y: f32| {
+        let mut c = chop(&[("shape", y)]);
+        let out = run(&mut c, &input, |_, _| {});
+        let diff: Vec<f32> = out.iter().zip(&input).map(|(a, b)| a - b).collect();
+        (db(rms(&out[Q..]) / rms(&input[Q..])), db(rms(&diff[Q..]) / rms(&input[Q..])))
+    };
+    let (full, full_diff) = heard(-1.0);
+    let (part, part_diff) = heard(at(0.3));
+    assert!(full.abs() < 4.0 && part.abs() < 4.0, "{full} {part}");
+    assert!(full_diff > part_diff + 3.0 && part_diff > -30.0, "more of it further down: {part_diff} → {full_diff}");
+    // Swept on the transport's clock, a cycle a bar: a sine through it changes level as it sweeps.
+    let mut c = chop(&[("shape", -1.0)]);
+    let tone = sine(900.0, 8 * Q);
+    let out = run(&mut c, &tone, |_, _| {});
+    let bits: Vec<f32> = (0..8).map(|k| rms(&out[k * Q + Q / 4..k * Q + Q / 2])).collect();
+    let (lo, hi) = bits.iter().fold((f32::MAX, 0.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
+    assert!(db(hi / lo) > 2.0, "{bits:?}");
+    assert!((bits[1] - bits[5]).abs() < 0.02 * hi, "the same place a bar later: {bits:?}");
+    // Moving into it is click-free.
+    let mut c = chop(&[]);
+    let input = sine(441.0, 3 * Q);
+    let out = run(&mut c, &input, |c, at| {
+        c.set_param("shape", -(at as f32 / (2 * Q) as f32).min(1.0));
+    });
+    // (Its resonances lift the sine at times: the steps measured against its own peak.)
+    let top = out.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    let smooth = top * std::f32::consts::TAU * 441.0 / SR;
+    assert!(jump(&out) < smooth * 1.3, "{} vs {smooth}", jump(&out));
+}
+
+#[test]
+fn a_new_instance_trims_its_samples_to_minus_14_db() {
+    let c = Chop::new();
+    assert_eq!((c.param("left_trim"), c.param("right_trim")), (Some(TRIM_DEFAULT_DB), Some(TRIM_DEFAULT_DB)));
+    assert_eq!(TRIM_DEFAULT_DB, -14.0);
+    samples::publish(902, ChopSample::new(SR, vec![vec![0.5; 48_000]]).map(Arc::new));
+    let mut c = chop(&[("left_sample", 902.0)]);
+    let out = run(&mut c, &vec![0.0; Q], |c, at| {
+        if at == 0 {
+            c.set_param("left", 1.0);
+        }
+    });
+    assert!((db(out[1000] / 0.5) + 14.0).abs() < 0.01, "{}", out[1000]);
 }
