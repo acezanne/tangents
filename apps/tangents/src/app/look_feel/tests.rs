@@ -1,0 +1,138 @@
+use super::*;
+use crate::app::roll::tests_support::app;
+use crate::look::Look;
+use crate::model::project::Store;
+use crate::state::Popup;
+use crate::ui::color_picker::PickerInput;
+
+fn look(m: LookMsg) -> Message {
+    Message::Look(m)
+}
+
+#[test]
+fn the_look_is_kept_per_mode_in_the_prefs_with_its_resets() {
+    let root = crate::tempdir::TempDir::new("tangents-look-prefs");
+    let boot = || {
+        let (studio, projects, _) = super::super::projects::Projects::boot(Some(Store::new(root.to_path_buf())));
+        let mut a = Tangents::with(studio, projects);
+        a.dialogs = false;
+        a
+    };
+    let mut a = boot();
+    assert_eq!(a.palette, Palette::DARK);
+    // Dark: an accent from the swatches; then a drag in the background's field, kept on release.
+    let cyan = theme_rules::swatches(Mode::Dark, Role::Accent)[1];
+    let _ = a.update(look(LookMsg::Swatch(Role::Accent, cyan)));
+    let _ = a.update(look(LookMsg::Open(Role::Background)));
+    let _ = a.update(look(LookMsg::Pick(Role::Background, PickerInput::Hue(250.0))));
+    let _ = a.update(look(LookMsg::Pick(Role::Background, PickerInput::Field(0.5, 0.12))));
+    let bg = a.palette.background;
+    assert_ne!(bg, Palette::DARK.background, "live while dragging");
+    assert!(Store::new(root.to_path_buf()).prefs().theme.dark.background.is_none(), "not kept before the release");
+    let _ = a.update(look(LookMsg::Pick(Role::Background, PickerInput::Release)));
+    // Light: its own colours.
+    let _ = a.update(look(LookMsg::Mode(Mode::Light)));
+    assert_eq!(a.palette.mode, Mode::Light);
+    let panel = theme_rules::swatches(Mode::Light, Role::Panel)[1];
+    let _ = a.update(look(LookMsg::Swatch(Role::Panel, panel)));
+    let kept = Store::new(root.to_path_buf()).prefs().theme;
+    assert_eq!(kept.mode, Mode::Light);
+    assert_eq!(kept.dark.accent.as_deref(), Some(crate::ui::palette::hex(cyan).as_str()));
+    assert_eq!(kept.dark.background.as_deref(), Some(crate::ui::palette::hex(bg).as_str()));
+    assert_eq!(kept.light.panel.as_deref(), Some(crate::ui::palette::hex(panel).as_str()));
+    assert!(kept.light.background.is_none() && kept.light.accent.is_none());
+    // Another start: the same look.
+    let b = boot();
+    assert_eq!(b.palette, a.palette);
+    assert_eq!(b.palette.panel, panel);
+    // Resets: one colour, then all of the mode shown; the other mode keeps its own.
+    let _ = a.update(look(LookMsg::Reset(Role::Panel)));
+    assert_eq!(a.palette, Palette::LIGHT);
+    let _ = a.update(look(LookMsg::Mode(Mode::Dark)));
+    assert_eq!(a.palette.accent, cyan);
+    let _ = a.update(look(LookMsg::ResetAll));
+    assert_eq!(a.palette, Palette::DARK);
+    let kept = Store::new(root.to_path_buf()).prefs().theme;
+    assert!(kept.dark.is_default() && kept.light.is_default());
+    assert_eq!(kept, ThemePrefs::default(), "the defaults leave nothing in the file");
+    // A swatch equal to the default stores nothing either.
+    let _ = a.update(look(LookMsg::Swatch(Role::Accent, Palette::DARK.accent)));
+    assert!(a.look.prefs.dark.accent.is_none());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn switching_the_mode_redraws_every_cached_picture() {
+    let mut a = app();
+    let g = theme::generation();
+    let _ = a.update(look(LookMsg::Mode(Mode::Light)));
+    assert!(theme::generation() > g, "canvas caches key on the generation");
+    assert_eq!(theme::current().mode, Mode::Light);
+    assert!(theme::luminance(theme::text()) < 0.05);
+    let g = theme::generation();
+    let _ = a.update(look(LookMsg::Mode(Mode::Light)));
+    assert_eq!(theme::generation(), g, "no change, no redraw");
+    let _ = a.update(look(LookMsg::Mode(Mode::Dark)));
+    assert!(theme::generation() > g);
+    assert_eq!(theme::current(), Palette::DARK);
+}
+
+#[test]
+fn a_forbidden_swatch_does_nothing() {
+    let mut a = app();
+    let _ = a.update(look(LookMsg::Mode(Mode::Light)));
+    let _ = a.update(look(LookMsg::Swatch(Role::Background, iced::Color::BLACK)));
+    assert_eq!(a.palette, Palette::LIGHT);
+    let _ = a.update(look(LookMsg::Mode(Mode::Dark)));
+}
+
+#[test]
+fn the_settings_tab_is_remembered_for_the_run() {
+    let mut a = app();
+    assert_eq!(a.look.tab, SettingsTab::AudioMidi);
+    let _ = a.update(Message::Toggle(Popup::Settings));
+    let _ = a.update(look(LookMsg::Tab(SettingsTab::LookFeel)));
+    let _ = a.update(Message::Toggle(Popup::Settings));
+    assert!(a.view.popup.is_none());
+    let _ = a.update(Message::Toggle(Popup::Settings));
+    assert_eq!(a.look.tab, SettingsTab::LookFeel, "opened again where it was");
+}
+
+#[test]
+fn the_settings_show_three_tabs_no_instruments_and_the_code_only_while_the_remote_is_on() {
+    let Ok(mut l) = Look::new(Tangents::boot(None)) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let _ = l.app.update(Message::Toggle(Popup::Settings));
+    l.settle(&[]);
+    let texts = l.texts();
+    for t in ["audio & midi", "look & feel", "help & credits", "audio", "midi inputs", "gamepads", "phone / browser remote"] {
+        assert!(texts.iter().any(|x| x == t), "{t} in {texts:?}");
+    }
+    let has = |texts: &[String], s: &str| texts.iter().any(|x| x.contains(s));
+    let gone = |texts: &[String]| !texts.iter().any(|x| x == "instruments") && !has(texts, "synth instrument") && !has(texts, "plugin instruments");
+    assert!(gone(&texts), "{texts:?}");
+    assert!(!has(&texts, "scan on the same network"), "off at the start: no code");
+    assert!(l.app.phone.qr.is_none());
+    // On (loopback only, in tests): the code and its words.
+    l.app.phone_start(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    l.settle(&[]);
+    assert!(l.app.phone.qr.is_some());
+    assert!(has(&l.texts(), "scan on the same network"));
+    let _ = l.app.update(Message::Phone(super::super::phone::PhoneMsg::Toggle));
+    l.settle(&[]);
+    assert!(l.app.phone.qr.is_none() && !has(&l.texts(), "scan on the same network"), "off again: gone");
+    // The other tabs.
+    let _ = l.app.update(look(LookMsg::Tab(SettingsTab::LookFeel)));
+    l.settle(&[]);
+    let texts = l.texts();
+    for t in ["dark", "light", "main background", "panel background", "mixer background", "accent"] {
+        assert!(texts.iter().any(|x| x == t), "{t} in {texts:?}");
+    }
+    let _ = l.app.update(look(LookMsg::Tab(SettingsTab::HelpCredits)));
+    l.settle(&[]);
+    let texts = l.texts();
+    assert!(has(&texts, "keys") && has(&texts, "version") && has(&texts, "midi guide"), "{texts:?}");
+    assert!(gone(&texts));
+}

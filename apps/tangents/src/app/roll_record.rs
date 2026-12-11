@@ -526,7 +526,7 @@ impl Tangents {
         let rec = self.midi_rec_of(t);
         let busy = self.roll_rec.take.is_some();
         let m = Message::RollRec;
-        let color = self.roll_color(t);
+        let color = crate::ui::theme::track_ink(self.roll_color(t));
         let toggle = |words: &'static str, on: bool, r: R| controls::toggle_in(words, on, color, Some(m(r)));
         let wait = controls::stepper(bars_text(f64::from(rec.wait)), 46.0, Some(m(R::Wait(id, false))), Some(m(R::Wait(id, true))));
         let how = controls::group(vec![

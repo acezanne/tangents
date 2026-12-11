@@ -145,6 +145,11 @@ impl Tangents {
         self.studio.instruments().iter().enumerate().map(|(i, inst)| self.picked(inst.track).unwrap_or_else(|| theme::instrument(i))).collect()
     }
 
+    /// Every instrument's colour as drawn (see `theme::track_ink`).
+    pub(super) fn inst_inks(&self) -> Vec<Color> {
+        self.inst_colors().into_iter().map(theme::track_ink).collect()
+    }
+
     /// Drum track `t`'s colour.
     pub(super) fn drum_color(&self, t: TrackId) -> Color {
         self.picked(t).unwrap_or_else(|| theme::drum(self.studio.drum_number(t)))

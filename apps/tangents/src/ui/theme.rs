@@ -72,14 +72,14 @@ impl Palette {
         let c = p.colors(p.mode);
         let pick =
             |s: &Option<String>, or: Color| s.as_deref().and_then(crate::model::theme::parse_hex).map_or(or, |[r, g, b]| Color::from_rgb8(r, g, b));
-        Palette {
+        super::theme_rules::repaired(Palette {
             mode: p.mode,
             backdrop: p.backdrop,
             background: pick(&c.background, d.background),
             panel: pick(&c.panel, d.panel),
             mixer: pick(&c.mixer, d.mixer),
             accent: pick(&c.accent, d.accent),
-        }
+        })
     }
 }
 
@@ -109,7 +109,21 @@ pub fn generation() -> u64 {
     GENERATION.with(Cell::get)
 }
 
-fn is_dark() -> bool {
+/// Runs `f` with `p` installed, then puts the palette back, without moving the generation: for
+/// measuring a palette (see `theme_rules`), never for drawing.
+pub fn scoped<R>(p: Palette, f: impl FnOnce() -> R) -> R {
+    let old = CURRENT.with(|c| c.replace(p));
+    let r = f();
+    CURRENT.with(|c| c.set(old));
+    r
+}
+
+/// Opaque `top` (with its alpha) painted over opaque `under`.
+pub fn over(top: Color, under: Color) -> Color {
+    Color { a: 1.0, ..mix(under, Color { a: 1.0, ..top }, top.a) }
+}
+
+pub fn is_dark() -> bool {
     current().mode == Mode::Dark
 }
 
@@ -160,7 +174,6 @@ pub fn text_faint() -> Color {
 }
 
 /// Text on a fill of the accent: whichever of the mode's ink and its opposite reads better.
-#[allow(dead_code)] // for the look & feel pickers (next step)
 pub fn on_accent() -> Color {
     let a = current().accent;
     if contrast(Color::WHITE, a) >= contrast(LIGHT_INK, a) { Color::WHITE } else { LIGHT_INK }
@@ -224,6 +237,12 @@ pub fn accent() -> Color {
     current().accent
 }
 
+/// The accent as a wash at `alpha` (0..1): on paper a little lighter-handed, where a strong
+/// accent tint turns muddy.
+pub fn accent_wash(alpha: f32) -> Color {
+    fade(accent(), if is_dark() { alpha } else { alpha * 0.6 })
+}
+
 /// How strongly things glow (1 in dark mode; light mode softens glows into tinted shadows).
 pub fn glow() -> f32 {
     if is_dark() { 1.0 } else { 0.4 }
@@ -249,19 +268,71 @@ pub fn black_key(alpha: u8) -> Color {
     by_mode(rgba(10, 4, 24, alpha), rgba(40, 32, 20, alpha / 3))
 }
 
-/// A track's colour as it is drawn: kept in dark mode; in light mode darkened as needed to read
-/// against the background (3:1).
-#[allow(dead_code)] // applied to the tracks' colours with light mode (next step)
+/// A track's colour as it is drawn: made to read against the background (lightness moved in
+/// OKLCH, hue kept). Dark mode: at least as well as on the default background, up to 3:1, so the
+/// default look keeps every colour as it is; light mode: [`LIGHT_TRACK_CONTRAST`], with more
+/// chroma, so the pale "vector display" inks turn into saturated inks on the paper.
 pub fn track_ink(c: Color) -> Color {
+    let key = (generation(), [c.r, c.g, c.b, c.a].map(f32::to_bits));
+    if let Some(hit) = INKS.with(|m| m.borrow().iter().find(|(k, _)| *k == key).map(|(_, v)| *v)) {
+        return hit;
+    }
+    let v = track_ink_of(c);
+    INKS.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= 96 {
+            m.clear();
+        }
+        m.push((key, v));
+    });
+    v
+}
+
+/// A track colour's least contrast against a light background.
+pub const LIGHT_TRACK_CONTRAST: f32 = 3.2;
+
+thread_local! {
+    static INKS: std::cell::RefCell<Vec<((u64, [u32; 4]), Color)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn track_ink_of(c: Color) -> Color {
+    use super::oklch::Oklch;
+    let bg = background();
+    let opaque = Color { a: 1.0, ..c };
+    let (target, boost) = if is_dark() { (contrast(opaque, Palette::DARK.background).min(3.0), 1.0) } else { (LIGHT_TRACK_CONTRAST, 1.3) };
+    if contrast(opaque, bg) >= target {
+        return c;
+    }
+    let o = Oklch::of(opaque);
+    let end = if luminance(bg) > 0.18 { 0.0 } else { 1.0 };
+    let at = |t: f32| Oklch { l: o.l + (end - o.l) * t, c: o.c * boost, ..o }.clamped();
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..14 {
+        let m = (lo + hi) / 2.0;
+        if contrast(at(m), bg) >= target { hi = m } else { lo = m }
+    }
+    Color { a: c.a, ..at(hi) }
+}
+
+/// A colour brightened for a flash or a lit moment: towards white in dark mode, towards a deeper
+/// ink of itself in light mode (white would only wash it out on the paper).
+pub fn flash(c: Color, t: f32) -> Color {
+    if is_dark() { mix(c, Color::WHITE, t) } else { Color { a: c.a, ..mix(c, LIGHT_INK, t * 0.45) } }
+}
+
+/// A pale "vector display" ink made fit for paper: in light mode no lighter than mid-tone and
+/// half again as saturated (as sRGB allows); kept in dark mode.
+pub fn deepen(c: Color) -> Color {
     if is_dark() {
         return c;
     }
-    let bg = background();
-    let mut k = 0.0;
-    while k < 1.0 && contrast(mix(c, LIGHT_INK, k), bg) < 3.0 {
-        k += 0.05;
-    }
-    Color { a: c.a, ..mix(c, LIGHT_INK, k.min(1.0)) }
+    let o = super::oklch::Oklch::of(c);
+    Color { a: c.a, ..super::oklch::Oklch { l: o.l.min(0.52), c: o.c * 1.6, ..o }.clamped() }
+}
+
+/// The bright core of a glow: white in dark mode, the colour itself deepened in light mode.
+pub fn glow_core(c: Color) -> Color {
+    if is_dark() { Color::WHITE } else { mix(c, LIGHT_INK, 0.25) }
 }
 
 pub const NOTE: Color = Color::from_rgb8(0xd2, 0xb0, 0xff);
@@ -614,7 +685,7 @@ pub fn icon_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style
 pub fn tool_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         if on {
-            plain(Some(fade(accent(), 0.28)), text(), Some(fade(accent(), 0.55)), 999.0)
+            plain(Some(accent_wash(0.28)), text(), Some(fade(accent(), 0.55)), 999.0)
         } else if hot(status) {
             plain(Some(surface_2()), text(), None, 999.0)
         } else {
@@ -627,7 +698,7 @@ pub fn tool_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style
 pub fn play_button(playing: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let fill = if playing {
-            fade(accent(), 0.30)
+            accent_wash(0.30)
         } else if hot(status) {
             surface_3()
         } else {
@@ -701,7 +772,7 @@ pub fn chord_cell(on: bool, glow: f32) -> impl Fn(&Theme, button::Status) -> but
         // An option of the chord group (see `controls`): no frame of its own, the group's frame
         // around all of them; the chosen one lit in the accent.
         if on {
-            let mut s = plain(Some(fade(accent(), 0.24 * glow)), text(), Some(fade(accent(), 0.6 * glow)), 999.0);
+            let mut s = plain(Some(accent_wash(0.24 * glow)), text(), Some(fade(accent(), 0.6 * glow)), 999.0);
             s.shadow = Shadow { color: fade(accent(), 0.4 * glow * self::glow()), offset: Vector::ZERO, blur_radius: 6.0 };
             s
         } else if hot(status) {
@@ -963,10 +1034,6 @@ mod tests {
         assert!((80.0..110.0).contains(&mid), "the middle is a yellow-green: {mid}");
     }
 
-    /// Opaque `top` painted over opaque `under`.
-    fn over(top: Color, under: Color) -> Color {
-        Color { a: 1.0, ..super::mix(under, Color { a: 1.0, ..top }, top.a) }
-    }
 
     #[test]
     fn the_dark_defaults_are_the_old_constants() {

@@ -196,7 +196,7 @@ fn rows_of(s: &Session) -> Vec<Row> {
             Row {
                 id: t.id.0,
                 name: t.name.clone(),
-                color: Color::from_rgb8(t.color[0], t.color[1], t.color[2]),
+                color: theme::track_ink(Color::from_rgb8(t.color[0], t.color[1], t.color[2])),
                 blocks,
                 pitches: (lo.min(hi), hi),
                 lanes,

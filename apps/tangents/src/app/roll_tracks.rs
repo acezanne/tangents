@@ -560,7 +560,7 @@ impl Tangents {
         let chevron = button(
             row![
                 icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::text_dim()),
-                theme::dot(self.roll_color(t), 6.0),
+                theme::dot(crate::ui::theme::track_ink(self.roll_color(t)), 6.0),
                 text(name).size(theme::TEXT_MD).font(theme::WORDMARK).wrapping(text::Wrapping::None)
             ]
             .spacing(6)
@@ -831,7 +831,7 @@ impl Tangents {
             velocities,
             lit,
             selection: if editing { self.view.selection.clone() } else { Vec::new() },
-            color: self.roll_color(t),
+            color: crate::ui::theme::track_ink(self.roll_color(t)),
             view: crate::model::notes::RollView { vp: self.view.vp, scroll_y: v.0, row_h: v.1, top: 0.0 },
             time: self.time_of(t),
             bars: self.studio.bars(),
@@ -868,7 +868,7 @@ impl Tangents {
             }
         }
         notes.sort_unstable();
-        let program = Folded { notes, color: self.roll_color(t), time: self.time_of(t), head: self.head(), muted: self.studio.muted(t) };
+        let program = Folded { notes, color: crate::ui::theme::track_ink(self.roll_color(t)), time: self.time_of(t), head: self.head(), muted: self.studio.muted(t) };
         let w = self.view.block(self.studio.total_ticks()).width();
         canvas(program).width(w).height(crate::model::drums::OVERVIEW_H).into()
     }

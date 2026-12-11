@@ -46,7 +46,7 @@ pub enum PhoneMsg {
 pub struct PhoneState {
     pub server: Option<Server>,
     link: String,
-    qr: Option<QrCode>,
+    pub(super) qr: Option<QrCode>,
     pub error: Option<String>,
     /// The code is shown large.
     big: bool,

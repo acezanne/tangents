@@ -230,7 +230,7 @@ impl canvas::Program<KnobInput> for Fader {
             if m.level > 0.0 {
                 let glow = fade(self.color, 0.14 + 0.2 * m.flash);
                 f.stroke(&Path::line(Point::new(x, bottom), Point::new(x, ym)), line(track_w + 4.0, glow));
-                let core = Color { a: 1.0, ..mix(self.color, Color::WHITE, 0.45 * m.flash) };
+                let core = Color { a: 1.0, ..theme::flash(self.color, 0.45 * m.flash) };
                 f.stroke(&Path::line(Point::new(x, bottom), Point::new(x, ym)), line(track_w + 0.5, fade(core, 0.95)));
             }
             if m.peak > 0.0 {
@@ -248,13 +248,16 @@ impl canvas::Program<KnobInput> for Fader {
                 (ch / 2.0 + pad).into(),
             )
         };
-        f.fill(&cap(1.5), theme::background());
-        f.fill(&cap(0.0), if hot { theme::text() } else { fade(theme::text(), 0.85) });
         let mid = y1.round() + 0.5;
-        f.stroke(
-            &Path::line(Point::new(x - cw / 2.0 + 3.0, mid), Point::new(x + cw / 2.0 - 3.0, mid)),
-            line(1.0, theme::fade(theme::background(), 0.55)),
-        );
+        let across = Path::line(Point::new(x - cw / 2.0 + 3.0, mid), Point::new(x + cw / 2.0 - 3.0, mid));
+        if theme::is_dark() {
+            f.fill(&cap(1.5), theme::background());
+            f.fill(&cap(0.0), if hot { theme::text() } else { fade(theme::text(), 0.85) });
+            f.stroke(&across, line(1.0, theme::fade(theme::background(), 0.55)));
+        } else {
+            light_cap(&mut f, &cap(0.0), hot);
+            f.stroke(&across, line(1.0, ink(if hot { 200 } else { 150 })));
+        }
         if self.automated {
             f.fill(&Path::circle(Point::new(x + 7.0, top + 1.0), 2.0), theme::accent());
         }
@@ -312,7 +315,7 @@ impl Fader {
             if m.level > 0.0 {
                 let xm = x_of(m.level);
                 f.stroke(&Path::line(Point::new(left, y), Point::new(xm, y)), line(6.0, theme::fade(self.color, 0.14 + 0.2 * m.flash)));
-                let core = Color { a: 1.0, ..mix(self.color, Color::WHITE, 0.45 * m.flash) };
+                let core = Color { a: 1.0, ..theme::flash(self.color, 0.45 * m.flash) };
                 f.stroke(&Path::line(Point::new(left, y), Point::new(xm, y)), line(2.5, theme::fade(core, 0.95)));
             }
             if m.peak > 0.0 {
@@ -328,9 +331,20 @@ impl Fader {
                 (cw / 2.0 + pad).into(),
             )
         };
-        f.fill(&cap(1.5), theme::background());
-        f.fill(&cap(0.0), if hot { theme::text() } else { theme::fade(theme::text(), 0.85) });
+        if theme::is_dark() {
+            f.fill(&cap(1.5), theme::background());
+            f.fill(&cap(0.0), if hot { theme::text() } else { theme::fade(theme::text(), 0.85) });
+        } else {
+            light_cap(f, &cap(0.0), hot);
+        }
     }
+}
+
+/// A fader's cap on paper: a light body lifted by a soft shadow, a fine ink edge (in place of
+/// dark mode's solid light cap, which reads as a heavy blot on a light ground).
+fn light_cap(f: &mut Frame, cap: &Path, hot: bool) {
+    f.fill(cap, theme::popover_fill());
+    f.stroke(cap, Stroke::default().with_width(if hot { 1.4 } else { 1.0 }).with_color(ink(if hot { 230 } else { 170 })));
 }
 
 /// A meter segment's height and the gap above it; a column's width and the gap between the two.
@@ -436,17 +450,12 @@ impl Fader {
                 let y = bottom - (k + 1) as f32 * pitch + SEG_GAP;
                 let db = crate::model::mix::pos_to_db((k as f32 + 0.5) / n.max(1) as f32);
                 let on = k < lit || (peak > 0 && k + 1 == peak);
-                let color = if on { segment_color(db) } else { ink(16) };
+                let color = if on { theme::track_ink(segment_color(db)) } else { ink(16) };
                 let color = if self.dim && on { theme::fade(color, 0.5) } else { color };
                 f.fill_rectangle(Point::new(left, y), iced::Size::new(w, SEG_H), color);
             }
         }
     }
-}
-
-/// `a` towards `b` by `t`.
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a }
 }
 
 #[cfg(test)]

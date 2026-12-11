@@ -369,7 +369,7 @@ impl Tangents {
                 .iter()
                 .map(|g| crate::model::notes::NoteKey { pitch: g.pitch, start: g.start, length: g.length })
                 .collect(),
-            color: self.inst_color(self.studio.active),
+            color: crate::ui::theme::track_ink(self.inst_color(self.studio.active)),
             selection: &self.view.selection,
             view: self.view.roll(),
             time: self.time_of(self.studio.synth),
@@ -418,7 +418,7 @@ impl Tangents {
             curves: self.studio.instruments().iter().map(|i| super::pattern::follows_shapes(&self.projects.meta.tracks, i.track)).collect(),
             muted,
             heard: self.heard_instruments(),
-            colors: self.inst_colors(),
+            colors: self.inst_inks(),
             active: self.studio.active,
             tool: self.view.canvas_tool,
             snap: self.view.snap.then(|| self.steps().beats()),
@@ -623,7 +623,7 @@ impl Tangents {
         let mine = t == self.studio.drums;
         Header {
             name: self.studio.engine.session().track(t).map_or_else(|| "drums".into(), |t| t.name.clone()),
-            color: self.drum_color(t),
+            color: crate::ui::theme::track_ink(self.drum_color(t)),
             collapsed: self.view.folded_drums.contains(&t.0),
             hide_unused: self.projects.hides_unused(t),
             removable: t != self.studio.base_drums,
@@ -655,7 +655,7 @@ impl Tangents {
             },
             rows,
             row_h: self.drum_row_h(),
-            color: self.drum_color(t),
+            color: crate::ui::theme::track_ink(self.drum_color(t)),
             map: self.studio.drum_map_of(t),
             time: self.time_of(t),
             head: self.head(),
@@ -830,18 +830,24 @@ impl Tangents {
         .into()
     }
 
+    /// The settings: three tabs (audio & midi, look & feel, help & credits), the one shown
+    /// remembered for the run; scrolling inside the panel where the window is short.
     fn settings_panel(&self) -> Element<'_, Message> {
-        let lines = self.audio_section();
-        let inst = column![
-            text(format!("synth  {}", self.instrument_name(self.studio.instrument(self.studio.synth).as_deref())))
-                .size(TEXT_SM)
-                .color(theme::text_dim()),
-            text(format!("drums  {}", self.instrument_name(self.studio.instrument(self.studio.drums).as_deref())))
-                .size(TEXT_SM)
-                .color(theme::text_dim()),
-            text(format!("{} plugin instruments found", self.hosted.len())).size(theme::CAPTION).color(theme::text_faint()),
-        ]
-        .spacing(3);
+        use super::look_feel::SettingsTab;
+        let body = match self.look.tab {
+            SettingsTab::AudioMidi => self.audio_midi_tab(),
+            SettingsTab::LookFeel => self.look_section(),
+            SettingsTab::HelpCredits => self.help_tab(),
+        };
+        let bar = iced::widget::scrollable::Scrollbar::new().width(4).scroller_width(4);
+        let body = iced::widget::scrollable(container(body).padding(iced::Padding { right: 12.0, ..iced::Padding::new(4.0) }))
+            .style(theme::scroller)
+            .direction(iced::widget::scrollable::Direction::Vertical(bar));
+        menu::panel(column![container(self.settings_tabs()).padding([0, 4]), body].spacing(10).width(316))
+    }
+
+    /// Help & credits: the keys, about, the licence and version, the credits, the log.
+    fn help_tab(&self) -> Element<'_, Message> {
         let keys = [
             ("space", "play / pause"),
             ("d  v", "draw / select"),
@@ -864,17 +870,29 @@ impl Tangents {
                 text(*what).size(theme::CAPTION).color(theme::text_dim())
             ])
         });
-        let switch = row![
-            button(crate::ui::controls::with_caret(text("synth instrument").size(TEXT_SM), false))
-                .padding([4, 10])
-                .style(theme::trigger(false))
-                .on_press(Message::Toggle(Popup::SynthInstrument)),
-            button(crate::ui::controls::with_caret(text("drum instrument").size(TEXT_SM), false))
-                .padding([4, 10])
-                .style(theme::trigger(false))
-                .on_press(Message::Toggle(Popup::DrumInstrument)),
+        column![
+            caption("keys"),
+            keys,
+            space().height(4),
+            caption("about"),
+            text("tangents: a playful, minimal sketchbook for electronic music").size(theme::CAPTION).color(theme::text_dim()),
+            text(format!("version {} · licence {}", env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_LICENSE").to_lowercase()))
+                .size(theme::CAPTION)
+                .color(theme::text_dim()),
+            space().height(4),
+            caption("credits"),
+            super::device_view::credit(),
+            text(crate::chop_samples::CREDIT).size(theme::CAPTION).color(theme::text_faint()),
+            self.log_line(),
         ]
-        .spacing(6);
+        .spacing(6)
+        .into()
+    }
+
+    /// Audio & midi: the audio device, midi outputs and inputs, gamepads, and the phone or
+    /// browser remote (its code only while it is on).
+    fn audio_midi_tab(&self) -> Element<'_, Message> {
+        let lines = self.audio_section();
         // MIDI: the system's output ports, each enabled for the tracks or not; inputs to come.
         let enabled = self.midi.enabled();
         let mut midi = Column::new().spacing(2);
@@ -916,7 +934,12 @@ impl Tangents {
             midi = midi.push(text(n).size(theme::CAPTION).color(theme::text_faint()));
         }
         midi = midi.push(text("outputs the tracks may send to.").size(theme::CAPTION).color(theme::text_faint()));
-        let mut col = column![
+        let hint = text("a phone or browser on the same wi-fi").size(theme::CAPTION).color(theme::text_faint());
+        let mut remote = column![row![self.phone_button(), hint].spacing(8).align_y(Alignment::Center)].spacing(8);
+        if let Some(block) = self.phone_block() {
+            remote = remote.push(block);
+        }
+        column![
             caption("audio"),
             lines,
             space().height(4),
@@ -929,22 +952,10 @@ impl Tangents {
             caption("gamepads"),
             self.gamepads_section(),
             space().height(4),
+            caption("phone / browser remote"),
+            remote,
         ]
         .spacing(6)
-        .padding(4);
-        // The open project's instruments: not on the welcome screen (no project is open there;
-        // the one behind it is a stand-in).
-        if self.gallery.welcome.is_none() {
-            col = col.push(caption("instruments")).push(inst).push(switch).push(space().height(4));
-        }
-        let col = col
-            .push(caption("keys"))
-            .push(keys)
-            .push(space().height(4))
-            .push(caption("about"))
-            .push(super::device_view::credit())
-            .push(text(crate::chop_samples::CREDIT).size(theme::CAPTION).color(theme::text_faint()))
-            .push(self.log_line());
-        menu::panel(container(col).width(300))
+        .into()
     }
 }

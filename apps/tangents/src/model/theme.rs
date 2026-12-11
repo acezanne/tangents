@@ -79,11 +79,6 @@ pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
     Some([byte(0)?, byte(2)?, byte(4)?])
 }
 
-/// Bytes to "#rrggbb".
-#[allow(dead_code)] // for the look & feel pickers (next step), which write the prefs
-pub fn hex(c: [u8; 3]) -> String {
-    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
-}
 
 #[cfg(test)]
 mod tests {
@@ -117,6 +112,5 @@ mod tests {
         assert_eq!(parse_hex("C9A2FF"), Some([0xc9, 0xa2, 0xff]));
         assert_eq!(parse_hex("#ddd7c"), None);
         assert_eq!(parse_hex("#gg0000"), None);
-        assert_eq!(hex([2, 2, 9]), "#020209");
     }
 }

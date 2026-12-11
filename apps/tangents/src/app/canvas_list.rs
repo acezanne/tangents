@@ -24,7 +24,7 @@ impl Tangents {
         if insts.is_empty() {
             return None;
         }
-        let colors = self.inst_colors();
+        let colors = self.inst_inks();
         let heard = self.heard_instruments();
         let active = self.studio.active;
         let mut col = Column::new().spacing(0);

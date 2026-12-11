@@ -247,13 +247,15 @@ fn glow(f: &mut Frame, pts: &[Point], color: Color, level: f32, alpha: f32) {
         ..Stroke::default().with_color(fade(color, (a * alpha).min(1.0)))
     };
     if let [p] = pts {
-        for (r, a) in [(6.0, 0.06), (3.8, 0.14 * level), (2.2, 0.9)] {
+        let g = theme::glow();
+        for (r, a) in [(6.0, 0.06 * g), (3.8, 0.14 * level * g), (2.2, 0.9)] {
             f.fill(&Path::circle(*p, r), fade(color, (a * alpha).min(1.0)));
         }
         return;
     }
     let path = polyline(pts);
-    for (w, a) in [(10.0, 0.035 * level), (5.5, 0.075 * level), (3.0, 0.16 * level), (1.4, 0.92)] {
+    let g = theme::glow();
+    for (w, a) in [(10.0, 0.035 * level * g), (5.5, 0.075 * level * g), (3.0, 0.16 * level * g), (1.4, 0.92)] {
         f.stroke(&path, style(w, a));
     }
     if level > 1.2 {
@@ -589,7 +591,7 @@ impl Canvas<'_> {
             }
             let p = Point::new(x, self.view.y_of(d));
             for (r, al) in [(9.0, 0.08), (5.0, 0.22), (2.4, 0.95)] {
-                f.fill(&Path::circle(p, r), fade(if r < 3.0 { Color::WHITE } else { c }, al * a));
+                f.fill(&Path::circle(p, r), fade(if r < 3.0 { theme::glow_core(c) } else { c }, al * a));
             }
         }
     }

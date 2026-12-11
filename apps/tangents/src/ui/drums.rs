@@ -307,7 +307,7 @@ impl DrumGrid<'_> {
 
     /// A variation's hits (see the module text).
     fn draw_variation(&self, f: &mut Frame, size: Size, marks: &[(usize, i64, i64, bool)]) {
-        let added = theme::mix(self.color, Color::WHITE, 0.5);
+        let added = theme::flash(self.color, 0.5);
         for &(row, start, _, kept) in marks {
             let Some(pill) = self.pill(row, start) else { continue };
             if pill.x > size.width || pill.x + pill.width < GUTTER {

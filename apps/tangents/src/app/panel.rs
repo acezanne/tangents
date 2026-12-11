@@ -251,14 +251,14 @@ impl Tangents {
     }
 
     fn channel_color(&self, ch: Channel) -> Color {
-        match ch {
+        crate::ui::theme::track_ink(match ch {
             Channel::Inst(i) => self.inst_color(i),
             Channel::Drums | Channel::DrumTrack(_) => self.studio.channel_track(ch).map_or(theme::DRUM, |t| self.drum_color(t)),
             Channel::Audio(t) => self.audio_color(soundcraft_engine::model::TrackId(t)),
             Channel::Roll(t) => self.roll_color(soundcraft_engine::model::TrackId(t)),
             Channel::Main => self.main_color(),
             Channel::Aux(_) => theme::main_channel(),
-        }
+        })
     }
 
     pub(super) fn channel_name(&self, ch: Channel) -> String {
@@ -866,7 +866,7 @@ impl Tangents {
     fn pads(&self) -> Element<'_, Message> {
         let Some(info) = soundcraft_dsp::plugin_info(DRUM_SAMPLER) else { return space().into() };
         let mutes = self.studio.row_mutes();
-        let pink = self.drum_color(self.studio.drums);
+        let pink = crate::ui::theme::track_ink(self.drum_color(self.studio.drums));
         let mut r = Row::new().spacing(0);
         for (row_i, name) in ROWS.iter().enumerate() {
             let Some(p) = info.param(&format!("{name}_level")) else { continue };

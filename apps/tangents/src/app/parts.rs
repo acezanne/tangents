@@ -363,10 +363,10 @@ impl Tangents {
         let bar = self.studio.ticks_per_bar();
         let (content, color) = if shown.audio {
             let a = self.audio_of(t)?;
-            (Content::Audio(a.source.and_then(|s| self.studio.engine.session().pool.get(s)).cloned()), self.audio_color(t))
+            (Content::Audio(a.source.and_then(|s| self.studio.engine.session().pool.get(s)).cloned()), crate::ui::theme::track_ink(self.audio_color(t)))
         } else {
             let clip = self.studio.roll_tracks().into_iter().find(|i| i.track == t)?.clip;
-            (Content::Notes(Arc::new(self.studio.part_notes(clip))), self.roll_color(t))
+            (Content::Notes(Arc::new(self.studio.part_notes(clip))), crate::ui::theme::track_ink(self.roll_color(t)))
         };
         let editor = PartEditor {
             content,

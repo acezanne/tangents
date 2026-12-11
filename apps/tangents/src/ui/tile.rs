@@ -23,7 +23,7 @@ pub struct Thumb<'a> {
 }
 
 fn color(c: [u8; 3], a: f32) -> Color {
-    Color::from_rgba8(c[0], c[1], c[2], a)
+    Color { a, ..crate::ui::theme::track_ink(Color::from_rgb8(c[0], c[1], c[2])) }
 }
 
 impl<M> canvas::Program<M> for Thumb<'_> {

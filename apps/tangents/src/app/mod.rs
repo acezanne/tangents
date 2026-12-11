@@ -44,6 +44,7 @@ pub mod keys;
 pub mod kits;
 mod kits_view;
 mod lane;
+pub mod look_feel;
 mod margin;
 pub mod matrix;
 mod matrix_view;
@@ -347,6 +348,8 @@ pub enum Message {
     Bring(bring::BringMsg),
     /// The phone link (see `phone`).
     Phone(phone::PhoneMsg),
+    /// The settings' tabs and the look & feel (see `look_feel`).
+    Look(look_feel::LookMsg),
     /// The editing history: trimming it (see `history`).
     History(history::HistoryMsg),
     /// Session recording and a session's page (see `sessions`, `session_page`).
@@ -512,6 +515,8 @@ pub struct Tangents {
     /// The look's palette (from the prefs' theme; see `ui::theme`), and iced's theme made of it.
     palette: theme::Palette,
     theme: Theme,
+    /// The look & feel as the prefs keep it, and the settings panel's tab (see `look_feel`).
+    look: look_feel::LookState,
     fullscreen: bool,
     shot: Option<Shot>,
     /// The main output's picture behind the window.
@@ -636,7 +641,28 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             "dark" => crate::model::theme::Mode::Dark,
             _ => return false,
         };
-        app.set_palette(theme::Palette::defaults(mode));
+        app.look_msg(look_feel::LookMsg::Mode(mode));
+        return true;
+    }
+    // A settings tab shown, a look & feel picker opened, a colour of the mode shown set.
+    if let Some(t) = name.strip_prefix("settings-tab:") {
+        let t = match t {
+            "audio" => look_feel::SettingsTab::AudioMidi,
+            "look" => look_feel::SettingsTab::LookFeel,
+            "help" => look_feel::SettingsTab::HelpCredits,
+            _ => return false,
+        };
+        app.look_msg(look_feel::LookMsg::Tab(t));
+        return true;
+    }
+    if let Some(r) = name.strip_prefix("picker:") {
+        let Some(role) = look_role(r) else { return false };
+        app.look_msg(look_feel::LookMsg::Open(role));
+        return true;
+    }
+    if let Some((r, c)) = name.strip_prefix("colour:").and_then(|s| s.split_once(':')) {
+        let (Some(role), Some(c)) = (look_role(r), crate::ui::palette::parse_hex(c)) else { return false };
+        app.look_msg(look_feel::LookMsg::Swatch(role, c));
         return true;
     }
     // The piano roll or the canvas above the drums.
@@ -1001,6 +1027,18 @@ impl Tangents {
     }
 }
 
+/// A look & feel colour by its short name (look steps).
+fn look_role(name: &str) -> Option<crate::ui::theme_rules::Role> {
+    use crate::ui::theme_rules::Role;
+    Some(match name {
+        "background" => Role::Background,
+        "panel" => Role::Panel,
+        "mixer" => Role::Mixer,
+        "accent" => Role::Accent,
+        _ => return None,
+    })
+}
+
 /// The main window, as it always opened.
 pub fn main_window() -> window::Settings {
     window::Settings {
@@ -1081,7 +1119,8 @@ impl Tangents {
         player.set_session_tap(std::sync::Arc::clone(&sess.tap));
         player.set_listen(std::sync::Arc::clone(&sess.listen));
         // The look: the prefs' theme, installed before anything is drawn.
-        let palette = theme::Palette::from_prefs(&projects.store.as_ref().map(|s| s.prefs().theme).unwrap_or_default());
+        let look = look_feel::LookState { prefs: projects.store.as_ref().map(|s| s.prefs().theme).unwrap_or_default(), ..look_feel::LookState::default() };
+        let palette = theme::Palette::from_prefs(&look.prefs);
         theme::install(palette);
         let custom_colors = crate::ui::palette::customs_from(&projects.store.as_ref().map(|s| s.prefs().custom_colors).unwrap_or_default());
         let mut chord_state = chords::ChordState::default();
@@ -1213,6 +1252,7 @@ impl Tangents {
             free_told: Vec::new(),
             shot_point: None,
             palette,
+            look,
             theme: theme::theme(),
             fullscreen: false,
             shot: None,
@@ -1406,6 +1446,7 @@ impl Tangents {
             Message::MidiFile(m) => self.midi_drop_msg(m),
             Message::Bring(m) => return self.bring_msg(m),
             Message::Phone(m) => self.phone_msg(m),
+            Message::Look(m) => self.look_msg(m),
             Message::History(m) => self.history_msg(m),
             Message::Sess(m) => return self.sess_msg(m),
             Message::Pattern(m) => self.pattern_msg(m),

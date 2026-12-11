@@ -1,0 +1,271 @@
+//! The settings' "look & feel" tab: light or dark, and per mode the four colours a person may
+//! set (main background, panel background, mixer background, accent), each with its picker (see
+//! `ui::color_picker`, `ui::theme_rules`). A drag shows the colour live; letting go keeps it in
+//! `prefs.json`. A colour equal to its default is kept as the default (nothing stored).
+//!
+//! Also the settings panel's tabs, remembered for the run.
+
+use super::{Message, Tangents};
+use crate::model::theme::{Mode, ModeColors, ThemePrefs};
+use crate::ui::color_picker::{self, PickerInput};
+use crate::ui::controls;
+use crate::ui::menu::caption;
+use crate::ui::theme::{self, Palette, TEXT_SM};
+use crate::ui::theme_rules::{self, Role};
+use iced::widget::{Column, button, column, container, row, space, text};
+use iced::{Alignment, Background, Border, Color, Element, Length};
+
+/// The settings panel's tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    AudioMidi,
+    LookFeel,
+    HelpCredits,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 3] = [SettingsTab::AudioMidi, SettingsTab::LookFeel, SettingsTab::HelpCredits];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsTab::AudioMidi => "audio & midi",
+            SettingsTab::LookFeel => "look & feel",
+            SettingsTab::HelpCredits => "help & credits",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LookMsg {
+    Tab(SettingsTab),
+    Mode(Mode),
+    /// Opens (or closes) a colour's picker.
+    Open(Role),
+    Pick(Role, PickerInput),
+    Swatch(Role, Color),
+    Reset(Role),
+    ResetAll,
+}
+
+/// The theme as the prefs keep it, the picker open and its hue, the settings tab shown.
+#[derive(Debug, Clone, Default)]
+pub struct LookState {
+    pub prefs: ThemePrefs,
+    pub open: Option<Role>,
+    pub hue: f32,
+    pub tab: SettingsTab,
+}
+
+/// The kept string for `role`.
+fn slot(c: &mut ModeColors, role: Role) -> &mut Option<String> {
+    match role {
+        Role::Background => &mut c.background,
+        Role::Panel => &mut c.panel,
+        Role::Mixer => &mut c.mixer,
+        Role::Accent => &mut c.accent,
+    }
+}
+
+fn colors_mut(p: &mut ThemePrefs) -> &mut ModeColors {
+    match p.mode {
+        Mode::Dark => &mut p.dark,
+        Mode::Light => &mut p.light,
+    }
+}
+
+impl Tangents {
+    pub(super) fn look_msg(&mut self, m: LookMsg) {
+        match m {
+            LookMsg::Tab(t) => {
+                self.look.tab = t;
+                self.look.open = None;
+            }
+            LookMsg::Mode(mode) => {
+                self.look.prefs.mode = mode;
+                self.look.open = None;
+                self.apply_look(true);
+            }
+            LookMsg::Open(role) => {
+                self.look.open = if self.look.open == Some(role) { None } else { Some(role) };
+                self.look.hue = color_picker::hue_of(role.get(&self.palette), self.look.hue);
+            }
+            LookMsg::Pick(role, input) => {
+                let p = self.palette;
+                let c = match input {
+                    PickerInput::Hue(h) => {
+                        self.look.hue = h;
+                        theme_rules::pick_hue(&p, role, h)
+                    }
+                    PickerInput::Field(x, y) => theme_rules::pick(&p, role, self.look.hue, x, y),
+                    PickerInput::Release => {
+                        self.save_look();
+                        return;
+                    }
+                };
+                if let Some(c) = c {
+                    self.set_look_color(role, Some(c), false);
+                }
+            }
+            LookMsg::Swatch(role, c) => {
+                if theme_rules::allows(&role.with(&self.palette, c), role) {
+                    self.look.hue = color_picker::hue_of(c, self.look.hue);
+                    self.set_look_color(role, Some(c), true);
+                }
+            }
+            LookMsg::Reset(role) => self.set_look_color(role, None, true),
+            LookMsg::ResetAll => {
+                *colors_mut(&mut self.look.prefs) = ModeColors::default();
+                self.apply_look(true);
+            }
+        }
+    }
+
+    /// `role`'s colour in the mode shown (`None`, or its default: the default), the look
+    /// redrawn with it; kept in the prefs if `save`.
+    fn set_look_color(&mut self, role: Role, c: Option<Color>, save: bool) {
+        let d = Palette::defaults(self.look.prefs.mode);
+        let kept = c.filter(|c| hex_of(*c) != hex_of(role.get(&d))).map(hex_of);
+        *slot(colors_mut(&mut self.look.prefs), role) = kept;
+        self.apply_look(save);
+    }
+
+    /// The prefs' theme installed (repaired: see `theme_rules::repaired`); saved if `save`.
+    fn apply_look(&mut self, save: bool) {
+        self.set_palette(Palette::from_prefs(&self.look.prefs));
+        if save {
+            self.save_look();
+        }
+    }
+
+    fn save_look(&mut self) {
+        if let Some(store) = &self.projects.store {
+            let mut prefs = store.prefs();
+            if prefs.theme == self.look.prefs {
+                return;
+            }
+            prefs.theme = self.look.prefs.clone();
+            let r = store.write_prefs(&prefs);
+            self.report(r);
+        }
+    }
+
+    /// The tabs over the settings panel.
+    pub(super) fn settings_tabs(&self) -> Element<'_, Message> {
+        controls::group(SettingsTab::ALL.iter().map(|t| (t.label().to_string(), self.look.tab == *t, Some(Message::Look(LookMsg::Tab(*t))))).collect())
+    }
+
+    /// The look & feel tab.
+    pub(super) fn look_section(&self) -> Element<'_, Message> {
+        let mode = self.look.prefs.mode;
+        let switch = controls::group(
+            [(Mode::Dark, "dark"), (Mode::Light, "light")]
+                .into_iter()
+                .map(|(m, word)| (word.to_string(), mode == m, Some(Message::Look(LookMsg::Mode(m)))))
+                .collect(),
+        );
+        let mut col = Column::new().spacing(6).push(caption("mode")).push(switch).push(space().height(6)).push(caption(format!("{} colours", word(mode))));
+        let kept = self.look.prefs.colors(mode).clone();
+        for role in Role::ALL {
+            let own = match role {
+                Role::Background => kept.background.is_some(),
+                Role::Panel => kept.panel.is_some(),
+                Role::Mixer => kept.mixer.is_some(),
+                Role::Accent => kept.accent.is_some(),
+            };
+            col = col.push(self.color_row(role, own));
+            if self.look.open == Some(role) {
+                col = col.push(self.picker_block(role));
+            }
+        }
+        let any = !kept.is_default();
+        col = col.push(space().height(4)).push(
+            row![
+                controls::action(format!("reset all {} colours", word(mode)), any.then_some(Message::Look(LookMsg::ResetAll))),
+                space().width(Length::Fill),
+            ]
+            .align_y(Alignment::Center),
+        );
+        col = col.push(
+            text("colours stay readable: the pickers only give backgrounds that keep text at 7:1 (dim 4.5:1) and accents at 3:1 on the background.")
+                .size(theme::CAPTION)
+                .color(theme::text_faint()),
+        );
+        col.into()
+    }
+
+    fn color_row(&self, role: Role, own: bool) -> Element<'_, Message> {
+        let c = role.get(&self.palette);
+        let open = self.look.open == Some(role);
+        let chip = container(space()).width(22).height(16).style(move |_| container::Style {
+            background: Some(Background::Color(c)),
+            border: Border { color: theme::line_strong(), width: 1.0, radius: 4.0.into() },
+            ..container::Style::default()
+        });
+        let label = row![
+            chip,
+            text(role.label()).size(TEXT_SM).color(theme::text()),
+            space().width(Length::Fill),
+            text(hex_of(c)).size(theme::CAPTION).color(if own { theme::text_dim() } else { theme::text_faint() }),
+            controls::caret(open),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        let trigger = button(label).padding([4, 6]).width(Length::Fill).style(theme::trigger(open)).on_press(Message::Look(LookMsg::Open(role)));
+        if own {
+            row![trigger, button(text("reset").size(theme::CAPTION)).padding([3, 8]).style(theme::pill).on_press(Message::Look(LookMsg::Reset(role)))]
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .into()
+        } else {
+            trigger.into()
+        }
+    }
+
+    /// An open picker: the field, then the curated swatches (those the rules forbid shown
+    /// crossed out, not pressable).
+    fn picker_block(&self, role: Role) -> Element<'_, Message> {
+        let picker = color_picker::view(self.palette, role, self.look.hue, move |i| Message::Look(LookMsg::Pick(role, i)));
+        let now = role.get(&self.palette);
+        let mut swatches = row![].spacing(6).align_y(Alignment::Center);
+        for c in theme_rules::swatches(self.look.prefs.mode, role) {
+            let ok = theme_rules::allows(&role.with(&self.palette, c), role);
+            let on = hex_of(c) == hex_of(now);
+            let chip = container(if ok { Element::from(space()) } else { text("╱").size(12).color(theme::text_dim()).center().into() })
+                .width(20)
+                .height(20)
+                .center_x(20)
+                .center_y(20)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(if ok { c } else { theme::mix(c, theme::popover_fill(), 0.65) })),
+                    border: Border { color: if on { theme::text() } else { theme::line_strong() }, width: if on { 2.0 } else { 1.0 }, radius: 999.0.into() },
+                    ..container::Style::default()
+                });
+            let b = button(chip).padding(0).style(theme::trigger(false));
+            swatches = swatches.push(if ok { b.on_press(Message::Look(LookMsg::Swatch(role, c))) } else { b });
+        }
+        column![picker, swatches, text(rule_of(role)).size(theme::CAPTION).color(theme::text_faint())].spacing(8).padding([4, 2]).into()
+    }
+}
+
+fn word(m: Mode) -> &'static str {
+    match m {
+        Mode::Dark => "dark",
+        Mode::Light => "light",
+    }
+}
+
+fn rule_of(role: Role) -> &'static str {
+    match role {
+        Role::Background => "hatched: text would not read on it",
+        Role::Panel | Role::Mixer => "hatched: text would not read, or too far from the main background",
+        Role::Accent => "hatched: too faint on the background, or its text would not read",
+    }
+}
+
+fn hex_of(c: Color) -> String {
+    crate::ui::palette::hex(c)
+}
+
+#[cfg(test)]
+mod tests;

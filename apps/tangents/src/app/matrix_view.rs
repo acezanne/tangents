@@ -123,7 +123,7 @@ impl Tangents {
     /// A row's colour: its shape's instrument's, the accent for a curve.
     fn row_color(&self, s: &Source) -> Color {
         match s {
-            Source::Shape { index } => self.canvas.shapes.get(*index).map_or(theme::accent(), |sh| self.inst_color(sh.inst)),
+            Source::Shape { index } => self.canvas.shapes.get(*index).map_or(theme::accent(), |sh| crate::ui::theme::track_ink(self.inst_color(sh.inst))),
             Source::Curve { .. } | Source::Control { .. } => theme::accent(),
         }
     }
@@ -564,7 +564,7 @@ fn empty_view<'a>() -> Element<'a, Message> {
         .style(|_, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
-                background: Some(iced::Background::Color(fade(theme::accent(), if hot { 0.3 } else { 0.14 }))),
+                background: Some(iced::Background::Color(theme::accent_wash(if hot { 0.3 } else { 0.14 }))),
                 border: iced::Border { color: fade(theme::accent(), if hot { 0.95 } else { 0.6 }), width: 1.5, radius: 48.0.into() },
                 ..button::Style::default()
             }

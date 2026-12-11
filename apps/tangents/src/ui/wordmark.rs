@@ -355,12 +355,23 @@ impl Wordmark<'_> {
             while i + 1 < pts.len() {
                 let j = (i + 6).min(pts.len() - 1);
                 let c = ink(shift + SPAN * along[(i + j) / 2] / total);
+                let light = !crate::ui::theme::is_dark();
                 let path = Path::new(|b| {
                     b.move_to(pts[i]);
                     for p in &pts[i + 1..=j] {
                         b.line_to(*p);
                     }
                 });
+                if light {
+                    // On paper: a saturated ink line with a gentle shadow of its colour.
+                    let d = crate::ui::theme::deepen(c);
+                    for (w, a) in [(9.0, 0.06), (4.6, 0.12)] {
+                        f.stroke(&path, style(w, fade(d, a)));
+                    }
+                    f.stroke(&path, style(2.0, d));
+                    i = j;
+                    continue;
+                }
                 for (w, a) in [(11.0, 0.04), (6.0, 0.08), (3.2, 0.2)] {
                     f.stroke(&path, style(w, fade(c, a)));
                 }
@@ -370,8 +381,14 @@ impl Wordmark<'_> {
             // The tube's ends glow a little brighter.
             for (k, p) in [(0, pts[0]), (pts.len() - 1, pts[pts.len() - 1])] {
                 let c = ink(shift + SPAN * along[k] / total);
+                let (c, core) = if crate::ui::theme::is_dark() {
+                    (c, mix(c, Color::WHITE, 0.6))
+                } else {
+                    let d = crate::ui::theme::deepen(c);
+                    (d, crate::ui::theme::flash(d, 0.5))
+                };
                 f.fill(&Path::circle(p, 5.0), fade(c, 0.12));
-                f.fill(&Path::circle(p, 1.6), mix(c, Color::WHITE, 0.6));
+                f.fill(&Path::circle(p, 1.6), core);
             }
         }
     }

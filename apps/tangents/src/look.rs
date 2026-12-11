@@ -191,6 +191,26 @@ impl Look {
         n
     }
 
+    /// Every text the window shows now, overlays (open panels) included, in order.
+    #[cfg(test)]
+    pub fn texts(&mut self) -> Vec<String> {
+        struct Texts(Vec<String>);
+        impl iced::advanced::widget::Operation for Texts {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+                operate(self);
+            }
+            fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, _bounds: iced::Rectangle, text: &str) {
+                self.0.push(text.to_string());
+            }
+        }
+        let mut found = Texts(Vec::new());
+        let view = self.app.view_window(self.window);
+        let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
+        ui.operate(&self.renderer, &mut found);
+        self.cache = Some(ui.into_cache());
+        found.0
+    }
+
     /// The messages a press at `at` makes (the app is not given them).
     #[cfg(test)]
     pub fn press_messages(&mut self, at: Point) -> Vec<Message> {

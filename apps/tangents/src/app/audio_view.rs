@@ -53,7 +53,7 @@ impl Tangents {
             let header = Header {
                 track: t.0,
                 name: self.studio.engine.session().track(t).map_or_else(|| "audio".into(), |x| x.name.to_lowercase()),
-                color: self.audio_color(t),
+                color: crate::ui::theme::track_ink(self.audio_color(t)),
                 collapsed: folded,
                 what: self.audio_what(a),
                 missing: a.missing,
@@ -117,7 +117,7 @@ impl Tangents {
             looped: a.layout.mode == Mode::Loop,
             locked: locked.is_some(),
             onsets: a.source.and_then(|id| self.onsets.get(&id)).map_or(&[], Vec::as_slice),
-            color: self.audio_color(t),
+            color: crate::ui::theme::track_ink(self.audio_color(t)),
             muted: self.studio.muted(t),
             time: self.time_of(t),
             head: self.head(),
@@ -187,7 +187,7 @@ impl Tangents {
                     body = body.push(part);
                 }
                 let keep = self.studio.keeps_pitch(t);
-                let color = self.audio_color(t);
+                let color = crate::ui::theme::track_ink(self.audio_color(t));
                 body = body.push(
                     row![label("tempo"), controls::toggle_in("keep pitch", keep, color, Some(msg(AudioMsg::KeepPitch(id))))]
                         .spacing(8)
@@ -233,7 +233,7 @@ impl Tangents {
                 body = body.push(r);
                 body = body.push(self.time_faders(t));
                 let keep = self.keep_of(t);
-                let color = self.audio_color(t);
+                let color = crate::ui::theme::track_ink(self.audio_color(t));
                 let toggle = |label: &'static str, on: bool, m: Option<Message>| controls::toggle_in(label, on && m.is_some(), color, m);
                 let flip = Ov::Keep(if keep.is_some() { None } else { Some(Keep::Repeat) });
                 let repeat = keep.map(|k| Message::Override(id, Ov::Keep(Some(if k.repeats() { Keep::Once } else { Keep::Repeat }))));
@@ -262,7 +262,7 @@ impl Tangents {
     fn time_faders(&self, t: TrackId) -> Element<'_, Message> {
         let s = self.settings_of(t);
         let on = s.stretch.is_some();
-        let color = self.audio_color(t);
+        let color = crate::ui::theme::track_ink(self.audio_color(t));
         let mut stretch = Fader::new(audio::stretch_travel(s.stretch.unwrap_or(1.0)), s.stretch.map_or_else(|| "off".into(), audio::stretch_text));
         stretch.origin = audio::stretch_travel(1.0);
         stretch.label = Some("stretch".into());
@@ -341,7 +341,7 @@ impl Tangents {
         let rec = self.rec_of(t);
         let busy = self.rec.take.is_some();
         let m = |r: R| Message::Rec(r);
-        let color = self.audio_color(t);
+        let color = crate::ui::theme::track_ink(self.audio_color(t));
         let toggle = |label: &'static str, on: bool, r: R| controls::toggle_in(label, on, color, Some(m(r)));
         let n = self.input_channels();
         let input = controls::stepper(super::record::inputs_text(&rec, n), 46.0, Some(m(R::Channel(id, false))), Some(m(R::Channel(id, true))));
@@ -353,7 +353,7 @@ impl Tangents {
             ((rec.gain_db - super::record::GAIN_RANGE.0) / (super::record::GAIN_RANGE.1 - super::record::GAIN_RANGE.0)) as f32,
             format!("{:+.0} db", rec.gain_db),
         );
-        (gain.origin, gain.color, gain.width, gain.height, gain.horizontal) = (0.5, self.audio_color(t), 112.0, HELPER_ROW_H, true);
+        (gain.origin, gain.color, gain.width, gain.height, gain.horizontal) = (0.5, crate::ui::theme::track_ink(self.audio_color(t)), 112.0, HELPER_ROW_H, true);
         gain.meter = Some(self.rec.meter);
         let gain = row![
             fader::view(gain, move |i| Message::Rec(R::Gain(id, i))),

@@ -221,7 +221,7 @@ impl Tangents {
                     let strip = Strip {
                         notes: Arc::clone(&k),
                         window: ((w - k.first_bar) as f64 / total, k.bars as f64 / total),
-                        color: self.roll_color(t),
+                        color: crate::ui::theme::track_ink(self.roll_color(t)),
                         id,
                     };
                     let strip: Element<'_, Message> = canvas_widget(strip).width(Length::Fill).height(26).into();

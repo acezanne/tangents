@@ -161,7 +161,7 @@ pub fn lit_note(f: &mut Frame, r: Rectangle, radius: f32, color: Color, level: f
         let halo = Rectangle { x: r.x - grow, y: r.y - grow, width: r.width + 2.0 * grow, height: r.height + 2.0 * grow };
         rounded(f, halo, radius + grow, theme::fade(color, a * l));
     }
-    rounded(f, r, radius, theme::fade(theme::mix(color, Color::WHITE, 0.35), 0.85 * l));
+    rounded(f, r, radius, theme::fade(theme::flash(color, 0.35), 0.85 * l));
     let edge = Path::rounded_rectangle(
         Point::new(r.x + 0.5, r.y + 0.5),
         Size::new((r.width - 1.0).max(0.0), (r.height - 1.0).max(0.0)),
