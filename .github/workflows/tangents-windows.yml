@@ -70,7 +70,9 @@ jobs:
           "CL=/I$root" >> $env:GITHUB_ENV
           # bindgen reads the same headers through libclang: it needs the root too, and the
           # runner's libclang is older than its Visual Studio STL accepts without this define.
-          "BINDGEN_EXTRA_CLANG_ARGS=-I$root -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $env:GITHUB_ENV
+          # Forward slashes: bindgen splits this value like a shell and would eat backslashes.
+          $inc = $root -replace '\\', '/'
+          "BINDGEN_EXTRA_CLANG_ARGS=-I$inc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $env:GITHUB_ENV
       - name: Build tangents
         shell: pwsh
         env:
