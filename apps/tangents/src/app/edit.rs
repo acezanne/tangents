@@ -610,6 +610,9 @@ impl Tangents {
 
     /// Makes `studio` the open project (the player, window and tools stay).
     pub(super) fn install(&mut self, mut studio: Studio, projects: Projects) {
+        // A session being recorded on the project left is ended and kept; its page closes.
+        self.end_session(None, false);
+        self.close_session_page();
         studio.share_note_mutes(self.studio.note_mutes());
         studio.share_swing(self.studio.swing_arc());
         studio.share_live_targets(self.studio.live_targets());
@@ -689,6 +692,7 @@ impl Tangents {
         self.tempo_text = fmt_bpm(self.studio.bpm());
         self.name_text = self.projects.meta.name.clone();
         self.attach_history();
+        self.refresh_sessions();
         self.last_rev = self.studio.engine.revision;
         self.player.update_session(self.studio.engine.session_arc());
         self.stretch_tick();

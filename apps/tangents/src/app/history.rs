@@ -36,7 +36,8 @@ pub struct HistLink {
     steps: HashMap<u64, String>,
     /// The step the bottom of the engine's undo stack leads from (the current one when it is empty).
     floor: Option<String>,
-    head: Option<String>,
+    /// The history's current step.
+    pub(super) head: Option<String>,
     /// The stacks and whether a gesture was open, as last seen.
     seen: (Vec<u64>, Vec<u64>, bool),
     /// The audio of every source seen in this run, for steps read back from disk.

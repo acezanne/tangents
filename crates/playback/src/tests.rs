@@ -2233,3 +2233,49 @@ fn a_restored_state_is_pushed_into_the_instance_that_stays() {
     side.push_state(k2, Some(b"y"));
     assert!(side.refused.contains(&k2));
 }
+
+/// tangents fork: a cued session capture armed while the loop plays begins exactly where the
+/// loop starts over; armed while stopped, exactly where playback starts.
+#[test]
+fn a_cued_session_capture_begins_at_the_wrap_or_with_play() {
+    let shared = plain_shared();
+    let (tx, rx) = channel();
+    let mut st = AudioState::new(rx, Arc::clone(&shared), session_at(120.0), 48_000.0, channel().0);
+    let tap = Arc::new(session_rec::SessionTap::new(48_000));
+    tx.send(Cmd::SessionTap(Arc::clone(&tap))).unwrap();
+    let dir = std::env::temp_dir().join(format!("sc-cued-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // A loop of 20 000 samples, played; armed after 6 000.
+    tx.send(Cmd::Play { from: 0, end: None, looped: Some(Range::new(0, 20_000)) }).unwrap();
+    let mut out = vec![0.0f32; 2 * 500];
+    for _ in 0..12 {
+        st.fill(&mut out, 2);
+    }
+    let cap = session_rec::SessionCapture::start_cued(Arc::clone(&tap), &dir.join("a.wav"), 48_000, None).unwrap();
+    let mut played = 6_000;
+    while played < 20_000 {
+        st.fill(&mut out, 2);
+        played += 500;
+        assert!(!cap.begun() && cap.frames() == 0, "nothing before the wrap");
+    }
+    // The next callback starts the loop over: everything from there is taken.
+    st.fill(&mut out, 2);
+    assert!(cap.begun());
+    assert_eq!(cap.frames(), 500);
+    for _ in 0..40 {
+        st.fill(&mut out, 2);
+    }
+    assert_eq!(cap.wraps(), (1, 20_000), "the next wrap is a pass, at the loop's length");
+    drop(cap);
+    // Stopped, then armed: it begins with play.
+    tx.send(Cmd::Stop).unwrap();
+    st.fill(&mut out, 2);
+    let cap = session_rec::SessionCapture::start_cued(Arc::clone(&tap), &dir.join("b.wav"), 48_000, None).unwrap();
+    st.fill(&mut out, 2);
+    assert!(!cap.begun());
+    tx.send(Cmd::Play { from: 0, end: None, looped: Some(Range::new(0, 20_000)) }).unwrap();
+    st.fill(&mut out, 2);
+    assert!(cap.begun() && cap.frames() == 500);
+    drop(cap);
+    let _ = std::fs::remove_dir_all(dir);
+}

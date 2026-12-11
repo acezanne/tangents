@@ -11,6 +11,18 @@
 //!
 //! The capture is at the session rate: when that changes (the device's rate changed and the
 //! engine with it) the tap stops taking blocks and says so ([`SessionCapture::ended`]).
+//!
+//! **Cued** ([`SessionCapture::start_cued`]): the tap waits, taking nothing, until the audio
+//! thread next starts the loop over ([`SessionTap::cue`]: playback starting, or the loop
+//! wrapping), and takes blocks from that block on, so the file starts exactly there. Loop wraps
+//! after that are counted, with the frame each happened at. A capture may also keep a peak file
+//! beside it: one byte per [`PEAK_FRAMES`] frames, the louder channel's peak (square root
+//! scaled to 0…255), written as it goes, so a long file's picture needs no second read.
+//!
+//! **Listening** ([`Listen`], [`Listening`]): a file of this kind played back through the
+//! output, added after the main mix (so never captured), streamed from disk by a reader thread
+//! through a lock-free ring; a seek starts a new reader (a generation count tells the audio
+//! thread to drop what the old one queued).
 
 use crate::record::CaptureRing;
 use std::fs::File;
@@ -39,6 +51,12 @@ pub struct SessionTap {
     dropped: AtomicU64,
     /// Samples owed as silence (the audio thread's only).
     owed: AtomicUsize,
+    /// Waiting for the loop to start over (see [`SessionTap::cue`]); took its first block.
+    cued: AtomicBool,
+    begun: AtomicBool,
+    /// Loop wraps since it began, and the frame the last one happened at.
+    wraps: AtomicU64,
+    last_wrap: AtomicU64,
 }
 
 impl SessionTap {
@@ -57,6 +75,26 @@ impl SessionTap {
             frames: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             owed: AtomicUsize::new(0),
+            cued: AtomicBool::new(false),
+            begun: AtomicBool::new(false),
+            wraps: AtomicU64::new(0),
+            last_wrap: AtomicU64::new(0),
+        }
+    }
+
+    /// The audio thread: the loop starts over here (`wrap`: it wrapped; else playback started).
+    /// A cued capture begins with the next block; a running one counts a wrap. Real-time safe.
+    pub fn cue(&self, wrap: bool) {
+        if self.cued.load(Ordering::Acquire) {
+            if self.cued.swap(false, Ordering::AcqRel) {
+                self.begun.store(true, Ordering::Release);
+                self.armed.store(true, Ordering::Release);
+            }
+            return;
+        }
+        if wrap && self.armed.load(Ordering::Acquire) {
+            self.last_wrap.store(self.frames.load(Ordering::Relaxed), Ordering::Relaxed);
+            self.wraps.fetch_add(1, Ordering::AcqRel);
         }
     }
 
@@ -88,8 +126,9 @@ impl SessionTap {
         self.dropped.fetch_add(((want - kept) / 2) as u64, Ordering::Relaxed);
     }
 
-    /// Starts taking blocks at `rate` (the ring emptied, the counts at 0).
-    fn arm(&self, rate: u32) {
+    /// Starts taking blocks at `rate` (the ring emptied, the counts at 0), now or (`cued`) from
+    /// the next [`SessionTap::cue`].
+    fn arm(&self, rate: u32, cued: bool) {
         let mut scrap = Vec::new();
         self.ring.pop_all(&mut scrap);
         self.rate.store(rate, Ordering::Relaxed);
@@ -97,10 +136,15 @@ impl SessionTap {
         self.frames.store(0, Ordering::Relaxed);
         self.dropped.store(0, Ordering::Relaxed);
         self.owed.store(0, Ordering::Relaxed);
-        self.armed.store(true, Ordering::Release);
+        self.wraps.store(0, Ordering::Relaxed);
+        self.last_wrap.store(0, Ordering::Relaxed);
+        self.begun.store(!cued, Ordering::Release);
+        self.cued.store(cued, Ordering::Release);
+        self.armed.store(!cued, Ordering::Release);
     }
 
     fn disarm(&self) {
+        self.cued.store(false, Ordering::Release);
         self.armed.store(false, Ordering::Release);
     }
 }
@@ -117,6 +161,9 @@ pub struct Captured {
     pub rate: u32,
 }
 
+/// One byte of a peak file stands for this many frames.
+pub const PEAK_FRAMES: u64 = 1024;
+
 /// A capture while it runs: the tap it arms, and the thread writing its file.
 pub struct SessionCapture {
     tap: Arc<SessionTap>,
@@ -129,16 +176,34 @@ pub struct SessionCapture {
 impl SessionCapture {
     /// Creates `path` (a new file) and captures what `tap` is given at `rate` into it.
     pub fn start(tap: Arc<SessionTap>, path: &Path, rate: u32) -> Result<SessionCapture, String> {
+        SessionCapture::open(tap, path, rate, None, false)
+    }
+
+    /// As [`SessionCapture::start`], from the loop's next start (see [`SessionTap::cue`]), with
+    /// a peak file at `peaks` (see [`PEAK_FRAMES`]).
+    pub fn start_cued(tap: Arc<SessionTap>, path: &Path, rate: u32, peaks: Option<&Path>) -> Result<SessionCapture, String> {
+        SessionCapture::open(tap, path, rate, peaks, true)
+    }
+
+    fn open(tap: Arc<SessionTap>, path: &Path, rate: u32, peaks: Option<&Path>, cued: bool) -> Result<SessionCapture, String> {
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
         let mut file = BufWriter::new(File::options().write(true).create_new(true).open(path).map_err(err)?);
         file.write_all(&header(rate, 0)).map_err(err)?;
+        let peaks = match peaks {
+            Some(p) => {
+                Some(BufWriter::new(File::options().write(true).create(true).truncate(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?))
+            }
+            None => None,
+        };
         let stop = Arc::new(AtomicBool::new(false));
-        tap.arm(rate);
+        tap.arm(rate, cued);
         let (t, s, p) = (Arc::clone(&tap), Arc::clone(&stop), path.to_path_buf());
-        let writer = std::thread::Builder::new().name("session writer".into()).spawn(move || write_capture(&t, &s, file, rate).map_err(|e| format!("{}: {e}", p.display())));
+        let writer = std::thread::Builder::new()
+            .name("session writer".into())
+            .spawn(move || write_capture(&t, &s, file, peaks, rate).map_err(|e| format!("{}: {e}", p.display())));
         match writer {
             Ok(w) => Ok(SessionCapture { tap, stop, writer: Some(w), path: path.to_path_buf(), rate }),
             Err(e) => {
@@ -150,6 +215,21 @@ impl SessionCapture {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Frames captured so far (the file's clock: an event now lands at this frame).
+    pub fn frames(&self) -> u64 {
+        self.tap.frames.load(Ordering::Relaxed)
+    }
+
+    /// Whether the audio has begun to come (a cued capture: the loop has started over).
+    pub fn begun(&self) -> bool {
+        self.tap.begun.load(Ordering::Acquire)
+    }
+
+    /// Loop wraps since it began, and the frame of the last one.
+    pub fn wraps(&self) -> (u64, u64) {
+        (self.tap.wraps.load(Ordering::Acquire), self.tap.last_wrap.load(Ordering::Relaxed))
     }
 
     /// Seconds captured so far.
@@ -191,16 +271,48 @@ impl Drop for SessionCapture {
     }
 }
 
-/// The writer thread: drains the ring into `file` until told to stop, then drains it once more.
-fn write_capture(tap: &SessionTap, stop: &AtomicBool, mut file: BufWriter<File>, rate: u32) -> std::io::Result<(u64, Option<(u64, u64)>)> {
+/// A peak (0…1) as a peak file's byte.
+fn peak_byte(p: f32) -> u8 {
+    (p.clamp(0.0, 1.0).sqrt() * 255.0).round() as u8
+}
+
+/// A peak file's byte as a peak (0…1).
+pub fn peak_of(b: u8) -> f32 {
+    let x = f32::from(b) / 255.0;
+    x * x
+}
+
+/// Reads a peak file (empty when it is not there).
+pub fn read_peaks(path: &Path) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_default()
+}
+
+/// The frames a capture file at `path` holds, from its size (a file a crash left: its header may
+/// be a second behind).
+pub fn frames_in(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |m| m.len().saturating_sub(HEADER) / 8)
+}
+
+/// The writer thread: drains the ring into `file` (and the peaks into `peaks`) until told to
+/// stop, then drains it once more.
+fn write_capture(
+    tap: &SessionTap,
+    stop: &AtomicBool,
+    mut file: BufWriter<File>,
+    mut peaks: Option<BufWriter<File>>,
+    rate: u32,
+) -> std::io::Result<(u64, Option<(u64, u64)>)> {
     let mut buf: Vec<f32> = Vec::with_capacity(1 << 16);
     let mut bytes: Vec<u8> = Vec::with_capacity(1 << 18);
+    let mut peak_bytes: Vec<u8> = Vec::with_capacity(1 << 10);
     let (mut frames, mut sound, mut since_header) = (0u64, None::<(u64, u64)>, 0u64);
+    let mut peak = 0.0f32;
     loop {
         let last = stop.load(Ordering::Acquire);
         buf.clear();
         tap.ring.pop_all(&mut buf);
         bytes.clear();
+        peak_bytes.clear();
         for (i, f) in buf.as_chunks::<2>().0.iter().enumerate() {
             let at = frames + i as u64;
             if f.iter().any(|x| x.abs() > LOUD) {
@@ -208,11 +320,22 @@ fn write_capture(tap: &SessionTap, stop: &AtomicBool, mut file: BufWriter<File>,
             }
             for x in f {
                 bytes.extend_from_slice(&x.to_le_bytes());
+                peak = peak.max(x.abs());
+            }
+            if (at + 1).is_multiple_of(PEAK_FRAMES) {
+                peak_bytes.push(peak_byte(peak));
+                peak = 0.0;
             }
         }
         file.write_all(&bytes)?;
         frames += (buf.len() / 2) as u64;
         since_header += (buf.len() / 2) as u64;
+        if last && !frames.is_multiple_of(PEAK_FRAMES) {
+            peak_bytes.push(peak_byte(peak));
+        }
+        if let Some(p) = &mut peaks {
+            p.write_all(&peak_bytes)?;
+        }
         if since_header >= u64::from(rate) || last {
             since_header = 0;
             file.flush()?;
@@ -221,13 +344,155 @@ fn write_capture(tap: &SessionTap, stop: &AtomicBool, mut file: BufWriter<File>,
             f.seek(SeekFrom::Start(0))?;
             f.write_all(&header(rate, frames))?;
             f.seek(SeekFrom::Start(end))?;
+            if let Some(p) = &mut peaks {
+                p.flush()?;
+            }
         }
         if last {
             file.flush()?;
             file.get_ref().sync_all()?;
+            if let Some(p) = &mut peaks {
+                p.flush()?;
+            }
             return Ok((frames, sound));
         }
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Seconds the listening ring holds.
+const LISTEN_SECONDS: usize = 2;
+/// The most a listening reader reads at once, in samples.
+const LISTEN_CHUNK: usize = 1 << 14;
+
+/// A capture file played back through the output (see the module notes): the audio thread's side.
+pub struct Listen {
+    ring: CaptureRing,
+    on: AtomicBool,
+    /// The reader generation asked for, and the one the audio thread serves.
+    want: AtomicU64,
+    have: AtomicU64,
+    /// Frames played in the generation served.
+    played: AtomicU64,
+}
+
+impl Listen {
+    pub fn new(rate: u32) -> Listen {
+        Listen {
+            ring: CaptureRing::new((rate.max(8000) as usize).saturating_mul(2 * LISTEN_SECONDS)),
+            on: AtomicBool::new(false),
+            want: AtomicU64::new(0),
+            have: AtomicU64::new(0),
+            played: AtomicU64::new(0),
+        }
+    }
+
+    /// The audio thread: what the reader queued, added to `out` (interleaved, `channels` wide;
+    /// the file's left and right to the first two, both to a mono output). Real-time safe.
+    pub fn mix_into(&self, out: &mut [f32], channels: usize) {
+        let want = self.want.load(Ordering::Acquire);
+        if want != self.have.load(Ordering::Relaxed) {
+            self.ring.clear();
+            self.played.store(0, Ordering::Relaxed);
+            self.have.store(want, Ordering::Release);
+        }
+        if !self.on.load(Ordering::Acquire) {
+            return;
+        }
+        let ch = channels.max(1);
+        let frames = out.len() / ch;
+        let n = self.ring.pop_with(frames * 2, |i, v| {
+            let (f, side) = (i / 2, i % 2);
+            let at = if ch == 1 { f } else { f * ch + side };
+            if let Some(x) = out.get_mut(at) {
+                *x += if ch == 1 { 0.5 * v } else { v };
+            }
+        });
+        self.played.fetch_add((n / 2) as u64, Ordering::AcqRel);
+    }
+}
+
+/// A capture file being listened to (see [`Listen`]): its reader thread. Dropped, it stops.
+pub struct Listening {
+    listen: Arc<Listen>,
+    stop: Arc<AtomicBool>,
+    reader: Option<std::thread::JoinHandle<()>>,
+    generation: u64,
+    from: u64,
+    total: u64,
+}
+
+impl Listening {
+    /// Plays the capture file at `path` through `listen` from frame `from`.
+    pub fn start(listen: &Arc<Listen>, path: &Path, from: u64) -> Result<Listening, String> {
+        let err = |e: std::io::Error| format!("{}: {e}", path.display());
+        let mut file = File::open(path).map_err(err)?;
+        let total = file.metadata().map_err(err)?.len().saturating_sub(HEADER) / 8;
+        let from = from.min(total);
+        file.seek(SeekFrom::Start(HEADER + from * 8)).map_err(err)?;
+        let generation = listen.want.fetch_add(1, Ordering::AcqRel) + 1;
+        listen.on.store(true, Ordering::Release);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (l, s) = (Arc::clone(listen), Arc::clone(&stop));
+        let reader = std::thread::Builder::new()
+            .name("session listen".into())
+            .spawn(move || read_into(&l, &s, file, generation, total - from))
+            .map_err(|e| e.to_string())?;
+        Ok(Listening { listen: Arc::clone(listen), stop, reader: Some(reader), generation, from, total })
+    }
+
+    /// The frame being heard (the audio thread's count of what it played).
+    pub fn position(&self) -> u64 {
+        let served = self.listen.have.load(Ordering::Acquire) == self.generation;
+        let played = if served { self.listen.played.load(Ordering::Acquire) } else { 0 };
+        (self.from + played).min(self.total)
+    }
+
+    /// The file's length in frames.
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// Played to its end.
+    pub fn finished(&self) -> bool {
+        self.position() >= self.total
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if self.listen.want.load(Ordering::Acquire) == self.generation {
+            self.listen.on.store(false, Ordering::Release);
+        }
+        if let Some(r) = self.reader.take() {
+            let _ = r.join();
+        }
+    }
+}
+
+/// The reader: `left` frames from `file` into the ring, once the audio thread serves its
+/// generation, as room frees up.
+fn read_into(listen: &Listen, stop: &AtomicBool, mut file: File, generation: u64, mut left: u64) {
+    let mut bytes = vec![0u8; LISTEN_CHUNK * 4];
+    while left > 0 && !stop.load(Ordering::Acquire) {
+        if listen.have.load(Ordering::Acquire) != generation {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
+        let room = listen.ring.room() & !1;
+        if room < 1024 {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        let want = room.min(LISTEN_CHUNK).min(usize::try_from(left * 2).unwrap_or(usize::MAX));
+        let Some(chunk) = bytes.get_mut(..want * 4) else { return };
+        if file.read_exact(chunk).is_err() {
+            return;
+        }
+        let samples = chunk.as_chunks::<4>().0;
+        let pushed = listen.ring.push(samples.len(), |i| samples.get(i).map_or(0.0, |c| f32::from_le_bytes(*c)));
+        left = left.saturating_sub((pushed / 2) as u64);
     }
 }
 
@@ -298,7 +563,8 @@ mod tests {
             let l: Vec<f32> = (0..64).map(|i| if loud { ((block * 64 + i) as f32 * 0.01).sin() * 0.5 } else { 0.0 }).collect();
             let r: Vec<f32> = l.iter().map(|x| -x).collect();
             let click: Vec<f32> = vec![if block == 20 { 0.25 } else { 0.0 }; 64];
-            let with_click: Vec<Vec<f32>> = vec![l.iter().zip(&click).map(|(a, c)| a + c).collect(), r.iter().zip(&click).map(|(a, c)| a + c).collect()];
+            let with_click: Vec<Vec<f32>> =
+                vec![l.iter().zip(&click).map(|(a, c)| a + c).collect(), r.iter().zip(&click).map(|(a, c)| a + c).collect()];
             tap.write(&with_click, 64, Some(&click), 48_000);
             for (a, b) in l.iter().zip(&r) {
                 played.extend([*a, *b]);
@@ -353,6 +619,85 @@ mod tests {
         tap.write(&[vec![0.25; 64]], 64, None, 48_000);
         drop(cap);
         assert_eq!(read(&d.join("q.wav")).len(), 128);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_cued_capture_begins_at_the_cue_and_counts_wraps_with_peaks() {
+        let d = dir("cued");
+        let tap = Arc::new(SessionTap::new(48_000));
+        let cap = SessionCapture::start_cued(Arc::clone(&tap), &d.join("m.wav"), 48_000, Some(&d.join("m.peaks"))).unwrap();
+        // Before the cue nothing is taken; the loop wrapping begins it.
+        tap.write(&[vec![0.9; 64]], 64, None, 48_000);
+        assert!(!cap.begun() && cap.frames() == 0);
+        tap.cue(true);
+        assert!(cap.begun() && cap.wraps().0 == 0, "the wrap that begins it is not a pass");
+        tap.write(&[vec![0.9; 64]], 64, None, 48_000);
+        assert_eq!(cap.frames(), 64);
+        let tap2 = Arc::new(SessionTap::new(48_000));
+        let cap2 = SessionCapture::start_cued(Arc::clone(&tap2), &d.join("n.wav"), 48_000, Some(&d.join("n.peaks"))).unwrap();
+        tap2.write(&[vec![0.9; 64]], 64, None, 48_000);
+        assert!(!cap2.begun() && cap2.frames() == 0, "nothing before the cue");
+        tap2.cue(false);
+        assert!(cap2.begun());
+        for _ in 0..40 {
+            tap2.write(&[vec![0.25; 64], vec![-0.5; 64]], 64, None, 48_000);
+        }
+        tap2.cue(true);
+        tap2.write(&[vec![0.25; 64]], 64, None, 48_000);
+        tap2.cue(true);
+        assert_eq!(cap2.wraps(), (2, 41 * 64));
+        let done = cap2.finish().unwrap();
+        assert_eq!(done.frames, 41 * 64);
+        assert_eq!(frames_in(&d.join("n.wav")), 41 * 64);
+        let peaks = read_peaks(&d.join("n.peaks"));
+        assert_eq!(peaks.len() as u64, (41 * 64u64).div_ceil(PEAK_FRAMES));
+        assert!((peak_of(peaks[0]) - 0.5).abs() < 0.01, "the louder channel: {}", peak_of(peaks[0]));
+        drop(cap);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn listening_plays_the_file_from_a_frame_and_a_seek_drops_the_old_queue() {
+        let d = dir("listen");
+        let tap = Arc::new(SessionTap::new(48_000));
+        let cap = SessionCapture::start(Arc::clone(&tap), &d.join("m.wav"), 48_000).unwrap();
+        let ramp: Vec<f32> = (0..4096).map(|i| i as f32 / 4096.0).collect();
+        tap.write(&[ramp.clone(), ramp.clone()], 4096, None, 48_000);
+        let done = cap.finish().unwrap();
+        let listen = Arc::new(Listen::new(48_000));
+        let mut out = vec![0.0f32; 2 * 256];
+        let empty = listen.ring.room();
+        // The audio thread serves the new generation, then the reader fills the ring.
+        let l = Listening::start(&listen, &done.path, 1000).unwrap();
+        listen.mix_into(&mut out, 2);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while listen.ring.room() == empty && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        out.iter_mut().for_each(|x| *x = 0.0);
+        listen.mix_into(&mut out, 2);
+        assert!((out[0] - 1000.0 / 4096.0).abs() < 1e-6 && (out[1] - 1000.0 / 4096.0).abs() < 1e-6, "{}", out[0]);
+        assert_eq!(l.position(), 1256);
+        // A seek: the old queue goes, the new one starts where asked.
+        drop(l);
+        let l = Listening::start(&listen, &done.path, 3000).unwrap();
+        assert_eq!(l.position(), 3000);
+        out.iter_mut().for_each(|x| *x = 0.0);
+        listen.mix_into(&mut out, 2);
+        assert!(out.iter().all(|x| *x == 0.0), "nothing of the old reader");
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while listen.ring.room() == empty && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        listen.mix_into(&mut out, 2);
+        assert!((out[0] - 3000.0 / 4096.0).abs() < 1e-6);
+        assert_eq!((l.total(), l.finished()), (4096, false));
+        drop(l);
+        // Stopped: nothing more is added.
+        out.iter_mut().for_each(|x| *x = 0.0);
+        listen.mix_into(&mut out, 2);
+        assert!(out.iter().all(|x| *x == 0.0));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

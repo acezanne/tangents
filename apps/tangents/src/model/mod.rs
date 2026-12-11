@@ -24,6 +24,7 @@ pub mod quotes;
 pub mod render;
 pub mod rig;
 pub mod scales;
+pub mod sessions;
 pub mod settings;
 pub mod shapes;
 pub mod tidy;

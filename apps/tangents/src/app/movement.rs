@@ -372,6 +372,15 @@ impl Tangents {
         }
     }
 
+    /// The targets a control's input moves (none: not a control's, or the performance panel's,
+    /// whose values the controllers' hub carries). For the session log (see `sessions`).
+    pub(super) fn touched_targets(&self, m: &Message) -> Vec<Target> {
+        match as_press(m) {
+            Some((press, None)) => self.control_targets(&press).unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
     fn open_move_menu(&mut self, spot: Spot, targets: Vec<Target>) {
         if self.movement.taking() {
             return;

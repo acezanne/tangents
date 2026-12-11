@@ -91,6 +91,28 @@ impl CaptureRing {
         );
         self.tail.store(head, Ordering::Release);
     }
+
+    /// tangents fork: the consumer takes up to `max` samples, handing each to `take` (index,
+    /// sample); returns how many. Real-time safe: no allocation.
+    pub(crate) fn pop_with(&self, max: usize, mut take: impl FnMut(usize, f32)) -> usize {
+        let (tail, head) = (self.tail.load(Ordering::Relaxed), self.head.load(Ordering::Acquire));
+        let n = head.wrapping_sub(tail).min(max);
+        for i in 0..n {
+            take(i, self.slots.get(tail.wrapping_add(i) & self.mask).map_or(0.0, |s| f32::from_bits(s.load(Ordering::Relaxed))));
+        }
+        self.tail.store(tail.wrapping_add(n), Ordering::Release);
+        n
+    }
+
+    /// tangents fork: the consumer drops whatever is queued.
+    pub(crate) fn clear(&self) {
+        self.tail.store(self.head.load(Ordering::Acquire), Ordering::Release);
+    }
+
+    /// tangents fork: room for the producer, in samples.
+    pub(crate) fn room(&self) -> usize {
+        self.slots.len().saturating_sub(self.head.load(Ordering::Relaxed).wrapping_sub(self.tail.load(Ordering::Acquire)))
+    }
 }
 
 /// An input sample, or silence for NaN and infinities, which would poison the take and the mix.
@@ -124,7 +146,17 @@ impl Shared {
     fn new(ring: CaptureRing) -> Shared {
         let (beats, fault, failed) = (AtomicU64::new(0), AtomicU8::new(0), Mutex::new(None));
         let peaks = std::array::from_fn(|_| AtomicU32::new(0));
-        Shared { armed: AtomicBool::new(false), ring, dropped: AtomicUsize::new(0), beats, fault, failed, started: AtomicU64::new(0), peaks, late: AtomicU64::new(0) }
+        Shared {
+            armed: AtomicBool::new(false),
+            ring,
+            dropped: AtomicUsize::new(0),
+            beats,
+            fault,
+            failed,
+            started: AtomicU64::new(0),
+            peaks,
+            late: AtomicU64::new(0),
+        }
     }
 
     /// The input callback's work for `data` (interleaved, `channels` wide), its first sample
@@ -326,7 +358,18 @@ impl Recorder {
             cpal::BufferSize::Fixed(n) => Some(n),
             cpal::BufferSize::Default => None,
         };
-        Ok(Recorder { monitor, shared, _stream: Some(stream), device_name: name, sample_rate: config.sample_rate, channels, device_buffer, fed: None, writer: None, seen })
+        Ok(Recorder {
+            monitor,
+            shared,
+            _stream: Some(stream),
+            device_name: name,
+            sample_rate: config.sample_rate,
+            channels,
+            device_buffer,
+            fed: None,
+            writer: None,
+            seen,
+        })
     }
 
     #[cfg(target_os = "freebsd")]

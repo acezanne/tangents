@@ -25,7 +25,10 @@
 //!   folder), `welcome` (the welcome screen as at start), `welcome-back`, `filter:<text>` (the
 //!   projects dropdown's filter), `move-rec`, `move-draw` (a control's menu entries; right-click
 //!   the control first), `move-recording`, `move-take`, `move-shape` (a take or a stroke, made up), `move-playhead:<0..1>` (shown
-//!   playing there: modulated controls follow their rows));
+//!   playing there: modulated controls follow their rows), `session-arm` (a session armed),
+//!   `session-rec` (recording, 1:23 on its third pass, made up), `session-made` (a made-up
+//!   finished session in the project), `sessions` (the toolbar's list), `session-page` (the
+//!   newest session's page));
 //! - `msg=bring:versions` / `msg=bring:projects` (the chooser of tracks to bring over),
 //!   `msg=open:<name>` (a project by name), `msg=bring-from:<name>` (its tracks offered);
 //! - `wait=<ms>`: time passing (a tooltip's delay), then frames;

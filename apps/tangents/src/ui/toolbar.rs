@@ -1,8 +1,9 @@
 //! The toolbar, across the window's top, its controls floating straight on the background. On
 //! the left, from the rail's left edge: the project (its list, a new one), export, then undo and
 //! redo. In the middle, the play button on the window's centre line whatever is beside it: the
-//! matrix window's round button, the add "+" and the session record left of it, "to the start"
-//! right of it. On the right the
+//! matrix window's round button, the add "+" and the session record left of it (armed or
+//! recording: its readout and cancel beside it), "to the start" right of it. A project with
+//! sessions shows their count after export, a list under it. On the right the
 //! musical settings (key, scale; tempo, grid, shuffle) and the window's (fullscreen,
 //! settings). Every control opens its popover in place. Narrower windows drop the right end's
 //! extras first (see [`fit`]). There is no metre: a bar is a cycle of four beats, and the grid
@@ -48,8 +49,11 @@ pub struct Toolbar<'a> {
     pub settings: Option<Element<'a, Message>>,
     pub export: Option<Element<'a, Message>>,
     pub add: Option<Element<'a, Message>>,
-    /// While the session record captures: its elapsed time, and its pulse (0 to 1).
-    pub session: Option<(String, f32)>,
+    /// While a session is armed or recording: what its readout says.
+    pub session: Option<crate::app::sessions::Readout>,
+    /// The open project's sessions (the counter shows when there are any), and their list.
+    pub sessions: usize,
+    pub sessions_list: Option<Element<'a, Message>>,
     /// The matrix window is open.
     pub matrix_open: bool,
     /// The performance panel's button: shown once a control exists; whether it is open.
@@ -99,21 +103,30 @@ const PERF_D: f32 = ADD_D;
 pub const TOOLBAR_RIGHT: f32 = theme::OUTER + theme::TOOLBAR_PAD;
 /// The room before undo (after export).
 const UNDO_GAP: f32 = 12.0;
+/// The sessions counter after export (its room is kept whether it shows or not).
+const COUNTER_W: f32 = 42.0;
+/// A session's readout and its cancel, beside the record button.
+const READOUT_W: f32 = 62.0;
+const CANCEL_D: f32 = 18.0;
+const SESSION_W: f32 = CANCEL_D + 8.0 + READOUT_W + 8.0;
 
 fn text_w(s: &str, ch: f32) -> f32 {
     s.chars().count() as f32 * ch
 }
 
-/// The left group's width without the project's name.
-fn left_fixed() -> f32 {
+/// The left group's width without the project's name. While a session is armed or recording,
+/// new project, export and the sessions counter step aside for its readout.
+fn left_fixed(recording: bool) -> f32 {
     let item = theme::ITEM_GAP / 2.0;
-    // Trigger (padding, folder, gap, caret, padding), new project, export, the gap, undo, redo.
-    theme::PROJECT_PAD_X + theme::FOLDER_BOX + 8.0 + CARET_W + 10.0 + item + 30.0 + item + 30.0 + UNDO_GAP + ROUND_D + item + ROUND_D
+    // Trigger (padding, folder, gap, caret, padding), new project, export, the counter, the
+    // gap, undo, redo.
+    let middle = if recording { 0.0 } else { item + 30.0 + item + 30.0 + item + COUNTER_W };
+    theme::PROJECT_PAD_X + theme::FOLDER_BOX + 8.0 + CARET_W + 10.0 + middle + UNDO_GAP + ROUND_D + item + ROUND_D
 }
 
 /// The centre cluster's reach left and right of the window's centre.
 pub fn centre_reach(recording: bool) -> (f32, f32) {
-    let elapsed = if recording { 8.0 + 5.0 * CH_MD } else { 0.0 };
+    let elapsed = if recording { SESSION_W } else { 0.0 };
     // The performance panel's button's room is kept whether it shows or not.
     (PLAY_D / 2.0 + CENTRE_GAP + REC_D + 8.0 + ADD_D + 8.0 + MATRIX_D + 8.0 + PERF_D + elapsed, PLAY_D / 2.0 + CENTRE_GAP + ROUND_D)
 }
@@ -148,7 +161,7 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
         Fit { captions: false, shuffle_slider: false, shuffle_caption: false, fullscreen: false, mode_w: MODE_MIN_W, ..full },
     ];
     let mut f = steps.iter().copied().find(|f| right_w(f, key, mode, grid) <= room_r).unwrap_or(steps[steps.len() - 1]);
-    let room_l = width / 2.0 - reach_l - MIN_GAP - theme::TOOLBAR_LEFT - left_fixed();
+    let room_l = width / 2.0 - reach_l - MIN_GAP - theme::TOOLBAR_LEFT - left_fixed(recording);
     f.name_w = text_w(name, CH_MD).min(room_l).max(NAME_MIN_W);
     f
 }
@@ -205,13 +218,14 @@ impl<'a> Toolbar<'a> {
             before = before.push(perf_button(open));
         }
         let mut before = before.push(matrix_button(self.matrix_open)).push(add);
-        let toggle = Message::Export(crate::app::export::ExportMsg::Session);
+        let toggle = Message::Sess(crate::app::sessions::SessMsg::Toggle);
         let rec = match self.session.take() {
-            Some((elapsed, pulse)) => {
-                before = before.push(text(elapsed).size(TEXT_SM).color(theme::REC));
-                tipped(session_button(true, pulse, toggle), "stop the session record", iced::widget::tooltip::Position::Bottom)
+            Some(r) => {
+                before = before.push(readout(&r));
+                let (lamp, tip) = if r.recording { (Lamp::Recording, "end the session") } else { (Lamp::Armed, "disarm") };
+                tipped(session_button(lamp, r.pulse, toggle), tip, iced::widget::tooltip::Position::Bottom)
             }
-            None => tipped(session_button(false, 0.0, toggle), "session record", iced::widget::tooltip::Position::Bottom),
+            None => tipped(session_button(Lamp::Off, 0.0, toggle), "record a session", iced::widget::tooltip::Position::Bottom),
         };
         let before = before.push(rec);
         let to_start = tipped(
@@ -262,10 +276,30 @@ impl<'a> Toolbar<'a> {
         ]
         .spacing(theme::ITEM_GAP / 2.0)
         .align_y(Alignment::Center);
-        row![projects, new, export, space().width(UNDO_GAP - theme::ITEM_GAP), history]
-            .spacing(theme::ITEM_GAP / 2.0)
-            .align_y(Alignment::Center)
-            .into()
+        let mut r = row![projects].spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
+        if self.session.is_none() {
+            r = r.push(new).push(export);
+            if self.sessions > 0 {
+                let open = self.open(Popup::Sessions);
+                let counter = button(
+                    row![
+                        icon(Icon::Record, 11.0, theme::fade(theme::REC, if open { 1.0 } else { 0.8 })),
+                        text(self.sessions.to_string()).size(TEXT_SM).color(if open { theme::TEXT } else { theme::TEXT_DIM }),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 6])
+                .width(COUNTER_W)
+                .height(30)
+                .style(theme::trigger(open))
+                .on_press(Message::Toggle(Popup::Sessions));
+                let counter: Element<'a, Message> =
+                    if open { counter.into() } else { tipped(counter.into(), "this project's sessions", iced::widget::tooltip::Position::Bottom) };
+                r = r.push(anchored(counter, self.sessions_list.take(), Align::Start, Message::Dismiss));
+            }
+        }
+        r.push(space().width(UNDO_GAP - theme::ITEM_GAP)).push(history).into()
     }
 
     /// Fullscreen (when `f` has room for it) and settings, with its panel when open.
@@ -456,12 +490,53 @@ fn matrix_button<'a>(open: bool) -> Element<'a, Message> {
     tipped(b.into(), "modulation matrix (its own window)", iced::widget::tooltip::Position::Bottom)
 }
 
-/// The session record's button: the classic one, a red dot in a white ring. Recording, the dot
-/// fills more of the ring and glows, the glow breathing with `pulse`.
-fn session_button<'a>(on: bool, pulse: f32, press: Message) -> Element<'a, Message> {
+/// The record button's lamp.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lamp {
+    Off,
+    /// Waiting for the loop or the first move: a red ring, the dot blinking.
+    Armed,
+    Recording,
+}
+
+/// A session's readout beside the record button: a cancel, the time over the bar and pass
+/// ("armed" over what it waits for). Cancel asks once while recording ("discard?").
+fn readout<'a>(r: &crate::app::sessions::Readout) -> Element<'a, Message> {
+    let cancel = button(container(text("×").size(14).color(if r.cancel_armed { theme::ERROR } else { theme::TEXT_DIM })).center(Length::Fill))
+        .width(CANCEL_D)
+        .height(CANCEL_D)
+        .padding(0)
+        .style(theme::icon_button(r.cancel_armed))
+        .on_press(Message::Sess(crate::app::sessions::SessMsg::Cancel));
+    let tip = if !r.recording {
+        "disarm"
+    } else if r.cancel_armed {
+        "press again to discard the session"
+    } else {
+        "cancel: nothing is kept"
+    };
+    let cancel = tipped(cancel.into(), tip, iced::widget::tooltip::Position::Bottom);
+    let (top, ink) =
+        if r.cancel_armed { ("discard?".to_string(), theme::ERROR) } else { (r.top.clone(), if r.recording { theme::REC } else { theme::TEXT_DIM }) };
+    let words = iced::widget::column![
+        text(top).size(TEXT_SM).color(ink).wrapping(text::Wrapping::None),
+        text(r.bottom.clone()).size(theme::CAPTION).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None),
+    ]
+    .spacing(0)
+    .width(READOUT_W)
+    .align_x(Alignment::End);
+    row![cancel, words].spacing(8).align_y(Alignment::Center).into()
+}
+
+/// The session record's button: the classic one, a red dot in a white ring. Armed, the ring
+/// turns red and the dot blinks with `pulse`; recording, the dot fills more of the ring and
+/// glows, the glow breathing with `pulse`.
+fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message) -> Element<'a, Message> {
+    let on = lamp == Lamp::Recording;
     let d = if on { 16.0 } else { 12.0 };
+    let dot_color = if lamp == Lamp::Armed { theme::fade(theme::REC_LAMP, 0.35 + 0.65 * pulse) } else { theme::REC_LAMP };
     let dot = container(space()).width(d).height(d).style(move |_| container::Style {
-        background: Some(iced::Background::Color(theme::REC_LAMP)),
+        background: Some(iced::Background::Color(dot_color)),
         border: iced::Border { radius: (d / 2.0).into(), ..iced::Border::default() },
         shadow: if on {
             iced::Shadow { color: theme::fade(theme::REC_LAMP, 0.35 + 0.45 * pulse), offset: iced::Vector::ZERO, blur_radius: 6.0 + 8.0 * pulse }
@@ -476,7 +551,11 @@ fn session_button<'a>(on: bool, pulse: f32, press: Message) -> Element<'a, Messa
         .padding(0)
         .style(move |_, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let ring = if on || hot { theme::TEXT } else { theme::TEXT_DIM };
+            let ring = match lamp {
+                Lamp::Armed => theme::REC,
+                _ if on || hot => theme::TEXT,
+                _ => theme::TEXT_DIM,
+            };
             button::Style {
                 background: hot.then_some(iced::Background::Color(theme::SURFACE)),
                 border: iced::Border { color: ring, width: 1.5, radius: (REC_D / 2.0).into() },
@@ -509,7 +588,11 @@ mod tests {
                 let right = right_at(w, key, &mode, grid, recording);
                 assert!(w - TOOLBAR_RIGHT - right >= w / 2.0 + r + MIN_GAP - 0.01, "right group into the centre at {w}");
                 let f = fit(w, &"x".repeat(60), key, &mode, grid, recording);
-                assert!(theme::TOOLBAR_LEFT + left_fixed() + f.name_w <= w / 2.0 - l - MIN_GAP + 0.01, "left group into the centre at {w}: {f:?}");
+                assert!(
+                    theme::TOOLBAR_LEFT + left_fixed(recording) + f.name_w <= w / 2.0 - l - MIN_GAP + 0.01,
+                    "left group into the centre at {w} (recording {recording}): {f:?} over by {}",
+                    theme::TOOLBAR_LEFT + left_fixed(recording) + f.name_w - (w / 2.0 - l - MIN_GAP)
+                );
             }
         }
     }

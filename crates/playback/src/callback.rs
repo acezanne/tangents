@@ -147,6 +147,8 @@ pub(crate) struct AudioState {
     pub(crate) pending_len: usize,
     /// tangents fork: the session record's tap (see `session_rec`).
     session_tap: Option<Arc<crate::session_rec::SessionTap>>,
+    /// tangents fork: a capture file played back over the output (see `session_rec::Listen`).
+    listen: Option<Arc<crate::session_rec::Listen>>,
     read: f64,
     pub(crate) device_rate: f64,
     input: Option<Arc<record::InputRing>>,
@@ -245,6 +247,7 @@ impl AudioState {
             pending: vec![vec![0.0; BLOCK]; nch],
             pending_len: 0,
             session_tap: None,
+            listen: None,
             read: 0.0,
             device_rate,
             input: None,
@@ -290,6 +293,7 @@ impl AudioState {
                 // Likewise held by the player (`set_modulation`).
                 Cmd::Modulation(m) => self.mix.modulation = Some(m),
                 Cmd::SessionTap(t) => self.session_tap = Some(t),
+                Cmd::Listen(l) => self.listen = Some(l),
                 Cmd::Midi(f) => {
                     self.mix.midi_ports = Some(Arc::clone(f.ports()));
                     self.midi = Some(f);
@@ -364,6 +368,10 @@ impl AudioState {
                 }
                 Cmd::OldSessions(tx) => self.old_sessions = Some(tx),
                 Cmd::Play { from, end, looped } => {
+                    // A cued session capture begins with playback (tangents fork).
+                    if let Some(tap) = &self.session_tap {
+                        tap.cue(false);
+                    }
                     self.pos = from;
                     self.free_pos = from;
                     self.mix.free_shift = 0;
@@ -697,6 +705,10 @@ impl AudioState {
             // Round the loop: seamless, not a seek (nothing sounding is cut).
             self.mix.loop_wrap(self.pos, l.start);
             self.pos = l.start;
+            // A cued session capture begins here; a running one counts the pass (tangents fork).
+            if let Some(tap) = &self.session_tap {
+                tap.cue(true);
+            }
             if self.playing && self.recording {
                 self.midi_wraps = self.midi_wraps.saturating_add(1);
             }
@@ -785,8 +797,17 @@ impl AudioState {
         }
     }
 
-    /// Fill an interleaved device buffer.
+    /// Fill an interleaved device buffer: the mix, then (tangents fork) a capture file being
+    /// listened to, over it.
     pub(crate) fn fill(&mut self, out: &mut [f32], channels: usize) {
+        self.fill_mix(out, channels);
+        if let Some(l) = &self.listen {
+            l.mix_into(out, channels);
+        }
+    }
+
+    /// The mix into an interleaved device buffer.
+    fn fill_mix(&mut self, out: &mut [f32], channels: usize) {
         let channels = channels.max(1);
         let callback_frames = out.len() / channels;
         // The speed is read once: the callback renders at the speed it keeps for the ages of

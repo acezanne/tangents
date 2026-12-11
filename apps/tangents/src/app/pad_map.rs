@@ -268,7 +268,7 @@ impl Tangents {
     }
 
     /// The live rows of the mapping: (row id, control, slew, offset, target, link range).
-    fn device_rows(&self) -> Vec<(u64, Control, f32, f32, Target)> {
+    pub(super) fn device_rows(&self) -> Vec<(u64, Control, f32, f32, Target)> {
         let Some(h) = self.pad_holder() else { return Vec::new() };
         let Some(l) = layout(h.layout) else { return Vec::new() };
         let pad = Some(h.pad.clone());

@@ -161,6 +161,8 @@ pub struct Gallery {
     pub expanded: HashSet<String>,
     /// The wordmark as bent by its handles, and its gradient's phase (see `mark`).
     pub mark: mark::Mark,
+    /// Each listed project's sessions (see `model::sessions`), oldest first.
+    pub sessions: HashMap<String, Vec<crate::model::sessions::SessionMeta>>,
 }
 
 impl Gallery {
@@ -235,6 +237,15 @@ impl Tangents {
             Listed::Damaged { .. } => None,
         }));
         let ids: Vec<String> = self.gallery.listed.iter().filter(|l| matches!(l, Listed::Project(_))).map(|l| l.id().to_string()).collect();
+        let live = self.sess.live.as_ref().map(|l| (l.meta.project.clone(), l.meta.id.clone()));
+        self.gallery.sessions = ids
+            .iter()
+            .map(|id| {
+                let skip = live.as_ref().filter(|l| &l.0 == id).map(|l| l.1.as_str());
+                (id.clone(), crate::model::sessions::list(&store.dir(id), skip))
+            })
+            .filter(|(_, l)| !l.is_empty())
+            .collect();
         let mut wanted = Vec::new();
         for id in ids {
             // The open project's saved picture may be older than what is on the screen: it is
@@ -745,7 +756,13 @@ impl Tangents {
                 .padding([3, 6])
                 .style(theme::field)
                 .into(),
-            None => tile::words(&face, if grid { 30 } else { 34 }, self.lineage_line(l, grid)),
+            None => {
+                let extra = match (self.lineage_line(l, grid), self.tile_sessions(id, grid)) {
+                    (Some(a), Some(b)) => Some(column![a, b].spacing(3).into()),
+                    (a, b) => a.or(b),
+                };
+                tile::words(&face, if grid { 30 } else { 34 }, extra)
+            }
         };
         let more = more_button(Some(g(GalleryMsg::Menu(if self.gallery.menu.as_deref() == Some(id) { None } else { Some(id.clone()) }))));
         let version = (!damaged).then(|| {

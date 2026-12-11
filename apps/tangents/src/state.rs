@@ -122,6 +122,8 @@ pub enum Popup {
     ChordMode,
     /// The toolbar's export popup (repeats, export, the session record's options).
     Export,
+    /// The toolbar's list of the open project's sessions.
+    Sessions,
     /// tg-dub's mode chooser (its channel and insert slot).
     DubMode(crate::model::mix::Channel, usize),
     /// tg-duck's "ducked by" chooser (its channel and insert slot).

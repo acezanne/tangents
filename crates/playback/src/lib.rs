@@ -166,6 +166,8 @@ enum Cmd {
     Modulation(Arc<soundcraft_mix::Modulation>),
     /// The main output, captured while a session record runs (tangents fork, see `session_rec`).
     SessionTap(Arc<session_rec::SessionTap>),
+    /// A capture file played over the output (tangents fork, see `session_rec::Listen`).
+    Listen(Arc<session_rec::Listen>),
     /// Recording on or off. Switching it off carries the number of the pass that ends
     /// (`MidiFeed::end_pass`; 0: nobody waits for it), which the callback acknowledges.
     Recording(bool, u64),
@@ -273,6 +275,7 @@ pub struct Handed {
     pub grains: Option<Arc<soundcraft_mix::Grains>>,
     pub pitch_maps: Option<Arc<soundcraft_mix::PitchMaps>>,
     pub session_tap: Option<Arc<session_rec::SessionTap>>,
+    pub listen: Option<Arc<session_rec::Listen>>,
     pub stretches: Option<Arc<soundcraft_mix::Stretches>>,
     /// Tables handed to the audio thread before, kept until it lets go of them, so their audio
     /// is never freed there (see [`Player::set_stretches`]). Not handed over.
@@ -799,6 +802,13 @@ impl Player {
         let _ = self.tx.send(Cmd::SessionTap(tap));
     }
 
+    /// tangents fork: a capture file is played over the output through `listen` (see
+    /// `session_rec::Listening`).
+    pub fn set_listen(&self, listen: Arc<session_rec::Listen>) {
+        self.handed().listen = Some(Arc::clone(&listen));
+        let _ = self.tx.send(Cmd::Listen(listen));
+    }
+
     /// tangents fork: the output latency the device reports (callback to playback), once it
     /// has asked for audio.
     pub fn reported_latency(&self) -> Option<std::time::Duration> {
@@ -826,6 +836,7 @@ impl Player {
             grains,
             pitch_maps,
             session_tap,
+            listen,
             stretches,
             stretches_kept: _,
             modulation,
@@ -876,6 +887,9 @@ impl Player {
         }
         if let Some(x) = session_tap {
             self.set_session_tap(x);
+        }
+        if let Some(x) = listen {
+            self.set_listen(x);
         }
     }
 

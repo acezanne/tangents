@@ -71,9 +71,15 @@ impl Tangents {
         // A left press there that nothing took: a marquee on the nearest editor (see `margin`).
         let editors = crate::ui::context_area::context_area(editors, |p| Message::Ctx(super::context::CtxMsg::Open(p)))
             .on_left(Message::MarginPress, Message::MarginRelease);
-        // The rail and pane float over space: an outer margin, even gaps between them.
-        let main = row![self.rail(), editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
-        let main = container(main).padding(Padding { top: 0.0, ..Padding::new(theme::OUTER) });
+        // The rail and pane float over space: an outer margin, even gaps between them. A
+        // session's page takes their place.
+        let main: Element<'_, Message> = match &self.sess.page {
+            Some(p) => self.session_page(p),
+            None => {
+                let main = row![self.rail(), editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
+                container(main).padding(Padding { top: 0.0, ..Padding::new(theme::OUTER) }).into()
+            }
+        };
         let content = column![toolbar, main].spacing(theme::GAP).padding(Padding { top: theme::TOOLBAR_TOP, ..Padding::ZERO });
         // The window's own title bar is transparent, its title hidden, and the toolbar sits in it
         // (macOS). Under the content, the whole toolbar band drags the window: a press where no
@@ -147,7 +153,7 @@ impl Tangents {
         container(corner).padding(Padding { top: theme::TOOLBAR_TOP, ..Padding::ZERO }).into()
     }
 
-    fn toolbar_at(&self, width: f32) -> Toolbar<'_> {
+    pub(super) fn toolbar_at(&self, width: f32) -> Toolbar<'_> {
         let (root, mode) = self.studio.key();
         let mode: &str = scales::mode_names().into_iter().find(|m| *m == mode).unwrap_or("minor");
         Toolbar {
@@ -170,7 +176,9 @@ impl Tangents {
             settings: (self.view.popup == Some(Popup::Settings)).then(|| self.settings_panel()),
             export: self.export_open().then(|| self.export_panel()),
             add: (self.view.popup == Some(Popup::Add)).then(|| self.add_menu()),
-            session: self.session_elapsed().map(|e| (e, self.session_pulse())),
+            session: self.session_readout(),
+            sessions: self.sess.listed.len(),
+            sessions_list: (self.view.popup == Some(Popup::Sessions)).then(|| self.sessions_panel()),
             matrix_open: self.matrix_open(),
             perf: self.perf_button(),
         }

@@ -223,7 +223,9 @@ impl Tangents {
         if self.rec.take.is_some() {
             self.cancel_take(Some("the audio device changed: take cancelled".into()));
         }
-        let task = if output { self.stop_session(Some("the audio device changed")) } else { Task::none() };
+        if output {
+            self.end_session(Some("the audio device changed"), false);
+        }
         if output {
             self.reopen_output();
         }
@@ -233,7 +235,7 @@ impl Tangents {
                 self.open_input();
             }
         }
-        task
+        Task::none()
     }
 
     /// A new player on the current choice in place of the old one, with every table, feed and
@@ -313,7 +315,7 @@ impl Tangents {
     /// would cut short. A device listed but refusing to open is not tried again every scan.
     pub(super) fn use_returned_devices(&mut self, before: Option<&[AudioSystem]>) {
         let Some(systems) = &self.devices.systems else { return };
-        if self.player.is_playing() || self.rec.take.is_some() || self.export.capture.is_some() {
+        if self.player.is_playing() || self.rec.take.is_some() || self.sess.live.is_some() {
             return;
         }
         let cfg = &self.devices.cfg;
@@ -584,20 +586,18 @@ mod tests {
         assert!(heard.is_some_and(|h| monitor.is_none_or(|m| !Arc::ptr_eq(&h, &m))));
     }
 
-    /// A running session record ends, with the quiet message, when the output changes.
+    /// A session being recorded ends and is kept, with the quiet message, when the output changes.
     #[test]
-    fn a_session_record_ends_on_a_new_output() {
-        let mut a = app();
-        let _ = a.update(Message::Export(crate::app::export::ExportMsg::Session));
-        assert!(a.export.capture.is_some());
+    fn a_session_ends_on_a_new_output() {
+        let (mut a, _dir) = crate::app::sessions::tests::stored_app();
+        let _ = a.update(Message::Sess(crate::app::sessions::SessMsg::Toggle));
+        let _ = a.update(Message::TogglePlay);
+        assert!(a.sess.live.as_ref().is_some_and(crate::app::sessions::Live::recording));
         a.devices.systems = Some(systems());
         let _ = a.update(Message::Devices(AudioMsg::Rate(Some(48_000))));
-        assert!(a.export.capture.is_none());
+        assert!(a.sess.live.is_none());
         assert!(a.status.as_ref().is_some_and(|s| s.0.contains("the audio device changed")));
-        // Only its own file goes: other tests keep theirs in the same folder.
-        if let Some(k) = a.export.kept.take() {
-            let _ = std::fs::remove_file(k.path);
-        }
+        assert_eq!(a.sess.listed.len(), 1, "kept");
     }
 
     /// A chosen output that is not there keeps its choice; when a listing shows it again it is

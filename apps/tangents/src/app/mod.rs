@@ -65,6 +65,8 @@ mod roll;
 pub mod roll_record;
 pub mod roll_take;
 pub mod roll_tracks;
+mod session_page;
+pub mod sessions;
 mod settings;
 mod settings_view;
 mod shots;
@@ -330,6 +332,8 @@ pub enum Message {
     Phone(phone::PhoneMsg),
     /// The editing history: trimming it (see `history`).
     History(history::HistoryMsg),
+    /// Session recording and a session's page (see `sessions`, `session_page`).
+    Sess(sessions::SessMsg),
 }
 
 /// A knob being turned: its normalised travel and undo key.
@@ -468,8 +472,8 @@ pub struct Tangents {
     variance: variance::VarianceState,
     /// The editors' column's height at the last layout (for "fit"; see `zoom`).
     editors_h: std::cell::Cell<f32>,
-    /// A session record leaves out the silence at its ends (kept app-wide).
-    session_trim: bool,
+    /// Session recording, the open project's sessions, a session's page (see `sessions`).
+    pub(crate) sess: sessions::SessState,
     /// System dialogs may open (never in tests).
     dialogs: bool,
     /// A file is being dragged over the window.
@@ -629,6 +633,16 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         }
         "escape" => Message::Dismiss,
         "play" => Message::TogglePlay,
+        // Sessions: armed; recording 1:23 (made up) on its third pass; a made-up finished one
+        // in the project; the toolbar's list; the newest one's page.
+        "session-arm" => return app.look_session(None),
+        "session-rec" => return app.look_session(Some((83.0, 3))),
+        "session-made" => return app.look_session_made(),
+        "sessions" => Message::Toggle(Popup::Sessions),
+        "session-page" => {
+            let Some(id) = app.sess.listed.last().map(|m| m.id.clone()) else { return false };
+            Message::Sess(sessions::SessMsg::Open(id))
+        }
         // The welcome screen as at start (the open project saved and left), and fake projects.
         "welcome" => {
             let _ = app.update(Message::Gallery(gallery::GalleryMsg::Close));
@@ -981,10 +995,12 @@ impl Tangents {
         let midi = midi::MidiState::default();
         player.set_midi_out(std::sync::Arc::clone(&midi.out));
         // Instrument tracks re-pitched by the chord field: one shared table (see `chords`).
-        // What the main output plays, for the session record: one shared tap (see `export`).
-        let export_state = export::ExportState::new(studio.engine.session().sample_rate.hz());
-        player.set_session_tap(std::sync::Arc::clone(&export_state.tap));
-        let session_trim = projects.store.as_ref().is_none_or(|s| s.prefs().session_trim);
+        // What the main output plays, for session recording, and a session's master played
+        // back: one shared tap and one listener (see `sessions`).
+        let export_state = export::ExportState::default();
+        let sess = sessions::SessState::new(studio.engine.session().sample_rate.hz());
+        player.set_session_tap(std::sync::Arc::clone(&sess.tap));
+        player.set_listen(std::sync::Arc::clone(&sess.listen));
         let custom_colors = crate::ui::palette::customs_from(&projects.store.as_ref().map(|s| s.prefs().custom_colors).unwrap_or_default());
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
@@ -1105,7 +1121,7 @@ impl Tangents {
             mx: matrix_window::MatrixUi::new(matrix_place),
             variance,
             editors_h: std::cell::Cell::new(0.0),
-            session_trim,
+            sess,
             dialogs: true,
             drop_hover: false,
             free_run,
@@ -1138,6 +1154,7 @@ impl Tangents {
         app.apply_matrix();
         app.attach_history();
         app.sync_rolls();
+        app.refresh_sessions();
         app
     }
 
@@ -1145,8 +1162,8 @@ impl Tangents {
         self.on_main_thread &= std::thread::current().name() == Some("main");
         let control = movement::is_control(&message).then(|| message.clone());
         let task = self.dispatch(message);
-        if let Some(m) = control {
-            self.movement_after(&m);
+        if let Some(m) = &control {
+            self.movement_after(m);
         }
         self.sync();
         self.route_live_input();
@@ -1154,10 +1171,15 @@ impl Tangents {
         self.keys_follow();
         self.history_sync();
         self.feed_variance();
+        self.session_after(control.as_ref());
         task
     }
 
     fn dispatch(&mut self, message: Message) -> Task<Message> {
+        // A session's page takes escape and play.
+        if self.page_takes(&message) {
+            return Task::none();
+        }
         // A control's right click (its automation menu), and the hand on a modulated control.
         if let Some(task) = self.movement_takes(&message) {
             return task;
@@ -1281,6 +1303,7 @@ impl Tangents {
             Message::Bring(m) => return self.bring_msg(m),
             Message::Phone(m) => self.phone_msg(m),
             Message::History(m) => self.history_msg(m),
+            Message::Sess(m) => return self.sess_msg(m),
             Message::Pattern(m) => self.pattern_msg(m),
             Message::Kits(m) => return self.kits_msg(m),
             Message::Space(m) => return self.space_msg(m),
@@ -1333,6 +1356,7 @@ impl Tangents {
             || self.roll_live_busy()
             || self.phone.server.is_some()
             || self.hist.busy()
+            || self.sess.busy()
         {
             time::every(BUSY_TICK).map(Message::Tick)
         } else {
@@ -1353,14 +1377,14 @@ impl Tangents {
         ])
     }
 
-    /// The window's close button: plugin editors close (their last states kept), a running
-    /// session record is completed, the project is saved, then the app quits. When that last
+    /// The window's close button: plugin editors close (their last states kept), a session
+    /// being recorded is ended and kept, the project is saved, then the app quits. When that last
     /// save fails the app stays open with the reason shown: closing again quits anyway.
     fn close_requested(&mut self) -> Task<Message> {
         // The matrix window's place is kept for next time.
         self.keep_matrix_place();
-        // A running session record is completed and kept in the project.
-        self.end_session_on_quit();
+        // A session being recorded is ended and kept in the project.
+        self.end_session(None, false);
         self.player.close_editors();
         self.poll_editor();
         if let Err(e) = self.projects.save(&mut self.studio)
@@ -1641,6 +1665,7 @@ impl Tangents {
         self.controls_tick();
         self.phone_tick();
         self.history_tick();
+        self.session_tick(now);
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }
