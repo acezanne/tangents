@@ -41,6 +41,7 @@ use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::xy::{self, Xy};
 use iced::widget::{Column, Row, button, column, container, row, scrollable, slider, space, stack, text};
 use iced::{Alignment, Color, Element, Length, Padding};
+use soundcraft_dsp::plugins::basics::BASICS_INFO;
 use soundcraft_dsp::plugins::chop::CHOP_INFO;
 use soundcraft_dsp::plugins::dub::{DUB_INFO, MODES};
 use soundcraft_dsp::plugins::duck::DUCK_INFO;
@@ -989,7 +990,7 @@ impl Tangents {
                 || self.hosted_fx.iter().find(|p| p.id == fx.plugin).map_or_else(|| "plugin".into(), |p| p.name.to_lowercase()),
                 |i| i.name.to_lowercase(),
             );
-            let expanded = self.brick_open(ch, fx.slot).unwrap_or(self.view.fx_open == Some(fx.slot));
+            let expanded = self.default_open(ch, fx.slot).unwrap_or(self.view.fx_open == Some(fx.slot));
             let chevron = button(icon(if expanded { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_DIM))
                 .padding(4)
                 .style(theme::icon_button(false))
@@ -1021,6 +1022,7 @@ impl Tangents {
                     Some(info) if info.id == DUB_INFO.id => self.dub(ch, slot),
                     Some(info) if info.id == DUCK_INFO.id => self.duck(ch, slot),
                     Some(info) if info.id == CHOP_INFO.id => self.chop(ch, slot),
+                    Some(info) if info.id == BASICS_INFO.id => self.basics(ch, slot),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)),
                     None => button(
                         row![icon(Icon::Window, 14.0, theme::TEXT_DIM), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center),
@@ -1296,6 +1298,87 @@ impl Tangents {
         column![top, slots, self.gyro_switch(ch, slot)].spacing(8).into()
     }
 
+    /// tg-basics: the lowpass fader, the equalizer's graph, the highpass fader; under them the
+    /// compressor's and the modulation's pads; under those the makeup and the modulation's type.
+    fn basics(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use crate::ui::basics::{self as basics_ui, Which};
+        use soundcraft_dsp::plugins::basics::{BAND_IDS, BANDS, MODS, highpass_hz, lowpass_hz};
+        let target = Target::Fx(ch, slot);
+        let ink = self.channel_color(ch);
+        let filter = |id: &'static str, short: &str| {
+            let stored = self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
+            let v = self.moved_or(&mix(MixMsg::Param(target, id, KnobInput::Begin)), 0, stored);
+            let hz = if id == "lowpass" { lowpass_hz(v) } else { highpass_hz(v) };
+            let words = if v <= 0.0 { "open".to_string() } else { chop_hz(hz) };
+            let mut f = Fader::new(v, words);
+            f.label = Some(short.to_string());
+            f.width = CHOP_FADER_W;
+            f.height = basics_ui::EQ_H + 34.0;
+            f.automated = self.studio.fx_automated(ch, slot, id);
+            f.color = ink;
+            self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, id, i))))
+        };
+        let mut handles = [(0.0, 0.5); BANDS];
+        let mut automated = [false; BANDS];
+        for (n, ids) in BAND_IDS.iter().enumerate() {
+            let reset = (BASICS_INFO.param(ids[2]).map_or(0.5, |p| p.default), 0.5);
+            handles[n] = self.pad_at(ch, slot, [ids[2], ids[3]], reset);
+            automated[n] = ids.iter().any(|id| self.studio.fx_automated(ch, slot, id));
+        }
+        let graph = basics_ui::Eq {
+            values: self.basics_values(ch, slot),
+            handles,
+            ink,
+            sample_rate: self.studio.engine.session().sample_rate.as_f64() as f32,
+            automated,
+        };
+        let graph = self.pickable(basics_ui::eq(graph, move |i| mix(MixMsg::BasicsEq(ch, slot, i))));
+        let top = row![filter("lowpass", "lp"), container(graph).width(Length::Fill), filter("highpass", "hp")].spacing(4).align_y(Alignment::Start);
+        let reading = self.studio.channel_track(ch).and_then(|t| self.meters.basics.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r);
+        let v = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or_else(|| BASICS_INFO.param(id).map_or(0.0, |p| p.default));
+        let kind = (v("mod_type").round().max(0.0) as usize).min(MODS.len() - 1);
+        let pad = |which: Which| {
+            let (x, y) = self.pad_at(ch, slot, which.ids(), which.reset());
+            let p = basics_ui::Pad {
+                which,
+                x,
+                y,
+                ink,
+                gr_db: reading.map_or(0.0, |r| r.gr_db),
+                kind,
+                automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
+            };
+            let values = p.values();
+            pads::cell(Some(which.name()), self.pickable(basics_ui::pad(p, move |i| mix(MixMsg::Basics(ch, slot, which, i)))), values)
+        };
+        let pads = pads::pair(pad(Which::Comp), pad(Which::Mod));
+        // The makeup: auto (its value shown, dimmed), or set by its fader.
+        let auto = v("auto_makeup") >= 0.5;
+        let (cx, cy) = self.pad_at(ch, slot, Which::Comp.ids(), Which::Comp.reset());
+        // Auto: what it gives now (playing), else the most it would.
+        let most = soundcraft_dsp::plugins::basics::auto_makeup(cx, cy);
+        let makeup = if auto { reading.map_or(most, |r| r.makeup_db).min(24.0) } else { v("makeup") };
+        let info = BASICS_INFO.param("makeup");
+        let mut f = Fader::new(info.map_or(0.0, |p| p.to_normalized(makeup)), String::new());
+        f.horizontal = true;
+        f.width = 72.0;
+        f.height = 18.0;
+        f.dim = auto;
+        f.automated = self.studio.fx_automated(ch, slot, "makeup");
+        let fader = fader::view(f, move |i| mix(MixMsg::Param(target, "makeup", i)));
+        // Pressed while auto: it takes over from the auto value (no jump).
+        let fader: Element<'_, Message> = if auto { fader.map(move |_| mix(MixMsg::BasicsOverride(ch, slot, makeup))) } else { self.pickable(fader) };
+        let switch = controls::toggle("auto makeup", auto, Some(super::basics::set(ch, slot, "auto_makeup", if auto { 0.0 } else { 1.0 })));
+        let amount = text(format!("{makeup:+.1} db")).size(theme::CAPTION).color(if auto { theme::TEXT_FAINT } else { theme::TEXT_DIM });
+        let mut types = row![].spacing(2).align_y(Alignment::Center);
+        for (k, name) in MODS.iter().enumerate() {
+            types = types.push(controls::toggle(*name, k == kind, Some(super::basics::set(ch, slot, "mod_type", k as f32))));
+        }
+        let makeup = row![switch, space().width(Length::Fill), fader, amount.width(48)].spacing(6).align_y(Alignment::Center);
+        let types = row![space().width(Length::Fill), types].align_y(Alignment::Center);
+        column![top, pads, makeup, types].spacing(6).into()
+    }
+
     /// A device's "gyro → sends" switch (see `pad_map`): available with a pad whose motion is
     /// read; on, its sends follow the pad's tilt while the pad is held.
     fn gyro_switch(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
@@ -1543,6 +1626,7 @@ impl Tangents {
                     Some(info) if info.id == DUB_INFO.id => self.dub(ch, 0),
                     Some(info) if info.id == DUCK_INFO.id => self.duck(ch, 0),
                     Some(info) if info.id == CHOP_INFO.id => self.chop(ch, 0),
+                    Some(info) if info.id == BASICS_INFO.id => self.basics(ch, 0),
                     Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0)),
                     None => text("this plugin is shaped in its own window (open it from a track's chain).")
                         .size(theme::CAPTION)

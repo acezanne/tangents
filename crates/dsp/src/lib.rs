@@ -27,6 +27,7 @@ mod util;
 
 pub use offline::FadeShape;
 pub use osc::Waveform;
+pub use plugins::basics::BasicsReading;
 pub use plugins::brick::BrickReading;
 pub use plugins::chop::ChopReading;
 pub use plugins::dub::DubReading;
@@ -251,6 +252,10 @@ pub trait Plugin: Send {
     }
     /// tg-chop's state (none for every other plugin), read like [`Plugin::brick_reading`].
     fn chop_reading(&self) -> Option<ChopReading> {
+        None
+    }
+    /// tg-basics' compressor (none for every other plugin), read like [`Plugin::brick_reading`].
+    fn basics_reading(&self) -> Option<BasicsReading> {
         None
     }
     /// Gain reduction in dB for metering (a non-negative amount); 0 for non-dynamics plugins.

@@ -74,6 +74,7 @@ impl Studio {
         let track = t["tracks"][0].as_u64().ok_or("track.new returned no track")?;
         let end = self.samples_at(self.total_ticks());
         self.merged(key, "midi.new_clip", &json!({"track": track, "start": 0, "length": end}))?;
+        self.basics_for_new(key, TrackId(track))?;
         Ok(TrackId(track))
     }
 
@@ -133,7 +134,11 @@ mod tests {
             s.action("d", |s, k| s.add_drum_track(k, "drum_synth")).unwrap();
         }
         s.action("i", |s, k| s.add_instrument(k)).unwrap();
-        let old: Vec<(u64, String)> = s.instruments().iter().enumerate().map(|(i, x)| (x.track.0, format!("MIDI:{}:*", i + 1)))
+        let old: Vec<(u64, String)> = s
+            .instruments()
+            .iter()
+            .enumerate()
+            .map(|(i, x)| (x.track.0, format!("MIDI:{}:*", i + 1)))
             .chain(s.drum_tracks().iter().rev().enumerate().map(|(i, d)| (d.track.0, format!("MIDI:{}:*", 10 + i))))
             .collect();
         for (t, input) in &old {

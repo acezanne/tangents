@@ -1,6 +1,7 @@
 //! The built-in plugins and their registry.
 
 pub mod auto_pan;
+pub mod basics;
 pub mod brick;
 pub mod chop;
 pub mod drum_sampler;
@@ -25,6 +26,7 @@ use crate::{Plugin, PluginInfo};
 
 /// Every built-in plugin, in menu order.
 pub(crate) static REGISTRY: &[&PluginInfo] = &[
+    &basics::BASICS_INFO,
     &brick::BRICK_INFO,
     &tune::TUNE_INFO,
     &space::SPACE_INFO,
@@ -68,6 +70,7 @@ pub(crate) static REGISTRY: &[&PluginInfo] = &[
 /// Constructs an (unprepared) plugin by id.
 pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
     Some(match id {
+        "tg-basics" => Box::new(basics::Basics::new()),
         "tg-brick" => Box::new(brick::Brick::new()),
         "tg-tune" => Box::new(tune::Tune::new()),
         "tg-space" => Box::new(space::Space::new()),

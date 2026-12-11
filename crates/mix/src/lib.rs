@@ -921,6 +921,7 @@ impl MixEngine {
                 let mut dub = None;
                 let mut duck = None;
                 let mut chop = None;
+                let mut basics = None;
                 for (i, ins) in t.mixer.inserts.iter().enumerate() {
                     if let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i))
                         && ins.active
@@ -952,6 +953,9 @@ impl MixEngine {
                         if chop.is_none() {
                             chop = slot.plugin.chop_reading().map(|r| (i, r));
                         }
+                        if basics.is_none() {
+                            basics = slot.plugin.basics_reading().map(|r| (i, r));
+                        }
                     }
                 }
                 // Read at every sample, like track faders: a breakpoint acts on its own sample.
@@ -964,6 +968,7 @@ impl MixEngine {
                 m.dub = dub;
                 m.duck = duck;
                 m.chop = chop;
+                m.basics = basics;
             }
         }
     }
@@ -1039,6 +1044,7 @@ impl MixEngine {
         m.dub = strip.dub;
         m.duck = strip.duck;
         m.chop = strip.chop;
+        m.basics = strip.basics;
         let src_fmt = strip_format(t, strip.buf.len());
         let law = self.pan_law;
         for (i, snd) in t.mixer.sends.iter().enumerate() {

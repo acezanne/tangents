@@ -14,6 +14,7 @@ pub mod audio;
 mod audio_view;
 mod audition;
 mod bars;
+mod basics;
 mod brick;
 pub mod bring;
 mod canvas;
@@ -792,6 +793,48 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                     app.meters.frozen = true;
                 }
                 let _ = app.update(Message::Chop(chop::ChopMsg::Hold(ch, slot, 0, true)));
+            }
+            return true;
+        }
+        // The synth's tg-basics (added if the project has none); busy: bands moved, a fifth
+        // added, the filters in, compressing (its reduction made up), a chorus.
+        "basics" | "basics-busy" => {
+            let ch = Channel::Inst(0);
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
+            if !app.studio.effects(ch).iter().any(|f| f.plugin == "tg-basics") {
+                let _ = app.update(Message::Mix(mixer::MixMsg::AddFx("tg-basics".into())));
+            }
+            let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == "tg-basics").map(|f| f.slot) else { return false };
+            app.view.fx_open = Some(slot);
+            if name == "basics-busy" {
+                let r = app.studio.action("look", |s, k| {
+                    for (id, v) in [
+                        ("highpass", 0.18),
+                        ("lowpass", 0.12),
+                        ("b1_gain", 3.0),
+                        ("b2_gain", -4.5),
+                        ("b2_q", 2.2),
+                        ("b3_gain", 2.5),
+                        ("b4_gain", -2.0),
+                        ("b5_on", 1.0),
+                        ("b5_freq", 0.62),
+                        ("b5_gain", 6.0),
+                        ("b5_q", 4.0),
+                        ("comp_character", 0.35),
+                        ("comp_amount", 0.55),
+                        ("mod_depth", 0.4),
+                        ("mod_rate", 0.3),
+                    ] {
+                        s.set_fx_param(k, ch, slot, id, v)?;
+                    }
+                    Ok(())
+                });
+                app.report(r);
+                if let Some(t) = app.studio.channel_track(ch) {
+                    let reading = soundcraft_dsp::BasicsReading { gr_db: 6.5, makeup_db: 4.0 };
+                    app.meters.basics.insert(t, (slot, reading));
+                    app.meters.frozen = true;
+                }
             }
             return true;
         }

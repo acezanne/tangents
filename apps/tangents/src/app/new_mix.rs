@@ -123,28 +123,33 @@ mod tests {
         let mut a = app(Studio::new_project().unwrap());
         a.projects = Projects::new(Some(store.clone()), ProjectFile::new("n".into(), 1), a.studio.engine.revision);
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Main)));
-        assert_eq!((a.brick_open(Channel::Main, 0), a.view.fx_open), (Some(true), None), "open, though not chosen");
+        assert_eq!((a.default_open(Channel::Main, 0), a.view.fx_open), (Some(true), None), "open, though not chosen");
         // Another effect opened beside it leaves it open.
         let _ = a.update(Message::Mix(MixMsg::AddFx(DUB_INFO.id.into())));
-        assert_eq!((a.brick_open(Channel::Main, 0), a.view.fx_open), (Some(true), Some(1)));
+        assert_eq!((a.default_open(Channel::Main, 0), a.view.fx_open), (Some(true), Some(1)));
         let _ = a.update(Message::Mix(MixMsg::Expand(0)));
-        assert_eq!((a.brick_open(Channel::Main, 0), a.projects.meta.brick_folded), (Some(false), true), "folded by the user");
+        let main = crate::app::mixer::fold_key(a.studio.main_track().unwrap(), 0);
+        assert_eq!((a.default_open(Channel::Main, 0), a.projects.meta.folded.contains(&main)), (Some(false), true), "folded by the user");
         // Leaving main and coming back, it stays folded; undo does not open it.
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Drums)));
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Main)));
         a.studio.undo().unwrap();
-        assert_eq!(a.brick_open(Channel::Main, 0), Some(false));
+        assert_eq!(a.default_open(Channel::Main, 0), Some(false));
         // Kept with the project: saved and read again.
         a.projects.save(&mut a.studio).unwrap();
-        assert!(Projects::load(&store, "n").unwrap().1.brick_folded);
+        assert!(Projects::load(&store, "n").unwrap().1.folded.contains(&main));
         let _ = a.update(Message::Mix(MixMsg::Expand(0)));
-        assert_eq!((a.brick_open(Channel::Main, 0), a.projects.meta.brick_folded), (Some(true), false), "opened again");
+        assert_eq!((a.default_open(Channel::Main, 0), a.projects.meta.folded.is_empty()), (Some(true), true), "opened again");
         let text = serde_json::to_string(&a.projects.meta).unwrap();
-        assert!(!text.contains("brick_folded"), "a file without it: open");
+        assert!(!text.contains("brick_folded") && !text.contains("folded"), "a file without it: open");
+        // A file from before the set: its switch still folds main's tg-brick.
+        a.projects.meta.brick_folded = true;
+        assert_eq!(a.default_open(Channel::Main, 0), Some(false));
         // Only main's tg-brick: one on an instrument opens as any effect does.
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Inst(0))));
         let _ = a.update(Message::Mix(MixMsg::AddFx(BRICK_INFO.id.into())));
-        assert_eq!(a.brick_open(Channel::Inst(0), 0), None);
+        let slot = a.studio.effects(Channel::Inst(0)).iter().find(|f| f.plugin == BRICK_INFO.id).unwrap().slot;
+        assert_eq!(a.default_open(Channel::Inst(0), slot), None);
     }
 
     #[test]

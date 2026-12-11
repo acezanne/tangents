@@ -146,6 +146,9 @@ pub struct Studio {
     /// The track the automation lane edits when not the synth's: a drum track's variance lane
     /// (see `app::variance`).
     pub lane_track: Option<TrackId>,
+    /// Every track added from now on gets a tg-basics as its first insert (a project's: new or
+    /// opened; the tests' bare studio not). See [`Studio::add_basics`].
+    pub basics_on_new: bool,
     gestures: u64,
     /// Muted drum rows per drum track, and the pitch filter the player (and nothing in the
     /// session) reads.
@@ -276,10 +279,16 @@ impl Studio {
             s.set_fx_param(k, Channel::Aux(1), 0, "sync", 1.0)?;
             s.set_fx_param(k, Channel::Aux(1), 0, "rate", NEW_DUB_RATE)?;
             let slot = s.add_effect(k, Channel::Main, soundcraft_dsp::plugins::brick::BRICK_INFO.id)?;
-            s.store_defaults(k, Channel::Main, slot)
+            s.store_defaults(k, Channel::Main, slot)?;
+            // A channel strip on every track.
+            for t in [s.synth, s.drums] {
+                s.add_basics(k, t)?;
+            }
+            Ok(())
         })?;
-        let s = Studio::from_engine(Engine::new(s.engine.session().clone()))?.monitored();
+        let mut s = Studio::from_engine(Engine::new(s.engine.session().clone()))?.monitored();
         s.set_swing(NEW_SHUFFLE);
+        s.basics_on_new = true;
         Ok(s)
     }
 
@@ -288,7 +297,9 @@ impl Studio {
         let mut e = Engine::default();
         let path = path.to_str().ok_or("the project path is not Unicode")?;
         run(&mut e, "session.open", &json!({"path": path}))?;
-        Ok(Studio::from_engine(e)?.monitored())
+        let mut s = Studio::from_engine(e)?.monitored();
+        s.basics_on_new = true;
+        Ok(s)
     }
 
     /// Finds the drum track (by name, else the second instrument track) and the instruments (the
@@ -307,6 +318,7 @@ impl Studio {
             drum_clip,
             base_drums: drums,
             lane_track: None,
+            basics_on_new: false,
             gestures: 0,
             row_mutes: HashMap::new(),
             note_mutes: Arc::default(),
@@ -511,6 +523,7 @@ impl Studio {
         let track = t["tracks"][0].as_u64().ok_or("track.new returned no track")?;
         let end = self.samples_at(self.total_ticks());
         self.merged(key, "midi.new_clip", &json!({"track": track, "start": 0, "length": end}))?;
+        self.basics_for_new(key, TrackId(track))?;
         Ok(n)
     }
 
@@ -551,6 +564,7 @@ impl Studio {
             drum_clip: ClipId(0),
             base_drums: TrackId(0),
             lane_track: None,
+            basics_on_new: false,
             gestures: 0,
             row_mutes: HashMap::new(),
             note_mutes: Arc::default(),

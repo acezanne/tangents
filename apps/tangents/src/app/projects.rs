@@ -141,6 +141,13 @@ impl Projects {
 
     /// Main's tg-brick folded or opened by the user (saved in the tangents file; not an undo
     /// step).
+    pub fn set_folded(&mut self, folded: std::collections::BTreeSet<String>) {
+        if self.meta.folded != folded {
+            self.meta.folded = folded;
+            self.meta_dirty = true;
+        }
+    }
+
     pub fn set_brick_folded(&mut self, folded: bool) {
         if self.meta.brick_folded != folded {
             self.meta.brick_folded = folded;

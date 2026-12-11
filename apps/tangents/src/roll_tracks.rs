@@ -28,6 +28,7 @@ impl Studio {
         let track = TrackId(t["tracks"][0].as_u64().ok_or("track.new returned no track")?);
         let end = self.samples_at(self.total_ticks());
         self.merged(key, "midi.new_clip", &json!({"track": track.0, "start": 0, "length": end}))?;
+        self.basics_for_new(key, track)?;
         Ok(track)
     }
 

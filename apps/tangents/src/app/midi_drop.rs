@@ -572,6 +572,7 @@ impl Tangents {
         let d = self.midi_drop.dialog.as_ref().ok_or("no midi import")?;
         let plan = self.dialog_plan(d);
         let mut s = Studio::from_engine(Engine::new(self.studio.engine.session().clone()))?;
+        s.basics_on_new = self.studio.basics_on_new;
         let key = s.gesture("midi-preview");
         let now = CanvasNow { shapes: &self.canvas.shapes, tracks: &self.projects.meta.tracks, grid: self.view.grid };
         let r = apply(&mut s, &key, &plan, self.kit(), &now).and_then(|im| render_into(&mut s, &key, &im, self.view.grid));

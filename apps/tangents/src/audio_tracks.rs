@@ -300,6 +300,7 @@ impl Studio {
         let v = self.merged(key, "track.new", &json!({"kind": "audio", "format": "stereo", "name": "audio"}))?;
         let t = TrackId(v["tracks"][0].as_u64().ok_or("track.new returned no track")?);
         self.merged(key, "mix.input_monitor", &json!({"tracks": [t.0], "value": false}))?;
+        self.basics_for_new(key, t)?;
         Ok(t)
     }
 

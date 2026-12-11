@@ -85,6 +85,7 @@ pub(crate) struct Strip {
     pub(crate) dub: Option<(usize, soundcraft_dsp::DubReading)>,
     pub(crate) duck: Option<(usize, soundcraft_dsp::DuckReading)>,
     pub(crate) chop: Option<(usize, soundcraft_dsp::ChopReading)>,
+    pub(crate) basics: Option<(usize, soundcraft_dsp::BasicsReading)>,
     /// Clip notes that sounded on over a loop wrap (tangents fork): how many samples each has
     /// left and its pitch. Allocated once, here.
     pub(crate) carry: Vec<(Samples, u8)>,
@@ -214,6 +215,7 @@ impl Strip {
             dub: None,
             duck: None,
             chop: None,
+            basics: None,
             carry: Vec::with_capacity(128),
             wrapped: false,
             ducks: [super::duck::Feed::new(), super::duck::Feed::new()],
@@ -750,6 +752,7 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
     let mut dub = None;
     let mut duck = None;
     let mut chop = None;
+    let mut basics = None;
     let inst_latency = strip.instrument.as_ref().filter(|i| !i.failed).map_or(0, |i| i.plugin.latency());
     let mut latency = inst_latency;
     let mut send_age = input_age.delayed(inst_latency);
@@ -792,6 +795,9 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
         if chop.is_none() {
             chop = slot.plugin.chop_reading().map(|r| (i, r));
         }
+        if basics.is_none() {
+            basics = slot.plugin.basics_reading().map(|r| (i, r));
+        }
     }
     strip.gr = gr;
     strip.brick = brick;
@@ -799,6 +805,7 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
     strip.dub = dub;
     strip.duck = duck;
     strip.chop = chop;
+    strip.basics = basics;
     strip.latency = latency.min(MAX_LATENCY);
     strip.send_pre_age = send_age;
     strip.send_post_age = send_age;

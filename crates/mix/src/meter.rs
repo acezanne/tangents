@@ -22,6 +22,8 @@ pub struct StripMeter {
     pub duck: Option<(usize, soundcraft_dsp::DuckReading)>,
     /// The first tg-chop insert's state, with its slot (tangents fork). Latest wins.
     pub chop: Option<(usize, soundcraft_dsp::ChopReading)>,
+    /// The first tg-basics insert's compressor, with its slot (tangents fork). Latest wins.
+    pub basics: Option<(usize, soundcraft_dsp::BasicsReading)>,
 }
 
 impl StripMeter {
@@ -36,6 +38,7 @@ impl StripMeter {
         self.dub = o.dub;
         self.duck = o.duck;
         self.chop = o.chop;
+        self.basics = o.basics;
     }
 
     /// Fold another (later) measurement in: per-channel peaks and the gain reduction keep their
@@ -61,6 +64,7 @@ impl StripMeter {
         self.dub = o.dub;
         self.duck = o.duck;
         self.chop = o.chop;
+        self.basics = o.basics;
     }
 
     /// Zero the levels (peaks and gain reduction) after a reader took them, keeping the channel

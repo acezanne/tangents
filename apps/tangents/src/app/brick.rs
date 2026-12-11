@@ -17,7 +17,7 @@ mod tests {
     #[test]
     fn the_chooser_lists_the_tg_family_first() {
         let fx = crate::mixer::builtin_effects();
-        assert_eq!(fx.first().map(|p| p.name.as_str()), Some("tg-brick"));
+        assert_eq!(fx.first().map(|p| p.name.as_str()), Some("tg-basics"));
         let tg = fx.iter().take_while(|p| crate::mixer::is_tg(&p.name)).count();
         assert!(fx.iter().skip(tg).all(|p| !crate::mixer::is_tg(&p.name)), "one group");
         assert!(fx.iter().skip(tg).zip(fx.iter().skip(tg + 1)).all(|(a, b)| a.name <= b.name), "the rest by name");

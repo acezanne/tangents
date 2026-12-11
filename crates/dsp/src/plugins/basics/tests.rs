@@ -1,0 +1,282 @@
+use super::*;
+
+const SR: f32 = 48_000.0;
+
+fn made() -> Basics {
+    let mut b = Basics::new();
+    b.prepare(SR, 512, 2);
+    b
+}
+
+fn sine(hz: f32, amp: f32, n: usize) -> Vec<f32> {
+    (0..n).map(|i| amp * (std::f32::consts::TAU * hz * i as f32 / SR).sin()).collect()
+}
+
+fn noise(n: usize, seed: u32) -> Vec<f32> {
+    let mut s = seed;
+    (0..n)
+        .map(|_| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            (s as f32 / u32::MAX as f32) * 2.0 - 1.0
+        })
+        .collect()
+}
+
+/// Runs `x` (both channels) through in 512-frame blocks.
+fn run(b: &mut Basics, l: &[f32], r: &[f32]) -> [Vec<f32>; 2] {
+    let mut out = [Vec::new(), Vec::new()];
+    for (a, c) in l.chunks(512).zip(r.chunks(512)) {
+        let mut io = vec![a.to_vec(), c.to_vec()];
+        b.process(&mut io, a.len());
+        out[0].extend_from_slice(&io[0]);
+        out[1].extend_from_slice(&io[1]);
+    }
+    out
+}
+
+fn rms(x: &[f32]) -> f32 {
+    (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
+}
+
+fn db(x: f32) -> f32 {
+    20.0 * x.max(1e-12).log10()
+}
+
+fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0f32, |m, v| m.max(v.abs()))
+}
+
+#[test]
+fn at_its_defaults_it_is_bit_transparent() {
+    let mut b = made();
+    let (l, r) = (noise(48_000, 1), noise(48_000, 2));
+    let out = run(&mut b, &l, &r);
+    assert!(out[0] == l && out[1] == r, "bit for bit");
+    // Moved and back to the defaults: transparent again once the fades are done.
+    b.set_param("b2_gain", 6.0);
+    b.set_param("comp_amount", 0.5);
+    b.set_param("mod_depth", 0.7);
+    b.set_param("lowpass", 0.4);
+    run(&mut b, &l[..4800], &r[..4800]);
+    for (id, v) in [("b2_gain", 0.0), ("comp_amount", 0.0), ("mod_depth", 0.0), ("lowpass", 0.0)] {
+        b.set_param(id, v);
+    }
+    // The modulation's depth glides out (about 0.3 s to nothing).
+    run(&mut b, &l, &r);
+    let out = run(&mut b, &l, &r);
+    assert!(out[0] == l && out[1] == r, "transparent again");
+}
+
+#[test]
+fn four_bands_by_default_a_shelf_two_bells_a_shelf() {
+    let get = |id: &str| BASICS_INFO.param(id).unwrap().default;
+    let bands: Vec<Band> = (0..BANDS).map(|n| Band::of(&get, n)).collect();
+    assert_eq!(bands.iter().filter(|b| b.on).count(), 4);
+    assert_eq!(bands.iter().map(|b| b.kind).take(4).collect::<Vec<_>>(), [LOW_SHELF, BELL, BELL, HIGH_SHELF]);
+    assert!(bands.iter().all(|b| b.gain == 0.0));
+    assert!((bands[0].hz - 100.0).abs() < 2.0 && (bands[3].hz - 8000.0).abs() < 100.0, "{} {}", bands[0].hz, bands[3].hz);
+}
+
+#[test]
+fn a_bell_boosts_its_centre_by_its_gain_and_the_curve_says_so() {
+    let mut b = made();
+    b.set_param("b2_freq", band_travel(1000.0));
+    b.set_param("b2_gain", 6.0);
+    b.set_param("b2_q", 2.0);
+    let x = sine(1000.0, 0.25, 48_000);
+    let out = run(&mut b, &x, &x);
+    let gain = db(rms(&out[0][4800..]) / rms(&x[4800..]));
+    assert!((gain - 6.0).abs() < 0.1, "{gain}");
+    let far = run(&mut b, &sine(100.0, 0.25, 48_000), &sine(100.0, 0.25, 48_000));
+    assert!(db(rms(&far[0][9600..]) / rms(&sine(100.0, 0.25, 48_000)[9600..])).abs() < 0.2, "a decade off: flat");
+    let get = |id: &str| b.param(id).unwrap();
+    let curve = response_db(get, &[1000.0, 100.0], SR);
+    assert!((curve[0] - 6.0).abs() < 0.05 && curve[1].abs() < 0.2, "{curve:?}");
+}
+
+#[test]
+fn the_filters_fall_at_twelve_db_an_octave() {
+    let mut b = made();
+    assert!((lowpass_hz(0.5) - 2000.0).abs() < 1.0);
+    b.set_param("lowpass", 0.8); // 502 Hz
+    let hz = lowpass_hz(0.8);
+    let get = |id: &str| b.param(id).unwrap();
+    let c = response_db(get, &[hz * 2.0, hz * 4.0, hz / 8.0], SR);
+    assert!((c[0] - c[1] - 12.0).abs() < 1.0, "{c:?}");
+    assert!(c[2].abs() < 0.1, "flat below");
+    let x = sine(8_000.0, 0.5, 48_000);
+    let out = run(&mut b, &x, &x);
+    assert!(db(rms(&out[0][4800..]) / rms(&x[4800..])) < -30.0);
+    let mut b = made();
+    b.set_param("highpass", 0.5); // 200 Hz
+    let hz = highpass_hz(0.5);
+    assert!((hz - 200.0).abs() < 0.5);
+    let get = |id: &str| b.param(id).unwrap();
+    let c = response_db(get, &[hz / 4.0, hz / 8.0, hz * 8.0], SR);
+    assert!((c[0] - c[1] - 12.0).abs() < 1.0 && c[2].abs() < 0.1, "{c:?}");
+}
+
+#[test]
+fn the_compressor_follows_its_curve() {
+    // Hard character: 8:1, knee 3 dB; amount 0.5: threshold -18 dBFS.
+    let mut b = made();
+    b.set_param("comp_character", 1.0);
+    b.set_param("comp_amount", 0.5);
+    b.set_param("auto_makeup", 0.0);
+    let x = sine(200.0, db_amp(-6.0), 96_000);
+    let out = run(&mut b, &x, &x);
+    let want = reduction(-6.0, -18.0, 8.0, 3.0);
+    assert!((want - 10.5).abs() < 0.01, "{want}");
+    let got = db(peak(&out[0][48_000..]) / peak(&x[48_000..]));
+    assert!((got + want).abs() < 1.0, "{got} vs -{want}");
+    assert!((b.reading().gr_db - want).abs() < 1.0, "{:?}", b.reading());
+    // Below the threshold: nothing.
+    let quiet = sine(200.0, db_amp(-30.0), 48_000);
+    let mut b2 = made();
+    b2.set_param("comp_amount", 0.5);
+    let out = run(&mut b2, &quiet, &quiet);
+    assert!(db(peak(&out[0][24_000..]) / peak(&quiet[24_000..])).abs() < 0.05);
+}
+
+fn db_amp(d: f32) -> f32 {
+    10f32.powf(d / 20.0)
+}
+
+#[test]
+fn auto_makeup_never_lifts_a_peak_and_brings_full_scale_to_minus_six() {
+    for x in [0.0, 0.3, 0.7, 1.0] {
+        for y in [0.2, 0.5, 0.8, 1.0] {
+            let mut b = made();
+            b.set_param("comp_character", x);
+            b.set_param("comp_amount", y);
+            // A drum-like input: bursts at many levels, and full scale held.
+            let mut l = Vec::new();
+            for (k, lvl) in [-40.0, -24.0, -12.0, -3.0, 0.0].iter().enumerate() {
+                let s = sine(150.0 + 50.0 * k as f32, db_amp(*lvl), 24_000);
+                l.extend(s.iter().enumerate().map(|(i, v)| v * (-(i as f32) / 6000.0).exp()));
+            }
+            let held = sine(220.0, 1.0, 96_000);
+            l.extend_from_slice(&held);
+            let out = run(&mut b, &l, &l);
+            // No output sample above the input's peak so far.
+            let mut most = 0.0f32;
+            for (k, (o, i)) in out[0].iter().zip(&l).enumerate() {
+                most = most.max(i.abs());
+                assert!(o.abs() <= most * 1.0001 + 1e-7, "x {x} y {y}: {o} over {most} at {k}");
+            }
+            let settled = db(peak(&out[0][l.len() - 24_000..]));
+            let gr0 = {
+                let (r, _, _, k) = character(x);
+                reduction(0.0, threshold(y), r, k)
+            };
+            let want = if gr0 >= 6.0 { -6.0 } else { -gr0 };
+            // At or a little under -6 (a sine's ripple of reduction leaves less room).
+            assert!(settled <= want + 0.6 && settled >= want - 3.0, "x {x} y {y}: full scale at {settled} dBFS, want {want}");
+            assert!(settled <= 0.0);
+        }
+    }
+}
+
+#[test]
+fn set_makeup_overrides_auto() {
+    let mut b = made();
+    b.set_param("comp_amount", 0.5);
+    b.set_param("auto_makeup", 0.0);
+    b.set_param("makeup", 6.0);
+    let quiet = sine(200.0, db_amp(-30.0), 48_000);
+    let out = run(&mut b, &quiet, &quiet);
+    assert!((db(peak(&out[0][24_000..]) / peak(&quiet[24_000..])) - 6.0).abs() < 0.1);
+    assert_eq!(b.reading().makeup_db, 6.0);
+    b.set_param("auto_makeup", 1.0);
+    run(&mut b, &quiet, &quiet);
+    assert!(b.reading().makeup_db <= auto_makeup(0.5, 0.5) + 1e-6);
+}
+
+#[test]
+fn each_modulation_changes_the_sound_and_the_bottom_is_dry() {
+    let x = noise(48_000, 7);
+    for (kind, name) in MODS.iter().enumerate() {
+        let mut b = made();
+        b.set_param("mod_type", kind as f32);
+        b.set_param("mod_depth", 1.0);
+        b.set_param("mod_rate", 0.6);
+        let out = run(&mut b, &x, &x);
+        let diff: Vec<f32> = out[0].iter().zip(&x).map(|(a, b)| a - b).collect();
+        assert!(db(rms(&diff[4800..]) / rms(&x[4800..])) > -20.0, "{} audible", name);
+        assert!(out[0] != out[1], "{}: stereo (the sweeps in quadrature)", name);
+        assert!(peak(&out[0]) < 4.0, "{} bounded", name);
+        b.set_param("mod_depth", 0.0);
+        run(&mut b, &x, &x);
+        let out = run(&mut b, &x, &x);
+        assert!(out[0] == x, "{}: dry at the bottom", name);
+    }
+}
+
+#[test]
+fn a_change_of_type_does_not_click() {
+    let x = sine(220.0, 0.5, 96_000);
+    let biggest_step = |types: &[(usize, f32)]| {
+        let mut b = made();
+        b.set_param("mod_depth", 1.0);
+        b.set_param("mod_rate", 0.2);
+        let mut out = Vec::new();
+        for (k, chunk) in x.chunks(512).enumerate() {
+            if let Some((t, _)) = types.iter().find(|(_, at)| (*at * 96_000.0 / 512.0) as usize == k) {
+                b.set_param("mod_type", *t as f32);
+            }
+            let mut io = vec![chunk.to_vec(), chunk.to_vec()];
+            b.process(&mut io, chunk.len());
+            out.extend_from_slice(&io[0]);
+        }
+        out[9600..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max)
+    };
+    let steady = biggest_step(&[]);
+    let switched = biggest_step(&[(0, 0.3), (1, 0.6), (2, 0.8)]);
+    assert!(switched < steady * 2.0 + 0.02, "steady {steady}, switching {switched}");
+}
+
+#[test]
+fn sixteen_idle_instances_cost_next_to_nothing() {
+    let mut all: Vec<Basics> = (0..16).map(|_| made()).collect();
+    let mut io = vec![noise(512, 3), noise(512, 4)];
+    let blocks = 2000;
+    let t = std::time::Instant::now();
+    for _ in 0..blocks {
+        for b in &mut all {
+            b.process(&mut io, 512);
+        }
+    }
+    let per_block = t.elapsed().as_secs_f64() / f64::from(blocks);
+    let budget = 512.0 / 48_000.0;
+    eprintln!("16 idle tg-basics: {:.2} µs a 512-frame block, {:.4} % of its time", per_block * 1e6, 100.0 * per_block / budget);
+    assert!(per_block < budget * 0.01, "{per_block}");
+}
+
+#[test]
+fn auto_makeup_gives_back_what_a_quieter_signal_lost_up_to_its_own_peak() {
+    // Hard and deep, on a signal peaking at -12 dBFS: compressed, then made up to its peak.
+    let mut b = made();
+    b.set_param("comp_character", 1.0);
+    b.set_param("comp_amount", 1.0);
+    let x = sine(200.0, db_amp(-12.0), 192_000);
+    let out = run(&mut b, &x, &x);
+    let tail = &out[0][144_000..];
+    let level = db(peak(tail));
+    assert!((level + 12.0).abs() < 0.3, "back to its peak: {level}");
+    assert!(b.reading().gr_db > 15.0 && b.reading().makeup_db > 15.0, "{:?}", b.reading());
+    // A drum-like signal: its hits pass the attack, so they fill the room and little makeup
+    // is given; never above its peak.
+    let mut b = made();
+    b.set_param("comp_character", 0.6);
+    b.set_param("comp_amount", 0.6);
+    let mut l = Vec::new();
+    for _ in 0..16 {
+        let hit = sine(60.0, db_amp(-6.0), 12_000);
+        l.extend(hit.iter().enumerate().map(|(i, v)| v * (-(i as f32) / 2000.0).exp()));
+    }
+    let out = run(&mut b, &l, &l);
+    assert!(peak(&out[0]) <= peak(&l) * 1.0001);
+    eprintln!("drums: rms {:.1} -> {:.1} dB, makeup {:.1} dB", db(rms(&l[96_000..])), db(rms(&out[0][96_000..])), b.reading().makeup_db);
+}

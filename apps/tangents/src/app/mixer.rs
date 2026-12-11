@@ -88,6 +88,16 @@ pub enum MixMsg {
     Chop(Channel, usize, crate::ui::chop::Which, XyInput),
     /// tg-duck's sync switch set: one undo step.
     DuckSet(Channel, usize, &'static str, f32),
+    /// One of tg-basics' pads in insert `slot` of a channel: "compress" (across character, up
+    /// amount) or "modulate" (across rate, up depth).
+    Basics(Channel, usize, crate::ui::basics::Which, XyInput),
+    /// tg-basics' graph.
+    BasicsEq(Channel, usize, crate::ui::basics::EqInput),
+    /// One of tg-basics' switches (auto makeup, the modulation's type) or its makeup: one undo
+    /// step.
+    BasicsSet(Channel, usize, &'static str, f32),
+    /// tg-basics' makeup taken over from auto at this value (dB): one undo step.
+    BasicsOverride(Channel, usize, f32),
     /// tg-duck's source chosen ("ducked by"): a track and its note (none: every note), or
     /// nothing. One undo step.
     DuckSource(Channel, usize, Option<(TrackId, Option<u8>)>),
@@ -126,6 +136,8 @@ pub struct Meters {
     pub ducks: HashMap<TrackId, crate::ui::duck::Trace>,
     /// The tg-chop states, by track (the first tg-chop of each): its slot and reading.
     pub chops: HashMap<TrackId, (usize, soundcraft_dsp::ChopReading)>,
+    /// The tg-basics compressors, by track (the first tg-basics of each): its slot and reading.
+    pub basics: HashMap<TrackId, (usize, soundcraft_dsp::BasicsReading)>,
     snap: MeterSnapshot,
     last: Option<Instant>,
     /// Fixed readings (screenshots): the player is not read.
@@ -164,6 +176,14 @@ impl Meters {
                 self.ducks.entry(*id).or_default().feed(slot, r);
             }
             if fresh {
+                match m.basics {
+                    Some(b) => {
+                        self.basics.insert(*id, b);
+                    }
+                    None => {
+                        self.basics.remove(id);
+                    }
+                }
                 match m.chop {
                     Some(c) => {
                         self.chops.insert(*id, c);
@@ -218,7 +238,8 @@ impl Meters {
                 || self.tunes.values().any(crate::ui::tune::Trace::live)
                 || self.dubs.values().any(crate::ui::dub::Display::live)
                 || self.ducks.values().any(crate::ui::duck::Trace::live)
-                || self.chops.values().any(|(_, r)| r.repeat.is_some() || r.sounding.iter().any(|s| *s)))
+                || self.chops.values().any(|(_, r)| r.repeat.is_some() || r.sounding.iter().any(|s| *s))
+                || self.basics.values().any(|(_, r)| r.gr_db > 0.05))
     }
 }
 
@@ -317,8 +338,8 @@ impl Tangents {
                 let r = self.studio.action("fx-bypass", |s, k| s.set_bypass(k, ch, slot, on));
                 self.report(r);
             }
-            MixMsg::Expand(slot) => match self.brick_open(self.tab(), slot) {
-                Some(open) => self.projects.set_brick_folded(open),
+            MixMsg::Expand(slot) => match self.default_open(self.tab(), slot) {
+                Some(open) => self.set_folded(self.tab(), slot, open),
                 None => self.view.fx_open = if self.view.fx_open == Some(slot) { None } else { Some(slot) },
             },
             MixMsg::FxFilter(s) => self.view.fx_filter = s,
@@ -349,6 +370,21 @@ impl Tangents {
             }
             MixMsg::Duck(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
             MixMsg::Chop(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
+            MixMsg::Basics(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
+            MixMsg::BasicsEq(ch, slot, input) => self.basics_eq(ch, slot, input),
+            MixMsg::BasicsOverride(ch, slot, db) => {
+                if self.studio.fx_param(ch, slot, "auto_makeup").unwrap_or(1.0) >= 0.5 {
+                    let r = self.studio.action("tg-basics", |s, k| {
+                        s.set_fx_param(k, ch, slot, "makeup", db)?;
+                        s.set_fx_param(k, ch, slot, "auto_makeup", 0.0)
+                    });
+                    self.report(r);
+                }
+            }
+            MixMsg::BasicsSet(ch, slot, id, v) => {
+                let r = self.studio.action("tg-basics", |s, k| s.set_fx_param(k, ch, slot, id, v));
+                self.report(r);
+            }
             MixMsg::DuckSet(ch, slot, id, v) => {
                 let r = self.studio.action("tg-duck", |s, k| s.set_fx_param(k, ch, slot, id, v));
                 self.report(r);
@@ -599,15 +635,35 @@ impl Tangents {
         self.pad_input_on(self.tab(), slot, ids, reset, input);
     }
 
-    /// [`Self::pad_input`] for an effect of channel `ch` (not only the inspected one's).
-    /// Whether `ch`'s insert `slot` shows open, when it is main's tg-brick: open unless the
-    /// user folded it (kept with the project). None for any other effect (open when chosen).
-    pub(super) fn brick_open(&self, ch: Channel, slot: usize) -> Option<bool> {
-        let brick = soundcraft_dsp::plugins::brick::BRICK_INFO.id;
-        (ch == Channel::Main && self.studio.insert(ch, slot).is_some_and(|i| i.plugin == brick)).then_some(!self.projects.meta.brick_folded)
+    /// Whether `ch`'s insert `slot` shows open, when it is one that shows open until folded
+    /// (main's tg-brick, any tg-basics): open unless the user folded it (kept with the project,
+    /// per track and slot). None for any other effect (open when chosen).
+    pub(super) fn default_open(&self, ch: Channel, slot: usize) -> Option<bool> {
+        let plugin = self.studio.insert(ch, slot)?.plugin;
+        let brick = ch == Channel::Main && plugin == soundcraft_dsp::plugins::brick::BRICK_INFO.id;
+        if !brick && plugin != soundcraft_dsp::plugins::basics::BASICS_INFO.id {
+            return None;
+        }
+        let key = fold_key(self.studio.channel_track(ch)?, slot);
+        Some(!(self.projects.meta.folded.contains(&key) || (brick && self.projects.meta.brick_folded)))
     }
 
-    fn pad_input_on(&mut self, ch: Channel, slot: usize, ids: [&'static str; 2], reset: (f32, f32), input: XyInput) {
+    /// Folds or opens `ch`'s insert `slot` (see [`Self::default_open`]).
+    fn set_folded(&mut self, ch: Channel, slot: usize, folded: bool) {
+        let Some(t) = self.studio.channel_track(ch) else { return };
+        let mut set = self.projects.meta.folded.clone();
+        if folded {
+            set.insert(fold_key(t, slot));
+        } else {
+            set.remove(&fold_key(t, slot));
+        }
+        self.projects.set_folded(set);
+        // The old switch (main's tg-brick) gives way to the set.
+        self.projects.set_brick_folded(false);
+    }
+
+    /// [`Self::pad_input`] for an effect of channel `ch` (not only the inspected one's).
+    pub(super) fn pad_input_on(&mut self, ch: Channel, slot: usize, ids: [&'static str; 2], reset: (f32, f32), input: XyInput) {
         // A gamepad drives it: the mouse moves the sticks' values (see `pad_map`).
         if self.device_pad(ch, slot, ids, reset, input) {
             return;
@@ -819,6 +875,11 @@ impl From<MixMsg> for Message {
     fn from(m: MixMsg) -> Message {
         Message::Mix(m)
     }
+}
+
+/// The key of a track's insert in the folded set (see `Tangents::default_open`).
+pub fn fold_key(t: TrackId, slot: usize) -> String {
+    format!("{}:{slot}", t.0)
 }
 
 #[cfg(test)]

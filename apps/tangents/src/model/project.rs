@@ -251,6 +251,10 @@ pub struct ProjectFile {
     /// undo step.
     #[serde(default, skip_serializing_if = "is_false")]
     pub brick_folded: bool,
+    /// The effects that show open until folded (main's tg-brick, tg-basics) the user folded:
+    /// "track:slot". A view setting, not an undo step.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub folded: std::collections::BTreeSet<String>,
     /// The global modulation matrix (see `model::matrix`): an undo step each, through the
     /// canvas marks.
     #[serde(default, skip_serializing_if = "crate::model::matrix::Matrix::is_empty")]
@@ -385,6 +389,7 @@ impl ProjectFile {
             extract_scale: true,
             zoom: None,
             brick_folded: false,
+            folded: std::collections::BTreeSet::new(),
             matrix: crate::model::matrix::Matrix::default(),
             perf: Perf::default(),
             spaces: std::collections::BTreeMap::new(),

@@ -5,6 +5,7 @@ pub mod adsr;
 pub mod audio_header;
 pub mod audio_lane;
 pub mod backdrop;
+pub mod basics;
 pub mod brick;
 pub mod canvas;
 pub mod chop;

@@ -159,7 +159,7 @@ fn tracks_come_over_whole_sound_the_same_and_undo_in_one_step() {
     assert_eq!(st.lineage, Some(format!("{from}:{}", d2.0)), "the same track across projects");
     assert_eq!(a.projects.meta.colors.get(&n2.0.to_string()).map(String::as_str), Some("#336699"));
     assert!(a.studio.row_mutes_of(n2)[3]);
-    assert_eq!(a.studio.effects(a.studio.drum_channel(n2)).len(), 1);
+    assert_eq!(a.studio.effects(a.studio.drum_channel(n2)).len(), 2, "its tg-basics and saturator");
     assert!(a.studio.aux_track(0).is_some(), "the aux it sends to is here");
     // The instrument: its shapes after mine, its rows on it.
     let inst = a.studio.instruments().iter().position(|i| i.track == nl).unwrap();
@@ -198,7 +198,7 @@ fn replace_mine_keeps_the_place_and_the_rows_on_it() {
             Source::Curve { id: c },
             vec![
                 Target { track: old.0, what: What::Volume },
-                Target { track: old.0, what: What::Param { slot: Slot::Insert { slot: 0, plugin: "saturator".into() }, param: "drive".into() } },
+                Target { track: old.0, what: What::Param { slot: Slot::Insert { slot: 1, plugin: "saturator".into() }, param: "drive".into() } },
                 Target { track: old.0, what: What::Param { slot: Slot::Insert { slot: 3, plugin: "comp".into() }, param: "ratio".into() } },
             ],
         )

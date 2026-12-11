@@ -283,6 +283,27 @@ impl Studio {
         self.merged(key, "mix.insert_param", &json!({"track": t.0, "slot": slot, "param": id, "value": value})).map(drop)
     }
 
+    /// Within gesture `key`: a tg-basics (every parameter stored at its default) as track `t`'s
+    /// next insert (a new track's first). Transparent at its defaults.
+    pub fn add_basics(&mut self, key: &str, t: TrackId) -> Res<usize> {
+        let info = &soundcraft_dsp::plugins::basics::BASICS_INFO;
+        let v = self.merged(key, "mix.insert", &json!({"track": t.0, "plugin": info.id}))?;
+        let slot = v["slot"].as_u64().and_then(|s| usize::try_from(s).ok()).ok_or_else(|| "mix.insert: no slot".to_string())?;
+        for p in info.params {
+            self.set_track_fx_param(key, t, slot, p.id, p.default)?;
+        }
+        Ok(slot)
+    }
+
+    /// [`Self::add_basics`] on a track just made, when the project wants it (see
+    /// [`Studio::basics_on_new`]).
+    pub fn basics_for_new(&mut self, key: &str, t: TrackId) -> Res<()> {
+        if self.basics_on_new {
+            self.add_basics(key, t)?;
+        }
+        Ok(())
+    }
+
     /// Stores every parameter of a tangents effect (the tg- family) at its default, so lanes on
     /// them play from the start (the engine automates the parameters an insert stores). Other
     /// effects are left as they come.
