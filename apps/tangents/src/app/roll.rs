@@ -176,7 +176,7 @@ impl Tangents {
             self.view.selection = vec![n];
         }
         let sel = notes::resolve(&self.view.selection, &self.notes);
-        let all = self.studio.hand_notes_of(self.studio.synth_clip);
+        let all = self.studio.shown_hand_notes_of(self.studio.synth_clip);
         let origs: Vec<(NoteKey, u8)> = all.into_iter().filter(|x| sel.contains(&x.0)).collect();
         let key = self.studio.gesture("velocity");
         self.drag = Some(Drag::Velocity { at, origs, key });

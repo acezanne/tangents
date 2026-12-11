@@ -415,6 +415,8 @@ pub struct Tangents {
     roll_rec: roll_record::RollRec,
     take_drag: roll_take::TakeDrag,
     part_drag: Option<parts::PartDrag>,
+    /// The pass of each long part the roll shows (see `parts`).
+    part_pages: std::collections::HashMap<TrackId, i64>,
     margin: margin::MarginState,
     tips: tips::Tips,
     /// MIDI out: the shared table, the sender, the ports.
@@ -956,6 +958,7 @@ impl Tangents {
             roll_rec: roll_record::RollRec::default(),
             take_drag: roll_take::TakeDrag::default(),
             part_drag: None,
+            part_pages: std::collections::HashMap::new(),
             margin: margin::MarginState::default(),
             tips: tips::Tips::default(),
             parts_told: Vec::new(),
@@ -1335,6 +1338,8 @@ impl Tangents {
         self.read_drum_tracks();
         self.read_audio_tracks();
         self.apply_free_run();
+        // Through the parts' views (which the free run's settings just placed).
+        self.notes = self.studio.notes();
         // A track may have gone (its stop goes with it) or come back with an undo.
         self.studio.apply_stops();
         self.projects.note_stopped(&self.studio);
@@ -1492,6 +1497,7 @@ impl Tangents {
         self.kits_tick(now);
         self.spaces_tick();
         self.sync();
+        self.follow_parts();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);
         self.meters.tick(&self.player, now);
         self.rec_tick();

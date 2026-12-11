@@ -168,6 +168,11 @@ pub struct Studio {
     /// Piano roll parts, as the settings say (see `app::parts`): their clips hold the whole part
     /// (at least the arrangement long), are not cut or copied with the bars, and play a window.
     pub(crate) parts: HashMap<TrackId, crate::model::settings::Part>,
+    /// How the piano roll shows the part clips (see `model::part_view`; the app keeps them as
+    /// the windows, the arrangement and the playhead go): the roll's reads and edits
+    /// ([`Studio::notes`], [`Studio::notes_of`], [`Studio::shown_hand_notes_of`], the edits on
+    /// the edited instrument, [`Studio::set_velocities`]) are in the arrangement's ticks.
+    pub(crate) views: HashMap<ClipId, crate::model::part_view::PartView>,
     /// Loops that keep their pitch at any tempo, as the settings say, and their stretched
     /// copies (see `stretching`).
     pub(crate) keep_pitch: Vec<TrackId>,
@@ -303,6 +308,7 @@ impl Studio {
             grains_told: Vec::new(),
             loop_extras: HashMap::new(),
             parts: HashMap::new(),
+            views: HashMap::new(),
             keep_pitch: Vec::new(),
             stretch: crate::stretching::Cache::default(),
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
@@ -546,6 +552,7 @@ impl Studio {
             grains_told: Vec::new(),
             loop_extras: HashMap::new(),
             parts: HashMap::new(),
+            views: HashMap::new(),
             keep_pitch: Vec::new(),
             stretch: crate::stretching::Cache::default(),
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
@@ -580,12 +587,39 @@ impl Studio {
 
     /// The active instrument's hand-drawn notes.
     pub fn notes(&self) -> Vec<NoteKey> {
-        self.layer(self.synth_clip, Layer::Hand)
+        self.notes_of(self.synth_clip)
     }
 
-    /// A clip's hand-drawn notes.
+    /// A clip's hand-drawn notes (a part's as the roll shows it: see `views`).
     pub fn notes_of(&self, clip: ClipId) -> Vec<NoteKey> {
-        self.layer(clip, Layer::Hand)
+        let notes = self.layer(clip, Layer::Hand);
+        match self.views.get(&clip) {
+            Some(v) => crate::model::part_view::show_all(v, &notes),
+            None => notes,
+        }
+    }
+
+    /// [`Studio::hand_notes_of`] as the roll shows them (a part's repeats, its pass).
+    pub fn shown_hand_notes_of(&self, clip: ClipId) -> Vec<(NoteKey, u8)> {
+        let all = self.hand_notes_of(clip);
+        let Some(v) = self.views.get(&clip) else { return all };
+        let mut out: Vec<(NoteKey, u8)> = all.into_iter().flat_map(|(k, vel)| v.show(k).into_iter().map(move |s| (s, vel))).collect();
+        out.sort_by_key(|n| (n.0.start, n.0.pitch));
+        out
+    }
+
+    /// The part's notes under shown notes `keys` of `clip` (each once); as they are for a clip
+    /// with no view. Refused past a long window's end.
+    fn backs(&self, clip: ClipId, keys: &[NoteKey]) -> Res<Vec<NoteKey>> {
+        let Some(v) = self.views.get(&clip) else { return Ok(keys.to_vec()) };
+        let mut out = Vec::new();
+        for k in keys {
+            let b = v.back(*k).ok_or("past the end of the part's loop")?;
+            if !out.contains(&b) {
+                out.push(b);
+            }
+        }
+        Ok(out)
     }
 
     /// The active instrument's notes rendered from canvas shapes.
@@ -896,17 +930,33 @@ impl Studio {
     }
 
     pub fn add_note(&mut self, key: &str, n: &NoteKey) -> Res<()> {
-        self.add_in(key, self.synth_clip, n, VELOCITY, 0)
+        let n = self.backs(self.synth_clip, &[*n])?;
+        self.add_in(key, self.synth_clip, &n[0], VELOCITY, 0)
     }
 
     pub fn delete_notes(&mut self, key: &str, keys: &[NoteKey]) -> Res<()> {
-        self.delete_in(key, self.synth_clip, keys, Layer::Hand)
+        let keys: Vec<NoteKey> = keys.iter().filter_map(|k| self.backs(self.synth_clip, &[*k]).ok()).flatten().collect();
+        let mut once = Vec::new();
+        for k in keys {
+            if !once.contains(&k) {
+                once.push(k);
+            }
+        }
+        self.delete_in(key, self.synth_clip, &once, Layer::Hand)
     }
 
-    /// Moves or resizes notes: `old[i]` becomes `new[i]`.
+    /// Moves or resizes notes: `old[i]` becomes `new[i]` (a part's repeats of one note move it
+    /// once).
     pub fn change_notes(&mut self, key: &str, old: &[NoteKey], new: &[NoteKey]) -> Res<()> {
-        let pairs: Vec<(NoteKey, NoteKey)> = old.iter().copied().zip(new.iter().copied()).collect();
-        self.edit_in(key, self.synth_clip, &pairs, Layer::Hand)
+        let clip = self.synth_clip;
+        let mut pairs: Vec<(NoteKey, NoteKey)> = Vec::new();
+        for (o, n) in old.iter().zip(new) {
+            let (o, n) = (self.backs(clip, &[*o])?[0], self.backs(clip, &[*n])?[0]);
+            if !pairs.iter().any(|p| p.0 == o) {
+                pairs.push((o, n));
+            }
+        }
+        self.edit_in(key, clip, &pairs, Layer::Hand)
     }
 
     /// Clip `clip`'s hand-layer notes with their velocities (an instrument's piano-roll notes, a
@@ -923,7 +973,14 @@ impl Studio {
 
     /// Gives `clip`'s hand-layer notes the velocities `notes` name (1–127), in gesture `key`.
     pub fn set_velocities(&mut self, key: &str, clip: ClipId, notes: &[(NoteKey, u8)]) -> Res<()> {
+        let mut parts: Vec<(NoteKey, u8)> = Vec::new();
         for (k, v) in notes {
+            let b = self.backs(clip, &[*k])?[0];
+            if !parts.iter().any(|p| p.0 == b) {
+                parts.push((b, *v));
+            }
+        }
+        for (k, v) in &parts {
             let i = self.index_of(clip, k, Layer::Hand).ok_or("a note being edited is gone")?;
             self.merged(key, "midi.note_edit", &json!({"clip": clip.0, "index": i, "velocity": (*v).clamp(1, 127)}))?;
         }
@@ -932,7 +989,15 @@ impl Studio {
 
     /// Adds hand-layer notes with their velocities to the edited instrument's clip.
     pub fn add_notes_with(&mut self, key: &str, notes: &[(NoteKey, u8)]) -> Res<()> {
-        self.add_notes(key, self.synth_clip, notes, 0)
+        let clip = self.synth_clip;
+        let mut parts: Vec<(NoteKey, u8)> = Vec::new();
+        for (k, v) in notes {
+            let b = self.backs(clip, &[*k])?[0];
+            if !parts.iter().any(|p| p.0 == b) {
+                parts.push((b, *v));
+            }
+        }
+        self.add_notes(key, clip, &parts, 0)
     }
 
     /// Takes every note of `clip` but the hand-drawn ones away (rendered, generated).

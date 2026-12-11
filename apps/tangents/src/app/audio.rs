@@ -452,6 +452,7 @@ impl Tangents {
         self.free_told = want;
         // Piano roll parts play their window (see `parts`).
         self.apply_parts();
+        self.apply_views();
         let parts = self.studio.part_windows();
         for t in self.parts_told.iter().filter(|t| !parts.iter().any(|p| p.0 == **t)) {
             self.free_run.set_part(*t, None);

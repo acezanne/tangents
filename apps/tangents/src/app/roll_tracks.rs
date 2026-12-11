@@ -366,7 +366,7 @@ impl Tangents {
         if end + d > total {
             return;
         }
-        let vel = self.studio.hand_notes_of(self.studio.synth_clip);
+        let vel = self.studio.shown_hand_notes_of(self.studio.synth_clip);
         let copies: Vec<(NoteKey, u8)> = sel
             .iter()
             .map(|n| {
@@ -569,6 +569,10 @@ impl Tangents {
         .on_press(msg(RollMsg::Fold));
         let muted = self.studio.muted(t);
         let mut r = row![chevron].spacing(8).align_y(Alignment::Center);
+        // What of a part the roll shows (see `parts`).
+        if let Some(b) = self.part_badge(t) {
+            r = r.push(b);
+        }
         r = r.push(space().width(Length::Fill));
         let keys = self.rolls_ui.keys.on;
         if keys && self.studio.synth == t {
@@ -806,7 +810,7 @@ impl Tangents {
         let v = self.roll_view_of(t);
         let editing = self.studio.synth == t;
         let notes: Vec<NoteKey> = if editing { self.notes.clone() } else { self.studio.notes_of(clip) };
-        let velocities: Vec<(NoteKey, u8)> = self.studio.hand_notes_of(clip).into_iter().filter(|n| n.1 != crate::studio::VELOCITY).collect();
+        let velocities: Vec<(NoteKey, u8)> = self.studio.shown_hand_notes_of(clip).into_iter().filter(|n| n.1 != crate::studio::VELOCITY).collect();
         let lit = self.lit_in(t, &notes);
         // Snapped, where a note sounds is drawn faintly beside it (the note stays where it is
         // written, which is what is edited).
@@ -855,8 +859,8 @@ impl Tangents {
         } else {
             self.studio.notes_of(clip).into_iter().map(|n| (n.start, n.length, n.pitch, crate::studio::VELOCITY)).collect()
         };
-        for (k, v) in self.studio.hand_notes_of(clip) {
-            if let Some(n) = notes.iter_mut().find(|n| (n.0, n.1, n.2) == (k.start, k.length, k.pitch)) {
+        for (k, v) in self.studio.shown_hand_notes_of(clip) {
+            for n in notes.iter_mut().filter(|n| (n.0, n.1, n.2) == (k.start, k.length, k.pitch)) {
                 n.3 = v;
             }
         }

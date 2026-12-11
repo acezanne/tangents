@@ -23,6 +23,7 @@ use super::audio_view::label;
 use super::{Message, Tangents};
 use crate::audio_tracks::window_in;
 use crate::model::audio::Mode;
+use crate::model::part_view::PartView;
 use crate::model::settings::{self, PartSnap};
 use crate::ui::controls;
 use crate::ui::menu::caption;
@@ -39,6 +40,8 @@ pub enum PartMsg {
     Snap(u64, PartSnap),
     /// The arrangement made the loop's length.
     Fit(u64),
+    /// The roll steps to the long loop's next (1) or previous (-1) pass.
+    Page(u64, i64),
 }
 
 /// A window being dragged: what was held, where, the window then, the gesture and its mark.
@@ -123,6 +126,13 @@ impl Tangents {
                 self.projects.set_tracks(all);
             }
             PartMsg::Fit(t) => self.fit_arrangement(TrackId(t)),
+            PartMsg::Page(t, by) => {
+                let t = TrackId(t);
+                let pages = self.part_view(t).map_or(1, |v| v.pages());
+                let now = self.part_pages.get(&t).copied().unwrap_or(0);
+                self.part_pages.insert(t, (now + by).clamp(0, pages - 1));
+                self.apply_views();
+            }
             PartMsg::Input(t, i) => self.part_input(TrackId(t), i),
         }
     }
@@ -154,7 +164,7 @@ impl Tangents {
     }
 
     /// Within gesture `key`, under canvas mark `mark`: track `t`'s window (from, length) ticks.
-    fn set_window(&mut self, key: &str, mark: u64, t: TrackId, (from, w): (i64, i64)) -> Result<(), String> {
+    pub(super) fn set_window(&mut self, key: &str, mark: u64, t: TrackId, (from, w): (i64, i64)) -> Result<(), String> {
         let Some(shown) = self.shown_part(t) else { return Ok(()) };
         if shown.window == (from, w) {
             return Ok(());
@@ -222,6 +232,104 @@ impl Tangents {
         self.studio.set_parts(parts);
     }
 
+    /// How the roll shows track `t`'s part (see `model::part_view`): none where the part is
+    /// the arrangement exactly (from its start, as long), so nothing needs placing.
+    fn part_view(&self, t: TrackId) -> Option<PartView> {
+        let p = self.studio.parts.get(&t)?;
+        let total = self.studio.total_ticks().max(1);
+        let w = p.window.max(1);
+        if p.from == 0 && p.anchor == 0 && w == total {
+            return None;
+        }
+        let page = self.part_pages.get(&t).copied().unwrap_or(0);
+        let v = PartView { from: p.from, w, anchor: p.anchor, total, page };
+        Some(PartView { page: v.page.clamp(0, v.pages() - 1), ..v })
+    }
+
+    /// The roll's views of the parts, as the windows, the arrangement and the pages are; the
+    /// edited notes read again through them (the selection keeps what still shows).
+    pub(super) fn apply_views(&mut self) {
+        let mut views = std::collections::HashMap::new();
+        for inst in self.studio.roll_tracks() {
+            if let Some(v) = self.part_view(inst.track) {
+                views.insert(inst.clip, v);
+            }
+        }
+        if views == self.studio.views {
+            return;
+        }
+        self.studio.views = views;
+        self.notes = self.studio.notes();
+        let shown = &self.notes;
+        self.view.selection.retain(|n| shown.contains(n));
+    }
+
+    /// While playing: the roll shows the pass of each long loop the playhead is in.
+    pub(super) fn follow_parts(&mut self) {
+        if !self.player.is_playing() {
+            return;
+        }
+        let mut moved = false;
+        for (t, p) in self.studio.parts.clone() {
+            let Some(v) = self.part_view(t).filter(|v| !v.tiled()) else { continue };
+            let shown = Shown { len: p.len, window: (p.from, p.window), audio: false };
+            let Some(at) = self.part_playhead(t, shown) else { continue };
+            let page = v.page_of(at);
+            if self.part_pages.get(&t).copied().unwrap_or(0) != page {
+                self.part_pages.insert(t, page);
+                moved = true;
+            }
+        }
+        if moved {
+            self.apply_views();
+        }
+    }
+
+    /// The roll's words for track `t`'s part ("part bars 3–4", "part bar 2, repeated"), and
+    /// whether there are passes to step through.
+    pub(super) fn part_label(&self, t: TrackId) -> Option<(String, bool)> {
+        let v = self.part_view(t)?;
+        let bar = self.studio.ticks_per_bar().max(1);
+        let (a, b) = v.span();
+        let words = if a % bar == 0 && b % bar == 0 {
+            let (x, y) = (a / bar + 1, b / bar);
+            if x == y { format!("part bar {x}") } else { format!("part bars {x}–{y}") }
+        } else {
+            let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+            format!("part beats {}–{}", (a as f64 / q + 1.0).floor(), (b as f64 / q).ceil())
+        };
+        let words = if v.tiled() && v.w < v.total {
+            format!("{words}, repeated")
+        } else if !v.tiled() {
+            format!("{words} · pass {} of {}", v.page + 1, v.pages())
+        } else {
+            words
+        };
+        Some((words, !v.tiled()))
+    }
+
+    /// The label and pass steps in track `t`'s roll header, if it shows a part.
+    pub(super) fn part_badge(&self, t: TrackId) -> Option<Element<'_, Message>> {
+        let (words, paged) = self.part_label(t)?;
+        let id = t.0;
+        let mut r =
+            row![text(words).size(theme::CAPTION).color(theme::TEXT_DIM).wrapping(text::Wrapping::None)].spacing(2).align_y(Alignment::Center);
+        if paged {
+            let v = self.part_view(t)?;
+            let playing = self.player.is_playing();
+            let step = |by: i64, ok: bool| (ok && !playing).then_some(Message::Part(PartMsg::Page(id, by)));
+            r = r.push(crate::ui::audio_header::tip(
+                crate::ui::menu::icon_button(crate::ui::icons::Icon::ChevronLeft, 12.0, step(-1, v.page > 0), false),
+                "the loop's previous pass (while playing the roll follows the playhead)",
+            ));
+            r = r.push(crate::ui::audio_header::tip(
+                crate::ui::menu::icon_button(crate::ui::icons::Icon::ChevronRight, 12.0, step(1, v.page + 1 < v.pages()), false),
+                "the loop's next pass",
+            ));
+        }
+        Some(r.into())
+    }
+
     /// Where track `t`'s part is playing now (ticks into it), while playing.
     fn part_playhead(&self, t: TrackId, shown: Shown) -> Option<i64> {
         if !self.player.is_playing() {
@@ -284,9 +392,9 @@ impl Tangents {
         let note = if shown.audio {
             "drag an end to set the loop, its middle to move it. alt-drag ignores the snap."
         } else if w > self.studio.total_ticks() {
-            "longer than the arrangement: it plays through the loop at its own length. the roll shows its first bars; fit the arrangement to edit all of it. drag an end to set the loop, its middle to move it; alt ignores the snap."
+            "longer than the arrangement: it plays through the loop at its own length. the roll shows the pass playing (stopped, step through the passes in its header). drag an end to set the loop, its middle to move it; alt ignores the snap."
         } else {
-            "drag an end to set the loop, its middle to move it; alt ignores the snap. the roll shows the part from its start."
+            "drag an end to set the loop, its middle to move it; alt ignores the snap. the roll shows the loop as heard, repeated: an edit on any repeat edits the one note."
         };
         Some(
             column![
@@ -307,7 +415,8 @@ impl Tangents {
     /// The look-only instance's part steps (see `look`): `part` (a piano roll part four bars
     /// long over a two-bar arrangement, the inspector on it), `part-audio` (a four-bar audio loop
     /// over two bars, the inspector on it), `part-window` (the inspected part's window dragged to
-    /// bars 2 and 3).
+    /// bars 2 and 3), `part-short` (the edited part's window on bar 3 alone), `part-next` (the
+    /// roll on the edited part's next pass).
     pub(super) fn look_part(&mut self, name: &str) -> bool {
         let r = match name {
             "part" => self.look_roll_part(),
@@ -321,6 +430,19 @@ impl Tangents {
                 let key = self.studio.gesture("part-window");
                 let mark = self.new_mark();
                 let r = self.set_window(&key, mark, t, (bar, 2 * bar));
+                self.studio.end_gesture();
+                r
+            }
+            "part-next" => {
+                self.part(PartMsg::Page(self.studio.synth.0, 1));
+                Ok(())
+            }
+            "part-short" => {
+                let bar = self.studio.ticks_per_bar();
+                let t = self.studio.synth;
+                let key = self.studio.gesture("part-window");
+                let mark = self.new_mark();
+                let r = self.set_window(&key, mark, t, (2 * bar, bar));
                 self.studio.end_gesture();
                 r
             }
@@ -569,5 +691,88 @@ pub(crate) mod tests {
         assert_eq!(window_words(4 * Q, 8 * Q, 16 * Q, 4 * Q), "plays bars 2–3 of 4");
         assert_eq!(window_words(4 * Q, 4 * Q, 16 * Q, 4 * Q), "plays bar 2 of 4");
         assert_eq!(window_words(4 * Q, 13 * Q / 2, 16 * Q, 4 * Q), "plays 6.50 beats from beat 5 of 16");
+    }
+
+    /// The part's notes as kept (not as the roll shows them).
+    fn kept(a: &Tangents, t: TrackId) -> Vec<(NoteKey, u8)> {
+        let clip = a.studio.roll_tracks().into_iter().find(|i| i.track == t).unwrap().clip;
+        let mut n = a.studio.hand_notes_of(clip);
+        n.sort_by_key(|x| (x.0.start, x.0.pitch));
+        n
+    }
+
+    #[test]
+    fn the_roll_steps_through_a_long_loop_and_edits_land_in_the_pass_shown() {
+        let mut a = app();
+        let t = give_part(&mut a, 4);
+        let bar = a.studio.ticks_per_bar();
+        a.edit_roll(t);
+        // Four bars over one: the first pass shows bar 1 of the part.
+        assert_eq!(a.notes, vec![NoteKey { pitch: 60, start: 0, length: Q }]);
+        assert_eq!(a.part_label(t), Some(("part bar 1 · pass 1 of 4".into(), true)));
+        for _ in 0..2 {
+            let _ = a.update(Message::Part(PartMsg::Page(t.0, 1)));
+        }
+        assert_eq!(a.notes, vec![NoteKey { pitch: 62, start: 0, length: Q }], "the third pass: bar 3");
+        let before = kept(&a, t);
+        // Drawn in the roll at its second beat: in bar 3 of the part.
+        let v = a.view.roll();
+        let at = iced::Point::new(v.vp.x_of(Q) + 2.0, v.y_of(70) + v.row_h / 2.0);
+        let _ = a.update(Message::Roll(crate::ui::piano_roll::RollInput::Press { at, shift: false }));
+        let _ = a.update(Message::Roll(crate::ui::piano_roll::RollInput::Release { at }));
+        let after = kept(&a, t);
+        let new: Vec<_> = after.iter().filter(|n| !before.contains(n)).collect();
+        assert_eq!(new.len(), 1);
+        assert_eq!((new[0].0.pitch, new[0].0.start), (70, 2 * bar + Q));
+        assert!(before.iter().all(|n| after.contains(n)), "nothing else changed");
+        // Moved on the roll: the part's note moves.
+        let shown = NoteKey { pitch: 62, start: 0, length: Q };
+        a.studio.action("move", |s, k| s.change_notes(k, &[shown], &[NoteKey { pitch: 64, ..shown }])).unwrap();
+        a.sync();
+        assert!(kept(&a, t).iter().any(|n| n.0 == NoteKey { pitch: 64, start: 2 * bar, length: Q }));
+        assert!(kept(&a, t).iter().any(|n| n.0.pitch == 60 && n.0.start == 0), "bar 1 untouched");
+        let _ = a.update(Message::Part(PartMsg::Page(t.0, -2)));
+        assert_eq!(a.notes, vec![NoteKey { pitch: 60, start: 0, length: Q }]);
+    }
+
+    #[test]
+    fn a_short_loop_shows_tiled_and_each_repeat_is_the_one_note() {
+        let mut a = app();
+        let t = give_part(&mut a, 4);
+        let bar = a.studio.ticks_per_bar();
+        a.studio.action("bars", |s, k| s.set_bars(k, 4)).unwrap();
+        a.sync();
+        a.edit_roll(t);
+        // The window on bar 3 alone: repeated over the four bars.
+        let key = a.studio.gesture("part-window");
+        let mark = a.new_mark();
+        a.set_window(&key, mark, t, (2 * bar, bar)).unwrap();
+        a.studio.end_gesture();
+        a.sync();
+        let n62 = |start| NoteKey { pitch: 62, start, length: Q };
+        assert_eq!(a.notes, vec![n62(0), n62(bar), n62(2 * bar), n62(3 * bar)]);
+        assert_eq!(a.part_label(t), Some(("part bar 3, repeated".into(), false)));
+        let before = kept(&a, t);
+        // The last repeat moved a quarter on and up: the one note moves, every repeat with it.
+        a.studio.action("move", |s, k| s.change_notes(k, &[n62(3 * bar)], &[NoteKey { pitch: 63, start: 3 * bar + Q, length: Q }])).unwrap();
+        a.sync();
+        let after = kept(&a, t);
+        assert!(after.iter().any(|n| n.0 == NoteKey { pitch: 63, start: 2 * bar + Q, length: Q }));
+        assert_eq!(after.len(), before.len());
+        let outside: Vec<_> = before.iter().filter(|n| n.0.start < 2 * bar || n.0.start >= 3 * bar).collect();
+        assert!(outside.iter().all(|n| after.contains(n)), "nothing outside the window changes");
+        assert_eq!(a.notes.len(), 4);
+        // A repeat's velocity: the one note's.
+        let shown = a.notes[1];
+        a.studio.action("vel", |s, k| s.set_velocities(k, s.synth_clip, &[(shown, 40)])).unwrap();
+        assert!(kept(&a, t).iter().any(|n| n.0.pitch == 63 && n.1 == 40));
+        assert_eq!(a.studio.shown_hand_notes_of(a.studio.synth_clip).iter().filter(|n| n.1 == 40).count(), 4);
+        // Moving the window: the roll shows bar 2 at once.
+        let key = a.studio.gesture("part-window");
+        let mark = a.new_mark();
+        a.set_window(&key, mark, t, (bar, bar)).unwrap();
+        a.studio.end_gesture();
+        assert_eq!(a.notes.iter().map(|n| n.pitch).collect::<Vec<_>>(), vec![61; 4]);
+        assert_eq!(kept(&a, t), after.iter().map(|n| if n.0.start == 2 * bar + Q { (n.0, 40) } else { *n }).collect::<Vec<_>>());
     }
 }

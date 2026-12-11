@@ -393,6 +393,22 @@ impl Tangents {
         } else {
             had
         };
+        // Over a part the roll shows through its window, the take lands where it was heard: a
+        // short window's repeats on the one bar under them, a long one's in the pass shown
+        // (followed while playing: the pass playing when the take ends).
+        let view = if long { None } else { self.studio.views.get(&clip).copied() };
+        let notes: Vec<(NoteKey, u8)> = match view {
+            Some(v) => {
+                let mut out: Vec<(NoteKey, u8)> = Vec::new();
+                for (n, vel) in notes {
+                    if let Some(b) = v.back(n).filter(|b| !out.iter().any(|o| o.0 == *b)) {
+                        out.push((b, vel));
+                    }
+                }
+                out
+            }
+            None => notes,
+        };
         let key = self.studio.gesture("record");
         let r = (|| -> Result<(), String> {
             let (s, k) = (&mut self.studio, key.as_str());
@@ -402,7 +418,12 @@ impl Tangents {
                 s.set_bars(k, grow)?;
             }
             if replace {
-                let gone: Vec<NoteKey> = s.hand_notes_of(clip).into_iter().map(|n| n.0).filter(|n| n.start >= from && n.start < to).collect();
+                // What shows in the recorded span (a part's through its view).
+                let shows = |n: &NoteKey| match view {
+                    Some(v) => v.shown(n.start).iter().any(|d| *d >= from && *d < to),
+                    None => n.start >= from && n.start < to,
+                };
+                let gone: Vec<NoteKey> = s.hand_notes_of(clip).into_iter().map(|n| n.0).filter(|n| shows(n)).collect();
                 s.delete_hand_notes(k, clip, &gone)?;
             }
             // Nothing reaches past the end, or the part's (a note held there ends with it).

@@ -109,6 +109,32 @@ fn playing_through_past_the_end_keeps_the_part_whole_to_play_through() {
     assert_eq!(r.a.free_run.part(r.t), None);
 }
 
+/// Over a part the roll shows through its window, a loop take lands where it was heard.
+#[test]
+fn a_take_over_a_short_part_window_lands_in_the_window_as_heard() {
+    let mut r = rig(|m| m.through = true);
+    let (bar, q) = (r.bar, r.bar_ticks / 4);
+    let end = r.a.studio.loop_range().1;
+    let events = vec![r.ev(end + bar, true, 60), r.ev(end + bar + bar / 4, false, 60)];
+    r.take(end, events, end + bar + bar / 2);
+    // The part's bar 3 alone, repeating over the two bars.
+    let (t, bt) = (r.t, r.bar_ticks);
+    let key = r.a.studio.gesture("part-window");
+    let mark = r.a.new_mark();
+    r.a.set_window(&key, mark, t, (2 * bt, bt)).unwrap();
+    r.a.studio.end_gesture();
+    r.a.sync();
+    r.a.set_midi_rec(t, |m| m.through = false);
+    r.a.rec.fake_clock = Some((0, 0));
+    let before = r.notes();
+    // A note on the arrangement's bar 2: the repeat of the part's bar 3.
+    let events = vec![r.ev(bar, true, 67), r.ev(bar + bar / 4, false, 67)];
+    r.take(bar + 5, events, bar + bar / 2);
+    let new: Vec<_> = r.notes().into_iter().filter(|n| !before.contains(n)).collect();
+    assert_eq!(new, [(2 * bt, 67, q)]);
+    assert!(before.iter().all(|n| r.notes().contains(n)), "the rest of the part as it was");
+}
+
 #[test]
 fn replace_snap_the_pedal_and_the_tracks_input_shape_what_is_kept() {
     let mut r = rig(|m| {

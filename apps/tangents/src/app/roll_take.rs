@@ -92,7 +92,8 @@ impl Tangents {
     pub(super) fn kept_take(&self, t: TrackId) -> Option<(Arc<KeptTake>, bool)> {
         let k = self.settings_of(t).take?;
         let clip = self.studio.roll_tracks().into_iter().find(|i| i.track == t)?.clip;
-        let have: HashSet<(u8, i64, i64)> = self.studio.notes_of(clip).iter().map(|n| (n.pitch, n.start, n.length)).collect();
+        let have: HashSet<(u8, i64, i64)> =
+            self.studio.hand_notes_of(clip).into_iter().map(|n| n.0).collect::<Vec<_>>().iter().map(|n| (n.pitch, n.start, n.length)).collect();
         let attached = k.placed.iter().all(|p| have.contains(p));
         Some((k, attached))
     }
@@ -102,7 +103,7 @@ impl Tangents {
     /// arrangement takes its length, and the take is kept with what it placed.
     pub(super) fn place_take(&mut self, key: &str, t: TrackId, mut k: KeptTake, window: Option<i64>) -> Result<(), String> {
         let clip = self.studio.roll_tracks().into_iter().find(|i| i.track == t).ok_or("the piano roll instrument is gone")?.clip;
-        let have: HashSet<NoteKey> = self.studio.notes_of(clip).into_iter().collect();
+        let have: HashSet<NoteKey> = self.studio.hand_notes_of(clip).into_iter().map(|n| n.0).collect::<Vec<_>>().into_iter().collect();
         let gone: Vec<NoteKey> =
             k.placed.iter().map(|&(pitch, start, length)| NoteKey { pitch, start, length }).filter(|n| have.contains(n)).collect();
         self.studio.delete_hand_notes(key, clip, &gone)?;
@@ -110,7 +111,7 @@ impl Tangents {
         if self.studio.bars() != bars {
             self.studio.set_bars(key, bars)?;
         }
-        let have: HashSet<NoteKey> = self.studio.notes_of(clip).into_iter().collect();
+        let have: HashSet<NoteKey> = self.studio.hand_notes_of(clip).into_iter().map(|n| n.0).collect::<Vec<_>>().into_iter().collect();
         let notes: Vec<(NoteKey, u8)> = match window {
             Some(w) => window_notes(&k, w),
             None => through_notes(&k),

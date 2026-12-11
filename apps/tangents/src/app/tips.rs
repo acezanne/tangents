@@ -158,12 +158,12 @@ impl Tangents {
         match owner {
             Owner::Roll => {
                 let clip = self.studio.synth_clip;
-                Some((self.view.roll(), self.studio.hand_notes_of(clip)))
+                Some((self.view.roll(), self.studio.shown_hand_notes_of(clip)))
             }
             Owner::Lane(t) => {
                 let clip = self.studio.roll_tracks().into_iter().find(|i| i.track.0 == t)?.clip;
                 let (scroll_y, row_h) = self.roll_view_of(TrackId(t));
-                Some((RollView { vp: self.view.vp, scroll_y, row_h, top: 0.0 }, self.studio.hand_notes_of(clip)))
+                Some((RollView { vp: self.view.vp, scroll_y, row_h, top: 0.0 }, self.studio.shown_hand_notes_of(clip)))
             }
             _ => None,
         }

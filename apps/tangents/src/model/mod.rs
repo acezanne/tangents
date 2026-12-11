@@ -16,6 +16,7 @@ pub mod matrix;
 pub mod mix;
 pub mod movement;
 pub mod notes;
+pub mod part_view;
 pub mod playing;
 pub mod preview;
 pub mod project;
