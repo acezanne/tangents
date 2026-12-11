@@ -1,0 +1,562 @@
+//! tg-chop: jungle sample chopping, made for a gamepad (two sticks, two triggers, two
+//! bumpers), played as well with the mouse.
+//!
+//! The channel's audio is recorded all the time into a ring [`BUFFER_SECONDS`] long. At rest
+//! (every control centred or open, no sample held) the audio passes untouched, bit for bit.
+//!
+//! **Pad 2 (right stick): the repeat.** X off centre repeats a slice of what just played: left
+//! of centre in straight steps that halve as it goes ([`STRAIGHT`]: 1/4, 1/8, 1/16, 1/32,
+//! 1/64), right of centre in triplets ([`TRIPLETS`]: 1/4t, 1/8t, 1/16t, 1/32t). The slice is
+//! the grid step the moment falls in (on the transport's quarter-note clock), so the repeats
+//! stay in time: its first pass is the audio as it is recorded, then it loops. Y moves the
+//! looped slice over the recording in quarter notes: up, back into the past (up to
+//! [`MAX_SHIFT`] quarters); down, forward, towards now, as far as the audio recorded since the
+//! capture reaches (a slice cannot play audio not yet heard: further down holds at the newest
+//! whole quarter there is). Centred again, the audio passes.
+//!
+//! **Pad 1 (left stick): the repeats' pitch and shape.** Y is pitch in semitones, an octave
+//! each way ([`semitones`]); X left of centre shortens each repeat's decay (gated stabs, down
+//! to a few ms), right of centre stretches the slice in time ([`stretch`], up to 4× slower)
+//! without changing its pitch. Pitch and stretch play the slice through two overlapping grains
+//! ([`GRAIN_MS`], Hann windows), the grainy jungle stretch; at no pitch and no stretch the
+//! slice plays sample for sample. With no repeat, pitch shifts the live audio through the same
+//! grains (heard [`GRAIN_MS`] late, an effect, not reported as latency); decay and stretch act
+//! on repeats only.
+//!
+//! **The filters**: a lowpass (`lowpass` 0 open … 1 at 150 Hz) and a highpass (`highpass` 0
+//! open … 1 at 4 kHz), each 24 dB/oct with a little resonance, swept smoothly (20 ms, no
+//! zipper). They come last, so they sweep the samples too.
+//!
+//! **The samples**: two slots, `left` and `right`, each a sample published under a number (see
+//! [`samples`]), held to play (`left`/`right` 1: from the start, again on each press; 0: a
+//! [`SAMPLE_FADE_MS`] fade), each with its trim. A mono sample plays on both sides; any rate is
+//! resampled (linear).
+//!
+//! Entering and leaving the repeat or pitch crossfade over [`FADE_MS`]. Latency 0. The process
+//! allocates nothing (the ring and grains are made in `prepare`); denormals are flushed.
+
+pub mod samples;
+
+use crate::biquad::{Biquad, FilterType};
+use crate::params::{Params, lin, param_plumbing, toggle};
+use crate::util::{flush, frames_in, ms_to_samples, sane_channels, sane_sr};
+use crate::{Category, ParamInfo, Plugin, PluginInfo, Transport, Unit};
+use samples::ChopSample;
+use std::sync::Arc;
+
+/// How much audio is kept (four bars at 60 bpm).
+pub const BUFFER_SECONDS: f32 = 16.0;
+/// The centre of a pad axis that does nothing (a stick's rest is never exactly 0).
+pub const DEAD: f32 = 0.12;
+/// The grains' length.
+pub const GRAIN_MS: f32 = 30.0;
+/// The crossfade in and out of the effect.
+pub const FADE_MS: f32 = 5.0;
+/// Each repeat's edges (no click where it loops).
+pub const EDGE_MS: f32 = 1.0;
+/// A released sample's fade.
+pub const SAMPLE_FADE_MS: f32 = 10.0;
+/// How far back (quarter notes) the slice moves.
+pub const MAX_SHIFT: i32 = 16;
+/// The repeat lengths in quarter notes, left of centre and right of it.
+pub const STRAIGHT: [(f64, &str); 5] = [(1.0, "1/4"), (0.5, "1/8"), (0.25, "1/16"), (0.125, "1/32"), (0.0625, "1/64")];
+pub const TRIPLETS: [(f64, &str); 4] = [(2.0 / 3.0, "1/4t"), (1.0 / 3.0, "1/8t"), (1.0 / 6.0, "1/16t"), (1.0 / 12.0, "1/32t")];
+/// The filters' ends.
+pub const LOWPASS_HZ: (f32, f32) = (20_000.0, 150.0);
+pub const HIGHPASS_HZ: (f32, f32) = (20.0, 4_000.0);
+/// The default slots' sample numbers (the host publishes its bundled samples under them).
+pub const LEFT_DEFAULT: u32 = 1;
+pub const RIGHT_DEFAULT: u32 = 2;
+
+static CHOP_PARAMS: [ParamInfo; 12] = [
+    lin("lowpass", "Lowpass", 0.0, 1.0, 0.0, Unit::None),
+    lin("highpass", "Highpass", 0.0, 1.0, 0.0, Unit::None),
+    lin("pitch", "Pitch", -12.0, 12.0, 0.0, Unit::Semitones),
+    lin("shape", "Decay / stretch", -1.0, 1.0, 0.0, Unit::None),
+    lin("repeat", "Repeat", -1.0, 1.0, 0.0, Unit::None),
+    lin("shift", "Slice move", -1.0, 1.0, 0.0, Unit::None),
+    toggle("left", "Left sample", false),
+    toggle("right", "Right sample", false),
+    lin("left_trim", "Left trim", -24.0, 6.0, 0.0, Unit::Db),
+    lin("right_trim", "Right trim", -24.0, 6.0, 0.0, Unit::Db),
+    lin("left_sample", "Left sample number", 0.0, 16_777_215.0, LEFT_DEFAULT as f32, Unit::None),
+    lin("right_sample", "Right sample number", 0.0, 16_777_215.0, RIGHT_DEFAULT as f32, Unit::None),
+];
+
+pub static CHOP_INFO: PluginInfo = PluginInfo {
+    id: "tg-chop",
+    name: "tg-chop",
+    short_name: "tg-chop",
+    category: Category::Other,
+    params: &CHOP_PARAMS,
+    is_instrument: false,
+    audiosuite: false,
+};
+
+/// How far past the dead centre an axis is, 0 … 1 (0 inside it).
+fn travel(x: f32) -> f32 {
+    ((x.abs() - DEAD) / (1.0 - DEAD)).clamp(0.0, 1.0)
+}
+
+/// The repeat for pad 2's X: its length in quarter notes, whether a triplet, and its name; none
+/// at the centre.
+pub fn repeat_step(x: f32) -> Option<(f64, bool, &'static str)> {
+    if x.abs() <= DEAD || !x.is_finite() {
+        return None;
+    }
+    let steps: &[(f64, &str)] = if x < 0.0 { &STRAIGHT } else { &TRIPLETS };
+    let i = ((travel(x) * steps.len() as f32).ceil() as usize).clamp(1, steps.len()) - 1;
+    steps.get(i).map(|(q, name)| (*q, x > 0.0, *name))
+}
+
+/// The slice's move for pad 2's Y in quarter notes: negative back (up), positive forward
+/// (down).
+pub fn shift_quarters(y: f32) -> i32 {
+    if y.abs() <= DEAD || !y.is_finite() {
+        return 0;
+    }
+    let k = ((travel(y) * MAX_SHIFT as f32).ceil() as i32).clamp(1, MAX_SHIFT);
+    if y > 0.0 { -k } else { k }
+}
+
+/// The pitch in whole semitones.
+pub fn semitones(p: f32) -> i32 {
+    if p.is_finite() { p.round().clamp(-12.0, 12.0) as i32 } else { 0 }
+}
+
+/// How much slower the slice plays for pad 1's X (1: as it was; up to 4 at the right).
+pub fn stretch(x: f32) -> f32 {
+    if x > DEAD { 1.0 + 3.0 * travel(x) } else { 1.0 }
+}
+
+/// Each repeat's decay time constant (ms) for pad 1's X; none at the centre or right of it.
+pub fn decay_ms(x: f32) -> Option<f32> {
+    (x < -DEAD).then(|| 400.0 * (8.0f32 / 400.0).powf(travel(x)))
+}
+
+/// The lowpass's corner for its travel (0 open).
+pub fn lowpass_hz(t: f32) -> f32 {
+    LOWPASS_HZ.0 * (LOWPASS_HZ.1 / LOWPASS_HZ.0).powf(t.clamp(0.0, 1.0))
+}
+
+/// The highpass's corner for its travel (0 open).
+pub fn highpass_hz(t: f32) -> f32 {
+    HIGHPASS_HZ.0 * (HIGHPASS_HZ.1 / HIGHPASS_HZ.0).powf(t.clamp(0.0, 1.0))
+}
+
+/// What the panel shows: the repeat playing (its name), where in it, the slice's move, and the
+/// samples sounding.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ChopReading {
+    pub repeat: Option<&'static str>,
+    /// How far through the repeat (0 … 1).
+    pub phase: f32,
+    /// The slice's move in quarter notes, as it plays (forward held to what there is).
+    pub shift: i32,
+    pub sounding: [bool; 2],
+}
+
+/// The repeat being played: its step, length (samples), where in it, and where its slice began
+/// (the recording's sample count).
+#[derive(Debug, Clone, Copy)]
+struct Rep {
+    q: f64,
+    period: u64,
+    t: u64,
+    anchor: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Grain {
+    age: u32,
+    base: f64,
+}
+
+#[derive(Default)]
+struct Voice {
+    sample: Option<Arc<ChopSample>>,
+    pos: f64,
+    on: bool,
+    gain: f32,
+    released: bool,
+}
+
+pub struct Chop {
+    p: Params,
+    sr: f32,
+    ch: usize,
+    tempo: f64,
+    /// The quarter-note clock at the next block's start.
+    quarters: f64,
+    ring: [Vec<f32>; 2],
+    /// Samples recorded so far (the next one's index is this modulo the ring's length).
+    written: u64,
+    fade: f32,
+    rep: Option<Rep>,
+    grains: [Grain; 2],
+    grain_len: u32,
+    lp: [[Biquad; 2]; 2],
+    hp: [[Biquad; 2]; 2],
+    lp_s: f32,
+    hp_s: f32,
+    smooth_k: f32,
+    tick: u32,
+    voices: [Voice; 2],
+    gates: [bool; 2],
+    reading: ChopReading,
+}
+
+impl Default for Chop {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Chop {
+    pub fn new() -> Chop {
+        Chop {
+            p: Params::new(&CHOP_PARAMS),
+            sr: 48_000.0,
+            ch: 2,
+            tempo: 120.0,
+            quarters: 0.0,
+            ring: [Vec::new(), Vec::new()],
+            written: 0,
+            fade: 0.0,
+            rep: None,
+            grains: [Grain::default(); 2],
+            grain_len: 1440,
+            lp: Default::default(),
+            hp: Default::default(),
+            lp_s: 0.0,
+            hp_s: 0.0,
+            smooth_k: 0.001,
+            tick: 0,
+            voices: [Voice::default(), Voice::default()],
+            gates: [false; 2],
+            reading: ChopReading::default(),
+        }
+    }
+
+    fn update(&mut self) {}
+
+    pub fn reading(&self) -> ChopReading {
+        self.reading
+    }
+
+    fn cap(&self) -> u64 {
+        self.ring[0].len().max(1) as u64
+    }
+
+    /// The recording at absolute sample `i` (fractional: linear), channel `c`; silence for
+    /// what was never recorded or has been overwritten.
+    #[inline]
+    fn read(&self, c: usize, i: f64) -> f32 {
+        let cap = self.cap();
+        if i < 0.0 {
+            return 0.0;
+        }
+        let a = i.floor();
+        let frac = (i - a) as f32;
+        let a = a as u64;
+        let get = |k: u64| -> f32 {
+            if k >= self.written || k + cap <= self.written {
+                return 0.0;
+            }
+            self.ring[c].get((k % cap) as usize).copied().unwrap_or(0.0)
+        };
+        let x0 = get(a);
+        if frac == 0.0 { x0 } else { x0 + (get(a + 1) - x0) * frac }
+    }
+
+    /// Samples per quarter note now.
+    fn spq(&self) -> f64 {
+        f64::from(self.sr) * 60.0 / self.tempo
+    }
+
+    fn set_filters(&mut self) {
+        let sr = self.sr;
+        let (lq, hq) = ([0.54, 1.6], [0.54, 1.3]);
+        let lf = lowpass_hz(self.lp_s).min(0.45 * sr);
+        let hf = highpass_hz(self.hp_s).min(0.45 * sr);
+        for c in 0..2 {
+            for s in 0..2 {
+                self.lp[c][s].set(FilterType::LowPass, lf, lq[s], 0.0, sr);
+                self.hp[c][s].set(FilterType::HighPass, hf, hq[s], 0.0, sr);
+            }
+        }
+    }
+
+    /// The slice's start for repeat `r` at its move `shift` (quarters): back as asked, forward
+    /// only as far as recorded since the capture, inside the ring.
+    fn slice_start(&self, r: &Rep, shift: i32) -> (u64, i32) {
+        let spq = self.spq();
+        // Whole passes recorded since the capture: as far forward as there is audio.
+        let done = r.t - r.t % r.period.max(1);
+        let ahead = (done as f64 / spq).floor() as i32;
+        let shift = shift.min(ahead.max(0));
+        let s = r.anchor as i64 + (f64::from(shift) * spq).round() as i64;
+        // Not so far back that the ring overwrites it while it plays.
+        let oldest = if self.written > self.cap() { (self.written - self.cap()) as i64 + r.period as i64 + i64::from(self.grain_len) * 2 } else { 0 };
+        (s.max(oldest.min(r.anchor as i64)).max(0) as u64, shift)
+    }
+
+    /// One sample of the effect for channels `x` (recorded already), into `x`.
+    fn chop(&mut self, x: &mut [f32; 2], n: usize) {
+        let step = repeat_step(self.p.v(4));
+        let semis = semitones(self.p.v(2));
+        let want = step.is_some() || semis != 0;
+        let fade_step = 1.0 / ms_to_samples(FADE_MS, self.sr).max(1.0);
+        self.fade = if want { (self.fade + fade_step).min(1.0) } else { (self.fade - fade_step).max(0.0) };
+        let now = self.written - 1;
+        // (Re)captured on a new step; kept while it fades out.
+        match (step, self.rep) {
+            (Some((q, ..)), r) if r.is_none_or(|r| r.q != q) => {
+                let spq = self.spq();
+                let qn = self.quarters + n as f64 / spq;
+                let period = (q * spq).round().max(1.0) as u64;
+                let into = ((qn.rem_euclid(q)) * spq).round() as u64 % period;
+                self.rep = Some(Rep { q, period, t: into, anchor: now.saturating_sub(into) });
+                self.grains = [Grain { age: 0, base: into as f64 }, Grain { age: self.grain_len / 2, base: into as f64 }];
+            }
+            (None, Some(_)) if self.fade <= 0.0 => self.rep = None,
+            _ => {}
+        }
+        if self.fade <= 0.0 {
+            self.reading.repeat = None;
+            return;
+        }
+        let ratio = 2f64.powf(f64::from(semis) / 12.0);
+        let wet = if let Some(r) = self.rep {
+            let x_shape = self.p.v(3);
+            let st = f64::from(stretch(x_shape));
+            let (s, shift) = self.slice_start(&r, shift_quarters(self.p.v(5)));
+            let t = r.t % r.period;
+            let edge = ms_to_samples(EDGE_MS, self.sr).max(1.0);
+            // Each loop point is eased (the first pass begins mid-slice, live: not there).
+            let rise = if r.t < r.period { 1.0 } else { (t as f32 / edge).min(1.0) };
+            let mut env = rise.min((r.period - t) as f32 / edge).min(1.0);
+            if let Some(ms) = decay_ms(x_shape) {
+                env *= (-(t as f32) / ms_to_samples(ms, self.sr).max(1.0)).exp();
+            }
+            let newest = now as f64;
+            let mut out = [0.0f32; 2];
+            if semis == 0 && (st - 1.0).abs() < 1e-9 {
+                let i = (s + t) as f64;
+                for (c, o) in out.iter_mut().enumerate() {
+                    *o = self.read(c, i.min(newest));
+                }
+            } else {
+                let src = t as f64 / st;
+                let p = r.period as f64;
+                for g in 0..2 {
+                    let gr = self.grains[g];
+                    let base = if gr.age == 0 { src } else { gr.base };
+                    let pos = (base + f64::from(gr.age) * ratio).rem_euclid(p);
+                    let w = hann(gr.age, self.grain_len);
+                    let i = (s as f64 + pos).min(newest);
+                    for (c, o) in out.iter_mut().enumerate() {
+                        *o += w * self.read(c, i);
+                    }
+                    self.grains[g] = Grain { age: (gr.age + 1) % self.grain_len, base };
+                }
+            }
+            self.rep = Some(Rep { t: r.t + 1, ..r });
+            self.reading.repeat = step.map(|s| s.2);
+            self.reading.phase = t as f32 / r.period as f32;
+            self.reading.shift = shift;
+            out.map(|o| o * env)
+        } else {
+            // Live pitch: grains reading behind now, far enough not to pass it.
+            let d = f64::from(self.grain_len) * (ratio.max(1.0) - 1.0) + 2.0;
+            let mut out = [0.0f32; 2];
+            for g in 0..2 {
+                let gr = self.grains[g];
+                let base = if gr.age == 0 { now as f64 - d } else { gr.base };
+                let i = (base + f64::from(gr.age) * ratio).min(now as f64);
+                let w = hann(gr.age, self.grain_len);
+                for (c, o) in out.iter_mut().enumerate() {
+                    *o += w * self.read(c, i);
+                }
+                self.grains[g] = Grain { age: (gr.age + 1) % self.grain_len, base };
+            }
+            self.reading.repeat = None;
+            out
+        };
+        for c in 0..2 {
+            x[c] = flush(x[c] + (wet[c] - x[c]) * self.fade);
+        }
+    }
+
+    /// The samples' gates: a press starts the slot's sample from its start, a release fades it.
+    fn gate(&mut self) {
+        for k in 0..2 {
+            let on = self.p.on(6 + k);
+            if on && !self.gates[k] {
+                let number = self.p.v(10 + k).round().max(0.0) as u32;
+                if let Some(found) = samples::lookup(number) {
+                    let v = &mut self.voices[k];
+                    v.sample = found;
+                    v.pos = 0.0;
+                    v.on = v.sample.is_some();
+                    v.gain = 1.0;
+                    v.released = false;
+                }
+            } else if !on && self.gates[k] {
+                self.voices[k].released = true;
+            }
+            self.gates[k] = on;
+        }
+    }
+
+    /// One sample of the slots, added to `x`.
+    fn play(&mut self, x: &mut [f32; 2]) {
+        let fade = 1.0 / ms_to_samples(SAMPLE_FADE_MS, self.sr).max(1.0);
+        for k in 0..2 {
+            let trim = 10f32.powf(self.p.v(8 + k) / 20.0);
+            let sr = self.sr;
+            let v = &mut self.voices[k];
+            if !v.on {
+                continue;
+            }
+            let Some(s) = v.sample.as_ref() else {
+                v.on = false;
+                continue;
+            };
+            let len = s.len();
+            let i = v.pos.floor() as usize;
+            if i + 1 >= len {
+                v.on = false;
+                continue;
+            }
+            let frac = (v.pos - v.pos.floor()) as f32;
+            for (c, o) in x.iter_mut().enumerate() {
+                let (a, b) = (s.at(c, i), s.at(c, i + 1));
+                *o += (a + (b - a) * frac) * v.gain * trim;
+            }
+            v.pos += f64::from(s.rate / sr);
+            if v.released {
+                v.gain -= fade;
+                if v.gain <= 0.0 {
+                    v.on = false;
+                }
+            }
+        }
+    }
+}
+
+/// A Hann window's value at `age` of `len`.
+#[inline]
+fn hann(age: u32, len: u32) -> f32 {
+    let u = age as f32 / len.max(1) as f32;
+    0.5 - 0.5 * (std::f32::consts::TAU * u).cos()
+}
+
+impl Plugin for Chop {
+    param_plumbing!(CHOP_INFO);
+
+    fn prepare(&mut self, sample_rate: f32, _max_block: usize, channels: usize) {
+        self.sr = sane_sr(sample_rate);
+        self.ch = sane_channels(channels);
+        let cap = (BUFFER_SECONDS * self.sr).ceil() as usize;
+        self.ring = [vec![0.0; cap], vec![0.0; cap]];
+        self.grain_len = ms_to_samples(GRAIN_MS, self.sr).max(16.0) as u32;
+        self.smooth_k = 1.0 - (-1.0 / ms_to_samples(20.0, self.sr).max(1.0)).exp();
+        self.reset();
+    }
+
+    fn reset(&mut self) {
+        self.ring.iter_mut().for_each(|r| r.fill(0.0));
+        self.written = 0;
+        self.fade = 0.0;
+        self.rep = None;
+        self.grains = [Grain::default(); 2];
+        self.lp_s = self.p.v(0);
+        self.hp_s = self.p.v(1);
+        self.set_filters();
+        self.lp.iter_mut().flatten().for_each(Biquad::reset);
+        self.hp.iter_mut().flatten().for_each(Biquad::reset);
+        for v in &mut self.voices {
+            v.on = false;
+        }
+        self.gates = [false; 2];
+        self.reading = ChopReading::default();
+    }
+
+    fn set_transport(&mut self, t: &Transport) {
+        if t.tempo.is_finite() && t.tempo > 1.0 {
+            self.tempo = t.tempo;
+        }
+        if t.playing && t.quarters.is_finite() {
+            self.quarters = t.quarters;
+        }
+    }
+
+    fn all_notes_off(&mut self) {
+        for v in &mut self.voices {
+            v.released = true;
+        }
+    }
+
+    fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
+        let ch = self.ch.min(io.len()).min(2);
+        if ch == 0 || self.ring[0].is_empty() {
+            return;
+        }
+        let frames = frames_in(io, frames, ch);
+        self.gate();
+        let cap = self.cap();
+        let (lp_t, hp_t) = (self.p.v(0), self.p.v(1));
+        for n in 0..frames {
+            let mut x = [0.0f32; 2];
+            for (c, v) in x.iter_mut().enumerate() {
+                let s = io[c.min(ch - 1)].get(n).copied().unwrap_or(0.0);
+                *v = if s.is_finite() { s } else { 0.0 };
+            }
+            let dry = x;
+            let at = (self.written % cap) as usize;
+            for c in 0..2 {
+                self.ring[c][at] = x[c];
+            }
+            self.written += 1;
+            self.chop(&mut x, n);
+            self.play(&mut x);
+            // The filters, swept smoothly; run open all the time, heard only when closed.
+            self.lp_s += (lp_t - self.lp_s) * self.smooth_k;
+            self.hp_s += (hp_t - self.hp_s) * self.smooth_k;
+            if lp_t == 0.0 && self.lp_s < 1e-4 {
+                self.lp_s = 0.0;
+            }
+            if hp_t == 0.0 && self.hp_s < 1e-4 {
+                self.hp_s = 0.0;
+            }
+            self.tick = self.tick.wrapping_add(1);
+            if self.tick.is_multiple_of(32) && (self.lp_s > 0.0 || self.hp_s > 0.0 || lp_t > 0.0 || hp_t > 0.0) {
+                self.set_filters();
+            }
+            for (c, v) in x.iter_mut().enumerate().take(ch) {
+                let [h0, h1] = &mut self.hp[c];
+                let h = h1.process_sample(h0.process_sample(*v));
+                let [l0, l1] = &mut self.lp[c];
+                let l = l1.process_sample(l0.process_sample(if self.hp_s > 0.0 { h } else { *v }));
+                if self.lp_s > 0.0 {
+                    *v = flush(l);
+                } else if self.hp_s > 0.0 {
+                    *v = flush(h);
+                }
+            }
+            if x != dry || self.fade > 0.0 {
+                for (c, b) in io.iter_mut().enumerate().take(ch) {
+                    if let Some(s) = b.get_mut(n) {
+                        *s = x[c];
+                    }
+                }
+            }
+        }
+        self.quarters += frames as f64 / self.spq();
+        self.reading.sounding = [self.voices[0].on, self.voices[1].on];
+    }
+}
+
+#[cfg(test)]
+mod tests;

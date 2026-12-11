@@ -2,6 +2,7 @@
 
 pub mod auto_pan;
 pub mod brick;
+pub mod chop;
 pub mod drum_sampler;
 pub mod drums;
 pub mod dub;
@@ -29,6 +30,7 @@ pub(crate) static REGISTRY: &[&PluginInfo] = &[
     &space::SPACE_INFO,
     &dub::DUB_INFO,
     &duck::DUCK_INFO,
+    &chop::CHOP_INFO,
     &eq::EQ1_INFO,
     &eq::EQ7_INFO,
     &dynamics::COMP_INFO,
@@ -71,6 +73,7 @@ pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
         "tg-space" => Box::new(space::Space::new()),
         "tg-dub" => Box::new(dub::Dub::new()),
         "tg-duck" => Box::new(duck::Duck::new()),
+        "tg-chop" => Box::new(chop::Chop::new()),
         "eq_1band" => Box::new(eq::Eq1::new()),
         "eq_7band" => Box::new(eq::Eq7::new()),
         "compressor" => Box::new(dynamics::Compressor::new()),
