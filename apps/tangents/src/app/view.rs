@@ -136,6 +136,16 @@ impl Tangents {
     }
 
     fn toolbar(&self, width: f32) -> Element<'_, Message> {
+        self.toolbar_at(width).view()
+    }
+
+    /// The toolbar's window group alone, placed as in the toolbar (the welcome screen's).
+    pub(super) fn window_corner(&self) -> Element<'_, Message> {
+        let corner = iced::widget::responsive(move |size| self.toolbar_at(size.width).window_corner()).width(Length::Fill).height(theme::TOOLBAR_H);
+        container(corner).padding(Padding { top: theme::TOOLBAR_TOP, ..Padding::ZERO }).into()
+    }
+
+    fn toolbar_at(&self, width: f32) -> Toolbar<'_> {
         let (root, mode) = self.studio.key();
         let mode: &str = scales::mode_names().into_iter().find(|m| *m == mode).unwrap_or("minor");
         Toolbar {
@@ -162,7 +172,6 @@ impl Tangents {
             matrix_open: self.matrix_open(),
             perf: self.perf_button(),
         }
-        .view()
     }
 
     /// The rail: the editor switch (piano roll, canvas), the tools of the editor shown (and snap
@@ -881,36 +890,34 @@ impl Tangents {
             midi = midi.push(text(n).size(theme::CAPTION).color(theme::TEXT_FAINT));
         }
         midi = midi.push(text("outputs the tracks may send to.").size(theme::CAPTION).color(theme::TEXT_FAINT));
-        menu::panel(
-            container(
-                column![
-                    caption("audio"),
-                    lines,
-                    space().height(4),
-                    caption("midi"),
-                    midi,
-                    space().height(4),
-                    caption("midi inputs"),
-                    self.midi_inputs_section(),
-                    space().height(4),
-                    caption("gamepads"),
-                    self.gamepads_section(),
-                    space().height(4),
-                    caption("instruments"),
-                    inst,
-                    switch,
-                    space().height(4),
-                    caption("keys"),
-                    keys,
-                    space().height(4),
-                    caption("about"),
-                    super::device_view::credit(),
-                    self.log_line()
-                ]
-                .spacing(6)
-                .padding(4),
-            )
-            .width(300),
-        )
+        let mut col = column![
+            caption("audio"),
+            lines,
+            space().height(4),
+            caption("midi"),
+            midi,
+            space().height(4),
+            caption("midi inputs"),
+            self.midi_inputs_section(),
+            space().height(4),
+            caption("gamepads"),
+            self.gamepads_section(),
+            space().height(4),
+        ]
+        .spacing(6)
+        .padding(4);
+        // The open project's instruments: not on the welcome screen (no project is open there;
+        // the one behind it is a stand-in).
+        if self.gallery.welcome.is_none() {
+            col = col.push(caption("instruments")).push(inst).push(switch).push(space().height(4));
+        }
+        let col = col
+            .push(caption("keys"))
+            .push(keys)
+            .push(space().height(4))
+            .push(caption("about"))
+            .push(super::device_view::credit())
+            .push(self.log_line());
+        menu::panel(container(col).width(300))
     }
 }

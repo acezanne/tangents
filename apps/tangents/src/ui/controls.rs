@@ -54,16 +54,22 @@ pub fn led<'a, M: 'a>(on: bool, color: Color, enabled: bool) -> Element<'a, M> {
         .into()
 }
 
+/// A bead's diameter, its ring's weight and brightness (alpha of white) when off.
+pub const BEAD: f32 = LED + 1.0;
+pub const BEAD_RING_W: f32 = 1.0;
+pub const BEAD_RING: f32 = 150.0;
+
 /// A bead on one of the mixer's wires (mute, solo): the LED, its hollow ring filled with the
-/// panel's dark so the wire does not run through it.
+/// panel's dark so the wire does not run through it. (The welcome wordmark's handles are drawn
+/// as these too: see `ui::wordmark`.)
 pub fn bead<'a, M: 'a>(on: bool, color: Color, dim: bool) -> Element<'a, M> {
     let a = if dim { 0.5 } else { 1.0 };
     container(space())
-        .width(LED + 1.0)
-        .height(LED + 1.0)
+        .width(BEAD)
+        .height(BEAD)
         .style(move |_| container::Style {
             background: Some(Background::Color(if on { fade(color, a) } else { theme::BG_TOP })),
-            border: edge(if on { fade(color, a) } else { white((150.0 * a) as u8) }, 1.0, (LED + 1.0) / 2.0),
+            border: edge(if on { fade(color, a) } else { white((BEAD_RING * a) as u8) }, BEAD_RING_W, BEAD / 2.0),
             shadow: if on { Shadow { color: fade(color, 0.7 * a), offset: Vector::ZERO, blur_radius: 6.0 } } else { Shadow::default() },
             ..container::Style::default()
         })

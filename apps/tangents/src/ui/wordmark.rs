@@ -14,6 +14,7 @@
 //! vertex moving alone. A handle follows the pointer exactly ([`bend_to`]). The offsets are the
 //! app's (see `GalleryState`), for this run only.
 
+use crate::ui::controls::{BEAD, BEAD_RING, BEAD_RING_W};
 use crate::ui::theme::{self, fade};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, mouse};
@@ -163,8 +164,10 @@ const STEPS: usize = 10;
 /// The empty room around the word (design units).
 const MARGIN: f32 = 24.0;
 /// A handle's radius at rest, and how near the pointer takes it (pixels).
-const HANDLE_R: f32 = 3.0;
+/// (A handle looks as the mixer's mute and solo beads do: see `controls::bead`.) The pointer
+/// takes it this far from its centre.
 const HANDLE_HIT: f32 = 10.0;
+const _: () = assert!(HANDLE_HIT >= BEAD / 2.0 + 3.0, "the ring and a few points round it");
 /// The gradient: how much of the colour cycle the line spans, and the cycle's length (s).
 const SPAN: f32 = 0.55;
 pub const CYCLE_S: f32 = 48.0;
@@ -218,6 +221,16 @@ pub fn extent() -> (Pt, Pt) {
         .iter()
         .flatten()
         .fold(((f32::MAX, f32::MAX), (f32::MIN, f32::MIN)), |(lo, hi), p| ((lo.0.min(p.0), lo.1.min(p.1)), (hi.0.max(p.0), hi.1.max(p.1))))
+}
+
+/// How far along the whole line (0 to 1, at rest) handle `i` sits.
+fn handle_along(i: usize) -> f32 {
+    let len = |s: &[Pt]| s.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum::<f32>();
+    let line = rest();
+    let total = line.iter().map(|s| len(s)).sum::<f32>().max(1.0);
+    let (s, k) = HANDLES[i];
+    let before: f32 = line[..s].iter().map(|s| len(s)).sum();
+    (before + len(&line[s][..=k * STEPS])) / total
 }
 
 /// Handle `i` at rest.
@@ -413,14 +426,21 @@ impl canvas::Program<Moved> for Wordmark<'_> {
         }
         let line = state.line.draw(renderer, size, |f| self.draw_line(f, size));
         let mut f = Frame::new(renderer, size);
+        // The handles: the mixer's beads. At rest a ring filled with the ground (the line does
+        // not show through); under the pointer or held, lit in the line's ink there, glowing.
+        let r = BEAD / 2.0;
         for i in 0..HANDLES.len() {
             let p = Self::screen(size, handle_at(self.bend, i));
-            let hot = state.hover == Some(i) || state.drag == Some(i);
-            if hot {
-                f.fill(&Path::circle(p, HANDLE_R + 1.5), fade(Color::WHITE, 0.22));
+            if state.hover == Some(i) || state.drag == Some(i) {
+                let c = ink(self.phase / CYCLE_S + SPAN * handle_along(i));
+                f.fill(&Path::circle(p, r + 5.0), fade(c, 0.12));
+                f.fill(&Path::circle(p, r + 2.5), fade(c, 0.3));
+                f.fill(&Path::circle(p, r), c);
+            } else {
+                f.fill(&Path::circle(p, r), theme::BG_TOP);
+                let ring = Stroke { width: BEAD_RING_W, ..Stroke::default().with_color(theme::white(BEAD_RING as u8)) };
+                f.stroke(&Path::circle(p, r - BEAD_RING_W / 2.0), ring);
             }
-            let ring = Stroke { width: 1.0, ..Stroke::default().with_color(theme::white(if hot { 220 } else { 70 })) };
-            f.stroke(&Path::circle(p, if hot { HANDLE_R + 1.0 } else { HANDLE_R }), ring);
         }
         vec![line, f.into_geometry()]
     }
@@ -442,6 +462,14 @@ mod tests {
 
     fn dist(a: Pt, b: Pt) -> f32 {
         ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+    }
+
+    #[test]
+    fn handles_know_their_place_along_the_line() {
+        // Their place along the line (for their ink when lit): in order along the one long line.
+        let along: Vec<f32> = [1, 2, 3, 5].iter().map(|i| handle_along(*i)).collect();
+        assert!(along.windows(2).all(|w| w[0] < w[1]) && along.iter().all(|a| (0.0..=1.0).contains(a)), "{along:?}");
+        assert!(handle_along(0) < 0.01, "the hook starts the line");
     }
 
     #[test]

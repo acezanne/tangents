@@ -268,6 +268,36 @@ impl<'a> Toolbar<'a> {
             .into()
     }
 
+    /// Fullscreen (when `f` has room for it) and settings, with its panel when open.
+    fn window_items(&mut self, f: &Fit) -> Vec<Element<'a, Message>> {
+        let gear = anchored(
+            menu::icon_button(Icon::Gear, 17.0, Some(Message::Toggle(Popup::Settings)), self.open(Popup::Settings)),
+            self.settings.take(),
+            Align::End,
+            Message::Dismiss,
+        );
+        let mut window: Vec<Element<'a, Message>> = Vec::new();
+        if f.fullscreen {
+            window.push(menu::icon_button(if self.fullscreen { Icon::Shrink } else { Icon::Expand }, 16.0, Some(Message::Fullscreen), false));
+        }
+        window.push(gear.into());
+        window
+    }
+
+    /// Only the window group (fullscreen, settings), where the toolbar has it: the welcome
+    /// screen's top right, so the buttons stay put when a project opens.
+    pub fn window_corner(mut self) -> Element<'a, Message> {
+        let key = NOTE_NAMES[usize::from(self.root % 12)].to_lowercase();
+        let f = fit(self.width, self.name, &key, self.mode, &self.grid.label(), self.session.is_some());
+        let group = Row::from_vec(self.window_items(&f)).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
+        row![space().width(Length::Fill), group]
+            .align_y(Alignment::Center)
+            .padding(Padding { left: theme::TOOLBAR_LEFT, right: TOOLBAR_RIGHT, ..Padding::ZERO })
+            .width(Length::Fill)
+            .height(theme::TOOLBAR_H)
+            .into()
+    }
+
     /// Key, scale; tempo, grid, shuffle; fullscreen, settings.
     fn right(&mut self, f: &Fit, key: String) -> Element<'a, Message> {
         let cap = |c: &'a str| f.captions.then_some(c);
@@ -329,17 +359,7 @@ impl<'a> Toolbar<'a> {
         } else {
             tipped(shuffle.push(value).into(), "shuffle", iced::widget::tooltip::Position::Bottom)
         };
-        let gear = anchored(
-            menu::icon_button(Icon::Gear, 17.0, Some(Message::Toggle(Popup::Settings)), self.open(Popup::Settings)),
-            self.settings.take(),
-            Align::End,
-            Message::Dismiss,
-        );
-        let mut window: Vec<Element<'a, Message>> = Vec::new();
-        if f.fullscreen {
-            window.push(menu::icon_button(if self.fullscreen { Icon::Shrink } else { Icon::Expand }, 16.0, Some(Message::Fullscreen), false));
-        }
-        window.push(gear.into());
+        let window = self.window_items(f);
         // Groups (key, time: tempo, grid and shuffle, window) set apart by a hairline with room
         // around it.
         let group = |items: Vec<Element<'a, Message>>| Row::from_vec(items).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);

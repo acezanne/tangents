@@ -1187,6 +1187,12 @@ impl Tangents {
 
     /// A gesture is in progress: an engine gesture still open (a drag, a typed tempo, a pass),
     /// or a press held on an editor, a control, the panel or the matrix window.
+    /// The window is in fullscreen (as the app asked for it).
+    #[cfg(test)]
+    pub(crate) fn is_fullscreen(&self) -> bool {
+        self.fullscreen
+    }
+
     pub(crate) fn gesture_in_progress(&self) -> bool {
         self.studio.engine.merge_key().is_some()
             || self.drag.is_some()

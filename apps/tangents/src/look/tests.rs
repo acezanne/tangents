@@ -78,3 +78,51 @@ fn the_wordmarks_handles_take_their_drags_and_the_band_still_moves_the_window() 
     assert_ne!(look.app.gallery.mark.bend, crate::ui::wordmark::Bend::default(), "bent");
     assert!(look.app.gallery.welcome.is_some());
 }
+
+/// The welcome screen has the toolbar's fullscreen and settings buttons, where the editor has
+/// them; both act there, and settings close back to the welcome screen.
+#[test]
+fn the_welcome_screen_has_fullscreen_and_settings_where_the_toolbar_has_them() {
+    use crate::state::Popup;
+    let Ok(mut welcome) = Look::new(Tangents::boot_welcome(None)) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let Ok(mut editor) = Look::new(Tangents::boot(None)) else { return };
+    for look in [&mut welcome, &mut editor] {
+        look.step("size=1440x900").unwrap();
+    }
+    // A click (a button acts on its release): whether it opened settings, toggled fullscreen,
+    // and did not move the window; then put back as it was.
+    let at = |look: &mut Look, x: f32, y: f32| {
+        let pressed = look.press_messages(Point::new(x, y));
+        assert!(!pressed.iter().any(|m| matches!(m, Message::DragWindow)), "the window stays");
+        let full = look.app.is_fullscreen();
+        look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+        let r = (look.app.view.popup == Some(Popup::Settings), look.app.is_fullscreen() != full);
+        look.app.view.popup = None;
+        if r.1 {
+            let _ = look.app.update(Message::Fullscreen);
+        }
+        look.settle(&[]);
+        r
+    };
+    // The gear and the fullscreen button at the same spots in both.
+    for look in [&mut welcome, &mut editor] {
+        assert_eq!(at(look, 1401.0, 46.0), (true, false), "settings");
+        assert_eq!(at(look, 1367.0, 46.0), (false, true), "fullscreen");
+    }
+    // From the welcome screen: settings open over it, esc closes them back to it.
+    let a = &mut welcome.app;
+    assert!(a.gallery.welcome.is_some());
+    let _ = a.update(Message::Toggle(Popup::Settings));
+    assert_eq!(a.view.popup, Some(Popup::Settings));
+    welcome.settle(&[]);
+    welcome.step("key=escape").unwrap();
+    assert!(welcome.app.view.popup.is_none() && welcome.app.gallery.welcome.is_some(), "back to the welcome screen");
+    // Fullscreen toggles.
+    let _ = welcome.app.update(Message::Fullscreen);
+    assert!(welcome.app.is_fullscreen());
+    let _ = welcome.app.update(Message::Fullscreen);
+    assert!(!welcome.app.is_fullscreen());
+}

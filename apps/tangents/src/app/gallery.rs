@@ -486,6 +486,11 @@ impl Tangents {
     /// A key on the welcome screen. Every key stops here: nothing else acts behind it.
     pub(super) fn welcome_key(&mut self, e: &keyboard::Event) -> Task<Message> {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = e else { return Task::none() };
+        // Settings open over it: esc closes them, back to the welcome screen.
+        if self.view.popup.is_some() && key == &Key::Named(Named::Escape) {
+            self.view.popup = None;
+            return Task::none();
+        }
         if self.gallery.renaming.is_some() {
             if key == &Key::Named(Named::Escape) {
                 self.gallery.renaming = None;
@@ -897,7 +902,11 @@ impl Tangents {
         // No title bar: a press on the background (the wordmark's band but for its handles,
         // around and between the tiles) moves the window, as the toolbar's band does in the
         // editor.
-        stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), page].width(Length::Fill).height(Length::Fill).into()
+        // Fullscreen and settings over it all, where the editor's toolbar has them.
+        stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), page, self.window_corner()]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     /// The projects in the dropdown: a filter, then the rows (new project first).
