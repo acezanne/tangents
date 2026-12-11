@@ -65,6 +65,9 @@ jobs:
           $root = $common.Parent.FullName
           Get-ChildItem $root | Select-Object -ExpandProperty Name
           "CPAL_ASIO_DIR=$root" >> $env:GITHUB_ENV
+          # Newer SDK archives include their own headers by paths from the SDK's root
+          # ("host/pc/asiolist.h"), which asio-sys does not put on the include path.
+          "CL=/I$root" >> $env:GITHUB_ENV
       - name: Build tangents
         shell: pwsh
         env:
