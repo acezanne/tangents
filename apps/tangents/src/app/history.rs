@@ -48,6 +48,10 @@ pub struct HistLink {
     pub armed: Option<usize>,
     /// Put before every new step's label ("agent: " for the command line's steps).
     pub(super) prefix: String,
+    /// The timeline, while open.
+    pub rewind: Option<super::rewind::Rewind>,
+    /// How long the last step read back from disk took to put in (ms).
+    pub load_ms: f32,
 }
 
 impl HistLink {
@@ -69,6 +73,10 @@ impl Tangents {
     /// Ties the open project's history to its engine: the opened state becomes (or is) its
     /// current step, and where the saved session found its audio is noted.
     pub(super) fn attach_history(&mut self) {
+        // The timeline closes with the project it showed.
+        if self.hist.rewind.is_some() {
+            self.rewind_close();
+        }
         self.hist = HistLink::default();
         let Some(h) = &self.projects.history else { return };
         // The engine's own steps so far are not in the history: it starts here.
@@ -206,6 +214,30 @@ impl Tangents {
 
     /// Makes step `id`'s state the document, as an undo (or redo) of `label` would.
     fn restore(&mut self, id: &str, state: crate::history::State, label: &str, redo: bool) -> Result<(), String> {
+        let old = self.hist.head.clone();
+        let (serial, missing) = self.restore_state(state, label, redo);
+        let named = if redo { Some(id.to_string()) } else { old };
+        if let Some(n) = named {
+            self.hist.steps.insert(serial, n);
+        }
+        if !redo {
+            self.hist.floor = Some(id.to_string());
+        }
+        self.studio.after_history();
+        self.history_sync();
+        if let Some(h) = &self.projects.history {
+            h.set_head(id);
+        }
+        self.hist.head = Some(id.to_string());
+        match missing {
+            Some(m) => Err(format!("missing media: {m}")),
+            None => Ok(()),
+        }
+    }
+
+    /// Puts a step's state in as the document (its audio found, its canvas snapshot kept under
+    /// its mark): the engine step's serial, and the first source whose audio is missing.
+    fn restore_state(&mut self, state: crate::history::State, label: &str, redo: bool) -> (u64, Option<String>) {
         let mut s = state.session;
         // The session's name is its file's, not part of a step.
         s.name.clone_from(&self.studio.engine.session().name);
@@ -233,28 +265,61 @@ impl Tangents {
                 missing = soundcraft_engine::io::decode_missing_sources(&mut s, &file);
             }
         }
+        // Audio read now is kept for the rest of the run (scrubbing back is then quick).
+        self.keep_audio(&s);
         let mark = self.studio.canvas_mark_in(&s);
         let m = &state.meta;
         self.canvas.keep(mark, Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks: m.tracks.clone(), matrix: m.matrix.clone() });
-        let old = self.hist.head.clone();
         let serial = self.studio.engine.step_to(s, label, redo);
-        let named = if redo { Some(id.to_string()) } else { old };
-        if let Some(n) = named {
-            self.hist.steps.insert(serial, n);
-        }
-        if !redo {
-            self.hist.floor = Some(id.to_string());
-        }
-        self.studio.after_history();
+        (serial, missing.into_iter().next())
+    }
+
+    /// Makes step `id` (anywhere in the history, another line too) the document, as the
+    /// timeline does: like undo or redo to it, the player playing on. The engine's own stacks
+    /// start afresh there (undo and redo then read the steps around it from disk). `write`:
+    /// the history records it as current now (else only once the handle stops, see
+    /// `History::commit_head`). Adds no step.
+    pub(super) fn history_goto(&mut self, id: &str, write: bool) -> Result<(), String> {
+        self.finish_typing();
         self.history_sync();
-        if let Some(h) = &self.projects.history {
-            h.set_head(id);
+        let Some(h) = &self.projects.history else { return Ok(()) };
+        if self.hist.head.as_deref() == Some(id) {
+            if write {
+                h.commit_head(id);
+            }
+            return Ok(());
         }
+        let started = std::time::Instant::now();
+        let state = h.load(id).map_err(|e| format!("history damaged here: {e}"))?;
+        let label = h.read(|t| t.step(id).map(|s| s.label.clone()).unwrap_or_default());
+        let (_, missing) = self.restore_state(state, &label, true);
+        self.studio.engine.clear_undo();
+        self.hist.steps.clear();
+        self.hist.floor = Some(id.to_string());
         self.hist.head = Some(id.to_string());
-        match missing.first() {
+        let (u, r) = self.studio.engine.stack_serials();
+        self.hist.seen = (u, r, false);
+        self.studio.after_history();
+        if let Some(h) = &self.projects.history {
+            if write {
+                h.commit_head(id);
+            } else {
+                h.preview_head(id);
+            }
+        }
+        self.hist.load_ms = started.elapsed().as_secs_f32() * 1000.0;
+        match missing {
             Some(m) => Err(format!("missing media: {m}")),
             None => Ok(()),
         }
+    }
+
+    /// Whether undo (`redo` false) or redo has a step to go to, in memory or on disk.
+    pub(super) fn can_step(&self, redo: bool) -> bool {
+        let held = if redo { self.studio.engine.can_redo() } else { self.studio.engine.can_undo() };
+        held || self.hist.head.as_deref().is_some_and(|head| {
+            self.projects.history.as_ref().is_some_and(|h| h.read(|t| if redo { t.redo_child(head).is_some() } else { t.parent(head).is_some() }))
+        })
     }
 
     /// Problems writing the history, for the status line.
@@ -362,6 +427,8 @@ fn saved_sources(path: &std::path::Path) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
     serde_json::from_str::<Sources>(&text).map(|s| s.sources.into_iter().map(|x| x.path).collect()).unwrap_or_default()
 }
+
+pub mod timeline;
 
 #[cfg(test)]
 mod tests;

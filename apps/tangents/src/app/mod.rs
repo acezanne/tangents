@@ -66,6 +66,7 @@ pub mod phone;
 mod playing;
 mod projects;
 pub mod record;
+pub mod rewind;
 mod rig;
 mod roll;
 pub mod roll_record;
@@ -352,6 +353,8 @@ pub enum Message {
     Look(look_feel::LookMsg),
     /// The editing history: trimming it (see `history`).
     History(history::HistoryMsg),
+    /// The history's timeline (see `rewind`).
+    Rewind(rewind::RewindMsg),
     /// Session recording and a session's page (see `sessions`, `session_page`).
     Sess(sessions::SessMsg),
 }
@@ -704,6 +707,13 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "add" => Message::Toggle(Popup::Add),
         "export" => Message::Toggle(Popup::Export),
         "history" => Message::History(history::HistoryMsg::ToggleTrim),
+        // The history's timeline (the clock).
+        "timeline" => Message::Rewind(rewind::RewindMsg::Toggle),
+        // A made-up history: steps, an undo back and a fork from there (see `rewind`).
+        "history-fork" => {
+            rewind::made_up_history(app);
+            return true;
+        }
         "add-roll" => Message::AddRollTrack,
         // The inspector on the drums, on main.
         "tab:drums" => Message::Mix(mixer::MixMsg::Tab(Channel::Drums)),
@@ -1319,6 +1329,10 @@ impl Tangents {
         if self.page_takes(&message) {
             return Task::none();
         }
+        // The history's timeline takes escape and the up and down keys while open.
+        if self.rewind_takes(&message) {
+            return Task::none();
+        }
         // A control's right click (its automation menu), and the hand on a modulated control.
         if let Some(task) = self.movement_takes(&message) {
             return task;
@@ -1455,6 +1469,7 @@ impl Tangents {
             Message::Phone(m) => self.phone_msg(m),
             Message::Look(m) => self.look_msg(m),
             Message::History(m) => self.history_msg(m),
+            Message::Rewind(m) => return self.rewind_msg(m),
             Message::Sess(m) => return self.sess_msg(m),
             Message::Pattern(m) => self.pattern_msg(m),
             Message::Kits(m) => return self.kits_msg(m),
@@ -1490,7 +1505,8 @@ impl Tangents {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let upkeep = if self.player.is_playing() || self.shot.is_some() || self.spectrum.live() || self.meters.live() {
+        let scrubbing = self.hist.rewind.as_ref().is_some_and(|r| r.dragging);
+        let upkeep = if self.player.is_playing() || self.shot.is_some() || self.spectrum.live() || self.meters.live() || scrubbing {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Backstop)])
         } else if self.player.any_editor_open()
@@ -1806,6 +1822,7 @@ impl Tangents {
         self.chop_tick();
         self.pad_map_tick();
         self.crank_tick();
+        self.rewind_tick();
         self.sync();
         self.follow_parts();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);

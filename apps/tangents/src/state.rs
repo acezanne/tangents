@@ -193,6 +193,8 @@ pub struct View {
     pub pane_w: f32,
     /// What the editors and the panel share (known from the first layout on; 0 before).
     pub room: f32,
+    /// The main window's width, as last told (0 before).
+    pub window_w: f32,
     pub popup: Option<Popup>,
     /// Centre the piano roll on the notes at the next resize (a new or loaded project).
     pub needs_centre: bool,
@@ -256,6 +258,7 @@ impl Default for View {
             roll_size: Size::ZERO,
             roll_top: crate::model::notes::RULER_H,
             avail_w: 0.0,
+            window_w: 0.0,
             thumb_grab: None,
             folded_drums: Vec::new(),
             folded_audio: Vec::new(),

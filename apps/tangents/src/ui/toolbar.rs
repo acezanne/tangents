@@ -1,6 +1,6 @@
 //! The toolbar, across the window's top, its controls floating straight on the background. On
-//! the left, from the rail's left edge: the project (its list, a new one), export, then undo and
-//! redo. In the middle, the play button on the window's centre line whatever is beside it: the
+//! the left, from the rail's left edge: the project (its list, a new one), export, then undo,
+//! redo and the history's clock (its timeline runs down from it while open, see `ui::rewind`). In the middle, the play button on the window's centre line whatever is beside it: the
 //! matrix window's round button, the add "+" and the session record left of it (armed or
 //! recording: its readout and cancel beside it), "to the start" right of it. A project with
 //! sessions shows their count after export, a list under it. On the right the
@@ -31,6 +31,11 @@ pub struct Toolbar<'a> {
     pub playing: bool,
     pub can_undo: bool,
     pub can_redo: bool,
+    /// The history's timeline: whether there is a history to show, and whether it is open (the
+    /// project's name then keeps its estimated width exactly, so the clock is where
+    /// [`clock_x`] says).
+    pub can_rewind: bool,
+    pub rewind: bool,
     /// Whether "to start" may jump now (not while a take records).
     pub can_jump: bool,
     pub name: &'a str,
@@ -72,6 +77,9 @@ pub struct Fit {
     /// The most the mode's name and the project's name may take.
     pub mode_w: f32,
     pub name_w: f32,
+    /// The new project button (at the least widths it gives way to the history's clock; a new
+    /// project is also in the projects list).
+    pub new_button: bool,
 }
 
 /// Rough text widths (light 13 pt and 10.5 pt captions, a little generous).
@@ -116,12 +124,31 @@ fn text_w(s: &str, ch: f32) -> f32 {
 
 /// The left group's width without the project's name. While a session is armed or recording,
 /// new project, export and the sessions counter step aside for its readout.
-fn left_fixed(recording: bool) -> f32 {
+fn left_fixed(recording: bool, new_button: bool) -> f32 {
     let item = theme::ITEM_GAP / 2.0;
+    let new = if new_button { 0.0 } else { item + 30.0 };
     // Trigger (padding, folder, gap, caret, padding), new project, export, the counter, the
-    // gap, undo, redo.
+    // gap, undo, redo, the clock.
     let middle = if recording { 0.0 } else { item + 30.0 + item + 30.0 + item + COUNTER_W };
-    theme::PROJECT_PAD_X + theme::FOLDER_BOX + 8.0 + CARET_W + 10.0 + middle + UNDO_GAP + ROUND_D + item + ROUND_D
+    // While a session is armed or recording the clock steps aside too.
+    let clock = if recording { 0.0 } else { item + ROUND_D };
+    TRIGGER_FIXED + middle - new + UNDO_GAP + ROUND_D + item + ROUND_D + clock
+}
+
+/// The project trigger's width without its name: padding, folder, gap, gap, caret, padding.
+const TRIGGER_FIXED: f32 = theme::PROJECT_PAD_X + theme::FOLDER_BOX + 8.0 + 8.0 + 9.0 + 10.0;
+
+/// The history clock's centre from the window's left edge, at window width `width` (the
+/// toolbar laid out as [`fit`] says, the name at its full estimated width): where the
+/// timeline's track runs down.
+pub fn clock_x(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording: bool, sessions: bool) -> f32 {
+    let f = fit(width, name, key, mode, grid, recording);
+    let item = theme::ITEM_GAP / 2.0;
+    let new = if f.new_button { item + 30.0 } else { 0.0 };
+    let middle = if recording { 0.0 } else { new + item + 30.0 + if sessions { item + COUNTER_W } else { 0.0 } };
+    // The room before undo: a space between two items' gaps.
+    let gap = item + (UNDO_GAP - theme::ITEM_GAP) + item;
+    theme::TOOLBAR_LEFT + TRIGGER_FIXED + f.name_w + middle + gap + ROUND_D + item + ROUND_D + item + ROUND_D / 2.0
 }
 
 /// The centre cluster's reach left and right of the window's centre.
@@ -151,7 +178,8 @@ fn right_w(f: &Fit, key: &str, mode: &str, grid: &str) -> f32 {
 pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording: bool) -> Fit {
     let (reach_l, reach_r) = centre_reach(recording);
     let room_r = width / 2.0 - reach_r - MIN_GAP - TOOLBAR_RIGHT;
-    let full = Fit { captions: true, shuffle_slider: true, shuffle_caption: true, fullscreen: true, mode_w: MODE_MAX_W, name_w: 0.0 };
+    let full =
+        Fit { captions: true, shuffle_slider: true, shuffle_caption: true, fullscreen: true, mode_w: MODE_MAX_W, name_w: 0.0, new_button: true };
     let steps = [
         full,
         Fit { captions: false, ..full },
@@ -161,7 +189,9 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
         Fit { captions: false, shuffle_slider: false, shuffle_caption: false, fullscreen: false, mode_w: MODE_MIN_W, ..full },
     ];
     let mut f = steps.iter().copied().find(|f| right_w(f, key, mode, grid) <= room_r).unwrap_or(steps[steps.len() - 1]);
-    let room_l = width / 2.0 - reach_l - MIN_GAP - theme::TOOLBAR_LEFT - left_fixed(recording);
+    let room = |new| width / 2.0 - reach_l - MIN_GAP - theme::TOOLBAR_LEFT - left_fixed(recording, new);
+    f.new_button = recording || room(true) >= NAME_MIN_W;
+    let room_l = room(f.new_button);
     f.name_w = text_w(name, CH_MD).min(room_l).max(NAME_MIN_W);
     f
 }
@@ -176,9 +206,11 @@ fn sep<'a>() -> Element<'a, Message> {
     container(space()).width(1).height(18).style(theme::hairline(theme::line_strong())).into()
 }
 
-/// A text clipped to `w` at the most.
-fn clipped<'a>(t: iced::widget::Text<'a>, w: f32) -> Element<'a, Message> {
-    container(t.wrapping(text::Wrapping::None)).max_width(w).clip(true).into()
+/// A text clipped to `w` at the most (`exact`: `w` wide whatever it says).
+fn clipped<'a>(t: iced::widget::Text<'a>, w: f32, exact: bool) -> Element<'a, Message> {
+    let c = container(t.wrapping(text::Wrapping::None));
+    let c = if exact { c.width(w) } else { c.max_width(w) };
+    c.clip(true).into()
 }
 
 impl<'a> Toolbar<'a> {
@@ -251,7 +283,7 @@ impl<'a> Toolbar<'a> {
         let name = button(
             row![
                 icon(Icon::Folder, theme::FOLDER_BOX, if open { theme::text() } else { theme::text_dim() }),
-                clipped(text(self.name.to_string()).size(theme::TEXT_MD).color(theme::text_dim()), f.name_w),
+                clipped(text(self.name.to_string()).size(theme::TEXT_MD).color(theme::text_dim()), f.name_w, self.rewind),
                 crate::ui::controls::caret(open)
             ]
             .spacing(8)
@@ -270,15 +302,27 @@ impl<'a> Toolbar<'a> {
             Align::Start,
             Message::Dismiss,
         );
-        let history = row![
+        let clock = Message::Rewind(crate::app::rewind::RewindMsg::Toggle);
+        let clock = menu::icon_button(Icon::Clock, 18.0, (self.can_rewind || self.rewind).then_some(clock), self.rewind);
+        let clock = if self.rewind {
+            tipped(clock, "close the history  esc", iced::widget::tooltip::Position::Bottom)
+        } else {
+            tipped(clock, "history: go back to any step", iced::widget::tooltip::Position::Bottom)
+        };
+        let mut history = row![
             menu::icon_button(Icon::Undo, 18.0, self.can_undo.then_some(Message::Undo), false),
             menu::icon_button(Icon::Redo, 18.0, self.can_redo.then_some(Message::Redo), false),
-        ]
-        .spacing(theme::ITEM_GAP / 2.0)
-        .align_y(Alignment::Center);
+        ];
+        if self.session.is_none() || self.rewind {
+            history = history.push(clock);
+        }
+        let history = history.spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
         let mut r = row![projects].spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
         if self.session.is_none() {
-            r = r.push(new).push(export);
+            if f.new_button {
+                r = r.push(new);
+            }
+            r = r.push(export);
             if self.sessions > 0 {
                 let open = self.open(Popup::Sessions);
                 let counter = button(
@@ -342,10 +386,12 @@ impl<'a> Toolbar<'a> {
             Message::Dismiss,
         );
         let mode_open = self.open(Popup::Mode);
-        let mode_label =
-            row![clipped(text(self.mode.to_string()).size(theme::TEXT_MD).font(theme::LIGHT), f.mode_w), crate::ui::controls::caret(mode_open)]
-                .spacing(6)
-                .align_y(Alignment::Center);
+        let mode_label = row![
+            clipped(text(self.mode.to_string()).size(theme::TEXT_MD).font(theme::LIGHT), f.mode_w, false),
+            crate::ui::controls::caret(mode_open)
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
         let mode = anchored(
             button(mode_label).padding([6, 8]).height(30).style(theme::trigger(mode_open)).on_press(Message::Toggle(Popup::Mode)),
             mode_open.then(|| menu::modes_menu(self.mode, self.mode_filter, Message::SetMode)),
@@ -592,9 +638,9 @@ mod tests {
                 assert!(w - TOOLBAR_RIGHT - right >= w / 2.0 + r + MIN_GAP - 0.01, "right group into the centre at {w}");
                 let f = fit(w, &"x".repeat(60), key, &mode, grid, recording);
                 assert!(
-                    theme::TOOLBAR_LEFT + left_fixed(recording) + f.name_w <= w / 2.0 - l - MIN_GAP + 0.01,
+                    theme::TOOLBAR_LEFT + left_fixed(recording, f.new_button) + f.name_w <= w / 2.0 - l - MIN_GAP + 0.01,
                     "left group into the centre at {w} (recording {recording}): {f:?} over by {}",
-                    theme::TOOLBAR_LEFT + left_fixed(recording) + f.name_w - (w / 2.0 - l - MIN_GAP)
+                    theme::TOOLBAR_LEFT + left_fixed(recording, f.new_button) + f.name_w - (w / 2.0 - l - MIN_GAP)
                 );
             }
         }

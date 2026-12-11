@@ -77,7 +77,9 @@ impl Tangents {
             (Some(v), _) => self.arrange_view(v),
             (None, Some(p)) => self.session_page(p),
             (None, None) => {
-                let main = row![self.rail(), editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
+                // The history's timeline, while open, where the rail was (and wider).
+                let side = if self.hist.rewind.is_some() { self.rewind_view() } else { self.rail() };
+                let main = row![side, editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
                 container(main).padding(Padding { top: 0.0, ..Padding::new(theme::OUTER) }).into()
             }
         };
@@ -166,8 +168,10 @@ impl Tangents {
             width,
             popup: self.view.popup,
             playing: self.player.is_playing(),
-            can_undo: self.studio.engine.can_undo(),
-            can_redo: self.studio.engine.can_redo(),
+            can_undo: self.can_step(false),
+            can_redo: self.can_step(true),
+            can_rewind: self.projects.history.is_some() && self.sess.arr.is_none() && self.sess.page.is_none(),
+            rewind: self.hist.rewind.is_some(),
             can_jump: self.can_jump(),
             name: &self.projects.meta.name,
             root,
@@ -249,6 +253,30 @@ impl Tangents {
         }
         // A pill at the top, level with the editor sheet.
         container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
+    }
+
+    /// The history's timeline (see `rewind`): its track under the toolbar's clock.
+    fn rewind_view(&self) -> Element<'_, Message> {
+        let Some(rw) = &self.hist.rewind else { return space().into() };
+        let rows = self.rewind_rows();
+        let now = chrono::Local::now();
+        let times: Vec<String> = rows.iter().map(|r| super::history::timeline::when(&r.time, now)).collect();
+        let w = self.rewind_width();
+        let tl = crate::ui::rewind::Rewind {
+            rows,
+            times,
+            track_x: self.rewind_track_x(),
+            scroll: rw.scroll,
+            handle: if rw.dragging { rw.handle } else { None },
+            dragging: rw.dragging,
+        };
+        let e: Element<'_, crate::ui::rewind::RewindInput> = canvas(tl).width(w).height(Length::Fill).into();
+        // Up into the gap under the toolbar, so the track meets the clock.
+        container(e.map(|i| Message::Rewind(super::rewind::RewindMsg::Input(i))))
+            .padding(Padding { top: 0.0, ..Padding::ZERO })
+            .width(w)
+            .height(Length::Fill)
+            .into()
     }
 
     /// The wave tool's nine kinds as small glyph buttons, the current one lit: two to a row in

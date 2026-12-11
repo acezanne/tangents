@@ -643,9 +643,45 @@ impl Store {
     /// "version of <parent>" (the common ancestor). The parent is only read: its current step
     /// is read from its history on disk (flush an open project's history first).
     pub fn new_version(&self, from: &str, id: &str, name: &str) -> Result<ProjectFile, String> {
-        let parent = self.read(from)?;
         let head = crate::history::head_of(&self.dir(from));
-        let label = format!("version of {}", parent.name);
+        self.versioned(from, id, name, head, None)
+    }
+
+    /// A new version `id` named `name` of project `from` as it was at step `at` of its history
+    /// (`state`, read back from it; `aliases`: where the audio of its sources is in the project,
+    /// for sources a step names by an older path): as [`Store::new_version`], the version's
+    /// session and tangents file that step's, its first step "version of <parent> at <label>".
+    /// The parent is only read.
+    pub fn version_at(
+        &self,
+        from: &str,
+        id: &str,
+        name: &str,
+        at: (&str, &str, u64),
+        state: crate::history::State,
+        aliases: &[(u64, String)],
+    ) -> Result<ProjectFile, String> {
+        let (step, label, mark) = at;
+        self.versioned(from, id, name, Some((step.to_string(), mark)), Some((state, label.to_string(), aliases.to_vec())))
+    }
+
+    /// [`Store::new_version`] and [`Store::version_at`]: `head` the parent's step it is made at
+    /// and that step's canvas mark; `step` that step's state, label and audio aliases when it is
+    /// not the saved project.
+    #[allow(clippy::type_complexity)]
+    fn versioned(
+        &self,
+        from: &str,
+        id: &str,
+        name: &str,
+        head: Option<(String, u64)>,
+        step: Option<(crate::history::State, String, Vec<(u64, String)>)>,
+    ) -> Result<ProjectFile, String> {
+        let parent = self.read(from)?;
+        let label = match &step {
+            Some((_, at, _)) if !at.is_empty() => format!("version of {} at {at}", parent.name),
+            _ => format!("version of {}", parent.name),
+        };
         self.copy_with(from, id, name, |staging, meta| {
             let mut lineage = Lineage {
                 family: parent.family().to_string(),
@@ -655,8 +691,41 @@ impl Store {
                 parent_step: head.as_ref().map(|h| h.0.clone()),
                 base: None,
             };
-            let text = std::fs::read_to_string(staging.join(SESSION_FILE)).map_err(|e| io_err(&staging.join(SESSION_FILE), e))?;
-            let session = soundcraft_engine::model::Session::from_json(&text).map_err(|e| format!("the session cannot be read: {e}"))?;
+            let session_file = staging.join(SESSION_FILE);
+            let session = match step {
+                Some((state, _, aliases)) => {
+                    let mut session = state.session;
+                    // Its audio where the copy has it.
+                    for src in &mut session.sources {
+                        let found = Path::new(&src.path).is_absolute() && Path::new(&src.path).is_file() || staging.join(&src.path).is_file();
+                        if !found && let Some((_, p)) = aliases.iter().find(|(sid, p)| *sid == src.id.0 && staging.join(p).is_file()) {
+                            src.path.clone_from(p);
+                        }
+                    }
+                    session.name = name.to_string();
+                    let text = session.to_json().map_err(|e| format!("the step's session cannot be written: {e}"))?;
+                    std::fs::write(&session_file, text).map_err(|e| io_err(&session_file, e))?;
+                    *meta = ProjectFile {
+                        id: meta.id.clone(),
+                        name: meta.name.clone(),
+                        created: meta.created,
+                        updated: meta.updated,
+                        bars: meta.bars,
+                        bpm: meta.bpm,
+                        synth_instrument: meta.synth_instrument.clone(),
+                        drum_instrument: meta.drum_instrument.clone(),
+                        history_bytes: 0,
+                        lineage: None,
+                        agent: false,
+                        ..state.meta
+                    };
+                    session
+                }
+                None => {
+                    let text = std::fs::read_to_string(&session_file).map_err(|e| io_err(&session_file, e))?;
+                    soundcraft_engine::model::Session::from_json(&text).map_err(|e| format!("the session cannot be read: {e}"))?
+                }
+            };
             // Its tracks are the parent's across versions: their lineage written down now.
             for t in session.tracks.iter().filter(|t| t.kind != soundcraft_engine::model::TrackKind::Master) {
                 let id = crate::model::settings::lineage(&meta.tracks, &parent.id, t.id.0);

@@ -1,0 +1,9 @@
+{"kind":"history","format":1}
+{"kind":"step","id":"0e5914e9666435db","parent":null,"time":"2026-12-11T20:22:23Z","label":"history starts","session":"f70e9671e9fb0d4cb1608e46230e9d1d","tangents":"45b89ba4d9f5754ae14f96f9b0c92b8b","mark":0,"bytes":0}
+{"kind":"step","id":"a3e86ba7336d0744","parent":"0e5914e9666435db","time":"2026-12-11T20:22:26Z","label":"agent: tempo","tracks":[1,2],"session":"b1f495e8cc2a8a826e1d3befe6346134","tangents":"45b89ba4d9f5754ae14f96f9b0c92b8b","mark":0,"bytes":2163}
+{"kind":"step","id":"46c71d41ae3d6943","parent":"a3e86ba7336d0744","time":"2026-12-11T20:22:33Z","label":"agent: tempo","tracks":[1,2],"session":"252228dcf19a06ad9074f942559b77e2","tangents":"45b89ba4d9f5754ae14f96f9b0c92b8b","mark":0,"bytes":2162}
+{"kind":"step","id":"57c38d0a98b41786","parent":"46c71d41ae3d6943","time":"2026-12-11T20:22:33Z","label":"agent: bars","tracks":[1,2],"session":"568c11bbaa2be82e0f6a27f2416dedb7","tangents":"45b89ba4d9f5754ae14f96f9b0c92b8b","mark":1,"bytes":2347}
+{"kind":"head","id":"46c71d41ae3d6943","time":"2026-12-11T20:22:33Z"}
+{"kind":"head","id":"a3e86ba7336d0744","time":"2026-12-11T20:22:33Z"}
+{"kind":"step","id":"4ccc58245c16f37f","parent":"a3e86ba7336d0744","time":"2026-12-11T20:22:33Z","label":"agent: tempo","tracks":[1,2],"session":"6feda973ccdc79300023d72bcb3cca75","tangents":"45b89ba4d9f5754ae14f96f9b0c92b8b","mark":0,"bytes":2160}
+{"kind":"step","id":"b3f9c47efc78efa0","parent":"4ccc58245c16f37f","time":"2026-12-11T20:22:33Z","label":"agent: key","session":"eccf524005a97b02ec0071d592cea69e","tangents":"45b89ba4d9f5754ae14f96f9b0c92b8b","mark":0,"bytes":492}

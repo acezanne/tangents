@@ -83,6 +83,8 @@ pub enum Icon {
     Shape(crate::model::wave::WaveKind),
     /// A new version: a stem with a branch off it, a dot at each end.
     Version,
+    /// The history: a clock face, its hands at ten to two, an arrow going back round its rim.
+    Clock,
 }
 
 #[derive(Clone, Copy)]
@@ -361,6 +363,11 @@ fn shape(icon: Icon) -> (Path, bool) {
             for x in [4.0, 9.0, 14.0, 19.0] {
                 poly(b, &[(x, 12.0), (x + 1.5, 12.0)]);
             }
+        }
+        Icon::Clock => {
+            arc(b, (12.0, 12.0), 7.5, 200.0, 520.0);
+            poly(b, &[(3.2, 7.6), (4.95, 9.43), (7.2, 8.4)]);
+            poly(b, &[(12.0, 8.0), (12.0, 12.0), (14.8, 13.8)]);
         }
         Icon::Version => {
             // The stem between its two ends, the branch leaving it for a third.

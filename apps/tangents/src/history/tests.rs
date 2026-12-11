@@ -230,3 +230,26 @@ fn a_one_note_step_is_small_and_quick_in_a_big_project() {
         assert!(median.as_millis() < 200, "{median:?}");
     }
 }
+
+/// A log written before the timeline (format 1, by the version before it: two lines from one
+/// step, the later one current) reads as the same tree, its fork shown beside the step it left.
+#[test]
+fn a_log_from_before_the_timeline_reads_with_its_fork() {
+    let t = super::Tree::parse(include_str!("fixture_v1.log"));
+    assert_eq!(t.len(), 6);
+    assert_eq!(t.head(), Some("b3f9c47efc78efa0"));
+    let rows = crate::app::history::timeline::rows(&t);
+    let shown: Vec<(String, bool, bool)> = rows.iter().map(|r| (r.label.clone(), r.is_fork(), r.here)).collect();
+    assert_eq!(
+        shown,
+        [
+            ("agent: key".to_string(), false, true),
+            ("agent: tempo".to_string(), false, false),
+            ("agent: bars".to_string(), true, false),
+            ("agent: tempo".to_string(), false, false),
+            ("history starts".to_string(), false, false),
+        ]
+    );
+    assert_eq!(rows[2].kind, crate::app::history::timeline::Kind::Fork { steps: 2 });
+    assert_eq!(t.redo_child("a3e86ba7336d0744"), Some("4ccc58245c16f37f"), "redo follows the line made last");
+}

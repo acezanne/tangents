@@ -168,6 +168,8 @@ pub struct Tree {
     steps: HashMap<String, Step>,
     /// Ids in the order the steps were made.
     order: Vec<String>,
+    /// Each step's children, in the order they were made.
+    kids: HashMap<String, Vec<String>>,
     head: Option<String>,
     /// When each step was last current (a counter): redo goes to the child current last.
     visits: HashMap<String, u64>,
@@ -204,7 +206,7 @@ impl Tree {
 
     /// The steps made after `id`, oldest first.
     pub fn children(&self, id: &str) -> Vec<&str> {
-        self.order.iter().filter(|c| self.steps.get(*c).is_some_and(|s| s.parent.as_deref() == Some(id))).map(String::as_str).collect()
+        self.kids.get(id).map(|k| k.iter().filter(|c| self.steps.contains_key(*c)).map(String::as_str).collect()).unwrap_or_default()
     }
 
     /// The step redo goes to from `id`: of the steps made after it, the one current last.
@@ -227,6 +229,42 @@ impl Tree {
         }
         out.reverse();
         out
+    }
+
+    /// The steps redo walks from the current one, in order (the current line's later part).
+    pub fn redo_line(&self) -> Vec<&Step> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut at = self.head.as_deref();
+        while let Some(id) = at.and_then(|a| self.redo_child(a)) {
+            if !seen.insert(id) {
+                break;
+            }
+            let Some(s) = self.steps.get(id) else { break };
+            out.push(s);
+            at = Some(id);
+        }
+        out
+    }
+
+    /// The end of the line that starts at `id` (following redo), and how many steps it has.
+    pub fn tip_from<'a>(&'a self, id: &'a str) -> (&'a str, usize) {
+        let mut at = id;
+        let mut n = 1;
+        let mut seen = HashSet::new();
+        while let Some(c) = self.redo_child(at) {
+            if !seen.insert(c) {
+                break;
+            }
+            at = c;
+            n += 1;
+        }
+        (at, n)
+    }
+
+    /// When step `id` was last current (0: never in this log).
+    pub fn visited(&self, id: &str) -> u64 {
+        self.visits.get(id).copied().unwrap_or(0)
     }
 
     /// Steps off the current line (undone, then edited past: kept, not deleted).
@@ -257,6 +295,32 @@ impl Tree {
         self.aliases.get(k).map(String::as_str)
     }
 
+    /// Makes `id` current, and the line to it the one redo follows from every step before it:
+    /// the steps along the way that are one of several after their own (then `id`) are visited,
+    /// in order. Returns them (the steps a log records as current).
+    fn go_to(&mut self, id: &str) -> Vec<String> {
+        let mut path = vec![id.to_string()];
+        let mut at = id.to_string();
+        while let Some(p) = self.parent(&at).map(str::to_string) {
+            if path.len() > self.steps.len() {
+                break;
+            }
+            if self.kids.get(&p).is_some_and(|k| k.len() > 1) {
+                path.push(at.clone());
+            }
+            at = p;
+        }
+        path.dedup();
+        path.reverse();
+        // `id` itself last (it may also be a choice).
+        path.retain(|x| x != id);
+        path.push(id.to_string());
+        for x in &path {
+            self.visit(x);
+        }
+        path
+    }
+
     fn visit(&mut self, id: &str) {
         self.seq += 1;
         self.visits.insert(id.to_string(), self.seq);
@@ -267,6 +331,9 @@ impl Tree {
         let id = s.id.clone();
         if !self.steps.contains_key(&id) {
             self.order.push(id.clone());
+            if let Some(p) = &s.parent {
+                self.kids.entry(p.clone()).or_default().push(id.clone());
+            }
         }
         self.steps.insert(id.clone(), s);
         self.visit(&id);
@@ -465,6 +532,30 @@ impl History {
         self.send(Job::Head { id: id.to_string() });
     }
 
+    /// Step `id` is current for now, not yet written (the timeline's handle on its way):
+    /// [`History::commit_head`] writes where it stops. Redo from any step before it leads to it.
+    pub fn preview_head(&self, id: &str) {
+        let mut s = lock(&self.shared);
+        if s.tree.steps.contains_key(id) {
+            s.tree.go_to(id);
+        }
+    }
+
+    /// Writes that step `id` is current, and that the line to it is the one used last (after
+    /// [`History::preview_head`], or for a jump).
+    pub fn commit_head(&self, id: &str) {
+        let path = {
+            let mut s = lock(&self.shared);
+            if !s.tree.steps.contains_key(id) {
+                return;
+            }
+            s.tree.go_to(id)
+        };
+        for c in path {
+            self.send(Job::Head { id: c });
+        }
+    }
+
     /// The audio of source `key` is at `path` (relative to the project) as saved.
     pub fn note_audio(&self, key: AudioKey, path: &str) {
         let mut s = lock(&self.shared);
@@ -574,6 +665,27 @@ pub fn write_first(project: &Path, label: &str, session: Session, meta: &Project
     }
     let step = h.read(|t| t.step(&id).cloned()).filter(Step::written).ok_or("the first step was not written")?;
     Ok((id, step.session, step.tangents))
+}
+
+/// The steps nothing follows: where each line ends.
+pub fn fork_ends(t: &Tree) -> Vec<&str> {
+    let parents: HashSet<&str> = t.steps().filter_map(|s| s.parent.as_deref()).collect();
+    t.order.iter().map(String::as_str).filter(|id| !parents.contains(id)).collect()
+}
+
+/// How many steps the line ending at `leaf` has since it left another (since the start, when
+/// it never did).
+pub fn fork_len(t: &Tree, leaf: &str) -> usize {
+    let mut n = 1;
+    let mut at = leaf;
+    while let Some(p) = t.parent(at) {
+        if t.children(p).len() > 1 || n > t.len() {
+            break;
+        }
+        n += 1;
+        at = p;
+    }
+    n
 }
 
 fn folder_size(dir: &Path) -> u64 {
@@ -1095,11 +1207,37 @@ impl Worker {
             Keep::Nothing => Vec::new(),
         };
         let mut out: Vec<Step> = chosen.into_iter().filter(|x| x.written()).cloned().collect();
+        if keep != Keep::Nothing {
+            // Forks stay: the end of every line of two steps or more (and of the current line),
+            // tied to the nearest step kept before it. A one-step fork ages out with the window.
+            let current_tip = head.as_deref().map(|h| t.tip_from(h).0.to_string());
+            for leaf in fork_ends(t) {
+                let s = t.step(leaf).filter(|s| s.written());
+                let Some(s) = s else { continue };
+                let n = fork_len(t, leaf);
+                if n < 2 && current_tip.as_deref() != Some(leaf) {
+                    continue;
+                }
+                // The step it leaves from stays too, so it stays where it was.
+                let mut from = Some(leaf);
+                for _ in 0..n {
+                    from = from.and_then(|f| t.parent(f));
+                }
+                for k in [Some(s), from.and_then(|f| t.step(f)).filter(|f| f.written())].into_iter().flatten() {
+                    if !out.iter().any(|x| x.id == k.id) {
+                        out.push(k.clone());
+                    }
+                }
+            }
+        }
         if let Some(h) = head.and_then(|h| t.step(&h).cloned())
             && !out.iter().any(|x| x.id == h.id)
         {
             out.push(h);
         }
+        // In the order they were made.
+        let at: HashMap<&str, usize> = t.order.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+        out.sort_by_key(|s| at.get(s.id.as_str()).copied().unwrap_or(usize::MAX));
         out
     }
 
@@ -1208,25 +1346,34 @@ impl Worker {
     fn trim(&mut self, keep: Keep, in_use: &InUse, trash: Option<&Path>) -> Result<Freed, String> {
         let (freed, kept, objects, audio) = self.plan(keep, in_use);
         let ids: HashSet<&str> = kept.iter().map(|s| s.id.as_str()).collect();
-        let (head, aliases) = {
+        let (head, aliases, parents, visits) = {
             let s = lock(&self.shared);
-            (s.tree.head.clone(), s.tree.aliases.clone())
+            let parents: HashMap<String, Option<String>> = s.tree.steps.iter().map(|(id, st)| (id.clone(), st.parent.clone())).collect();
+            (s.tree.head.clone(), s.tree.aliases.clone(), parents, s.tree.visits.clone())
         };
-        // The new log: the steps kept (those whose parent goes start a line), then the current one.
+        // The new log: the steps kept, in the order they were made, each after the nearest step
+        // kept before it (none: it starts a line); then which was current when, so redo keeps
+        // following the line used last, the current step last of all.
         let mut text = format!("{}\n", serde_json::to_string(&Record::History { format: FORMAT }).map_err(|e| e.to_string())?);
         let mut steps = kept.clone();
         for s in &mut steps {
-            if s.parent.as_deref().is_some_and(|p| !ids.contains(p)) {
-                s.parent = None;
+            let mut p = s.parent.clone();
+            let mut hops = 0;
+            while let Some(q) = p.clone().filter(|q| !ids.contains(q.as_str())) {
+                hops += 1;
+                p = if hops > parents.len() { None } else { parents.get(&q).cloned().flatten() };
             }
-        }
-        let head_step = head.as_deref().and_then(|h| steps.iter().position(|s| s.id == h));
-        if let Some(i) = head_step {
-            let h = steps.remove(i);
-            steps.push(h);
+            s.parent = p;
         }
         for s in &steps {
             text.push_str(&serde_json::to_string(&Record::Step(s.clone())).map_err(|e| e.to_string())?);
+            text.push('\n');
+        }
+        let mut seen: Vec<&Step> = steps.iter().filter(|s| visits.contains_key(&s.id) && head.as_deref() != Some(&s.id)).collect();
+        seen.sort_by_key(|s| visits.get(&s.id).copied().unwrap_or(0));
+        let time = now_utc();
+        for id in seen.iter().map(|s| s.id.as_str()).chain(head.as_deref().filter(|h| ids.contains(h))) {
+            text.push_str(&serde_json::to_string(&Record::Head { id: id.to_string(), time: time.clone() }).map_err(|e| e.to_string())?);
             text.push('\n');
         }
         let used = self.audio_used(&kept);

@@ -419,7 +419,12 @@ impl Tangents {
     pub(super) fn window_msg(&mut self, id: window::Id, m: Message) -> Task<Message> {
         if self.mx.window != Some(id) {
             return match m {
-                Message::Moved(_) | Message::Resized(_) => Task::none(),
+                Message::Resized(s) => {
+                    // The main window's width: where the history timeline's track goes.
+                    self.view.window_w = s.width;
+                    Task::none()
+                }
+                Message::Moved(_) => Task::none(),
                 m => self.update(m),
             };
         }

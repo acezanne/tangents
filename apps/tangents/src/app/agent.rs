@@ -440,7 +440,17 @@ impl Tangents {
                 }
                 at = Some(c);
             }
+            // Forks: other lines leaving the current one (see `history::timeline`), oldest first.
+            let rows = super::history::timeline::rows(t);
+            let mut forks = Vec::new();
+            for (i, r) in rows.iter().enumerate().rev() {
+                if let super::history::timeline::Kind::Fork { steps } = r.kind {
+                    let from = rows[i + 1..].iter().filter(|x| !x.is_fork()).count();
+                    forks.push(json!({"from": from, "label": r.label, "steps": steps, "folded": r.folded, "time": r.time}));
+                }
+            }
             json!({
+                "forks": forks,
                 "position": line.len(),
                 "steps": line.iter().map(|s| s.label.clone()).collect::<Vec<_>>(),
                 "redo": redo,
@@ -454,12 +464,30 @@ impl Tangents {
         let v = self.history_json();
         let mut text = String::new();
         let steps: Vec<&str> = v["steps"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        let forks: Vec<&Value> = v["forks"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+        let fork_lines = |text: &mut String, at: usize| {
+            for f in forks.iter().filter(|f| f["from"].as_u64() == Some(at as u64)) {
+                let n = f["steps"].as_u64().unwrap_or(1);
+                let more = match f["folded"].as_u64().unwrap_or(0) {
+                    0 => String::new(),
+                    k => format!(", {k} more one-step forks here"),
+                };
+                let _ = writeln!(
+                    text,
+                    "       \\_ fork: {} ({n} step{}{more}; kept, not on this line)",
+                    f["label"].as_str().unwrap_or(""),
+                    if n == 1 { "" } else { "s" }
+                );
+            }
+        };
         for (i, s) in steps.iter().enumerate() {
             let here = if i + 1 == steps.len() { "  <- now" } else { "" };
             let _ = writeln!(text, "{:>3}  {s}{here}", i + 1);
+            fork_lines(&mut text, i + 1);
         }
         for (i, s) in v["redo"].as_array().into_iter().flatten().filter_map(Value::as_str).enumerate() {
             let _ = writeln!(text, "{:>3}  {s}  (undone: redo brings it back)", steps.len() + i + 1);
+            fork_lines(&mut text, steps.len() + i + 1);
         }
         Reply::new(v, text.trim_end().to_string())
     }
