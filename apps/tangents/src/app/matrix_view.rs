@@ -49,7 +49,7 @@ fn small(s: impl Into<String>, color: Color) -> iced::widget::Text<'static> {
 
 /// A connector between the flow chart's stages.
 fn wire<'a>() -> Element<'a, Message> {
-    container(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE_STRONG))).width(18).center_y(TRACE_H).into()
+    container(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line_strong()))).width(18).center_y(TRACE_H).into()
 }
 
 impl Tangents {
@@ -57,9 +57,9 @@ impl Tangents {
         let strip = mouse_area(space().width(Length::Fill).height(TITLE_H)).on_press(msg(MatrixMsg::Drag));
         let rows = &self.projects.meta.matrix.rows;
         let mut title =
-            row![space().width(LIGHTS_W), text("matrix").size(theme::TEXT_MD).color(theme::TEXT_DIM)].spacing(10).align_y(Alignment::Center);
+            row![space().width(LIGHTS_W), text("matrix").size(theme::TEXT_MD).color(theme::text_dim())].spacing(10).align_y(Alignment::Center);
         if !rows.is_empty() {
-            title = title.push(small(format!("{} / {MAX_ROWS} rows", rows.len()), theme::TEXT_FAINT));
+            title = title.push(small(format!("{} / {MAX_ROWS} rows", rows.len()), theme::text_faint()));
         }
         title = title.push(space().width(Length::Fill));
         if self.mx.picker.is_none() && !rows.is_empty() {
@@ -90,7 +90,8 @@ impl Tangents {
     fn row_view(&self, r: &RowView, passes: f64) -> Element<'_, Message> {
         let id = r.id;
         let color = self.row_color(&r.source);
-        let on = button(led(r.enabled, theme::ACCENT, true)).padding(6).style(controls::toggle_style(r.enabled)).on_press(msg(MatrixMsg::Enable(id)));
+        let on =
+            button(led(r.enabled, theme::accent(), true)).padding(6).style(controls::toggle_style(r.enabled)).on_press(msg(MatrixMsg::Enable(id)));
         let on = tip(on, if r.enabled { "on: click to bypass" } else { "bypassed: the targets go back to their own values" }, Position::Right);
         let dim = !r.enabled;
         let remove = tip(crate::ui::menu::icon_button(Icon::Trash, 14.0, Some(msg(MatrixMsg::Remove(id))), false), "remove the row", Position::Left);
@@ -122,8 +123,8 @@ impl Tangents {
     /// A row's colour: its shape's instrument's, the accent for a curve.
     fn row_color(&self, s: &Source) -> Color {
         match s {
-            Source::Shape { index } => self.canvas.shapes.get(*index).map_or(theme::ACCENT, |sh| self.inst_color(sh.inst)),
-            Source::Curve { .. } | Source::Control { .. } => theme::ACCENT,
+            Source::Shape { index } => self.canvas.shapes.get(*index).map_or(theme::accent(), |sh| self.inst_color(sh.inst)),
+            Source::Curve { .. } | Source::Control { .. } => theme::accent(),
         }
     }
 
@@ -139,7 +140,7 @@ impl Tangents {
     }
 
     fn source_box(&self, r: &RowView, color: Color) -> Element<'_, Message> {
-        let mut head = row![small(r.source_label.clone(), theme::TEXT_DIM)].spacing(6).align_y(Alignment::Center);
+        let mut head = row![small(r.source_label.clone(), theme::text_dim())].spacing(6).align_y(Alignment::Center);
         let body: Element<'_, Message> = match (r.source_missing, self.mx.previews.get(&r.id)) {
             (Some(m), _) => missing_box(m, SOURCE_W, TRACE_H),
             // A controller: its value as it moves (the last few seconds, now at the right).
@@ -158,7 +159,7 @@ impl Tangents {
         };
         if r.curve.is_some() {
             let open = self.mx.curve_open == Some(r.id);
-            let b = button(icon(if open { Icon::ChevronDown } else { Icon::Pencil }, 11.0, if open { theme::TEXT } else { theme::TEXT_FAINT }))
+            let b = button(icon(if open { Icon::ChevronDown } else { Icon::Pencil }, 11.0, if open { theme::text() } else { theme::text_faint() }))
                 .padding(2)
                 .style(theme::icon_button(open))
                 .on_press(msg(MatrixMsg::ToggleCurve(r.id)));
@@ -178,7 +179,7 @@ impl Tangents {
         let id = r.id;
         let (x, y) = r.st.puck();
         let depth = format!("{:+.2}", r.st.depth);
-        let pad = xy::view(Xy { x, y, color: theme::ACCENT, readout: (r.speed.to_string(), depth), dim: !r.enabled, lift: false }, move |i| {
+        let pad = xy::view(Xy { x, y, color: theme::accent(), readout: (r.speed.to_string(), depth), dim: !r.enabled, lift: false }, move |i| {
             msg(MatrixMsg::Pad(id, i))
         });
         let pad = tip(
@@ -197,11 +198,13 @@ impl Tangents {
             .width(64)
             .style(theme::thin_slider);
         let gain = tip(
-            row![small("gain", theme::TEXT_FAINT), gain, small(matrix::gain_text(r.st.gain), theme::TEXT_DIM)].spacing(4).align_y(Alignment::Center),
+            row![small("gain", theme::text_faint()), gain, small(matrix::gain_text(r.st.gain), theme::text_dim())]
+                .spacing(4)
+                .align_y(Alignment::Center),
             "gain around the middle, clipped at the rails: cranked up it squares the curve off",
             Position::Bottom,
         );
-        let side = column![small(format!("{}  ·  depth {:+.2}", r.speed, r.st.depth), theme::TEXT), tangent, gain].spacing(2);
+        let side = column![small(format!("{}  ·  depth {:+.2}", r.speed, r.st.depth), theme::text()), tangent, gain].spacing(2);
         container(row![pad, side].spacing(8).align_y(Alignment::Center)).padding([2, 6]).style(theme::card).into()
     }
 
@@ -212,7 +215,7 @@ impl Tangents {
         let id = r.id;
         let (_, y) = r.st.puck();
         let depth = format!("{:+.2}", r.st.depth);
-        let pad = xy::view(Xy { x: 0.5, y, color: theme::ACCENT, readout: ("no speed".into(), depth), dim: !r.enabled, lift: false }, move |i| {
+        let pad = xy::view(Xy { x: 0.5, y, color: theme::accent(), readout: ("no speed".into(), depth), dim: !r.enabled, lift: false }, move |i| {
             msg(MatrixMsg::Pad(id, i))
         });
         let pad = tip(
@@ -233,7 +236,7 @@ double-click: as it comes",
             .width(64)
             .style(theme::thin_slider);
         let slew = tip(
-            row![slew, small(matrix::slew_text(r.st.slew), theme::TEXT_DIM)].spacing(4).align_y(Alignment::Center),
+            row![slew, small(matrix::slew_text(r.st.slew), theme::text_dim())].spacing(4).align_y(Alignment::Center),
             "glides to where the controller is, taking about this long",
             Position::Bottom,
         );
@@ -242,9 +245,10 @@ double-click: as it comes",
             .on_release(msg(MatrixMsg::Done))
             .width(64)
             .style(theme::thin_slider);
-        let gain =
-            row![small("gain", theme::TEXT_FAINT), gain, small(matrix::gain_text(r.st.gain), theme::TEXT_DIM)].spacing(4).align_y(Alignment::Center);
-        let mut side = column![small(format!("depth {:+.2}", r.st.depth), theme::TEXT), rate, slew, gain].spacing(2);
+        let gain = row![small("gain", theme::text_faint()), gain, small(matrix::gain_text(r.st.gain), theme::text_dim())]
+            .spacing(4)
+            .align_y(Alignment::Center);
+        let mut side = column![small(format!("depth {:+.2}", r.st.depth), theme::text()), rate, slew, gain].spacing(2);
         if let Control::Pad { input: PadInput::Stick { mode, .. }, .. } = c {
             let pick = |label: &str, m: StickMode| (label.to_string(), *mode == m, Some(msg(MatrixMsg::StickMode(id, m))));
             let modes = controls::group(vec![pick("position", StickMode::Position), pick("nudge", StickMode::Nudge)]);
@@ -264,7 +268,7 @@ nudge: pushing moves the value along, let go it stays",
             let dot = r.out.map(|o| (1.0, o));
             let body = Trace { values, dot, color, rails: true, dim: !r.enabled }.view(SCOPE_W, TRACE_H);
             let body = tip(body, "what the targets get, live: flat tops are clipped at the rails", Position::Bottom);
-            return column![small("out", theme::TEXT_FAINT), body].spacing(4).into();
+            return column![small("out", theme::text_faint()), body].spacing(4).into();
         }
         let body: Element<'_, Message> = match (r.source_missing, self.mx.previews.get(&r.id)) {
             (None, Some(p)) => {
@@ -280,7 +284,7 @@ nudge: pushing moves the value along, let go it stays",
             _ => missing_box("no signal", SCOPE_W, TRACE_H),
         };
         let body = tip(body, "what the targets get over this pass: flat tops are clipped at the rails", Position::Bottom);
-        column![small("out", theme::TEXT_FAINT), body].spacing(4).into()
+        column![small("out", theme::text_faint()), body].spacing(4).into()
     }
 
     fn targets_box(&self, r: &RowView, color: Color, dim: bool) -> Element<'_, Message> {
@@ -290,7 +294,7 @@ nudge: pushing moves the value along, let go it stays",
             col = col.push(target_box(id, i, l, color, dim));
         }
         if r.targets.is_empty() {
-            col = col.push(small("no target yet", theme::TEXT_FAINT));
+            col = col.push(small("no target yet", theme::text_faint()));
         }
         if r.targets.len() < MAX_TARGETS {
             col = col.push(controls::action("+ target", Some(msg(MatrixMsg::AddTargets(id)))));
@@ -305,7 +309,7 @@ nudge: pushing moves the value along, let go it stays",
         for (t, name, key) in CANVAS_TOOLS {
             let glyph = t.icon(self.view.wave_kind);
             let on = self.mx.tool == t;
-            let b = button(container(icon(glyph, 15.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
+            let b = button(container(icon(glyph, 15.0, if on { theme::text() } else { theme::text_dim() })).center(Length::Fill))
                 .width(30)
                 .height(30)
                 .padding(0)
@@ -344,7 +348,7 @@ nudge: pushing moves the value along, let go it stays",
         };
         let label = self.curve_wave_label();
         let hint = label.as_deref().unwrap_or(hint);
-        let mut name = row![small(c.name.clone(), theme::TEXT_DIM), small(hint, theme::TEXT_FAINT)].spacing(12).align_y(Alignment::Center);
+        let mut name = row![small(c.name.clone(), theme::text_dim()), small(hint, theme::text_faint())].spacing(12).align_y(Alignment::Center);
         // The selected stroke's shape menu (as the canvas' right-click menu has it).
         for (words, op) in self.stroke_ops() {
             name = name.push(controls::action(words, Some(msg(MatrixMsg::Stroke(op)))));
@@ -382,33 +386,33 @@ nudge: pushing moves the value along, let go it stays",
                 let mut group: Option<String> = None;
                 for it in shown {
                     if group.as_deref() != Some(it.group.as_str()) && !it.group.is_empty() {
-                        col = col.push(container(small(it.group.clone(), theme::TEXT_FAINT)).padding(Padding { top: 8.0, ..Padding::ZERO }));
+                        col = col.push(container(small(it.group.clone(), theme::text_faint())).padding(Padding { top: 8.0, ..Padding::ZERO }));
                     }
                     group = Some(it.group.clone());
                     if it.pick == SourcePick::Motion {
-                        col = col.push(container(small(it.label.clone(), fade(theme::TEXT_FAINT, controls::DISABLED))).padding([3, 6]));
+                        col = col.push(container(small(it.label.clone(), fade(theme::text_faint(), controls::DISABLED))).padding([3, 6]));
                         continue;
                     }
                     let learning = matches!(it.pick, SourcePick::Learn(k) if self.ctl.controls.hub.learning() == Some(k));
                     let on = p.sources.contains(&it.pick) || learning;
                     let fresh = matches!(it.pick, SourcePick::NewCurve | SourcePick::NewPad | SourcePick::NewSlider | SourcePick::Learn(_));
-                    let ink = if fresh { theme::ACCENT } else { theme::TEXT_DIM };
+                    let ink = if fresh { theme::accent() } else { theme::text_dim() };
                     col = col.push(choice(it.label.clone(), on, ink, pick(PickMsg::Source(it.pick.clone()))));
                 }
                 if !items.iter().any(|i| matches!(i.pick, SourcePick::Is(Source::Curve { .. } | Source::Shape { .. }))) {
-                    col = col.push(container(small("no curves yet, no shapes on the canvas", theme::TEXT_FAINT)).padding([6, 0]));
+                    col = col.push(container(small("no curves yet, no shapes on the canvas", theme::text_faint())).padding([6, 0]));
                 }
                 scrollable(col).style(theme::scroller).height(Length::Fill).into()
             }
             PickFor::Targets(id) => {
                 let label = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map_or_else(String::new, |r| self.source_label(&r.source));
-                column![small("adding targets to the row on", theme::TEXT_FAINT), small(label, theme::TEXT)].spacing(4).into()
+                column![small("adding targets to the row on", theme::text_faint()), small(label, theme::text())].spacing(4).into()
             }
         };
         let transformers = column![
-            choice("standard".into(), true, theme::TEXT_DIM, pick(PickMsg::Query(p.query.clone()))),
-            small("speed · depth · tangent · gain", theme::TEXT_FAINT),
-            container(small("more transformers later", fade(theme::TEXT_FAINT, controls::DISABLED))).padding([8, 0]),
+            choice("standard".into(), true, theme::text_dim(), pick(PickMsg::Query(p.query.clone()))),
+            small("speed · depth · tangent · gain", theme::text_faint()),
+            container(small("more transformers later", fade(theme::text_faint(), controls::DISABLED))).padding([8, 0]),
         ]
         .spacing(4);
 
@@ -427,7 +431,7 @@ nudge: pushing moves the value along, let go it stays",
             let on = p.targets.contains(&o.target);
             let can = on || p.targets.len() < room;
             let b = button(
-                row![led(on, theme::ACCENT, can), text(o.param.clone()).size(theme::CAPTION).wrapping(text::Wrapping::None)]
+                row![led(on, theme::accent(), can), text(o.param.clone()).size(theme::CAPTION).wrapping(text::Wrapping::None)]
                     .spacing(6)
                     .align_y(Alignment::Center),
             )
@@ -437,11 +441,11 @@ nudge: pushing moves the value along, let go it stays",
             b.on_press_maybe(can.then(|| pick(PickMsg::Target(o.target.clone())))).into()
         };
         let thing_head = |t: &str| -> Element<'static, Message> {
-            container(small(t.to_string(), theme::TEXT_DIM)).padding(Padding { top: 4.0, ..Padding::ZERO }).into()
+            container(small(t.to_string(), theme::text_dim())).padding(Padding { top: 4.0, ..Padding::ZERO }).into()
         };
         let mut col = Column::new().spacing(1);
         for b in tree(&shown) {
-            col = col.push(container(small(b.track.to_string(), theme::TEXT)).padding(Padding { top: 10.0, bottom: 2.0, ..Padding::ZERO }));
+            col = col.push(container(small(b.track.to_string(), theme::text())).padding(Padding { top: 10.0, bottom: 2.0, ..Padding::ZERO }));
             let lines: Vec<(&str, Option<&super::matrix::Offer>)> = b
                 .things
                 .iter()
@@ -462,19 +466,19 @@ nudge: pushing moves the value along, let go it stays",
             col = col.push(row![a.width(Length::Fill), b2.width(Length::Fill)].spacing(16));
         }
         if total == 0 {
-            col = col.push(container(small("nothing matches", theme::TEXT_FAINT)).padding([6, 0]));
+            col = col.push(container(small("nothing matches", theme::text_faint())).padding([6, 0]));
         } else if total > LIST_MAX {
-            col = col.push(container(small(format!("{} more: search to narrow", total - LIST_MAX), theme::TEXT_FAINT)).padding([6, 0]));
+            col = col.push(container(small(format!("{} more: search to narrow", total - LIST_MAX), theme::text_faint())).padding([6, 0]));
         }
         let targets = scrollable(col).style(theme::scroller).height(Length::Fill);
 
-        let head = |s: &'static str, n: String| row![small(s, theme::TEXT), small(n, theme::TEXT_DIM)].spacing(8);
+        let head = |s: &'static str, n: String| row![small(s, theme::text()), small(n, theme::text_dim())].spacing(8);
         // Sources and targets as wide as their content asks; the transformer (one, for now) narrow.
         let columns = row![
             column![head("sources", format!("{} picked", p.sources.len())), sources].spacing(6).width(Length::FillPortion(3)),
-            container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::LINE)),
+            container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::line())),
             column![head("transformers", String::new()), transformers].spacing(6).width(TRANSFORMERS_W),
-            container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::LINE)),
+            container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::line())),
             column![head("targets", format!("{} / {room} picked", p.targets.len())), targets].spacing(6).width(Length::FillPortion(5)),
         ]
         .spacing(14)
@@ -504,9 +508,9 @@ const TRANSFORMERS_W: f32 = 180.0;
 
 /// One choice of a picker column: an LED and its label.
 fn choice<'a>(label: String, on: bool, ink: Color, press: Message) -> Element<'a, Message> {
-    let ink = if on { theme::TEXT } else { ink };
+    let ink = if on { theme::text() } else { ink };
     button(
-        row![led(on, theme::ACCENT, true), text(label).size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None)]
+        row![led(on, theme::accent(), true), text(label).size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None)]
             .spacing(6)
             .align_y(Alignment::Center),
     )
@@ -519,18 +523,18 @@ fn choice<'a>(label: String, on: bool, ink: Color, press: Message) -> Element<'a
 
 /// A target: its label, remove, its range on a bar with the value now; a tooltip with the rest.
 fn target_box<'a>(row_id: u64, i: usize, l: &LinkView, color: Color, dim: bool) -> Element<'a, Message> {
-    let ink = if l.missing.is_some() { theme::ERROR } else { theme::TEXT_DIM };
-    let x = button(icon(Icon::Reset, 10.0, theme::TEXT_FAINT))
+    let ink = if l.missing.is_some() { theme::error() } else { theme::text_dim() };
+    let x = button(icon(Icon::Reset, 10.0, theme::text_faint()))
         .padding(2)
         .style(theme::icon_button(false))
         .on_press(msg(MatrixMsg::RemoveTarget(row_id, i)));
     let mut head = row![container(small(l.label.clone(), ink)).width(Length::Fill).clip(true)].spacing(4).align_y(Alignment::Center);
     if l.shared {
-        head = head.push(small("+", theme::ACCENT));
+        head = head.push(small("+", theme::accent()));
     }
     head = head.push(x);
     let bar: Element<'a, Message> = match l.missing {
-        Some(m) => container(small(m, theme::ERROR)).height(20).center_y(20).into(),
+        Some(m) => container(small(m, theme::error())).height(20).center_y(20).into(),
         None => RangeBar { min: l.min, max: l.max, value: l.value, color, dim }.view(TARGET_W, 20.0, move |r| msg(MatrixMsg::Range(row_id, i, r))),
     };
     tip(column![head, bar].spacing(1).width(TARGET_W), target_tip(l), Position::Left)
@@ -538,12 +542,12 @@ fn target_box<'a>(row_id: u64, i: usize, l: &LinkView, color: Color, dim: bool) 
 
 /// A box saying what is missing.
 fn missing_box<'a>(what: &str, w: f32, h: f32) -> Element<'a, Message> {
-    container(small(what.to_string(), theme::ERROR)).width(w).height(h).center(Length::Fixed(w)).style(theme::card).into()
+    container(small(what.to_string(), theme::error())).width(w).height(h).center(Length::Fixed(w)).style(theme::card).into()
 }
 
 /// The disabled "+" after the transformer: more transformers come later.
 fn more_placeholder<'a>() -> Element<'a, Message> {
-    let b = button(container(icon(Icon::Plus, 12.0, fade(theme::TEXT_DIM, controls::DISABLED))).center(Length::Fill))
+    let b = button(container(icon(Icon::Plus, 12.0, fade(theme::text_dim(), controls::DISABLED))).center(Length::Fill))
         .width(22)
         .height(22)
         .padding(0)
@@ -553,20 +557,20 @@ fn more_placeholder<'a>() -> Element<'a, Message> {
 
 /// The empty window: one big "+".
 fn empty_view<'a>() -> Element<'a, Message> {
-    let plus = button(container(icon(Icon::Plus, 40.0, theme::TEXT)).center(Length::Fill))
+    let plus = button(container(icon(Icon::Plus, 40.0, theme::text())).center(Length::Fill))
         .width(96)
         .height(96)
         .padding(0)
         .style(|_, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
-                background: Some(iced::Background::Color(fade(theme::ACCENT, if hot { 0.3 } else { 0.14 }))),
-                border: iced::Border { color: fade(theme::ACCENT, if hot { 0.95 } else { 0.6 }), width: 1.5, radius: 48.0.into() },
+                background: Some(iced::Background::Color(fade(theme::accent(), if hot { 0.3 } else { 0.14 }))),
+                border: iced::Border { color: fade(theme::accent(), if hot { 0.95 } else { 0.6 }), width: 1.5, radius: 48.0.into() },
                 ..button::Style::default()
             }
         })
         .on_press(pick(PickMsg::Open));
-    let col = column![plus, small("connect a source to what it moves", theme::TEXT_FAINT)].spacing(14).align_x(Alignment::Center);
+    let col = column![plus, small("connect a source to what it moves", theme::text_faint())].spacing(14).align_x(Alignment::Center);
     container(col).center(Length::Fill).into()
 }
 

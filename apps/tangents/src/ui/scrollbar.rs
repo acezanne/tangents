@@ -103,7 +103,7 @@ impl canvas::Program<ScrollInput> for Scrollbar {
             let hot = self.dragging || state.hover || state.pressed;
             let h = if hot { theme::THUMB_H_HOT } else { theme::THUMB_H };
             let y = (bounds.height - h) / 2.0;
-            rounded(&mut f, Rectangle { x, y, width: len, height: h }, h / 2.0, if hot { theme::THUMB_HOT } else { theme::THUMB });
+            rounded(&mut f, Rectangle { x, y, width: len, height: h }, h / 2.0, if hot { theme::thumb_hot() } else { theme::thumb() });
         }
         vec![f.into_geometry()]
     }

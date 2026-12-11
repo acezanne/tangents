@@ -13,7 +13,7 @@
 //! written, as a fader writes it).
 
 use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
@@ -75,7 +75,7 @@ impl Pad {
         let zero = fl.y + fl.height * (hi / (hi - lo));
         f.stroke(
             &Path::line(Point::new(fl.x, zero), Point::new(fl.x + fl.width, zero)),
-            Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(white(26)) },
+            Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(26)) },
         );
         // The field spans about ten octaves; the cutoff sits at the puck.
         let octaves = 10.0;
@@ -98,7 +98,7 @@ impl Pad {
         let mid = fl.y + fl.height / 2.0;
         f.stroke(
             &Path::line(Point::new(fl.x, mid), Point::new(fl.x + fl.width, mid)),
-            Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(white(26)) },
+            Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(26)) },
         );
         let amount = self.x * 2.0 - 1.0;
         let peak = mid - amount * fl.height * 0.42;

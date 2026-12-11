@@ -198,7 +198,7 @@ impl<M> canvas::Program<M> for Picture<'_> {
             for (width, alpha) in [(6.0, 0.025), (3.0, 0.05), (1.0, 0.22)] {
                 let style = Stroke::default()
                     .with_width(width)
-                    .with_color(theme::fade(theme::SPECTRUM, alpha * glow))
+                    .with_color(theme::fade(theme::spectrum(), alpha * glow))
                     .with_line_join(LineJoin::Round)
                     .with_line_cap(LineCap::Round);
                 f.stroke(&path, style);
@@ -233,7 +233,7 @@ impl<M> canvas::Program<M> for Picture<'_> {
                         continue;
                     }
                     let at = Point::new(p.x * bounds.width, base - p.y * HEIGHT - p.age * DRIFT_RISE);
-                    f.fill(&Path::circle(at, 0.7 + 0.8 * p.level), theme::fade(theme::SPECTRUM, a));
+                    f.fill(&Path::circle(at, 0.7 + 0.8 * p.level), theme::fade(theme::spectrum(), a));
                 }
                 vec![f.into_geometry()]
             }

@@ -42,7 +42,7 @@ pub fn tip<'a>(e: Element<'a, Message>, s: &'static str) -> Element<'a, Message>
 
 /// "choose": the file dialog, into empty track `t`.
 fn choose_button<'a>(t: u64) -> Element<'a, Message> {
-    let b = button(row![icon(Icon::Folder, 11.0, theme::TEXT_DIM), text("choose").size(theme::CAPTION)].spacing(4).align_y(Alignment::Center))
+    let b = button(row![icon(Icon::Folder, 11.0, theme::text_dim()), text("choose").size(theme::CAPTION)].spacing(4).align_y(Alignment::Center))
         .padding([2, 8])
         .style(theme::pill)
         .on_press(msg(AudioMsg::Open(t)));
@@ -54,7 +54,7 @@ impl<'a> Header<'a> {
         let t = self.track;
         let chevron = button(
             row![
-                icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::TEXT_DIM),
+                icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::text_dim()),
                 theme::dot(self.color, 6.0),
                 text(self.name).size(theme::TEXT_MD).font(theme::WORDMARK).wrapping(text::Wrapping::None)
             ]
@@ -67,7 +67,7 @@ impl<'a> Header<'a> {
         let mut r = row![chevron, caption(self.what)].spacing(8).align_y(Alignment::Center);
         if self.missing {
             r = r.push(
-                row![container(space()).width(8).height(1).style(theme::hairline(theme::white(80))), caption("file missing")].spacing(6).align_y(Alignment::Center),
+                row![container(space()).width(8).height(1).style(theme::hairline(theme::ink(80))), caption("file missing")].spacing(6).align_y(Alignment::Center),
             );
         }
         r = r.push(space().width(Length::Fill));
@@ -83,7 +83,7 @@ impl<'a> Header<'a> {
         r = r.push(tip(menu::icon_button(Icon::Record, 14.0, Some(crate::app::record::toggle(t)), self.rec_open || self.recording), rec_tip));
         r = r.push(menu::icon_button(if self.muted { Icon::SpeakerOff } else { Icon::Speaker }, 14.0, Some(msg(AudioMsg::Mute(t))), self.muted));
         r = r.push(tip(menu::icon_button(Icon::Trash, 13.0, Some(msg(AudioMsg::Remove(t))), false), "remove this audio track (undo brings it back)"));
-        let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
+        let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
         iced::widget::column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
     }
 }

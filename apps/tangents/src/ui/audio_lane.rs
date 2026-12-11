@@ -423,7 +423,7 @@ mod tests {
             looped: false,
             locked: false,
             onsets: &[],
-            color: theme::ACCENT,
+            color: theme::accent(),
             muted: false,
             time: Time { vp: Viewport::default(), steps: Steps::per_cycle(16), beat: 480, bar: 1920, total: 1920 },
             head: Head { ticks: head, playing: true, marker: false },

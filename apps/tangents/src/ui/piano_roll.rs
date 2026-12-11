@@ -13,7 +13,7 @@ use crate::model::notes::{self, NoteKey, PITCH_MAX, PITCH_MIN, RULER_H, RollView
 use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::Tool;
 use crate::ui::margin;
-use crate::ui::theme::{self, fade, white};
+use crate::ui::theme::{self, fade, ink};
 use crate::ui::timeline::{self, Head, Time, hair_h, hline, rounded, vline};
 use iced::alignment::Vertical;
 use iced::keyboard;
@@ -145,11 +145,19 @@ pub struct Layer {
 
 impl Layer {
     pub fn draw(&self, renderer: &Renderer, size: Size, key: u64, f: impl FnOnce(&mut Frame)) -> Geometry {
-        if self.key.get() != key {
+        if self.rekey(key) {
             self.cache.clear();
-            self.key.set(key);
         }
         self.cache.draw(renderer, size, f)
+    }
+
+    /// Takes `key` (with the theme's generation folded in, so a new palette redraws every
+    /// layer); true if it differs from the one drawn last, and the cache must be cleared.
+    fn rekey(&self, key: u64) -> bool {
+        let key = key ^ theme::generation().wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let stale = self.key.get() != key;
+        self.key.set(key);
+        stale
     }
 }
 
@@ -256,7 +264,7 @@ pub fn tail_button_at(size: Size, p: Point) -> Option<BarStep> {
 /// does (or why not) beside it.
 pub fn draw_tail_buttons(f: &mut Frame, bars: i64, size: Size, hot: Option<BarStep>) {
     let (top, buttons) = tail_buttons(size);
-    label(f, &format!("bars {bars}"), top, 10.0, theme::TEXT_FAINT, Alignment::Center);
+    label(f, &format!("bars {bars}"), top, 10.0, theme::text_faint(), Alignment::Center);
     for (step, c) in buttons {
         let on = step.refusal(bars).is_none();
         bar_button(f, c, step.glyph(), on, hot == Some(step));
@@ -265,19 +273,19 @@ pub fn draw_tail_buttons(f: &mut Frame, bars: i64, size: Size, hot: Option<BarSt
     let words = step.refusal(bars).unwrap_or(step.hint());
     let w = 6.0 * words.chars().count() as f32 + 16.0;
     let r = Rectangle { x: (c.x - BAR_D / 2.0 - 8.0 - w).max(2.0), y: c.y - 10.0, width: w, height: 20.0 };
-    rounded(f, r, 10.0, fade(theme::BG_MID, 0.94));
-    label(f, words, Point::new(r.x + w / 2.0, c.y), 10.5, theme::TEXT_DIM, Alignment::Center);
+    rounded(f, r, 10.0, fade(theme::background(), 0.94));
+    label(f, words, Point::new(r.x + w / 2.0, c.y), 10.5, theme::text_dim(), Alignment::Center);
 }
 
 /// One bar button: a ghost circle with its text; a disabled one fainter, not lit.
 fn bar_button(f: &mut Frame, c: Point, glyph: &str, on: bool, hot: bool) {
     let disc = Path::circle(c, BAR_D / 2.0);
-    f.fill(&disc, if on && hot { theme::SURFACE_3 } else { theme::SURFACE });
-    f.stroke(&disc, Stroke::default().with_width(1.0).with_color(if on { theme::LINE_STRONG } else { theme::LINE }));
+    f.fill(&disc, if on && hot { theme::surface_3() } else { theme::surface() });
+    f.stroke(&disc, Stroke::default().with_width(1.0).with_color(if on { theme::line_strong() } else { theme::line() }));
     let color = match (on, hot) {
-        (false, _) => fade(theme::TEXT_FAINT, 0.5),
-        (true, true) => theme::TEXT,
-        (true, false) => theme::TEXT_DIM,
+        (false, _) => fade(theme::text_faint(), 0.5),
+        (true, true) => theme::text(),
+        (true, false) => theme::text_dim(),
     };
     label(f, glyph, Point::new(c.x, c.y - 0.5), 11.5, color, Alignment::Center);
 }
@@ -342,16 +350,16 @@ impl PianoRoll<'_> {
                 let pc = usize::from(pitch % 12);
                 let y = v.y_of(pitch);
                 let lane = if pc == usize::from(self.root % 12) {
-                    Some(theme::ROOT_LANE)
+                    Some(theme::root_lane())
                 } else if self.scale[pc] {
-                    Some(theme::SCALE_LANE)
+                    Some(theme::scale_lane())
                 } else {
                     None
                 };
                 if let Some(c) = lane {
                     f.fill_rectangle(Point::new(GUTTER, y), Size::new(area.width, v.row_h), c);
                 }
-                hair_h(f, y + v.row_h, GUTTER, size.width, if pc == 0 { theme::GRID_OCTAVE } else { theme::GRID_ROW });
+                hair_h(f, y + v.row_h, GUTTER, size.width, if pc == 0 { theme::grid_octave() } else { theme::grid_row() });
             }
         });
         // The time grid draws in the canvas' own coordinates; clip it the same way.
@@ -416,29 +424,29 @@ impl PianoRoll<'_> {
                     // Minimal keys: a hairline under each, the black ones a darker band; the root
                     // a touch of the track's colour.
                     if black {
-                        f.fill_rectangle(Point::new(left + 2.0, y), Size::new(key_w * 0.6, v.row_h), theme::rgba(10, 4, 24, 200));
+                        f.fill_rectangle(Point::new(left + 2.0, y), Size::new(key_w * 0.6, v.row_h), theme::black_key(200));
                     }
                     if pc == usize::from(self.root % 12) {
                         f.fill_rectangle(Point::new(GUTTER - 3.0, y + 1.0), Size::new(2.0, (v.row_h - 2.0).max(1.0)), fade(self.color, 0.7));
                     }
-                    hline(f, y + v.row_h, left + 2.0, GUTTER - 2.0, if pc == 0 { white(46) } else { white(18) });
+                    hline(f, y + v.row_h, left + 2.0, GUTTER - 2.0, if pc == 0 { ink(46) } else { ink(18) });
                     if Some(pitch) == sounding {
-                        f.fill_rectangle(Point::new(left + 2.0, y + 0.5), Size::new(key_w, v.row_h - 1.0), fade(theme::ACCENT, 0.75));
+                        f.fill_rectangle(Point::new(left + 2.0, y + 0.5), Size::new(key_w, v.row_h - 1.0), fade(theme::accent(), 0.75));
                     } else if Some(pitch) == hovered {
-                        f.fill_rectangle(Point::new(left + 2.0, y + 0.5), Size::new(key_w, v.row_h - 1.0), white(30));
+                        f.fill_rectangle(Point::new(left + 2.0, y + 0.5), Size::new(key_w, v.row_h - 1.0), ink(30));
                     }
                     if pc == 0 && v.row_h >= 7.0 {
                         let name = crate::model::scales::pitch_name(pitch);
-                        label(f, &name, Point::new(GUTTER - 6.0, y + v.row_h / 2.0), 9.0, theme::TEXT_DIM, Alignment::Right);
+                        label(f, &name, Point::new(GUTTER - 6.0, y + v.row_h / 2.0), 9.0, theme::text_dim(), Alignment::Right);
                     }
                     continue;
                 }
                 let r = Rectangle { x: 2.0, y: y + 0.5, width: if black { key_w * 0.58 } else { key_w }, height: v.row_h - 1.0 };
-                rounded(f, r, 2.5, if black { theme::rgba(10, 4, 24, 217) } else { white(30) });
+                rounded(f, r, 2.5, if black { theme::black_key(217) } else { ink(30) });
                 if Some(pitch) == sounding {
-                    rounded(f, r, 2.5, fade(theme::ACCENT, 0.75));
+                    rounded(f, r, 2.5, fade(theme::accent(), 0.75));
                 } else if Some(pitch) == hovered {
-                    rounded(f, r, 2.5, white(36));
+                    rounded(f, r, 2.5, ink(36));
                 }
                 if pc == 0 && v.row_h >= 9.0 {
                     let name = crate::model::scales::pitch_name(pitch);
@@ -447,7 +455,7 @@ impl PianoRoll<'_> {
                         &name,
                         Point::new(GUTTER - 8.0, y + v.row_h / 2.0),
                         9.5,
-                        if Some(pitch) == sounding { theme::TEXT } else { theme::TEXT_DIM },
+                        if Some(pitch) == sounding { theme::text() } else { theme::text_dim() },
                         Alignment::Right,
                     );
                 }
@@ -464,9 +472,9 @@ impl PianoRoll<'_> {
         for (i, c) in LaneControl::ALL.iter().enumerate() {
             let cy = top + CONTROL_H * (i as f32 + 0.5);
             let cx = STRIP_W / 2.0;
-            let ink = if hot == Some(*c) { theme::TEXT } else { theme::TEXT_DIM };
+            let ink = if hot == Some(*c) { theme::text() } else { theme::text_dim() };
             if hot == Some(*c) {
-                rounded(f, Rectangle { x: 3.0, y: cy - CONTROL_H / 2.0 + 1.0, width: STRIP_W - 6.0, height: CONTROL_H - 2.0 }, 3.0, white(20));
+                rounded(f, Rectangle { x: 3.0, y: cy - CONTROL_H / 2.0 + 1.0, width: STRIP_W - 6.0, height: CONTROL_H - 2.0 }, 3.0, theme::ink(20));
             }
             let s = Stroke { line_cap: canvas::LineCap::Round, ..Stroke::default().with_width(1.3).with_color(ink) };
             let line = |f: &mut Frame, a: (f32, f32), b: (f32, f32)| {
@@ -498,7 +506,7 @@ impl PianoRoll<'_> {
                 }
             }
             if hot == Some(*c) {
-                label(f, c.tip(), Point::new(GUTTER + 6.0, cy), 9.5, theme::TEXT_DIM, Alignment::Left);
+                label(f, c.tip(), Point::new(GUTTER + 6.0, cy), 9.5, theme::text_dim(), Alignment::Left);
             }
         }
     }
@@ -508,7 +516,7 @@ impl PianoRoll<'_> {
 pub fn ruler(f: &mut Frame, t: &Time, bars: i64, size: Size) {
     {
         let right = timeline::right(size.width);
-        hline(f, RULER_H - 1.0, 0.0, right, theme::LINE);
+        hline(f, RULER_H - 1.0, 0.0, right, theme::line());
         let area = Rectangle { x: GUTTER, y: 0.0, width: right - GUTTER, height: RULER_H };
         f.with_clip(area, |f| {
             let bar_px = t.vp.width_of(t.bar).max(0.01);
@@ -518,15 +526,15 @@ pub fn ruler(f: &mut Frame, t: &Time, bars: i64, size: Size) {
             }
             for i in t.vp.visible_lines(t.bar, GUTTER - bar_px, size.width, t.total) {
                 let x = t.vp.x_of(i * t.bar);
-                vline(f, x, RULER_H - 8.0, RULER_H - 1.0, white(56));
+                vline(f, x, RULER_H - 8.0, RULER_H - 1.0, ink(56));
                 if i < bars && i % every == 0 {
-                    label(f, &(i + 1).to_string(), Point::new(x + 5.0, RULER_H / 2.0), 10.5, theme::TEXT_DIM, Alignment::Left);
+                    label(f, &(i + 1).to_string(), Point::new(x + 5.0, RULER_H / 2.0), 10.5, theme::text_dim(), Alignment::Left);
                 }
             }
             if t.vp.width_of(t.beat) >= 12.0 {
                 for i in t.vp.visible_lines(t.beat, GUTTER, size.width, t.total) {
                     if (i * t.beat) % t.bar != 0 {
-                        vline(f, t.vp.x_of(i * t.beat), RULER_H - 4.0, RULER_H - 1.0, white(31));
+                        vline(f, t.vp.x_of(i * t.beat), RULER_H - 4.0, RULER_H - 1.0, ink(31));
                     }
                 }
             }
@@ -553,10 +561,10 @@ impl PianoRoll<'_> {
             });
         }
         if let Some(r) = self.marquee {
-            f.fill_rectangle(r.position(), r.size(), theme::rgba(201, 162, 255, 20));
+            f.fill_rectangle(r.position(), r.size(), theme::fade(theme::accent(), 20.0 / 255.0));
             let dash = canvas::LineDash { segments: &[4.0, 3.0], offset: 0 };
             let rect = Path::rectangle(Point::new(r.x.round() + 0.5, r.y.round() + 0.5), Size::new(r.width.round(), r.height.round()));
-            f.stroke(&rect, Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(white(140)) });
+            f.stroke(&rect, Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(ink(140)) });
         }
         let hot = if let Hover::Bar(s) = hover { Some(s) } else { None };
         if !self.lane {
@@ -571,9 +579,9 @@ fn ghost(f: &mut Frame, r: Rectangle, color: Color, alpha: f32) {
     let rr = Rectangle { x: r.x + 0.5, y: r.y + 1.5, width: (r.width - 1.0).max(3.0), height: (r.height - 3.0).max(2.0) };
     let radius = 5.0_f32.min(rr.height / 2.0);
     // A contrast floor rather than a fixed alpha: as readable in a dark ink as in a light one.
-    rounded(f, rr, radius, fade(theme::faint(color, theme::BG_MID, 1.2), alpha));
+    rounded(f, rr, radius, fade(theme::faint(color, theme::background(), 1.2), alpha));
     let edge = Path::rounded_rectangle(Point::new(rr.x + 0.5, rr.y + 0.5), Size::new(rr.width - 1.0, rr.height - 1.0), radius.into());
-    f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(theme::faint(color, theme::BG_MID, 2.4), alpha)));
+    f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(theme::faint(color, theme::background(), 2.4), alpha)));
 }
 
 /// One note: a soft pill in the instrument's colour; selected ones brighter with a white edge.
@@ -586,11 +594,11 @@ fn note(f: &mut Frame, r: Rectangle, color: Color, selected: bool, hovered: bool
     let radius = 5.0_f32.min(h / 2.0);
     rounded(f, rr, radius, fade(color, alpha * if selected { 1.0 } else { 0.82 }));
     if selected || hovered {
-        rounded(f, rr, radius, fade(Color::WHITE, alpha * if selected { 0.38 } else { 0.18 }));
+        rounded(f, rr, radius, fade(theme::text(), alpha * if selected { 0.38 } else { 0.18 }));
     }
     if selected && focused {
         let edge = Path::rounded_rectangle(Point::new(x + 0.5, y + 0.5), Size::new(w - 1.0, h - 1.0), radius.into());
-        f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, alpha)));
+        f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(theme::text(), alpha)));
     }
 }
 
@@ -758,5 +766,24 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             Hover::None if self.tool == Tool::Draw => mouse::Interaction::Crosshair,
             Hover::None => mouse::Interaction::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Layer;
+    use crate::ui::theme::{self, Palette};
+
+    #[test]
+    fn a_new_palette_clears_every_cached_layer() {
+        let layer = Layer::default();
+        assert!(!layer.rekey(0), "a fresh layer at key 0 in the default palette is current");
+        assert!(layer.rekey(7), "a new key redraws");
+        assert!(!layer.rekey(7), "the same key keeps the drawing");
+        theme::install(Palette::LIGHT);
+        assert!(layer.rekey(7), "the same key in a new palette redraws");
+        assert!(!layer.rekey(7));
+        theme::install(Palette::DARK);
+        assert!(layer.rekey(7), "and back");
     }
 }

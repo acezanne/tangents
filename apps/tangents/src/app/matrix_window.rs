@@ -393,6 +393,9 @@ impl Tangents {
 
     /// Window `id`'s view.
     pub fn view_window(&self, id: window::Id) -> iced::Element<'_, Message> {
+        // The app's palette is the one everything draws from (it is, after boot and every
+        // change: this only keeps it so).
+        crate::ui::theme::install(self.palette);
         let content = if self.mx.window == Some(id) {
             self.matrix_view()
         } else if self.gallery.welcome.is_some() {

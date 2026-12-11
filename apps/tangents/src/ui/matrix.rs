@@ -15,7 +15,7 @@ use crate::model::canvas::{GRIP_TOL, Pick, pick_with};
 use crate::model::shapes::{Pt, Shape};
 use crate::model::transform::{self, Affine, BOX_PAD, Mods, Rect};
 use crate::ui::piano_roll::label;
-use crate::ui::theme::{self, fade, white};
+use crate::ui::theme::{self, fade, ink};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineDash, LineJoin, Path, Stroke};
 use iced::widget::text::Alignment;
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
@@ -29,8 +29,8 @@ fn line(w: f32, c: Color) -> Stroke<'static> {
 
 fn field(f: &mut Frame, size: Size, hot: bool) {
     let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(size.width - 1.0, size.height - 1.0), 4.0.into());
-    f.fill(&outline, white(if hot { 8 } else { 4 }));
-    f.stroke(&outline, line(1.0, white(if hot { 46 } else { 26 })));
+    f.fill(&outline, ink(if hot { 8 } else { 4 }));
+    f.stroke(&outline, line(1.0, ink(if hot { 46 } else { 26 })));
 }
 
 /// A signal drawn across its box: `values` evenly across (0 bottom … 1 top), a dot at `dot`
@@ -66,14 +66,14 @@ impl<M> canvas::Program<M> for Trace {
         field(&mut f, bounds.size(), false);
         let a = if self.dim { 0.4 } else { 1.0 };
         if self.rails {
-            let dash = Stroke { line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 }, ..line(1.0, white(40)) };
+            let dash = Stroke { line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 }, ..line(1.0, ink(40)) };
             for v in [0.0, 1.0] {
                 let y = self.y(v, h).round() + 0.5;
                 f.stroke(&Path::line(Point::new(3.0, y), Point::new(w - 3.0, y)), dash);
             }
         }
         let mid = self.y(0.5, h).round() + 0.5;
-        f.stroke(&Path::line(Point::new(3.0, mid), Point::new(w - 3.0, mid)), line(1.0, white(14)));
+        f.stroke(&Path::line(Point::new(3.0, mid), Point::new(w - 3.0, mid)), line(1.0, ink(14)));
         let n = self.values.len();
         if n >= 2 {
             let path = Path::new(|b| {
@@ -88,7 +88,7 @@ impl<M> canvas::Program<M> for Trace {
         if let Some((x, v)) = self.dot {
             let p = Point::new(3.0 + (w - 6.0) * x.clamp(0.0, 1.0), self.y(v, h));
             f.fill(&Path::circle(p, 5.5), fade(self.color, 0.2 * a));
-            f.fill(&Path::circle(p, 2.75), fade(theme::TEXT, a));
+            f.fill(&Path::circle(p, 2.75), fade(theme::text(), a));
         }
         vec![f.into_geometry()]
     }
@@ -208,7 +208,7 @@ impl canvas::Program<RangeInput> for RangeBar {
         let x = |v: f32| RANGE_INSET + v.clamp(0.0, 1.0) * (w - 2.0 * RANGE_INSET);
         let cy = h / 2.0;
         // The travel: a hairline track.
-        f.stroke(&Path::line(Point::new(x(0.0), cy), Point::new(x(1.0), cy)), line(2.0, white(if hot { 40 } else { 26 })));
+        f.stroke(&Path::line(Point::new(x(0.0), cy), Point::new(x(1.0), cy)), line(2.0, ink(if hot { 40 } else { 26 })));
         // The range: brighter between its ends; upside down (min past max) dashed.
         let (lo, hi) = (self.min.min(self.max), self.min.max(self.max));
         let span = if self.min <= self.max {
@@ -221,25 +221,25 @@ impl canvas::Program<RangeInput> for RangeBar {
         if let Some(v) = self.value {
             let vx = x(v);
             f.fill(&Path::circle(Point::new(vx, cy), 5.0), fade(self.color, 0.25 * a));
-            f.stroke(&Path::line(Point::new(vx, cy - 5.0), Point::new(vx, cy + 5.0)), line(2.0, fade(theme::TEXT, a)));
+            f.stroke(&Path::line(Point::new(vx, cy - 5.0), Point::new(vx, cy + 5.0)), line(2.0, fade(theme::text(), a)));
         }
         // The ends: min a hollow ring, max a filled dot.
         let ring = |f: &mut Frame, v: f32, filled: bool, held: bool| {
             let p = Point::new(x(v), cy);
             let r = if held { 4.5 } else { 3.75 };
             if filled {
-                f.fill(&Path::circle(p, r), fade(theme::TEXT, a));
+                f.fill(&Path::circle(p, r), fade(theme::text(), a));
             } else {
-                f.fill(&Path::circle(p, r), theme::BG_TOP);
-                f.stroke(&Path::circle(p, r), line(1.25, fade(theme::TEXT, a)));
+                f.fill(&Path::circle(p, r), theme::background());
+                f.stroke(&Path::circle(p, r), line(1.25, fade(theme::text(), a)));
             }
         };
         ring(&mut f, self.min, false, state.held == Some(End::Min));
         ring(&mut f, self.max, true, state.held == Some(End::Max));
         if hot {
             let pct = |v: f32| format!("{:.0}", v * 100.0);
-            label(&mut f, &pct(self.min), Point::new(x(self.min), 3.5), theme::CAPTION - 2.5, theme::TEXT_DIM, Alignment::Center);
-            label(&mut f, &pct(self.max), Point::new(x(self.max), h - 3.5), theme::CAPTION - 2.5, theme::TEXT_DIM, Alignment::Center);
+            label(&mut f, &pct(self.min), Point::new(x(self.min), 3.5), theme::CAPTION - 2.5, theme::text_dim(), Alignment::Center);
+            label(&mut f, &pct(self.max), Point::new(x(self.max), h - 3.5), theme::CAPTION - 2.5, theme::text_dim(), Alignment::Center);
         }
         vec![f.into_geometry()]
     }
@@ -426,11 +426,11 @@ impl canvas::Program<CurveInput> for CurveCanvas<'_> {
         // The bars, faint; the middle and quarters of the height fainter still.
         for i in 1..self.bars {
             let x = (size.width * i as f32 / self.bars as f32).round() + 0.5;
-            f.stroke(&Path::line(Point::new(x, 2.0), Point::new(x, size.height - 2.0)), line(1.0, theme::fade(theme::GRID_BAR, 0.35)));
+            f.stroke(&Path::line(Point::new(x, 2.0), Point::new(x, size.height - 2.0)), line(1.0, theme::fade(theme::grid_bar(), 0.35)));
         }
         for q in [0.25, 0.5, 0.75] {
             let y = (size.height * q).round() + 0.5;
-            f.stroke(&Path::line(Point::new(2.0, y), Point::new(size.width - 2.0, y)), line(1.0, white(if q == 0.5 { 16 } else { 8 })));
+            f.stroke(&Path::line(Point::new(2.0, y), Point::new(size.width - 2.0, y)), line(1.0, ink(if q == 0.5 { 16 } else { 8 })));
         }
         for (i, s) in self.strokes.iter().enumerate() {
             let path = stroke_path(s, size);
@@ -440,7 +440,7 @@ impl canvas::Program<CurveInput> for CurveCanvas<'_> {
             if sel && !s.is_made() {
                 for a in &s.anchors {
                     let (x, y) = curve_xy(a.at, size);
-                    f.fill(&Path::rectangle(Point::new(x - 2.5, y - 2.5), Size::new(5.0, 5.0)), theme::TEXT);
+                    f.fill(&Path::rectangle(Point::new(x - 2.5, y - 2.5), Size::new(5.0, 5.0)), theme::text());
                 }
             }
         }
@@ -462,15 +462,15 @@ impl canvas::Program<CurveInput> for CurveCanvas<'_> {
             crate::ui::canvas::made_marks(&mut f, s, at, hot == Pick::Freq(i), hot == Pick::Width(i));
         }
         if let Some(d) = &self.draft {
-            f.stroke(&stroke_path(d, size), line(1.5, theme::TEXT));
+            f.stroke(&stroke_path(d, size), line(1.5, theme::text()));
             for a in &d.anchors {
                 let (x, y) = curve_xy(a.at, size);
-                f.fill(&Path::circle(Point::new(x, y), 2.5), theme::TEXT);
+                f.fill(&Path::circle(Point::new(x, y), 2.5), theme::text());
             }
         }
         if let Some(h) = self.head {
             let x = (size.width * h.clamp(0.0, 1.0)).round() + 0.5;
-            f.stroke(&Path::line(Point::new(x, 1.0), Point::new(x, size.height - 1.0)), line(1.0, white(150)));
+            f.stroke(&Path::line(Point::new(x, 1.0), Point::new(x, size.height - 1.0)), line(1.0, ink(150)));
         }
         vec![f.into_geometry()]
     }

@@ -8,7 +8,7 @@
 
 use crate::ui::knob::FINE;
 use crate::ui::piano_roll::label;
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineDash, Path, Stroke};
 use iced::widget::text::Alignment;
@@ -151,20 +151,20 @@ impl canvas::Program<XyInput> for Xy {
         let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(WIDTH - 1.0, HEIGHT - 1.0), 4.0.into());
         // The sends' pad wears the mixer's lighter ground (it sends to the mixer's auxes).
         if self.lift {
-            f.fill(&outline, theme::MIXER_LIFT);
+            f.fill(&outline, theme::mixer_fill());
         }
-        f.fill(&outline, white(if hot { 8 } else { 4 }));
-        f.stroke(&outline, line(1.0, white(if hot { 60 } else { 38 })));
+        f.fill(&outline, ink(if hot { 8 } else { 4 }));
+        f.stroke(&outline, line(1.0, ink(if hot { 60 } else { 38 })));
         let (cx, cy) = ((fl.x + fl.width / 2.0).round() + 0.5, (fl.y + fl.height / 2.0).round() + 0.5);
-        let dash = Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..line(1.0, white(26)) };
+        let dash = Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..line(1.0, ink(26)) };
         f.stroke(&Path::line(Point::new(cx, fl.y), Point::new(cx, fl.y + fl.height)), dash);
         f.stroke(&Path::line(Point::new(fl.x, cy), Point::new(fl.x + fl.width, cy)), dash);
         for i in 1..4 {
             let t = i as f32 / 4.0;
             let x = (fl.x + t * fl.width).round() + 0.5;
             let y = (fl.y + t * fl.height).round() + 0.5;
-            f.stroke(&Path::line(Point::new(x, HEIGHT - 1.0), Point::new(x, HEIGHT - 3.5)), line(1.0, white(46)));
-            f.stroke(&Path::line(Point::new(1.0, y), Point::new(3.5, y)), line(1.0, white(46)));
+            f.stroke(&Path::line(Point::new(x, HEIGHT - 1.0), Point::new(x, HEIGHT - 3.5)), line(1.0, ink(46)));
+            f.stroke(&Path::line(Point::new(1.0, y), Point::new(3.5, y)), line(1.0, ink(46)));
         }
         // Lines from the axes to the puck while it sends anything.
         let p = self.puck();
@@ -180,8 +180,8 @@ impl canvas::Program<XyInput> for Xy {
         if hot {
             let (one, two) = &self.readout;
             // Small: across along the bottom edge, up at the top left, inside the outline.
-            label(&mut f, one, Point::new(WIDTH - 4.0, HEIGHT - 9.0), theme::CAPTION - 2.5, theme::TEXT, Alignment::Right);
-            label(&mut f, two, Point::new(4.0, 8.0), theme::CAPTION - 2.5, theme::TEXT, Alignment::Left);
+            label(&mut f, one, Point::new(WIDTH - 4.0, HEIGHT - 9.0), theme::CAPTION - 2.5, theme::text(), Alignment::Right);
+            label(&mut f, two, Point::new(4.0, 8.0), theme::CAPTION - 2.5, theme::text(), Alignment::Left);
         }
         vec![f.into_geometry()]
     }

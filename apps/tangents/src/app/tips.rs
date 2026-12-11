@@ -262,7 +262,7 @@ impl Tangents {
             let Some((_, item, _)) = self.tips.hover else { return none() };
             let (Some(at), Some(words)) = (self.rect_of(owner, item), self.tip_words(owner, item)) else { return none() };
             let w = words.chars().count() as f32 * 6.2 + 18.0;
-            let t = container(text(words).size(theme::CAPTION).color(theme::TEXT)).padding([3, 8]).style(theme::popover);
+            let t = container(text(words).size(theme::CAPTION).color(theme::text())).padding([3, 8]).style(theme::popover);
             placed(t.into(), spot(at, size, w, TIP_H))
         });
         stack![e, layer].into()
@@ -320,19 +320,19 @@ impl Tangents {
             (_, n) => format!("{n} notes"),
         };
         let mean = if vels.is_empty() { f32::from(VELOCITY) } else { vels.iter().map(|v| f32::from(*v)).sum::<f32>() / vels.len() as f32 };
-        let label = |s: &'static str| container(text(s).size(theme::CAPTION).color(theme::TEXT_DIM)).width(58);
+        let label = |s: &'static str| container(text(s).size(theme::CAPTION).color(theme::text_dim())).width(58);
         let vel = row![
             label("velocity"),
             slider(1.0..=127.0, mean, |v| Message::Tip(TipMsg::Velocity(v)))
                 .on_release(Message::Tip(TipMsg::Done))
                 .width(Length::Fill)
                 .style(theme::thin_slider),
-            container(text(velocity_words(&vels)).size(theme::CAPTION).color(theme::TEXT)).width(64),
+            container(text(velocity_words(&vels)).size(theme::CAPTION).color(theme::text())).width(64),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
         let mut lines = 1usize;
-        let mut body = column![text(title).size(theme::CAPTION).color(theme::TEXT_DIM), vel].spacing(6);
+        let mut body = column![text(title).size(theme::CAPTION).color(theme::text_dim()), vel].spacing(6);
         match owner {
             Owner::Drums(t) => {
                 let t = TrackId(t);
@@ -367,14 +367,14 @@ impl Tangents {
                         let words = if value <= 0.0 { "off".to_string() } else { format!("{:.0} %", value * 100.0) };
                         lines += 1;
                         body = body.push(
-                            row![label(name), s, container(text(words).size(theme::CAPTION).color(theme::TEXT)).width(64)]
+                            row![label(name), s, container(text(words).size(theme::CAPTION).color(theme::text())).width(64)]
                                 .spacing(6)
                                 .align_y(Alignment::Center),
                         );
                     }
                 } else {
                     body = body
-                        .push(text("a wave's or a distorted shape's points are made: no smoothing").size(theme::CAPTION).color(theme::TEXT_FAINT));
+                        .push(text("a wave's or a distorted shape's points are made: no smoothing").size(theme::CAPTION).color(theme::text_faint()));
                 }
             }
             _ => {}

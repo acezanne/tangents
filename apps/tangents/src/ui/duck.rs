@@ -15,7 +15,7 @@
 //! Fed 30 times a second; drawn only while something moves.
 
 use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
 use iced::{Color, Element, Point, Rectangle, Renderer, Theme, mouse};
@@ -195,7 +195,7 @@ impl Pad {
             if *hit {
                 let x = x_of(k).round() + 0.5;
                 let y = fl.y + fl.height;
-                f.stroke(&Path::line(Point::new(x, y - 4.0), Point::new(x, y)), Stroke::default().with_width(1.0).with_color(white(110)));
+                f.stroke(&Path::line(Point::new(x, y - 4.0), Point::new(x, y)), Stroke::default().with_width(1.0).with_color(ink(110)));
             }
         }
     }
@@ -213,7 +213,7 @@ impl Pad {
         let hit = x_of(0.0).round() + 0.5;
         f.stroke(
             &Path::line(Point::new(hit, top - 4.0), Point::new(hit, bottom + 4.0)),
-            Stroke { line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(white(40)) },
+            Stroke { line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(40)) },
         );
         let (start, ramp) = if onset < 0.0 { (onset, -onset) } else { (0.0, onset.max(1.0)) };
         let r_at = |ms: f32| {

@@ -44,7 +44,7 @@ impl<'a> Header<'a> {
     pub fn view(mut self) -> Element<'a, Message> {
         let chevron = button(
             row![
-                icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::TEXT_DIM),
+                icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::text_dim()),
                 theme::dot(self.color, 6.0),
                 text(self.name.clone()).size(theme::TEXT_MD).font(theme::WORDMARK)
             ]
@@ -56,7 +56,7 @@ impl<'a> Header<'a> {
         .on_press(Message::ToggleDrums);
         let open = self.popup == Some(Popup::DrumInstrument);
         let trigger =
-            button(controls::with_caret(text(self.instrument.clone()).size(TEXT_SM).color(theme::TEXT_DIM).wrapping(text::Wrapping::None), open))
+            button(controls::with_caret(text(self.instrument.clone()).size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None), open))
                 .padding([3, 8])
                 .style(theme::trigger(open))
                 .on_press(Message::Toggle(Popup::DrumInstrument));
@@ -64,7 +64,7 @@ impl<'a> Header<'a> {
         let mut r = row![chevron, pick].spacing(6).align_y(Alignment::Center);
         if self.has_editor {
             r = r.push(
-                button(row![icon(Icon::Window, 12.0, theme::TEXT_DIM), text("editor").size(theme::CAPTION)].spacing(5).align_y(Alignment::Center))
+                button(row![icon(Icon::Window, 12.0, theme::text_dim()), text("editor").size(theme::CAPTION)].spacing(5).align_y(Alignment::Center))
                     .padding([3, 10])
                     .style(theme::pill)
                     .on_press(Message::OpenEditor(Part::Drums)),
@@ -77,7 +77,7 @@ impl<'a> Header<'a> {
         if let Some((name, panel)) = self.custom.take() {
             let open = panel.is_some();
             let label = name.unwrap_or_else(|| "choose…".into());
-            let trigger = button(controls::with_caret(text(label).size(TEXT_SM).color(theme::TEXT_DIM).wrapping(text::Wrapping::None), open))
+            let trigger = button(controls::with_caret(text(label).size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None), open))
                 .padding([3, 8])
                 .style(theme::trigger(open))
                 .on_press(Message::Toggle(Popup::CustomKit));
@@ -89,7 +89,7 @@ impl<'a> Header<'a> {
         r = r.push(space().width(Length::Fill));
         if self.missing && !self.collapsed {
             r = r.push(
-                row![container(space()).width(8).height(1).style(theme::hairline(theme::white(80))), caption("no sound yet")]
+                row![container(space()).width(8).height(1).style(theme::hairline(theme::ink(80))), caption("no sound yet")]
                     .spacing(6)
                     .align_y(Alignment::Center),
             );
@@ -120,7 +120,7 @@ impl<'a> Header<'a> {
                 "remove this drum track (undo brings it back)",
             ));
         }
-        let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
+        let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
         iced::widget::column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
     }
 }

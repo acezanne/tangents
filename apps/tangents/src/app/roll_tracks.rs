@@ -339,7 +339,7 @@ impl Tangents {
         (n > 0).then(|| {
             let words = if n == 1 { "1 drawn note".to_string() } else { format!("{n} drawn notes") };
             row![
-                text(words).size(theme::CAPTION).color(theme::TEXT_FAINT),
+                text(words).size(theme::CAPTION).color(theme::text_faint()),
                 button(text("move notes to a piano roll track").size(theme::CAPTION))
                     .padding([2, 8])
                     .style(theme::pill)
@@ -559,7 +559,7 @@ impl Tangents {
         let name = self.studio.engine.session().track(t).map_or_else(|| "keys".into(), |x| x.name.to_lowercase());
         let chevron = button(
             row![
-                icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::TEXT_DIM),
+                icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::text_dim()),
                 theme::dot(self.roll_color(t), 6.0),
                 text(name).size(theme::TEXT_MD).font(theme::WORDMARK).wrapping(text::Wrapping::None)
             ]
@@ -578,7 +578,7 @@ impl Tangents {
         r = r.push(space().width(Length::Fill));
         let keys = self.rolls_ui.keys.on;
         if keys && self.studio.synth == t {
-            r = r.push(text(self.keys_hint()).size(theme::CAPTION).color(theme::TEXT_DIM).wrapping(text::Wrapping::None));
+            r = r.push(text(self.keys_hint()).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
         }
         r = r.push(crate::ui::audio_header::tip(
             menu::icon_button(Icon::Typing, 14.0, Some(msg(RollMsg::Keys)), keys),
@@ -604,7 +604,7 @@ impl Tangents {
             menu::icon_button(Icon::Trash, 13.0, Some(msg(RollMsg::Remove)), false),
             "remove this piano roll instrument (undo brings it back)",
         ));
-        let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
+        let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
         column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(crate::model::drums::HEADER_H - 1.0).align_y(Alignment::Center)].into()
     }
 
@@ -677,13 +677,13 @@ impl Tangents {
         let live = &self.rolls_ui.live;
         let shown = if editing { live.pitches.as_slice() } else { &[] };
         let words = harmony::held_words(shown, flats).unwrap_or_default();
-        let color = if live.gone.is_some() { theme::TEXT_FAINT } else { theme::TEXT_DIM };
+        let color = if live.gone.is_some() { theme::text_faint() } else { theme::text_dim() };
         // The key button's place is kept when it is not there: nothing moves when it comes.
         let key: Element<'_, Message> = match shown {
             [one] if one % 12 != root % 12 => {
                 let pc = one % 12;
                 let name = harmony::pc_name(pc, harmony::flat_key(pc, &mode));
-                let b = button(icon(Icon::Tonic, 11.0, theme::TEXT_DIM))
+                let b = button(icon(Icon::Tonic, 11.0, theme::text_dim()))
                     .padding(0)
                     .width(14)
                     .height(14)
@@ -734,8 +734,8 @@ impl Tangents {
         let e = self.effective(t);
         let toggle = button(
             row![
-                crate::ui::controls::led(on, theme::ACCENT, true),
-                text("snap").size(theme::CAPTION).color(if on { theme::TEXT } else { theme::TEXT_DIM })
+                crate::ui::controls::led(on, theme::accent(), true),
+                text("snap").size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
             ]
             .spacing(5)
             .align_y(Alignment::Center),
@@ -746,11 +746,12 @@ impl Tangents {
         let follows = own.root.is_none() && own.mode.is_none();
         let flats = crate::model::harmony::flat_key(e.root, &e.mode);
         let words = format!("{} {}", crate::model::harmony::pc_name(e.root, flats), e.mode);
-        let scale =
-            button(text(words).size(theme::CAPTION).color(if follows { theme::TEXT_FAINT } else { theme::TEXT_DIM }).wrapping(text::Wrapping::None))
-                .padding([2, 4])
-                .style(theme::trigger(false))
-                .on_press(Message::OnRoll(id, RollMsg::Scale));
+        let scale = button(
+            text(words).size(theme::CAPTION).color(if follows { theme::text_faint() } else { theme::text_dim() }).wrapping(text::Wrapping::None),
+        )
+        .padding([2, 4])
+        .style(theme::trigger(false))
+        .on_press(Message::OnRoll(id, RollMsg::Scale));
         let tip = if follows { "snaps to the project's key and scale: click to give this track its own" } else { "this track's own key and scale" };
         row![
             crate::ui::audio_header::tip(
@@ -924,7 +925,7 @@ impl canvas::Program<Message> for Strip {
     fn draw(&self, _: &(), renderer: &iced::Renderer, _: &iced::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut f = canvas::Frame::new(renderer, bounds.size());
         let gutter = crate::model::viewport::GUTTER;
-        let color = if self.muted { theme::fade(theme::TEXT_FAINT, 0.5) } else { theme::TEXT_FAINT };
+        let color = if self.muted { theme::fade(theme::text_faint(), 0.5) } else { theme::text_faint() };
         let kept = harmony::lay_out(&self.labels, |t| self.vp.x_of(t), |s| s.chars().count() as f32 * CHAR_W, 6.0);
         f.with_clip(iced::Rectangle::new(iced::Point::new(gutter, 0.0), iced::Size::new((bounds.width - gutter).max(0.0), bounds.height)), |f| {
             for i in kept {

@@ -42,7 +42,7 @@ const TILE_H: f32 = 182.0;
 fn family_ground(left: bool, right: bool) -> container::Style {
     let r = 14.0;
     container::Style {
-        background: Some(iced::Background::Color(theme::white(7))),
+        background: Some(iced::Background::Color(theme::ink(7))),
         border: iced::Border {
             radius: iced::border::Radius {
                 top_left: if left { 0.0 } else { r },
@@ -66,7 +66,7 @@ fn cells_first_of(listed: &[Listed], fam: &str) -> Option<String> {
 
 /// A tile's menu button: three dots (a chevron this small reads as something else).
 fn more_button<'a>(on: Option<Message>) -> Element<'a, Message> {
-    iced::widget::button(container(text("•••").size(7).color(theme::TEXT_DIM)).center(Length::Fill))
+    iced::widget::button(container(text("•••").size(7).color(theme::text_dim())).center(Length::Fill))
         .width(24)
         .height(18)
         .padding(0)
@@ -79,15 +79,15 @@ fn more_button<'a>(on: Option<Message>) -> Element<'a, Message> {
 fn heading<'a>(first_run: bool, all: bool, total: usize) -> Element<'a, Message> {
     if first_run {
         column![
-            text("welcome. tangents keeps your projects here.").size(TEXT_SM + 2.0).color(theme::TEXT),
-            text("press enter to start the first one.").size(TEXT_SM).color(theme::TEXT_DIM)
+            text("welcome. tangents keeps your projects here.").size(TEXT_SM + 2.0).color(theme::text()),
+            text("press enter to start the first one.").size(TEXT_SM).color(theme::text_dim())
         ]
         .spacing(6)
         .into()
     } else {
         row![
-            text(if all { "all projects" } else { "recent projects" }).size(TEXT_SM).color(theme::TEXT_DIM),
-            text(total.to_string()).size(TEXT_SM).color(theme::TEXT_FAINT)
+            text(if all { "all projects" } else { "recent projects" }).size(TEXT_SM).color(theme::text_dim()),
+            text(total.to_string()).size(TEXT_SM).color(theme::text_faint())
         ]
         .spacing(8)
         .into()
@@ -692,7 +692,7 @@ impl Tangents {
             (true, false) => 36,
             (false, _) => 40,
         };
-        r = r.push(text(tile::short(&words, max)).size(CAPTION).color(theme::TEXT_DIM).wrapping(text::Wrapping::None));
+        r = r.push(text(tile::short(&words, max)).size(CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
         // The family's chip, on the tile standing for it.
         if let (Some(f), true) = (fam, stands) {
             let open = self.gallery.expanded.contains(&f.id);
@@ -741,8 +741,8 @@ impl Tangents {
         let thumb_size = if grid { iced::Size::new(tile::TILE_W - 2.0 * 9.0, tile::THUMB_H) } else { tile::ROW_THUMB };
         let pic = container(canvas(Thumb { preview: self.gallery.preview(id), dim: damaged }).width(thumb_size.width).height(thumb_size.height))
             .style(|_: &iced::Theme| container::Style {
-                background: Some(iced::Background::Color(theme::GRID_FIELD)),
-                border: iced::Border { color: theme::white(14), width: 1.0, radius: 6.0.into() },
+                background: Some(iced::Background::Color(theme::grid_field())),
+                border: iced::Border { color: theme::ink(14), width: 1.0, radius: 6.0.into() },
                 ..container::Style::default()
             })
             .clip(true);
@@ -766,7 +766,7 @@ impl Tangents {
         };
         let more = more_button(Some(g(GalleryMsg::Menu(if self.gallery.menu.as_deref() == Some(id) { None } else { Some(id.clone()) }))));
         let version = (!damaged).then(|| {
-            let b = iced::widget::button(container(icon(Icon::Version, 15.0, theme::TEXT_DIM)).center(Length::Fill))
+            let b = iced::widget::button(container(icon(Icon::Version, 15.0, theme::text_dim())).center(Length::Fill))
                 .width(22)
                 .height(18)
                 .padding(0)
@@ -833,10 +833,10 @@ impl Tangents {
     fn new_cell(&self, focused: bool, grid: bool) -> Element<'_, Message> {
         let g = |m: GalleryMsg| Message::Gallery(m);
         let plus =
-            container(icon(Icon::Plus, if grid { 18.0 } else { 14.0 }, if focused { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill);
+            container(icon(Icon::Plus, if grid { 18.0 } else { 14.0 }, if focused { theme::text() } else { theme::text_dim() })).center(Length::Fill);
         let words = column![
-            text("new project").size(TEXT_SM + 1.0).color(theme::TEXT),
-            text(if grid { "n · an empty one, two bars" } else { "an empty one" }).size(CAPTION).color(theme::TEXT_DIM)
+            text("new project").size(TEXT_SM + 1.0).color(theme::text()),
+            text(if grid { "n · an empty one, two bars" } else { "an empty one" }).size(CAPTION).color(theme::text_dim())
         ]
         .spacing(3);
         let body: Element<'_, Message> = if grid {
@@ -906,7 +906,7 @@ impl Tangents {
         } else {
             "arrows: move · enter: open · n: new · r: rename · ⌫: delete · ⌘d: new version · e: versions"
         };
-        foot = foot.push(text(keys).size(CAPTION).color(theme::TEXT_FAINT));
+        foot = foot.push(text(keys).size(CAPTION).color(theme::text_faint()));
         if w.back {
             foot = foot.push(crate::ui::controls::action("back  esc", Some(g(GalleryMsg::Close))));
         }
@@ -952,7 +952,7 @@ impl Tangents {
             list = list.push(if member { container(cell).padding(Padding { left: 16.0, ..Padding::ZERO }).into() } else { cell });
         }
         if cells.len() == 1 && !self.gallery.filter.is_empty() {
-            list = list.push(container(text("no project matches").size(CAPTION).color(theme::TEXT_DIM)).padding([4, 8]));
+            list = list.push(container(text("no project matches").size(CAPTION).color(theme::text_dim())).padding([4, 8]));
         }
         let all = button(text(format!("all projects on the welcome screen  {}", self.gallery.listed.len())).size(CAPTION))
             .padding([3, 8])

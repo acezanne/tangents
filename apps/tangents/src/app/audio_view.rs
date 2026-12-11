@@ -143,7 +143,7 @@ impl Tangents {
         let Some(a) = self.audio_of(t) else { return space().into() };
         let mut r = row![caption(self.audio_what(a))].spacing(8).align_y(Alignment::Center);
         if a.missing {
-            r = r.push(text("file missing").size(theme::CAPTION).color(theme::MUTE));
+            r = r.push(text("file missing").size(theme::CAPTION).color(theme::mute()));
         }
         r.into()
     }
@@ -218,7 +218,7 @@ impl Tangents {
                 );
                 body = body.push(row![label("pitch"), pitch].spacing(8).align_y(Alignment::Center));
                 if keep {
-                    body = body.push(iced::widget::text(self.transpose_note(t)).size(theme::CAPTION).color(theme::TEXT_FAINT));
+                    body = body.push(iced::widget::text(self.transpose_note(t)).size(theme::CAPTION).color(theme::text_faint()));
                 } else {
                     body = body.push(note("transposing needs keep pitch."));
                 }
@@ -288,7 +288,7 @@ impl Tangents {
         let ink = theme::audio(self.audio.len());
         let words = column![
             text("drop audio to add a track").size(theme::TEXT_MD).font(theme::WORDMARK).color(ink),
-            text("loops fit the tempo · longer files play once · midi files become notes").size(theme::CAPTION).color(theme::TEXT_DIM)
+            text("loops fit the tempo · longer files play once · midi files become notes").size(theme::CAPTION).color(theme::text_dim())
         ]
         .spacing(6)
         .align_x(Alignment::Center);
@@ -357,7 +357,7 @@ impl Tangents {
         gain.meter = Some(self.rec.meter);
         let gain = row![
             fader::view(gain, move |i| Message::Rec(R::Gain(id, i))),
-            container(text(format!("{:+.0} db", rec.gain_db)).size(theme::CAPTION).color(theme::TEXT_DIM)).width(38)
+            container(text(format!("{:+.0} db", rec.gain_db)).size(theme::CAPTION).color(theme::text_dim())).width(38)
         ]
         .spacing(4)
         .align_y(Alignment::Center);
@@ -373,12 +373,12 @@ impl Tangents {
             ("bars".into(), fixed, (!fixed).then(|| m(R::UntilStopped(id)))),
             ("until stopped".into(), !fixed, fixed.then(|| m(R::UntilStopped(id)))),
         ]);
-        let mut record = row![text("record").size(TEXT_SM).color(theme::TEXT_DIM), how].spacing(6).align_y(Alignment::Center);
+        let mut record = row![text("record").size(TEXT_SM).color(theme::text_dim()), how].spacing(6).align_y(Alignment::Center);
         if let Some(b) = rec.bars {
             record = record.push(controls::stepper(audio::bars_text(f64::from(b)), 46.0, Some(m(R::Bars(id, false))), Some(m(R::Bars(id, true)))));
         }
         let start = button(
-            row![icon(Icon::Record, 12.0, theme::REC), text(if busy { "recording" } else { "start" }).size(theme::CAPTION)]
+            row![icon(Icon::Record, 12.0, theme::rec()), text(if busy { "recording" } else { "start" }).size(theme::CAPTION)]
                 .spacing(6)
                 .align_y(Alignment::Center),
         )
@@ -388,10 +388,10 @@ impl Tangents {
         // The words at the end of the take's row: the take's, else the last note, else a hint.
         let status = self.take_status();
         let words = match &status {
-            Some((w, _)) => text(w.clone()).size(theme::CAPTION).color(theme::TEXT),
-            None => {
-                text(self.rec.note.clone().unwrap_or_else(|| "space stops a take · esc cancels".into())).size(theme::CAPTION).color(theme::TEXT_FAINT)
-            }
+            Some((w, _)) => text(w.clone()).size(theme::CAPTION).color(theme::text()),
+            None => text(self.rec.note.clone().unwrap_or_else(|| "space stops a take · esc cancels".into()))
+                .size(theme::CAPTION)
+                .color(theme::text_faint()),
         };
         let words = container(words.wrapping(text::Wrapping::None)).width(Length::Fill).clip(true);
         let first = row![label("input"), input, channels, gain, monitor].spacing(8).align_y(Alignment::Center).height(HELPER_ROW_H);
@@ -409,8 +409,8 @@ pub fn bar_look(p: Option<super::record::Progress>) -> Option<(iced::Color, f32)
     use super::record::Progress;
     match p? {
         Progress::Waiting(t) => Some((theme::countdown(t), t)),
-        Progress::Recording(Some(t)) => Some((theme::REC, t)),
-        Progress::Recording(None) => Some((theme::REC, 1.0)),
+        Progress::Recording(Some(t)) => Some((theme::rec(), t)),
+        Progress::Recording(None) => Some((theme::rec(), 1.0)),
     }
 }
 
@@ -419,17 +419,17 @@ pub(super) fn progress_bar<'a>(p: Option<super::record::Progress>) -> Element<'a
     let lit = (t * 1000.0).round() as u16;
     row![
         container(space()).width(Length::FillPortion(lit.max(1))).height(2).style(theme::hairline(color)),
-        container(space()).width(Length::FillPortion(1000u16.saturating_sub(lit).max(1))).height(2).style(theme::hairline(theme::LINE))
+        container(space()).width(Length::FillPortion(1000u16.saturating_sub(lit).max(1))).height(2).style(theme::hairline(theme::line()))
     ]
     .into()
 }
 
 pub(super) fn label<'a>(s: &'static str) -> Element<'a, Message> {
-    container(text(s).size(TEXT_SM).color(theme::TEXT_DIM)).width(64).into()
+    container(text(s).size(TEXT_SM).color(theme::text_dim())).width(64).into()
 }
 
 pub(super) fn note<'a>(s: &'static str) -> Element<'a, Message> {
-    text(s).size(theme::CAPTION).color(theme::TEXT_FAINT).into()
+    text(s).size(theme::CAPTION).color(theme::text_faint()).into()
 }
 
 #[cfg(test)]
@@ -454,7 +454,7 @@ mod helper_tests {
     fn the_bar_counts_in_from_mint_to_orange_then_records_in_red() {
         assert_eq!(bar_look(None), None);
         assert_eq!(bar_look(Some(Progress::Waiting(0.0))), Some((theme::countdown(0.0), 0.0)));
-        assert_eq!(bar_look(Some(Progress::Recording(Some(0.25)))), Some((theme::REC, 0.25)));
-        assert_eq!(bar_look(Some(Progress::Recording(None))), Some((theme::REC, 1.0)), "until stopped: whole");
+        assert_eq!(bar_look(Some(Progress::Recording(Some(0.25)))), Some((theme::rec(), 0.25)));
+        assert_eq!(bar_look(Some(Progress::Recording(None))), Some((theme::rec(), 1.0)), "until stopped: whole");
     }
 }

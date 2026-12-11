@@ -4,7 +4,7 @@
 
 use crate::model::preview::Preview;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::theme::{self, CAPTION, TEXT_SM, fade, white};
+use crate::ui::theme::{self, CAPTION, TEXT_SM, fade, ink};
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
 use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Renderer, Shadow, Size, Theme, Vector, mouse};
@@ -43,7 +43,7 @@ impl<M> canvas::Program<M> for Thumb<'_> {
         for b in (0..=bars).step_by(every as usize) {
             let x = (b as f32 / bars as f32 * (w - 1.0)).round() + 0.5;
             let a = if b == 0 || b == bars { 0.16 } else { 0.07 };
-            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(white((255.0 * a) as u8)));
+            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(ink((255.0 * a) as u8)));
         }
         // Bands from the bottom: a row per drum track, a strip per audio track, the rest melodic.
         let pad = 4.0;
@@ -129,24 +129,24 @@ pub fn frame(focused: bool, current: bool) -> impl Fn(&Theme, iced::widget::butt
     move |_, status| {
         let hot = matches!(status, Status::Hovered | Status::Pressed);
         let fill = match status {
-            Status::Pressed => white(20),
-            _ if hot || focused => white(10),
-            _ => white(4),
+            Status::Pressed => ink(20),
+            _ if hot || focused => ink(10),
+            _ => ink(4),
         };
         let edge = if focused {
-            theme::ACCENT
+            theme::accent()
         } else if current {
-            fade(theme::ACCENT, 0.45)
+            fade(theme::accent(), 0.45)
         } else if hot {
-            white(60)
+            ink(60)
         } else {
-            white(22)
+            ink(22)
         };
         iced::widget::button::Style {
             background: Some(Background::Color(fill)),
-            text_color: theme::TEXT,
+            text_color: theme::text(),
             border: Border { color: edge, width: if focused { 1.5 } else { 1.0 }, radius: 10.0.into() },
-            shadow: if focused { Shadow { color: fade(theme::ACCENT, 0.35), offset: Vector::ZERO, blur_radius: 14.0 } } else { Shadow::default() },
+            shadow: if focused { Shadow { color: fade(theme::accent(), 0.35), offset: Vector::ZERO, blur_radius: 14.0 } } else { Shadow::default() },
             snap: true,
         }
     }
@@ -222,11 +222,11 @@ impl<M> canvas::Program<M> for FamilyGlyph {
                 }
             }
         });
-        f.stroke(&lines, Stroke::default().with_width(1.0).with_color(white(70)));
+        f.stroke(&lines, Stroke::default().with_width(1.0).with_color(ink(70)));
         for i in 0..self.nodes.len() {
             let lit = i == self.lit;
             let dot = Path::circle(self.at(i), if lit { 2.3 } else { 1.6 });
-            f.fill(&dot, if lit { theme::ACCENT } else { white(150) });
+            f.fill(&dot, if lit { theme::accent() } else { ink(150) });
         }
         vec![f.into_geometry()]
     }
@@ -251,7 +251,7 @@ impl<M> canvas::Program<M> for StackEdge {
             b.arc_to(Point::new(w, h), Point::new(w - r, h), r);
             b.line_to(Point::new(STACK + r + 4.0, h));
         });
-        f.stroke(&edge, Stroke::default().with_width(1.0).with_color(white(34)));
+        f.stroke(&edge, Stroke::default().with_width(1.0).with_color(ink(34)));
         vec![f.into_geometry()]
     }
 }
@@ -260,25 +260,25 @@ impl<M> canvas::Program<M> for StackEdge {
 /// (a version's lineage).
 pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, M>>) -> Element<'a, M> {
     let dim = face.damaged;
-    let name_ink = if dim { theme::TEXT_DIM } else { theme::TEXT };
+    let name_ink = if dim { theme::text_dim() } else { theme::text() };
     let mut name = row![text(short(&face.name, max_name)).size(TEXT_SM + 1.0).color(name_ink).wrapping(text::Wrapping::None)]
         .spacing(6)
         .align_y(Alignment::Center);
     if face.current {
         name = name.push(container(space()).width(5).height(5).style(|_: &Theme| container::Style {
-            background: Some(Background::Color(theme::ACCENT)),
+            background: Some(Background::Color(theme::accent())),
             border: Border { radius: 3.0.into(), ..Border::default() },
             ..container::Style::default()
         }));
     }
-    let facts = text(face.facts.clone()).size(CAPTION).color(theme::TEXT_DIM).wrapping(text::Wrapping::None);
+    let facts = text(face.facts.clone()).size(CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
     let mut last =
-        row![counts(face.counts, theme::TEXT_DIM), space().width(Length::Fill), text(face.when.clone()).size(CAPTION).color(theme::TEXT_DIM)]
+        row![counts(face.counts, theme::text_dim()), space().width(Length::Fill), text(face.when.clone()).size(CAPTION).color(theme::text_dim())]
             .spacing(6)
             .align_y(Alignment::Center);
     if let Some(w) = &face.warning {
-        last = row![text(format!("! {w}")).size(CAPTION).color(theme::ERROR).wrapping(text::Wrapping::None), space().width(Length::Fill)]
-            .push(text(face.when.clone()).size(CAPTION).color(theme::TEXT_DIM))
+        last = row![text(format!("! {w}")).size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None), space().width(Length::Fill)]
+            .push(text(face.when.clone()).size(CAPTION).color(theme::text_dim()))
             .align_y(Alignment::Center);
     }
     let mut c = column![name, facts, last].spacing(3).width(Length::Fill);

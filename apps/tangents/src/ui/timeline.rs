@@ -69,7 +69,7 @@ pub fn right(width: f32) -> f32 {
 pub fn grid(f: &mut Frame, t: &Time, y0: f32, y1: f32, width: f32) {
     let vp = &t.vp;
     let width = right(width);
-    f.fill_rectangle(Point::new(GUTTER, y0), Size::new(width - GUTTER, y1 - y0), theme::GRID_FIELD);
+    f.fill_rectangle(Point::new(GUTTER, y0), Size::new(width - GUTTER, y1 - y0), theme::grid_field());
     // Step lines only while they are a few points apart (too dense, they would be a grey wash;
     // snapping stays exact either way). Each is placed exactly, never by adding steps up.
     if vp.width_of(t.steps.nominal()) >= 6.0 {
@@ -81,7 +81,7 @@ pub fn grid(f: &mut Frame, t: &Time, y0: f32, y1: f32, width: f32) {
                 break;
             }
             if at % t.beat != 0 {
-                hair_v(f, vp.x_of(at), y0, y1, theme::GRID_STEP);
+                hair_v(f, vp.x_of(at), y0, y1, theme::grid_step());
             }
         }
     }
@@ -89,17 +89,17 @@ pub fn grid(f: &mut Frame, t: &Time, y0: f32, y1: f32, width: f32) {
         for i in vp.visible_lines(t.beat, GUTTER, width, t.total) {
             let at = i * t.beat;
             if at % t.bar != 0 {
-                hair_v(f, vp.x_of(at), y0, y1, theme::GRID_BEAT);
+                hair_v(f, vp.x_of(at), y0, y1, theme::grid_beat());
             }
         }
     }
     for i in vp.visible_lines(t.bar, GUTTER, width, t.total) {
-        hair_v(f, vp.x_of(i * t.bar), y0, y1, theme::GRID_BAR);
+        hair_v(f, vp.x_of(i * t.bar), y0, y1, theme::grid_bar());
     }
     // The end line, or the edge where the scrolled grid is cut off: kept inside the grid.
     let end = vp.x_of(t.total);
     if end > width - 1.0 {
-        hair_v(f, width - theme::HAIR, y0, y1, if end > width + 0.5 { theme::GRID_BEAT } else { theme::GRID_BAR });
+        hair_v(f, width - theme::HAIR, y0, y1, if end > width + 0.5 { theme::grid_beat() } else { theme::grid_bar() });
     }
 }
 
@@ -114,12 +114,14 @@ pub struct Head {
 
 /// The playhead's line: faint (the notes lighting up show where it is), a little fainter while
 /// playing than parked. Every editor's, the canvas' too.
-pub const fn head_line(playing: bool) -> Color {
-    theme::white(if playing { 40 } else { 56 })
+pub fn head_line(playing: bool) -> Color {
+    theme::ink(if playing { 40 } else { 56 })
 }
 
 /// The playhead's small marker at the top of an editor (in its ruler).
-pub const HEAD_MARK: Color = theme::white(150);
+pub fn head_mark() -> Color {
+    theme::ink(150)
+}
 
 /// The playhead (see [`head_line`]), its marker at `y0` if it has one.
 /// Drawn only over the visible grid.
@@ -144,7 +146,7 @@ pub fn head_marker(f: &mut Frame, x: f32, y: f32) {
         b.line_to(Point::new(x, y + 5.0));
         b.close();
     });
-    f.fill(&tri, HEAD_MARK);
+    f.fill(&tri, head_mark());
 }
 
 /// A note lit as it is heard (`level` 1 at its onset, fading to 0; see `model::playing`): a soft
@@ -165,12 +167,12 @@ pub fn lit_note(f: &mut Frame, r: Rectangle, radius: f32, color: Color, level: f
         Size::new((r.width - 1.0).max(0.0), (r.height - 1.0).max(0.0)),
         (radius.min(r.height / 2.0).min(r.width / 2.0) - 0.5).max(0.0).into(),
     );
-    f.stroke(&edge, iced::widget::canvas::Stroke::default().with_width(1.0).with_color(theme::fade(Color::WHITE, 0.55 * l)));
+    f.stroke(&edge, iced::widget::canvas::Stroke::default().with_width(1.0).with_color(theme::fade(theme::text(), 0.55 * l)));
 }
 
 /// The gutter's hairline edge (the gutter itself is the background).
 pub fn gutter(f: &mut Frame, y0: f32, y1: f32) {
-    hair_v(f, GUTTER - theme::HAIR, y0, y1, theme::GRID_BAR);
+    hair_v(f, GUTTER - theme::HAIR, y0, y1, theme::grid_bar());
 }
 
 /// The visible grid: right of the gutter, left of the tail.

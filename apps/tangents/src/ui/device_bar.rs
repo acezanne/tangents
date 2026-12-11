@@ -76,13 +76,13 @@ impl canvas::Program<BarInput> for Bar {
         let (x0, x1) = (R, bounds.width - R);
         let y = bounds.height / 2.0;
         let x_of = |t: f32| x0 + (x1 - x0) * t.clamp(0.0, 1.0);
-        f.stroke(&Path::line(Point::new(x0, y), Point::new(x1, y)), Stroke::default().with_width(1.0).with_color(theme::LINE_STRONG));
+        f.stroke(&Path::line(Point::new(x0, y), Point::new(x1, y)), Stroke::default().with_width(1.0).with_color(theme::line_strong()));
         if self.steps >= 2 {
             for k in 0..self.steps {
                 let x = x_of(k as f32 / (self.steps - 1) as f32).round() + 0.5;
                 f.stroke(
                     &Path::line(Point::new(x, y - 3.0), Point::new(x, y + 3.0)),
-                    Stroke::default().with_width(1.0).with_color(theme::LINE_STRONG),
+                    Stroke::default().with_width(1.0).with_color(theme::line_strong()),
                 );
             }
         }
@@ -91,13 +91,13 @@ impl canvas::Program<BarInput> for Bar {
             let from = if self.centred { x_of(0.5) } else { x0 };
             f.stroke(
                 &Path::line(Point::new(from, y), Point::new(x, y)),
-                Stroke::default().with_width(2.0).with_color(fade(theme::ACCENT, if hot { 0.9 } else { 0.7 })),
+                Stroke::default().with_width(2.0).with_color(fade(theme::accent(), if hot { 0.9 } else { 0.7 })),
             );
-            f.fill(&Path::circle(Point::new(x, y), if hot { R + 0.5 } else { R }), if hot { theme::TEXT } else { theme::TEXT_DIM });
+            f.fill(&Path::circle(Point::new(x, y), if hot { R + 0.5 } else { R }), if hot { theme::text() } else { theme::text_dim() });
         } else {
             f.stroke(
                 &Path::circle(Point::new(x, y), R - 0.5),
-                Stroke::default().with_width(1.25).with_color(if hot { theme::TEXT } else { theme::TEXT_FAINT }),
+                Stroke::default().with_width(1.25).with_color(if hot { theme::text() } else { theme::text_faint() }),
             );
         }
         vec![f.into_geometry()]

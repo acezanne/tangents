@@ -28,7 +28,7 @@ const NAME_X: f32 = LED_X + 6.5;
 const DASH_X: f32 = LED_X - 15.0;
 use crate::ui::icons::{self, Icon};
 use crate::ui::piano_roll::{Layer, label};
-use crate::ui::theme::{self, fade, white};
+use crate::ui::theme::{self, fade, ink};
 use crate::ui::timeline::{self, Head, Time, hair_h, rounded};
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry};
@@ -201,12 +201,12 @@ impl DrumGrid<'_> {
             for &row in &self.rows {
                 let Some(y) = self.top(row) else { continue };
                 if !self.map.sounds(row) {
-                    f.fill_rectangle(Point::new(GUTTER, y), Size::new(area.width, self.row_h), theme::rgba(0, 0, 0, 30));
+                    f.fill_rectangle(Point::new(GUTTER, y), Size::new(area.width, self.row_h), theme::shade(30));
                 }
                 if hover.is_some_and(|(r, _)| r == row) {
-                    f.fill_rectangle(Point::new(GUTTER, y), Size::new(area.width, self.row_h), white(8));
+                    f.fill_rectangle(Point::new(GUTTER, y), Size::new(area.width, self.row_h), ink(8));
                 }
-                hair_h(f, y + self.row_h, GUTTER, size.width, theme::GRID_ROW);
+                hair_h(f, y + self.row_h, GUTTER, size.width, theme::grid_row());
             }
             timeline::grid(f, &self.time, 0.0, h, size.width);
         });
@@ -252,16 +252,16 @@ impl DrumGrid<'_> {
                     && c.hits.iter().any(|h| h.0 == row && h.1 == start && !(h.2 as usize).is_multiple_of(c.variations[row].len().max(1)))
                     && pill.width >= 6.0
                 {
-                    f.fill_rectangle(Point::new(pill.x + pill.width - 4.0, pill.y + 1.0), Size::new(3.0, 3.0), fade(Color::WHITE, 0.75));
+                    f.fill_rectangle(Point::new(pill.x + pill.width - 4.0, pill.y + 1.0), Size::new(3.0, 3.0), fade(theme::text(), 0.75));
                 }
                 if selected {
                     // As a selected note in the piano roll: brighter, a white edge while the
                     // keyboard acts here.
-                    rounded(f, pill, 3.0, fade(Color::WHITE, 0.38));
+                    rounded(f, pill, 3.0, fade(theme::text(), 0.38));
                     if self.focused {
                         let r = Rectangle { x: pill.x + 0.5, y: pill.y + 0.5, width: pill.width - 1.0, height: pill.height - 1.0 };
                         let path = Path::rounded_rectangle(r.position(), r.size(), 2.5.into());
-                        f.stroke(&path, Stroke::default().with_width(1.0).with_color(Color::WHITE));
+                        f.stroke(&path, Stroke::default().with_width(1.0).with_color(theme::text()));
                     }
                 }
             }
@@ -270,18 +270,18 @@ impl DrumGrid<'_> {
         for (row, name) in ROWS.iter().enumerate() {
             let Some(y) = self.top(row) else { continue };
             if self.sounding == Some(row) {
-                f.fill_rectangle(Point::new(0.0, y), Size::new(GUTTER - 1.0, self.row_h), theme::rgba(255, 158, 214, 46));
+                f.fill_rectangle(Point::new(0.0, y), Size::new(GUTTER - 1.0, self.row_h), theme::muted_row());
             }
             let sounds = self.map.sounds(row);
             let muted = self.row_muted(row);
             let color = if muted {
-                white(80)
+                ink(80)
             } else if self.sounding == Some(row) {
-                theme::TEXT
+                theme::text()
             } else if sounds {
-                theme::TEXT_DIM
+                theme::text_dim()
             } else {
-                white(80)
+                ink(80)
             };
             // Rows too low for a name keep only its marks.
             if self.row_h >= 11.0 {
@@ -294,13 +294,13 @@ impl DrumGrid<'_> {
             let at = Point::new(LED_X, y + self.row_h / 2.0);
             let r = (self.row_h / 2.0 - 2.0).clamp(1.5, 2.5);
             if muted {
-                f.stroke(&Path::circle(at, r - 0.5), Stroke::default().with_width(1.0).with_color(white(90)));
+                f.stroke(&Path::circle(at, r - 0.5), Stroke::default().with_width(1.0).with_color(ink(90)));
             } else {
                 f.fill(&Path::circle(at, r), fade(self.color, if sounds { 0.95 } else { 0.45 }));
             }
             if !sounds {
                 // "no sound yet": a short dash before the LED.
-                f.fill_rectangle(Point::new(DASH_X, (y + self.row_h / 2.0).round()), Size::new(8.0, 1.0), white(80));
+                f.fill_rectangle(Point::new(DASH_X, (y + self.row_h / 2.0).round()), Size::new(8.0, 1.0), ink(80));
             }
         }
     }
@@ -324,7 +324,7 @@ impl DrumGrid<'_> {
                 b.line_to(Point::new(x, y + c));
                 b.close();
             });
-            f.fill(&mark, fade(Color::WHITE, 0.85 * alpha));
+            f.fill(&mark, fade(theme::text(), 0.85 * alpha));
         }
     }
 
@@ -370,7 +370,7 @@ impl DrumGrid<'_> {
             return;
         }
         let v = c.hits.iter().find(|h| h.0 == row && h.1 == start).map_or(0, |h| h.2 as usize % names.len());
-        label(f, &format!("{v} {}", names[v]), Point::new(at.x + 12.0, at.y - 10.0), 10.5, theme::TEXT, Alignment::Left);
+        label(f, &format!("{v} {}", names[v]), Point::new(at.x + 12.0, at.y - 10.0), 10.5, theme::text(), Alignment::Left);
     }
 
     /// The hits being heard, lit (see `timeline::lit_note`).
@@ -389,8 +389,8 @@ impl DrumGrid<'_> {
     fn draw_marquee(&self, f: &mut Frame, (a, b): (Point, Point)) {
         let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
         let r = Path::rectangle(Point::new(x0.round() + 0.5, y0.round() + 0.5), Size::new((a.x - b.x).abs().round(), (a.y - b.y).abs().round()));
-        f.fill(&r, white(8));
-        f.stroke(&r, Stroke::default().with_width(1.0).with_color(white(70)));
+        f.fill(&r, ink(8));
+        f.stroke(&r, Stroke::default().with_width(1.0).with_color(ink(70)));
     }
 
     fn row_muted(&self, row: usize) -> bool {
@@ -408,9 +408,9 @@ impl DrumGrid<'_> {
         let Some(top) = self.top(row) else { return };
         let at = Point::new(GUTTER - AUDITION_W / 2.0, top + self.row_h / 2.0);
         if lit {
-            f.fill_rectangle(Point::new(GUTTER - AUDITION_W, top + 1.0), Size::new(AUDITION_W - 1.0, self.row_h - 2.0), white(14));
+            f.fill_rectangle(Point::new(GUTTER - AUDITION_W, top + 1.0), Size::new(AUDITION_W - 1.0, self.row_h - 2.0), ink(14));
         }
-        icons::draw(f, Icon::Audition, at, 15.0, if lit { theme::TEXT } else { theme::TEXT_DIM });
+        icons::draw(f, Icon::Audition, at, 15.0, if lit { theme::text() } else { theme::text_dim() });
     }
 
     /// Where a click would put a hit: a faint ghost of one in the cell under the pointer, or, over
@@ -439,7 +439,7 @@ impl DrumGrid<'_> {
         if over.is_some() {
             let r = Rectangle { x: pill.x - 1.0, y: pill.y - 1.0, width: pill.width + 2.0, height: pill.height + 2.0 };
             let path = Path::rounded_rectangle(r.position(), r.size(), 4.0.into());
-            f.stroke(&path, Stroke::default().with_width(1.5).with_color(theme::TEXT));
+            f.stroke(&path, Stroke::default().with_width(1.5).with_color(theme::text()));
         } else {
             rounded(f, pill, 3.0, fade(self.color, 0.36));
         }

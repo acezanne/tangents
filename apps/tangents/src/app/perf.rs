@@ -227,7 +227,7 @@ impl Tangents {
     fn perf_panel(&self, w: f32, h: f32) -> Element<'_, Message> {
         let msg = Message::Perf;
         let title = mouse_area(
-            container(text("performance").size(theme::TEXT_SM).color(theme::TEXT_DIM))
+            container(text("performance").size(theme::TEXT_SM).color(theme::text_dim()))
                 .padding(Padding { left: 12.0, ..Padding::ZERO })
                 .width(Length::Fill)
                 .height(HEADER_H)
@@ -253,7 +253,7 @@ impl Tangents {
         let body = scrollable(container(body).padding(Padding { left: 12.0, right: 12.0, bottom: 10.0, top: 2.0 }))
             .style(theme::scroller)
             .height(Length::Fill);
-        let corner = mouse_area(container(icon(Icon::Expand, 10.0, theme::TEXT_FAINT)).padding(3))
+        let corner = mouse_area(container(icon(Icon::Expand, 10.0, theme::text_faint())).padding(3))
             .on_press(msg(PerfMsg::Grab(Grab::Resize)))
             .interaction(iced::mouse::Interaction::ResizingDiagonallyDown);
         let foot = row![space().width(Length::Fill), corner];
@@ -289,21 +289,21 @@ impl Tangents {
             .style(theme::field);
         let remove = crate::ui::menu::icon_button(Icon::Trash, 11.0, Some(Message::Perf(PerfMsg::Remove(id))), false);
         let head = row![name, remove].spacing(2).align_y(Alignment::Center);
-        let surface = Surface { pad, value: v, color: theme::ACCENT }.view(w, side, move |i| Message::Perf(PerfMsg::Surface(id, i)));
+        let surface = Surface { pad, value: v, color: theme::accent() }.view(w, side, move |i| Message::Perf(PerfMsg::Surface(id, i)));
         let readout = if pad { format!("{:.2} · {:.2}", v[0], v[1]) } else { format!("{:.2}", v[0]) };
         let mut col = Column::new().spacing(3).width(if pad { side } else { (w + 40.0).max(90.0) });
-        col = col.push(head).push(surface).push(text(readout).size(theme::CAPTION).color(theme::TEXT_FAINT));
+        col = col.push(head).push(surface).push(text(readout).size(theme::CAPTION).color(theme::text_faint()));
         let axes: &[(u8, &str)] = if pad { &[(0, "across"), (1, "up")] } else { &[(0, "")] };
         let mut any = false;
         for &(axis, word) in axes {
             for t in self.perf_targets(id, axis) {
                 any = true;
                 let s = if word.is_empty() { format!("→ {t}") } else { format!("{word} → {t}") };
-                col = col.push(text(s).size(theme::CAPTION).color(theme::TEXT_FAINT).wrapping(text::Wrapping::WordOrGlyph));
+                col = col.push(text(s).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::WordOrGlyph));
             }
         }
         if !any {
-            col = col.push(text("not connected: pick it in the matrix").size(theme::CAPTION).color(theme::fade(theme::TEXT_FAINT, 0.7)));
+            col = col.push(text("not connected: pick it in the matrix").size(theme::CAPTION).color(theme::fade(theme::text_faint(), 0.7)));
         }
         col.into()
     }

@@ -303,8 +303,8 @@ pub struct State {
     hover: Option<usize>,
     drag: Option<usize>,
     line: canvas::Cache,
-    /// What the cached line was drawn for: the phase, the offsets.
-    drawn: Cell<Option<(f32, Bend)>>,
+    /// What the cached line was drawn for: the phase, the offsets, the theme's generation.
+    drawn: Cell<Option<(f32, Bend, u64)>>,
 }
 
 /// Design units to the canvas: (scale, offset), the word centred.
@@ -419,7 +419,7 @@ impl canvas::Program<Moved> for Wordmark<'_> {
 
     fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
-        let key = (self.phase, *self.bend);
+        let key = (self.phase, *self.bend, theme::generation());
         if state.drawn.get() != Some(key) {
             state.line.clear();
             state.drawn.set(Some(key));
@@ -437,8 +437,8 @@ impl canvas::Program<Moved> for Wordmark<'_> {
                 f.fill(&Path::circle(p, r + 2.5), fade(c, 0.3));
                 f.fill(&Path::circle(p, r), c);
             } else {
-                f.fill(&Path::circle(p, r), theme::BG_TOP);
-                let ring = Stroke { width: BEAD_RING_W, ..Stroke::default().with_color(theme::white(BEAD_RING as u8)) };
+                f.fill(&Path::circle(p, r), theme::background());
+                let ring = Stroke { width: BEAD_RING_W, ..Stroke::default().with_color(theme::ink(BEAD_RING as u8)) };
                 f.stroke(&Path::circle(p, r - BEAD_RING_W / 2.0), ring);
             }
         }

@@ -185,10 +185,10 @@ impl Tangents {
         ]
         .spacing(6)
         .align_y(Alignment::Center);
-        let length = text(self.export_length()).size(theme::CAPTION).color(theme::TEXT_FAINT);
+        let length = text(self.export_length()).size(theme::CAPTION).color(theme::text_faint());
         let action: Element<'_, Message> = match &self.export.job {
             Some(j) => row![
-                text(format!("rendering {}%", j.progress.load(Ordering::Relaxed) / 10)).size(theme::CAPTION).color(theme::TEXT_DIM),
+                text(format!("rendering {}%", j.progress.load(Ordering::Relaxed) / 10)).size(theme::CAPTION).color(theme::text_dim()),
                 space().width(Length::Fill),
                 crate::ui::controls::action("cancel", Some(msg(ExportMsg::Cancel))),
             ]

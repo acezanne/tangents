@@ -1,0 +1,122 @@
+//! The look's choices as `prefs.json` keeps them (app-wide): light or dark, the backdrop, and per
+//! mode the four colours a person may set (main background, panel background, mixer background,
+//! accent), each `None` while it is the mode's default. Everything else is derived from these
+//! (see `ui::theme`).
+
+use serde::{Deserialize, Serialize};
+
+/// Light or dark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Dark,
+    Light,
+}
+
+/// What is drawn behind the panels. One for now; more can come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backdrop {
+    /// The main background, flat.
+    #[default]
+    Plain,
+}
+
+/// One mode's four colours ("#rrggbb"); `None`: the mode's default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeColors {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+}
+
+impl ModeColors {
+    pub fn is_default(&self) -> bool {
+        *self == ModeColors::default()
+    }
+}
+
+/// The theme in the prefs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThemePrefs {
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub backdrop: Backdrop,
+    #[serde(default, skip_serializing_if = "ModeColors::is_default")]
+    pub dark: ModeColors,
+    #[serde(default, skip_serializing_if = "ModeColors::is_default")]
+    pub light: ModeColors,
+}
+
+impl ThemePrefs {
+    pub fn is_default(&self) -> bool {
+        *self == ThemePrefs::default()
+    }
+
+    /// The colours kept for `mode`.
+    pub fn colors(&self, mode: Mode) -> &ModeColors {
+        match mode {
+            Mode::Dark => &self.dark,
+            Mode::Light => &self.light,
+        }
+    }
+}
+
+/// "#rrggbb" (or "rrggbb") to its bytes.
+pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
+    let s = s.trim().trim_start_matches('#');
+    if s.len() != 6 || !s.is_ascii() {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+/// Bytes to "#rrggbb".
+#[allow(dead_code)] // for the look & feel pickers (next step), which write the prefs
+pub fn hex(c: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_theme_round_trips_through_the_prefs_and_stays_out_of_them_by_default() {
+        let p = crate::model::project::Prefs::default();
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(!text.contains("theme"), "{text}");
+        let t = ThemePrefs {
+            mode: Mode::Light,
+            backdrop: Backdrop::Plain,
+            dark: ModeColors { accent: Some("#ff8800".into()), ..ModeColors::default() },
+            light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), mixer: None, accent: None },
+        };
+        let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(text.contains("\"mode\":\"light\"") && text.contains("\"backdrop\":\"plain\""), "{text}");
+        let back: crate::model::project::Prefs = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.theme, t);
+        // An older file, with no theme: the defaults.
+        let old: crate::model::project::Prefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.theme, ThemePrefs::default());
+        assert_eq!(old.theme.mode, Mode::Dark);
+    }
+
+    #[test]
+    fn hex_colours_read_and_write() {
+        assert_eq!(parse_hex("#ddd7cc"), Some([0xdd, 0xd7, 0xcc]));
+        assert_eq!(parse_hex("C9A2FF"), Some([0xc9, 0xa2, 0xff]));
+        assert_eq!(parse_hex("#ddd7c"), None);
+        assert_eq!(parse_hex("#gg0000"), None);
+        assert_eq!(hex([2, 2, 9]), "#020209");
+    }
+}

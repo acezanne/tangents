@@ -716,7 +716,7 @@ impl Tangents {
                 }
             }
         }
-        body = body.push(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)));
+        body = body.push(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line())));
         body = body.push(scrollable(container(list).padding(Padding { right: 14.0, ..Padding::ZERO })).style(theme::scroller).height(Length::Fill));
         for w in d.file.warnings.iter().take(3) {
             body = body.push(caption(format!("the file is damaged: {w}")));
@@ -741,7 +741,7 @@ impl Tangents {
             .max_height(680)
             .style(theme::popover);
         let scrim = mouse_area(container(space()).width(Length::Fill).height(Length::Fill).style(|_: &iced::Theme| container::Style {
-            background: Some(iced::Background::Color(iced::Color { a: 0.55, ..iced::Color::BLACK })),
+            background: Some(iced::Background::Color(crate::ui::theme::scrim())),
             ..container::Style::default()
         }))
         .on_press(k(MidiDropMsg::Menu(None)));
@@ -763,7 +763,7 @@ impl Tangents {
         ]
         .spacing(2)
         .width(190);
-        let strip = canvas(Strip { channel: c, len, color: if r.target == Target::Skip { theme::TEXT_FAINT } else { theme::TEXT } })
+        let strip = canvas(Strip { channel: c, len, color: if r.target == Target::Skip { theme::text_faint() } else { theme::text() } })
             .width(Length::Fill)
             .height(26);
 

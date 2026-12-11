@@ -28,6 +28,7 @@ pub mod sessions;
 pub mod unroll;
 pub mod settings;
 pub mod shapes;
+pub mod theme;
 pub mod tidy;
 pub mod transform;
 pub mod viewport;

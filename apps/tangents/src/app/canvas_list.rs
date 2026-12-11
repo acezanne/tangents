@@ -33,26 +33,26 @@ impl Tangents {
             let on = i == active;
             let quiet = !heard.get(i).copied().unwrap_or(true);
             let ink = if on {
-                theme::TEXT
+                theme::text()
             } else if quiet {
-                theme::TEXT_FAINT
+                theme::text_faint()
             } else {
-                theme::TEXT_DIM
+                theme::text_dim()
             };
-            let color = colors.get(i).copied().unwrap_or(theme::TEXT_DIM);
+            let color = colors.get(i).copied().unwrap_or(theme::text_dim());
             let dot = container(iced::widget::space().width(6).height(6)).style(move |_: &iced::Theme| container::Style {
                 background: Some(iced::Background::Color(if quiet { theme::fade(color, 0.4) } else { color })),
                 border: iced::Border { radius: 3.0.into(), ..iced::Border::default() },
                 ..container::Style::default()
             });
             let name = text(self.channel_name(Channel::Inst(i))).size(theme::CAPTION - 1.0).color(ink).wrapping(text::Wrapping::None);
-            let count = text(n.to_string()).size(theme::CAPTION - 1.0).color(theme::TEXT_FAINT);
+            let count = text(n.to_string()).size(theme::CAPTION - 1.0).color(theme::text_faint());
             let line = row![dot, name, count].spacing(5).align_y(Alignment::Center);
             col = col.push(button(line).padding([1, 4]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i)));
         }
         if insts.len() > MOST {
             col = col.push(
-                container(text(format!("+{} more", insts.len() - MOST)).size(theme::CAPTION - 1.0).color(theme::TEXT_FAINT))
+                container(text(format!("+{} more", insts.len() - MOST)).size(theme::CAPTION - 1.0).color(theme::text_faint()))
                     .padding(Padding { left: 15.0, ..Padding::ZERO }),
             );
         }

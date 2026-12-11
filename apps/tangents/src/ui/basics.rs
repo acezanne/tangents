@@ -13,7 +13,7 @@
 
 use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
 use crate::ui::piano_roll::label;
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
@@ -130,7 +130,7 @@ impl Pad {
             let h = fl.height * (self.gr_db / 24.0).min(1.0);
             let x = fl.x + fl.width - 3.0;
             f.fill_rectangle(Point::new(x, fl.y), Size::new(3.0, h), theme::fade(self.ink, 0.85));
-            label(f, &format!("-{:.1}", self.gr_db), Point::new(x - 3.0, fl.y + 1.0), theme::CAPTION - 2.0, theme::TEXT_DIM, Alignment::Right);
+            label(f, &format!("-{:.1}", self.gr_db), Point::new(x - 3.0, fl.y + 1.0), theme::CAPTION - 2.0, theme::text_dim(), Alignment::Right);
         }
     }
 
@@ -151,7 +151,7 @@ impl Pad {
             f.stroke(&path, Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, alpha)));
         }
         let name = MODS.get(self.kind).copied().unwrap_or("");
-        label(f, name, Point::new(fl.x + 2.0, fl.y + 1.0), theme::CAPTION - 2.0, theme::TEXT_FAINT, Alignment::Left);
+        label(f, name, Point::new(fl.x + 2.0, fl.y + 1.0), theme::CAPTION - 2.0, theme::text_faint(), Alignment::Left);
     }
 }
 
@@ -412,7 +412,7 @@ impl canvas::Program<EqInput> for Eq {
         let fl = eq_field(size);
         draw_plate(&mut f, size, s.over || s.held.is_some());
         // The faint grid: octaves, ±6 and ±12 dB, 0 dB a little stronger.
-        let grid = Stroke::default().with_width(1.0).with_color(white(14));
+        let grid = Stroke::default().with_width(1.0).with_color(ink(14));
         let mut hz = 31.25f32;
         while hz < 20_000.0 {
             let x = (fl.x + fl.width * band_travel(hz)).round() + 0.5;
@@ -421,13 +421,13 @@ impl canvas::Program<EqInput> for Eq {
         }
         for db in [-12.0f32, -6.0, 0.0, 6.0, 12.0] {
             let y = (fl.y + fl.height * (1.0 - gain_travel(db))).round() + 0.5;
-            let color = if db == 0.0 { white(34) } else { white(14) };
+            let color = if db == 0.0 { ink(34) } else { ink(14) };
             f.stroke(&Path::line(Point::new(fl.x, y), Point::new(fl.x + fl.width, y)), Stroke::default().with_width(1.0).with_color(color));
         }
         let small = theme::CAPTION - 2.0;
         for (hz, word) in [(100.0f32, "100"), (1000.0, "1k"), (10_000.0, "10k")] {
             let x = fl.x + fl.width * band_travel(hz);
-            label(&mut f, word, Point::new(x, size.height - INSET_BOTTOM / 2.0), small, theme::TEXT_FAINT, Alignment::Center);
+            label(&mut f, word, Point::new(x, size.height - INSET_BOTTOM / 2.0), small, theme::text_faint(), Alignment::Center);
         }
         // The response.
         let n = (fl.width / 2.0).max(8.0) as usize;
@@ -450,8 +450,8 @@ impl canvas::Program<EqInput> for Eq {
             let lit = s.hovered == Some(n) || s.held == Some(n);
             let gone = s.held == Some(n) && s.out;
             let ring = Path::circle(p, RING_R);
-            f.fill(&ring, theme::fade(theme::BG_MID, 0.8));
-            f.fill(&ring, theme::fade(Color::WHITE, if lit { 0.16 } else { 0.06 }));
+            f.fill(&ring, theme::fade(theme::background(), 0.8));
+            f.fill(&ring, theme::fade(theme::text(), if lit { 0.16 } else { 0.06 }));
             let alpha = if gone {
                 0.25
             } else if lit {
@@ -459,9 +459,9 @@ impl canvas::Program<EqInput> for Eq {
             } else {
                 0.6
             };
-            f.stroke(&ring, Stroke::default().with_width(1.25).with_color(theme::fade(Color::WHITE, alpha)));
+            f.stroke(&ring, Stroke::default().with_width(1.25).with_color(theme::fade(theme::text(), alpha)));
             if self.automated[n] {
-                f.fill(&Path::circle(p, 1.5), theme::ACCENT);
+                f.fill(&Path::circle(p, 1.5), theme::accent());
             }
         }
         let shown = s.held.or(s.hovered);
@@ -471,7 +471,7 @@ impl canvas::Program<EqInput> for Eq {
             None => String::new(),
         };
         if !words.is_empty() {
-            label(&mut f, &words, Point::new(fl.x + 2.0, INSET_TOP / 2.0), small, theme::TEXT_DIM, Alignment::Left);
+            label(&mut f, &words, Point::new(fl.x + 2.0, INSET_TOP / 2.0), small, theme::text_dim(), Alignment::Left);
         }
         vec![f.into_geometry()]
     }

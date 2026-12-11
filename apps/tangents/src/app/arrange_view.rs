@@ -18,7 +18,7 @@ use super::sessions::SessMsg;
 use super::{Message, Tangents};
 use crate::model::sessions::{self as ss, SessionMeta};
 use crate::model::unroll::{self as un, ArrangeMeta};
-use crate::ui::theme::{self, CAPTION, TEXT_SM, fade, white};
+use crate::ui::theme::{self, CAPTION, TEXT_SM, fade, ink};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::{Column, button, column, container, row, space, text};
 use iced::{Alignment, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Task, Theme, mouse};
@@ -501,7 +501,7 @@ impl Tangents {
             let verb = if job.unrolling() { "unrolling" } else { "exporting" };
             col = col.push(
                 row![
-                    text(format!("{verb}… {:.0}% · {what}", f * 100.0)).size(TEXT_SM).color(theme::TEXT_DIM),
+                    text(format!("{verb}… {:.0}% · {what}", f * 100.0)).size(TEXT_SM).color(theme::text_dim()),
                     crate::ui::controls::action("cancel", a(ArrMsg::Cancel)),
                 ]
                 .spacing(10)
@@ -521,7 +521,7 @@ impl Tangents {
             actions = actions.push(crate::ui::controls::action("unroll into an arrangement", a(ArrMsg::Unroll)));
             if p.meta.edited {
                 actions = actions
-                    .push(text("it was edited while recording: the arrangement follows the project as it began").size(CAPTION).color(theme::ERROR));
+                    .push(text("it was edited while recording: the arrangement follows the project as it began").size(CAPTION).color(theme::error()));
             }
         }
         col = col.push(actions);
@@ -538,7 +538,7 @@ impl Tangents {
         let back = crate::ui::controls::action(format!("back to {}", crate::ui::tile::short(&v.session.name, 30)), Some(a(ArrMsg::Close)));
         let playing = v.listening.is_some();
         let play = button(
-            container(crate::ui::icons::icon(if playing { crate::ui::icons::Icon::Stop } else { crate::ui::icons::Icon::Play }, 14.0, theme::TEXT))
+            container(crate::ui::icons::icon(if playing { crate::ui::icons::Icon::Stop } else { crate::ui::icons::Icon::Play }, 14.0, theme::text()))
                 .center(Length::Fill),
         )
         .width(28)
@@ -553,7 +553,7 @@ impl Tangents {
         let rate = f64::from(v.session.rate.max(1));
         let time = text(format!("{} / {}  ·  bar {}", ss::clock(head as f64 / rate), ss::clock(v.session.seconds), ss::bar_beat(head, &v.session)))
             .size(TEXT_SM)
-            .color(theme::TEXT_DIM);
+            .color(theme::text_dim());
         let zoom = row![
             crate::ui::controls::action("−", Some(a(ArrMsg::Zoom(0.5)))),
             crate::ui::controls::action("+", Some(a(ArrMsg::Zoom(2.0)))),
@@ -562,7 +562,7 @@ impl Tangents {
         .spacing(4);
         let top = row![
             back,
-            text(format!("{} · arrangement", v.session.name)).size(TEXT_SM).color(theme::TEXT),
+            text(format!("{} · arrangement", v.session.name)).size(TEXT_SM).color(theme::text()),
             space().width(Length::Fill),
             play,
             ab(!v.arranged, "master"),
@@ -577,8 +577,8 @@ impl Tangents {
         .align_y(Alignment::Center);
         let body = canvas::Canvas::new(Lanes { v, head }).width(Length::Fill).height(Length::Fill);
         let body = container(body).style(|_: &Theme| container::Style {
-            background: Some(iced::Background::Color(theme::GRID_FIELD)),
-            border: iced::Border { color: white(14), width: 1.0, radius: 6.0.into() },
+            background: Some(iced::Background::Color(theme::grid_field())),
+            border: iced::Border { color: ink(14), width: 1.0, radius: 6.0.into() },
             ..container::Style::default()
         });
         let mut foot = Column::new().spacing(3);
@@ -586,7 +586,7 @@ impl Tangents {
             let (f, what) = job.progress();
             foot = foot.push(
                 row![
-                    text(format!("exporting… {:.0}% · {what}", f * 100.0)).size(CAPTION).color(theme::TEXT_DIM),
+                    text(format!("exporting… {:.0}% · {what}", f * 100.0)).size(CAPTION).color(theme::text_dim()),
                     crate::ui::controls::action("cancel", Some(a(ArrMsg::Cancel)))
                 ]
                 .spacing(10)
@@ -744,13 +744,13 @@ fn notes_of(m: &ArrangeMeta) -> Element<'_, Message> {
     let mut col = Column::new().spacing(3);
     if let Some(c) = m.comparison_text() {
         let ok = m.comparison.as_ref().is_some_and(|c| c.matches);
-        col = col.push(text(c).size(CAPTION).color(if ok { theme::TEXT_DIM } else { theme::ERROR }));
+        col = col.push(text(c).size(CAPTION).color(if ok { theme::text_dim() } else { theme::error() }));
     }
     if !m.not_carried.is_empty() {
-        col = col.push(text(format!("not carried over: {}", m.not_carried.join(" · "))).size(CAPTION).color(theme::TEXT_FAINT));
+        col = col.push(text(format!("not carried over: {}", m.not_carried.join(" · "))).size(CAPTION).color(theme::text_faint()));
     }
     for c in &m.caveats {
-        col = col.push(text(c.clone()).size(CAPTION).color(theme::ERROR));
+        col = col.push(text(c.clone()).size(CAPTION).color(theme::error()));
     }
     col.into()
 }
@@ -878,18 +878,18 @@ impl Lanes<'_> {
             }
             f.stroke(
                 &Path::line(Point::new(x.round() + 0.5, RULER_H - 6.0), Point::new(x.round() + 0.5, h)),
-                Stroke::default().with_width(1.0).with_color(white(12)),
+                Stroke::default().with_width(1.0).with_color(ink(12)),
             );
             crate::ui::piano_roll::label(
                 f,
                 &format!("{}", b + 1),
                 Point::new(x + 3.0, RULER_H / 2.0),
                 CAPTION,
-                theme::TEXT_FAINT,
+                theme::text_faint(),
                 iced::widget::text::Alignment::Left,
             );
         }
-        f.stroke(&Path::line(Point::new(0.0, RULER_H), Point::new(w, RULER_H)), Stroke::default().with_width(1.0).with_color(white(20)));
+        f.stroke(&Path::line(Point::new(0.0, RULER_H), Point::new(w, RULER_H)), Stroke::default().with_width(1.0).with_color(ink(20)));
     }
 
     fn row(&self, f: &mut Frame, r: &Row, top: f32, w: f32) {
@@ -900,7 +900,7 @@ impl Lanes<'_> {
             &crate::ui::tile::short(&r.name, 16),
             Point::new(22.0, top + ROW_H / 2.0),
             TEXT_SM,
-            if muted { theme::TEXT_FAINT } else { theme::TEXT },
+            if muted { theme::text_faint() } else { theme::text() },
             iced::widget::text::Alignment::Left,
         );
         if muted {
@@ -909,7 +909,7 @@ impl Lanes<'_> {
                 "m",
                 Point::new(HEAD_W - 14.0, top + ROW_H / 2.0),
                 CAPTION,
-                theme::ACCENT,
+                theme::accent(),
                 iced::widget::text::Alignment::Center,
             );
         }
@@ -932,31 +932,31 @@ impl Lanes<'_> {
                     if z > a {
                         f.stroke(
                             &Path::line(Point::new(a, y), Point::new(z.max(a + 1.0), y)),
-                            Stroke::default().with_width(1.5).with_color(fade(theme::TEXT, 0.8)),
+                            Stroke::default().with_width(1.5).with_color(fade(theme::text(), 0.8)),
                         );
                     }
                 }
             } else {
                 f.stroke(
                     &Path::line(Point::new(x0 + 2.0, top + ROW_H / 2.0), Point::new(x1 - 2.0, top + ROW_H / 2.0)),
-                    Stroke::default().with_width(1.0).with_color(fade(theme::SPECTRUM, 0.6)),
+                    Stroke::default().with_width(1.0).with_color(fade(theme::spectrum(), 0.6)),
                 );
             }
         }
-        f.stroke(&Path::line(Point::new(0.0, top + ROW_H), Point::new(w, top + ROW_H)), Stroke::default().with_width(1.0).with_color(white(8)));
+        f.stroke(&Path::line(Point::new(0.0, top + ROW_H), Point::new(w, top + ROW_H)), Stroke::default().with_width(1.0).with_color(ink(8)));
     }
 
     fn lane(&self, f: &mut Frame, r: &Row, top: f32, w: f32) {
         let i = self.v.param.get(&r.id).copied().unwrap_or(0).min(r.lanes.len().saturating_sub(1));
         let Some((name, pts, (lo, hi))) = r.lanes.get(i) else { return };
         let y0 = top + ROW_H;
-        f.fill_rectangle(Point::new(0.0, y0), Size::new(w, LANE_H), white(4));
+        f.fill_rectangle(Point::new(0.0, y0), Size::new(w, LANE_H), ink(4));
         crate::ui::piano_roll::label(
             f,
             &format!("{name}  ›"),
             Point::new(22.0, y0 + 14.0),
             CAPTION,
-            theme::TEXT_DIM,
+            theme::text_dim(),
             iced::widget::text::Alignment::Left,
         );
         crate::ui::piano_roll::label(
@@ -964,7 +964,7 @@ impl Lanes<'_> {
             &format!("{} of {}", i + 1, r.lanes.len()),
             Point::new(22.0, y0 + 30.0),
             CAPTION,
-            theme::TEXT_FAINT,
+            theme::text_faint(),
             iced::widget::text::Alignment::Left,
         );
         let y_of = |v: f32| y0 + LANE_H - 8.0 - ((v - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0) * (LANE_H - 16.0);
@@ -1049,10 +1049,10 @@ impl canvas::Program<Message> for Lanes<'_> {
                 self.lane(&mut f, r, top, w);
             }
         }
-        f.stroke(&Path::line(Point::new(HEAD_W, 0.0), Point::new(HEAD_W, h)), Stroke::default().with_width(1.0).with_color(white(16)));
+        f.stroke(&Path::line(Point::new(HEAD_W, 0.0), Point::new(HEAD_W, h)), Stroke::default().with_width(1.0).with_color(ink(16)));
         let x = self.x_of(self.head as f64, w);
         if (HEAD_W..=w).contains(&x) {
-            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.5).with_color(theme::ACCENT));
+            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.5).with_color(theme::accent()));
         }
         vec![f.into_geometry()]
     }

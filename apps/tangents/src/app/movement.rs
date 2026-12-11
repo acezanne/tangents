@@ -1180,12 +1180,12 @@ impl Tangents {
         let pad = m.targets.len() > 1;
         // The header: what it is, and where it is now.
         let title = if pad { common_prefix(&names) } else { names[0].clone() };
-        col = col.push(text(short(&title, NAME_MAX)).size(TEXT_SM).color(theme::TEXT));
+        col = col.push(text(short(&title, NAME_MAX)).size(TEXT_SM).color(theme::text()));
         for (k, t) in m.targets.iter().enumerate() {
             let v = self.target_travel(t).map_or_else(|| "—".to_string(), |n| self.target_text(t, n));
             let line = if pad { format!("{}  {}", self.param_short(t), v) } else { v };
             let _ = k;
-            col = col.push(text(line).size(CAPTION).color(theme::TEXT_DIM));
+            col = col.push(text(line).size(CAPTION).color(theme::text_dim()));
         }
         col = col.push(hairline());
         col = col.push(menu::caption("modulation"));
@@ -1202,7 +1202,7 @@ impl Tangents {
             self.projects.meta.matrix.rows.iter().filter(|r| r.targets.iter().any(|l| targets.contains(&l.target))).collect();
         let lanes: Vec<String> = targets.iter().filter_map(|t| self.lane_on(t)).collect();
         if rows.is_empty() && lanes.is_empty() {
-            return text("nothing yet").size(CAPTION).color(theme::TEXT_FAINT).into();
+            return text("nothing yet").size(CAPTION).color(theme::text_faint()).into();
         }
         let mut col = Column::new().spacing(1);
         for r in rows {
@@ -1211,27 +1211,27 @@ impl Tangents {
                 let axes: Vec<String> = targets.iter().filter(|t| r.targets.iter().any(|l| l.target == **t)).map(|t| self.param_short(t)).collect();
                 label = format!("{label} → {}", axes.join(", "));
             }
-            let led = button(crate::ui::controls::led(r.enabled, theme::ACCENT, true))
+            let led = button(crate::ui::controls::led(r.enabled, theme::accent(), true))
                 .padding(4)
                 .style(crate::ui::controls::toggle_style(r.enabled))
                 .on_press(wrap(Message::Matrix(super::matrix_window::MatrixMsg::Enable(r.id))));
-            let line = button(text(short(&label, NAME_MAX - 6)).size(TEXT_SM).color(if r.enabled { theme::TEXT } else { theme::TEXT_DIM }))
+            let line = button(text(short(&label, NAME_MAX - 6)).size(TEXT_SM).color(if r.enabled { theme::text() } else { theme::text_dim() }))
                 .padding([4, 6])
                 .width(L::Fill)
                 .style(theme::menu_item(false))
                 .on_press(Message::Move(MoveMsg::OpenRow(r.id)));
-            let matrix = button(icon(Icon::Expand, 10.0, theme::TEXT_DIM))
+            let matrix = button(icon(Icon::Expand, 10.0, theme::text_dim()))
                 .padding([4, 5])
                 .style(theme::menu_item(false))
                 .on_press(Message::Move(MoveMsg::ShowRow(r.id)));
-            let remove = button(text("×").size(TEXT_SM).color(theme::TEXT_DIM))
+            let remove = button(text("×").size(TEXT_SM).color(theme::text_dim()))
                 .padding([2, 6])
                 .style(theme::menu_item(false))
                 .on_press(wrap(Message::Matrix(super::matrix_window::MatrixMsg::Remove(r.id))));
             col = col.push(row![led, line, matrix, remove].spacing(2).align_y(Alignment::Center));
         }
         for l in lanes {
-            col = col.push(text(l).size(CAPTION).color(theme::TEXT_FAINT));
+            col = col.push(text(l).size(CAPTION).color(theme::text_faint()));
         }
         col.into()
     }
@@ -1270,10 +1270,13 @@ impl Tangents {
                 (if e.raw.is_some() { "take" } else { "curve" }, b, h)
             }
         };
-        let head =
-            row![text(verb).size(CAPTION).color(theme::ACCENT), text(short(&what, NAME_MAX)).size(TEXT_SM).color(theme::TEXT).width(L::Fill), close]
-                .spacing(8)
-                .align_y(Alignment::Center);
+        let head = row![
+            text(verb).size(CAPTION).color(theme::accent()),
+            text(short(&what, NAME_MAX)).size(TEXT_SM).color(theme::text()).width(L::Fill),
+            close
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
         let col = column![head, body].spacing(8).padding(Padding { top: 8.0, right: 8.0, bottom: 10.0, left: 12.0 });
         (container(col).width(PANEL_W).style(theme::popover).into(), h + 46.0)
     }
@@ -1301,14 +1304,14 @@ impl Tangents {
             opt("until stopped".into(), r.length == Length::UntilStopped, MoveMsg::Length(Length::UntilStopped)),
         ]);
         let step = |label: &'static str, d: i32| {
-            button(text(label).size(TEXT_SM).color(theme::TEXT_DIM))
+            button(text(label).size(TEXT_SM).color(theme::text_dim()))
                 .padding([1, 6])
                 .style(theme::menu_item(false))
                 .on_press_maybe((setup && matches!(r.length, Length::Bars(_))).then(|| m(MoveMsg::Bars(d))))
         };
-        let label = |s: &'static str| text(s).size(CAPTION).color(theme::TEXT_FAINT).width(48);
+        let label = |s: &'static str| text(s).size(CAPTION).color(theme::text_faint()).width(48);
         let click = button(
-            row![crate::ui::controls::led(r.click, theme::ACCENT, setup), text("click").size(CAPTION).color(theme::TEXT_DIM)]
+            row![crate::ui::controls::led(r.click, theme::accent(), setup), text("click").size(CAPTION).color(theme::text_dim())]
                 .spacing(5)
                 .align_y(Alignment::Center),
         )
@@ -1324,7 +1327,7 @@ impl Tangents {
         col = col.push(lr);
         // The running trace (each axis), and where the hand is.
         let w = PANEL_W - 24.0;
-        let colors = [theme::ACCENT, theme::white(200)];
+        let colors = [theme::accent(), theme::ink(200)];
         let mut traces = Column::new().spacing(4);
         for (k, t) in p.targets.iter().enumerate() {
             let values = r.trace.get(k).cloned().unwrap_or_default();
@@ -1333,12 +1336,12 @@ impl Tangents {
             let readout = format!("{}  {}", self.param_short(t), self.target_text(t, now));
             if p.targets.len() > FEW {
                 // A gamepad layout's: a small trace a parameter, its readout beside it.
-                let words = text(readout).size(CAPTION - 1.0).color(theme::TEXT_FAINT).width(110);
+                let words = text(readout).size(CAPTION - 1.0).color(theme::text_faint()).width(110);
                 traces = traces.push(row![words, tr.view(w - 116.0, 16.0)].spacing(6).align_y(Alignment::Center));
                 continue;
             }
             traces = traces.push(
-                column![tr.view(w, if p.targets.len() > 1 { 34.0 } else { 44.0 }), text(readout).size(CAPTION).color(theme::TEXT_FAINT)].spacing(2),
+                column![tr.view(w, if p.targets.len() > 1 { 34.0 } else { 44.0 }), text(readout).size(CAPTION).color(theme::text_faint())].spacing(2),
             );
         }
         col = col.push(traces);
@@ -1364,7 +1367,7 @@ impl Tangents {
                 crate::ui::controls::primary("stop", Some(m(MoveMsg::Stop)))
             ]
         };
-        col = col.push(text(state).size(CAPTION).color(if r.state == RecState::Recording { theme::TEXT } else { theme::TEXT_DIM }));
+        col = col.push(text(state).size(CAPTION).color(if r.state == RecState::Recording { theme::text() } else { theme::text_dim() }));
         col = col.push(action.spacing(6).align_y(Alignment::Center));
         let traces_h = match p.targets.len() {
             n if n > FEW => n as f32 * 20.0,
@@ -1381,7 +1384,7 @@ impl Tangents {
         let mut tools = row![].spacing(2).align_y(Alignment::Center);
         for (t, name, _) in CANVAS_TOOLS {
             let on = self.mx.tool == t;
-            let b = button(container(icon(t.icon(self.view.wave_kind), 13.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(L::Fill))
+            let b = button(container(icon(t.icon(self.view.wave_kind), 13.0, if on { theme::text() } else { theme::text_dim() })).center(L::Fill))
                 .width(26)
                 .height(24)
                 .padding(0)
@@ -1404,7 +1407,7 @@ impl Tangents {
         let len = self.studio.total_ticks();
         let head = (len > 0 && self.player.is_playing()).then(|| (self.player.position() as f64 / self.studio.loop_range().1.max(1) as f64) as f32);
         let bars = (self.arrangement_beats() / 4.0).round().max(1.0) as usize;
-        let colors = [theme::ACCENT, theme::white(200)];
+        let colors = [theme::accent(), theme::ink(200)];
         let mut top = row![tools].spacing(8).align_y(Alignment::Center);
         if let Some(e) = e
             && e.raw.is_some()
@@ -1432,14 +1435,14 @@ impl Tangents {
             }
             .view(ch, move |i| Message::Move(MoveMsg::Curve(k, i)));
             // The y axis in the parameter's units: top, middle, bottom.
-            let ylab = |n: f32| text(self.target_text(t, n)).size(CAPTION - 1.0).color(theme::TEXT_FAINT);
+            let ylab = |n: f32| text(self.target_text(t, n)).size(CAPTION - 1.0).color(theme::text_faint());
             let axis = column![ylab(1.0), space().height(L::Fill), ylab(0.5), space().height(L::Fill), ylab(0.0)]
                 .height(ch)
                 .width(58)
                 .align_x(Alignment::End);
-            let mut line = row![text(self.param_short(t)).size(CAPTION).color(theme::TEXT_DIM)].spacing(6).align_y(Alignment::Center);
+            let mut line = row![text(self.param_short(t)).size(CAPTION).color(theme::text_dim())].spacing(6).align_y(Alignment::Center);
             if strokes.is_empty() && e.is_none() {
-                line = line.push(text("draw here").size(CAPTION).color(theme::TEXT_FAINT));
+                line = line.push(text("draw here").size(CAPTION).color(theme::text_faint()));
             }
             line = line.push(space().width(L::Fill));
             if let Some(e) = e
@@ -1456,14 +1459,14 @@ impl Tangents {
                     line = line.push(crate::ui::controls::action("discard", Some(m(MoveMsg::Discard(k)))));
                 }
             } else if e.is_some() {
-                line = line.push(text("discarded").size(CAPTION).color(theme::TEXT_FAINT));
+                line = line.push(text("discarded").size(CAPTION).color(theme::text_faint()));
             }
             col = col.push(line);
             col = col.push(row![axis, container(canvas).width(L::Fill)].spacing(6));
             h += ch + 28.0;
         }
         if let Some(note) = e.and_then(|e| e.note.clone()) {
-            col = col.push(text(note).size(CAPTION).color(theme::TEXT_DIM));
+            col = col.push(text(note).size(CAPTION).color(theme::text_dim()));
             h += 18.0;
         }
         let row_of = (0..p.targets.len()).find_map(|k| self.axis_curve(k)).map(|(row, _)| row);

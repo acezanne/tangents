@@ -698,7 +698,9 @@ impl Tangents {
             project: self.projects.meta.id.clone(),
             name: format!("session {number}"),
             number,
-            created: crate::model::project::now() - 3600,
+            // A fixed moment (11 dec 2026, about 17:00 UTC), so its page's date line is the
+            // same in every picture.
+            created: 1_796_662_800,
             start_step: self.hist.head.clone(),
             rate,
             frames,

@@ -54,8 +54,8 @@ impl Mark {
         let mark = container(mark.map(|m| Message::Gallery(GalleryMsg::Bend(m)))).max_width(MAX_W).width(Length::Fill).height(Length::Fill);
         let q = quotes::of_day(crate::model::project::now());
         let quote = row![
-            text(format!("\u{201c}{}\u{201d}", q.text)).size(CAPTION).color(theme::TEXT_DIM),
-            text(format!("\u{2014} {}", q.by)).size(CAPTION).color(theme::TEXT_FAINT),
+            text(format!("\u{201c}{}\u{201d}", q.text)).size(CAPTION).color(theme::text_dim()),
+            text(format!("\u{2014} {}", q.by)).size(CAPTION).color(theme::text_faint()),
         ]
         .spacing(8);
         column![container(mark).center_x(Length::Fill).height(Length::Fill), container(quote).center_x(Length::Fill)]

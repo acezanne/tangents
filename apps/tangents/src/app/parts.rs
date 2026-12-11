@@ -313,7 +313,7 @@ impl Tangents {
         let (words, paged) = self.part_label(t)?;
         let id = t.0;
         let mut r =
-            row![text(words).size(theme::CAPTION).color(theme::TEXT_DIM).wrapping(text::Wrapping::None)].spacing(2).align_y(Alignment::Center);
+            row![text(words).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None)].spacing(2).align_y(Alignment::Center);
         if paged {
             let v = self.part_view(t)?;
             let playing = self.player.is_playing();
@@ -401,8 +401,8 @@ impl Tangents {
                 caption("part"),
                 strip,
                 row![label("snap"), snaps].spacing(8).align_y(Alignment::Center),
-                row![text(words).size(theme::CAPTION).color(theme::TEXT_DIM).width(Length::Fill), fit_button].spacing(8).align_y(Alignment::Center),
-                text(note).size(theme::CAPTION).color(theme::TEXT_FAINT),
+                row![text(words).size(theme::CAPTION).color(theme::text_dim()).width(Length::Fill), fit_button].spacing(8).align_y(Alignment::Center),
+                text(note).size(theme::CAPTION).color(theme::text_faint()),
             ]
             .spacing(theme::ITEM_GAP)
             .width(Length::Fill)

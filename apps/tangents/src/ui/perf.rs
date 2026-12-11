@@ -3,7 +3,7 @@
 //! back in the middle. Drawn as the other pads are: a thin outline, a faint graticule, the puck
 //! (or the slider's level) in the control's colour.
 
-use crate::ui::theme::white;
+use crate::ui::theme::ink;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 use std::time::{Duration, Instant};
@@ -96,12 +96,12 @@ impl canvas::Program<SurfaceInput> for Surface {
         let size = bounds.size();
         let f = field(size);
         let hot = state.pressed || cursor.is_over(bounds);
-        frame.fill(&Path::rounded_rectangle(Point::ORIGIN, size, 6.0.into()), Color { a: 0.035, ..Color::WHITE });
+        frame.fill(&Path::rounded_rectangle(Point::ORIGIN, size, 6.0.into()), Color { a: 0.035, ..crate::ui::theme::text() });
         frame.stroke(
             &Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(size.width - 1.0, size.height - 1.0), 6.0.into()),
-            Stroke::default().with_width(1.0).with_color(white(if hot { 102 } else { 56 })),
+            Stroke::default().with_width(1.0).with_color(ink(if hot { 102 } else { 56 })),
         );
-        let faint = Stroke { line_dash: LineDash { segments: &[2.0, 4.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(white(31)) };
+        let faint = Stroke { line_dash: LineDash { segments: &[2.0, 4.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(31)) };
         let (cx, cy) = (f.x + f.width / 2.0, f.y + f.height / 2.0);
         frame.stroke(&Path::line(Point::new(f.x, cy), Point::new(f.x + f.width, cy)), faint);
         let y_of = |v: f32| f.y + (1.0 - v.clamp(0.0, 1.0)) * f.height;

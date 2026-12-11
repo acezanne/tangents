@@ -4,7 +4,7 @@
 //! colour), and the editor's quiet field style.
 
 use crate::pattern::highlight::{self, Kind, State};
-use crate::ui::theme::{self, ACCENT, ERROR, TEXT, TEXT_DIM, TEXT_FAINT, white};
+use crate::ui::theme::{self, accent, error, ink, text_dim, text_faint};
 use iced::advanced::text::highlighter::{self, Format};
 use iced::widget::canvas::{Frame, LineDash, Path, Stroke};
 use iced::widget::text_editor;
@@ -78,14 +78,14 @@ impl highlighter::Highlighter for PatternHighlighter {
 /// The colour of each piece.
 pub fn format(h: &Highlight, _theme: &Theme) -> Format<Font> {
     let color = match h {
-        Highlight::Error => ERROR,
+        Highlight::Error => error(),
         Highlight::Kind(k) => match k {
-            Kind::Value => TEXT,
-            Kind::X => ACCENT,
-            Kind::Func | Kind::Name => TEXT_DIM,
-            Kind::Op => white(150),
-            Kind::Rest | Kind::Bracket | Kind::Quote => TEXT_FAINT,
-            Kind::Comment => white(80),
+            Kind::Value => theme::text(),
+            Kind::X => accent(),
+            Kind::Func | Kind::Name => text_dim(),
+            Kind::Op => ink(150),
+            Kind::Rest | Kind::Bracket | Kind::Quote => text_faint(),
+            Kind::Comment => ink(80),
         },
     };
     Format { color: Some(color), font: None }
@@ -93,13 +93,13 @@ pub fn format(h: &Highlight, _theme: &Theme) -> Format<Font> {
 
 /// The editor's field: like the other text fields, the accent edge while it has focus.
 pub fn style(_theme: &Theme, status: text_editor::Status) -> text_editor::Style {
-    let edge = if matches!(status, text_editor::Status::Focused { .. }) { ACCENT } else { theme::LINE_STRONG };
+    let edge = if matches!(status, text_editor::Status::Focused { .. }) { accent() } else { theme::line_strong() };
     text_editor::Style {
-        background: Background::Color(theme::SURFACE),
+        background: Background::Color(theme::surface()),
         border: Border { color: edge, width: 1.0, radius: 6.0.into() },
-        placeholder: TEXT_FAINT,
-        value: TEXT,
-        selection: theme::fade(ACCENT, 0.35),
+        placeholder: text_faint(),
+        value: theme::text(),
+        selection: theme::fade(accent(), 0.35),
     }
 }
 

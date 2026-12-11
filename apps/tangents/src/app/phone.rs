@@ -166,7 +166,7 @@ impl Tangents {
     /// The LED and its word, for the panel's header.
     pub(super) fn phone_button(&self) -> Element<'_, Message> {
         let on = self.phone.server.is_some() || self.phone.stand_in.is_some();
-        let word = text("phone").size(theme::CAPTION).color(if on { theme::TEXT } else { theme::TEXT_DIM });
+        let word = text("phone").size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() });
         button(row![led(on, theme::SIGNATURE, true), word].spacing(5).align_y(Alignment::Center))
             .padding([3, 6])
             .style(crate::ui::controls::toggle_style(on))
@@ -177,7 +177,7 @@ impl Tangents {
     /// The link while it is on (or why it could not start), for the top of the panel.
     pub(super) fn phone_block(&self) -> Option<Element<'_, Message>> {
         if let Some(e) = &self.phone.error {
-            return Some(text(e.clone()).size(theme::CAPTION).color(theme::TEXT_DIM).into());
+            return Some(text(e.clone()).size(theme::CAPTION).color(theme::text_dim()).into());
         }
         let (address, n) = match (&self.phone.server, &self.phone.stand_in) {
             (Some(s), _) => (s.address().to_string(), s.devices()),
@@ -194,7 +194,7 @@ impl Tangents {
             text_input("", &self.phone.link).on_input(|t| Message::Phone(PhoneMsg::Link(t))).size(theme::CAPTION).padding([2, 4]).style(theme::field),
             text(format!("scan on the same network · a new link each time · at most {}", remote::MAX_DEVICES))
                 .size(theme::CAPTION)
-                .color(theme::TEXT_DIM),
+                .color(theme::text_dim()),
         ]
         .spacing(4)
         .width(Length::Fill);

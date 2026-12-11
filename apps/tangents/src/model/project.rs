@@ -84,6 +84,9 @@ pub struct Prefs {
     /// "connected devices" folded to its lights.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub connected_folded: bool,
+    /// The look: light or dark, the backdrop, each mode's colours (see `model::theme`).
+    #[serde(default, skip_serializing_if = "crate::model::theme::ThemePrefs::is_default")]
+    pub theme: crate::model::theme::ThemePrefs,
 }
 
 /// The picture of the main output behind the window: the bottom-left button steps through
@@ -179,6 +182,7 @@ impl Default for Prefs {
             recent_devices: Vec::new(),
             rig: crate::model::rig::Rig::default(),
             connected_folded: false,
+            theme: crate::model::theme::ThemePrefs::default(),
         }
     }
 }

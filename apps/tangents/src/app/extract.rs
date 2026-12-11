@@ -282,7 +282,7 @@ impl Tangents {
             .map(|o: Option<i8>| (o.map_or_else(|| "auto".into(), |o| o.to_string()), meta.extract_octave == o, Some(msg(ExtractMsg::Octave(o)))))
             .collect();
         let octave = row![caption("octave"), space().width(Length::Fill), crate::ui::controls::group(choices)].spacing(6).align_y(Alignment::Center);
-        let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1);
+        let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::line_strong())).height(1);
         let mut col = column![
             caption("notes from this audio"),
             go("extract melody to shape", Kind::Melody),
@@ -291,11 +291,11 @@ impl Tangents {
             rule,
             snaps,
             octave,
-            text("scale, octave: melody and bass only").size(theme::CAPTION).color(theme::TEXT_FAINT)
+            text("scale, octave: melody and bass only").size(theme::CAPTION).color(theme::text_faint())
         ]
         .spacing(8);
         if busy {
-            col = col.push(text("extracting…").size(theme::CAPTION).color(theme::TEXT_DIM));
+            col = col.push(text("extracting…").size(theme::CAPTION).color(theme::text_dim()));
         }
         menu::panel(col.padding(6).width(240))
     }

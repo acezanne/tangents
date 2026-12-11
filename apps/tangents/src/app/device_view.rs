@@ -70,7 +70,7 @@ pub fn value_text(p: &Param, span: device_data::Span, v: u16) -> String {
 
 /// The device data's credit, its link opening midi.guide (the chooser's foot, settings).
 pub fn credit() -> Element<'static, Message> {
-    button(text(device_data::CREDIT).size(CAPTION).color(theme::TEXT_FAINT))
+    button(text(device_data::CREDIT).size(CAPTION).color(theme::text_faint()))
         .padding(0)
         .style(theme::icon_button(false))
         .on_press(msg(DeviceMsg::Credit))
@@ -93,7 +93,7 @@ impl Tangents {
             Some(d) => d.label(),
         };
         let trigger =
-            button(controls::with_caret(text(said).size(TEXT_SM).color(if m.device.is_some() { theme::TEXT } else { theme::TEXT_DIM }), open))
+            button(controls::with_caret(text(said).size(TEXT_SM).color(if m.device.is_some() { theme::text() } else { theme::text_dim() }), open))
                 .padding([3, 6])
                 .style(theme::trigger(open))
                 .on_press(Message::Toggle(Popup::Device(id)));
@@ -106,15 +106,15 @@ impl Tangents {
             if d.skipped > 0 {
                 words.push_str(&format!(" · {} skipped", d.skipped));
             }
-            head = head.push(space().width(Length::Fill)).push(small(words, theme::TEXT_FAINT));
+            head = head.push(space().width(Length::Fill)).push(small(words, theme::text_faint()));
         }
         let mut col = Column::new().spacing(6).push(head);
         match (&m.device, &device) {
             (None, _) => {}
             (Some(_), None) if self.device_missing(t) => {
-                col = col.push(small("its file is not here: the values stay with the track", theme::TEXT_FAINT));
+                col = col.push(small("its file is not here: the values stay with the track", theme::text_faint()));
             }
-            (Some(_), None) => col = col.push(small("reading…", theme::TEXT_FAINT)),
+            (Some(_), None) => col = col.push(small("reading…", theme::text_faint())),
             (Some(_), Some(d)) => col = col.push(self.device_params(t, &m, d)),
         }
         Some(container(col).padding(Padding { bottom: 6.0, ..Padding::ZERO }).into())
@@ -161,9 +161,9 @@ impl Tangents {
             let chevron = if open { crate::ui::icons::Icon::ChevronDown } else { crate::ui::icons::Icon::ChevronRight };
             let header = button(
                 row![
-                    crate::ui::icons::icon(chevron, 10.0, theme::TEXT_FAINT),
-                    text(name.to_lowercase()).size(TEXT_SM).color(theme::TEXT_DIM),
-                    small(count, theme::TEXT_FAINT)
+                    crate::ui::icons::icon(chevron, 10.0, theme::text_faint()),
+                    text(name.to_lowercase()).size(TEXT_SM).color(theme::text_dim()),
+                    small(count, theme::text_faint())
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -194,18 +194,18 @@ impl Tangents {
                         ))
                     })
                     .collect();
-                col = col.push(small(if words.is_empty() { "no row found among its sounds".into() } else { words.join(" · ") }, theme::TEXT_FAINT));
+                col = col.push(small(if words.is_empty() { "no row found among its sounds".into() } else { words.join(" · ") }, theme::text_faint()));
                 let channels: std::collections::BTreeSet<u8> = d.triggers.iter().filter_map(|t| t.channel).collect();
                 if channels.len() > 1 {
                     col = col.push(small(
                         format!("it plays its sounds on {} channels; tangents sends on ch {}", channels.len(), m.channel),
-                        theme::TEXT_FAINT,
+                        theme::text_faint(),
                     ));
                 }
             }
         }
         let nrpn = d.params.iter().any(|p| p.nrpn.is_some());
-        let mut foot = row![small("lanes and the matrix move these as it plays · a bounce sends nothing", theme::TEXT_FAINT)].spacing(8);
+        let mut foot = row![small("lanes and the matrix move these as it plays · a bounce sends nothing", theme::text_faint())].spacing(8);
         if nrpn {
             foot = foot.push(space().width(Length::Fill)).push(controls::toggle("nrpn null", m.nrpn_null, Some(msg(DeviceMsg::NrpnNull(t.0)))));
         }
@@ -226,7 +226,7 @@ impl Tangents {
         let pinned = m.pinned.contains(&key);
         // The pin's light on the inspector's left edge (its button's ground hangs out).
         let pin = container(
-            button(controls::led(pinned, theme::ACCENT, true))
+            button(controls::led(pinned, theme::accent(), true))
                 .padding([2, 3])
                 .style(theme::icon_button(false))
                 .on_press(msg(DeviceMsg::Pin(id, key.clone()))),
@@ -244,7 +244,7 @@ impl Tangents {
         let room = self.view.pane_w - 2.0 * theme::PANEL_PAD - 14.0 - (20.0 + BAR_W + VALUE_W + extras + 24.0);
         let long = name.chars().count() as f32 * CHAR_W > room;
         let name_el =
-            container(text(name).size(TEXT_SM).color(if set.is_some() { theme::TEXT } else { theme::TEXT_DIM }).wrapping(text::Wrapping::None))
+            container(text(name).size(TEXT_SM).color(if set.is_some() { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None))
                 .width(Length::Fill)
                 .clip(true);
         let steps = if p.discrete() { usage::steps(&p.usage) } else { Vec::new() };
@@ -260,7 +260,7 @@ impl Tangents {
         let bar = self.pickable(bar.map(move |i| msg(DeviceMsg::Bar(id, k1.clone(), i))));
         let readout = if set.is_some() { value_text(p, span, v) } else { "unset".into() };
         let value = container(
-            text(readout).size(CAPTION).color(if set.is_some() { theme::TEXT_DIM } else { theme::TEXT_FAINT }).wrapping(text::Wrapping::None),
+            text(readout).size(CAPTION).color(if set.is_some() { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None),
         )
         .width(VALUE_W)
         .clip(true);
@@ -350,7 +350,7 @@ impl Tangents {
             col = col.push(pick("generic midi controllers".into(), Some(generic_ref()), now == Some(generic_ref())));
         }
         match &self.gear.index {
-            None => col = col.push(container(small("looking for devices…", theme::TEXT_FAINT)).padding([4, 10])),
+            None => col = col.push(container(small("looking for devices…", theme::text_faint())).padding([4, 10])),
             Some(ix) => {
                 let found = ix.filtered(&self.gear.filter);
                 let recent: Vec<&DeviceRef> = self.gear.recent.iter().filter(|r| found.iter().any(|e| e.id == **r)).collect();
@@ -363,7 +363,7 @@ impl Tangents {
                 let mine: Vec<_> = found.iter().filter(|e| e.id.user).collect();
                 col = col.push(group("my devices"));
                 if mine.is_empty() {
-                    col = col.push(container(small("none yet: new device from template, below", theme::TEXT_FAINT)).padding([2, 10]));
+                    col = col.push(container(small("none yet: new device from template, below", theme::text_faint())).padding([2, 10]));
                 }
                 for e in mine {
                     col = col.push(pick(e.id.label(), Some(e.id.clone()), now.as_ref() == Some(&e.id)));
@@ -372,7 +372,7 @@ impl Tangents {
                 if ix.dataset.is_none() {
                     col = col.push(group("midi guide"));
                     col = col.push(
-                        container(small("not here: it goes in devices/midi-guide beside the app or in the data folder", theme::TEXT_FAINT))
+                        container(small("not here: it goes in devices/midi-guide beside the app or in the data folder", theme::text_faint()))
                             .padding([2, 10]),
                     );
                 }
@@ -385,8 +385,8 @@ impl Tangents {
                     col = col.push(pick(e.id.device.to_lowercase(), Some(e.id.clone()), now.as_ref() == Some(&e.id)));
                 }
                 if theirs.len() > LISTED {
-                    col =
-                        col.push(container(small(format!("{} more: type to find them", theirs.len() - LISTED), theme::TEXT_FAINT)).padding([4, 10]));
+                    col = col
+                        .push(container(small(format!("{} more: type to find them", theirs.len() - LISTED), theme::text_faint())).padding([4, 10]));
                 }
             }
         }
@@ -401,7 +401,7 @@ impl Tangents {
                 tool("reload", DeviceMsg::Reload)
             ]
             .spacing(2),
-            small("my devices: csv files in the data folder's devices/user, in the midi guide format", theme::TEXT_FAINT),
+            small("my devices: csv files in the data folder's devices/user, in the midi guide format", theme::text_faint()),
             credit(),
         ]
         .spacing(3);

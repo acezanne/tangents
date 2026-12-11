@@ -4,7 +4,7 @@
 
 use crate::midi_file::Channel;
 use crate::ui::piano_roll::{Layer, label};
-use crate::ui::theme::{self, fade, white};
+use crate::ui::theme::{self, fade, ink};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::text::Alignment;
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
@@ -23,7 +23,7 @@ impl<M> canvas::Program<M> for Strip<'_> {
     fn draw(&self, state: &Layer, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let key = fingerprint(std::slice::from_ref(self.channel), self.len, self.color);
         vec![state.draw(renderer, bounds.size(), key, |f| {
-            f.stroke(&Path::line(Point::new(0.0, bounds.height - 0.5), Point::new(bounds.width, bounds.height - 0.5)), line(1.0, theme::LINE));
+            f.stroke(&Path::line(Point::new(0.0, bounds.height - 0.5), Point::new(bounds.width, bounds.height - 0.5)), line(1.0, theme::line()));
             notes(f, self.channel, Rectangle::new(Point::ORIGIN, bounds.size()), self.len, self.color);
         })]
     }
@@ -124,17 +124,17 @@ impl Section<'_> {
             }
             f.stroke(
                 &Path::line(Point::new(x, if major { 2.0 } else { RULER - 4.0 }), Point::new(x, RULER)),
-                line(1.0, white(if major { 60 } else { 30 })),
+                line(1.0, ink(if major { 60 } else { 30 })),
             );
             if major && b < bars {
-                label(f, &format!("{}", b + 1), Point::new(x + 3.0, 6.0), theme::CAPTION - 1.5, theme::TEXT_FAINT, Alignment::Left);
+                label(f, &format!("{}", b + 1), Point::new(x + 3.0, 6.0), theme::CAPTION - 1.5, theme::text_faint(), Alignment::Left);
             }
         }
         let body = Rectangle::new(Point::new(0.0, RULER + 2.0), Size::new(w, h - RULER - 2.0));
         let band = body.height / self.channels.len().max(1) as f32;
         for (i, c) in self.channels.iter().enumerate() {
             let r = Rectangle::new(Point::new(0.0, body.y + i as f32 * band + 1.0), Size::new(w, (band - 2.0).max(1.0)));
-            notes(f, c, r, bars * self.tpb, white(200));
+            notes(f, c, r, bars * self.tpb, ink(200));
         }
     }
 
@@ -176,13 +176,13 @@ impl canvas::Program<i64> for Section<'_> {
         let (w, h) = (bounds.width, bounds.height);
         let bars = self.bars.max(1);
         let x_of = |bar: i64| bar as f32 / bars as f32 * w;
-        let key = fingerprint(self.channels, bars * self.tpb, white(200));
+        let key = fingerprint(self.channels, bars * self.tpb, ink(200));
         let file = state.1.draw(renderer, bounds.size(), key, |f| self.draw_file(f, bounds.size()));
         let mut f = Frame::new(renderer, bounds.size());
         // Outside the window darkened, the window outlined in the signature colour.
         let (lo, hi) = (x_of(self.window.0), x_of((self.window.0 + self.window.1).min(bars)));
-        f.fill_rectangle(Point::new(0.0, RULER), Size::new(lo, h - RULER), fade(Color::BLACK, 0.55));
-        f.fill_rectangle(Point::new(hi, RULER), Size::new((w - hi).max(0.0), h - RULER), fade(Color::BLACK, 0.55));
+        f.fill_rectangle(Point::new(0.0, RULER), Size::new(lo, h - RULER), theme::scrim());
+        f.fill_rectangle(Point::new(hi, RULER), Size::new((w - hi).max(0.0), h - RULER), theme::scrim());
         f.fill_rectangle(Point::new(lo, RULER), Size::new((hi - lo).max(1.0), h - RULER), fade(self.color, 0.10));
         f.stroke(&Path::rectangle(Point::new(lo + 0.75, RULER + 0.75), Size::new((hi - lo - 1.5).max(1.0), h - RULER - 1.5)), line(1.5, self.color));
         vec![file, f.into_geometry()]

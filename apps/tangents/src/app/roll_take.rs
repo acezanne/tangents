@@ -202,7 +202,7 @@ impl Tangents {
         let id = t.0;
         let m = Message::RollTake;
         let label = super::audio_view::label;
-        let note = |s: String| -> Element<'_, Message> { text(s).size(theme::CAPTION).color(theme::TEXT_FAINT).into() };
+        let note = |s: String| -> Element<'_, Message> { text(s).size(theme::CAPTION).color(theme::text_faint()).into() };
         let mut body = Column::new().spacing(theme::ITEM_GAP + 2.0);
         if !attached {
             body = body.push(note("take edited: its notes are the track's own now. undo the edit to choose again.".into()));
@@ -232,7 +232,7 @@ impl Tangents {
                         (w > k.first_bar).then(|| m(TakeMsg::Step(id, false))),
                         (w < last).then(|| m(TakeMsg::Step(id, true))),
                     );
-                    let length = text(bars_text(k.bars as f64)).size(theme::TEXT_SM).color(theme::TEXT_DIM);
+                    let length = text(bars_text(k.bars as f64)).size(theme::TEXT_SM).color(theme::text_dim());
                     body = body.push(column![strip, row![label("plays"), length, place].spacing(8).align_y(Alignment::Center)].spacing(6));
                     body = body.push(note(format!("a window of the {} take loops: drag it to choose which part plays.", bars_text(span as f64))));
                 }
@@ -290,7 +290,7 @@ impl canvas::Program<Message> for Strip {
                 let x = b as f32 / bars as f32 * w;
                 f.stroke(
                     &Path::line(Point::new(x, h - 3.0), Point::new(x, h)),
-                    Stroke::default().with_width(1.0).with_color(theme::fade(Color::WHITE, 0.18)),
+                    Stroke::default().with_width(1.0).with_color(theme::fade(theme::text(), 0.18)),
                 );
             }
         }

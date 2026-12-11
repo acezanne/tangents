@@ -18,7 +18,7 @@
 
 use crate::ui::brick::{State, draw_plate, draw_puck, field, interact, pointer, puck_at};
 use crate::ui::piano_roll::label;
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::text::Alignment;
@@ -142,8 +142,8 @@ impl Pad {
     fn grid(&self, f: &mut Frame, fl: Rectangle) {
         let x_of = |v: f32| fl.x + fl.width * (v + 1.0) / 2.0;
         let y_of = |v: f32| fl.y + fl.height * (1.0 - (v + 1.0) / 2.0);
-        let faint = Stroke::default().with_width(1.0).with_color(white(16));
-        let dead = white(6);
+        let faint = Stroke::default().with_width(1.0).with_color(ink(16));
+        let dead = ink(6);
         let side_tick = |f: &mut Frame, y: f32, long: f32| {
             let y = y.round() + 0.5;
             for (a, b) in [(fl.x, fl.x + long), (fl.x + fl.width - long, fl.x + fl.width)] {
@@ -209,7 +209,7 @@ impl Pad {
             &Path::line(Point::new(px, fl.y), Point::new(px, fl.y + fl.height)),
             Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.7)),
         );
-        label(f, name, Point::new((x0 + x1) / 2.0, fl.y + 6.0), theme::CAPTION - 2.0, theme::TEXT_DIM, Alignment::Center);
+        label(f, name, Point::new((x0 + x1) / 2.0, fl.y + 6.0), theme::CAPTION - 2.0, theme::text_dim(), Alignment::Center);
     }
 }
 
@@ -219,10 +219,10 @@ impl Pad {
 fn axes(f: &mut Frame, size: Size, fl: Rectangle, [top, bottom, left, right]: [&str; 4]) {
     let t = theme::CAPTION - 2.0;
     let mid = fl.y + fl.height / 2.0 - 7.0;
-    label(f, top, Point::new(size.width / 2.0, fl.y / 2.0), t, theme::TEXT_FAINT, Alignment::Center);
-    label(f, bottom, Point::new(size.width / 2.0, size.height - (size.height - fl.y - fl.height) / 2.0), t, theme::TEXT_FAINT, Alignment::Center);
-    label(f, left, Point::new(fl.x + 2.0, mid), t, theme::TEXT_FAINT, Alignment::Left);
-    label(f, right, Point::new(fl.x + fl.width - 2.0, mid), t, theme::TEXT_FAINT, Alignment::Right);
+    label(f, top, Point::new(size.width / 2.0, fl.y / 2.0), t, theme::text_faint(), Alignment::Center);
+    label(f, bottom, Point::new(size.width / 2.0, size.height - (size.height - fl.y - fl.height) / 2.0), t, theme::text_faint(), Alignment::Center);
+    label(f, left, Point::new(fl.x + 2.0, mid), t, theme::text_faint(), Alignment::Left);
+    label(f, right, Point::new(fl.x + fl.width - 2.0, mid), t, theme::text_faint(), Alignment::Right);
 }
 
 impl canvas::Program<XyInput> for Pad {

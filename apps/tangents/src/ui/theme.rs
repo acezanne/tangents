@@ -1,57 +1,269 @@
 //! tangents' look: its design tokens and the styles the stock iced widgets are dressed in.
 //!
-//! Calm by default: deep space behind (all but black, a breath of indigo/violet and a few faint
-//! stars); the toolbar's controls and the editors' graph paper float straight on it, the tool
-//! rail and synth pane as translucent panels (hairline edge, soft shadow); the editors drawn as
-//! fine luminous graph paper only where the arrangement is. Colours, sizes, spacing and fonts come from here only, so the look can
-//! be tuned in one place.
+//! Calm by default: a plain, all but black background; the toolbar's controls and the editors'
+//! graph paper float straight on it, the tool rail and synth pane as translucent panels (hairline
+//! edge, soft shadow); the editors drawn as fine luminous graph paper only where the arrangement
+//! is. Colours, sizes, spacing and fonts come from here only, so the look can be tuned in one
+//! place.
+//!
+//! The colours come from the theme ([`Palette`]): light or dark, and four base colours (main
+//! background, panel background, mixer background, accent); everything else is derived from those
+//! by the functions below. The app holds its palette in its state (from `prefs.json`) and
+//! installs it here ([`install`]) on the UI thread; views, canvases and style functions read it
+//! with [`current`] and the colour functions. A thread-local, not a parameter: some 900 places
+//! read colours, many of them inside iced's style closures and canvas programs that are handed
+//! only iced's own theme, and iced runs `update`, `view` and `draw` on the one UI thread (the
+//! look tool too), so the value read is always the one the app installed; tests, each on its own
+//! thread, start from the dark default and cannot disturb each other. Canvas caches fold
+//! [`generation`] into their keys, so a new palette redraws them.
 
+use crate::model::theme::{Backdrop, Mode};
 use iced::widget::{button, container, scrollable, slider, text_input};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, font, theme};
+use std::cell::Cell;
 
-// ---- colours -------------------------------------------------------------------------------
+// ---- the palette ---------------------------------------------------------------------------
 
-/// Deep space: the backdrop's gradient stops (top, bottom) and the window's clear colour.
-/// The tone of the editors' former unused field (about #03030d): the space everything floats on.
-pub const BG_TOP: Color = Color::from_rgb8(0x03, 0x03, 0x0d);
-pub const BG_MID: Color = Color::from_rgb8(0x02, 0x02, 0x09);
-pub const BG_BOTTOM: Color = Color::from_rgb8(0x03, 0x03, 0x0b);
-/// The nebulae: barely-there glows of indigo, violet and a cold blue (centre colours; they fade
-/// to nothing).
-pub const NEBULA_INDIGO: Color = rgba(70, 52, 178, 16);
-pub const NEBULA_VIOLET: Color = rgba(122, 58, 196, 11);
-pub const NEBULA_BLUE: Color = rgba(36, 74, 168, 9);
-/// Stars: a cool white, at most this alpha (most are far fainter).
-pub const STAR: Color = rgba(214, 222, 255, 96);
-/// Stars per million square points of window.
-pub const STAR_DENSITY: f32 = 170.0;
+/// The theme's own values: the mode, the backdrop and the four base colours (opaque).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Palette {
+    pub mode: Mode,
+    pub backdrop: Backdrop,
+    /// The main background: the backdrop and the window's clear colour.
+    pub background: Color,
+    /// The floating panels' ground (drawn translucent in dark mode).
+    pub panel: Color,
+    /// The mixer's wash over the panel (drawn as a light wash).
+    pub mixer: Color,
+    pub accent: Color,
+}
 
-pub const TEXT: Color = Color::WHITE;
+impl Palette {
+    /// The dark default: the look tangents has always had.
+    pub const DARK: Palette = Palette {
+        mode: Mode::Dark,
+        backdrop: Backdrop::Plain,
+        background: Color::from_rgb8(0x02, 0x02, 0x09),
+        panel: Color::from_rgb8(14, 11, 32),
+        mixer: Color::from_rgb8(82, 79, 128),
+        accent: Color::from_rgb8(0xc9, 0xa2, 0xff),
+    };
+
+    /// The light default (provisional): a warm, grayish "millennial beige".
+    pub const LIGHT: Palette = Palette {
+        mode: Mode::Light,
+        backdrop: Backdrop::Plain,
+        background: Color::from_rgb8(0xdd, 0xd7, 0xcc),
+        panel: Color::from_rgb8(0xe9, 0xe4, 0xdb),
+        mixer: Color::from_rgb8(0xcf, 0xc8, 0xbb),
+        accent: Color::from_rgb8(0x6a, 0x3f, 0xc0),
+    };
+
+    pub fn defaults(mode: Mode) -> Palette {
+        match mode {
+            Mode::Dark => Palette::DARK,
+            Mode::Light => Palette::LIGHT,
+        }
+    }
+
+    /// The palette the prefs ask for: their mode's defaults with the colours they keep.
+    pub fn from_prefs(p: &crate::model::theme::ThemePrefs) -> Palette {
+        let d = Palette::defaults(p.mode);
+        let c = p.colors(p.mode);
+        let pick =
+            |s: &Option<String>, or: Color| s.as_deref().and_then(crate::model::theme::parse_hex).map_or(or, |[r, g, b]| Color::from_rgb8(r, g, b));
+        Palette {
+            mode: p.mode,
+            backdrop: p.backdrop,
+            background: pick(&c.background, d.background),
+            panel: pick(&c.panel, d.panel),
+            mixer: pick(&c.mixer, d.mixer),
+            accent: pick(&c.accent, d.accent),
+        }
+    }
+}
+
+thread_local! {
+    static CURRENT: Cell<Palette> = const { Cell::new(Palette::DARK) };
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The palette installed now (on this thread; the dark default until one is).
+pub fn current() -> Palette {
+    CURRENT.with(Cell::get)
+}
+
+/// Makes `p` the palette everything draws from; true if it changed (then [`generation`] moves on,
+/// so cached drawings are redrawn).
+pub fn install(p: Palette) -> bool {
+    if current() == p {
+        return false;
+    }
+    CURRENT.with(|c| c.set(p));
+    GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+    true
+}
+
+/// How many times the palette has changed: canvas caches fold it into their keys.
+pub fn generation() -> u64 {
+    GENERATION.with(Cell::get)
+}
+
+fn is_dark() -> bool {
+    current().mode == Mode::Dark
+}
+
+/// `dark` in dark mode, `light` in light mode.
+fn by_mode(dark: Color, light: Color) -> Color {
+    if is_dark() { dark } else { light }
+}
+
+/// The light mode's ink: a warm black.
+const LIGHT_INK: Color = Color::from_rgb8(0x1a, 0x17, 0x12);
+
+/// `c` at `alpha` (0–255), replacing its own.
+fn with_alpha(c: Color, alpha: u8) -> Color {
+    Color { a: alpha as f32 / 255.0, ..c }
+}
+
+/// A colour's channels as bytes.
+fn bytes(c: Color) -> [u8; 3] {
+    [c.r, c.g, c.b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+// ---- derived colours -----------------------------------------------------------------------
+
+/// The main background (the backdrop, the window's clear colour, "holes" punched in controls).
+pub fn background() -> Color {
+    current().background
+}
+
+/// The text and icon ink at `alpha` (0–255): white in dark mode, a warm black in light mode. The
+/// one ingredient of every surface, hairline and secondary text.
+pub fn ink(alpha: u8) -> Color {
+    with_alpha(by_mode(Color::WHITE, LIGHT_INK), alpha)
+}
+
+/// Primary text.
+pub fn text() -> Color {
+    ink(255)
+}
+
 /// Secondary text.
-pub const TEXT_DIM: Color = white(166);
+pub fn text_dim() -> Color {
+    ink(if is_dark() { 166 } else { 196 })
+}
+
 /// Captions, disabled.
-pub const TEXT_FAINT: Color = white(112);
+pub fn text_faint() -> Color {
+    ink(if is_dark() { 112 } else { 148 })
+}
 
-pub const SURFACE: Color = white(13);
-pub const SURFACE_2: Color = white(23);
-pub const SURFACE_3: Color = white(38);
-/// The floating panels: a translucent dark surface (a hint of space shows through), a hairline
-/// light edge, a soft shadow beneath.
-pub const PANEL: Color = rgba(14, 11, 32, 188);
-pub const PANEL_EDGE: Color = rgba(196, 204, 255, 30);
-/// The upper part of the right panel (the connected devices, the strips, the tabs): a light
-/// wash over the panel's ground, down to the inspected channel's line.
-pub const MIXER_LIFT: Color = rgba(82, 79, 128, 51);
-pub const PANEL_SHADOW: Color = rgba(0, 0, 4, 170);
+/// Text on a fill of the accent: whichever of the mode's ink and its opposite reads better.
+#[allow(dead_code)] // for the look & feel pickers (next step)
+pub fn on_accent() -> Color {
+    let a = current().accent;
+    if contrast(Color::WHITE, a) >= contrast(LIGHT_INK, a) { Color::WHITE } else { LIGHT_INK }
+}
+
+/// Raised surfaces, by step: hover, pressed, input wells.
+pub fn surface() -> Color {
+    ink(13)
+}
+pub fn surface_2() -> Color {
+    ink(23)
+}
+pub fn surface_3() -> Color {
+    ink(38)
+}
+
+/// The floating panels: the panel colour, translucent in dark mode (a hint of the background
+/// shows through), a hairline edge, a soft shadow beneath.
+pub fn panel_fill() -> Color {
+    with_alpha(current().panel, if is_dark() { 188 } else { 236 })
+}
+pub fn panel_edge() -> Color {
+    by_mode(rgba(196, 204, 255, 30), rgba(60, 48, 30, 46))
+}
+pub fn panel_shadow() -> Color {
+    by_mode(rgba(0, 0, 4, 170), rgba(70, 55, 30, 56))
+}
+
+/// The upper part of the right panel (the connected devices, the strips, the tabs): a wash of the
+/// mixer colour over the panel's ground, down to the inspected channel's line.
+pub fn mixer_fill() -> Color {
+    with_alpha(current().mixer, if is_dark() { 51 } else { 150 })
+}
+
 /// The grid's own field, where the arrangement is: a faint lift off the background.
-pub const GRID_FIELD: Color = rgba(130, 140, 255, 7);
-/// Popovers, menus, dropdowns and dialog panels: one deep, opaque surface, so nothing behind
-/// shows through their text (even 97 % let bright text behind read as ghosts).
-pub const POPOVER: Color = rgba(18, 14, 40, 255);
-pub const LINE: Color = white(18);
-pub const LINE_STRONG: Color = white(41);
+pub fn grid_field() -> Color {
+    by_mode(rgba(130, 140, 255, 7), rgba(60, 60, 120, 10))
+}
 
-pub const ACCENT: Color = Color::from_rgb8(0xc9, 0xa2, 0xff);
+/// Popovers, menus, dropdowns and dialog panels: one opaque surface, so nothing behind shows
+/// through their text (even 97 % let bright text behind read as ghosts). Dark: the panel colour a
+/// quarter brighter; light: the panel colour towards white.
+pub fn popover_fill() -> Color {
+    let p = current().panel;
+    if is_dark() {
+        let [r, g, b] = bytes(p).map(|v| ((u16::from(v) * 5 + 2) / 4).min(255) as u8);
+        Color::from_rgb8(r, g, b)
+    } else {
+        mix(p, Color::WHITE, 0.35)
+    }
+}
+
+pub fn line() -> Color {
+    ink(18)
+}
+pub fn line_strong() -> Color {
+    ink(41)
+}
+
+pub fn accent() -> Color {
+    current().accent
+}
+
+/// How strongly things glow (1 in dark mode; light mode softens glows into tinted shadows).
+pub fn glow() -> f32 {
+    if is_dark() { 1.0 } else { 0.4 }
+}
+
+/// A darkening wash at `alpha` (0–255): rows set apart, black keys, a dimmed outside.
+pub fn shade(alpha: u8) -> Color {
+    by_mode(rgba(0, 0, 0, alpha), rgba(60, 45, 20, alpha / 2))
+}
+
+/// The dim veil behind a dialog.
+pub fn scrim() -> Color {
+    by_mode(Color { a: 0.55, ..Color::BLACK }, rgba(60, 50, 35, 90))
+}
+
+/// A muted drum row's name gutter: a pink wash.
+pub fn muted_row() -> Color {
+    by_mode(rgba(255, 158, 214, 46), rgba(184, 46, 92, 40))
+}
+
+/// A black key's fill in the piano roll at `alpha` (0–255).
+pub fn black_key(alpha: u8) -> Color {
+    by_mode(rgba(10, 4, 24, alpha), rgba(40, 32, 20, alpha / 3))
+}
+
+/// A track's colour as it is drawn: kept in dark mode; in light mode darkened as needed to read
+/// against the background (3:1).
+#[allow(dead_code)] // applied to the tracks' colours with light mode (next step)
+pub fn track_ink(c: Color) -> Color {
+    if is_dark() {
+        return c;
+    }
+    let bg = background();
+    let mut k = 0.0;
+    while k < 1.0 && contrast(mix(c, LIGHT_INK, k), bg) < 3.0 {
+        k += 0.05;
+    }
+    Color { a: c.a, ..mix(c, LIGHT_INK, k.min(1.0)) }
+}
+
 pub const NOTE: Color = Color::from_rgb8(0xd2, 0xb0, 0xff);
 pub const DRUM: Color = Color::from_rgb8(0xe6, 0xd4, 0xff);
 
@@ -109,14 +321,38 @@ pub fn audio(n: usize) -> Color {
 
 /// Graph paper: thin luminous lines in a cool cyan-violet, by rank. Bars and octave (C)
 /// boundaries are the brightest; grid steps and pitch rows barely there.
-pub const GRID_STEP: Color = rgba(150, 180, 255, 26);
-pub const GRID_BEAT: Color = rgba(150, 180, 255, 52);
-pub const GRID_BAR: Color = rgba(170, 196, 255, 120);
-pub const GRID_ROW: Color = rgba(150, 180, 255, 22);
-pub const GRID_OCTAVE: Color = rgba(170, 196, 255, 80);
+/// The graph paper's ink at `alpha` (0–255): a cool cyan-violet in dark mode, an indigo in light.
+fn grid_ink(alpha: u8) -> Color {
+    with_alpha(by_mode(Color::from_rgb8(150, 180, 255), Color::from_rgb8(60, 70, 130)), alpha)
+}
+
+/// The brighter ink of bars and octaves.
+fn grid_ink_strong(alpha: u8) -> Color {
+    with_alpha(by_mode(Color::from_rgb8(170, 196, 255), Color::from_rgb8(50, 60, 120)), alpha)
+}
+
+pub fn grid_step() -> Color {
+    grid_ink(26)
+}
+pub fn grid_beat() -> Color {
+    grid_ink(52)
+}
+pub fn grid_bar() -> Color {
+    grid_ink_strong(120)
+}
+pub fn grid_row() -> Color {
+    grid_ink(22)
+}
+pub fn grid_octave() -> Color {
+    grid_ink_strong(80)
+}
 /// Pitch rows in the scale, and the root's: a faint tint of the same ink.
-pub const SCALE_LANE: Color = rgba(150, 180, 255, 9);
-pub const ROOT_LANE: Color = rgba(160, 170, 255, 20);
+pub fn scale_lane() -> Color {
+    grid_ink(9)
+}
+pub fn root_lane() -> Color {
+    with_alpha(by_mode(Color::from_rgb8(160, 170, 255), Color::from_rgb8(70, 60, 150)), 20)
+}
 /// The tangents signature colour, a deep brick red: the first instrument's ("the synth") and so
 /// its canvas curve's, and the first of the colour picker's signature row.
 pub const SIGNATURE: Color = Color::from_rgb8(0xb8, 0x4e, 0x4d);
@@ -154,28 +390,48 @@ pub fn instrument(i: usize) -> Color {
 
 /// The canvas' pitch lines: roots with a hint of colour, fifths and fourths fainter, the line
 /// under the pointer.
-pub const CANVAS_ROOT: Color = rgba(150, 196, 255, 64);
-pub const CANVAS_FIFTH: Color = rgba(150, 180, 255, 28);
-pub const CANVAS_HOVER: Color = white(46);
+pub fn canvas_root() -> Color {
+    with_alpha(by_mode(Color::from_rgb8(150, 196, 255), Color::from_rgb8(40, 80, 150)), 64)
+}
+pub fn canvas_fifth() -> Color {
+    grid_ink(28)
+}
+pub fn canvas_hover() -> Color {
+    ink(46)
+}
 /// The grid's line width: half a point, one physical pixel on a 2× screen.
 pub const HAIR: f32 = 0.5;
 /// The main channel's colour in the mixer: a cold white.
-pub const MAIN: Color = rgba(214, 222, 255, 230);
+pub fn main_channel() -> Color {
+    by_mode(rgba(214, 222, 255, 230), rgba(44, 46, 72, 230))
+}
 /// A mute's colour (a warm, quiet red-pink) and a solo's (a pale yellow).
-pub const MUTE: Color = Color::from_rgb8(0xff, 0x8a, 0xa8);
-pub const SOLO: Color = Color::from_rgb8(0xf2, 0xe0, 0x8a);
+pub fn mute() -> Color {
+    by_mode(Color::from_rgb8(0xff, 0x8a, 0xa8), Color::from_rgb8(0xb8, 0x2e, 0x5c))
+}
+pub fn solo() -> Color {
+    by_mode(Color::from_rgb8(0xf2, 0xe0, 0x8a), Color::from_rgb8(0x8a, 0x6a, 0x00))
+}
 /// The spectrum's trace: a cold phosphor white (drawn faint, see `spectrum`).
-pub const SPECTRUM: Color = Color::from_rgb8(0xc8, 0xd4, 0xff);
+pub fn spectrum() -> Color {
+    by_mode(Color::from_rgb8(0xc8, 0xd4, 0xff), Color::from_rgb8(0x3a, 0x44, 0x80))
+}
 /// Engine errors.
-pub const ERROR: Color = Color::from_rgb8(0xff, 0xb4, 0xd2);
+pub fn error() -> Color {
+    by_mode(Color::from_rgb8(0xff, 0xb4, 0xd2), Color::from_rgb8(0xa8, 0x22, 0x58))
+}
 
 /// The scrollbar under the editors: its strip's height, the thumb's thickness (thicker while
 /// hovered or dragged) and colours.
 pub const SCROLLBAR_H: f32 = 12.0;
 pub const THUMB_H: f32 = 4.0;
 pub const THUMB_H_HOT: f32 = 6.0;
-pub const THUMB: Color = white(40);
-pub const THUMB_HOT: Color = white(80);
+pub fn thumb() -> Color {
+    ink(40)
+}
+pub fn thumb_hot() -> Color {
+    ink(80)
+}
 
 // ---- sizes -----------------------------------------------------------------------------------
 
@@ -250,11 +506,6 @@ pub const CAPTION: f32 = 10.5;
 pub const WORDMARK: Font = Font { weight: font::Weight::Semibold, ..Font::DEFAULT };
 pub const LIGHT: Font = Font { weight: font::Weight::Light, ..Font::DEFAULT };
 
-/// White at `alpha` (0–255), the one ingredient of every surface and secondary text.
-pub const fn white(alpha: u8) -> Color {
-    Color::from_rgba8(255, 255, 255, alpha as f32 / 255.0)
-}
-
 /// An arbitrary colour at `alpha` (0–255).
 pub const fn rgba(r: u8, g: u8, b: u8, alpha: u8) -> Color {
     Color::from_rgba8(r, g, b, alpha as f32 / 255.0)
@@ -319,12 +570,15 @@ pub fn faint(ink: Color, bg: Color, ratio: f32) -> Color {
 /// The iced theme: only its palette matters for the few places that read it; every widget
 /// tangents shows gets an explicit style below.
 pub fn theme() -> Theme {
-    Theme::custom("tangents", theme::Palette { background: BG_MID, text: TEXT, primary: ACCENT, success: ACCENT, warning: ERROR, danger: ERROR })
+    Theme::custom(
+        "tangents",
+        theme::Palette { background: background(), text: text(), primary: accent(), success: accent(), warning: error(), danger: error() },
+    )
 }
 
 /// Window clear colour and default text colour.
 pub fn base(_theme: &Theme) -> theme::Style {
-    theme::Style { background_color: BG_MID, text_color: TEXT }
+    theme::Style { background_color: background(), text_color: text() }
 }
 
 fn border(color: Color, width: f32, radius: f32) -> Border {
@@ -348,11 +602,11 @@ fn hot(status: button::Status) -> bool {
 /// The round, quiet icon button (`.tg-ibtn`). `on`: pressed/expanded.
 pub fn icon_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| match status {
-        button::Status::Disabled => plain(None, fade(TEXT_DIM, crate::ui::controls::DISABLED), None, 999.0),
-        button::Status::Pressed => plain(Some(SURFACE_3), TEXT, None, 999.0),
-        _ if on => plain(Some(SURFACE_2), TEXT, Some(LINE_STRONG), 999.0),
-        button::Status::Hovered => plain(Some(SURFACE_2), TEXT, None, 999.0),
-        button::Status::Active => plain(None, TEXT_DIM, None, 999.0),
+        button::Status::Disabled => plain(None, fade(text_dim(), crate::ui::controls::DISABLED), None, 999.0),
+        button::Status::Pressed => plain(Some(surface_3()), text(), None, 999.0),
+        _ if on => plain(Some(surface_2()), text(), Some(line_strong()), 999.0),
+        button::Status::Hovered => plain(Some(surface_2()), text(), None, 999.0),
+        button::Status::Active => plain(None, text_dim(), None, 999.0),
     }
 }
 
@@ -360,11 +614,11 @@ pub fn icon_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style
 pub fn tool_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         if on {
-            plain(Some(fade(ACCENT, 0.28)), TEXT, Some(fade(ACCENT, 0.55)), 999.0)
+            plain(Some(fade(accent(), 0.28)), text(), Some(fade(accent(), 0.55)), 999.0)
         } else if hot(status) {
-            plain(Some(SURFACE_2), TEXT, None, 999.0)
+            plain(Some(surface_2()), text(), None, 999.0)
         } else {
-            plain(None, TEXT_DIM, None, 999.0)
+            plain(None, text_dim(), None, 999.0)
         }
     }
 }
@@ -373,18 +627,18 @@ pub fn tool_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style
 pub fn play_button(playing: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let fill = if playing {
-            fade(ACCENT, 0.30)
+            fade(accent(), 0.30)
         } else if hot(status) {
-            SURFACE_3
+            surface_3()
         } else {
-            SURFACE_2
+            surface_2()
         };
-        let edge = if playing { fade(ACCENT, 0.7) } else { LINE_STRONG };
+        let edge = if playing { fade(accent(), 0.7) } else { line_strong() };
         button::Style {
             background: Some(Background::Color(fill)),
-            text_color: TEXT,
+            text_color: text(),
             border: border(edge, 1.0, 999.0),
-            shadow: if playing { Shadow { color: fade(ACCENT, 0.6), offset: Vector::ZERO, blur_radius: 18.0 } } else { Shadow::default() },
+            shadow: if playing { Shadow { color: fade(accent(), 0.6 * glow()), offset: Vector::ZERO, blur_radius: 18.0 } } else { Shadow::default() },
             snap: true,
         }
     }
@@ -394,13 +648,13 @@ pub fn play_button(playing: bool) -> impl Fn(&Theme, button::Status) -> button::
 pub fn trigger(open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         if open {
-            plain(Some(SURFACE_2), TEXT, Some(LINE_STRONG), RADIUS_SM)
+            plain(Some(surface_2()), text(), Some(line_strong()), RADIUS_SM)
         } else if hot(status) {
-            plain(Some(SURFACE), TEXT, None, RADIUS_SM)
+            plain(Some(surface()), text(), None, RADIUS_SM)
         } else if matches!(status, button::Status::Disabled) {
-            plain(None, fade(TEXT, crate::ui::controls::DISABLED), None, RADIUS_SM)
+            plain(None, fade(text(), crate::ui::controls::DISABLED), None, RADIUS_SM)
         } else {
-            plain(None, TEXT, None, RADIUS_SM)
+            plain(None, text(), None, RADIUS_SM)
         }
     }
 }
@@ -409,13 +663,13 @@ pub fn trigger(open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
 pub fn menu_item(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let text = if selected {
-            ACCENT
+            accent()
         } else if hot(status) {
-            TEXT
+            text()
         } else {
-            TEXT_DIM
+            text_dim()
         };
-        plain(hot(status).then_some(SURFACE_2), text, None, RADIUS_SM)
+        plain(hot(status).then_some(surface_2()), text, None, RADIUS_SM)
     }
 }
 
@@ -431,10 +685,14 @@ pub fn pill_primary(theme: &Theme, status: button::Status) -> button::Style {
 }
 
 /// The session record while it runs: a restrained red, the one recording colour.
-pub const REC: Color = Color::from_rgb8(0xff, 0x8a, 0x94);
+pub fn rec() -> Color {
+    by_mode(Color::from_rgb8(0xff, 0x8a, 0x94), Color::from_rgb8(0xc0, 0x2a, 0x3c))
+}
 
 /// The session record button's dot: the saturated signal red of a tape deck's record lamp.
-pub const REC_LAMP: Color = Color::from_rgb8(0xf2, 0x2a, 0x1f);
+pub fn rec_lamp() -> Color {
+    Color::from_rgb8(0xf2, 0x2a, 0x1f)
+}
 
 /// A chord field button: a thin outline, lit in the accent when chosen (`glow`, 0 to 1, its
 /// strength: it pulses while the chord waits to come in).
@@ -443,13 +701,13 @@ pub fn chord_cell(on: bool, glow: f32) -> impl Fn(&Theme, button::Status) -> but
         // An option of the chord group (see `controls`): no frame of its own, the group's frame
         // around all of them; the chosen one lit in the accent.
         if on {
-            let mut s = plain(Some(fade(ACCENT, 0.24 * glow)), TEXT, Some(fade(ACCENT, 0.6 * glow)), 999.0);
-            s.shadow = Shadow { color: fade(ACCENT, 0.4 * glow), offset: Vector::ZERO, blur_radius: 6.0 };
+            let mut s = plain(Some(fade(accent(), 0.24 * glow)), text(), Some(fade(accent(), 0.6 * glow)), 999.0);
+            s.shadow = Shadow { color: fade(accent(), 0.4 * glow * self::glow()), offset: Vector::ZERO, blur_radius: 6.0 };
             s
         } else if hot(status) {
-            plain(Some(white(12)), TEXT, None, 999.0)
+            plain(Some(ink(12)), text(), None, 999.0)
         } else {
-            plain(None, TEXT_DIM, None, 999.0)
+            plain(None, text_dim(), None, 999.0)
         }
     }
 }
@@ -459,13 +717,13 @@ pub fn thin_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
     let hot = !matches!(status, slider::Status::Active);
     slider::Style {
         rail: slider::Rail {
-            backgrounds: (Background::Color(fade(ACCENT, if hot { 0.9 } else { 0.7 })), Background::Color(LINE_STRONG)),
+            backgrounds: (Background::Color(fade(accent(), if hot { 0.9 } else { 0.7 })), Background::Color(line_strong())),
             width: 2.0,
             border: border(Color::TRANSPARENT, 0.0, 1.0),
         },
         handle: slider::Handle {
             shape: slider::HandleShape::Circle { radius: if hot { 6.0 } else { 5.0 } },
-            background: Background::Color(if hot { TEXT } else { TEXT_DIM }),
+            background: Background::Color(if hot { text() } else { text_dim() }),
             border_width: 0.0,
             border_color: Color::TRANSPARENT,
         },
@@ -475,7 +733,7 @@ pub fn thin_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
 /// A take's countdown bar at `t` (0 when start is pressed, 1 as recording begins): from the
 /// recording bar's mint (the first audio colour) round the hue wheel through green, yellow-green
 /// and amber to orange, saturation held up so the middle never greys. Recording itself is
-/// [`REC`].
+/// [`rec()`].
 pub fn countdown(t: f32) -> Color {
     let t = t.clamp(0.0, 1.0);
     let (h0, s0, l0) = COUNTDOWN_FROM;
@@ -510,13 +768,13 @@ pub fn zoom_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
     let hot = !matches!(status, slider::Status::Active);
     slider::Style {
         rail: slider::Rail {
-            backgrounds: (Background::Color(white(if hot { 110 } else { 70 })), Background::Color(LINE_STRONG)),
+            backgrounds: (Background::Color(ink(if hot { 110 } else { 70 })), Background::Color(line_strong())),
             width: 2.0,
             border: border(Color::TRANSPARENT, 0.0, 1.0),
         },
         handle: slider::Handle {
             shape: slider::HandleShape::Circle { radius: if hot { 5.5 } else { 4.5 } },
-            background: Background::Color(if hot { TEXT } else { TEXT_DIM }),
+            background: Background::Color(if hot { text() } else { text_dim() }),
             border_width: 0.0,
             border_color: Color::TRANSPARENT,
         },
@@ -525,15 +783,15 @@ pub fn zoom_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
 
 /// A floating panel (synth pane, closed pane handle).
 pub fn panel(_theme: &Theme) -> container::Style {
-    floating(PANEL, RADIUS_PANEL)
+    floating(panel_fill(), RADIUS_PANEL)
 }
 
-/// The right panel's upper part (see [`MIXER_LIFT`]): inside the panel's edge, its top corners
+/// The right panel's upper part (see [`mixer_fill()`]): inside the panel's edge, its top corners
 /// following the panel's, square where the inspected channel's line closes it.
 pub fn mixer_lift(_theme: &Theme) -> container::Style {
     let r = RADIUS_PANEL - 1.0;
     container::Style {
-        background: Some(Background::Color(MIXER_LIFT)),
+        background: Some(Background::Color(mixer_fill())),
         border: Border { radius: iced::border::Radius { top_left: r, top_right: r, bottom_right: 0.0, bottom_left: 0.0 }, ..Border::default() },
         ..container::Style::default()
     }
@@ -541,10 +799,10 @@ pub fn mixer_lift(_theme: &Theme) -> container::Style {
 
 fn floating(fill: Color, radius: f32) -> container::Style {
     container::Style {
-        text_color: Some(TEXT),
+        text_color: Some(text()),
         background: Some(Background::Color(fill)),
-        border: border(PANEL_EDGE, 1.0, radius),
-        shadow: Shadow { color: PANEL_SHADOW, offset: Vector::new(0.0, 10.0), blur_radius: 34.0 },
+        border: border(panel_edge(), 1.0, radius),
+        shadow: Shadow { color: panel_shadow(), offset: Vector::new(0.0, 10.0), blur_radius: 34.0 },
         snap: true,
     }
 }
@@ -557,7 +815,7 @@ pub fn dot<'a, M: 'a>(color: Color, d: f32) -> iced::Element<'a, M> {
         .style(move |_| container::Style {
             background: Some(Background::Color(color)),
             border: border(Color::TRANSPARENT, 0.0, 999.0),
-            shadow: Shadow { color: fade(color, 0.7), offset: Vector::ZERO, blur_radius: 6.0 },
+            shadow: Shadow { color: fade(color, 0.7 * glow()), offset: Vector::ZERO, blur_radius: 6.0 },
             ..container::Style::default()
         })
         .into()
@@ -570,50 +828,50 @@ pub fn hairline(color: Color) -> impl Fn(&Theme) -> container::Style {
 
 /// The tool rail: a floating pill.
 pub fn rail(_theme: &Theme) -> container::Style {
-    floating(PANEL, 999.0)
+    floating(panel_fill(), 999.0)
 }
 
 /// A popover's surface.
 pub fn popover(_theme: &Theme) -> container::Style {
     container::Style {
-        text_color: Some(TEXT),
-        background: Some(Background::Color(POPOVER)),
-        border: border(PANEL_EDGE, 1.0, RADIUS),
-        shadow: Shadow { color: PANEL_SHADOW, offset: Vector::new(0.0, 18.0), blur_radius: 48.0 },
+        text_color: Some(text()),
+        background: Some(Background::Color(popover_fill())),
+        border: border(panel_edge(), 1.0, RADIUS),
+        shadow: Shadow { color: panel_shadow(), offset: Vector::new(0.0, 18.0), blur_radius: 48.0 },
         snap: true,
     }
 }
 
 /// A module card in the synth pane: barely there, a hairline grouping.
 pub fn card(_theme: &Theme) -> container::Style {
-    container::Style { background: Some(Background::Color(white(6))), border: border(LINE, 1.0, RADIUS), ..container::Style::default() }
+    container::Style { background: Some(Background::Color(ink(6))), border: border(line(), 1.0, RADIUS), ..container::Style::default() }
 }
 
 /// A card lit in the accent (a matrix row just made or asked for).
 pub fn card_lit(_theme: &Theme) -> container::Style {
-    container::Style { background: Some(Background::Color(white(9))), border: border(fade(ACCENT, 0.7), 1.0, RADIUS), ..container::Style::default() }
+    container::Style { background: Some(Background::Color(ink(9))), border: border(fade(accent(), 0.7), 1.0, RADIUS), ..container::Style::default() }
 }
 
 /// The status toast.
 pub fn toast(_theme: &Theme) -> container::Style {
     container::Style {
-        text_color: Some(ERROR),
-        background: Some(Background::Color(POPOVER)),
-        border: border(fade(ERROR, 0.4), 1.0, 999.0),
+        text_color: Some(error()),
+        background: Some(Background::Color(popover_fill())),
+        border: border(fade(error(), 0.4), 1.0, 999.0),
         ..container::Style::default()
     }
 }
 
 /// A text field (tempo, name, filter): quiet, accent edge when focused.
 pub fn field(_theme: &Theme, status: text_input::Status) -> text_input::Style {
-    let edge = if matches!(status, text_input::Status::Focused { .. }) { ACCENT } else { LINE_STRONG };
+    let edge = if matches!(status, text_input::Status::Focused { .. }) { accent() } else { line_strong() };
     text_input::Style {
-        background: Background::Color(SURFACE_2),
+        background: Background::Color(surface_2()),
         border: border(edge, 1.0, RADIUS_SM),
-        icon: TEXT_DIM,
-        placeholder: TEXT_FAINT,
-        value: TEXT,
-        selection: fade(ACCENT, 0.45),
+        icon: text_dim(),
+        placeholder: text_faint(),
+        value: text(),
+        selection: fade(accent(), 0.45),
     }
 }
 
@@ -624,7 +882,7 @@ pub fn scroller(_theme: &Theme, status: scrollable::Status) -> scrollable::Style
         background: None,
         border: Border::default(),
         scroller: scrollable::Scroller {
-            background: Background::Color(white(if hovered { 70 } else { 40 })),
+            background: Background::Color(ink(if hovered { 70 } else { 40 })),
             border: border(Color::TRANSPARENT, 0.0, 3.0),
         },
     };
@@ -634,10 +892,10 @@ pub fn scroller(_theme: &Theme, status: scrollable::Status) -> scrollable::Style
         horizontal_rail: rail,
         gap: None,
         auto_scroll: scrollable::AutoScroll {
-            background: Background::Color(POPOVER),
+            background: Background::Color(popover_fill()),
             border: Border::default(),
             shadow: Shadow::default(),
-            icon: TEXT,
+            icon: text(),
         },
     }
 }
@@ -670,22 +928,22 @@ mod tests {
 
     #[test]
     fn a_faint_mark_reaches_its_contrast_in_a_dark_ink_and_a_light_one() {
-        use super::{BG_MID, SIGNATURE, contrast, faint, mix};
+        use super::{SIGNATURE, background, contrast, faint, mix};
         let violet = Color::from_rgb8(0xe6, 0xd4, 0xff);
         // The old fixed alpha: fine in the violet, all but gone in the dark red.
-        let old = |ink: Color| contrast(mix(BG_MID, ink, 0.35), BG_MID);
+        let old = |ink: Color| contrast(mix(background(), ink, 0.35), background());
         assert!(old(violet) > 2.0 && old(SIGNATURE) < 1.6, "{} {}", old(violet), old(SIGNATURE));
         for ink in [violet, SIGNATURE, Color::from_rgb8(0x20, 0x10, 0x60)] {
-            let c = faint(ink, BG_MID, 2.2);
-            let r = contrast(c, BG_MID);
+            let c = faint(ink, background(), 2.2);
+            let r = contrast(c, background());
             assert!((2.2..2.3).contains(&r), "{ink:?}: {r}");
             assert_eq!(c.a, 1.0);
         }
         // A light ink is only faded towards the background: its hue stays (more red than blue).
-        let red = faint(SIGNATURE, BG_MID, 2.2);
+        let red = faint(SIGNATURE, background(), 2.2);
         assert!(red.r > red.g * 1.5 && red.r > red.b * 1.3, "{red:?}");
         // An ink that can already be read at once is used as little as reaches the ratio.
-        assert!(faint(violet, BG_MID, 1.2).r < 0.2);
+        assert!(faint(violet, background(), 1.2).r < 0.2);
     }
 
     #[test]
@@ -703,5 +961,88 @@ mod tests {
         }
         let (mid, _, _) = hsl_of(countdown(0.5));
         assert!((80.0..110.0).contains(&mid), "the middle is a yellow-green: {mid}");
+    }
+
+    /// Opaque `top` painted over opaque `under`.
+    fn over(top: Color, under: Color) -> Color {
+        Color { a: 1.0, ..super::mix(under, Color { a: 1.0, ..top }, top.a) }
+    }
+
+    #[test]
+    fn the_dark_defaults_are_the_old_constants() {
+        use super::*;
+        assert_eq!(current(), Palette::DARK, "a fresh thread draws in the dark default");
+        let rgba8 = |r: u8, g: u8, b: u8, a: u8| Color::from_rgba8(r, g, b, a as f32 / 255.0);
+        assert_eq!(background(), Color::from_rgb8(0x02, 0x02, 0x09));
+        assert_eq!(text(), Color::WHITE);
+        assert_eq!(text_dim(), rgba8(255, 255, 255, 166));
+        assert_eq!(text_faint(), rgba8(255, 255, 255, 112));
+        assert_eq!(surface_2(), rgba8(255, 255, 255, 23));
+        assert_eq!(line_strong(), rgba8(255, 255, 255, 41));
+        assert_eq!(panel_fill(), rgba8(14, 11, 32, 188));
+        assert_eq!(mixer_fill(), rgba8(82, 79, 128, 51));
+        assert_eq!(popover_fill(), rgba8(18, 14, 40, 255));
+        assert_eq!(panel_edge(), rgba8(196, 204, 255, 30));
+        assert_eq!(panel_shadow(), rgba8(0, 0, 4, 170));
+        assert_eq!(accent(), Color::from_rgb8(0xc9, 0xa2, 0xff));
+        assert_eq!(grid_bar(), rgba8(170, 196, 255, 120));
+        assert_eq!(grid_step(), rgba8(150, 180, 255, 26));
+        assert_eq!(root_lane(), rgba8(160, 170, 255, 20));
+        assert_eq!(canvas_root(), rgba8(150, 196, 255, 64));
+        assert_eq!(main_channel(), rgba8(214, 222, 255, 230));
+        assert_eq!(error(), Color::from_rgb8(0xff, 0xb4, 0xd2));
+        assert_eq!(rec(), Color::from_rgb8(0xff, 0x8a, 0x94));
+        assert_eq!(black_key(200), rgba8(10, 4, 24, 200));
+        assert_eq!(shade(30), rgba8(0, 0, 0, 30));
+        assert_eq!(muted_row(), rgba8(255, 158, 214, 46));
+        assert_eq!(scrim(), Color { a: 0.55, ..Color::BLACK });
+        assert_eq!(glow(), 1.0);
+        assert_eq!(track_ink(SIGNATURE), SIGNATURE);
+        assert_eq!(Palette::from_prefs(&crate::model::theme::ThemePrefs::default()), Palette::DARK);
+    }
+
+    #[test]
+    fn text_reads_on_each_modes_default_backgrounds() {
+        use super::*;
+        for p in [Palette::DARK, Palette::LIGHT] {
+            install(p);
+            let bg = background();
+            // The grounds text sits on: the background, a panel over it, the mixer's wash over
+            // that, a popover.
+            let panel = over(panel_fill(), bg);
+            for (name, ground) in [("background", bg), ("panel", panel), ("mixer", over(mixer_fill(), panel)), ("popover", popover_fill())] {
+                let primary = contrast(over(text(), ground), ground);
+                let dim = contrast(over(text_dim(), ground), ground);
+                let faint = contrast(over(text_faint(), ground), ground);
+                assert!(primary >= 7.0, "{:?} {name}: primary {primary}", p.mode);
+                assert!(dim >= 4.5, "{:?} {name}: dim {dim}", p.mode);
+                assert!(faint >= 3.0, "{:?} {name}: faint {faint}", p.mode);
+            }
+            assert!(contrast(accent(), bg) >= 3.0, "{:?}: accent {}", p.mode, contrast(accent(), bg));
+            assert!(contrast(on_accent(), accent()) >= 4.5, "{:?}: on accent", p.mode);
+        }
+        install(Palette::DARK);
+    }
+
+    #[test]
+    fn a_new_palette_moves_the_generation_and_light_mode_turns_the_ink() {
+        use super::*;
+        let g = generation();
+        assert!(!install(Palette::DARK), "the same palette is no change");
+        assert_eq!(generation(), g);
+        assert!(install(Palette::LIGHT));
+        assert_eq!(generation(), g + 1);
+        assert!(luminance(text()) < 0.05 && luminance(background()) > 0.5);
+        assert!(contrast(track_ink(AUDIO[8]), background()) >= 3.0, "a pale track colour darkened to read");
+        let prefs = crate::model::theme::ThemePrefs {
+            mode: crate::model::theme::Mode::Light,
+            light: crate::model::theme::ModeColors { accent: Some("#205080".into()), ..Default::default() },
+            ..Default::default()
+        };
+        let p = Palette::from_prefs(&prefs);
+        assert_eq!(p.accent, Color::from_rgb8(0x20, 0x50, 0x80));
+        assert_eq!(p.background, Palette::LIGHT.background);
+        install(Palette::DARK);
+        assert_eq!(generation(), g + 2);
     }
 }

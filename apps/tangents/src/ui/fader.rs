@@ -18,7 +18,7 @@
 use crate::model::mix::Meter;
 use crate::ui::knob::{FINE, KnobInput};
 use crate::ui::piano_roll::label;
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, Path, Stroke};
 use iced::widget::text::Alignment;
@@ -81,7 +81,7 @@ impl Fader {
             origin: 0.0,
             label: None,
             readout,
-            color: theme::ACCENT,
+            color: theme::accent(),
             meter: None,
             marks: Vec::new(),
             automated: false,
@@ -213,10 +213,10 @@ impl canvas::Program<KnobInput> for Fader {
         let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
         let fade = |c: Color, a: f32| theme::fade(c, if self.dim { a * 0.45 } else { a });
         let track_w = if self.sturdy { 3.0 } else { 2.0 };
-        f.stroke(&Path::line(Point::new(x, top), Point::new(x, bottom)), line(track_w, white(if hot { 46 } else { 30 })));
+        f.stroke(&Path::line(Point::new(x, top), Point::new(x, bottom)), line(track_w, ink(if hot { 46 } else { 30 })));
         for m in &self.marks {
             let y = y_of(*m).round() + 0.5;
-            f.stroke(&Path::line(Point::new(x - 6.0, y), Point::new(x - 3.5, y)), line(1.0, white(70)));
+            f.stroke(&Path::line(Point::new(x - 6.0, y), Point::new(x - 3.5, y)), line(1.0, ink(70)));
         }
         let (y0, y1) = (y_of(self.origin), y_of(self.value));
         if (y0 - y1).abs() > 0.5 {
@@ -248,25 +248,28 @@ impl canvas::Program<KnobInput> for Fader {
                 (ch / 2.0 + pad).into(),
             )
         };
-        f.fill(&cap(1.5), theme::BG_TOP);
-        f.fill(&cap(0.0), if hot { theme::TEXT } else { fade(theme::TEXT, 0.85) });
+        f.fill(&cap(1.5), theme::background());
+        f.fill(&cap(0.0), if hot { theme::text() } else { fade(theme::text(), 0.85) });
         let mid = y1.round() + 0.5;
-        f.stroke(&Path::line(Point::new(x - cw / 2.0 + 3.0, mid), Point::new(x + cw / 2.0 - 3.0, mid)), line(1.0, theme::fade(theme::BG_TOP, 0.55)));
+        f.stroke(
+            &Path::line(Point::new(x - cw / 2.0 + 3.0, mid), Point::new(x + cw / 2.0 - 3.0, mid)),
+            line(1.0, theme::fade(theme::background(), 0.55)),
+        );
         if self.automated {
-            f.fill(&Path::circle(Point::new(x + 7.0, top + 1.0), 2.0), theme::ACCENT);
+            f.fill(&Path::circle(Point::new(x + 7.0, top + 1.0), 2.0), theme::accent());
         }
         if self.top_readout && hot {
-            label(&mut f, &self.readout, Point::new(self.width / 2.0, TOP_H / 2.0 + 1.0), theme::CAPTION - 1.0, theme::TEXT, Alignment::Center);
+            label(&mut f, &self.readout, Point::new(self.width / 2.0, TOP_H / 2.0 + 1.0), theme::CAPTION - 1.0, theme::text(), Alignment::Center);
         }
         if let Some(text) = &self.label {
             let color = if hot {
-                theme::TEXT
+                theme::text()
             } else if self.in_lane || self.chosen {
-                theme::ACCENT
+                theme::accent()
             } else if self.dim {
-                theme::TEXT_FAINT
+                theme::text_faint()
             } else {
-                theme::TEXT_DIM
+                theme::text_dim()
             };
             let shown = if hot { self.readout.as_str() } else { text.as_str() };
             label(&mut f, shown, Point::new(self.width / 2.0, bottom + PAD + LABEL_H / 2.0 - 1.0), theme::CAPTION, color, Alignment::Center);
@@ -298,7 +301,7 @@ impl Fader {
         let y = (self.height / 2.0).round() + 0.5;
         let x_of = |n: f32| left + n.clamp(0.0, 1.0) * (right - left);
         let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
-        f.stroke(&Path::line(Point::new(left, y), Point::new(right, y)), line(2.0, white(if hot { 46 } else { 30 })));
+        f.stroke(&Path::line(Point::new(left, y), Point::new(right, y)), line(2.0, ink(if hot { 46 } else { 30 })));
         let (x0, x1) = (x_of(self.origin), x_of(self.value));
         if (x0 - x1).abs() > 0.5 {
             f.stroke(&Path::line(Point::new(x0, y), Point::new(x1, y)), line(2.0, theme::fade(self.color, 0.55)));
@@ -325,8 +328,8 @@ impl Fader {
                 (cw / 2.0 + pad).into(),
             )
         };
-        f.fill(&cap(1.5), theme::BG_TOP);
-        f.fill(&cap(0.0), if hot { theme::TEXT } else { theme::fade(theme::TEXT, 0.85) });
+        f.fill(&cap(1.5), theme::background());
+        f.fill(&cap(0.0), if hot { theme::text() } else { theme::fade(theme::text(), 0.85) });
     }
 }
 
@@ -393,7 +396,7 @@ impl Fader {
         let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
         for m in &self.marks {
             let y = y_of(*m).round() + 0.5;
-            f.stroke(&Path::line(Point::new(left - 4.5, y), Point::new(left - 2.0, y)), line(1.0, white(70)));
+            f.stroke(&Path::line(Point::new(left - 4.5, y), Point::new(left - 2.0, y)), line(1.0, ink(70)));
         }
         let x = left + (2.0 * w + gap) / 2.0;
         let y = y_of(self.value);
@@ -402,22 +405,22 @@ impl Fader {
         let dim = if self.dim { 0.6 } else { 1.0 };
         if pressed {
             // Out of the way while it moves: an outline only.
-            f.stroke(&cap, Stroke::default().with_width(1.0).with_color(white((200.0 * dim) as u8)));
+            f.stroke(&cap, Stroke::default().with_width(1.0).with_color(ink((200.0 * dim) as u8)));
         } else {
             // Glass: a faint light body, a thin light edge, the level line across.
-            f.fill(&cap, theme::fade(Color::WHITE, if hovered { 0.16 } else { 0.11 } * dim));
-            f.stroke(&cap, Stroke::default().with_width(1.0).with_color(theme::fade(Color::WHITE, if hovered { 0.8 } else { 0.58 } * dim)));
+            f.fill(&cap, theme::fade(theme::text(), if hovered { 0.16 } else { 0.11 } * dim));
+            f.stroke(&cap, Stroke::default().with_width(1.0).with_color(theme::fade(theme::text(), if hovered { 0.8 } else { 0.58 } * dim)));
             let mid = y.round() + 0.5;
             f.stroke(
                 &Path::line(Point::new(x - cw / 2.0 + 3.0, mid), Point::new(x + cw / 2.0 - 3.0, mid)),
-                line(1.0, theme::fade(Color::WHITE, 0.7 * dim)),
+                line(1.0, theme::fade(theme::text(), 0.7 * dim)),
             );
         }
         if self.automated {
-            f.fill(&Path::circle(Point::new(left + 2.0 * w + gap + 3.0, top + 1.0), 2.0), theme::ACCENT);
+            f.fill(&Path::circle(Point::new(left + 2.0 * w + gap + 3.0, top + 1.0), 2.0), theme::accent());
         }
         if self.top_readout && (hovered || pressed) {
-            label(f, &self.readout, Point::new(stereo_axis(self.width), TOP_H / 2.0 + 1.0), theme::CAPTION - 1.0, theme::TEXT, Alignment::Center);
+            label(f, &self.readout, Point::new(stereo_axis(self.width), TOP_H / 2.0 + 1.0), theme::CAPTION - 1.0, theme::text(), Alignment::Center);
         }
     }
 
@@ -433,7 +436,7 @@ impl Fader {
                 let y = bottom - (k + 1) as f32 * pitch + SEG_GAP;
                 let db = crate::model::mix::pos_to_db((k as f32 + 0.5) / n.max(1) as f32);
                 let on = k < lit || (peak > 0 && k + 1 == peak);
-                let color = if on { segment_color(db) } else { white(16) };
+                let color = if on { segment_color(db) } else { ink(16) };
                 let color = if self.dim && on { theme::fade(color, 0.5) } else { color };
                 f.fill_rectangle(Point::new(left, y), iced::Size::new(w, SEG_H), color);
             }

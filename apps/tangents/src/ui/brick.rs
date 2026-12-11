@@ -11,7 +11,7 @@
 //! no text in a cache layer, and nothing at all while the effect is folded (no canvas).
 
 use crate::ui::piano_roll::label;
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
@@ -222,31 +222,31 @@ impl State {
 /// The pad's card: a rounded glass plate.
 pub(crate) fn draw_plate(f: &mut Frame, size: Size, hot: bool) {
     let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(size.width - 1.0, size.height - 1.0), 5.0.into());
-    f.fill(&outline, white(if hot { 8 } else { 4 }));
-    f.stroke(&outline, Stroke::default().with_width(1.0).with_color(white(if hot { 60 } else { 38 })));
+    f.fill(&outline, ink(if hot { 8 } else { 4 }));
+    f.stroke(&outline, Stroke::default().with_width(1.0).with_color(ink(if hot { 60 } else { 38 })));
 }
 
 /// The crosshair through the puck at `p` and the puck: the main fader's glass cap, round, on a
 /// dark disc (a white ring while held, an accent dot while a lane drives it).
 pub(crate) fn draw_puck(f: &mut Frame, fl: Rectangle, p: Point, state: &State, automated: bool) {
     let hot = state.hot();
-    let under = Stroke::default().with_width(3.0).with_color(theme::fade(theme::BG_MID, 0.7));
-    let over = Stroke::default().with_width(1.0).with_color(white(if hot { 150 } else { 110 }));
+    let under = Stroke::default().with_width(3.0).with_color(theme::fade(theme::background(), 0.7));
+    let over = Stroke::default().with_width(1.0).with_color(ink(if hot { 150 } else { 110 }));
     for line in
         [Path::line(Point::new(p.x, fl.y), Point::new(p.x, fl.y + fl.height)), Path::line(Point::new(fl.x, p.y), Point::new(fl.x + fl.width, p.y))]
     {
         f.stroke(&line, under);
         f.stroke(&line, over);
     }
-    f.fill(&Path::circle(p, PUCK_R + 2.0), theme::fade(theme::BG_MID, 0.75));
+    f.fill(&Path::circle(p, PUCK_R + 2.0), theme::fade(theme::background(), 0.75));
     let cap = Path::circle(p, PUCK_R);
-    f.fill(&cap, theme::fade(Color::WHITE, if hot { 0.16 } else { 0.11 }));
-    f.stroke(&cap, Stroke::default().with_width(1.0).with_color(theme::fade(Color::WHITE, if hot { 0.8 } else { 0.58 })));
+    f.fill(&cap, theme::fade(theme::text(), if hot { 0.16 } else { 0.11 }));
+    f.stroke(&cap, Stroke::default().with_width(1.0).with_color(theme::fade(theme::text(), if hot { 0.8 } else { 0.58 })));
     if state.pressed {
-        f.stroke(&Path::circle(p, PUCK_R + 1.5), Stroke::default().with_width(1.0).with_color(Color::WHITE));
+        f.stroke(&Path::circle(p, PUCK_R + 1.5), Stroke::default().with_width(1.0).with_color(theme::text()));
     }
     if automated {
-        f.fill(&Path::circle(p, 1.5), theme::ACCENT);
+        f.fill(&Path::circle(p, 1.5), theme::accent());
     }
 }
 
@@ -257,10 +257,10 @@ pub(crate) fn draw_axes(f: &mut Frame, size: Size, words: [&str; 4]) {
     let (top_y, bottom_y) = (TOP / 2.0, size.height - BOTTOM / 2.0);
     let mid_x = size.width / 2.0;
     let [top, bottom, left, right] = words;
-    label(f, top, Point::new(mid_x, top_y), size_t, theme::TEXT_FAINT, Alignment::Center);
-    label(f, bottom, Point::new(mid_x, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Center);
-    label(f, left, Point::new(SIDE + 2.0, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Left);
-    label(f, right, Point::new(size.width - SIDE - 2.0, bottom_y), size_t, theme::TEXT_FAINT, Alignment::Right);
+    label(f, top, Point::new(mid_x, top_y), size_t, theme::text_faint(), Alignment::Center);
+    label(f, bottom, Point::new(mid_x, bottom_y), size_t, theme::text_faint(), Alignment::Center);
+    label(f, left, Point::new(SIDE + 2.0, bottom_y), size_t, theme::text_faint(), Alignment::Left);
+    label(f, right, Point::new(size.width - SIDE - 2.0, bottom_y), size_t, theme::text_faint(), Alignment::Right);
 }
 
 /// The pads' pointer: a grabbing hand while held, a crosshair over them.
@@ -301,7 +301,7 @@ impl canvas::Program<XyInput> for Pad {
                 } else if red {
                     taken
                 } else {
-                    white(10)
+                    theme::ink(10)
                 };
                 let x = fl.x + b as f32 * cw + GAP / 2.0;
                 let y = fl.y + fl.height - (r as f32 + 1.0) * rh + GAP / 2.0;

@@ -319,16 +319,16 @@ impl Tangents {
         let applied = settings::of(&self.projects.meta.tracks, t.0).pattern.unwrap_or_default();
         let edited = ed.text.trim() != applied.trim();
         let open = self.view.pattern_open;
-        let mut head = row![text("code pattern").size(theme::CAPTION).color(if open { theme::TEXT_DIM } else { theme::TEXT_FAINT })]
+        let mut head = row![text("code pattern").size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
             .spacing(7)
             .align_y(Alignment::Center);
         if !applied.trim().is_empty() {
-            head = head.push(theme::dot(theme::ACCENT, 5.0));
+            head = head.push(theme::dot(theme::accent(), 5.0));
         }
         if edited {
-            head = head.push(text("edited").size(theme::CAPTION).color(theme::TEXT_FAINT));
+            head = head.push(text("edited").size(theme::CAPTION).color(theme::text_faint()));
         }
-        let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_FAINT);
+        let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint());
         let head = button(row![head, space().width(Length::Fill), chevron].align_y(Alignment::Center))
             .padding([4, 6])
             .width(Length::Fill)
@@ -363,19 +363,19 @@ impl Tangents {
         let note: Element<'_, Message> = match (&ed.error, error) {
             (Some(e), Some((line, _, col))) => {
                 let at = if ed.text.contains('\n') { format!(" · line {}, column {col}", line + 1) } else { format!(" · column {col}") };
-                text(format!("{}{at}", e.msg)).size(theme::CAPTION).color(theme::ERROR).into()
+                text(format!("{}{at}", e.msg)).size(theme::CAPTION).color(theme::error()).into()
             }
             _ if edited => text(format!("not applied · {} return applies", if cfg!(target_os = "macos") { "⌘" } else { "ctrl" }))
                 .size(theme::CAPTION)
-                .color(theme::TEXT_FAINT)
+                .color(theme::text_faint())
                 .into(),
             _ if applied.trim().is_empty() => {
-                text("numbers are scale degrees, c3 a note, x the drawn shape").size(theme::CAPTION).color(theme::TEXT_FAINT).into()
+                text("numbers are scale degrees, c3 a note, x the drawn shape").size(theme::CAPTION).color(theme::text_faint()).into()
             }
             _ => {
                 let n = self.pattern.generated.get(&t).map_or(1, |g| g.1);
                 let what = if n > 1 { format!("applied · {n} passes before it repeats") } else { "applied".to_string() };
-                text(what).size(theme::CAPTION).color(theme::TEXT_FAINT).into()
+                text(what).size(theme::CAPTION).color(theme::text_faint()).into()
             }
         };
         let can_apply = edited && ed.error.is_none();

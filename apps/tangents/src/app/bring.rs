@@ -578,7 +578,7 @@ impl Tangents {
         };
         let panel = container(column![top, body, foot].spacing(14)).padding(theme::PANEL_PAD).width(Length::Fill).max_width(W).style(theme::popover);
         let scrim = mouse_area(container(space()).width(Length::Fill).height(Length::Fill).style(|_: &iced::Theme| container::Style {
-            background: Some(iced::Background::Color(iced::Color { a: 0.55, ..iced::Color::BLACK })),
+            background: Some(iced::Background::Color(crate::ui::theme::scrim())),
             ..container::Style::default()
         }))
         .on_press(k(BringMsg::Cancel));
@@ -619,7 +619,7 @@ impl Tangents {
         if offer.tracks.is_empty() {
             list = list.push(caption("it has no tracks to bring"));
         }
-        body = body.push(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)));
+        body = body.push(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line())));
         // As tall as its rows, up to a point.
         let rows = offer.tracks.len() as f32 * 40.0 + offer.tracks.iter().filter(|o| o.missing > 0 || !o.left.is_empty()).count() as f32 * 18.0;
         body = body.push(
@@ -652,12 +652,12 @@ impl Tangents {
             Kind::Drums => Icon::Pads,
             Kind::Audio => Icon::Wave,
         };
-        let ink = if p.on { theme::TEXT } else { theme::TEXT_FAINT };
+        let ink = if p.on { theme::text() } else { theme::text_faint() };
         let strip = canvas(crate::ui::tile::Thumb { preview: Some(&o.preview), dim: !p.on }).width(Length::Fill).height(STRIP_H);
         let pick = button(
             row![
                 bead(p.on, color, false),
-                icon(glyph, 14.0, if p.on { color } else { theme::TEXT_FAINT }),
+                icon(glyph, 14.0, if p.on { color } else { theme::text_faint() }),
                 container(text(o.name.to_lowercase()).size(TEXT_SM).color(ink)).width(130),
                 strip,
             ]

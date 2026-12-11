@@ -288,9 +288,10 @@ impl Tangents {
         for d in 0..scale.len() {
             top = top.push(divider());
             let p = Pick { degree: d, kind: Kind::Triad, mode: field.borrow.clone() };
-            let label = row![text(scale.numeral(d)).size(theme::TEXT_SM), text(scale.note_name(d).to_lowercase()).size(9.0).color(theme::TEXT_FAINT)]
-                .spacing(3)
-                .align_y(Alignment::End);
+            let label =
+                row![text(scale.numeral(d)).size(theme::TEXT_SM), text(scale.note_name(d).to_lowercase()).size(9.0).color(theme::text_faint())]
+                    .spacing(3)
+                    .align_y(Alignment::End);
             let on = current(&p);
             top = top
                 .push(cell_button(label.into(), on, if on { glow } else { 1.0 }, msg(ChordMsg::Pick(Some((d, Kind::Triad))))))
@@ -305,14 +306,14 @@ impl Tangents {
             let name = c.name.clone().unwrap_or_else(|| s.numeral(c.degree));
             top = top
                 .push(space().width(10))
-                .push(text(name).size(theme::TEXT_SM).color(theme::TEXT_DIM))
-                .push(text(tones.join(" ")).size(theme::CAPTION).color(theme::TEXT_FAINT));
+                .push(text(name).size(theme::TEXT_SM).color(theme::text_dim()))
+                .push(text(tones.join(" ")).size(theme::CAPTION).color(theme::text_faint()));
             if pending {
-                top = top.push(text(format!("next {}", timing_word(field.timing))).size(theme::CAPTION).color(theme::TEXT_FAINT));
+                top = top.push(text(format!("next {}", timing_word(field.timing))).size(theme::CAPTION).color(theme::text_faint()));
             }
         }
         let chevron = button(
-            container(icon(if self.chords.open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_FAINT)).center(Length::Fill),
+            container(icon(if self.chords.open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint())).center(Length::Fill),
         )
         .width(20)
         .height(20)
@@ -345,7 +346,7 @@ impl Tangents {
             grid = grid.push(line);
         }
         let grid = container(grid).style(|_| container::Style {
-            border: iced::Border { color: theme::LINE_STRONG, width: 1.0, radius: 10.0.into() },
+            border: iced::Border { color: theme::line_strong(), width: 1.0, radius: 10.0.into() },
             ..container::Style::default()
         });
         // The options: groups of one of a few, a toggle, the borrowed mode's chooser.
@@ -367,7 +368,7 @@ impl Tangents {
         let borrow_label = field.borrow.clone().unwrap_or_else(|| "own scale".into());
         let borrow = anchored(
             button(controls::with_caret(
-                text(borrow_label).size(theme::CAPTION).color(if field.borrow.is_some() { theme::TEXT } else { theme::TEXT_DIM }),
+                text(borrow_label).size(theme::CAPTION).color(if field.borrow.is_some() { theme::text() } else { theme::text_dim() }),
                 borrowing,
             ))
             .padding([2, 7])
@@ -419,7 +420,7 @@ impl Tangents {
         if field.rule != Rule::Shift && chosen.as_ref().is_some_and(|(s, c)| s.covered_by(c)) {
             line2 = line2
                 .push(space().width(10))
-                .push(text("every scale note is a chord tone: snap changes nothing").size(theme::CAPTION).color(theme::TEXT_FAINT));
+                .push(text("every scale note is a chord tone: snap changes nothing").size(theme::CAPTION).color(theme::text_faint()));
         }
         column![top, grid, line1, line2].spacing(0).padding(Padding { bottom: 8.0, ..Padding::ZERO }).into()
     }
@@ -434,7 +435,7 @@ impl Tangents {
         if own == Role::Follow && self.chord_lowest() == Some(t) {
             r = r
                 .push(space().width(8))
-                .push(text("lowest: plays the root").size(theme::CAPTION).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None));
+                .push(text("lowest: plays the root").size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None));
         }
         r.into()
     }
@@ -453,7 +454,7 @@ fn timing_word(t: Timing) -> &'static str {
 
 /// A hairline between a group's options.
 fn divider<'a>() -> Element<'a, Message> {
-    container(space()).width(1).height(10).style(theme::hairline(theme::LINE_STRONG)).into()
+    container(space()).width(1).height(10).style(theme::hairline(theme::line_strong())).into()
 }
 
 /// An option of the chord group, lit in the accent when chosen (`glow` its strength: the pulse).

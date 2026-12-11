@@ -30,7 +30,7 @@ pub fn panel<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Messag
 
 /// A small dim caption.
 pub fn caption<'a>(s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-    text(s).size(CAPTION).color(theme::TEXT_FAINT).into()
+    text(s).size(CAPTION).color(theme::text_faint()).into()
 }
 
 /// A list of choices, `width` wide, scrolling past `max_h`; a divider after `divider` items.
@@ -51,11 +51,11 @@ pub fn grouped<'a>(items: Vec<Item>, dividers: &[usize], width: f32, max_h: f32)
                 .on_press(it.on),
         );
         if dividers.contains(&(i + 1)) && i + 1 < n {
-            col = col.push(container(space().height(1)).padding([4, 8]).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1));
+            col = col.push(container(space().height(1)).padding([4, 8]).width(Length::Fill).style(theme::hairline(theme::line_strong())).height(1));
         }
     }
     if n == 0 {
-        col = col.push(container(text("nothing here").size(TEXT_SM).color(theme::TEXT_FAINT)).padding([8, 10]));
+        col = col.push(container(text("nothing here").size(TEXT_SM).color(theme::text_faint())).padding([8, 10]));
     }
     let lines = dividers.iter().filter(|d| **d > 0 && **d < n).count();
     let rows = n.max(1) as f32 * 24.6 + lines as f32 * 9.0 + 2.0;
@@ -152,9 +152,9 @@ pub fn grid_menu<'a>(current: Grid, typed: &str, pick: impl Fn(Grid) -> Message)
         .padding([5, 8])
         .width(64)
         .style(theme::field);
-    let typed_row = row![field, text("steps a cycle").size(CAPTION).color(theme::TEXT_FAINT)].spacing(8).align_y(Alignment::Center);
-    let hint = text("for euclidean rhythms and other experiments").size(CAPTION).color(theme::TEXT_FAINT).width(150);
-    let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1);
+    let typed_row = row![field, text("steps a cycle").size(CAPTION).color(theme::text_faint())].spacing(8).align_y(Alignment::Center);
+    let hint = text("for euclidean rhythms and other experiments").size(CAPTION).color(theme::text_faint()).width(150);
+    let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::line_strong())).height(1);
     panel(column![list, rule, column![typed_row, hint].spacing(4).padding([2, 4])].spacing(8).width(150))
 }
 
@@ -172,8 +172,8 @@ pub fn trigger<'a>(cap: Option<&'a str>, value: String, open: bool, on: Message)
 /// A round icon button.
 pub fn icon_button<'a>(which: Icon, size: f32, on: Option<Message>, pressed: bool) -> Element<'a, Message> {
     let d = size + 14.0;
-    let color = if on.is_some() { theme::TEXT_DIM } else { theme::fade(theme::TEXT_DIM, crate::ui::controls::DISABLED) };
-    let color = if pressed { theme::TEXT } else { color };
+    let color = if on.is_some() { theme::text_dim() } else { theme::fade(theme::text_dim(), crate::ui::controls::DISABLED) };
+    let color = if pressed { theme::text() } else { color };
     button(container(icon(which, size, color)).center(Length::Fill))
         .width(d)
         .height(d)

@@ -300,34 +300,34 @@ impl Tangents {
         );
         let head = p.head();
         let playing = p.listening.is_some();
-        let play = button(container(icon(if playing { Icon::Stop } else { Icon::Play }, 15.0, theme::TEXT)).center(Length::Fill))
+        let play = button(container(icon(if playing { Icon::Stop } else { Icon::Play }, 15.0, theme::text())).center(Length::Fill))
             .width(32)
             .height(32)
             .padding(0)
             .style(theme::play_button(playing))
             .on_press(s(SessMsg::Listen));
         let rate = f64::from(m.rate.max(1));
-        let time = text(format!("{} / {}", ss::clock(head as f64 / rate), ss::clock(m.seconds))).size(TEXT_SM).color(theme::TEXT_DIM);
-        let bar = text(format!("bar {}", ss::bar_beat(head, m))).size(TEXT_SM).color(theme::TEXT_FAINT);
+        let time = text(format!("{} / {}", ss::clock(head as f64 / rate), ss::clock(m.seconds))).size(TEXT_SM).color(theme::text_dim());
+        let bar = text(format!("bar {}", ss::bar_beat(head, m))).size(TEXT_SM).color(theme::text_faint());
         let transport = row![play, time, bar].spacing(12).align_y(Alignment::Center);
         let wave =
             canvas::Canvas::new(Wave { peaks: &p.peaks, frames: m.frames, head, bar_frames: m.bar_frames() }).width(Length::Fill).height(WAVE_H);
         let wave = container(wave).style(|_: &Theme| container::Style {
-            background: Some(iced::Background::Color(theme::GRID_FIELD)),
-            border: iced::Border { color: theme::white(14), width: 1.0, radius: 6.0.into() },
+            background: Some(iced::Background::Color(theme::grid_field())),
+            border: iced::Border { color: theme::ink(14), width: 1.0, radius: 6.0.into() },
             ..container::Style::default()
         });
         let mut notes = Column::new().spacing(4);
-        notes = notes.push(text(format!("captured: {}", summary_text(m))).size(CAPTION).color(theme::TEXT_DIM));
+        notes = notes.push(text(format!("captured: {}", summary_text(m))).size(CAPTION).color(theme::text_dim()));
         if m.edited {
-            notes = notes.push(text("edited while recording: only the audio is exact").size(CAPTION).color(theme::ERROR));
+            notes = notes.push(text("edited while recording: only the audio is exact").size(CAPTION).color(theme::error()));
         }
         if m.recovered {
-            notes = notes.push(text("recovered after an interruption").size(CAPTION).color(theme::TEXT_DIM));
+            notes = notes.push(text("recovered after an interruption").size(CAPTION).color(theme::text_dim()));
         }
         if m.dropped > 0 {
-            notes =
-                notes.push(text(format!("{} ms lost to a busy disk", m.dropped * 1000 / u64::from(m.rate.max(1)))).size(CAPTION).color(theme::ERROR));
+            notes = notes
+                .push(text(format!("{} ms lost to a busy disk", m.dropped * 1000 / u64::from(m.rate.max(1)))).size(CAPTION).color(theme::error()));
         }
         let delete = if p.delete_armed { "delete: sure?" } else { "delete" };
         let actions = row![
@@ -339,7 +339,7 @@ impl Tangents {
         .align_y(Alignment::Center);
         let page = column![
             back,
-            column![name, text(facts).size(TEXT_SM).color(theme::TEXT_DIM)].spacing(6),
+            column![name, text(facts).size(TEXT_SM).color(theme::text_dim())].spacing(6),
             column![wave, transport].spacing(10),
             notes,
             actions,
@@ -362,20 +362,16 @@ impl Tangents {
         let now = crate::model::project::now();
         for m in self.sess.listed.iter().rev() {
             let line = row![
-                text(crate::ui::tile::short(&m.name, 22)).size(TEXT_SM).color(theme::TEXT),
+                text(crate::ui::tile::short(&m.name, 22)).size(TEXT_SM).color(theme::text()),
                 space().width(Length::Fill),
-                text(length_text(m)).size(CAPTION).color(theme::TEXT_DIM),
+                text(length_text(m)).size(CAPTION).color(theme::text_dim()),
             ]
             .spacing(8)
             .align_y(Alignment::Center);
             let unrolled = self.project_dir().is_some_and(|d: PathBuf| super::arrangement::exists(&ss::dir_of(&d).join(&m.id)));
-            let when = text(format!(
-                "{}{}",
-                crate::model::project::relative_time(m.created, now),
-                if unrolled { " · unrolled" } else { "" }
-            ))
-            .size(CAPTION)
-            .color(theme::TEXT_FAINT);
+            let when = text(format!("{}{}", crate::model::project::relative_time(m.created, now), if unrolled { " · unrolled" } else { "" }))
+                .size(CAPTION)
+                .color(theme::text_faint());
             let b = button(column![line, when].spacing(1))
                 .padding([5, 8])
                 .width(Length::Fill)
@@ -402,8 +398,8 @@ impl Tangents {
         };
         let n = list.len();
         let mut r = row![
-            icon(Icon::Record, 11.0, theme::REC),
-            text(format!("{n} {}", if n == 1 { "session" } else { "sessions" })).size(CAPTION).color(theme::TEXT_DIM)
+            icon(Icon::Record, 11.0, theme::rec()),
+            text(format!("{n} {}", if n == 1 { "session" } else { "sessions" })).size(CAPTION).color(theme::text_dim())
         ]
         .spacing(4)
         .align_y(Alignment::Center)
@@ -416,7 +412,7 @@ impl Tangents {
             r = r.push(chip);
         }
         if n > TILE_NAMED {
-            r = r.push(text(format!("+{}", n - TILE_NAMED)).size(CAPTION).color(theme::TEXT_FAINT));
+            r = r.push(text(format!("+{}", n - TILE_NAMED)).size(CAPTION).color(theme::text_faint()));
         }
         Some(r.into())
     }
@@ -474,7 +470,7 @@ impl canvas::Program<Message> for Wave<'_> {
                 }
                 f.stroke(
                     &Path::line(Point::new(x.round() + 0.5, 0.0), Point::new(x.round() + 0.5, h)),
-                    Stroke::default().with_width(1.0).with_color(theme::white(14)),
+                    Stroke::default().with_width(1.0).with_color(theme::ink(14)),
                 );
             }
             let n = self.peaks.len();
@@ -493,11 +489,11 @@ impl canvas::Program<Message> for Wave<'_> {
                 }
             });
             if n > 0 {
-                f.stroke(&path, Stroke::default().with_width(1.0).with_color(theme::fade(theme::SPECTRUM, 0.75)));
+                f.stroke(&path, Stroke::default().with_width(1.0).with_color(theme::fade(theme::spectrum(), 0.75)));
             }
         }
         let x = (self.head as f64 / total * f64::from(w)) as f32;
-        f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.5).with_color(theme::ACCENT));
+        f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.5).with_color(theme::accent()));
         vec![f.into_geometry()]
     }
 

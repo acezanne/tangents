@@ -35,7 +35,7 @@ impl<'a> Header<'a> {
     pub fn view(mut self) -> Element<'a, Message> {
         let chevron = button(
             row![
-                icon(if self.open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::CHEVRON, theme::TEXT_DIM),
+                icon(if self.open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::CHEVRON, theme::text_dim()),
                 text("automation").size(theme::TEXT_MD).font(theme::WORDMARK)
             ]
             .spacing(6)
@@ -47,9 +47,9 @@ impl<'a> Header<'a> {
         let mut r = row![chevron].spacing(6).align_y(Alignment::Center);
         if let Some((name, automated)) = self.param.take() {
             let open = self.popup == Some(Popup::LaneParam);
-            let mut inner = row![text(name).size(TEXT_SM).color(theme::TEXT).wrapping(text::Wrapping::None)].spacing(5).align_y(Alignment::Center);
+            let mut inner = row![text(name).size(TEXT_SM).color(theme::text()).wrapping(text::Wrapping::None)].spacing(5).align_y(Alignment::Center);
             if automated {
-                inner = inner.push(text(MARK).size(TEXT_SM).color(theme::ACCENT));
+                inner = inner.push(text(MARK).size(TEXT_SM).color(theme::accent()));
             }
             inner = inner.push(controls::caret(open));
             let trigger = button(inner).padding([3, 8]).style(theme::trigger(open)).on_press(Message::Toggle(Popup::LaneParam));
@@ -61,7 +61,7 @@ impl<'a> Header<'a> {
                     .on_press_maybe(self.has_points.then_some(Message::ClearLane)),
             );
             let stamp = button(
-                row![icon(self.stamp_icon, 13.0, if self.stamp { theme::TEXT } else { theme::TEXT_DIM }), text("wave").size(theme::CAPTION)]
+                row![icon(self.stamp_icon, 13.0, if self.stamp { theme::text() } else { theme::text_dim() }), text("wave").size(theme::CAPTION)]
                     .spacing(5)
                     .align_y(Alignment::Center),
             )
@@ -83,9 +83,9 @@ impl<'a> Header<'a> {
         }
         r = r.push(space().width(Length::Fill));
         if self.focused {
-            r = r.push(row![text(MARK).size(TEXT_SM).color(theme::ACCENT), caption("keys edit points")].spacing(6).align_y(Alignment::Center));
+            r = r.push(row![text(MARK).size(TEXT_SM).color(theme::accent()), caption("keys edit points")].spacing(6).align_y(Alignment::Center));
         }
-        let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE));
+        let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
         iced::widget::column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
     }
 }

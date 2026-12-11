@@ -162,7 +162,7 @@ impl Tangents {
 
     /// Main's colour (main can have its own too).
     pub(super) fn main_color(&self) -> Color {
-        self.studio.channel_track(crate::model::mix::Channel::Main).and_then(|t| self.picked(t)).unwrap_or(theme::MAIN)
+        self.studio.channel_track(crate::model::mix::Channel::Main).and_then(|t| self.picked(t)).unwrap_or(theme::main_channel())
     }
 
     /// Gives track `t` a colour, or its default again. Not an undo step.

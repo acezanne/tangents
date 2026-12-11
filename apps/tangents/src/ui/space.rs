@@ -7,7 +7,7 @@
 //! the shape grows to the right as the puck does.
 
 use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
@@ -84,7 +84,7 @@ impl canvas::Program<XyInput> for Pad {
         // Faint 10 dB lines.
         for k in 1..6 {
             let y = (fl.y + fl.height * k as f32 / 6.0).round() + 0.5;
-            f.stroke(&Path::line(Point::new(fl.x, y), Point::new(fl.x + fl.width, y)), Stroke::default().with_width(1.0).with_color(white(9)));
+            f.stroke(&Path::line(Point::new(fl.x, y), Point::new(fl.x + fl.width, y)), Stroke::default().with_width(1.0).with_color(ink(9)));
         }
         let shape = self.shape();
         if let Some((env, seconds)) = &self.envelope {

@@ -21,7 +21,7 @@
 //! third as bright, with no hover and no pointer; a focused text field has the accent hairline.
 
 use crate::ui::icons::{Icon, icon};
-use crate::ui::theme::{self, ACCENT, LINE_STRONG, SURFACE, SURFACE_3, TEXT, TEXT_DIM, TEXT_FAINT, fade, white};
+use crate::ui::theme::{self, accent, fade, ink, line_strong, surface, surface_3, text_dim, text_faint};
 use iced::widget::{Row, button, container, row, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Theme, Vector};
 
@@ -47,7 +47,7 @@ pub fn led<'a, M: 'a>(on: bool, color: Color, enabled: bool) -> Element<'a, M> {
         .height(LED)
         .style(move |_| container::Style {
             background: on.then(|| Background::Color(fade(color, a))),
-            border: edge(if on { fade(color, a) } else { white((150.0 * a) as u8) }, 1.0, LED / 2.0),
+            border: edge(if on { fade(color, a) } else { ink((150.0 * a) as u8) }, 1.0, LED / 2.0),
             shadow: if on && enabled { Shadow { color: fade(color, 0.7), offset: Vector::ZERO, blur_radius: 6.0 } } else { Shadow::default() },
             ..container::Style::default()
         })
@@ -68,8 +68,8 @@ pub fn bead<'a, M: 'a>(on: bool, color: Color, dim: bool) -> Element<'a, M> {
         .width(BEAD)
         .height(BEAD)
         .style(move |_| container::Style {
-            background: Some(Background::Color(if on { fade(color, a) } else { theme::BG_TOP })),
-            border: edge(if on { fade(color, a) } else { white((BEAD_RING * a) as u8) }, BEAD_RING_W, BEAD / 2.0),
+            background: Some(Background::Color(if on { fade(color, a) } else { theme::background() })),
+            border: edge(if on { fade(color, a) } else { ink((BEAD_RING * a) as u8) }, BEAD_RING_W, BEAD / 2.0),
             shadow: if on { Shadow { color: fade(color, 0.7 * a), offset: Vector::ZERO, blur_radius: 6.0 } } else { Shadow::default() },
             ..container::Style::default()
         })
@@ -79,11 +79,11 @@ pub fn bead<'a, M: 'a>(on: bool, color: Color, dim: bool) -> Element<'a, M> {
 /// A toggle's button: no frame; the label dim off, bright on, brighter on hover.
 pub fn toggle_style(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {
-        background: hot(status).then(|| Background::Color(white(10))),
+        background: hot(status).then(|| Background::Color(ink(10))),
         text_color: match status {
-            button::Status::Disabled => fade(TEXT_DIM, DISABLED),
-            _ if on || hot(status) => TEXT,
-            _ => TEXT_DIM,
+            button::Status::Disabled => fade(text_dim(), DISABLED),
+            _ if on || hot(status) => theme::text(),
+            _ => text_dim(),
         },
         border: edge(Color::TRANSPARENT, 0.0, 999.0),
         shadow: Shadow::default(),
@@ -93,7 +93,7 @@ pub fn toggle_style(on: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
 
 /// A toggle lit in the accent: an LED and its label; `press` none: disabled.
 pub fn toggle<'a, M: Clone + 'a>(label: impl Into<String>, on: bool, press: Option<M>) -> Element<'a, M> {
-    toggle_in(label, on, ACCENT, press)
+    toggle_in(label, on, accent(), press)
 }
 
 /// A toggle lit in `color` (a track's own).
@@ -105,7 +105,7 @@ pub fn toggle_in<'a, M: Clone + 'a>(label: impl Into<String>, on: bool, color: C
 
 /// The capsule around a group's options.
 pub fn capsule(_theme: &Theme) -> container::Style {
-    container::Style { border: edge(LINE_STRONG, 1.0, 999.0), ..container::Style::default() }
+    container::Style { border: edge(line_strong(), 1.0, 999.0), ..container::Style::default() }
 }
 
 /// One option of a group: lit when chosen (full white on a lit pill), dim when not.
@@ -119,15 +119,15 @@ pub fn option_style(on: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
 pub fn option_style_in(on: bool, live: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {
         background: match status {
-            button::Status::Disabled if on && !live => Some(Background::Color(fade(SURFACE_3, DISABLED))),
-            _ if on => Some(Background::Color(SURFACE_3)),
-            _ => hot(status).then(|| Background::Color(white(12))),
+            button::Status::Disabled if on && !live => Some(Background::Color(fade(surface_3(), DISABLED))),
+            _ if on => Some(Background::Color(surface_3())),
+            _ => hot(status).then(|| Background::Color(ink(12))),
         },
         text_color: match status {
-            button::Status::Disabled if on && live => TEXT,
-            button::Status::Disabled => fade(TEXT_DIM, DISABLED),
-            _ if on || hot(status) => TEXT,
-            _ => TEXT_DIM,
+            button::Status::Disabled if on && live => theme::text(),
+            button::Status::Disabled => fade(text_dim(), DISABLED),
+            _ if on || hot(status) => theme::text(),
+            _ => text_dim(),
         },
         border: edge(Color::TRANSPARENT, 0.0, 999.0),
         shadow: Shadow::default(),
@@ -149,7 +149,7 @@ pub fn group_padded<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, 
         let b = button(text(label).size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad);
         r = r.push(b.style(option_style_in(on, live)).on_press_maybe(press));
         if i + 1 < n {
-            r = r.push(container(space()).width(1).height(10).style(theme::hairline(LINE_STRONG)));
+            r = r.push(container(space()).width(1).height(10).style(theme::hairline(line_strong())));
         }
     }
     container(r).padding(1).style(capsule).into()
@@ -158,12 +158,12 @@ pub fn group_padded<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, 
 /// An action's pill: outlined, brighter on hover, a flash on press; the main one in the accent.
 pub fn action_style(primary: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
-        let rest = if primary { fade(ACCENT, 0.7) } else { LINE_STRONG };
+        let rest = if primary { fade(accent(), 0.7) } else { line_strong() };
         let (fill, ink, line) = match status {
-            button::Status::Disabled => (None, fade(TEXT_DIM, DISABLED), fade(rest, DISABLED)),
-            button::Status::Hovered => (Some(SURFACE), TEXT, if primary { ACCENT } else { white(90) }),
-            button::Status::Pressed => (Some(white(48)), TEXT, if primary { ACCENT } else { white(120) }),
-            button::Status::Active => (None, if primary { TEXT } else { TEXT_DIM }, rest),
+            button::Status::Disabled => (None, fade(text_dim(), DISABLED), fade(rest, DISABLED)),
+            button::Status::Hovered => (Some(surface()), theme::text(), if primary { accent() } else { ink(90) }),
+            button::Status::Pressed => (Some(ink(48)), theme::text(), if primary { accent() } else { ink(120) }),
+            button::Status::Active => (None, if primary { theme::text() } else { text_dim() }, rest),
         };
         button::Style {
             background: fill.map(Background::Color),
@@ -195,7 +195,7 @@ pub fn primary<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>) ->
 
 /// A stepper's chevron.
 fn chevron<'a, M: Clone + 'a>(which: Icon, press: Option<M>) -> Element<'a, M> {
-    let ink = if press.is_some() { TEXT_DIM } else { fade(TEXT_DIM, DISABLED) };
+    let ink = if press.is_some() { text_dim() } else { fade(text_dim(), DISABLED) };
     button(container(icon(which, 10.0, ink)).center(Length::Fill))
         .width(16)
         .height(20)
@@ -213,7 +213,7 @@ pub fn stepper<'a, M: Clone + 'a>(value: impl Into<String>, w: f32, down: Option
 
 /// A chooser's caret, after its label.
 pub fn caret<'a, M: 'a>(open: bool) -> Element<'a, M> {
-    icon(Icon::ChevronDown, 9.0, if open { TEXT } else { TEXT_FAINT })
+    icon(Icon::ChevronDown, 9.0, if open { theme::text() } else { text_faint() })
 }
 
 /// A chooser's content: `label` (an element) and the caret.

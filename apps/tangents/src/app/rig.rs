@@ -265,23 +265,23 @@ impl Tangents {
         let browser_on = self.phone.server.is_some();
         let chevron = if self.rig.folded { crate::ui::icons::Icon::ChevronRight } else { crate::ui::icons::Icon::ChevronDown };
         let mut head = row![
-            button(row![crate::ui::icons::icon(chevron, 10.0, theme::TEXT_FAINT), caption("connected")].spacing(4).align_y(Alignment::Center))
+            button(row![crate::ui::icons::icon(chevron, 10.0, theme::text_faint()), caption("connected")].spacing(4).align_y(Alignment::Center))
                 .padding(0)
                 .style(theme::icon_button(false))
                 .on_press(rig(RigMsg::Fold))
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        let audio_color = if self.rig.warn { theme::ERROR } else { theme::ACCENT };
+        let audio_color = if self.rig.warn { theme::error() } else { theme::accent() };
         if self.rig.folded {
             // One row of lights: audio, each port's in and out, the gamepads, the browser.
             let mut lights = row![controls::led(!self.player.silent, audio_color, true)].spacing(5).align_y(Alignment::Center);
             for p in &ports {
                 let (i, o) = self.rig.lit.get(&p.name).copied().unwrap_or_default();
-                lights = lights.push(controls::led(i || o, theme::ACCENT, p.input || p.output));
+                lights = lights.push(controls::led(i || o, theme::accent(), p.input || p.output));
             }
-            lights = lights.push(controls::led(self.rig.pad_lit, theme::ACCENT, !pads.is_empty()));
-            lights = lights.push(controls::led(browser_on, theme::ACCENT, true));
+            lights = lights.push(controls::led(self.rig.pad_lit, theme::accent(), !pads.is_empty()));
+            lights = lights.push(controls::led(browser_on, theme::accent(), true));
             head = head.push(space().width(Length::Fill)).push(lights);
             return head.into();
         }
@@ -289,31 +289,31 @@ impl Tangents {
         // Audio.
         let p = &self.player;
         let (words, color) = if p.silent {
-            ("no output: silent clock".to_string(), theme::ERROR)
+            ("no output: silent clock".to_string(), theme::error())
         } else {
             let t = audio_text(&p.device_name, p.device_rate, p.device_buffer_running.or(p.device_buffer));
-            (if self.rig.warn { format!("{t} · dropouts") } else { t }, if self.rig.warn { theme::ERROR } else { theme::TEXT_DIM })
+            (if self.rig.warn { format!("{t} · dropouts") } else { t }, if self.rig.warn { theme::error() } else { theme::text_dim() })
         };
         col = col
             .push(line("audio", quiet_button(text(words).size(CAPTION).color(color).wrapping(text::Wrapping::None).into(), rig(RigMsg::Settings))));
         // MIDI: each port, its lights and its devices.
         if ports.is_empty() {
-            col = col.push(line("midi", text("no midi devices").size(CAPTION).color(theme::TEXT_FAINT).into()));
+            col = col.push(line("midi", text("no midi devices").size(CAPTION).color(theme::text_faint()).into()));
         }
         for (i, port) in ports.iter().enumerate() {
             let (lit_in, lit_out) = self.rig.lit.get(&port.name).copied().unwrap_or_default();
             let there = port.input || port.output;
             let name = if there { port.name.to_lowercase() } else { format!("{} · not connected", port.name.to_lowercase()) };
             let lights = row![
-                text("in").size(CAPTION - 1.5).color(theme::TEXT_FAINT),
-                controls::led(lit_in, theme::ACCENT, port.input),
-                text("out").size(CAPTION - 1.5).color(theme::TEXT_FAINT),
-                controls::led(lit_out, theme::ACCENT, port.output)
+                text("in").size(CAPTION - 1.5).color(theme::text_faint()),
+                controls::led(lit_in, theme::accent(), port.input),
+                text("out").size(CAPTION - 1.5).color(theme::text_faint()),
+                controls::led(lit_out, theme::accent(), port.output)
             ]
             .spacing(3)
             .align_y(Alignment::Center);
             let open = self.view.popup == Some(Popup::RigPort(i));
-            let add = button(text("+ device").size(CAPTION).color(theme::TEXT_DIM))
+            let add = button(text("+ device").size(CAPTION).color(theme::text_dim()))
                 .padding([0, 4])
                 .style(theme::icon_button(open))
                 .on_press(rig(RigMsg::OpenAdd(i)));
@@ -322,7 +322,7 @@ impl Tangents {
             let body = row![
                 lights,
                 container(quiet_button(
-                    text(name).size(CAPTION).color(if there { theme::TEXT_DIM } else { theme::TEXT_FAINT }).wrapping(text::Wrapping::None).into(),
+                    text(name).size(CAPTION).color(if there { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None).into(),
                     rig(RigMsg::Settings)
                 ))
                 .width(Length::Fill)
@@ -338,12 +338,12 @@ impl Tangents {
         }
         // Gamepads.
         if pads.is_empty() {
-            col = col.push(line("gamepad", text("no gamepads").size(CAPTION).color(theme::TEXT_FAINT).into()));
+            col = col.push(line("gamepad", text("no gamepads").size(CAPTION).color(theme::text_faint()).into()));
         }
         for (i, pad) in pads.iter().enumerate() {
             let body = row![
-                controls::led(self.rig.pad_lit, theme::ACCENT, true),
-                quiet_button(text(pad.name.to_lowercase()).size(CAPTION).color(theme::TEXT_DIM).into(), rig(RigMsg::Settings))
+                controls::led(self.rig.pad_lit, theme::accent(), true),
+                quiet_button(text(pad.name.to_lowercase()).size(CAPTION).color(theme::text_dim()).into(), rig(RigMsg::Settings))
             ]
             .spacing(6)
             .align_y(Alignment::Center);
@@ -358,8 +358,8 @@ impl Tangents {
             (true, n) => format!("on · {n} devices"),
         };
         let body = row![
-            controls::led(browser_on, theme::ACCENT, true),
-            quiet_button(text(words).size(CAPTION).color(theme::TEXT_DIM).into(), rig(RigMsg::Browser))
+            controls::led(browser_on, theme::accent(), true),
+            quiet_button(text(words).size(CAPTION).color(theme::text_dim()).into(), rig(RigMsg::Browser))
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -382,7 +382,7 @@ impl Tangents {
                 .width(Length::Fill)
                 .into(),
             None => container(quiet_button(
-                text(d.name.clone()).size(CAPTION).color(theme::TEXT).wrapping(text::Wrapping::None).into(),
+                text(d.name.clone()).size(CAPTION).color(theme::text()).wrapping(text::Wrapping::None).into(),
                 rig(RigMsg::Edit(p.clone(), n.clone())),
             ))
             .width(Length::Fill)
@@ -396,11 +396,11 @@ impl Tangents {
             Some(rig(RigMsg::Channel(p.clone(), n.clone(), false))),
             Some(rig(RigMsg::Channel(p.clone(), n.clone(), true))),
         );
-        let remove = button(text("×").size(CAPTION).color(theme::TEXT_FAINT))
+        let remove = button(text("×").size(CAPTION).color(theme::text_faint()))
             .padding([0, 4])
             .style(theme::icon_button(false))
             .on_press(rig(RigMsg::Remove(p, n)));
-        row![space().width(LABEL_W + 12.0), name, text(kind).size(CAPTION - 1.0).color(theme::TEXT_FAINT), channel, remove]
+        row![space().width(LABEL_W + 12.0), name, text(kind).size(CAPTION - 1.0).color(theme::text_faint()), channel, remove]
             .spacing(4)
             .align_y(Alignment::Center)
             .into()
@@ -409,7 +409,7 @@ impl Tangents {
 
 /// A class's line: its label (or none, under the first), then what it says.
 fn line<'a>(label: &'static str, body: Element<'a, Message>) -> Element<'a, Message> {
-    row![container(text(label).size(CAPTION).color(theme::TEXT_FAINT)).width(LABEL_W), body].spacing(4).align_y(Alignment::Center).into()
+    row![container(text(label).size(CAPTION).color(theme::text_faint())).width(LABEL_W), body].spacing(4).align_y(Alignment::Center).into()
 }
 
 /// The class labels' column.

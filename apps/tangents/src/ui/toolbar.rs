@@ -173,7 +173,7 @@ fn right_at(width: f32, key: &str, mode: &str, grid: &str, recording: bool) -> f
 }
 
 fn sep<'a>() -> Element<'a, Message> {
-    container(space()).width(1).height(18).style(theme::hairline(theme::LINE_STRONG)).into()
+    container(space()).width(1).height(18).style(theme::hairline(theme::line_strong())).into()
 }
 
 /// A text clipped to `w` at the most.
@@ -204,7 +204,7 @@ impl<'a> Toolbar<'a> {
     /// matrix, add, the session record, play, to start: play in the middle, the halves either
     /// side of it as wide as each other.
     fn centre(&mut self) -> Element<'a, Message> {
-        let play = button(container(icon(if self.playing { Icon::Pause } else { Icon::Play }, 20.0, theme::TEXT)).center(Length::Fill))
+        let play = button(container(icon(if self.playing { Icon::Pause } else { Icon::Play }, 20.0, theme::text())).center(Length::Fill))
             .width(PLAY_D)
             .height(PLAY_D)
             .padding(0)
@@ -250,8 +250,8 @@ impl<'a> Toolbar<'a> {
         let open = self.open(Popup::Projects);
         let name = button(
             row![
-                icon(Icon::Folder, theme::FOLDER_BOX, if open { theme::TEXT } else { theme::TEXT_DIM }),
-                clipped(text(self.name.to_string()).size(theme::TEXT_MD).color(theme::TEXT_DIM), f.name_w),
+                icon(Icon::Folder, theme::FOLDER_BOX, if open { theme::text() } else { theme::text_dim() }),
+                clipped(text(self.name.to_string()).size(theme::TEXT_MD).color(theme::text_dim()), f.name_w),
                 crate::ui::controls::caret(open)
             ]
             .spacing(8)
@@ -283,8 +283,8 @@ impl<'a> Toolbar<'a> {
                 let open = self.open(Popup::Sessions);
                 let counter = button(
                     row![
-                        icon(Icon::Record, 11.0, theme::fade(theme::REC, if open { 1.0 } else { 0.8 })),
-                        text(self.sessions.to_string()).size(TEXT_SM).color(if open { theme::TEXT } else { theme::TEXT_DIM }),
+                        icon(Icon::Record, 11.0, theme::fade(theme::rec(), if open { 1.0 } else { 0.8 })),
+                        text(self.sessions.to_string()).size(TEXT_SM).color(if open { theme::text() } else { theme::text_dim() }),
                     ]
                     .spacing(5)
                     .align_y(Alignment::Center),
@@ -378,7 +378,7 @@ impl<'a> Toolbar<'a> {
         // The shuffle: a slider with its percentage; narrower windows keep the percentage, which
         // scroll changes by 5 %.
         let swing = self.swing;
-        let value = mouse_area(container(text(format!("{:.0}%", swing * 100.0)).size(TEXT_SM).color(theme::TEXT_DIM)).width(32))
+        let value = mouse_area(container(text(format!("{:.0}%", swing * 100.0)).size(TEXT_SM).color(theme::text_dim())).width(32))
             .on_scroll(move |d| Message::SetSwing((swing + if scroll_y(d) > 0.0 { 0.05 } else { -0.05 }).clamp(0.0, 1.0)))
             .interaction(mouse::Interaction::ResizingVertically);
         let mut shuffle = row![].spacing(8).align_y(Alignment::Center);
@@ -418,14 +418,14 @@ fn tipped<'a>(b: Element<'a, Message>, tip: &'a str, at: iced::widget::tooltip::
 
 /// The accent "+": the one way to add a track (instrument, drums, audio); `a`.
 fn add_button<'a>(open: bool) -> Element<'a, Message> {
-    let b = button(container(icon(Icon::Plus, 14.0, theme::TEXT)).center(Length::Fill))
+    let b = button(container(icon(Icon::Plus, 14.0, theme::text())).center(Length::Fill))
         .width(ADD_D)
         .height(ADD_D)
         .padding(0)
         .style(move |_, status| {
             let hot = open || matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
-                background: Some(iced::Background::Color(theme::fade(theme::ACCENT, if hot { 0.95 } else { 0.72 }))),
+                background: Some(iced::Background::Color(theme::fade(theme::accent(), if hot { 0.95 } else { 0.72 }))),
                 border: iced::Border { radius: (ADD_D / 2.0).into(), ..iced::Border::default() },
                 ..button::Style::default()
             }
@@ -437,21 +437,21 @@ fn add_button<'a>(open: bool) -> Element<'a, Message> {
 /// The matrix window's button: a ring with the patch glyph, lit while the window is open.
 /// The performance panel's button: a small pad with its puck; lit while the panel is open.
 fn perf_button<'a>(open: bool) -> Element<'a, Message> {
-    let b = button(container(icon(Icon::Perf, 13.0, if open { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
+    let b = button(container(icon(Icon::Perf, 13.0, if open { theme::text() } else { theme::text_dim() })).center(Length::Fill))
         .width(PERF_D)
         .height(PERF_D)
         .padding(0)
         .style(move |_, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
-                background: (hot || open).then_some(iced::Background::Color(theme::SURFACE)),
+                background: (hot || open).then_some(iced::Background::Color(theme::surface())),
                 border: iced::Border {
                     color: if open {
-                        theme::fade(theme::ACCENT, 0.9)
+                        theme::fade(theme::accent(), 0.9)
                     } else if hot {
-                        theme::TEXT
+                        theme::text()
                     } else {
-                        theme::TEXT_DIM
+                        theme::text_dim()
                     },
                     width: 1.5,
                     radius: (PERF_D / 2.0).into(),
@@ -464,21 +464,21 @@ fn perf_button<'a>(open: bool) -> Element<'a, Message> {
 }
 
 fn matrix_button<'a>(open: bool) -> Element<'a, Message> {
-    let b = button(container(icon(Icon::Matrix, 14.0, if open { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
+    let b = button(container(icon(Icon::Matrix, 14.0, if open { theme::text() } else { theme::text_dim() })).center(Length::Fill))
         .width(MATRIX_D)
         .height(MATRIX_D)
         .padding(0)
         .style(move |_, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
-                background: (hot || open).then_some(iced::Background::Color(theme::SURFACE)),
+                background: (hot || open).then_some(iced::Background::Color(theme::surface())),
                 border: iced::Border {
                     color: if open {
-                        theme::fade(theme::ACCENT, 0.9)
+                        theme::fade(theme::accent(), 0.9)
                     } else if hot {
-                        theme::TEXT
+                        theme::text()
                     } else {
-                        theme::TEXT_DIM
+                        theme::text_dim()
                     },
                     width: 1.5,
                     radius: (MATRIX_D / 2.0).into(),
@@ -502,7 +502,7 @@ enum Lamp {
 /// A session's readout beside the record button: a cancel, the time over the bar and pass
 /// ("armed" over what it waits for). Cancel asks once while recording ("discard?").
 fn readout<'a>(r: &crate::app::sessions::Readout) -> Element<'a, Message> {
-    let cancel = button(container(text("×").size(14).color(if r.cancel_armed { theme::ERROR } else { theme::TEXT_DIM })).center(Length::Fill))
+    let cancel = button(container(text("×").size(14).color(if r.cancel_armed { theme::error() } else { theme::text_dim() })).center(Length::Fill))
         .width(CANCEL_D)
         .height(CANCEL_D)
         .padding(0)
@@ -516,11 +516,14 @@ fn readout<'a>(r: &crate::app::sessions::Readout) -> Element<'a, Message> {
         "cancel: nothing is kept"
     };
     let cancel = tipped(cancel.into(), tip, iced::widget::tooltip::Position::Bottom);
-    let (top, ink) =
-        if r.cancel_armed { ("discard?".to_string(), theme::ERROR) } else { (r.top.clone(), if r.recording { theme::REC } else { theme::TEXT_DIM }) };
+    let (top, ink) = if r.cancel_armed {
+        ("discard?".to_string(), theme::error())
+    } else {
+        (r.top.clone(), if r.recording { theme::rec() } else { theme::text_dim() })
+    };
     let words = iced::widget::column![
         text(top).size(TEXT_SM).color(ink).wrapping(text::Wrapping::None),
-        text(r.bottom.clone()).size(theme::CAPTION).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None),
+        text(r.bottom.clone()).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
     ]
     .spacing(0)
     .width(READOUT_W)
@@ -534,12 +537,12 @@ fn readout<'a>(r: &crate::app::sessions::Readout) -> Element<'a, Message> {
 fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message) -> Element<'a, Message> {
     let on = lamp == Lamp::Recording;
     let d = if on { 16.0 } else { 12.0 };
-    let dot_color = if lamp == Lamp::Armed { theme::fade(theme::REC_LAMP, 0.35 + 0.65 * pulse) } else { theme::REC_LAMP };
+    let dot_color = if lamp == Lamp::Armed { theme::fade(theme::rec_lamp(), 0.35 + 0.65 * pulse) } else { theme::rec_lamp() };
     let dot = container(space()).width(d).height(d).style(move |_| container::Style {
         background: Some(iced::Background::Color(dot_color)),
         border: iced::Border { radius: (d / 2.0).into(), ..iced::Border::default() },
         shadow: if on {
-            iced::Shadow { color: theme::fade(theme::REC_LAMP, 0.35 + 0.45 * pulse), offset: iced::Vector::ZERO, blur_radius: 6.0 + 8.0 * pulse }
+            iced::Shadow { color: theme::fade(theme::rec_lamp(), 0.35 + 0.45 * pulse), offset: iced::Vector::ZERO, blur_radius: 6.0 + 8.0 * pulse }
         } else {
             iced::Shadow::default()
         },
@@ -552,12 +555,12 @@ fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message) -> Element<'a, Mes
         .style(move |_, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             let ring = match lamp {
-                Lamp::Armed => theme::REC,
-                _ if on || hot => theme::TEXT,
-                _ => theme::TEXT_DIM,
+                Lamp::Armed => theme::rec(),
+                _ if on || hot => theme::text(),
+                _ => theme::text_dim(),
             };
             button::Style {
-                background: hot.then_some(iced::Background::Color(theme::SURFACE)),
+                background: hot.then_some(iced::Background::Color(theme::surface())),
                 border: iced::Border { color: ring, width: 1.5, radius: (REC_D / 2.0).into() },
                 ..button::Style::default()
             }

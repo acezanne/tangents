@@ -509,6 +509,8 @@ pub struct Tangents {
     parts_told: Vec<TrackId>,
     /// Screenshots only: the pointer as if over this point of a drum track's grid.
     shot_point: Option<(TrackId, iced::Point)>,
+    /// The look's palette (from the prefs' theme; see `ui::theme`), and iced's theme made of it.
+    palette: theme::Palette,
     theme: Theme,
     fullscreen: bool,
     shot: Option<Shot>,
@@ -625,6 +627,17 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     use crate::state::Popup;
     if name.starts_with("part") {
         return app.look_part(name);
+    }
+    // The look in light or dark mode (its default colours): the light mode's plumbing, before it
+    // has a switch.
+    if let Some(m) = name.strip_prefix("theme:") {
+        let mode = match m {
+            "light" => crate::model::theme::Mode::Light,
+            "dark" => crate::model::theme::Mode::Dark,
+            _ => return false,
+        };
+        app.set_palette(theme::Palette::defaults(mode));
+        return true;
     }
     // The piano roll or the canvas above the drums.
     if let Some(e) = name.strip_prefix("editor:") {
@@ -978,6 +991,14 @@ impl Tangents {
     pub(crate) fn theme(&self) -> &Theme {
         &self.theme
     }
+
+    /// Changes the look to `p`: installed for everything that draws (canvas caches redraw, see
+    /// `theme::generation`) and iced's own theme remade of it.
+    pub(crate) fn set_palette(&mut self, p: theme::Palette) {
+        self.palette = p;
+        theme::install(p);
+        self.theme = theme::theme();
+    }
 }
 
 /// The main window, as it always opened.
@@ -1059,6 +1080,9 @@ impl Tangents {
         let sess = sessions::SessState::new(studio.engine.session().sample_rate.hz());
         player.set_session_tap(std::sync::Arc::clone(&sess.tap));
         player.set_listen(std::sync::Arc::clone(&sess.listen));
+        // The look: the prefs' theme, installed before anything is drawn.
+        let palette = theme::Palette::from_prefs(&projects.store.as_ref().map(|s| s.prefs().theme).unwrap_or_default());
+        theme::install(palette);
         let custom_colors = crate::ui::palette::customs_from(&projects.store.as_ref().map(|s| s.prefs().custom_colors).unwrap_or_default());
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
@@ -1188,6 +1212,7 @@ impl Tangents {
             free_run,
             free_told: Vec::new(),
             shot_point: None,
+            palette,
             theme: theme::theme(),
             fullscreen: false,
             shot: None,

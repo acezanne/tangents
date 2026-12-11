@@ -540,11 +540,11 @@ impl Tangents {
         let armed = self.pad_device(ch, slot).is_some_and(|d| d.armed);
         let held = self.holds_pad(ch, slot);
         let color = if held {
-            theme::TEXT
+            theme::text()
         } else if armed {
-            theme::TEXT_DIM
+            theme::text_dim()
         } else {
-            theme::TEXT_FAINT
+            theme::text_faint()
         };
         let b = button(icon(Icon::Gamepad, 16.0, color))
             .padding(3)

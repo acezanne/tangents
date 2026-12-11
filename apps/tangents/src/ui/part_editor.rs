@@ -98,7 +98,7 @@ impl<M> PartEditor<'_, M> {
                         let x = self.x_of(b * self.bar, w);
                         f.stroke(
                             &Path::line(Point::new(x, h - 3.0), Point::new(x, h)),
-                            Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, 0.18)),
+                            Stroke::default().with_width(1.0).with_color(fade(theme::text(), 0.18)),
                         );
                     }
                 }
@@ -114,7 +114,7 @@ impl<M> PartEditor<'_, M> {
             }
         }
         // Outside the window: dimmed.
-        let dim = fade(theme::BG_MID, 0.55);
+        let dim = fade(theme::background(), 0.55);
         f.fill_rectangle(Point::ORIGIN, Size::new(lo.max(0.0), h), dim);
         f.fill_rectangle(Point::new(hi, 0.0), Size::new((w - hi).max(0.0), h), dim);
         // The handles: a line down each end, a bead on it (lit when held or under the pointer).
@@ -123,7 +123,7 @@ impl<M> PartEditor<'_, M> {
             let ink = if lit { self.color } else { fade(self.color, 0.7) };
             f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(if lit { 1.5 } else { 1.0 }).with_color(ink));
             let bead = Path::circle(Point::new(x.clamp(BEAD, w - BEAD), h / 2.0), BEAD);
-            f.fill(&bead, if lit { self.color } else { theme::BG_MID });
+            f.fill(&bead, if lit { self.color } else { theme::background() });
             f.stroke(&bead, Stroke::default().with_width(1.0).with_color(ink));
         }
         if hot == Some(Grip::Body) {
@@ -131,7 +131,7 @@ impl<M> PartEditor<'_, M> {
         }
         if let Some(p) = self.playhead {
             let x = self.x_of(p, w);
-            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(theme::white(200)));
+            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(theme::ink(200)));
         }
     }
 }

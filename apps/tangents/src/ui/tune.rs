@@ -13,7 +13,7 @@
 
 use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
 use crate::ui::piano_roll::label;
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::text::Alignment;
@@ -177,11 +177,11 @@ impl Pad {
             let is_root = pc == 0;
             f.stroke(
                 &Path::line(Point::new(fl.x, y), Point::new(fl.x + fl.width, y)),
-                Stroke::default().with_width(1.0).with_color(white(if is_root { 30 } else { 13 })),
+                Stroke::default().with_width(1.0).with_color(ink(if is_root { 30 } else { 13 })),
             );
             if is_root && row_h >= 7.0 {
                 let name = crate::model::scales::pitch_name(k.clamp(0, 127) as u8);
-                label(f, &name, Point::new(fl.x + 3.0, y - 5.0), theme::CAPTION - 2.0, theme::TEXT_FAINT, Alignment::Left);
+                label(f, &name, Point::new(fl.x + 3.0, y - 5.0), theme::CAPTION - 2.0, theme::text_faint(), Alignment::Left);
             }
         }
         let dx = fl.width / (TRACE - 1) as f32;
@@ -218,7 +218,7 @@ impl Pad {
             });
             f.stroke(&path, stroke);
         };
-        line(f, |p| p.input, Stroke::default().with_width(1.0).with_color(white(70)));
+        line(f, |p| p.input, Stroke::default().with_width(1.0).with_color(ink(70)));
         line(f, |p| p.output, Stroke::default().with_width(2.0).with_color(theme::fade(self.ink, 0.95)));
     }
 
@@ -227,7 +227,7 @@ impl Pad {
         for i in 0..5 {
             for j in 0..5 {
                 let p = Point::new(fl.x + fl.width * i as f32 / 4.0, fl.y + fl.height * j as f32 / 4.0);
-                f.fill(&Path::circle(p, 1.0), white(if i == 2 && j == 2 { 40 } else { 18 }));
+                f.fill(&Path::circle(p, 1.0), ink(if i == 2 && j == 2 { 40 } else { 18 }));
             }
         }
     }

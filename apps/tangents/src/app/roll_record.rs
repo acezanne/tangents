@@ -548,7 +548,7 @@ impl Tangents {
             ("replace".into(), rec.replace, (!rec.replace).then(|| m(R::Replace(id)))),
         ]);
         let start = button(
-            row![icon(Icon::Record, 12.0, theme::REC), text(if busy { "recording" } else { "start" }).size(theme::CAPTION)]
+            row![icon(Icon::Record, 12.0, theme::rec()), text(if busy { "recording" } else { "start" }).size(theme::CAPTION)]
                 .spacing(6)
                 .align_y(Alignment::Center),
         )
@@ -557,10 +557,10 @@ impl Tangents {
         let start = if busy { start } else { start.on_press(m(R::Start(id))) };
         let status = self.roll_take_status();
         let words = match &status {
-            Some((w, _)) => text(w.clone()).size(theme::CAPTION).color(theme::TEXT),
+            Some((w, _)) => text(w.clone()).size(theme::CAPTION).color(theme::text()),
             None => text(self.roll_rec.note.clone().unwrap_or_else(|| "space stops a take · esc cancels".into()))
                 .size(theme::CAPTION)
-                .color(theme::TEXT_FAINT),
+                .color(theme::text_faint()),
         };
         let words = container(words.wrapping(text::Wrapping::None)).width(Length::Fill).clip(true);
         let second = row![label("notes"), mode, toggle("snap", rec.snap, R::Snap(id)), start, words]

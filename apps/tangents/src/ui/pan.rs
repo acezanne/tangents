@@ -9,10 +9,12 @@
 //! without a drag ends with `KnobInput::Lane` instead of `End` ("show me the big one").
 
 use crate::ui::knob::KnobInput;
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 
 /// The mixer's wires (the mute, solo and pan lines): a hairline, quieter than the strips' faders.
-pub const WIRE: iced::Color = white(30);
+pub fn wire() -> iced::Color {
+    ink(30)
+}
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, Path, Stroke};
 use iced::{Element, Point, Rectangle, Renderer, Theme, mouse};
@@ -119,12 +121,12 @@ impl canvas::Program<KnobInput> for Pan {
         let y = (HEIGHT / 2.0).round() + 0.5;
         let line = |w: f32, c| Stroke { line_cap: LineCap::Butt, ..Stroke::default().with_width(w).with_color(c) };
         // The wire, edge to edge (it joins the next strip's), and a faint centre notch.
-        f.stroke(&Path::line(Point::new(0.0, y), Point::new(self.width, y)), line(1.0, WIRE));
+        f.stroke(&Path::line(Point::new(0.0, y), Point::new(self.width, y)), line(1.0, wire()));
         let mid = (self.width / 2.0).round() + 0.5;
-        f.stroke(&Path::line(Point::new(mid, y - 1.5), Point::new(mid, y + 1.5)), line(1.0, white(48)));
+        f.stroke(&Path::line(Point::new(mid, y - 1.5), Point::new(mid, y + 1.5)), line(1.0, ink(48)));
         let at = tick_x(self.value, self.width).round() + 0.5;
         let a = if self.dim { 0.45 } else { 1.0 };
-        let tick = Stroke { line_cap: LineCap::Round, ..line(1.5, theme::fade(theme::TEXT, if hot { 1.0 } else { 0.8 * a })) };
+        let tick = Stroke { line_cap: LineCap::Round, ..line(1.5, theme::fade(theme::text(), if hot { 1.0 } else { 0.8 * a })) };
         f.stroke(&Path::line(Point::new(at, y - 4.0), Point::new(at, y + 4.0)), tick);
         vec![f.into_geometry()]
     }

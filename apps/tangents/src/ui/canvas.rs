@@ -30,7 +30,7 @@ use crate::model::viewport::GUTTER;
 use crate::state::CanvasTool;
 use crate::ui::margin;
 use crate::ui::piano_roll::{Layer, draw_tail_buttons, label, ruler, tail_button_at};
-use crate::ui::theme::{self, fade, white};
+use crate::ui::theme::{self, fade, ink};
 use crate::ui::timeline::{self, Head, Time, hair_h, rounded, vline};
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
@@ -257,7 +257,7 @@ fn glow(f: &mut Frame, pts: &[Point], color: Color, level: f32, alpha: f32) {
         f.stroke(&path, style(w, a));
     }
     if level > 1.2 {
-        f.stroke(&path, style(1.0, 0.5 * (level - 1.0)).with_color(fade(Color::WHITE, 0.5 * (level - 1.0) * alpha)));
+        f.stroke(&path, style(1.0, 0.5 * (level - 1.0)).with_color(fade(theme::text(), 0.5 * (level - 1.0) * alpha)));
     }
 }
 
@@ -329,8 +329,8 @@ impl Canvas<'_> {
             timeline::grid(f, &self.time, area.y, size.height, size.width);
             for d in self.visible_degrees(size.height) {
                 let c = match self.scale.rank(d) {
-                    (true, _) => theme::CANVAS_ROOT,
-                    (_, true) => theme::CANVAS_FIFTH,
+                    (true, _) => theme::canvas_root(),
+                    (_, true) => theme::canvas_fifth(),
                     _ => continue,
                 };
                 hair_h(f, self.view.y_of(d as f64), GUTTER, timeline::right(size.width), c);
@@ -340,7 +340,7 @@ impl Canvas<'_> {
         f.with_clip(gutter, |f| {
             for d in self.visible_degrees(size.height).filter(|d| self.scale.rank(*d).0) {
                 if let Some(name) = self.name_of(d) {
-                    label(f, &name, Point::new(GUTTER - 10.0, self.view.y_of(d as f64)), 9.5, theme::TEXT_FAINT, Alignment::Right);
+                    label(f, &name, Point::new(GUTTER - 10.0, self.view.y_of(d as f64)), 9.5, theme::text_faint(), Alignment::Right);
                 }
             }
         });
@@ -374,7 +374,7 @@ impl Canvas<'_> {
     /// A lone selected shape's anchors, and the selected anchor's handles; `hot` brightens what
     /// the pointer is on.
     fn draw_anchors(&self, f: &mut Frame, s: &Shape, hot: Option<Pick>) {
-        let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, a));
+        let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(theme::text(), a));
         if let Some(a) = self.anchor.and_then(|i| s.anchors.get(i)) {
             let p = self.at(a.at);
             for (side, h) in [(Side::In, a.h_in), (Side::Out, a.h_out)] {
@@ -382,7 +382,7 @@ impl Canvas<'_> {
                 let q = self.at(a.at.add(h));
                 let on = hot == Some(Pick::Handle(self.anchor.unwrap_or(0), side));
                 f.stroke(&Path::line(p, q), line(if on { 0.7 } else { 0.38 }));
-                f.fill(&Path::circle(q, if on { 3.4 } else { 2.6 }), if on { Color::WHITE } else { fade(Color::WHITE, 0.8) });
+                f.fill(&Path::circle(q, if on { 3.4 } else { 2.6 }), if on { theme::text() } else { fade(theme::text(), 0.8) });
             }
         }
         for (i, a) in s.anchors.iter().enumerate() {
@@ -392,7 +392,7 @@ impl Canvas<'_> {
             let r = if on { 3.6 } else { 2.8 };
             // A square for a corner, a circle for a smooth anchor, as in drawing programs.
             let mark = if a.has_handles() { Path::circle(p, r) } else { Path::rectangle(Point::new(p.x - r, p.y - r), Size::new(2.0 * r, 2.0 * r)) };
-            f.fill(&mark, if chosen { Color::WHITE } else { theme::BG_MID });
+            f.fill(&mark, if chosen { theme::text() } else { theme::background() });
             f.stroke(&mark, line(if on || chosen { 1.0 } else { 0.8 }));
         }
     }
@@ -409,8 +409,8 @@ impl Canvas<'_> {
         let x = (at.x + 14.0).min(size.width - w - 4.0).max(GUTTER);
         let y = (at.y - 26.0).max(RULER_H + 2.0);
         let r = Rectangle { x, y, width: w, height: 18.0 };
-        rounded(f, r, 9.0, fade(theme::BG_MID, 0.92));
-        label(f, words, Point::new(x + 7.0, y + 9.0), 10.5, theme::TEXT, Alignment::Left);
+        rounded(f, r, 9.0, fade(theme::background(), 0.92));
+        label(f, words, Point::new(x + 7.0, y + 9.0), 10.5, theme::text(), Alignment::Left);
     }
 
     /// The selection's box (see [`box_marks`]).
@@ -422,8 +422,8 @@ impl Canvas<'_> {
         let Some((a, b)) = self.marquee else { return };
         let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
         let r = Path::rectangle(Point::new(x0.round() + 0.5, y0.round() + 0.5), Size::new((a.x - b.x).abs().round(), (a.y - b.y).abs().round()));
-        f.fill(&r, white(8));
-        f.stroke(&r, Stroke::default().with_width(1.0).with_color(white(70)));
+        f.fill(&r, ink(8));
+        f.stroke(&r, Stroke::default().with_width(1.0).with_color(ink(70)));
     }
 
     /// The notes sounding now, as soft blocks on their lines (under the shapes), and the notes
@@ -471,7 +471,7 @@ impl Canvas<'_> {
                 let (fill, edge) = if i == self.active { NOTE_ACTIVE } else { NOTE_OTHER };
                 let c = self.color(i);
                 let a = self.alpha_of(i);
-                (fade(theme::faint(c, theme::BG_MID, fill), a), fade(theme::faint(c, theme::BG_MID, edge), a))
+                (fade(theme::faint(c, theme::background(), fill), a), fade(theme::faint(c, theme::background(), edge), a))
             })
             .collect();
         f.with_clip(area, |f| {
@@ -564,12 +564,12 @@ impl Canvas<'_> {
         let Some(p) = state.at.filter(|p| p.y >= RULER_H && p.x >= GUTTER && p.x <= timeline::right(size.width)) else { return };
         let d = line_of(self.view.d_at(p.y)).clamp(self.view.bottom(), self.view.top());
         let y = self.view.y_of(d as f64);
-        hair_h(f, y, GUTTER, timeline::right(size.width), theme::CANVAS_HOVER);
+        hair_h(f, y, GUTTER, timeline::right(size.width), theme::canvas_hover());
         if let Some(name) = self.name_of(d) {
             f.with_clip(Rectangle { x: 0.0, y: RULER_H, width: GUTTER, height: size.height }, |f| {
                 // Over the root's own label when it is a root: clear it first.
-                f.fill_rectangle(Point::new(GUTTER - 40.0, y - 7.0), Size::new(38.0, 14.0), theme::BG_MID);
-                label(f, &name, Point::new(GUTTER - 10.0, y), 9.5, theme::TEXT, Alignment::Right);
+                f.fill_rectangle(Point::new(GUTTER - 40.0, y - 7.0), Size::new(38.0, 14.0), theme::background());
+                label(f, &name, Point::new(GUTTER - 10.0, y), 9.5, theme::text(), Alignment::Right);
             });
         }
     }
@@ -603,7 +603,7 @@ impl Canvas<'_> {
         if self.tool == CanvasTool::Curve {
             for a in &d.anchors {
                 let p = self.at(a.at);
-                f.stroke(&Path::circle(p, 2.6), Stroke::default().with_width(1.0).with_color(white(200)));
+                f.stroke(&Path::circle(p, 2.6), Stroke::default().with_width(1.0).with_color(ink(200)));
             }
         }
         if self.curve_open
@@ -796,8 +796,8 @@ fn grid_rect(size: Size) -> Rectangle {
 pub fn draw_brush(f: &mut Frame, at: Point) {
     use crate::ui::icons::{Icon, draw};
     let centre = brush_centre(at);
-    draw(f, Icon::Brush, centre + iced::Vector::new(0.6, 0.6), BRUSH_SIZE, fade(theme::BG_MID, 0.85));
-    draw(f, Icon::Brush, centre, BRUSH_SIZE, Color::WHITE);
+    draw(f, Icon::Brush, centre + iced::Vector::new(0.6, 0.6), BRUSH_SIZE, fade(theme::background(), 0.85));
+    draw(f, Icon::Brush, centre, BRUSH_SIZE, theme::text());
 }
 
 /// The brush cursor's size.
@@ -860,21 +860,21 @@ fn cursor_for(grip: Pick, pressed: bool, mods: Mods) -> mouse::Interaction {
 /// diamond on the top line); `freq_hot`, `width_hot` brighten the one the pointer is on. `at`
 /// takes the shape's space to the frame.
 pub fn made_marks(f: &mut Frame, s: &Shape, at: impl Fn(Pt) -> Point, freq_hot: bool, width_hot: bool) {
-    let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, a));
+    let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(theme::text(), a));
     if let Some(q) = s.quad() {
         let pts: Vec<Point> = [q[0], q[1], q[2], q[3], q[0]].iter().map(|p| at(*p)).collect();
         f.stroke(&polyline(&pts), line(0.3));
         for p in &pts[..4] {
-            f.fill(&Path::circle(*p, 2.2), fade(Color::WHITE, 0.55));
+            f.fill(&Path::circle(*p, 2.2), fade(theme::text(), 0.55));
         }
     }
     let Some(w) = &s.wave else { return };
     let p = at(s.shown(w.freq_handle()));
     let on = freq_hot;
     let r = if on { 5.0 } else { 4.2 };
-    f.fill(&Path::circle(p, r), theme::BG_MID);
-    f.stroke(&Path::circle(p, r), Stroke::default().with_width(1.5).with_color(if on { theme::ACCENT } else { fade(theme::ACCENT, 0.8) }));
-    f.fill(&Path::circle(p, 1.4), if on { Color::WHITE } else { fade(Color::WHITE, 0.8) });
+    f.fill(&Path::circle(p, r), theme::background());
+    f.stroke(&Path::circle(p, r), Stroke::default().with_width(1.5).with_color(if on { theme::accent() } else { fade(theme::accent(), 0.8) }));
+    f.fill(&Path::circle(p, 1.4), if on { theme::text() } else { fade(theme::text(), 0.8) });
     if let Some(q) = w.width_handle() {
         let p = at(s.shown(q));
         let on = width_hot;
@@ -886,7 +886,7 @@ pub fn made_marks(f: &mut Frame, s: &Shape, at: impl Fn(Pt) -> Point, freq_hot: 
             b.line_to(Point::new(p.x - r, p.y));
             b.close();
         });
-        f.fill(&diamond, theme::BG_MID);
+        f.fill(&diamond, theme::background());
         f.stroke(&diamond, line(if on { 1.0 } else { 0.75 }));
     }
 }
@@ -896,7 +896,7 @@ pub fn made_marks(f: &mut Frame, s: &Shape, at: impl Fn(Pt) -> Point, freq_hot: 
 pub fn box_marks(f: &mut Frame, r: &Rect, hot: Option<BoxHandle>, top: f64) {
     let g = r.grown(BOX_PAD);
     let (x0, y0, x1, y1) = (g.x0 as f32, g.y0 as f32, g.x1 as f32, g.y1 as f32);
-    let thin = |a: f32| Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, a));
+    let thin = |a: f32| Stroke::default().with_width(1.0).with_color(fade(theme::text(), a));
     let frame = Path::rectangle(Point::new(x0.round() + 0.5, y0.round() + 0.5), Size::new((x1 - x0).round(), (y1 - y0).round()));
     f.stroke(&frame, thin(0.22));
     let cx = ((x0 + x1) / 2.0).round() + 0.5;
@@ -913,7 +913,7 @@ pub fn box_marks(f: &mut Frame, r: &Rect, hot: Option<BoxHandle>, top: f64) {
             let r = if on { 3.6 } else { 2.8 };
             Path::rectangle(Point::new(p.x - r, p.y - r), Size::new(2.0 * r, 2.0 * r))
         };
-        f.fill(&mark, theme::BG_MID);
+        f.fill(&mark, theme::background());
         f.stroke(&mark, thin(a));
     }
 }

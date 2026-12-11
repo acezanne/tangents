@@ -5,7 +5,7 @@
 //! not at all while the section is folded.
 
 use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
-use crate::ui::theme::white;
+use crate::ui::theme::ink;
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
@@ -48,7 +48,7 @@ impl canvas::Program<XyInput> for Pad {
         for (y, a) in [(0.3, 16), (0.8, 22)] {
             let at = fl.y + (1.0 - y) * fl.height;
             let dash =
-                Stroke { line_dash: canvas::LineDash { segments: &[2.0, 4.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(white(a)) };
+                Stroke { line_dash: canvas::LineDash { segments: &[2.0, 4.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(a)) };
             f.stroke(&Path::line(Point::new(fl.x, at), Point::new(fl.x + fl.width, at)), dash);
         }
         if self.on || hot {
@@ -56,7 +56,7 @@ impl canvas::Program<XyInput> for Pad {
         } else {
             // Off: the puck's place, faintly.
             let p = puck_at(size, (self.predict, self.intensity));
-            f.stroke(&Path::circle(p, crate::ui::brick::PUCK_R), Stroke::default().with_width(1.0).with_color(white(60)));
+            f.stroke(&Path::circle(p, crate::ui::brick::PUCK_R), Stroke::default().with_width(1.0).with_color(ink(60)));
         }
         draw_axes(&mut f, size, ["busy", "plain", "ruled", "random"]);
         vec![f.into_geometry()]

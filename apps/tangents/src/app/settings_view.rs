@@ -29,7 +29,7 @@ const SWATCH: f32 = 18.0;
 pub const HEX_ID: &str = "tangents-hex";
 
 fn reset<'a>(on: Message) -> Element<'a, Message> {
-    let b = button(container(icon(Icon::Reset, 10.0, theme::TEXT_DIM)).center(Length::Fill))
+    let b = button(container(icon(Icon::Reset, 10.0, theme::text_dim())).center(Length::Fill))
         .width(18)
         .height(18)
         .padding(0)
@@ -47,11 +47,11 @@ fn reset<'a>(on: Message) -> Element<'a, Message> {
 /// A value: bright when the track's own, else the global one faintly.
 fn value<'a>(v: String, own: bool) -> Element<'a, Message> {
     if own {
-        text(v).size(TEXT_SM).color(theme::TEXT).wrapping(text::Wrapping::None).into()
+        text(v).size(TEXT_SM).color(theme::text()).wrapping(text::Wrapping::None).into()
     } else {
         row![
-            text(v).size(TEXT_SM).color(theme::TEXT_FAINT).wrapping(text::Wrapping::None),
-            text("· global").size(theme::CAPTION).color(theme::TEXT_FAINT)
+            text(v).size(TEXT_SM).color(theme::text_faint()).wrapping(text::Wrapping::None),
+            text("· global").size(theme::CAPTION).color(theme::text_faint())
         ]
         .spacing(5)
         .align_y(Alignment::Center)
@@ -71,14 +71,14 @@ impl Tangents {
         let own = self.settings_of(t);
         let any = own.overrides();
         let open = self.view.overrides_open;
-        let mut head = row![text("override global settings").size(theme::CAPTION).color(if open { theme::TEXT_DIM } else { theme::TEXT_FAINT })]
+        let mut head = row![text("override global settings").size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
             .spacing(7)
             .align_y(Alignment::Center);
         if any {
-            head = head.push(theme::dot(theme::ACCENT, 5.0));
+            head = head.push(theme::dot(theme::accent(), 5.0));
         }
         let head = button(
-            row![head, space().width(Length::Fill), icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_FAINT)]
+            row![head, space().width(Length::Fill), icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint())]
                 .align_y(Alignment::Center),
         )
         .padding([4, 6])
@@ -157,7 +157,7 @@ impl Tangents {
                 let hot = open || matches!(status, button::Status::Hovered | button::Status::Pressed);
                 button::Style {
                     background: Some(Background::Color(color)),
-                    border: Border { color: if hot { theme::TEXT } else { Color::TRANSPARENT }, width: 1.0, radius: 3.5.into() },
+                    border: Border { color: if hot { theme::text() } else { Color::TRANSPARENT }, width: 1.0, radius: 3.5.into() },
                     ..button::Style::default()
                 }
             })
@@ -221,7 +221,7 @@ impl Tangents {
         }
         tail = tail.push(space().width(Length::Fill));
         tail = tail.push(crate::ui::controls::action("default", Some(Message::SetColor(id, None))));
-        let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::LINE_STRONG)).height(1);
+        let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::line_strong())).height(1);
         let w = COLUMNS as f32 * (SWATCH + 6.0) - 6.0;
         let foot = column![rule, hex, tail].spacing(8);
         menu::panel(column![signature, grid, custom, foot].spacing(GROUP_GAP).padding(6).width(w + 12.0))
@@ -243,9 +243,9 @@ fn swatch<'a>(c: Color, on: bool, press: Message) -> Element<'a, Message> {
                 background: Some(Background::Color(c)),
                 border: Border {
                     color: if on {
-                        theme::TEXT
+                        theme::text()
                     } else if hot {
-                        theme::fade(theme::TEXT, 0.6)
+                        theme::fade(theme::text(), 0.6)
                     } else {
                         Color::TRANSPARENT
                     },
@@ -262,7 +262,7 @@ fn swatch<'a>(c: Color, on: bool, press: Message) -> Element<'a, Message> {
 
 /// The faint hollow ring of an empty slot's edge (brighter while `hot`).
 fn ring_border(hot: bool) -> Border {
-    Border { color: theme::fade(theme::TEXT, if hot { 0.55 } else { 0.18 }), width: 1.0, radius: (SWATCH / 2.0).into() }
+    Border { color: theme::fade(theme::text(), if hot { 0.55 } else { 0.18 }), width: 1.0, radius: (SWATCH / 2.0).into() }
 }
 
 /// An empty signature slot: a faint ring that does nothing (a readout).
@@ -272,7 +272,7 @@ fn empty_ring<'a>() -> Element<'a, Message> {
 
 /// An empty custom slot: a faint ring with a small "+" that picks a colour for it.
 fn add_slot<'a>(press: Message) -> Element<'a, Message> {
-    button(container(icon(Icon::Plus, 8.0, theme::TEXT_FAINT)).center(SWATCH))
+    button(container(icon(Icon::Plus, 8.0, theme::text_faint())).center(SWATCH))
         .padding(0)
         .width(SWATCH)
         .height(SWATCH)

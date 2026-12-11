@@ -9,7 +9,7 @@
 //! times a second; drawn only while something moves.
 
 use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
-use crate::ui::theme::{self, white};
+use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
@@ -102,11 +102,11 @@ impl Pad {
         let x_of = |cell: f32| fl.x + fl.width * (cell + 0.5) / n;
         let mid = fl.y + fl.height * 0.5;
         // The tape: a faint band through the middle.
-        f.stroke(&Path::line(Point::new(fl.x, mid), Point::new(fl.x + fl.width, mid)), Stroke::default().with_width(1.0).with_color(white(16)));
+        f.stroke(&Path::line(Point::new(fl.x, mid), Point::new(fl.x + fl.width, mid)), Stroke::default().with_width(1.0).with_color(ink(16)));
         // The record head, then the three playback heads.
         let mark = |f: &mut Frame, cell: f32, on: bool| {
             let x = x_of(cell).round() + 0.5;
-            let c = if on { theme::fade(self.ink, 0.85) } else { white(22) };
+            let c = if on { theme::fade(self.ink, 0.85) } else { ink(22) };
             f.stroke(&Path::line(Point::new(x, fl.y + 4.0), Point::new(x, fl.y + fl.height - 4.0)), Stroke::default().with_width(1.0).with_color(c));
         };
         mark(f, 0.0, true);
@@ -139,7 +139,7 @@ impl Pad {
                     b.line_to(Point::new(x0 + w * t, y0 + amp * (t * std::f32::consts::TAU * 5.0).sin()));
                 }
             });
-            f.stroke(&coil, Stroke::default().with_width(1.0).with_color(white(if level > 0.01 { 120 } else { 40 })));
+            f.stroke(&coil, Stroke::default().with_width(1.0).with_color(ink(if level > 0.01 { 120 } else { 40 })));
         }
     }
 }

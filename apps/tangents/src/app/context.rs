@@ -338,7 +338,7 @@ impl Tangents {
         }
         container(e)
             .style(|_| container::Style {
-                border: iced::Border { color: theme::fade(theme::ACCENT, 0.45), width: 1.0, radius: 4.0.into() },
+                border: iced::Border { color: theme::fade(theme::accent(), 0.45), width: 1.0, radius: 4.0.into() },
                 ..container::Style::default()
             })
             .into()
@@ -364,15 +364,15 @@ impl Tangents {
             if self.player.any_editor_open() {
                 words.push_str(" · plugin windows cannot be picked");
             }
-            text(words).size(TEXT_SM).color(theme::TEXT).into()
+            text(words).size(TEXT_SM).color(theme::text()).into()
         } else {
             let axes = &self.ctx.axes;
-            let mut r = row![text("connect to").size(TEXT_SM).color(theme::TEXT_DIM)].spacing(6).align_y(Alignment::Center);
+            let mut r = row![text("connect to").size(TEXT_SM).color(theme::text_dim())].spacing(6).align_y(Alignment::Center);
             for ((label, t), axis) in axes.iter().zip(["x", "y"]) {
                 r = r.push(chip(&short(&format!("{axis}: {label}"), NAME_MAX + 3), Message::Ctx(CtxMsg::Connect(shape, vec![t.clone()]))));
             }
             r = r.push(chip("both", Message::Ctx(CtxMsg::Connect(shape, axes.iter().map(|a| a.1.clone()).collect()))));
-            r.push(text("· esc cancels").size(TEXT_SM).color(theme::TEXT_FAINT)).into()
+            r.push(text("· esc cancels").size(TEXT_SM).color(theme::text_faint())).into()
         };
         let hint = container(body).padding([8, 16]).style(theme::popover);
         Some(
@@ -387,12 +387,13 @@ impl Tangents {
         let canvas = self.view.editor == crate::state::Editor::Canvas;
         let tools = iced::widget::Row::from_iter(CANVAS_TOOLS.iter().map(|(t, label, _)| {
             let on = canvas && self.view.canvas_tool == *t;
-            let b = button(container(icon(t.icon(self.view.wave_kind), 16.0, if on { theme::TEXT } else { theme::TEXT_DIM })).center(Length::Fill))
-                .width(30)
-                .height(30)
-                .padding(0)
-                .style(theme::tool_button(on))
-                .on_press(wrap(Message::SetCanvasTool(*t)));
+            let b =
+                button(container(icon(t.icon(self.view.wave_kind), 16.0, if on { theme::text() } else { theme::text_dim() })).center(Length::Fill))
+                    .width(30)
+                    .height(30)
+                    .padding(0)
+                    .style(theme::tool_button(on))
+                    .on_press(wrap(Message::SetCanvasTool(*t)));
             let tip = container(text(*label).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Bottom).gap(theme::GAP).into()
         }))
@@ -433,22 +434,22 @@ impl Tangents {
         let name = |t: &Target| offers.iter().find(|o: &&Offer| o.target == *t).map_or_else(|| "missing target".to_string(), Offer::label);
         let rows: Vec<_> = self.projects.meta.matrix.rows.iter().filter(|r| r.source == Source::Shape { index: i }).collect();
         if rows.is_empty() {
-            return text("none yet").size(theme::CAPTION).color(theme::TEXT_FAINT).into();
+            return text("none yet").size(theme::CAPTION).color(theme::text_faint()).into();
         }
         let mut col = Column::new().spacing(1);
         for r in rows {
             let names: Vec<String> = r.targets.iter().map(|l| name(&l.target)).collect();
             let label = if names.is_empty() { "no target".to_string() } else { names.join(", ") };
-            let led = button(crate::ui::controls::led(r.enabled, theme::ACCENT, true))
+            let led = button(crate::ui::controls::led(r.enabled, theme::accent(), true))
                 .padding(4)
                 .style(crate::ui::controls::toggle_style(r.enabled))
                 .on_press(wrap(Message::Matrix(MatrixMsg::Enable(r.id))));
-            let line = button(text(short(&label, NAME_MAX)).size(TEXT_SM).color(if r.enabled { theme::TEXT } else { theme::TEXT_DIM }))
+            let line = button(text(short(&label, NAME_MAX)).size(TEXT_SM).color(if r.enabled { theme::text() } else { theme::text_dim() }))
                 .padding([4, 6])
                 .width(Length::Fill)
                 .style(theme::menu_item(false))
                 .on_press(Message::Ctx(CtxMsg::ShowRow(r.id)));
-            let remove = button(text("×").size(TEXT_SM).color(theme::TEXT_DIM))
+            let remove = button(text("×").size(TEXT_SM).color(theme::text_dim()))
                 .padding([2, 6])
                 .style(theme::menu_item(false))
                 .on_press(wrap(Message::Matrix(MatrixMsg::Remove(r.id))));
@@ -459,11 +460,11 @@ impl Tangents {
 }
 
 pub(super) fn chip<'a>(label: &str, on: Message) -> Element<'a, Message> {
-    button(text(label.to_string()).size(TEXT_SM).color(theme::TEXT)).padding([3, 8]).style(theme::menu_item(false)).on_press(on).into()
+    button(text(label.to_string()).size(TEXT_SM).color(theme::text())).padding([3, 8]).style(theme::menu_item(false)).on_press(on).into()
 }
 
 pub(super) fn entry<'a>(label: &str, on: Message) -> Element<'a, Message> {
-    button(text(label.to_string()).size(TEXT_SM).color(theme::TEXT))
+    button(text(label.to_string()).size(TEXT_SM).color(theme::text()))
         .padding([5, 10])
         .width(Length::Fill)
         .style(theme::menu_item(false))
@@ -472,7 +473,7 @@ pub(super) fn entry<'a>(label: &str, on: Message) -> Element<'a, Message> {
 }
 
 pub(super) fn hairline<'a>() -> Element<'a, Message> {
-    container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::LINE)).into()
+    container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line())).into()
 }
 
 /// A seed other than `old`, from the clock.

@@ -428,14 +428,14 @@ impl Tangents {
         chooser(Field::Buffer, "buffer", c.buffer_size.map_or(DEFAULT.into(), |b| format!("{b} frames")), items);
         let mut col = Column::with_children(rows).spacing(4);
         if d.systems.is_none() {
-            col = col.push(text("looking for audio devices…").size(theme::CAPTION).color(theme::TEXT_FAINT));
+            col = col.push(text("looking for audio devices…").size(theme::CAPTION).color(theme::text_faint()));
         }
         let lines =
-            self.audio_state_lines().into_iter().fold(Column::new().spacing(2), |l, s| l.push(text(s).size(theme::CAPTION).color(theme::TEXT_DIM)));
+            self.audio_state_lines().into_iter().fold(Column::new().spacing(2), |l, s| l.push(text(s).size(theme::CAPTION).color(theme::text_dim())));
         col = col.push(space().height(2)).push(lines);
         let opened = (!self.player.silent).then_some(self.player.device_name.as_str());
         for n in fallback_notes(c, d.systems.as_deref(), opened) {
-            col = col.push(text(n).size(theme::CAPTION).color(theme::TEXT_FAINT));
+            col = col.push(text(n).size(theme::CAPTION).color(theme::text_faint()));
         }
         if *c != AudioConfig::default() {
             col = col.push(crate::ui::controls::action("use system defaults", Some(pick(AudioMsg::Defaults))));

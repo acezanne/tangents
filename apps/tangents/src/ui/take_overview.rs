@@ -47,7 +47,7 @@ impl Overview {
                 let x = (b as f64 / self.bars) as f32 * w;
                 f.stroke(
                     &Path::line(Point::new(x, h - 3.0), Point::new(x, h)),
-                    Stroke::default().with_width(1.0).with_color(fade(Color::WHITE, 0.18)),
+                    Stroke::default().with_width(1.0).with_color(fade(crate::ui::theme::text(), 0.18)),
                 );
             }
         }

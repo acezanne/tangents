@@ -436,13 +436,13 @@ impl Tangents {
         let v = self.variance_of(t);
         let on = v.is_some_and(|v| v.on);
         let open = self.view.variance_open;
-        let mut head = row![text("variance").size(theme::CAPTION).color(if open { theme::TEXT_DIM } else { theme::TEXT_FAINT })]
+        let mut head = row![text("variance").size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
             .spacing(7)
             .align_y(Alignment::Center);
         if on {
-            head = head.push(theme::dot(theme::ACCENT, 5.0));
+            head = head.push(theme::dot(theme::accent(), 5.0));
         }
-        let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::TEXT_FAINT);
+        let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint());
         let head = button(row![head, space().width(Length::Fill), chevron].align_y(Alignment::Center))
             .padding([4, 6])
             .width(Length::Fill)
@@ -452,10 +452,11 @@ impl Tangents {
             return Some(head.into());
         }
         let id = t.0;
-        let toggle = button(row![crate::ui::controls::led(on, theme::ACCENT, true), text("on").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
-            .padding([2, 4])
-            .style(crate::ui::controls::toggle_style(on))
-            .on_press(Message::Variance(VarianceMsg::On(id)));
+        let toggle =
+            button(row![crate::ui::controls::led(on, theme::accent(), true), text("on").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+                .padding([2, 4])
+                .style(crate::ui::controls::toggle_style(on))
+                .on_press(Message::Variance(VarianceMsg::On(id)));
         let new = button(text("new").size(theme::CAPTION))
             .padding([3, 10])
             .style(theme::pill)
@@ -468,7 +469,7 @@ impl Tangents {
             (true, true) => "following its lane",
             (true, false) => "",
         };
-        let top = row![toggle, text(note).size(theme::CAPTION).color(theme::TEXT_FAINT), space().width(Length::Fill), lane, new]
+        let top = row![toggle, text(note).size(theme::CAPTION).color(theme::text_faint()), space().width(Length::Fill), lane, new]
             .spacing(6)
             .align_y(Alignment::Center);
         let (x, y) = self.variance_at(t);

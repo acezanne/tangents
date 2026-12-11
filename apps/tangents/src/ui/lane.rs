@@ -12,7 +12,7 @@ use crate::model::viewport::GUTTER;
 use crate::state::Tool;
 use crate::ui::piano_roll::{Layer, label};
 use crate::ui::synth_pane::readout;
-use crate::ui::theme::{self, fade, white};
+use crate::ui::theme::{self, fade, ink};
 use crate::ui::timeline::{self, Head, Time, hair_h, rounded, vline};
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
@@ -99,7 +99,7 @@ impl Lane<'_> {
             let v = self.view(size);
             // The value range's quarters, as graph-paper rows; the middle one a rank up.
             for k in 0..=4 {
-                hair_h(f, v.y_of(k as f32 / 4.0), GUTTER, size.width, if k == 2 { theme::GRID_BEAT } else { theme::GRID_ROW });
+                hair_h(f, v.y_of(k as f32 / 4.0), GUTTER, size.width, if k == 2 { theme::grid_beat() } else { theme::grid_row() });
             }
             timeline::grid(f, &self.time, 0.0, size.height, size.width);
         });
@@ -146,11 +146,11 @@ impl Lane<'_> {
                     let dash = canvas::LineDash { segments: &[3.0, 4.0], offset: 0 };
                     f.stroke(
                         &Path::line(Point::new(GUTTER, y), Point::new(end, y)),
-                        Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(fade(theme::ACCENT, 0.45)) },
+                        Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(fade(theme::accent(), 0.45)) },
                     );
                 }
                 let hint = if self.tool == Tool::Draw { "click to add points" } else { "press d to draw points" };
-                label(f, hint, Point::new(GUTTER + 12.0, size.height / 2.0), theme::CAPTION, theme::TEXT_FAINT, Alignment::Left);
+                label(f, hint, Point::new(GUTTER + 12.0, size.height / 2.0), theme::CAPTION, theme::text_faint(), Alignment::Left);
                 return;
             }
             let line = self.curve(size, info);
@@ -164,7 +164,7 @@ impl Lane<'_> {
                     b.line_to(Point::new(last.x, bottom));
                     b.close();
                 });
-                f.fill(&fill, fade(theme::ACCENT, 0.14 * alpha));
+                f.fill(&fill, fade(theme::accent(), 0.14 * alpha));
                 let stroke = Path::new(|b| {
                     b.move_to(*first);
                     for p in &line[1..] {
@@ -174,7 +174,7 @@ impl Lane<'_> {
                 let s = Stroke {
                     line_cap: LineCap::Round,
                     line_join: LineJoin::Round,
-                    ..Stroke::default().with_width(1.6).with_color(fade(theme::ACCENT, alpha))
+                    ..Stroke::default().with_width(1.6).with_color(fade(theme::accent(), alpha))
                 };
                 f.stroke(&stroke, s);
             }
@@ -186,9 +186,9 @@ impl Lane<'_> {
                 let selected = self.selection.contains(&p.at);
                 let disc = Path::circle(c, POINT_R + if selected { 0.5 } else { 0.0 });
                 let (fill, edge) = match (selected, self.focused) {
-                    (true, true) => (theme::TEXT, theme::ACCENT),
-                    (true, false) => (white(150), white(150)),
-                    _ => (theme::BG_MID, fade(theme::ACCENT, alpha)),
+                    (true, true) => (theme::text(), theme::accent()),
+                    (true, false) => (ink(150), ink(150)),
+                    _ => (theme::background(), fade(theme::accent(), alpha)),
                 };
                 f.fill(&disc, fill);
                 f.stroke(&disc, Stroke::default().with_width(1.4).with_color(edge));
@@ -196,10 +196,10 @@ impl Lane<'_> {
         });
         // The gutter: the parameter's name and the values at the top and bottom of the lane.
         timeline::gutter(f, 0.0, size.height);
-        let name_color = if self.focused { theme::ACCENT } else { theme::TEXT_DIM };
+        let name_color = if self.focused { theme::accent() } else { theme::text_dim() };
         label(f, &short(name, 9), Point::new(10.0, size.height / 2.0), 10.5, name_color, Alignment::Left);
-        label(f, &short(&readout(info, info.max), 9), Point::new(10.0, PAD_LABEL), 9.5, theme::TEXT_FAINT, Alignment::Left);
-        label(f, &short(&readout(info, info.min), 9), Point::new(10.0, size.height - PAD_LABEL), 9.5, theme::TEXT_FAINT, Alignment::Left);
+        label(f, &short(&readout(info, info.max), 9), Point::new(10.0, PAD_LABEL), 9.5, theme::text_faint(), Alignment::Left);
+        label(f, &short(&readout(info, info.min), 9), Point::new(10.0, size.height - PAD_LABEL), 9.5, theme::text_faint(), Alignment::Left);
     }
 
     fn draw_live(&self, f: &mut Frame, size: Size, hover: Option<usize>) {
@@ -208,7 +208,7 @@ impl Lane<'_> {
         if let Some((info, _)) = self.param {
             f.with_clip(area, |f| {
                 if let Some(p) = hover.and_then(|i| self.points.get(i)) {
-                    f.stroke(&Path::circle(v.pos(p, info), POINT_R + 3.0), Stroke::default().with_width(1.0).with_color(white(140)));
+                    f.stroke(&Path::circle(v.pos(p, info), POINT_R + 3.0), Stroke::default().with_width(1.0).with_color(ink(140)));
                 }
                 if let Some(p) = self.dragging.and_then(|at| self.points.iter().find(|p| p.at == at)) {
                     let c = v.pos(p, info);
@@ -217,8 +217,8 @@ impl Lane<'_> {
                     // Beside the point, flipped to stay inside the lane.
                     let x = if c.x + 10.0 + w > timeline::right(size.width) { c.x - 10.0 - w } else { c.x + 10.0 };
                     let y = (c.y - 9.0).clamp(1.0, size.height - 19.0);
-                    rounded(f, Rectangle { x, y, width: w, height: 18.0 }, 5.0, theme::POPOVER);
-                    label(f, &text, Point::new(x + w / 2.0, y + 9.0), theme::CAPTION, theme::TEXT, Alignment::Center);
+                    rounded(f, Rectangle { x, y, width: w, height: 18.0 }, 5.0, theme::popover_fill());
+                    label(f, &text, Point::new(x + w / 2.0, y + 9.0), theme::CAPTION, theme::text(), Alignment::Center);
                 }
             });
         }
@@ -229,21 +229,21 @@ impl Lane<'_> {
                     b.line_to(*p);
                 }
             });
-            f.stroke(&path, Stroke::default().with_width(1.5).with_color(theme::TEXT));
+            f.stroke(&path, Stroke::default().with_width(1.5).with_color(theme::text()));
         }
         if let Some(r) = self.marquee {
-            f.fill_rectangle(r.position(), r.size(), theme::rgba(201, 162, 255, 20));
+            f.fill_rectangle(r.position(), r.size(), theme::fade(theme::accent(), 20.0 / 255.0));
             let dash = canvas::LineDash { segments: &[4.0, 3.0], offset: 0 };
             let rect = Path::rectangle(Point::new(r.x.round() + 0.5, r.y.round() + 0.5), Size::new(r.width.round(), r.height.round()));
-            f.stroke(&rect, Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(white(140)) });
+            f.stroke(&rect, Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(ink(140)) });
         }
         timeline::playhead(f, &self.time, Head { marker: false, ..self.head }, (0.0, size.height), size.width);
         if let Some(msg) = self.unavailable {
-            label(f, msg, Point::new(GUTTER + 12.0, size.height / 2.0), theme::TEXT_SM, theme::TEXT_DIM, Alignment::Left);
+            label(f, msg, Point::new(GUTTER + 12.0, size.height / 2.0), theme::TEXT_SM, theme::text_dim(), Alignment::Left);
         }
         // The keyboard acts here: an accent edge on the lane's left.
         if self.focused {
-            vline(f, GUTTER - 1.0, 0.0, size.height, fade(theme::ACCENT, 0.8));
+            vline(f, GUTTER - 1.0, 0.0, size.height, fade(theme::accent(), 0.8));
         }
     }
 }
