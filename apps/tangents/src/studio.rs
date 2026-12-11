@@ -223,6 +223,10 @@ pub const NEW_SPACE: u32 = 5;
 /// A new project's aux 2 echo, in sync: a dotted eighth (the fourth of tg-dub's note values).
 pub const NEW_DUB_RATE: f32 = 3.0 / 7.0;
 
+/// A new project's key (root pitch class, scale) and shuffle (see [`Studio::new_project`]).
+pub const NEW_KEY: (u8, &str) = (9, "minor");
+pub const NEW_SHUFFLE: f32 = 0.07;
+
 impl Studio {
     /// A new project: 120 bpm in 4/4, C minor, one bar, the subtractive synth (empty) and the
     /// built-in drum kit with a kick on every beat. The session is then handed to a fresh engine
@@ -257,12 +261,15 @@ impl Studio {
     /// A new project as the app starts one: [`Studio::new`] with its mix set up. tg-space on
     /// aux 1 (the generated plate), tg-dub on aux 2 (a dotted eighth, in time with the tempo),
     /// both fully wet; tg-brick on main at its transparent default. No track sends yet, so it
-    /// sounds as before until a send is pushed. The defaults are the project's first state, not
-    /// steps to undo.
+    /// sounds as before until a send is pushed. In A minor ([`NEW_KEY`]), with a little shuffle
+    /// ([`NEW_SHUFFLE`]; the shuffle lives in the tangents file, so whoever saves the new project
+    /// takes it from [`Studio::swing`]). The defaults are the project's first state, not steps to
+    /// undo.
     pub fn new_project() -> Res<Studio> {
         let mut s = Studio::new()?;
         s.action("new mix", |s, k| {
             use crate::model::mix::Channel;
+            s.set_key(k, NEW_KEY.0, NEW_KEY.1)?;
             s.set_aux_effect(k, 0, soundcraft_dsp::plugins::space::SPACE_INFO.id)?;
             s.set_fx_param(k, Channel::Aux(0), 0, "space", NEW_SPACE as f32)?;
             s.set_aux_effect(k, 1, soundcraft_dsp::plugins::dub::DUB_INFO.id)?;
@@ -271,7 +278,9 @@ impl Studio {
             let slot = s.add_effect(k, Channel::Main, soundcraft_dsp::plugins::brick::BRICK_INFO.id)?;
             s.store_defaults(k, Channel::Main, slot)
         })?;
-        Ok(Studio::from_engine(Engine::new(s.engine.session().clone()))?.monitored())
+        let s = Studio::from_engine(Engine::new(s.engine.session().clone()))?.monitored();
+        s.set_swing(NEW_SHUFFLE);
+        Ok(s)
     }
 
     /// Opens a saved session (see [`Studio::save`]).

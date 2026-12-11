@@ -76,6 +76,27 @@ fn a_new_project_is_untouched_until_something_is_done() {
     assert!(!a.untouched(), "a hat added to the kicks");
 }
 
+/// A new project starts in A minor with a little shuffle; a file's own tempo and key still win.
+#[test]
+fn a_new_projects_a_minor_gives_way_to_the_files_key_and_tempo() {
+    let new_app = || {
+        let s = crate::studio::Studio::new_project().unwrap();
+        let rev = s.engine.revision;
+        let mut a = Tangents::with(s, crate::app::Projects::new(None, crate::model::project::ProjectFile::new("n".into(), 1), rev));
+        a.dialogs = false;
+        a
+    };
+    let mut a = new_app();
+    assert_eq!(a.studio.key(), (9, "minor".to_string()));
+    assert!(a.untouched(), "a new project, its key and shuffle included");
+    let bytes = riddim();
+    let _dir = drop_file(&mut a, "Sleng.MID", &bytes);
+    let mut plain = app();
+    let _dir2 = drop_file(&mut plain, "Sleng.MID", &bytes);
+    assert_eq!((a.studio.bpm(), a.studio.key()), (plain.studio.bpm(), plain.studio.key()), "the file's, as on any untouched project");
+    assert_eq!(a.studio.bpm(), 90.0);
+}
+
 #[test]
 fn an_untouched_project_takes_a_reasonable_file_whole_in_one_undo_step() {
     let mut a = app();

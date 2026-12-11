@@ -43,6 +43,25 @@ mod tests {
             assert_eq!((s.send(ch, 0), s.send(ch, 1)), (DB_OFF, DB_OFF), "{ch:?} sends nothing");
         }
         assert!(!s.engine.can_undo() && !s.engine.can_redo(), "the defaults are the first state, not steps");
+        assert_eq!((s.key(), s.swing()), ((9, "minor".to_string()), 0.07), "a minor, 7 % shuffle");
+        let bare = Studio::new().unwrap();
+        assert_eq!((bare.key(), bare.swing()), ((0, "minor".to_string()), 0.0), "the tests' bare studio as it was");
+    }
+
+    #[test]
+    fn a_new_project_from_the_menu_keeps_its_shuffle_in_the_tangents_file() {
+        let dir = crate::tempdir::TempDir::new("tangents-new-mix");
+        let store = Store::new(dir.to_path_buf());
+        let mut a = app(Studio::new().unwrap());
+        a.projects = Projects::new(Some(store.clone()), ProjectFile::new("old".into(), 1), a.studio.engine.revision);
+        let _ = a.update(Message::NewProject);
+        assert_eq!(a.studio.key().0, 9);
+        assert_eq!((a.projects.meta.swing, a.studio.swing()), (f64::from(0.07f32), 0.07));
+        assert!(!a.studio.engine.can_undo(), "its history starts clean");
+        a.projects.save(&mut a.studio).unwrap();
+        let id = a.projects.meta.id.clone();
+        let (again, meta) = Projects::load(&store, &id).unwrap();
+        assert_eq!((again.key().0, meta.swing, again.swing()), (9, f64::from(0.07f32), 0.07), "saved and read again");
     }
 
     fn bounce(s: &mut Studio) -> Vec<Vec<f32>> {

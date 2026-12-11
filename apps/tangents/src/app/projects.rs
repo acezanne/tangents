@@ -72,7 +72,9 @@ impl Projects {
             note = Some(e);
             Studio::empty()
         });
-        let meta = ProjectFile::new(project::new_id(), project::now());
+        let mut meta = ProjectFile::new(project::new_id(), project::now());
+        // A new project's shuffle (see `Studio::new_project`), kept in the tangents file.
+        meta.swing = f64::from(studio.swing());
         let rev = studio.engine.revision;
         let mut p = Projects::new(store, meta, rev);
         p.meta_dirty = p.store.is_some();

@@ -712,7 +712,9 @@ impl Tangents {
             Err(e) => return self.report(Err(e)),
         };
         let store = self.projects.store.take();
-        let meta = ProjectFile::new(project::new_id(), project::now());
+        let mut meta = ProjectFile::new(project::new_id(), project::now());
+        // Its shuffle (see `Studio::new_project`), kept in the tangents file.
+        meta.swing = f64::from(studio.swing());
         let rev = studio.engine.revision;
         self.install(studio, Projects::new(store, meta, rev));
     }
