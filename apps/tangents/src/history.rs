@@ -548,6 +548,7 @@ fn volatile_cleared(meta: &ProjectFile) -> ProjectFile {
         synth_instrument: String::new(),
         drum_instrument: String::new(),
         lineage: None,
+        agent: false,
         ..meta.clone()
     }
 }

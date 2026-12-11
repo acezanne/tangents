@@ -281,6 +281,10 @@ pub struct ProjectFile {
     /// Where it came from, when it is a version of another project (see [`Lineage`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lineage: Option<Lineage>,
+    /// Made by an agent through the command line (see `cli`): the agent edits it without being
+    /// told to (`--in-place`), where it makes a new version of any other project first.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub agent: bool,
 }
 
 /// A version's origin, recorded in the version alone when it is made (the parent is only read).
@@ -397,6 +401,7 @@ impl ProjectFile {
             pad_devices: Vec::new(),
             history_bytes: 0,
             lineage: None,
+            agent: false,
         }
     }
 
@@ -717,6 +722,20 @@ impl Store {
         let path = self.root.join(LAST_FILE);
         std::fs::write(&path, id).map_err(|e| io_err(&path, e))
     }
+
+    /// The "project opened last" note as it is (the command line puts it back after its saves,
+    /// so the app still opens what it had open).
+    pub fn last_note(&self) -> Option<Vec<u8>> {
+        std::fs::read(self.root.join(LAST_FILE)).ok()
+    }
+
+    pub fn put_last_note(&self, note: Option<&[u8]>) {
+        let path = self.root.join(LAST_FILE);
+        let _ = match note {
+            Some(b) => std::fs::write(&path, b),
+            None => std::fs::remove_file(&path),
+        };
+    }
 }
 
 /// `name` without a version number at its end ("night drive v3" → "night drive").
@@ -750,7 +769,8 @@ fn copy_tree(from: &Path, to: &Path, top: bool) -> Result<(), String> {
         let name = entry.file_name();
         let (src, dst) = (entry.path(), to.join(&name));
         let kind = entry.file_type().map_err(|e| io_err(&src, e))?;
-        let skip = top && (name == EXPORTS_DIR || name == crate::history::DIR || name.to_string_lossy().ends_with(".tmp"));
+        let skip =
+            top && (name == EXPORTS_DIR || name == crate::history::DIR || name == crate::lock::LOCK_FILE || name.to_string_lossy().ends_with(".tmp"));
         if skip || kind.is_symlink() {
             continue;
         }

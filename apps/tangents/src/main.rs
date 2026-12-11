@@ -15,6 +15,8 @@
 //!   playing, its editor open, reporting whether that worked;
 //! - `--gamepads [--raw]`: lists the gamepads there are and reads them for ten seconds (no
 //!   window); `--raw` says why none arrive (input access, the HID registry, gilrs's log);
+//! - `tangents <command> …` (`guide`, `project`, `state`, `pattern`, `render`, `bounce`...): the
+//!   command line for agents, headless and isolated (see `cli`; `tangents --help`);
 //! - `--llm-demo [--list] [intent]`: asks the configured model to map the instrument's parameters
 //!   onto eight macro knobs and prints the mapping (see `llm_demo`; nothing applied).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
@@ -26,6 +28,7 @@ mod applog;
 mod audio_tracks;
 mod bring;
 mod chop_samples;
+mod cli;
 mod controls;
 mod demo;
 mod device_data;
@@ -38,6 +41,7 @@ mod isolation;
 mod kits;
 mod live_tempo;
 mod llm_demo;
+mod lock;
 mod look;
 mod midi_file;
 mod midi_rec;
@@ -64,6 +68,8 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
+        // The command line (`tangents guide`, `tangents state <project>`...; see `cli`).
+        Some(first) if cli::takes(first) => cli::main(&args),
         Some("--smoke") => probe::smoke(),
         Some("--probe") => probe::probe(),
         Some("--gamepads") if args.get(1).map(String::as_str) == Some("--raw") => controls::raw_probe::run(),

@@ -828,6 +828,13 @@ pub(crate) mod tests {
     fn playing_it_begins_exactly_at_the_loops_next_start() {
         let (mut a, _d) = stored_app();
         a.toggle_play();
+        // Armed once the audio thread has taken the play: its own cue (playback began, which
+        // begins a capture armed while stopped) would otherwise land on this capture.
+        let until = Instant::now() + Duration::from_secs(5);
+        while a.player.position() == 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(a.player.position() > 0, "the audio thread plays");
         let _ = a.update(sess(SessMsg::Toggle));
         let live = a.sess.live.as_ref().unwrap();
         assert_eq!(live.wait, Wait::Wrap);

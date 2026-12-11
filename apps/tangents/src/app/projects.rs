@@ -382,6 +382,26 @@ impl Projects {
     }
 }
 
+impl super::Tangents {
+    /// Holds the lock of the project open now (see `lock`), when this app locks at all: a new
+    /// project open lets the old one go. A placeholder (the welcome screen's) is not locked.
+    pub(super) fn keep_lock(&mut self) {
+        let want = match &self.projects.store {
+            Some(s) if self.locking && !self.projects.placeholder => Some(s.dir(&self.projects.meta.id)),
+            _ => None,
+        };
+        if self.lock.as_ref().and_then(|l| l.dir()) == want.as_deref() {
+            return;
+        }
+        self.lock = None;
+        let Some(dir) = want.filter(|d| d.is_dir()) else { return };
+        match crate::lock::take(&dir) {
+            Ok(h) => self.lock = Some(h),
+            Err(e) => crate::applog::line(&format!("lock: {e}")),
+        }
+    }
+}
+
 /// A project from before the signature red (a tangents file older than version 3) keeps the old
 /// violet for its first instrument (`first`), unless that has a colour of its own already. Not
 /// marked for saving: opening such a file pins the same colour every time, and a later save
@@ -570,6 +590,28 @@ mod tests {
         assert!(!a.gesture_in_progress());
         let _ = a.update(Message::Tick(Instant::now() + Duration::from_secs(5)));
         assert_eq!(store.read(&id).unwrap().bars, 4, "saved once it ends");
+    }
+
+    /// The window locks the project it has open: a new project moves the lock, quitting lets go.
+    #[test]
+    fn the_app_locks_its_open_project_and_lets_go() {
+        use crate::app::{Message, Tangents};
+        let (store, _dir) = temp_store();
+        let (studio, projects, _) = Projects::boot(Some(store.clone()));
+        let mut a = Tangents::with(studio, projects);
+        a.projects.save(&mut a.studio).unwrap();
+        let first = store.dir(&a.projects.meta.id).join(crate::lock::LOCK_FILE);
+        a.keep_lock();
+        assert!(!first.exists(), "tests (and the command line) lock nothing");
+        a.locking = true;
+        a.keep_lock();
+        assert!(first.exists(), "the open project is locked");
+        let _ = a.update(Message::NewProject);
+        let second = store.dir(&a.projects.meta.id).join(crate::lock::LOCK_FILE);
+        assert!(!first.exists() && second.exists(), "the lock moves to the project opened");
+        let _ = a.update(Message::CloseRequested);
+        assert!(!second.exists(), "quitting lets it go");
+        drop(a);
     }
 
     /// A last save that fails keeps the app open and says why; closing again quits anyway.

@@ -264,7 +264,6 @@ impl Tangents {
         let first = self.studio.base_drums;
         let Some(other) = self.studio.drum_tracks().into_iter().map(|d| d.track).find(|t| *t != first) else { return false };
         self.focus_drums(first);
-        self.hits = self.studio.drum_hits();
         let _ = self.update(super::Message::SetTool(crate::state::Tool::Select));
         let Some(h) = self.studio.drum_hits_of(first).first().copied() else { return false };
         let (rows, row_h, _, _) = self.drum_layout();

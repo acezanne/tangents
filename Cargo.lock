@@ -7519,6 +7519,7 @@ name = "tangents"
 version = "0.21.0"
 dependencies = [
  "chrono",
+ "clap",
  "craft-audio",
  "flate2",
  "getrandom 0.3.4",

@@ -46,6 +46,8 @@ pub struct HistLink {
     pub survey: Option<Survey>,
     survey_rx: Option<Receiver<Result<Survey, String>>>,
     pub armed: Option<usize>,
+    /// Put before every new step's label ("agent: " for the command line's steps).
+    pub(super) prefix: String,
 }
 
 impl HistLink {
@@ -149,7 +151,8 @@ impl Tangents {
                 let m = self.meta_at(&next.doc);
                 (next.doc, m)
             };
-            parent = Some(self.add_step(parent, &label_of(&entry), doc, &meta, *s));
+            let label = format!("{}{}", self.hist.prefix, label_of(&entry));
+            parent = Some(self.add_step(parent, &label, doc, &meta, *s));
             made = true;
         }
         let head = match u.last() {
@@ -166,7 +169,8 @@ impl Tangents {
             }
             let Some(entry) = self.studio.engine.history_entry(*s) else { break };
             let meta = self.meta_at(&entry.doc);
-            after = Some(self.add_step(after, &label_of(&entry), Arc::clone(&entry.doc), &meta, *s));
+            let label = format!("{}{}", self.hist.prefix, label_of(&entry));
+            after = Some(self.add_step(after, &label, Arc::clone(&entry.doc), &meta, *s));
             made = true;
         }
         if let (Some(h), Some(id)) = (&self.projects.history, &head)

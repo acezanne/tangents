@@ -70,6 +70,13 @@ pub fn compile_for(tracks: &Tracks, t: TrackId, text: &str, drums: bool) -> Resu
     }
 }
 
+/// Why a pattern could not be applied: the text (what and where), or the track.
+#[derive(Debug)]
+pub enum PatternFail {
+    Text(pattern::Error),
+    Track(String),
+}
+
 #[derive(Default)]
 pub struct PatternState {
     pub editors: HashMap<TrackId, Editor>,
@@ -262,35 +269,47 @@ impl Tangents {
     pub(super) fn apply_pattern(&mut self, t: TrackId) {
         let drums = self.studio.is_drum_track(t);
         let text = self.ensure_editor(t, drums).text.clone();
-        let c = match compile_for(&self.projects.meta.tracks, t, &text, drums) {
-            Ok(c) => c,
-            Err(e) => {
-                let ed = self.ensure_editor(t, drums);
+        match self.set_pattern(t, &text) {
+            Err(PatternFail::Text(e)) => {
                 let (line, col) = pattern::line_col(&text, e.at.start);
                 let msg = format!("pattern: {} (line {line}, column {col})", e.msg);
-                ed.error = Some(e);
+                self.ensure_editor(t, drums).error = Some(e);
                 self.status = Some((msg, Instant::now()));
-                return;
             }
-        };
-        let applied = c.as_ref().map(|_| text.clone());
+            Err(PatternFail::Track(e)) => self.status = Some((e, Instant::now())),
+            Ok(None) => {}
+            Ok(Some(n)) => {
+                let msg = match n {
+                    1 => "pattern applied".to_string(),
+                    n => format!("pattern applied · {n} passes before it repeats"),
+                };
+                self.status = Some((msg, Instant::now()));
+            }
+        }
+    }
+
+    /// Applies pattern `text` to instrument or drum track `t`: one undo step under a fresh
+    /// canvas mark (blank text takes the pattern away). Ok(None) when that pattern is applied
+    /// already (no step), else the passes it takes before it repeats.
+    pub(crate) fn set_pattern(&mut self, t: TrackId, text: &str) -> Result<Option<u32>, PatternFail> {
+        let drums = self.studio.is_drum_track(t);
+        if !drums && !self.studio.instruments().iter().any(|i| i.track == t) {
+            return Err(PatternFail::Track("code patterns are for synth (canvas) and drum tracks".into()));
+        }
+        let c = compile_for(&self.projects.meta.tracks, t, text, drums).map_err(PatternFail::Text)?;
+        let applied = c.as_ref().map(|_| text.to_string());
         let mut all = self.projects.meta.tracks.clone();
         let mut s = settings::of(&all, t.0);
         if s.pattern == applied {
-            return;
+            return Ok(None);
         }
         s.pattern = applied;
-        s.code = (!text.trim().is_empty()).then_some(text);
+        s.code = (!text.trim().is_empty()).then(|| text.to_string());
         settings::put(&mut all, t.0, s);
         self.projects.set_tracks(all);
         let shapes = self.canvas.shapes.clone();
         self.edit_shapes("pattern", shapes);
-        let n = c.map_or(1, |c| notes::passes(c.pattern.period(), self.studio.bars()));
-        let msg = match n {
-            1 => "pattern applied".to_string(),
-            n => format!("pattern applied · {n} passes before it repeats"),
-        };
-        self.status = Some((msg, Instant::now()));
+        Ok(Some(c.map_or(1, |c| notes::passes(c.pattern.period(), self.studio.bars()))))
     }
 
     /// The inspected track's pattern section (instrument and drum tracks only).

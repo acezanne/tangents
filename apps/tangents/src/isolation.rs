@@ -61,6 +61,19 @@ pub fn enter(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The command line on the owner's own data folder (`tangents … --real`): isolated as the
+/// look-only instance is (no devices, plugins or servers), but on the owner's folder. Returns it.
+pub fn enter_owner() -> Result<PathBuf, String> {
+    let real = crate::model::project::system_root().ok_or("this system has no tangents data folder")?;
+    std::fs::create_dir_all(&real).map_err(|e| format!("{}: {e}", real.display()))?;
+    let real = std::fs::canonicalize(&real).map_err(|e| format!("{}: {e}", real.display()))?;
+    if ROOT.set(real.clone()).is_err() && ROOT.get() != Some(&real) {
+        return Err("isolated on another data folder already".into());
+    }
+    ON.store(true, Ordering::Release);
+    Ok(real)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -688,6 +688,8 @@ impl Tangents {
         // Each piano roll lane its own layers before the first frame (`sync` does not run for
         // an opening: the revision is taken as seen below).
         self.sync_rolls();
+        // Its code patterns' notes to show, and their passes (`sync` does not run either).
+        self.read_patterns();
         self.apply_free_run();
         self.apply_midi();
         if self.view.roll_size.width > 0.0 {

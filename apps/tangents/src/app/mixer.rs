@@ -470,10 +470,16 @@ impl Tangents {
 
     /// Edits drum track `t` (its grid was touched); a drum tab follows it.
     pub(super) fn focus_drums(&mut self, t: TrackId) {
-        if self.studio.drums != t {
+        let other = self.studio.drums != t;
+        if other {
             self.view.drum_sel.clear();
         }
         self.studio.focus_drums(t);
+        // The grid's hit tests read the edited track's hits: this one's now (no edit happened,
+        // so `sync` would not read them again).
+        if other {
+            self.hits = self.studio.drum_hits();
+        }
         if matches!(self.view.tab, Channel::Drums | Channel::DrumTrack(_)) {
             self.view.tab = self.studio.drum_channel(t);
         }

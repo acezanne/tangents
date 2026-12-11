@@ -407,6 +407,37 @@ mod tests {
     }
 
     #[test]
+    fn a_press_on_a_drum_grid_not_being_edited_finds_its_own_hits() {
+        use crate::model::drums::{ROW_H, row_top_in};
+        let mut a = crate::app::roll::tests_support::app();
+        let base = a.studio.base_drums;
+        let _ = a.update(Message::AddDrumTrack);
+        let t = a.studio.drums;
+        assert_ne!(t, base);
+        // A snare on the new track where the default has none, then a hit on the default (the
+        // last edit: the default is the edited track, its hits the ones read back).
+        let step = (0..16).map(|s| s * 240).find(|k| !a.studio.drum_hits_of(base).contains(&(1, *k))).unwrap();
+        let at = |a: &super::Tangents, tr, k: i64, row| Point::new(a.view.vp.x_of(k) + 2.0, row_top_in(&a.drum_rows(tr), row, ROW_H).unwrap() + 4.0);
+        let on = |tr: soundcraft_engine::model::TrackId, i| Message::OnDrums(tr.0, Box::new(Message::Drums(i)));
+        let p = at(&a, t, step, 1);
+        let _ = a.update(on(t, DrumInput::Press { shift: false, at: p }));
+        let _ = a.update(on(t, DrumInput::Release));
+        assert!(a.studio.drum_hits_of(t).contains(&(1, step)));
+        let free = (0..16).map(|s| s * 240).find(|k| !a.studio.drum_hits_of(base).contains(&(2, *k))).unwrap();
+        let q = at(&a, base, free, 2);
+        let _ = a.update(on(base, DrumInput::Press { shift: false, at: q }));
+        let _ = a.update(on(base, DrumInput::Release));
+        assert_eq!(a.studio.drums, base);
+        // The select tool: a press on the new track's snare, without focusing it first, picks it.
+        let _ = a.update(Message::SetTool(crate::state::Tool::Select));
+        let _ = a.update(on(t, DrumInput::Press { shift: false, at: p }));
+        assert_eq!(a.studio.drums, t);
+        assert_eq!(a.view.drum_sel, vec![(1, step)], "the hit under the pointer, on the grid pressed");
+        assert!(matches!(a.drum_drag, Some(super::DrumDrag::Move { .. })), "a move, not a marquee");
+        let _ = a.update(on(t, DrumInput::Release));
+    }
+
+    #[test]
     fn several_drum_tracks_each_take_their_own_hits_mutes_and_rows_and_reopen() {
         use crate::app::mixer::MixMsg;
         use crate::model::mix::Channel;

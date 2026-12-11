@@ -10,6 +10,7 @@
 //! keyboard, `edit` holds the toolbar and pane actions, `audition` plays notes briefly,
 //! `projects` keeps the project on disk, `shots` runs the screenshot modes, `view` lays it out.
 
+pub mod agent;
 pub mod audio;
 mod audio_view;
 mod audition;
@@ -516,6 +517,9 @@ pub struct Tangents {
     pub(crate) last_tick: Option<Instant>,
     /// The last save before quitting failed: the next close quits anyway.
     pub(crate) quit_anyway: bool,
+    /// The windowed app locks the project it has open (see `lock`); the lock held now.
+    pub(crate) locking: bool,
+    pub(crate) lock: Option<crate::lock::Held>,
 }
 
 /// Gives the player the studio's session after an edit. While it loops, the loop follows the
@@ -571,6 +575,9 @@ pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
         let store = store.take().flatten();
         let welcome = shot.is_none() && store.is_some();
         let mut app = if welcome { Tangents::boot_welcome(store) } else { Tangents::boot(store) };
+        // The window locks the project it has open (the command line leaves it alone).
+        app.locking = shot.is_none() && !crate::isolation::offline();
+        app.keep_lock();
         app.shot = shot;
         let mut task = Task::none();
         if let Some(plan) = app.shot.as_ref().map(|s| s.plan.clone()) {
@@ -1157,6 +1164,8 @@ impl Tangents {
             rolls_ui: roll_tracks::RollsUi::default(),
             last_tick: None,
             quit_anyway: false,
+            locking: false,
+            lock: None,
         };
         app.canvas.rendered = app.studio.rendered();
         app.read_drum_tracks();
@@ -1173,6 +1182,8 @@ impl Tangents {
         app.apply_matrix();
         app.attach_history();
         app.sync_rolls();
+        // Its code patterns' notes to show, and their passes for the player and a bounce.
+        app.read_patterns();
         app.refresh_sessions();
         app
     }
@@ -1189,6 +1200,7 @@ impl Tangents {
         self.roll_live_tick();
         self.keys_follow();
         self.history_sync();
+        self.keep_lock();
         self.feed_variance();
         self.session_after(control.as_ref());
         self.carry_settle(false);
@@ -1430,6 +1442,9 @@ impl Tangents {
         self.midi.sender = None;
         self.ctl.controls.stop();
         self.phone_stop();
+        // The project is let go (a running app no longer holds it), for good.
+        self.locking = false;
+        self.lock = None;
         iced::exit()
     }
 
