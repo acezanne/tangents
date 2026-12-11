@@ -39,6 +39,7 @@ pub mod keys;
 pub mod kits;
 mod kits_view;
 mod lane;
+mod margin;
 pub mod matrix;
 mod matrix_view;
 pub mod matrix_window;
@@ -66,6 +67,7 @@ mod settings_view;
 mod shots;
 mod space;
 mod spectrum;
+mod tips;
 mod transpose;
 mod tune;
 pub mod variance;
@@ -275,6 +277,11 @@ pub enum Message {
     RollTake(roll_take::TakeMsg),
     /// The inspector's part editor (see `parts`).
     Part(parts::PartMsg),
+    /// A left press in the editors' margin that nothing took, and its release (see `margin`).
+    MarginPress,
+    MarginRelease,
+    /// The hover tooltip's and selection panel's controls (see `tips`).
+    Tip(tips::TipMsg),
     /// A track's MIDI out and own sound; the enabled output ports (see `midi`).
     Midi(midi::MidiMsg),
     /// A "midi out" track's device (see `device`).
@@ -408,6 +415,8 @@ pub struct Tangents {
     roll_rec: roll_record::RollRec,
     take_drag: roll_take::TakeDrag,
     part_drag: Option<parts::PartDrag>,
+    margin: margin::MarginState,
+    tips: tips::Tips,
     /// MIDI out: the shared table, the sender, the ports.
     midi: midi::MidiState,
     /// "midi out" devices: their files, the parameter sends (see `device`).
@@ -569,6 +578,16 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     use crate::state::Popup;
     if name.starts_with("part") {
         return app.look_part(name);
+    }
+    // The piano roll or the canvas above the drums.
+    if let Some(e) = name.strip_prefix("editor:") {
+        let e = match e {
+            "roll" => crate::state::Editor::Roll,
+            "canvas" => crate::state::Editor::Canvas,
+            _ => return false,
+        };
+        let _ = app.dispatch(Message::SetEditor(e));
+        return true;
     }
     let one = match name {
         "perf" => Message::Perf(perf::PerfMsg::Toggle),
@@ -937,6 +956,8 @@ impl Tangents {
             roll_rec: roll_record::RollRec::default(),
             take_drag: roll_take::TakeDrag::default(),
             part_drag: None,
+            margin: margin::MarginState::default(),
+            tips: tips::Tips::default(),
             parts_told: Vec::new(),
             midi,
             gear: device::DeviceUi::default(),
@@ -1030,6 +1051,17 @@ impl Tangents {
             Message::SynthPad(w, i) => self.synth_pad(w, i),
             Message::Mix(m) => self.mix(m),
             Message::OnDrums(t, m) => {
+                // A press the grid did not take is only a candidate (see `margin`): no focus.
+                if let Message::Drums(crate::ui::drums::DrumInput::Outside { at, dist, shift }) = *m {
+                    let start = Message::OnDrums(t, Box::new(Message::Drums(crate::ui::drums::DrumInput::Marquee { at, shift })));
+                    self.margin_candidate(margin::Owner::Drums(t), dist, start);
+                    return Task::none();
+                }
+                // Hovering is no edit either.
+                if let Message::Drums(crate::ui::drums::DrumInput::Hover(hit)) = *m {
+                    self.hover_item(margin::Owner::Drums(t), hit.map(|h| tips::Item::Hit(h.0, h.1)));
+                    return Task::none();
+                }
                 self.focus_drums(soundcraft_engine::model::TrackId(t));
                 return self.dispatch(*m);
             }
@@ -1099,6 +1131,9 @@ impl Tangents {
             Message::RollRec(m) => self.roll_record(m),
             Message::RollTake(m) => self.roll_take(m),
             Message::Part(m) => self.part(m),
+            Message::MarginPress => return self.margin_press(),
+            Message::MarginRelease => self.margin_release(),
+            Message::Tip(m) => self.tip_msg(m),
             Message::KeysRelease => self.release_computer_keys(),
             Message::MoveHandNotes(t) => self.move_hand_notes(soundcraft_engine::model::TrackId(t)),
             Message::OnRoll(t, m) => self.roll_msg(t, m),
@@ -1154,6 +1189,8 @@ impl Tangents {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Backstop)])
         } else if self.player.any_editor_open()
+            // A tooltip waiting for its delay.
+            || self.tip_pending()
             || self.color_panel.is_some()
             || !self.pending_states.is_empty()
             || self.audition.busy()

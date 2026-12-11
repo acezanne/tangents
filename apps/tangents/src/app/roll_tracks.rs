@@ -472,7 +472,11 @@ impl Tangents {
                 self.zoom_rows(t, v, v.1 * factor, at.y);
             }
             RollInput::Bars(_) => {}
-            RollInput::Press { .. } | RollInput::VelocityPress { .. } => {
+            RollInput::Hover(k) => self.hover_item(super::margin::Owner::Lane(t.0), k.map(super::tips::Item::Note)),
+            RollInput::Outside { at, dist, shift } => {
+                self.margin_candidate(super::margin::Owner::Lane(t.0), dist, Message::OnRoll(t.0, RollMsg::Lane(RollInput::Marquee { at, shift })));
+            }
+            RollInput::Press { .. } | RollInput::VelocityPress { .. } | RollInput::Marquee { .. } => {
                 self.edit_roll(t);
                 self.in_lane(t, |a| a.roll_input(input));
                 self.view.focus = Focus::Roll;
@@ -833,10 +837,11 @@ impl Tangents {
             muted: self.studio.muted(t),
             focused: editing && self.view.focus == Focus::Roll,
             caches: self.rolls_ui.caches(id),
+            margin: self.margin_of(super::margin::Owner::Lane(id)),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, RollInput> = canvas(program).width(w).height(LANE_H).into();
-        e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m)))
+        self.with_tips(super::margin::Owner::Lane(id), e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m))), w)
     }
 }
 
@@ -957,6 +962,7 @@ struct Lane<'a> {
     muted: bool,
     focused: bool,
     caches: Option<&'a Caches>,
+    margin: crate::ui::margin::Margin,
 }
 
 impl Lane<'_> {
@@ -982,6 +988,7 @@ impl Lane<'_> {
             lit: self.lit.clone(),
             lane: true,
             velocities: &self.velocities,
+            margin: self.margin,
         }
     }
 }

@@ -28,6 +28,7 @@ use crate::model::shapes::{self, Pt, Shape, Side};
 use crate::model::transform::{BOX_PAD, BoxHandle, Mods, Rect, box_handles, knob_y};
 use crate::model::viewport::GUTTER;
 use crate::state::CanvasTool;
+use crate::ui::margin;
 use crate::ui::piano_roll::{Layer, draw_tail_buttons, label, ruler, tail_button_at};
 use crate::ui::theme::{self, fade, white};
 use crate::ui::timeline::{self, Head, Time, hair_h, rounded, vline};
@@ -74,6 +75,20 @@ pub enum CanvasInput {
     /// One of the bar buttons right of the grid.
     Bars(BarStep),
     Resized(Size),
+    /// A left press it did not take, with the select tool on (see `ui::margin`): where, clamped
+    /// to the grid, and how far from it.
+    Outside {
+        at: Point,
+        dist: f32,
+        mods: Mods,
+    },
+    /// A marquee from `at` (a press in the margin it was nearest to).
+    Marquee {
+        at: Point,
+        mods: Mods,
+    },
+    /// The shape under the pointer changed (for its tooltip).
+    Hover(Option<usize>),
 }
 
 /// A note a code pattern made, in canvas terms (its degree in its instrument's scale, between
@@ -145,6 +160,7 @@ pub struct Canvas<'a> {
     /// A readout by the pointer (a wave's frequency while it is drawn or its handle dragged).
     pub label: Option<(Point, String)>,
     pub caches: &'a Caches,
+    pub margin: crate::ui::margin::Margin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -168,6 +184,8 @@ pub struct Pointer {
     grip: Pick,
     size: Size,
     last_press: Option<(Instant, Point)>,
+    /// The shape under the pointer, as last told (its tooltip).
+    tip: Option<usize>,
 }
 
 fn hash_of(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
@@ -273,6 +291,12 @@ impl Canvas<'_> {
             return Hover::Grid(pick(v, self.shapes, self.selected, self.anchor, (p.x, p.y)));
         }
         Hover::Grid(shapes::hit_test(self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q)).map_or(Pick::Empty, Pick::Shape))
+    }
+
+    /// A press it does not take: a margin marquee's candidate while the select tool is on.
+    fn outside(&self, local: Point, size: Size, mods: Mods) -> Option<Action<CanvasInput>> {
+        let grid = grid_rect(size);
+        self.margin.armed.then(|| Action::publish(CanvasInput::Outside { at: margin::clamp(local, grid), dist: margin::distance(local, grid), mods }))
     }
 
     /// The lone selected shape (its anchors are shown).
@@ -623,10 +647,13 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let at = at?;
+                let Some(at) = at else { return self.outside(local?, size, state.mods) };
                 match self.hover_at(at, size) {
                     Hover::Bar(s) => return Some(Action::publish(CanvasInput::Bars(s)).and_capture()),
-                    _ if at.x > timeline::right(size.width) => return None,
+                    // Right of the grid, and the pitch gutter left of it (only labels): margins.
+                    _ if at.x > timeline::right(size.width) || (at.x < GUTTER && at.y >= RULER_H) => {
+                        return self.outside(at, size, state.mods);
+                    }
                     _ => {}
                 }
                 let now = Instant::now();
@@ -646,6 +673,13 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 state.hover = at.map_or(Hover::None, |p| self.hover_at(p, size));
                 Some(Action::publish(CanvasInput::Release { at: local.unwrap_or(Point::ORIGIN) }).and_capture())
             }
+            // A marquee begun in the margin (see `ui::margin`): its moves and release.
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if self.margin.owner && !state.pressed => {
+                Some(Action::publish(CanvasInput::Drag { at: margin::clamp(local?, grid_rect(size)), mods: state.mods }))
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.margin.owner && !state.pressed => {
+                Some(Action::publish(CanvasInput::Release { at: margin::clamp(local?, grid_rect(size)) }))
+            }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
                 state.at = local;
                 Some(Action::publish(CanvasInput::Drag { at: local?, mods: state.mods }).and_capture())
@@ -653,6 +687,14 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
                 state.at = at;
                 state.hover = at.map_or(Hover::None, |p| self.hover_at(p, size));
+                let v = self.view;
+                let tip = at
+                    .filter(|p| p.y >= RULER_H && p.x >= GUTTER && p.x <= timeline::right(size.width))
+                    .and_then(|p| shapes::hit_test(self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q)));
+                if tip != state.tip {
+                    state.tip = tip;
+                    return Some(Action::publish(CanvasInput::Hover(tip)));
+                }
                 Some(Action::request_redraw())
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
@@ -709,6 +751,12 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         let shapes = self.caches.shapes.draw(renderer, size, shapes_key, |f| self.draw_shapes(f, size));
         let mut over = Frame::new(renderer, size);
         self.draw_over(&mut over, size, state);
+        if self.tool == CanvasTool::Brush
+            && matches!(state.hover, Hover::Grid(_))
+            && let Some(at) = state.at
+        {
+            draw_brush(&mut over, at);
+        }
         vec![paper, notes, under.into_geometry(), shapes, over.into_geometry()]
     }
 
@@ -726,12 +774,40 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         match state.hover {
             Hover::Bar(s) if s.refusal(self.bars).is_some() => mouse::Interaction::NotAllowed,
             Hover::Bar(_) | Hover::Ruler => mouse::Interaction::Pointer,
+            // The brush draws its own glyph at the pointer (see `draw_brush`).
+            Hover::Grid(_) if self.tool == CanvasTool::Brush => mouse::Interaction::Hidden,
             Hover::Grid(_) if self.tool != CanvasTool::Select => mouse::Interaction::Crosshair,
             Hover::Grid(_) => cursor_for(grip, state.pressed, state.mods),
             _ if state.pressed => cursor_for(grip, true, state.mods),
             _ => mouse::Interaction::default(),
         }
     }
+}
+
+/// The grid's rectangle in a canvas `size` big: under the ruler, from the gutter to the bar
+/// buttons.
+fn grid_rect(size: Size) -> Rectangle {
+    Rectangle::new(Point::new(GUTTER, RULER_H), Size::new((timeline::right(size.width) - GUTTER).max(0.0), (size.height - RULER_H).max(0.0)))
+}
+
+/// The brush cursor (iced 0.14 has no cursor images: the system cursor is hidden over the
+/// grid and this glyph follows the pointer): the brush icon with its bristle tip on `at`, on a
+/// dark halo so it reads on any shape.
+pub fn draw_brush(f: &mut Frame, at: Point) {
+    use crate::ui::icons::{Icon, draw};
+    let centre = brush_centre(at);
+    draw(f, Icon::Brush, centre + iced::Vector::new(0.6, 0.6), BRUSH_SIZE, fade(theme::BG_MID, 0.85));
+    draw(f, Icon::Brush, centre, BRUSH_SIZE, Color::WHITE);
+}
+
+/// The brush cursor's size.
+const BRUSH_SIZE: f32 = 20.0;
+
+/// Where the brush glyph's centre goes for its bristle tip (the hot spot) to be on `at`.
+fn brush_centre(at: Point) -> Point {
+    let k = BRUSH_SIZE / 24.0;
+    let tip = crate::ui::icons::BRUSH_TIP;
+    Point::new(at.x + (12.0 - tip.0) * k, at.y + (12.0 - tip.1) * k)
 }
 
 /// The cursor for what the select tool would hold: resizing arrows on the box (pointing the way
@@ -848,10 +924,23 @@ mod tests {
     use crate::model::shapes::{Anchor, Pt, Shape};
 
     #[test]
+    fn the_brush_cursor_paints_from_its_bristle_tip() {
+        let at = iced::Point::new(100.0, 50.0);
+        let c = super::brush_centre(at);
+        let k = super::BRUSH_SIZE / 24.0;
+        // The glyph is drawn centred on `c`: its tip, at (4, 20) of 24, lands on the pointer.
+        let tip = iced::Point::new(c.x + (crate::ui::icons::BRUSH_TIP.0 - 12.0) * k, c.y + (crate::ui::icons::BRUSH_TIP.1 - 12.0) * k);
+        assert!(tip.distance(at) < 1e-4);
+        assert!(c.x > at.x && c.y < at.y, "the brush up and to the right of what it paints");
+    }
+
+    #[test]
     fn the_glow_sits_where_the_renderer_reads_the_path() {
         let s = Shape {
             wave: None,
             env: None,
+            velocity: None,
+            tidy: None,
             inst: 0,
             anchors: [(0.0, 0.0), (2.0, 4.0), (2.0, 6.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
         };

@@ -16,7 +16,7 @@
 //! - `window=matrix` (opens the matrix window and looks at it) or `window=main`;
 //! - `msg=<name>`: a few app actions (`perf`, `perf-pad`, `perf-slider`, `phone`, `settings`,
 //!   `projects`, `history` (the trim popup; open `projects` first), `matrix`, `add`, `export`,
-//!   `add-roll`, `tab:drums`, `tab:main`, `rec` (an audio track with its recording helper), `space`, `brick`, `tune`, `space-pick`, `dub`,
+//!   `add-roll`, `editor:<roll|canvas>`, `tab:drums`, `tab:main`, `rec` (an audio track with its recording helper), `space`, `brick`, `tune`, `space-pick`, `dub`,
 //!   `dub-mode`, `duck`, `duck-pick` (tg-duck on the synth, its trace made up; its chooser), `duck-more`
 //!   (two more tg-ducks on the synth), `rig` ("connected devices" with named devices), `visual:<spectrum|waveform|drift|off>` (the picture behind the window in that style, on a test signal), `reopen` (the project opened again from the store, as from the welcome screen), `device`, `device-pick`, `device-drums` (the synth on a
 //!   midi out device with its parameters, its chooser; the drums on the TR-8S's notes),

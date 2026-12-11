@@ -838,8 +838,14 @@ mod tests {
         use crate::model::shapes::{Anchor, Pt, Shape};
         let (store, _dir) = temp_store();
         let mut a = ProjectFile::new("c3".into(), 100);
-        a.shapes =
-            vec![Shape { wave: None, env: None, inst: 1, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 2.5))] }];
+        a.shapes = vec![Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 1,
+            anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 2.5))],
+        }];
         a.editor = "canvas".into();
         a.active = 1;
         store.write(&a).unwrap();

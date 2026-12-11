@@ -321,8 +321,22 @@ mod tests {
 
     fn shapes() -> Vec<Shape> {
         vec![
-            Shape { wave: None, env: None, inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 2.0)]) },
-            Shape { wave: None, env: None, inst: 1, anchors: vec![Anchor::corner(Pt::new(1.0, 4.0)), Anchor::corner(Pt::new(2.0, 6.0))] },
+            Shape {
+                wave: None,
+                env: None,
+                velocity: None,
+                tidy: None,
+                inst: 0,
+                anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 2.0)]),
+            },
+            Shape {
+                wave: None,
+                env: None,
+                velocity: None,
+                tidy: None,
+                inst: 1,
+                anchors: vec![Anchor::corner(Pt::new(1.0, 4.0)), Anchor::corner(Pt::new(2.0, 6.0))],
+            },
         ]
     }
 
@@ -367,7 +381,14 @@ mod tests {
     fn a_screen_rotation_is_a_rotation_on_the_screen() {
         // Rotating a quarter turn on screen: a flat line of 96 points becomes an upright one of
         // 96 points, i.e. 96 / 14 degrees tall, whatever the units.
-        let line = Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 0.0))] };
+        let line = Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 0,
+            anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 0.0))],
+        };
         let (cx, cy) = VIEW.apply(0.5, 0.0);
         let m = Affine::rotate_about(-std::f64::consts::FRAC_PI_2, cx, cy).conjugate(&VIEW);
         let r = transformed(&line, &m);
@@ -392,6 +413,8 @@ mod tests {
         let step = Shape {
             wave: None,
             env: None,
+            velocity: None,
+            tidy: None,
             inst: 0,
             anchors: [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (2.0, 2.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
         };

@@ -1,25 +1,45 @@
 //! A right-click area: wraps content and, on a right press over it that nothing inside took
 //! (a drum hit's variation menu, the canvas' own), publishes a message with the pointer's place
-//! in the window. Everything else passes through untouched.
+//! in the window. With `on_left`, a left press over it that nothing inside took also publishes
+//! a message, and its release another (the margin marquee, see `ui::margin`). Everything else
+//! passes through untouched.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer;
-use iced::advanced::widget::{self, Tree, Widget};
+use iced::advanced::widget::{self, Tree, Widget, tree};
 use iced::advanced::{Clipboard, Shell};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector, mouse};
 
 pub struct ContextArea<'a, M> {
     content: Element<'a, M>,
     on_right: Box<dyn Fn(Point) -> M + 'a>,
+    on_left: Option<(M, M)>,
 }
 
 /// `content`, with `on_right(window point)` on a right press over it that nothing took.
 pub fn context_area<'a, M: 'a>(content: impl Into<Element<'a, M>>, on_right: impl Fn(Point) -> M + 'a) -> ContextArea<'a, M> {
-    ContextArea { content: content.into(), on_right: Box::new(on_right) }
+    ContextArea { content: content.into(), on_right: Box::new(on_right), on_left: None }
 }
 
-impl<M> Widget<M, Theme, Renderer> for ContextArea<'_, M> {
+impl<M> ContextArea<'_, M> {
+    /// `press` on a left press over it that nothing took, `release` when that button comes up.
+    pub fn on_left(mut self, press: M, release: M) -> Self {
+        self.on_left = Some((press, release));
+        self
+    }
+}
+
+impl<M: Clone> Widget<M, Theme, Renderer> for ContextArea<'_, M> {
+    /// Whether a left press it took is held.
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<bool>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(false)
+    }
+
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.content)]
     }
@@ -52,7 +72,21 @@ impl<M> Widget<M, Theme, Renderer> for ContextArea<'_, M> {
         viewport: &Rectangle,
     ) {
         self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
+        if let (Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), Some((_, release))) = (event, &self.on_left) {
+            let held = tree.state.downcast_mut::<bool>();
+            if std::mem::take(held) {
+                shell.publish(release.clone());
+            }
+        }
         if shell.is_event_captured() {
+            return;
+        }
+        if let (Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), Some((press, _))) = (event, &self.on_left)
+            && cursor.position_over(layout.bounds()).is_some()
+        {
+            *tree.state.downcast_mut::<bool>() = true;
+            shell.publish(press.clone());
+            shell.capture_event();
             return;
         }
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event
@@ -103,7 +137,7 @@ impl<M> Widget<M, Theme, Renderer> for ContextArea<'_, M> {
     }
 }
 
-impl<'a, M: 'a> From<ContextArea<'a, M>> for Element<'a, M> {
+impl<'a, M: Clone + 'a> From<ContextArea<'a, M>> for Element<'a, M> {
     fn from(a: ContextArea<'a, M>) -> Self {
         Element::new(a)
     }

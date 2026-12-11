@@ -62,6 +62,20 @@ pub enum DrumInput {
         zoom: bool,
     },
     Resized(Size),
+    /// A left press it did not take, with the select tool on (see `ui::margin`): where, clamped
+    /// to the grid, and how far from it.
+    Outside {
+        at: Point,
+        dist: f32,
+        shift: bool,
+    },
+    /// A marquee from `at` (a press in the margin it was nearest to).
+    Marquee {
+        at: Point,
+        shift: bool,
+    },
+    /// The hit under the pointer changed (for its tooltip): row, start.
+    Hover(Option<(usize, i64)>),
 }
 
 /// One layer of a grid: through its cache, or (no cache of its own) drawn afresh.
@@ -120,6 +134,12 @@ pub struct DrumGrid<'a> {
     pub variation: Option<&'a [(usize, i64, i64, bool)]>,
     /// On a custom kit: its names, variations and the hits' variations.
     pub custom: Option<Custom>,
+    pub margin: crate::ui::margin::Margin,
+}
+
+/// The hits' grid in a canvas `size` big: right of the row names, to the end of the arrangement.
+fn grid_rect(size: Size) -> Rectangle {
+    Rectangle::new(Point::new(GUTTER, 0.0), Size::new((timeline::right(size.width) - GUTTER).max(0.0), size.height))
 }
 
 /// A custom kit's side of the grid: each row's pattern name (none: the row's own), each row's
@@ -143,6 +163,8 @@ pub struct Pointer {
     zoom: bool,
     shift: bool,
     size: Size,
+    /// The hit under the pointer, as last told (its tooltip).
+    hit: Option<(usize, i64)>,
 }
 
 impl DrumGrid<'_> {
@@ -428,7 +450,12 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !self.collapsed => {
-                let at = at.filter(|p| p.x <= timeline::right(size.width))?;
+                let Some(at) = at.filter(|p| p.x <= timeline::right(size.width)) else {
+                    let grid = grid_rect(size);
+                    let local = crate::ui::margin::local(cursor, bounds)?;
+                    let (at, dist) = (crate::ui::margin::clamp(local, grid), crate::ui::margin::distance(local, grid));
+                    return self.margin.armed.then(|| Action::publish(DrumInput::Outside { at, dist, shift: state.shift }));
+                };
                 state.pressed = true;
                 Some(Action::publish(DrumInput::Press { at, shift: state.shift }).and_capture())
             }
@@ -436,6 +463,14 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 let at = at.filter(|p| p.x > GUTTER && p.x <= timeline::right(size.width))?;
                 let window = cursor.position()?;
                 Some(Action::publish(DrumInput::Context { at, window }).and_capture())
+            }
+            // A marquee begun in the margin (see `ui::margin`): its moves and release.
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if self.margin.owner && !state.pressed => {
+                let at = crate::ui::margin::clamp(crate::ui::margin::local(cursor, bounds)?, grid_rect(size));
+                Some(Action::publish(DrumInput::Drag { at }))
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.margin.owner && !state.pressed => {
+                Some(Action::publish(DrumInput::Release))
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
@@ -453,6 +488,13 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                         .and_then(|p| row_at_in(&self.rows, p.y, self.row_h).map(|r| (r, gutter_zone(p.x))))
                 };
                 let on_grid = at.filter(|_| matches!(hover, Some((_, None))));
+                let hit = on_grid.and_then(|p| self.layout().hit_at(self.hits, p.x, p.y));
+                if hit != state.hit {
+                    state.hit = hit;
+                    state.hover = hover;
+                    state.at = on_grid;
+                    return Some(Action::publish(DrumInput::Hover(hit)));
+                }
                 // The ghost follows the pointer cell by cell: redraw when the cell changes.
                 let cell = |p: Option<Point>| p.map(|p| self.time.steps.index(self.time.vp.ticks_at(p.x) as i64));
                 let moved = cell(on_grid) != cell(state.at);

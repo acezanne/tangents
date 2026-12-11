@@ -1172,7 +1172,14 @@ fn smoke_matrix() -> Res<String> {
     fixtures::write_wav(&path, &tone, rate)?;
     let t = s.action("audio", |s, k| s.import_audio(k, path.to_str().unwrap_or_default()))?;
     let beats = s.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
-    let rise = Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 1.0))] };
+    let rise = Shape {
+        wave: None,
+        env: None,
+        velocity: None,
+        tidy: None,
+        inst: 0,
+        anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 1.0))],
+    };
     let signal = matrix::curve_signal(&[rise], matrix::points_for(beats));
     let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
     let conn = ModConnection {

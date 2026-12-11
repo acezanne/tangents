@@ -911,6 +911,12 @@ impl Studio {
 
     /// Clip `clip`'s hand-layer notes with their velocities (an instrument's piano-roll notes, a
     /// drum track's hits as notes).
+    /// The rendered notes' velocities in `clip`.
+    #[cfg(test)]
+    pub fn raw_velocities(&self, clip: ClipId) -> Vec<u8> {
+        self.raw(clip).into_iter().filter(|r| r.layer == Layer::Rendered).map(|r| r.velocity).collect()
+    }
+
     pub fn hand_notes_of(&self, clip: ClipId) -> Vec<(NoteKey, u8)> {
         self.raw(clip).into_iter().filter(|r| r.layer == Layer::Hand).map(|r| (r.key, r.velocity)).collect()
     }
@@ -1051,7 +1057,7 @@ impl Studio {
     }
 
     /// Drum track `t`'s clip.
-    fn drum_clip_of(&self, t: TrackId) -> Res<ClipId> {
+    pub(crate) fn drum_clip_of(&self, t: TrackId) -> Res<ClipId> {
         Ok(self.drum_tracks().into_iter().find(|d| d.track == t).ok_or("no such drum track")?.clip)
     }
 

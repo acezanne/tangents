@@ -45,7 +45,14 @@ fn pick(a: &mut App, names: &[(&str, bool)]) {
 }
 
 fn shape(inst: usize, t0: f64, t1: f64, d: f64) -> Shape {
-    Shape { inst, wave: None, env: None, anchors: vec![Anchor::corner(Pt::new(t0, d)), Anchor::corner(Pt::new(t1, d + 2.0))] }
+    Shape {
+        inst,
+        wave: None,
+        env: None,
+        velocity: None,
+        tidy: None,
+        anchors: vec![Anchor::corner(Pt::new(t0, d)), Anchor::corner(Pt::new(t1, d + 2.0))],
+    }
 }
 
 fn track_named(a: &App, name: &str) -> TrackId {
@@ -289,7 +296,14 @@ fn audio_comes_once_and_a_missing_file_is_tolerated() {
 #[test]
 fn a_curve_fills_by_beats() {
     // Two bars there, four here: the stroke over the first half of theirs, twice.
-    let s = Shape { inst: 0, wave: None, env: None, anchors: vec![Anchor::corner(Pt::new(0.0, 0.2)), Anchor::corner(Pt::new(0.5, 0.8))] };
+    let s = Shape {
+        inst: 0,
+        wave: None,
+        env: None,
+        velocity: None,
+        tidy: None,
+        anchors: vec![Anchor::corner(Pt::new(0.0, 0.2)), Anchor::corner(Pt::new(0.5, 0.8))],
+    };
     let out = filled_strokes(&[s], 8.0, 16.0);
     let spans: Vec<(f64, f64)> = out.iter().map(|s| (s.anchors[0].at.t, s.anchors[1].at.t)).collect();
     assert_eq!(spans, [(0.0, 0.25), (0.5, 0.75)]);

@@ -19,7 +19,14 @@ fn flat(a: &mut App, v: f64) -> u64 {
 }
 
 fn line(p: (f64, f64), q: (f64, f64)) -> Shape {
-    Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(p.0, p.1)), Anchor::corner(Pt::new(q.0, q.1))] }
+    Shape {
+        wave: None,
+        env: None,
+        velocity: None,
+        tidy: None,
+        inst: 0,
+        anchors: vec![Anchor::corner(Pt::new(p.0, p.1)), Anchor::corner(Pt::new(q.0, q.1))],
+    }
 }
 
 fn connect(a: &mut App, source: Source, targets: Vec<Target>) -> u64 {

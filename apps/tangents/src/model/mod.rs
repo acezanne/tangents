@@ -25,6 +25,7 @@ pub mod rig;
 pub mod scales;
 pub mod settings;
 pub mod shapes;
+pub mod tidy;
 pub mod transform;
 pub mod viewport;
 pub mod wave;

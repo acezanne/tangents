@@ -12,6 +12,7 @@ use crate::model::bars::BarStep;
 use crate::model::notes::{self, NoteKey, PITCH_MAX, PITCH_MIN, RULER_H, RollView, Zone};
 use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::Tool;
+use crate::ui::margin;
 use crate::ui::theme::{self, fade, white};
 use crate::ui::timeline::{self, Head, Time, hair_h, hline, rounded, vline};
 use iced::alignment::Vertical;
@@ -60,6 +61,20 @@ pub enum RollInput {
     VelocityPress {
         at: Point,
     },
+    /// A left press it did not take, with the select tool on (see `ui::margin`): where, clamped
+    /// to the grid, and how far from it.
+    Outside {
+        at: Point,
+        dist: f32,
+        shift: bool,
+    },
+    /// A marquee from `at` (a press in the margin it was nearest to).
+    Marquee {
+        at: Point,
+        shift: bool,
+    },
+    /// The note under the pointer changed (for its tooltip).
+    Hover(Option<NoteKey>),
     /// A lane: the wheel with alt held, rows taller or shorter.
     RowsWheel {
         at: Point,
@@ -170,6 +185,7 @@ pub struct PianoRoll<'a> {
     pub lane: bool,
     /// The notes' velocities, where they are not the default (a lane).
     pub velocities: &'a [(NoteKey, u8)],
+    pub margin: crate::ui::margin::Margin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -255,6 +271,19 @@ fn bar_button(f: &mut Frame, c: Point, glyph: &str, on: bool, hot: bool) {
 }
 
 impl PianoRoll<'_> {
+    /// The note grid's rectangle in a canvas `size` big: under the ruler, from the keys to the
+    /// end of the arrangement.
+    fn grid_rect(&self, size: Size) -> Rectangle {
+        let top = if self.lane { 0.0 } else { self.view.top };
+        Rectangle::new(Point::new(GUTTER, top), Size::new((timeline::right(size.width) - GUTTER).max(0.0), (size.height - top).max(0.0)))
+    }
+
+    /// A press it does not take: a margin marquee's candidate while the select tool is on.
+    fn outside(&self, local: Point, size: Size, shift: bool) -> Option<Action<RollInput>> {
+        let grid = self.grid_rect(size);
+        self.margin.armed.then(|| Action::publish(RollInput::Outside { at: margin::clamp(local, grid), dist: margin::distance(local, grid), shift }))
+    }
+
     fn hover_at(&self, p: Point, size: Size) -> Hover {
         if self.lane {
             if p.x > timeline::right(size.width) {
@@ -584,13 +613,13 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let at = at?;
+                let Some(at) = at else { return self.outside(margin::local(cursor, bounds)?, size, state.shift) };
                 match self.hover_at(at, size) {
                     Hover::Control(c) => return Some(Action::publish(RollInput::Control(c)).and_capture()),
-                    _ if self.lane && at.x < STRIP_W => return None,
+                    _ if self.lane && at.x < STRIP_W => return self.outside(at, size, state.shift),
                     Hover::Bar(s) => return Some(Action::publish(RollInput::Bars(s)).and_capture()),
                     // The tail is outside the arrangement: nothing to press there.
-                    _ if at.x > timeline::right(size.width) => return None,
+                    _ if at.x > timeline::right(size.width) => return self.outside(at, size, state.shift),
                     _ => {}
                 }
                 state.pressed = true;
@@ -598,6 +627,13 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                     return Some(Action::publish(RollInput::VelocityPress { at }).and_capture());
                 }
                 Some(Action::publish(RollInput::Press { at, shift: state.shift }).and_capture())
+            }
+            // A marquee begun in the margin (see `ui::margin`): its moves and release.
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if self.margin.owner && !state.pressed => {
+                Some(Action::publish(RollInput::Drag { at: margin::clamp(margin::local(cursor, bounds)?, self.grid_rect(size)), shift: state.shift }))
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.margin.owner && !state.pressed => {
+                Some(Action::publish(RollInput::Release { at: margin::clamp(margin::local(cursor, bounds)?, self.grid_rect(size)) }))
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
@@ -611,10 +647,12 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
                 let hover = at.map_or(Hover::None, |p| self.hover_at(p, size));
-                (hover != state.hover).then(|| {
-                    state.hover = hover;
-                    Action::request_redraw()
-                })
+                let note = |h: Hover| if let Hover::Note(k, _) = h { Some(k) } else { None };
+                let was = std::mem::replace(&mut state.hover, hover);
+                if note(hover) != note(was) {
+                    return Some(Action::publish(RollInput::Hover(note(hover))));
+                }
+                (hover != was).then(Action::request_redraw)
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let at = at?;

@@ -196,7 +196,14 @@ mod tests {
     use soundcraft_engine::model::TrackId;
 
     fn shape(inst: usize, d: f64) -> Shape {
-        Shape { wave: None, env: None, inst, anchors: vec![Anchor::corner(Pt { t: 0.0, d }), Anchor::corner(Pt { t: 1.0, d })] }
+        Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst,
+            anchors: vec![Anchor::corner(Pt { t: 0.0, d }), Anchor::corner(Pt { t: 1.0, d })],
+        }
     }
 
     #[test]

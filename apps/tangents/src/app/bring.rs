@@ -125,7 +125,8 @@ pub fn retimed(s: &Shape, a: f64, e: f64) -> Shape {
     let anchors = s.anchors.iter().map(|x| Anchor { at: Pt::new(a * x.at.t + e, x.at.d), h_in: handle(x.h_in), h_out: handle(x.h_out) }).collect();
     let env = s.env.as_ref().map(|en| en.moved(|p| Pt::new(a * p.t + e, p.d)));
     let wave = if env.is_some() { s.wave } else { s.wave.and_then(|w| w.mapped(a, e, 1.0, 0.0)) };
-    Shape { inst: s.inst, anchors, wave, env }
+    let tidy = s.tidy.as_ref().map(|t| Box::new(t.moved(|p| Pt::new(a * p.t + e, p.d))));
+    Shape { inst: s.inst, anchors, wave, env, velocity: s.velocity, tidy }
 }
 
 /// A curve's strokes (0…1 of an arrangement of `file` beats) laid into one of `arr` beats by

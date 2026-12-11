@@ -490,7 +490,14 @@ mod tests {
     }
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
-        Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] }
+        Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 0,
+            anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
+        }
     }
 
     fn shift() -> Mods {
@@ -577,7 +584,14 @@ mod tests {
 
     #[test]
     fn anchors_move_bend_split_toggle_and_go() {
-        let curve = Shape { wave: None, env: None, inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]) };
+        let curve = Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 0,
+            anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]),
+        };
         let mut a = canvas_app(vec![curve.clone()]);
         let p = at(&a, 0.0, 0.0);
         click(&mut a, p, Mods::default());

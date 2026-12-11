@@ -110,6 +110,7 @@ impl Projects {
             studio.action("repair", |s, k| {
                 s.replace_rendered(k, &want)?;
                 super::canvas::set_detail_velocities(s, &meta.tracks)?;
+                super::canvas::set_shape_velocities(s, &meta.shapes, meta.grid(), &meta.tracks)?;
                 for (_, clip, gens, _) in &generated {
                     s.replace_generated(k, *clip, gens)?;
                 }

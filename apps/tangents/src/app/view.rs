@@ -68,7 +68,9 @@ impl Tangents {
         let placed = container(editors).padding(Padding { left, ..Padding::ZERO }).width(Length::Fill).height(Length::Fill);
         let editors = column![placed, self.scrollbar(), space().height(theme::BOTTOM_SPACE - theme::OUTER - theme::SCROLLBAR_H)];
         // A right click on the arrangement (that nothing in it took): the context menu.
-        let editors = crate::ui::context_area::context_area(editors, |p| Message::Ctx(super::context::CtxMsg::Open(p)));
+        // A left press there that nothing took: a marquee on the nearest editor (see `margin`).
+        let editors = crate::ui::context_area::context_area(editors, |p| Message::Ctx(super::context::CtxMsg::Open(p)))
+            .on_left(Message::MarginPress, Message::MarginRelease);
         // The rail and pane float over space: an outer margin, even gaps between them.
         let main = row![self.rail(), editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
         let main = container(main).padding(Padding { top: 0.0, ..Padding::new(theme::OUTER) });
@@ -368,10 +370,11 @@ impl Tangents {
             lit: self.lit_notes(),
             lane: false,
             velocities: &[],
+            margin: self.margin_of(super::margin::Owner::Roll),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(roll).width(w).height(Length::Fill).into();
-        e.map(Message::Roll)
+        self.with_tips(super::margin::Owner::Roll, e.map(Message::Roll), w)
     }
 
     fn canvas_editor(&self) -> Element<'_, Message> {
@@ -405,10 +408,11 @@ impl Tangents {
             snap: self.view.snap.then(|| self.steps().beats()),
             label: self.canvas_label(),
             caches: &self.canvas.caches,
+            margin: self.margin_of(super::margin::Owner::Canvas),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(c).width(w).height(Length::Fill).into();
-        e.map(Message::Canvas)
+        self.with_tips(super::margin::Owner::Canvas, e.map(Message::Canvas), w)
     }
 
     /// The lane parameter's label: the synth pane's short name with its group, else the
@@ -652,11 +656,12 @@ impl Tangents {
                 variations: std::array::from_fn(|r| k.variation_names(r)),
                 hits: self.studio.drum_hits_full(t).into_iter().map(|h| (h.0, h.1, h.4)).collect(),
             }),
+            margin: self.margin_of(super::margin::Owner::Drums(t.0)),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let h = drum_ui::height(folded, n, self.drum_row_h());
         let e: Element<'_, _> = canvas(grid).width(w).height(h).into();
-        let e = e.map(Message::Drums);
+        let e = self.with_tips(super::margin::Owner::Drums(t.0), e.map(Message::Drums), w);
         // A hit's variation menu, where it was opened.
         match self.kits.menu.as_ref().filter(|m| m.track == t) {
             Some(m) => {

@@ -246,7 +246,14 @@ mod tests {
     const BAR: i64 = 4 * Q;
 
     fn poly(pts: &[(f64, f64)]) -> Shape {
-        Shape { wave: None, env: None, inst: 0, anchors: pts.iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect() }
+        Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 0,
+            anchors: pts.iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
+        }
     }
 
     fn c_major() -> ScaleMap {
@@ -328,6 +335,8 @@ mod tests {
         let lp = Shape {
             wave: None,
             env: None,
+            velocity: None,
+            tidy: None,
             inst: 0,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(2.0, 2.0), Pt::new(1.0, 5.0), Pt::new(0.5, 2.0), Pt::new(3.0, 1.0)]),
         };

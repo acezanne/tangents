@@ -105,6 +105,12 @@ pub struct Shape {
     /// A distortion (see `model::envelope`): `anchors` are the drawing mapped through it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<Envelope>,
+    /// How loud its notes are (none: the default velocity; see `app::canvas::set_shape_velocities`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub velocity: Option<u8>,
+    /// Smoothed or simplified, and the drawing that was (see `model::tidy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tidy: Option<Box<crate::model::tidy::Tidy>>,
 }
 
 /// The shapes after "+" on the bars, which copies the last bar (`from` to `from + bar`, in
@@ -138,18 +144,18 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 impl Shape {
     /// A plain shape through `anchors`.
     pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
-        Shape { inst, anchors, wave: None, env: None }
+        Shape { inst, anchors, wave: None, env: None, velocity: None, tidy: None }
     }
 
     /// A wave shape: its points made by `w`.
     pub fn of_wave(inst: usize, w: Wave) -> Shape {
-        Shape { inst, anchors: w.anchors(), wave: Some(w), env: None }
+        Shape { inst, anchors: w.anchors(), wave: Some(w), env: None, velocity: None, tidy: None }
     }
 
     /// The same shape as a plain one: its points as they are, the generator and the envelope
     /// gone (what editing its points by hand makes of a wave or a distorted shape).
     pub fn plain(&self) -> Shape {
-        Shape::new(self.inst, self.anchors.clone())
+        Shape { velocity: self.velocity, ..Shape::new(self.inst, self.anchors.clone()) }
     }
 
     /// Whether its points are made (by a wave's generator or an envelope), so they are not
@@ -340,8 +346,13 @@ impl Shape {
         let anchors = self.anchors.iter().map(|a| Anchor { at: Pt::new(a.at.t + dt, a.at.d + dd), ..*a }).collect();
         match &self.env {
             // A distorted shape: its envelope moves, the drawing in it stays.
-            Some(e) => Shape { inst: self.inst, anchors, wave: self.wave, env: Some(e.moved(|p| Pt::new(p.t + dt, p.d + dd))) },
-            None => Shape { inst: self.inst, anchors, wave: self.wave.map(|w| w.shifted(dt, dd)), env: None },
+            Some(e) => Shape { anchors, env: Some(e.moved(|p| Pt::new(p.t + dt, p.d + dd))), ..self.clone() },
+            None => Shape {
+                anchors,
+                wave: self.wave.map(|w| w.shifted(dt, dd)),
+                tidy: self.tidy.as_ref().map(|t| Box::new(t.moved(|p| Pt::new(p.t + dt, p.d + dd)))),
+                ..self.clone()
+            },
         }
     }
 
@@ -488,6 +499,8 @@ mod tests {
         let line = |t0: f64, t1: f64| Shape {
             wave: None,
             env: None,
+            velocity: None,
+            tidy: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(t0, 1.0)), Anchor::corner(Pt::new(t1, 2.0))],
         };
@@ -502,7 +515,14 @@ mod tests {
     use super::{Anchor, Pt, Shape, Side, hit_anchor, hit_handle, hit_test, meets_rect, nearest, simplify, smooth};
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
-        Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))] }
+        Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 0,
+            anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
+        }
     }
 
     /// 100 px a beat, 10 px a degree (up is down on screen).
@@ -514,7 +534,7 @@ mod tests {
     fn straight_segments_flatten_to_their_ends_and_curves_pass_through_anchors() {
         assert_eq!(line((0.0, 0.0), (1.0, 2.0)).flatten(), vec![Pt::new(0.0, 0.0), Pt::new(1.0, 2.0)]);
         let pts = [Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)];
-        let s = Shape { wave: None, env: None, inst: 1, anchors: smooth(&pts) };
+        let s = Shape { wave: None, env: None, velocity: None, tidy: None, inst: 1, anchors: smooth(&pts) };
         let flat = s.flatten();
         assert!(flat.len() > 10);
         assert!(flat.contains(&pts[1]) && flat.last() == Some(&pts[2]));
@@ -540,7 +560,14 @@ mod tests {
 
     #[test]
     fn shifting_moves_anchors_and_keeps_handles() {
-        let s = Shape { wave: None, env: None, inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.0), Pt::new(2.0, 0.0)]) };
+        let s = Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 0,
+            anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.0), Pt::new(2.0, 0.0)]),
+        };
         let m = s.shifted(0.5, -2.0);
         assert_eq!(m.anchors[1].at, Pt::new(1.5, -1.0));
         assert_eq!(m.anchors[1].h_out, s.anchors[1].h_out);
@@ -552,7 +579,14 @@ mod tests {
     }
 
     fn curve() -> Shape {
-        Shape { wave: None, env: None, inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 0.0)]) }
+        Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 0,
+            anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 0.0)]),
+        }
     }
 
     #[test]
@@ -594,6 +628,8 @@ mod tests {
         let l = Shape {
             wave: None,
             env: None,
+            velocity: None,
+            tidy: None,
             inst: 0,
             anchors: [(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
         };
@@ -627,7 +663,14 @@ mod tests {
 
     #[test]
     fn shapes_round_trip_through_json() {
-        let s = Shape { wave: None, env: None, inst: 2, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.5), Pt::new(2.0, 0.0)]) };
+        let s = Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 2,
+            anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.5), Pt::new(2.0, 0.0)]),
+        };
         let text = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Shape>(&text).unwrap(), s);
         assert!(!serde_json::to_string(&line((0.0, 0.0), (1.0, 1.0))).unwrap().contains("h_in"), "corners stay small");

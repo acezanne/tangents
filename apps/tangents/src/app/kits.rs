@@ -903,6 +903,26 @@ pub(super) mod tests {
         assert!(a.studio.audio_tracks().is_empty(), "not audio tracks while the editor is open");
     }
 
+    /// The selection panel on hits of one sound: its variations to pick, and the velocity.
+    #[test]
+    fn the_panel_picks_the_selected_hits_variation_and_velocity() {
+        let (mut a, _dir, kit) = app_with_kit();
+        let t = a.studio.drums;
+        let _ = a.update(Message::Kits(KitMsg::Use(kit.id.clone())));
+        let old: Vec<(usize, i64)> = a.studio.drum_hits_full(t).iter().map(|h| (h.0, h.1)).collect();
+        a.studio.action("clear", |s, k| s.delete_drum_hits(k, t, &old)).unwrap();
+        a.studio.action("h", |s, k| s.add_drum_hits(k, t, &[(0, 0, 240, 100, 0), (0, 960, 240, 80, 0)])).unwrap();
+        a.read_drum_tracks();
+        a.view.drum_sel = vec![(0, 0), (0, 960)];
+        a.view.focus = crate::state::Focus::Drums;
+        let _ = a.update(Message::Tip(crate::app::tips::TipMsg::Variation(2)));
+        assert!(a.studio.drum_hits_full(t).iter().all(|h| h.4 == 2));
+        let _ = a.update(Message::Tip(crate::app::tips::TipMsg::Velocity(80.0)));
+        let _ = a.update(Message::Tip(crate::app::tips::TipMsg::Done));
+        let v: Vec<u8> = a.studio.drum_hits_full(t).iter().map(|h| h.3).collect();
+        assert_eq!(v, [90, 70], "from their mean, 10 down each");
+    }
+
     #[test]
     fn the_grid_menu_and_a_pattern_pick_the_same_variation() {
         let (mut a, _dir, kit) = app_with_kit();

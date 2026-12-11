@@ -76,6 +76,17 @@ impl Tangents {
     pub(super) fn roll_input(&mut self, input: RollInput) {
         match input {
             RollInput::Press { at, shift } => self.press(at, shift),
+            RollInput::Outside { at, dist, shift } => {
+                self.margin_candidate(super::margin::Owner::Roll, dist, super::Message::Roll(RollInput::Marquee { at, shift }));
+            }
+            RollInput::Hover(k) => self.hover_item(super::margin::Owner::Roll, k.map(super::tips::Item::Note)),
+            RollInput::Marquee { at, shift } => {
+                // Begun in the margin (see `margin`): on empty space, whatever is at `at`.
+                self.view.popup = None;
+                self.view.focus = crate::state::Focus::Notes;
+                let base = if shift { self.view.selection.clone() } else { Vec::new() };
+                self.drag = Some(Drag::Marquee { from: at, to: at, base, shift });
+            }
             RollInput::Drag { at, shift } => self.drag_to(at, shift),
             RollInput::Release { at } => self.release(at),
             RollInput::Wheel { at, dx, dy, zoom } => self.wheel(at, dx, dy, zoom),

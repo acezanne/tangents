@@ -315,9 +315,17 @@ fn shape(icon: Icon) -> (Path, bool) {
             b.bezier_curve_to(p(9.5, 7.0), p(13.0, 16.0), p(17.0, 8.5));
         }
         Icon::Brush => {
-            b.move_to(p(4.0, 15.0));
-            b.bezier_curve_to(p(6.5, 7.0), p(9.5, 7.5), p(11.5, 12.5));
-            b.bezier_curve_to(p(13.5, 17.5), p(17.5, 16.5), p(20.0, 8.0));
+            // A paintbrush leaning right: the handle up to its rounded end, the ferrule, and the
+            // bristles swelling then drawn to a point at the bottom left (the cursor's hot spot,
+            // see `BRUSH_TIP`).
+            poly(b, &[(13.4, 9.0), (18.9, 3.5)]);
+            b.bezier_curve_to(p(19.9, 2.5), p(21.5, 4.1), p(20.5, 5.1));
+            poly(b, &[(20.5, 5.1), (15.0, 10.6)]);
+            poly(b, &[(12.4, 8.8), (15.2, 11.6), (13.0, 13.8), (10.2, 11.0)]);
+            b.close();
+            b.move_to(p(10.2, 11.0));
+            b.bezier_curve_to(p(7.0, 11.5), p(6.6, 15.5), p(4.0, 20.0));
+            b.bezier_curve_to(p(8.5, 17.4), p(12.5, 17.0), p(13.0, 13.8));
         }
         Icon::Line => {
             poly(b, &[(6.5, 17.5), (17.5, 6.5)]);
@@ -417,6 +425,9 @@ fn shape(icon: Icon) -> (Path, bool) {
     });
     (path, fill)
 }
+
+/// The brush icon's bristle tip on the 24-unit grid: the brush cursor's hot spot.
+pub const BRUSH_TIP: (f32, f32) = (4.0, 20.0);
 
 /// Draws `which` `size` pixels square into a canvas frame, centred on `at` (for canvases that
 /// show icons themselves, such as the drum gutter).

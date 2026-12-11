@@ -202,6 +202,19 @@ pub fn set_detail_velocities(studio: &mut crate::studio::Studio, tracks: &Tracks
     Ok(())
 }
 
+/// Each shape's velocity on the notes it renders (those its own velocity has not been set on
+/// note by note, see [`set_detail_velocities`], which comes first). Without one: the default.
+pub fn set_shape_velocities(studio: &mut crate::studio::Studio, shapes: &[Shape], g: Grid, tracks: &Tracks) -> Res<()> {
+    let insts = studio.instruments();
+    for s in shapes.iter().filter(|s| s.velocity.is_some_and(|v| v != VELOCITY)) {
+        let (Some(v), Some(inst)) = (s.velocity, insts.get(s.inst)) else { continue };
+        let notes: Vec<(NoteKey, u8)> =
+            render_for(studio, std::slice::from_ref(s), g, tracks).into_iter().map(|r| (r.key, v.clamp(1, 127))).collect();
+        studio.set_rendered_velocities(inst.clip, &notes)?;
+    }
+    Ok(())
+}
+
 impl Tangents {
     /// The active instrument's scale (the canvas' pitch lines follow it).
     pub(super) fn scale_map(&self) -> ScaleMap {
@@ -225,6 +238,20 @@ impl Tangents {
     pub(super) fn canvas_input(&mut self, input: CanvasInput) {
         match input {
             CanvasInput::Press { at, mods, double } => self.canvas_press(at, mods, double),
+            CanvasInput::Outside { at, dist, mods } => {
+                self.margin_candidate(super::margin::Owner::Canvas, dist, super::Message::Canvas(CanvasInput::Marquee { at, mods }))
+            }
+            CanvasInput::Hover(i) => self.hover_item(super::margin::Owner::Canvas, i.map(super::tips::Item::Shape)),
+            CanvasInput::Marquee { at, mods } => {
+                // Begun in the margin (see `margin`): on empty space, whatever is at `at`.
+                self.view.popup = None;
+                let base = if mods.shift { self.view.shape_sel.clone() } else { Vec::new() };
+                if !mods.shift {
+                    self.view.shape_sel.clear();
+                }
+                self.view.anchor_sel = None;
+                self.canvas.drag = Some(CanvasDrag::Marquee { from: at, to: at, base });
+            }
             CanvasInput::Drag { at, mods } => self.canvas_drag(at, mods),
             CanvasInput::Release { at } => self.canvas_release(at),
             CanvasInput::Context { at, window } => {
@@ -606,6 +633,7 @@ impl Tangents {
         let notes = render_for(&self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks);
         self.studio.replace_rendered(key, &notes)?;
         set_detail_velocities(&mut self.studio, &self.projects.meta.tracks)?;
+        set_shape_velocities(&mut self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks)?;
         // Code patterns follow the shapes (`x`), the scale and the bars too.
         self.regenerate(key)
     }
@@ -672,7 +700,7 @@ impl Tangents {
             (_, Some(c)) => c.clone(),
             _ => return None,
         };
-        Some(Shape { wave: None, env: None, inst, anchors })
+        Some(Shape { wave: None, env: None, velocity: None, tidy: None, inst, anchors })
     }
 
     /// Briefly plays the first note a shape renders to.

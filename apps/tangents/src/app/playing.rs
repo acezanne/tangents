@@ -245,8 +245,14 @@ mod tests {
         use crate::model::shapes::{Anchor, Pt, Shape};
         let mut a = app();
         let _ = a.update(Message::SetEditor(crate::state::Editor::Canvas));
-        let line =
-            Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt { t: 0.0, d: 3.0 }), Anchor::corner(Pt { t: 2.0, d: 3.0 })] };
+        let line = Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 0,
+            anchors: vec![Anchor::corner(Pt { t: 0.0, d: 3.0 }), Anchor::corner(Pt { t: 2.0, d: 3.0 })],
+        };
         a.edit_shapes("draw", vec![line]);
         let _ = a.update(Message::Dismiss);
         let rendered = a.studio.rendered();

@@ -239,8 +239,22 @@ mod tests {
     #[test]
     fn picking_prefers_handles_then_anchors_then_the_box_then_shapes() {
         let v = view();
-        let curve = Shape { wave: None, env: None, inst: 0, anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]) };
-        let line = Shape { wave: None, env: None, inst: 0, anchors: vec![Anchor::corner(Pt::new(0.0, 6.0)), Anchor::corner(Pt::new(2.0, 6.0))] };
+        let curve = Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 0,
+            anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]),
+        };
+        let line = Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            inst: 0,
+            anchors: vec![Anchor::corner(Pt::new(0.0, 6.0)), Anchor::corner(Pt::new(2.0, 6.0))],
+        };
         let shapes = [curve.clone(), line];
         let s = |p: Pt| v.to_screen(p);
         assert_eq!(pick(v, &shapes, &[], None, s(Pt::new(1.0, 6.0))), Pick::Shape(1));

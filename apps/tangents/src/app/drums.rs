@@ -46,6 +46,17 @@ impl Tangents {
                 self.kits.menu = None;
                 self.drum_press(at, shift);
             }
+            // Only through `Message::OnDrums`, which takes them (see `margin`, `tips`).
+            DrumInput::Outside { .. } | DrumInput::Hover(_) => {}
+            DrumInput::Marquee { at, shift } => {
+                // Begun in the margin (see `margin`): on empty space, whatever is at `at`.
+                self.kits.menu = None;
+                // The grid has the keyboard now, as for a press on it.
+                self.view.focus = Focus::Drums;
+                let base = if shift { self.view.drum_sel.clone() } else { Vec::new() };
+                self.view.drum_sel = base.clone();
+                self.drum_drag = Some(DrumDrag::Marquee { from: at, to: at, base });
+            }
             DrumInput::Context { at, window } => {
                 // In pick mode a right click cancels; a hit with variations has its own menu;
                 // anywhere else the arrangement's.

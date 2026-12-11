@@ -22,6 +22,7 @@ pub mod icons;
 pub mod knob;
 pub mod lane;
 pub mod lane_header;
+pub mod margin;
 pub mod matrix;
 pub mod menu;
 pub mod midi_overview;

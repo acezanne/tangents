@@ -144,6 +144,8 @@ fn the_files_timing_and_velocities_survive_later_canvas_edits() {
     all.push(crate::model::shapes::Shape {
         wave: None,
         env: None,
+        velocity: None,
+        tidy: None,
         inst: i,
         anchors: vec![
             crate::model::shapes::Anchor::corner(crate::model::shapes::Pt::new(0.0, 3.0)),
