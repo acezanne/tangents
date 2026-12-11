@@ -327,8 +327,7 @@ fn shape(icon: Icon) -> (Path, bool) {
         }
         Icon::Brush => {
             // A paintbrush leaning right: the handle up to its rounded end, the ferrule, and the
-            // bristles swelling then drawn to a point at the bottom left (the cursor's hot spot,
-            // see `BRUSH_TIP`).
+            // bristles swelling then drawn to a point at the bottom left.
             poly(b, &[(13.4, 9.0), (18.9, 3.5)]);
             b.bezier_curve_to(p(19.9, 2.5), p(21.5, 4.1), p(20.5, 5.1));
             poly(b, &[(20.5, 5.1), (15.0, 10.6)]);
@@ -441,9 +440,6 @@ fn shape(icon: Icon) -> (Path, bool) {
     });
     (path, fill)
 }
-
-/// The brush icon's bristle tip on the 24-unit grid: the brush cursor's hot spot.
-pub const BRUSH_TIP: (f32, f32) = (4.0, 20.0);
 
 /// Draws `which` `size` pixels square into a canvas frame, centred on `at` (for canvases that
 /// show icons themselves, such as the drum gutter).

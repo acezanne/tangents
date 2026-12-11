@@ -1,0 +1,244 @@
+//! Drags on the canvas through the window's real widgets (the offscreen `look` harness): the
+//! tooltip, the selection's panel and the instrument list over the canvas must never cost the
+//! canvas its press or its drag.
+
+use crate::app::{Message, Tangents};
+use crate::look::Look;
+use crate::model::shapes::{Anchor, Pt, Shape, smooth};
+use crate::state::{CanvasTool, Editor};
+use crate::ui::canvas::CanvasInput;
+use iced::{Event, Point, Vector, mouse};
+use std::time::{Duration, Instant};
+
+fn line(inst: usize, a: (f64, f64), b: (f64, f64)) -> Shape {
+    Shape {
+        wave: None,
+        env: None,
+        velocity: None,
+        tidy: None,
+        inst,
+        anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
+    }
+}
+
+/// The pointer to `p` (window points), then frames.
+fn to(look: &mut Look, p: Point) {
+    look.step(&format!("move={},{}", p.x, p.y)).unwrap();
+}
+
+const PRESS: Event = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+const RELEASE: Event = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+
+/// The app on the canvas with `shapes`, the select tool on, offscreen; and where the canvas'
+/// own origin is in the window.
+fn window(shapes: Vec<Shape>) -> Option<(Look, Vector)> {
+    let mut look = Look::new(Tangents::boot(None)).ok()?;
+    let _ = look.app.update(Message::SetEditor(Editor::Canvas));
+    let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Select));
+    look.settle(&[]);
+    look.app.edit_shapes("setup", shapes);
+    look.app.studio.reset_history();
+    look.settle(&[]);
+    // A press on the canvas' empty grid says where it is: its message has the canvas' own point.
+    let probe = Point::new(700.0, 300.0);
+    let at = look.press_messages(probe).into_iter().find_map(|m| match m {
+        Message::Canvas(CanvasInput::Press { at, .. }) => Some(at),
+        _ => None,
+    })?;
+    look.settle(&[RELEASE]);
+    look.app.view.shape_sel.clear();
+    look.settle(&[]);
+    Some((look, Vector::new(probe.x - at.x, probe.y - at.y)))
+}
+
+/// Shape space to the window.
+fn win(look: &Look, off: Vector, t: f64, d: f64) -> Point {
+    let (x, y) = look.app.canvas_view().to_screen(Pt::new(t, d));
+    Point::new(x + off.x, y + off.y)
+}
+
+/// The tooltip's delay, as if it had passed.
+fn rested(look: &mut Look) {
+    if let Some(h) = &mut look.app.tips.hover {
+        h.2 = Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or(h.2);
+    }
+    look.settle(&[]);
+}
+
+/// Press at `from`, move to `to` in steps (with `between` after the press), release.
+fn drag(look: &mut Look, from: Point, to: Point, between: impl FnOnce(&mut Look)) {
+    look.settle(&[PRESS]);
+    between(look);
+    for k in 1..=6 {
+        let f = k as f32 / 6.0;
+        self::to(look, Point::new(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f));
+    }
+    look.settle(&[RELEASE]);
+}
+
+/// Rests on `p` (the pointer arrives there, the tooltip's delay passes).
+fn rest_on(look: &mut Look, p: Point) {
+    to(look, Point::new(p.x - 3.0, p.y + 2.0));
+    to(look, p);
+    rested(look);
+}
+
+#[test]
+fn a_shape_drags_at_the_first_try_with_its_tooltip_showing() {
+    let Some((mut look, off)) = window(vec![line(0, (0.0, 0.0), (2.0, 0.0))]) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let grab = win(&look, off, 1.0, 0.0);
+    rest_on(&mut look, grab);
+    assert!(look.app.tips.hover.is_some(), "the pointer rests on the shape");
+    let to = win(&look, off, 2.0, 2.0);
+    drag(&mut look, grab, to, |_| {});
+    assert_eq!(look.app.canvas.shapes[0].anchors[0].at, Pt::new(1.0, 2.0), "moved by the first drag");
+    assert!(look.app.canvas.drag.is_none());
+}
+
+#[test]
+fn a_drag_goes_on_when_the_tooltip_comes_up_during_it() {
+    let Some((mut look, off)) = window(vec![line(0, (0.0, 0.0), (2.0, 0.0))]) else { return };
+    let grab = win(&look, off, 1.0, 0.0);
+    to(&mut look, grab);
+    let to = win(&look, off, 2.0, 2.0);
+    // The pointer had just arrived: the tooltip's delay passes while the shape is held.
+    drag(&mut look, grab, to, rested);
+    assert_eq!(look.app.canvas.shapes[0].anchors[0].at, Pt::new(1.0, 2.0));
+}
+
+#[test]
+fn a_selected_shapes_anchor_drags_at_the_first_try_with_the_panel_open() {
+    let curve = Shape { anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]), ..line(0, (0.0, 0.0), (1.0, 0.0)) };
+    let Some((mut look, off)) = window(vec![curve]) else { return };
+    // Selected by a click: the panel comes up.
+    let end = win(&look, off, 0.0, 0.0);
+    to(&mut look, end);
+    look.settle(&[PRESS]);
+    look.settle(&[RELEASE]);
+    assert_eq!(look.app.view.shape_sel, vec![0]);
+    // Its middle anchor, a degree up.
+    let mid = win(&look, off, 1.0, 3.0);
+    rest_on(&mut look, mid);
+    let to = win(&look, off, 1.0, 4.0);
+    drag(&mut look, mid, to, |_| {});
+    assert_eq!(look.app.canvas.shapes[0].anchors[1].at, Pt::new(1.0, 4.0), "the anchor moved at the first try");
+    // And again right after.
+    let to2 = win(&look, off, 1.0, 5.0);
+    drag(&mut look, to, to2, |_| {});
+    assert_eq!(look.app.canvas.shapes[0].anchors[1].at, Pt::new(1.0, 5.0), "right after a drag too");
+}
+
+#[test]
+fn a_shape_of_another_instrument_drags_at_the_first_try() {
+    let Some((mut look, off)) = window(vec![]) else { return };
+    let _ = look.app.update(Message::AddInstrument);
+    look.app.edit_shapes("setup", vec![line(0, (0.0, 0.0), (2.0, 0.0)), line(1, (0.0, 4.0), (2.0, 4.0))]);
+    let _ = look.app.update(Message::Mix(crate::app::mixer::MixMsg::Tab(crate::model::mix::Channel::Inst(1))));
+    look.settle(&[]);
+    // The pointer comes from outside the canvas, rests, presses: the instrument changes and
+    // the shape moves in the one gesture.
+    to(&mut look, Point::new(5.0, 5.0));
+    let grab = win(&look, off, 1.0, 0.0);
+    rest_on(&mut look, grab);
+    let to = win(&look, off, 2.0, 1.0);
+    drag(&mut look, grab, to, |_| {});
+    assert_eq!(look.app.studio.active, 0);
+    assert_eq!(look.app.canvas.shapes[0].anchors[0].at, Pt::new(1.0, 1.0));
+}
+
+#[test]
+fn a_shape_just_selected_drags_at_the_first_try_as_its_panel_gives_way() {
+    let Some((mut look, off)) = window(vec![line(0, (0.0, 0.0), (2.0, 0.0))]) else { return };
+    let grab = win(&look, off, 1.0, 0.0);
+    // A click selects it (its panel comes up); a drag at once, no rest: the panel hides as the
+    // shape is held.
+    to(&mut look, grab);
+    look.settle(&[PRESS]);
+    look.settle(&[RELEASE]);
+    assert_eq!(look.app.view.shape_sel, vec![0]);
+    // Not so soon that the press would be a double click.
+    std::thread::sleep(Duration::from_millis(400));
+    let to2 = win(&look, off, 2.0, 2.0);
+    drag(&mut look, grab, to2, |_| {});
+    assert_eq!(look.app.canvas.shapes[0].anchors[0].at, Pt::new(1.0, 2.0), "moved by the first drag");
+    assert!(look.app.canvas.drag.is_none(), "the release arrived");
+}
+
+#[test]
+fn a_brush_stroke_goes_on_when_the_tooltip_comes_up_during_it() {
+    let Some((mut look, off)) = window(vec![line(0, (0.0, 0.0), (2.0, 0.0))]) else { return };
+    let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Brush));
+    look.settle(&[]);
+    let from = win(&look, off, 1.0, 0.0);
+    to(&mut look, from);
+    let end = win(&look, off, 3.0, 4.0);
+    drag(&mut look, from, end, rested);
+    assert_eq!(look.app.canvas.shapes.len(), 2, "the stroke became a shape");
+    assert!(look.app.canvas.drag.is_none());
+}
+
+/// The pointer's cost on a busy canvas, per move: the frame (the window's update and the app's,
+/// the view built again) and the drawing, with each tool. Run with `--ignored --nocapture`.
+#[test]
+#[ignore = "a timing, not a check"]
+fn bench_pointer_moves_on_a_busy_canvas() {
+    let mut shapes = Vec::new();
+    for i in 0..48 {
+        let (t, d) = (f64::from(i % 8) * 0.9, f64::from(i / 8) * 2.5 - 4.0);
+        let pts: Vec<Pt> = (0..14).map(|k| Pt::new(t + f64::from(k) * 0.07, d + (f64::from(k) * 0.9).sin() * 1.5)).collect();
+        shapes.push(Shape { anchors: smooth(&pts), ..line(0, (0.0, 0.0), (1.0, 0.0)) });
+    }
+    let Some((mut look, off)) = window(shapes) else { return };
+    let n = 300;
+    for tool in [CanvasTool::Select, CanvasTool::Brush, CanvasTool::Line] {
+        let _ = look.app.update(Message::SetCanvasTool(tool));
+        look.settle(&[]);
+        let (mut frame, mut draw) = (Duration::ZERO, Duration::ZERO);
+        for k in 0..n {
+            let f = k as f32 / n as f32;
+            let p = win(&look, off, 0.2 + 7.0 * f64::from(f), (f64::from(f) * 40.0).sin() * 6.0);
+            let t0 = Instant::now();
+            look.move_once(p);
+            let t1 = Instant::now();
+            look.draw();
+            draw += t1.elapsed();
+            frame += t1 - t0;
+        }
+        let us = |d: Duration| d.as_secs_f64() * 1e6 / f64::from(n);
+        eprintln!("{tool:?} hover: frame {:.0} µs, draw {:.0} µs per move", us(frame), us(draw));
+    }
+    // A brush stroke of `n` moves.
+    let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Brush));
+    let from = win(&look, off, 0.2, 7.0);
+    look.move_once(from);
+    look.settle(&[PRESS]);
+    let (mut frame, mut draw) = (Duration::ZERO, Duration::ZERO);
+    for k in 1..=n {
+        let f = k as f32 / n as f32;
+        let p = win(&look, off, 0.2 + 7.0 * f64::from(f), 7.0 + (f64::from(f) * 12.0).sin());
+        let t0 = Instant::now();
+        look.move_once(p);
+        let t1 = Instant::now();
+        look.draw();
+        draw += t1.elapsed();
+        frame += t1 - t0;
+    }
+    look.settle(&[RELEASE]);
+    let us = |d: Duration| d.as_secs_f64() * 1e6 / f64::from(n);
+    eprintln!("Brush stroke: frame {:.0} µs, draw {:.0} µs per move", us(frame), us(draw));
+    assert_eq!(look.app.canvas.shapes.len(), 49);
+}
+
+#[test]
+fn the_brush_shows_the_systems_crosshair_over_the_grid() {
+    let Some((mut look, off)) = window(vec![line(0, (0.0, 0.0), (2.0, 0.0))]) else { return };
+    let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Brush));
+    look.settle(&[]);
+    for p in [win(&look, off, 3.0, 3.0), win(&look, off, 1.0, 0.0)] {
+        to(&mut look, p);
+        assert_eq!(look.interaction(), Some(mouse::Interaction::Crosshair), "a real cursor, never hidden");
+    }
+}

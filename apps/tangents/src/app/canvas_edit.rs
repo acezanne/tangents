@@ -447,6 +447,9 @@ fn bend(v: CanvasView, s: &Shape, anchor: usize, side: Side, to: Pt, corner: boo
 }
 
 #[cfg(test)]
+mod window_tests;
+
+#[cfg(test)]
 mod tests {
     use super::super::roll::tests_support::app;
     use crate::app::{Message, Tangents};

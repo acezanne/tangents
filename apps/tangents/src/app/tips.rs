@@ -249,8 +249,11 @@ impl Tangents {
     pub(super) fn with_tips<'a>(&'a self, owner: Owner, e: Element<'a, Message>, _width: f32) -> Element<'a, Message> {
         let panel = self.panel_owner() == Some(owner);
         let tip = !panel && self.tips.hover.is_some_and(|(o, item, since)| o == owner && since.elapsed() >= DELAY && !self.tip_selected(owner, item));
+        // Always a stack, the editor its first layer: were the editor alone without a tooltip,
+        // its widget state (the press it holds) would start over whenever one came or went,
+        // and a drag begun then would be dropped.
         if !panel && !tip {
-            return e;
+            return stack![e, iced::widget::Space::new()].into();
         }
         // Placed once the editor's size is known, beside the item where it fits.
         let layer = iced::widget::responsive(move |size| {

@@ -231,6 +231,40 @@ impl Look {
         messages
     }
 
+    /// The pointer moved to `p`: one frame, no settling (for timing).
+    #[cfg(test)]
+    pub fn move_once(&mut self, p: Point) {
+        self.cursor = p;
+        self.frame(&[Event::Mouse(mouse::Event::CursorMoved { position: p })]);
+    }
+
+    /// The cursor the window shows now (none if it could not tell).
+    #[cfg(test)]
+    pub fn interaction(&mut self) -> Option<mouse::Interaction> {
+        let cursor = self.cursor();
+        let view = self.app.view_window(self.window);
+        let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
+        let mut none = Vec::new();
+        let (state, _) = ui.update(&[], cursor, &mut self.renderer, &mut iced_runtime::core::clipboard::Null, &mut none);
+        self.cache = Some(ui.into_cache());
+        match state {
+            iced_runtime::user_interface::State::Updated { mouse_interaction, .. } => Some(mouse_interaction),
+            iced_runtime::user_interface::State::Outdated => None,
+        }
+    }
+
+    /// Draws the window as it is now, without taking a picture (for timing).
+    #[cfg(test)]
+    pub fn draw(&mut self) {
+        let theme = self.app.theme().clone();
+        let base = crate::ui::theme::base(&theme);
+        let cursor = self.cursor();
+        let view = self.app.view_window(self.window);
+        let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
+        ui.draw(&mut self.renderer, &theme, &iced::advanced::renderer::Style { text_color: base.text_color }, cursor);
+        self.cache = Some(ui.into_cache());
+    }
+
     /// `events`, then frames until nothing more comes of them.
     pub fn settle(&mut self, events: &[Event]) {
         self.frame(events);

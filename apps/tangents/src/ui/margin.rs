@@ -33,6 +33,14 @@ pub fn distance(p: Point, r: Rectangle) -> f32 {
     clamp(p, r).distance(p)
 }
 
+/// Whether an editor may spend `event` on reporting its new size (its first event after its
+/// size changed, or its state started over): never a button's, so no press or release is lost;
+/// the next event reports the size.
+pub fn reports_size(event: &iced::Event) -> bool {
+    use iced::mouse::Event as M;
+    !matches!(event, iced::Event::Mouse(M::ButtonPressed(_) | M::ButtonReleased(_)))
+}
+
 /// The pointer in a canvas' own coordinates (it may be outside the canvas).
 pub fn local(cursor: iced::mouse::Cursor, bounds: Rectangle) -> Option<Point> {
     cursor.position().map(|p| Point::new(p.x - bounds.x, p.y - bounds.y))

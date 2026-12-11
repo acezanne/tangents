@@ -620,7 +620,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
 
     fn update(&self, state: &mut Pointer, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<RollInput>> {
         let size = bounds.size();
-        if state.size != size {
+        if state.size != size && crate::ui::margin::reports_size(event) {
             state.size = size;
             return Some(Action::publish(RollInput::Resized(size)));
         }

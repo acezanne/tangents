@@ -451,7 +451,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
 
     fn update(&self, state: &mut Pointer, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<DrumInput>> {
         let size = bounds.size();
-        if state.size != size {
+        if state.size != size && crate::ui::margin::reports_size(event) {
             state.size = size;
             return Some(Action::publish(DrumInput::Resized(size)));
         }

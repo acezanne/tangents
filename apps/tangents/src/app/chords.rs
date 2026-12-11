@@ -512,6 +512,8 @@ mod tests {
         // The project's key: C minor (the default) unless set; use C major.
         let _ = a.update(Message::SetRoot(0));
         let _ = a.update(Message::SetMode("major".into()));
+        assert_eq!(a.chord_lowest(), None, "pin lowest is off in a new project");
+        let _ = a.update(Message::Chords(ChordMsg::PinLowest));
         assert_eq!(a.chord_lowest(), Some(bass));
         let _ = a.update(Message::Chords(ChordMsg::Pick(Some((4, Kind::Triad)))));
         // Stopped: at once. The lead snaps to G B D; the bass plays G in its octave.
@@ -543,6 +545,7 @@ mod tests {
     #[test]
     fn the_lowest_track_is_found_again_after_an_edit() {
         let (mut a, lead, bass) = two_instruments();
+        let _ = a.update(Message::Chords(ChordMsg::PinLowest));
         let _ = a.update(Message::Chords(ChordMsg::Pick(Some((0, Kind::Triad)))));
         assert_eq!(a.chord_lowest(), Some(bass));
         // The lead goes lower than the bass.

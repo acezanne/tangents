@@ -119,14 +119,14 @@ pub struct Field {
     pub borrow: Option<String>,
     pub rule: Rule,
     pub voicing: Voicing,
-    /// The lowest instrument track plays the bass tone.
+    /// The lowest instrument track plays the bass tone (off by default).
     pub pin_lowest: bool,
     pub timing: Timing,
 }
 
 impl Default for Field {
     fn default() -> Self {
-        Field { pick: None, inversion: 0, borrow: None, rule: Rule::Snap, voicing: Voicing::Shell, pin_lowest: true, timing: Timing::Bar }
+        Field { pick: None, inversion: 0, borrow: None, rule: Rule::Snap, voicing: Voicing::Shell, pin_lowest: false, timing: Timing::Bar }
     }
 }
 
@@ -718,5 +718,15 @@ mod tests {
         assert!(text.contains("\"shift-snap\"") && text.contains("\"thirteenth\""), "{text}");
         assert_eq!(serde_json::from_str::<Field>(&text).unwrap(), f);
         assert_eq!(serde_json::from_str::<Field>("{}").unwrap(), Field::default());
+    }
+
+    #[test]
+    fn pin_lowest_is_off_by_default_and_a_saved_choice_is_kept() {
+        assert!(!Field::default().pin_lowest, "a new project leaves the bass to the rule");
+        let on = Field { pin_lowest: true, ..Field::default() };
+        let text = serde_json::to_string(&on).unwrap();
+        assert!(serde_json::from_str::<Field>(&text).unwrap().pin_lowest, "a project that saved it on keeps it on");
+        assert!(serde_json::from_str::<Field>(r#"{"pin_lowest":true}"#).unwrap().pin_lowest);
+        assert!(!serde_json::from_str::<Field>(r#"{"pin_lowest":false}"#).unwrap().pin_lowest);
     }
 }
