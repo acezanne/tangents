@@ -9,18 +9,9 @@ app="$root/target/release/tangents.app"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 [ -x "$bin" ] || { echo "no release build at $bin" >&2; exit 1; }
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-set="$tmp/tangents.iconset"
-mkdir "$set"
-for s in 16 32 128 256 512; do
-  sips -z "$s" "$s" "$here/assets/icon.png" --out "$set/icon_${s}x${s}.png" >/dev/null
-  d=$((s * 2))
-  sips -z "$d" "$d" "$here/assets/icon.png" --out "$set/icon_${s}x${s}@2x.png" >/dev/null
-done
-
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-iconutil -c icns "$set" -o "$app/Contents/Resources/tangents.icns"
+# The icon, each size drawn for itself (see src/app_icon.rs, which writes assets/tangents.icns).
+cp "$here/assets/tangents.icns" "$app/Contents/Resources/tangents.icns"
 cp "$bin" "$app/Contents/MacOS/tangents"
 # The MIDI Guide device data (CC BY-SA 4.0): its files as they are, its licence beside them.
 rm -rf "$app/Contents/Resources/devices"

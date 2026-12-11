@@ -920,8 +920,17 @@ pub fn main_window() -> window::Settings {
         // transport, and the toolbar shows the project's name.
         #[cfg(target_os = "macos")]
         platform_specific: window::settings::PlatformSpecific { title_hidden: true, titlebar_transparent: true, fullsize_content_view: true },
+        icon: window_icon(),
         ..window::Settings::default()
     }
+}
+
+/// The window's icon (its title bar and taskbar on Windows and Linux; macOS shows the bundle's),
+/// drawn by `app_icon`.
+fn window_icon() -> Option<window::Icon> {
+    let img = image::load_from_memory(include_bytes!("../../assets/icon-window.png")).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    window::icon::from_rgba(img.into_raw(), w, h).ok()
 }
 
 impl Tangents {
