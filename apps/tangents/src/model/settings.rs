@@ -424,6 +424,12 @@ impl Default for Rec {
     }
 }
 
+impl Rec {
+    /// The most bars to wait, and to record (a fixed length is at least one bar).
+    pub const WAIT_MAX: u32 = 16;
+    pub const BARS_MAX: u32 = 64;
+}
+
 /// How a piano roll instrument records (see `app::roll_record`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
