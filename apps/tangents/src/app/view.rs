@@ -191,6 +191,7 @@ impl Tangents {
             sessions: self.sess.listed.len(),
             sessions_list: (self.view.popup == Some(Popup::Sessions)).then(|| self.sessions_panel()),
             matrix_open: self.matrix_open(),
+            matrix_rows: self.projects.meta.matrix.rows.len(),
             perf: self.perf_button(),
         }
     }

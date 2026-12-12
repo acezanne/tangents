@@ -14,6 +14,7 @@ use crate::model::grid::Grid;
 use crate::model::scales::NOTE_NAMES;
 use crate::state::Popup;
 use crate::ui::drag_value::drag_value;
+use crate::ui::hero_buttons;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
 use crate::ui::popover::{Align, anchored};
@@ -59,8 +60,9 @@ pub struct Toolbar<'a> {
     /// The open project's sessions (the counter shows when there are any), and their list.
     pub sessions: usize,
     pub sessions_list: Option<Element<'a, Message>>,
-    /// The matrix window is open.
+    /// The matrix window is open, and its connections (rows), shown as cables on its button.
     pub matrix_open: bool,
+    pub matrix_rows: usize,
     /// The performance panel's button: shown once a control exists; whether it is open.
     pub perf: Option<bool>,
 }
@@ -80,6 +82,36 @@ pub struct Fit {
     /// The new project button (at the least widths it gives way to the history's clock; a new
     /// project is also in the projects list).
     pub new_button: bool,
+    /// The centre's buttons at their smaller sizes (at the least widths, after the new project
+    /// button).
+    pub compact: bool,
+}
+
+impl Fit {
+    pub fn centre(&self) -> Centre {
+        if self.compact { CENTRE_COMPACT } else { CENTRE_FULL }
+    }
+}
+
+/// The centre cluster's sizes: the play button, and the round ones beside it (add, record,
+/// matrix, performance).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Centre {
+    pub play: f32,
+    pub round: f32,
+}
+
+/// The sizes the centre has room for from a little over the least width up, and below that.
+pub const CENTRE_FULL: Centre = Centre { play: 46.0, round: 30.0 };
+pub const CENTRE_COMPACT: Centre = Centre { play: 42.0, round: 24.0 };
+/// The matrix button's drawing reaches this far either side of its ring (the cables in from
+/// the sides, the dangling ones, see `hero_buttons`), in place of the gaps beside it.
+pub const MATRIX_SIDE: f32 = 8.0;
+
+impl Centre {
+    pub fn matrix_w(self) -> f32 {
+        self.round + 2.0 * MATRIX_SIDE
+    }
 }
 
 /// Rough text widths (light 13 pt and 10.5 pt captions, a little generous).
@@ -96,17 +128,10 @@ pub const MIN_WINDOW_W: f32 = 960.0;
 const NAME_MIN_W: f32 = 30.0;
 /// Between the side groups and the centre cluster, at the least.
 const MIN_GAP: f32 = 16.0;
-/// The centre cluster: the play button, and the gaps and buttons beside it.
-const PLAY_D: f32 = 42.0;
+/// The centre cluster: the gap either side of the play button (its size, and the add, session
+/// record, matrix and performance buttons', are [`Centre`]'s).
 const CENTRE_GAP: f32 = 12.0;
 const ROUND_D: f32 = 32.0;
-const ADD_D: f32 = 24.0;
-/// The session record's ring: the add button's size, so the two sit as a pair.
-const REC_D: f32 = ADD_D;
-/// The matrix window's button: as big again, a ring.
-const MATRIX_D: f32 = ADD_D;
-/// The performance panel's button (beside the matrix one).
-const PERF_D: f32 = ADD_D;
 /// The right end's distance from the window's edge.
 pub const TOOLBAR_RIGHT: f32 = theme::OUTER + theme::TOOLBAR_PAD;
 /// The room before undo (after export).
@@ -152,10 +177,11 @@ pub fn clock_x(width: f32, name: &str, key: &str, mode: &str, grid: &str, record
 }
 
 /// The centre cluster's reach left and right of the window's centre.
-pub fn centre_reach(recording: bool) -> (f32, f32) {
+pub fn centre_reach(recording: bool, c: Centre) -> (f32, f32) {
     let elapsed = if recording { SESSION_W } else { 0.0 };
-    // The performance panel's button's room is kept whether it shows or not.
-    (PLAY_D / 2.0 + CENTRE_GAP + REC_D + 8.0 + ADD_D + 8.0 + MATRIX_D + 8.0 + PERF_D + elapsed, PLAY_D / 2.0 + CENTRE_GAP + ROUND_D)
+    // Record, add, the matrix (its drawing in place of the gaps beside it) and the performance
+    // panel's button, whose room is kept whether it shows or not.
+    (c.play / 2.0 + CENTRE_GAP + c.round + 8.0 + c.round + c.matrix_w() + c.round + elapsed, c.play / 2.0 + CENTRE_GAP + ROUND_D)
 }
 
 /// The right group's width with `f`'s choices, the key `key` and the grid `grid`.
@@ -174,12 +200,24 @@ fn right_w(f: &Fit, key: &str, mode: &str, grid: &str) -> f32 {
 
 /// What fits at window width `width`: the right end gives way first by its captions, then the
 /// shuffle's slider, its caption, the fullscreen button, and a shorter mode name; the project's
-/// name narrows to what is left of the centre cluster.
+/// name narrows to what is left of the centre cluster; at the least widths the new project button
+/// gives way, then the centre's buttons take their smaller sizes.
 pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording: bool) -> Fit {
-    let (reach_l, reach_r) = centre_reach(recording);
+    let room = |c: Centre, new| width / 2.0 - centre_reach(recording, c).0 - MIN_GAP - theme::TOOLBAR_LEFT - left_fixed(recording, new);
+    let compact = room(CENTRE_FULL, recording) < NAME_MIN_W;
+    let centre = if compact { CENTRE_COMPACT } else { CENTRE_FULL };
+    let reach_r = centre_reach(recording, centre).1;
     let room_r = width / 2.0 - reach_r - MIN_GAP - TOOLBAR_RIGHT;
-    let full =
-        Fit { captions: true, shuffle_slider: true, shuffle_caption: true, fullscreen: true, mode_w: MODE_MAX_W, name_w: 0.0, new_button: true };
+    let full = Fit {
+        captions: true,
+        shuffle_slider: true,
+        shuffle_caption: true,
+        fullscreen: true,
+        mode_w: MODE_MAX_W,
+        name_w: 0.0,
+        new_button: true,
+        compact,
+    };
     let steps = [
         full,
         Fit { captions: false, ..full },
@@ -189,9 +227,8 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
         Fit { captions: false, shuffle_slider: false, shuffle_caption: false, fullscreen: false, mode_w: MODE_MIN_W, ..full },
     ];
     let mut f = steps.iter().copied().find(|f| right_w(f, key, mode, grid) <= room_r).unwrap_or(steps[steps.len() - 1]);
-    let room = |new| width / 2.0 - reach_l - MIN_GAP - theme::TOOLBAR_LEFT - left_fixed(recording, new);
-    f.new_button = recording || room(true) >= NAME_MIN_W;
-    let room_l = room(f.new_button);
+    f.new_button = recording || room(centre, true) >= NAME_MIN_W;
+    let room_l = room(centre, f.new_button);
     f.name_w = text_w(name, CH_MD).min(room_l).max(NAME_MIN_W);
     f
 }
@@ -229,35 +266,32 @@ impl<'a> Toolbar<'a> {
             .align_y(Alignment::Center)
             .padding(Padding { left: theme::TOOLBAR_LEFT, right: TOOLBAR_RIGHT, ..Padding::ZERO })
             .height(theme::TOOLBAR_H);
-        let centre = self.centre();
+        let centre = self.centre(f.centre());
         stack![sides, centre].width(Length::Fill).height(theme::TOOLBAR_H).into()
     }
 
     /// matrix, add, the session record, play, to start: play in the middle, the halves either
     /// side of it as wide as each other.
-    fn centre(&mut self) -> Element<'a, Message> {
-        let play = button(container(icon(if self.playing { Icon::Pause } else { Icon::Play }, 20.0, theme::text())).center(Length::Fill))
-            .width(PLAY_D)
-            .height(PLAY_D)
-            .padding(0)
-            .style(theme::play_button(self.playing))
-            .on_press(Message::TogglePlay);
+    fn centre(&mut self, c: Centre) -> Element<'a, Message> {
+        let play = hero_buttons::play(self.playing, c.play, Message::TogglePlay);
         let add_open = self.open(Popup::Add);
-        let add = add_button(add_open);
+        let add = add_button(add_open, c.round);
         let add = anchored(add, self.add.take(), Align::Start, Message::Dismiss);
-        let mut before = row![].spacing(8).align_y(Alignment::Center);
+        // The matrix button's drawing takes the gaps either side of it.
+        let mut patched = row![].align_y(Alignment::Center);
         if let Some(open) = self.perf {
-            before = before.push(perf_button(open));
+            patched = patched.push(perf_button(open, c.round));
         }
-        let mut before = before.push(matrix_button(self.matrix_open)).push(add);
+        let patched = patched.push(matrix_button(self.matrix_open, self.matrix_rows, c)).push(add);
+        let mut before = row![patched].spacing(8).align_y(Alignment::Center);
         let toggle = Message::Sess(crate::app::sessions::SessMsg::Toggle);
         let rec = match self.session.take() {
             Some(r) => {
                 before = before.push(readout(&r));
                 let (lamp, tip) = if r.recording { (Lamp::Recording, "end the session") } else { (Lamp::Armed, "disarm") };
-                tipped(session_button(lamp, r.pulse, toggle), tip, iced::widget::tooltip::Position::Bottom)
+                tipped(session_button(lamp, r.pulse, toggle, c.round), tip, iced::widget::tooltip::Position::Bottom)
             }
-            None => tipped(session_button(Lamp::Off, 0.0, toggle), "record a session", iced::widget::tooltip::Position::Bottom),
+            None => tipped(session_button(Lamp::Off, 0.0, toggle, c.round), "record a session", iced::widget::tooltip::Position::Bottom),
         };
         let before = before.push(rec);
         let to_start = tipped(
@@ -462,30 +496,17 @@ fn tipped<'a>(b: Element<'a, Message>, tip: &'a str, at: iced::widget::tooltip::
     iced::widget::tooltip(b, container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), at).gap(4).into()
 }
 
-/// The accent "+": the one way to add a track (instrument, drums, audio); `a`.
-fn add_button<'a>(open: bool) -> Element<'a, Message> {
-    let b = button(container(icon(Icon::Plus, 14.0, theme::text())).center(Length::Fill))
-        .width(ADD_D)
-        .height(ADD_D)
-        .padding(0)
-        .style(move |_, status| {
-            let hot = open || matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: Some(iced::Background::Color(theme::fade(theme::accent(), if hot { 0.95 } else { 0.72 }))),
-                border: iced::Border { radius: (ADD_D / 2.0).into(), ..iced::Border::default() },
-                ..button::Style::default()
-            }
-        })
-        .on_press(Message::Toggle(Popup::Add));
-    if open { b.into() } else { tipped(b.into(), "add a track  a", iced::widget::tooltip::Position::Bottom) }
+/// The "+" on its swirl: the one way to add a track (instrument, drums, audio); `a`.
+fn add_button<'a>(open: bool, d: f32) -> Element<'a, Message> {
+    let b = hero_buttons::add(open, d, Message::Toggle(Popup::Add));
+    if open { b } else { tipped(b, "add a track  a", iced::widget::tooltip::Position::Bottom) }
 }
 
-/// The matrix window's button: a ring with the patch glyph, lit while the window is open.
 /// The performance panel's button: a small pad with its puck; lit while the panel is open.
-fn perf_button<'a>(open: bool) -> Element<'a, Message> {
-    let b = button(container(icon(Icon::Perf, 13.0, if open { theme::text() } else { theme::text_dim() })).center(Length::Fill))
-        .width(PERF_D)
-        .height(PERF_D)
+fn perf_button<'a>(open: bool, d: f32) -> Element<'a, Message> {
+    let b = button(container(icon(Icon::Perf, d * 0.5, if open { theme::text() } else { theme::text_dim() })).center(Length::Fill))
+        .width(d)
+        .height(d)
         .padding(0)
         .style(move |_, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -500,7 +521,7 @@ fn perf_button<'a>(open: bool) -> Element<'a, Message> {
                         theme::text_dim()
                     },
                     width: 1.5,
-                    radius: (PERF_D / 2.0).into(),
+                    radius: (d / 2.0).into(),
                 },
                 ..button::Style::default()
             }
@@ -509,31 +530,12 @@ fn perf_button<'a>(open: bool) -> Element<'a, Message> {
     tipped(b.into(), if open { "close the performance panel" } else { "performance panel" }, iced::widget::tooltip::Position::Bottom)
 }
 
-fn matrix_button<'a>(open: bool) -> Element<'a, Message> {
-    let b = button(container(icon(Icon::Matrix, 14.0, if open { theme::text() } else { theme::text_dim() })).center(Length::Fill))
-        .width(MATRIX_D)
-        .height(MATRIX_D)
-        .padding(0)
-        .style(move |_, status| {
-            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: (hot || open).then_some(iced::Background::Color(theme::surface())),
-                border: iced::Border {
-                    color: if open {
-                        theme::fade(theme::accent(), 0.9)
-                    } else if hot {
-                        theme::text()
-                    } else {
-                        theme::text_dim()
-                    },
-                    width: 1.5,
-                    radius: (MATRIX_D / 2.0).into(),
-                },
-                ..button::Style::default()
-            }
-        })
-        .on_press(Message::Matrix(crate::app::matrix_window::MatrixMsg::Open));
-    tipped(b.into(), "modulation matrix (its own window)", iced::widget::tooltip::Position::Bottom)
+/// The matrix window's button: a ring with two jack plugs patched into it, a cable dangling
+/// out of it for each connection; lit while the window is open.
+fn matrix_button<'a>(open: bool, rows: usize, c: Centre) -> Element<'a, Message> {
+    hero_buttons::matrix(open, rows, (c.round, c.matrix_w(), theme::TOOLBAR_H), Message::Matrix(crate::app::matrix_window::MatrixMsg::Open), |b| {
+        tipped(b, "modulation matrix (its own window)", iced::widget::tooltip::Position::Bottom)
+    })
 }
 
 /// The record button's lamp.
@@ -580,13 +582,13 @@ fn readout<'a>(r: &crate::app::sessions::Readout) -> Element<'a, Message> {
 /// The session record's button: the classic one, a red dot in a white ring. Armed, the ring
 /// turns red and the dot blinks with `pulse`; recording, the dot fills more of the ring and
 /// glows, the glow breathing with `pulse`.
-fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message) -> Element<'a, Message> {
+fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32) -> Element<'a, Message> {
     let on = lamp == Lamp::Recording;
-    let d = if on { 16.0 } else { 12.0 };
+    let dot_d = d * if on { 0.66 } else { 0.5 };
     let dot_color = if lamp == Lamp::Armed { theme::fade(theme::rec_lamp(), 0.35 + 0.65 * pulse) } else { theme::rec_lamp() };
-    let dot = container(space()).width(d).height(d).style(move |_| container::Style {
+    let dot = container(space()).width(dot_d).height(dot_d).style(move |_| container::Style {
         background: Some(iced::Background::Color(dot_color)),
-        border: iced::Border { radius: (d / 2.0).into(), ..iced::Border::default() },
+        border: iced::Border { radius: (dot_d / 2.0).into(), ..iced::Border::default() },
         shadow: if on {
             iced::Shadow { color: theme::fade(theme::rec_lamp(), 0.35 + 0.45 * pulse), offset: iced::Vector::ZERO, blur_radius: 6.0 + 8.0 * pulse }
         } else {
@@ -595,8 +597,8 @@ fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message) -> Element<'a, Mes
         ..container::Style::default()
     });
     button(container(dot).center(Length::Fill))
-        .width(REC_D)
-        .height(REC_D)
+        .width(d)
+        .height(d)
         .padding(0)
         .style(move |_, status| {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -607,7 +609,7 @@ fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message) -> Element<'a, Mes
             };
             button::Style {
                 background: hot.then_some(iced::Background::Color(theme::surface())),
-                border: iced::Border { color: ring, width: 1.5, radius: (REC_D / 2.0).into() },
+                border: iced::Border { color: ring, width: 1.5, radius: (d / 2.0).into() },
                 ..button::Style::default()
             }
         })
@@ -633,10 +635,10 @@ mod tests {
         for recording in [false, true] {
             for w in (MIN_WINDOW_W as u32..=2400).step_by(20) {
                 let w = w as f32;
-                let (l, r) = centre_reach(recording);
+                let f = fit(w, &"x".repeat(60), key, &mode, grid, recording);
+                let (l, r) = centre_reach(recording, f.centre());
                 let right = right_at(w, key, &mode, grid, recording);
                 assert!(w - TOOLBAR_RIGHT - right >= w / 2.0 + r + MIN_GAP - 0.01, "right group into the centre at {w}");
-                let f = fit(w, &"x".repeat(60), key, &mode, grid, recording);
                 assert!(
                     theme::TOOLBAR_LEFT + left_fixed(recording, f.new_button) + f.name_w <= w / 2.0 - l - MIN_GAP + 0.01,
                     "left group into the centre at {w} (recording {recording}): {f:?} over by {}",
@@ -650,7 +652,9 @@ mod tests {
     fn the_right_end_gives_way_in_order() {
         let (mode, key, grid) = worst();
         let at = |w: f32| fit(w, "untitled", key, &mode, grid, false);
-        assert!(at(1800.0).captions && at(1800.0).shuffle_slider && at(1800.0).fullscreen);
+        assert!(at(1800.0).captions && at(1800.0).shuffle_slider && at(1800.0).fullscreen && !at(1800.0).compact);
+        // The default window keeps the centre's buttons at their full size.
+        assert!(!at(1280.0).compact);
         let narrow = at(MIN_WINDOW_W);
         assert!(!narrow.captions && !narrow.shuffle_slider);
         // Wider is never barer.
@@ -658,7 +662,11 @@ mod tests {
         for w in (MIN_WINDOW_W as u32..=1800).step_by(10) {
             let f = at(w as f32);
             assert!(
-                f.captions >= last.captions && f.shuffle_slider >= last.shuffle_slider && f.fullscreen >= last.fullscreen && f.mode_w >= last.mode_w
+                f.captions >= last.captions
+                    && f.shuffle_slider >= last.shuffle_slider
+                    && f.fullscreen >= last.fullscreen
+                    && f.mode_w >= last.mode_w
+                    && f.compact <= last.compact
             );
             last = f;
         }

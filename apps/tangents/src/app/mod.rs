@@ -658,6 +658,22 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         app.look_msg(look_feel::LookMsg::Mode(mode));
         return true;
     }
+    // Made-up matrix rows (each a new curve on the synth's pan), so the toolbar's matrix button
+    // shows its connections: `matrix-rows:<n>`, one undo step.
+    if let Some(n) = name.strip_prefix("matrix-rows:") {
+        let Ok(n) = n.parse::<usize>() else { return false };
+        let track = app.studio.synth.0;
+        app.edit_matrix("look-rows", |m| {
+            for _ in 0..n {
+                let curve = m.add_curve();
+                let target = crate::model::matrix::Target { track, what: crate::model::matrix::What::Pan };
+                if m.add_row(crate::model::matrix::Source::Curve { id: curve }, vec![target]).is_none() {
+                    break;
+                }
+            }
+        });
+        return true;
+    }
     // A settings tab shown, a look & feel picker opened, a colour of the mode shown set.
     if let Some(t) = name.strip_prefix("settings-tab:") {
         let t = match t {

@@ -7,7 +7,6 @@ use iced::{Color, Element, Point, Radians, Rectangle, Renderer, Size, Theme, Vec
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Play,
-    Pause,
     Undo,
     Redo,
     Folder,
@@ -77,8 +76,6 @@ pub enum Icon {
     ToStart,
     /// Stop: a small solid square.
     Stop,
-    /// The modulation matrix: sources on the left patched to targets on the right.
-    Matrix,
     /// The performance panel: a pad with its crosshair and puck, a slider beside it.
     Perf,
     /// A wave tool mode: two cycles of that wave (see `model::wave`).
@@ -145,10 +142,6 @@ fn shape(icon: Icon) -> (Path, bool) {
         Icon::Stop => {
             b.rounded_rectangle(p(7.0, 7.0), Size::new(10.0, 10.0), 1.5.into());
             fill = true;
-        }
-        Icon::Pause => {
-            poly(b, &[(9.0, 5.5), (9.0, 18.5)]);
-            poly(b, &[(15.0, 5.5), (15.0, 18.5)]);
         }
         Icon::Undo => {
             poly(b, &[(9.0, 8.5), (5.0, 8.5), (5.0, 4.5)]);
@@ -430,19 +423,6 @@ fn shape(icon: Icon) -> (Path, bool) {
                 b.move_to(p(x + 0.5, y));
                 b.circle(p(x, y), 0.5);
             }
-        }
-        Icon::Matrix => {
-            for y in [6.0, 12.0, 18.0] {
-                b.move_to(p(7.0, y));
-                b.circle(p(5.0, y), 2.0);
-            }
-            for y in [8.5, 15.5] {
-                b.move_to(p(21.0, y));
-                b.circle(p(19.0, y), 2.0);
-            }
-            poly(b, &[(7.0, 6.0), (17.0, 15.5)]);
-            poly(b, &[(7.0, 12.0), (17.0, 8.5)]);
-            poly(b, &[(7.0, 18.0), (17.0, 15.5)]);
         }
         Icon::Perf => {
             b.rounded_rectangle(p(3.5, 4.5), Size::new(12.0, 15.0), 2.0.into());

@@ -35,6 +35,9 @@
 //! - `msg=note-colours:<fifths|scriabin|newton|rimsky|castel>`, `msg=note-depth:<0..100>`,
 //!   `msg=colour-by:<track|note>` (also `canvas-colours:`, `arrangement-colours:`: the one
 //!   switch): the look's note colours;
+//! - `msg=theme:<light|dark>`: the look in that mode (its default colours);
+//! - `msg=matrix-rows:<n>`: n made-up matrix rows (a new curve each, on the synth's pan), so
+//!   the toolbar's matrix button shows its connections;
 //! - `msg=extract:<track id>:<melody|bass|drums>`: an audio track's extraction, run to its end;
 //! - `msg=pad:<left|right|up|down|cross|triangle|square|circle>`: a gamepad's general control
 //!   pressed on the made-up pad (see `app::pad_keys`; `msg=chop-pad` first: held by tg-chop).

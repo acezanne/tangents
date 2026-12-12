@@ -21,6 +21,7 @@ pub mod dub;
 pub mod duck;
 pub mod fader;
 pub mod gpu_guard;
+pub mod hero_buttons;
 pub mod icons;
 pub mod knob;
 pub mod lane;
