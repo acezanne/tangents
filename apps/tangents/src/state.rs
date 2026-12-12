@@ -250,6 +250,9 @@ pub struct View {
     pub variance_open: bool,
     pub grid_text: String,
     pub color_text: String,
+    /// The look tool only: draw the toolbar as if the window's own controls (macOS, windowed)
+    /// were over its left end (`msg=traffic-lights`).
+    pub look_lights: bool,
 }
 
 impl Default for View {
@@ -305,6 +308,7 @@ impl Default for View {
             variance_open: false,
             grid_text: String::new(),
             color_text: String::new(),
+            look_lights: false,
         }
     }
 }

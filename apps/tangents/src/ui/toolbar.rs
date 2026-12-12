@@ -50,6 +50,9 @@ pub struct Toolbar<'a> {
     /// The shuffle, 0 to 1.
     pub swing: f32,
     pub fullscreen: bool,
+    /// The window's own controls (macOS traffic lights) are over the left end: it drops under
+    /// them (see [`left_drop`]).
+    pub lights: bool,
     /// The projects, settings, export and add panels (built by the app, while open).
     pub projects: Option<Element<'a, Message>>,
     pub settings: Option<Element<'a, Message>>,
@@ -142,6 +145,20 @@ const COUNTER_W: f32 = 42.0;
 const READOUT_W: f32 = 62.0;
 const CANCEL_D: f32 = 18.0;
 const SESSION_W: f32 = CANCEL_D + 8.0 + READOUT_W + 8.0;
+
+/// The left end's controls' height (the project trigger's).
+const LEFT_H: f32 = 30.0;
+
+/// How far the left end's controls drop from the row's centre line: under the traffic lights
+/// (`lights`), their bottom on the play button's, and at the least [`theme::UNDER_TITLEBAR`]
+/// under the lights; elsewhere none (centred like the rest).
+pub fn left_drop(lights: bool, c: Centre) -> f32 {
+    if !lights {
+        return 0.0;
+    }
+    let centred_top = theme::TOOLBAR_TOP + (theme::TOOLBAR_H - LEFT_H) / 2.0;
+    ((c.play - LEFT_H) / 2.0).max(theme::TRAFFIC_LIGHTS_H + theme::UNDER_TITLEBAR - centred_top)
+}
 
 fn text_w(s: &str, ch: f32) -> f32 {
     s.chars().count() as f32 * ch
@@ -260,7 +277,8 @@ impl<'a> Toolbar<'a> {
     pub fn view(mut self) -> Element<'a, Message> {
         let key = NOTE_NAMES[usize::from(self.root % 12)].to_lowercase();
         let f = fit(self.width, self.name, &key, self.mode, &self.grid.label(), self.session.is_some());
-        let left = self.left(&f);
+        // Under the traffic lights, the left end drops (its room above is padding).
+        let left = container(self.left(&f)).padding(Padding { top: 2.0 * left_drop(self.lights, f.centre()), ..Padding::ZERO });
         let right = self.right(&f, key);
         let sides = row![left, space().width(Length::Fill), right]
             .align_y(Alignment::Center)
@@ -619,7 +637,9 @@ fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32) -> Element
 
 #[cfg(test)]
 mod tests {
-    use super::{CH_MD, MIN_GAP, MIN_WINDOW_W, TOOLBAR_RIGHT, centre_reach, fit, left_fixed, right_at, text_w};
+    use super::{
+        CENTRE_COMPACT, CENTRE_FULL, CH_MD, MIN_GAP, MIN_WINDOW_W, TOOLBAR_RIGHT, centre_reach, fit, left_drop, left_fixed, right_at, text_w,
+    };
     use crate::model::scales;
     use crate::ui::theme;
 
@@ -680,11 +700,17 @@ mod tests {
         let folder_mid = theme::TOOLBAR_LEFT + theme::PROJECT_PAD_X + theme::FOLDER_BOX / 2.0;
         assert!((folder_mid - (theme::OUTER + theme::RAIL_W / 2.0)).abs() < 0.01, "{folder_mid}");
         let trigger_top = theme::TOOLBAR_TOP + (theme::TOOLBAR_H - 30.0) / 2.0;
-        assert!(trigger_top >= theme::TITLEBAR_CLEAR + 4.0 - 0.01, "{trigger_top}");
-        if cfg!(target_os = "macos") {
-            assert_eq!(theme::TOOLBAR_TOP, 20.0);
-        } else {
-            assert_eq!(theme::TOOLBAR_TOP, theme::OUTER - 6.0, "no room kept where the system draws its own title bar");
+        let row_mid = theme::TOOLBAR_TOP + theme::TOOLBAR_H / 2.0;
+        for c in [CENTRE_FULL, CENTRE_COMPACT] {
+            // The top margin is the side margin: the play button's top `OUTER` down (the full
+            // size's metal within two points of it).
+            assert!((row_mid - c.play / 2.0 - theme::OUTER).abs() <= 2.0, "{c:?}");
+            // Without the window's controls over it the left end is centred like the rest; under
+            // them (macOS, windowed) it drops below them, still inside the row.
+            assert_eq!(left_drop(false, c), 0.0);
+            let drop = left_drop(true, c);
+            assert!(trigger_top + drop >= theme::TRAFFIC_LIGHTS_H + theme::UNDER_TITLEBAR - 0.01, "{c:?}");
+            assert!(trigger_top + drop + 30.0 <= theme::TOOLBAR_TOP + theme::TOOLBAR_H + 0.01, "{c:?}");
         }
     }
 }

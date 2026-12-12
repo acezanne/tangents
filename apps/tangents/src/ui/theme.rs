@@ -527,21 +527,26 @@ pub const RADIUS_PANEL: f32 = 16.0;
 
 /// Space around the whole window content.
 pub const OUTER: f32 = 18.0;
-/// How far down the window's own controls reach: on macOS the content runs under the
-/// (transparent) title bar, whose traffic lights take its top 28 points; elsewhere the system
+/// The macOS title bar's height: the content runs under it (transparent), its traffic lights
+/// in its left end.
+pub const TRAFFIC_LIGHTS_H: f32 = 28.0;
+/// How far down the window's own controls reach: on macOS the title bar's; elsewhere the system
 /// draws its title bar above the content and nothing overlaps.
-pub const TITLEBAR_CLEAR: f32 = if cfg!(target_os = "macos") { 28.0 } else { 0.0 };
-/// The left end's controls (the project trigger, 30 high, centred in the row) keep this much
-/// room under the window's controls.
-const UNDER_TITLEBAR: f32 = 4.0;
-/// The toolbar row's top: its tallest control (the play button) starts `OUTER` from the window's
-/// top, as the rail does from its left, unless the window's own controls (macOS) need it lower:
-/// then the project trigger starts `UNDER_TITLEBAR` under them.
-pub const TOOLBAR_TOP: f32 = {
-    let plain = OUTER - (TOOLBAR_H - 42.0) / 2.0;
-    let clear = TITLEBAR_CLEAR + UNDER_TITLEBAR - (TOOLBAR_H - 30.0) / 2.0;
-    if TITLEBAR_CLEAR > 0.0 && clear > plain { clear } else { plain }
-};
+pub const TITLEBAR_CLEAR: f32 = if cfg!(target_os = "macos") { TRAFFIC_LIGHTS_H } else { 0.0 };
+/// The toolbar's left end's controls keep this much room under the traffic lights.
+pub const UNDER_TITLEBAR: f32 = 4.0;
+/// The toolbar row's top: its play button (at its compact size; the full one's metal within a
+/// point or two) starts `OUTER` from the window's top, as the rail does from its left, windowed
+/// or full screen, on every system. Where the traffic lights are over the row's left end
+/// (macOS, windowed: [`traffic_lights`]), that end alone drops under them (see
+/// `toolbar::left_drop`).
+pub const TOOLBAR_TOP: f32 = OUTER - (TOOLBAR_H - 42.0) / 2.0;
+
+/// Whether the window's own controls (the traffic lights) are over the toolbar's left end:
+/// macOS, not full screen.
+pub fn traffic_lights(fullscreen: bool) -> bool {
+    cfg!(target_os = "macos") && !fullscreen
+}
 /// The project trigger's own padding left of its folder icon.
 pub const PROJECT_PAD_X: f32 = 10.0;
 /// The folder icon's box (in the project trigger), points.

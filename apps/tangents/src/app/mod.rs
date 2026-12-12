@@ -783,6 +783,13 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             return true;
         }
         "escape" => Message::Dismiss,
+        // Full screen (the app's flag; the look has no real window), and the toolbar drawn as
+        // under macOS's traffic lights (windowed) whatever the system.
+        "fullscreen" => Message::Fullscreen,
+        "traffic-lights" => {
+            app.view.look_lights = true;
+            return true;
+        }
         "play" => Message::TogglePlay,
         // Sessions: armed; recording 1:23 (made up) on its third pass; a made-up finished one
         // in the project; the toolbar's list; the newest one's page.

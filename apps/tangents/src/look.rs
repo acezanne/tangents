@@ -36,6 +36,9 @@
 //!   `msg=colour-by:<track|note>` (also `canvas-colours:`, `arrangement-colours:`: the one
 //!   switch): the look's note colours;
 //! - `msg=theme:<light|dark>`: the look in that mode (its default colours);
+//! - `msg=fullscreen` (the app's full screen flag toggled: there is no real window),
+//!   `msg=traffic-lights` (the toolbar laid out as under macOS's traffic lights, windowed, on
+//!   any system; full screen still has none);
 //! - `msg=matrix-rows:<n>`: n made-up matrix rows (a new curve each, on the synth's pan), so
 //!   the toolbar's matrix button shows its connections;
 //! - `msg=extract:<track id>:<melody|bass|drums>`: an audio track's extraction, run to its end;
