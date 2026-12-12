@@ -3,9 +3,15 @@
 //! `ui::color_picker`, `ui::theme_rules`). A drag shows the colour live; letting go keeps it in
 //! `prefs.json`. A colour equal to its default is kept as the default (nothing stored).
 //!
+//! And the note colours (see `model::note_colour`, `ui::note_colour`): the system (each shown
+//! with its twelve colours C … B as drawn), its depth (a slider, live; kept on release), and
+//! whether the canvas and the arrangement colour by track or by note (the same switch as the
+//! tool palette's and the key n).
+//!
 //! Also the settings panel's tabs, remembered for the run.
 
 use super::{Message, Tangents};
+use crate::model::note_colour::{ColourBy, System};
 use crate::model::theme::{Mode, ModeColors, ThemePrefs};
 use crate::ui::color_picker::{self, PickerInput};
 use crate::ui::controls;
@@ -46,6 +52,13 @@ pub enum LookMsg {
     Swatch(Role, Color),
     Reset(Role),
     ResetAll,
+    /// The note colours' system.
+    System(System),
+    /// Their depth (0..1) while the slider is dragged; kept on release.
+    Depth(f32),
+    DepthDone,
+    /// What the canvas and the arrangement colour by.
+    By(ColourBy),
 }
 
 /// The theme as the prefs keep it, the picker open and its hue, the settings tab shown.
@@ -118,6 +131,25 @@ impl Tangents {
                 *colors_mut(&mut self.look.prefs) = ModeColors::default();
                 self.apply_look(true);
             }
+            LookMsg::System(s) => self.set_notes(|n| n.system = s, true),
+            LookMsg::Depth(d) => self.set_notes(|n| n.depth = (d.clamp(0.0, 1.0) * 100.0).round() as u8, false),
+            LookMsg::DepthDone => self.save_look(),
+            LookMsg::By(by) => self.set_notes(|n| n.by = by, true),
+        }
+    }
+
+    /// Track or note colours, the other one (the tool palette's switch, the key n).
+    pub(super) fn toggle_note_colours(&mut self) {
+        let by = if self.look.prefs.note_colours.by_note() { ColourBy::Track } else { ColourBy::Note };
+        self.set_notes(|n| n.by = by, true);
+    }
+
+    /// The note colours changed by `f`, installed (cached drawings redraw); kept if `save`.
+    fn set_notes(&mut self, f: impl FnOnce(&mut crate::model::note_colour::NoteLook), save: bool) {
+        f(&mut self.look.prefs.note_colours);
+        crate::ui::note_colour::install(self.look.prefs.note_colours);
+        if save {
+            self.save_look();
         }
     }
 
@@ -132,6 +164,7 @@ impl Tangents {
 
     /// The prefs' theme installed (repaired: see `theme_rules::repaired`); saved if `save`.
     fn apply_look(&mut self, save: bool) {
+        crate::ui::note_colour::install(self.look.prefs.note_colours);
         self.set_palette(Palette::from_prefs(&self.look.prefs));
         if save {
             self.save_look();
@@ -191,7 +224,59 @@ impl Tangents {
                 .size(theme::CAPTION)
                 .color(theme::text_faint()),
         );
-        col.into()
+        col.push(space().height(10)).push(self.note_colours_section()).into()
+    }
+
+    /// The note colours: the systems with their colours, the depth, track or note.
+    fn note_colours_section(&self) -> Element<'_, Message> {
+        let n = self.look.prefs.note_colours;
+        let mut col = Column::new().spacing(4).push(caption("note colours"));
+        for s in System::ALL {
+            let on = n.system == s;
+            let mut strip = row![].spacing(2).align_y(Alignment::Center);
+            for pc in 0..12u8 {
+                let c = crate::ui::note_colour::treated(s, n.depth(), pc);
+                strip = strip.push(container(space()).width(13).height(10).style(move |_| container::Style {
+                    background: Some(Background::Color(c)),
+                    border: Border { radius: 2.0.into(), ..Border::default() },
+                    ..container::Style::default()
+                }));
+            }
+            let label = row![
+                text(s.label()).size(TEXT_SM).color(if on { theme::text() } else { theme::text_dim() }).width(64),
+                strip,
+                space().width(Length::Fill),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            col = col.push(button(label).padding([4, 6]).width(Length::Fill).style(theme::trigger(on)).on_press(Message::Look(LookMsg::System(s))));
+        }
+        let depth = row![
+            text("depth").size(TEXT_SM).color(theme::text_dim()).width(64),
+            iced::widget::slider(0.0..=1.0, n.depth(), |v| Message::Look(LookMsg::Depth(v)))
+                .step(0.01_f32)
+                .on_release(Message::Look(LookMsg::DepthDone))
+                .style(theme::thin_slider),
+            text(format!("{} %", n.depth)).size(theme::CAPTION).color(theme::text_dim()).width(38).align_x(iced::alignment::Horizontal::Right),
+        ]
+        .spacing(8)
+        .padding([2, 6])
+        .align_y(Alignment::Center);
+        let by = controls::group(
+            [ColourBy::Track, ColourBy::Note].into_iter().map(|b| (b.label().to_string(), n.by == b, Some(Message::Look(LookMsg::By(b))))).collect(),
+        );
+        let by = row![text("colour by").size(TEXT_SM).color(theme::text_dim()).width(64), by, space().width(Length::Fill)]
+            .spacing(8)
+            .padding([2, 6])
+            .align_y(Alignment::Center);
+        col.push(depth)
+            .push(by)
+            .push(
+                text("canvas and arrangement: track colours, or each note in its system's colour (n). 100 % depth: the colours as the system defines them; any too dark or too light for the background is moved in lightness just enough to read (3:1).")
+                    .size(theme::CAPTION)
+                    .color(theme::text_faint()),
+            )
+            .into()
     }
 
     fn color_row(&self, role: Role, own: bool) -> Element<'_, Message> {

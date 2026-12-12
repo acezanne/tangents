@@ -3,6 +3,7 @@
 //! accent), each `None` while it is the mode's default. Everything else is derived from these
 //! (see `ui::theme`).
 
+use super::note_colour::NoteLook;
 use serde::{Deserialize, Serialize};
 
 /// Light or dark.
@@ -53,6 +54,9 @@ pub struct ThemePrefs {
     pub dark: ModeColors,
     #[serde(default, skip_serializing_if = "ModeColors::is_default")]
     pub light: ModeColors,
+    /// The note colours: the system, its depth, what the canvas and the arrangement colour by.
+    #[serde(default, skip_serializing_if = "NoteLook::is_default")]
+    pub note_colours: NoteLook,
 }
 
 impl ThemePrefs {
@@ -94,16 +98,19 @@ mod tests {
             backdrop: Backdrop::Plain,
             dark: ModeColors { accent: Some("#ff8800".into()), ..ModeColors::default() },
             light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), mixer: None, accent: None },
+            note_colours: NoteLook { system: super::super::note_colour::System::Rimsky, depth: 55, ..NoteLook::default() },
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
         let text = serde_json::to_string(&p).unwrap();
         assert!(text.contains("\"mode\":\"light\"") && text.contains("\"backdrop\":\"plain\""), "{text}");
+        assert!(text.contains("\"note_colours\":{\"system\":\"rimsky\",\"depth\":55"), "{text}");
         let back: crate::model::project::Prefs = serde_json::from_str(&text).unwrap();
         assert_eq!(back.theme, t);
         // An older file, with no theme: the defaults.
         let old: crate::model::project::Prefs = serde_json::from_str("{}").unwrap();
         assert_eq!(old.theme, ThemePrefs::default());
         assert_eq!(old.theme.mode, Mode::Dark);
+        assert_eq!(old.theme.note_colours, NoteLook::default());
     }
 
     #[test]

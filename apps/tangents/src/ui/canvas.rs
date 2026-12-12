@@ -15,6 +15,13 @@
 //! rotate knob stands off the selection. Whatever the pointer would take hold of brightens, and
 //! the cursor says what a drag will do ([`pick`] decides, as it does for the app's presses).
 //!
+//! Colour by note (the look's switch, see `ui::note_colour`): each stroke is painted through the
+//! colours of the pitches it passes (the colour at a point is its pitch's, blended in OKLab
+//! between the lines around it), a small bead of its instrument's colour where it starts (whose
+//! it is); the notes under the shapes each in its own pitch's colour. The colour depends only on
+//! the height, so a stroke is painted with vertical gradients, one per band of three degrees
+//! (a gradient holds eight stops), each clipped to its band.
+//!
 //! The glow is faked with layered translucent strokes (iced's canvas has no blur). Like the
 //! piano roll it only draws and reports the pointer ([`CanvasInput`]); the app decides
 //! (`app::canvas`). Layers: graph paper, the quiet notes and the shapes are cached; the rest is
@@ -33,7 +40,7 @@ use crate::ui::piano_roll::{Layer, draw_tail_buttons, label, ruler, tail_button_
 use crate::ui::theme::{self, fade, ink};
 use crate::ui::timeline::{self, Head, Time, hair_h, rounded, vline};
 use iced::keyboard;
-use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
+use iced::widget::canvas::{self, Action, Event, Fill, Frame, Geometry, LineCap, LineJoin, Path, Stroke, Style};
 use iced::widget::text::Alignment;
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, mouse};
 use std::collections::hash_map::DefaultHasher;
@@ -111,6 +118,8 @@ pub struct Sounding {
     pub to: f64,
     /// Its degree at the pitch it sounds (fractional off the scale).
     pub degree: f64,
+    /// The pitch it sounds (its colour by note).
+    pub pitch: u8,
     /// How brightly it is lit (see `model::playing`); 0 in the quiet layer.
     pub level: f32,
 }
@@ -153,6 +162,9 @@ pub struct Canvas<'a> {
     pub heard: Vec<bool>,
     /// Per instrument: its colour.
     pub colors: Vec<Color>,
+    /// Colour by note (else by instrument), and per instrument its scale (its degrees' pitches).
+    pub by_note: bool,
+    pub scales: Vec<ScaleMap>,
     pub active: usize,
     pub tool: CanvasTool,
     /// The grid step in beats while snapping is on.
@@ -241,19 +253,28 @@ fn polyline(pts: &[Point]) -> Path {
 const NOTE_ACTIVE: (f32, f32) = (1.15, 2.0);
 const NOTE_OTHER: (f32, f32) = (1.07, 1.5);
 
+/// What a stroke is painted with at an alpha: one colour faded, or a gradient with its stops
+/// faded.
+type Ink<'a> = &'a dyn Fn(f32) -> Style;
+
+fn filled(style: Style) -> Fill {
+    Fill { style, ..Fill::default() }
+}
+
 /// A glowing vector stroke: wide faint strokes under a thin bright core. `level` 1 is the
 /// resting look; more is brighter (selected, hovered, under the playhead).
-fn glow(f: &mut Frame, pts: &[Point], color: Color, level: f32, alpha: f32) {
+fn glow(f: &mut Frame, pts: &[Point], ink: Ink<'_>, level: f32, alpha: f32) {
     let style = |w: f32, a: f32| Stroke {
         width: w,
         line_cap: LineCap::Round,
         line_join: LineJoin::Round,
-        ..Stroke::default().with_color(fade(color, (a * alpha).min(1.0)))
+        style: ink((a * alpha).min(1.0)),
+        ..Stroke::default()
     };
     if let [p] = pts {
         let g = theme::glow();
         for (r, a) in [(6.0, 0.06 * g), (3.8, 0.14 * level * g), (2.2, 0.9)] {
-            f.fill(&Path::circle(*p, r), fade(color, (a * alpha).min(1.0)));
+            f.fill(&Path::circle(*p, r), filled(ink((a * alpha).min(1.0))));
         }
         return;
     }
@@ -322,12 +343,12 @@ fn ribbon(pts: &[Point], ws: &[f32]) -> Path {
 
 /// [`glow`] for a stroke with ink (see `model::ink`): each layer as wide as the plain stroke's
 /// plus what the thickness `thick` (at each point) adds to its core.
-fn glow_ink(f: &mut Frame, pts: &[Point], thick: &[f32], color: Color, level: f32, alpha: f32) {
+fn glow_ink(f: &mut Frame, pts: &[Point], thick: &[f32], ink: Ink<'_>, level: f32, alpha: f32) {
     let g = theme::glow();
     let core: Vec<f32> = thick.iter().map(|e| crate::model::ink::width(*e)).collect();
     for (w, a) in [(10.0, 0.035 * level * g), (5.5, 0.075 * level * g), (3.0, 0.16 * level * g), (1.4, 0.92)] {
         let ws: Vec<f32> = core.iter().map(|c| w + (c - crate::model::ink::CORE)).collect();
-        f.fill(&ribbon(pts, &ws), fade(color, (a * alpha).min(1.0)));
+        f.fill(&ribbon(pts, &ws), filled(ink((a * alpha).min(1.0))));
     }
     if level > 1.2 {
         let ws: Vec<f32> = core.iter().map(|c| c * 0.7).collect();
@@ -335,13 +356,63 @@ fn glow_ink(f: &mut Frame, pts: &[Point], thick: &[f32], color: Color, level: f3
     }
 }
 
+/// Degrees per band of a stroke painted by note: a gradient holds eight stops, one every half
+/// degree.
+const BAND: i64 = 3;
+
 impl Canvas<'_> {
-    /// Shape `s` drawn glowing: as wide as its ink makes it, if it has any that shows.
-    fn stroke_shape(&self, f: &mut Frame, s: &Shape, color: Color, level: f32, alpha: f32) {
+    /// Shape `s` drawn glowing (as wide as its ink makes it, if it has any that shows) in its
+    /// instrument's colour, or by note through its pitches' colours; `clip` is the frame's clip
+    /// (the bands' clips are cut to it).
+    fn stroke_shape(&self, f: &mut Frame, s: &Shape, level: f32, alpha: f32, clip: Rectangle) {
         let pts = self.screen(s);
-        match crate::model::ink::along(s) {
-            Some(thick) if thick.len() == pts.len() => glow_ink(f, &pts, &thick, color, level, alpha),
-            _ => glow(f, &pts, color, level, alpha),
+        let thick = crate::model::ink::along(s).filter(|t| t.len() == pts.len());
+        let draw = |f: &mut Frame, ink: Ink<'_>| match &thick {
+            Some(t) => glow_ink(f, &pts, t, ink, level, alpha),
+            None => glow(f, &pts, ink, level, alpha),
+        };
+        let Some(scale) = self.scales.get(s.inst).filter(|_| self.by_note) else {
+            let c = self.color(s.inst);
+            return draw(f, &|a| Style::Solid(fade(c, a)));
+        };
+        if pts.is_empty() {
+            return;
+        }
+        // Each band of degrees the glow reaches: a vertical gradient through its colours.
+        let pad = 6.0 + thick.as_ref().map_or(0.0, |t| t.iter().fold(0.0f32, |m, e| m.max(crate::model::ink::width(*e))));
+        let (y0, y1) = pts.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
+        let (top, bottom) = (self.view.d_at(y0 - pad), self.view.d_at(y1 + pad));
+        let (k0, k1) = ((bottom.min(top).floor() as i64).div_euclid(BAND), (bottom.max(top).floor() as i64).div_euclid(BAND));
+        for k in k0..=k1 {
+            let d0 = (k * BAND) as f64;
+            let (ya, yb) = (self.view.y_of(d0), self.view.y_of(d0 + BAND as f64));
+            let band = Rectangle { x: clip.x, y: ya.min(yb).floor(), width: clip.width, height: (ya.max(yb).floor() - ya.min(yb).floor()).max(0.0) };
+            let Some(cut) = band.intersection(&clip) else { continue };
+            let stops: Vec<Color> = (0..=2 * BAND).map(|i| crate::ui::note_colour::at_degree(scale, d0 + i as f64 / 2.0)).collect();
+            let n = stops.len() as f32 - 1.0;
+            let ink = |a: f32| {
+                let g = stops
+                    .iter()
+                    .enumerate()
+                    .fold(canvas::gradient::Linear::new(Point::new(0.0, ya), Point::new(0.0, yb)), |g, (i, c)| g.add_stop(i as f32 / n, fade(*c, a)));
+                Style::Gradient(canvas::Gradient::Linear(g))
+            };
+            f.with_clip(cut, |f| draw(f, &ink));
+        }
+    }
+
+    /// By note: a small bead of the instrument's colour where shape `s` starts (whose it is).
+    fn start_bead(&self, f: &mut Frame, s: &Shape, alpha: f32) {
+        let Some(p) = s.flatten().first().map(|p| self.at(*p)) else { return };
+        f.fill(&Path::circle(p, 3.4), fade(theme::background(), 0.85 * alpha));
+        f.fill(&Path::circle(p, 2.3), fade(self.color(s.inst), alpha));
+    }
+
+    /// The colour of instrument `inst` at degree `d`: its own, or by note.
+    fn color_at(&self, inst: usize, d: f64) -> Color {
+        match self.scales.get(inst).filter(|_| self.by_note) {
+            Some(scale) => crate::ui::note_colour::at_degree(scale, d),
+            None => self.color(inst),
         }
     }
 
@@ -438,11 +509,16 @@ impl Canvas<'_> {
             let curve = |inst: usize| if self.curves.get(inst).copied().unwrap_or(false) { 0.5 } else { 1.0 };
             for (i, s) in self.shapes.iter().enumerate() {
                 if !self.selected.contains(&i) {
-                    self.stroke_shape(f, s, self.color(s.inst), curve(s.inst), self.alpha_of(s.inst) * curve(s.inst));
+                    self.stroke_shape(f, s, curve(s.inst), self.alpha_of(s.inst) * curve(s.inst), area);
                 }
             }
             for s in self.selected.iter().filter_map(|i| self.shapes.get(*i)) {
-                self.stroke_shape(f, s, self.color(s.inst), 1.7, self.alpha_of(s.inst) * curve(s.inst).max(0.75));
+                self.stroke_shape(f, s, 1.7, self.alpha_of(s.inst) * curve(s.inst).max(0.75), area);
+            }
+            if self.by_note {
+                for s in self.shapes {
+                    self.start_bead(f, s, self.alpha_of(s.inst) * curve(s.inst).max(0.6));
+                }
             }
             if let Some(s) = self.lone() {
                 if s.is_made() {
@@ -523,14 +599,15 @@ impl Canvas<'_> {
                 let y = self.view.y_of(n.degree);
                 let r = Rectangle { x: x0, y: y - h / 2.0 - 1.5, width: (x1 - x0).max(4.0), height: h + 3.0 };
                 let a = self.alpha_of(n.inst) * if n.inst == self.active { 0.95 } else { 0.5 };
-                crate::ui::code::generated_note(f, r, self.color(n.inst), a);
+                crate::ui::code::generated_note(f, r, self.color_at(n.inst, n.degree), a);
             }
             for n in &self.sounding {
                 let r = self.note_rect(n);
                 if r.x > size.width || r.x + r.width < GUTTER {
                     continue;
                 }
-                timeline::lit_note(f, r, r.height / 2.0, self.color(n.inst), n.level);
+                let c = if self.by_note { crate::ui::note_colour::of(i32::from(n.pitch)) } else { self.color(n.inst) };
+                timeline::lit_note(f, r, r.height / 2.0, c, n.level);
             }
         });
     }
@@ -557,13 +634,30 @@ impl Canvas<'_> {
                 (fade(theme::faint(c, theme::background(), fill), a), fade(theme::faint(c, theme::background(), edge), a))
             })
             .collect();
+        // By note: per pitch class, the active instrument's and the others' (opaque; faded by
+        // the instrument's alpha at each note).
+        let by_pc: Vec<[(Color, Color); 12]> = if self.by_note {
+            [NOTE_OTHER, NOTE_ACTIVE]
+                .iter()
+                .map(|(fill, edge)| {
+                    let t = crate::ui::note_colour::table();
+                    t.map(|c| (theme::faint(c, theme::background(), *fill), theme::faint(c, theme::background(), *edge)))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         f.with_clip(area, |f| {
             for n in &self.notes {
                 let r = self.note_rect(n);
                 if r.x > size.width || r.x + r.width < GUTTER || r.y > size.height || r.y + r.height < RULER_H {
                     continue;
                 }
-                let Some((fill, edge)) = inks.get(n.inst).copied() else { continue };
+                let Some((mut fill, mut edge)) = inks.get(n.inst).copied() else { continue };
+                if let Some(t) = by_pc.get(usize::from(n.inst == self.active)) {
+                    let (a, (c, e)) = (self.alpha_of(n.inst), t[usize::from(crate::model::note_colour::pitch_class(i32::from(n.pitch)))]);
+                    (fill, edge) = (fade(c, a), fade(e, a));
+                }
                 let radius = r.height / 2.0;
                 rounded(f, r, radius, fill);
                 let e = Path::rounded_rectangle(
@@ -581,16 +675,16 @@ impl Canvas<'_> {
         f.with_clip(area, |f| {
             self.draw_pointer_line(f, size, state);
             if self.head.playing {
-                self.draw_head_glow(f);
+                self.draw_head_glow(f, area);
             }
             if let (Hover::Grid(Pick::Shape(i)), false) = (state.hover, state.pressed)
                 && !self.selected.contains(&i)
                 && self.tool == CanvasTool::Select
                 && let Some(s) = self.shapes.get(i)
             {
-                glow(f, &self.screen(s), self.color(s.inst), 1.4, self.alpha_of(s.inst));
+                self.stroke_shape(f, s, 1.4, self.alpha_of(s.inst), area);
             }
-            self.draw_draft(f, state);
+            self.draw_draft(f, state, area);
         });
         if let Some((at, words)) = &self.label {
             self.draw_label(f, *at, words, size);
@@ -659,15 +753,16 @@ impl Canvas<'_> {
 
     /// Where the playhead crosses a shape: the stroke brightens around it and a point of light
     /// sits on the path.
-    fn draw_head_glow(&self, f: &mut Frame) {
+    fn draw_head_glow(&self, f: &mut Frame, area: Rectangle) {
         let t = self.head.ticks as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let x = self.view.x_of(t);
         for s in self.shapes.iter().filter(|s| self.heard.get(s.inst).copied().unwrap_or(false)) {
             let Some(d) = degree_on(s, t) else { continue };
-            let c = self.color(s.inst);
+            let c = self.color_at(s.inst, d);
             let a = self.alpha_of(s.inst);
             for (half, level) in [(26.0, 1.4), (12.0, 2.0)] {
-                f.with_clip(Rectangle { x: x - half, y: 0.0, width: 2.0 * half, height: 1e5 }, |f| self.stroke_shape(f, s, c, level, a));
+                let Some(clip) = Rectangle { x: x - half, y: 0.0, width: 2.0 * half, height: 1e5 }.intersection(&area) else { continue };
+                f.with_clip(clip, |f| self.stroke_shape(f, s, level, a, clip));
             }
             let p = Point::new(x, self.view.y_of(d));
             for (r, al) in [(9.0, 0.08), (5.0, 0.22), (2.4, 0.95)] {
@@ -677,10 +772,10 @@ impl Canvas<'_> {
     }
 
     /// The shape being drawn, its anchors, and a curve's rubber band to the pointer.
-    fn draw_draft(&self, f: &mut Frame, state: &Pointer) {
+    fn draw_draft(&self, f: &mut Frame, state: &Pointer, area: Rectangle) {
         let Some(d) = &self.draft else { return };
         let c = self.color(self.active);
-        self.stroke_shape(f, d, c, 1.3, 1.0);
+        self.stroke_shape(f, d, 1.3, 1.0, area);
         if self.tool == CanvasTool::Curve {
             for a in &d.anchors {
                 let p = self.at(a.at);
@@ -814,6 +909,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             view_key(h);
             hash_shapes(self.shapes, h);
             (self.selected, self.anchor, self.tool == CanvasTool::Select, &self.muted, &self.curves).hash(h);
+            (self.by_note, &self.scales).hash(h);
             for c in &self.colors {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }
@@ -822,9 +918,9 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             view_key(h);
             self.notes.len().hash(h);
             for n in &self.notes {
-                (n.inst, n.from.to_bits(), n.to.to_bits(), n.degree.to_bits()).hash(h);
+                (n.inst, n.from.to_bits(), n.to.to_bits(), n.degree.to_bits(), n.pitch).hash(h);
             }
-            (&self.muted, self.active).hash(h);
+            (&self.muted, self.active, self.by_note).hash(h);
             for c in &self.colors {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }

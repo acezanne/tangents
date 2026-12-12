@@ -136,3 +136,36 @@ fn the_settings_show_three_tabs_no_instruments_and_the_code_only_while_the_remot
     assert!(has(&texts, "keys") && has(&texts, "version") && has(&texts, "midi guide"), "{texts:?}");
     assert!(gone(&texts));
 }
+
+#[test]
+fn the_note_colours_are_kept_in_the_prefs_and_redraw_the_canvas() {
+    use crate::model::note_colour::{ColourBy, NoteLook, System};
+    let root = crate::tempdir::TempDir::new("tangents-note-colours");
+    let boot = || {
+        let (studio, projects, _) = super::super::projects::Projects::boot(Some(Store::new(root.to_path_buf())));
+        let mut a = Tangents::with(studio, projects);
+        a.dialogs = false;
+        a
+    };
+    let mut a = boot();
+    assert_eq!(a.look.prefs.note_colours, NoteLook::default());
+    assert!(a.look.prefs.note_colours.by_note(), "note colours by default");
+    let g = theme::generation();
+    let _ = a.update(look(LookMsg::System(System::Scriabin)));
+    assert!(theme::generation() > g, "cached drawings redraw");
+    // The depth: live while dragged, kept on release.
+    let _ = a.update(look(LookMsg::Depth(0.42)));
+    assert_eq!(crate::ui::note_colour::look().depth, 42);
+    assert_eq!(Store::new(root.to_path_buf()).prefs().theme.note_colours.depth, 100, "not kept before the release");
+    let _ = a.update(look(LookMsg::DepthDone));
+    // The tool palette's switch (and the key n): one switch for the canvas and the arrangement.
+    let _ = a.update(Message::ToggleNoteColours);
+    let kept = Store::new(root.to_path_buf()).prefs().theme.note_colours;
+    assert_eq!(kept, NoteLook { system: System::Scriabin, depth: 42, by: ColourBy::Track });
+    let _ = a.update(Message::ToggleNoteColours);
+    assert!(a.look.prefs.note_colours.by_note());
+    // Another start: the same.
+    let b = boot();
+    assert_eq!(b.look.prefs.note_colours, NoteLook { system: System::Scriabin, depth: 42, by: ColourBy::Note });
+    assert_eq!(crate::ui::note_colour::look(), b.look.prefs.note_colours);
+}

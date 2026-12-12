@@ -16,6 +16,7 @@
 
 use super::sessions::SessMsg;
 use super::{Message, Tangents};
+use crate::model::note_colour::ColourBy;
 use crate::model::sessions::{self as ss, SessionMeta};
 use crate::model::unroll::{self as un, ArrangeMeta};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, fade, ink};
@@ -101,6 +102,8 @@ struct Row {
     id: u64,
     name: String,
     color: Color,
+    /// An instrument with pitches (not drums): its notes can be coloured by note.
+    pitched: bool,
     blocks: Vec<Block>,
     pitches: (u8, u8),
     /// Its lanes: label, points, and the range the curve is drawn in.
@@ -197,6 +200,7 @@ fn rows_of(s: &Session) -> Vec<Row> {
                 id: t.id.0,
                 name: t.name.clone(),
                 color: theme::track_ink(Color::from_rgb8(t.color[0], t.color[1], t.color[2])),
+                pitched: t.name != crate::studio::DRUM_TRACK && !crate::drum_tracks::is_extra_name(&t.name),
                 blocks,
                 pitches: (lo.min(hi), hi),
                 lanes,
@@ -575,7 +579,15 @@ impl Tangents {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let body = canvas::Canvas::new(Lanes { v, head }).width(Length::Fill).height(Length::Fill);
+        let by = self.look.prefs.note_colours.by;
+        let colours = crate::ui::controls::group(
+            [ColourBy::Track, ColourBy::Note]
+                .into_iter()
+                .map(|b| (b.label().to_string(), by == b, Some(Message::Look(super::look_feel::LookMsg::By(b)))))
+                .collect(),
+        );
+        let top = row![top, colours].spacing(10).align_y(Alignment::Center);
+        let body = canvas::Canvas::new(Lanes { v, head, by_note: by == ColourBy::Note }).width(Length::Fill).height(Length::Fill);
         let body = container(body).style(|_: &Theme| container::Style {
             background: Some(iced::Background::Color(theme::grid_field())),
             border: iced::Border { color: ink(14), width: 1.0, radius: 6.0.into() },
@@ -832,6 +844,8 @@ fn spawn_cli(
 struct Lanes<'a> {
     v: &'a ArrView,
     head: u64,
+    /// The notes of pitched tracks in their note colours (the blocks keep the track's).
+    by_note: bool,
 }
 
 #[derive(Default)]
@@ -926,14 +940,17 @@ impl Lanes<'_> {
             let bw = self.x_of((b.start + b.len) as f64, w) - self.x_of(b.start as f64, w);
             let bx = self.x_of(b.start as f64, w);
             if b.midi {
+                let by_note = self.by_note && r.pitched;
                 for (s, l, p) in &b.notes {
                     let y = top + ROW_H - 9.0 - (f32::from(p.saturating_sub(lo)) / span_p) * (ROW_H - 18.0);
                     let (a, z) = ((bx + s * bw).max(x0), (bx + (s + l) * bw).min(x1));
                     if z > a {
-                        f.stroke(
-                            &Path::line(Point::new(a, y), Point::new(z.max(a + 1.0), y)),
-                            Stroke::default().with_width(1.5).with_color(fade(theme::text(), 0.8)),
-                        );
+                        let (c, w) = if by_note {
+                            (fade(crate::ui::note_colour::of(i32::from(*p)), if muted { 0.5 } else { 1.0 }), 2.0)
+                        } else {
+                            (fade(theme::text(), 0.8), 1.5)
+                        };
+                        f.stroke(&Path::line(Point::new(a, y), Point::new(z.max(a + 1.0), y)), Stroke::default().with_width(w).with_color(c));
                     }
                 }
             } else {

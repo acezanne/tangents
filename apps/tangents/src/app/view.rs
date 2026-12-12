@@ -239,6 +239,9 @@ impl Tangents {
             }
             let snap = if self.view.snap { "snap on  s" } else { "snap off  s" };
             col = col.push(tool(Icon::Magnet, self.view.snap, Message::ToggleSnap, snap.into(), true));
+            let notes = self.look.prefs.note_colours.by_note();
+            let tip = if notes { "note colours  n" } else { "track colours  n" };
+            col = col.push(tool(Icon::NoteColours, notes, Message::ToggleNoteColours, tip.into(), true));
         } else {
             for (t, label, key) in TOOLS {
                 let glyph = if t == Tool::Draw { Icon::Pencil } else { Icon::Cursor };
@@ -451,6 +454,8 @@ impl Tangents {
             muted,
             heard: self.heard_instruments(),
             colors: self.inst_inks(),
+            by_note: self.look.prefs.note_colours.by_note(),
+            scales: (0..self.studio.instruments().len()).map(|i| self.inst_scale(i)).collect(),
             active: self.studio.active,
             tool: self.view.canvas_tool,
             snap: self.view.snap.then(|| self.steps().beats()),
@@ -894,6 +899,7 @@ impl Tangents {
             ("⌘ + wheel", "zoom"),
             ("b  l  c", "brush / line / curve"),
             ("s", "snap"),
+            ("n", "track / note colours"),
             ("↩  esc", "finish / cancel a curve"),
         ];
         let keys = keys.iter().fold(Column::new().spacing(2), |c, (k, what)| {

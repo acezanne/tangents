@@ -7,6 +7,8 @@
 //! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt) · shift
 //! 1…9 the chord field's basic chord of degree 1…9, shift ` the field off.
 //!
+//! n track or note colours (canvas and arrangement).
+//!
 //! ctrl tab the next channel's inspector, shift ctrl tab the one before (round, in the mixer's
 //! order).
 //!
@@ -97,6 +99,9 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
             }
             if c == 's' {
                 return Some(Message::ToggleSnap);
+            }
+            if c == 'n' && !shift {
+                return Some(Message::ToggleNoteColours);
             }
             if c == 'w' {
                 return Some(Message::WaveKey(shift));
@@ -237,6 +242,14 @@ mod tests {
             assert!(named(key::Named::Tab, Code::Tab, Modifiers::LOGO).is_none());
         }
         assert!(!super::passes_text_fields(&Message::Mix(MixMsg::CycleTab(true))), "it acts in a text field too");
+    }
+
+    #[test]
+    fn n_switches_track_and_note_colours() {
+        use key::Code;
+        assert!(matches!(ch("n", Code::KeyN, Modifiers::empty()), Some(Message::ToggleNoteColours)));
+        assert!(!matches!(ch("n", Code::KeyN, Modifiers::COMMAND), Some(Message::ToggleNoteColours)), "not with cmd");
+        assert!(!matches!(ch("n", Code::KeyN, Modifiers::SHIFT), Some(Message::ToggleNoteColours)), "nor with shift");
     }
 
     #[test]

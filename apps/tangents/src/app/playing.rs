@@ -132,7 +132,14 @@ impl Tangents {
     fn mark(&self, i: usize, scale: &crate::model::render::ScaleMap, maps: Option<&Maps>, pitch: u8, start: i64, length: i64) -> Sounding {
         let q = TICKS_PER_QUARTER as f64;
         let pitch = maps.map_or(pitch, |m| m.heard(pitch, start, length));
-        Sounding { inst: i, from: start as f64 / q, to: (start + length) as f64 / q, degree: crate::extract::degree_of(scale, pitch), level: 0.0 }
+        Sounding {
+            inst: i,
+            from: start as f64 / q,
+            to: (start + length) as f64 / q,
+            degree: crate::extract::degree_of(scale, pitch),
+            pitch,
+            level: 0.0,
+        }
     }
 
     /// Every note the canvas shapes render, as it sounds (the canvas' quiet layer).

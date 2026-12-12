@@ -109,6 +109,12 @@ pub fn generation() -> u64 {
     GENERATION.with(Cell::get)
 }
 
+/// Moves the generation on without a new palette: something else every drawing reads changed
+/// (the note colours, see `note_colour`), so cached drawings are redrawn.
+pub fn invalidate() {
+    GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+}
+
 /// Runs `f` with `p` installed, then puts the palette back, without moving the generation: for
 /// measuring a palette (see `theme_rules`), never for drawing.
 pub fn scoped<R>(p: Palette, f: impl FnOnce() -> R) -> R {

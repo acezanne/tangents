@@ -86,6 +86,7 @@ impl Tangents {
                 }
             }
             Message::ToggleSnap => self.view.snap = !self.view.snap,
+            Message::ToggleNoteColours => self.toggle_note_colours(),
             Message::AddInstrument => {
                 self.view.popup = None;
                 self.add_instrument();

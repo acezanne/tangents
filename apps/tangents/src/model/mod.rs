@@ -16,6 +16,7 @@ pub mod ink;
 pub mod matrix;
 pub mod mix;
 pub mod movement;
+pub mod note_colour;
 pub mod notes;
 pub mod part_view;
 pub mod playing;

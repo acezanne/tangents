@@ -271,6 +271,8 @@ pub enum Message {
     /// The arrangement's context menu and pick mode (see `context`).
     Ctx(context::CtxMsg),
     ToggleSnap,
+    /// Track or note colours on the canvas and in the arrangement (see `look_feel`).
+    ToggleNoteColours,
     /// Add an instrument (and make it active). With [`Message::AddDrumTrack`] and
     /// [`Message::AddAudio`], the choices of the rail's add menu.
     AddInstrument,
@@ -665,6 +667,23 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             _ => return false,
         };
         app.look_msg(look_feel::LookMsg::Tab(t));
+        return true;
+    }
+    // The note colours: a system, a depth (percent), track or note colours (the canvas and the
+    // arrangement share the switch; `canvas-colours:` and `arrangement-colours:` are the same).
+    if let Some(v) = name.strip_prefix("note-colours:") {
+        let Some(s) = crate::model::note_colour::System::parse(v) else { return false };
+        app.look_msg(look_feel::LookMsg::System(s));
+        return true;
+    }
+    if let Some(v) = name.strip_prefix("note-depth:") {
+        let Ok(d) = v.parse::<u8>() else { return false };
+        app.look_msg(look_feel::LookMsg::Depth(f32::from(d.min(100)) / 100.0));
+        return true;
+    }
+    if let Some(v) = ["colour-by:", "canvas-colours:", "arrangement-colours:"].iter().find_map(|p| name.strip_prefix(p)) {
+        let Some(by) = crate::model::note_colour::ColourBy::parse(v) else { return false };
+        app.look_msg(look_feel::LookMsg::By(by));
         return true;
     }
     if let Some(r) = name.strip_prefix("picker:") {
@@ -1159,6 +1178,7 @@ impl Tangents {
         let look = look_feel::LookState { prefs: projects.store.as_ref().map(|s| s.prefs().theme).unwrap_or_default(), ..look_feel::LookState::default() };
         let palette = theme::Palette::from_prefs(&look.prefs);
         theme::install(palette);
+        crate::ui::note_colour::install(look.prefs.note_colours);
         let custom_colors = crate::ui::palette::customs_from(&projects.store.as_ref().map(|s| s.prefs().custom_colors).unwrap_or_default());
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));

@@ -43,6 +43,8 @@ pub enum Icon {
     Curve,
     /// Snapping: a magnet.
     Magnet,
+    /// Colour by note: a note, a small colour wheel beside it.
+    NoteColours,
     /// Mirror in time: chevrons pointing away from an upright axis.
     MirrorTime,
     /// Mirror in pitch: chevrons pointing away from a level axis.
@@ -450,6 +452,16 @@ fn shape(icon: Icon) -> (Path, bool) {
             b.circle(p(9.5, 9.0), 2.0);
             poly(b, &[(19.5, 4.5), (19.5, 19.5)]);
             poly(b, &[(17.5, 10.0), (21.5, 10.0)]);
+        }
+        Icon::NoteColours => {
+            b.circle(p(7.5, 17.0), 2.8);
+            poly(b, &[(10.3, 17.0), (10.3, 5.5)]);
+            b.move_to(p(21.0, 8.5));
+            b.circle(p(17.0, 8.5), 4.0);
+            for a in [-90.0f32, 30.0, 150.0] {
+                let (s, c) = a.to_radians().sin_cos();
+                poly(b, &[(17.0, 8.5), (17.0 + c * 4.0, 8.5 + s * 4.0)]);
+            }
         }
         Icon::Magnet => {
             poly(b, &[(6.0, 5.0), (6.0, 12.0)]);
