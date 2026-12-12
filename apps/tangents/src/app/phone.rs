@@ -9,6 +9,8 @@
 //! does, in tests); then the panel's controls and the values the app changed (not those the
 //! devices sent, so nothing echoes back) go to the server. While the link is on the app ticks
 //! often, so a phone's move shows on the panel within a few tens of milliseconds.
+//!
+//! An open recording helper is mirrored at the top of every device's page (see `rec`).
 
 use super::{Message, Tangents};
 use crate::controls::Control;
@@ -161,6 +163,7 @@ impl Tangents {
             s.publish(&layout, &changed);
         }
         self.phone.sent.extend(changed);
+        self.phone_rec_tick();
     }
 
     /// The LED and its word, for the panel's header.
@@ -229,6 +232,8 @@ impl Tangents {
         side.max(WORDS_H) + BLOCK_PAD
     }
 }
+
+mod rec;
 
 #[cfg(test)]
 mod tests;

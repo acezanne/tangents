@@ -15,8 +15,13 @@
 //!   `Host` header must be the server's address (no DNS rebinding), the WebSocket's `Origin` the
 //!   page's own (no other site's page can connect), and no CORS header is ever sent. The page
 //!   is served with a strict content security policy: nothing loads from anywhere.
-//! - No files are read and nothing but the panel's controls is reachable: a device can set the
-//!   value of a control that is in the panel, nothing else.
+//! - No files are read and nothing but the panel's controls and an open recording helper is
+//!   reachable: a device can set the value of a control that is in the panel, and, only while
+//!   an audio track's recording helper is open in the app, ask that one helper to start, stop or
+//!   cancel a take and set its monitoring, click, bars to wait and bars to record (see [`rec`]:
+//!   it names the track it was shown, values are clamped to the helper's ranges, and the app
+//!   applies it at its tick through the helper's own messages). Nothing else: a device cannot
+//!   open a helper, pick a track or an input, or touch a file.
 //! - Limits: request heads of 8 KiB read within 5 s, messages of 1 KiB (32 controls each), 240
 //!   messages a second per device (with a burst of 120; more are dropped, a flood closes the
 //!   connection), 8 devices at once, 24 connections in all, 20 s of silence closes a device
@@ -32,6 +37,11 @@
 //! device also gets the others' moves; a device ignores news about a control its own finger
 //! holds.
 //!
+//! The recording helper goes the same way, without the hub: the app publishes it (and its
+//! input's meter) at every tick ([`Server::publish_rec`]), each device hears it when it changes
+//! (the meter at most 15 times a second), and what devices ask of it waits for the app's tick
+//! ([`Server::take_rec`]), which applies it like the helper's own buttons.
+//!
 //! Plain HTTP and a WebSocket, not TLS: browsers give device motion (the gyroscope) and the
 //! wake lock only to secure pages, and a certificate a phone trusts on a LAN address would need
 //! certificate generation and TLS crates the tree does not have (rustls is in, rcgen is not), and
@@ -39,7 +49,10 @@
 //! wake lock where the browser offers it.
 
 pub mod qr;
+pub mod rec;
 pub(crate) mod ws;
+
+pub use rec::{RecAction, RecView, TakeView};
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -99,6 +112,14 @@ struct State {
     devices: usize,
     /// What devices set since the app last looked.
     from_devices: BTreeMap<u64, [f32; 2]>,
+    /// The open recording helper, and the change it came with.
+    rec: Option<RecView>,
+    rec_seq: u64,
+    /// Its input's meter (level and peak, travel), and the change it came with.
+    meter: Option<[f32; 2]>,
+    meter_seq: u64,
+    /// What devices asked of the helper since the app last looked: the track and the action.
+    rec_from_devices: Vec<(u64, RecAction)>,
 }
 
 struct Shared {
@@ -242,6 +263,30 @@ impl Server {
         }
     }
 
+    /// The open recording helper (none: none is open) and its input's meter, each sent on when
+    /// it changed. Closing the helper drops what devices asked of it and the app has not taken.
+    pub fn publish_rec(&self, rec: Option<&RecView>, meter: Option<[f32; 2]>) {
+        let mut st = self.shared.state();
+        if st.rec.as_ref() != rec {
+            if rec.map(|r| r.track) != st.rec.as_ref().map(|r| r.track) {
+                st.rec_from_devices.clear();
+            }
+            st.rec = rec.cloned();
+            st.rec_seq += 1;
+        }
+        let meter = meter.map(rec::meter_step);
+        if st.meter != meter {
+            st.meter = meter;
+            st.meter_seq += 1;
+        }
+    }
+
+    /// What devices asked of the recording helper since the last look, in order: each the track
+    /// it was shown and the action, already checked against the helper the app last published.
+    pub fn take_rec(&self) -> Vec<(u64, RecAction)> {
+        std::mem::take(&mut self.shared.state().rec_from_devices)
+    }
+
     /// What devices set since the last look, latest per control.
     pub fn take_from_devices(&self) -> Vec<(u64, [f32; 2])> {
         std::mem::take(&mut self.shared.state().from_devices).into_iter().collect()
@@ -251,6 +296,12 @@ impl Server {
     #[cfg(test)]
     pub(crate) fn moved(&self, id: u64) -> bool {
         self.shared.state().from_devices.contains_key(&id)
+    }
+
+    /// Recording asks waiting for the app (tests).
+    #[cfg(test)]
+    pub(crate) fn rec_waiting(&self) -> usize {
+        self.shared.state().rec_from_devices.len()
     }
 
     /// The count of value changes so far (tests).
@@ -447,6 +498,7 @@ fn session(mut s: TcpStream, sh: &Shared, mut rx: Vec<u8>) {
     }
     let _ = s.set_nodelay(true);
     let (mut sent_layout, mut sent_seq) = (u64::MAX, 0u64);
+    let (mut sent_rec, mut sent_meter, mut meter_at) = (u64::MAX, u64::MAX, Instant::now());
     let mut heard = Instant::now();
     let (mut bucket, mut refilled, mut dropped) = (BURST, Instant::now(), 0u32);
     let mut chunk = [0u8; 2048];
@@ -457,24 +509,32 @@ fn session(mut s: TcpStream, sh: &Shared, mut rx: Vec<u8>) {
             return;
         }
         // News for the device.
-        let out = {
+        let mut out = Vec::new();
+        {
             let st = sh.state();
             if st.layout_seq != sent_layout {
                 sent_layout = st.layout_seq;
                 sent_seq = st.seq;
-                Some(layout_message(&st))
+                out.push(layout_message(&st));
             } else if st.seq > sent_seq {
                 let vs: Vec<Value> = st.values.iter().filter(|(_, (_, q))| *q > sent_seq).map(|(id, (v, _))| json!([id, v[0], v[1]])).collect();
                 sent_seq = st.seq;
-                Some(json!({"t": "vs", "v": vs}).to_string())
-            } else {
-                None
+                out.push(json!({"t": "vs", "v": vs}).to_string());
             }
-        };
-        if let Some(m) = out
-            && s.write_all(&ws::frame(0x1, m.as_bytes())).is_err()
-        {
-            return;
+            if st.rec_seq != sent_rec {
+                sent_rec = st.rec_seq;
+                out.push(rec::message(st.rec.as_ref()));
+            }
+            if st.meter_seq != sent_meter && (sent_meter == u64::MAX || meter_at.elapsed() >= rec::METER_EVERY) {
+                sent_meter = st.meter_seq;
+                meter_at = Instant::now();
+                out.push(rec::meter_message(st.meter));
+            }
+        }
+        for m in out {
+            if s.write_all(&ws::frame(0x1, m.as_bytes())).is_err() {
+                return;
+            }
         }
         // What the device says.
         match s.read(&mut chunk) {
@@ -579,11 +639,20 @@ pub fn smoke() -> Result<String, String> {
 /// Most controls one message may set.
 const MAX_BATCH: usize = 32;
 
-/// A device's message: `{"t":"vs","v":[[id,x,y],…]}` sets controls (a slider takes x), and
-/// `{"t":"hi"}` keeps the connection; anything else is ignored, as are controls not in the panel
-/// and values that are not numbers.
+/// A device's message: `{"t":"vs","v":[[id,x,y],…]}` sets controls (a slider takes x),
+/// `{"t":"rec",…}` asks the open recording helper (see [`rec`]), and `{"t":"hi"}` keeps the
+/// connection; anything else is ignored, as are controls not in the panel, values that are not
+/// numbers, and recording asks without that helper open.
 fn take(sh: &Shared, text: &str) {
     let Ok(m) = serde_json::from_str::<Value>(text) else { return };
+    if m["t"] == "rec" {
+        let Some((track, a)) = rec::parse(&m) else { return };
+        let mut st = sh.state();
+        if st.rec.as_ref().is_some_and(|r| r.track == track) && st.rec_from_devices.len() < rec::MAX_PENDING {
+            st.rec_from_devices.push((track, a));
+        }
+        return;
+    }
     if m["t"] != "vs" {
         return;
     }
@@ -608,5 +677,7 @@ fn take(sh: &Shared, text: &str) {
     }
 }
 
+#[cfg(test)]
+mod rec_tests;
 #[cfg(test)]
 pub(crate) mod tests;

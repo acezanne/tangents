@@ -176,10 +176,10 @@ impl Tangents {
                 self.set_rec(TrackId(t), |r| r.monitor = !r.monitor);
                 self.route_monitor(TrackId(t));
             }
-            RecMsg::Wait(t, up) => self.set_rec(TrackId(t), |r| r.wait = if up { (r.wait + 1).min(16) } else { r.wait.saturating_sub(1) }),
+            RecMsg::Wait(t, up) => self.set_rec(TrackId(t), |r| r.wait = if up { (r.wait + 1).min(Rec::WAIT_MAX) } else { r.wait.saturating_sub(1) }),
             RecMsg::Bars(t, up) => self.set_rec(TrackId(t), |r| {
                 let b = r.bars.unwrap_or(2);
-                r.bars = Some(if up { (b + 1).min(64) } else { b.saturating_sub(1).max(1) });
+                r.bars = Some(if up { (b + 1).min(Rec::BARS_MAX) } else { b.saturating_sub(1).max(1) });
             }),
             RecMsg::UntilStopped(t) => self.set_rec(TrackId(t), |r| r.bars = if r.bars.is_some() { None } else { Some(2) }),
             RecMsg::Click(t) => self.set_rec(TrackId(t), |r| r.click = !r.click),
@@ -320,9 +320,11 @@ impl Tangents {
     /// at the last whole bar (none: nothing is kept). The arrangement plays on either way.
     /// Returns whether a take took the key.
     pub(super) fn rec_space(&mut self) -> bool {
-        if self.roll_rec_space() {
-            return true;
-        }
+        self.roll_rec_space() || self.stop_take()
+    }
+
+    /// The audio take's part of space (the phone's stop, too): see [`Self::rec_space`].
+    pub(super) fn stop_take(&mut self) -> bool {
         let Some(take) = &self.rec.take else { return false };
         if take.stopping.is_some() {
             return true;
