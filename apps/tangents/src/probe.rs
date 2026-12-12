@@ -1177,6 +1177,7 @@ fn smoke_matrix() -> Res<String> {
         env: None,
         velocity: None,
         tidy: None,
+        ink: None,
         inst: 0,
         anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 1.0))],
     };

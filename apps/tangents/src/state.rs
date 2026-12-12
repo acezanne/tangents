@@ -222,6 +222,10 @@ pub struct View {
     pub wave_kind: crate::model::wave::WaveKind,
     /// The smoothing new brush strokes get, 0 to 1 (kept in the prefs; see `app::brush`).
     pub brush_smooth: f32,
+    /// The expression new brush strokes get, 0 to 1, and their tip (a flat nib's angle in
+    /// degrees; none: round); kept in the prefs (see `app::brush`, `model::ink`).
+    pub brush_expression: f32,
+    pub brush_tip: Option<f32>,
     pub snap: bool,
     pub shape_sel: Vec<usize>,
     pub anchor_sel: Option<usize>,
@@ -283,6 +287,8 @@ impl Default for View {
             canvas_tool: CanvasTool::Brush,
             wave_kind: crate::model::wave::WaveKind::Sine,
             brush_smooth: crate::model::tidy::BRUSH_SMOOTH,
+            brush_expression: 0.0,
+            brush_tip: None,
             snap: true,
             shape_sel: Vec::new(),
             anchor_sel: None,

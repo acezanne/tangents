@@ -204,6 +204,10 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
             }
             (a.h_in.is_some(), a.h_out.is_some()).hash(h);
         }
+        if let Some(i) = &s.ink {
+            (i.amount.to_bits(), i.nib.map(f32::to_bits), i.aspect.to_bits()).hash(h);
+            i.speed.iter().for_each(|v| v.to_bits().hash(h));
+        }
     }
 }
 
@@ -263,7 +267,84 @@ fn glow(f: &mut Frame, pts: &[Point], color: Color, level: f32, alpha: f32) {
     }
 }
 
+/// A band along `pts`, `ws` wide at each (screen points), its ends round: a variable-width
+/// stroke as one fill (no overlaps, so translucent layers stay even).
+fn ribbon(pts: &[Point], ws: &[f32]) -> Path {
+    // Points a hair apart only.
+    let mut keep: Vec<(Point, f32)> = Vec::with_capacity(pts.len());
+    for (p, w) in pts.iter().zip(ws) {
+        if keep.last().is_none_or(|(q, _)| q.distance(*p) > 0.05) {
+            keep.push((*p, *w));
+        }
+    }
+    let n = keep.len();
+    let normal = |i: usize| {
+        let (a, b) = (keep[i.saturating_sub(1)].0, keep[(i + 1).min(n - 1)].0);
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let l = dx.hypot(dy).max(1e-6);
+        (-dy / l, dx / l)
+    };
+    Path::new(|b| {
+        if n < 2 {
+            if let Some((p, w)) = keep.first() {
+                b.circle(*p, w / 2.0);
+            }
+            return;
+        }
+        let side = |i: usize, k: f32| {
+            let (nx, ny) = normal(i);
+            let (p, w) = keep[i];
+            Point::new(p.x + k * nx * w / 2.0, p.y + k * ny * w / 2.0)
+        };
+        // Half a turn round an end, from one side to the other (`turn`: half a turn more at
+        // the start, which is gone round from the right side).
+        let cap = |b: &mut canvas::path::Builder, i: usize, turn: f32| {
+            let (nx, ny) = normal(i);
+            let (p, w) = keep[i];
+            let a0 = ny.atan2(nx) + turn;
+            for k in 1..8 {
+                let a = a0 - std::f32::consts::PI * k as f32 / 8.0;
+                b.line_to(Point::new(p.x + a.cos() * w / 2.0, p.y + a.sin() * w / 2.0));
+            }
+        };
+        b.move_to(side(0, 1.0));
+        for i in 1..n {
+            b.line_to(side(i, 1.0));
+        }
+        cap(b, n - 1, 0.0);
+        for i in (0..n).rev() {
+            b.line_to(side(i, -1.0));
+        }
+        cap(b, 0, std::f32::consts::PI);
+        b.close();
+    })
+}
+
+/// [`glow`] for a stroke with ink (see `model::ink`): each layer as wide as the plain stroke's
+/// plus what the thickness `thick` (at each point) adds to its core.
+fn glow_ink(f: &mut Frame, pts: &[Point], thick: &[f32], color: Color, level: f32, alpha: f32) {
+    let g = theme::glow();
+    let core: Vec<f32> = thick.iter().map(|e| crate::model::ink::width(*e)).collect();
+    for (w, a) in [(10.0, 0.035 * level * g), (5.5, 0.075 * level * g), (3.0, 0.16 * level * g), (1.4, 0.92)] {
+        let ws: Vec<f32> = core.iter().map(|c| w + (c - crate::model::ink::CORE)).collect();
+        f.fill(&ribbon(pts, &ws), fade(color, (a * alpha).min(1.0)));
+    }
+    if level > 1.2 {
+        let ws: Vec<f32> = core.iter().map(|c| c * 0.7).collect();
+        f.fill(&ribbon(pts, &ws), fade(theme::text(), 0.5 * (level - 1.0) * alpha));
+    }
+}
+
 impl Canvas<'_> {
+    /// Shape `s` drawn glowing: as wide as its ink makes it, if it has any that shows.
+    fn stroke_shape(&self, f: &mut Frame, s: &Shape, color: Color, level: f32, alpha: f32) {
+        let pts = self.screen(s);
+        match crate::model::ink::along(s) {
+            Some(thick) if thick.len() == pts.len() => glow_ink(f, &pts, &thick, color, level, alpha),
+            _ => glow(f, &pts, color, level, alpha),
+        }
+    }
+
     /// Instrument `i`'s colour.
     fn color(&self, i: usize) -> Color {
         self.colors.get(i).copied().unwrap_or_else(|| theme::instrument(i))
@@ -357,11 +438,11 @@ impl Canvas<'_> {
             let curve = |inst: usize| if self.curves.get(inst).copied().unwrap_or(false) { 0.5 } else { 1.0 };
             for (i, s) in self.shapes.iter().enumerate() {
                 if !self.selected.contains(&i) {
-                    glow(f, &self.screen(s), self.color(s.inst), curve(s.inst), self.alpha_of(s.inst) * curve(s.inst));
+                    self.stroke_shape(f, s, self.color(s.inst), curve(s.inst), self.alpha_of(s.inst) * curve(s.inst));
                 }
             }
             for s in self.selected.iter().filter_map(|i| self.shapes.get(*i)) {
-                glow(f, &self.screen(s), self.color(s.inst), 1.7, self.alpha_of(s.inst) * curve(s.inst).max(0.75));
+                self.stroke_shape(f, s, self.color(s.inst), 1.7, self.alpha_of(s.inst) * curve(s.inst).max(0.75));
             }
             if let Some(s) = self.lone() {
                 if s.is_made() {
@@ -585,9 +666,8 @@ impl Canvas<'_> {
             let Some(d) = degree_on(s, t) else { continue };
             let c = self.color(s.inst);
             let a = self.alpha_of(s.inst);
-            let pts = self.screen(s);
             for (half, level) in [(26.0, 1.4), (12.0, 2.0)] {
-                f.with_clip(Rectangle { x: x - half, y: 0.0, width: 2.0 * half, height: 1e5 }, |f| glow(f, &pts, c, level, a));
+                f.with_clip(Rectangle { x: x - half, y: 0.0, width: 2.0 * half, height: 1e5 }, |f| self.stroke_shape(f, s, c, level, a));
             }
             let p = Point::new(x, self.view.y_of(d));
             for (r, al) in [(9.0, 0.08), (5.0, 0.22), (2.4, 0.95)] {
@@ -600,8 +680,7 @@ impl Canvas<'_> {
     fn draw_draft(&self, f: &mut Frame, state: &Pointer) {
         let Some(d) = &self.draft else { return };
         let c = self.color(self.active);
-        let pts = self.screen(d);
-        glow(f, &pts, c, 1.3, 1.0);
+        self.stroke_shape(f, d, c, 1.3, 1.0);
         if self.tool == CanvasTool::Curve {
             for a in &d.anchors {
                 let p = self.at(a.at);
@@ -910,6 +989,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: [(0.0, 0.0), (2.0, 4.0), (2.0, 6.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
         };

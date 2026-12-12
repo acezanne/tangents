@@ -24,6 +24,7 @@ fn line(p: (f64, f64), q: (f64, f64)) -> Shape {
         env: None,
         velocity: None,
         tidy: None,
+        ink: None,
         inst: 0,
         anchors: vec![Anchor::corner(Pt::new(p.0, p.1)), Anchor::corner(Pt::new(q.0, q.1))],
     }

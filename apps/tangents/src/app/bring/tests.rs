@@ -51,6 +51,7 @@ fn shape(inst: usize, t0: f64, t1: f64, d: f64) -> Shape {
         env: None,
         velocity: None,
         tidy: None,
+        ink: None,
         anchors: vec![Anchor::corner(Pt::new(t0, d)), Anchor::corner(Pt::new(t1, d + 2.0))],
     }
 }
@@ -302,6 +303,7 @@ fn a_curve_fills_by_beats() {
         env: None,
         velocity: None,
         tidy: None,
+        ink: None,
         anchors: vec![Anchor::corner(Pt::new(0.0, 0.2)), Anchor::corner(Pt::new(0.5, 0.8))],
     };
     let out = filled_strokes(&[s], 8.0, 16.0);

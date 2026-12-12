@@ -12,6 +12,7 @@ pub mod envelope;
 pub mod family;
 pub mod grid;
 pub mod harmony;
+pub mod ink;
 pub mod matrix;
 pub mod mix;
 pub mod movement;

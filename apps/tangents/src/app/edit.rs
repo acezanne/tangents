@@ -67,6 +67,12 @@ impl Tangents {
             Message::SetCanvasTool(t) => self.set_canvas_tool(t),
             Message::BrushSmooth(v) => self.view.brush_smooth = v.clamp(0.0, 1.0),
             Message::BrushSmoothDone => self.keep_brush_smooth(),
+            Message::BrushExpression(v) => self.view.brush_expression = v.clamp(0.0, 1.0),
+            Message::BrushExpressionDone => self.keep_brush_ink(),
+            Message::BrushTip(t) => {
+                self.view.brush_tip = t;
+                self.keep_brush_ink();
+            }
             Message::WaveKind(k) => {
                 self.ctx.menu = None;
                 self.set_wave_kind(k);

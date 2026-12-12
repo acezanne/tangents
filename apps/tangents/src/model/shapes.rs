@@ -111,6 +111,9 @@ pub struct Shape {
     /// Smoothed or simplified, and the drawing that was (see `model::tidy`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tidy: Option<Box<crate::model::tidy::Tidy>>,
+    /// A brush stroke's thickness and how much of it shows and plays (see `model::ink`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink: Option<Box<crate::model::ink::Ink>>,
 }
 
 /// The shapes after "+" on the bars, which copies the last bar (`from` to `from + bar`, in
@@ -144,18 +147,18 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 impl Shape {
     /// A plain shape through `anchors`.
     pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
-        Shape { inst, anchors, wave: None, env: None, velocity: None, tidy: None }
+        Shape { inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None }
     }
 
     /// A wave shape: its points made by `w`.
     pub fn of_wave(inst: usize, w: Wave) -> Shape {
-        Shape { inst, anchors: w.anchors(), wave: Some(w), env: None, velocity: None, tidy: None }
+        Shape { inst, anchors: w.anchors(), wave: Some(w), env: None, velocity: None, tidy: None, ink: None }
     }
 
     /// The same shape as a plain one: its points as they are, the generator and the envelope
     /// gone (what editing its points by hand makes of a wave or a distorted shape).
     pub fn plain(&self) -> Shape {
-        Shape { velocity: self.velocity, ..Shape::new(self.inst, self.anchors.clone()) }
+        Shape { velocity: self.velocity, ink: self.ink.clone(), ..Shape::new(self.inst, self.anchors.clone()) }
     }
 
     /// Whether its points are made (by a wave's generator or an envelope), so they are not
@@ -290,7 +293,7 @@ impl Shape {
         let mut anchors = self.anchors.clone();
         if self.is_straight(seg) {
             anchors.insert(seg + 1, Anchor::corner(p0.lerp(p3, u)));
-            return Shape::new(self.inst, anchors);
+            return Shape { ink: self.ink.clone(), ..Shape::new(self.inst, anchors) };
         }
         let (a, b, c) = (p0.lerp(p1, u), p1.lerp(p2, u), p2.lerp(p3, u));
         let (ab, bc) = (a.lerp(b, u), b.lerp(c, u));
@@ -298,13 +301,15 @@ impl Shape {
         anchors[seg].h_out = Some(a.sub(p0));
         anchors[seg + 1].h_in = Some(c.sub(p3));
         anchors.insert(seg + 1, Anchor { at: m, h_in: Some(ab.sub(m)), h_out: Some(bc.sub(m)) });
-        Shape::new(self.inst, anchors)
+        // The same curve: its ink stays (the path's length shares do not change).
+        Shape { ink: self.ink.clone(), ..Shape::new(self.inst, anchors) }
     }
 
-    /// The same path drawn the other way round (anchors reversed, in and out handles swapped).
+    /// The same path drawn the other way round (anchors reversed, in and out handles swapped;
+    /// its ink's profile reversed too).
     pub fn reversed(&self) -> Shape {
         let anchors = self.anchors.iter().rev().map(|a| Anchor { at: a.at, h_in: a.h_out, h_out: a.h_in }).collect();
-        Shape::new(self.inst, anchors)
+        Shape { ink: self.ink.as_ref().map(|i| Box::new(i.reversed())), ..Shape::new(self.inst, anchors) }
     }
 
     /// Anchor `i` toggled between a corner (no handles) and a smooth anchor (handles along the
@@ -501,6 +506,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(t0, 1.0)), Anchor::corner(Pt::new(t1, 2.0))],
         };
@@ -520,6 +526,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
         }
@@ -534,7 +541,7 @@ mod tests {
     fn straight_segments_flatten_to_their_ends_and_curves_pass_through_anchors() {
         assert_eq!(line((0.0, 0.0), (1.0, 2.0)).flatten(), vec![Pt::new(0.0, 0.0), Pt::new(1.0, 2.0)]);
         let pts = [Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)];
-        let s = Shape { wave: None, env: None, velocity: None, tidy: None, inst: 1, anchors: smooth(&pts) };
+        let s = Shape { wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 1, anchors: smooth(&pts) };
         let flat = s.flatten();
         assert!(flat.len() > 10);
         assert!(flat.contains(&pts[1]) && flat.last() == Some(&pts[2]));
@@ -565,6 +572,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.0), Pt::new(2.0, 0.0)]),
         };
@@ -584,6 +592,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 0.0)]),
         }
@@ -630,6 +639,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: [(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
         };
@@ -668,6 +678,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 2,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.5), Pt::new(2.0, 0.0)]),
         };

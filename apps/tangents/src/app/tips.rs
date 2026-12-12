@@ -10,7 +10,8 @@
 //! where there is no room): a velocity slider for all of it, moving every velocity by the same
 //! amount, so their differences stay (mixed values show as their range); for drum hits all on
 //! one sound with several variations, the variations to pick; for shapes, the velocity of the
-//! notes they render and "smooth" and "simplify" (see `model::tidy`). Each slider drag is one
+//! notes they render and "smooth" and "simplify" (see `model::tidy`); for brush strokes their
+//! "expression" and tip (see `model::ink`). Each slider drag is one
 //! undo step. The panel stays while the selection does (escape or a click elsewhere drops it),
 //! hides while the selection is dragged, and takes no press outside its own controls.
 
@@ -53,6 +54,9 @@ pub enum TipMsg {
     /// The selected shapes' smooth and simplify (0 to 1).
     Smooth(f32),
     Simplify(f32),
+    /// The selected brush strokes' expression (0 to 1) and tip (see `model::ink`).
+    Expression(f32),
+    Nib(Option<f32>),
 }
 
 /// The tooltip's item and since when; a panel slider's drag: its gesture, the canvas mark, the
@@ -379,6 +383,10 @@ impl Tangents {
                     body = body
                         .push(text("a wave's or a distorted shape's points are made: no smoothing").size(theme::CAPTION).color(theme::text_faint()));
                 }
+                for r in self.ink_rows(&shapes) {
+                    lines += 1;
+                    body = body.push(r);
+                }
             }
             _ => {}
         }
@@ -423,6 +431,18 @@ impl Tangents {
                 };
                 self.report(r);
             }
+            TipMsg::Expression(v) => self.set_expression(owner, v),
+            TipMsg::Nib(n) => {
+                let mut all = self.canvas.shapes.clone();
+                for i in &self.view.shape_sel {
+                    if let Some(ink) = all.get_mut(*i).and_then(|s| s.ink.as_mut()) {
+                        ink.nib = n;
+                    }
+                }
+                if all != self.canvas.shapes {
+                    self.edit_shapes("shape-tip", all);
+                }
+            }
             TipMsg::Smooth(v) | TipMsg::Simplify(v) => {
                 let smooth = matches!(m, TipMsg::Smooth(_));
                 self.begin_panel_drag(owner, if smooth { "smooth" } else { "simplify" }, v);
@@ -438,6 +458,43 @@ impl Tangents {
                 self.report(r);
             }
         }
+    }
+
+    /// The panel's rows for the brush strokes among `shapes`: their expression and tip (the
+    /// first one's); none without brush strokes.
+    fn ink_rows(&self, shapes: &[&Shape]) -> Vec<Element<'_, Message>> {
+        let Some(ink) = shapes.iter().find_map(|s| s.ink.as_deref()) else { return Vec::new() };
+        let label = |s: &'static str| container(text(s).size(theme::CAPTION).color(theme::text_dim())).width(58);
+        let v = ink.amount;
+        let s = slider(0.0..=1.0, v, |v| Message::Tip(TipMsg::Expression(v)))
+            .step(0.01_f32)
+            .on_release(Message::Tip(TipMsg::Done))
+            .width(Length::Fill)
+            .style(theme::thin_slider);
+        let words = if v <= 0.0 { "off".to_string() } else { format!("{:.0} %", v * 100.0) };
+        let tip = crate::ui::nib::picker(&crate::model::ink::NIBS, ink.nib, v <= 0.0, |n| Message::Tip(TipMsg::Nib(n)));
+        vec![
+            row![label("expression"), s, container(text(words).size(theme::CAPTION).color(theme::text())).width(64)]
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .into(),
+            row![label("tip"), tip].spacing(6).align_y(Alignment::Center).into(),
+        ]
+    }
+
+    /// The expression slider at `v`: the selected brush strokes' (one undo step a drag).
+    fn set_expression(&mut self, owner: Owner, v: f32) {
+        self.begin_panel_drag(owner, "expression", v);
+        let Some(d) = &self.tips.drag else { return };
+        let (key, mark) = (d.key.clone(), d.mark);
+        let mut shapes = self.canvas.shapes.clone();
+        for (i, was) in self.view.shape_sel.iter().zip(&d.shapes) {
+            if let (Some(s), Some(ink)) = (shapes.get_mut(*i), was.ink.as_deref()) {
+                s.ink = Some(Box::new(crate::model::ink::Ink { amount: v.clamp(0.0, 1.0), ..ink.clone() }));
+            }
+        }
+        let r = self.commit(&key, mark, shapes);
+        self.report(r);
     }
 
     /// A slider drag begins (unless it has): one gesture, the selection as it was.

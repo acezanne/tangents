@@ -498,6 +498,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
         }
@@ -592,6 +593,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]),
         };

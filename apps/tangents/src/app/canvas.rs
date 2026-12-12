@@ -26,6 +26,7 @@ use super::Tangents;
 use super::canvas_edit::EditDrag;
 use crate::model::canvas::{self, snapped};
 use crate::model::grid::Grid;
+use crate::model::ink;
 use crate::model::notes::{DRAG_THRESHOLD, NoteKey, RULER_H};
 use crate::model::render::{self, Rendered, ScaleMap};
 use crate::model::settings::{self, Global, Tracks};
@@ -37,7 +38,7 @@ use crate::state::{CanvasTool, Editor, Focus};
 use crate::studio::{Res, VELOCITY};
 use crate::ui::canvas::{Caches, CanvasInput};
 use iced::Point;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// How far (points) a simplified brush stroke may stray from the pointer's path.
 const BRUSH_TOLERANCE: f32 = 2.5;
@@ -55,9 +56,12 @@ pub struct Snapshot {
 
 #[derive(Clone, Debug)]
 pub enum CanvasDrag {
-    /// Brush: the pointer's path so far (screen points).
+    /// Brush: the pointer's path so far (screen points), when it was at each (seconds from
+    /// the press, which was at `from`): its speed makes the stroke's thickness (`model::ink`).
     Brush {
         pts: Vec<Point>,
+        times: Vec<f32>,
+        from: std::time::Instant,
     },
     Line {
         from: Pt,
@@ -177,13 +181,19 @@ pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tra
         }
         let own = settings::of(tracks, inst.track.0);
         let e = own.effective(&global);
-        let notes = render::render(&mine, &ScaleMap::new(e.root, &e.mode), e.grid.steps_in(bar), total);
-        match &own.detail {
-            Some(d) if !d.0.is_empty() => {
-                let to: HashMap<NoteKey, NoteKey> = d.0.iter().map(|x| (x.at(), x.key())).collect();
-                out.extend(notes.into_iter().map(|r| Rendered { inst: r.inst, key: to.get(&r.key).copied().unwrap_or(r.key) }));
-            }
-            _ => out.extend(notes),
+        let (scale, steps) = (ScaleMap::new(e.root, &e.mode), e.grid.steps_in(bar));
+        let to: HashMap<NoteKey, NoteKey> = own.detail.iter().flat_map(|d| d.0.iter().map(|x| (x.at(), x.key()))).collect();
+        // Shapes whose ink shows render on their own: their notes changed by it (see
+        // `model::ink`), but for those a track's detail names (it has them as they were set).
+        let (inked, plain): (Vec<Shape>, Vec<Shape>) = mine.into_iter().partition(|s| s.ink.as_ref().is_some_and(|i| i.shows()));
+        let notes = render::render(&plain, &scale, steps, total);
+        let mut seen: HashSet<NoteKey> = notes.iter().map(|r| r.key).collect();
+        out.extend(notes.into_iter().map(|r| Rendered { inst: r.inst, key: to.get(&r.key).copied().unwrap_or(r.key) }));
+        for s in &inked {
+            let keys = render::render(std::slice::from_ref(s), &scale, steps, total).into_iter().map(|r| r.key).filter(|k| seen.insert(*k));
+            let (named, free): (Vec<NoteKey>, Vec<NoteKey>) = keys.partition(|k| to.contains_key(k));
+            let expressed = ink::express(s, &free, total);
+            out.extend(named.iter().filter_map(|k| to.get(k)).chain(&expressed).map(|key| Rendered { inst: s.inst, key: *key }));
         }
     }
     out.sort();
@@ -323,7 +333,7 @@ impl Tangents {
         let pt = v.to_pt(at.x, at.y);
         match self.view.canvas_tool {
             CanvasTool::Select => self.select_press(at, mods, double),
-            CanvasTool::Brush => self.canvas.drag = Some(CanvasDrag::Brush { pts: vec![at] }),
+            CanvasTool::Brush => self.canvas.drag = Some(CanvasDrag::Brush { pts: vec![at], times: vec![0.0], from: std::time::Instant::now() }),
             CanvasTool::Line => {
                 let p = self.snap(pt);
                 self.canvas.drag = Some(CanvasDrag::Line { from: p, to: p });
@@ -354,11 +364,12 @@ impl Tangents {
                 self.seek(at.x);
                 self.canvas.drag = Some(CanvasDrag::Ruler);
             }
-            Some(CanvasDrag::Brush { mut pts }) => {
+            Some(CanvasDrag::Brush { mut pts, mut times, from }) => {
                 if pts.last().is_none_or(|l| l.distance(at) >= 1.0) {
                     pts.push(at);
+                    times.push(from.elapsed().as_secs_f32());
                 }
-                self.canvas.drag = Some(CanvasDrag::Brush { pts });
+                self.canvas.drag = Some(CanvasDrag::Brush { pts, times, from });
             }
             Some(CanvasDrag::Line { from, .. }) => self.canvas.drag = Some(CanvasDrag::Line { from, to: self.snap(pt) }),
             Some(CanvasDrag::Wave { from, period, .. }) => self.canvas.drag = Some(CanvasDrag::Wave { from, to: self.snap(pt), period, at }),
@@ -387,7 +398,7 @@ impl Tangents {
 
     fn canvas_release(&mut self, _at: Point) {
         match self.canvas.drag.take() {
-            Some(CanvasDrag::Brush { pts }) => self.finish_brush(&pts),
+            Some(CanvasDrag::Brush { pts, times, .. }) => self.finish_brush(&pts, &times),
             Some(CanvasDrag::Line { from, to }) => {
                 let v = self.canvas_view();
                 let (a, b) = (v.to_screen(from), v.to_screen(to));
@@ -517,7 +528,7 @@ impl Tangents {
         }
     }
 
-    fn finish_brush(&mut self, pts: &[Point]) {
+    fn finish_brush(&mut self, pts: &[Point], times: &[f32]) {
         let v = self.canvas_view();
         let travel: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
         if travel < DRAG_THRESHOLD {
@@ -525,15 +536,16 @@ impl Tangents {
             self.add_shape(vec![Anchor::corner(self.snap(v.to_pt(p.x, p.y)))]);
             return;
         }
-        let shape = self.brush_shape(pts, true);
+        let shape = self.brush_shape(pts, times, true);
         self.add(shape);
     }
 
     /// The shape a brush stroke along `pts` (screen points) makes: simplified within a hair of
     /// the pointer's path and curved through what is left (its ends snapped, if `snap`); that is
     /// its drawing, and it gets the brush's smoothing on top (see `model::tidy`, so the shape's
-    /// own smooth back at 0 gives the drawing back).
-    pub(super) fn brush_shape(&self, pts: &[Point], snap: bool) -> Shape {
+    /// own smooth back at 0 gives the drawing back). Its ink is the speed along it (`times`, in
+    /// seconds; none: even), with the brush's expression and tip (see `model::ink`).
+    pub(super) fn brush_shape(&self, pts: &[Point], times: &[f32], snap: bool) -> Shape {
         let v = self.canvas_view();
         let raw: Vec<(f32, f32)> = pts.iter().map(|p| (p.x, p.y)).collect();
         let mut kept: Vec<Pt> = shapes::simplify(&raw, BRUSH_TOLERANCE).into_iter().map(|(x, y)| v.to_pt(x, y)).collect();
@@ -545,7 +557,9 @@ impl Tangents {
                 }
             }
         }
-        let drawn = Shape::new(self.studio.active, shapes::smooth(&kept));
+        let aspect = v.row_h / v.vp.px_per_beat.max(1e-3);
+        let ink = ink::Ink::drawn(&raw, times, self.view.brush_expression, self.view.brush_tip, aspect);
+        let drawn = Shape { ink: Some(Box::new(ink)), ..Shape::new(self.studio.active, shapes::smooth(&kept)) };
         crate::model::tidy::tidy(&drawn, Some(self.view.brush_smooth), None)
     }
 
@@ -704,13 +718,13 @@ impl Tangents {
         let inst = self.studio.active;
         let anchors = match (&self.canvas.drag, &self.canvas.curve) {
             // As it will be, smoothed, but its ends with the pointer (snapped at the release).
-            (Some(CanvasDrag::Brush { pts }), _) => return Some(self.brush_shape(pts, false)),
+            (Some(CanvasDrag::Brush { pts, times, .. }), _) => return Some(self.brush_shape(pts, times, false)),
             (Some(CanvasDrag::Line { from, to }), _) => vec![Anchor::corner(*from), Anchor::corner(*to)],
             (Some(CanvasDrag::Wave { from, to, period, .. }), _) => return Some(Shape::of_wave(inst, self.draft_wave(*from, *to, *period))),
             (_, Some(c)) => c.clone(),
             _ => return None,
         };
-        Some(Shape { wave: None, env: None, velocity: None, tidy: None, inst, anchors })
+        Some(Shape { wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors })
     }
 
     /// Briefly plays the first note a shape renders to.

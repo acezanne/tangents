@@ -259,6 +259,11 @@ pub enum Message {
     /// The smoothing new brush strokes get (the brush's slider); `BrushSmoothDone` keeps it.
     BrushSmooth(f32),
     BrushSmoothDone,
+    /// The expression new brush strokes get (the brush's second slider); `BrushExpressionDone`
+    /// keeps it. `BrushTip`: their tip (a flat nib's angle in degrees; none: round), kept.
+    BrushExpression(f32),
+    BrushExpressionDone,
+    BrushTip(Option<f32>),
     /// The wave tool's kind (it becomes the tool); `w` (shift: back): the wave tool, or its
     /// next kind when it is the tool.
     WaveKind(crate::model::wave::WaveKind),
@@ -701,6 +706,17 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         return true;
     }
     let one = match name {
+        // Brush strokes with expression (see `brush::look_ink`).
+        "ink" => {
+            brush::look_ink(app);
+            return true;
+        }
+        // The last shape selected (its panel), the select tool on.
+        "select-last" => {
+            let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
+            app.view.shape_sel = app.canvas.shapes.len().checked_sub(1).into_iter().collect();
+            return true;
+        }
         "perf" => Message::Perf(perf::PerfMsg::Toggle),
         "perf-pad" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Pad)),
         "perf-slider" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Slider)),
@@ -1173,8 +1189,19 @@ impl Tangents {
         studio.set_active(projects.meta.active);
         let tab = crate::model::mix::Channel::parse(&projects.meta.tab, studio.active);
         let wave_kind = projects.store.as_ref().and_then(|s| s.prefs().wave_kind).unwrap_or_default();
-        let brush_smooth = brush::saved(projects.store.as_ref().map(|s| s.prefs()).as_ref());
-        let view = View { grid: projects.grid(), editor: Editor::opened(&projects.meta.editor), tab, wave_kind, brush_smooth, ..View::default() }
+        let prefs = projects.store.as_ref().map(|s| s.prefs());
+        let brush_smooth = brush::saved(prefs.as_ref());
+        let (brush_expression, brush_tip) = brush::saved_ink(prefs.as_ref());
+        let view = View {
+            grid: projects.grid(),
+            editor: Editor::opened(&projects.meta.editor),
+            tab,
+            wave_kind,
+            brush_smooth,
+            brush_expression,
+            brush_tip,
+            ..View::default()
+        }
             .with_zoom(projects.meta.zoom);
         let canvas = canvas::CanvasState::new(
             projects.meta.shapes.clone(),

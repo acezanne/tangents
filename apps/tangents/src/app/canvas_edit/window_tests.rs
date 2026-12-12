@@ -16,6 +16,7 @@ fn line(inst: usize, a: (f64, f64), b: (f64, f64)) -> Shape {
         env: None,
         velocity: None,
         tidy: None,
+        ink: None,
         inst,
         anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
     }

@@ -128,7 +128,8 @@ pub fn transformed(shape: &Shape, m: &Affine) -> Shape {
         }
     }
     let anchors = shape.anchors.iter().map(|a| Anchor { at: pt(a.at), h_in: dir(a.h_in), h_out: dir(a.h_out) }).collect();
-    Shape::new(shape.inst, anchors)
+    // A brush stroke's ink stays (its profile goes by shares of the length), its nib turned.
+    Shape { ink: shape.ink.as_ref().map(|i| Box::new(i.mapped(m))), ..Shape::new(shape.inst, anchors) }
 }
 
 /// The shapes reversed in time about the middle of their span: the last note first. Each path
@@ -326,6 +327,7 @@ mod tests {
                 env: None,
                 velocity: None,
                 tidy: None,
+                ink: None,
                 inst: 0,
                 anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 2.0)]),
             },
@@ -334,6 +336,7 @@ mod tests {
                 env: None,
                 velocity: None,
                 tidy: None,
+                ink: None,
                 inst: 1,
                 anchors: vec![Anchor::corner(Pt::new(1.0, 4.0)), Anchor::corner(Pt::new(2.0, 6.0))],
             },
@@ -386,6 +389,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 0.0))],
         };
@@ -415,6 +419,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (2.0, 2.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
         };

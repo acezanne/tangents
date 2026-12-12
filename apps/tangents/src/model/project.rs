@@ -78,6 +78,12 @@ pub struct Prefs {
     /// The smoothing new brush strokes get, 0 to 1 (None: the default; see `app::brush`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brush_smooth: Option<f32>,
+    /// The expression new brush strokes get, 0 to 1 (None: 0), and their tip (a flat nib's
+    /// angle in degrees; None: round; see `app::brush`, `model::ink`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brush_expression: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brush_tip: Option<f32>,
     /// The devices chosen lately for "midi out" tracks, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_devices: Vec<crate::device_data::DeviceRef>,
@@ -183,6 +189,8 @@ impl Default for Prefs {
             gamepad_keys_off: Vec::new(),
             wave_kind: None,
             brush_smooth: None,
+            brush_expression: None,
+            brush_tip: None,
             recent_devices: Vec::new(),
             rig: crate::model::rig::Rig::default(),
             connected_folded: false,
@@ -964,6 +972,7 @@ mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 1,
             anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 2.5))],
         }];

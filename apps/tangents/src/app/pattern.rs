@@ -471,6 +471,7 @@ pub(super) mod tests {
             env: None,
             velocity: None,
             tidy: None,
+            ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(0.0, 2.0)), Anchor::corner(Pt::new(4.0, 2.0))],
         };

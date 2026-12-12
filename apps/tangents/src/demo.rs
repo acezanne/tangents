@@ -69,6 +69,7 @@ pub fn shapes() -> Vec<crate::model::shapes::Shape> {
         env: None,
         velocity: None,
         tidy: None,
+        ink: None,
         inst,
         anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
     };
@@ -81,6 +82,7 @@ pub fn shapes() -> Vec<crate::model::shapes::Shape> {
         env: None,
         velocity: None,
         tidy: None,
+        ink: None,
         inst: 2,
         anchors: vec![
             Anchor { at: Pt::new(4.0, 8.0), h_in: None, h_out: Some(Pt::new(0.8, 4.0)) },
@@ -89,7 +91,7 @@ pub fn shapes() -> Vec<crate::model::shapes::Shape> {
         ],
     };
     vec![
-        Shape { wave: None, env: None, velocity: None, tidy: None, inst: 0, anchors: smooth(&wave) },
+        Shape { wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors: smooth(&wave) },
         line(1, (0.0, 4.0), (4.0, 4.0)),
         line(1, (4.0, 5.0), (8.0, 5.0)),
         line(2, (0.5, 7.0), (1.5, 11.0)),

@@ -1152,8 +1152,15 @@ mod tests {
         let _ = a.update(Message::AddInstrument);
         let insts: Vec<_> = a.studio.instruments().iter().map(|i| i.track).collect();
         let pt = |t, d| crate::model::shapes::Anchor::corner(crate::model::shapes::Pt { t, d });
-        let shape =
-            |inst| crate::model::shapes::Shape { wave: None, env: None, velocity: None, tidy: None, inst, anchors: vec![pt(0.0, 0.0), pt(2.0, 3.0)] };
+        let shape = |inst| crate::model::shapes::Shape {
+            wave: None,
+            env: None,
+            velocity: None,
+            tidy: None,
+            ink: None,
+            inst,
+            anchors: vec![pt(0.0, 0.0), pt(2.0, 3.0)],
+        };
         a.edit_shapes("test", vec![shape(0), shape(1), shape(2)]);
         let shapes = a.canvas.shapes.clone();
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Inst(1))));

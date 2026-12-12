@@ -28,6 +28,7 @@ pub mod lane_header;
 pub mod margin;
 pub mod matrix;
 pub mod menu;
+pub mod nib;
 pub mod oklch;
 pub mod midi_overview;
 pub mod pads;
