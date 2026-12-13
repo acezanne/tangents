@@ -255,7 +255,7 @@ impl Tangents {
         }
     }
 
-    fn channel_color(&self, ch: Channel) -> Color {
+    pub(in crate::app) fn channel_color(&self, ch: Channel) -> Color {
         crate::ui::theme::track_ink(match ch {
             Channel::Inst(i) => self.inst_color(i),
             Channel::Drums | Channel::DrumTrack(_) => self.studio.channel_track(ch).map_or(theme::DRUM, |t| self.drum_color(t)),

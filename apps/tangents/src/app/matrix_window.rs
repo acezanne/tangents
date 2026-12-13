@@ -343,6 +343,8 @@ pub struct RowView {
     pub control: Option<Control>,
     pub st: Standard,
     pub speed: &'static str,
+    /// How many times it plays its signal over a pass of the arrangement (see `row_ratio`).
+    pub ratio: f64,
     /// Where the source is read now (0 … 1 across one pass of it), and the row's output now.
     pub read: f32,
     pub out: Option<f32>,
@@ -543,10 +545,9 @@ impl Tangents {
             self.mx.previews.clear();
             return;
         }
-        let beats = self.arrangement_beats();
         let mut out = HashMap::new();
         for r in &self.projects.meta.matrix.rows {
-            let Some(src) = self.source_signal(&r.source) else { continue };
+            let Some((src, beats)) = self.row_source(r) else { continue };
             let signal = if r.standard().tangent { thin(&matrix::tangent(&src, beats), PREVIEW_POINTS) } else { thin(&src, PREVIEW_POINTS) };
             out.insert(r.id, Preview { source: thin(&src, PREVIEW_POINTS), signal });
         }
@@ -579,7 +580,8 @@ impl Tangents {
             .iter()
             .map(|r| {
                 let st = r.standard();
-                let read = passes * matrix::speed_ratio(st.speed);
+                let ratio = self.row_ratio(r);
+                let read = passes * ratio;
                 let source_missing = self.source_status(&r.source);
                 let control = r.source.control().cloned();
                 let out = match control {
@@ -605,7 +607,10 @@ impl Tangents {
                     id: r.id,
                     enabled: r.enabled,
                     source: r.source.clone(),
-                    source_label: self.source_label(&r.source),
+                    source_label: match r.cycle {
+                        Some(c) => format!("{} · loops {}", self.source_label(&r.source), crate::model::autoauto::beats_text(c.beats)),
+                        None => self.source_label(&r.source),
+                    },
                     source_missing,
                     curve: match r.source {
                         Source::Curve { id } => m.curve(id).map(|c| c.id),
@@ -614,6 +619,7 @@ impl Tangents {
                     control,
                     st,
                     speed: matrix::speed(st.speed).1,
+                    ratio,
                     read: read.rem_euclid(1.0) as f32,
                     out,
                     targets,

@@ -50,6 +50,9 @@ pub struct MatrixState {
     /// Targets a device panel holds for now (tg-chop's sample buttons held down): each driven
     /// by its live value, out of the history; under the hand.
     pub held: Vec<(Target, Arc<AtomicU32>)>,
+    /// Auto-automate's loop previewed: each a live value its lane keeps up to date (see
+    /// `autoauto`); under the hand.
+    pub preview: Vec<(Target, Arc<AtomicU32>)>,
     /// The table's targets as they are moved at the playhead (in their units; NaN where no
     /// row sets one), read each tick while playing: the controls follow them. Empty: stopped.
     pub moved: Vec<f32>,
@@ -463,10 +466,29 @@ impl Tangents {
         }
     }
 
-    /// Row `row`'s signal before the depth: the source, or its tangent.
+    /// Row `row`'s signal before the depth: the source, or its tangent. A row with a cycle (see
+    /// `matrix::Cycle`): its curve over one cycle, turned to the song's phase.
     pub fn row_signal(&self, row: &Row) -> Option<Vec<f32>> {
-        let sig = self.source_signal(&row.source)?;
-        Some(if row.standard().tangent { matrix::tangent(&sig, self.arrangement_beats()) } else { sig })
+        let (sig, beats) = self.row_source(row)?;
+        Some(if row.standard().tangent { matrix::tangent(&sig, beats) } else { sig })
+    }
+
+    /// Row `row`'s source over its cycle (the arrangement, or its own: see `matrix::Cycle`), and
+    /// the cycle's length in beats.
+    pub fn row_source(&self, row: &Row) -> Option<(Vec<f32>, f64)> {
+        match (row.cycle, &row.source) {
+            (Some(c), Source::Curve { id }) => {
+                let curve = self.projects.meta.matrix.curve(*id)?;
+                Some((c.phased(&matrix::curve_signal(&curve.strokes, matrix::points_for(c.beats))), c.beats))
+            }
+            _ => Some((self.source_signal(&row.source)?, self.arrangement_beats())),
+        }
+    }
+
+    /// How many times row `row` plays its signal over a pass of the arrangement (its speed, and
+    /// its cycle if it has one).
+    pub fn row_ratio(&self, row: &Row) -> f64 {
+        matrix::speed_ratio(row.standard().speed) * row.cycle.map_or(1.0, |c| c.ratio(self.arrangement_beats()))
     }
 
     /// The parameters of track `track` the matrix drives now (enabled rows with their source
@@ -519,7 +541,7 @@ impl Tangents {
     /// hand on a target ([`MatrixState::hand`]) takes it from the rows.
     pub fn matrix_built(&self) -> Built {
         let m = &self.projects.meta.matrix;
-        let held = |t: &Target| self.matrix.hand.iter().any(|(h, _)| h == t);
+        let held = |t: &Target| self.matrix.hand.iter().chain(&self.matrix.preview).any(|(h, _)| h == t);
         let mut slots: Vec<(u64, u8)> = Vec::new();
         let mut drivers = Vec::new();
         for r in m.rows.iter().filter(|r| r.enabled && r.source.control().is_none()) {
@@ -540,7 +562,7 @@ impl Tangents {
                 let Ok(slot) = u8::try_from(slot) else { continue };
                 drivers.push(ModDriver {
                     signal: Arc::clone(&sig),
-                    ratio: matrix::speed_ratio(st.speed),
+                    ratio: self.row_ratio(r),
                     depth: st.depth,
                     gain: st.gain,
                     slot,
@@ -576,7 +598,7 @@ impl Tangents {
                     };
                     return Some(ModConnection { signal: Arc::from(Vec::new()), ratio: 1.0, depth: st.depth, gain: st.gain, targets, live, driven });
                 }
-                let (ratio, depth, gain) = (matrix::speed_ratio(st.speed), st.depth, st.gain);
+                let (ratio, depth, gain) = (self.row_ratio(r), st.depth, st.gain);
                 Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets, live: None, driven: None })
             })
             .collect();
@@ -601,8 +623,10 @@ impl Tangents {
                 );
             }
         }
-        // The hand last (a parameter's first connection sets it; it has the target alone).
-        for (t, cell) in &self.matrix.hand {
+        // The hand last (a parameter's first connection sets it; it has the target alone), and
+        // auto-automate's loop previewed (see `autoauto`), which no hand is on.
+        let preview = self.matrix.preview.iter().filter(|(t, _)| !self.matrix.hand.iter().any(|(h, _)| h == t));
+        for (t, cell) in self.matrix.hand.iter().chain(preview) {
             if let Ok(target) = self.resolve_target(t) {
                 conns.push(ModConnection {
                     signal: Arc::from(Vec::new()),

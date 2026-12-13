@@ -324,6 +324,38 @@ pub struct Row {
     /// Off: bypassed (the targets go back to their own values).
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// A loop of a few beats instead of the arrangement (auto-automate's, see [`Cycle`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<Cycle>,
+}
+
+/// A row whose curve spans a loop of `beats` instead of a pass of the arrangement (made by
+/// auto-automate, see `model::autoauto`): the curve's x 0…1 is one cycle, and a cycle starts at
+/// song beat `at` (0 ≤ at < beats) plus whole cycles, counted from the arrangement's start
+/// straight on across its loop. The speed still applies (×2: twice as fast).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cycle {
+    pub beats: f64,
+    #[serde(default)]
+    pub at: f64,
+}
+
+impl Cycle {
+    /// Cycles per arrangement pass of `song` beats (before the speed).
+    pub fn ratio(&self, song: f64) -> f64 {
+        if self.beats > 1e-9 { song.max(0.0) / self.beats } else { 1.0 }
+    }
+
+    /// A signal over one cycle as drawn (x 0 at the cycle's start) turned so its first point is
+    /// at a whole number of cycles from the arrangement's start.
+    pub fn phased(&self, sig: &[f32]) -> Vec<f32> {
+        let n = sig.len();
+        if n == 0 || self.beats <= 1e-9 {
+            return sig.to_vec();
+        }
+        let shift = ((self.at / self.beats).rem_euclid(1.0) * n as f64).round() as usize % n;
+        (0..n).map(|k| sig[(k + n - shift) % n]).collect()
+    }
 }
 
 fn yes() -> bool {
@@ -333,7 +365,7 @@ fn yes() -> bool {
 impl Row {
     pub fn new(id: u64, source: Source, targets: Vec<Target>) -> Row {
         let targets = targets.into_iter().take(MAX_TARGETS).map(Link::full).collect();
-        Row { id, source, chain: vec![Transformer::Standard(Standard::default())], targets, enabled: true }
+        Row { id, source, chain: vec![Transformer::Standard(Standard::default())], targets, enabled: true, cycle: None }
     }
 
     /// The standard transformer (every row has one; a default if a file lost it).
@@ -792,6 +824,21 @@ mod tests {
         assert!((t[n / 4] - 1.0).abs() < 1e-3, "the ramp is the steepest that is not a jump: {}", t[n / 4]);
         // Smoothing: one point either side at least, no more than 1/96 beat.
         assert_eq!(tangent(&tri, 4.0).len(), n);
+    }
+
+    #[test]
+    fn a_cycle_loops_a_few_beats_in_phase_with_the_song() {
+        let c = Cycle { beats: 2.0, at: 0.5 };
+        assert_eq!(c.ratio(32.0), 16.0);
+        // A quarter of a cycle late: what was drawn at x 0 sounds a quarter in.
+        assert_eq!(c.phased(&[1.0, 2.0, 3.0, 4.0]), vec![4.0, 1.0, 2.0, 3.0]);
+        assert_eq!(Cycle { beats: 2.0, at: 0.0 }.phased(&[1.0, 2.0]), vec![1.0, 2.0]);
+        // Kept in the file only when there.
+        let mut row = Row::new(1, Source::Curve { id: 2 }, vec![]);
+        assert!(!serde_json::to_string(&row).unwrap().contains("cycle"));
+        row.cycle = Some(c);
+        let back: Row = serde_json::from_str(&serde_json::to_string(&row).unwrap()).unwrap();
+        assert_eq!(back, row);
     }
 
     #[test]

@@ -63,6 +63,8 @@ pub enum LookMsg {
     Marks(crate::model::timing::Marks),
     /// Alt + scroll's direction flipped (see `model::timing::later_by`).
     TimingFlipped(bool),
+    /// Auto-automate on or off (see `autoauto`).
+    AutoAutomate(bool),
 }
 
 /// The theme as the prefs keep it, the picker open and its hue, the settings tab shown.
@@ -145,6 +147,14 @@ impl Tangents {
             }
             LookMsg::TimingFlipped(on) => {
                 self.look.prefs.timing.flipped = on;
+                self.save_look();
+            }
+            LookMsg::AutoAutomate(on) => {
+                self.look.prefs.auto_automate_off = !on;
+                if !on {
+                    self.auto_close_now();
+                }
+                self.movement.menu = None;
                 self.save_look();
             }
         }
@@ -236,7 +246,42 @@ impl Tangents {
                 .size(theme::CAPTION)
                 .color(theme::text_faint()),
         );
-        col.push(space().height(10)).push(self.note_colours_section()).push(space().height(10)).push(self.timing_section()).into()
+        col.push(space().height(10))
+            .push(self.note_colours_section())
+            .push(space().height(10))
+            .push(self.timing_section())
+            .push(space().height(10))
+            .push(self.auto_section())
+            .into()
+    }
+
+    /// Auto-automate: on or off.
+    fn auto_section(&self) -> Element<'_, Message> {
+        let on = self.auto_on();
+        let switch = controls::group(
+            [(true, "on"), (false, "off")]
+                .into_iter()
+                .map(|(v, w)| (w.to_string(), on == v, Some(Message::Look(LookMsg::AutoAutomate(v)))))
+                .collect(),
+        );
+        Column::new()
+            .spacing(4)
+            .push(caption("auto-automate"))
+            .push(
+                row![text("lanes").size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
+                    .spacing(8)
+                    .padding([2, 6])
+                    .align_y(Alignment::Center),
+            )
+            .push(
+                text(
+                    "move a slider or pad in the inspector: a little scope opens under its row. pick beats (top) or bars \
+                     (bottom) of what you did, hear it loop, keep it as a matrix take.",
+                )
+                    .size(theme::CAPTION)
+                    .color(theme::text_faint()),
+            )
+            .into()
     }
 
     /// Micro-timing: which marks show, and which way alt + scroll moves an offset.

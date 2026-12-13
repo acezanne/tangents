@@ -247,7 +247,7 @@ pub enum MoveMsg {
 
 /// A control's input as its first press (what `control_targets` reads), and whether it is a
 /// right click (with where).
-fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
+pub(super) fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
     let knob = |i: &KnobInput| match i {
         KnobInput::Context(s) => Some(*s),
         _ => None,
@@ -756,7 +756,7 @@ impl Tangents {
     }
 
     pub(super) fn moved_by(&self, press: &Message, axis: usize) -> Option<f32> {
-        if self.matrix.moved.is_empty() {
+        if self.matrix.moved.is_empty() && self.matrix.preview.is_empty() {
             return None;
         }
         self.moved_target(&self.control_targets(press)?.into_iter().nth(axis)?)
@@ -764,6 +764,10 @@ impl Tangents {
 
     /// Where the rows move `t` at the playhead now (in its units), if they do.
     pub(super) fn moved_target(&self, t: &Target) -> Option<f32> {
+        // Auto-automate's loop previewed moves its control (see `autoauto`).
+        if let Some(n) = self.auto_preview_travel(t) {
+            return Some(self.resolve_target(t).ok()?.range.value(n));
+        }
         if self.matrix.moved.is_empty() {
             return None;
         }
@@ -1106,7 +1110,7 @@ impl Tangents {
     }
 
     /// A parameter's short name ("volume", "cutoff", "pad 1 across").
-    fn param_short(&self, t: &Target) -> String {
+    pub(super) fn param_short(&self, t: &Target) -> String {
         let label = self.target_name(t);
         label.rsplit(" · ").next().unwrap_or(&label).to_string()
     }
@@ -1214,6 +1218,10 @@ impl Tangents {
         col = col.push(hairline());
         col = col.push(entry(if pad { "record movement (both axes)" } else { "record movement" }, Message::Move(MoveMsg::Record)));
         col = col.push(entry("draw a shape", Message::Move(MoveMsg::Draw)));
+        // Auto-automate (see `autoauto`), app-wide.
+        let auto = self.auto_on();
+        let word = if auto { "auto-automate: on" } else { "auto-automate: off" };
+        col = col.push(entry(word, Message::Look(super::look_feel::LookMsg::AutoAutomate(!auto))));
         menu::panel(container(col).width(MENU_W))
     }
 
@@ -1517,7 +1525,7 @@ fn made_up(t: f64, axis: usize) -> f64 {
     (base + wobble + jump).clamp(0.0, 1.0)
 }
 
-fn mod_cell(v: f32) -> Arc<AtomicU32> {
+pub(super) fn mod_cell(v: f32) -> Arc<AtomicU32> {
     soundcraft_mix::live_cell(v)
 }
 
@@ -1555,7 +1563,7 @@ pub fn place(bounds: Rectangle, size: Size, area: Size) -> (f32, f32) {
 }
 
 /// "drums · tg-space · size" and "drums · tg-space · decay": "drums · tg-space".
-fn common_prefix(names: &[String]) -> String {
+pub(super) fn common_prefix(names: &[String]) -> String {
     let parts: Vec<Vec<&str>> = names.iter().map(|n| n.split(" · ").collect()).collect();
     let mut out = Vec::new();
     for (i, p) in parts[0].iter().enumerate() {

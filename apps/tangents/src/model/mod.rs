@@ -2,6 +2,7 @@
 //! unit tested.
 
 pub mod audio;
+pub mod autoauto;
 pub mod automation;
 pub mod bars;
 pub mod canvas;

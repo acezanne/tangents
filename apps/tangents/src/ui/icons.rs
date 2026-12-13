@@ -62,6 +62,8 @@ pub enum Icon {
     Rows,
     /// Back to the global setting (or the default): a small cross.
     Reset,
+    /// Keep: a small tick.
+    Check,
     /// Drums: four pads.
     Pads,
     /// A gamepad: its body, a cross at the left, two buttons at the right.
@@ -218,6 +220,7 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(7.0, 7.0), (17.0, 17.0)]);
             poly(b, &[(17.0, 7.0), (7.0, 17.0)]);
         }
+        Icon::Check => poly(b, &[(5.5, 12.5), (10.0, 17.0), (18.5, 7.5)]),
         Icon::Expand => {
             for (a, c, d) in [
                 ((4.0, 9.0), (4.0, 4.0), (9.0, 4.0)),

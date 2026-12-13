@@ -274,7 +274,7 @@ nudge: pushing moves the value along, let go it stays",
             (None, Some(p)) => {
                 // This pass of the arrangement as the row plays it: the speed, the depth, the
                 // gain and the clip.
-                let ratio = matrix::speed_ratio(r.st.speed);
+                let ratio = r.ratio;
                 let pass = passes.floor();
                 let n = SCOPE_W as usize / 2;
                 let values = (0..n).map(|k| r.st.apply(soundcraft_mix::sample_signal(&p.signal, (pass + k as f64 / n as f64) * ratio))).collect();

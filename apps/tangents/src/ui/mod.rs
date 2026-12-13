@@ -44,6 +44,7 @@ pub mod popover;
 pub mod qr;
 pub mod range;
 pub mod rewind;
+pub mod scope_lane;
 pub mod scrollbar;
 pub mod space;
 pub mod spectrum;

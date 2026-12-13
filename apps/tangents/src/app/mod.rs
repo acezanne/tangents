@@ -11,6 +11,7 @@
 //! `projects` keeps the project on disk, `shots` runs the screenshot modes, `view` lays it out.
 
 pub mod agent;
+pub mod autoauto;
 pub mod audio;
 mod audio_view;
 mod audition;
@@ -377,6 +378,10 @@ pub enum Message {
     Gallery(gallery::GalleryMsg),
     /// A control's automation menu, its recording helper and curve editor.
     Move(movement::MoveMsg),
+    /// A control row's message, with the row it came from (see `autoauto`).
+    InRow(autoauto::RowAt, Box<Message>),
+    /// Auto-automate's lane (see `autoauto`).
+    Auto(autoauto::AutoMsg),
     /// The dialog of a dropped MIDI file (see `midi_drop`).
     MidiFile(midi_drop::MidiDropMsg),
     /// Bringing tracks over from another project (see `bring`).
@@ -533,6 +538,8 @@ pub struct Tangents {
     pub(crate) perf: perf::PerfUi,
     pub(crate) gallery: gallery::Gallery,
     pub(crate) movement: movement::MoveUi,
+    /// Auto-automate's lane (see `autoauto`).
+    pub(crate) auto: autoauto::AutoState,
     /// The windows, and the matrix window's own state (see `matrix_window`).
     pub(crate) mx: matrix_window::MatrixUi,
     /// Drum variance: the player's table and what feeds it (see `variance`).
@@ -710,6 +717,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     }
     // Manual micro-timing (`nudge:<hit|note|shape|audio>:<i>:<ms>`) and its marks
     // (`timing-marks:<all|manual|off>`, see `timing`).
+    // Auto-automate's lane, made up (see `autoauto`).
+    if let Some(what) = name.strip_prefix("auto:") {
+        return app.look_auto(what);
+    }
     if let Some(spec) = name.strip_prefix("nudge:") {
         return app.look_nudge(spec);
     }
@@ -1531,6 +1542,7 @@ impl Tangents {
             perf: perf::PerfUi::default(),
             gallery: gallery::Gallery::default(),
             movement: movement::MoveUi::default(),
+            auto: autoauto::AutoState::default(),
             mx: matrix_window::MatrixUi::new(matrix_place),
             variance,
             editors_h: std::cell::Cell::new(0.0),
@@ -1583,11 +1595,15 @@ impl Tangents {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         self.on_main_thread &= std::thread::current().name() == Some("main");
+        // A row's control: its row noted, and auto-automate's capture (see `autoauto`).
+        let message = self.auto_unwrap(message);
+        let touch = self.auto_before(&message);
         let control = movement::is_control(&message).then(|| message.clone());
         let task = self.dispatch(message);
         if let Some(m) = &control {
             self.movement_after(m);
         }
+        self.auto_after(touch);
         self.sync();
         self.timing_follow();
         self.prune_rows();
@@ -1811,6 +1827,8 @@ impl Tangents {
             Message::Perf(m) => self.perf_msg(m),
             Message::Gallery(m) => return self.gallery_msg(m),
             Message::Move(m) => return self.move_msg(m),
+            Message::Auto(m) => self.auto_msg(m),
+            Message::InRow(_, m) => return self.handle(*m),
             Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
             Message::ToStart => self.jump_to_start(),
             Message::NextVisual => self.next_visual(),
@@ -1821,7 +1839,14 @@ impl Tangents {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let scrubbing = self.hist.rewind.as_ref().is_some_and(|r| r.dragging);
-        let upkeep = if self.player.is_playing() || self.shot.is_some() || self.spectrum.live() || self.meters.live() || scrubbing || self.pad_glow_live() {
+        let upkeep = if self.player.is_playing()
+            || self.shot.is_some()
+            || self.spectrum.live()
+            || self.meters.live()
+            || scrubbing
+            || self.pad_glow_live()
+            || self.auto_live()
+        {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Backstop)])
         } else if self.player.any_editor_open()
@@ -2127,6 +2152,7 @@ impl Tangents {
         self.last_tick = Some(now);
         self.gallery_poll();
         self.move_tick();
+        self.auto_tick();
         self.poll_editor();
         if self.studio.stretching() {
             self.stretch_tick();

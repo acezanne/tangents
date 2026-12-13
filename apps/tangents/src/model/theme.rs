@@ -60,6 +60,13 @@ pub struct ThemePrefs {
     /// Micro-timing: which timing marks show, and which way alt + scroll nudges.
     #[serde(default, skip_serializing_if = "crate::model::timing::TimingLook::is_default")]
     pub timing: crate::model::timing::TimingLook,
+    /// Auto-automate switched off (it is on unless switched off; see `app::autoauto`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto_automate_off: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl ThemePrefs {
@@ -103,6 +110,7 @@ mod tests {
             dark: ModeColors { accent: Some("#ff8800".into()), ..ModeColors::default() },
             light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), mixer: None, accent: None },
             note_colours: NoteLook { system: super::super::note_colour::System::Rimsky, depth: 55, ..NoteLook::default() },
+            auto_automate_off: true,
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
         let text = serde_json::to_string(&p).unwrap();

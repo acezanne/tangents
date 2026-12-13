@@ -57,6 +57,11 @@
 //!   drum track), `r0` (a piano roll track), `drums`, `main`; a row: `synth.pads`, `synth.osc`,
 //!   `synth.env`, `synth.out`, `piano.pads`, `piano.touch`, `plugin`, `drums.levels`,
 //!   `drums.pad`, `audio.channels`, `audio.playback`, or `fx0`, `fx1`... (its nth effect);
+//! - auto-automate (see `app::autoauto`): `msg=auto:<slider|pad>[-hot][:<capturing|stopped|loop>][:playing]`,
+//!   a made-up capture under the synth's oscillators' row (its mix fader) or its pads' row (the
+//!   filter pad), in its inspector or (`-hot`: gather the row with `msg=hotspot:i0:synth.osc` or
+//!   `synth.pads` and show the panel with `msg=hotspots` first) the hotspots panel; mid-movement,
+//!   stopped (the hint) or a loop picked and previewed; `playing`: begun at bar 2 (bar numbers);
 //! - `msg=extract:<track id>:<melody|bass|drums>`: an audio track's extraction, run to its end;
 //! - `msg=pad:<left|right|up|down|cross|triangle|square|circle>`: a gamepad's general control
 //!   pressed on the made-up pad (see `app::pad_keys`; `msg=chop-pad` first: held by tg-chop).

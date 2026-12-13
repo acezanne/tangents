@@ -112,6 +112,7 @@ impl Tangents {
     /// A row: its header and, open, its controls.
     pub(super) fn row<'a>(&'a self, s: &Scope, kind: &RowKind) -> Element<'a, Message> {
         let key = row_key(&self.chan_key(s.ch), kind);
+        let key_at = key.clone();
         let hot = self.is_hot(&key);
         let meta = &self.projects.meta;
         let (open, fold) = match kind {
@@ -125,8 +126,13 @@ impl Tangents {
         let (lead, extras) = self.row_lead(s, kind);
         let head = row_head(wrap(lead), extras.into_iter().map(wrap).collect(), key, hot, open, fold);
         let mut col = column![head].spacing(HEAD_GAP).width(Length::Fill);
+        // Its controls' messages say which row they came from (auto-automate's lane opens
+        // under it); the lane's slot is always there, closed (see `autoauto`).
         if open {
-            col = col.push(wrap(self.row_body(s, kind)));
+            let at = crate::app::autoauto::RowAt { key: key_at, hot: s.hot, ch: s.ch };
+            let slot = self.auto_slot(&at);
+            let body = wrap(self.row_body(s, kind)).map(move |m| Message::InRow(at.clone(), Box::new(m)));
+            col = col.push(column![body, slot].spacing(0));
         }
         col.into()
     }

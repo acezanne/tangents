@@ -1,0 +1,776 @@
+//! Auto-automate™: move a control in the inspector (or the hotspots panel) and a little
+//! oscilloscope lane opens under its row, drawing what the hand did against the beat; pick a
+//! piece of it and it loops at once; keep it and it becomes a matrix take that loops that piece.
+//! On by default, switched in look & feel (and from a control's automation menu); off, nothing
+//! here happens. The arithmetic is `model::autoauto`, the drawing `ui::scope_lane`.
+//!
+//! **Which controls.** The sliders, faders and xy pads of the inspector's rows (and of the same
+//! rows in the hotspots panel) that the matrix can reach (see `context::control_targets`): the
+//! synth's pads and faders, the drum sampler's levels and the chosen pad's, the effects' pads
+//! and sliders, and so on; moved by the pointer (a press and drag, or the wheel). Not switches
+//! or buttons (aux solo, mutes), not the canvas' or the look's sliders, not a gamepad's, a
+//! controller's or the phone's movement. A row's controls send their messages wrapped in
+//! [`Message::InRow`](super::Message::InRow), so the lane knows which row to open under.
+//!
+//! **Capturing.** The lane opens at the control's first real change (a press alone does
+//! nothing) and records its value(s) against beats while the control is held, touched again or
+//! wheeled, a flat line while it rests in the hand; it stops [`GRACE`] after the last let go
+//! (trimmed back to that let go). Playing, the beats are the song's (the raster follows its
+//! beats and bars, counted straight on across its loop); stopped, a free clock at the project's
+//! tempo starts on a bar line at the first movement. At `model::autoauto::CAP_BARS` bars it
+//! stops and says so. The control changes the sound as always: the edit is the usual undo step.
+//!
+//! **Then** the lane waits for a pick: a click or drag on its upper half picks beats, on its
+//! lower half bars; the pick loops at once (the parameter follows it live, through a live
+//! connection of the matrix, so it sounds playing or stopped, and the control moves with it).
+//! Its handles resize it, its body shifts it. ✓ keeps it: what the hand did is taken back and a
+//! curve with a row looping the piece (`matrix::Cycle`) is put on the parameter (an xy pad: one
+//! per axis), replacing an earlier auto-automate row on it (other rows stay), one undo step
+//! "auto automate · <parameter>". It is then in the control's automation menu and the matrix
+//! like any take. ✕ discards: the value goes back to where it was before the first movement
+//! (the hand's steps undone and forgotten). With no pick, the lane fades [`FADE`] after the
+//! capture stopped (not while the pointer is on it) and the movement stays as the ordinary
+//! edit it was. Moving another control closes the lane (a loop being previewed stops; nothing
+//! is undone); so does any other edit, an undo or a redo. Touching the same control again
+//! after the capture stopped starts a new capture in the same lane.
+
+use super::hotspots::HotMsg;
+use super::mixer::MixMsg;
+use super::{Message, Tangents};
+use crate::model::autoauto::{self as aa, Capture, Region, Unwrap};
+use crate::model::matrix::{Cycle, Source, Target, What};
+use crate::model::mix::Channel;
+use crate::model::movement as mv;
+use crate::ui::icons::{Icon, icon};
+use crate::ui::knob::{KnobEvent, KnobInput};
+use crate::ui::scope_lane::{self, Lane, LaneInput};
+use crate::ui::theme;
+use crate::ui::xy::XyInput;
+use iced::widget::{button, column, container, row, space, text, tooltip};
+use iced::{Alignment, Element, Length};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+/// After the last let go, the capture goes on this long for a touch again (then it stops).
+pub const GRACE: Duration = Duration::from_millis(900);
+/// With nothing picked, the lane fades this long after the capture stopped.
+pub const FADE: Duration = Duration::from_secs(5);
+const OPEN: Duration = Duration::from_millis(180);
+const CLOSE: Duration = Duration::from_millis(240);
+/// The ease of the time axis' rescaling (seconds).
+const EASE: f64 = 0.12;
+/// A curve made from a pick is thinned to within this of the travel.
+const THIN: f32 = 0.004;
+
+/// The row a control's message came from: its key (see `hotspots::row_key`), whether in the
+/// hotspots panel, and its channel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowAt {
+    pub key: String,
+    pub hot: bool,
+    pub ch: Channel,
+}
+
+#[derive(Debug, Clone)]
+pub enum AutoMsg {
+    Lane(LaneInput),
+    Keep,
+    Discard,
+}
+
+/// A control's touch, as auto-automate reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touch {
+    Press,
+    Move,
+    Release,
+    Wheel,
+}
+
+/// A press with nothing moved yet.
+#[derive(Debug)]
+struct Armed {
+    row: RowAt,
+    targets: Vec<Target>,
+    rest: Vec<f32>,
+    history: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Stage {
+    /// Recording: `held` while the control is held; `released`: the last let go (time, beat).
+    Capturing { held: bool, released: Option<(Instant, f64)> },
+    /// Stopped (since then): waiting for a pick, or a pick looping.
+    Stopped { since: Instant },
+}
+
+/// The lane open (see the module notes).
+#[derive(Debug)]
+pub struct AutoLane {
+    pub row: RowAt,
+    pub targets: Vec<Target>,
+    /// The parameters' short names (per axis).
+    pub names: Vec<String>,
+    pub cap: Capture,
+    pub stage: Stage,
+    pub region: Option<Region>,
+    /// The loop previewed: its cells (per axis) and when it began.
+    preview: Option<(Vec<Arc<AtomicU32>>, Instant)>,
+    /// The undo history's length before the first movement, and when the capture stopped.
+    history: usize,
+    after: usize,
+    /// The free clock's start (the first movement), and the song's clock while playing.
+    t0: Instant,
+    song: Option<Unwrap>,
+    opened: Instant,
+    closing: Option<Instant>,
+    /// The time axis shown (eased towards the capture's span) and when it was eased.
+    span: (f64, f64),
+    eased: Instant,
+    hover: bool,
+    /// The beam head now (capture beats).
+    head: Option<f64>,
+    /// The loop as it was when its body was taken (a drag shifts it from there).
+    drag_from: Option<Region>,
+}
+
+#[derive(Debug, Default)]
+pub struct AutoState {
+    pub lane: Option<AutoLane>,
+    /// The row the message being handled came from (see the module notes).
+    row: Option<RowAt>,
+    armed: Option<Armed>,
+    /// The clock moved on by this much (tests and the look-only instance).
+    pub skew: Duration,
+}
+
+/// `m`'s touch, if it is a slider's or a pad's (through the hotspots panel's `Via` too).
+fn touch_of(m: &Message) -> Option<Touch> {
+    let knob = |i: &KnobInput| match i {
+        KnobInput::Begin => Some(Touch::Press),
+        KnobInput::Drag { .. } => Some(Touch::Move),
+        KnobInput::End => Some(Touch::Release),
+        KnobInput::Step { .. } => Some(Touch::Wheel),
+        _ => None,
+    };
+    let xy = |i: &XyInput| match i {
+        XyInput::Begin(_) => Some(Touch::Press),
+        XyInput::Drag { .. } => Some(Touch::Move),
+        XyInput::End => Some(Touch::Release),
+        _ => None,
+    };
+    match m {
+        Message::Hot(HotMsg::Via(_, inner)) => touch_of(inner),
+        Message::Knob(KnobEvent { input, .. }) => knob(input),
+        Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
+        Message::Mix(
+            MixMsg::Sends(_, i)
+            | MixMsg::Brick(_, i)
+            | MixMsg::Tune(_, _, i)
+            | MixMsg::Space(_, _, i)
+            | MixMsg::Dub(_, _, i)
+            | MixMsg::Duck(_, _, _, i)
+            | MixMsg::Basics(_, _, _, i)
+            | MixMsg::BasicsEq(_, _, crate::ui::basics::EqInput::Band(_, i)),
+        ) => xy(i),
+        Message::Variance(super::variance::VarianceMsg::Pad(_, i)) | Message::SynthPad(_, i) => xy(i),
+        _ => None,
+    }
+}
+
+fn eased(t: Instant, now: Instant, d: Duration) -> f32 {
+    let f = (now.saturating_duration_since(t).as_secs_f32() / d.as_secs_f32()).clamp(0.0, 1.0);
+    // Ease out.
+    1.0 - (1.0 - f) * (1.0 - f)
+}
+
+impl AutoLane {
+    /// 0 … 1: how far open it is now.
+    pub fn openness(&self, now: Instant) -> f32 {
+        match self.closing {
+            Some(t) => 1.0 - eased(t, now, CLOSE),
+            None => eased(self.opened, now, OPEN),
+        }
+    }
+
+    pub fn capturing(&self) -> bool {
+        matches!(self.stage, Stage::Capturing { .. })
+    }
+}
+
+impl Tangents {
+    /// Whether auto-automate is on (see `look_feel`).
+    pub(super) fn auto_on(&self) -> bool {
+        !self.look.prefs.auto_automate_off
+    }
+
+    fn auto_now(&self) -> Instant {
+        Instant::now() + self.auto.skew
+    }
+
+    /// Whether the lane animates (frames wanted).
+    pub(super) fn auto_live(&self) -> bool {
+        self.auto.lane.is_some()
+    }
+
+    /// A message from a row: unwrapped, its row noted for this message only.
+    pub(super) fn auto_unwrap(&mut self, m: Message) -> Message {
+        match m {
+            Message::InRow(row, inner) => {
+                let inner = self.auto_unwrap(*inner);
+                self.auto.row = Some(row);
+                inner
+            }
+            m => {
+                self.auto.row = None;
+                m
+            }
+        }
+    }
+
+    /// Before a message is handled: a control's touch from a row arms (or resumes) a capture;
+    /// another control's closes the lane; an undo or redo closes it.
+    pub(super) fn auto_before(&mut self, m: &Message) -> Option<(Touch, Vec<Target>)> {
+        if matches!(m, Message::Undo | Message::Redo) {
+            self.auto_close(false);
+        }
+        let row = self.auto.row.take()?;
+        if !self.auto_on() || self.movement.taking() || self.ctx.picking.is_some() {
+            return None;
+        }
+        let touch = touch_of(m)?;
+        let (press, None) = super::movement::as_press(m)? else { return None };
+        let targets: Vec<Target> =
+            self.control_targets(&press)?.into_iter().filter(|t| !matches!(t.what, What::AuxSolo | What::Perf { .. })).collect();
+        if targets.is_empty() {
+            return None;
+        }
+        if !matches!(touch, Touch::Press | Touch::Wheel) {
+            return Some((touch, targets));
+        }
+        let same = self.auto.lane.as_ref().filter(|l| l.closing.is_none() && l.targets == targets && l.row == row);
+        if let Some(l) = same
+            && l.capturing()
+        {
+            // Touched again within the grace: the capture goes on.
+            if let Some(AutoLane { stage: Stage::Capturing { held, .. }, .. }) = &mut self.auto.lane {
+                *held = true;
+            }
+            return Some((touch, targets));
+        }
+        // Another control, or this one after its capture stopped: a new capture is armed; at its
+        // first movement the lane goes (see `auto_open`).
+        self.auto.armed = None;
+        let rest = targets.iter().map(|t| self.target_travel(t).unwrap_or(0.5)).collect();
+        let history = self.studio.engine.undo_history().len();
+        self.auto.armed = Some(Armed { row, targets: targets.clone(), rest, history });
+        Some((touch, targets))
+    }
+
+    /// After a message was handled: the capture follows the control (opening the lane at its
+    /// first real change), a let go starts the grace.
+    pub(super) fn auto_after(&mut self, touch: Option<(Touch, Vec<Target>)>) {
+        let Some((touch, targets)) = touch else { return };
+        let now = self.auto_now();
+        if let Some(a) = self.auto.armed.take_if(|a| a.targets == targets) {
+            let values: Vec<f32> = a.targets.iter().zip(&a.rest).map(|(t, r)| self.target_travel(t).unwrap_or(*r)).collect();
+            if values.iter().zip(&a.rest).any(|(v, r)| (v - r).abs() > 1e-4) {
+                self.auto_open(a, now);
+            } else if !matches!(touch, Touch::Release | Touch::Wheel) {
+                self.auto.armed = Some(a);
+                return;
+            }
+        }
+        let Some(lane) = self.auto.lane.as_ref().filter(|l| l.targets == targets && l.capturing()) else { return };
+        let _ = lane;
+        let beat = self.auto_beat(now);
+        self.auto_sample(beat);
+        if matches!(touch, Touch::Release | Touch::Wheel)
+            && let Some(AutoLane { stage: Stage::Capturing { held, released }, .. }) = &mut self.auto.lane
+        {
+            *held = false;
+            *released = Some((now, beat));
+        }
+    }
+
+    /// The lane opens on `a`'s row: the capture begins (its first point the rest, the second
+    /// the value now).
+    fn auto_open(&mut self, a: Armed, now: Instant) {
+        // The lane open goes (a loop being previewed stops, nothing is undone).
+        self.auto_close(true);
+        let playing = self.player.is_playing();
+        let song = self.arrangement_beats();
+        let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
+        let bar = self.studio.ticks_per_bar() as f64 / tpq;
+        let beat = self.studio.ticks_per_beat() as f64 / tpq;
+        let (origin, unwrap) = if playing {
+            let mut u = Unwrap::new(song);
+            (u.beats(self.song_beat()), Some(u))
+        } else {
+            (0.0, None)
+        };
+        let mut rest = [0.5f32; 2];
+        for (k, r) in a.rest.iter().take(2).enumerate() {
+            rest[k] = *r;
+        }
+        let cap = Capture::new(a.targets.len(), rest, origin, playing, song, bar, beat);
+        let names = a.targets.iter().map(|t| self.param_short(t)).collect();
+        let span = cap.span();
+        self.auto.lane = Some(AutoLane {
+            row: a.row,
+            targets: a.targets,
+            names,
+            cap,
+            stage: Stage::Capturing { held: true, released: None },
+            region: None,
+            preview: None,
+            history: a.history,
+            after: 0,
+            t0: now,
+            song: unwrap,
+            opened: now,
+            closing: None,
+            span,
+            eased: now,
+            hover: false,
+            head: Some(0.0),
+            drag_from: None,
+        });
+        self.auto_sample(0.0);
+    }
+
+    /// The song's position now, beats from the arrangement's start (within its loop).
+    fn song_beat(&self) -> f64 {
+        self.studio.ticks_at(self.player.position()) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64
+    }
+
+    /// The capture's beat now: the song's (counted on from the first movement) while it plays,
+    /// else the free clock's.
+    fn auto_beat(&mut self, now: Instant) -> f64 {
+        let playing = self.player.is_playing();
+        let pos = self.song_beat();
+        let bpm = self.studio.bpm().max(1.0);
+        let Some(l) = &mut self.auto.lane else { return 0.0 };
+        match &mut l.song {
+            Some(u) if playing => u.beats(pos) - l.cap.origin,
+            _ => now.saturating_duration_since(l.t0).as_secs_f64() * bpm / 60.0,
+        }
+    }
+
+    /// One point of the capture at `beat`: the control's value(s) now.
+    fn auto_sample(&mut self, beat: f64) {
+        let Some(l) = &self.auto.lane else { return };
+        let mut v = l.cap.rest;
+        for (k, t) in l.targets.iter().take(2).enumerate() {
+            if let Some(x) = self.target_travel(t) {
+                v[k] = x;
+            }
+        }
+        let Some(l) = &mut self.auto.lane else { return };
+        if l.cap.push(beat, v) {
+            l.head = Some(beat);
+        }
+    }
+
+    /// Each tick: the capture records holding still and stops after the grace; the loop
+    /// previewed moves its parameter; the lane fades with nothing picked; it eases and closes.
+    pub(super) fn auto_tick(&mut self) {
+        let Some(l) = &self.auto.lane else { return };
+        let now = self.auto_now();
+        if let Some(t) = l.closing {
+            if now.saturating_duration_since(t) >= CLOSE {
+                self.auto.lane = None;
+            }
+            return;
+        }
+        // Another edit, an undo or a redo since it stopped: it goes.
+        if !l.capturing() && self.studio.engine.undo_history().len() != l.after {
+            self.auto_close(false);
+            return;
+        }
+        match l.stage {
+            Stage::Capturing { held, released } => {
+                let beat = self.auto_beat(now);
+                self.auto_sample(beat);
+                let full = self.auto.lane.as_ref().is_some_and(|l| l.cap.full);
+                let done = released.filter(|(t, _)| !held && now.saturating_duration_since(*t) >= GRACE);
+                if full || done.is_some() {
+                    self.auto_stop(now, done.map(|d| d.1));
+                }
+            }
+            Stage::Stopped { since } => {
+                if l.region.is_none() && !l.hover && now.saturating_duration_since(since) >= FADE {
+                    self.auto_close(false);
+                    return;
+                }
+                self.auto_play(now);
+            }
+        }
+        if let Some(l) = &mut self.auto.lane {
+            let target = l.cap.span();
+            let dt = now.saturating_duration_since(l.eased).as_secs_f64();
+            let k = 1.0 - (-dt / EASE).exp();
+            l.span = (l.span.0 + (target.0 - l.span.0) * k, l.span.1 + (target.1 - l.span.1) * k);
+            l.eased = now;
+        }
+    }
+
+    /// The capture stops (at the last let go, `until`, if given: what came after is dropped).
+    fn auto_stop(&mut self, now: Instant, until: Option<f64>) {
+        let after = self.studio.engine.undo_history().len();
+        let Some(l) = &mut self.auto.lane else { return };
+        if let Some(u) = until {
+            let last = [0, 1].map(|k| l.cap.value_at(k, u));
+            l.cap.points.retain(|p| p.0 <= u);
+            l.cap.push(u, last);
+        }
+        l.stage = Stage::Stopped { since: now };
+        l.after = after;
+        l.head = None;
+    }
+
+    /// The loop previewed: its cells set to where the loop is now, the beam head with it.
+    fn auto_play(&mut self, now: Instant) {
+        let playing = self.player.is_playing();
+        let pos = self.song_beat();
+        let bpm = self.studio.bpm().max(1.0);
+        let Some(l) = &mut self.auto.lane else { return };
+        let (Some(r), Some((cells, began))) = (l.region, &l.preview) else { return };
+        let phase = match &mut l.song {
+            Some(u) if playing => aa::loop_phase(&l.cap, r, u.beats(pos)),
+            _ if playing => aa::loop_phase(&l.cap, r, pos),
+            _ => (now.saturating_duration_since(*began).as_secs_f64() * bpm / 60.0).rem_euclid(r.beats().max(1e-9)),
+        };
+        for (k, c) in cells.iter().enumerate() {
+            c.store(aa::loop_value(&l.cap, r, k, phase).to_bits(), Ordering::Relaxed);
+        }
+        l.head = Some(r.from + phase);
+    }
+
+    /// Where the loop previewed has target `t` now (travel), if it has it.
+    pub(super) fn auto_preview_travel(&self, t: &Target) -> Option<f32> {
+        let l = self.auto.lane.as_ref()?;
+        let (cells, _) = l.preview.as_ref()?;
+        let k = l.targets.iter().position(|x| x == t)?;
+        Some(soundcraft_mix::live_value(cells.get(k)?))
+    }
+
+    /// The lane closes (animated): a loop previewed stops, nothing is undone. `now`: at once.
+    fn auto_close(&mut self, at_once: bool) {
+        self.auto.armed = None;
+        let now = self.auto_now();
+        self.auto_unpreview();
+        if at_once {
+            self.auto.lane = None;
+        } else if let Some(l) = &mut self.auto.lane
+            && l.closing.is_none()
+        {
+            l.closing = Some(now);
+            l.head = None;
+        }
+    }
+
+    /// Switched off: the lane goes at once.
+    pub(super) fn auto_close_now(&mut self) {
+        self.auto_close(true);
+    }
+
+    fn auto_unpreview(&mut self) {
+        if let Some(l) = &mut self.auto.lane
+            && l.preview.take().is_some()
+        {
+            self.matrix.preview.clear();
+            self.apply_matrix();
+        }
+    }
+
+    pub(super) fn auto_msg(&mut self, m: AutoMsg) {
+        match m {
+            AutoMsg::Lane(input) => self.auto_lane_input(input),
+            AutoMsg::Keep => self.auto_keep(),
+            AutoMsg::Discard => self.auto_discard(),
+        }
+    }
+
+    fn auto_lane_input(&mut self, input: LaneInput) {
+        let now = self.auto_now();
+        let Some(l) = self.auto.lane.as_mut().filter(|l| l.closing.is_none()) else { return };
+        match input {
+            LaneInput::Hover(on) => {
+                l.hover = on;
+                // Leaving it starts the fade's wait again.
+                if !on && let Stage::Stopped { since } = &mut l.stage {
+                    *since = now;
+                }
+                return;
+            }
+            LaneInput::Release => {
+                l.drag_from = None;
+                return;
+            }
+            _ if l.capturing() => return,
+            LaneInput::Pick { a, b, bars } => {
+                let unit = if bars { l.cap.bar } else { l.cap.beat };
+                l.region = Some(aa::span_pick(&l.cap, a, b, unit));
+            }
+            LaneInput::Grip { grip, to, free } => {
+                let Some(r) = l.region else { return };
+                // The body moves from where it was when the drag began.
+                let r = if grip == aa::Grip::Body { *l.drag_from.get_or_insert(r) } else { r };
+                l.region = Some(aa::moved(&l.cap, r, grip, to, free));
+            }
+        }
+        self.auto_preview_start(now);
+    }
+
+    /// The loop starts sounding (if it is not already): a live cell per axis on its target.
+    fn auto_preview_start(&mut self, now: Instant) {
+        let Some(l) = &mut self.auto.lane else { return };
+        if l.preview.is_some() {
+            return;
+        }
+        let cells: Vec<Arc<AtomicU32>> = (0..l.targets.len()).map(|k| super::movement::mod_cell(l.cap.value_at(k, l.cap.end()))).collect();
+        self.matrix.preview = l.targets.iter().cloned().zip(cells.iter().cloned()).collect();
+        l.preview = Some((cells, now));
+        self.auto_play(now);
+        self.apply_matrix();
+    }
+
+    /// The hand's steps since the capture began taken back and forgotten.
+    fn auto_take_back(&mut self, history: usize) {
+        let mut guard = 0;
+        while self.studio.engine.undo_history().len() > history && self.studio.engine.can_undo() && guard < 256 {
+            self.history(false);
+            guard += 1;
+        }
+        self.studio.engine.drop_redo();
+    }
+
+    /// ✓: the loop kept as a matrix take on the control (see the module notes).
+    fn auto_keep(&mut self) {
+        let Some(l) = &self.auto.lane else { return };
+        let Some(r) = l.region.filter(|_| !l.capturing()) else { return };
+        let lp = aa::as_loop(&l.cap, r);
+        let (targets, names, history) = (l.targets.clone(), l.names.clone(), l.history);
+        self.auto_unpreview();
+        self.auto_take_back(history);
+        let title = if names.len() > 1 { super::movement::common_prefix(&names) } else { names[0].clone() };
+        let what = format!("auto-automate · {}", title.trim());
+        self.edit_matrix(&what, |m| {
+            for (k, t) in targets.iter().enumerate() {
+                // An earlier auto-automate take on it goes; other rows stay.
+                let old: Vec<(u64, u64)> = m
+                    .rows
+                    .iter()
+                    .filter(|r| r.cycle.is_some() && r.targets.len() == 1 && r.targets[0].target == *t)
+                    .filter_map(|r| match r.source {
+                        Source::Curve { id } => m.curve(id).filter(|c| c.name.starts_with(CURVE_PREFIX)).map(|_| (r.id, id)),
+                        _ => None,
+                    })
+                    .collect();
+                m.rows.retain(|r| !old.iter().any(|(row, _)| *row == r.id));
+                m.curves.retain(|c| !old.iter().any(|(_, curve)| *curve == c.id));
+                let Some(stroke) = lp.curves.get(k).and_then(|pts| mv::stroke(&mv::thin(pts, THIN))) else { continue };
+                let curve = m.add_curve();
+                if let Some(c) = m.curve_mut(curve) {
+                    c.name = format!("{CURVE_PREFIX}{}", names[k]);
+                    c.strokes = vec![stroke];
+                }
+                if let Some(row) = m.add_row(Source::Curve { id: curve }, vec![t.clone()])
+                    && let Some(r) = m.row_mut(row)
+                {
+                    r.cycle = Some(Cycle { beats: lp.beats, at: lp.at });
+                }
+            }
+        });
+        self.auto_close(false);
+    }
+
+    /// ✕: the parameter back where it was before the first movement, the lane closed.
+    fn auto_discard(&mut self) {
+        let Some(l) = &self.auto.lane else { return };
+        if l.capturing() {
+            return;
+        }
+        let history = l.history;
+        self.auto_unpreview();
+        self.auto_take_back(history);
+        self.auto_close(false);
+    }
+
+    // ---- the view ---------------------------------------------------------------------------
+
+    /// The lane's slot under row `row`: always there (no height, closed), so the row's
+    /// controls keep their place in the widget tree when it opens.
+    pub(super) fn auto_slot(&self, row: &RowAt) -> Element<'_, Message> {
+        let now = self.auto_now();
+        let lane = self.auto.lane.as_ref().filter(|l| l.row == *row);
+        let open = lane.map_or(0.0, |l| l.openness(now));
+        let h = (scope_lane::HEIGHT + GAP) * open;
+        let inner: Element<'_, Message> = match lane {
+            Some(l) if h >= 1.0 => self.auto_lane_view(l, open),
+            _ => space().into(),
+        };
+        container(inner).width(Length::Fill).height(h).clip(true).into()
+    }
+
+    fn auto_lane_view<'a>(&'a self, l: &'a AutoLane, open: f32) -> Element<'a, Message> {
+        let stopped = !l.capturing() && l.closing.is_none();
+        let hint = if l.cap.full {
+            Some(format!("{} bars: full", aa::CAP_BARS))
+        } else if stopped && l.region.is_none() {
+            Some("pick a loop: beats above, bars below".to_string())
+        } else {
+            l.region.filter(|_| stopped).map(|r| format!("loop {}", aa::beats_text(r.beats())))
+        };
+        let legend = (l.targets.len() > 1).then(|| (axis_word(&l.names, 0), axis_word(&l.names, 1)));
+        let lane = Lane {
+            cap: &l.cap,
+            span: l.span,
+            region: l.region,
+            head: l.head,
+            ink: theme::track_ink(self.channel_color(l.row.ch)),
+            hint,
+            legend,
+            alpha: open,
+            pick: stopped,
+        };
+        let scope = scope_lane::view(lane, scope_lane::HEIGHT, |i| Message::Auto(AutoMsg::Lane(i)));
+        let keep = stopped && l.region.is_some();
+        let b = |which: Icon, on: bool, m: Message, words: &'static str| -> Element<'a, Message> {
+            let c = if on { theme::text() } else { theme::text_faint() };
+            let btn = button(container(icon(which, 12.0, c)).center(16)).padding(2).style(theme::icon_button(false)).on_press_maybe(on.then_some(m));
+            let tip = container(text(words).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            tooltip(btn, tip, tooltip::Position::Left).gap(4).into()
+        };
+        let buttons = column![
+            b(Icon::Check, keep, Message::Auto(AutoMsg::Keep), "keep loop"),
+            b(Icon::Reset, stopped, Message::Auto(AutoMsg::Discard), "discard"),
+        ]
+        .spacing(4);
+        let body = row![container(scope).width(Length::Fill), container(buttons).height(scope_lane::HEIGHT).center_y(scope_lane::HEIGHT)]
+            .spacing(4)
+            .align_y(Alignment::Center);
+        container(body).padding(iced::Padding { top: GAP, ..iced::Padding::ZERO }).into()
+    }
+}
+
+impl Tangents {
+    /// The look-only instance's steps (see `look`): `auto:<slider|pad>[-hot][:<stage>][:playing]`,
+    /// a made-up capture on the synth's mix fader (its oscillators' row) or its filter pad, in
+    /// its inspector or (`-hot`) the hotspots panel (gather the row there first); the stage is
+    /// `capturing` (mid-movement, the default), `stopped` (the hint) or `loop` (a loop picked and
+    /// previewed); `playing`: begun at the song's bar 2, beat 3 and a half (bar numbers).
+    pub(super) fn look_auto(&mut self, what: &str) -> bool {
+        use super::hotspots::{RowKind, row_key, via};
+        let mut parts = what.split(':');
+        let kind = parts.next().unwrap_or("slider");
+        let stage = parts.next().unwrap_or("capturing");
+        let playing = parts.next() == Some("playing");
+        let hot = kind.ends_with("-hot");
+        let pad = kind.starts_with("pad");
+        let ch = Channel::Inst(0);
+        if !hot {
+            let _ = self.update(Message::Mix(MixMsg::Tab(ch)));
+        }
+        let (row_kind, press) = if pad {
+            (RowKind::SynthPads, Message::SynthPad(crate::ui::synth_pads::Which::Filter, XyInput::Begin(None)))
+        } else {
+            (RowKind::Osc, Message::Knob(KnobEvent { id: "osc_mix", input: KnobInput::Begin }))
+        };
+        let press = if hot { via(ch, press) } else { press };
+        let Some(targets) = self.control_targets(&press).filter(|t| !t.is_empty()) else { return false };
+        let row = RowAt { key: row_key(&self.chan_key(ch), &row_kind), hot, ch };
+        let now = self.auto_now();
+        let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
+        let (bar, beat) = (self.studio.ticks_per_bar() as f64 / tpq, self.studio.ticks_per_beat() as f64 / tpq);
+        let song = self.arrangement_beats();
+        let len = if stage == "capturing" { 9.5 } else { 12.0 };
+        let now_v: Vec<f32> = targets.iter().map(|t| self.target_travel(t).unwrap_or(0.5)).collect();
+        // A hand's gesture: a slow swell with a wobble, landing where the control is now.
+        let shape = |k: usize, t: f64| -> f32 {
+            let w = std::f64::consts::TAU;
+            let v = if k == 0 {
+                0.5 + 0.3 * (w * t / 5.0).sin() + 0.08 * (w * t * 0.9).sin() * (t / len)
+            } else {
+                0.45 + 0.28 * (w * t / 3.2 + 1.0).cos()
+            };
+            v as f32
+        };
+        let origin = if playing { 6.5 } else { 0.0 };
+        let mut rest = [0.5f32; 2];
+        for (k, r) in rest.iter_mut().enumerate().take(targets.len()) {
+            *r = shape(k, 0.0);
+        }
+        let mut cap = Capture::new(targets.len(), rest, origin, playing, song, bar, beat);
+        let n = (len * 24.0) as usize;
+        for i in 0..=n {
+            let t = len * i as f64 / n as f64;
+            let mut v = [0.0f32; 2];
+            for (k, x) in v.iter_mut().enumerate().take(targets.len()) {
+                *x = shape(k, t) + (now_v[k] - shape(k, len)) * (t / len) as f32;
+            }
+            cap.push(t, v);
+        }
+        let names = targets.iter().map(|t| self.param_short(t)).collect();
+        let bpm = self.studio.bpm().max(1.0);
+        let secs = |b: f64| Duration::from_secs_f64(b * 60.0 / bpm);
+        let capturing = stage == "capturing";
+        let span = cap.span();
+        let region = (stage == "loop").then(|| aa::span_pick(&cap, 4.2, 7.6, beat));
+        self.auto_close(true);
+        self.auto.lane = Some(AutoLane {
+            row,
+            targets,
+            names,
+            cap,
+            stage: if capturing { Stage::Capturing { held: true, released: None } } else { Stage::Stopped { since: now } },
+            region,
+            preview: None,
+            history: self.studio.engine.undo_history().len(),
+            after: self.studio.engine.undo_history().len(),
+            t0: now.checked_sub(secs(len)).unwrap_or(now),
+            song: None,
+            opened: now.checked_sub(Duration::from_secs(1)).unwrap_or(now),
+            closing: None,
+            span,
+            eased: now,
+            hover: false,
+            head: capturing.then_some(len),
+            drag_from: None,
+        });
+        if region.is_some() {
+            self.auto_preview_start(now.checked_sub(secs(1.4)).unwrap_or(now));
+        }
+        true
+    }
+}
+
+/// Above the lane, the gap to the row's controls.
+const GAP: f32 = 6.0;
+
+/// Auto-automate's curves are named so ("auto · cutoff").
+pub const CURVE_PREFIX: &str = "auto · ";
+
+/// An xy pad's axis as the legend says it: what differs from the other axis' name.
+fn axis_word(names: &[String], k: usize) -> &str {
+    let n = names.get(k).map_or("", String::as_str);
+    let common = super::movement::common_prefix(names);
+    let rest = n.get(common.len()..).unwrap_or(n).trim();
+    if rest.is_empty() { n } else { rest }
+}
+
+/// A row's message without its row (for tests probing the window).
+#[cfg(test)]
+pub fn unrow(m: Message) -> Message {
+    match m {
+        Message::InRow(_, inner) => unrow(*inner),
+        m => m,
+    }
+}
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod window_tests;
