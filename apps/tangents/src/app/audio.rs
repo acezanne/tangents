@@ -493,6 +493,7 @@ impl Tangents {
                 self.onsets.insert(id, o);
             }
         }
+        self.read_stacks();
     }
 }
 

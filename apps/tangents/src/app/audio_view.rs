@@ -125,11 +125,37 @@ impl Tangents {
             keep,
             pass,
             caches: self.audio_caches.get(&t),
+            stack: self.stacks.get(&t).and_then(|s| s.audio.clone()),
+            quiet: self.multi_of(t).map_or_else(Vec::new, |m| {
+                let any = m.chans.iter().any(|c| c.solo);
+                m.chans.iter().map(|c| crate::multitrack::gain_of(c, any) == 0.0).collect()
+            }),
+            live: self.live_stack(t),
+        };
+        // A multitrack take's channel numbers in the gutter, beside their bands (if they fit).
+        let labels: Vec<String> = match (&lane.live, &lane.stack) {
+            (Some(_), _) => self.rec.take.as_ref().and_then(|k| k.multi.clone()).unwrap_or_default().iter().map(|i| format!("{}", i + 1)).collect(),
+            (None, Some(_)) => self.multi_of(t).map(|m| m.chans.iter().map(crate::multitrack::label).collect()).unwrap_or_default(),
+            _ => Vec::new(),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let h = audio_lane::height(folded);
         let e: Element<'_, _> = canvas(lane).width(w).height(h).into();
         let e = e.map(move |i| msg(AudioMsg::Lane(t.0, i)));
+        let band = (h - 3.0) / labels.len().max(1) as f32;
+        if !labels.is_empty() && !folded && band >= 10.0 {
+            let mut col = Column::new().padding(iced::Padding { top: 1.5, ..iced::Padding::ZERO });
+            for l in labels {
+                col = col.push(
+                    container(text(l).size(9).color(theme::text_faint()))
+                        .width(crate::model::viewport::GUTTER - 8.0)
+                        .height(band)
+                        .align_x(iced::alignment::Horizontal::Right)
+                        .align_y(iced::alignment::Vertical::Center),
+                );
+            }
+            return iced::widget::stack![e, col].into();
+        }
         if a.source.is_some() || folded {
             return e;
         }
@@ -394,11 +420,45 @@ impl Tangents {
                 .color(theme::text_faint()),
         };
         let words = container(words.wrapping(text::Wrapping::None)).width(Length::Fill).clip(true);
-        let first = row![label("input"), input, channels, gain, monitor].spacing(8).align_y(Alignment::Center).height(HELPER_ROW_H);
+        let multi = toggle("multi", rec.multi, R::Multi(id));
+        // Multitrack: the input channels to pick instead of one (or a pair).
+        let first = if rec.multi {
+            row![label("input"), self.picks_row(t, &rec, color), multi, gain, monitor]
+        } else {
+            row![label("input"), input, channels, multi, gain, monitor]
+        };
+        let first = first.spacing(8).align_y(Alignment::Center).height(HELPER_ROW_H);
         let second = row![wait, record, start, words].spacing(12).align_y(Alignment::Center).height(HELPER_ROW_H);
         let bar = progress_bar(status.map(|s| s.1));
         let body = column![first, second, bar].spacing(HELPER_GAP).padding([HELPER_PAD, 10.0]).width(Length::Fill);
         container(body).height(HELPER_H).width(Length::Fill).clip(true).style(theme::card).into()
+    }
+}
+
+impl Tangents {
+    /// The multitrack picks: a small toggle per input channel ("1", "2", ...), lit when picked,
+    /// a hairline under its number showing what comes in.
+    fn picks_row(&self, t: TrackId, rec: &crate::model::settings::Rec, color: iced::Color) -> Element<'_, Message> {
+        use super::record::RecMsg as R;
+        let n = self.input_channels().min(crate::multitrack::MAX_PICKS);
+        let mut r = Row::new().spacing(1).align_y(Alignment::Center);
+        for i in 0..n {
+            let on = rec.picks & (1 << i) != 0;
+            let level = self.rec.chan_levels.get(i).copied().flatten().map_or(0.0, crate::model::mix::db_to_pos);
+            let lit = (level * 1000.0).round() as u16;
+            let meter = row![
+                container(space()).width(Length::FillPortion(lit.max(1))).height(1.5).style(theme::hairline(if lit > 0 {
+                    color
+                } else {
+                    theme::line()
+                })),
+                container(space()).width(Length::FillPortion(1000u16.saturating_sub(lit).max(1))).height(1.5).style(theme::hairline(theme::line()))
+            ];
+            let words = text(format!("{}", i + 1)).size(theme::CAPTION).color(if on { theme::text() } else { theme::text_faint() });
+            let body = column![container(words).center_x(Length::Fill), meter].spacing(1).width(Length::Fill);
+            r = r.push(button(body).width(20).padding([1, 2]).style(controls::option_style(on)).on_press(Message::Rec(R::Pick(t.0, i))));
+        }
+        container(r).padding(1).style(controls::capsule).into()
     }
 }
 

@@ -54,6 +54,7 @@ mod midi;
 pub mod midi_drop;
 pub mod mixer;
 pub mod movement;
+mod multitrack;
 mod note_clip;
 mod new_mix;
 mod os_color;
@@ -456,6 +457,8 @@ pub struct Tangents {
     audio: Vec<crate::audio_tracks::AudioTrack>,
     audio_caches: std::collections::HashMap<TrackId, crate::ui::audio_lane::Caches>,
     onsets: std::collections::HashMap<soundcraft_engine::model::SourceId, Vec<usize>>,
+    /// The multitrack takes' channels, by track (see `multitrack`).
+    stacks: std::collections::HashMap<TrackId, multitrack::Stack>,
     audio_drag: Option<audio::AudioDrag>,
     /// Recording: the helper, the input, a take on its way.
     rec: record::RecState,
@@ -863,6 +866,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             app.report(r);
             return true;
         }
+        // Multitrack recording (see `multitrack`): the helper, a take recording, a kept take.
+        "multi-rec" | "multi-live" | "multi" => return app.look_multi(name),
         // An audio track with its recording helper open.
         "rec" => {
             let _ = app.update(Message::AddAudio);
@@ -1303,6 +1308,7 @@ impl Tangents {
             audio: Vec::new(),
             audio_caches: std::collections::HashMap::new(),
             onsets: std::collections::HashMap::new(),
+            stacks: std::collections::HashMap::new(),
             audio_drag: None,
             rec: record::RecState::default(),
             roll_rec: roll_record::RollRec::default(),

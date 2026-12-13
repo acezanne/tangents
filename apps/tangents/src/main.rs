@@ -49,6 +49,7 @@ mod midi_report;
 mod midi_shapes;
 mod mixer;
 mod model;
+mod multitrack;
 mod pattern;
 mod probe;
 mod recording;

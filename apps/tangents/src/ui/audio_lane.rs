@@ -10,6 +10,10 @@
 //! ticks. A file that is missing leaves only a dashed outline. A
 //! one-shot can be dragged along time.
 //!
+//! A multitrack take (see `crate::multitrack`) draws its channels instead, stacked in thin
+//! bands, one above the other (the first on top), each scaled on its own; while one records,
+//! what has come in so far, on the bars it lands on.
+//!
 //! The waveform comes from the engine's peak pyramid for the file (made when it is decoded), so
 //! drawing is a lookup of one min/max per couple of points at any zoom. No text is drawn here:
 //! every lane has layers of its own all the same (see the drum grid's note on shared caches).
@@ -75,6 +79,20 @@ pub struct AudioLane<'a> {
     pub pass: Option<Vec<(i64, i64, i64)>>,
     /// Its own layers (none yet: drawn afresh, never another lane's).
     pub caches: Option<&'a Caches>,
+    /// A multitrack take's channels, each a channel of this (as long as the file, at its own
+    /// rate): drawn stacked instead of the file.
+    pub stack: Option<Arc<SourceAudio>>,
+    /// The stacked channels muted (or not soloed) in its submix: drawn receded.
+    pub quiet: Vec<bool>,
+    /// A multitrack take recording: per channel, (tick, min, max) of what has come in.
+    pub live: Option<Vec<Vec<(i64, f32, f32)>>>,
+}
+
+/// Which waveform a part draws: the file's (its channels together), or a stacked channel's.
+#[derive(Clone, Copy)]
+enum Src {
+    File,
+    Chan(usize),
 }
 
 #[derive(Default)]
@@ -96,6 +114,13 @@ impl AudioLane<'_> {
         (&self.clips, self.span, self.frames, self.looped, self.muted, self.collapsed, self.onsets.len(), self.keep).hash(&mut h);
         (self.offset, self.locked, &self.pass).hash(&mut h);
         self.audio.as_ref().map(|a| Arc::as_ptr(a) as usize).hash(&mut h);
+        self.stack.as_ref().map(|a| Arc::as_ptr(a) as usize).hash(&mut h);
+        self.quiet.hash(&mut h);
+        if let Some(live) = &self.live {
+            for c in live {
+                (c.len(), c.last().map(|p| (p.0, p.1.to_bits(), p.2.to_bits()))).hash(&mut h);
+            }
+        }
         [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(&mut h);
         h.finish()
     }
@@ -116,6 +141,10 @@ impl AudioLane<'_> {
         let base = if self.muted { 0.45 } else { 1.0 };
         let keeps_on = f.with_clip(area, |f| {
             timeline::grid(f, &self.time, 0.0, h, size.width);
+            if let Some(live) = &self.live {
+                self.draw_live(f, live, h, base);
+                return false;
+            }
             if let (Some(segs), Some(_)) = (&self.pass, &self.audio) {
                 return self.draw_pass(f, segs, (mid, half), base, end_x);
             }
@@ -161,7 +190,7 @@ impl AudioLane<'_> {
                     (true, None) => End::Cut(end_x),
                     (true, Some(_)) => End::Fade(end_x),
                 };
-                self.draw_clip(f, a, (a, a + len), (mid, half * gain), strength, end);
+                self.draw_bands(f, a, (a, a + len), (mid, half, gain), strength, end);
             }
             on_past
         });
@@ -207,43 +236,87 @@ impl AudioLane<'_> {
             let reaches = to >= self.time.total;
             on |= reaches;
             let end = if reaches { End::Fade(end_x) } else { End::Open };
-            self.draw_clip(f, from - own, (from, to), (mid, half * gain), base, end);
+            self.draw_bands(f, from - own, (from, to), (mid, half, gain), base, end);
         }
         on
+    }
+
+    /// The bands of a stack of `n` channels in a lane `h` high: each one's (middle, half height).
+    fn bands(&self, n: usize, h: f32) -> Vec<(f32, f32)> {
+        let bh = (h - 3.0) / n.max(1) as f32;
+        (0..n).map(|k| (1.5 + bh * (k as f32 + 0.5), (bh / 2.0 - 1.0).max(0.5))).collect()
+    }
+
+    /// A clip's waveform: the file's, or a multitrack take's channels in their bands.
+    fn draw_bands(&self, f: &mut Frame, a: i64, span: (i64, i64), (mid, half, gain): (f32, f32, f32), strength: f32, end: End) {
+        let Some(stack) = &self.stack else {
+            self.draw_clip(f, a, span, (mid, half * gain), strength, end, Src::File);
+            return;
+        };
+        let n = stack.buffer.channels.len();
+        for (k, (m, hh)) in self.bands(n, mid * 2.0).into_iter().enumerate() {
+            let g = channel_gain(stack, k);
+            let k_strength = if self.quiet.get(k).copied().unwrap_or(false) { strength * 0.3 } else { strength };
+            self.draw_clip(f, a, span, (m, hh * g), k_strength, end, Src::Chan(k));
+        }
+    }
+
+    /// A take recording: each channel in its band, a hairline from min to max per block.
+    fn draw_live(&self, f: &mut Frame, live: &[Vec<(i64, f32, f32)>], h: f32, base: f32) {
+        let vp = &self.time.vp;
+        let peak = live.iter().flatten().fold(0.0f32, |p, &(_, lo, hi)| p.max(lo.abs()).max(hi.abs()));
+        let gain = if peak <= 1e-4 { 1.0 } else { (0.92 / peak).min(4.0) };
+        for (c, (m, hh)) in live.iter().zip(self.bands(live.len(), h)) {
+            let path = Path::new(|b| {
+                for &(t, lo, hi) in c {
+                    let x = vp.x_of(t);
+                    b.move_to(Point::new(x, m - (hi * gain).clamp(-1.0, 1.0) * hh));
+                    b.line_to(Point::new(x, m - (lo * gain).clamp(-1.0, 1.0) * hh + 0.5));
+                }
+            });
+            f.stroke(&path, Stroke::default().with_width(1.0).with_color(fade(self.color, 0.72 * base)));
+        }
     }
 
     /// A clip's waveform between ticks `from` and `to`, the clip starting at tick `a`: a faint
     /// filled envelope and its thin luminous edges, `strength` of full. Past `cut` (an x) it is
     /// drawn dimmer. Its parts are drawn as separate paths (no nested clips: iced's nested clip
     /// regions misplace paths).
-    fn draw_clip(&self, f: &mut Frame, a: i64, (from, to): (i64, i64), (mid, half): (f32, f32), strength: f32, end: End) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_clip(&self, f: &mut Frame, a: i64, (from, to): (i64, i64), (mid, half): (f32, f32), strength: f32, end: End, src: Src) {
         let vp = &self.time.vp;
         let (x0, x1) = (vp.x_of(from).max(GUTTER), vp.x_of(to).min(f.width() + GUTTER));
         // (Inside the body's clip the frame is the body: its right edge is at its width + the gutter.)
         match end {
             End::Cut(cx) if cx < x1 => {
-                self.draw_part(f, a, (x0, cx.max(x0)), (mid, half), strength);
-                self.draw_part(f, a, (cx.max(x0), x1), (mid, half), strength * 0.3);
+                self.draw_part(f, a, (x0, cx.max(x0)), (mid, half), strength, src);
+                self.draw_part(f, a, (cx.max(x0), x1), (mid, half), strength * 0.3, src);
             }
             // (The body's clip ends at the arrangement's edge, so `x1` is often exactly there.)
             End::Fade(cx) if cx <= x1 + 0.5 => {
                 // Full strength up to a short way before the edge, then thinning out to it.
                 let from = (cx - FADE).max(x0);
-                self.draw_part(f, a, (x0, from), (mid, half), strength);
+                self.draw_part(f, a, (x0, from), (mid, half), strength, src);
                 let n = 6;
                 let w = (cx - from) / n as f32;
                 for k in 0..n {
                     let xa = from + w * k as f32;
-                    self.draw_part(f, a, (xa, xa + w), (mid, half), strength * (1.0 - (k as f32 + 0.5) / n as f32));
+                    self.draw_part(f, a, (xa, xa + w), (mid, half), strength * (1.0 - (k as f32 + 0.5) / n as f32), src);
                 }
             }
-            _ => self.draw_part(f, a, (x0, x1), (mid, half), strength),
+            _ => self.draw_part(f, a, (x0, x1), (mid, half), strength, src),
         }
     }
 
     /// The waveform of the clip starting at tick `a` between `x0` and `x1`.
-    fn draw_part(&self, f: &mut Frame, a: i64, (x0, x1): (f32, f32), (mid, half): (f32, f32), k: f32) {
-        let Some(audio) = &self.audio else { return };
+    fn draw_part(&self, f: &mut Frame, a: i64, (x0, x1): (f32, f32), (mid, half): (f32, f32), k: f32, src: Src) {
+        let (audio, chans) = match (src, &self.stack) {
+            (Src::Chan(c), Some(stack)) => (stack, c..c + 1),
+            _ => match &self.audio {
+                Some(a) => (a, 0..2),
+                None => return,
+            },
+        };
         let vp = &self.time.vp;
         if x1 - x0 < 1.0 || self.span <= 0 || self.frames <= 0 {
             return;
@@ -251,10 +324,12 @@ impl AudioLane<'_> {
         let cols = ((x1 - x0) / COLUMN).ceil().max(1.0) as usize;
         // Frames per point, and the frame at x0.
         let fpx = self.frames as f64 / f64::from(vp.width_of(self.span).max(1e-3));
-        let start = self.offset as f64 + f64::from(x0 - vp.x_of(a)) * fpx;
-        let step = f64::from(COLUMN) * fpx;
+        // A stacked channel at its own rate: its frames per the file's.
+        let scale = if matches!(src, Src::Chan(_)) { audio.frames() as f64 / self.frames.max(1) as f64 } else { 1.0 };
+        let start = (self.offset as f64 + f64::from(x0 - vp.x_of(a)) * fpx) * scale;
+        let step = f64::from(COLUMN) * fpx * scale;
         let mut spans: Vec<Option<(f32, f32)>> = vec![None; cols];
-        for (ch, p) in audio.peaks.iter().enumerate().take(2) {
+        for (ch, p) in audio.peaks.iter().enumerate().skip(chans.start).take(chans.len()) {
             let samples = audio.channel(ch).unwrap_or(&[]);
             for (s, got) in spans.iter_mut().zip(p.spans(samples, start, step, 0.0, cols)) {
                 *s = match (*s, got) {
@@ -294,7 +369,7 @@ impl AudioLane<'_> {
         let s = Stroke::default().with_width(0.8).with_color(fade(self.color, 0.72 * k));
         f.stroke(&edge(true), s);
         f.stroke(&edge(false), s);
-        if !self.collapsed {
+        if !self.collapsed && matches!(src, Src::File) {
             for &o in self.onsets {
                 let x = vp.x_of(a) + ((o as f64 - self.offset as f64) / fpx) as f32;
                 if x >= x0 && x <= x1 {
@@ -402,6 +477,14 @@ fn continuation(f: &mut Frame, x: f32, mid: f32, repeat: bool, color: Color) {
     }
 }
 
+/// A stacked channel's scale: louder than full scale never, a quiet one up to four times.
+fn channel_gain(stack: &SourceAudio, ch: usize) -> f32 {
+    let (Some(p), Some(samples)) = (stack.peaks.get(ch), stack.channel(ch)) else { return 1.0 };
+    let (lo, hi) = p.minmax(samples, 0, samples.len());
+    let peak = lo.abs().max(hi.abs());
+    if peak <= 1e-4 { 1.0 } else { (0.92 / peak).min(4.0) }
+}
+
 /// A lane's height.
 pub fn height(collapsed: bool) -> f32 {
     if collapsed { FOLDED_H } else { LANE_H }
@@ -431,6 +514,9 @@ mod tests {
             keep: Some(true),
             pass,
             caches: None,
+            stack: None,
+            quiet: Vec::new(),
+            live: None,
         }
     }
 

@@ -728,7 +728,14 @@ impl Tangents {
                 },
                 None => space().into(),
             },
-            Channel::Audio(t) => self.playback(soundcraft_engine::model::TrackId(t)),
+            Channel::Audio(t) => {
+                let t = soundcraft_engine::model::TrackId(t);
+                // A multitrack take's submixer above its playback.
+                match self.submixer(t) {
+                    Some(sub) => column![sub, rule(), self.playback(t)].spacing(theme::CARD_GAP).into(),
+                    None => self.playback(t),
+                }
+            }
             Channel::Main | Channel::Aux(_) => self.auxes(),
         }
     }

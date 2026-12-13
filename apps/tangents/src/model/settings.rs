@@ -175,6 +175,40 @@ pub struct TrackSettings {
     /// made or a track is brought over; none, it is this project's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lineage: Option<String>,
+    /// An audio track's multitrack take: its channels' own files and their submix (see
+    /// `crate::multitrack`). An undo step with the take it belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multi: Option<Multi>,
+}
+
+/// A multitrack take on an audio track: one mono file per recorded input channel, mixed down by
+/// their levels, pans, mutes and solos into the file the track plays (the session's source
+/// `source`; once the track plays another, the take is no longer a group).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Multi {
+    pub source: u64,
+    pub chans: Vec<Chan>,
+}
+
+/// One channel of a multitrack take.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chan {
+    /// The input channel it was recorded from, from 0.
+    pub input: usize,
+    /// Its mono file.
+    pub file: String,
+    pub level_db: f32,
+    /// -1 (left) .. 1 (right).
+    pub pan: f32,
+    pub mute: bool,
+    pub solo: bool,
+}
+
+impl Default for Chan {
+    fn default() -> Self {
+        Chan { input: 0, file: String::new(), level_db: 0.0, pan: 0.0, mute: false, solo: false }
+    }
 }
 
 /// The lineage id of track `id` of project `project`: the same track in every version of the
@@ -416,11 +450,16 @@ pub struct Rec {
     pub bars: Option<u32>,
     /// The click from start through the wait and the take (the speakers only).
     pub click: bool,
+    /// Multitrack: every picked input channel records into a file of its own (see
+    /// `crate::multitrack`); off, `channel` and `stereo` say what is recorded.
+    pub multi: bool,
+    /// The picked input channels, a bit each (bit 0: input 1).
+    pub picks: u16,
 }
 
 impl Default for Rec {
     fn default() -> Self {
-        Rec { channel: 0, stereo: false, gain_db: 0.0, monitor: false, wait: 2, bars: Some(2), click: false }
+        Rec { channel: 0, stereo: false, gain_db: 0.0, monitor: false, wait: 2, bars: Some(2), click: false, multi: false, picks: 0 }
     }
 }
 
