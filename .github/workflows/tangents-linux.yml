@@ -1,0 +1,73 @@
+# Builds tangents for Linux x86_64 and uploads it as a tarball: the binary in `bin/`, the
+# device data and tg-chop's samples in `Resources/` beside it (where the app looks for them).
+#
+# Runs only when something is pushed to the `build-linux` branch, so ordinary pushes to
+# `tangents` cost no runner minutes:
+#
+#     git push -f origin tangents:build-linux
+#
+# Built on the oldest Ubuntu runner there is, so the binary asks for an older glibc and runs
+# on more distributions.
+
+name: tangents linux
+
+on:
+  push:
+    branches: [build-linux]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tangents-linux
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: tangents linux x86_64
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev \
+            libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libgl1-mesa-dev \
+            libasound2-dev libudev-dev
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc --version
+          cargo --version
+      - name: Build tangents
+        run: cargo build --release --locked -p tangents
+      - name: Self-check
+        continue-on-error: true
+        run: ./target/release/tangents --smoke
+      - name: Pack
+        run: |
+          d=dist/tangents
+          mkdir -p "$d/bin" "$d/Resources/devices" "$d/Resources/samples"
+          cp target/release/tangents "$d/bin/tangents"
+          cp -R apps/tangents/assets/devices/midi-guide "$d/Resources/devices/midi-guide"
+          cp -R apps/tangents/assets/samples/chop "$d/Resources/samples/chop"
+          cp apps/tangents/assets/tangents.icns "$d/Resources/" 2>/dev/null || true
+          ldd "$d/bin/tangents" | sort
+          tar -C dist -czf dist/tangents-linux-x86_64.tar.gz tangents
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tangents-linux-x86_64
+          path: dist/tangents-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
