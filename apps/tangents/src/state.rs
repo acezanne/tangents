@@ -181,6 +181,8 @@ pub enum Popup {
     RigPort(usize),
     /// A "midi out" track's device chooser (track id).
     Device(u64),
+    /// A song part's right-click menu (by its id, see `app::sections`).
+    PartMenu(u64),
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.

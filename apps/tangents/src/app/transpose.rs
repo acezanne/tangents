@@ -48,7 +48,8 @@ impl Tangents {
     /// force against the root, the nearer way (none: the field is off).
     fn chord_shift(&self, root: u8, mode: &str) -> Option<i8> {
         let field = &self.projects.meta.chords;
-        let pick = field.pick.as_ref()?;
+        // The chord sounding: a part's, else the field's choice.
+        let pick = self.sounding_pick()?;
         let (_, chord) = chords::realise(pick, root, mode, field.voicing)?;
         Some(nearer(i32::from(chord.bass(field.inversion)) - i32::from(root)))
     }
@@ -82,12 +83,14 @@ impl Tangents {
         let tr = self.settings_of(t).transpose.filter(Transpose::moves)?;
         let e = self.effective(t);
         let reference = tr.key.unwrap_or(e.root);
-        let base = tr.pitch + if tr.follow_key { nearer(i32::from(e.root) - i32::from(reference)) } else { 0 };
+        // A part playing in another key moves a loop following the key with it.
+        let (root, mode, _) = self.heard_key(t);
+        let base = tr.pitch + if tr.follow_key { nearer(i32::from(root) - i32::from(reference)) } else { 0 };
         if !tr.follow_chords {
             return Some((base, Vec::new()));
         }
-        let now = base + self.chord_shift(e.root, &e.mode).unwrap_or(0);
-        let mut others: Vec<i8> = self.chord_shifts(e.root, &e.mode).into_iter().map(|c| base + c).collect();
+        let now = base + self.chord_shift(root, &mode).unwrap_or(0);
+        let mut others: Vec<i8> = self.chord_shifts(root, &mode).into_iter().map(|c| base + c).collect();
         others.sort_by_key(|s| ((s - now).abs(), *s));
         Some((now, others))
     }

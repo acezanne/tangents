@@ -776,37 +776,40 @@ pub fn rec_lamp() -> Color {
     Color::from_rgb8(0xf2, 0x2a, 0x1f)
 }
 
-/// A chord field button: a thin outline, lit in the accent when chosen (`glow`, 0 to 1, its
-/// strength: it pulses while the chord waits to come in).
-pub fn chord_cell(on: bool, glow: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
-    chord_cell_in(on, glow, None)
-}
-
-/// The wash under a chosen chord cell lit in `tint` (its root's note colour) at `glow`.
+/// The wash under a chosen chord block lit in `tint` (its root's note colour) at `glow`.
 pub fn chord_wash(tint: Color, glow: f32) -> Color {
-    fade(tint, if is_dark() { 0.24 * glow } else { 0.2 * glow })
+    fade(tint, if is_dark() { 0.32 * glow } else { 0.24 * glow })
 }
 
-/// [`chord_cell`], the chosen cell lit in `tint` (by note: its root's colour) instead of the
-/// accent; none: the accent.
-pub fn chord_cell_in(on: bool, glow: f32, tint: Option<Color>) -> impl Fn(&Theme, button::Status) -> button::Style {
+/// The corner radius of the chord and part row's blocks: blocky, not pills.
+pub const BLOCK_RADIUS: f32 = 3.0;
+
+/// A block of the row of chords and parts over the editors (see `app::sections`): a rectangle
+/// washed in `tint` (a chord's root colour by note, else the accent), quiet when not chosen,
+/// lit, framed and glowing when it is (`glow` its strength: the pulse of a chord waiting for
+/// its beat or bar).
+pub fn chord_block(on: bool, glow: f32, tint: Option<Color>) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
-        // An option of the chord group (see `controls`): no frame of its own, the group's frame
-        // around all of them; the chosen one lit in the accent (or its root's colour).
-        if on {
-            let (wash, lit) = match tint {
-                Some(c) => (chord_wash(c, glow), c),
-                None => (accent_wash(0.24 * glow), accent()),
-            };
-            let mut s = plain(Some(wash), text(), Some(fade(lit, 0.6 * glow)), 999.0);
-            s.shadow = Shadow { color: fade(lit, 0.4 * glow * self::glow()), offset: Vector::ZERO, blur_radius: 6.0 };
-            s
+        let c = tint.unwrap_or_else(accent);
+        let dark = is_dark();
+        let (wash, edge, ink) = if on {
+            (chord_wash(c, glow), 0.9 * glow, text())
         } else if hot(status) {
-            plain(Some(ink(12)), text(), None, 999.0)
+            (fade(c, if dark { 0.17 } else { 0.13 }), 0.5, text())
         } else {
-            plain(None, text_dim(), None, 999.0)
+            (fade(c, if dark { 0.075 } else { 0.06 }), 0.24, text_dim())
+        };
+        let mut s = plain(Some(wash), ink, Some(fade(c, edge)), BLOCK_RADIUS);
+        if on {
+            s.shadow = Shadow { color: fade(c, 0.45 * glow * self::glow()), offset: Vector::ZERO, blur_radius: 8.0 };
         }
+        s
     }
+}
+
+/// A plain fill of `c` (a block's colour bar, a part's progression segment).
+pub fn fill(c: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style { background: Some(Background::Color(c)), border: border(Color::TRANSPARENT, 0.0, 1.0), ..container::Style::default() }
 }
 
 /// A thin slider: a hairline rail lit up to the value, a small round handle.

@@ -66,6 +66,11 @@
 //!   a made-up take on a new audio track or piano roll instrument, begun half a bar in:
 //!   mid-take, stopped with its whole bars picked and heard, or a one-bar piece picked; `add`: a
 //!   piano roll overdub over a two-bar part (with `loop`, the "repeat" switch shows);
+//! - the chord row and song parts (see `app::sections`):
+//!   `msg=chords:<idle|recording|stopped|parts:<n>|playing:<letter>[:<n>]|menu>`: the row with V
+//!   chosen; a made-up chord take (I V vi IV and a modulation, begun half a bar in) mid-take or
+//!   stopped with its whole bars picked and heard; `n` made-up parts; part `letter` of `n` (at
+//!   least 3) playing half way through; the first part's right-click menu;
 //! - `msg=extract:<track id>:<melody|bass|drums>`: an audio track's extraction, run to its end;
 //! - `msg=pad:<left|right|up|down|cross|triangle|square|circle>`: a gamepad's general control
 //!   pressed on the made-up pad (see `app::pad_keys`; `msg=chop-pad` first: held by tg-chop).

@@ -268,6 +268,14 @@ impl Projects {
         }
     }
 
+    /// The song parts changed (see `model::sections`; an undo step, through the canvas' marks).
+    pub fn set_sections(&mut self, sections: Vec<crate::model::sections::Section>) {
+        if self.meta.sections != sections {
+            self.meta.sections = sections;
+            self.meta_dirty = true;
+        }
+    }
+
     /// Tracks' own settings changed (see `model::settings`).
     pub fn set_tracks(&mut self, tracks: crate::model::settings::Tracks) {
         if self.meta.tracks != tracks {

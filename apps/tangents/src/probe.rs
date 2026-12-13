@@ -1811,6 +1811,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_sixteen().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_midi_out().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_chords().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_parts().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_export().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_devices().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_extract().map(|b| format!("{a}; {b}")))
@@ -2245,6 +2246,55 @@ fn smoke_chords() -> Res<String> {
     let _ = std::fs::remove_dir_all(&dir);
     let (fa, fb) = r?;
     Ok(format!("chords: bounce {fa:.0} Hz as written, {fb:.0} Hz under V"))
+}
+
+/// Song parts (see `model::sections`): part A plays I then V, a bar each, on its own two-bar
+/// loop over a one-bar arrangement; what each pass of the arrangement plays (bounced with the
+/// chord in force then) follows it: C4 on the first and third pass, B3 (V's nearest tone) on
+/// the second, and differs from the chords off.
+fn smoke_parts() -> Res<String> {
+    use crate::model::chords::{self, Kind, Pick, Role, Rule, Voicing};
+    use crate::model::sections::{Run, Section, Sounding, Step};
+    let mut s = Studio::new()?;
+    s.action("setup", |s, k| {
+        s.set_mute(k, s.drums, true)?;
+        s.set_bars(k, 1)?;
+        s.add_note(k, &NoteKey { pitch: 60, start: 0, length: 4 * soundcraft_time::TICKS_PER_QUARTER })
+    })?;
+    let chord = |degree| Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None }), root: 0, mode: "major".into() };
+    let a = Section { id: 1, name: "A".into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: chord(0) }, Step { at: 4.0, sound: chord(4) }] };
+    let run = Run::of(&a, 0.0);
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-parts");
+    let r = (|| -> Res<Vec<f64>> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut heard = Vec::new();
+        for pass in 0..3 {
+            let sounding = run.at(f64::from(pass) * 4.0 + 0.5).ok_or("no step")?;
+            let pick = sounding.pick.as_ref().ok_or("off")?;
+            let (scale, c) = chords::realise(pick, sounding.root, &sounding.mode, Voicing::Shell).ok_or("no chord")?;
+            s.chord_maps = vec![(s.synth, chords::maps(&scale, &c, 0, Rule::Snap, Role::Follow))];
+            let f = dir.join(format!("pass{pass}.wav"));
+            s.bounce(&f)?;
+            let (w, rate) = crate::recording::read_wav(&f)?;
+            let rate = f64::from(rate);
+            let part = w.first().map(|c| c[(rate * 0.2) as usize..(rate * 0.6) as usize].to_vec()).unwrap_or_default();
+            heard.push(fundamental(&part, rate, 150.0, 500.0));
+        }
+        s.chord_maps.clear();
+        let off = dir.join("off.wav");
+        s.bounce(&off)?;
+        let v = crate::recording::read_wav(&dir.join("pass1.wav"))?.0;
+        check("a bounce under the part's V differs from the chords off", crate::recording::read_wav(&off)?.0 != v)?;
+        let near = |f: f64, want: f64| (f / want - 1.0).abs() < 0.02;
+        check(
+            &format!("passes 1, 2, 3 play C4, B3, C4 ({:.1}, {:.1}, {:.1} Hz)", heard[0], heard[1], heard[2]),
+            near(heard[0], 261.63) && near(heard[1], 246.94) && near(heard[2], 261.63),
+        )?;
+        Ok(heard)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let heard = r?;
+    Ok(format!("parts: A plays I–V over 2 bars across a 1-bar loop ({:.0}, {:.0}, {:.0} Hz), bounce differs from off", heard[0], heard[1], heard[2]))
 }
 
 /// The loudest peaks (synth track, drum track, main) over `ms` milliseconds.

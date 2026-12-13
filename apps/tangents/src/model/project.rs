@@ -272,6 +272,9 @@ pub struct ProjectFile {
     /// undo history.
     #[serde(default, skip_serializing_if = "is_default_field")]
     pub chords: crate::model::chords::Field,
+    /// The song parts recorded from the chord field (A, B, C …; see `model::sections`). Undoable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<crate::model::sections::Section>,
     /// Notes extracted from audio snap to the grid, and (a melody's) to the scale.
     #[serde(default = "yes")]
     pub extract_grid: bool,
@@ -445,6 +448,7 @@ impl ProjectFile {
             tracks: std::collections::BTreeMap::new(),
             colors: std::collections::BTreeMap::new(),
             chords: crate::model::chords::Field::default(),
+            sections: Vec::new(),
             extract_grid: true,
             extract_scale: true,
             extract_octave: None,

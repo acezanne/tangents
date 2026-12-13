@@ -85,6 +85,7 @@ pub mod roll_record;
 pub mod roll_take;
 pub mod roll_tracks;
 mod session_page;
+pub mod sections;
 pub mod sessions;
 pub mod unroll;
 pub mod arrangement;
@@ -348,6 +349,8 @@ pub enum Message {
     Rig(rig::RigMsg),
     /// The chord field (see `chords`).
     Chords(chords::ChordMsg),
+    /// Song parts: a chord take's lane, the parts (see `sections`).
+    Section(sections::SectionMsg),
     /// The toolbar's export and session record (see `export`).
     Export(export::ExportMsg),
     /// The audio devices (the settings popup).
@@ -547,6 +550,8 @@ pub struct Tangents {
     pub(crate) movement: movement::MoveUi,
     /// Auto-automate's lane (see `autoauto`).
     pub(crate) auto: autoauto::AutoState,
+    /// Song parts: a chord take, the part playing (see `sections`).
+    pub(crate) sections: sections::SectionState,
     /// The windows, and the matrix window's own state (see `matrix_window`).
     pub(crate) mx: matrix_window::MatrixUi,
     /// Drum variance: the player's table and what feeds it (see `variance`).
@@ -731,6 +736,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     // A take's lane, made up (see `rec_lane`).
     if let Some(what) = name.strip_prefix("rec:") {
         return app.look_rec(what);
+    }
+    // The chord row, a chord take's lane, parts (see `sections`).
+    if let Some(what) = name.strip_prefix("chords:") {
+        return app.look_chords(what);
     }
     if let Some(spec) = name.strip_prefix("nudge:") {
         return app.look_nudge(spec);
@@ -1473,6 +1482,7 @@ impl Tangents {
             projects.grid(),
             projects.meta.tracks.clone(),
             projects.meta.matrix.clone(),
+            projects.meta.sections.clone(),
         );
         let mut app = Tangents {
             last_rev: studio.engine.revision,
@@ -1559,6 +1569,7 @@ impl Tangents {
             gallery: gallery::Gallery::default(),
             movement: movement::MoveUi::default(),
             auto: autoauto::AutoState::default(),
+            sections: sections::SectionState::default(),
             mx: matrix_window::MatrixUi::new(matrix_place),
             variance,
             editors_h: std::cell::Cell::new(0.0),
@@ -1808,6 +1819,7 @@ impl Tangents {
             Message::Device(m) => self.device_msg(m),
             Message::Rig(m) => self.rig_msg(m),
             Message::Chords(m) => self.chord_msg(m),
+            Message::Section(m) => return self.section_msg(m),
             Message::Export(m) => return self.export_msg(m),
             Message::Devices(m) => return self.devices_msg(m),
             Message::Extract(m) => self.extract_msg(m),
@@ -1871,6 +1883,7 @@ impl Tangents {
             || self.pad_glow_live()
             || self.auto_live()
             || self.rec_lane_live()
+            || self.sections_live()
         {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Backstop)])
@@ -2205,6 +2218,7 @@ impl Tangents {
             self.status = Some(("a frame could not be drawn (a graphics error, written to the log)".into(), Instant::now()));
         }
         self.chords_tick();
+        self.sections_tick();
         self.devices_tick();
         self.extract_tick();
         self.controls_tick();

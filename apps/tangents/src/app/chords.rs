@@ -18,6 +18,7 @@
 
 use super::{Message, Tangents};
 use crate::model::chords::{self, Kind, Maps, Pick, Role, Rule, Timing, Voicing};
+use crate::model::sections::Label;
 use crate::state::Popup;
 use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
@@ -31,8 +32,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// The folded row's height.
-pub const ROW_H: f32 = 26.0;
+/// The folded row's height: its chord and part blocks and a little air.
+pub const ROW_H: f32 = super::sections::BLOCK_H + 6.0;
 /// A matrix row's height.
 const CELL_H: f32 = 22.0;
 /// An options line's height.
@@ -83,10 +84,14 @@ impl Tangents {
         let mut field = self.projects.meta.chords.clone();
         let borrow = field.borrow.clone();
         let mut timed = false;
+        // A chord chosen by hand (a chord, or off): what sounded until it comes in.
+        let mut hand: Option<(bool, crate::model::sections::Sounding)> = None;
+        let before = self.sections.sounding.clone().unwrap_or_else(|| self.hand_sounding());
         match m {
             ChordMsg::Pick(p) => {
                 field.pick = p.map(|(degree, kind)| Pick { degree, kind, mode: borrow });
                 timed = true;
+                hand = Some((p.is_some(), before));
             }
             ChordMsg::Key(d) => {
                 let (root, mode) = self.key_of_active();
@@ -97,6 +102,7 @@ impl Tangents {
                 }
                 field.pick = d.map(|degree| Pick { degree, kind: Kind::Triad, mode: borrow });
                 timed = true;
+                hand = Some((d.is_some(), before));
             }
             ChordMsg::Inversion(i) => {
                 field.inversion = i;
@@ -134,8 +140,38 @@ impl Tangents {
                 return;
             }
         }
+        // By hand, a part playing stops; a take records the chord where it comes in.
+        if hand.is_some() {
+            self.sections_hand();
+        }
+        let at = self.chord_landing();
         self.projects.set_chords(field);
         self.apply_chords(timed);
+        if let Some((chord, before)) = hand {
+            self.sections_chosen(chord, at, before);
+        }
+    }
+
+    /// The chord sounding now: a part's, else the field's choice.
+    pub(super) fn sounding_pick(&self) -> Option<&Pick> {
+        match &self.sections.sounding {
+            Some(s) => s.pick.as_ref(),
+            None => self.projects.meta.chords.pick.as_ref(),
+        }
+    }
+
+    /// The key and scale track `t` hears now: its own; but while a part plays in another key
+    /// than the project's, a track in the project's key hears the part's, through the
+    /// modulation (the map from the one to the other) that goes with it.
+    pub(super) fn heard_key(&self, t: TrackId) -> (u8, String, Option<[u8; 128]>) {
+        let e = self.effective(t);
+        match &self.sections.sounding {
+            Some(s) if (s.root, s.mode.as_str()) != (e.root, e.mode.as_str()) && (e.root, &e.mode) == (self.studio.key().0, &self.studio.key().1) => {
+                let m = chords::Scale::of(e.root, &e.mode).zip(chords::Scale::of(s.root, &s.mode)).map(|(a, b)| chords::modulation(&a, &b));
+                (s.root, s.mode.clone(), m)
+            }
+            _ => (e.root, e.mode, None),
+        }
     }
 
     /// Track `t`'s role in the chord field when it has none of its own: follow; but a piano roll
@@ -188,12 +224,15 @@ impl Tangents {
     pub(super) fn chord_maps_of(&self, t: TrackId, lowest: Option<TrackId>) -> Maps {
         let field = &self.projects.meta.chords;
         let role = chords::role_of(self.chord_role_of(t), lowest == Some(t));
-        let e = self.effective(t);
-        field
-            .pick
-            .as_ref()
-            .and_then(|p| chords::realise(p, e.root, &e.mode, field.voicing))
-            .map_or_else(Maps::identity, |(scale, chord)| chords::maps(&scale, &chord, field.inversion, field.rule, role))
+        let (root, mode, modulated) = self.heard_key(t);
+        let m = self
+            .sounding_pick()
+            .and_then(|p| chords::realise(p, root, &mode, field.voicing))
+            .map_or_else(Maps::identity, |(scale, chord)| chords::maps(&scale, &chord, field.inversion, field.rule, role));
+        match modulated {
+            Some(k) if role != Role::Ignore => m.after(&k),
+            _ => m,
+        }
     }
 
     /// What each canvas instrument track plays of the chosen chord.
@@ -207,8 +246,14 @@ impl Tangents {
     /// change waits for the moment the last choice waits for, if it still does, else comes in
     /// at once.
     pub(super) fn apply_chords(&mut self, timed: bool) {
-        let mut want = self.chord_maps();
         let at = if timed { self.chord_landing() } else { self.chords.at.filter(|_| self.chords_pending()) };
+        self.apply_chords_at(at);
+    }
+
+    /// Tells the player's table what the field (or a part) asks for, coming in at free-clock
+    /// sample `at` (none: at once).
+    pub(super) fn apply_chords_at(&mut self, at: Option<i64>) {
+        let mut want = self.chord_maps();
         let mut changed = false;
         for (t, m) in &want {
             let cur = self.chords.told.get(t).copied().unwrap_or_else(Maps::identity);
@@ -247,14 +292,14 @@ impl Tangents {
     /// The free-clock sample a choice made now comes in at (none: at once).
     fn chord_landing(&self) -> Option<i64> {
         let timing = self.projects.meta.chords.timing;
-        if timing == Timing::Now || !self.player.is_playing() {
+        if timing == Timing::Now || !self.sec_playing() {
             return None;
         }
-        let pos = self.player.position();
+        let pos = self.timeline_now();
         let tick = self.studio.ticks_at(pos);
         let ticks = chords::landing(timing, tick, self.studio.ticks_per_beat(), self.studio.ticks_per_bar(), self.studio.total_ticks());
         let wait = (self.studio.samples_at(tick + ticks) - pos).max(0);
-        Some(self.player.free_position() + wait)
+        Some(self.sec_free() + wait)
     }
 
     /// Whether a chosen chord still waits to come in.
@@ -281,11 +326,12 @@ impl Tangents {
 
     /// The field's height as laid out.
     pub(super) fn chords_h(&self) -> f32 {
+        let lane = self.take_lane_h();
         if !self.chords.open {
-            return ROW_H;
+            return ROW_H + lane;
         }
         let rows = self.chord_scale().map_or(0, |s| s.matrix(self.projects.meta.chords.voicing).len());
-        ROW_H + rows as f32 * CELL_H + 2.0 * OPTION_H + 8.0
+        ROW_H + lane + rows as f32 * CELL_H + 2.0 * OPTION_H + 8.0
     }
 
     /// The scale the field shows: the active instrument's, or its root in the borrowed mode.
@@ -307,7 +353,16 @@ impl Tangents {
         std::iter::once(None).chain((0..scale.len()).map(|d| self.chord_tint(scale.pc(d as i64)))).collect()
     }
 
-    /// The chord field (folded: one row; unfolded: the matrix and the options).
+    /// The room the chord row has across (the editors' block, from the bars' left edge).
+    fn chord_room(&self) -> f32 {
+        let w = self.view.block(self.studio.total_ticks()).width() - crate::model::viewport::GUTTER;
+        if w > 0.0 && w < 1.0e5 { w } else { 1200.0 }
+    }
+
+    /// The chord field (folded: one row, the take's lane under it while there is one; unfolded:
+    /// the matrix and the options too). The row: "off" and the basic chord of each degree as
+    /// blocks washed in their roots' colours, the parts at its right (see `sections`), all on one
+    /// line, scaled down to the room there is (see `model::sections::fit`).
     pub(super) fn chord_field(&self) -> Element<'_, Message> {
         let field = &self.projects.meta.chords;
         let msg = Message::Chords;
@@ -315,35 +370,45 @@ impl Tangents {
         let pending = self.chords_pending();
         // A quiet pulse while the chosen chord waits for its beat or bar.
         let glow = if pending { self.pending_pulse() } else { 1.0 };
-        let current = |p: &Pick| field.pick.as_ref() == Some(p);
+        let sounding = self.sounding_pick();
+        let current = |p: &Pick| sounding == Some(p);
         let tint = |pc: u8| self.chord_tint(pc);
         let row_tints = self.chord_row_tints();
-        // One chord at a time: the basic chords in one capsule, hairlines between.
-        let mut top = Row::new().spacing(0).align_y(Alignment::Center);
-        top = top.push(cell_button(text("off").size(theme::CAPTION).into(), field.pick.is_none(), 1.0, msg(ChordMsg::Pick(None))));
+        let chevron_w = 20.0 + 6.0;
+        let parts = self.projects.meta.sections.len();
+        let fixed = chevron_w + if self.part_playing().is_some() { super::sections::CANCEL_W } else { 0.0 };
+        let fit = crate::model::sections::fit(self.chord_room(), scale.len() + 1, parts, fixed);
+        let label_for = |numeral: String, name: String, root: Option<iced::Color>| -> Element<'_, Message> {
+            match fit.label {
+                Label::Full => row![
+                    text(numeral).size(theme::TEXT_SM).wrapping(text::Wrapping::None),
+                    text(name).size(9.5).color(root.unwrap_or_else(theme::text_faint)).wrapping(text::Wrapping::None)
+                ]
+                .spacing(3)
+                .align_y(Alignment::End)
+                .into(),
+                Label::Short => text(numeral).size(if fit.chord < 32.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into(),
+                Label::None => space().into(),
+            }
+        };
+        // One chord at a time: off, then the basic chords, a block each.
+        let mut chords_row = Row::new().spacing(fit.gap).align_y(Alignment::Center);
+        let off_on = sounding.is_none();
+        let off_label: Element<'_, Message> = if fit.label == Label::None { space().into() } else { text("off").size(theme::CAPTION).into() };
+        chords_row = chords_row.push(block(off_label, off_on, 1.0, Some(theme::text_dim()), fit.chord, msg(ChordMsg::Pick(None))));
         for d in 0..scale.len() {
-            top = top.push(divider());
             let p = Pick { degree: d, kind: Kind::Triad, mode: field.borrow.clone() };
             let root = row_tints.get(d + 1).copied().flatten();
-            // The root's name under the numeral's line: by note, in the root's colour.
-            let label = row![
-                text(scale.numeral(d)).size(theme::TEXT_SM),
-                text(scale.note_name(d).to_lowercase()).size(9.0).color(root.unwrap_or_else(theme::text_faint))
-            ]
-            .spacing(3)
-            .align_y(Alignment::End);
             let on = current(&p);
-            top = top
-                .push(cell_button(label.into(), on, if on { glow } else { 1.0 }, msg(ChordMsg::Pick(Some((d, Kind::Triad))))).style(
-                    theme::chord_cell_in(on, if on { glow } else { 1.0 }, root),
-                ))
-                .width(Length::Shrink);
+            let label = label_for(scale.numeral(d), scale.note_name(d).to_lowercase(), root);
+            chords_row = chords_row.push(block(label, on, if on { glow } else { 1.0 }, root, fit.chord, msg(ChordMsg::Pick(Some((d, Kind::Triad))))));
         }
-        let mut top = Row::new().spacing(4).align_y(Alignment::Center).push(container(top).padding(1).style(controls::capsule));
-        // What plays now (on the active instrument), quietly.
-        let (root, mode) = self.key_of_active();
-        let chosen = field.pick.as_ref().and_then(|p| chords::realise(p, root, &mode, field.voicing));
-        if let Some((s, c)) = &chosen {
+        let mut top = Row::new().spacing(0).align_y(Alignment::Center).push(chords_row);
+        // What plays now (on the active instrument), quietly, where there is room for it.
+        let (root, mode, _) = self.heard_key(self.studio.synth);
+        let chosen = sounding.and_then(|p| chords::realise(p, root, &mode, field.voicing));
+        let spare = self.chord_room() - fit.width(scale.len() + 1, parts, fixed);
+        if let Some((s, c)) = chosen.as_ref().filter(|_| spare > 150.0) {
             let tones: Vec<String> = c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect();
             let name = c.name.clone().unwrap_or_else(|| s.numeral(c.degree));
             top = top.push(space().width(10));
@@ -352,10 +417,11 @@ impl Tangents {
                 top = top.push(dot(ink)).push(space().width(5));
             }
             top = top
-                .push(text(name).size(theme::TEXT_SM).color(theme::text_dim()))
-                .push(text(tones.join(" ")).size(theme::CAPTION).color(theme::text_faint()));
-            if pending {
-                top = top.push(text(format!("next {}", timing_word(field.timing))).size(theme::CAPTION).color(theme::text_faint()));
+                .push(text(name).size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None))
+                .push(space().width(4))
+                .push(text(tones.join(" ")).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None));
+            if pending && spare > 210.0 {
+                top = top.push(space().width(4)).push(text(format!("next {}", timing_word(field.timing))).size(theme::CAPTION).color(theme::text_faint()));
             }
         }
         let chevron = button(
@@ -366,7 +432,13 @@ impl Tangents {
         .padding(0)
         .style(theme::icon_button(self.chords.open))
         .on_press(msg(ChordMsg::Open));
-        let top = row![top, space().width(Length::Fill), chevron].align_y(Alignment::Center).height(ROW_H);
+        let chevron = crate::ui::audio_header::tip(chevron.into(), "all chords and the options");
+        let parts_row = self.parts_row(&fit);
+        let top = row![container(top).clip(true), space().width(Length::Fill), space().width(crate::model::sections::BETWEEN), parts_row, space().width(6), chevron]
+            .align_y(Alignment::Center)
+            .height(ROW_H);
+        // The take's lane under the row (no height without one).
+        let top = column![top, self.take_lane()];
         if !self.chords.open {
             return top.into();
         }
@@ -394,7 +466,7 @@ impl Tangents {
                     None => words.into(),
                 };
                 let g = if on { glow } else { 1.0 };
-                let cell = cell_button(label, on, g, msg(ChordMsg::Pick(Some((d, r.kind))))).style(theme::chord_cell_in(on, g, root));
+                let cell = cell_button(label, on, g, msg(ChordMsg::Pick(Some((d, r.kind))))).style(theme::chord_block(on, g, root));
                 line = line.push(cell.width(CELL_W));
             }
             grid = grid.push(line);
@@ -506,14 +578,19 @@ fn timing_word(t: Timing) -> &'static str {
     }
 }
 
-/// A hairline between a group's options.
-fn divider<'a>() -> Element<'a, Message> {
-    container(space()).width(1).height(10).style(theme::hairline(theme::line_strong())).into()
+/// A matrix cell, lit in the accent when chosen (`glow` its strength: the pulse).
+fn cell_button<'a>(label: Element<'a, Message>, on: bool, glow: f32, press: Message) -> iced::widget::Button<'a, Message> {
+    button(container(label).center_x(Length::Fill)).padding([2, 7]).height(CELL_H - 4.0).style(theme::chord_block(on, glow, None)).on_press(press)
 }
 
-/// An option of the chord group, lit in the accent when chosen (`glow` its strength: the pulse).
-fn cell_button<'a>(label: Element<'a, Message>, on: bool, glow: f32, press: Message) -> iced::widget::Button<'a, Message> {
-    button(container(label).center_x(Length::Fill)).padding([2, 7]).height(CELL_H - 4.0).style(theme::chord_cell(on, glow)).on_press(press)
+/// A block of the chord row, `w` wide: its label over a colour bar of `tint` (none: the
+/// accent), washed in it, lit when `on` (`glow` its strength).
+fn block<'a>(label: Element<'a, Message>, on: bool, glow: f32, tint: Option<iced::Color>, w: f32, press: Message) -> Element<'a, Message> {
+    let ink = tint.unwrap_or_else(theme::accent);
+    let bar = container(space()).width(Length::Fill).height(3).style(theme::fill(theme::fade(ink, if on { 0.95 * glow } else { 0.5 })));
+    let body = column![container(label).center_x(Length::Fill).center_y(Length::Fill).height(Length::Fill), bar]
+        .padding(Padding { top: 2.0, right: 3.0, bottom: 3.0, left: 3.0 });
+    button(body).width(w).height(super::sections::BLOCK_H).padding(0).style(theme::chord_block(on, glow, tint)).on_press(press).into()
 }
 
 /// A chord's colour by note: its root's (see `ui::note_colour`), the one source of every note

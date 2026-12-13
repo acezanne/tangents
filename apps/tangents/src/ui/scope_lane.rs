@@ -60,6 +60,17 @@ pub enum Body<'a> {
     Wave(&'a [(f64, f32)]),
     /// A piano roll take's notes: (start, end, pitch), capture beats.
     Notes(&'a [(f64, f64, u8)]),
+    /// A chord take's progression (see `app::sections`).
+    Chords(&'a [ChordSpan]),
+}
+
+/// A stretch of a chord take: capture beats `from` … `to`, its colour (none: off) and name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChordSpan {
+    pub from: f64,
+    pub to: f64,
+    pub ink: Option<Color>,
+    pub name: String,
 }
 
 /// What the lane shows (see the module notes).
@@ -200,6 +211,7 @@ impl canvas::Program<LaneInput> for Lane<'_> {
             Body::Trace => self.traces(&mut f, bounds.size()),
             Body::Wave(w) => self.wave(&mut f, bounds.size(), w),
             Body::Notes(n) => self.notes(&mut f, bounds.size(), n),
+            Body::Chords(c) => self.chords(&mut f, bounds.size(), c),
         }
         self.words(&mut f, bounds.size());
         vec![f.into_geometry()]
@@ -402,6 +414,40 @@ impl Lane<'_> {
                 f.stroke(&bar, line(thick + 3.0, self.a(fade(self.ink, 0.12 * theme::glow().max(0.6)))));
                 f.stroke(&bar, line(thick, self.a(self.ink)));
                 f.fill(&Path::circle(Point::new(x0, y), thick * 0.6), self.a(theme::glow_core(self.ink)));
+            }
+        }
+        self.beam(f, s);
+    }
+
+    /// A chord take: each chord a block across the inner lane washed in its colour, a bright
+    /// vector edge along its top and a tick at its start, its name where it fits; off a dotted
+    /// empty stretch.
+    fn chords(&self, f: &mut Frame, s: Size, spans: &[ChordSpan]) {
+        let (top, ih) = inner(s.height);
+        let end = self.take_end();
+        let size = theme::CAPTION - 1.5;
+        let wash = if theme::is_dark() { 0.24 } else { 0.2 };
+        for c in spans.iter().filter(|c| c.to > self.span.0 && c.from < end) {
+            let (x0, x1) = (self.x(c.from.max(self.span.0), s.width), self.x(c.to.min(end), s.width));
+            let w = (x1 - x0).max(1.0);
+            let Some(ink) = c.ink else {
+                let mid = (top + ih / 2.0).round() + 0.5;
+                let dots = Stroke { line_dash: LineDash { segments: &[1.0, 2.5], offset: 0 }, ..line(1.0, self.a(ink(34))) };
+                f.stroke(&Path::line(Point::new(x0 + 1.0, mid), Point::new(x1 - 1.0, mid)), dots);
+                if w > 26.0 {
+                    label(f, &c.name, Point::new(x0 + 4.0, top + 6.0), size, self.a(theme::text_faint()), Alignment::Left);
+                }
+                continue;
+            };
+            let body = Path::rectangle(Point::new(x0 + 0.5, top), Size::new((w - 1.0).max(1.0), ih));
+            f.fill(&body, self.a(fade(ink, wash)));
+            let edge = Path::line(Point::new(x0 + 0.5, top + 0.5), Point::new(x0 + w - 0.5, top + 0.5));
+            f.stroke(&edge, line(3.0, self.a(fade(ink, 0.18 * theme::glow().max(0.6)))));
+            f.stroke(&edge, line(1.25, self.a(ink)));
+            let tick = Path::line(Point::new(x0.round() + 0.5, top), Point::new(x0.round() + 0.5, top + ih));
+            f.stroke(&tick, line(1.0, self.a(fade(ink, 0.8))));
+            if w > c.name.chars().count() as f32 * size * 0.6 + 8.0 {
+                label(f, &c.name, Point::new(x0 + 4.0, top + ih / 2.0 + 1.0), size, self.a(theme::text()), Alignment::Left);
             }
         }
         self.beam(f, s);

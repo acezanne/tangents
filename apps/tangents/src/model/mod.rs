@@ -30,6 +30,7 @@ pub mod rec_take;
 pub mod render;
 pub mod rig;
 pub mod scales;
+pub mod sections;
 pub mod sessions;
 pub mod unroll;
 pub mod settings;

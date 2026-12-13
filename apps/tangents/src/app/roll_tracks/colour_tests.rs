@@ -162,7 +162,7 @@ fn a_chord_takes_its_roots_colour_and_off_stays_neutral() {
     }
     // The chosen chord's cell is lit in its root's colour, not the accent.
     let _ = a.update(Message::Chords(ChordMsg::Pick(Some((4, Kind::Triad)))));
-    let lit = crate::ui::theme::chord_cell_in(true, 1.0, tints[5])(&iced::Theme::Dark, iced::widget::button::Status::Active);
+    let lit = crate::ui::theme::chord_block(true, 1.0, tints[5])(&iced::Theme::Dark, iced::widget::button::Status::Active);
     let want = crate::ui::theme::chord_wash(note_colour::of(7), 1.0);
     assert_eq!(lit.background, Some(iced::Background::Color(want)));
     by(&mut a, ColourBy::Track);

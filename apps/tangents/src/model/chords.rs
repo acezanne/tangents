@@ -421,6 +421,39 @@ pub fn bass_in_octave(p: u8, bass: u8) -> u8 {
     into_range(i64::from(p / 12) * 12 + i64::from(bass % 12))
 }
 
+/// A modulation: each written pitch of key `from` moved to its place in key `to`, the root the
+/// nearer way round the octave (a tritone goes down); a scale of the same size degree for
+/// degree, another to the nearest note of it. A note outside the scale keeps its distance above
+/// the scale note under it.
+pub fn modulation(from: &Scale, to: &Scale) -> [u8; 128] {
+    let d = (i64::from(to.root) - i64::from(from.root)).rem_euclid(12);
+    let d = if d >= 6 { d - 12 } else { d };
+    let tones: Vec<u8> = (0..to.len() as i64).map(|i| to.pc(i)).collect();
+    std::array::from_fn(|i| {
+        let p = i as i64;
+        if from.is_empty() || to.is_empty() {
+            return into_range(p + d);
+        }
+        let rel = p - i64::from(from.root);
+        let (oct, r) = (rel.div_euclid(12), rel.rem_euclid(12));
+        let k = from.steps.iter().rposition(|s| i64::from(*s) <= r).unwrap_or(0);
+        let step = i64::from(from.steps.get(k).copied().unwrap_or(0));
+        let base = i64::from(from.root) + d + 12 * oct;
+        match to.steps.get(k).filter(|_| from.len() == to.len()) {
+            Some(s) => into_range(base + i64::from(*s) + r - step),
+            None => into_range(i64::from(snap(into_range(base + step), &tones)) + r - step),
+        }
+    })
+}
+
+impl Maps {
+    /// These maps played after `first` (a modulation): a note moved by `first`, then by these.
+    pub fn after(&self, first: &[u8; 128]) -> Maps {
+        let at = |m: &[u8; 128], p: usize| m[usize::from(first[p] & 0x7F)];
+        Maps { weak: std::array::from_fn(|p| at(&self.weak, p)), strong: std::array::from_fn(|p| at(&self.strong, p)) }
+    }
+}
+
 fn into_range(mut p: i64) -> u8 {
     while p > 127 {
         p -= 12;
@@ -728,5 +761,29 @@ mod tests {
         assert!(serde_json::from_str::<Field>(&text).unwrap().pin_lowest, "a project that saved it on keeps it on");
         assert!(serde_json::from_str::<Field>(r#"{"pin_lowest":true}"#).unwrap().pin_lowest);
         assert!(!serde_json::from_str::<Field>(r#"{"pin_lowest":false}"#).unwrap().pin_lowest);
+    }
+
+    #[test]
+    fn a_modulation_moves_each_note_to_its_place_in_the_new_key() {
+        let c = Scale::of(0, "major").unwrap();
+        let d = Scale::of(2, "major").unwrap();
+        let m = modulation(&c, &d);
+        // C E G B (and C#, outside the scale) in C major: D F# A C# (and D#).
+        assert_eq!([m[60], m[64], m[67], m[71], m[61]], [62, 66, 69, 73, 63]);
+        // C major to C minor: the 3rd, 6th and 7th come down.
+        let cm = Scale::of(0, "minor").unwrap();
+        let m = modulation(&c, &cm);
+        assert_eq!([m[60], m[64], m[67], m[69], m[71]], [60, 63, 67, 68, 70]);
+        // Up a tritone goes down: C to F#.
+        let fs = Scale::of(6, "major").unwrap();
+        assert_eq!(modulation(&c, &fs)[60], 54);
+        // Into a pentatonic: the nearest of its notes.
+        let p = Scale::of(0, "major pentatonic").unwrap();
+        let m = modulation(&c, &p);
+        assert_eq!([m[60], m[62], m[64], m[65]], [60, 62, 64, 64]);
+        // A chord map after a modulation.
+        let mut up = Maps::identity();
+        up.weak[62] = 99;
+        assert_eq!(up.after(&modulation(&c, &d)).weak[60], 99);
     }
 }

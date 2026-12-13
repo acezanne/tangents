@@ -52,6 +52,8 @@ pub struct Snapshot {
     pub tracks: Tracks,
     /// The modulation matrix (see `matrix`).
     pub matrix: crate::model::matrix::Matrix,
+    /// The song parts (see `sections`).
+    pub sections: Vec<crate::model::sections::Section>,
 }
 
 #[derive(Clone, Debug)]
@@ -127,9 +129,16 @@ pub struct CanvasState {
 
 impl CanvasState {
     /// The canvas of a project just opened: its shapes, under the session's mark.
-    pub fn new(shapes: Vec<Shape>, mark: u64, grid: Grid, tracks: Tracks, matrix: crate::model::matrix::Matrix) -> CanvasState {
+    pub fn new(
+        shapes: Vec<Shape>,
+        mark: u64,
+        grid: Grid,
+        tracks: Tracks,
+        matrix: crate::model::matrix::Matrix,
+        sections: Vec<crate::model::sections::Section>,
+    ) -> CanvasState {
         let mut history = HashMap::new();
-        history.insert(mark, Snapshot { shapes: shapes.clone(), grid, tracks, matrix });
+        history.insert(mark, Snapshot { shapes: shapes.clone(), grid, tracks, matrix, sections });
         CanvasState { shapes, history, mark, next_mark: mark, ..CanvasState::default() }
     }
 
@@ -680,6 +689,7 @@ impl Tangents {
                 grid: self.view.grid,
                 tracks: self.projects.meta.tracks.clone(),
                 matrix: self.projects.meta.matrix.clone(),
+                sections: self.projects.meta.sections.clone(),
             },
         );
         self.canvas.mark = mark;
@@ -708,6 +718,7 @@ impl Tangents {
                 grid: self.view.grid,
                 tracks: self.projects.meta.tracks.clone(),
                 matrix: self.projects.meta.matrix.clone(),
+                sections: self.projects.meta.sections.clone(),
             },
         );
         self.canvas.shapes = shapes;
@@ -765,6 +776,7 @@ impl Tangents {
             let tracks = settings::restored(&snap.tracks, &self.projects.meta.tracks);
             self.projects.set_tracks(tracks);
             self.projects.set_matrix(snap.matrix);
+            self.projects.set_sections(snap.sections);
             self.projects.set_shapes(&self.canvas.shapes);
         }
         self.canvas.curve = None;

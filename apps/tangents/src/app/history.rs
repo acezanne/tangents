@@ -115,6 +115,7 @@ impl Tangents {
             m.grid = s.grid.label();
             m.tracks = s.tracks.clone();
             m.matrix = s.matrix.clone();
+            m.sections = s.sections.clone();
         }
         m
     }
@@ -311,7 +312,10 @@ impl Tangents {
         self.keep_audio(&s);
         let mark = self.studio.canvas_mark_in(&s);
         let m = &state.meta;
-        self.canvas.keep(mark, Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks: m.tracks.clone(), matrix: m.matrix.clone() });
+        self.canvas.keep(
+            mark,
+            Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks: m.tracks.clone(), matrix: m.matrix.clone(), sections: m.sections.clone() },
+        );
         let serial = self.studio.engine.step_to(s, label, redo);
         (serial, missing.into_iter().next())
     }

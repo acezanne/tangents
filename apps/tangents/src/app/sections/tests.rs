@@ -1,0 +1,364 @@
+use super::*;
+use crate::app::chords::ChordMsg;
+use crate::app::roll::tests_support::app;
+use crate::model::chords::{Kind, Pick};
+use crate::model::notes::NoteKey;
+use soundcraft_engine::model::TrackId;
+
+/// The free clock's sample at song beat 0 of the first pass (made up).
+const F0: i64 = 1_000_000;
+
+struct Rig {
+    a: Tangents,
+    lead: TrackId,
+    /// Song beats counted straight on, as the made-up clock is.
+    beat: f64,
+}
+
+/// An app in C major, `bars` bars long, the synth playing C E G on beat 1, the song shown
+/// playing from its start on a made-up clock.
+fn rig(bars: i64) -> Rig {
+    let mut a = app();
+    let lead = a.studio.synth;
+    let _ = a.update(Message::SetRoot(0));
+    let _ = a.update(Message::SetMode("major".into()));
+    let r = a.studio.action("bars", |s, k| s.set_bars(k, bars));
+    a.report(r);
+    a.studio
+        .action("notes", |s, k| {
+            for pitch in [60, 64, 67] {
+                s.add_note(k, &NoteKey { pitch, start: 0, length: 480 })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let _ = a.update(Message::Tick(Instant::now()));
+    let mut r = Rig { a, lead, beat: 0.0 };
+    r.at(0.0);
+    r
+}
+
+impl Rig {
+    fn spb(&self) -> f64 {
+        self.a.samples_per_beat()
+    }
+
+    /// The made-up clock at song beat `b` (counted straight on): the timeline wraps, the free
+    /// clock does not; the player lands what came in by then; a tick.
+    fn at(&mut self, b: f64) {
+        self.beat = b;
+        let free = F0 + (b * self.spb()).round() as i64;
+        let len = self.a.loop_beats();
+        let pos = self.a.studio.samples_at((b.rem_euclid(len) * soundcraft_time::TICKS_PER_QUARTER as f64).round() as i64);
+        self.a.sections.fake = Some(free);
+        self.a.roll_rec.test_position = Some(pos);
+        self.a.chords.maps.land(self.lead, Some(free));
+        self.a.sections_tick();
+    }
+
+    /// Steps of `dt` beats up to song beat `to`.
+    fn run(&mut self, to: f64) {
+        while self.beat + 0.05 < to {
+            let b = (self.beat + 0.05).min(to);
+            self.at(b);
+        }
+        self.at(to);
+    }
+
+    /// What the synth's C4 sounds at for a note starting at song beat `b`.
+    fn c4_at(&self, b: f64) -> u8 {
+        self.a.chords.maps.map(self.lead, 60, true, Some(F0 + (b * self.spb()).round() as i64))
+    }
+
+    /// The same for E4: 64 under I, 62 under V, 65 under IV.
+    fn e4_at(&self, b: f64) -> u8 {
+        self.a.chords.maps.map(self.lead, 64, true, Some(F0 + (b * self.spb()).round() as i64))
+    }
+
+    fn pick(&mut self, degree: Option<usize>) {
+        let _ = self.a.update(Message::Chords(ChordMsg::Pick(degree.map(|d| (d, Kind::Triad)))));
+    }
+
+    fn take(&self) -> &ChordTake {
+        self.a.sections.take.as_ref().expect("a take")
+    }
+
+    fn degrees(steps: &[Step]) -> Vec<(f64, Option<usize>, u8)> {
+        steps.iter().map(|s| ((s.at * 100.0).round() / 100.0, s.sound.pick.as_ref().map(|p| p.degree), s.sound.root)).collect()
+    }
+
+    fn section(&self, i: usize) -> &Section {
+        &self.a.projects.meta.sections[i]
+    }
+
+    fn undo_len(&self) -> usize {
+        self.a.studio.engine.undo_history().len()
+    }
+}
+
+fn sound(d: Option<usize>, root: u8) -> Sounding {
+    Sounding { pick: d.map(|degree| Pick { degree, kind: Kind::Triad, mode: None }), root, mode: "major".into() }
+}
+
+#[test]
+fn a_take_records_each_chord_where_it_comes_in_and_the_modulations() {
+    let mut r = rig(8);
+    r.run(1.0);
+    // V chosen on beat 2: it comes in on the next bar line (song beat 4), and the take begins.
+    r.pick(Some(4));
+    let t = r.take();
+    assert_eq!(t.stage, Stage::Capturing);
+    assert!((t.cap.origin - 1.0).abs() < 1e-6);
+    assert_eq!(Rig::degrees(&t.steps), vec![(0.0, None, 0), (3.0, Some(4), 0)]);
+    assert_eq!(r.c4_at(3.5), 60, "off until the bar");
+    assert_eq!(r.c4_at(4.0), 59, "V from the bar: C snaps to B");
+    // I chosen in the second bar (beat 6): in at beat 8; then a change of mind before it came
+    // in: IV, in at beat 8 instead.
+    r.run(6.0);
+    r.pick(Some(0));
+    r.run(6.5);
+    r.pick(Some(3));
+    // A modulation to d major at beat 9 (heard at once).
+    r.run(9.0);
+    let _ = r.a.update(Message::SetRoot(2));
+    r.run(13.2);
+    assert_eq!(Rig::degrees(&r.take().steps), vec![(0.0, None, 0), (3.0, Some(4), 0), (7.0, Some(3), 0), (8.0, Some(3), 2)]);
+    // Space stops it: whole bars from the first chord's bar to the bar line nearest the stop
+    // (song beats 4 … 12), heard at once.
+    assert!(r.a.sections_space());
+    let t = r.take();
+    assert_eq!(t.stage, Stage::Picking);
+    assert_eq!(t.region, Some(Region { from: 3.0, to: 11.0, unit: 4.0 }));
+    assert!(r.a.sections.play.as_ref().is_some_and(|p| p.preview));
+    // Song beat 13.2 is 1.2 beats into the pick's second cycle: V in c major, over the project's
+    // d major now (a modulation back for the instruments).
+    assert_eq!(r.a.sections.sounding, Some(sound(Some(4), 0)));
+    assert_eq!(r.c4_at(13.2), 59);
+}
+
+#[test]
+fn a_take_starts_the_transport_and_its_chord_at_once_when_stopped() {
+    let mut r = rig(4);
+    r.a.sections.fake = None;
+    r.pick(Some(4));
+    assert!(r.a.player.is_playing() || r.a.sections.take.is_some(), "the transport started");
+    let t = r.take();
+    assert_eq!(Rig::degrees(&t.steps), vec![(0.0, Some(4), 0)], "in at once: the chord from the start");
+    assert_eq!(t.first, Some(0.0));
+    r.a.player.stop();
+    // Off by hand starts nothing.
+    let mut r = rig(4);
+    r.pick(None);
+    assert!(r.a.sections.take.is_none());
+    // Auto-automate off: no take.
+    let mut r = rig(4);
+    r.a.look.prefs.auto_automate_off = true;
+    r.pick(Some(1));
+    assert!(r.a.sections.take.is_none());
+}
+
+/// A take begun on song beat 3: I (in on beat 4) then V (in on beat 8), stopped just after
+/// beat 12: song bars 2 and 3 picked (capture beats 1 … 9) and heard.
+fn two_bar_take(r: &mut Rig) {
+    r.run(3.0);
+    r.pick(Some(0));
+    r.run(7.0);
+    r.pick(Some(4));
+    r.run(12.05);
+    assert!(r.a.sections_space());
+}
+
+#[test]
+fn keeping_makes_parts_a_then_b_one_undo_step_each_and_they_rename_and_delete() {
+    let mut r = rig(4);
+    let undo = r.undo_len();
+    two_bar_take(&mut r);
+    assert_eq!(r.take().region, Some(Region { from: 1.0, to: 9.0, unit: 4.0 }));
+    assert!(r.a.sections_enter());
+    assert!(r.a.sections.take.is_none());
+    assert_eq!(r.a.projects.meta.sections.len(), 1);
+    let a = r.section(0).clone();
+    assert_eq!((a.name.as_str(), a.beats), ("A", 8.0));
+    assert_eq!(a.steps, vec![Step { at: 0.0, sound: sound(Some(0), 0) }, Step { at: 4.0, sound: sound(Some(4), 0) }]);
+    assert_eq!(r.undo_len(), undo + 1);
+    // It plays on as part A; the field is off in the file.
+    assert_eq!(r.a.part_playing(), Some(a.id));
+    assert_eq!(r.a.projects.meta.chords.pick, None);
+    // A second take: part B.
+    r.pick(Some(3));
+    r.run(13.0);
+    let _ = r.a.update(Message::Section(SectionMsg::Stop));
+    let _ = r.a.update(Message::Section(SectionMsg::Keep));
+    assert_eq!(r.a.projects.meta.sections.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["A", "B"]);
+    assert_eq!(r.undo_len(), undo + 2);
+    let b = r.section(1).id;
+    // Rename B (typed, kept short), then delete A; undo brings A back, then the old name.
+    let _ = r.a.update(Message::Section(SectionMsg::Rename(b)));
+    let _ = r.a.update(Message::Section(SectionMsg::Name("chorus!!".into())));
+    let _ = r.a.update(Message::Section(SectionMsg::NameDone));
+    assert_eq!(r.section(1).name, "chorus");
+    let _ = r.a.update(Message::Section(SectionMsg::Delete(a.id)));
+    assert_eq!(r.a.projects.meta.sections.len(), 1);
+    let _ = r.a.update(Message::Undo);
+    assert_eq!(r.a.projects.meta.sections.len(), 2);
+    let _ = r.a.update(Message::Undo);
+    assert_eq!(r.section(1).name, "B");
+    let _ = r.a.update(Message::Redo);
+    assert_eq!(r.section(1).name, "chorus");
+    // ✕ on a take throws it away: no part, the chord as last chosen.
+    r.pick(Some(5));
+    r.run(r.beat + 2.0);
+    let _ = r.a.update(Message::Section(SectionMsg::Discard));
+    assert!(r.a.sections.take.is_none() && r.a.sections.play.is_none());
+    assert_eq!(r.a.projects.meta.sections.len(), 2);
+    assert_eq!(r.a.projects.meta.chords.pick.as_ref().map(|p| p.degree), Some(5));
+}
+
+#[test]
+fn a_part_loops_on_its_own_length_across_the_arrangements_wraps() {
+    // A one-bar arrangement; part A is I then V, a bar each.
+    let mut r = rig(1);
+    two_bar_take(&mut r);
+    assert!(r.a.sections_enter());
+    let _ = r.a.update(Message::Section(SectionMsg::Cancel));
+    assert_eq!(r.a.part_playing(), None);
+    r.run(13.0);
+    let id = r.section(0).id;
+    // Clicked on beat 13 (the fourth pass): it comes in at the next bar line, 16.
+    let _ = r.a.update(Message::Section(SectionMsg::Play(id)));
+    let p = r.a.sections.play.as_ref().unwrap();
+    assert!(p.next.as_ref().is_some_and(|n| (n.0 - p.beat - 3.0).abs() < 1e-6), "in three beats");
+    assert_eq!(r.e4_at(15.0), 62, "the stopped part's V rings until its off comes in, on 16");
+    // Through the wraps the instruments hear I for a bar, V for a bar, I …, the change told
+    // ahead of the bar line and in on it.
+    for (b, want) in [(16.0, 64), (18.0, 64), (20.0, 62), (23.5, 62), (24.0, 64), (28.0, 62), (32.0, 64)] {
+        r.run(b - 0.02);
+        assert_eq!(r.e4_at(b), want, "told ahead for song beat {b}");
+        r.run(b);
+        assert_eq!(r.e4_at(b), want, "at song beat {b}, landed");
+        // What a bounce would play now: the chord in force.
+        let bounced = r.a.studio.chord_maps.iter().find(|m| m.0 == r.lead).map_or(64, |m| m.1.strong[64]);
+        assert_eq!(bounced, want, "bounced at {b}");
+    }
+    // The part's block shows it playing; the field shows the chord sounding.
+    assert_eq!(r.a.part_playing(), Some(id));
+    assert_eq!(r.a.sounding_pick().map(|p| p.degree), Some(0));
+}
+
+#[test]
+fn another_part_comes_in_on_the_next_bar_and_cancel_turns_the_chords_off() {
+    let mut r = rig(4);
+    two_bar_take(&mut r);
+    assert!(r.a.sections_enter());
+    // Part B: IV for a bar (chosen on 13, in on 16, stopped on 20).
+    r.run(13.0);
+    r.pick(Some(3));
+    r.run(20.05);
+    assert!(r.a.sections_space());
+    let _ = r.a.update(Message::Section(SectionMsg::Keep));
+    let (a, b) = (r.section(0).id, r.section(1).id);
+    assert_eq!(r.section(1).steps.len(), 1);
+    // A clicked on 21: in on 24 (I, then V on 28); B clicked on 29: in on 32.
+    r.run(21.0);
+    let _ = r.a.update(Message::Section(SectionMsg::Play(a)));
+    r.run(24.0);
+    assert_eq!(r.e4_at(24.0), 64, "A's I");
+    r.run(29.0);
+    assert_eq!(r.e4_at(29.0), 62, "A's V");
+    let _ = r.a.update(Message::Section(SectionMsg::Play(b)));
+    assert_eq!(r.a.part_playing(), Some(b), "coming");
+    r.run(31.9);
+    assert_eq!(r.e4_at(31.9), 62, "A's V until the bar line");
+    r.run(32.0);
+    assert_eq!(r.e4_at(32.0), 65, "B's IV");
+    assert_eq!(r.a.sounding_pick().map(|p| p.degree), Some(3));
+    // Cancel: chords off at the next bar, the field off, nothing playing.
+    r.run(33.0);
+    let _ = r.a.update(Message::Section(SectionMsg::Cancel));
+    assert!(r.a.sections.play.is_none() && r.a.sections.sounding.is_none());
+    assert_eq!(r.a.projects.meta.chords.pick, None);
+    assert_eq!(r.a.sounding_pick(), None);
+    assert_eq!(r.e4_at(35.0), 65, "IV until the bar");
+    r.run(36.0);
+    assert_eq!(r.e4_at(36.0), 64, "as written");
+}
+
+#[test]
+fn a_chord_by_hand_stops_the_part_and_starts_a_take() {
+    let mut r = rig(4);
+    two_bar_take(&mut r);
+    assert!(r.a.sections_enter());
+    assert!(r.a.part_playing().is_some());
+    r.run(13.0);
+    r.pick(Some(5));
+    assert_eq!(r.a.part_playing(), None);
+    let t = r.take();
+    assert_eq!(t.stage, Stage::Capturing);
+    // The take begins with what the part sounded (I on beat 13), vi coming in on 16.
+    assert_eq!(Rig::degrees(&t.steps), vec![(0.0, Some(0), 0), (3.0, Some(5), 0)]);
+}
+
+#[test]
+fn a_part_that_modulates_moves_the_instruments_into_its_key() {
+    let mut r = rig(4);
+    // I in c major (chosen on 3, in on 4), then I in d major (a modulation on 8), a bar each.
+    r.run(3.0);
+    r.pick(Some(0));
+    r.run(8.0);
+    let _ = r.a.update(Message::SetRoot(2));
+    r.run(12.05);
+    assert!(r.a.sections_space());
+    assert!(r.a.sections_enter());
+    assert_eq!(r.section(0).steps.iter().map(|s| s.sound.root).collect::<Vec<_>>(), [0, 2]);
+    // The project is in d major now: the part's first bar modulates back to c (C, written in d,
+    // moves down to Bb and snaps to c's C), its second is d's own I (C snaps to D).
+    r.run(12.0);
+    assert_eq!(r.c4_at(12.0), 60);
+    r.run(16.0);
+    assert_eq!(r.c4_at(16.0), 62);
+    r.run(20.0);
+    assert_eq!(r.c4_at(20.0), 60);
+}
+
+#[test]
+fn parts_are_saved_with_the_project_and_old_files_load() {
+    let mut r = rig(4);
+    two_bar_take(&mut r);
+    assert!(r.a.sections_enter());
+    let text = serde_json::to_string(&r.a.projects.meta).unwrap();
+    let back: crate::model::project::ProjectFile = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.sections, r.a.projects.meta.sections);
+    assert_eq!(back.chords.pick, None, "saved with the chords off: no part plays on open");
+    // A file from before parts: none.
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    v.as_object_mut().unwrap().remove("sections");
+    let old: crate::model::project::ProjectFile = serde_json::from_value(v).unwrap();
+    assert!(old.sections.is_empty());
+    // Opening a project: no part plays, no take.
+    r.pick(Some(2));
+    let _ = r.a.update(Message::NewProject);
+    assert!(r.a.sections.take.is_none() && r.a.sections.play.is_none() && r.a.sections.sounding.is_none());
+}
+
+#[test]
+fn undoing_a_kept_part_while_it_plays_stops_it() {
+    let mut r = rig(4);
+    two_bar_take(&mut r);
+    assert!(r.a.sections_enter());
+    assert!(r.a.part_playing().is_some());
+    let _ = r.a.update(Message::Undo);
+    r.run(r.beat + 0.1);
+    assert!(r.a.projects.meta.sections.is_empty());
+    assert_eq!(r.a.part_playing(), None);
+    assert!(r.a.sections.sounding.is_none());
+}
+
+#[test]
+fn the_lane_and_the_parts_show_in_the_look() {
+    let mut a = app();
+    for what in ["idle", "recording", "stopped", "parts:8", "playing:B", "menu"] {
+        assert!(a.look_chords(what), "{what}");
+    }
+    assert_eq!(a.projects.meta.sections.len(), 3);
+    assert!(!a.look_chords("nonsense"));
+}

@@ -44,7 +44,7 @@ impl Tangents {
         match message {
             // While a take is on its way, space ends it (the arrangement plays on).
             Message::TogglePlay => {
-                if !self.move_space() && !self.rec_space() {
+                if !self.space_taken() {
                     self.toggle_play();
                 }
             }
@@ -53,7 +53,7 @@ impl Tangents {
                 if self.move_escape() || self.ctx_escape() {
                     return Task::none();
                 }
-                if self.view.popup.take().is_none() && !self.rec_escape() {
+                if self.view.popup.take().is_none() && !self.lane_escape() {
                     match self.view.focus {
                         Focus::Lane => self.view.lane_selection.clear(),
                         Focus::Drums => self.view.drum_sel.clear(),
@@ -62,7 +62,7 @@ impl Tangents {
                     }
                 }
             }
-            Message::Enter if self.rec_lane_enter() => {}
+            Message::Enter if self.rec_lane_enter() || self.sections_enter() => {}
             Message::Enter if self.view.editor == Editor::Canvas => self.finish_curve(),
             Message::SetEditor(e) => self.set_editor(e),
             Message::ToggleEditor => self.toggle_editor(),
@@ -380,6 +380,8 @@ impl Tangents {
         let (r0, m0) = self.studio.key();
         let (root, mode) = (root.unwrap_or(r0), mode.unwrap_or(m0));
         self.rendered_action("key", |s, k| s.set_key(k, root, &mode));
+        // A chord take records the modulation.
+        self.sections_key();
     }
 
     fn set_instrument(&mut self, part: Part, plugin: &str) {
@@ -670,7 +672,8 @@ impl Tangents {
         self.rolls_ui = super::roll_tracks::RollsUi::default();
         self.rolls_ui.keys = keys;
         self.studio.set_active(self.projects.meta.active);
-        // The new project's chord field (its tracks are others).
+        // The new project's chord field (its tracks are others); no part plays, no take.
+        self.sections = super::sections::SectionState::default();
         self.apply_chords(false);
         self.pattern.editors.clear();
         self.canvas = super::canvas::CanvasState::new(
@@ -679,6 +682,7 @@ impl Tangents {
             self.projects.grid(),
             self.projects.meta.tracks.clone(),
             self.projects.meta.matrix.clone(),
+            self.projects.meta.sections.clone(),
         );
         // The new project's matrix (built afresh).
         self.matrix = super::matrix::MatrixState::default();
