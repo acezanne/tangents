@@ -9,6 +9,15 @@
 //!   envelope's shape over the cutoff: up or down by the amount, rising over the attack, then
 //!   its decay to the sustain.
 //!
+//!
+//! tg-piano's two pads are of the same family:
+//!
+//! - "filter": the same as the synth's (its cutoff and resonance, the same filter).
+//! - "dynamics": across the noise gate (left off, then its threshold rising), up the
+//!   compression (bottom none, top squeezed hard, its makeup keeping the level). Behind the puck,
+//!   the transfer curve: input level across, output up, cut under the gate's threshold, bent
+//!   over the compressor's.
+//!
 //! The pads and the synth's parameters are one: moving a pad sets them (a lane on them is
 //! written, as a fader writes it).
 
@@ -23,21 +32,26 @@ use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 pub enum Which {
     Filter,
     Env,
+    /// tg-piano's.
+    PianoFilter,
+    PianoDynamics,
 }
 
 impl Which {
     /// The parameters across and up.
     pub fn ids(self) -> [&'static str; 2] {
         match self {
-            Which::Filter => ["cutoff", "resonance"],
+            Which::Filter | Which::PianoFilter => ["cutoff", "resonance"],
             Which::Env => ["filter_env_amount", "filter_attack"],
+            Which::PianoDynamics => ["gate", "compress"],
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Which::Filter => "filter",
+            Which::Filter | Which::PianoFilter => "filter",
             Which::Env => "filter env",
+            Which::PianoDynamics => "dynamics",
         }
     }
 }
@@ -92,6 +106,49 @@ impl Pad {
         f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
     }
 
+    /// The dynamics' transfer curve: input -72 … 0 dBFS across, output up (the dashed diagonal:
+    /// unchanged), cut under the gate's threshold, bent over the compressor's and lifted by its
+    /// makeup.
+    fn transfer(&self, f: &mut Frame, fl: Rectangle) {
+        use soundcraft_dsp::plugins::piano::{COMP_KNEE, comp_curve, gate_threshold, makeup_db};
+        let span = 72.0;
+        let at = |db_in: f32, db_out: f32| {
+            Point::new(fl.x + fl.width * (db_in + span) / span, fl.y + fl.height * (1.0 - ((db_out + span) / span).clamp(0.0, 1.0)))
+        };
+        f.stroke(
+            &Path::line(at(-span, -span), at(0.0, 0.0)),
+            Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(26)) },
+        );
+        let gate = gate_threshold(self.x);
+        let (thr, ratio) = comp_curve(self.y);
+        let makeup = makeup_db(self.y);
+        let path = Path::new(|b| {
+            let steps = 72;
+            let mut open = false;
+            for i in 0..=steps {
+                let l = -span + span * i as f32 / steps as f32;
+                if gate.is_some_and(|g| l < g) {
+                    open = false;
+                    continue;
+                }
+                let out = l - soundcraft_dsp::plugins::basics::reduction(l, thr, ratio, COMP_KNEE) + makeup;
+                if open {
+                    b.line_to(at(l, out));
+                } else {
+                    // The gate's edge: a drop to the floor, then the curve.
+                    if gate.is_some() {
+                        b.move_to(at(l, -span));
+                        b.line_to(at(l, out));
+                    } else {
+                        b.move_to(at(l, out));
+                    }
+                    open = true;
+                }
+            }
+        });
+        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+    }
+
     /// The envelope over the cutoff: from the middle line up (or down) by the amount, the attack
     /// as wide as it is slow, then the decay to the sustain and a held stretch.
     fn envelope(&self, f: &mut Frame, fl: Rectangle) {
@@ -129,13 +186,15 @@ impl canvas::Program<XyInput> for Pad {
         let fl = field(size);
         draw_plate(&mut f, size, state.hot());
         match self.which {
-            Which::Filter => self.response(&mut f, fl),
+            Which::Filter | Which::PianoFilter => self.response(&mut f, fl),
             Which::Env => self.envelope(&mut f, fl),
+            Which::PianoDynamics => self.transfer(&mut f, fl),
         }
         draw_puck(&mut f, fl, puck_at(size, (self.x, self.y)), state, self.automated);
         let words = match self.which {
-            Which::Filter => ["ringing", "flat", "dark", "bright"],
+            Which::Filter | Which::PianoFilter => ["ringing", "flat", "dark", "bright"],
             Which::Env => ["slow", "fast", "closes", "opens"],
+            Which::PianoDynamics => ["squeezed", "open", "no gate", "gated"],
         };
         draw_axes(&mut f, size, words);
         vec![f.into_geometry()]

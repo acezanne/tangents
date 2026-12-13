@@ -51,6 +51,7 @@ mod mixer;
 mod model;
 mod multitrack;
 mod pattern;
+mod piano_samples;
 mod probe;
 mod recording;
 mod remote;

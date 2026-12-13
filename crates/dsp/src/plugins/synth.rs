@@ -198,16 +198,16 @@ impl Adsr {
     }
 }
 
-/// Topology-preserving-transform state-variable low-pass.
+/// Topology-preserving-transform state-variable low-pass (also tg-piano's tone filter).
 #[derive(Debug, Clone, Copy, Default)]
-struct Svf {
+pub(crate) struct Svf {
     ic1: f32,
     ic2: f32,
 }
 
 impl Svf {
     #[inline]
-    fn lowpass(&mut self, x: f32, g: f32, k: f32) -> f32 {
+    pub(crate) fn lowpass(&mut self, x: f32, g: f32, k: f32) -> f32 {
         let a1 = 1.0 / (1.0 + g * (g + k));
         let a2 = g * a1;
         let a3 = g * a2;

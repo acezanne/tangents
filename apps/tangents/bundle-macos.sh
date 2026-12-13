@@ -19,10 +19,12 @@ cp "$bin" "$app/Contents/MacOS/tangents"
 rm -rf "$app/Contents/Resources/devices"
 mkdir -p "$app/Contents/Resources/devices"
 cp -R "$here/assets/devices/midi-guide" "$app/Contents/Resources/devices/midi-guide"
-# tg-chop's two default samples (CC0, from freesound), their README beside them.
+# tg-chop's two default samples (CC0, from freesound), their README beside them; tg-piano's
+# upright (Upright Piano KW, FreePats, CC0), its LICENSE.txt and readme.txt beside it.
 rm -rf "$app/Contents/Resources/samples"
 mkdir -p "$app/Contents/Resources/samples"
 cp -R "$here/assets/samples/chop" "$app/Contents/Resources/samples/chop"
+cp -R "$here/assets/samples/piano" "$app/Contents/Resources/samples/piano"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

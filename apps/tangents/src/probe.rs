@@ -585,6 +585,38 @@ fn smoke_brick() -> Res<String> {
     Ok(format!("tg-brick: transparent at 0 ({off:.1} lufs), {hot:.1} lufs at 0.8 peaking {hot_peak:.2} dbfs"))
 }
 
+/// tg-piano on the demo's synth: its samples load, it sounds, autotouch at 100 % plays the
+/// notes differently from 0 % at about the same loudness, the same way twice.
+fn smoke_piano() -> Res<String> {
+    use soundcraft_dsp::plugins::piano::PIANO_ID;
+    crate::piano_samples::ensure(true);
+    check(
+        &format!("tg-piano's samples load ({:?})", crate::piano_samples::status()),
+        crate::piano_samples::status() == crate::piano_samples::Status::Ready,
+    )?;
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    s.action("instrument", |s, k| s.set_synth_instrument(k, PIANO_ID))?;
+    let (a, b) = s.loop_range();
+    let range = soundcraft_time::Range::new(a, b);
+    let measure = |s: &Studio| {
+        let x = soundcraft_mix::render_range(s.engine.session(), range, 1024);
+        let rate = s.engine.session().sample_rate.as_f64() as f32;
+        let mut m = soundcraft_dsp::meter::LoudnessMeter::new(rate, x.len());
+        m.process(&x, x.first().map_or(0, Vec::len));
+        (m.integrated_lufs(), x)
+    };
+    s.action("p", |s, k| s.set_param(k, "autotouch", 0.0))?;
+    let (plain, x0) = measure(&s);
+    s.action("p", |s, k| s.set_param(k, "autotouch", 100.0))?;
+    let (touched, x1) = measure(&s);
+    let (_, again) = measure(&s);
+    check(&format!("tg-piano sounds ({plain:.1} lufs)"), plain.is_finite() && plain > -60.0)?;
+    check("tg-piano's autotouch plays the notes differently, the same way twice", x1 != x0 && x1 == again)?;
+    check(&format!("tg-piano's autotouch keeps the loudness ({plain:.1} -> {touched:.1} lufs)"), (touched - plain).abs() < 3.0)?;
+    Ok(format!("tg-piano: {plain:.1} lufs as written, {touched:.1} lufs at autotouch 100 %"))
+}
+
 /// tg-space: a file space (a temporary one, two taps) brought in as the app does gives back an
 /// impulse at once as its taps; the generated hall rings for seconds; on main of the demo at
 /// its default mix the bounce is finite and about as loud.
@@ -1759,6 +1791,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_swing().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_piano().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_space().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_dub().map(|b| format!("{a}; {b}")))

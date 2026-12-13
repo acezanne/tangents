@@ -1994,13 +1994,23 @@ impl Studio {
         (p, Some(session))
     }
 
+    /// tg-piano's samples, read (and waited for) before a bounce plays a track that has it.
+    fn ready_samples(&self) {
+        let piano = soundcraft_dsp::plugins::piano::PIANO_ID;
+        if self.engine.session().tracks.iter().any(|t| t.instrument.as_ref().is_some_and(|i| i.plugin == piano)) {
+            crate::piano_samples::ensure(true);
+        }
+    }
+
     /// Renders the arrangement offline through the engine to `path`; returns the peak in dBFS.
     /// Muted drum rows stay silent: their hits are left out of a copy of the session, which is
     /// bounced instead (the open document and its history stay as they are).
     pub fn bounce(&mut self, path: &std::path::Path) -> Res<f64> {
         let path = path.to_str().ok_or("the bounce path is not Unicode")?;
-        // Loops keeping their pitch play their stretched copies: all made first.
+        // Loops keeping their pitch play their stretched copies: all made first; tg-piano's
+        // samples are read.
         self.settle_stretches();
+        self.ready_samples();
         let (p, session) = self.bounce_params(path);
         let v = match session {
             None => run(&mut self.engine, "file.bounce_mix", &p)?,
@@ -2028,6 +2038,7 @@ impl Studio {
     ) -> Res<soundcraft_engine::io::Bounce> {
         let path = path.to_str().ok_or("the export path is not Unicode")?;
         self.settle_stretches();
+        self.ready_samples();
         let (mut p, session) = self.bounce_params(path);
         let free: serde_json::Map<String, Value> = free.iter().map(|(t, r)| (t.0.to_string(), json!(r))).collect();
         if let Some(o) = p.as_object_mut() {

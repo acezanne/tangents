@@ -96,6 +96,7 @@ mod send_automation;
 mod stops;
 mod strip;
 mod threads;
+pub mod touch;
 
 use automation::{copy_with_gain, pan_at, pan_segment, send_level, transport_at, volume_level};
 pub use free_run::{FREE_RUN_TRACKS, FreeRun, PATTERN_CHANNELS, PartWindow, VERBATIM_CHANNEL, cycle_at, locked_at, pass_at};
@@ -1170,6 +1171,9 @@ mod duck_tests;
 
 #[cfg(test)]
 mod wrap_tests;
+
+#[cfg(test)]
+mod touch_tests;
 
 /// The matrix as evaluated for the piece being rendered, from the engine's fields (so it can be
 /// read while other fields are borrowed).

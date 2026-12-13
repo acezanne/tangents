@@ -62,6 +62,8 @@ mod new_mix;
 mod os_color;
 pub(crate) mod pad_map;
 mod pad_keys;
+#[cfg(test)]
+mod piano_tests;
 mod panel;
 pub mod parts;
 pub mod pattern;
@@ -1091,6 +1093,23 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             }
             return true;
         }
+        // tg-piano on the synth, its panel shown; busy: the filter half shut with some resonance,
+        // gated and squeezed, a narrower dynamic range, autotouch pushed.
+        "piano" | "piano-busy" => {
+            crate::piano_samples::ensure(true);
+            let _ = app.update(Message::SetInstrument(Part::Synth, soundcraft_dsp::plugins::piano::PIANO_ID.into()));
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Inst(0))));
+            if name == "piano-busy" {
+                let r = app.studio.action("look", |s, k| {
+                    for (id, v) in [("cutoff", 2_400.0), ("resonance", 35.0), ("gate", 40.0), ("compress", 65.0), ("range_lo", 24.0), ("range_hi", 110.0), ("autotouch", 150.0)] {
+                        s.set_param(k, id, v)?;
+                    }
+                    Ok(())
+                });
+                app.report(r);
+            }
+            return true;
+        }
         // The synth's tg-basics (added if the project has none); busy: bands moved, a fifth
         // added, the filters in, compressing (its reduction made up), a chorus.
         "basics" | "basics-busy" => {
@@ -1478,6 +1497,7 @@ impl Tangents {
         app.use_kits(false);
         app.use_spaces();
         app.load_chop(true);
+        crate::piano_samples::ensure(false);
         app.apply_transpose(None);
         app.apply_matrix();
         app.attach_history();

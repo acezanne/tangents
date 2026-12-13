@@ -41,6 +41,7 @@ pub mod perf;
 pub mod piano_roll;
 pub mod popover;
 pub mod qr;
+pub mod range;
 pub mod rewind;
 pub mod scrollbar;
 pub mod space;

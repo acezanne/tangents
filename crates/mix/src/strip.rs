@@ -649,6 +649,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                     &mut strip.live,
                     (chase, muted, swing, pitch, from),
                     passes,
+                    Samples::MAX,
                     live.mods.track(t.id),
                 );
             }

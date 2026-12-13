@@ -4,7 +4,7 @@ use super::{KnobTurn, Message, Part, Projects, Tangents, fmt_bpm};
 use crate::model::notes::{self, NoteKey};
 use crate::model::project::{self, ProjectFile};
 use crate::state::{CanvasTool, Editor, Focus, Popup, Tool};
-use crate::studio::{SYNTH, Studio};
+use crate::studio::Studio;
 use crate::ui::fader;
 use crate::ui::knob::{KnobEvent, KnobInput};
 use crate::ui::menu::FILTER_ID;
@@ -440,10 +440,16 @@ impl Tangents {
     /// with automation the lane wins over the stored value (as the engine plays it), so the knob
     /// writes lane points at the playhead instead (replacing what it passes while playing), and
     /// shows that parameter in the lane. One turn is one undo step either way.
+    /// The edited instrument's descriptors, when it is a built-in one (the subtractive synth,
+    /// tg-piano): what its faders and pads set.
+    pub(super) fn synth_info(&self) -> Option<&'static soundcraft_dsp::PluginInfo> {
+        self.studio.instrument(self.studio.synth).as_deref().and_then(soundcraft_dsp::plugin_info).filter(|i| i.is_instrument)
+    }
+
     /// Where the built-in synth's pad `which` is (travel 0..1 each): what sounds at the playhead
     /// where a lane drives a parameter, and what the matrix moves it to while playing.
     pub(super) fn synth_pad_at(&self, which: crate::ui::synth_pads::Which) -> (f32, f32) {
-        let Some(info) = soundcraft_dsp::plugin_info(SYNTH) else { return (0.5, 0.5) };
+        let Some(info) = self.synth_info() else { return (0.5, 0.5) };
         let head = self.player.position();
         let press = Message::SynthPad(which, crate::ui::xy::XyInput::Begin(None));
         let at = |axis: usize, id: &str| {
@@ -460,7 +466,7 @@ impl Tangents {
     /// gesture; a parameter a lane drives gets points written, as its fader writes them.
     pub(super) fn synth_pad(&mut self, which: crate::ui::synth_pads::Which, input: crate::ui::xy::XyInput) {
         use crate::ui::xy::{self, XyInput};
-        let Some(info) = soundcraft_dsp::plugin_info(SYNTH) else { return };
+        let Some(info) = self.synth_info() else { return };
         let ids = which.ids();
         let set = |app: &mut Tangents, key: &str, (x, y): (f32, f32)| {
             let playing = app.player.is_playing();
@@ -518,7 +524,7 @@ impl Tangents {
             self.show_in_lane(id);
             return;
         }
-        let Some(info) = soundcraft_dsp::plugin_info(SYNTH).and_then(|p| p.param(id)) else { return };
+        let Some(info) = self.synth_info().and_then(|p| p.param(id)) else { return };
         // During a take the knob sets its parameter (the take records it), lane or not.
         let writes = self.automated.iter().any(|a| a == id) && !self.movement.taking();
         if writes {
@@ -575,7 +581,7 @@ impl Tangents {
         }
         let current = self.studio.param(id).unwrap_or(info.default);
         let set = |app: &mut Tangents, key: &str, n: f32| {
-            let v = info.from_normalized(n);
+            let v = app.within_range_heads(id, info.from_normalized(n));
             let r = app.studio.set_param(key, id, v);
             app.report(r);
         };

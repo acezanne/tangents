@@ -13,6 +13,7 @@ pub mod eq;
 pub mod freq_shifter;
 pub mod harmonic;
 pub mod modulation;
+pub mod piano;
 pub mod pitch;
 pub mod reverb;
 pub mod sampler;
@@ -62,6 +63,7 @@ pub(crate) static REGISTRY: &[&PluginInfo] = &[
     &utility::GEN_INFO,
     &utility::DITHER_INFO,
     &synth::SYNTH_INFO,
+    &piano::PIANO_INFO,
     &drums::DRUM_INFO,
     &sampler::SAMPLER_INFO,
     &drum_sampler::DRUM_SAMPLER_INFO,
@@ -106,6 +108,7 @@ pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
         "signal_generator" => Box::new(utility::SignalGenerator::new()),
         "dither" => Box::new(utility::Dither::new()),
         "subtractive_synth" => Box::new(synth::SubtractiveSynth::new()),
+        "tg-piano" => Box::new(piano::Piano::new()),
         "drum_synth" => Box::new(drums::DrumSynth::new()),
         "sampler" => Box::new(sampler::Sampler::new()),
         "drum_sampler" => Box::new(drum_sampler::DrumSampler::new()),

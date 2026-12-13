@@ -41,6 +41,11 @@ fn midi_offset(s: &Session, t: &Track) -> i64 {
 /// `k` is the pass, moved back to the first.
 ///
 /// Notes starting before frame `from` of the block are not struck (tangents fork, see `stops`).
+///
+/// With an instrument that asks for it (tangents fork: tg-piano's `autotouch`, see `touch`), each
+/// note plays as its reading has it at that amount: its velocity, a later onset and a changed
+/// length, after the swing (the groove is the written time; the touch plays around it). Nothing
+/// moves to or past `until` (a part window's end; the clip's end in any case).
 // The block, the instrument, its held and live notes, and whether this block chases: one call per
 // block from `render_instrument`, so a struct would only repack these.
 #[allow(clippy::too_many_arguments)]
@@ -54,9 +59,11 @@ pub(crate) fn schedule_notes(
     live: &mut LiveNotes,
     (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
+    until: Samples,
     mods: super::Mods<'_>,
 ) {
     let sr = s.sample_rate;
+    let touch = touch_amount(inst);
     // MIDI Track Offsets: the track's notes sound `offset` samples later (earlier if negative), so
     // the block looks that far back into the clips.
     let offset = midi_offset(s, t);
@@ -89,10 +96,14 @@ pub(crate) fn schedule_notes(
         };
         // The block in clip ticks, one tick wider on each side so rounding never drops an event
         // (and before it as far as swing can delay a note).
+        // (And, with the touch, as far back as a note-off can be held on.)
         let early = if swing > 0.0 { TICKS_PER_QUARTER / 8 } else { 0 };
-        let near = s.tempo.samples_to_ticks(pos, sr).saturating_sub(base).saturating_sub(1 + early)
+        let reach = touch.map_or(0, |_| (TOUCH_REACH_S * sr.as_f64()) as i64);
+        let near = s.tempo.samples_to_ticks(pos.saturating_sub(reach), sr).saturating_sub(base).saturating_sub(1 + early)
             ..=s.tempo.samples_to_ticks(end, sr).saturating_sub(base).saturating_add(1);
-        for n0 in &sequence.notes {
+        let clock = ClipClock { s, base };
+        let horizon = s.tempo.samples_to_ticks(clip.end().min(until), sr).saturating_sub(base);
+        for (idx, n0) in sequence.notes.iter().enumerate() {
             let mut n = *n0;
             n.velocity = (i64::from(n.velocity) + dv).clamp(1, 127) as u8;
             n.pitch = (i64::from(n.pitch) + dp).clamp(0, 127) as u8;
@@ -114,11 +125,22 @@ pub(crate) fn schedule_notes(
             }
             let on_tick = base.saturating_add(n.start);
             let off_tick = on_tick.saturating_add(n.length);
-            let (on, off) = if swing > 0.0 {
+            let (mut on, mut off) = if swing > 0.0 {
                 (swung_samples(s, on_tick, swing), swung_samples(s, off_tick, swing))
             } else {
                 (s.tempo.tick_to_samples(on_tick, sr), s.tempo.tick_to_samples(off_tick, sr))
             };
+            let mut velocity = n.velocity;
+            if let Some(amount) = touch
+                && on < end
+                && off.saturating_add(reach) >= pos
+            {
+                let r = super::touch::read(&sequence.notes, idx, &clock, t.id.0, horizon);
+                let p = super::touch::play(n.velocity, &r, amount);
+                on = on.saturating_add((p.lag_s * sr.as_f64()).round() as i64);
+                off = off.saturating_add((p.hold_s * sr.as_f64()).round() as i64);
+                velocity = p.velocity;
+            }
             let off = off.min(clip.end());
             if on >= clip.end() {
                 continue;
@@ -133,7 +155,7 @@ pub(crate) fn schedule_notes(
                 sounding.ends_at(n.pitch, off);
                 // A drum hit's sound variation rides on its release velocity (see `variation_of`).
                 // A row's velocity the modulation matrix scales (tangents fork, see `modulation`).
-                inst.note_on_variant(at, p, mods.velocity(n0.pitch, n.velocity), super::variation_of(n0.release_velocity));
+                inst.note_on_variant(at, p, mods.velocity(n0.pitch, velocity), super::variation_of(n0.release_velocity));
                 if !held.contains(&p) && held.len() < 128 {
                     held.push(p);
                 }
@@ -161,6 +183,39 @@ pub(crate) fn schedule_notes(
                 inst.midi(usize::try_from(at - pos).unwrap_or(0), ctrl_message(c.kind, c.value, dp));
             }
         }
+    }
+}
+
+/// How far (s) the touch can hold a note-off past its written place: the block looks that far
+/// back for note-offs.
+const TOUCH_REACH_S: f64 = 0.25;
+
+/// The touch's amount the instrument asks for (tangents fork: tg-piano's `autotouch`, percent),
+/// none at 0 or for any other instrument.
+fn touch_amount(inst: &dyn Plugin) -> Option<f64> {
+    use soundcraft_dsp::plugins::piano::{AUTOTOUCH, PIANO_ID};
+    if inst.info().id != PIANO_ID {
+        return None;
+    }
+    inst.param(AUTOTOUCH).map(|p| f64::from(p) / 100.0).filter(|a| a.is_finite() && *a > 0.0)
+}
+
+/// A clip's notes' ticks on the session's timeline (tangents fork, for `touch`).
+struct ClipClock<'a> {
+    s: &'a Session,
+    base: i64,
+}
+
+impl super::touch::Clock for ClipClock<'_> {
+    fn seconds(&self, tick: i64) -> f64 {
+        let sr = self.s.sample_rate;
+        self.s.tempo.tick_to_samples(self.base.saturating_add(tick), sr) as f64 / sr.as_f64().max(1.0)
+    }
+    fn bar(&self, tick: i64) -> (i64, i64) {
+        let abs = self.base.saturating_add(tick);
+        let tempo = &self.s.tempo;
+        let start = tempo.bar_start_tick(tempo.bar_beat_at_tick(abs).bar);
+        (start.saturating_sub(self.base), tempo.meter_at_tick(abs).ticks_per_bar().max(1))
     }
 }
 
@@ -461,6 +516,7 @@ pub(crate) fn schedule_part(
             &mut *live,
             (chase && done == 0, muted, swing, pitch, first),
             None,
+            start.saturating_add(len),
             mods,
         );
         done += run;

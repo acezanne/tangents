@@ -878,6 +878,7 @@ impl Tangents {
             caption("credits"),
             super::device_view::credit(),
             text(crate::chop_samples::CREDIT).size(theme::CAPTION).color(theme::text_faint()),
+            text(crate::piano_samples::CREDIT).size(theme::CAPTION).color(theme::text_faint()),
             self.log_line(),
         ]
         .spacing(6)

@@ -705,9 +705,10 @@ impl Tangents {
         match self.tab() {
             Channel::Inst(_) | Channel::Roll(_) => {
                 let id = self.studio.instrument(self.studio.synth);
-                let body = match id.as_deref().filter(|id| *id == SYNTH).and_then(soundcraft_dsp::plugin_info) {
-                    Some(info) => self.synth_faders(info),
-                    None => self.hosted_note(Part::Synth),
+                let body = match id.as_deref().and_then(soundcraft_dsp::plugin_info) {
+                    Some(info) if info.id == SYNTH => self.synth_faders(info),
+                    Some(info) if info.id == soundcraft_dsp::plugins::piano::PIANO_ID => self.piano_panel(info),
+                    _ => self.hosted_note(Part::Synth),
                 };
                 let body = match self.hand_notes_line() {
                     Some(line) => column![line, body].spacing(8).into(),
@@ -1714,6 +1715,8 @@ fn tab_dot<'a>(color: Color, on: bool, quiet: bool) -> Element<'a, Message> {
         })
         .into()
 }
+
+mod piano;
 
 #[cfg(test)]
 mod tests {
