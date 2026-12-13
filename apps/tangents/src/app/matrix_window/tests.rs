@@ -162,7 +162,11 @@ fn the_picker_filters_and_groups() {
     assert!(!mine.is_empty() && mine.iter().all(|o| o.target.track == synth));
     assert!(mine.len() < offers.len());
     let vols = filter_offers(&offers, "mixer VOLUME", None, None);
-    assert_eq!(vols.len(), tracks_of(&offers).len(), "one volume a track");
+    let channels = tracks_of(&offers).into_iter().filter(|(_, name)| name != "chords" && name != "physics").count();
+    assert_eq!(vols.len(), channels, "one volume a track");
+    // The chord and part selectors: their own kind and branch.
+    let sel = filter_offers(&offers, "", Some(Kind::Chords), None);
+    assert_eq!(sel.iter().map(|o| o.label()).collect::<Vec<_>>(), ["chords · chord field · chord", "chords · parts · part"]);
     assert!(filter_offers(&offers, "nothing like this", None, None).is_empty());
     // The tree: each track once, its things in order, every offer in it.
     let all: Vec<&Offer> = offers.iter().collect();

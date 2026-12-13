@@ -405,7 +405,7 @@ nudge: pushing moves the value along, let go it stays",
             .padding([5, 8])
             .style(theme::field);
         let mut kinds = vec![("all".to_string(), p.kind.is_none(), Some(pick(PickMsg::Kind(None))))];
-        for k in [Kind::Mixer, Kind::Instrument, Kind::DrumRow, Kind::Effect, Kind::Plugin, Kind::Variance] {
+        for k in [Kind::Mixer, Kind::Instrument, Kind::DrumRow, Kind::Effect, Kind::Plugin, Kind::Variance, Kind::Chords] {
             kinds.push((k.label().to_string(), p.kind == Some(k), Some(pick(PickMsg::Kind(Some(k))))));
         }
         let mut tracks = vec![("all tracks".to_string(), p.track.is_none(), Some(pick(PickMsg::Track(None))))];

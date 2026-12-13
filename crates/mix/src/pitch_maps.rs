@@ -9,7 +9,10 @@
 //! A change can wait for a moment on the free clock (the next beat or bar, as the app works it
 //! out): each slot has two sets of maps, the one playing and the next, and a free-clock sample
 //! from which the next one plays. Stopped (no free clock), the next plays at once. Offline
-//! renders get a [`PitchMaps::snapshot`]: the latest maps, landed.
+//! renders get a [`PitchMaps::snapshot`]: the latest maps, landed; or, for a progression that
+//! changes as it plays (the app's parts), a plan of [`PitchChange`]s that the render tells the
+//! table just before each one's block, as the app tells the live table ahead of each change
+//! (see `RangeRender::set_pitch_plan`).
 //!
 //! Lock-free: the app writes the set that is not playing and then says when it plays; the audio
 //! thread reads, and turns the next into the current once its moment has passed.
@@ -71,6 +74,16 @@ impl Maps {
 
 pub struct PitchMaps {
     slots: Vec<Slot>,
+}
+
+/// A change of a track's maps at render sample `at` (samples into an offline render: 0 is the
+/// range's start on its first pass, counted straight on across the passes, as the free clock
+/// runs): a note starting there or later plays `maps`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PitchChange {
+    pub at: i64,
+    pub track: TrackId,
+    pub maps: Maps,
 }
 
 impl Default for PitchMaps {

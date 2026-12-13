@@ -11,7 +11,8 @@
 //!
 //! "Add modulation target" starts *pick mode*: the next press on a fader, slider, knob or xy pad
 //! (mixer, inspector, synth pane, effect panels including tg-brick's and tg-tune's pads, the
-//! variance pad, the sends pad) connects the shape to it instead of moving it: a new matrix row
+//! variance pad, the sends pad, a chord block or a part block: the chord or the part as a
+//! selector, see `chord_drive`) connects the shape to it instead of moving it: a new matrix row
 //! (the standard transformer at its defaults, the full range), one undo step; the matrix window
 //! opens on it. An xy pad asks which axis (x, y or both) in the hint. Escape or a right click cancels; no
 //! other key acts meanwhile. Which control is which target is [`Tangents::control_targets`]:
@@ -299,6 +300,9 @@ impl Tangents {
             }
             // A physics slider (a tangent's or a row's, see `physics`): its first move.
             Message::Phys(super::physics::PhysMsg::Set(owner, p, _)) => vec![Target { track: 0, what: What::Physics { owner: *owner, param: p.index() } }],
+            // A chord block or a part block (see `chord_drive`): the selector.
+            Message::Chords(super::chords::ChordMsg::Pick(_)) => vec![Target { track: 0, what: What::Chord }],
+            Message::Section(super::sections::SectionMsg::Play(_)) => vec![Target { track: 0, what: What::Part }],
             _ => return None,
         };
         Some(targets)
@@ -325,6 +329,8 @@ impl Tangents {
             Message::Mix(MixMsg::PanSet(..) | MixMsg::PanRelease) => Some(matches!(m, Message::Mix(MixMsg::PanRelease))),
             Message::Variance(VarianceMsg::Pad(_, i)) => xy(i),
             Message::Phys(super::physics::PhysMsg::Set(..)) => Some(false),
+            // A click, its press and release in one (see [`Self::is_click`]).
+            Message::Chords(super::chords::ChordMsg::Pick(_)) | Message::Section(super::sections::SectionMsg::Play(_)) => Some(false),
             Message::Phys(super::physics::PhysMsg::Done) => Some(true),
             Message::SynthPad(_, i) => xy(i),
             Message::Mix(MixMsg::AuxSolo(i)) => match i {
@@ -341,6 +347,17 @@ impl Tangents {
         }
     }
 
+    /// Whether a press taken in pick mode still waits for its release.
+    #[cfg(test)]
+    pub(super) fn swallow_pending(&self) -> bool {
+        self.ctx.swallow
+    }
+
+    /// Whether `m` is a control that is clicked rather than held (a chord or a part block).
+    fn is_click(m: &Message) -> bool {
+        matches!(m, Message::Chords(super::chords::ChordMsg::Pick(_)) | Message::Section(super::sections::SectionMsg::Play(_)))
+    }
+
     /// In pick mode: takes `m` if it is a control's, and connects on its first press (an xy
     /// pad's axes go to the hint to choose from). None when `m` was not taken.
     pub(super) fn pick_takes(&mut self, m: &Message) -> Option<Task<Message>> {
@@ -355,7 +372,8 @@ impl Tangents {
             return Some(Task::none());
         }
         let Some(targets) = self.control_targets(m) else { return Some(Task::none()) };
-        self.ctx.swallow = true;
+        // A click (a chord or a part block) has no release to wait for.
+        self.ctx.swallow = !Self::is_click(m);
         let offers = self.matrix_offers();
         let mut named: Vec<(String, Target)> =
             targets.into_iter().filter_map(|t| offers.iter().find(|o| o.target == t).map(|o| (o.label(), t))).collect();
@@ -398,8 +416,8 @@ impl Tangents {
         let shape = self.ctx.picking?;
         let body: Element<'_, Message> = if self.ctx.axes.is_empty() {
             let mut words = match self.phys.picking.and_then(|id| self.tangent_label(id)) {
-                Some(t) => format!("click a fader or pad to target with {} · esc cancels", t.rsplit(" · ").next().unwrap_or("the tangent")),
-                None => String::from("click a fader or pad to connect · esc cancels"),
+                Some(t) => format!("click a fader, pad, chord or part to target with {} · esc cancels", t.rsplit(" · ").next().unwrap_or("the tangent")),
+                None => String::from("click a fader, pad, chord or part to connect · esc cancels"),
             };
             if self.player.any_editor_open() {
                 words.push_str(" · plugin windows cannot be picked");

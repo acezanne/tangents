@@ -242,7 +242,7 @@ impl Tangents {
         let touch = touch_of(m)?;
         let (press, None) = super::movement::as_press(m)? else { return None };
         let targets: Vec<Target> =
-            self.control_targets(&press)?.into_iter().filter(|t| !matches!(t.what, What::AuxSolo | What::Perf { .. })).collect();
+            self.control_targets(&press)?.into_iter().filter(|t| !matches!(t.what, What::AuxSolo | What::Perf { .. } | What::Chord | What::Part)).collect();
         if targets.is_empty() {
             return None;
         }

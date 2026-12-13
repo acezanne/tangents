@@ -205,7 +205,7 @@ impl Tangents {
             }
         }
         let nrpn = d.params.iter().any(|p| p.nrpn.is_some());
-        let mut foot = row![small("lanes and the matrix move these as it plays · a bounce sends nothing", theme::text_faint())].spacing(8);
+        let mut foot = row![small("lanes and the matrix move these as it plays · a mixdown sends nothing", theme::text_faint())].spacing(8);
         if nrpn {
             foot = foot.push(space().width(Length::Fill)).push(controls::toggle("nrpn null", m.nrpn_null, Some(msg(DeviceMsg::NrpnNull(t.0)))));
         }

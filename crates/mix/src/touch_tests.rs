@@ -191,3 +191,48 @@ fn round_the_loop_each_pass_plays_every_note_once_inside_it() {
     assert!(once.iter().any(|o| o.1 == 79 && o.0 >= last && o.0 < LEN));
     assert!(once.iter().any(|o| o.0 >= 0 && o.0 < 300), "the first chord is not moved before the start");
 }
+
+/// A pitch plan (tangents fork, see `RangeRender::set_pitch_plan`): each change plays from its
+/// own render sample on, across the passes, two in one block both heard, notes as written
+/// before the first.
+#[test]
+fn a_pitch_plan_changes_the_notes_on_their_exact_samples_across_the_passes() {
+    let s = session(0.0);
+    let t = s.tracks[0].id;
+    let up = |n: u8| {
+        let m: [u8; 128] = std::array::from_fn(|i| (i as u8).saturating_add(n).min(127));
+        PitchMap { weak: m, strong: m }
+    };
+    let plan: Vec<(i64, u8)> = vec![(0, 2), (6 * 24_000, 5), (LEN + 12_007, 7), (LEN + 6 * 24_000, 1), (LEN + 6 * 24_000 + 5, 3)];
+    let changes: Vec<PitchChange> = plan.iter().map(|(at, n)| PitchChange { at: *at, track: t, maps: up(*n) }).collect();
+    let render = |planned: bool| {
+        let mut r = RangeRender::new(&s, None, Range::new(0, LEN), 1024);
+        r.set_passes(2, 0);
+        if planned {
+            r.set_pitch_maps(None);
+            r.set_pitch_plan(Some(changes.clone().into()));
+        }
+        r.engine().set_external_instances(true);
+        let (inst, heard) = ears(&s);
+        r.engine().adopt(vec![inst]);
+        while r.next_block(&s).is_some() {}
+        let h = heard.lock().unwrap().clone();
+        h.into_iter().filter(|e| e.3).map(|e| (e.0, e.1)).collect::<Vec<_>>()
+    };
+    let (written, heard) = (render(false), render(true));
+    assert_eq!(written.len(), heard.len());
+    // The render's clock: the timeline position, plus a pass at each wrap.
+    let mut pass = 0;
+    let mut last = 0;
+    for ((at, w), (at2, p)) in written.iter().zip(&heard) {
+        assert_eq!(at, at2);
+        if *at < last {
+            pass += 1;
+        }
+        last = *at;
+        let clock = pass * LEN + at;
+        let shift = plan.iter().rev().find(|c| c.0 <= clock).map_or(0, |c| c.1);
+        assert_eq!(*p, w + shift, "a note at render sample {clock}");
+    }
+    assert!(heard.iter().any(|(at, _)| *at == 6 * 24_000), "a note on a change's sample");
+}

@@ -268,6 +268,13 @@ impl Projects {
         }
     }
 
+    /// A file made from the project (a mixdown; see `model::artifacts`): recorded, not an undo
+    /// step.
+    pub fn add_artifact(&mut self, a: crate::model::artifacts::Artifact) {
+        self.meta.artifacts.push(a);
+        self.meta_dirty = true;
+    }
+
     /// The song parts changed (see `model::sections`; an undo step, through the canvas' marks).
     pub fn set_sections(&mut self, sections: Vec<crate::model::sections::Section>) {
         if self.meta.sections != sections {

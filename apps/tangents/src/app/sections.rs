@@ -29,8 +29,10 @@
 //! part shows its playhead. The ✕ beside the parts stops it: the chord field goes back to off
 //! and the arrangement loops as it is. Choosing a chord by hand meanwhile stops the part too (and
 //! starts a take). Right-click a part: rename, delete (undo steps). A part is not playing when a
-//! project opens. Export renders the chord sounding when it starts (see the report in
-//! `app::export`).
+//! project opens. "create mixdown" while a part plays renders one whole cycle of it (loops of
+//! the arrangement until both end together, within a cap; see `app::export`), each change on
+//! the sample the live player would put it on. A controller or a curve can choose the part too
+//! (the matrix's "part" selector, see `chord_drive`): it never starts the transport.
 
 use super::{Message, Tangents};
 use crate::model::autoauto::{self as aa, Capture, Region, Unwrap};
@@ -200,7 +202,7 @@ impl Tangents {
     }
 
     /// The arrangement loop's length, beats.
-    fn loop_beats(&self) -> f64 {
+    pub(super) fn loop_beats(&self) -> f64 {
         let (a, b) = self.studio.loop_range();
         (self.studio.ticks_at(b) - self.studio.ticks_at(a)) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64
     }
@@ -232,11 +234,11 @@ impl Tangents {
     }
 
     /// A chord was chosen by hand (`chord`: a chord, else off), coming in at free-clock sample
-    /// `at` (none: at once); `before` sounded until then. A take starts, records it, or (a pick
-    /// waiting) makes way.
-    pub(super) fn sections_chosen(&mut self, chord: bool, at: Option<i64>, before: Sounding) {
+    /// `at` (none: at once); `before` sounded until then. A take starts (when `begin`: a
+    /// controller's choice never starts one), records it, or (a pick waiting) makes way.
+    pub(super) fn sections_chosen(&mut self, chord: bool, at: Option<i64>, before: Sounding, begin: bool) {
         match self.sections.take.as_ref().map(|t| t.stage) {
-            None if chord && self.auto_on() => self.take_begin(at, before),
+            None if chord && begin && self.auto_on() => self.take_begin(at, before),
             None => {}
             Some(Stage::Capturing) => {
                 let b = self.take_beat() + self.beats_until(at);
@@ -250,7 +252,7 @@ impl Tangents {
             Some(Stage::Picking) => {
                 self.take_close();
                 self.apply_chords(false);
-                if chord && self.auto_on() {
+                if chord && begin && self.auto_on() {
                     self.take_begin(at, before);
                 }
             }
@@ -510,8 +512,25 @@ impl Tangents {
         self.projects.set_chords(field);
     }
 
+    /// The part `id` (none: off) chosen by a controller (see `chord_drive`): it plays as a
+    /// click on its block plays it, but the transport is not started; off stops the one
+    /// playing.
+    pub(super) fn part_by_control(&mut self, id: Option<u64>) {
+        match id {
+            None if self.part_playing().is_some() => self.part_cancel(),
+            None => {}
+            Some(id) if self.part_playing() != Some(id) => self.part_play_with(id, false),
+            Some(_) => {}
+        }
+    }
+
     /// Part `id` plays (see the module notes).
     fn part_play(&mut self, id: u64) {
+        self.part_play_with(id, true);
+    }
+
+    /// Part `id` plays; `start`: the transport starts if stopped.
+    fn part_play_with(&mut self, id: u64, start: bool) {
         let Some(s) = self.projects.meta.sections.iter().find(|s| s.id == id).cloned() else { return };
         if self.sections.take.is_some() {
             self.take_close();
@@ -552,7 +571,7 @@ impl Tangents {
         play.preview = false;
         self.sections.play = Some(play);
         self.play_tick();
-        if !playing && self.sections.fake.is_none() {
+        if start && !playing && self.sections.fake.is_none() {
             self.toggle_play();
         }
     }

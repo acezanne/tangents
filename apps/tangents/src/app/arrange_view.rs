@@ -57,7 +57,7 @@ pub enum ArrMsg {
     /// A track's lane opened or closed; its next parameter.
     Lane(u64),
     Param(u64),
-    /// "bounce mixdown…" (false) or "export zip…" (true), and where to.
+    /// "create mixdown…" (false) or "export zip…" (true), and where to.
     Export(bool),
     ExportTo(Option<PathBuf>),
 }
@@ -83,9 +83,19 @@ impl Job {
         self.progress.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
-    fn unrolling(&self) -> bool {
-        matches!(self.work, Work::Unroll { .. })
+    /// What it is doing, as its progress line says it.
+    fn verb(&self) -> &'static str {
+        match &self.work {
+            Work::Unroll { .. } => "unrolling",
+            Work::Export { out, .. } if is_mixdown(out) => "creating mixdown",
+            Work::Export { .. } => "exporting",
+        }
     }
+}
+
+/// Whether an export to `out` is a mixdown (a WAV of the arrangement), not a zip.
+fn is_mixdown(out: &std::path::Path) -> bool {
+    out.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"))
 }
 
 /// A clip drawn: start and length (frames), MIDI notes folded (start, length as fractions of
@@ -298,7 +308,12 @@ impl Tangents {
             }
             (Ok(()), Work::Export { out, .. }) => {
                 let name = out.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                self.status = Some((format!("exported {name}"), Instant::now()));
+                let words = if is_mixdown(out) { format!("mixdown created: {name}") } else { format!("exported {name}") };
+                if is_mixdown(out) {
+                    let out = out.clone();
+                    self.record_mixdown(&out, None);
+                }
+                self.status = Some((words, Instant::now()));
             }
             (Err(e), _) if job.cancelled.load(Ordering::Relaxed) => drop(e),
             (Err(e), _) => self.report(Err(e)),
@@ -493,7 +508,7 @@ impl Tangents {
             return Task::none();
         }
         let (title, file, ext) =
-            if zip { ("export zip", format!("{base}.zip"), "zip") } else { ("bounce mixdown", format!("{base} arrangement.wav"), "wav") };
+            if zip { ("export zip", format!("{base}.zip"), "zip") } else { ("create mixdown", format!("{base} arrangement.wav"), "wav") };
         let mut dialog = rfd::AsyncFileDialog::new().set_title(title).set_file_name(file).add_filter(ext, &[ext]);
         if let Some(dir) = self.prefs_dir() {
             dialog = dialog.set_directory(dir);
@@ -510,7 +525,7 @@ impl Tangents {
         let mut col = Column::new().spacing(6);
         if let Some(job) = &self.sess.job {
             let (f, what) = job.progress();
-            let verb = if job.unrolling() { "unrolling" } else { "exporting" };
+            let verb = job.verb();
             col = col.push(
                 row![
                     text(format!("{verb}… {:.0}% · {what}", f * 100.0)).size(TEXT_SM).color(theme::text_dim()),
@@ -582,7 +597,7 @@ impl Tangents {
             time,
             space().width(Length::Fill),
             zoom,
-            crate::ui::controls::action("bounce mixdown…", Some(a(ArrMsg::Export(false)))),
+            crate::ui::controls::action("create mixdown…", Some(a(ArrMsg::Export(false)))),
             crate::ui::controls::action("export zip…", Some(a(ArrMsg::Export(true)))),
         ]
         .spacing(10)
@@ -606,7 +621,7 @@ impl Tangents {
             let (f, what) = job.progress();
             foot = foot.push(
                 row![
-                    text(format!("exporting… {:.0}% · {what}", f * 100.0)).size(CAPTION).color(theme::text_dim()),
+                    text(format!("{}… {:.0}% · {what}", job.verb(), f * 100.0)).size(CAPTION).color(theme::text_dim()),
                     crate::ui::controls::action("cancel", Some(a(ArrMsg::Cancel)))
                 ]
                 .spacing(10)

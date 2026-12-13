@@ -2080,7 +2080,7 @@ impl Studio {
         tail_secs: f64,
         free: &[(TrackId, bool)],
     ) -> Res<soundcraft_engine::io::Bounce> {
-        let path = path.to_str().ok_or("the export path is not Unicode")?;
+        let path = path.to_str().ok_or("the mixdown path is not Unicode")?;
         self.settle_stretches();
         self.ready_samples();
         let (mut p, session) = self.bounce_params(path);

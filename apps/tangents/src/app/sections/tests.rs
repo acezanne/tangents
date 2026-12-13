@@ -362,3 +362,58 @@ fn the_lane_and_the_parts_show_in_the_look() {
     assert_eq!(a.projects.meta.sections.len(), 3);
     assert!(!a.look_chords("nonsense"));
 }
+
+/// A mixdown of a part plays what the player is told live: the same maps from the same
+/// samples, change by change, over the whole of the mixdown (three loops of a four-bar
+/// arrangement for a three-bar part: four cycles).
+#[test]
+fn a_mixdown_of_a_part_changes_on_the_samples_the_live_player_does() {
+    let mut r = rig(4);
+    let mut field = r.a.projects.meta.chords.clone();
+    field.timing = Timing::Now;
+    r.a.projects.set_chords(field);
+    let steps = vec![
+        Step { at: 0.0, sound: sound(Some(0), 0) },
+        Step { at: 4.0, sound: sound(Some(4), 0) },
+        Step { at: 6.0, sound: sound(Some(5), 0) },
+        Step { at: 8.0, sound: sound(Some(3), 0) },
+        // A modulation to d major for the last bar.
+        Step { at: 10.5, sound: sound(Some(3), 2) },
+    ];
+    let part = Section { id: 7, name: "A".into(), beats: 12.0, steps };
+    r.a.projects.set_sections(vec![part.clone()]);
+    let _ = r.a.update(Message::Section(SectionMsg::Play(7)));
+    assert_eq!(r.a.part_playing(), Some(7));
+    let (loops, whole) = r.a.mixdown_part().map(|p| (p.1, p.2)).unwrap();
+    assert_eq!((loops, whole), (3, true));
+    let (init, changes) = r.a.part_plan(&part, loops);
+    let lead = r.lead;
+    let mine: Vec<_> = changes.iter().filter(|c| c.track == lead).collect();
+    assert!(mine.len() >= 12, "every change of four cycles: {}", mine.len());
+    // At the start the live table plays the plan's first maps.
+    let first = init.iter().find(|m| m.0 == lead).map(|m| m.1).unwrap();
+    for p in [48u8, 60, 64, 67, 71] {
+        assert_eq!(r.a.chords.maps.map(lead, p, true, Some(F0)), first.strong[usize::from(p)]);
+        assert_eq!(r.a.chords.maps.map(lead, p, false, Some(F0)), first.weak[usize::from(p)]);
+    }
+    let mut prev = first;
+    let mut k = 0;
+    let end = 3.0 * 16.0;
+    while r.beat < end {
+        let next = (r.beat + 0.05).min(end);
+        let to = F0 + (next * r.spb()).round() as i64;
+        while let Some(c) = mine.get(k).filter(|c| F0 + c.at < to) {
+            // Told ahead: the sample before still plays the old maps, the change's the new.
+            for p in [48u8, 60, 62, 64, 65, 67, 69, 71] {
+                let i = usize::from(p);
+                assert_eq!(r.a.chords.maps.map(lead, p, true, Some(F0 + c.at - 1)), prev.strong[i], "before {}", c.at);
+                assert_eq!(r.a.chords.maps.map(lead, p, true, Some(F0 + c.at)), c.maps.strong[i], "on {}", c.at);
+                assert_eq!(r.a.chords.maps.map(lead, p, false, Some(F0 + c.at)), c.maps.weak[i], "on {} (weak)", c.at);
+            }
+            prev = c.maps;
+            k += 1;
+        }
+        r.at(next);
+    }
+    assert_eq!(k, mine.len(), "every change met");
+}

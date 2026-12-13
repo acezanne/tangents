@@ -606,6 +606,7 @@ impl Tangents {
                     facts: facts(m, p),
                     when: project::relative_time(m.updated, now),
                     counts: p.map_or([0; 4], |p| p.counts),
+                    artifacts: u16::try_from(m.artifacts.len()).unwrap_or(u16::MAX),
                     warning: (missing > 0)
                         .then(|| if missing == 1 { "1 audio file missing".to_string() } else { format!("{missing} audio files missing") }),
                     damaged: false,
@@ -617,6 +618,7 @@ impl Tangents {
                 facts: "cannot be opened".into(),
                 when: project::relative_time(*updated, now),
                 counts: [0; 4],
+                artifacts: 0,
                 warning: Some(reason.clone()),
                 damaged: true,
                 current: false,
@@ -624,7 +626,8 @@ impl Tangents {
         }
     }
 
-    /// The tooltip of a tile: the exact time, the length in time, the size on disk, history.
+    /// The tooltip of a tile: the exact time, the length in time, the size on disk, history, the
+    /// files made from it ("2 mixdowns").
     fn tile_tip(&self, l: &Listed) -> String {
         match l {
             Listed::Project(m) => {
@@ -638,6 +641,9 @@ impl Tangents {
                 }
                 if m.history_bytes > 0 {
                     lines.push(format!("history {}", size_text(m.history_bytes)));
+                }
+                if !m.artifacts.is_empty() {
+                    lines.push(crate::model::artifacts::summary(&m.artifacts));
                 }
                 if let Some(l) = &m.lineage {
                     lines.push(format!("version of {}, made {}", self.parent_name(l), exact(l.forked)));

@@ -114,3 +114,38 @@ fn the_row_fits_its_room_on_one_line() {
     let f = fit(200.0, 8, 8, 40.0);
     assert_eq!((f.chord, f.part, f.label), (CHORD_MIN, PART_MIN, Label::None));
 }
+
+#[test]
+fn a_mixdown_of_a_part_plays_loops_until_both_end_together_within_the_cap() {
+    // A 3-bar part over a 4-bar arrangement: 12 bars, three loops, four cycles.
+    assert_eq!(mixdown_loops(12.0, 16.0, 4.0), (3, true));
+    // As long as the arrangement, or a whole number of it: one loop.
+    assert_eq!(mixdown_loops(16.0, 16.0, 4.0), (1, true));
+    assert_eq!(mixdown_loops(4.0, 16.0, 4.0), (1, true));
+    // Longer than it, a multiple: as many loops as the part is long.
+    assert_eq!(mixdown_loops(32.0, 8.0, 4.0), (4, true));
+    // 5 bars over 16: the least common multiple, 80 bars, is past the cap (64): the fewest
+    // loops holding a whole cycle, one; the part does not end with the file.
+    assert_eq!(mixdown_loops(20.0, 64.0, 4.0), (1, false));
+    // 7 bars over 9: 63 bars, just within.
+    assert_eq!(mixdown_loops(28.0, 36.0, 4.0), (7, true));
+    // 9 over 8: 72 bars, past it: two loops hold the 9 bars.
+    assert_eq!(mixdown_loops(36.0, 32.0, 4.0), (2, false));
+    // A part of a few beats (a pick freed from the bars): on the tick grid.
+    assert_eq!(mixdown_loops(6.0, 16.0, 4.0), (3, true));
+    // An arrangement longer than the cap: one loop still.
+    assert_eq!(mixdown_loops(8.0, 320.0, 4.0), (1, true));
+}
+
+#[test]
+fn a_parts_changes_over_a_mixdown_are_each_step_once_cycle_after_cycle() {
+    let s = Section { id: 1, name: "A".into(), beats: 8.0, steps: vec![step(0.0, chord(0)), step(4.0, chord(4)), step(6.0, chord(4))] };
+    let run = Run::of(&s, 0.0);
+    let c = changes(&run, 24.0);
+    let degrees: Vec<(f64, usize)> = c.iter().map(|(b, s)| (*b, s.pick.as_ref().map_or(99, |p| p.degree))).collect();
+    // The same chord twice in a row is one; every cycle starts over with I.
+    assert_eq!(degrees, vec![(0.0, 0), (4.0, 4), (8.0, 0), (12.0, 4), (16.0, 0), (20.0, 4)]);
+    // A one-step part: one sounding, held.
+    let one = Section { id: 2, name: "B".into(), beats: 4.0, steps: vec![step(0.0, chord(3))] };
+    assert_eq!(changes(&Run::of(&one, 0.0), 32.0).len(), 1);
+}

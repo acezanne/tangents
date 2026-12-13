@@ -101,6 +101,12 @@ pub fn make(app: &mut Tangents) -> Result<(), String> {
     }
     notes(app, &arp)?;
     drums(app, 8, &[(0, &[0, 8]), (7, &[4, 12])])?;
+    // Two mixdowns made from it (the tile's counter), one of part a.
+    for (file, part) in [("glass arpeggios.wav", None), ("glass arpeggios a.wav", Some("A"))] {
+        let path = audio_dir.join(file);
+        crate::audio_tracks::fixtures::write_wav(&path, &[0.0; 4800], 48_000)?;
+        app.record_mixdown(&path, part.map(String::from));
+    }
     made.push((save(app)?, 3 * 3600 + 600));
 
     // Drums only: a kick study, four bars, fast.

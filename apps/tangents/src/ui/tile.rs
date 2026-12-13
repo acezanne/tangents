@@ -115,6 +115,9 @@ pub struct Face {
     pub when: String,
     /// Track counts: canvas, piano roll, drums, audio.
     pub counts: [u16; 4],
+    /// Files made from it (mixdowns; see `model::artifacts`): a disc and the number after the
+    /// track counts, none at 0.
+    pub artifacts: u16,
     /// Why it cannot be opened (a damaged project), or audio that is missing.
     pub warning: Option<String>,
     pub damaged: bool,
@@ -162,6 +165,15 @@ pub fn counts<'a, M: 'a>(c: [u16; 4], ink: Color) -> Element<'a, M> {
         }
     }
     r.into()
+}
+
+/// The files made from a project: a disc and their number, set apart from the track counts
+/// (nothing at 0; the tile's tooltip says what they are, "2 mixdowns").
+pub fn made<'a, M: 'a>(n: u16, ink: Color) -> Element<'a, M> {
+    if n == 0 {
+        return space().width(0).into();
+    }
+    row![icon(Icon::Mixdown, 13.0, ink), text(n.to_string()).size(CAPTION).color(ink)].spacing(2).align_y(Alignment::Center).into()
 }
 
 /// The name, cut at the end with an ellipsis past `max` characters.
@@ -273,7 +285,7 @@ pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, 
     }
     let facts = text(face.facts.clone()).size(CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
     let mut last =
-        row![counts(face.counts, theme::text_dim()), space().width(Length::Fill), text(face.when.clone()).size(CAPTION).color(theme::text_dim())]
+        row![counts(face.counts, theme::text_dim()), made(face.artifacts, theme::text_dim()), space().width(Length::Fill), text(face.when.clone()).size(CAPTION).color(theme::text_dim())]
             .spacing(6)
             .align_y(Alignment::Center);
     if let Some(w) = &face.warning {

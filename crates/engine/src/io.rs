@@ -355,6 +355,10 @@ pub struct Bounce {
     silent: Option<Arc<soundcraft_mix::MidiOut>>,
     /// Instrument tracks re-pitched (tangents fork, see `soundcraft_mix::PitchMaps`).
     pitch_maps: Option<Arc<soundcraft_mix::PitchMaps>>,
+    /// The maps they start from, and the changes as the render plays (tangents fork, see
+    /// [`Bounce::with_pitch_plan`]): a second pass (normalizing) starts from them again.
+    pitch_init: Vec<(soundcraft_model::TrackId, soundcraft_mix::PitchMap)>,
+    pitch_plan: Option<Arc<[soundcraft_mix::PitchChange]>>,
     /// Passes of the range, looped as playback loops it, and the most tail after them in
     /// samples (tangents fork, see `soundcraft_mix::RangeRender::set_passes`; 0: a plain bounce).
     passes: u32,
@@ -440,6 +444,8 @@ impl Bounce {
             modulation: None,
             silent: None,
             pitch_maps: None,
+            pitch_init: Vec::new(),
+            pitch_plan: None,
             stretches: None,
             passes: 0,
             tail: 0,
@@ -533,7 +539,43 @@ impl Bounce {
         });
         self.render.set_pitch_maps(maps.clone());
         self.pitch_maps = maps;
+        self.pitch_init = tracks.to_vec();
         self
+    }
+
+    /// tangents fork: instrument tracks re-pitched by a progression as it plays (the app's
+    /// parts): the maps it starts from (`tracks`, as [`Bounce::with_pitch_maps`]), then each of
+    /// `changes` from its render sample on (samples into the render, counted straight on across
+    /// the passes; see `soundcraft_mix::RangeRender::set_pitch_plan`). Only a looped bounce
+    /// ([`Bounce::with_passes`]) plays the changes.
+    pub fn with_pitch_plan(
+        mut self,
+        tracks: &[(soundcraft_model::TrackId, soundcraft_mix::PitchMap)],
+        changes: Vec<soundcraft_mix::PitchChange>,
+    ) -> Bounce {
+        let mut changes = changes;
+        changes.sort_by_key(|c| c.at);
+        let plan: Option<Arc<[soundcraft_mix::PitchChange]>> = (!changes.is_empty()).then(|| changes.into());
+        self.set_pitch(tracks, plan);
+        self
+    }
+
+    /// The maps a render starts from and its plan (see [`Bounce::with_pitch_plan`]), told to
+    /// the render.
+    fn set_pitch(&mut self, tracks: &[(soundcraft_model::TrackId, soundcraft_mix::PitchMap)], plan: Option<Arc<[soundcraft_mix::PitchChange]>>) {
+        let maps = (!tracks.is_empty()).then(|| {
+            let m = soundcraft_mix::PitchMaps::new();
+            for (t, map) in tracks {
+                m.set(*t, map, None);
+                m.land(*t, None);
+            }
+            Arc::new(m)
+        });
+        self.render.set_pitch_maps(maps.clone());
+        self.pitch_maps = maps;
+        self.pitch_init = tracks.to_vec();
+        self.render.set_pitch_plan(plan.clone());
+        self.pitch_plan = plan;
     }
 
     /// tangents fork: the export: `passes` of the range, looped as playback loops it (the free
@@ -677,7 +719,13 @@ impl Bounce {
                     self.render.set_variance(self.variance.clone());
                     self.render.set_modulation(self.modulation.clone());
                     self.render.set_midi_out(self.silent.clone());
-                    self.render.set_pitch_maps(self.pitch_maps.clone());
+                    if self.pitch_plan.is_some() {
+                        // The first pass moved the table on: the second starts where it did.
+                        let (init, plan) = (std::mem::take(&mut self.pitch_init), self.pitch_plan.take());
+                        self.set_pitch(&init, plan);
+                    } else {
+                        self.render.set_pitch_maps(self.pitch_maps.clone());
+                    }
                     if self.passes > 0 {
                         self.render.set_passes(self.passes, self.tail);
                     }

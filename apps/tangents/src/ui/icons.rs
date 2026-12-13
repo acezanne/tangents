@@ -115,6 +115,8 @@ pub enum Icon {
     Target,
     /// Tangential physics: an arc and a small ball leaving it along its tangent.
     Physics,
+    /// A mixdown: a disc, its hole, a short wave across its face.
+    Mixdown,
 }
 
 #[derive(Clone, Copy)]
@@ -522,6 +524,13 @@ fn shape(icon: Icon) -> (Path, bool) {
             arc(b, (12.0, 13.0), 7.0, 180.0, 360.0);
             b.rounded_rectangle(p(4.0, 13.0), Size::new(3.0, 6.0), 1.0.into());
             b.rounded_rectangle(p(17.0, 13.0), Size::new(3.0, 6.0), 1.0.into());
+        }
+        Icon::Mixdown => {
+            b.circle(p(12.0, 12.0), 8.5);
+            b.move_to(p(13.6, 12.0));
+            b.circle(p(12.0, 12.0), 1.6);
+            arc(b, (12.0, 12.0), 5.2, 200.0, 250.0);
+            arc(b, (12.0, 12.0), 5.2, 20.0, 70.0);
         }
         Icon::Target => {
             b.circle(p(12.0, 12.0), 6.0);

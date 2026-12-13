@@ -11,7 +11,8 @@
 //! realises the chord in its own key and scale (or its root and the borrowed mode). The maps are
 //! worked out again whenever the document changes (the lowest track may be another one now).
 //! While playing, a new chord comes in at the next beat or bar (or now); the button pulses
-//! until it has. A bounce plays the chord chosen when it starts. Choosing is not an undo step;
+//! until it has. A mixdown plays the chord chosen when it starts, or, while a part plays, a whole
+//! cycle of the part (see `app::export`). Choosing is not an undo step;
 //! the choice and options are saved with the project.
 //!
 //! Keys: shift 1…9 choose the basic chord of degrees 1…9, shift ` turns the field off.
@@ -81,6 +82,17 @@ impl Default for ChordState {
 impl Tangents {
     /// The messages of the chord field.
     pub(super) fn chord_msg(&mut self, m: ChordMsg) {
+        self.chord_choose(m, true);
+    }
+
+    /// The basic chord of degree `d` (from 0; none: off) chosen by a controller (see
+    /// `chord_drive`): as shift and a digit choose it, but it never begins a take.
+    pub(super) fn chord_by_control(&mut self, d: Option<usize>) {
+        self.chord_choose(ChordMsg::Key(d), false);
+    }
+
+    /// A message of the chord field; `begin`: a chord chosen may begin a take (by hand).
+    fn chord_choose(&mut self, m: ChordMsg, begin: bool) {
         let mut field = self.projects.meta.chords.clone();
         let borrow = field.borrow.clone();
         let mut timed = false;
@@ -148,7 +160,7 @@ impl Tangents {
         self.projects.set_chords(field);
         self.apply_chords(timed);
         if let Some((chord, before)) = hand {
-            self.sections_chosen(chord, at, before);
+            self.sections_chosen(chord, at, before, begin);
         }
     }
 
@@ -235,6 +247,28 @@ impl Tangents {
         }
     }
 
+    /// What every instrument track plays of the chord sounding now: the canvas instruments, then
+    /// the piano roll instruments. These take their snap to scale, then the chord as their role
+    /// takes it (see `roll_tracks::roll_sound`); live input plays through the same map, so a key
+    /// sounds as the take recorded with it will play back: the take keeps the keys struck
+    /// (snapped), and only the player moves them to the chord, once. A new chord comes in on
+    /// its beat or bar as the canvas instruments' does; a snap change at once.
+    pub(super) fn wanted_maps(&self) -> Vec<(TrackId, Maps)> {
+        let mut want = self.chord_maps();
+        for t in self.studio.roll_tracks().iter().map(|i| i.track) {
+            want.push((t, self.roll_sound(t).unwrap_or_else(Maps::identity)));
+        }
+        want
+    }
+
+    /// [`Self::wanted_maps`] while `s` sounds (a part's step), as the player would be told.
+    pub(super) fn maps_for(&mut self, s: crate::model::sections::Sounding) -> Vec<(TrackId, Maps)> {
+        let keep = self.sections.sounding.replace(s);
+        let want = self.wanted_maps();
+        self.sections.sounding = keep;
+        want
+    }
+
     /// What each canvas instrument track plays of the chosen chord.
     fn chord_maps(&self) -> Vec<(TrackId, Maps)> {
         let lowest = self.chord_lowest();
@@ -253,7 +287,8 @@ impl Tangents {
     /// Tells the player's table what the field (or a part) asks for, coming in at free-clock
     /// sample `at` (none: at once).
     pub(super) fn apply_chords_at(&mut self, at: Option<i64>) {
-        let mut want = self.chord_maps();
+        let want = self.wanted_maps();
+        let rolls = self.studio.roll_tracks().iter().map(|i| i.track).collect::<Vec<_>>();
         let mut changed = false;
         for (t, m) in &want {
             let cur = self.chords.told.get(t).copied().unwrap_or_else(Maps::identity);
@@ -261,21 +296,9 @@ impl Tangents {
                 self.chords.told.insert(*t, *m);
                 changed = true;
             }
-        }
-        // The piano roll instruments: their snap to scale, then the chord as their role takes
-        // it (see `roll_tracks::roll_sound`). Live input plays through the same map, so a key
-        // sounds as the take recorded with it will play back: the take keeps the keys struck
-        // (snapped), and only the player moves them to the chord, once. A new chord comes in
-        // on its beat or bar as the canvas instruments' does; a snap change at once.
-        for t in self.studio.roll_tracks().iter().map(|i| i.track) {
-            let m = self.roll_sound(t).unwrap_or_else(Maps::identity);
-            let cur = self.chords.told.get(&t).copied().unwrap_or_else(Maps::identity);
-            if cur != m && self.chords.maps.set(t, &soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong }, at) {
-                self.chords.told.insert(t, m);
-                changed = true;
+            if rolls.contains(t) {
+                self.chords.maps.set_live(*t, !m.is_identity());
             }
-            self.chords.maps.set_live(t, !m.is_identity());
-            want.push((t, m));
         }
         let keep: Vec<TrackId> = want.iter().map(|w| w.0).collect();
         self.chords.maps.retain(|t| keep.contains(&t));
@@ -433,8 +456,9 @@ impl Tangents {
         .style(theme::icon_button(self.chords.open))
         .on_press(msg(ChordMsg::Open));
         let chevron = crate::ui::audio_header::tip(chevron.into(), "all chords and the options");
-        let parts_row = self.parts_row(&fit);
-        let top = row![container(top).clip(true), space().width(Length::Fill), space().width(crate::model::sections::BETWEEN), parts_row, space().width(6), chevron]
+        // In pick mode the chords and the parts are targets too (see `chord_drive`).
+        let parts_row = if self.projects.meta.sections.is_empty() { self.parts_row(&fit) } else { self.pickable(self.parts_row(&fit)) };
+        let top = row![self.pickable(container(top).clip(true).into()), space().width(Length::Fill), space().width(crate::model::sections::BETWEEN), parts_row, space().width(6), chevron]
             .align_y(Alignment::Center)
             .height(ROW_H);
         // The take's lane under the row (no height without one).

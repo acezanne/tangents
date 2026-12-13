@@ -337,6 +337,10 @@ pub struct ProjectFile {
     /// told to (`--in-place`), where it makes a new version of any other project first.
     #[serde(default, skip_serializing_if = "is_false")]
     pub agent: bool,
+    /// The files made from it (mixdowns; see `model::artifacts`): not undo steps, not part of
+    /// the history's states, not carried into a new version.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<crate::model::artifacts::Artifact>,
 }
 
 /// A version's origin, recorded in the version alone when it is made (the parent is only read).
@@ -466,6 +470,7 @@ impl ProjectFile {
             history_bytes: 0,
             lineage: None,
             agent: false,
+            artifacts: Vec::new(),
         }
     }
 
@@ -838,6 +843,8 @@ impl Store {
             meta.updated = now;
             meta.history_bytes = 0;
             meta.lineage = None;
+            // The mixdowns are the original's.
+            meta.artifacts.clear();
             finish(&staging, &mut meta)?;
             let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
             let path = staging.join(META_FILE);

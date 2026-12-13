@@ -199,11 +199,12 @@ pub struct Branch<'a> {
 /// `offers` (in the order `matrix_offers` gives them) as a tree by track, then thing.
 pub fn tree<'a>(offers: &[&'a Offer]) -> Vec<Branch<'a>> {
     let mut out: Vec<Branch<'a>> = Vec::new();
-    let mut last_track: Option<u64> = None;
+    // By id and name: the app's own targets (physics, chords) share id 0.
+    let mut last_track: Option<(u64, &str)> = None;
     for o in offers {
-        if last_track != Some(o.target.track) {
+        if last_track != Some((o.target.track, o.track.as_str())) {
             out.push(Branch { track: &o.track, things: Vec::new() });
-            last_track = Some(o.target.track);
+            last_track = Some((o.target.track, o.track.as_str()));
         }
         let Some(b) = out.last_mut() else { continue };
         match b.things.last_mut() {

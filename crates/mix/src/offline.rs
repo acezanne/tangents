@@ -62,6 +62,10 @@ pub struct RangeRender {
     tail_max: usize,
     tail_done: usize,
     quiet: usize,
+    /// tangents fork: pitch map changes to tell the table as the render reaches them (see
+    /// [`RangeRender::set_pitch_plan`]), and the next one to tell.
+    pitch_plan: Option<std::sync::Arc<[super::PitchChange]>>,
+    plan_next: usize,
 }
 
 /// Below this (about -100 dBFS) a sample of a tail counts as silent.
@@ -77,7 +81,22 @@ impl RangeRender {
         eng.set_offline(true);
         let tmp = vec![vec![0.0f32; eng.max_block()]; nch];
         let len = if nch == 0 { 0 } else { usize::try_from(range.len().max(0)).unwrap_or(0) };
-        RangeRender { eng, bus, tmp, start: range.start, done: 0, total: len, latency: 0, passes: 0, len, tail_max: 0, tail_done: 0, quiet: 0 }
+        RangeRender {
+            eng,
+            bus,
+            tmp,
+            start: range.start,
+            done: 0,
+            total: len,
+            latency: 0,
+            passes: 0,
+            len,
+            tail_max: 0,
+            tail_done: 0,
+            quiet: 0,
+            pitch_plan: None,
+            plan_next: 0,
+        }
     }
 
     /// tangents fork: renders the range `passes` times as playback loops it: the position wraps
@@ -150,6 +169,48 @@ impl RangeRender {
         self.eng.pitch_maps = maps;
     }
 
+    /// tangents fork: pitch map changes as the render plays (a progression, see `pitch_maps`):
+    /// each change, in time order, is told to the table (made if there is none) just before the
+    /// block it falls in, waiting for its sample on the free clock as a live change does, so a
+    /// note starting from that sample on plays the new maps. A block holding two changes of one
+    /// track is cut short at the second, so none is lost. Only a looped render
+    /// ([`RangeRender::set_passes`]) has the free clock the changes wait on. Call after
+    /// [`RangeRender::set_pitch_maps`] (the maps it starts from), before the first block.
+    pub fn set_pitch_plan(&mut self, plan: Option<std::sync::Arc<[super::PitchChange]>>) {
+        if plan.as_ref().is_some_and(|p| !p.is_empty()) && self.eng.pitch_maps.is_none() {
+            self.eng.pitch_maps = Some(std::sync::Arc::new(super::PitchMaps::new()));
+        }
+        self.pitch_plan = plan.filter(|p| !p.is_empty());
+        self.plan_next = 0;
+    }
+
+    /// Tells the table the plan's changes falling in the block of `n` samples from free-clock
+    /// sample `clock`; returns the block's length, cut short at a second change of one track.
+    fn tell_pitch_plan(&mut self, clock: Samples, n: usize) -> usize {
+        let (Some(plan), Some(maps)) = (&self.pitch_plan, &self.eng.pitch_maps) else { return n };
+        let mut n = n;
+        let mut told: [Option<TrackId>; 8] = [None; 8];
+        let mut k = 0;
+        while let Some(c) = plan.get(self.plan_next) {
+            let at = self.start.saturating_add(c.at);
+            if at >= clock.saturating_add(n as i64) {
+                break;
+            }
+            let again = told.iter().flatten().any(|t| *t == c.track);
+            if at > clock && (again || k == told.len()) {
+                n = usize::try_from(at - clock).unwrap_or(n).clamp(1, n);
+                break;
+            }
+            maps.set(c.track, &c.maps, Some(at));
+            if !again && k < told.len() {
+                told[k] = Some(c.track);
+                k += 1;
+            }
+            self.plan_next += 1;
+        }
+        n
+    }
+
     /// Plays clip notes with `swing` (tangents fork, see `swing`).
     pub fn set_swing(&mut self, swing: Option<std::sync::Arc<super::Swing>>) {
         self.eng.swing = swing;
@@ -187,7 +248,7 @@ impl RangeRender {
             self.eng.loop_wrap(self.start + self.len as i64, pos);
         }
         let left = if tail { self.tail_max - self.tail_done } else { self.total - self.done };
-        let n = left.min(room).min(self.eng.max_block());
+        let mut n = left.min(room).min(self.eng.max_block());
         if self.passes > 0 {
             // Past the last pass the transport has stopped: no free clock, nothing runs free.
             self.eng.free_clock = (!past).then(|| self.start + self.done as i64);
@@ -195,6 +256,10 @@ impl RangeRender {
                 self.eng.free_run = None;
                 self.eng.clips_until = Some(self.start + self.len as i64);
             }
+        }
+        // A progression's changes in this block, told as the app tells the live table.
+        if let Some(clock) = self.eng.free_clock.filter(|_| self.pitch_plan.is_some()) {
+            n = self.tell_pitch_plan(clock, n);
         }
         self.render(s, pos, n);
         // Hosted plugins may only find their latency once they process, and apply it when they

@@ -1,7 +1,7 @@
 //! A session's page (stage 1), where a recording lands when it ends and where the project's
 //! tiles and the toolbar's session counter open one: its name (renamable), when, how long in
 //! time and bars, the master's waveform to play, stop and scrub, a line of what was captured,
-//! "bounce mixdown…" (the master to a file), delete, and a way back. The editable arrangement
+//! "create mixdown…" (the master to a file), delete, and a way back. The editable arrangement
 //! comes in the next stage; the page says so, quietly.
 //!
 //! Also here: the toolbar's list of the open project's sessions, and the sessions line of a
@@ -238,7 +238,7 @@ impl Tangents {
             return Task::none();
         }
         let name = format!("{} {}.wav", self.projects.meta.name.trim(), p.meta.name.trim()).replace(['/', '\\', ':'], " ");
-        let mut dialog = rfd::AsyncFileDialog::new().set_title("bounce mixdown").set_file_name(name).add_filter("wav", &["wav"]);
+        let mut dialog = rfd::AsyncFileDialog::new().set_title("create mixdown").set_file_name(name).add_filter("wav", &["wav"]);
         if let Some(dir) = self.prefs_dir() {
             dialog = dialog.set_directory(dir);
         }
@@ -251,8 +251,9 @@ impl Tangents {
         let from = p.dir.join(ss::MASTER);
         std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
         self.remember_dir(&to);
+        self.record_mixdown(&to, None);
         let name = to.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        self.status = Some((format!("bounced {name}"), Instant::now()));
+        self.status = Some((format!("mixdown created: {name}"), Instant::now()));
         Ok(())
     }
 
@@ -331,7 +332,7 @@ impl Tangents {
         }
         let delete = if p.delete_armed { "delete: sure?" } else { "delete" };
         let actions = row![
-            crate::ui::controls::action("bounce mixdown…", Some(s(SessMsg::Bounce))),
+            crate::ui::controls::action("create mixdown…", Some(s(SessMsg::Bounce))),
             crate::ui::controls::action(delete, Some(s(SessMsg::Delete))),
             space().width(Length::Fill),
         ]

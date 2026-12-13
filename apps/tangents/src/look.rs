@@ -49,6 +49,14 @@
 //!   any system; full screen still has none);
 //! - `msg=matrix-rows:<n>`: n made-up matrix rows (a new curve each, on the synth's pan), so
 //!   the toolbar's matrix button shows its connections;
+//! - `msg=matrix-pick` (the matrix window's picker for new rows, every kind of target) and
+//!   `msg=matrix-chords` (its "chords" kind: the chord and part selectors, a new curve and the
+//!   chord picked); look with `window=matrix` after;
+//! - mixdowns (see `model::artifacts`): `msg=mixdowns` (the made-up history of `history-fork`
+//!   with two mixdowns on it: one of part a at the current step, its file there; an older one
+//!   whose file is gone, dimmed) then `msg=timeline` (the history's timeline, its markers);
+//!   `msg=fixtures` gives "glass arpeggios" two mixdowns: `msg=projects` shows its tile's counter
+//!   (`move=` onto the tile: its tooltip, "2 mixdowns");
 //! - hotspots (see `app::hotspots`): `msg=hotspots` (the panel's flame tab, again: back),
 //!   `msg=inspect:<channel>`, `msg=add-fx:<channel>:<plugin>` (e.g. `add-fx:a0:tg-space`),
 //!   `msg=hotspot:<channel>:<row>` (a row's flame), `msg=collapse:<channel>:<row>` (its fold in

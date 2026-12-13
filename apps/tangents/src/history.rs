@@ -647,8 +647,9 @@ impl Drop for History {
 }
 
 /// The tangents file as the history keeps it: without what a save writes into it (times, the
-/// list's summary, the history's size) and without its lineage (where it came from, written
-/// once the first step is), which say nothing of the state.
+/// list's summary, the history's size), without its lineage (where it came from, written once
+/// the first step is) and without its artifacts (mixdowns made: markers on the timeline, kept
+/// in the tangents file alone), which say nothing of the state.
 fn volatile_cleared(meta: &ProjectFile) -> ProjectFile {
     ProjectFile {
         updated: 0,
@@ -659,6 +660,7 @@ fn volatile_cleared(meta: &ProjectFile) -> ProjectFile {
         drum_instrument: String::new(),
         lineage: None,
         agent: false,
+        artifacts: Vec::new(),
         ..meta.clone()
     }
 }

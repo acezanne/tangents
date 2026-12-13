@@ -210,8 +210,112 @@ fn row_labels(a: &Tangents) -> Vec<String> {
         .map(|r| match r.kind {
             Kind::Fork { steps } => format!("fork {} {steps}", r.label),
             Kind::Line => format!("{}{}{}", r.label, if r.here { " <" } else { "" }, if r.later { " later" } else { "" }),
+            Kind::Artifact { missing } => format!("mixdown {}{}", r.label, if missing { " missing" } else { "" }),
         })
         .collect()
+}
+
+/// [`row_labels`] with the mixdowns' markers, as the timeline shows them.
+fn shown_labels(a: &Tangents) -> Vec<String> {
+    a.projects.history.as_ref().unwrap().flush();
+    a.rewind_rows()
+        .iter()
+        .map(|r| match r.kind {
+            Kind::Fork { steps } => format!("fork {} {steps}", r.label),
+            Kind::Line => format!("{}{}", r.label, if r.here { " <" } else { "" }),
+            Kind::Artifact { missing } => format!("mixdown {} · {}{}", r.label, r.detail, if missing { " (dim)" } else { "" }),
+        })
+        .collect()
+}
+
+/// A WAV of `secs` seconds of silence (48 kHz, 16-bit stereo) at `path`.
+fn wav(path: &std::path::Path, secs: f64) {
+    let data = (secs * 192_000.0) as u32;
+    let mut b: Vec<u8> = Vec::new();
+    b.extend(b"RIFF");
+    b.extend((36 + data).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(2u16.to_le_bytes());
+    b.extend(48_000u32.to_le_bytes());
+    b.extend(192_000u32.to_le_bytes());
+    b.extend(4u16.to_le_bytes());
+    b.extend(16u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend(data.to_le_bytes());
+    b.extend(vec![0u8; data as usize]);
+    std::fs::write(path, b).unwrap();
+}
+
+/// A mixdown is a marker on the timeline above the step it was made at, not a step: undo keeps
+/// it, a press shows its file (no step loaded), a missing file dims it and the press does
+/// nothing, a trim keeps it (by its time), and it is in the tangents file after reopening.
+#[test]
+fn a_mixdown_is_a_marker_on_the_timeline_that_shows_its_file_and_outlives_a_trim() {
+    let dir = TempDir::new("tangents-history-mixdown");
+    let out = TempDir::new("tangents-history-mixdown-out");
+    let store = Store::new(dir.to_path_buf());
+    let file = out.join("night drive.wav");
+    {
+        let mut a = boot(&store);
+        for n in [2, 3] {
+            a.studio.action("bars", |s, k| s.set_bars(k, n)).unwrap();
+            settle(&mut a);
+        }
+        let before = steps(&a);
+        wav(&file, 2.0);
+        a.record_mixdown(&file, Some("B".into()));
+        settle(&mut a);
+        assert_eq!(steps(&a), before, "not a step");
+        assert_eq!(shown_labels(&a), ["mixdown night drive.wav · 0:02 · part b", "bars <", "bars", "history starts"]);
+        // Undo walks the steps past it; the marker stays where it was made.
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.studio.bars(), 2);
+        assert_eq!(a.projects.meta.artifacts.len(), 1, "undo does not take it back");
+        assert_eq!(shown_labels(&a), ["mixdown night drive.wav · 0:02 · part b", "bars", "bars <", "history starts"]);
+        let _ = a.update(Message::Redo);
+        // A press shows the file and loads nothing; the version button is not there.
+        a.rewind_open();
+        let head = a.hist.head.clone();
+        input(&mut a, RewindInput::Press(0));
+        input(&mut a, RewindInput::Release);
+        input(&mut a, RewindInput::Version(0));
+        assert_eq!(a.export.opener.shown(), [std::path::absolute(&file).unwrap()]);
+        assert_eq!((a.hist.head.clone(), a.studio.bars()), (head, 3));
+        assert!(!a.projects.copying, "no version made from a marker");
+        // The keys step over it.
+        let _ = a.update(Message::Undo);
+        let _ = a.update(Message::Redo);
+        assert_eq!(a.studio.bars(), 3);
+        // Gone: dimmed, said, and a press does nothing.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(shown_labels(&a)[0], "mixdown night drive.wav · file missing (dim)");
+        input(&mut a, RewindInput::Press(0));
+        assert_eq!(a.export.opener.shown().len(), 1);
+        a.rewind_close();
+        // A trim of everything keeps the record: its step is gone, its time places it.
+        a.trim_history(Keep::Nothing, None).unwrap();
+        settle(&mut a);
+        assert_eq!(a.projects.meta.artifacts.len(), 1);
+        assert_eq!(shown_labels(&a), ["mixdown night drive.wav · file missing (dim)", "bars <"]);
+        a.projects.save(&mut a.studio).unwrap();
+    }
+    let a = boot(&store);
+    assert_eq!(a.projects.meta.artifacts.len(), 1, "kept in the tangents file");
+    let m = &a.projects.meta.artifacts[0];
+    assert_eq!((m.kind, m.part.as_deref(), m.seconds), (crate::model::artifacts::ArtifactKind::Mixdown, Some("B"), 2.0));
+    assert_eq!(store.list()[0].artifacts.len(), 1, "the projects list reads it (the tile's counter)");
+}
+
+/// A tangents file from before artifacts reads with none.
+#[test]
+fn an_old_tangents_file_has_no_artifacts() {
+    let mut v = serde_json::to_value(crate::model::project::ProjectFile::new("x".into(), 1)).unwrap();
+    assert!(v.get("artifacts").is_none(), "an empty list is not written");
+    v.as_object_mut().unwrap().remove("artifacts");
+    let back: crate::model::project::ProjectFile = serde_json::from_value(v).unwrap();
+    assert!(back.artifacts.is_empty());
 }
 
 /// Bars 2, 3, 4, 5 (steps "bars"), then two undone and two other edits: a fork.

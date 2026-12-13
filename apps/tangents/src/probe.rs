@@ -1812,6 +1812,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_midi_out().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_chords().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_parts().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_mixdowns().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_export().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_devices().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_extract().map(|b| format!("{a}; {b}")))
@@ -2251,7 +2252,8 @@ fn smoke_chords() -> Res<String> {
 /// Song parts (see `model::sections`): part A plays I then V, a bar each, on its own two-bar
 /// loop over a one-bar arrangement; what each pass of the arrangement plays (bounced with the
 /// chord in force then) follows it: C4 on the first and third pass, B3 (V's nearest tone) on
-/// the second, and differs from the chords off.
+/// the second, and differs from the chords off; a mixdown of the part's whole cycle (two loops,
+/// the change told on its sample) plays C4 then B3.
 fn smoke_parts() -> Res<String> {
     use crate::model::chords::{self, Kind, Pick, Role, Rule, Voicing};
     use crate::model::sections::{Run, Section, Sounding, Step};
@@ -2280,6 +2282,27 @@ fn smoke_parts() -> Res<String> {
             let part = w.first().map(|c| c[(rate * 0.2) as usize..(rate * 0.6) as usize].to_vec()).unwrap_or_default();
             heard.push(fundamental(&part, rate, 150.0, 500.0));
         }
+        // The mixdown of one whole cycle (two loops in one file, as the app makes it while A
+        // plays): I from the start, V from the second loop's first sample on.
+        let mapped = |degree: usize| -> Res<soundcraft_mix::PitchMap> {
+            let (scale, c) = chords::realise(&Pick { degree, kind: Kind::Triad, mode: None }, 0, "major", Voicing::Shell).ok_or("no chord")?;
+            let m = chords::maps(&scale, &c, 0, Rule::Snap, Role::Follow);
+            Ok(soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong })
+        };
+        let spb = s.samples_at(soundcraft_time::TICKS_PER_QUARTER) as f64;
+        let change = soundcraft_mix::PitchChange { at: (4.0 * spb).round() as i64, track: s.synth, maps: mapped(4)? };
+        let f = dir.join("cycle.wav");
+        s.export_job(&f, 2, 0.5, &[])?.with_pitch_plan(&[(s.synth, mapped(0)?)], vec![change]).run().map_err(|e| e.to_string())?;
+        let (w, rate) = crate::recording::read_wav(&f)?;
+        let (start, end) = s.loop_range();
+        let pass = (end - start) as usize;
+        let rate = f64::from(rate);
+        let at = |k: usize| w.first().and_then(|c| c.get(k * pass + (rate * 0.2) as usize..k * pass + (rate * 0.6) as usize)).map(<[f32]>::to_vec);
+        let cycle = [fundamental(&at(0).ok_or("short")?, rate, 150.0, 500.0), fundamental(&at(1).ok_or("short")?, rate, 150.0, 500.0)];
+        check(
+            &format!("a mixdown of the whole cycle plays C4 then B3 ({:.1}, {:.1} Hz)", cycle[0], cycle[1]),
+            (cycle[0] / heard[0] - 1.0).abs() < 0.01 && (cycle[1] / heard[1] - 1.0).abs() < 0.01 && w[0].len() >= 2 * pass,
+        )?;
         s.chord_maps.clear();
         let off = dir.join("off.wav");
         s.bounce(&off)?;
@@ -2294,7 +2317,70 @@ fn smoke_parts() -> Res<String> {
     })();
     let _ = std::fs::remove_dir_all(&dir);
     let heard = r?;
-    Ok(format!("parts: A plays I–V over 2 bars across a 1-bar loop ({:.0}, {:.0}, {:.0} Hz), bounce differs from off", heard[0], heard[1], heard[2]))
+    Ok(format!(
+        "parts: A plays I–V over 2 bars across a 1-bar loop ({:.0}, {:.0}, {:.0} Hz), bounce differs from off, a mixdown of a whole cycle follows it",
+        heard[0], heard[1], heard[2]
+    ))
+}
+
+/// Chord and part selectors and the mixdowns a project keeps: a swept controller picks each
+/// option of eight once (equal zones) and a wobble at an edge changes nothing (hysteresis); a
+/// matrix row on the chord saves and reads back; a mixdown is rendered, its length read from
+/// the file, recorded in a project's tangents file in a store, listed back with it (the tile's
+/// counter), and an old tangents file reads with none.
+fn smoke_mixdowns() -> Res<String> {
+    use crate::model::artifacts::{self, Artifact, ArtifactKind};
+    use crate::model::matrix::{Matrix, Source, Target, What, zone};
+    let mut held = None;
+    let mut picked = Vec::new();
+    for i in 0..=1000 {
+        let z = zone(i as f32 / 1000.0, 8, held);
+        if held != Some(z) {
+            picked.push(z);
+        }
+        held = Some(z);
+    }
+    check(&format!("a sweep picks each of 8 once ({picked:?})"), picked == (0..8).collect::<Vec<_>>())?;
+    let edge = 5.0 / 8.0;
+    let wobble: Vec<usize> = [edge - 0.004, edge + 0.004, edge - 0.003, edge + 0.003].iter().map(|v| zone(*v, 8, Some(4))).collect();
+    check("a wobble at an edge holds its option", wobble.iter().all(|z| *z == 4))?;
+    let mut m = Matrix::default();
+    let c = m.add_curve();
+    m.add_row(Source::Curve { id: c }, vec![Target { track: 0, what: What::Chord }, Target { track: 0, what: What::Part }]).ok_or("no row")?;
+    let back: Matrix = serde_json::from_str(&serde_json::to_string(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    check("chord and part targets read back", back == m)?;
+
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-mixdowns");
+    let r = (|| -> Res<(f64, usize)> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut s = Studio::new()?;
+        s.action("bars", |s, k| s.set_bars(k, 1))?;
+        let wav = dir.join("mixdown.wav");
+        s.export_job(&wav, 1, 0.5, &[])?.run().map_err(|e| e.to_string())?;
+        let secs = artifacts::wav_seconds(&wav).ok_or("no length")?;
+        let (w, rate) = crate::recording::read_wav(&wav)?;
+        check("its length is the file's", (secs - w[0].len() as f64 / f64::from(rate)).abs() < 1e-6)?;
+        let store = crate::model::project::Store::new(dir.join("data"));
+        let mut meta = crate::model::project::ProjectFile::new(crate::model::project::new_id(), 1);
+        let a = Artifact { id: crate::history::new_step_id(), kind: ArtifactKind::Mixdown, path: wav.to_string_lossy().into_owned(), created: 2, seconds: secs, part: Some("A".into()), step: None };
+        meta.artifacts = vec![a.clone(), Artifact { id: "2".into(), ..a.clone() }];
+        std::fs::create_dir_all(store.dir(&meta.id)).map_err(|e| e.to_string())?;
+        std::fs::write(store.session_path(&meta.id), "{}").map_err(|e| e.to_string())?;
+        store.write(&meta)?;
+        let listed = store.list();
+        let n = listed.first().map_or(0, |m| m.artifacts.len());
+        check("the projects list reads them", n == 2 && artifacts::summary(&listed[0].artifacts) == "2 mixdowns" && listed[0].artifacts[0].present())?;
+        let mut old = serde_json::to_value(&meta).map_err(|e| e.to_string())?;
+        old.as_object_mut().ok_or("not an object")?.remove("artifacts");
+        let old: crate::model::project::ProjectFile = serde_json::from_value(old).map_err(|e| e.to_string())?;
+        check("an old tangents file reads with none", old.artifacts.is_empty())?;
+        Ok((secs, n))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (secs, n) = r?;
+    Ok(format!(
+        "mixdowns: a selector sweeps 8 options once each and holds at its edges, chord/part rows read back, a {secs:.1} s mixdown recorded and {n} listed with its project, old files read"
+    ))
 }
 
 /// The loudest peaks (synth track, drum track, main) over `ms` milliseconds.

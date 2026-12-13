@@ -11,6 +11,10 @@
 //! beside the step it left from. A press on a fork switches to that line. Any row's version
 //! button makes a new version of the project from that step, the project staying where it is.
 //!
+//! A mixdown made from the project is a marker among the steps (see `timeline`): a press on it
+//! shows its file in the system's file browser (`reveal`); one whose file is gone is dimmed,
+//! says so, and does nothing.
+//!
 //! A drag held near the top or bottom edge scrolls the timeline (at every frame, faster nearer
 //! the edge), the handle following the row under the still pointer; the up and down keys keep
 //! the current row in view.
@@ -57,9 +61,33 @@ pub struct Rewind {
 }
 
 impl Tangents {
-    /// The timeline's rows (newest first).
+    /// The timeline's rows (newest first), the mixdowns' markers among them.
     pub(super) fn rewind_rows(&self) -> Vec<Row> {
-        self.projects.history.as_ref().map(|h| h.read(timeline::rows)).unwrap_or_default()
+        let Some(h) = self.projects.history.as_ref() else { return Vec::new() };
+        let rows = h.read(timeline::rows);
+        let arts = self
+            .projects
+            .meta
+            .artifacts
+            .iter()
+            .map(|a| {
+                let present = a.present();
+                let time = chrono::DateTime::from_timestamp(a.created, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default();
+                (Row::artifact(&a.id, &a.file_name(), time, a.detail(present), !present), a.step.clone())
+            })
+            .collect();
+        timeline::with_artifacts(rows, arts)
+    }
+
+    /// A mixdown's marker pressed: its file shown, if it is still there.
+    fn rewind_reveal(&mut self, id: &str) {
+        let Some(a) = self.projects.meta.artifacts.iter().find(|a| a.id == id) else { return };
+        if !a.present() {
+            return;
+        }
+        let path = std::path::PathBuf::from(&a.path);
+        let r = self.export.opener.reveal(&path);
+        self.report(r);
     }
 
     /// The main window's width (as told, else from the layout).
@@ -265,7 +293,10 @@ impl Tangents {
             RewindInput::Press(row) => {
                 let rows = self.rewind_rows();
                 let Some(r) = rows.get(row) else { return Task::none() };
-                if r.is_fork() {
+                if r.is_artifact() {
+                    let id = r.id.clone();
+                    self.rewind_reveal(&id);
+                } else if r.is_fork() {
                     // Another line: it becomes the current one.
                     let id = r.id.clone();
                     self.rewind_load(&id, true);
@@ -291,7 +322,7 @@ impl Tangents {
             RewindInput::Release => self.rewind_settle(),
             RewindInput::Version(row) => {
                 let rows = self.rewind_rows();
-                if let Some(r) = rows.get(row) {
+                if let Some(r) = rows.get(row).filter(|r| !r.is_artifact()) {
                     let id = r.id.clone();
                     return self.version_from_step(&id);
                 }
@@ -304,7 +335,7 @@ impl Tangents {
     fn rewind_step(&mut self, up: bool) {
         let rows = self.rewind_rows();
         let Some(at) = rows.iter().position(|r| r.here) else { return };
-        let next = if up { (0..at).rev().find(|i| !rows[*i].is_fork()) } else { (at + 1..rows.len()).find(|i| !rows[*i].is_fork()) };
+        let next = if up { (0..at).rev().find(|i| rows[*i].is_line()) } else { (at + 1..rows.len()).find(|i| rows[*i].is_line()) };
         if let Some(i) = next {
             let id = rows[i].id.clone();
             self.rewind_load(&id, true);
@@ -394,6 +425,30 @@ impl Tangents {
 
 /// For pictures (`--screenshot`'s `msg=history-fork`): a few edits, three of them undone, then
 /// two others from there (a fork), and the project back where it was.
+/// [`made_up_history`] with two mixdowns on it: one of part a at the current step (its file in
+/// the data folder), and one older whose file is gone, made at the second step.
+pub(crate) fn made_up_mixdowns(a: &mut Tangents) -> bool {
+    made_up_history(a);
+    let Some(store) = a.projects.store.clone() else { return false };
+    let dir = store.data().join("mixdowns");
+    let file = dir.join("night drive.wav");
+    if std::fs::create_dir_all(&dir).is_err() || crate::audio_tracks::fixtures::write_wav(&file, &vec![0.0; 48_000 * 32], 48_000).is_err() {
+        return false;
+    }
+    a.record_mixdown(&file, Some("A".into()));
+    let rows = a.rewind_rows();
+    let early = rows.iter().rev().filter(|r| r.is_line()).nth(2).map(|r| r.id.clone());
+    let mut gone = a.projects.meta.artifacts[0].clone();
+    gone.id = crate::history::new_step_id();
+    gone.path = dir.join("first idea.wav").to_string_lossy().into_owned();
+    gone.part = None;
+    gone.seconds = 16.0;
+    gone.created -= 3600;
+    gone.step = early;
+    a.projects.add_artifact(gone);
+    true
+}
+
 pub(crate) fn made_up_history(a: &mut Tangents) {
     use crate::model::shapes::{Anchor, Pt, Shape};
     let settle = |a: &mut Tangents| {

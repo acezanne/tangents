@@ -16,6 +16,12 @@
 //! whose track is gone keeps the plain dot. A faint icon left of the track says what kind of edit
 //! it was (`timeline::Category`; none when not known). Times are relative ("4 min", "yesterday");
 //! the current row and the one under the pointer add the full date and time.
+//!
+//! A mixdown made from the project (`timeline::Kind::Artifact`) is a marker on the track, not a
+//! step: a disc glyph in the accent colour, its file's name, length and part left of the track,
+//! its time with the full date and time right of it, always. A press on it shows the file (the
+//! pointer is a hand over it); the handle never stops on it and it has no version button. One
+//! whose file is gone is dimmed, says "file missing", and takes no press.
 
 use crate::app::history::timeline::{Category, Kind, Row};
 use crate::ui::icons::{self, Icon};
@@ -109,7 +115,7 @@ pub fn line_row(rows: &[Row], y: f32, scroll: f32) -> Option<usize> {
         return None;
     }
     let at = ((y + scroll - TOP) / ROW_H).floor().clamp(0.0, (n - 1) as f32) as usize;
-    let line = |i: &usize| !rows[*i].is_fork();
+    let line = |i: &usize| rows[*i].is_line();
     (at..n).find(line).into_iter().chain((0..at).rev().find(line)).min_by_key(|i| i.abs_diff(at))
 }
 
@@ -207,7 +213,35 @@ impl Rewind {
 
     /// The line row below fork row `i` (the step it leaves from).
     fn branch_of(&self, i: usize) -> Option<usize> {
-        (i + 1..self.rows.len()).find(|j| !self.rows[*j].is_fork())
+        (i + 1..self.rows.len()).find(|j| self.rows[*j].is_line())
+    }
+
+    /// Mixdown row `i`'s marker at `at` and its words: the name and detail left of the track,
+    /// lit when hovered, dimmed when its file is gone.
+    fn draw_artifact(&self, f: &mut Frame, i: usize, at: Point, hover: bool) {
+        let r = &self.rows[i];
+        let missing = matches!(r.kind, Kind::Artifact { missing: true });
+        f.fill(&Path::circle(at, 8.0), theme::background());
+        let glyph = if missing { theme::text_faint() } else { theme::accent() };
+        icons::draw(f, Icon::Mixdown, at, 15.0, glyph);
+        let ink = if missing {
+            theme::text_faint()
+        } else if hover {
+            theme::text()
+        } else {
+            theme::text_dim()
+        };
+        let room = at.x - LABEL_DX - 4.0;
+        // The detail whole (it is short), the name in what is left.
+        let detail = format!("  {}", r.detail);
+        let detail_w = (detail.chars().count() as f32 * CAPTION_CH).min(room * 0.6);
+        let right = at.x - LABEL_DX;
+        label(f, &fit_at(&detail, detail_w, CAPTION_CH), Point::new(right, at.y), theme::CAPTION, theme::text_faint(), Alignment::Right);
+        label(f, &fit(&r.label, room - detail_w), Point::new(right - detail_w, at.y), theme::TEXT_SM, ink, Alignment::Right);
+    }
+
+    fn missing(&self, i: usize) -> bool {
+        self.rows.get(i).is_some_and(|r| matches!(r.kind, Kind::Artifact { missing: true }))
     }
 }
 
@@ -225,6 +259,10 @@ impl canvas::Program<RewindInput> for Rewind {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = at?;
                 let r = row_at(p.y, self.scroll, self.rows.len())?;
+                if self.rows[r].is_artifact() {
+                    // Shows its file; nothing to drag.
+                    return (!self.missing(r)).then(|| Action::publish(RewindInput::Press(r)).and_capture());
+                }
                 if self.on_version(p.x, size.width) {
                     return Some(Action::publish(RewindInput::Version(r)).and_capture());
                 }
@@ -304,6 +342,9 @@ impl canvas::Program<RewindInput> for Rewind {
                 theme::text_dim()
             };
             let mut dot_x = x;
+            if r.is_artifact() {
+                self.draw_artifact(&mut f, i, Point::new(x, y), hover);
+            }
             if let Kind::Fork { .. } = r.kind {
                 dot_x = x + FORK_DX;
                 // The branch: from the step it leaves, up and out to its own track.
@@ -313,7 +354,9 @@ impl canvas::Program<RewindInput> for Rewind {
                 b.bezier_curve_to(Point::new(x, from - ROW_H * 0.6), Point::new(dot_x, y + ROW_H * 0.5), Point::new(dot_x, y + 3.0));
                 f.stroke(&b.build(), Stroke::default().with_width(1.2).with_color(theme::line_strong()));
             }
-            self.draw_dot(&mut f, i, Point::new(dot_x, y), ink);
+            if !r.is_artifact() {
+                self.draw_dot(&mut f, i, Point::new(dot_x, y), ink);
+            }
             if let Some(c) = r.category {
                 // Faint: a hint, under the label.
                 icons::draw(&mut f, category_icon(c), Point::new(x - ICON_DX, y), 12.0, fade(theme::text_faint(), 0.7));
@@ -323,11 +366,13 @@ impl canvas::Program<RewindInput> for Rewind {
                     let more = if r.folded > 0 { format!("  +{}", r.folded) } else { String::new() };
                     if steps > 1 { format!("{} · {steps} steps{more}", r.label) } else { format!("{}{more}", r.label) }
                 }
-                Kind::Line => r.label.clone(),
+                Kind::Line | Kind::Artifact { .. } => r.label.clone(),
             };
             let text = if text.is_empty() { "edit".to_string() } else { text };
             let room = x - LABEL_DX - 4.0;
-            label(&mut f, &fit(&text, room), Point::new(x - LABEL_DX, y), theme::TEXT_SM, ink, Alignment::Right);
+            if !r.is_artifact() {
+                label(&mut f, &fit(&text, room), Point::new(x - LABEL_DX, y), theme::TEXT_SM, ink, Alignment::Right);
+            }
             let time = self.times.get(i).map_or("", String::as_str);
             let time_x = x + TIME_DX;
             label(
@@ -338,8 +383,8 @@ impl canvas::Program<RewindInput> for Rewind {
                 if r.here { theme::text_dim() } else { theme::text_faint() },
                 Alignment::Left,
             );
-            if hover || r.here {
-                // The full date and time after it.
+            if hover || r.here || r.is_artifact() {
+                // The full date and time after it (a mixdown's always: it is a record).
                 let used = time.chars().count() as f32 * CAPTION_CH + 8.0;
                 let whole = crate::app::history::timeline::full(&r.time);
                 label(
@@ -351,7 +396,7 @@ impl canvas::Program<RewindInput> for Rewind {
                     Alignment::Left,
                 );
             }
-            if hover || r.here {
+            if (hover || r.here) && !r.is_artifact() {
                 let c = if hover { theme::text_dim() } else { theme::text_faint() };
                 icons::draw(&mut f, Icon::Version, Point::new(w - VERSION_W / 2.0, y), 14.0, c);
             }
@@ -370,9 +415,12 @@ impl canvas::Program<RewindInput> for Rewind {
         if state.pressed {
             return mouse::Interaction::Grabbing;
         }
-        match cursor.position_in(bounds) {
-            Some(p) if row_at(p.y, self.scroll, self.rows.len()).is_some() => {
-                if self.on_version(p.x, bounds.width) {
+        let over = cursor.position_in(bounds).and_then(|p| row_at(p.y, self.scroll, self.rows.len()).map(|i| (p, i)));
+        match over {
+            Some((p, i)) => {
+                if self.rows[i].is_artifact() {
+                    if self.missing(i) { mouse::Interaction::default() } else { mouse::Interaction::Pointer }
+                } else if self.on_version(p.x, bounds.width) {
                     mouse::Interaction::Pointer
                 } else {
                     mouse::Interaction::Grab

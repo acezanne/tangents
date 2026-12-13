@@ -63,7 +63,7 @@ pub enum SessMsg {
     /// The page's waveform pressed or dragged at a fraction of the length, and let go.
     Seek(f32),
     SeekEnd,
-    /// "bounce mixdown…": the save dialog, and where to.
+    /// "create mixdown…": the save dialog, and where to.
     Bounce,
     BounceTo(Option<PathBuf>),
     /// First press arms, second deletes.

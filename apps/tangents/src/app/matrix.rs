@@ -58,6 +58,8 @@ pub struct MatrixState {
     pub moved: Vec<f32>,
     /// Main's aux solo in the last table (see `aux_solo`).
     solo: bool,
+    /// The rows driving the chord and the part (see `chord_drive`).
+    pub drive: super::chord_drive::DriveState,
 }
 
 /// The engine's side of the matrix: connections, drivers of performance controls, and the
@@ -81,6 +83,8 @@ pub enum Kind {
     Perf,
     /// A physics setting of a tangent or of a row's transformer (see `physics`).
     Physics,
+    /// The chord field's chord and the part playing: selectors (see `chord_drive`).
+    Chords,
 }
 
 impl Kind {
@@ -94,6 +98,7 @@ impl Kind {
             Kind::Variance => "variance",
             Kind::Perf => "performance",
             Kind::Physics => "physics",
+            Kind::Chords => "chords",
         }
     }
 }
@@ -176,6 +181,10 @@ impl Tangents {
         }
         // The physics settings of tangents and rows (see `physics`).
         out.extend(self.physics_offers());
+        // The chord field's chord and the part playing (selectors, see `chord_drive`).
+        for (thing, param, what) in [("chord field", "chord", What::Chord), ("parts", "part", What::Part)] {
+            out.push(Offer { track: "chords".into(), thing: thing.into(), param: param.into(), kind: Kind::Chords, target: Target { track: 0, what } });
+        }
         // The performance panel's controls, last.
         for c in &self.projects.meta.matrix.perf {
             let axes: &[(u8, &str)] = if c.kind == matrix::PerfKind::Pad { &[(0, "across"), (1, "up")] } else { &[(0, "value")] };
@@ -332,6 +341,9 @@ impl Tangents {
         if let What::Physics { .. } = target.what {
             return Err(PHYSICS_TARGET);
         }
+        if target.what.selector() {
+            return Err(SELECTOR_TARGET);
+        }
         let s = self.studio.engine.session();
         let t = s.track(TrackId(target.track)).ok_or("track gone")?;
         let (param, range) = match &target.what {
@@ -373,6 +385,7 @@ impl Tangents {
             }
             What::Perf { .. } => return Err(PERF_TARGET),
             What::Physics { .. } => return Err(PHYSICS_TARGET),
+            What::Chord | What::Part => return Err(SELECTOR_TARGET),
             What::AuxSolo if t.kind == TrackKind::Master => (ModParam::AuxSolo, ModRange::Steps { min: 0.0, max: 1.0 }),
             What::AuxSolo => return Err("not main"),
         };
@@ -387,6 +400,9 @@ impl Tangents {
         }
         if let What::Physics { owner, .. } = target.what {
             return (!self.physics_owner_is(owner)).then_some("physics gone");
+        }
+        if target.what.selector() {
+            return None;
         }
         self.resolve_target(target).err().filter(|e| *e != NO_SEND_YET)
     }
@@ -405,6 +421,8 @@ impl Tangents {
             What::Velocity { pitch } => format!("velocity {pitch}"),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.to_string(),
             What::AuxSolo => "aux solo".to_string(),
+            What::Chord => return "chords · chord field · chord".into(),
+            What::Part => return "chords · parts · part".into(),
             What::Perf { axis, .. } => return format!("performance · gone · {}", if *axis == 0 { "across" } else { "up" }),
             What::Physics { param, .. } => {
                 let p = soundcraft_mix::physics::Param::from_index(*param).map_or("setting", |p| p.name());
@@ -562,6 +580,8 @@ impl Tangents {
             What::Velocity { pitch } => format!("velocity {pitch}"),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.into(),
             What::AuxSolo => "aux solo".into(),
+            What::Chord => "chord".into(),
+            What::Part => "part".into(),
             What::Physics { param, .. } => soundcraft_mix::physics::Param::from_index(*param).map_or("physics", |p| p.name()).into(),
             What::Perf { id, axis } => {
                 let c = self.projects.meta.matrix.perf_control(*id);
@@ -686,6 +706,8 @@ impl Tangents {
         self.refresh_previews();
         // Controller rows: their cells, and the controls thread told what to serve.
         self.serve_controls();
+        // The selectors' rows (see `chord_drive`).
+        self.drive_build();
         let len = self.studio.total_ticks();
         let Built { conns, drivers, slots } = self.matrix_built();
         // Main's aux solo where nothing else decides it travels with the table (see `aux_solo`).
@@ -819,6 +841,10 @@ const PERF_TARGET: Missing = "a performance control";
 
 /// A physics setting as a target: not one the engine sets (the app bakes it into its ball).
 const PHYSICS_TARGET: Missing = "a physics setting";
+
+/// The chord or the part as a target: not one the engine sets (the app chooses, see
+/// `chord_drive`).
+const SELECTOR_TARGET: Missing = "a selector";
 
 /// A send a track has not made yet (connecting makes it; not a missing target).
 const NO_SEND_YET: Missing = "send not made yet";

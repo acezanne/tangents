@@ -104,6 +104,62 @@ impl Run {
     }
 }
 
+/// The longest a mixdown of a part's whole cycle grows to find the arrangement and the part
+/// ending together, in bars (see [`mixdown_loops`]).
+pub const MIXDOWN_CAP_BARS: i64 = 64;
+
+/// How many arrangement loops a mixdown of a part plays (the part `part` beats long, starting
+/// with the first loop; the arrangement `arrangement` beats, bars of `bar` beats): as many as
+/// it takes for both to end together (their least common multiple, on the tick grid), so the
+/// file holds whole cycles of the part over whole loops; and whether that was reached. Past
+/// [`MIXDOWN_CAP_BARS`] (and past one loop) it is cut back to the fewest loops that hold one
+/// whole cycle of the part: the part then loops on to the end and does not end with the file.
+pub fn mixdown_loops(part: f64, arrangement: f64, bar: f64) -> (u32, bool) {
+    let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
+    let ticks = |b: f64| ((b * tpq).round() as i64).max(1);
+    let (p, a) = (ticks(part), ticks(arrangement));
+    let lcm = p / gcd(p, a) * a;
+    let loops = lcm / a;
+    let cap = ((MIXDOWN_CAP_BARS as f64 * bar * tpq).round() as i64).max(a);
+    if lcm <= cap {
+        return (u32::try_from(loops).unwrap_or(u32::MAX), true);
+    }
+    let least = (p + a - 1) / a;
+    (u32::try_from(least).unwrap_or(u32::MAX), least * a == lcm)
+}
+
+fn gcd(a: i64, b: i64) -> i64 {
+    let (mut a, mut b) = (a.abs(), b.abs());
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a.max(1)
+}
+
+/// What sounds over `beats` beats of a part's run from its start: (beat, what sounds from
+/// there), the first at 0, each a change from the one before, in the order the player would be
+/// told them (see `app::sections`).
+pub fn changes(run: &Run, beats: f64) -> Vec<(f64, Sounding)> {
+    let mut out: Vec<(f64, Sounding)> = Vec::new();
+    if let Some(s) = run.at(run.anchor) {
+        out.push((0.0, s.clone()));
+    }
+    let mut b = run.anchor;
+    loop {
+        let next = run.next_change(b);
+        if next - run.anchor >= beats - 1e-9 || next <= b {
+            break;
+        }
+        if let Some(s) = run.at(next + 1e-6)
+            && out.last().is_none_or(|l| l.1 != *s)
+        {
+            out.push((next - run.anchor, s.clone()));
+        }
+        b = next;
+    }
+    out
+}
+
 /// The name after `names`: the first free of A … Z, then AA, AB …
 pub fn next_name(names: &[&str]) -> String {
     (0usize..).map(letters).find(|n| !names.contains(&n.as_str())).unwrap_or_default()

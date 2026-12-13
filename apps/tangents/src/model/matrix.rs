@@ -43,6 +43,13 @@
 //! **Targets** each have their own range ([`Link`]: min … max of the parameter's travel, the
 //! whole travel by default; min above max maps upside down, allowed): `v = min + out · (max -
 //! min)`. [`SUM_RULE`] says how several rows on one parameter combine.
+//!
+//! **Selectors** ([`What::Chord`], [`What::Part`]) are targets with options instead of a
+//! travel: the value picks one in equal zones, with a little hysteresis at the edges
+//! ([`zone`]). The first row on a selector decides it. A button or pad gives the two ends of its
+//! range: pressed, the option at its max; let go, the one at its min (a range from "off" to V
+//! plays V while held). There is no latch: a press that picks an option for good is not a
+//! mapping the matrix has.
 
 use crate::model::shapes::{Pt, Shape};
 use serde::{Deserialize, Serialize};
@@ -263,6 +270,46 @@ pub enum What {
     /// row's physics transformer, by the tangent's or the row's id (they share the matrix's
     /// ids): the app bakes it into that ball's path (its target's track is 0).
     Physics { owner: u64, param: u8 },
+    /// The chord field's chord, a selector (its target's track is 0): off, then the basic chord
+    /// of each degree the scale has, across the travel in equal zones (see [`zone`]).
+    Chord,
+    /// The part playing, a selector (its target's track is 0): off (none), then A, B, C …
+    Part,
+}
+
+impl What {
+    /// A selector of the chord row (see [`zone`]): the app chooses, the engine never sees it.
+    pub fn selector(&self) -> bool {
+        matches!(self, What::Chord | What::Part)
+    }
+}
+
+/// How far past a zone's edges (a share of the zone's width, at most [`HYSTERESIS_MAX`] of the
+/// travel) a selector stays on the option it is on, so a value resting on an edge does not
+/// chatter between two.
+pub const HYSTERESIS: f32 = 0.2;
+pub const HYSTERESIS_MAX: f32 = 0.03;
+
+/// The option (0 … `n` - 1) a selector's value `v` (0 … 1) picks out of `n` in equal zones,
+/// `held` the one it is on (it stays while `v` is within its zone widened by the hysteresis).
+pub fn zone(v: f32, n: usize, held: Option<usize>) -> usize {
+    if n <= 1 {
+        return 0;
+    }
+    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let w = 1.0 / n as f32;
+    if let Some(c) = held.filter(|c| *c < n) {
+        let h = (w * HYSTERESIS).min(HYSTERESIS_MAX);
+        if v >= c as f32 * w - h && v <= (c + 1) as f32 * w + h {
+            return c;
+        }
+    }
+    ((v * n as f32).floor() as usize).min(n - 1)
+}
+
+/// The middle of option `i`'s zone of `n` (where a range set to pick it rests).
+pub fn zone_middle(i: usize, n: usize) -> f32 {
+    if n == 0 { 0.5 } else { ((i.min(n - 1) as f32 + 0.5) / n as f32).clamp(0.0, 1.0) }
 }
 
 /// How rows on one parameter combine, as the owner reads it.
@@ -937,4 +984,47 @@ mod tests {
         assert!(!serde_json::to_string(&Standard::default()).unwrap().contains("slew"), "no slew: not written");
         assert!((slew_at(slew_pos(0.5)) - 0.5).abs() < 1e-5);
     }
+
+    #[test]
+    fn a_selector_picks_equal_zones_and_holds_its_option_a_little_past_the_edges() {
+        // Off and seven chords: eight zones of an eighth.
+        let n = 8;
+        assert_eq!(zone(0.0, n, None), 0);
+        assert_eq!(zone(0.124, n, None), 0);
+        assert_eq!(zone(0.126, n, None), 1);
+        assert_eq!(zone(1.0, n, None), 7, "the top belongs to the last");
+        assert_eq!(zone(f32::NAN, n, None), 0);
+        // On option 1, a value just past its upper edge stays; well past it moves.
+        assert_eq!(zone(0.255, n, Some(1)), 1);
+        assert_eq!(zone(0.251 + 0.125 * HYSTERESIS, n, Some(1)), 2);
+        // Wobbling on the edge between 1 and 2 does not chatter.
+        let mut on = Some(1);
+        for v in [0.249, 0.251, 0.248, 0.252, 0.250] {
+            on = Some(zone(v, n, on));
+            assert_eq!(on, Some(1));
+        }
+        // Two options (off, A): the hysteresis is capped.
+        assert_eq!(zone(0.52, 2, Some(0)), 0);
+        assert_eq!(zone(0.54, 2, Some(0)), 1);
+        assert_eq!(zone(0.3, 1, None), 0, "one option: it");
+        assert!((zone_middle(1, 8) - 0.1875).abs() < 1e-6);
+        assert_eq!(zone(zone_middle(5, 8), 8, None), 5);
+    }
+
+    #[test]
+    fn chord_and_part_targets_are_saved_and_old_matrices_read() {
+        let mut m = Matrix::default();
+        let id = m.add_curve();
+        m.add_row(Source::Curve { id }, vec![Target { track: 0, what: What::Chord }, Target { track: 0, what: What::Part }]);
+        let text = serde_json::to_string(&m).unwrap();
+        assert!(text.contains("\"kind\":\"chord\"") && text.contains("\"kind\":\"part\""), "{text}");
+        let back: Matrix = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, m);
+        assert!(back.rows[0].targets.iter().all(|l| l.target.what.selector()));
+        // A matrix written before them reads as it was.
+        let old = r#"{"rows":[{"id":2,"source":{"kind":"curve","id":1},"targets":[{"track":3,"what":{"kind":"volume"}}]}],"last_id":2}"#;
+        let m: Matrix = serde_json::from_str(old).unwrap();
+        assert_eq!(m.rows[0].targets[0].target.what, What::Volume);
+    }
 }
+

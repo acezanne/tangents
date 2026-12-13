@@ -169,7 +169,7 @@ fn text_w(s: &str, ch: f32) -> f32 {
 fn left_fixed(recording: bool, new_button: bool) -> f32 {
     let item = theme::ITEM_GAP / 2.0;
     let new = if new_button { 0.0 } else { item + 30.0 };
-    // Trigger (padding, folder, gap, caret, padding), new project, export, the counter, the
+    // Trigger (padding, folder, gap, caret, padding), new project, create mixdown, the counter, the
     // gap, undo, redo, the clock.
     let middle = if recording { 0.0 } else { item + 30.0 + item + 30.0 + item + COUNTER_W };
     // While a session is armed or recording the clock steps aside too.
@@ -329,7 +329,7 @@ impl<'a> Toolbar<'a> {
         .into()
     }
 
-    /// The project (its list, a new one), export, undo and redo.
+    /// The project (its list, a new one), create mixdown, undo and redo.
     fn left(&mut self, f: &Fit) -> Element<'a, Message> {
         let open = self.open(Popup::Projects);
         let name = button(
@@ -349,7 +349,11 @@ impl<'a> Toolbar<'a> {
         let new =
             tipped(menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false), "new project", iced::widget::tooltip::Position::Bottom);
         let export = anchored(
-            menu::icon_button(Icon::Export, 16.0, Some(Message::Toggle(Popup::Export)), self.open(Popup::Export)),
+            tipped(
+                menu::icon_button(Icon::Export, 16.0, Some(Message::Toggle(Popup::Export)), self.open(Popup::Export)),
+                "create mixdown",
+                iced::widget::tooltip::Position::Bottom,
+            ),
             self.export.take(),
             Align::Start,
             Message::Dismiss,

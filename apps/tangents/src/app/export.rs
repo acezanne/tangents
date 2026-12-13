@@ -8,11 +8,17 @@
 //! off. It renders on a thread of its own, with its progress in the popup and a cancel.
 
 use super::{Message, Tangents};
+use crate::model::artifacts::{self, Artifact, ArtifactKind};
+use crate::model::chords::Maps;
+use crate::model::sections::{self, Run, Section};
 use crate::state::Popup;
 use crate::ui::menu::{self, caption};
 use crate::ui::theme;
 use iced::widget::{column, row, space, text};
 use iced::{Alignment, Element, Length, Task};
+use soundcraft_engine::model::TrackId;
+use soundcraft_mix::{PitchChange, PitchMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -26,16 +32,19 @@ pub const MAX_REPEATS: u32 = 64;
 pub enum ExportMsg {
     /// The repeats stepper: one more or one less.
     Repeats(i32),
-    /// "export": the save dialog.
+    /// "create mixdown…": the save dialog.
     Export,
     /// Where to (none: the dialog was cancelled).
     To(Option<PathBuf>),
     Cancel,
 }
 
-/// An export rendering on its thread.
+/// A mixdown rendering on its thread.
 pub struct Job {
     name: String,
+    /// Where it goes, and the part playing in it (recorded when it is done).
+    path: PathBuf,
+    part: Option<String>,
     /// Progress, in thousandths.
     progress: Arc<AtomicU32>,
     cancel: Arc<AtomicBool>,
@@ -45,11 +54,13 @@ pub struct Job {
 pub struct ExportState {
     pub repeats: u32,
     pub job: Option<Job>,
+    /// Shows a mixdown's file (from its marker on the history's timeline; see `reveal`).
+    pub opener: super::reveal::Opener,
 }
 
 impl Default for ExportState {
     fn default() -> ExportState {
-        ExportState { repeats: 1, job: None }
+        ExportState { repeats: 1, job: None, opener: super::reveal::Opener::default() }
     }
 }
 
@@ -64,7 +75,7 @@ impl ExportState {
 pub fn run_job(mut job: soundcraft_engine::io::Bounce, progress: &AtomicU32, cancel: &AtomicBool) -> Result<(), String> {
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return Err("export cancelled".into());
+            return Err("mixdown cancelled".into());
         }
         match job.step(|| false) {
             Ok(Some(_)) => return Ok(()),
@@ -91,7 +102,7 @@ impl Tangents {
                     return Task::none();
                 }
                 let name = format!("{}.wav", self.projects.meta.name.trim().trim_matches(['/', '\\', ':']));
-                let mut dialog = rfd::AsyncFileDialog::new().set_title("export").set_file_name(name).add_filter("wav", &["wav"]);
+                let mut dialog = rfd::AsyncFileDialog::new().set_title("create mixdown").set_file_name(name).add_filter("wav", &["wav"]);
                 if let Some(dir) = self.prefs_dir() {
                     dialog = dialog.set_directory(dir);
                 }
@@ -129,35 +140,45 @@ impl Tangents {
     /// Starts the export to `path` on a thread of its own.
     pub(super) fn start_export(&mut self, path: &Path) -> Result<(), String> {
         if self.export.job.is_some() {
-            return Err("an export is already running".into());
+            return Err("a mixdown is already being made".into());
         }
         self.remember_dir(path);
         let free = super::audio::free_tracks(&self.studio, &self.projects.meta.tracks);
-        let job = self.studio.export_job(path, self.export.repeats, TAIL_SECS, &free)?;
+        let part = self.mixdown_part();
+        let passes = part.as_ref().map_or(self.export.repeats, |(_, loops, _)| loops.saturating_mul(self.export.repeats));
+        let mut job = self.studio.export_job(path, passes, TAIL_SECS, &free)?;
+        let part_name = part.as_ref().map(|p| p.0.name.clone());
+        if let Some((s, _, _)) = &part {
+            let (init, changes) = self.part_plan(s, passes);
+            job = job.with_pitch_plan(&init, changes);
+        }
         let (progress, cancel, done) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
         let (p, c, d) = (Arc::clone(&progress), Arc::clone(&cancel), Arc::clone(&done));
         std::thread::Builder::new()
             .name("export".into())
             .spawn(move || {
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_job(job, &p, &c)))
-                    .unwrap_or_else(|_| Err("the export failed unexpectedly".into()));
+                    .unwrap_or_else(|_| Err("the mixdown failed unexpectedly".into()));
                 *d.lock().unwrap_or_else(PoisonError::into_inner) = Some(r);
             })
             .map_err(|e| e.to_string())?;
         let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-        self.export.job = Some(Job { name, progress, cancel, done });
+        self.export.job = Some(Job { name, path: path.to_path_buf(), part: part_name, progress, cancel, done });
         Ok(())
     }
 
-    /// Upkeep: a finished export says so.
+    /// Upkeep: a finished mixdown says so, and is recorded (see [`Self::record_mixdown`]).
     pub(super) fn export_tick(&mut self) -> Task<Message> {
         if let Some(j) = &self.export.job {
             let done = j.done.lock().unwrap_or_else(PoisonError::into_inner).take();
             if let Some(r) = done {
-                let name = j.name.clone();
+                let (name, path, part) = (j.name.clone(), j.path.clone(), j.part.clone());
                 self.export.job = None;
                 match r {
-                    Ok(()) => self.status = Some((format!("exported {name}"), std::time::Instant::now())),
+                    Ok(()) => {
+                        self.record_mixdown(&path, part);
+                        self.status = Some((format!("mixdown created: {name}"), std::time::Instant::now()));
+                    }
                     Err(e) => self.report(Err(e)),
                 }
             }
@@ -165,14 +186,78 @@ impl Tangents {
         Task::none()
     }
 
+    /// A mixdown written to `path`, part `part` playing in it: one of the project's artifacts,
+    /// a marker on its history's timeline at the step it is on now (see `model::artifacts`).
+    pub(super) fn record_mixdown(&mut self, path: &Path, part: Option<String>) {
+        self.history_sync();
+        let a = Artifact {
+            id: crate::history::new_step_id(),
+            kind: ArtifactKind::Mixdown,
+            path: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned(),
+            created: crate::model::project::now(),
+            seconds: artifacts::wav_seconds(path).unwrap_or(0.0),
+            part,
+            step: self.hist.head.clone(),
+        };
+        self.projects.add_artifact(a);
+    }
+
+    /// The part a mixdown plays, while one plays (or is coming): it, the arrangement loops one
+    /// whole cycle of it takes, and whether the part ends with them (see
+    /// `model::sections::mixdown_loops`).
+    pub(super) fn mixdown_part(&self) -> Option<(Section, u32, bool)> {
+        let id = self.part_playing()?;
+        let s = self.projects.meta.sections.iter().find(|s| s.id == id)?.clone();
+        let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
+        let arrangement = self.loop_beats();
+        let (loops, whole) = sections::mixdown_loops(s.beats, arrangement, self.studio.ticks_per_bar() as f64 / tpq);
+        Some((s, loops, whole))
+    }
+
+    /// Part `s` over `passes` loops of the arrangement, from its first step at the mixdown's
+    /// start: the maps every instrument track starts from, and each change after, on the
+    /// sample the player would be told it (beats from the start times the samples a beat,
+    /// rounded, as `app::sections` tells the live table), counted straight on across the loops.
+    pub(super) fn part_plan(&mut self, s: &Section, passes: u32) -> (Vec<(TrackId, PitchMap)>, Vec<PitchChange>) {
+        let run = Run::of(s, 0.0);
+        let beats = f64::from(passes.max(1)) * self.loop_beats();
+        let spb = self.samples_per_beat().max(1.0);
+        let mixed = |m: &Maps| PitchMap { weak: m.weak, strong: m.strong };
+        let mut init = Vec::new();
+        let mut changes = Vec::new();
+        let mut was: HashMap<TrackId, Maps> = HashMap::new();
+        for (i, (b, sound)) in sections::changes(&run, beats).into_iter().enumerate() {
+            let at = (b * spb).round() as i64;
+            for (t, m) in self.maps_for(sound) {
+                if i == 0 {
+                    init.push((t, mixed(&m)));
+                } else if was.get(&t) != Some(&m) {
+                    changes.push(PitchChange { at, track: t, maps: mixed(&m) });
+                }
+                was.insert(t, m);
+            }
+        }
+        (init, changes)
+    }
+
     // ---- view -------------------------------------------------------------------------------
 
-    /// The arrangement's length as exported: bars and time (one pass times the repeats).
+    /// The mixdown's length: bars and time (the passes; with a part, its whole cycles).
     fn export_length(&self) -> String {
         let (start, end) = self.studio.loop_range();
         let rate = self.studio.engine.session().sample_rate.as_f64().max(1.0);
-        let n = f64::from(self.export.repeats);
-        format!("{} bars · {} + tail", self.studio.bars() * i64::from(self.export.repeats), clock((end - start) as f64 / rate * n))
+        let part = self.mixdown_part();
+        let loops = part.as_ref().map_or(1, |p| p.1);
+        let n = loops.saturating_mul(self.export.repeats);
+        let time = clock((end - start) as f64 / rate * f64::from(n));
+        let bars = self.studio.bars() * i64::from(n);
+        match part {
+            None => format!("{bars} bars · {time} + tail"),
+            Some((s, loops, whole)) => {
+                let what = if whole { "whole cycles" } else { "cut at the cap" };
+                format!("part {} · {loops} loops a cycle ({what}) · {bars} bars · {time} + tail", s.name.to_lowercase())
+            }
+        }
     }
 
     /// The export popup.
@@ -194,9 +279,9 @@ impl Tangents {
             ]
             .align_y(Alignment::Center)
             .into(),
-            None => row![space().width(Length::Fill), crate::ui::controls::primary("export…", Some(msg(ExportMsg::Export)))].into(),
+            None => row![space().width(Length::Fill), crate::ui::controls::primary("create mixdown…", Some(msg(ExportMsg::Export)))].into(),
         };
-        menu::panel(column![caption("export"), repeats, length, action].spacing(10).padding(6).width(240))
+        menu::panel(column![caption("create mixdown"), repeats, length, action].spacing(10).padding(6).width(240))
     }
 
     /// Whether the export popup is open.
@@ -221,6 +306,11 @@ mod tests {
         assert!(a.export.job.is_none(), "the export finished");
     }
 
+    fn w_secs(path: &std::path::Path) -> f64 {
+        let (w, rate) = crate::recording::read_wav(path).unwrap();
+        w[0].len() as f64 / f64::from(rate)
+    }
+
     #[test]
     fn exports_render_the_repeats_and_a_tail_off_the_ui_thread() {
         let mut a = app();
@@ -239,8 +329,15 @@ mod tests {
             wait_export(&mut a);
             let (w, _) = crate::recording::read_wav(&path).unwrap();
             lens.push(w[0].len());
-            assert!(a.status.as_ref().is_some_and(|s| s.0 == format!("exported r{repeats}.wav")));
+            assert!(a.status.as_ref().is_some_and(|s| s.0 == format!("mixdown created: r{repeats}.wav")));
+            // Recorded: its path, its length from the file, no part playing.
+            let m = a.projects.meta.artifacts.last().unwrap();
+            assert_eq!((m.kind, m.part.as_deref()), (ArtifactKind::Mixdown, None));
+            assert_eq!(std::path::Path::new(&m.path), std::path::absolute(&path).unwrap());
+            assert!((m.seconds - w_secs(&path)).abs() < 1e-6 && m.seconds > 0.0);
+            assert_eq!(m.step, a.hist.head);
         }
+        assert_eq!(a.projects.meta.artifacts.len(), 2, "one a mixdown");
         let quiet = 24_000;
         assert!(lens[0] >= pass + quiet && lens[0] <= pass + 480_000 + 2048, "{lens:?}");
         assert!(lens[1] >= 3 * pass + quiet && lens[1] <= 3 * pass + 480_000 + 2048, "{lens:?}");
@@ -298,4 +395,67 @@ mod tests {
         assert!((c2 / c0 - 1.0).abs() < 0.15, "the third is the first again: {c0} {c2}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Without a part playing, a mixdown is the plain export, bit for bit (parts kept in the
+    /// project change nothing); with one, as many loops as a whole cycle takes, each loop
+    /// under its own stretch of the progression.
+    #[test]
+    fn a_mixdown_plays_a_whole_cycle_of_the_part_and_nothing_else_changes_without_one() {
+        use crate::app::sections::SectionMsg;
+        use crate::model::chords::{Kind, Pick, Timing};
+        use crate::model::sections::{Section, Sounding, Step};
+        let mut a = app();
+        let r = a.studio.action("bars", |s, k| s.set_bars(k, 1));
+        a.report(r);
+        let _ = a.update(Message::SetRoot(0));
+        let _ = a.update(Message::SetMode("major".into()));
+        a.studio
+            .action("notes", |s, k| {
+                for pitch in [60, 64, 67] {
+                    s.add_note(k, &NoteKey { pitch, start: 0, length: 1920 })?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let _ = a.update(Message::Tick(Instant::now()));
+        let dir = crate::tempdir::TempDir::new("tangents-mixdown-part");
+        std::fs::create_dir_all(&dir).unwrap();
+        let render = |a: &mut Tangents, name: &str| {
+            let path = dir.join(name);
+            let _ = a.update(Message::Export(ExportMsg::To(Some(path.clone()))));
+            wait_export(a);
+            std::fs::read(&path).unwrap()
+        };
+        let plain = render(&mut a, "plain.wav");
+        // The export as it was made before parts: the studio's job, run as is.
+        let path = dir.join("direct.wav");
+        let free = crate::app::audio::free_tracks(&a.studio, &a.projects.meta.tracks);
+        let job = a.studio.export_job(&path, 1, TAIL_SECS, &free).unwrap();
+        run_job(job, &AtomicU32::new(0), &AtomicBool::new(false)).unwrap();
+        let direct = std::fs::read(&path).unwrap();
+        assert_eq!(plain, direct, "no part: the export as before");
+        let chord = |d: usize| Sounding { pick: Some(Pick { degree: d, kind: Kind::Triad, mode: None }), root: 0, mode: "major".into() };
+        let part = Section { id: 1, name: "A".into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: chord(0) }, Step { at: 4.0, sound: chord(4) }] };
+        a.projects.set_sections(vec![part]);
+        assert_eq!(render(&mut a, "kept.wav"), plain, "a part kept, not playing: the same");
+        let mut field = a.projects.meta.chords.clone();
+        field.timing = Timing::Now;
+        a.projects.set_chords(field);
+        a.sections.fake = Some(0);
+        let _ = a.update(Message::Section(SectionMsg::Play(1)));
+        assert_eq!(a.mixdown_part().map(|p| (p.1, p.2)), Some((2, true)));
+        let _ = render(&mut a, "part.wav");
+        let (w, _) = crate::recording::read_wav(&dir.join("part.wav")).unwrap();
+        let (p, _) = crate::recording::read_wav(&dir.join("plain.wav")).unwrap();
+        let (start, end) = a.studio.loop_range();
+        let pass = (end - start) as usize;
+        assert!(w[0].len() >= 2 * pass && w[0].len() >= p[0].len() + pass - 2048, "two loops: {} vs {pass}", w[0].len());
+        // The middle of each loop: I, then V (C E G against B D G: other zero crossings).
+        let crossings = |x: &[f32]| x.windows(2).filter(|q| (q[0] < 0.0) != (q[1] < 0.0)).count();
+        let mid = |k: usize| &w[0][k * pass + pass / 4..k * pass + pass / 2];
+        assert_eq!(&w[0][..pass / 2], &p[0][..pass / 2], "the first loop is under I: as written");
+        assert_ne!(crossings(mid(0)), crossings(mid(1)), "the second under V");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
+

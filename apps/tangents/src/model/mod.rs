@@ -1,6 +1,7 @@
 //! The pure side of tangents: musical and geometric rules with no window and no engine, each
 //! unit tested.
 
+pub mod artifacts;
 pub mod audio;
 pub mod autoauto;
 pub mod automation;

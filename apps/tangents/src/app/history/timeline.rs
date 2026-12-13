@@ -18,6 +18,11 @@
 //! same objects, see `history`) shows no row at all, unless the project is at its end. The steps
 //! stay on disk as they are (old histories and new alike): undo and redo still walk them one by
 //! one; on the timeline the row below a run is the state before it.
+//!
+//! Mixdowns (the project's artifacts, see `model::artifacts`) are markers among the steps, not
+//! steps: each just above the step the project was on when it was made (the newest on top);
+//! one whose step is not on the timeline (trimmed, or on another line) by its time. A press on
+//! one shows its file; the handle never stops on one.
 
 use crate::history::{Step, Tree};
 
@@ -27,6 +32,8 @@ pub enum Kind {
     Line,
     /// A fork from the line step below it: `steps` long, ending at the row's step.
     Fork { steps: usize },
+    /// A mixdown made there (its artifact's id is the row's), its file gone or not.
+    Artifact { missing: bool },
 }
 
 /// What kind of edit a step was (from its label), for the timeline's faint icons.
@@ -73,12 +80,58 @@ pub struct Row {
     pub general: bool,
     /// Mute and solo steps folded into this row (0: a single step).
     pub toggles: usize,
+    /// A mixdown's length and part, or "file missing" (empty for steps).
+    pub detail: String,
 }
 
 impl Row {
     pub fn is_fork(&self) -> bool {
         matches!(self.kind, Kind::Fork { .. })
     }
+
+    /// A step of the current line (not a fork, not a mixdown).
+    pub fn is_line(&self) -> bool {
+        self.kind == Kind::Line
+    }
+
+    pub fn is_artifact(&self) -> bool {
+        matches!(self.kind, Kind::Artifact { .. })
+    }
+
+    /// A mixdown's row: `id`, its file's name, made at `time` (RFC 3339) with `detail`.
+    pub fn artifact(id: &str, name: &str, time: String, detail: String, missing: bool) -> Row {
+        Row {
+            id: id.to_string(),
+            label: name.to_string(),
+            time,
+            kind: Kind::Artifact { missing },
+            later: false,
+            here: false,
+            quiet: false,
+            folded: 0,
+            tracks: Vec::new(),
+            row: None,
+            category: None,
+            general: false,
+            toggles: 0,
+            detail,
+        }
+    }
+}
+
+/// `rows` (newest first) with the mixdowns' rows in their places: each `(row, step)` just above
+/// its step's line row, else above the newest line row no newer than it, else last (see the
+/// module notes). `arts` oldest first.
+pub fn with_artifacts(mut rows: Vec<Row>, arts: Vec<(Row, Option<String>)>) -> Vec<Row> {
+    for (a, step) in arts {
+        let at = step
+            .as_deref()
+            .and_then(|s| rows.iter().position(|r| r.is_line() && r.id == s))
+            .or_else(|| rows.iter().position(|r| r.is_line() && r.time.as_str() <= a.time.as_str()))
+            .unwrap_or(rows.len());
+        rows.insert(at, a);
+    }
+    rows
 }
 
 /// Labels of steps that are not edits: where the project was opened, a version began.
@@ -235,6 +288,7 @@ fn row_of(s: &Step, kind: Kind, later: bool, head: &str) -> Row {
         category: category(&s.label),
         general: general(&s.label),
         toggles: 0,
+        detail: String::new(),
     }
 }
 

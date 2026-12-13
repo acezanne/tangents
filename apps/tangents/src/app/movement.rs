@@ -441,6 +441,14 @@ impl Tangents {
         if let What::Physics { owner, param } = t.what {
             return self.physics_travel(owner, param);
         }
+        if t.what.selector() {
+            // The middle of the option's zone: the chord sounding, the part playing.
+            let i = match t.what {
+                What::Chord => self.sounding_pick().map_or(0, |p| p.degree + 1),
+                _ => self.part_playing().and_then(|id| self.projects.meta.sections.iter().position(|s| s.id == id)).map_or(0, |i| i + 1),
+            };
+            return Some(crate::model::matrix::zone_middle(i, self.selector_options(&t.what)));
+        }
         let range = self.resolve_target(t).ok()?.range;
         let track = TrackId(t.track);
         let ch = self.channel_of_track(track);
@@ -466,7 +474,7 @@ impl Tangents {
                 return Some(if *which == 0 { intensity } else { predict });
             }
             What::Velocity { .. } => return Some(1.0),
-            What::Perf { .. } | What::Physics { .. } => return None,
+            What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part => return None,
             What::AuxSolo => return Some(if self.aux_solo_rest() { 1.0 } else { 0.0 }),
         };
         Some(range.travel(v))
@@ -475,6 +483,10 @@ impl Tangents {
     /// `t` at travel `n`, in its units ("-3.0 db", "c", "2.40 khz", "40%").
     pub(super) fn target_text(&self, t: &Target, n: f32) -> String {
         let pct = || format!("{:.0}%", n * 100.0);
+        if t.what.selector() {
+            let k = self.selector_options(&t.what);
+            return self.selector_word(&t.what, crate::model::matrix::zone(n, k, None));
+        }
         let Ok(r) = self.resolve_target(t) else { return pct() };
         let v = r.range.value(n);
         match &t.what {

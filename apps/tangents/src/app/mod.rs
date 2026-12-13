@@ -27,6 +27,8 @@ mod carry;
 mod canvas_edit;
 mod chop;
 pub mod chords;
+mod chord_drive;
+pub mod reveal;
 pub mod computer_keys;
 pub mod context;
 pub mod controllers;
@@ -941,6 +943,21 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "perf-slider" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Slider)),
         "phone" => Message::Phone(phone::PhoneMsg::Toggle),
         "matrix" => Message::Matrix(matrix_window::MatrixMsg::Open),
+        // The matrix's picker on its "chords" kind (the chord and part selectors), a new curve
+        // and the chord picked; `matrix-pick` alone: every kind.
+        "matrix-pick" | "matrix-chords" => {
+            use matrix_window::{MatrixMsg, PickMsg, SourcePick};
+            let _ = app.update(Message::Matrix(MatrixMsg::Open));
+            let _ = app.update(Message::Matrix(MatrixMsg::Pick(PickMsg::Open)));
+            if name == "matrix-chords" {
+                let chords = Some(matrix::Kind::Chords);
+                let _ = app.update(Message::Matrix(MatrixMsg::Pick(PickMsg::Kind(chords))));
+                let _ = app.update(Message::Matrix(MatrixMsg::Pick(PickMsg::Source(SourcePick::NewCurve))));
+                let t = crate::model::matrix::Target { track: 0, what: crate::model::matrix::What::Chord };
+                let _ = app.update(Message::Matrix(MatrixMsg::Pick(PickMsg::Target(t))));
+            }
+            return true;
+        }
         "settings" => Message::Toggle(Popup::Settings),
         "projects" => Message::Toggle(Popup::Projects),
         "add" => Message::Toggle(Popup::Add),
@@ -953,6 +970,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             rewind::made_up_history(app);
             return true;
         }
+        // So, with two mixdowns on it: one there, one whose file is gone (see `made_up_mixdowns`).
+        "mixdowns" => return rewind::made_up_mixdowns(app),
         "add-roll" => Message::AddRollTrack,
         // A piano roll instrument with a few notes, a chord chosen (V), its override section
         // open: its chord role, and where its notes sound drawn faintly beside them.
@@ -2218,6 +2237,7 @@ impl Tangents {
             self.status = Some(("a frame could not be drawn (a graphics error, written to the log)".into(), Instant::now()));
         }
         self.chords_tick();
+        self.drive_tick();
         self.sections_tick();
         self.devices_tick();
         self.extract_tick();
