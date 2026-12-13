@@ -1,11 +1,13 @@
 #!/bin/sh
 # Packs the release build as tangents.app (macOS), with its icon and its own microphone
 # permission. Run after `cargo build --release -p tangents`. The app goes to target/release/.
+# TANGENTS_BIN names another binary to pack (a universal one, say) and TANGENTS_APP where the
+# app goes; TANGENTS_SIGN=skip leaves it unsigned for a later signing step.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-bin="$root/target/release/tangents"
-app="$root/target/release/tangents.app"
+bin="${TANGENTS_BIN:-$root/target/release/tangents}"
+app="${TANGENTS_APP:-$root/target/release/tangents.app}"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 [ -x "$bin" ] || { echo "no release build at $bin" >&2; exit 1; }
 
@@ -45,7 +47,9 @@ PLIST
 # (microphone, folders) from one build to the next; an ad-hoc signature is a new app each time.
 # TANGENTS_SIGN_ID names the identity; the default is the keychain's "Apple Development" one.
 id="${TANGENTS_SIGN_ID:-Apple Development}"
-if security find-identity -v -p codesigning 2>/dev/null | grep -q "$id"; then
+if [ "${TANGENTS_SIGN:-}" = skip ]; then
+  :
+elif security find-identity -v -p codesigning 2>/dev/null | grep -q "$id"; then
   codesign --force -s "$id" "$app" >/dev/null 2>&1 || codesign --force -s - "$app" >/dev/null 2>&1
 else
   codesign --force -s - "$app" >/dev/null 2>&1
