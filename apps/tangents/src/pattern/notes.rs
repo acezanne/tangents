@@ -174,6 +174,7 @@ mod tests {
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
         Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

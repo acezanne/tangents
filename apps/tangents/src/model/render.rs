@@ -248,6 +248,7 @@ mod tests {
     fn poly(pts: &[(f64, f64)]) -> Shape {
         Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,
@@ -336,6 +337,7 @@ mod tests {
         // A smooth loop too.
         let lp = Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

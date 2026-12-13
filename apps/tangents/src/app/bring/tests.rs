@@ -47,6 +47,7 @@ fn pick(a: &mut App, names: &[(&str, bool)]) {
 fn shape(inst: usize, t0: f64, t1: f64, d: f64) -> Shape {
     Shape {
         nudge_ms: None,
+        tangents: Vec::new(),
         inst,
         wave: None,
         env: None,
@@ -300,6 +301,7 @@ fn a_curve_fills_by_beats() {
     // Two bars there, four here: the stroke over the first half of theirs, twice.
     let s = Shape {
         nudge_ms: None,
+        tangents: Vec::new(),
         inst: 0,
         wave: None,
         env: None,

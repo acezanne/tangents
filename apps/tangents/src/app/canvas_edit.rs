@@ -118,7 +118,7 @@ impl Tangents {
                 self.begin_edit(Grip::Handle { anchor, side }, &[shape], at, "bend");
             }
             Pick::Freq(i) | Pick::Width(i) => {
-                let Some(orig) = self.canvas.shapes.get(i).cloned() else { return };
+                let Some(orig) = self.canvas.shapes.get(i).cloned().map(Box::new) else { return };
                 let width = matches!(pick(v, &self.canvas.shapes, &sel, self.view.anchor_sel, p), Pick::Width(_));
                 self.canvas.drag = Some(CanvasDrag::WaveGrip { i, width, orig, from: at, at, gesture: None });
             }
@@ -525,6 +525,7 @@ mod tests {
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
         Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,
@@ -621,6 +622,7 @@ mod tests {
     fn anchors_move_bend_split_toggle_and_go() {
         let curve = Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

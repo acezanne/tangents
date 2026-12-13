@@ -349,6 +349,8 @@ pub struct RowView {
     pub read: f32,
     pub out: Option<f32>,
     pub targets: Vec<LinkView>,
+    /// Its physics transformer's settings, if it has one (see `physics`).
+    pub physics: Option<crate::model::physics::Settings>,
 }
 
 /// A row's target as the window shows it.
@@ -623,6 +625,7 @@ impl Tangents {
                     read: read.rem_euclid(1.0) as f32,
                     out,
                     targets,
+                    physics: r.physics(),
                 }
             })
             .collect()
@@ -972,7 +975,7 @@ impl Tangents {
             Some(CurveDrag::Wave(a, b, period, _)) => return Some(Shape::of_wave(0, self.curve_wave(*a, *b, *period))),
             _ => e.placing.clone()?,
         };
-        Some(Shape { nudge_ms: None, wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors })
+        Some(Shape { nudge_ms: None, tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors })
     }
 
     pub(super) fn curve_input(&mut self, cid: u64, input: CurveInput) {

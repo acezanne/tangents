@@ -161,6 +161,8 @@ impl Standard {
 }
 
 /// A transformer in a row's chain. Stage one has the standard one only; the list leaves room.
+/// (A row's physics, see `Row::physics`, is a field of its own, so files stay readable by
+/// versions without it.)
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Transformer {
@@ -187,6 +189,8 @@ pub enum Source {
     Shape { index: usize },
     /// A controller, live (see `controls`).
     Control { control: crate::controls::Control },
+    /// A physics tangent of a canvas shape, by its id (see `model::physics`): the ball.
+    Tangent { id: u64 },
 }
 
 impl Source {
@@ -255,6 +259,10 @@ pub enum What {
     /// Main's aux solo (on its track): the aux returns alone, on from a half (see
     /// `app::aux_solo`).
     AuxSolo,
+    /// A physics setting (`soundcraft_mix::physics::Param` index) of a shape's tangent or of a
+    /// row's physics transformer, by the tangent's or the row's id (they share the matrix's
+    /// ids): the app bakes it into that ball's path (its target's track is 0).
+    Physics { owner: u64, param: u8 },
 }
 
 /// How rows on one parameter combine, as the owner reads it.
@@ -327,6 +335,9 @@ pub struct Row {
     /// A loop of a few beats instead of the arrangement (auto-automate's, see [`Cycle`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle: Option<Cycle>,
+    /// A physics transformer (a ball following the source, see `model::physics`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics: Option<crate::model::physics::Settings>,
 }
 
 /// A row whose curve spans a loop of `beats` instead of a pass of the arrangement (made by
@@ -365,7 +376,7 @@ fn yes() -> bool {
 impl Row {
     pub fn new(id: u64, source: Source, targets: Vec<Target>) -> Row {
         let targets = targets.into_iter().take(MAX_TARGETS).map(Link::full).collect();
-        Row { id, source, chain: vec![Transformer::Standard(Standard::default())], targets, enabled: true, cycle: None }
+        Row { id, source, chain: vec![Transformer::Standard(Standard::default())], targets, enabled: true, cycle: None, physics: None }
     }
 
     /// The standard transformer (every row has one; a default if a file lost it).
@@ -380,6 +391,17 @@ impl Row {
         match &mut self.chain[0] {
             Transformer::Standard(s) => s,
         }
+    }
+
+    /// Its physics transformer's settings, if it has one (applied to the source before the
+    /// standard transformer's tangent, speed, depth and gain; see `model::physics`).
+    pub fn physics(&self) -> Option<crate::model::physics::Settings> {
+        self.physics
+    }
+
+    /// Gives it a physics transformer with `p`, or takes it away (None).
+    pub fn set_physics(&mut self, p: Option<crate::model::physics::Settings>) {
+        self.physics = p;
     }
 }
 
@@ -465,6 +487,12 @@ impl Matrix {
     /// with none.
     pub fn drop_insert(&mut self, track: u64, slot: u8) {
         self.drop_targets(|t| t.track == track && matches!(&t.what, What::Param { slot: Slot::Insert { slot: s, .. }, .. } if *s == slot));
+    }
+
+    /// Takes away the targets on the physics settings of `owner` (a tangent or a row gone), and
+    /// rows left with none.
+    pub fn drop_physics(&mut self, owner: u64) {
+        self.drop_targets(|t| matches!(t.what, What::Physics { owner: o, .. } if o == owner));
     }
 
     /// Takes away the targets `gone` says, and the rows that loses their last (a row emptied by
@@ -682,6 +710,7 @@ mod tests {
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
         Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

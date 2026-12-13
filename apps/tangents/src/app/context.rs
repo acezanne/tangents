@@ -114,6 +114,7 @@ impl Tangents {
             }
             CtxMsg::AddTarget(i) => {
                 self.ctx.menu = None;
+                self.phys.picking = None;
                 if i < self.canvas.shapes.len() {
                     self.ctx.picking = Some(i);
                     self.view.popup = None;
@@ -153,6 +154,7 @@ impl Tangents {
         if self.ctx.picking.take().is_some() {
             self.ctx.menu = None;
             self.ctx.axes.clear();
+            self.phys.picking = None;
             return;
         }
         self.view.popup = None;
@@ -178,6 +180,7 @@ impl Tangents {
     /// Escape: closes the menu or ends pick mode. False if neither was open.
     pub(super) fn ctx_escape(&mut self) -> bool {
         self.ctx.axes.clear();
+        self.phys.picking = None;
         self.ctx.menu.take().is_some() | self.ctx.picking.take().is_some()
     }
 
@@ -193,6 +196,11 @@ impl Tangents {
         self.ctx.picking = None;
         self.ctx.axes.clear();
         if i >= self.canvas.shapes.len() || targets.is_empty() {
+            self.phys.picking = None;
+            return Task::none();
+        }
+        // Picking for a physics tangent: its row (see `physics`); the popup stays.
+        if self.connect_tangent(targets.clone()) {
             return Task::none();
         }
         let mut id = None;
@@ -289,6 +297,8 @@ impl Tangents {
                 let [x, y] = w.ids();
                 vec![param(synth.0, Slot::Instrument, x), param(synth.0, Slot::Instrument, y)]
             }
+            // A physics slider (a tangent's or a row's, see `physics`): its first move.
+            Message::Phys(super::physics::PhysMsg::Set(owner, p, _)) => vec![Target { track: 0, what: What::Physics { owner: *owner, param: p.index() } }],
             _ => return None,
         };
         Some(targets)
@@ -314,6 +324,8 @@ impl Tangents {
             ) => xy(i),
             Message::Mix(MixMsg::PanSet(..) | MixMsg::PanRelease) => Some(matches!(m, Message::Mix(MixMsg::PanRelease))),
             Message::Variance(VarianceMsg::Pad(_, i)) => xy(i),
+            Message::Phys(super::physics::PhysMsg::Set(..)) => Some(false),
+            Message::Phys(super::physics::PhysMsg::Done) => Some(true),
             Message::SynthPad(_, i) => xy(i),
             Message::Mix(MixMsg::AuxSolo(i)) => match i {
                 crate::ui::switch::SwitchInput::Press | crate::ui::switch::SwitchInput::Hold(true) => Some(false),
@@ -385,7 +397,10 @@ impl Tangents {
     pub(super) fn pick_hint(&self) -> Option<Element<'_, Message>> {
         let shape = self.ctx.picking?;
         let body: Element<'_, Message> = if self.ctx.axes.is_empty() {
-            let mut words = String::from("click a fader or pad to connect · esc cancels");
+            let mut words = match self.phys.picking.and_then(|id| self.tangent_label(id)) {
+                Some(t) => format!("click a fader or pad to target with {} · esc cancels", t.rsplit(" · ").next().unwrap_or("the tangent")),
+                None => String::from("click a fader or pad to connect · esc cancels"),
+            };
             if self.player.any_editor_open() {
                 words.push_str(" · plugin windows cannot be picked");
             }

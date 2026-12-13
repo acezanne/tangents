@@ -468,6 +468,7 @@ pub(super) mod tests {
         // A held line on degree 2 over the first bar.
         let line = Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

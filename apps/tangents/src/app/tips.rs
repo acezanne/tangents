@@ -39,12 +39,12 @@ const PANEL_W: f32 = 228.0;
 /// same, sliders and pickers alike) and the space between rows.
 const PANEL_PAD: f32 = 10.0;
 const TITLE_H: f32 = 16.0;
-const ROW_H: f32 = 24.0;
+pub(super) const ROW_H: f32 = 24.0;
 const ROW_GAP: f32 = 4.0;
 /// The panel's columns: labels, then the slider (the rest), then the value, right-aligned.
 const LABEL_W: f32 = 62.0;
-const VALUE_W: f32 = 34.0;
-const COL_GAP: f32 = 8.0;
+pub(super) const VALUE_W: f32 = 34.0;
+pub(super) const COL_GAP: f32 = 8.0;
 /// The most characters of the panel's title (a caption's are about 4 to 5 px wide).
 const TITLE_CHARS: usize = 44;
 
@@ -290,11 +290,11 @@ impl Tangents {
         let layer = iced::widget::responsive(move |size| {
             let none = || Element::from(iced::widget::Space::new());
             if panel {
-                let Some((at, h, p)) = self.tip_panel(owner) else { return none() };
+                let Some((at, (w, h), p)) = self.tip_panel(owner, size.height) else { return none() };
                 if owner != Owner::Canvas {
-                    return placed(p, spot(at, size, PANEL_W, h));
+                    return placed(p, spot(at, size, w, h));
                 }
-                return placed(p, self.shape_panel_spot(at, size, h));
+                return placed(p, self.shape_panel_spot(at, size, w, h));
             }
             let Some((_, item, _)) = self.tips.hover else { return none() };
             let (Some(at), Some(words)) = (self.rect_of(owner, item), self.tip_words(owner, item)) else { return none() };
@@ -341,7 +341,10 @@ impl Tangents {
     }
 
     /// The panel for editor `owner`'s selection, and where it goes (the selection's box).
-    fn tip_panel(&self, owner: Owner) -> Option<(Rectangle, f32, Element<'_, Message>)> {
+    /// The panel for `owner`'s selection: where the selection is, the panel's size, the panel.
+    /// A lone shape's open physics tangent goes in a second column when one would be taller
+    /// than `room` (the editor's height).
+    fn tip_panel(&self, owner: Owner, room: f32) -> Option<(Rectangle, (f32, f32), Element<'_, Message>)> {
         let items: Vec<Item> = match owner {
             Owner::Canvas => self.view.shape_sel.iter().map(|i| Item::Shape(*i)).collect(),
             Owner::Drums(_) => self.view.drum_sel.iter().map(|h| Item::Hit(h.0, h.1)).collect(),
@@ -363,7 +366,16 @@ impl Tangents {
             .style(theme::thin_slider);
         let mut lines = 1usize;
         let title = text(panel_title(&title)).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
-        let title = container(title).height(TITLE_H).align_y(Alignment::Center).clip(true);
+        let title = container(title).width(Length::Fill).height(TITLE_H).align_y(Alignment::Center).clip(true);
+        // A lone shape with no physics tangents: their quiet "+" in the title line.
+        let plus = match (owner, self.view.shape_sel.as_slice()) {
+            (Owner::Canvas, [i]) => self.physics_title_plus(*i),
+            _ => None,
+        };
+        let title: Element<'_, Message> = match plus {
+            Some(p) => row![title, p].spacing(4).height(TITLE_H).align_y(Alignment::Center).into(),
+            None => title.into(),
+        };
         let mut body = column![title, panel_row("velocity", vel.into(), Some(velocity_words(&vels)))].spacing(ROW_GAP);
         match owner {
             Owner::Drums(t) => {
@@ -409,18 +421,35 @@ impl Tangents {
                     lines += 1;
                     body = body.push(r);
                 }
+                // A lone shape's physics tangents (see `physics`): below, or beside where the
+                // editor is too short for one column.
+                if let [i] = self.view.shape_sel.as_slice() {
+                    let rows = self.physics_rows(*i);
+                    if rows.len() > 1 && panel_height(lines + rows.len()) > room {
+                        let n = rows.len();
+                        let side = container(iced::widget::Column::with_children(rows).spacing(ROW_GAP)).padding(Padding { top: TITLE_H + ROW_GAP, ..Padding::ZERO }).width(PANEL_W - 2.0 * PANEL_PAD);
+                        let both = row![body.width(PANEL_W - 2.0 * PANEL_PAD), side].spacing(2.0 * PANEL_PAD);
+                        let w = 2.0 * PANEL_W;
+                        let el = container(both).padding(PANEL_PAD).width(w).style(theme::popover).into();
+                        return Some((at, (w, panel_height(lines.max(n))), el));
+                    }
+                    for r in rows {
+                        lines += 1;
+                        body = body.push(r);
+                    }
+                }
             }
             _ => {}
         }
-        Some((at, panel_height(lines), container(body).padding(PANEL_PAD).width(PANEL_W).style(theme::popover).into()))
+        Some((at, (PANEL_W, panel_height(lines)), container(body).padding(PANEL_PAD).width(PANEL_W).style(theme::popover).into()))
     }
 
     /// Where the canvas selection's panel goes (see [`shape_spot`]), `at` the selection, in a
     /// canvas `size` big: its side kept while a panel slider is dragged.
-    fn shape_panel_spot(&self, at: Rectangle, size: Size, h: f32) -> Point {
+    fn shape_panel_spot(&self, at: Rectangle, size: Size, w: f32, h: f32) -> Point {
         let held = if self.tips.drag.is_some() { self.tips.spot.get().map(|s| s.1) } else { None };
         let list = self.canvas_list_reach(size);
-        let (p, side) = shape_spot(at, size, PANEL_W, h, list, held);
+        let (p, side) = shape_spot(at, size, w, h, list, held);
         self.tips.spot.set(Some((p, side)));
         p
     }

@@ -95,6 +95,7 @@ mod space;
 mod spectrum;
 mod timing;
 mod tips;
+pub mod physics;
 mod tools;
 mod transpose;
 mod tune;
@@ -334,6 +335,8 @@ pub enum Message {
     MarginRelease,
     /// The hover tooltip's and selection panel's controls (see `tips`).
     Tip(tips::TipMsg),
+    /// Physics tangents and the matrix's physics transformer (see `physics`).
+    Phys(physics::PhysMsg),
     /// A track's MIDI out and own sound; the enabled output ports (see `midi`).
     Midi(midi::MidiMsg),
     /// A "midi out" track's device (see `device`).
@@ -447,6 +450,7 @@ pub struct Tangents {
     brick_lufs: bool,
     /// The arrangement's context menu and the modulation pick mode.
     ctx: context::CtxState,
+    phys: physics::PhysState,
     /// The meters in the mixer's faders.
     meters: mixer::Meters,
     lane_drag: Option<lane::LaneDrag>,
@@ -831,6 +835,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     }
     // The first canvas shape of a kind selected (its panel): `select-kind:<line|curve|wave|brush>`
     // (a wave drawn first where there is none); `select-all`: every shape.
+    // Physics tangents (see `physics::look_step`).
+    if physics::look_step(app, name) {
+        return true;
+    }
     if let Some(k) = name.strip_prefix("select-kind:") {
         return tips::look_select_kind(app, k);
     }
@@ -1487,6 +1495,7 @@ impl Tangents {
             pad_spring: None,
             brick_lufs,
             ctx: context::CtxState::default(),
+            phys: physics::PhysState::default(),
             meters: mixer::Meters::default(),
             lane_drag: None,
             lane_params: lane::LaneParams::Unavailable(String::new()),
@@ -1765,6 +1774,7 @@ impl Tangents {
             Message::MarginPress => return self.margin_press(),
             Message::MarginRelease => self.margin_release(),
             Message::Tip(m) => self.tip_msg(m),
+            Message::Phys(m) => self.physics_msg(m),
             Message::KeysRelease => {
                 self.release_computer_keys();
                 if let Some(m) = self.aux_hold_lost() {
@@ -2174,6 +2184,7 @@ impl Tangents {
         self.midi_tick();
         self.device_tick();
         self.rig_tick();
+        self.physics_tick();
         if crate::ui::gpu_guard::take_new() > 0 {
             self.status = Some(("a frame could not be drawn (a graphics error, written to the log)".into(), Instant::now()));
         }

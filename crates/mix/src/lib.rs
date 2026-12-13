@@ -87,6 +87,9 @@ mod grains;
 mod stretch;
 // tangents fork: the global modulation matrix.
 mod modulation;
+/// tangents fork: tangential physics, a ball that follows a curve (pure; shared by the host's
+/// shapes and matrix rows and the controls thread).
+pub mod physics;
 // tangents fork: tracks stopped, and started again on the bar.
 /// tangents fork: a MIDI device's parameters moved by the timeline, sent with the notes.
 pub mod device_out;

@@ -100,7 +100,7 @@ impl Tangents {
             self.source_box(r, color),
             wire(),
             self.transformer_box(r),
-            more_placeholder(),
+            self.physics_box(r),
             wire(),
             self.scope_box(r, color, passes),
             wire(),
@@ -124,6 +124,7 @@ impl Tangents {
     fn row_color(&self, s: &Source) -> Color {
         match s {
             Source::Shape { index } => self.canvas.shapes.get(*index).map_or(theme::accent(), |sh| crate::ui::theme::track_ink(self.inst_color(sh.inst))),
+            Source::Tangent { id } => self.tangent_color_of(*id).unwrap_or_else(theme::accent),
             Source::Curve { .. } | Source::Control { .. } => theme::accent(),
         }
     }
@@ -206,6 +207,43 @@ impl Tangents {
         );
         let side = column![small(format!("{}  ·  depth {:+.2}", r.speed, r.st.depth), theme::text()), tangent, gain].spacing(2);
         container(row![pad, side].spacing(8).align_y(Alignment::Center)).padding([2, 6]).style(theme::card).into()
+    }
+
+    /// A row's physics transformer (see `physics`): "+ physics" without one; with one its four
+    /// settings, each a slider, and × to take it away.
+    fn physics_box(&self, r: &RowView) -> Element<'_, Message> {
+        let id = r.id;
+        let Some(s) = r.physics else {
+            let b = button(container(icon(Icon::Physics, 14.0, theme::text_dim())).center(Length::Fill))
+                .width(24)
+                .height(24)
+                .padding(0)
+                .style(theme::icon_button(false))
+                .on_press(Message::Phys(super::physics::PhysMsg::Row(id, true)));
+            return tip(container(b).center_y(TRACE_H), "physics: a ball follows the source (inertia, friction, gravity, attraction)", Position::Bottom);
+        };
+        let mut col = column![].spacing(1).width(150);
+        for p in soundcraft_mix::physics::Param::ALL {
+            let (lo, hi) = p.range();
+            let v = s.get(p);
+            let sl = slider(lo..=hi, v, move |x| {
+                let x = if p == soundcraft_mix::physics::Param::Gravity { crate::model::physics::detented(x) } else { x };
+                Message::Phys(super::physics::PhysMsg::Set(id, p, x))
+            })
+            .step(0.01_f32)
+            .on_release(Message::Phys(super::physics::PhysMsg::Done))
+            .width(62)
+            .style(theme::thin_slider);
+            let faint = crate::model::physics::inert(&s, p).is_some();
+            let name = container(small(p.name().to_string(), if faint { theme::text_faint() } else { theme::text_dim() })).width(48);
+            let value = small(crate::model::physics::value_text(p, v), theme::text_dim());
+            col = col.push(row![name, self.pickable(sl.into()), value].spacing(4).align_y(Alignment::Center));
+        }
+        let off = button(icon(Icon::Reset, 10.0, theme::text_faint())).padding(2).style(theme::icon_button(false)).on_press(Message::Phys(super::physics::PhysMsg::Row(id, false)));
+        let head = row![icon(Icon::Physics, 12.0, theme::text_dim()), small("physics".to_string(), theme::text_dim()), space().width(Length::Fill), tip(off, "take the physics away", Position::Top)]
+            .spacing(4)
+            .align_y(Alignment::Center);
+        container(column![head, col].spacing(2)).padding([2, 6]).style(theme::card).into()
     }
 
     /// A controller row's transformer: the pad for the depth only (no speed), the rate in place
@@ -544,16 +582,6 @@ fn target_box<'a>(row_id: u64, i: usize, l: &LinkView, color: Color, dim: bool) 
 /// A box saying what is missing.
 fn missing_box<'a>(what: &str, w: f32, h: f32) -> Element<'a, Message> {
     container(small(what.to_string(), theme::error())).width(w).height(h).center(Length::Fixed(w)).style(theme::card).into()
-}
-
-/// The disabled "+" after the transformer: more transformers come later.
-fn more_placeholder<'a>() -> Element<'a, Message> {
-    let b = button(container(icon(Icon::Plus, 12.0, fade(theme::text_dim(), controls::DISABLED))).center(Length::Fill))
-        .width(22)
-        .height(22)
-        .padding(0)
-        .style(theme::icon_button(false));
-    tip(container(b).center_y(TRACE_H), "more transformers: later", Position::Bottom)
 }
 
 /// The empty window: one big "+".

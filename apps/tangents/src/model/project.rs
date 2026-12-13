@@ -1004,6 +1004,7 @@ mod tests {
         let mut a = ProjectFile::new("c3".into(), 100);
         a.shapes = vec![Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

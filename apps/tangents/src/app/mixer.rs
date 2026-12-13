@@ -1159,6 +1159,7 @@ mod tests {
         let pt = |t, d| crate::model::shapes::Anchor::corner(crate::model::shapes::Pt { t, d });
         let shape = |inst| crate::model::shapes::Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

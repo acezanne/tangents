@@ -94,11 +94,14 @@ impl Tangents {
             self.ctl.controls.hub.set(Control::Panel { id: c.id, axis: 1 }, v[1]);
         }
         let mut feeds = Vec::new();
+        // A row's physics runs in beats: the tempo now (see `soundcraft_mix::physics`).
+        let bps = (self.studio.bpm() / 60.0) as f32;
         for (id, control, enabled, st) in rows {
             let start = if st.tangent { 0.5 } else { self.ctl.controls.hub.latest(&control).unwrap_or_else(|| control.rest()) };
             let cell = Arc::clone(self.ctl.cells.entry(id).or_insert_with(|| soundcraft_mix::live_cell(start)));
             if enabled {
-                feeds.push(Feed { row: id, control, slew: st.slew, rate: st.tangent, cell, offset: 0.0, lift: None });
+                let physics = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).and_then(|r| r.physics()).map(|p| (p.physics(), bps));
+                feeds.push(Feed { row: id, control, slew: st.slew, rate: st.tangent, cell, offset: 0.0, lift: None, physics });
             }
         }
         // A device panel's gamepad layout (see `pad_map`).

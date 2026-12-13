@@ -111,6 +111,10 @@ pub enum Icon {
     EyeOff,
     /// Solo: headphones.
     Solo,
+    /// A target to pick (physics tangents): a ring with four ticks and a dot in it.
+    Target,
+    /// Tangential physics: an arc and a small ball leaving it along its tangent.
+    Physics,
 }
 
 #[derive(Clone, Copy)]
@@ -518,6 +522,21 @@ fn shape(icon: Icon) -> (Path, bool) {
             arc(b, (12.0, 13.0), 7.0, 180.0, 360.0);
             b.rounded_rectangle(p(4.0, 13.0), Size::new(3.0, 6.0), 1.0.into());
             b.rounded_rectangle(p(17.0, 13.0), Size::new(3.0, 6.0), 1.0.into());
+        }
+        Icon::Target => {
+            b.circle(p(12.0, 12.0), 6.0);
+            poly(b, &[(12.0, 3.0), (12.0, 7.5)]);
+            poly(b, &[(12.0, 16.5), (12.0, 21.0)]);
+            poly(b, &[(3.0, 12.0), (7.5, 12.0)]);
+            poly(b, &[(16.5, 12.0), (21.0, 12.0)]);
+            b.move_to(p(13.2, 12.0));
+            b.circle(p(12.0, 12.0), 1.2);
+        }
+        Icon::Physics => {
+            arc(b, (13.0, 19.0), 9.0, 180.0, 245.0);
+            poly(b, &[(11.0, 10.0), (16.0, 7.7)]);
+            b.move_to(p(20.6, 6.0));
+            b.circle(p(19.0, 6.0), 1.6);
         }
         Icon::Magnet => {
             poly(b, &[(6.0, 5.0), (6.0, 12.0)]);

@@ -387,7 +387,7 @@ impl Tangents {
                 let start = (self.ctl.controls.hub.latest(&control).unwrap_or_else(|| control.rest()) + offset).clamp(0.0, 1.0);
                 let cell = Arc::clone(self.ctl.cells.entry(id).or_insert_with(|| soundcraft_mix::live_cell(start)));
                 let lift = lift.clone().filter(|_| matches!(t.what, What::Send { .. }));
-                crate::controls::Feed { row: id, control, slew, rate: false, cell, offset, lift }
+                crate::controls::Feed { row: id, control, slew, rate: false, cell, offset, lift, physics: None }
             })
             .collect()
     }

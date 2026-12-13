@@ -1206,6 +1206,7 @@ fn smoke_matrix() -> Res<String> {
     let beats = s.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
     let rise = Shape {
         nudge_ms: None,
+        tangents: Vec::new(),
         wave: None,
         env: None,
         velocity: None,
@@ -1349,7 +1350,7 @@ fn smoke_controllers() -> Res<String> {
     let mut p = Processor::default();
     let pad = Control::Panel { id: 1, axis: 0 };
     let cell = live_cell(0.5);
-    let feed = |slew| [Feed { row: 1, control: pad.clone(), slew, rate: false, cell: std::sync::Arc::clone(&cell), offset: 0.0, lift: None }];
+    let feed = |slew| [Feed { row: 1, control: pad.clone(), slew, rate: false, cell: std::sync::Arc::clone(&cell), offset: 0.0, lift: None, physics: None }];
     let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
     let conn = ModConnection {
         signal: std::sync::Arc::from(Vec::new()),

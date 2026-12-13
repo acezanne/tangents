@@ -438,6 +438,9 @@ impl Tangents {
         if let What::Perf { id, axis } = t.what {
             return Some(self.projects.meta.perf.value(id)[usize::from(axis.min(1))]);
         }
+        if let What::Physics { owner, param } = t.what {
+            return self.physics_travel(owner, param);
+        }
         let range = self.resolve_target(t).ok()?.range;
         let track = TrackId(t.track);
         let ch = self.channel_of_track(track);
@@ -463,7 +466,7 @@ impl Tangents {
                 return Some(if *which == 0 { intensity } else { predict });
             }
             What::Velocity { .. } => return Some(1.0),
-            What::Perf { .. } => return None,
+            What::Perf { .. } | What::Physics { .. } => return None,
             What::AuxSolo => return Some(if self.aux_solo_rest() { 1.0 } else { 0.0 }),
         };
         Some(range.travel(v))

@@ -83,7 +83,7 @@ pub enum CanvasDrag {
     WaveGrip {
         i: usize,
         width: bool,
-        orig: Shape,
+        orig: Box<Shape>,
         from: Point,
         at: Point,
         gesture: Option<(String, u64)>,
@@ -180,7 +180,8 @@ pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tra
     let (bar, total) = (studio.ticks_per_bar(), studio.total_ticks());
     let mut out = Vec::new();
     for (i, inst) in studio.instruments().iter().enumerate() {
-        let mine: Vec<Shape> = shapes.iter().filter(|s| s.inst == i).cloned().collect();
+        // A shape with a notes tangent plays its ball (see `model::physics`).
+        let mine: Vec<Shape> = shapes.iter().filter(|s| s.inst == i).map(|s| crate::model::physics::played(s).into_owned()).collect();
         // Shapes a code pattern samples (`x`) are curves only: they render no notes themselves.
         if mine.is_empty() || super::pattern::follows_shapes(tracks, inst.track) {
             continue;
@@ -693,9 +694,12 @@ impl Tangents {
     /// Within gesture `key`: shows `shapes`, keeps them under `mark`, renders them into the
     /// engine and writes the mark (see the module notes).
     pub(super) fn commit(&mut self, key: &str, mark: u64, shapes: Vec<Shape>) -> Res<()> {
-        // The matrix's rows on canvas shapes follow them to their new places.
+        // The matrix's rows on canvas shapes follow them to their new places; the tangents'
+        // copies get ids and rows of their own, the gone take theirs (see `model::physics`).
         let mut matrix = self.projects.meta.matrix.clone();
+        let mut shapes = shapes;
         matrix.follow_shapes(&self.canvas.shapes, &shapes);
+        crate::model::physics::keep(&mut matrix, &self.canvas.shapes, &mut shapes);
         self.projects.set_matrix(matrix);
         self.canvas.history.insert(
             mark,
@@ -785,7 +789,7 @@ impl Tangents {
             (_, Some(c)) => c.clone(),
             _ => return None,
         };
-        Some(Shape { nudge_ms: None, wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors })
+        Some(Shape { nudge_ms: None, tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors })
     }
 
     /// Briefly plays the first note a shape renders to.

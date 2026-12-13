@@ -132,8 +132,21 @@ pub struct Caches {
     pub shapes: Layer,
 }
 
+/// A physics tangent's ball path (see `app::physics`): its shape, the path (beats, degrees),
+/// its colour, and whether its shape is the lone selected one (drawn brighter).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BallPath {
+    pub shape: usize,
+    pub pts: Vec<crate::model::shapes::Pt>,
+    pub color: Color,
+    pub selected: bool,
+}
+
 pub struct Canvas<'a> {
     pub shapes: &'a [Shape],
+    /// The physics tangents' ball paths to show (thin dashed glows; a ball on each under the
+    /// playhead while playing).
+    pub balls: Vec<BallPath>,
     /// The selected shapes, and the selected anchor of a lone selected shape.
     pub selected: &'a [usize],
     pub anchor: Option<usize>,
@@ -782,6 +795,7 @@ impl Canvas<'_> {
             {
                 self.stroke_shape(f, s, 1.4, self.alpha_of(s.inst), area);
             }
+            self.draw_balls(f);
             self.draw_draft(f, state, area);
         });
         if let Some((at, words)) = &self.label {
@@ -866,6 +880,39 @@ impl Canvas<'_> {
             let p = Point::new(x, self.view.y_of(d));
             for (r, al) in [(9.0, 0.08), (5.0, 0.22), (2.4, 0.95)] {
                 f.fill(&Path::circle(p, r), fade(if r < 3.0 { theme::glow_core(c) } else { c }, al * a));
+            }
+        }
+    }
+
+    /// The physics tangents' paths, dashed and thin, and while playing a ball on each under
+    /// the playhead.
+    fn draw_balls(&self, f: &mut Frame) {
+        let t = self.head.ticks as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+        let g = theme::glow();
+        for b in &self.balls {
+            let a = self.shapes.get(b.shape).map_or(1.0, |s| self.alpha_of(s.inst));
+            let pts: Vec<Point> = b.pts.iter().map(|p| self.at(*p)).collect();
+            let path = polyline(&pts);
+            let lit = if b.selected { 1.0 } else { 0.55 };
+            f.stroke(&path, Stroke { line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default().with_width(4.0).with_color(fade(b.color, 0.07 * g * lit * a)) });
+            let dash = canvas::LineDash { segments: &[5.0, 3.0], offset: 0 };
+            f.stroke(&path, Stroke { line_dash: dash, ..Stroke::default().with_width(1.1).with_color(fade(b.color, 0.8 * lit * a)) });
+            if !self.head.playing {
+                continue;
+            }
+            let (Some(first), Some(last)) = (b.pts.first(), b.pts.last()) else { continue };
+            if t < first.t || t > last.t {
+                continue;
+            }
+            let Some(d) = b.pts.windows(2).find(|w| w[0].t <= t && t <= w[1].t).map(|w| {
+                let dt = w[1].t - w[0].t;
+                if dt.abs() < 1e-12 { w[1].d } else { w[0].d + (w[1].d - w[0].d) * (t - w[0].t) / dt }
+            }) else {
+                continue;
+            };
+            let p = Point::new(self.view.x_of(t), self.view.y_of(d));
+            for (r, al) in [(8.0, 0.1), (4.5, 0.3), (2.2, 1.0)] {
+                f.fill(&Path::circle(p, r), fade(if r < 3.0 { theme::glow_core(b.color) } else { b.color }, al * a));
             }
         }
     }
@@ -1187,6 +1234,7 @@ mod tests {
     fn the_glow_sits_where_the_renderer_reads_the_path() {
         let s = Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

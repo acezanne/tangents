@@ -496,12 +496,16 @@ pub struct Feed {
     /// A cell (0 … 1, as bits) the value is lifted towards 1 by, `v + (1 − v) · lift`: tg-chop's
     /// sends crank on the gyro's sends (the app keeps it, see `app::chop`).
     pub lift: Option<Arc<AtomicU32>>,
+    /// A physics transformer on the row: its settings and the tempo (beats a second); the ball
+    /// follows the value (see `soundcraft_mix::physics`).
+    pub physics: Option<(soundcraft_mix::physics::Physics, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 struct RowState {
     value: Option<f32>,
     rate: f32,
+    ball: Option<soundcraft_mix::physics::Ball>,
 }
 
 /// The controls thread's work, kept apart from the thread so it can be stepped by hand: nudges,
@@ -544,6 +548,18 @@ impl Processor {
             let out = if f.rate { 0.5 + 0.5 * st.rate } else { now + f.offset }.clamp(0.0, 1.0);
             let lift = f.lift.as_ref().map_or(0.0, |l| f32::from_bits(l.load(Ordering::Relaxed)));
             let out = if lift.is_finite() && lift > 0.0 { out + (1.0 - out) * lift.min(1.0) } else { out };
+            // Physics: the ball follows the value (in beats at the row's tempo), else none.
+            let out = match f.physics.filter(|(p, _)| !p.is_default()) {
+                Some((p, bps)) => {
+                    use soundcraft_mix::physics::{Ball, MARGIN};
+                    let ball = st.ball.get_or_insert_with(|| Ball::riding(f64::from(out), 0.0));
+                    ball.advance(f64::from(out), f64::from(dt * bps.max(0.01)), &p, -MARGIN, 1.0 + MARGIN) as f32
+                }
+                None => {
+                    st.ball = None;
+                    out
+                }
+            };
             f.cell.store(out.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         }
         self.rows.retain(|r, _| feeds.iter().any(|f| f.row == *r));

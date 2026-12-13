@@ -324,6 +324,7 @@ mod tests {
         vec![
             Shape {
                 nudge_ms: None,
+                tangents: Vec::new(),
                 wave: None,
                 env: None,
                 velocity: None,
@@ -334,6 +335,7 @@ mod tests {
             },
             Shape {
                 nudge_ms: None,
+                tangents: Vec::new(),
                 wave: None,
                 env: None,
                 velocity: None,
@@ -388,6 +390,7 @@ mod tests {
         // 96 points, i.e. 96 / 14 degrees tall, whatever the units.
         let line = Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,
@@ -419,6 +422,7 @@ mod tests {
         let scale = ScaleMap::new(0, "major");
         let step = Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

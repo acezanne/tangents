@@ -66,6 +66,7 @@ fn alt_scroll_over_a_drum_hit_reaches_its_timing_and_a_plain_wheel_does_not() {
 fn line(inst: usize, a: (f64, f64), b: (f64, f64)) -> Shape {
     Shape {
         nudge_ms: None,
+        tangents: Vec::new(),
         wave: None,
         env: None,
         velocity: None,

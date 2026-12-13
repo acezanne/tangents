@@ -20,6 +20,7 @@ pub mod mix;
 pub mod movement;
 pub mod note_colour;
 pub mod notes;
+pub mod physics;
 pub mod part_view;
 pub mod playing;
 pub mod preview;

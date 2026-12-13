@@ -1,0 +1,633 @@
+//! Physics tangents in the app: the shape popup's physics section, picking a tangent's target,
+//! the matrix's physics transformer, the settings as matrix targets, and the canvas' ghost
+//! paths and balls (see `model::physics` for what a tangent is, `soundcraft_mix::physics` for
+//! the ball).
+//!
+//! **The popup.** A lone selected shape's panel ends with a physics section: one quiet line
+//! "physics +" without tangents; with some, a row of chips (a coloured dot, its number, its
+//! target in a word) and "+". A chip opens its tangent below it: gravity (centre detent: off),
+//! inertia, friction and attraction, each a slider with its value, and its target: "notes"
+//! (the shape's notes follow the ball; one tangent of a shape at most), the target icon (pick
+//! mode: the next control clicked becomes its target, through a matrix row whose source is the
+//! tangent; esc cancels) with the target's name, and × to remove it. A setting that does
+//! nothing as the others stand is drawn faint. Each slider drag is one undo step; adding,
+//! removing and retargeting are one each.
+//!
+//! **Rows.** A tangent's target is a matrix row (`Source::Tangent`): it shows in the matrix
+//! window and in the control's modulation list, and has its speed, depth, gain and range like
+//! any row; removing the row removes the tangent (and removing the tangent its rows). Any row
+//! can carry a physics transformer of its own (the matrix window's row: "physics"), applied to
+//! its source first.
+//!
+//! **The settings as targets.** Each setting of a tangent that is not on notes, and of a row's
+//! physics transformer, is a matrix target (`What::Physics`, offered under "physics"): rows on
+//! it are baked into the ball's path whenever the matrix is built (curves, shapes, takes and
+//! loops over time; a controller at its value now, the path solved again when it moves).
+//! A tangent's settings cannot be driven through its own ball.
+//!
+//! **The canvas.** The selected shape's tangents that change anything draw their ball's path
+//! as a thin dashed glow in the tangent's colour; while playing every shape's do (quieter),
+//! and a small glowing ball rides each path under the playhead.
+
+use super::{Message, Tangents};
+use crate::model::matrix::{self, Matrix, Row, Source, Target, What};
+use crate::model::physics::{self as phys, Settings, Tangent};
+use crate::model::shapes::Shape;
+use crate::ui::canvas::BallPath;
+use crate::ui::icons::{Icon, icon};
+use crate::ui::theme;
+use iced::widget::{button, container, row, slider, text};
+use iced::{Alignment, Color, Element, Length};
+use soundcraft_mix::physics::{Param, Physics};
+
+/// The panel's physics rows (see `tips`): their height, the label column's width and the gap.
+pub const LABEL_W: f32 = 62.0;
+
+#[derive(Default)]
+pub struct PhysState {
+    /// The tangent whose settings are open in the shape's popup.
+    pub open: Option<u64>,
+    /// A slider's drag on a tangent: its gesture and the canvas mark it commits under.
+    drag: Option<(String, u64)>,
+    /// Pick mode is picking a target for this tangent.
+    pub picking: Option<u64>,
+    /// The controllers' values the physics paths were last solved with (row, value).
+    pub baked: Vec<(u64, f32)>,
+}
+
+#[derive(Clone, Debug)]
+pub enum PhysMsg {
+    /// A new tangent on the lone selected shape.
+    Add,
+    /// A chip: its tangent's settings open (again: closed).
+    Open(u64),
+    /// A setting of a tangent or of a row's physics transformer (by id), and the drag's end.
+    Set(u64, Param, f32),
+    Done,
+    /// A tangent's notes target, on or off.
+    Notes(u64),
+    /// The target icon: pick mode for this tangent.
+    Pick(u64),
+    Remove(u64),
+    /// A row's physics transformer on or off.
+    Row(u64, bool),
+}
+
+/// Tangent `k`'s colour (its place on its shape).
+pub fn tangent_color(k: usize) -> Color {
+    const ORDER: [usize; 8] = [1, 2, 4, 3, 7, 11, 6, 14];
+    theme::track_ink(theme::INSTRUMENTS[ORDER[k % ORDER.len()]])
+}
+
+/// A driven setting's source while the matrix is built.
+struct Driver {
+    signal: Option<Vec<f32>>,
+    live: f32,
+    ratio: f64,
+    depth: f32,
+    gain: f32,
+    param: Param,
+    lo: f32,
+    hi: f32,
+}
+
+impl Tangents {
+    /// The settings of `owner` (a tangent or a row's physics transformer), as set.
+    pub fn physics_settings(&self, owner: u64) -> Option<Settings> {
+        phys::find(&self.canvas.shapes, owner)
+            .map(|(_, t)| t.settings)
+            .or_else(|| self.projects.meta.matrix.rows.iter().find(|r| r.id == owner).and_then(Row::physics))
+    }
+
+    /// Whether `owner`'s settings are a target there is (a tangent not on notes, or a row with
+    /// a physics transformer).
+    pub(super) fn physics_owner_is(&self, owner: u64) -> bool {
+        match phys::find(&self.canvas.shapes, owner) {
+            Some((_, t)) => !t.notes,
+            None => self.projects.meta.matrix.rows.iter().any(|r| r.id == owner && r.physics().is_some()),
+        }
+    }
+
+    /// `owner`'s settings at each of `n` points over `passes` arrangement passes from the
+    /// first, as the rows on them move them (see the module notes); None where no row does or
+    /// at `depth` 1 (a driver's own physics is not driven again).
+    pub(super) fn physics_drive(&self, owner: u64, base: Settings, passes: f64, n: usize, depth: u8) -> Option<Vec<Physics>> {
+        if depth > 0 {
+            return None;
+        }
+        let mut drivers = Vec::new();
+        for r in self.projects.meta.matrix.rows.iter().filter(|r| r.enabled && self.source_status(&r.source).is_none()) {
+            for l in &r.targets {
+                let What::Physics { owner: o, param } = l.target.what else { continue };
+                let Some(param) = Param::from_index(param).filter(|_| o == owner) else { continue };
+                // A tangent's own row cannot drive it (its ball would chase itself).
+                if r.source == (Source::Tangent { id: owner }) {
+                    continue;
+                }
+                let st = r.standard();
+                let (signal, live) = match &r.source {
+                    Source::Control { .. } => (None, self.live_value(r.id).unwrap_or(0.5)),
+                    _ => match self.row_signal_at(r, depth + 1) {
+                        Some(s) => (Some(s), 0.0),
+                        None => continue,
+                    },
+                };
+                drivers.push(Driver { signal, live, ratio: self.row_ratio(r), depth: st.depth, gain: st.gain, param, lo: l.min, hi: l.max });
+            }
+        }
+        if drivers.is_empty() {
+            return None;
+        }
+        let base = base.physics();
+        Some(
+            (0..n)
+                .map(|k| {
+                    let p = passes * k as f64 / n.max(1) as f64;
+                    let mut set = [f32::NAN; 4];
+                    for d in &drivers {
+                        let v = d.signal.as_ref().map_or(d.live, |s| soundcraft_mix::sample_signal(s, p * d.ratio));
+                        let x = d.lo + soundcraft_mix::mod_shape(v, d.depth, d.gain) * (d.hi - d.lo);
+                        let slot = &mut set[usize::from(d.param.index())];
+                        *slot = if slot.is_nan() { x } else { *slot + x - (d.lo + d.hi) / 2.0 };
+                    }
+                    Param::ALL.iter().fold(base, |s, &q| {
+                        let t = set[usize::from(q.index())];
+                        let (lo, hi) = q.range();
+                        if t.is_nan() { s } else { s.with(q, lo + t.clamp(0.0, 1.0) * (hi - lo)) }
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    /// Tangent `id`'s ball over one pass of the arrangement (`n` points), as its row reads it.
+    pub(super) fn tangent_source(&self, id: u64, n: usize, depth: u8) -> Option<Vec<f32>> {
+        let (i, t) = phys::find(&self.canvas.shapes, id)?;
+        let beats = self.arrangement_beats();
+        let drive = self.physics_drive(id, t.settings, 1.0, n, depth);
+        let base = t.settings.physics();
+        Some(phys::tangent_signal(&self.canvas.shapes[i], beats, n, |k| drive.as_ref().map_or(base, |d| d[k])))
+    }
+
+    /// `signal` (one cycle of row `row`, `beats` long as drawn) through the row's physics
+    /// transformer, if it has one.
+    pub(super) fn row_physics(&self, row: &Row, signal: Vec<f32>, beats: f64, depth: u8) -> Vec<f32> {
+        let Some(p) = row.physics() else { return signal };
+        // The ball runs in the beats the cycle plays over (the speed squeezes or stretches it).
+        let speed = matrix::speed_ratio(row.standard().speed);
+        let ratio = self.row_ratio(row);
+        let drive = self.physics_drive(row.id, p, 1.0 / ratio.max(1e-9), signal.len(), depth);
+        let base = p.physics();
+        phys::transform(&signal, beats / speed.max(1e-9), |k| drive.as_ref().map_or(base, |d| d[k]))
+    }
+
+    /// Controllers on physics settings: their values now (to solve the paths again when they
+    /// move).
+    fn physics_live(&self) -> Vec<(u64, f32)> {
+        self.projects
+            .meta
+            .matrix
+            .rows
+            .iter()
+            .filter(|r| r.enabled && r.source.control().is_some() && r.targets.iter().any(|l| matches!(l.target.what, What::Physics { .. })))
+            .map(|r| (r.id, self.live_value(r.id).unwrap_or(0.5)))
+            .collect()
+    }
+
+    /// Each tick: a controller on a physics setting that moved (by more than a 128th) has the
+    /// paths solved again.
+    pub(super) fn physics_tick(&mut self) {
+        let now = self.physics_live();
+        if now.is_empty() && self.phys.baked.is_empty() {
+            return;
+        }
+        let moved =
+            now.len() != self.phys.baked.len() || now.iter().zip(&self.phys.baked).any(|(a, b)| a.0 != b.0 || (a.1 - b.1).abs() > 1.0 / 128.0);
+        if moved {
+            self.phys.baked = now;
+            self.apply_matrix();
+        }
+    }
+
+    /// The physics targets the matrix offers: each setting of every tangent not on notes and of
+    /// every row's physics transformer.
+    pub(super) fn physics_offers(&self) -> Vec<super::matrix::Offer> {
+        let mut out = Vec::new();
+        let mut push = |thing: String, owner: u64| {
+            for p in Param::ALL {
+                out.push(super::matrix::Offer {
+                    track: "physics".into(),
+                    thing: thing.clone(),
+                    param: p.name().into(),
+                    kind: super::matrix::Kind::Physics,
+                    target: Target { track: 0, what: What::Physics { owner, param: p.index() } },
+                });
+            }
+        };
+        for (i, s) in self.canvas.shapes.iter().enumerate() {
+            for (k, t) in s.tangents.iter().enumerate().filter(|(_, t)| !t.notes) {
+                push(format!("{} · tangent {}", self.source_label(&Source::Shape { index: i }), k + 1), t.id);
+            }
+        }
+        for r in self.projects.meta.matrix.rows.iter().filter(|r| r.physics().is_some()) {
+            push(format!("row · {}", self.source_label(&r.source)), r.id);
+        }
+        out
+    }
+
+    /// A tangent's label as a matrix source: "piano · shape 2 · tangent 1".
+    pub(super) fn tangent_label(&self, id: u64) -> Option<String> {
+        let (i, _) = phys::find(&self.canvas.shapes, id)?;
+        let k = self.canvas.shapes[i].tangents.iter().position(|t| t.id == id)?;
+        Some(format!("{} · tangent {}", self.source_label(&Source::Shape { index: i }), k + 1))
+    }
+
+    /// A tangent's colour (its place on its shape).
+    pub(super) fn tangent_color_of(&self, id: u64) -> Option<Color> {
+        let (i, _) = phys::find(&self.canvas.shapes, id)?;
+        self.canvas.shapes[i].tangents.iter().position(|t| t.id == id).map(tangent_color)
+    }
+
+    /// Where a physics setting is in its travel (0…1).
+    pub(super) fn physics_travel(&self, owner: u64, param: u8) -> Option<f32> {
+        let p = Param::from_index(param)?;
+        let (lo, hi) = p.range();
+        Some((self.physics_settings(owner)?.get(p) - lo) / (hi - lo))
+    }
+
+    /// The ball paths the canvas draws (see the module notes).
+    pub(super) fn ball_paths(&self) -> Vec<BallPath> {
+        let playing = self.playing();
+        let mut out = Vec::new();
+        for (i, s) in self.canvas.shapes.iter().enumerate() {
+            let selected = self.view.shape_sel.len() == 1 && self.view.shape_sel[0] == i;
+            if !selected && !playing {
+                continue;
+            }
+            for (k, t) in s.tangents.iter().enumerate().filter(|(_, t)| !t.settings.is_default()) {
+                if let Some(pts) = phys::ball_points(s, &t.settings) {
+                    out.push(BallPath { shape: i, pts, color: tangent_color(k), selected });
+                }
+            }
+        }
+        out
+    }
+
+    /// The physics row of the lone selected shape's panel, and the open tangent's rows (each a
+    /// panel row's height; see `tips`).
+    pub(super) fn physics_rows(&self, shape: usize) -> Vec<Element<'_, Message>> {
+        let Some(s) = self.canvas.shapes.get(shape).filter(|s| !s.tangents.is_empty()) else { return Vec::new() };
+        let msg = |m: PhysMsg| Message::Phys(m);
+        let label = |w: &str, faint: bool| -> Element<'_, Message> {
+            let c = if faint { theme::text_faint() } else { theme::text_dim() };
+            container(text(w.to_string()).size(theme::CAPTION).color(c).wrapping(text::Wrapping::None)).width(LABEL_W).into()
+        };
+        let mut chips = row![label("physics", s.tangents.is_empty())].spacing(4).align_y(Alignment::Center);
+        let many = s.tangents.len() > 2;
+        for (k, t) in s.tangents.iter().enumerate() {
+            let open = self.phys.open == Some(t.id);
+            let mut body = row![dot(tangent_color(k), 6.0), text(format!("{}", k + 1)).size(theme::CAPTION).color(theme::text())]
+                .spacing(3)
+                .align_y(Alignment::Center);
+            if !many {
+                body = body.push(text(short(&self.tangent_target_word(t), 7)).size(theme::CAPTION).color(theme::text_dim()));
+            }
+            chips = chips.push(button(body).padding([1, 5]).style(crate::ui::controls::option_style(open)).on_press(msg(PhysMsg::Open(t.id))));
+        }
+        if s.tangents.len() < phys::MAX_TANGENTS {
+            let plus = button(icon(Icon::Plus, 12.0, theme::text_dim())).padding([2, 4]).style(theme::icon_button(false)).on_press(msg(PhysMsg::Add));
+            chips = chips.push(crate::ui::audio_header::tip(plus.into(), "a new physics tangent: a ball following this shape"));
+        }
+        let mut out: Vec<Element<'_, Message>> = vec![container(chips).height(super::tips::ROW_H).align_y(Alignment::Center).into()];
+        let Some((k, t)) = s.tangents.iter().enumerate().find(|(_, t)| self.phys.open == Some(t.id)) else { return out };
+        for p in Param::ALL {
+            out.push(self.physics_slider(t.id, &t.settings, p));
+        }
+        out.push(self.tangent_target_row(k, t));
+        out
+    }
+
+    /// With no tangents yet, the quiet way to add one, in the panel's title line (so the panel
+    /// is no taller): "physics +", faint.
+    pub(super) fn physics_title_plus(&self, shape: usize) -> Option<Element<'_, Message>> {
+        self.canvas.shapes.get(shape).filter(|s| s.tangents.is_empty())?;
+        let body = row![text("physics").size(theme::CAPTION).color(theme::text_faint()), icon(Icon::Plus, 10.0, theme::text_faint())]
+            .spacing(3)
+            .align_y(Alignment::Center);
+        let b = button(body).padding([0, 2]).style(theme::icon_button(false)).on_press(Message::Phys(PhysMsg::Add));
+        Some(crate::ui::audio_header::tip(b.into(), "a physics tangent: a ball following this shape"))
+    }
+
+    /// One setting's slider row (for a tangent or a row: `owner`).
+    pub(super) fn physics_slider(&self, owner: u64, s: &Settings, p: Param) -> Element<'_, Message> {
+        let (lo, hi) = p.range();
+        let v = s.get(p);
+        let sl = slider(lo..=hi, v, move |x| Message::Phys(PhysMsg::Set(owner, p, if p == Param::Gravity { phys::detented(x) } else { x })))
+            .step(0.01_f32)
+            .on_release(Message::Phys(PhysMsg::Done))
+            .width(Length::Fill)
+            .style(theme::thin_slider);
+        let faint = phys::inert(s, p).is_some();
+        let c = if faint { theme::text_faint() } else { theme::text_dim() };
+        let name = container(text(p.name()).size(theme::CAPTION).color(c).wrapping(text::Wrapping::None)).width(LABEL_W);
+        let value = container(text(phys::value_text(p, v)).size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None))
+            .align_right(super::tips::VALUE_W);
+        let body = self.pickable(container(sl).width(Length::Fill).align_y(Alignment::Center).into());
+        row![name, body, value].spacing(super::tips::COL_GAP).align_y(Alignment::Center).height(super::tips::ROW_H).into()
+    }
+
+    /// A tangent's target: in a word ("notes", "cutoff", "—").
+    pub(super) fn tangent_target_word(&self, t: &Tangent) -> String {
+        if t.notes {
+            return "notes".into();
+        }
+        let link = self.projects.meta.matrix.rows.iter().find(|r| r.source == (Source::Tangent { id: t.id })).and_then(|r| r.targets.first());
+        link.map_or_else(|| "—".into(), |l| self.target_label(&l.target).rsplit(" · ").next().unwrap_or("").to_string())
+    }
+
+    fn tangent_target_row(&self, k: usize, t: &Tangent) -> Element<'_, Message> {
+        let id = t.id;
+        let picking = self.phys.picking == Some(id) && self.ctx.picking.is_some();
+        let notes = button(text("notes").size(theme::CAPTION).color(theme::text()))
+            .padding([1, 6])
+            .style(crate::ui::controls::option_style(t.notes))
+            .on_press(Message::Phys(PhysMsg::Notes(id)));
+        let aim = button(icon(Icon::Target, 14.0, if picking { theme::accent() } else { theme::text_dim() }))
+            .padding([1, 3])
+            .style(theme::icon_button(picking))
+            .on_press(Message::Phys(PhysMsg::Pick(id)));
+        let aim = crate::ui::audio_header::tip(aim.into(), "target: click this, then any control the matrix reaches");
+        let word = if t.notes { String::new() } else { self.tangent_target_word(t) };
+        let word = container(text(short(&word, 12)).size(theme::CAPTION).color(tangent_color(k)).wrapping(text::Wrapping::None)).width(Length::Fill);
+        let remove = button(icon(Icon::Reset, 12.0, theme::text_dim()))
+            .padding([2, 3])
+            .style(theme::icon_button(false))
+            .on_press(Message::Phys(PhysMsg::Remove(id)));
+        let name = container(text("target").size(theme::CAPTION).color(theme::text_dim())).width(LABEL_W);
+        row![name, notes, aim, word, remove].spacing(4).align_y(Alignment::Center).height(super::tips::ROW_H).into()
+    }
+
+    /// The shapes and the matrix changed together by `f` (tangent ids come from the matrix):
+    /// one undo step.
+    fn physics_edit(&mut self, what: &str, f: impl FnOnce(&mut Matrix, &mut Vec<Shape>)) {
+        let (mut m, mut shapes) = (self.projects.meta.matrix.clone(), self.canvas.shapes.clone());
+        f(&mut m, &mut shapes);
+        if m == self.projects.meta.matrix && shapes == self.canvas.shapes {
+            return;
+        }
+        let key = self.studio.gesture(what);
+        self.projects.set_matrix(m);
+        let mark = self.new_mark();
+        let r = self.commit(&key, mark, shapes);
+        self.studio.end_gesture();
+        self.report(r);
+        self.apply_matrix();
+    }
+
+    pub(super) fn physics_msg(&mut self, m: PhysMsg) {
+        match m {
+            PhysMsg::Add => {
+                let [i] = self.view.shape_sel.as_slice() else { return };
+                let i = *i;
+                let mut made = None;
+                self.physics_edit("physics-add", |m, shapes| {
+                    let Some(s) = shapes.get_mut(i).filter(|s| s.tangents.len() < phys::MAX_TANGENTS) else { return };
+                    let id = m.next_id();
+                    let notes = !s.tangents.iter().any(|t| t.notes);
+                    s.tangents.push(Tangent::new(id, notes));
+                    made = Some(id);
+                });
+                if made.is_some() {
+                    self.phys.open = made;
+                }
+            }
+            PhysMsg::Open(id) => self.phys.open = if self.phys.open == Some(id) { None } else { Some(id) },
+            PhysMsg::Set(owner, p, v) => self.physics_set(owner, p, v),
+            PhysMsg::Done => {
+                if self.phys.drag.take().is_some() {
+                    self.studio.end_gesture();
+                }
+                self.matrix_done();
+            }
+            PhysMsg::Notes(id) => self.physics_edit("physics-notes", |m, shapes| {
+                let Some((i, t)) = phys::find(shapes, id) else { return };
+                let on = !t.notes;
+                for x in &mut shapes[i].tangents {
+                    x.notes = if x.id == id { on } else { x.notes && !on };
+                }
+                // On notes: its rows (and the targets on its settings) go.
+                if on {
+                    m.rows.retain(|r| r.source != (Source::Tangent { id }));
+                    m.drop_physics(id);
+                }
+            }),
+            PhysMsg::Pick(id) => {
+                let Some((i, _)) = phys::find(&self.canvas.shapes, id) else { return };
+                if self.ctx.picking.is_some() && self.phys.picking == Some(id) {
+                    self.ctx.picking = None;
+                    self.phys.picking = None;
+                    return;
+                }
+                self.ctx.menu = None;
+                self.ctx.axes.clear();
+                self.ctx.picking = Some(i);
+                self.phys.picking = Some(id);
+                self.phys.open = Some(id);
+            }
+            PhysMsg::Remove(id) => {
+                self.physics_edit("physics-remove", |_, shapes| {
+                    for s in shapes.iter_mut() {
+                        s.tangents.retain(|t| t.id != id);
+                    }
+                });
+                if self.phys.open == Some(id) {
+                    self.phys.open = None;
+                }
+            }
+            PhysMsg::Row(id, on) => self.edit_matrix("matrix-physics", |m| {
+                if let Some(r) = m.row_mut(id) {
+                    r.set_physics(on.then(Settings::default));
+                }
+                if !on {
+                    m.drop_physics(id);
+                }
+            }),
+        }
+    }
+
+    /// A setting moved: a tangent's within one gesture until the release (its shape commits
+    /// under one mark), a row's as the matrix's live edit.
+    fn physics_set(&mut self, owner: u64, p: Param, v: f32) {
+        if let Some((i, t)) = phys::find(&self.canvas.shapes, owner) {
+            if t.settings.get(p) == v {
+                return;
+            }
+            if self.phys.drag.is_none() {
+                let key = self.studio.gesture("physics");
+                let mark = self.new_mark();
+                self.phys.drag = Some((key, mark));
+            }
+            let Some((key, mark)) = self.phys.drag.clone() else { return };
+            let mut shapes = self.canvas.shapes.clone();
+            if let Some(x) = shapes[i].tangents.iter_mut().find(|x| x.id == owner) {
+                x.settings = x.settings.with(p, v);
+            }
+            let r = self.commit(&key, mark, shapes);
+            self.report(r);
+            self.apply_matrix();
+            return;
+        }
+        self.matrix_live("matrix-physics", |m| {
+            if let Some(r) = m.row_mut(owner)
+                && let Some(s) = r.physics()
+            {
+                r.set_physics(Some(s.with(p, v)));
+            }
+        });
+    }
+
+    /// Pick mode for a tangent connects it: its row gets `targets` (made if it has none), it
+    /// leaves the notes. One undo step. False when no tangent was being picked for.
+    pub(super) fn connect_tangent(&mut self, targets: Vec<Target>) -> bool {
+        let Some(id) = self.phys.picking.take() else { return false };
+        // Its own settings cannot be its target.
+        let targets: Vec<Target> = targets.into_iter().filter(|t| !matches!(t.what, What::Physics { owner, .. } if owner == id)).collect();
+        if targets.is_empty() {
+            self.report(Err("a tangent cannot move its own settings".into()));
+            return true;
+        }
+        let mut full = false;
+        self.physics_edit("physics-target", |m, shapes| {
+            let Some((i, _)) = phys::find(shapes, id) else { return };
+            if let Some(x) = shapes[i].tangents.iter_mut().find(|x| x.id == id) {
+                x.notes = false;
+            }
+            match m.rows.iter_mut().find(|r| r.source == (Source::Tangent { id })) {
+                Some(r) => r.targets = targets.into_iter().take(matrix::MAX_TARGETS).map(matrix::Link::full).collect(),
+                None => full = m.add_row(Source::Tangent { id }, targets).is_none(),
+            }
+        });
+        if full {
+            self.report(Err(format!("{} matrix rows at most", matrix::MAX_ROWS)));
+        }
+        true
+    }
+}
+
+/// Look steps (see `look`): `physics-shape` (a zig-zag curve melody over two bars, in view,
+/// selected), `tangent:<target>:<gravity>,<inertia>,<friction>,<attraction>` (a tangent on the
+/// lone selected shape with those settings, targeted as a hand would: `notes`, `none`, or
+/// through pick mode `cutoff`, `volume`, `pan`, `aux-solo`), `physics-open:<n>` (its nth
+/// tangent's settings open in the popup, 0: none), `row-physics:<g>,<i>,<f>,<a>` (the first
+/// matrix row given a physics transformer). False when `name` is none of them.
+pub(super) fn look_step(app: &mut Tangents, name: &str) -> bool {
+    use crate::model::shapes::{Anchor, Pt};
+    let numbers = |s: &str| -> Option<Settings> {
+        let v: Vec<f32> = s.split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+        let [g, i, f, a] = v.as_slice() else { return None };
+        Some(Settings { gravity: *g, inertia: *i, friction: *f, attraction: *a })
+    };
+    if name == "physics-shape" {
+        let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
+        let (v, h) = (app.canvas_view(), app.view.roll_size.height);
+        let (lo, hi) = (v.to_pt(0.0, h * 0.7).d.round(), v.to_pt(0.0, h * 0.3).d.round());
+        // Two bars at least (one added to a one-bar arrangement), then over the arrangement (8
+        // beats of drawing squeezed into it if it is shorter).
+        if app.studio.total_ticks() < 2 * app.studio.ticks_per_bar() {
+            let _ = app.update(Message::Canvas(crate::ui::canvas::CanvasInput::Bars(crate::model::bars::BarStep::Add)));
+        }
+        // Over the arrangement (8 beats of drawing squeezed into it if it is shorter).
+        let beats = app.studio.total_ticks() as f64 / app.studio.ticks_per_beat().max(1) as f64;
+        let k = (beats / 8.0).min(1.0);
+        let pts = [(0.0, lo), (1.0, hi), (1.5, lo + (hi - lo) * 0.3), (2.5, hi - 1.0), (3.0, lo), (5.0, lo), (5.5, hi), (7.0, lo + (hi - lo) * 0.5)];
+        let anchors = pts.iter().map(|&(t, d)| Anchor::corner(Pt::new(t * k, d))).collect();
+        let mut shapes = app.canvas.shapes.clone();
+        shapes.push(Shape::new(app.studio.active, anchors));
+        app.edit_shapes("look", shapes);
+        app.view.shape_sel = vec![app.canvas.shapes.len() - 1];
+        return true;
+    }
+    if let Some(n) = name.strip_prefix("physics-open:") {
+        let Ok(n) = n.parse::<usize>() else { return false };
+        let [i] = app.view.shape_sel.as_slice() else { return false };
+        app.phys.open = n.checked_sub(1).and_then(|k| app.canvas.shapes.get(*i)?.tangents.get(k)).map(|t| t.id);
+        return true;
+    }
+    if let Some(rest) = name.strip_prefix("row-physics:") {
+        let Some(s) = numbers(rest) else { return false };
+        let Some(id) = app.projects.meta.matrix.rows.first().map(|r| r.id) else { return false };
+        app.physics_msg(PhysMsg::Row(id, true));
+        for p in Param::ALL {
+            app.physics_msg(PhysMsg::Set(id, p, s.get(p)));
+        }
+        app.physics_msg(PhysMsg::Done);
+        return true;
+    }
+    let Some((target, rest)) = name.strip_prefix("tangent:").and_then(|r| r.split_once(':')) else { return false };
+    let Some(s) = numbers(rest) else { return false };
+    let [shape] = app.view.shape_sel.as_slice() else { return false };
+    let shape = *shape;
+    let _ = app.update(Message::Phys(PhysMsg::Add));
+    let Some(t) = app.canvas.shapes.get(shape).and_then(|x| x.tangents.last()).copied() else { return false };
+    for p in Param::ALL {
+        let _ = app.update(Message::Phys(PhysMsg::Set(t.id, p, s.get(p))));
+    }
+    let _ = app.update(Message::Phys(PhysMsg::Done));
+    let press = |m: &str| -> Option<(Message, Message)> {
+        use crate::model::mix::Channel;
+        use crate::ui::knob::{KnobEvent, KnobInput};
+        let inst = Channel::Inst(app.studio.active);
+        Some(match m {
+            "cutoff" => {
+                (Message::Knob(KnobEvent { id: "cutoff", input: KnobInput::Begin }), Message::Knob(KnobEvent { id: "cutoff", input: KnobInput::End }))
+            }
+            "volume" => {
+                (Message::Mix(super::mixer::MixMsg::Volume(inst, KnobInput::Begin)), Message::Mix(super::mixer::MixMsg::Volume(inst, KnobInput::End)))
+            }
+            "pan" => (Message::Mix(super::mixer::MixMsg::Pan(inst, KnobInput::Begin)), Message::Mix(super::mixer::MixMsg::Pan(inst, KnobInput::End))),
+            "aux-solo" => {
+                use crate::ui::switch::SwitchInput;
+                (Message::Mix(super::mixer::MixMsg::AuxSolo(SwitchInput::Press)), Message::Mix(super::mixer::MixMsg::AuxSolo(SwitchInput::Release)))
+            }
+            _ => return None,
+        })
+    };
+    match target {
+        "notes" => {
+            if !app.canvas.shapes[shape].tangents.iter().any(|x| x.id == t.id && x.notes) {
+                let _ = app.update(Message::Phys(PhysMsg::Notes(t.id)));
+            }
+        }
+        "none" => {
+            if t.notes {
+                let _ = app.update(Message::Phys(PhysMsg::Notes(t.id)));
+            }
+        }
+        other => {
+            let Some((down, up)) = press(other) else { return false };
+            let _ = app.update(Message::Phys(PhysMsg::Pick(t.id)));
+            let _ = app.update(down);
+            let _ = app.update(up);
+        }
+    }
+    app.phys.open = Some(t.id);
+    true
+}
+
+/// A filled dot `d` across.
+fn dot<'a>(c: Color, d: f32) -> Element<'a, Message> {
+    container(iced::widget::Space::new().width(d).height(d))
+        .style(move |_| container::Style {
+            background: Some(c.into()),
+            border: iced::Border { radius: (d / 2.0).into(), ..Default::default() },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn short(s: &str, max: usize) -> String {
+    super::context::short(s, max)
+}
+
+#[cfg(test)]
+mod tests;

@@ -79,6 +79,8 @@ pub enum Kind {
     Variance,
     /// A performance control (its value: the rows it feeds follow).
     Perf,
+    /// A physics setting of a tangent or of a row's transformer (see `physics`).
+    Physics,
 }
 
 impl Kind {
@@ -91,6 +93,7 @@ impl Kind {
             Kind::Plugin => "plugin",
             Kind::Variance => "variance",
             Kind::Perf => "performance",
+            Kind::Physics => "physics",
         }
     }
 }
@@ -171,6 +174,8 @@ impl Tangents {
                 }
             }
         }
+        // The physics settings of tangents and rows (see `physics`).
+        out.extend(self.physics_offers());
         // The performance panel's controls, last.
         for c in &self.projects.meta.matrix.perf {
             let axes: &[(u8, &str)] = if c.kind == matrix::PerfKind::Pad { &[(0, "across"), (1, "up")] } else { &[(0, "value")] };
@@ -324,6 +329,9 @@ impl Tangents {
         if let What::Perf { .. } = target.what {
             return Err(PERF_TARGET);
         }
+        if let What::Physics { .. } = target.what {
+            return Err(PHYSICS_TARGET);
+        }
         let s = self.studio.engine.session();
         let t = s.track(TrackId(target.track)).ok_or("track gone")?;
         let (param, range) = match &target.what {
@@ -364,6 +372,7 @@ impl Tangents {
                 (ModParam::Variance((*which).min(1)), ModRange::Linear { min: 0.0, max: 1.0 })
             }
             What::Perf { .. } => return Err(PERF_TARGET),
+            What::Physics { .. } => return Err(PHYSICS_TARGET),
             What::AuxSolo if t.kind == TrackKind::Master => (ModParam::AuxSolo, ModRange::Steps { min: 0.0, max: 1.0 }),
             What::AuxSolo => return Err("not main"),
         };
@@ -375,6 +384,9 @@ impl Tangents {
     pub fn target_status(&self, target: &Target) -> Option<Missing> {
         if let What::Perf { id, .. } = target.what {
             return self.projects.meta.matrix.perf_control(id).is_none().then_some("control gone");
+        }
+        if let What::Physics { owner, .. } = target.what {
+            return (!self.physics_owner_is(owner)).then_some("physics gone");
         }
         self.resolve_target(target).err().filter(|e| *e != NO_SEND_YET)
     }
@@ -394,6 +406,10 @@ impl Tangents {
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.to_string(),
             What::AuxSolo => "aux solo".to_string(),
             What::Perf { axis, .. } => return format!("performance · gone · {}", if *axis == 0 { "across" } else { "up" }),
+            What::Physics { param, .. } => {
+                let p = soundcraft_mix::physics::Param::from_index(*param).map_or("setting", |p| p.name());
+                return format!("physics · gone · {p}");
+            }
         };
         format!("track {} · {what}", target.track)
     }
@@ -403,6 +419,7 @@ impl Tangents {
         match source {
             Source::Curve { id } => self.projects.meta.matrix.curve(*id).is_none().then_some("curve gone"),
             Source::Shape { index } => self.canvas.shapes.get(*index).is_none().then_some("source missing"),
+            Source::Tangent { id } => crate::model::physics::find(&self.canvas.shapes, *id).is_none().then_some("tangent gone"),
             Source::Control { control } => match control {
                 crate::controls::Control::Panel { id, .. } => self.projects.meta.matrix.perf_control(*id).is_none().then_some("control gone"),
                 crate::controls::Control::Motion { .. } => Some("not available on this computer"),
@@ -419,6 +436,7 @@ impl Tangents {
         match source {
             Source::Curve { id } => self.projects.meta.matrix.curve(*id).map_or_else(|| "curve gone".into(), |c| c.name.clone()),
             Source::Control { control } => self.control_label(control),
+            Source::Tangent { id } => self.tangent_label(*id).unwrap_or_else(|| "tangent gone".into()),
             Source::Shape { index } => match self.canvas.shapes.get(*index) {
                 Some(sh) => {
                     let s = self.studio.engine.session();
@@ -442,12 +460,20 @@ impl Tangents {
     }
 
     /// `source` over one pass of the arrangement, as drawn (no transformer), or None if gone.
+    #[cfg(test)]
     pub fn source_signal(&self, source: &Source) -> Option<Vec<f32>> {
+        self.source_signal_at(source, 0)
+    }
+
+    /// [`Self::source_signal`], `depth` rows deep in physics settings driven by rows (see
+    /// `physics`).
+    fn source_signal_at(&self, source: &Source, depth: u8) -> Option<Vec<f32>> {
         let beats = self.arrangement_beats();
         let n = matrix::points_for(beats);
         match source {
             Source::Curve { id } => self.projects.meta.matrix.curve(*id).map(|c| matrix::curve_signal(&c.strokes, n)),
             Source::Shape { index } => self.canvas.shapes.get(*index).map(|sh| matrix::shape_signal(sh, beats, n)),
+            Source::Tangent { id } => self.tangent_source(*id, n, depth),
             // Live: no signal over the arrangement.
             Source::Control { .. } => None,
         }
@@ -469,19 +495,30 @@ impl Tangents {
     /// Row `row`'s signal before the depth: the source, or its tangent. A row with a cycle (see
     /// `matrix::Cycle`): its curve over one cycle, turned to the song's phase.
     pub fn row_signal(&self, row: &Row) -> Option<Vec<f32>> {
-        let (sig, beats) = self.row_source(row)?;
+        self.row_signal_at(row, 0)
+    }
+
+    /// [`Self::row_signal`], `depth` rows deep (see `physics`): its source through its physics
+    /// transformer, if it has one, then the tangent.
+    pub(super) fn row_signal_at(&self, row: &Row, depth: u8) -> Option<Vec<f32>> {
+        let (sig, beats) = self.row_source_at(row, depth)?;
+        let sig = self.row_physics(row, sig, beats, depth);
         Some(if row.standard().tangent { matrix::tangent(&sig, beats) } else { sig })
     }
 
     /// Row `row`'s source over its cycle (the arrangement, or its own: see `matrix::Cycle`), and
     /// the cycle's length in beats.
     pub fn row_source(&self, row: &Row) -> Option<(Vec<f32>, f64)> {
+        self.row_source_at(row, 0)
+    }
+
+    fn row_source_at(&self, row: &Row, depth: u8) -> Option<(Vec<f32>, f64)> {
         match (row.cycle, &row.source) {
             (Some(c), Source::Curve { id }) => {
                 let curve = self.projects.meta.matrix.curve(*id)?;
                 Some((c.phased(&matrix::curve_signal(&curve.strokes, matrix::points_for(c.beats))), c.beats))
             }
-            _ => Some((self.source_signal(&row.source)?, self.arrangement_beats())),
+            _ => Some((self.source_signal_at(&row.source, depth)?, self.arrangement_beats())),
         }
     }
 
@@ -525,6 +562,7 @@ impl Tangents {
             What::Velocity { pitch } => format!("velocity {pitch}"),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.into(),
             What::AuxSolo => "aux solo".into(),
+            What::Physics { param, .. } => soundcraft_mix::physics::Param::from_index(*param).map_or("physics", |p| p.name()).into(),
             What::Perf { id, axis } => {
                 let c = self.projects.meta.matrix.perf_control(*id);
                 let name = c.map_or("control", |c| c.name.as_str());
@@ -677,8 +715,17 @@ impl Tangents {
         if m == self.projects.meta.matrix {
             return;
         }
+        // A tangent whose row went goes with it (see `physics`).
+        let shapes = crate::model::physics::orphans_removed(&self.projects.meta.matrix, &m, &self.canvas.shapes);
         let key = self.studio.gesture(what);
-        let r = self.make_sends(&key, &m).and_then(|()| self.put_matrix(&key, m));
+        let r = self.make_sends(&key, &m).and_then(|()| match shapes {
+            Some(shapes) => {
+                self.projects.set_matrix(m);
+                let mark = self.new_mark();
+                self.commit(&key, mark, shapes)
+            }
+            None => self.put_matrix(&key, m),
+        });
         self.studio.end_gesture();
         self.report(r);
         self.apply_matrix();
@@ -769,6 +816,9 @@ fn same_drivers(a: &[ModDriver], b: &[ModDriver]) -> bool {
 
 /// A performance control as a target: not one the engine sets (it drives the control's slot).
 const PERF_TARGET: Missing = "a performance control";
+
+/// A physics setting as a target: not one the engine sets (the app bakes it into its ball).
+const PHYSICS_TARGET: Missing = "a physics setting";
 
 /// A send a track has not made yet (connecting makes it; not a missing target).
 const NO_SEND_YET: Missing = "send not made yet";

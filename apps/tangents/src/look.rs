@@ -72,6 +72,12 @@
 //!   none, one undo step), `msg=timing-marks:<all|manual|off>` (which marks show),
 //!   `msg=timing-demo` (off-beat snare ghosts the shuffle moves, chords around a3 for
 //!   tg-piano's autotouch: `msg=piano` first);
+//! - physics tangents (see `app::physics`): `msg=physics-shape` (a zig-zag curve melody over two
+//!   bars, selected), `msg=tangent:<target>:<gravity>,<inertia>,<friction>,<attraction>` (a
+//!   tangent on the lone selected shape with those settings; target `notes`, `none`, or picked
+//!   through pick mode: `cutoff`, `volume`, `pan`, `aux-solo`), `msg=physics-open:<n>` (the
+//!   selected shape's nth tangent open in its popup; 0: none), `msg=row-physics:<g>,<i>,<f>,<a>`
+//!   (the first matrix row given a physics transformer);
 //! - `wait=<ms>`: time passing (a tooltip's delay), then frames;
 //! - `shot=<file.png>`: a picture now (the last one is `<out.png>`).
 //!

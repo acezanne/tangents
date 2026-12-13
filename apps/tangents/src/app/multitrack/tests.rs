@@ -270,6 +270,7 @@ fn the_folders_strip_works_on_the_sum_and_a_channels_level_is_automatable() {
         let pt = crate::model::shapes::Pt::new;
         m.curve_mut(id).unwrap().strokes = vec![crate::model::shapes::Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

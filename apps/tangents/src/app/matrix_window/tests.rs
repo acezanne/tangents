@@ -39,6 +39,7 @@ fn two_windows() -> (App, window::Id, window::Id) {
 fn line(p: (f64, f64), q: (f64, f64)) -> Shape {
     Shape {
         nudge_ms: None,
+        tangents: Vec::new(),
         wave: None,
         env: None,
         velocity: None,

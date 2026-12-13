@@ -254,6 +254,7 @@ mod tests {
         let _ = a.update(Message::SetEditor(crate::state::Editor::Canvas));
         let line = Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

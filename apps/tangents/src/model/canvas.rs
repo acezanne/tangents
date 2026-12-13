@@ -258,6 +258,7 @@ mod tests {
         let v = view();
         let curve = Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,
@@ -268,6 +269,7 @@ mod tests {
         };
         let line = Shape {
             nudge_ms: None,
+            tangents: Vec::new(),
             wave: None,
             env: None,
             velocity: None,

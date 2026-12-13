@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 fn line(inst: usize, a: (f64, f64), b: (f64, f64)) -> Shape {
     Shape {
         nudge_ms: None,
+        tangents: Vec::new(),
         wave: None,
         env: None,
         velocity: None,
@@ -393,6 +394,29 @@ fn the_panel_left_of_a_shape_takes_its_slider_at_the_first_press() {
     // One undo step.
     let _ = look.app.update(Message::Undo);
     assert_eq!(look.app.canvas.shapes[0].velocity, None);
+}
+
+#[test]
+fn a_physics_slider_in_the_panel_takes_the_first_press_and_is_one_undo_step() {
+    let Some((mut look, off)) = window(vec![line(0, (2.5, 0.0), (3.5, 0.0))]) else { return };
+    look.app.view.shape_sel = vec![0];
+    look.settle(&[]);
+    let _ = look.app.update(Message::Phys(crate::app::physics::PhysMsg::Add));
+    look.settle(&[]);
+    let (p, side) = look.app.tips.spot.get().expect("the panel placed");
+    assert_eq!(side, crate::app::tips::Side::Left);
+    // Rows: velocity, smooth, simplify, the tangents' chips, gravity, inertia: inertia is 5 down.
+    let (x0, x1, y) = crate::app::tips::velocity_slider_in(p);
+    let y = y + 5.0 * (crate::app::tips::ROW_H + 4.0);
+    let at = |f: f32| Point::new(x0 + (x1 - x0) * f + off.x, y + off.y);
+    let knob = at(0.0);
+    to(&mut look, knob);
+    drag(&mut look, knob, at(0.6), |_| {});
+    let t = look.app.canvas.shapes[0].tangents[0];
+    assert!((0.5..=0.7).contains(&t.settings.inertia), "dragged at the first press: {}", t.settings.inertia);
+    assert_eq!(look.app.view.shape_sel, vec![0], "still selected");
+    let _ = look.app.update(Message::Undo);
+    assert!(look.app.canvas.shapes[0].tangents[0].settings.inertia.abs() < 1e-6, "one undo step");
 }
 
 #[test]
