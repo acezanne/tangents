@@ -145,3 +145,19 @@ fn real_files_say_what_their_channels_spell() {
         }
     }
 }
+
+#[test]
+fn a_labels_root_is_read_from_its_words() {
+    for (words, pc) in [("am7", 9), ("c/e", 0), ("bb", 10), ("b3", 11), ("f#3", 6), ("dbmaj7", 1), ("e5", 4), ("gsus4", 7), ("c-1", 0)] {
+        assert_eq!(root_of(words), Some(pc), "{words}");
+    }
+    assert_eq!(root_of(""), None);
+    assert_eq!(root_of("x"), None);
+    // Every name the labels make reads back as its root.
+    for pc in 0..12u8 {
+        for flats in [false, true] {
+            assert_eq!(root_of(&pc_name(pc, flats)), Some(pc));
+            assert_eq!(root_of(&format!("{}m7b5", pc_name(pc, flats))), Some(pc));
+        }
+    }
+}

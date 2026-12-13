@@ -45,22 +45,24 @@ fn notes(f: &mut Frame, c: &Channel, r: Rectangle, len: i64, color: Color) {
     let Some(range) = c.range() else { return };
     let len = len.max(1) as f32;
     let x_of = |t: i64| r.x + t as f32 / len * r.width;
-    note_lines(f, c.notes.iter().map(|n| (n.start, n.length, n.pitch, n.velocity)), range, x_of, r, color);
+    note_lines(f, c.notes.iter().map(|n| (n.start, n.length, n.pitch, n.velocity)), range, x_of, r, |_| color);
 }
 
 /// Notes `(start, length, pitch, velocity)` as short lines in `r`: across at `x_of` their
 /// ticks (sorted by start: drawing stops past the right edge), up by pitch over `lo..=hi`,
-/// brighter the harder. The MIDI import's strips and a folded piano roll lane draw so.
+/// brighter the harder, each in `color` of it. The MIDI import's strips and a folded piano roll
+/// lane draw so.
 pub fn note_lines(
     f: &mut Frame,
     notes: impl Iterator<Item = (i64, i64, u8, u8)>,
     (lo, hi): (u8, u8),
     x_of: impl Fn(i64) -> f32,
     r: Rectangle,
-    color: Color,
+    color: impl Fn(&(i64, i64, u8, u8)) -> Color,
 ) {
     let span = f32::from(hi.saturating_sub(lo)).max(1.0);
-    for (start, length, pitch, velocity) in notes {
+    for n in notes {
+        let (start, length, pitch, velocity) = n;
         let x0 = x_of(start).max(r.x);
         if x0 > r.x + r.width {
             break;
@@ -71,7 +73,7 @@ pub fn note_lines(
         }
         let y = if hi > lo { r.y + r.height - 1.5 - f32::from(pitch.saturating_sub(lo)) / span * (r.height - 3.0) } else { r.y + r.height / 2.0 };
         let a = 0.35 + 0.65 * f32::from(velocity.min(127)) / 127.0;
-        f.stroke(&Path::line(Point::new(x0, y), Point::new(x1, y)), line(1.5, fade(color, a)));
+        f.stroke(&Path::line(Point::new(x0, y), Point::new(x1, y)), line(1.5, fade(color(&n), a)));
     }
 }
 

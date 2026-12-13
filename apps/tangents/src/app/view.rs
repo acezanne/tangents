@@ -334,9 +334,18 @@ impl Tangents {
     }
 
     fn roll(&self) -> Element<'_, Message> {
+        let roll = self.editor_roll();
+        let w = self.view.block(self.studio.total_ticks()).width();
+        let e: Element<'_, _> = canvas(roll).width(w).height(Length::Fill).into();
+        self.with_tips(super::margin::Owner::Roll, e.map(Message::Roll), w)
+    }
+
+    /// The piano roll editor's canvas as it is drawn now.
+    pub(super) fn editor_roll(&self) -> PianoRoll<'_> {
         // The scale hints follow the active instrument's own key, if it has one.
         let (root, mode) = self.key_of_active();
-        let roll = PianoRoll {
+        let chord = self.studio.chord_maps.iter().find(|(t, _)| *t == self.studio.synth).map(|(_, m)| *m);
+        PianoRoll {
             notes: &self.notes,
             ghosts: &self.ghosts,
             generated: self
@@ -368,10 +377,11 @@ impl Tangents {
                 m
             },
             marks: self.look.prefs.timing.marks,
-        };
-        let w = self.view.block(self.studio.total_ticks()).width();
-        let e: Element<'_, _> = canvas(roll).width(w).height(Length::Fill).into();
-        self.with_tips(super::margin::Owner::Roll, e.map(Message::Roll), w)
+            by_note: self.look.prefs.note_colours.by_note(),
+            // Its notes and the shapes' sound through the chord the instrument follows.
+            sound: chord,
+            ghost_sound: chord,
+        }
     }
 
     fn canvas_editor(&self) -> Element<'_, Message> {

@@ -4,10 +4,10 @@
 //! - **Depth** (the look & feel slider, 0–100 %): 100 % is the colour as the system defines it.
 //!   Less takes it towards the theme's dim ink in OKLCH (chroma down, lightness towards the
 //!   ink's, hue kept); 0 % is that ink: neutral, still readable.
-//! - **The guard**: a colour that would not read on the canvas ground (less than [`LEAST`]
-//!   against it, e.g. Rimsky's white C on the light paper, Scriabin's deep blue B on the dark)
-//!   has its lightness moved, by the least that reaches it, away from the ground (hue kept,
-//!   chroma as far as sRGB allows). One that reads stays exactly as it is.
+//! - **The guard**: a colour that would not read on the canvas ground or the piano roll's tinted
+//!   rows (less than [`LEAST`] against them, e.g. Rimsky's white C on the light paper, Scriabin's
+//!   deep blue B on the dark) has its lightness moved, by the least that reaches it, away from
+//!   the ground (hue kept, chroma as far as sRGB allows). One that reads stays exactly as it is.
 //!
 //! The look installed ([`install`]) and the palette in force are thread-locals as the palette
 //! is (see `ui::theme`); a change moves the theme's generation so cached canvases redraw. The
@@ -54,9 +54,12 @@ fn neutral() -> Color {
     theme::over(theme::text_dim(), ground())
 }
 
-/// Least contrast of `c` against the ground and the plain background.
+/// Least contrast of `c` against the ground, the plain background, and the piano roll's
+/// tinted rows (its scale's and its root's, see `ui::piano_roll`): every ground a note colour
+/// is drawn on.
 fn reads(c: Color) -> f32 {
-    theme::contrast(c, ground()).min(theme::contrast(c, theme::background()))
+    let rows = [theme::scale_lane(), theme::root_lane()].map(|t| theme::contrast(c, theme::over(t, ground())));
+    rows.into_iter().fold(theme::contrast(c, ground()).min(theme::contrast(c, theme::background())), f32::min)
 }
 
 /// The system's colour as defined.
@@ -256,6 +259,34 @@ mod tests {
         let mid = at_degree(&scale, 0.5);
         let (a, b, m) = (Oklch::of(c), Oklch::of(d), Oklch::of(mid));
         assert!((m.l - (a.l + b.l) / 2.0).abs() < 0.03, "lightness halfway: {a:?} {b:?} {m:?}");
+    }
+
+    /// The roll notes (whole, by note) on the roll's grounds: the plain one, a scale row's and
+    /// the root row's tint; the chord buttons: a root's colour on the strip's ground (the root's
+    /// name), and the chosen cell's text and root name on its wash.
+    #[test]
+    fn roll_notes_and_chord_buttons_read_in_every_system_and_mode() {
+        use crate::ui::theme::{background, chord_wash, over, root_lane, scale_lane, text};
+        for p in [Palette::DARK, Palette::LIGHT] {
+            scoped(p, || {
+                for s in System::ALL {
+                    for pc in 0..12 {
+                        let c = treated(s, 1.0, pc);
+                        for g in [ground(), over(scale_lane(), ground()), over(root_lane(), ground())] {
+                            let r = contrast(c, g);
+                            assert!(r >= LEAST - 0.01, "{:?} {s:?} pc {pc}: roll note {r}", p.mode);
+                        }
+                        let r = contrast(c, background());
+                        assert!(r >= LEAST - 0.01, "{:?} {s:?} pc {pc}: chord root name {r}", p.mode);
+                        let wash = over(chord_wash(c, 1.0), background());
+                        let r = contrast(text(), wash);
+                        assert!(r >= 4.5, "{:?} {s:?} pc {pc}: chosen chord's label {r}", p.mode);
+                        let r = contrast(c, wash);
+                        assert!(r >= 2.0, "{:?} {s:?} pc {pc}: chosen chord's root name {r}", p.mode);
+                    }
+                }
+            });
+        }
     }
 
     /// Which colours the guard moves, per mode (`cargo test … guard_report -- --nocapture`).

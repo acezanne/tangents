@@ -83,6 +83,27 @@ pub fn pc_name(pc: u8, flats: bool) -> String {
     names[usize::from(pc % 12)].to_lowercase()
 }
 
+/// The pitch class a label's words start from: a chord's root ("am7" a, "c/e" c, "bb" b♭), a
+/// note's own ("f#3" f#); none for other words.
+pub fn root_of(words: &str) -> Option<u8> {
+    let mut chars = words.chars();
+    let base: u8 = match chars.next()? {
+        'c' => 0,
+        'd' => 2,
+        'e' => 4,
+        'f' => 5,
+        'g' => 7,
+        'a' => 9,
+        'b' => 11,
+        _ => return None,
+    };
+    Some(match chars.next() {
+        Some('#') => (base + 1) % 12,
+        Some('b') => (base + 11) % 12,
+        _ => base,
+    })
+}
+
 /// A pitch's name with its octave ("e2"; c4 is 60), in the key.
 pub fn note_name(pitch: u8, flats: bool) -> String {
     format!("{}{}", pc_name(pitch % 12, flats), i32::from(pitch / 12) - 1)

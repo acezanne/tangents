@@ -221,6 +221,14 @@ pub struct PianoRoll<'a> {
     /// note, offset (ms), manual; and which marks show.
     pub timing: Vec<(NoteKey, f32, bool)>,
     pub marks: crate::model::timing::Marks,
+    /// Colour by note (the look's switch, see `ui::note_colour`): each note in its pitch class's
+    /// colour, the one it sounds at; else every note in `color`.
+    pub by_note: bool,
+    /// What the notes sound at where that is not as written (snap to scale, the chord followed):
+    /// by note, a note takes the colour of the pitch it sounds at. None: as written.
+    pub sound: Option<crate::model::chords::Maps>,
+    /// The same for the ghosts (none where they are drawn where they sound already: a lane's).
+    pub ghost_sound: Option<crate::model::chords::Maps>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -307,7 +315,34 @@ fn bar_button(f: &mut Frame, c: Point, glyph: &str, on: bool, hot: bool) {
     label(f, glyph, Point::new(c.x, c.y - 0.5), 11.5, color, Alignment::Center);
 }
 
+/// What `n` sounds at through `maps` (none: as written).
+fn heard(maps: Option<&crate::model::chords::Maps>, n: &NoteKey) -> u8 {
+    maps.map_or(n.pitch, |m| m.heard(n.pitch, n.start, n.length))
+}
+
 impl PianoRoll<'_> {
+    /// Note `n`'s colour: by note, its sounding pitch class's (see `ui::note_colour`); else the
+    /// instrument's.
+    pub fn ink_of(&self, n: &NoteKey) -> Color {
+        if self.by_note { crate::ui::note_colour::of(i32::from(heard(self.sound.as_ref(), n))) } else { self.color }
+    }
+
+    /// A ghost's colour (see [`Self::ink_of`]).
+    fn ghost_ink(&self, n: &NoteKey) -> Color {
+        if self.by_note { crate::ui::note_colour::of(i32::from(heard(self.ghost_sound.as_ref(), n))) } else { self.color }
+    }
+
+    /// A key's colour in the gutter: by note, its pitch class's; else the instrument's.
+    fn key_ink(&self, pitch: u8) -> Color {
+        if self.by_note { crate::ui::note_colour::of(i32::from(pitch)) } else { self.color }
+    }
+
+    /// A note's fill strength when it is not selected: by note, whole (so its colour keeps the
+    /// guard's contrast; selection lightens it and edges it); else a little under.
+    pub fn rest_alpha(&self) -> f32 {
+        if self.by_note { 1.0 } else { 0.82 }
+    }
+
     /// The note grid's rectangle in a canvas `size` big: under the ruler, from the keys to the
     /// end of the arrangement.
     fn grid_rect(&self, size: Size) -> Rectangle {
@@ -395,14 +430,14 @@ impl PianoRoll<'_> {
                 if r.x > size.width || r.x + r.width < GUTTER {
                     continue;
                 }
-                crate::ui::code::generated_note(f, r, self.color, alpha);
+                crate::ui::code::generated_note(f, r, self.ghost_ink(n), alpha);
             }
             for n in self.ghosts.iter().filter(|n| range.contains(&n.pitch)) {
                 let r = self.view.note_rect(n);
                 if r.x > size.width || r.x + r.width < GUTTER {
                     continue;
                 }
-                ghost(f, r, self.color, alpha);
+                ghost(f, r, self.ghost_ink(n), alpha);
             }
             let mut sel: Vec<NoteKey> = self.selection.to_vec();
             for n in self.notes.iter().filter(|n| range.contains(&n.pitch)) {
@@ -416,7 +451,8 @@ impl PianoRoll<'_> {
                     Some(v) if self.lane => alpha * (0.35 + 0.65 * f32::from(v.1) / 127.0) / (0.35 + 0.65 * 100.0 / 127.0),
                     _ => alpha,
                 };
-                note(f, r, self.color, selected, false, a.min(1.0), self.focused);
+                let look = Look { selected, hovered: false, focused: self.focused, rest: self.rest_alpha() };
+                note(f, r, self.ink_of(n), look, a.min(1.0));
             }
             self.draw_timing(f, size, None);
         });
@@ -468,12 +504,12 @@ impl PianoRoll<'_> {
                 let y = v.y_of(pitch);
                 if self.lane {
                     // Minimal keys: a hairline under each, the black ones a darker band; the root
-                    // a touch of the track's colour.
+                    // a touch of the track's colour (by note, the root's own).
                     if black {
                         f.fill_rectangle(Point::new(left + 2.0, y), Size::new(key_w * 0.6, v.row_h), theme::black_key(200));
                     }
                     if pc == usize::from(self.root % 12) {
-                        f.fill_rectangle(Point::new(GUTTER - 3.0, y + 1.0), Size::new(2.0, (v.row_h - 2.0).max(1.0)), fade(self.color, 0.7));
+                        f.fill_rectangle(Point::new(GUTTER - 3.0, y + 1.0), Size::new(2.0, (v.row_h - 2.0).max(1.0)), fade(self.key_ink(pitch), 0.7));
                     }
                     hline(f, y + v.row_h, left + 2.0, GUTTER - 2.0, if pc == 0 { ink(46) } else { ink(18) });
                     if Some(pitch) == sounding {
@@ -489,6 +525,11 @@ impl PianoRoll<'_> {
                 }
                 let r = Rectangle { x: 2.0, y: y + 0.5, width: if black { key_w * 0.58 } else { key_w }, height: v.row_h - 1.0 };
                 rounded(f, r, 2.5, if black { theme::black_key(217) } else { ink(30) });
+                // By note: a quiet sliver of the key's colour at its end.
+                if self.by_note && v.row_h >= 5.0 {
+                    let s = Rectangle { x: 2.0 + key_w - 3.0, y: r.y + 1.0, width: 1.5, height: (r.height - 2.0).max(1.0) };
+                    f.fill_rectangle(s.position(), s.size(), fade(self.key_ink(pitch), 0.55));
+                }
                 if Some(pitch) == sounding {
                     rounded(f, r, 2.5, fade(theme::accent(), 0.75));
                 } else if Some(pitch) == hovered {
@@ -596,14 +637,15 @@ impl PianoRoll<'_> {
                 for (n, level) in &self.lit {
                     let r = self.view.note_rect(n);
                     let rr = Rectangle { x: r.x + 0.5, y: r.y + 1.5, width: (r.width - 1.0).max(3.0), height: (r.height - 3.0).max(2.0) };
-                    timeline::lit_note(f, rr, 5.0_f32.min(rr.height / 2.0), self.color, *level);
+                    timeline::lit_note(f, rr, 5.0_f32.min(rr.height / 2.0), self.ink_of(n), *level);
                 }
             });
         }
         if let Hover::Note(n, _) = hover {
             let area = timeline::body(size.width, self.view.top, size.height);
             f.with_clip(area, |f| {
-                note(f, self.view.note_rect(&n), self.color, self.selection.contains(&n), true, if self.muted { 0.5 } else { 1.0 }, self.focused);
+                let look = Look { selected: self.selection.contains(&n), hovered: true, focused: self.focused, rest: self.rest_alpha() };
+                note(f, self.view.note_rect(&n), self.ink_of(&n), look, if self.muted { 0.5 } else { 1.0 });
                 self.draw_timing(f, size, Some(n));
             });
         }
@@ -631,15 +673,26 @@ fn ghost(f: &mut Frame, r: Rectangle, color: Color, alpha: f32) {
     f.stroke(&edge, Stroke::default().with_width(1.0).with_color(fade(theme::faint(color, theme::background(), 2.4), alpha)));
 }
 
-/// One note: a soft pill in the instrument's colour; selected ones brighter with a white edge.
-fn note(f: &mut Frame, r: Rectangle, color: Color, selected: bool, hovered: bool, alpha: f32, focused: bool) {
+/// A note's state as drawn: selected, under the pointer, the keyboard on the notes (a selected
+/// note's edge shows only then), and its fill strength at rest.
+#[derive(Clone, Copy)]
+struct Look {
+    selected: bool,
+    hovered: bool,
+    focused: bool,
+    rest: f32,
+}
+
+/// One note: a soft pill in its colour; selected ones brighter with a white edge.
+fn note(f: &mut Frame, r: Rectangle, color: Color, look: Look, alpha: f32) {
+    let Look { selected, hovered, focused, rest } = look;
     let x = r.x + 0.5;
     let y = r.y + 1.5;
     let w = (r.width - 1.0).max(3.0);
     let h = (r.height - 3.0).max(2.0);
     let rr = Rectangle { x, y, width: w, height: h };
     let radius = 5.0_f32.min(h / 2.0);
-    rounded(f, rr, radius, fade(color, alpha * if selected { 1.0 } else { 0.82 }));
+    rounded(f, rr, radius, fade(color, alpha * if selected { 1.0 } else { rest }));
     if selected || hovered {
         rounded(f, rr, radius, fade(theme::text(), alpha * if selected { 0.38 } else { 0.18 }));
     }
@@ -787,6 +840,10 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             }
             self.marks.hash(h);
             [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
+            self.by_note.hash(h);
+            for m in [&self.sound, &self.ghost_sound] {
+                m.map(|m| (m.weak, m.strong)).hash(h);
+            }
         });
         let hovered_key = match state.hover {
             Hover::Key(p) => Some(p),
@@ -798,7 +855,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
         };
         let chrome_key = hash_of(|h| {
             view_key(h);
-            (self.bars, self.sounding, hovered_key, control, self.lane, self.root).hash(h);
+            (self.bars, self.sounding, hovered_key, control, self.lane, self.root, self.by_note).hash(h);
             [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
         });
         let layer = |l: Option<&Layer>, key: u64, f: &dyn Fn(&mut Frame)| match l {

@@ -696,7 +696,7 @@ impl Tangents {
         let sounding = self.sounding_notes(t, &notes);
         let bar = self.studio.ticks_per_bar();
         let labels = self.labels_of(t, &sounding, bar, flats);
-        let strip = Strip { labels, vp: self.view.vp, muted: self.studio.muted(t) };
+        let strip = Strip { labels, vp: self.view.vp, muted: self.studio.muted(t), by_note: self.look.prefs.note_colours.by_note() };
         let w = self.view.block(self.studio.total_ticks()).width();
         let labels: Element<'_, Message> = canvas(strip).width(w).height(STRIP_H).into();
         // Over the keys.
@@ -835,6 +835,15 @@ impl Tangents {
 
     fn roll_lane(&self, t: TrackId, clip: soundcraft_engine::model::ClipId) -> Element<'_, Message> {
         let id = t.0;
+        let program = self.lane_program(t, clip);
+        let w = self.view.block(self.studio.total_ticks()).width();
+        let e: Element<'_, RollInput> = canvas(program).width(w).height(self.roll_body_h(t)).into();
+        self.with_tips(super::margin::Owner::Lane(id), e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m))), w)
+    }
+
+    /// Lane `t`'s canvas as it is drawn now.
+    fn lane_program(&self, t: TrackId, clip: soundcraft_engine::model::ClipId) -> Lane<'_> {
+        let id = t.0;
         let e = self.effective(t);
         let v = self.roll_view_of(t);
         let editing = self.studio.synth == t;
@@ -843,7 +852,8 @@ impl Tangents {
         let lit = self.lit_in(t, &notes);
         // Snapped or following the chord, where a note sounds is drawn faintly beside it (the
         // note stays where it is written, which is what is edited).
-        let ghosts: Vec<NoteKey> = match self.roll_sound(t) {
+        let sound = self.roll_sound(t);
+        let ghosts: Vec<NoteKey> = match sound {
             Some(m) => notes
                 .iter()
                 .filter_map(|n| {
@@ -853,7 +863,7 @@ impl Tangents {
                 .collect(),
             None => Vec::new(),
         };
-        let program = Lane {
+        Lane {
             // A take on its way shows what is played as it is played, faintly (as it sounds).
             provisional: self.provisional_notes(t),
             ghosts,
@@ -877,10 +887,9 @@ impl Tangents {
             margin: self.margin_of(super::margin::Owner::Lane(id)),
             timing: self.note_marks(clip, 0),
             marks: self.look.prefs.timing.marks,
-        };
-        let w = self.view.block(self.studio.total_ticks()).width();
-        let e: Element<'_, RollInput> = canvas(program).width(w).height(self.roll_body_h(t)).into();
-        self.with_tips(super::margin::Owner::Lane(id), e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m))), w)
+            by_note: self.look.prefs.note_colours.by_note(),
+            sound,
+        }
     }
 }
 
@@ -900,7 +909,15 @@ impl Tangents {
             }
         }
         notes.sort_unstable();
-        let program = Folded { notes, color: crate::ui::theme::track_ink(self.roll_color(t)), time: self.time_of(t), head: self.head(), muted: self.studio.muted(t) };
+        let program = Folded {
+            notes,
+            color: crate::ui::theme::track_ink(self.roll_color(t)),
+            time: self.time_of(t),
+            head: self.head(),
+            muted: self.studio.muted(t),
+            by_note: self.look.prefs.note_colours.by_note(),
+            sound: self.roll_sound(t),
+        };
         let w = self.view.block(self.studio.total_ticks()).width();
         canvas(program).width(w).height(crate::model::drums::OVERVIEW_H).into()
     }
@@ -913,6 +930,21 @@ struct Folded {
     time: crate::ui::timeline::Time,
     head: crate::ui::timeline::Head,
     muted: bool,
+    /// By note: each in the colour of the pitch it sounds at (see `PianoRoll::ink_of`).
+    by_note: bool,
+    sound: Option<crate::model::chords::Maps>,
+}
+
+impl Folded {
+    fn ink(&self, &(start, length, pitch, _): &(i64, i64, u8, u8)) -> iced::Color {
+        let c = if self.by_note {
+            let p = self.sound.as_ref().map_or(pitch, |m| m.heard(pitch, start, length));
+            crate::ui::note_colour::of(i32::from(p))
+        } else {
+            self.color
+        };
+        if self.muted { theme::fade(c, 0.35) } else { c }
+    }
 }
 
 impl canvas::Program<Message> for Folded {
@@ -929,9 +961,8 @@ impl canvas::Program<Message> for Folded {
             let hi = self.notes.iter().map(|n| n.2).max();
             if let (Some(lo), Some(hi)) = (lo, hi) {
                 let r = iced::Rectangle { x: area.x, y: 1.0, width: area.width, height: (size.height - 2.0).max(1.0) };
-                let color = if self.muted { theme::fade(self.color, 0.35) } else { self.color };
                 let vp = &self.time.vp;
-                crate::ui::midi_overview::note_lines(f, self.notes.iter().copied(), (lo, hi), |t| vp.x_of(t), r, color);
+                crate::ui::midi_overview::note_lines(f, self.notes.iter().copied(), (lo, hi), |t| vp.x_of(t), r, |n| self.ink(n));
             }
         });
         timeline::gutter(&mut f, 0.0, size.height);
@@ -946,6 +977,8 @@ struct Strip {
     labels: std::rc::Rc<Vec<harmony::Label>>,
     vp: crate::model::viewport::Viewport,
     muted: bool,
+    /// By note: each label in its root's colour (see `chords::root_ink`).
+    by_note: bool,
 }
 
 /// About how wide a caption's character is.
@@ -957,7 +990,10 @@ impl canvas::Program<Message> for Strip {
     fn draw(&self, _: &(), renderer: &iced::Renderer, _: &iced::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut f = canvas::Frame::new(renderer, bounds.size());
         let gutter = crate::model::viewport::GUTTER;
-        let color = if self.muted { theme::fade(theme::text_faint(), 0.5) } else { theme::text_faint() };
+        let ink = |words: &str| {
+            let c = harmony::root_of(words).filter(|_| self.by_note).map_or_else(theme::text_faint, super::chords::root_ink);
+            if self.muted { theme::fade(c, 0.5) } else { c }
+        };
         let kept = harmony::lay_out(&self.labels, |t| self.vp.x_of(t), |s| s.chars().count() as f32 * CHAR_W, 6.0);
         f.with_clip(iced::Rectangle::new(iced::Point::new(gutter, 0.0), iced::Size::new((bounds.width - gutter).max(0.0), bounds.height)), |f| {
             for i in kept {
@@ -971,7 +1007,7 @@ impl canvas::Program<Message> for Strip {
                     &l.text,
                     iced::Point::new(x, bounds.height / 2.0),
                     theme::CAPTION,
-                    color,
+                    ink(&l.text),
                     iced::alignment::Horizontal::Left.into(),
                 );
             }
@@ -1004,6 +1040,9 @@ struct Lane<'a> {
     margin: crate::ui::margin::Margin,
     timing: Vec<(NoteKey, f32, bool)>,
     marks: crate::model::timing::Marks,
+    by_note: bool,
+    /// What the notes sound at (see `Tangents::roll_sound`); the ghosts are drawn there already.
+    sound: Option<crate::model::chords::Maps>,
 }
 
 impl Lane<'_> {
@@ -1032,6 +1071,9 @@ impl Lane<'_> {
             margin: self.margin,
             timing: self.timing.clone(),
             marks: self.marks,
+            by_note: self.by_note,
+            sound: self.sound,
+            ghost_sound: None,
         }
     }
 }
@@ -1158,5 +1200,7 @@ fn merged(mut moved: Vec<(NoteKey, u8)>) -> Vec<(NoteKey, u8)> {
     out
 }
 
+#[cfg(test)]
+mod colour_tests;
 #[cfg(test)]
 mod tests;

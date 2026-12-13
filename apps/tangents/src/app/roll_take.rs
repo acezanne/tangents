@@ -223,6 +223,7 @@ impl Tangents {
                         window: ((w - k.first_bar) as f64 / total, k.bars as f64 / total),
                         color: crate::ui::theme::track_ink(self.roll_color(t)),
                         id,
+                        by_note: self.look.prefs.note_colours.by_note(),
                     };
                     let strip: Element<'_, Message> = canvas_widget(strip).width(Length::Fill).height(26).into();
                     let last = (k.end_bar - k.bars).max(k.first_bar);
@@ -250,6 +251,8 @@ struct Strip {
     window: (f64, f64),
     color: Color,
     id: u64,
+    /// Its notes in their pitch classes' colours (see `ui::note_colour`), else in `color`.
+    by_note: bool,
 }
 
 impl canvas::Program<Message> for Strip {
@@ -302,7 +305,8 @@ impl canvas::Program<Message> for Strip {
             let nw = (length as f32 / len * w).max(1.0);
             let y = 2.0 + (1.0 - (f32::from(pitch - p0) + 0.5) / rows) * (h - 7.0);
             let lit = x + nw > lo && x < hi;
-            f.fill_rectangle(Point::new(x, y - 0.75), Size::new(nw, 1.5), theme::fade(self.color, if lit { 0.85 } else { 0.25 }));
+            let c = if self.by_note { crate::ui::note_colour::of(i32::from(pitch)) } else { self.color };
+            f.fill_rectangle(Point::new(x, y - 0.75), Size::new(nw, 1.5), theme::fade(c, if lit { 0.85 } else { 0.25 }));
         }
         vec![f.into_geometry()]
     }

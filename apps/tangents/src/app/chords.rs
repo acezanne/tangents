@@ -289,9 +289,22 @@ impl Tangents {
     }
 
     /// The scale the field shows: the active instrument's, or its root in the borrowed mode.
-    fn chord_scale(&self) -> Option<chords::Scale> {
+    pub(super) fn chord_scale(&self) -> Option<chords::Scale> {
         let (root, mode) = self.key_of_active();
         chords::Scale::of(root, self.projects.meta.chords.borrow.as_deref().unwrap_or(&mode))
+    }
+
+    /// A chord's tint: by note (the look's switch), its root `pc`'s colour; by track, none (the
+    /// accent, as before).
+    pub(super) fn chord_tint(&self, pc: u8) -> Option<iced::Color> {
+        self.look.prefs.note_colours.by_note().then(|| root_ink(pc))
+    }
+
+    /// The folded row's tints, left to right: "off" (always neutral), then each degree's basic
+    /// chord (its root's colour by note).
+    pub(super) fn chord_row_tints(&self) -> Vec<Option<iced::Color>> {
+        let Some(scale) = self.chord_scale() else { return Vec::new() };
+        std::iter::once(None).chain((0..scale.len()).map(|d| self.chord_tint(scale.pc(d as i64)))).collect()
     }
 
     /// The chord field (folded: one row; unfolded: the matrix and the options).
@@ -303,19 +316,27 @@ impl Tangents {
         // A quiet pulse while the chosen chord waits for its beat or bar.
         let glow = if pending { self.pending_pulse() } else { 1.0 };
         let current = |p: &Pick| field.pick.as_ref() == Some(p);
+        let tint = |pc: u8| self.chord_tint(pc);
+        let row_tints = self.chord_row_tints();
         // One chord at a time: the basic chords in one capsule, hairlines between.
         let mut top = Row::new().spacing(0).align_y(Alignment::Center);
         top = top.push(cell_button(text("off").size(theme::CAPTION).into(), field.pick.is_none(), 1.0, msg(ChordMsg::Pick(None))));
         for d in 0..scale.len() {
             top = top.push(divider());
             let p = Pick { degree: d, kind: Kind::Triad, mode: field.borrow.clone() };
-            let label =
-                row![text(scale.numeral(d)).size(theme::TEXT_SM), text(scale.note_name(d).to_lowercase()).size(9.0).color(theme::text_faint())]
-                    .spacing(3)
-                    .align_y(Alignment::End);
+            let root = row_tints.get(d + 1).copied().flatten();
+            // The root's name under the numeral's line: by note, in the root's colour.
+            let label = row![
+                text(scale.numeral(d)).size(theme::TEXT_SM),
+                text(scale.note_name(d).to_lowercase()).size(9.0).color(root.unwrap_or_else(theme::text_faint))
+            ]
+            .spacing(3)
+            .align_y(Alignment::End);
             let on = current(&p);
             top = top
-                .push(cell_button(label.into(), on, if on { glow } else { 1.0 }, msg(ChordMsg::Pick(Some((d, Kind::Triad))))))
+                .push(cell_button(label.into(), on, if on { glow } else { 1.0 }, msg(ChordMsg::Pick(Some((d, Kind::Triad))))).style(
+                    theme::chord_cell_in(on, if on { glow } else { 1.0 }, root),
+                ))
                 .width(Length::Shrink);
         }
         let mut top = Row::new().spacing(4).align_y(Alignment::Center).push(container(top).padding(1).style(controls::capsule));
@@ -325,8 +346,12 @@ impl Tangents {
         if let Some((s, c)) = &chosen {
             let tones: Vec<String> = c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect();
             let name = c.name.clone().unwrap_or_else(|| s.numeral(c.degree));
+            top = top.push(space().width(10));
+            // By note: a dot of its root's colour before its name.
+            if let Some(ink) = tint(s.pc(c.degree as i64)) {
+                top = top.push(dot(ink)).push(space().width(5));
+            }
             top = top
-                .push(space().width(10))
                 .push(text(name).size(theme::TEXT_SM).color(theme::text_dim()))
                 .push(text(tones.join(" ")).size(theme::CAPTION).color(theme::text_faint()));
             if pending {
@@ -361,8 +386,16 @@ impl Tangents {
                 let words = c.name.clone().unwrap_or_else(|| {
                     c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>().join(" ")
                 });
-                let label = text(words).size(theme::CAPTION).wrapping(text::Wrapping::None);
-                line = line.push(cell_button(label.into(), on, if on { glow } else { 1.0 }, msg(ChordMsg::Pick(Some((d, r.kind))))).width(CELL_W));
+                let words = text(words).size(theme::CAPTION).wrapping(text::Wrapping::None);
+                let root = tint(scale.pc(d as i64));
+                // By note: a short bar of the root's colour before the name.
+                let label: Element<'_, Message> = match root {
+                    Some(ink) => row![bar(ink), words].spacing(4).align_y(Alignment::Center).into(),
+                    None => words.into(),
+                };
+                let g = if on { glow } else { 1.0 };
+                let cell = cell_button(label, on, g, msg(ChordMsg::Pick(Some((d, r.kind))))).style(theme::chord_cell_in(on, g, root));
+                line = line.push(cell.width(CELL_W));
             }
             grid = grid.push(line);
         }
@@ -481,6 +514,32 @@ fn divider<'a>() -> Element<'a, Message> {
 /// An option of the chord group, lit in the accent when chosen (`glow` its strength: the pulse).
 fn cell_button<'a>(label: Element<'a, Message>, on: bool, glow: f32, press: Message) -> iced::widget::Button<'a, Message> {
     button(container(label).center_x(Length::Fill)).padding([2, 7]).height(CELL_H - 4.0).style(theme::chord_cell(on, glow)).on_press(press)
+}
+
+/// A chord's colour by note: its root's (see `ui::note_colour`), the one source of every note
+/// colour.
+pub fn root_ink(pc: u8) -> iced::Color {
+    crate::ui::note_colour::of(i32::from(pc))
+}
+
+/// A small dot of `ink` (the chord playing's root).
+fn dot<'a>(ink: iced::Color) -> Element<'a, Message> {
+    container(space()).width(6).height(6).style(move |_| container::Style {
+        background: Some(iced::Background::Color(ink)),
+        border: iced::Border { radius: 3.0.into(), ..iced::Border::default() },
+        ..container::Style::default()
+    })
+    .into()
+}
+
+/// A short upright bar of `ink` before a matrix cell's name.
+fn bar<'a>(ink: iced::Color) -> Element<'a, Message> {
+    container(space()).width(2).height(9).style(move |_| container::Style {
+        background: Some(iced::Background::Color(theme::fade(ink, 0.85))),
+        border: iced::Border { radius: 1.0.into(), ..iced::Border::default() },
+        ..container::Style::default()
+    })
+    .into()
 }
 
 /// Keeps the field's unfolded state from the app's settings.

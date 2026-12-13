@@ -779,12 +779,27 @@ pub fn rec_lamp() -> Color {
 /// A chord field button: a thin outline, lit in the accent when chosen (`glow`, 0 to 1, its
 /// strength: it pulses while the chord waits to come in).
 pub fn chord_cell(on: bool, glow: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
+    chord_cell_in(on, glow, None)
+}
+
+/// The wash under a chosen chord cell lit in `tint` (its root's note colour) at `glow`.
+pub fn chord_wash(tint: Color, glow: f32) -> Color {
+    fade(tint, if is_dark() { 0.24 * glow } else { 0.2 * glow })
+}
+
+/// [`chord_cell`], the chosen cell lit in `tint` (by note: its root's colour) instead of the
+/// accent; none: the accent.
+pub fn chord_cell_in(on: bool, glow: f32, tint: Option<Color>) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         // An option of the chord group (see `controls`): no frame of its own, the group's frame
-        // around all of them; the chosen one lit in the accent.
+        // around all of them; the chosen one lit in the accent (or its root's colour).
         if on {
-            let mut s = plain(Some(accent_wash(0.24 * glow)), text(), Some(fade(accent(), 0.6 * glow)), 999.0);
-            s.shadow = Shadow { color: fade(accent(), 0.4 * glow * self::glow()), offset: Vector::ZERO, blur_radius: 6.0 };
+            let (wash, lit) = match tint {
+                Some(c) => (chord_wash(c, glow), c),
+                None => (accent_wash(0.24 * glow), accent()),
+            };
+            let mut s = plain(Some(wash), text(), Some(fade(lit, 0.6 * glow)), 999.0);
+            s.shadow = Shadow { color: fade(lit, 0.4 * glow * self::glow()), offset: Vector::ZERO, blur_radius: 6.0 };
             s
         } else if hot(status) {
             plain(Some(ink(12)), text(), None, 999.0)
