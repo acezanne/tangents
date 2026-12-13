@@ -138,10 +138,22 @@ impl Tangents {
         self.apply_chords(timed);
     }
 
+    /// Track `t`'s role in the chord field when it has none of its own: follow; but a piano roll
+    /// instrument from before they took part (see `settings::TrackSettings::roll_chords`)
+    /// ignores the chords, so an old project sounds as it did.
+    pub(super) fn default_chord_role(&self, t: TrackId) -> Role {
+        if self.studio.is_roll_track(t) && !self.settings_of(t).roll_chords { Role::Ignore } else { Role::Follow }
+    }
+
+    /// Track `t`'s role in the chord field: its own, else the default.
+    pub(super) fn chord_role_of(&self, t: TrackId) -> Role {
+        self.settings_of(t).chord_role.unwrap_or_else(|| self.default_chord_role(t))
+    }
+
     /// Track `t`'s role, an undo step like its other settings.
     fn set_chord_role(&mut self, t: TrackId, role: Role) {
         let mut s = self.settings_of(t);
-        s.chord_role = (role != Role::Follow).then_some(role);
+        s.chord_role = (role != self.default_chord_role(t)).then_some(role);
         if s == self.settings_of(t) {
             return;
         }
@@ -156,33 +168,38 @@ impl Tangents {
         self.apply_chords(false);
     }
 
-    /// The instrument track pinned to the bass tone, if any.
+    /// The instrument track pinned to the bass tone, if any: of the canvas instruments and the
+    /// piano roll instruments that take part (not ignoring the chords).
     pub(super) fn chord_lowest(&self) -> Option<TrackId> {
         if !self.projects.meta.chords.pin_lowest {
             return None;
         }
-        chords::lowest(&self.studio.instrument_pitches()).map(TrackId)
+        let mut tracks = self.studio.instrument_pitches();
+        for r in self.studio.roll_tracks() {
+            if self.chord_role_of(r.track) != Role::Ignore {
+                tracks.push((r.track.0, self.studio.notes_of(r.clip).iter().map(|n| n.pitch).collect()));
+            }
+        }
+        chords::lowest(&tracks).map(TrackId)
     }
 
-    /// What each instrument track plays of the chosen chord.
-    fn chord_maps(&self) -> Vec<(TrackId, Maps)> {
+    /// What track `t` plays of the chosen chord (by its role; `lowest` the track pinned to the
+    /// bass tone).
+    pub(super) fn chord_maps_of(&self, t: TrackId, lowest: Option<TrackId>) -> Maps {
         let field = &self.projects.meta.chords;
+        let role = chords::role_of(self.chord_role_of(t), lowest == Some(t));
+        let e = self.effective(t);
+        field
+            .pick
+            .as_ref()
+            .and_then(|p| chords::realise(p, e.root, &e.mode, field.voicing))
+            .map_or_else(Maps::identity, |(scale, chord)| chords::maps(&scale, &chord, field.inversion, field.rule, role))
+    }
+
+    /// What each canvas instrument track plays of the chosen chord.
+    fn chord_maps(&self) -> Vec<(TrackId, Maps)> {
         let lowest = self.chord_lowest();
-        self.studio
-            .instruments()
-            .iter()
-            .map(|inst| {
-                let t = inst.track;
-                let role = chords::role_of(self.settings_of(t).chord_role.unwrap_or_default(), lowest == Some(t));
-                let e = self.effective(t);
-                let maps = field
-                    .pick
-                    .as_ref()
-                    .and_then(|p| chords::realise(p, e.root, &e.mode, field.voicing))
-                    .map_or_else(Maps::identity, |(scale, chord)| chords::maps(&scale, &chord, field.inversion, field.rule, role));
-                (t, maps)
-            })
-            .collect()
+        self.studio.instruments().iter().map(|inst| (inst.track, self.chord_maps_of(inst.track, lowest))).collect()
     }
 
     /// Tells the player's table what the field asks for now. `timed`: a new choice, which waits
@@ -200,13 +217,17 @@ impl Tangents {
                 changed = true;
             }
         }
-        // The piano roll instruments' snap to scale shares the table: it comes in at once, and
-        // live input plays through it too (see `roll_tracks`).
+        // The piano roll instruments: their snap to scale, then the chord as their role takes
+        // it (see `roll_tracks::roll_sound`). Live input plays through the same map, so a key
+        // sounds as the take recorded with it will play back: the take keeps the keys struck
+        // (snapped), and only the player moves them to the chord, once. A new chord comes in
+        // on its beat or bar as the canvas instruments' does; a snap change at once.
         for t in self.studio.roll_tracks().iter().map(|i| i.track) {
-            let m = self.roll_snap(t).map_or_else(Maps::identity, |s| Maps { weak: s, strong: s });
+            let m = self.roll_sound(t).unwrap_or_else(Maps::identity);
             let cur = self.chords.told.get(&t).copied().unwrap_or_else(Maps::identity);
-            if cur != m && self.chords.maps.set(t, &soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong }, None) {
+            if cur != m && self.chords.maps.set(t, &soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong }, at) {
                 self.chords.told.insert(t, m);
+                changed = true;
             }
             self.chords.maps.set_live(t, !m.is_identity());
             want.push((t, m));
@@ -427,7 +448,7 @@ impl Tangents {
 
     /// The inspector's chord role row for instrument track `t` (in the override section).
     pub(super) fn chord_role_row(&self, t: TrackId) -> Element<'_, Message> {
-        let own = self.settings_of(t).chord_role.unwrap_or_default();
+        let own = self.chord_role_of(t);
         let id = t.0;
         let opt = |label: &'static str, r: Role| (label.to_string(), own == r, Some(Message::Chords(ChordMsg::Role(id, r))));
         let mut r = row![controls::group(vec![opt("follow", Role::Follow), opt("root only", Role::Root), opt("ignore", Role::Ignore)])]

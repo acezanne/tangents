@@ -284,6 +284,7 @@ impl Tangents {
                 vec![Target { track: *t, what: What::Variance { which: 1 } }, Target { track: *t, what: What::Variance { which: 0 } }]
             }
             Message::Device(super::device::DeviceMsg::Bar(t, key, crate::ui::device_bar::BarInput::Begin(_))) => vec![self.device_target(*t, key)?],
+            Message::Mix(MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Press)) => vec![self.aux_solo_target()?],
             Message::SynthPad(w, XyInput::Begin(_)) => {
                 let [x, y] = w.ids();
                 vec![param(synth.0, Slot::Instrument, x), param(synth.0, Slot::Instrument, y)]
@@ -314,6 +315,11 @@ impl Tangents {
             Message::Mix(MixMsg::PanSet(..) | MixMsg::PanRelease) => Some(matches!(m, Message::Mix(MixMsg::PanRelease))),
             Message::Variance(VarianceMsg::Pad(_, i)) => xy(i),
             Message::SynthPad(_, i) => xy(i),
+            Message::Mix(MixMsg::AuxSolo(i)) => match i {
+                crate::ui::switch::SwitchInput::Press | crate::ui::switch::SwitchInput::Hold(true) => Some(false),
+                crate::ui::switch::SwitchInput::Release | crate::ui::switch::SwitchInput::Hold(false) => Some(true),
+                crate::ui::switch::SwitchInput::Context(_) => None,
+            },
             Message::Device(super::device::DeviceMsg::Bar(_, _, i)) => match i {
                 crate::ui::device_bar::BarInput::Begin(_) | crate::ui::device_bar::BarInput::Move(_) => Some(false),
                 crate::ui::device_bar::BarInput::End => Some(true),

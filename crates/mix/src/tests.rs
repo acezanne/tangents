@@ -3098,3 +3098,178 @@ fn a_device_parameter_lane_goes_out_in_the_tracks_ring_with_its_notes() {
     r.render(&s, 0, 64, &mut o);
     out.drain(|_, _, _| panic!("a render sends nothing"));
 }
+
+/// tangents fork: a burst of DC (2400 frames) sent to an aux return with a plate reverb, the
+/// track itself not to main: only the return is heard.
+fn burst_into_reverb() -> Session {
+    let (mut s, t) = session_with_dc(0.5, 2400);
+    let bus = s.add_bus("Verb", ChannelFormat::Stereo);
+    let aux = s.add_track(TrackKind::Aux, ChannelFormat::Stereo, Some("Verb"));
+    let a = s.track_mut(aux).unwrap();
+    a.mixer.input = Route::Bus(bus);
+    a.mixer.inserts[0] = Some(Insert::new("plate_reverb"));
+    let tr = s.track_mut(t).unwrap();
+    tr.mixer.output = Route::None;
+    let mut send = soundcraft_model::SendSlot::new(Route::Bus(bus));
+    send.level_db = 0.0;
+    tr.mixer.sends[0] = Some(send);
+    s
+}
+
+/// The loudest sample of `out`'s first `n` frames.
+fn peak_of(out: &[Vec<f32>], n: usize) -> f32 {
+    out.iter().flat_map(|c| c.iter().take(n)).fold(0.0_f32, |m, x| m.max(x.abs()))
+}
+
+#[test]
+fn a_dry_reset_lets_the_aux_reverb_ring_out_and_a_full_one_ends_it() {
+    let s = burst_into_reverb();
+    let mut m = MixEngine::new(48_000.0, 512);
+    let mut out = vec![vec![0.0; 512]; 2];
+    for k in 0..8 {
+        m.render(&s, k * 512, 512, &mut out);
+    }
+    assert!(peak_of(&out, 512) > 1e-3, "the reverb sounds while playing");
+    // A transport stop: the track stops, the return rings on, quieter block by block.
+    m.reset_dry();
+    m.monitor_only = true;
+    let mut peaks = Vec::new();
+    for k in 0..40 {
+        m.render(&s, 4096 + k * 512, 512, &mut out);
+        peaks.push(peak_of(&out, 512));
+    }
+    assert!(peaks[0] > 1e-4, "the tail goes on after the stop: {peaks:?}");
+    let early = peaks[..10].iter().copied().fold(0.0_f32, f32::max);
+    let late = peaks[30..].iter().copied().fold(0.0_f32, f32::max);
+    assert!(late < early, "and decays: {early} then {late}");
+    // A full reset (a seek, a second stop): silence at once.
+    m.reset();
+    m.render(&s, 4096 + 40 * 512, 512, &mut out);
+    assert_eq!(peak_of(&out, 512), 0.0);
+}
+
+#[test]
+fn a_dry_reset_with_nothing_on_an_effect_is_silent_at_once() {
+    let (s, _) = session_with_dc(0.5, 48_000);
+    let mut m = MixEngine::new(48_000.0, 512);
+    let mut out = vec![vec![0.0; 512]; 2];
+    m.render(&s, 0, 512, &mut out);
+    assert!(peak_of(&out, 512) > 0.1);
+    m.reset_dry();
+    m.monitor_only = true;
+    m.render(&s, 512, 512, &mut out);
+    assert_eq!(peak_of(&out, 512), 0.0, "the dry signal stops at once");
+}
+
+/// tangents fork: a DC track to main and sent (at -6 dB) to an aux return without effects, and a
+/// master track; `dry` false: the track not to main, `send` false: no send.
+fn aux_solo_session(dry: bool, send: bool) -> (Session, TrackId) {
+    let (mut s, t) = session_with_dc(0.5, 48_000);
+    let bus = s.add_bus("Verb", ChannelFormat::Stereo);
+    let aux = s.add_track(TrackKind::Aux, ChannelFormat::Stereo, Some("Verb"));
+    s.track_mut(aux).unwrap().mixer.input = Route::Bus(bus);
+    let master = s.add_track(TrackKind::Master, ChannelFormat::Stereo, None);
+    let tr = s.track_mut(t).unwrap();
+    if !dry {
+        tr.mixer.output = Route::None;
+    }
+    if send {
+        let mut snd = soundcraft_model::SendSlot::new(Route::Bus(bus));
+        snd.level_db = -6.0;
+        tr.mixer.sends[0] = Some(snd);
+    }
+    (s, master)
+}
+
+/// The left output of `total` samples from 0 in blocks of `block`, with modulation `m`.
+fn aux_solo_render(s: &Session, m: Option<Arc<crate::Modulation>>, block: usize, total: usize) -> Vec<f32> {
+    let mut eng = MixEngine::new(48_000.0, block);
+    eng.modulation = m;
+    let mut out = vec![vec![0.0; block]; 2];
+    let mut left = Vec::with_capacity(total);
+    let mut pos = 0;
+    while left.len() < total {
+        let n = block.min(total - left.len());
+        eng.render(s, pos, n, &mut out);
+        left.extend_from_slice(&out[0][..n]);
+        pos += n as i64;
+    }
+    left
+}
+
+fn aux_solo_set(on: bool) -> Option<Arc<crate::Modulation>> {
+    Some(Arc::new(crate::Modulation::new(0, 1, Vec::new()).with_aux_solo(on)))
+}
+
+fn close(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+}
+
+#[test]
+fn the_aux_solo_takes_the_dry_signal_out_of_main_and_keeps_the_returns_fed() {
+    let (full, _) = aux_solo_session(true, true);
+    let (wet, _) = aux_solo_session(false, true);
+    let (dry, _) = aux_solo_session(true, false);
+    let n = 4096;
+    let f = aux_solo_render(&full, None, 512, n);
+    let w = aux_solo_render(&wet, None, 512, n);
+    let d = aux_solo_render(&dry, None, 512, n);
+    assert!(w[100] > 0.01 && d[100] > 0.1, "both parts sound: wet {} dry {}", w[100], d[100]);
+    // Off (set off, or no table at all): everything.
+    assert!(close(&aux_solo_render(&full, aux_solo_set(false), 512, n), &f));
+    // On: the returns alone, from the first sample (a start does not fade in).
+    let on = aux_solo_render(&full, aux_solo_set(true), 512, n);
+    assert!(close(&on, &w), "{} vs {}", on[100], w[100]);
+}
+
+/// A lane on main switches it on and off where it says, fading over a few milliseconds (no
+/// click), the same at any block size.
+#[test]
+fn an_aux_solo_lane_switches_it_in_its_span_without_a_click_at_any_block_size() {
+    let (mut full, master) = aux_solo_session(true, true);
+    let (wet, _) = aux_solo_session(false, true);
+    let mut lane = soundcraft_model::AutomationLane::new(crate::aux_solo_param());
+    for (at, v) in [(0, 0.0), (4799, 0.0), (4800, 1.0), (9599, 1.0), (9600, 0.0)] {
+        lane.set_point(at, v);
+    }
+    full.track_mut(master).unwrap().automation.push(lane);
+    let n = 14_400;
+    let (plain, _) = aux_solo_session(true, true);
+    let f = aux_solo_render(&plain, None, 1024, n);
+    let w = aux_solo_render(&wet, None, 1024, n);
+    let out = aux_solo_render(&full, None, 1024, n);
+    let ramp = (crate::AUX_SOLO_RAMP_S * 48_000.0) as usize;
+    assert!(close(&out[..4800], &f[..4800]), "off before the span");
+    assert!(close(&out[4800 + ramp + 1..9600], &w[4800 + ramp + 1..9600]), "the returns alone in it");
+    assert!(close(&out[9600 + ramp + 1..], &f[9600 + ramp + 1..]), "everything again after it");
+    // The dry signal goes and comes over the ramp, a small step a sample (it is 0.35 here).
+    let jump = out[1..].iter().zip(&out).map(|(a, b)| (a - b).abs()).fold(0.0_f32, f32::max);
+    assert!(jump < 0.01 && f[100] - w[100] > 0.1, "the largest step between samples {jump}");
+    // Playback's small blocks render what a bounce's large ones do.
+    for block in [37, 128, 512] {
+        assert!(close(&aux_solo_render(&full, None, block, n), &out), "block {block}");
+    }
+}
+
+/// The matrix on main's aux solo decides it over the setting.
+#[test]
+fn the_matrix_drives_the_aux_solo_over_its_setting() {
+    let (full, master) = aux_solo_session(true, true);
+    let (wet, _) = aux_solo_session(false, true);
+    let n = 2048;
+    let row = |v: f32, set: bool| {
+        let target = crate::ModTarget { track: master, param: crate::ModParam::AuxSolo, range: crate::ModRange::Steps { min: 0.0, max: 1.0 } };
+        let conn = crate::ModConnection {
+            signal: Arc::from([v].as_slice()),
+            ratio: 1.0,
+            depth: 1.0,
+            gain: 1.0,
+            targets: vec![crate::ModLink::full(target)],
+            live: None,
+            driven: None,
+        };
+        Some(Arc::new(crate::Modulation::new(0, 48_000, vec![conn]).with_aux_solo(set)))
+    };
+    assert!(close(&aux_solo_render(&full, row(1.0, false), 512, n), &aux_solo_render(&wet, None, 512, n)));
+    assert!(close(&aux_solo_render(&full, row(0.0, true), 512, n), &aux_solo_render(&full, None, 512, n)));
+}

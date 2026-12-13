@@ -77,7 +77,15 @@ pub enum ModParam {
     Velocity(u8),
     /// A drum track's variance: 0 intensity, 1 predictability.
     Variance(u8),
+    /// On main's track: the aux returns alone (0 off, 1 on; on from a half): the tracks' dry
+    /// signal leaves main, their sends still feed the returns (see `MixEngine` and
+    /// [`AUX_SOLO_RAMP_S`]).
+    AuxSolo,
 }
+
+/// How long the aux solo takes to take the dry signal out of main or bring it back (a short
+/// crossfade, so switching it on the beat does not click).
+pub const AUX_SOLO_RAMP_S: f32 = 0.005;
 
 /// How a target's normalised 0..1 maps to its units.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,6 +277,10 @@ pub struct Modulation {
     drivers: Vec<ModDriver>,
     /// By slot number (at most [`MAX_SLOTS`]).
     slots: Vec<PerfSlot>,
+    /// Main's aux solo where nothing else decides it (no connection on it, no lane): the host's
+    /// setting of it (see `ModParam::AuxSolo`). Carried by the table so playback and every
+    /// render have it from the same place.
+    pub aux_solo: bool,
 }
 
 impl std::fmt::Debug for Modulation {
@@ -326,7 +338,7 @@ impl Modulation {
                 gain: if c.gain.is_finite() { c.gain.clamp(0.0, 64.0) } else { 1.0 },
             })
             .collect();
-        Modulation { start, len: len.max(1), conns, targets, drivers: Vec::new(), slots: Vec::new() }
+        Modulation { start, len: len.max(1), conns, targets, drivers: Vec::new(), slots: Vec::new(), aux_solo: false }
     }
 
     /// This table with `drivers` on `slots` (see the module notes; slots past [`MAX_SLOTS`]
@@ -370,6 +382,12 @@ impl Modulation {
         v
     }
 
+    /// This table with main's aux solo set to `on` where nothing else decides it.
+    pub fn with_aux_solo(mut self, on: bool) -> Modulation {
+        self.aux_solo = on;
+        self
+    }
+
     pub fn is_empty(&self) -> bool {
         self.conns.is_empty() || self.targets.is_empty()
     }
@@ -395,7 +413,15 @@ impl Modulation {
             .collect();
         // The drivers stay (the automation renders); nothing is held, and nothing echoes.
         let slots = self.slots.iter().map(|_| PerfSlot::default()).collect();
-        Modulation { start: self.start, len: self.len, conns, targets: self.targets.clone(), drivers: self.drivers.clone(), slots }
+        Modulation {
+            start: self.start,
+            len: self.len,
+            conns,
+            targets: self.targets.clone(),
+            drivers: self.drivers.clone(),
+            slots,
+            aux_solo: self.aux_solo,
+        }
     }
 
     /// Arrangement passes (as a real number) from the arrangement's start to timeline `pos`, with
@@ -480,6 +506,7 @@ fn kind(p: &ModParam) -> u8 {
         ModParam::Plugin { .. } => 3,
         ModParam::Velocity(_) => 4,
         ModParam::Variance(_) => 5,
+        ModParam::AuxSolo => 6,
     }
 }
 

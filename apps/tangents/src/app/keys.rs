@@ -11,6 +11,9 @@
 //!
 //! h the hotspots (the panel's flame tab), again: back to the channel inspected before.
 //!
+//! The key left of 1 (and the key left of Z on ISO keyboards), held: main's aux returns alone
+//! while held (see `aux_solo`; it takes its press and release before these shortcuts).
+//!
 //! ctrl tab the next channel's inspector, shift ctrl tab the one before (round, in the mixer's
 //! order, the hotspots first).
 //!

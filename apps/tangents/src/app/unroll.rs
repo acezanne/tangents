@@ -366,6 +366,7 @@ fn lane_values(t: &Track, p: &ModParam, v: f32) -> Vec<(AutoParam, f32)> {
             let which = if *w == 0 { soundcraft_mix::VARIANCE_INTENSITY } else { soundcraft_mix::VARIANCE_PREDICT };
             vec![(soundcraft_mix::variance_param(which), v)]
         }
+        ModParam::AuxSolo => vec![(soundcraft_mix::aux_solo_param(), v)],
         ModParam::Velocity(_) => Vec::new(),
     }
 }

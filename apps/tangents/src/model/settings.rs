@@ -142,6 +142,15 @@ pub struct TrackSettings {
     /// canvas shape instrument. The engine track is an instrument track either way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub roll: bool,
+    /// A piano roll instrument made since piano roll instruments take part in the chord field:
+    /// unless its role says otherwise it follows the chords, as a canvas instrument does. Without
+    /// it (one from an older project) it ignores them, so an old project sounds as it did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub roll_chords: bool,
+    /// Main's: the aux returns alone (see `app::aux_solo`), where neither the matrix nor a lane
+    /// decides it. Absent (an older project): off. An undo step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aux_solo: bool,
     /// A piano roll instrument's snap to scale: its notes sound at the nearest pitch of its key
     /// and scale (its own, or the project's), and live input plays and records that way. The
     /// notes stay as written (see `app::roll_tracks`). An undo step.
@@ -581,6 +590,7 @@ impl TrackSettings {
             || self.kit.is_some()
             || self.detail.is_some()
             || self.roll
+            || self.aux_solo
             || self.snap
             || self.take.is_some()
             || self.part.is_some()

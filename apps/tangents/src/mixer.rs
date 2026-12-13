@@ -119,7 +119,7 @@ impl Studio {
     }
 
     /// The track of `ch` for an edit: the main channel's is made first if need be (in gesture `key`).
-    fn track_for_edit(&mut self, key: &str, ch: Channel) -> Res<TrackId> {
+    pub(crate) fn track_for_edit(&mut self, key: &str, ch: Channel) -> Res<TrackId> {
         if let Channel::Aux(n) = ch {
             return self.aux_for_edit(key, n);
         }

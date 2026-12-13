@@ -648,6 +648,8 @@ impl Tangents {
         studio.share_grains(self.studio.grains_arc());
         studio.share_stops(self.studio.stops_arc());
         self.player.stop();
+        // The project left leaves no effect tails ringing into the next one.
+        self.player.silence();
         self.player.close_editors();
         self.pending_states.clear();
         self.studio = studio;

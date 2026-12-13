@@ -49,7 +49,7 @@ impl Tangents {
     }
 
     /// Track `t`'s pattern notes in the pass `ear` hears.
-    fn heard_generated(&self, t: TrackId, ear: &Ear) -> Vec<crate::pattern::notes::Gen> {
+    pub(super) fn heard_generated(&self, t: TrackId, ear: &Ear) -> Vec<crate::pattern::notes::Gen> {
         let Some((all, n)) = self.pattern.generated.get(&t) else { return Vec::new() };
         super::pattern::of_pass(all, ear.pass.rem_euclid(i64::from((*n).max(1))), self.studio.total_ticks())
     }

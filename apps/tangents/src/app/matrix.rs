@@ -53,6 +53,8 @@ pub struct MatrixState {
     /// The table's targets as they are moved at the playhead (in their units; NaN where no
     /// row sets one), read each tick while playing: the controls follow them. Empty: stopped.
     pub moved: Vec<f32>,
+    /// Main's aux solo in the last table (see `aux_solo`).
+    solo: bool,
 }
 
 /// The engine's side of the matrix: connections, drivers of performance controls, and the
@@ -253,6 +255,8 @@ impl Tangents {
         // and main is not routed anywhere (see `soundcraft_mix`).
         if t.kind != TrackKind::Master {
             push("mixer", "pan", Kind::Mixer, What::Pan);
+        } else {
+            push("mixer", "aux solo", Kind::Mixer, What::AuxSolo);
         }
         // Every track that can send offers both sends, made or not (connecting makes one).
         if sends {
@@ -357,6 +361,8 @@ impl Tangents {
                 (ModParam::Variance((*which).min(1)), ModRange::Linear { min: 0.0, max: 1.0 })
             }
             What::Perf { .. } => return Err(PERF_TARGET),
+            What::AuxSolo if t.kind == TrackKind::Master => (ModParam::AuxSolo, ModRange::Steps { min: 0.0, max: 1.0 }),
+            What::AuxSolo => return Err("not main"),
         };
         Ok(ModTarget { track: t.id, param, range })
     }
@@ -383,6 +389,7 @@ impl Tangents {
             What::Param { param, .. } => param.clone(),
             What::Velocity { pitch } => format!("velocity {pitch}"),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.to_string(),
+            What::AuxSolo => "aux solo".to_string(),
             What::Perf { axis, .. } => return format!("performance · gone · {}", if *axis == 0 { "across" } else { "up" }),
         };
         format!("track {} · {what}", target.track)
@@ -495,6 +502,7 @@ impl Tangents {
             What::Send { n } => format!("send {}", n + 1),
             What::Velocity { pitch } => format!("velocity {pitch}"),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.into(),
+            What::AuxSolo => "aux solo".into(),
             What::Perf { id, axis } => {
                 let c = self.projects.meta.matrix.perf_control(*id);
                 let name = c.map_or("control", |c| c.name.as_str());
@@ -618,19 +626,23 @@ impl Tangents {
         self.serve_controls();
         let len = self.studio.total_ticks();
         let Built { conns, drivers, slots } = self.matrix_built();
-        let same = self
-            .matrix
-            .built
-            .as_ref()
-            .is_some_and(|(l, c, d, s)| *l == len && same_connections(c, &conns) && same_drivers(d, &drivers) && *s == slots);
+        // Main's aux solo where nothing else decides it travels with the table (see `aux_solo`).
+        let solo = self.aux_solo_rest();
+        let same = self.matrix.solo == solo
+            && self
+                .matrix
+                .built
+                .as_ref()
+                .is_some_and(|(l, c, d, s)| *l == len && same_connections(c, &conns) && same_drivers(d, &drivers) && *s == slots);
         if same {
             return;
         }
         let cells: Vec<PerfSlot> = slots.iter().map(|k| self.matrix.slots.entry(*k).or_default().clone()).collect();
-        let table = Arc::new(Modulation::new(0, len, conns.clone()).with_drivers(drivers.clone(), cells));
+        let table = Arc::new(Modulation::new(0, len, conns.clone()).with_drivers(drivers.clone(), cells).with_aux_solo(solo));
         self.matrix.built = Some((len, conns, drivers, slots));
+        self.matrix.solo = solo;
         self.player.set_modulation(Arc::clone(&table));
-        self.studio.engine.modulation = (!table.is_empty()).then(|| Arc::clone(&table));
+        self.studio.engine.modulation = (!table.is_empty() || solo).then(|| Arc::clone(&table));
         self.matrix.table = Some(table);
     }
 

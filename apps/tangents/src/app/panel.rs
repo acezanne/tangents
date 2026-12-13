@@ -1447,7 +1447,12 @@ impl Tangents {
     /// row (see `rows`); an empty one its chooser alone.
     fn auxes(&self) -> Element<'_, Message> {
         let mut col = Column::new().spacing(10);
-        col = col.push(row![caption("aux sends"), space().width(Length::Fill), caption("fed by each track's xy pad")].align_y(Alignment::Center));
+        // The aux solo's switch by the heading (see `aux_solo`).
+        col = col.push(
+            row![caption("aux sends"), self.aux_solo_switch(), space().width(Length::Fill), caption("fed by each track's xy pad")]
+                .spacing(10)
+                .align_y(Alignment::Center),
+        );
         let s = self.scope(Channel::Main, false);
         for n in 0..crate::mixer::AUX.len() {
             col = col.push(match self.studio.aux_effect(n) {

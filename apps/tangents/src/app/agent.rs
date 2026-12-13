@@ -282,7 +282,7 @@ impl Tangents {
                 let t = self.studio.add_roll_track(key, None)?;
                 let mut tracks = self.projects.meta.tracks.clone();
                 let mut s = settings::of(&tracks, t.0);
-                s.roll = true;
+                (s.roll, s.roll_chords) = (true, true);
                 settings::put(&mut tracks, t.0, s);
                 self.projects.set_tracks(tracks);
                 let mark = self.new_mark();

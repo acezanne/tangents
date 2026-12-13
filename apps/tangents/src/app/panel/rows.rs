@@ -294,6 +294,8 @@ impl Tangents {
         let Some(info) = soundcraft_dsp::plugin_info(DRUM_SAMPLER) else { return space().into() };
         let mutes = self.studio.row_mutes_of(s.track);
         let pink = theme::track_ink(self.drum_color(s.track));
+        // Each pad's hit mark: its track lit up to its level as it sounds (see `pad_glow`).
+        let glow = self.pad_glow(s.track, ROWS.len());
         let mut r = Row::new().spacing(0);
         for (row_i, name) in ROWS.iter().enumerate() {
             let Some(p) = info.param(&format!("{name}_level")) else { continue };
@@ -307,6 +309,10 @@ impl Tangents {
             f.dim = muted;
             f.chosen = self.view.pad == row_i;
             f.readout = format!("{v:+.0}");
+            if let Some(g) = glow.get(row_i).copied().filter(|g| *g > 0.0) {
+                let travel = f.value.max(0.15);
+                f.meter = Some(crate::model::mix::Meter::hit(travel * g, g));
+            }
             let id = p.id;
             let fader = self.pickable(fader::view(f, move |i| Message::Mix(MixMsg::Param(Target::Drums, id, i))));
             // The pad's toggle: lit while it plays, hollow when muted.

@@ -252,6 +252,9 @@ pub enum What {
         id: u64,
         axis: u8,
     },
+    /// Main's aux solo (on its track): the aux returns alone, on from a half (see
+    /// `app::aux_solo`).
+    AuxSolo,
 }
 
 /// How rows on one parameter combine, as the owner reads it.

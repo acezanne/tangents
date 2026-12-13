@@ -135,10 +135,10 @@ impl Tangents {
         .spacing(8)
         .align_y(Alignment::Center);
         rows = rows.push(setting_row("shuffle", shuffle.into(), has_swing, Message::Override(id, Ov::Swing(None))));
-        // An instrument's part in the chord field (a piano roll instrument has none).
-        if !drums && !self.studio.is_roll_track(t) {
+        // An instrument's part in the chord field (canvas and piano roll instruments alike).
+        if !drums {
             let role = own.chord_role;
-            let back = Message::Chords(super::chords::ChordMsg::Role(id, crate::model::chords::Role::Follow));
+            let back = Message::Chords(super::chords::ChordMsg::Role(id, self.default_chord_role(t)));
             rows = rows.push(setting_row("chords", self.chord_role_row(t), role.is_some(), back));
         }
         Some(column![head, rows].spacing(2).into())

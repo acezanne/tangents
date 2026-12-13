@@ -241,7 +241,7 @@ pub fn apply(s: &mut Studio, key: &str, plan: &Plan, kit: &str, now: &CanvasNow)
                 s.rename_track(key, t, &name)?;
                 s.rolls.push(t);
                 let mut own = settings::of(&out.tracks, t.0);
-                own.roll = true;
+                (own.roll, own.roll_chords) = (true, true);
                 settings::put(&mut out.tracks, t.0, own);
                 (t, s.roll_tracks().into_iter().find(|i| i.track == t).ok_or("the new track has no clip")?.clip)
             }

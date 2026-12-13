@@ -2279,3 +2279,107 @@ fn a_cued_session_capture_begins_at_the_wrap_or_with_play() {
     drop(cap);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// tangents fork: an audio thread playing a burst of DC (2400 frames) sent to an aux return
+/// with a plate reverb (the track itself not to main), nothing monitored; with `verb` off the
+/// track goes to main dry instead.
+fn burst_state(verb: bool) -> (AudioState, std::sync::mpsc::Sender<Cmd>) {
+    use soundcraft_model::{ChannelFormat, Clip, Insert, Route, SendSlot, SourceAudio, SourceId, TrackKind};
+    let mut s = soundcraft_model::Session::default();
+    let t = s.add_track(TrackKind::Audio, ChannelFormat::Mono, None);
+    s.pool.insert(SourceId(7), Arc::new(SourceAudio::new(craft_audio::AudioBuffer { sample_rate: 48_000, channels: vec![vec![0.5; 2400]] })));
+    let id = s.new_clip_id();
+    s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::audio(id, "x", SourceId(7), 0, 0, 2400));
+    if verb {
+        let bus = s.add_bus("Verb", ChannelFormat::Stereo);
+        let aux = s.add_track(TrackKind::Aux, ChannelFormat::Stereo, Some("Verb"));
+        let a = s.track_mut(aux).unwrap();
+        a.mixer.input = Route::Bus(bus);
+        a.mixer.inserts[0] = Some(Insert::new("plate_reverb"));
+        let tr = s.track_mut(t).unwrap();
+        tr.mixer.output = Route::None;
+        let mut send = SendSlot::new(Route::Bus(bus));
+        send.level_db = 0.0;
+        tr.mixer.sends[0] = Some(send);
+    } else {
+        // Longer than the test plays: the dry track sounds until the stop.
+        let long = vec![0.5; 48_000];
+        s.pool.insert(SourceId(7), Arc::new(SourceAudio::new(craft_audio::AudioBuffer { sample_rate: 48_000, channels: vec![long] })));
+        s.track_mut(t).unwrap().playlist_mut().unwrap().clips[0].length = 48_000;
+    }
+    let shared = Arc::new(Shared {
+        position: AtomicI64::new(0),
+        free_position: AtomicI64::new(0),
+        heard: crate::clock::Heard::default(),
+        playing: AtomicBool::new(false),
+        speed: AtomicU32::new(1000),
+        meters: Mutex::new(MeterSnapshot::default()),
+        scope: Arc::new(crate::scope::Scope::new()),
+    });
+    let (tx, rx) = channel();
+    let st = AudioState::new(rx, shared, Arc::new(s), 48_000.0, channel().0);
+    tx.send(Cmd::Play { from: 0, end: None, looped: None }).unwrap();
+    (st, tx)
+}
+
+fn loudest(out: &[f32]) -> f32 {
+    out.iter().fold(0.0_f32, |m, x| m.max(x.abs()))
+}
+
+#[test]
+fn after_a_stop_the_aux_reverb_rings_out_and_a_second_stop_ends_it() {
+    let (mut st, tx) = burst_state(true);
+    let mut out = vec![0.0f32; 2048];
+    for _ in 0..4 {
+        st.fill(&mut out, 2);
+    }
+    assert!(loudest(&out) > 1e-3, "the return sounds while playing");
+    tx.send(Cmd::Stop).unwrap();
+    let mut peaks = Vec::new();
+    for _ in 0..40 {
+        st.fill(&mut out, 2);
+        peaks.push(loudest(&out));
+    }
+    assert!(peaks[0] > 1e-4, "nothing monitored, yet the tail is heard after the stop: {peaks:?}");
+    let (early, late) = (peaks[..10].iter().copied().fold(0.0, f32::max), peaks[30..].iter().copied().fold(0.0, f32::max));
+    assert!(late < early, "and decays: {early} then {late}");
+    // Stop again, while stopped: it ends.
+    tx.send(Cmd::Stop).unwrap();
+    st.fill(&mut out, 2);
+    assert_eq!(loudest(&out), 0.0);
+    assert_eq!(st.tail, 0, "and nothing more is rendered");
+}
+
+#[test]
+fn a_stopped_tail_ends_once_quiet_and_the_dry_signal_stops_at_once() {
+    let (mut st, tx) = burst_state(false);
+    let mut out = vec![0.0f32; 2048];
+    st.fill(&mut out, 2);
+    assert!(loudest(&out) > 0.1);
+    tx.send(Cmd::Stop).unwrap();
+    st.fill(&mut out, 2);
+    assert_eq!(loudest(&out), 0.0, "the dry track stops at once");
+    assert!(st.tail > 0, "a tail is rendered for a moment");
+    // Quiet for half a second (12 callbacks of 1024 frames): back to idle, no blocks rendered.
+    for _ in 0..30 {
+        st.fill(&mut out, 2);
+    }
+    assert_eq!(st.tail, 0);
+}
+
+#[test]
+fn starting_again_carries_the_tail_on_uncut() {
+    let (mut st, tx) = burst_state(true);
+    let mut out = vec![0.0f32; 2048];
+    for _ in 0..4 {
+        st.fill(&mut out, 2);
+    }
+    tx.send(Cmd::Stop).unwrap();
+    st.fill(&mut out, 2);
+    let before = *out.last().unwrap();
+    // Play again from past the burst: the reverb's tail goes on where it was (no jump to 0).
+    tx.send(Cmd::Play { from: 24_000, end: None, looped: None }).unwrap();
+    st.fill(&mut out, 2);
+    assert!(before.abs() > 1e-5 && out[0].abs() > 1e-5, "still ringing across the start: {before} then {}", out[0]);
+    assert!((out[0] - before).abs() < 0.05, "no step: {before} then {}", out[0]);
+}

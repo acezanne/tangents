@@ -371,3 +371,37 @@ fn a_press_by_a_handle_where_none_is_still_goes_to_what_is_there() {
     look.settle(&[RELEASE]);
     assert_eq!(look.app.canvas.shapes[0], before);
 }
+
+#[test]
+fn the_panel_left_of_a_shape_takes_its_slider_at_the_first_press() {
+    let Some((mut look, off)) = window(vec![line(0, (2.5, 0.0), (3.5, 0.0))]) else { return };
+    look.app.view.shape_sel = vec![0];
+    look.settle(&[]);
+    let (p, side) = look.app.tips.spot.get().expect("the panel placed");
+    assert_eq!(side, crate::app::tips::Side::Left, "room on the left: left of the shape");
+    let (x0, x1, y) = crate::app::tips::velocity_slider_in(p);
+    // From the slider's own value (100), pressed and dragged to its lower third.
+    let at = |f: f32| Point::new(x0 + (x1 - x0) * f + off.x, y + off.y);
+    let knob = at((100.0 - 1.0) / 126.0);
+    to(&mut look, knob);
+    drag(&mut look, knob, at(0.3), |_| {});
+    let v = look.app.canvas.shapes[0].velocity.expect("a velocity of its own");
+    assert!((30..=50).contains(&v), "dragged at the first press: {v}");
+    assert_eq!(look.app.canvas.shapes[0].anchors[0].at, Pt::new(2.5, 0.0), "the shape stays");
+    assert_eq!(look.app.view.shape_sel, vec![0], "still selected");
+    // One undo step.
+    let _ = look.app.update(Message::Undo);
+    assert_eq!(look.app.canvas.shapes[0].velocity, None);
+}
+
+#[test]
+fn a_full_width_shapes_panel_goes_under_or_over_it_clear_of_its_box() {
+    let Some((look, _)) = full_width() else { return };
+    let (p, side) = look.app.tips.spot.get().expect("the panel placed");
+    assert!(matches!(side, crate::app::tips::Side::Below | crate::app::tips::Side::Above), "no room on the left: {side:?}");
+    let v = look.app.canvas_view();
+    let r = v.sel_rect(&look.app.canvas.shapes, &look.app.view.shape_sel).expect("a selection");
+    let reach = crate::model::transform::BOX_PAD + crate::model::transform::KNOB_RISE;
+    let (top, bottom) = (r.y0.min(r.y1) - reach, r.y0.max(r.y1) + reach);
+    assert!(f64::from(p.y) >= bottom || f64::from(p.y) < top, "off the box and its knob: {p:?} {top} {bottom}");
+}

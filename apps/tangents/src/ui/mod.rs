@@ -48,6 +48,7 @@ pub mod scrollbar;
 pub mod space;
 pub mod spectrum;
 pub mod synth_pads;
+pub mod switch;
 pub mod synth_pane;
 pub mod take_overview;
 pub mod theme;

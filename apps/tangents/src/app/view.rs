@@ -857,6 +857,7 @@ impl Tangents {
             ("k", "knife: cut shapes, halve hits and notes"),
             ("s", "snap"),
             ("n", "track / note colours"),
+            ("key left of 1", "hold: aux returns only"),
             ("↩  esc", "finish / cancel a curve"),
         ];
         let keys = keys.iter().fold(Column::new().spacing(2), |c, (k, what)| {

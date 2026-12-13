@@ -25,10 +25,18 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct Held {
     keys: Mutex<Vec<(u8, u8, u8)>>,
+    /// The latest notes struck on every input, newest last: (port, channel, pitch, velocity,
+    /// when), for the drum pads' hit marks (see `pad_glow`).
+    strikes: Mutex<Vec<Strike>>,
 }
+
+/// A note struck: (port, channel 0..16, pitch, velocity, when).
+pub type Strike = (u8, u8, u8, u8, Instant);
 
 /// Most keys kept; past that a new one is not shown.
 const MAX_HELD: usize = 128;
+/// Most strikes kept (the oldest go first).
+const MAX_STRIKES: usize = 64;
 
 impl Held {
     /// A message from `port`.
@@ -42,6 +50,11 @@ impl Held {
                 if !keys.contains(&(port, ch, key)) && keys.len() < MAX_HELD {
                     keys.push((port, ch, key));
                 }
+                let mut strikes = self.strikes.lock().unwrap_or_else(PoisonError::into_inner);
+                if strikes.len() >= MAX_STRIKES {
+                    strikes.remove(0);
+                }
+                strikes.push((port, ch, key, d2 & 0x7f, Instant::now()));
             }
             0x80 | 0x90 => keys.retain(|k| *k != (port, ch, key)),
             // All Sound Off, All Notes Off.
@@ -57,6 +70,25 @@ impl Held {
         p.sort_unstable();
         p.dedup();
         p
+    }
+
+    /// The notes struck within `within` of `now` where `from(port, channel)` says yes: (pitch,
+    /// velocity, how long ago).
+    pub fn struck(&self, now: Instant, within: Duration, from: impl Fn(u8, u8) -> bool) -> Vec<(u8, u8, Duration)> {
+        let strikes = self.strikes.lock().unwrap_or_else(PoisonError::into_inner);
+        strikes
+            .iter()
+            .filter(|s| from(s.0, s.1))
+            .filter_map(|s| {
+                let age = now.saturating_duration_since(s.4);
+                (age < within).then_some((s.2, s.3, age))
+            })
+            .collect()
+    }
+
+    /// When the newest note was struck, on any input.
+    pub fn last_strike(&self) -> Option<Instant> {
+        self.strikes.lock().unwrap_or_else(PoisonError::into_inner).last().map(|s| s.4)
     }
 
     /// A port went away: what it held is let go.

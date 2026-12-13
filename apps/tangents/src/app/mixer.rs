@@ -47,6 +47,8 @@ pub enum MixMsg {
     /// A copy of the channel's track, above it (next to it among the instruments).
     DuplicateTrack(Channel),
     Param(Target, &'static str, KnobInput),
+    /// Main's aux solo switch, and its hold key (see `aux_solo`).
+    AuxSolo(crate::ui::switch::SwitchInput),
     /// A drum pad's mute (its row's).
     PadMute(usize),
     /// A drum sound's variation chosen in its panel (sound row, variation).
@@ -266,6 +268,7 @@ impl Tangents {
                 self.report(r);
             }
             MixMsg::PanRelease => self.end_fader(),
+            MixMsg::AuxSolo(input) => self.aux_solo_msg(input),
             MixMsg::Mute(ch) => {
                 let Some(t) = self.studio.channel_track(ch) else { return };
                 let on = !self.studio.muted(t);

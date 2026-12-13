@@ -206,12 +206,23 @@ pub(crate) struct AudioState {
     /// Meters of blocks rendered while the UI held the shared snapshot (`try_lock` failed), so
     /// their peaks reach it with the next block instead of being lost.
     pub(crate) unsent: MeterSnapshot,
+    /// tangents fork: blocks of a stop's tail still to render with nothing monitored, and how
+    /// many in a row were quiet (see [`AudioState::tail_block`]).
+    pub(crate) tail: usize,
+    quiet: usize,
     /// Deleted tracks still to drop from the shared snapshot (it was locked when they went).
     forget_shared: Vec<TrackId>,
 }
 
 /// Live MIDI events one device callback can take in. More than that in one callback counts as
 /// lost input for the ports concerned (see `take_midi`).
+/// tangents fork: a stopped transport's tail. Blocks go on being rendered after a stop until the
+/// output stays under [`TAIL_SILENT`] (about -100 dBFS) for [`TAIL_QUIET_S`], at most for
+/// [`TAIL_MOST_S`].
+pub(crate) const TAIL_SILENT: f32 = 1e-5;
+pub(crate) const TAIL_QUIET_S: f64 = 0.5;
+pub(crate) const TAIL_MOST_S: f64 = 30.0;
+
 pub(crate) const MIDI_EVENTS: usize = 256;
 
 fn new_engine(sr: f32) -> MixEngine {
@@ -270,6 +281,8 @@ impl AudioState {
             before_capture: None,
             unsent: MeterSnapshot::default(),
             forget_shared: Vec::new(),
+            tail: 0,
+            quiet: 0,
         }
     }
 
@@ -382,7 +395,10 @@ impl AudioState {
                     self.playing = true;
                     self.pending_len = 0;
                     self.read = 0.0;
-                    self.mix.reset();
+                    // Tails still ringing from the last stop run on into the start, uncut
+                    // (tangents fork).
+                    self.tail = 0;
+                    self.mix.reset_dry();
                 }
                 Cmd::Loop(looped) => {
                     // Only a looping transport takes new bounds (a pass to an end stays one).
@@ -392,12 +408,32 @@ impl AudioState {
                 }
                 Cmd::Stop => {
                     self.midi_stopped = (self.playing && self.recording).then(|| self.midi.as_ref().map_or(i64::MAX, |f| f.clock()));
+                    // The effects' tails ring out (tangents fork): blocks go on being rendered
+                    // until they are quiet, even with nothing monitored.
+                    // A stop while stopped ends them, as a locate does.
+                    let tails = self.playing;
+                    self.tail = if tails { self.tail_blocks(TAIL_MOST_S) } else { 0 };
+                    self.quiet = 0;
                     self.playing = false;
                     self.end = None;
                     self.looped = None;
+                    if tails {
+                        self.mix.reset_dry();
+                    } else {
+                        self.mix.reset();
+                    }
+                    // The meters read the stop at once (what the tail renders comes after).
+                    self.unsent.silence();
+                    if let Ok(mut m) = self.shared.meters.try_lock() {
+                        m.silence();
+                    }
+                }
+                Cmd::Silence => {
+                    self.tail = 0;
                     self.mix.reset();
                 }
                 Cmd::Locate(at) => {
+                    self.tail = 0;
                     self.midi_stopped = None;
                     self.pos = at;
                     self.free_pos = at;
@@ -471,6 +507,29 @@ impl AudioState {
     }
 
     /// Session frames to a device frame at the transport speed `speed`.
+    /// tangents fork: blocks of [`BLOCK`] frames in `secs` seconds.
+    fn tail_blocks(&self, secs: f64) -> usize {
+        ((secs * self.session.sample_rate.as_f64()) / BLOCK as f64).ceil() as usize
+    }
+
+    /// tangents fork: a block of a stopped transport's tail was rendered. Once the output has
+    /// been quiet for [`TAIL_QUIET_S`] (or the tail ran [`TAIL_MOST_S`]: a delay feeding back for
+    /// good), the tail is over. With nothing `monitoring` the effects are reset then and nothing
+    /// more is rendered, as before the stop: no idle cost, and no stale tail waiting in them for
+    /// the next start. Monitored, blocks go on anyway and live notes may sound: nothing is reset.
+    fn tail_block(&mut self, monitoring: bool) {
+        let n = self.pending_len.min(BLOCK);
+        let loud = self.pending.iter().any(|c| c.iter().take(n).any(|x| x.abs() > TAIL_SILENT));
+        self.quiet = if loud { 0 } else { self.quiet + 1 };
+        self.tail = self.tail.saturating_sub(1);
+        if self.quiet >= self.tail_blocks(TAIL_QUIET_S) {
+            self.tail = 0;
+        }
+        if self.tail == 0 && !monitoring {
+            self.mix.reset();
+        }
+    }
+
     fn step(&self, speed: f64) -> f64 {
         self.session.sample_rate.as_f64() / self.device_rate.max(1.0) * speed
     }
@@ -725,6 +784,9 @@ impl AudioState {
                 self.playing = false;
                 self.end = None;
                 self.shared.playing.store(false, Ordering::Relaxed);
+                // Its effects' tails ring out as after a stop (tangents fork).
+                self.tail = self.tail_blocks(TAIL_MOST_S);
+                self.quiet = 0;
                 n = 0;
             } else {
                 n = n.min(usize::try_from(e - self.pos).unwrap_or(BLOCK));
@@ -868,7 +930,8 @@ impl AudioState {
         let midi_live = self.midi.as_ref().is_some_and(|f| f.connected() > 0)
             && self.session.tracks.iter().any(|t| matches!(t.kind, TrackKind::Instrument | TrackKind::Midi) && midi_thru(t));
         let monitoring = midi_live || (self.input.is_some() && self.session.tracks.iter().any(|t| t.mixer.input_monitor || t.mixer.record_arm));
-        if !self.playing && !monitoring {
+        let tailing = !self.playing && self.tail > 0;
+        if !self.playing && !monitoring && !tailing {
             self.drop_midi();
             out.iter_mut().for_each(|x| *x = 0.0);
             self.unsent.silence();
@@ -885,17 +948,20 @@ impl AudioState {
         for frame in out.chunks_mut(channels) {
             while self.read >= self.pending_len as f64 {
                 self.read -= self.pending_len as f64;
-                if !self.playing && !monitoring {
+                if !self.playing && !monitoring && !tailing {
                     break;
                 }
                 self.render_next(quantum);
+                if tailing {
+                    self.tail_block(monitoring);
+                }
                 if self.pending_len == 0 {
                     break;
                 }
             }
             let i0 = self.read.floor() as usize;
             let fr = (self.read - i0 as f64) as f32;
-            let sounding = self.playing || monitoring;
+            let sounding = self.playing || monitoring || tailing;
             let nch = self.pending.len();
             let sample = |c: usize| {
                 let ch = self.pending.get(c);

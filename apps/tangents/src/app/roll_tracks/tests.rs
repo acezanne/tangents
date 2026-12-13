@@ -285,3 +285,88 @@ fn a_reopened_project_gives_every_piano_roll_lane_its_own_layers() {
         assert!(a.rolls_ui.has_caches(*t), "lane {t} has layers of its own");
     }
 }
+
+/// C major, a C chord's V (G B D) chosen; the roll's notes C4 and E4 a beat each.
+fn with_chord() -> (Tangents, TrackId) {
+    let (mut a, t) = with_roll();
+    let clip = a.studio.roll_tracks()[0].clip;
+    let q = a.studio.ticks_per_beat();
+    let k = |start, pitch| (NoteKey { pitch, start, length: q }, 100);
+    a.studio.action("notes", |s, key| s.add_hand_notes(key, clip, &[k(0, 60), k(q, 64)])).unwrap();
+    let _ = a.update(Message::SetRoot(0));
+    let _ = a.update(Message::SetMode("major".into()));
+    let _ = a.update(Message::Chords(crate::app::chords::ChordMsg::Pick(Some((4, crate::model::chords::Kind::Triad)))));
+    (a, t)
+}
+
+#[test]
+fn a_new_piano_roll_instrument_follows_the_chords_as_a_canvas_instrument_does() {
+    use crate::app::chords::ChordMsg;
+    use crate::model::chords::Role;
+    let (mut a, t) = with_chord();
+    assert!(a.settings_of(t).roll_chords && a.settings_of(t).chord_role.is_none(), "follows by default, nothing of its own");
+    assert_eq!(a.chord_role_of(t), Role::Follow);
+    // As the canvas lead in `chords`: C and E snap to the chord's B and D.
+    assert_eq!((a.chords.maps.map(t, 60, false, None), a.chords.maps.map(t, 64, false, None)), (59, 62));
+    // The lane shows where they sound, faintly, beside the notes as written.
+    let written = notes_of(&a, t);
+    assert_eq!(a.sounding_notes(t, &written).iter().map(|n| n.pitch).collect::<Vec<_>>(), [59, 62]);
+    // Live input plays through the same map: a key sounds as a take of it will play back.
+    assert!(a.chords.maps.live_map(t).is_some_and(|m| m[64] == 62));
+    // Its role, an undo step: ignore, then root only; undo, back.
+    let _ = a.update(Message::Chords(ChordMsg::Role(t.0, Role::Ignore)));
+    assert_eq!(a.settings_of(t).chord_role, Some(Role::Ignore));
+    assert_eq!(a.chords.maps.map(t, 64, false, None), 64);
+    assert!(a.sounding_notes(t, &written).iter().map(|n| n.pitch).eq([60, 64]));
+    let _ = a.update(Message::Chords(ChordMsg::Role(t.0, Role::Root)));
+    assert_eq!(a.chords.maps.map(t, 64, false, None) % 12, 7, "the chord's bass tone, g");
+    let _ = a.update(Message::Undo);
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.chords.maps.map(t, 64, false, None), 62, "following again");
+    // With snap to scale too: snapped first, then to the chord (c# to c, then to b).
+    let _ = a.update(Message::OnRoll(t.0, RollMsg::Snap));
+    assert_eq!(a.chords.maps.map(t, 61, false, None), 59);
+    // The chord off: as written (snapped).
+    let _ = a.update(Message::Chords(ChordMsg::Pick(None)));
+    assert_eq!((a.chords.maps.map(t, 64, false, None), a.chords.maps.map(t, 61, false, None)), (64, 60));
+}
+
+#[test]
+fn an_old_projects_piano_roll_instrument_ignores_the_chords_until_told_to_follow() {
+    use crate::app::chords::ChordMsg;
+    use crate::model::chords::Role;
+    let (mut a, t) = with_chord();
+    // As an older project has it: no `roll_chords`.
+    let mut all = a.projects.meta.tracks.clone();
+    let mut s = crate::model::settings::of(&all, t.0);
+    s.roll_chords = false;
+    crate::model::settings::put(&mut all, t.0, s);
+    a.projects.set_tracks(all);
+    a.apply_chords(false);
+    assert_eq!(a.chord_role_of(t), Role::Ignore);
+    assert_eq!(a.chords.maps.map(t, 64, false, None), 64, "it sounds as it did");
+    // Following, by hand: its own role.
+    let _ = a.update(Message::Chords(ChordMsg::Role(t.0, Role::Follow)));
+    assert_eq!(a.settings_of(t).chord_role, Some(Role::Follow));
+    assert_eq!(a.chords.maps.map(t, 64, false, None), 62);
+}
+
+#[test]
+fn the_chord_role_is_kept_with_the_project_and_old_files_read_as_ignoring() {
+    let text = serde_json::to_string(&crate::model::settings::TrackSettings { roll: true, roll_chords: true, ..Default::default() }).unwrap();
+    assert_eq!(text, r#"{"roll":true,"roll_chords":true}"#);
+    let old: crate::model::settings::TrackSettings = serde_json::from_str(r#"{"roll":true}"#).unwrap();
+    assert!(!old.roll_chords);
+    let dir = crate::tempdir::TempDir::new("tangents-roll-chords");
+    let store = Store::new(dir.to_path_buf());
+    let (studio, projects, _) = Projects::boot(Some(store.clone()));
+    let mut a = Tangents::with(studio, projects);
+    let _ = a.update(Message::AddRollTrack);
+    let t = a.studio.roll_tracks()[0].track;
+    let _ = a.update(Message::Chords(crate::app::chords::ChordMsg::Role(t.0, crate::model::chords::Role::Root)));
+    assert!(a.projects.save(&mut a.studio).is_ok());
+    let (studio, projects, _) = Projects::boot(Some(store));
+    let b = Tangents::with(studio, projects);
+    assert!(b.settings_of(t).roll_chords);
+    assert_eq!(b.chord_role_of(t), crate::model::chords::Role::Root);
+}

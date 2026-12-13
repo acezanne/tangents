@@ -62,6 +62,8 @@ use std::ops::Bound;
 use std::sync::Arc;
 
 mod automation;
+mod aux_solo;
+pub use aux_solo::{AUX_SOLO, AUX_SOLO_LANE_SLOT, AUX_SOLO_RAMP_S, aux_solo_lane, aux_solo_param};
 mod clips;
 mod instances;
 // tangents fork: instrument parameter automation.
@@ -183,6 +185,15 @@ pub struct MixEngine {
     strips: HashMap<TrackId, Strip>,
     busses: HashMap<BusId, BusBuf>,
     main: Vec<Vec<f32>>,
+    /// tangents fork: the aux solo (see `ModParam::AuxSolo`). While it is on or ramping, the aux
+    /// returns sum into `main_wet` and the rest into `main`, which is then faded by `dry_ramp`
+    /// (one gain a sample) before the two meet; `dry` is the gain reached, `dry_snap` makes the
+    /// next piece start at its target (after a reset: a start, a bounce), not ramp to it.
+    main_wet: Vec<Vec<f32>>,
+    dry_ramp: Vec<f32>,
+    dry: f32,
+    dry_snap: bool,
+    dry_on: bool,
     /// tangents fork: the click of the last block on its own (one channel; it is the same in
     /// every channel), and whether there was one: so a capture of the output can leave it out.
     click_buf: Vec<Vec<f32>>,
@@ -303,6 +314,11 @@ impl MixEngine {
             strips: HashMap::new(),
             busses: HashMap::new(),
             main: vec![vec![0.0; max_block]; MAIN_CHANNELS],
+            main_wet: vec![vec![0.0; max_block]; MAIN_CHANNELS],
+            dry_ramp: vec![1.0; max_block],
+            dry: 1.0,
+            dry_snap: true,
+            dry_on: false,
             click_buf: vec![vec![0.0; max_block]],
             clicked: false,
             main_fmt: ChannelFormat::Stereo,
@@ -419,11 +435,27 @@ impl MixEngine {
         self.main.len()
     }
 
-    /// Reset all plugin state (on stop / seek).
+    /// Reset all plugin state (on a seek, a panic): every sound stops, effect tails too.
     pub fn reset(&mut self) {
+        self.reset_with(true);
+    }
+
+    /// tangents fork: a transport stop or start. What the tracks play stops at once (their
+    /// instruments' notes end and their state is cleared, as [`Self::reset`] does), but the
+    /// insert effects keep their state: reverb and delay tails on the tracks, the aux returns
+    /// and main ring out (as long as blocks are rendered) and run on into the next start rather
+    /// than being cut. A failed insert is still reset and retried. Offline renders never use it.
+    pub fn reset_dry(&mut self) {
+        self.reset_with(false);
+    }
+
+    fn reset_with(&mut self, effects: bool) {
+        self.dry_snap = true;
         for s in self.strips.values_mut() {
             for p in s.plugins.iter_mut().flatten() {
-                p.plugin.reset();
+                if effects || p.failed {
+                    p.plugin.reset();
+                }
                 if p.failed && !p.retried {
                     p.failed = false;
                     p.retried = true;
@@ -499,6 +531,7 @@ impl MixEngine {
         self.main_fmt = s.main_format();
         if self.main.len() != main_ch {
             self.main = vec![vec![0.0; mb]; main_ch];
+            self.main_wet = vec![vec![0.0; mb]; main_ch];
         }
         let mut cx =
             SlotCtx { sr: self.sample_rate, mb, external: self.external, offline: self.offline, adopt: &mut self.adopt, retired: &mut self.retired };
@@ -659,6 +692,7 @@ impl MixEngine {
     /// [`MixEngine::render`] of one piece, written into `out` from frame `at`.
     fn render_piece(&mut self, s: &Session, pos: Samples, frames: usize, out: &mut [Vec<f32>], at: usize) {
         self.begin_block(s, pos, frames);
+        self.aux_solo_piece(s, pos, frames);
         let blk = Block { pos, frames, any_solo: any_solo(s) };
         let order = std::mem::take(&mut self.order);
         // Phase 1: independent strips (audio, instrument, MIDI), in parallel except on the audio thread.
@@ -690,6 +724,7 @@ impl MixEngine {
         self.work = work;
         self.render_auxes(s, &order, blk);
         self.order = order;
+        self.aux_solo_join(frames);
         self.render_masters(s, blk);
         match self.tap {
             Some(bus) => {
@@ -880,6 +915,43 @@ impl MixEngine {
             st.out_extra.set(0, ch);
             self.route_strip(t, &mut st, pos, frames);
             self.strips.insert(t.id, st);
+        }
+    }
+
+    /// tangents fork: the aux solo for the piece about to render (see `aux_solo`): the dry gain
+    /// for each of its samples into `dry_ramp`; `dry_on` while any of it is not 1.
+    fn aux_solo_piece(&mut self, s: &Session, pos: Samples, frames: usize) {
+        let master = s.tracks.iter().find(|t| t.kind == TrackKind::Master && !t.inactive);
+        let matrix = master.and_then(|m| self.mods().track(m.id).value(&ModParam::AuxSolo));
+        let want = match (matrix, master.and_then(aux_solo::aux_solo_lane)) {
+            (Some(v), _) => aux_solo::Want::Fixed(v >= 0.5),
+            (None, Some(lane)) => aux_solo::Want::Lane(lane, pos),
+            (None, None) => aux_solo::Want::Fixed(self.modulation.as_ref().is_some_and(|m| m.aux_solo)),
+        };
+        if std::mem::take(&mut self.dry_snap) {
+            self.dry = aux_solo::start(want);
+        }
+        self.dry_on = self.dry != 1.0 || !want.off(frames);
+        if !self.dry_on {
+            return;
+        }
+        let step = 1.0 / (aux_solo::AUX_SOLO_RAMP_S * self.sample_rate).max(1.0);
+        let n = frames.min(self.dry_ramp.len());
+        self.dry = aux_solo::ramp(want, self.dry, step, &mut self.dry_ramp[..n]);
+        for c in &mut self.main_wet {
+            c.iter_mut().take(frames).for_each(|x| *x = 0.0);
+        }
+    }
+
+    /// tangents fork: the dry signal faded by the aux solo, and the returns added back.
+    fn aux_solo_join(&mut self, frames: usize) {
+        if !self.dry_on {
+            return;
+        }
+        for (d, w) in self.main.iter_mut().zip(&self.main_wet) {
+            for ((x, y), g) in d.iter_mut().zip(w).zip(&self.dry_ramp).take(frames) {
+                *x = *x * g + y;
+            }
         }
     }
 
@@ -1104,6 +1176,8 @@ impl MixEngine {
             _ => &strip.buf,
         };
         let (dst, dst_fmt) = match &t.mixer.output {
+            // The aux solo: the returns apart from the dry signal (see `aux_solo_piece`).
+            Route::Main if self.dry_on && t.kind == TrackKind::Aux => (&mut self.main_wet, self.main_fmt),
             Route::Main => (&mut self.main, self.main_fmt),
             Route::Bus(b) => match self.busses.get_mut(b) {
                 Some(d) => {

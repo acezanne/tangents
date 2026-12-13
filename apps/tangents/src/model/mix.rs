@@ -139,6 +139,11 @@ const LEVEL_FALL: f32 = 1.6;
 const FLASH_FADE: f32 = 6.0;
 
 impl Meter {
+    /// A hit's mark drawn as a meter: lit to `level`, flashing by `flash` (see `pad_glow`).
+    pub fn hit(level: f32, flash: f32) -> Meter {
+        Meter { level: level.clamp(0.0, 1.0), peak: 0.0, flash: flash.clamp(0.0, 1.0), held: 0.0 }
+    }
+
     /// Moves `dt` seconds on with `peak_db`, the loudest sample since the last step (`None`: no
     /// new block arrived, which reads as silence).
     pub fn step(&mut self, peak_db: Option<f32>, dt: f32) {

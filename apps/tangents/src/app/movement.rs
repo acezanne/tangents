@@ -63,6 +63,7 @@ use crate::ui::knob::{KnobEvent, KnobInput, Spot};
 use crate::ui::matrix::{CurveCanvas, CurveInput, Trace, curve_xy};
 use crate::ui::menu;
 use crate::ui::perf::SurfaceInput;
+use crate::ui::switch::SwitchInput;
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
 use crate::ui::xy::XyInput;
 use iced::widget::{Column, button, column, container, opaque, pin, row, space, text};
@@ -278,6 +279,13 @@ fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
         Message::Mix(MixMsg::Tune(slot, w, i)) => (Message::Mix(MixMsg::Tune(*slot, *w, p)), xy(i)),
         Message::Variance(super::variance::VarianceMsg::Pad(t, i)) => (Message::Variance(super::variance::VarianceMsg::Pad(*t, p)), xy(i)),
         Message::SynthPad(w, i) => (Message::SynthPad(*w, p), xy(i)),
+        Message::Mix(MixMsg::AuxSolo(i)) => (
+            Message::Mix(MixMsg::AuxSolo(SwitchInput::Press)),
+            match i {
+                SwitchInput::Context(s) => Some(*s),
+                _ => None,
+            },
+        ),
         Message::Device(DeviceMsg::Bar(t, key, i)) => (
             Message::Device(DeviceMsg::Bar(*t, key.clone(), BarInput::Begin(0.0))),
             match i {
@@ -322,6 +330,11 @@ fn phase(m: &Message) -> Option<i8> {
         ) => xy(i),
         Message::Variance(super::variance::VarianceMsg::Pad(_, i)) => xy(i),
         Message::SynthPad(_, i) => xy(i),
+        Message::Mix(MixMsg::AuxSolo(i)) => match i {
+            SwitchInput::Press | SwitchInput::Hold(true) => Some(-1),
+            SwitchInput::Release | SwitchInput::Hold(false) => Some(1),
+            SwitchInput::Context(_) => None,
+        },
         Message::Device(DeviceMsg::Bar(_, _, i)) => match i {
             BarInput::Begin(_) => Some(-1),
             BarInput::End => Some(1),
@@ -451,6 +464,7 @@ impl Tangents {
             }
             What::Velocity { .. } => return Some(1.0),
             What::Perf { .. } => return None,
+            What::AuxSolo => return Some(if self.aux_solo_rest() { 1.0 } else { 0.0 }),
         };
         Some(range.travel(v))
     }
@@ -463,6 +477,7 @@ impl Tangents {
         match &t.what {
             What::Volume | What::Send { .. } => crate::model::mix::db_text(v),
             What::Pan => crate::model::mix::pan_text(v),
+            What::AuxSolo => if v >= 0.5 { "on" } else { "off" }.to_string(),
             What::Param { slot, param } => {
                 let plugin = match slot {
                     Slot::Instrument => {
@@ -1252,6 +1267,10 @@ impl Tangents {
                 return self.studio.fx_automated(ch, usize::from(*slot), param).then(|| format!("timeline lane on {param} (rows win over it)"));
             }
             What::Variance { which } => if *which == 0 { super::variance::INTENSITY_LANE } else { super::variance::PREDICT_LANE }.to_string(),
+            What::AuxSolo => {
+                let lane = self.studio.engine.session().track(track).and_then(soundcraft_mix::aux_solo_lane);
+                return lane.map(|_| "timeline lane on aux solo (rows win over it)".to_string());
+            }
             _ => return None,
         };
         self.studio.automated(track).contains(&id).then(|| format!("timeline lane on {} (rows win over it)", self.param_short(t)))

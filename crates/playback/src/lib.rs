@@ -178,6 +178,8 @@ enum Cmd {
     },
     Stop,
     Locate(Samples),
+    /// tangents fork: every sound stops, effect tails too (see [`Player::silence`]).
+    Silence,
     /// tangents fork: new loop bounds for a looping transport (the arrangement got longer or
     /// shorter while playing).
     Loop(Option<Range>),
@@ -914,9 +916,19 @@ impl Player {
         let _ = self.tx.send(Cmd::Recording(false, pass));
     }
 
+    /// Stops the transport: what the tracks play stops at once; the effects' tails (reverbs and
+    /// delays on the aux returns, the tracks and main) ring out (tangents fork, see
+    /// `MixEngine::reset_dry`). A stop while stopped, [`Player::locate`] and
+    /// [`Player::silence`] end them.
     pub fn stop(&self) {
         self.shared.playing.store(false, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::Stop);
+    }
+
+    /// tangents fork: every sound stops at once, the effects' tails too (as a locate does,
+    /// without moving the playhead).
+    pub fn silence(&self) {
+        let _ = self.tx.send(Cmd::Silence);
     }
 
     pub fn locate(&self, at: Samples) {

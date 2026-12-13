@@ -7,7 +7,8 @@
 //! instrument, span and velocity. Lowercase and terse.
 //!
 //! While something is selected the tooltip becomes a small panel above the selection (below,
-//! where there is no room): a velocity slider for all of it, moving every velocity by the same
+//! where there is no room; a canvas shape's goes left of its box, vertically centred on it, and
+//! only where there is no room there below it, see [`shape_spot`]): a velocity slider for all of it, moving every velocity by the same
 //! amount, so their differences stay (mixed values show as their range); for drum hits all on
 //! one sound with several variations, the variations to pick; for shapes, the velocity of the
 //! notes they render and "smooth" and "simplify" (see `model::tidy`); for brush strokes their
@@ -34,6 +35,28 @@ const GAP: f32 = 6.0;
 /// A tooltip's height, and the panel's width (their place is found before they are laid out).
 const TIP_H: f32 = 22.0;
 const PANEL_W: f32 = 228.0;
+/// The panel's inner padding (every side), its title's height, a row's height (each row the
+/// same, sliders and pickers alike) and the space between rows.
+const PANEL_PAD: f32 = 10.0;
+const TITLE_H: f32 = 16.0;
+const ROW_H: f32 = 24.0;
+const ROW_GAP: f32 = 4.0;
+/// The panel's columns: labels, then the slider (the rest), then the value, right-aligned.
+const LABEL_W: f32 = 62.0;
+const VALUE_W: f32 = 34.0;
+const COL_GAP: f32 = 8.0;
+/// The most characters of the panel's title (a caption's are about 4 to 5 px wide).
+const TITLE_CHARS: usize = 44;
+
+/// Which side of a canvas selection its panel is on (see [`shape_spot`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Below,
+    Above,
+    Right,
+    Inside,
+}
 
 /// What is under the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,6 +88,10 @@ pub enum TipMsg {
 pub struct Tips {
     pub hover: Option<(Owner, Item, Instant)>,
     drag: Option<Drag>,
+    /// Where the canvas panel was last put (its top left in the canvas) and on which side: the
+    /// side is kept while one of its sliders is dragged (smooth and simplify change the shape's
+    /// box), so it never flips under the pointer.
+    pub(super) spot: std::cell::Cell<Option<(Point, Side)>>,
 }
 
 struct Drag {
@@ -107,7 +134,7 @@ fn velocity_words(v: &[u8]) -> String {
     match v {
         [] => String::new(),
         _ if lo == hi => format!("{lo}"),
-        _ => format!("mixed {lo}–{hi}"),
+        _ => format!("{lo}–{hi}"),
     }
 }
 
@@ -264,9 +291,10 @@ impl Tangents {
             let none = || Element::from(iced::widget::Space::new());
             if panel {
                 let Some((at, h, p)) = self.tip_panel(owner) else { return none() };
-                // Shapes: clear of their box's handles and rotate knob, so each can be taken.
-                let at = if owner == Owner::Canvas { box_reach(at) } else { at };
-                return placed(p, spot_clear(at, size, PANEL_W, h));
+                if owner != Owner::Canvas {
+                    return placed(p, spot(at, size, PANEL_W, h));
+                }
+                return placed(p, self.shape_panel_spot(at, size, h));
             }
             let Some((_, item, _)) = self.tips.hover else { return none() };
             let (Some(at), Some(words)) = (self.rect_of(owner, item), self.tip_words(owner, item)) else { return none() };
@@ -329,19 +357,14 @@ impl Tangents {
             (_, n) => format!("{n} notes"),
         };
         let mean = if vels.is_empty() { f32::from(VELOCITY) } else { vels.iter().map(|v| f32::from(*v)).sum::<f32>() / vels.len() as f32 };
-        let label = |s: &'static str| container(text(s).size(theme::CAPTION).color(theme::text_dim())).width(58);
-        let vel = row![
-            label("velocity"),
-            slider(1.0..=127.0, mean, |v| Message::Tip(TipMsg::Velocity(v)))
-                .on_release(Message::Tip(TipMsg::Done))
-                .width(Length::Fill)
-                .style(theme::thin_slider),
-            container(text(velocity_words(&vels)).size(theme::CAPTION).color(theme::text())).width(64),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
+        let vel = slider(1.0..=127.0, mean, |v| Message::Tip(TipMsg::Velocity(v)))
+            .on_release(Message::Tip(TipMsg::Done))
+            .width(Length::Fill)
+            .style(theme::thin_slider);
         let mut lines = 1usize;
-        let mut body = column![text(title).size(theme::CAPTION).color(theme::text_dim()), vel].spacing(6);
+        let title = text(panel_title(&title)).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
+        let title = container(title).height(TITLE_H).align_y(Alignment::Center).clip(true);
+        let mut body = column![title, panel_row("velocity", vel.into(), Some(velocity_words(&vels)))].spacing(ROW_GAP);
         match owner {
             Owner::Drums(t) => {
                 let t = TrackId(t);
@@ -358,7 +381,7 @@ impl Tangents {
                         (name, on, Some(Message::Tip(TipMsg::Variation(v))))
                     });
                     lines += 1;
-                    body = body.push(row![label("variation"), crate::ui::controls::group(picks.collect())].spacing(6).align_y(Alignment::Center));
+                    body = body.push(panel_row("variation", crate::ui::controls::group(picks.collect()), None));
                 }
             }
             Owner::Canvas => {
@@ -373,17 +396,14 @@ impl Tangents {
                             .on_release(Message::Tip(TipMsg::Done))
                             .width(Length::Fill)
                             .style(theme::thin_slider);
-                        let words = if value <= 0.0 { "off".to_string() } else { format!("{:.0} %", value * 100.0) };
                         lines += 1;
-                        body = body.push(
-                            row![label(name), s, container(text(words).size(theme::CAPTION).color(theme::text())).width(64)]
-                                .spacing(6)
-                                .align_y(Alignment::Center),
-                        );
+                        body = body.push(panel_row(name, s.into(), Some(percent(value))));
                     }
                 } else {
-                    body = body
-                        .push(text("a wave's or a distorted shape's points are made: no smoothing").size(theme::CAPTION).color(theme::text_faint()));
+                    // One line, as tall as a row (a wave's or a distorted shape's points).
+                    lines += 1;
+                    let note = text("points are made: nothing to smooth").size(theme::CAPTION).color(theme::text_faint());
+                    body = body.push(container(note).height(ROW_H).align_y(Alignment::Center));
                 }
                 for r in self.ink_rows(&shapes) {
                     lines += 1;
@@ -392,9 +412,17 @@ impl Tangents {
             }
             _ => {}
         }
-        // Its height: the title and a row per control, padded.
-        let h = 16.0 + 18.0 + 28.0 * lines as f32;
-        Some((at, h, container(body).padding([8, 10]).width(PANEL_W).style(theme::popover).into()))
+        Some((at, panel_height(lines), container(body).padding(PANEL_PAD).width(PANEL_W).style(theme::popover).into()))
+    }
+
+    /// Where the canvas selection's panel goes (see [`shape_spot`]), `at` the selection, in a
+    /// canvas `size` big: its side kept while a panel slider is dragged.
+    fn shape_panel_spot(&self, at: Rectangle, size: Size, h: f32) -> Point {
+        let held = if self.tips.drag.is_some() { self.tips.spot.get().map(|s| s.1) } else { None };
+        let list = self.canvas_list_reach(size);
+        let (p, side) = shape_spot(at, size, PANEL_W, h, list, held);
+        self.tips.spot.set(Some((p, side)));
+        p
     }
 
     pub(super) fn tip_msg(&mut self, m: TipMsg) {
@@ -466,22 +494,14 @@ impl Tangents {
     /// first one's); none without brush strokes.
     fn ink_rows(&self, shapes: &[&Shape]) -> Vec<Element<'_, Message>> {
         let Some(ink) = shapes.iter().find_map(|s| s.ink.as_deref()) else { return Vec::new() };
-        let label = |s: &'static str| container(text(s).size(theme::CAPTION).color(theme::text_dim())).width(58);
         let v = ink.amount;
         let s = slider(0.0..=1.0, v, |v| Message::Tip(TipMsg::Expression(v)))
             .step(0.01_f32)
             .on_release(Message::Tip(TipMsg::Done))
             .width(Length::Fill)
             .style(theme::thin_slider);
-        let words = if v <= 0.0 { "off".to_string() } else { format!("{:.0} %", v * 100.0) };
         let tip = crate::ui::nib::picker(&crate::model::ink::NIBS, ink.nib, v <= 0.0, false, |n| Message::Tip(TipMsg::Nib(n)));
-        vec![
-            row![label("expression"), s, container(text(words).size(theme::CAPTION).color(theme::text())).width(64)]
-                .spacing(6)
-                .align_y(Alignment::Center)
-                .into(),
-            row![label("tip"), tip].spacing(6).align_y(Alignment::Center).into(),
-        ]
+        vec![panel_row("expression", s.into(), Some(percent(v))), panel_row("tip", tip, None)]
     }
 
     /// The expression slider at `v`: the selected brush strokes' (one undo step a drag).
@@ -554,25 +574,125 @@ fn box_reach(at: Rectangle) -> Rectangle {
     )
 }
 
-/// As [`spot`], but where no side has room the panel goes inside `at`, under its top edge and
-/// left of its right one, rather than over its top left corner.
-fn spot_clear(at: Rectangle, size: Size, w: f32, h: f32) -> Point {
-    let room = at.y - h - GAP >= 0.0
-        || at.y + at.height + GAP + h <= size.height
-        || at.x + at.width + GAP + w <= size.width
-        || at.x - w - GAP >= 0.0;
-    if room {
-        return spot(at, size, w, h);
+/// Where the panel about a canvas selection (`sel`, its notes' box) goes, `w` by `h`, in a
+/// canvas `size` big, and on which side: clear of the box's handles and rotate knob (see
+/// [`box_reach`]), each in turn where it fits:
+///
+/// 1. left of the box, vertically centred on it (slid up or down to stay inside the canvas,
+///    and up off the instrument list in the lower left, `list`, while still beside the box);
+/// 2. below it (its left with the box's); 3. above it; 4. right of it, centred as on the left
+///    (the first of these off the instrument list, else the first that fits);
+/// 5. none fits (a selection filling the canvas): inside the box, under its top edge and left
+///    of its right one, away from the instrument list.
+///
+/// `held`, the side it was on, wins while it still fits (a slider drag in the panel).
+pub(super) fn shape_spot(sel: Rectangle, size: Size, w: f32, h: f32, list: Option<Rectangle>, held: Option<Side>) -> (Point, Side) {
+    let at = box_reach(sel);
+    let centred = (sel.y + sel.height / 2.0 - h / 2.0).clamp(0.0, (size.height - h).max(0.0));
+    let fits_tall = h <= size.height;
+    let x = at.x.clamp(0.0, (size.width - w).max(0.0));
+    let place = |side: Side| -> Option<Point> {
+        match side {
+            Side::Left => {
+                let x = at.x - GAP - w;
+                (x >= 0.0 && fits_tall).then(|| Point::new(x, off_list(Rectangle::new(Point::new(x, centred), Size::new(w, h)), list, at)))
+            }
+            Side::Below => (at.y + at.height + GAP + h <= size.height).then(|| Point::new(x, at.y + at.height + GAP)),
+            Side::Above => (at.y - h - GAP >= 0.0).then(|| Point::new(x, at.y - h - GAP)),
+            Side::Right => (at.x + at.width + GAP + w <= size.width && fits_tall).then(|| Point::new(at.x + at.width + GAP, centred)),
+            Side::Inside => {
+                let x = (at.x + at.width - w - 2.0 * GAP - 12.0).clamp(0.0, (size.width - w).max(0.0));
+                let y = (at.y + 2.0 * GAP + 24.0).clamp(0.0, (size.height - h).max(0.0));
+                Some(Point::new(x, y))
+            }
+        }
+    };
+    if let Some(p) = held.and_then(|s| place(s).map(|p| (p, s))) {
+        return p;
     }
-    // Its right part: the canvas' instrument list is in the lower left.
-    let x = (at.x + at.width - w - 2.0 * GAP - 12.0).clamp(0.0, (size.width - w).max(0.0));
-    let y = (at.y + 2.0 * GAP + 24.0).clamp(0.0, (size.height - h).max(0.0));
-    Point::new(x, y)
+    let clear = |p: &Point| list.is_none_or(|l| !l.intersects(&Rectangle::new(*p, Size::new(w, h))));
+    let sides = [Side::Left, Side::Below, Side::Above, Side::Right];
+    // Off the instrument list where some side is, else the first that fits.
+    sides
+        .into_iter()
+        .find_map(|s| place(s).filter(clear).map(|p| (p, s)))
+        .or_else(|| sides.into_iter().find_map(|s| place(s).map(|p| (p, s))))
+        .unwrap_or_else(|| (place(Side::Inside).unwrap_or(Point::ORIGIN), Side::Inside))
+}
+
+/// The panel at `r` slid up off the instrument list (`list`), if it overlaps it and can go up
+/// and still be beside the box (`at`): its top.
+fn off_list(r: Rectangle, list: Option<Rectangle>, at: Rectangle) -> f32 {
+    let Some(list) = list.filter(|l| l.intersects(&r)) else { return r.y };
+    let y = list.y - GAP - r.height;
+    if y >= 0.0 && y + r.height > at.y { y } else { r.y }
+}
+
+/// `msg=select-kind:<kind>` (see `look`): the first canvas shape of that kind selected, a wave
+/// drawn first where there is none.
+pub(super) fn look_select_kind(app: &mut Tangents, k: &str) -> bool {
+    use crate::model::shapes::Pt;
+    if !["line", "curve", "wave", "brush"].contains(&k) {
+        return false;
+    }
+    let _ = app.update(Message::SetEditor(Editor::Canvas));
+    let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
+    if k == "wave" && !app.canvas.shapes.iter().any(|s| kind(s) == "wave") {
+        let (v, h) = (app.canvas_view(), app.view.roll_size.height);
+        let (lo, hi) = (v.to_pt(0.0, h * 0.55).d.round(), v.to_pt(0.0, h * 0.35).d.round());
+        let mut shapes = app.canvas.shapes.clone();
+        shapes.push(Shape::of_wave(app.studio.active, app.draft_wave(Pt::new(4.0, lo), Pt::new(6.0, hi), None)));
+        app.edit_shapes("look", shapes);
+    }
+    let Some(i) = app.canvas.shapes.iter().position(|s| kind(s) == k) else { return false };
+    app.view.shape_sel = vec![i];
+    true
+}
+
+/// One of the panel's rows: its label, its control (a slider, a picker), and its value
+/// (right-aligned in a column of its own; none: the control runs to the edge).
+fn panel_row<'a>(name: &'static str, control: Element<'a, Message>, value: Option<String>) -> Element<'a, Message> {
+    let label = container(text(name).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(LABEL_W);
+    let mut r = row![label, container(control).width(Length::Fill).align_y(Alignment::Center)].spacing(COL_GAP).align_y(Alignment::Center);
+    if let Some(v) = value {
+        r = r.push(container(text(v).size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None)).align_right(VALUE_W));
+    }
+    r.height(ROW_H).into()
+}
+
+/// The panel's height with its title and `lines` rows.
+fn panel_height(lines: usize) -> f32 {
+    2.0 * PANEL_PAD + TITLE_H + lines as f32 * (ROW_H + ROW_GAP)
+}
+
+/// A 0 to 1 setting's words: "off" at 0, else a percentage.
+fn percent(v: f32) -> String {
+    if v <= 0.0 { "off".to_string() } else { format!("{:.0} %", v * 100.0) }
+}
+
+/// The panel's title: the tooltip's words without the velocity (the panel's first row shows
+/// it), cut short with an ellipsis where it would be wider than the panel.
+fn panel_title(words: &str) -> String {
+    let words = words.rsplit_once(" · vel ").map_or(words, |(w, _)| w);
+    if words.chars().count() <= TITLE_CHARS {
+        return words.to_string();
+    }
+    let cut: String = words.chars().take(TITLE_CHARS - 1).collect();
+    format!("{}…", cut.trim_end_matches([' ', '·']))
 }
 
 /// `e` with its top left at `p`.
 fn placed(e: Element<'_, Message>, p: Point) -> Element<'_, Message> {
     container(e).padding(Padding { top: p.y, left: p.x, right: 0.0, bottom: 0.0 }).into()
+}
+
+/// The canvas panel's velocity slider placed at `p` (its top left): its left and right ends
+/// and its middle's height, for tests that drag it through the window.
+#[cfg(test)]
+pub(super) fn velocity_slider_in(p: Point) -> (f32, f32, f32) {
+    let x0 = p.x + PANEL_PAD + LABEL_W + COL_GAP;
+    let x1 = p.x + PANEL_W - PANEL_PAD - VALUE_W - COL_GAP;
+    (x0, x1, p.y + PANEL_PAD + TITLE_H + ROW_GAP + ROW_H / 2.0)
 }
 
 #[cfg(test)]
@@ -593,7 +713,7 @@ mod tests {
         assert_eq!(length(bar, bar), "1 bar");
         assert_eq!(length(3 * Q / 2, bar), "1.5 beats");
         assert_eq!(velocity_words(&[100, 100]), "100");
-        assert_eq!(velocity_words(&[64, 110, 90]), "mixed 64–110");
+        assert_eq!(velocity_words(&[64, 110, 90]), "64–110");
         assert_eq!(moved(120, 20.0), 127);
         assert_eq!(moved(10, -20.0), 1);
     }
@@ -611,6 +731,55 @@ mod tests {
         assert_eq!(spot(r(300.0, 40.0, 450.0, 170.0), size, 200.0, 90.0), Point::new(94.0, 40.0));
         // Near the right edge: kept inside.
         assert_eq!(spot(r(760.0, 150.0, 20.0, 10.0), size, 200.0, 60.0).x, 600.0);
+    }
+
+    #[test]
+    fn a_shapes_panel_goes_left_of_it_centred_else_below_and_keeps_its_side_while_held() {
+        let size = Size::new(1000.0, 500.0);
+        let r = |x, y, w, h| Rectangle::new(Point::new(x, y), Size::new(w, h));
+        let (w, h) = (PANEL_W, panel_height(3));
+        // Room on the left: left of the box's handles, vertically centred on the shape.
+        let sel = r(500.0, 200.0, 200.0, 60.0);
+        let (p, side) = shape_spot(sel, size, w, h, None, None);
+        assert_eq!(side, Side::Left);
+        assert!(p.x + w <= box_reach(sel).x, "clear of the handles");
+        assert!((p.y + h / 2.0 - (sel.y + sel.height / 2.0)).abs() < 0.01, "centred");
+        // Near the top: slid down to stay inside, still on the left.
+        let (p, side) = shape_spot(r(500.0, 0.0, 200.0, 20.0), size, w, h, None, None);
+        assert_eq!((side, p.y), (Side::Left, 0.0));
+        // Starting near the left edge, or the full width: below, as before.
+        let near = r(80.0, 100.0, 300.0, 60.0);
+        let (p, side) = shape_spot(near, size, w, h, None, None);
+        assert_eq!(side, Side::Below);
+        assert!(p.y >= box_reach(near).y + box_reach(near).height, "clear of the handles and the knob");
+        assert_eq!(shape_spot(r(0.0, 100.0, 1000.0, 60.0), size, w, h, None, None).1, Side::Below);
+        // Low and full width: above; filling the canvas: inside, under its top edge.
+        assert_eq!(shape_spot(r(0.0, 380.0, 1000.0, 60.0), size, w, h, None, None).1, Side::Above);
+        let (p, side) = shape_spot(r(0.0, 0.0, 1000.0, 500.0), size, w, h, None, None);
+        assert_eq!(side, Side::Inside);
+        assert!(p.x > 500.0, "in the box's right part");
+        // A full-width line low enough that below would cover the instrument list: above.
+        let list = r(0.0, 420.0, 300.0, 80.0);
+        assert_eq!(shape_spot(r(0.0, 240.0, 1000.0, 40.0), size, w, h, None, None).1, Side::Below);
+        assert_eq!(shape_spot(r(0.0, 240.0, 1000.0, 40.0), size, w, h, Some(list), None).1, Side::Above);
+        // Over the instrument list in the lower left: slid up off it while beside the box.
+        let (p, side) = shape_spot(r(400.0, 380.0, 200.0, 100.0), size, w, h, Some(list), None);
+        assert_eq!(side, Side::Left);
+        assert!(p.y + h <= list.y, "off the list");
+        // A slider dragged in a panel below keeps it below while it fits; let go, it goes left.
+        let sel = r(300.0, 100.0, 200.0, 60.0);
+        assert_eq!(shape_spot(sel, size, w, h, None, Some(Side::Below)).1, Side::Below);
+        assert_eq!(shape_spot(sel, size, w, h, None, None).1, Side::Left);
+    }
+
+    #[test]
+    fn the_panels_title_drops_the_velocity_and_is_cut_short_to_fit() {
+        assert_eq!(panel_title("curve · synth 3 · 2.1 · 3.75 beats · vel 100"), "curve · synth 3 · 2.1 · 3.75 beats");
+        let long = panel_title("brush · a very long instrument name indeed · 12.3.4 · 3.75 beats · vel 90");
+        assert!(long.ends_with('…') && long.chars().count() <= TITLE_CHARS);
+        assert_eq!(panel_title("3 shapes"), "3 shapes");
+        assert_eq!(percent(0.0), "off");
+        assert_eq!(percent(0.35), "35 %");
     }
 
     /// The synth's roll with two selected notes, at velocities 64 and 100.

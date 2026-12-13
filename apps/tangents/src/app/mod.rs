@@ -14,6 +14,7 @@ pub mod agent;
 pub mod audio;
 mod audio_view;
 mod audition;
+mod aux_solo;
 mod bars;
 mod basics;
 mod brick;
@@ -70,6 +71,7 @@ pub mod parts;
 pub mod pattern;
 pub mod perf;
 pub mod phone;
+mod pad_glow;
 mod playing;
 mod points;
 mod projects;
@@ -520,6 +522,8 @@ pub struct Tangents {
     pub(crate) phone: phone::PhoneState,
     /// The global modulation matrix's table (see `matrix`).
     pub(crate) matrix: matrix::MatrixState,
+    /// The aux solo's hold key (see `aux_solo`).
+    aux_hold: aux_solo::AuxHold,
     /// The controllers: their thread, the rows' cells (see `controllers`).
     pub(crate) ctl: controllers::CtlState,
     /// The performance panel's pointer state (see `perf`).
@@ -793,6 +797,16 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         let _ = app.update(Message::CanvasListHover(Some(i)));
         return true;
     }
+    // The first canvas shape of a kind selected (its panel): `select-kind:<line|curve|wave|brush>`
+    // (a wave drawn first where there is none); `select-all`: every shape.
+    if let Some(k) = name.strip_prefix("select-kind:") {
+        return tips::look_select_kind(app, k);
+    }
+    if name == "select-all" {
+        let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
+        app.view.shape_sel = (0..app.canvas.shapes.len()).collect();
+        return true;
+    }
     // A canvas tool by name (`tool:brush`, `tool:knife` …).
     if let Some(t) = name.strip_prefix("tool:") {
         let Some(&(t, _, _)) = crate::state::CANVAS_TOOLS.iter().find(|c| c.1.split(' ').next() == Some(t)) else { return false };
@@ -884,9 +898,35 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             return true;
         }
         "add-roll" => Message::AddRollTrack,
+        // A piano roll instrument with a few notes, a chord chosen (V), its override section
+        // open: its chord role, and where its notes sound drawn faintly beside them.
+        "roll-chords" => {
+            let _ = app.update(Message::AddRollTrack);
+            let Some(r) = app.studio.roll_tracks().last().copied() else { return false };
+            let q = app.studio.ticks_per_beat();
+            let notes: Vec<_> = [(0, 48), (q, 52), (2 * q, 55), (3 * q, 60), (4 * q, 53), (6 * q, 57)]
+                .iter()
+                .map(|&(start, pitch)| (crate::model::notes::NoteKey { pitch, start, length: q }, 100))
+                .collect();
+            let res = app.studio.action("look", |s, k| s.add_hand_notes(k, r.clip, &notes));
+            app.report(res);
+            app.sync();
+            let _ = app.update(Message::Chords(chords::ChordMsg::Pick(Some((4, crate::model::chords::Kind::Triad)))));
+            app.view.overrides_open = true;
+            app.view.shape_sel.clear();
+            return true;
+        }
+        // The drum pads' hit marks (see `pad_glow`): shown playing just after bar 2's second
+        // beat, the drums inspected.
+        "pad-hits" => {
+            app.shot_play = Some(app.studio.ticks_per_bar() + app.studio.ticks_per_beat() + 40);
+            Message::Mix(mixer::MixMsg::Tab(Channel::Drums))
+        }
         // The inspector on the drums, on main.
         "tab:drums" => Message::Mix(mixer::MixMsg::Tab(Channel::Drums)),
         "tab:main" => Message::Mix(mixer::MixMsg::Tab(Channel::Main)),
+        // Main's aux solo switched on (see `aux_solo`).
+        "aux-solo" => Message::Mix(mixer::MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Press)),
         // The synth's drawn notes moved to a piano roll track of their own.
         "move-notes" => Message::MoveHandNotes(app.studio.synth.0),
         // Every drum, audio and piano roll lane folded to its one line.
@@ -1464,6 +1504,7 @@ impl Tangents {
             bring: bring::BringState::default(),
             phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
+            aux_hold: aux_solo::AuxHold::default(),
             ctl,
             perf: perf::PerfUi::default(),
             gallery: gallery::Gallery::default(),
@@ -1547,6 +1588,13 @@ impl Tangents {
         if self.rewind_takes(&message) {
             return Task::none();
         }
+        // The aux solo's automation menu wants main's track: made first if need be.
+        if matches!(message, Message::Mix(mixer::MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Context(_))))
+            && self.studio.main_track().is_none()
+        {
+            let r = self.studio.action("main", |s, k| s.track_for_edit(k, crate::model::mix::Channel::Main).map(drop));
+            self.report(r);
+        }
         // A control's right click (its automation menu), and the hand on a modulated control.
         if let Some(task) = self.movement_takes(&message) {
             return task;
@@ -1604,6 +1652,10 @@ impl Tangents {
             Message::Key(event) => {
                 // A key let go ends its note wherever focus went meanwhile.
                 if matches!(event, iced::keyboard::Event::KeyReleased { .. }) {
+                    // The aux solo's hold key too (see `aux_solo`).
+                    if let Some(m) = self.aux_hold_key(&event).flatten() {
+                        return self.update(m);
+                    }
                     let _ = self.computer_key(&event);
                     return Task::none();
                 }
@@ -1645,6 +1697,10 @@ impl Tangents {
                     }
                     return Task::none();
                 }
+                // The aux solo's hold key (as the switch's control input, see `aux_solo`).
+                if let Some(m) = self.aux_hold_key(&event) {
+                    return m.map_or_else(Task::none, |m| self.update(m));
+                }
                 // The computer keyboard takes its keys first (see `computer_keys`).
                 if self.computer_key(&event).is_some() {
                     return Task::none();
@@ -1670,7 +1726,12 @@ impl Tangents {
             Message::MarginPress => return self.margin_press(),
             Message::MarginRelease => self.margin_release(),
             Message::Tip(m) => self.tip_msg(m),
-            Message::KeysRelease => self.release_computer_keys(),
+            Message::KeysRelease => {
+                self.release_computer_keys();
+                if let Some(m) = self.aux_hold_lost() {
+                    return self.update(m);
+                }
+            }
             Message::MoveHandNotes(t) => self.move_hand_notes(soundcraft_engine::model::TrackId(t)),
             Message::OnRoll(t, m) => self.roll_msg(t, m),
             Message::OpenLogFolder => {
@@ -1737,7 +1798,7 @@ impl Tangents {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let scrubbing = self.hist.rewind.as_ref().is_some_and(|r| r.dragging);
-        let upkeep = if self.player.is_playing() || self.shot.is_some() || self.spectrum.live() || self.meters.live() || scrubbing {
+        let upkeep = if self.player.is_playing() || self.shot.is_some() || self.spectrum.live() || self.meters.live() || scrubbing || self.pad_glow_live() {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Backstop)])
         } else if self.player.any_editor_open()
@@ -1980,8 +2041,9 @@ impl Tangents {
 
     /// The playhead to the arrangement's start. Playing, it plays on from there as a fresh
     /// start would: the free-running clock restarts too, so keep-playing one-shots start again
-    /// and code patterns go back to their first pass. Stopped, the next play starts there. The
-    /// view scrolls back to the start.
+    /// and code patterns go back to their first pass. Stopped, the next play starts there, and
+    /// the effects' tails still ringing after the stop end (see `Player::stop`). The view
+    /// scrolls back to the start.
     pub(super) fn jump_to_start(&mut self) {
         if !self.can_jump() {
             return;

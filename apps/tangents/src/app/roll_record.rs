@@ -484,8 +484,9 @@ impl Tangents {
             Some(_) => i64::MAX / 8,
             None => self.studio.total_ticks(),
         };
-        let snap = self.roll_snap(t);
-        provisional(&picked, |at| self.studio.ticks_at(at), (now, end), snap.as_ref())
+        // As live input sounds: through the track's snap and the chord it follows.
+        let heard = self.roll_sound(t).map(|m| m.weak);
+        provisional(&picked, |at| self.studio.ticks_at(at), (now, end), heard.as_ref())
     }
 
     /// The helper's words and how far the take is along (see `record::Progress`).
