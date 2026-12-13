@@ -97,6 +97,9 @@ impl Projects {
     /// its history): kits, row mutes, the active instrument, stops, shuffles, grains, and the
     /// rendered and generated notes made again when they do not match.
     pub fn prepare(store: &Store, mut studio: Studio, mut meta: ProjectFile) -> Res<(Studio, ProjectFile)> {
+        // The piano roll instruments' kind first (it is in the tangents file): without it they
+        // count as canvas instruments, and the shapes would render into them.
+        studio.rolls = super::roll_tracks::rolls_in(&meta.tracks);
         // Its custom kits' names and sounds, before its patterns are checked.
         for k in crate::kits::Store::new(store.data()).list() {
             crate::kits::remember(&k);
@@ -116,8 +119,11 @@ impl Projects {
         super::settings::apply_grains(&mut studio, &meta.tracks);
         let want = super::canvas::render_for(&studio, &meta.shapes, meta.grid(), &meta.tracks);
         // Code patterns' notes are made again the same way (a file saved by an older tangents,
-        // or a session saved without its tangents file).
-        if want != studio.rendered() || !super::pattern::generated_in_step(&studio, &meta.shapes, meta.grid(), &meta.tracks) {
+        // or a session saved without its tangents file). Rendered notes in a piano roll
+        // instrument (from an older tangents that opened projects before it knew their piano
+        // roll instruments) go.
+        let stale = want != studio.rendered() || studio.rolls_hold_rendered();
+        if stale || !super::pattern::generated_in_step(&studio, &meta.shapes, meta.grid(), &meta.tracks) {
             let generated = super::pattern::generate_for(&studio, &meta.shapes, meta.grid(), &meta.tracks);
             studio.action("repair", |s, k| {
                 s.replace_rendered(k, &want)?;

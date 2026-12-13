@@ -370,3 +370,90 @@ fn the_chord_role_is_kept_with_the_project_and_old_files_read_as_ignoring() {
     assert!(b.settings_of(t).roll_chords);
     assert_eq!(b.chord_role_of(t), crate::model::chords::Role::Root);
 }
+
+/// A project as the owner had it: "synth", a piano roll instrument "keys" with notes drawn in
+/// it, then a canvas instrument "synth 2" after it in the session, its shapes rendered. Saved.
+/// Returns the app, keys and synth 2.
+fn keys_before_synth_2(store: &Store) -> (Tangents, crate::studio::Inst, crate::studio::Inst) {
+    use crate::model::shapes::{Anchor, Pt, Shape};
+    let (studio, projects, _) = Projects::boot(Some(store.clone()));
+    let mut a = Tangents::with(studio, projects);
+    a.dialogs = false;
+    let _ = a.update(Message::AddRollTrack);
+    let keys = a.studio.roll_tracks()[0];
+    for (pitch, start) in [(36u8, 0i64), (43, 960)] {
+        let n = NoteKey { pitch, start, length: 480 };
+        a.studio.action("hand", |s, k| s.add_note(k, &n)).unwrap();
+    }
+    let _ = a.update(Message::SetEditor(crate::state::Editor::Canvas));
+    let _ = a.update(Message::AddInstrument);
+    let line = |inst: usize, d: f64| Shape::new(inst, vec![Anchor::corner(Pt::new(0.0, d)), Anchor::corner(Pt::new(2.0, d))]);
+    a.edit_shapes("setup", vec![line(0, 0.0), line(1, 2.0)]);
+    let all = a.studio.instruments();
+    assert_eq!(all.len(), 2, "keys is not one of the canvas' instruments");
+    let synth_2 = all[1];
+    let order: Vec<u64> = a.studio.engine.session().tracks.iter().map(|t| t.id.0).collect();
+    let at = |t: TrackId| order.iter().position(|x| *x == t.0).unwrap();
+    assert!(at(keys.track) < at(synth_2.track), "keys comes first in the session");
+    assert!(!a.studio.rendered_notes_of(synth_2.clip).is_empty(), "synth 2's shape renders");
+    assert!(a.studio.rendered_notes_of(keys.clip).is_empty());
+    a.projects.save(&mut a.studio).unwrap();
+    (a, keys, synth_2)
+}
+
+/// Opening such a project rendered the second canvas instrument's shapes into keys (it counted
+/// as a canvas instrument until the app read the kinds) and took them from synth 2: keys then
+/// played the shapes' notes for good.
+#[test]
+fn opening_a_project_renders_no_shape_into_a_piano_roll_instrument() {
+    let dir = crate::tempdir::TempDir::new("tangents-rolls-open-render");
+    let store = Store::new(dir.to_path_buf());
+    let (a, keys, synth_2) = keys_before_synth_2(&store);
+    let hand = a.studio.hand_notes_of(keys.clip);
+    let shaped = a.studio.rendered_notes_of(synth_2.clip);
+    let (b, _) = Projects::load(&store, &a.projects.meta.id).unwrap();
+    assert!(b.rendered_notes_of(keys.clip).is_empty(), "no shape notes in keys");
+    assert_eq!(b.hand_notes_of(keys.clip), hand);
+    assert_eq!(b.rendered_notes_of(synth_2.clip), shaped, "synth 2 keeps its shapes' notes");
+    assert!(!b.engine.can_undo(), "nothing needed repairing");
+    // As the app opens it.
+    let (studio, projects, _) = Projects::boot(Some(store));
+    let c = Tangents::with(studio, projects);
+    assert!(c.studio.rendered_notes_of(keys.clip).is_empty());
+    assert_eq!(c.studio.rendered_notes_of(synth_2.clip), shaped);
+}
+
+/// A project an older tangents spoiled that way: the shapes' notes in keys go when it is opened
+/// (before its history goes on), keys' drawn notes and synth 2's shape notes stay; and in an
+/// app holding one (an undo back to such a step), the next render takes them out.
+#[test]
+fn shape_notes_in_a_piano_roll_instrument_go_on_opening_and_on_the_next_render() {
+    let dir = crate::tempdir::TempDir::new("tangents-rolls-repair");
+    let store = Store::new(dir.to_path_buf());
+    let (mut a, keys, synth_2) = keys_before_synth_2(&store);
+    let hand = a.studio.hand_notes_of(keys.clip);
+    let shaped = a.studio.rendered_notes_of(synth_2.clip);
+    // What the older opening did: the shapes rendered with keys taken for a canvas instrument.
+    let want = crate::app::canvas::render_for(&a.studio, &a.canvas.shapes, a.view.grid, &a.projects.meta.tracks);
+    let rolls = std::mem::take(&mut a.studio.rolls);
+    a.studio.action("spoil", |s, k| s.replace_rendered(k, &want)).unwrap();
+    a.studio.rolls = rolls;
+    let stray = a.studio.rendered_notes_of(keys.clip);
+    assert!(!stray.is_empty(), "keys holds shape notes");
+    assert!(a.studio.rolls_hold_rendered());
+    a.projects.save(&mut a.studio).unwrap();
+
+    let (b, _) = Projects::load(&store, &a.projects.meta.id).unwrap();
+    assert!(b.rendered_notes_of(keys.clip).is_empty(), "the shape notes left keys");
+    assert_eq!(b.hand_notes_of(keys.clip), hand, "keys' drawn notes stay");
+    assert_eq!(b.rendered_notes_of(synth_2.clip), shaped, "synth 2 has its shape notes");
+    assert!(!b.engine.can_undo(), "the repair is where the history starts");
+
+    // In the app: a canvas edit renders, and takes them out in the same undo step.
+    a.edit_shapes("again", a.canvas.shapes.clone());
+    assert!(a.studio.rendered_notes_of(keys.clip).is_empty());
+    assert_eq!(a.studio.hand_notes_of(keys.clip), hand);
+    assert_eq!(a.studio.rendered_notes_of(synth_2.clip), shaped);
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.studio.rendered_notes_of(keys.clip), stray, "an undo brings the step back as it was");
+}

@@ -771,9 +771,21 @@ impl Studio {
         self.merged(key, "track.comments", &json!({"track": first.track.0, "comments": format!("{MARK_PREFIX}{mark}")})).map(drop)
     }
 
+    /// Whether a piano roll instrument holds rendered notes: never rightly (the canvas renders
+    /// only into its own instruments), but a project opened before its piano roll instruments
+    /// were known had shapes rendered into them (see [`Studio::replace_rendered`]).
+    pub fn rolls_hold_rendered(&self) -> bool {
+        self.roll_tracks().iter().any(|r| !self.layer(r.clip, Layer::Rendered).is_empty())
+    }
+
     /// Makes the rendered layer of every instrument `notes`: removes what is not wanted, adds what
-    /// is missing (each as a multiset), leaving the hand-drawn notes alone.
+    /// is missing (each as a multiset), leaving the hand-drawn notes alone. A piano roll
+    /// instrument's rendered layer, which should not be there, goes (its other layers stay).
     pub fn replace_rendered(&mut self, key: &str, notes: &[Rendered]) -> Res<()> {
+        for r in self.roll_tracks() {
+            let stray = self.layer(r.clip, Layer::Rendered);
+            self.delete_in(key, r.clip, &stray, Layer::Rendered)?;
+        }
         for (i, inst) in self.instruments().into_iter().enumerate() {
             let want: Vec<NoteKey> = notes.iter().filter(|n| n.inst == i).map(|n| n.key).collect();
             let have = self.layer(inst.clip, Layer::Rendered);
