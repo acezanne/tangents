@@ -184,7 +184,7 @@ impl Tangents {
             Item::Hit(r, start) => {
                 let Owner::Drums(t) = owner else { return None };
                 let t = TrackId(t);
-                let row_h = self.drum_row_h();
+                let row_h = self.drum_row_h_of(t);
                 let y = crate::model::drums::row_top_in(&self.drum_rows(t), r, row_h)?;
                 let len = self.studio.drum_hits_full(t).iter().find(|h| (h.0, h.1) == (r, start)).map_or(1, |h| h.2);
                 let (x0, x1) = (self.view.vp.x_of(start), self.view.vp.x_of(start + len));
@@ -264,7 +264,9 @@ impl Tangents {
             let none = || Element::from(iced::widget::Space::new());
             if panel {
                 let Some((at, h, p)) = self.tip_panel(owner) else { return none() };
-                return placed(p, spot(at, size, PANEL_W, h));
+                // Shapes: clear of their box's handles and rotate knob, so each can be taken.
+                let at = if owner == Owner::Canvas { box_reach(at) } else { at };
+                return placed(p, spot_clear(at, size, PANEL_W, h));
             }
             let Some((_, item, _)) = self.tips.hover else { return none() };
             let (Some(at), Some(words)) = (self.rect_of(owner, item), self.tip_words(owner, item)) else { return none() };
@@ -539,6 +541,33 @@ fn spot(at: Rectangle, size: Size, w: f32, h: f32) -> Point {
     } else {
         Point::new(x, 0.0)
     }
+}
+
+/// A selection's rectangle grown to what its box draws around it: the box's standing off, its
+/// handles, and the rotate knob above or below.
+fn box_reach(at: Rectangle) -> Rectangle {
+    use crate::model::transform::{BOX_PAD, KNOB_RISE};
+    let (pad, rise, half) = (BOX_PAD as f32, KNOB_RISE as f32, 6.0);
+    Rectangle::new(
+        Point::new(at.x - pad - half, at.y - pad - rise - half),
+        Size::new(at.width + 2.0 * (pad + half), at.height + 2.0 * (pad + rise + half)),
+    )
+}
+
+/// As [`spot`], but where no side has room the panel goes inside `at`, under its top edge and
+/// left of its right one, rather than over its top left corner.
+fn spot_clear(at: Rectangle, size: Size, w: f32, h: f32) -> Point {
+    let room = at.y - h - GAP >= 0.0
+        || at.y + at.height + GAP + h <= size.height
+        || at.x + at.width + GAP + w <= size.width
+        || at.x - w - GAP >= 0.0;
+    if room {
+        return spot(at, size, w, h);
+    }
+    // Its right part: the canvas' instrument list is in the lower left.
+    let x = (at.x + at.width - w - 2.0 * GAP - 12.0).clamp(0.0, (size.width - w).max(0.0));
+    let y = (at.y + 2.0 * GAP + 24.0).clamp(0.0, (size.height - h).max(0.0));
+    Point::new(x, y)
 }
 
 /// `e` with its top left at `p`.

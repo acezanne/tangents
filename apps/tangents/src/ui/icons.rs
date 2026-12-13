@@ -22,6 +22,8 @@ pub enum Icon {
     ChevronLeft,
     Speaker,
     SpeakerOff,
+    /// The canvas list's mute toggle: the speaker's body alone (lit in the mute colour when on).
+    Mute,
     /// A small plain speaker with one wave: "play this sound" (the drum rows' audition).
     Audition,
     Window,
@@ -281,6 +283,10 @@ fn shape(icon: Icon) -> (Path, bool) {
                 poly(b, &[(21.0, 9.5), (16.0, 14.5)]);
             }
         }
+        Icon::Mute => {
+            poly(b, &[(7.0, 9.5), (10.5, 9.5), (15.5, 5.5), (15.5, 18.5), (10.5, 14.5), (7.0, 14.5)]);
+            b.close();
+        }
         Icon::Audition => {
             poly(b, &[(5.0, 10.0), (8.0, 10.0), (11.5, 7.0), (11.5, 17.0), (8.0, 14.0), (5.0, 14.0)]);
             b.close();
@@ -481,10 +487,13 @@ fn shape(icon: Icon) -> (Path, bool) {
             }
         }
         Icon::Knife => {
-            poly(b, &[(4.0, 20.0), (14.0, 10.0), (16.5, 12.5)]);
-            b.bezier_curve_to(p(12.5, 17.0), p(8.5, 19.5), p(4.0, 20.0));
+            // A kitchen knife lying across, unlike the brush's lean: the handle on the left, a
+            // gap, then the blade, its spine straight out to the point and its edge sweeping up
+            // to it.
+            b.rounded_rectangle(p(1.5, 9.5), Size::new(7.0, 4.0), 2.0.into());
+            poly(b, &[(10.0, 15.0), (10.0, 9.0), (22.5, 9.0)]);
+            b.bezier_curve_to(p(19.5, 13.5), p(15.0, 15.0), p(10.0, 15.0));
             b.close();
-            poly(b, &[(15.8, 8.2), (19.8, 4.2)]);
         }
         Icon::Lock => {
             b.rounded_rectangle(p(5.5, 11.5), Size::new(13.0, 9.0), 1.5.into());

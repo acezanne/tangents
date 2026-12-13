@@ -439,7 +439,19 @@ impl Canvas<'_> {
         Point::new(x, y)
     }
 
+    /// The selection's handle at `p`, if one is drawn there (see [`Pick::is_grip`]).
+    fn grip_at(&self, p: Point) -> Option<Pick> {
+        if self.tool != CanvasTool::Select || self.selected.is_empty() {
+            return None;
+        }
+        Some(pick_masked(self.view, self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s))).filter(|g| g.is_grip())
+    }
+
     fn hover_at(&self, p: Point, size: Size) -> Hover {
+        // A handle first, wherever it is drawn (in the gutter, the ruler, by the bar buttons).
+        if let Some(g) = self.grip_at(p) {
+            return Hover::Grid(g);
+        }
         if let Some(step) = tail_button_at(size, p) {
             return Hover::Bar(step);
         }
@@ -877,6 +889,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let Some(at) = at else { return self.outside(local?, size, state.mods) };
                 match self.hover_at(at, size) {
+                    Hover::Grid(g) if g.is_grip() => {}
                     Hover::Bar(s) => return Some(Action::publish(CanvasInput::Bars(s)).and_capture()),
                     // Right of the grid, and the pitch gutter left of it (only labels): margins.
                     _ if at.x > timeline::right(size.width) || (at.x < GUTTER && at.y >= RULER_H) => {

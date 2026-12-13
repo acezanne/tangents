@@ -125,6 +125,15 @@ pub enum Pick {
     Empty,
 }
 
+impl Pick {
+    /// A handle drawn for the selection (an anchor, its handles, the box's, a wave's): these
+    /// are taken wherever they are drawn, over the ruler, the pitch gutter and the bar buttons
+    /// too (a shape across the whole arrangement has its box's handles there).
+    pub fn is_grip(self) -> bool {
+        matches!(self, Pick::Handle(..) | Pick::Anchor(_) | Pick::Box(_) | Pick::Freq(_) | Pick::Width(_))
+    }
+}
+
 /// What is under the pointer at `p`, nearest the user's attention first: the selected anchor's
 /// handles, the selected shape's anchors, the box handles, then any shape (the topmost).
 pub fn pick(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize>, p: (f32, f32)) -> Pick {

@@ -39,7 +39,10 @@
 //! - `msg=tools:<vertical|horizontal>`: the tool switcher's layout; `msg=tool:<name>`: a canvas
 //!   tool (`select`, `knife`, `brush`, `line`, `curve`, `wave`); `msg=lock:<i>`, `hide:<i>`,
 //!   `mute:<i>`, `solo:<i>` (canvas instrument i's toggles in its list), `list-hover:<i>` (the
-//!   pointer on its row);
+//!   pointer on its row); `msg=subselect` (part of a shape's points subselected), `msg=cut` (the
+//!   knife across a shape: two pieces, the right one selected), `msg=full-width` (a line across
+//!   the whole arrangement, selected; `msg=fit` first shows it all); `msg=height:<i>:<px>` (track i of the lanes under the
+//!   editor, top to bottom, that tall by hand);
 //! - `msg=fullscreen` (the app's full screen flag toggled: there is no real window),
 //!   `msg=traffic-lights` (the toolbar laid out as under macOS's traffic lights, windowed, on
 //!   any system; full screen still has none);

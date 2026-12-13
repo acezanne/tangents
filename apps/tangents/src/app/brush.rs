@@ -21,7 +21,7 @@ use iced::{Alignment, Element, Length};
 
 /// The sliders' own length across; in a short row the shorter one. Upright, in the strip.
 const SLIDER_W: f32 = 84.0;
-const SLIDER_NARROW: f32 = 52.0;
+const SLIDER_NARROW: f32 = 44.0;
 const SLIDER_UP: f32 = 64.0;
 
 /// The brush smoothing the prefs keep (the default without prefs or a value).
@@ -106,18 +106,25 @@ impl Tangents {
         let s = slider(0.0..=1.0, v, Message::BrushSmooth).step(0.01_f32).on_release(Message::BrushSmoothDone).width(w).style(theme::thin_slider);
         let e =
             slider(0.0..=1.0, x, Message::BrushExpression).step(0.01_f32).on_release(Message::BrushExpressionDone).width(w).style(theme::thin_slider);
-        let label = |w: &'static str, glyph: Icon| -> Element<'static, Message> {
-            if labels { text(w).size(theme::CAPTION).color(theme::text_dim()).into() } else { tipped(icon(glyph, 15.0, theme::text_dim()), w.into(), true) }
-        };
-        let value = |v: f32| container(text(words(v)).size(theme::CAPTION).color(theme::text())).width(30);
         let tip = crate::ui::nib::picker(&NIBS, self.view.brush_tip, quiet, false, Message::BrushTip);
-        let tip = if labels { tip } else { tipped(tip, "tip".into(), true) };
         let rule = || container(space()).width(1).height(12).style(theme::hairline(theme::line_strong()));
-        let mut body = row![label("smooth", Icon::Smooth), s, value(v), rule(), label("expression", Icon::Expression), e, value(x), rule()];
-        if labels {
-            body = body.push(text("tip").size(theme::CAPTION).color(theme::text_dim()));
+        if !labels {
+            // Short of room: icons for the words, the amounts in the tooltips.
+            let icon_w = |glyph: Icon| icon(glyph, 15.0, theme::text_dim());
+            return row![
+                tipped(row![icon_w(Icon::Smooth), s].spacing(6).align_y(Alignment::Center), tip_words("smooth", v), true),
+                rule(),
+                tipped(row![icon_w(Icon::Expression), e].spacing(6).align_y(Alignment::Center), tip_words("expression", x), true),
+                rule(),
+                tipped(tip, "tip".into(), true)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into();
         }
-        body.push(tip).spacing(8).align_y(Alignment::Center).into()
+        let label = |w: &'static str| text(w).size(theme::CAPTION).color(theme::text_dim());
+        let value = |v: f32| container(text(words(v)).size(theme::CAPTION).color(theme::text())).width(30);
+        row![label("smooth"), s, value(v), rule(), label("expression"), e, value(x), rule(), label("tip"), tip].spacing(8).align_y(Alignment::Center).into()
     }
 }
 

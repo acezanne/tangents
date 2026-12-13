@@ -5,8 +5,9 @@
 //! tool), and fits the canvas to them: zoomed across to their span, centred on their pitches.
 //! Neither the click nor the fit is an undo step.
 //!
-//! Each row has four small toggles, shown while the pointer is on the row (and always while
-//! on): lock (its shapes cannot be selected, moved, cut or erased; drawn receded), hide (its
+//! The list is text on the canvas, no panel behind it: only the row under the pointer gets a
+//! faint backing (and the active one its name's pill). Each row has four small toggles, shown
+//! while the pointer is on the row (and always while on): lock (its shapes cannot be selected, moved, cut or erased; drawn receded), hide (its
 //! shapes and note marks are not drawn nor picked; it still sounds), both view settings kept
 //! per instrument in the tangents file; and mute and solo, the mixer's own (an undo step each).
 
@@ -114,7 +115,7 @@ impl Tangents {
             let toggles = [
                 (Flag::Lock, locked, Icon::Lock, theme::text(), if locked { "unlock shapes" } else { "lock shapes" }),
                 (Flag::Hide, hidden, if hidden { Icon::EyeOff } else { Icon::Eye }, theme::text(), if hidden { "show shapes" } else { "hide shapes" }),
-                (Flag::Mute, muted, Icon::SpeakerOff, theme::mute(), "mute"),
+                (Flag::Mute, muted, Icon::Mute, theme::mute(), "mute"),
                 (Flag::Solo, soloed, Icon::Solo, theme::solo(), "solo"),
             ];
             let mut r = row![pick].spacing(2).align_y(Alignment::Center);
@@ -132,6 +133,13 @@ impl Tangents {
                 let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
                 r = r.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
             }
+            // Text on the canvas; only the row under the pointer gets a faint backing, so its
+            // toggles read over the shapes (the active one has its own, the name's pill).
+            let r = container(r).style(move |_: &iced::Theme| container::Style {
+                background: hover.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
+                border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
+                ..container::Style::default()
+            });
             let r = mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i));
             col = col.push(r);
         }

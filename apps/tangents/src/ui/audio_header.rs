@@ -64,6 +64,8 @@ impl<'a> Header<'a> {
         .padding([4.0, theme::CHEVRON_PAD_X])
         .style(theme::trigger(false))
         .on_press(msg(AudioMsg::Fold(t)));
+        // Dragged up or down: the track's height (see `app::heights`).
+        let chevron = crate::app::heights::handle(chevron, t);
         let mut r = row![chevron, caption(self.what)].spacing(8).align_y(Alignment::Center);
         if self.missing {
             r = r.push(

@@ -40,6 +40,7 @@ mod edit;
 pub mod export;
 pub mod extract;
 pub mod gallery;
+pub mod heights;
 pub mod history;
 pub mod keys;
 pub mod kits;
@@ -359,6 +360,8 @@ pub enum Message {
     CanvasFlag(usize, canvas_list::Flag),
     CanvasListHover(Option<usize>),
     CanvasListLeave(usize),
+    /// A track's header handle (drag: its height; double click: its own again; see `heights`).
+    TrackHeight(u64, heights::HeightMsg),
     /// The performance panel.
     Perf(perf::PerfMsg),
     /// The projects as tiles: the dropdown and the welcome screen.
@@ -521,6 +524,8 @@ pub struct Tangents {
     variance: variance::VarianceState,
     /// The editors' column's height at the last layout (for "fit"; see `zoom`).
     editors_h: std::cell::Cell<f32>,
+    /// Whether the tracks under the editor scrolled when last laid out (see `heights`).
+    lanes_scroll: std::cell::Cell<bool>,
     /// Session recording, the open project's sessions, a session's page (see `sessions`).
     pub(crate) sess: sessions::SessState,
     /// Copied notes or hits (see `note_clip`): the app's own clipboard, kept across projects.
@@ -653,6 +658,31 @@ pub(crate) fn stage_scene(app: &mut Tangents, scene: crate::shot::Scene) {
 }
 
 /// The look-only instance's `msg=` steps: a few actions by name (false: no such name).
+/// `msg=subselect` (see `look_step`).
+fn look_subselect(app: &mut Tangents) {
+    let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
+    let Some(i) = app.canvas.shapes.iter().position(|s| !s.is_made() && s.anchors.len() >= 3) else { return };
+    let n = app.canvas.shapes[i].anchors.len();
+    app.view.shape_sel = vec![i];
+    app.view.anchor_sel = None;
+    app.view.point_sel = (0..n.div_ceil(2)).map(|a| (i, a)).collect();
+}
+
+/// `msg=cut` (see `look_step`).
+fn look_cut(app: &mut Tangents) {
+    let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Knife));
+    let Some((i, (t0, t1, lo, hi))) = app.canvas.shapes.iter().enumerate().find_map(|(i, s)| s.bounds().filter(|_| !s.is_made()).map(|b| (i, b)))
+    else {
+        return;
+    };
+    let v = app.canvas_view();
+    let (x, y0) = v.to_screen(crate::model::shapes::Pt::new((t0 + t1) / 2.0, hi + 2.0));
+    let (_, y1) = v.to_screen(crate::model::shapes::Pt::new((t0 + t1) / 2.0, lo - 2.0));
+    app.knife_cut(iced::Point::new(x, y0), iced::Point::new(x, y1));
+    let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
+    app.view.shape_sel = vec![i + 1];
+}
+
 pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     use crate::controls::{Axis, Control, PadInput, Side, StickMode};
     use crate::model::mix::Channel;
@@ -740,6 +770,13 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             return true;
         }
     }
+    // Track i's height (the lanes under the editor, top to bottom) set by hand: `height:<i>:<px>`.
+    if let Some((i, h)) = name.strip_prefix("height:").and_then(|s| s.split_once(':')) {
+        let (Ok(i), Ok(h)) = (i.parse::<usize>(), h.parse::<f32>()) else { return false };
+        let Some(t) = app.lane_tracks().get(i).copied() else { return false };
+        app.set_track_height(t, Some(h));
+        return true;
+    }
     if let Some(i) = name.strip_prefix("list-hover:") {
         let Ok(i) = i.parse::<usize>() else { return false };
         let _ = app.update(Message::CanvasListHover(Some(i)));
@@ -785,12 +822,39 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             brush::look_ink(app);
             return true;
         }
+        // Part of a shape's points subselected (the first shape with three points or more: its
+        // first half), the select tool on (see `points`).
+        "subselect" => {
+            look_subselect(app);
+            return true;
+        }
+        // The knife across the first shape's middle: two pieces, the right one selected.
+        "cut" => {
+            look_cut(app);
+            return true;
+        }
+        // A line across the whole arrangement, selected (its box's handles over the pitch
+        // gutter and the bar buttons).
+        "full-width" => {
+            let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
+            let beats = app.studio.total_ticks() as f64 / app.studio.ticks_per_beat().max(1) as f64;
+            let mut shapes = app.canvas.shapes.clone();
+            // Rising across the middle of the editor's height (in view whatever its zoom).
+            let (v, h) = (app.canvas_view(), app.view.roll_size.height);
+            let (lo, hi) = (v.to_pt(0.0, h * 0.62).d.round(), v.to_pt(0.0, h * 0.4).d.round());
+            let line = vec![crate::model::shapes::Anchor::corner(crate::model::shapes::Pt::new(0.0, lo)), crate::model::shapes::Anchor::corner(crate::model::shapes::Pt::new(beats, hi))];
+            shapes.push(crate::model::shapes::Shape::new(app.studio.active, line));
+            app.edit_shapes("look", shapes);
+            app.view.shape_sel = vec![app.canvas.shapes.len() - 1];
+            return true;
+        }
         // The last shape selected (its panel), the select tool on.
         "select-last" => {
             let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
             app.view.shape_sel = app.canvas.shapes.len().checked_sub(1).into_iter().collect();
             return true;
         }
+        "fit" => Message::ZoomFit,
         "perf" => Message::Perf(perf::PerfMsg::Toggle),
         "perf-pad" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Pad)),
         "perf-slider" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Slider)),
@@ -1378,6 +1442,7 @@ impl Tangents {
             mx: matrix_window::MatrixUi::new(matrix_place),
             variance,
             editors_h: std::cell::Cell::new(0.0),
+            lanes_scroll: std::cell::Cell::new(false),
             sess,
             note_clip: None,
             carry: carry::CarryState::default(),
@@ -1469,6 +1534,8 @@ impl Tangents {
             Message::Knob(k) => self.knob(k),
             Message::SynthPad(w, i) => self.synth_pad(w, i),
             Message::Mix(m) => self.mix(m),
+            // A drum header's handle is no edit: no focus.
+            Message::OnDrums(_, m) if matches!(*m, Message::TrackHeight(..)) => return self.dispatch(*m),
             Message::OnDrums(t, m) => {
                 // A press the grid did not take is only a candidate (see `margin`): no focus.
                 if let Message::Drums(crate::ui::drums::DrumInput::Outside { at, dist, shift }) = *m {
@@ -1613,6 +1680,7 @@ impl Tangents {
             Message::CanvasInst(i) => self.canvas_inst(i),
             Message::CanvasFlag(i, f) => self.canvas_flag(i, f),
             Message::CanvasListHover(i) => self.view.list_hover = i,
+            Message::TrackHeight(t, m) => self.height_msg(t, m),
             Message::CanvasListLeave(i) => {
                 if self.view.list_hover == Some(i) {
                     self.view.list_hover = None;

@@ -15,7 +15,7 @@
 
 use super::{Message, Tangents};
 use crate::model::canvas::row_h_for;
-use crate::model::drums::{HEADER_H, ROW_H};
+use crate::model::drums::ROW_H;
 use crate::model::notes::{NoteKey, RULER_H, initial_range};
 use crate::model::project::Visual;
 use crate::model::project::Zoom;
@@ -189,19 +189,7 @@ impl Tangents {
             fixed += crate::model::automation::HEADER_H + if self.view.lane_open { crate::model::automation::LANE_H } else { 0.0 };
         }
         let _ = v;
-        self.editors_h.get() - fixed - self.drums_natural_h(self.drum_row_h())
-    }
-
-    /// The drum and audio tracks' height, every row shown, rows `row_h` high.
-    pub(super) fn drums_natural_h(&self, row_h: f32) -> f32 {
-        let audio: f32 = self.audio.iter().map(|a| HEADER_H + crate::ui::audio_lane::height(self.view.folded_audio.contains(&a.track.0))).sum();
-        let drums: f32 = self
-            .studio
-            .drum_tracks()
-            .iter()
-            .map(|d| HEADER_H + crate::ui::drums::height(self.view.folded_drums.contains(&d.track.0), self.drum_rows(d.track).len(), row_h))
-            .sum();
-        audio + drums
+        self.editors_h.get() - fixed - self.lanes_h()
     }
 
     /// The canvas degrees the shapes and generated notes span (the root octave if none).
@@ -376,7 +364,7 @@ mod tests {
         assert!((V_MIN..V_MAX).contains(&v));
         // Every drum row shows under an editor of at least its least height.
         let fixed = a.chords_h() + crate::model::automation::HEADER_H + crate::model::automation::LANE_H;
-        assert!(600.0 - fixed - a.drums_natural_h(a.drum_row_h()) >= crate::app::view::MIN_EDITOR_H - 0.01);
+        assert!(600.0 - fixed - a.lanes_h() >= crate::app::view::MIN_EDITOR_H - 0.01);
         // A taller window fits taller.
         a.editors_h.set(1400.0);
         assert!(a.fitting_v() > v);

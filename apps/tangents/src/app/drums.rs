@@ -123,7 +123,7 @@ impl Tangents {
     fn drum_press(&mut self, at: Point, shift: bool) {
         self.view.popup = None;
         let rows = self.drum_rows(self.studio.drums);
-        let Some(row) = row_at_in(&rows, at.y, self.drum_row_h()) else { return };
+        let Some(row) = row_at_in(&rows, at.y, self.drum_row_h_of(self.studio.drums)) else { return };
         let note = self.studio.drum_map().note(row);
         match gutter_zone(at.x) {
             Some(GutterZone::Audition) => {
@@ -200,7 +200,7 @@ impl Tangents {
     /// The edited drum track's grid geometry: its shown rows (and their height), the view, its
     /// steps.
     pub(super) fn drum_layout(&self) -> (Vec<usize>, f32, crate::model::viewport::Viewport, crate::model::grid::Steps) {
-        (self.drum_rows(self.studio.drums), self.drum_row_h(), self.view.vp, self.drum_steps())
+        (self.drum_rows(self.studio.drums), self.drum_row_h_of(self.studio.drums), self.view.vp, self.drum_steps())
     }
 
     fn drum_select_press(&mut self, at: Point, shift: bool) {

@@ -4,7 +4,10 @@
 //! - vertical: the rail down the left of the editors; a tool's submenu (the brush's smoothing,
 //!   expression and tip) opens as a narrow strip of icons beside it, level with the tool's button;
 //! - horizontal: a pill in a row of its own between the chord field and the editor (the editor
-//!   moves down by the row's height; nothing lies over it); a submenu continues that row.
+//!   moves down by the row's height, one row always); a submenu continues that row (labelled, or
+//!   in icons with its amounts in tooltips when the row is short), or where even that does not
+//!   fit beside the tools (a narrow window), it opens as a strip under the tool's button, over
+//!   the editor's top edge, as the vertical layout's lies beside the rail.
 //!
 //! Any tool may have a submenu ([`Tangents::submenu`]); it shows while that tool is the tool.
 //! The switcher is hidden while the history's timeline is open (and on a session's page).
@@ -153,14 +156,17 @@ impl Tangents {
         container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
     }
 
-    /// The horizontal layout's row's height (0 while laid down the left or hidden): one line,
-    /// or two when the submenu does not fit beside the tools (it goes under them).
+    /// The horizontal layout's row's height (0 while laid down the left or hidden): one line.
     pub(super) fn tools_row_h(&self) -> f32 {
         if !self.across() || !self.tools_shown() {
             return 0.0;
         }
-        let room = self.view.block(self.studio.total_ticks()).width() - crate::model::viewport::GUTTER;
-        if self.row_fit(room).1 { ROW_H } else { 2.0 * ROW_H }
+        ROW_H
+    }
+
+    /// The horizontal row's room, from the gutter's edge.
+    fn row_room(&self) -> f32 {
+        self.view.block(self.studio.total_ticks()).width() - crate::model::viewport::GUTTER
     }
 
     /// The tools pill's width across.
@@ -199,10 +205,10 @@ impl Tangents {
         let menu = self
             .submenu(Dir::Across { labels })
             .map(|m| container(m).padding([0, 8]).height(theme::RAIL_W).center_y(theme::RAIL_W).style(theme::rail));
+        // Not beside the tools: under the tool's button instead (see `submenu_layer`).
         let body: Element<'_, Message> = match menu {
             Some(m) if one_line => row![pill, m].spacing(6).align_y(Alignment::Center).into(),
-            Some(m) => Column::new().push(pill).push(m).spacing(6).into(),
-            None => pill.into(),
+            _ => pill.into(),
         };
         container(body).padding(Padding { left: crate::model::viewport::GUTTER, bottom: 6.0, ..Padding::ZERO }).width(Length::Fill).height(h).into()
     }
@@ -223,13 +229,36 @@ impl Tangents {
     /// state).
     pub(super) fn submenu_layer(&self) -> Element<'_, Message> {
         if self.across() {
-            return space().into();
+            return self.submenu_under();
         }
         let Some(menu) = self.submenu(Dir::Down) else { return space().into() };
         let strip = container(menu).width(theme::RAIL_W).padding([8, 0]).style(theme::rail);
         let (x, y) = self.submenu_at();
         // Opaque: a press on the strip is its own, never the canvas' under it.
         pin(opaque(strip)).x(x).y(y).width(Length::Fill).height(Length::Fill).into()
+    }
+
+    /// The horizontal layout's submenu when it does not fit beside the tools: a strip under the
+    /// tool's button, over the editor's top edge (an empty layer otherwise).
+    fn submenu_under(&self) -> Element<'_, Message> {
+        if !self.tools_shown() || self.row_fit(self.row_room()).1 {
+            return space().into();
+        }
+        let Some(menu) = self.submenu(Dir::Across { labels: false }) else { return space().into() };
+        // Solid, over what is under it (the editor's top, a selection's panel).
+        let strip = container(menu).padding([0, 8]).height(theme::RAIL_W).center_y(theme::RAIL_W).style(theme::popover);
+        let (x, y) = self.submenu_under_at();
+        pin(opaque(strip)).x(x).y(y).width(Length::Fill).height(Length::Fill).into()
+    }
+
+    /// Where [`Tangents::submenu_under`] goes in the window: its left edge under the tool's
+    /// button, its top just under the tools' row (laid out as [`Tangents::tools_row`] lays it).
+    fn submenu_under_at(&self) -> (f32, f32) {
+        let top = theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP + self.chords_h() + ROW_H;
+        let left = theme::OUTER + theme::RAIL_W + theme::GAP + crate::model::viewport::GUTTER;
+        let switch = if crate::state::ROLL_VIEW { 2.0 * STEP + 9.0 } else { 0.0 };
+        let before = CANVAS_TOOLS.iter().position(|c| c.0 == self.view.canvas_tool).unwrap_or(0) as f32;
+        (left + switch + before * STEP, top - 2.0)
     }
 
     /// Where the vertical submenu goes in the window: just right of the rail, its top level with
@@ -247,7 +276,7 @@ impl Tangents {
 
 /// The room the brush's submenu wants across, labelled and with icons.
 const LABELLED_W: f32 = 560.0;
-const ICONS_W: f32 = 400.0;
+const ICONS_W: f32 = 300.0;
 
 #[cfg(test)]
 mod tests {
@@ -282,7 +311,8 @@ mod tests {
         let _ = a.update(Message::SetCanvasTool(CanvasTool::Brush));
         assert_eq!(a.row_fit(2000.0), (true, true));
         assert_eq!(a.row_fit(a.pill_w() + 6.0 + ICONS_W), (false, true), "icons instead of words");
-        assert_eq!(a.row_fit(a.pill_w()), (false, false), "on a line of its own");
+        assert_eq!(a.row_fit(a.pill_w()), (false, false), "under the tool's button");
+        assert_eq!(a.tools_row_h(), ROW_H, "one row always");
         let _ = a.update(Message::Rewind(super::super::rewind::RewindMsg::Toggle));
         assert!(a.hist.rewind.is_some(), "the timeline open");
         assert!(!a.tools_shown());

@@ -317,9 +317,22 @@ impl Tangents {
         self.view.canvas_centre = false;
     }
 
+    /// Whether one of the selection's handles is under `at`.
+    fn grip_under(&self, at: Point) -> bool {
+        let usable = self.editable_mask();
+        let sel = &self.view.shape_sel;
+        !sel.is_empty() && crate::model::canvas::pick_masked(self.canvas_view(), &self.canvas.shapes, sel, self.view.anchor_sel, (at.x, at.y), usable).is_grip()
+    }
+
     fn canvas_press(&mut self, at: Point, mods: Mods, double: bool) {
         self.view.popup = None;
         self.view.focus = Focus::Notes;
+        // The selection's handles are taken wherever they are drawn (over the ruler and the
+        // pitch gutter too, see `Pick::is_grip`).
+        if self.view.canvas_tool == CanvasTool::Select && self.grip_under(at) {
+            self.select_press(at, mods, double);
+            return;
+        }
         if at.y < RULER_H {
             if at.x >= GUTTER {
                 self.canvas.drag = Some(CanvasDrag::Ruler);

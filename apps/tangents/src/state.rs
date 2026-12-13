@@ -272,6 +272,8 @@ pub struct View {
     pub tools_layout: ToolsLayout,
     /// The canvas instrument list's row under the pointer (its toggles show).
     pub list_hover: Option<usize>,
+    /// A track's height being dragged (see `app::heights`).
+    pub resizing: Option<crate::app::heights::Resize>,
     pub snap: bool,
     pub shape_sel: Vec<usize>,
     pub anchor_sel: Option<usize>,
@@ -345,6 +347,7 @@ impl Default for View {
             brush_tip: None,
             tools_layout: ToolsLayout::Vertical,
             list_hover: None,
+            resizing: None,
             snap: true,
             shape_sel: Vec::new(),
             anchor_sel: None,

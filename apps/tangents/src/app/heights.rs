@@ -1,0 +1,207 @@
+//! Tracks' heights by hand: the handle in a track's header (its fold chevron, colour dot and
+//! name) dragged up or down resizes the track's lane or grid under it; a click there still
+//! folds or unfolds it, a double click gives the track back its own height. Drum, audio and
+//! piano roll tracks alike.
+//!
+//! What scales: a drum track's rows (a drum track with a height of its own keeps it whatever
+//! the vertical zoom; the others follow the zoom's drum factor, `View::drum_v`), an audio
+//! track's waveform and its channels' bands (a height of its own wins over the room a
+//! multitrack group grows to), a piano roll lane's pitch range (its rows keep their height,
+//! more or fewer of them show).
+//!
+//! The heights are kept per track in the tangents file (`ProjectFile::heights`): a view
+//! setting, never an undo step; folding keeps them, and "fit" leaves them alone.
+
+use super::{Message, Tangents};
+use crate::model::drums::{HEADER_H, OVERVIEW_H};
+use crate::ui::drag_value::drag_value;
+use iced::Element;
+use soundcraft_engine::model::TrackId;
+
+/// What the handle says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HeightMsg {
+    /// Dragged by this much (points, down positive) since the last one.
+    Drag(f32),
+    End,
+    /// Its own height again (a double click).
+    Reset,
+}
+
+/// Points the pointer moves before a press on the handle is a drag (not a click).
+pub const SLOP: f32 = 4.0;
+
+/// A drum row's height by hand, at least and at most.
+pub const DRUM_ROW_MIN: f32 = 6.0;
+pub const DRUM_ROW_MAX: f32 = 48.0;
+/// An audio lane's height by hand.
+pub const AUDIO_MIN: f32 = 32.0;
+pub const AUDIO_MAX: f32 = 320.0;
+/// A piano roll lane's height by hand (its strip not counted).
+pub const ROLL_MIN: f32 = 64.0;
+pub const ROLL_MAX: f32 = 640.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Drums,
+    Audio,
+    Roll,
+}
+
+/// A resize under way: the track, its height when it began, how far the pointer has gone, and
+/// whether the tracks' area scrolled then (it keeps that shape until the drag ends, so the
+/// handle keeps its press: see `Tangents::drum_area`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Resize {
+    pub track: u64,
+    pub from: f32,
+    pub moved: f32,
+    pub scrolls: bool,
+}
+
+/// Track `t`'s handle around `content` (its chevron button): drag to resize, click to fold,
+/// double click for its own height. The cursor says it resizes.
+pub fn handle<'a>(content: impl Into<Element<'a, Message>>, t: u64) -> Element<'a, Message> {
+    drag_value(content, move |dy, _| Message::TrackHeight(t, HeightMsg::Drag(dy)), Message::TrackHeight(t, HeightMsg::End))
+        .slop(SLOP)
+        .on_double(Message::TrackHeight(t, HeightMsg::Reset))
+        .into()
+}
+
+impl Tangents {
+    fn lane_kind(&self, t: TrackId) -> Option<Kind> {
+        if self.audio.iter().any(|a| a.track == t) {
+            Some(Kind::Audio)
+        } else if self.studio.roll_tracks().iter().any(|i| i.track == t) {
+            Some(Kind::Roll)
+        } else if self.studio.drum_tracks().iter().any(|d| d.track == t) {
+            Some(Kind::Drums)
+        } else {
+            None
+        }
+    }
+
+    /// The tracks with a handle, as their lanes are under the editor, top to bottom.
+    pub(super) fn lane_tracks(&self) -> Vec<TrackId> {
+        let audio = self.audio.iter().map(|a| a.track);
+        let rolls = self.studio.roll_tracks().into_iter().map(|i| i.track);
+        audio.chain(rolls).chain(self.studio.drum_tracks().into_iter().map(|d| d.track)).collect()
+    }
+
+    fn folded_list(&mut self, kind: Kind) -> &mut Vec<u64> {
+        match kind {
+            Kind::Drums => &mut self.view.folded_drums,
+            Kind::Audio => &mut self.view.folded_audio,
+            Kind::Roll => &mut self.rolls_ui.folded,
+        }
+    }
+
+    /// The least and most track `t`'s lane or grid may be by hand.
+    fn height_range(&self, t: TrackId, kind: Kind) -> (f32, f32) {
+        match kind {
+            Kind::Drums => {
+                let n = self.drum_rows(t).len().max(1) as f32;
+                (n * DRUM_ROW_MIN, n * DRUM_ROW_MAX)
+            }
+            Kind::Audio => (AUDIO_MIN, AUDIO_MAX),
+            Kind::Roll => (ROLL_MIN, ROLL_MAX),
+        }
+    }
+
+    /// Drum track `t`'s row height: from its own height if it has one, else the zoom's.
+    pub(super) fn drum_row_h_of(&self, t: TrackId) -> f32 {
+        match self.projects.height_of(t) {
+            Some(h) => (h / self.drum_rows(t).len().max(1) as f32).clamp(DRUM_ROW_MIN, DRUM_ROW_MAX),
+            None => self.drum_row_h(),
+        }
+    }
+
+    /// Audio track `t`'s lane's height unfolded: its own, or a group's (or a multitrack take's
+    /// while it records), which grows a little with its channels so their bands stay readable.
+    pub(super) fn audio_body_h(&self, t: TrackId) -> f32 {
+        if let Some(h) = self.projects.height_of(t) {
+            return h.clamp(AUDIO_MIN, AUDIO_MAX);
+        }
+        let live = self.rec.take.as_ref().filter(|k| k.track == t).and_then(|k| k.multi.as_ref()).map(Vec::len);
+        let n = live.or_else(|| self.multi_of(t).map(|g| g.chans.len())).unwrap_or(1);
+        crate::ui::audio_lane::stacked_height(false, n)
+    }
+
+    /// Piano roll lane `t`'s height unfolded (its strip not counted).
+    pub(super) fn roll_body_h(&self, t: TrackId) -> f32 {
+        self.projects.height_of(t).map_or(super::roll_tracks::LANE_H, |h| h.clamp(ROLL_MIN, ROLL_MAX))
+    }
+
+    /// Track `t`'s lane or grid height unfolded.
+    fn body_h(&self, t: TrackId, kind: Kind) -> f32 {
+        match kind {
+            Kind::Drums => self.drum_rows(t).len() as f32 * self.drum_row_h_of(t),
+            Kind::Audio => self.audio_body_h(t),
+            Kind::Roll => self.roll_body_h(t),
+        }
+    }
+
+    /// Track `t`'s height under its header as it shows now (folded or not), the helpers that
+    /// may sit under the header not counted.
+    pub(super) fn track_h(&self, t: TrackId) -> f32 {
+        let Some(kind) = self.lane_kind(t) else { return 0.0 };
+        let folded = match kind {
+            Kind::Drums => self.view.folded_drums.contains(&t.0),
+            Kind::Audio => self.view.folded_audio.contains(&t.0),
+            Kind::Roll => self.rolls_ui.folded.contains(&t.0),
+        };
+        match (kind, folded) {
+            (Kind::Audio, true) => crate::ui::audio_lane::FOLDED_H,
+            (_, true) => OVERVIEW_H,
+            (Kind::Roll, false) => self.roll_body_h(t) + super::roll_tracks::STRIP_H,
+            (_, false) => self.body_h(t, kind),
+        }
+    }
+
+    /// The drum, audio and piano roll tracks' height, headers and all.
+    pub(super) fn lanes_h(&self) -> f32 {
+        self.lane_tracks().into_iter().map(|t| HEADER_H + self.track_h(t)).sum()
+    }
+
+    /// Track `t`'s height set by hand to `h` (within its range); None: its own again.
+    pub(super) fn set_track_height(&mut self, t: TrackId, h: Option<f32>) {
+        let Some(kind) = self.lane_kind(t) else { return };
+        let (lo, hi) = self.height_range(t, kind);
+        self.projects.set_height(t, h.map(|h| h.clamp(lo, hi)));
+    }
+
+    pub(super) fn height_msg(&mut self, t: u64, m: HeightMsg) {
+        let track = TrackId(t);
+        let Some(kind) = self.lane_kind(track) else { return };
+        match m {
+            HeightMsg::Drag(dy) => {
+                let r = match self.view.resizing.filter(|r| r.track == t) {
+                    Some(r) => r,
+                    None => {
+                        // A folded track opens and grows from its least height.
+                        let list = self.folded_list(kind);
+                        let from = match list.iter().position(|x| *x == t) {
+                            Some(i) => {
+                                list.remove(i);
+                                self.height_range(track, kind).0
+                            }
+                            None => self.body_h(track, kind),
+                        };
+                        Resize { track: t, from, moved: 0.0, scrolls: self.lanes_scroll.get() }
+                    }
+                };
+                let r = Resize { moved: r.moved + dy, ..r };
+                self.view.resizing = Some(r);
+                self.set_track_height(track, Some(r.from + r.moved));
+            }
+            HeightMsg::End => self.view.resizing = None,
+            HeightMsg::Reset => {
+                self.view.resizing = None;
+                self.projects.set_height(track, None);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

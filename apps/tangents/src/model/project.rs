@@ -258,6 +258,10 @@ pub struct ProjectFile {
     pub locked: Vec<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<u64>,
+    /// Tracks' heights set by hand (their header's handle dragged; see `app::heights`): the
+    /// lane or grid under the header, in points, by track id. A view setting, not an undo step.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub heights: std::collections::BTreeMap<u64, f32>,
     /// Tracks' own key, scale, grid and shuffle, by track id (see `model::settings`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub tracks: crate::model::settings::Tracks,
@@ -426,6 +430,7 @@ impl ProjectFile {
             stopped: Vec::new(),
             locked: Vec::new(),
             hidden: Vec::new(),
+            heights: std::collections::BTreeMap::new(),
             tracks: std::collections::BTreeMap::new(),
             colors: std::collections::BTreeMap::new(),
             chords: crate::model::chords::Field::default(),

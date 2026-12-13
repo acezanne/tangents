@@ -419,7 +419,7 @@ impl Tangents {
     }
 
     pub(super) fn lane_height(&self, t: TrackId) -> f32 {
-        self.rolls_ui.sizes.get(&t.0).map_or(LANE_H, |s| s.height).max(1.0)
+        self.rolls_ui.sizes.get(&t.0).map_or_else(|| self.roll_body_h(t), |s| s.height).max(1.0)
     }
 
     pub(super) fn set_roll_view(&mut self, t: TrackId, v: (f32, f32)) {
@@ -439,7 +439,7 @@ impl Tangents {
     /// Runs `f` with lane `t` standing in for the piano roll editor (see the module text).
     fn in_lane<T>(&mut self, t: TrackId, f: impl FnOnce(&mut Tangents) -> T) -> T {
         let v = self.roll_view_of(t);
-        let size = self.rolls_ui.sizes.get(&t.0).copied().unwrap_or(Size::new(self.view.roll_size.width, LANE_H));
+        let size = self.rolls_ui.sizes.get(&t.0).copied().unwrap_or(Size::new(self.view.roll_size.width, self.roll_body_h(t)));
         let saved = (self.view.scroll_y, self.view.row_h, self.view.roll_size, self.view.roll_top);
         (self.view.scroll_y, self.view.row_h, self.view.roll_size, self.view.roll_top) = (v.0, v.1, size, 0.0);
         let out = f(self);
@@ -533,7 +533,7 @@ impl Tangents {
         for inst in self.studio.roll_tracks() {
             let t = inst.track;
             let folded = self.rolls_ui.folded.contains(&t.0);
-            natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { LANE_H + STRIP_H };
+            natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { self.roll_body_h(t) + STRIP_H };
             out.push(self.headed(self.roll_header(t, folded), unit));
             // The recording helper under the header, as wide as the lane (as an audio track's).
             if self.roll_rec.open == Some(t) {
@@ -569,6 +569,7 @@ impl Tangents {
         .padding([4.0, theme::CHEVRON_PAD_X])
         .style(theme::trigger(false))
         .on_press(msg(RollMsg::Fold));
+        let chevron = super::heights::handle(chevron, id);
         let muted = self.studio.muted(t);
         let mut r = row![chevron].spacing(8).align_y(Alignment::Center);
         // What of a part the roll shows (see `parts`).
@@ -847,7 +848,7 @@ impl Tangents {
             margin: self.margin_of(super::margin::Owner::Lane(id)),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
-        let e: Element<'_, RollInput> = canvas(program).width(w).height(LANE_H).into();
+        let e: Element<'_, RollInput> = canvas(program).width(w).height(self.roll_body_h(t)).into();
         self.with_tips(super::margin::Owner::Lane(id), e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m))), w)
     }
 }

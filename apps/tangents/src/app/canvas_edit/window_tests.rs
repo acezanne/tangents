@@ -296,3 +296,78 @@ fn a_point_subselection_drags_at_the_first_press() {
     assert_eq!(ends, vec![Pt::new(3.0, 1.0), Pt::new(3.0, 4.0)]);
     assert_eq!(look.app.canvas.shapes[0].anchors[0].at, Pt::new(0.0, 0.0), "the left ends stay");
 }
+
+/// A selected line across the whole arrangement (the canvas fitted across, so its box's left
+/// and right handles are over the pitch gutter and the bar buttons), and the window.
+fn full_width() -> Option<(Look, Vector)> {
+    let (mut look, _) = window(vec![])?;
+    let _ = look.app.update(Message::ZoomFit);
+    look.settle(&[]);
+    // Where the canvas is now (a press on its empty grid says).
+    let probe = Point::new(700.0, 300.0);
+    let at = look.press_messages(probe).into_iter().find_map(|m| match m {
+        Message::Canvas(CanvasInput::Press { at, .. }) => Some(at),
+        _ => None,
+    })?;
+    look.settle(&[RELEASE]);
+    let off = Vector::new(probe.x - at.x, probe.y - at.y);
+    let beats = look.app.studio.total_ticks() as f64 / look.app.studio.ticks_per_beat().max(1) as f64;
+    look.app.edit_shapes("setup", vec![line(0, (0.0, 2.0), (beats, 6.0))]);
+    look.app.view.shape_sel = vec![0];
+    look.settle(&[]);
+    Some((look, off))
+}
+
+/// Box handle `h` of the selection, in the window.
+fn handle_at(look: &Look, off: Vector, h: crate::model::transform::BoxHandle) -> Point {
+    let v = look.app.canvas_view();
+    let r = v.sel_rect(&look.app.canvas.shapes, &look.app.view.shape_sel).expect("a selection");
+    let (_, (x, y)) = crate::model::transform::box_handles(&r, f64::from(crate::model::canvas::KNOB_TOP))
+        .into_iter()
+        .find(|(k, _)| *k == h)
+        .expect("the handle");
+    Point::new(x as f32 + off.x, y as f32 + off.y)
+}
+
+#[test]
+fn a_full_width_shapes_handles_drag_at_the_first_press_wherever_they_are_drawn() {
+    use crate::model::transform::BoxHandle;
+    let handles = [
+        BoxHandle::Scale { x: -1, y: 0 },
+        BoxHandle::Scale { x: 1, y: 0 },
+        BoxHandle::Scale { x: -1, y: -1 },
+        BoxHandle::Scale { x: 1, y: -1 },
+        BoxHandle::Scale { x: -1, y: 1 },
+        BoxHandle::Scale { x: 1, y: 1 },
+        BoxHandle::Rotate,
+    ];
+    for h in handles {
+        let Some((mut look, off)) = full_width() else { return };
+        let p = handle_at(&look, off, h);
+        if h == (BoxHandle::Scale { x: -1, y: 0 }) {
+            assert!(p.x - off.x < crate::model::viewport::GUTTER, "drawn over the pitch gutter: {p:?}");
+        }
+        let before = look.app.canvas.shapes[0].clone();
+        to(&mut look, p);
+        // Inward (and down a little), so every handle has room to change the shape.
+        let dx = if p.x - off.x < 600.0 { 60.0 } else { -60.0 };
+        drag(&mut look, p, Point::new(p.x + dx, p.y + 30.0), |_| {});
+        assert_ne!(look.app.canvas.shapes[0], before, "{h:?} at {p:?} took the first press");
+        assert!(look.app.canvas.drag.is_none());
+        assert_eq!(look.app.view.shape_sel, vec![0], "still selected");
+    }
+}
+
+#[test]
+fn a_press_by_a_handle_where_none_is_still_goes_to_what_is_there() {
+    let Some((mut look, off)) = full_width() else { return };
+    let before = look.app.canvas.shapes[0].clone();
+    // On the ruler, halfway along: a seek, not the shape.
+    let mid = handle_at(&look, off, crate::model::transform::BoxHandle::Scale { x: 0, y: -1 });
+    let ruler = Point::new(mid.x + 80.0, off.y + crate::model::notes::RULER_H / 2.0);
+    to(&mut look, ruler);
+    look.settle(&[PRESS]);
+    assert!(matches!(look.app.canvas.drag, Some(crate::app::canvas::CanvasDrag::Ruler)), "the ruler took it");
+    look.settle(&[RELEASE]);
+    assert_eq!(look.app.canvas.shapes[0], before);
+}

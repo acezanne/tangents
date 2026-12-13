@@ -572,7 +572,9 @@ impl Tangents {
 
     /// The audio tracks (newest on top), then the drum tracks, top to bottom (the default last),
     /// each its header over its lane or grid. Taller than `room` (what the editor above leaves),
-    /// the area scrolls.
+    /// the area scrolls. While a track's height is dragged (see `heights`) the area keeps the
+    /// shape it had when the drag began: a column swapped for a scrollable would make the
+    /// headers' widgets start over and drop the drag.
     fn drum_area(&self, unit: f32, room: f32) -> Element<'_, Message> {
         let tracks = self.studio.drum_tracks();
         let (audio, mut natural) = self.audio_rows(unit);
@@ -581,16 +583,17 @@ impl Tangents {
         let mut col = Column::with_children(audio).extend(rolls);
         for d in &tracks {
             let t = d.track;
-            let folded = self.view.folded_drums.contains(&t.0);
             let rows = self.drum_rows(t);
-            natural += crate::model::drums::HEADER_H + drum_ui::height(folded, rows.len(), self.drum_row_h());
+            natural += crate::model::drums::HEADER_H + self.track_h(t);
             let head = self.headed(self.drum_header(t), unit);
             col = col.push(head.map(move |m| Message::OnDrums(t.0, Box::new(m))));
             col = col.push(self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
         }
         // At least a header and a few rows, so a crowded window still shows some drums.
         let room = room.max(crate::model::drums::HEADER_H + 6.0 * self.drum_row_h());
-        if natural <= room {
+        let scrolls = self.view.resizing.map_or(natural > room, |r| r.scrolls);
+        self.lanes_scroll.set(scrolls);
+        if !scrolls {
             return col.into();
         }
         scrollable(col).id(super::pad_keys::LANES).style(theme::scroller).height(room).into()
@@ -611,6 +614,7 @@ impl Tangents {
         // Only the edited track's header opens its chooser (each header has one).
         let mine = t == self.studio.drums;
         Header {
+            track: t.0,
             name: self.studio.engine.session().track(t).map_or_else(|| "drums".into(), |t| t.name.clone()),
             color: crate::ui::theme::track_ink(self.drum_color(t)),
             collapsed: self.view.folded_drums.contains(&t.0),
@@ -643,7 +647,7 @@ impl Tangents {
                 self.shown_generated(t).iter().filter_map(|g| map.row_of(g.pitch).map(|row| (row, g.start, g.length))).collect()
             },
             rows,
-            row_h: self.drum_row_h(),
+            row_h: self.drum_row_h_of(t),
             color: crate::ui::theme::track_ink(self.drum_color(t)),
             map: self.studio.drum_map_of(t),
             time: self.time_of(t),
@@ -669,7 +673,7 @@ impl Tangents {
             margin: self.margin_of(super::margin::Owner::Drums(t.0)),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
-        let h = drum_ui::height(folded, n, self.drum_row_h());
+        let h = drum_ui::height(folded, n, self.drum_row_h_of(t));
         let e: Element<'_, _> = canvas(grid).width(w).height(h).into();
         let e = self.with_tips(super::margin::Owner::Drums(t.0), e.map(Message::Drums), w);
         // A hit's variation menu, where it was opened.

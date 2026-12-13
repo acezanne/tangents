@@ -17,6 +17,7 @@ use iced::widget::{button, container, row, space, text};
 use iced::{Alignment, Element, Length};
 
 pub struct Header<'a> {
+    pub track: u64,
     pub name: String,
     pub color: iced::Color,
     pub collapsed: bool,
@@ -54,6 +55,8 @@ impl<'a> Header<'a> {
         .padding([4.0, theme::CHEVRON_PAD_X])
         .style(theme::trigger(false))
         .on_press(Message::ToggleDrums);
+        // Dragged up or down: the track's height (see `app::heights`).
+        let chevron = crate::app::heights::handle(chevron, self.track);
         let open = self.popup == Some(Popup::DrumInstrument);
         let trigger =
             button(controls::with_caret(text(self.instrument.clone()).size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None), open))

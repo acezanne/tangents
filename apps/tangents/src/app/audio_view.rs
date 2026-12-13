@@ -163,12 +163,9 @@ impl Tangents {
         iced::widget::stack![e, words].into()
     }
 
-    /// Audio track `t`'s lane's height: a group's (or a multitrack take's while it records)
-    /// grows a little with its channels, so their bands stay readable.
+    /// Audio track `t`'s lane's height (see `heights`).
     fn audio_lane_height(&self, t: TrackId, folded: bool) -> f32 {
-        let live = self.rec.take.as_ref().filter(|k| k.track == t).and_then(|k| k.multi.as_ref()).map(Vec::len);
-        let n = live.or_else(|| self.multi_of(t).map(|g| g.chans.len())).unwrap_or(1);
-        audio_lane::stacked_height(folded, n)
+        if folded { audio_lane::FOLDED_H } else { self.audio_body_h(t) }
     }
 
     /// Under an audio track's name in the inspector: what it is and its file.

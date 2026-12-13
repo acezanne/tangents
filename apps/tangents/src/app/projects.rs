@@ -329,6 +329,21 @@ impl Projects {
         self.meta_dirty = true;
     }
 
+    /// Track `t`'s height set by hand (see `app::heights`), if any.
+    pub fn height_of(&self, t: soundcraft_engine::model::TrackId) -> Option<f32> {
+        self.meta.heights.get(&t.0).copied()
+    }
+
+    /// Sets (or with None forgets) track `t`'s height (saved in the tangents file; not an undo
+    /// step).
+    pub fn set_height(&mut self, t: soundcraft_engine::model::TrackId, h: Option<f32>) {
+        let changed = match h {
+            Some(h) => self.meta.heights.insert(t.0, h) != Some(h),
+            None => self.meta.heights.remove(&t.0).is_some(),
+        };
+        self.meta_dirty |= changed;
+    }
+
     pub fn hides_unused(&self, t: soundcraft_engine::model::TrackId) -> bool {
         self.meta.hide_unused.contains(&t.0)
     }

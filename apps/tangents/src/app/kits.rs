@@ -608,7 +608,7 @@ impl Tangents {
         let t = self.studio.drums;
         self.kits.menu = None;
         let Some(kit) = self.custom_kit_of(t) else { return false };
-        let (rows, row_h, vp, steps) = (self.drum_rows(t), self.drum_row_h(), self.view.vp, self.grid_of(t).steps_in(self.studio.ticks_per_bar()));
+        let (rows, row_h, vp, steps) = (self.drum_rows(t), self.drum_row_h_of(t), self.view.vp, self.grid_of(t).steps_in(self.studio.ticks_per_bar()));
         let l = crate::model::drum_select::Layout { rows: &rows, row_h, vp, steps };
         let Some(hit) = l.hit_at(&self.hits, at.x, at.y) else { return false };
         if kit.variations(hit.0) < 2 {
