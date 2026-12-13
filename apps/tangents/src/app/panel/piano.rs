@@ -1,4 +1,4 @@
-//! tg-piano's panel: its two pads on top ("filter": cutoff across, resonance up; "dynamics":
+//! tg-piano's panel, two rows: its two pads ("filter": cutoff across, resonance up; "dynamics":
 //! the noise gate across, the compression up), then its touch: the dynamic range (one slider,
 //! two heads: the lowest and the highest velocity) and autotouch (one head, 0 … 200 %). A note
 //! under them when the samples are missing (where they go).
@@ -7,10 +7,11 @@
 //! synth's), the sliders' heads through `knob` (each head its parameter), so lanes, the
 //! matrix, takes and undo treat them as the synth's.
 
-use super::{Tangents, rule};
+use super::Tangents;
+use super::rows::Scope;
 use crate::app::Message;
+use crate::app::hotspots::RowKind;
 use crate::ui::knob::{KnobEvent, KnobInput};
-use crate::ui::menu::caption;
 use crate::ui::pads;
 use crate::ui::range::{self, Range, RangeInput};
 use crate::ui::synth_pads::{self, Which};
@@ -51,21 +52,23 @@ pub(crate) fn autotouch_text(v: f32) -> String {
 }
 
 impl Tangents {
-    /// tg-piano's panel (see the module text).
-    pub(super) fn piano_panel(&self, info: &'static PluginInfo) -> Element<'_, Message> {
-        let ink = self.channel_color(self.tab());
-        let pad = |which: Which| {
-            let (x, y) = self.synth_pad_at(which);
-            let automated = which.ids().iter().any(|id| self.automated.iter().any(|a| a == id));
-            let pad = synth_pads::Pad { which, x, y, decay: 0.0, sustain: 0.0, ink, automated };
-            let values = pad_values(info, which, x, y);
-            pads::cell(Some(which.name()), self.pickable(synth_pads::view(pad, move |i| Message::SynthPad(which, i))), values)
-        };
-        let pads = pads::pair(pad(Which::PianoFilter), pad(Which::PianoDynamics));
-        let (lo, hi) = (self.piano_value(info, RANGE[0]), self.piano_value(info, RANGE[1]));
-        let touch = self.piano_value(info, AUTOTOUCH);
+    /// tg-piano's rows (see the module text): its two pads, or its touch.
+    pub(super) fn piano_row(&self, info: &'static PluginInfo, s: &Scope, kind: &RowKind) -> Element<'_, Message> {
+        let ink = self.channel_color(s.ch);
+        let automated = |ids: &[&str]| ids.iter().any(|id| s.automated.iter().any(|a| a == id));
+        if *kind == RowKind::PianoPads {
+            let pad = |which: Which| {
+                let press = s.press(Message::SynthPad(which, crate::ui::xy::XyInput::Begin(None)));
+                let (x, y) = self.synth_pad_in(s.track, &s.automated, which, &press);
+                let pad = synth_pads::Pad { which, x, y, decay: 0.0, sustain: 0.0, ink, automated: automated(&which.ids()) };
+                let values = pad_values(info, which, x, y);
+                pads::cell(Some(which.name()), self.pickable(synth_pads::view(pad, move |i| Message::SynthPad(which, i))), values)
+            };
+            return pads::pair(pad(Which::PianoFilter), pad(Which::PianoDynamics));
+        }
+        let (lo, hi) = (self.piano_value(info, s, RANGE[0]), self.piano_value(info, s, RANGE[1]));
+        let touch = self.piano_value(info, s, AUTOTOUCH);
         let travel = |id: &str, v: f32| info.param(id).map_or(0.0, |p| p.to_normalized(v));
-        let automated = |ids: &[&str]| ids.iter().any(|id| self.automated.iter().any(|a| a == id));
         let range = self.slider(
             "dynamic range",
             Range { heads: vec![travel(RANGE[0], lo), travel(RANGE[1], hi)], ink, automated: automated(&RANGE) },
@@ -78,7 +81,7 @@ impl Tangents {
             &[AUTOTOUCH],
             autotouch_text(touch),
         );
-        let mut col = column![pads, rule(), caption("touch"), range, auto].spacing(theme::ITEM_GAP);
+        let mut col = column![range, auto].spacing(theme::ITEM_GAP);
         if let crate::piano_samples::Status::Missing(_) = crate::piano_samples::status() {
             col = col.push(text(crate::piano_samples::WHERE).size(theme::CAPTION).color(theme::text_dim()));
         }
@@ -87,12 +90,12 @@ impl Tangents {
 
     /// A parameter's value as shown: what sounds at the playhead where a lane drives it, what the
     /// matrix moves it to while playing, else the stored one.
-    fn piano_value(&self, info: &'static PluginInfo, id: &'static str) -> f32 {
+    fn piano_value(&self, info: &'static PluginInfo, s: &Scope, id: &'static str) -> f32 {
         let Some(p) = info.param(id) else { return 0.0 };
-        let automated = self.automated.iter().any(|a| a == id);
-        let v = if automated { self.studio.sounding(self.studio.synth, id, self.player.position()) } else { self.studio.param(id) };
+        let automated = s.automated.iter().any(|a| a == id);
+        let v = if automated { self.studio.sounding(s.track, id, self.player.position()) } else { self.studio.param_of(s.track, id) };
         let v = v.unwrap_or(p.default);
-        self.moved_or(&Message::Knob(KnobEvent { id: p.id, input: KnobInput::Begin }), 0, v)
+        self.moved_or(&s.press(Message::Knob(KnobEvent { id: p.id, input: KnobInput::Begin })), 0, v)
     }
 
     /// A labelled slider whose heads set `ids` (in order), its value at the right.

@@ -211,6 +211,23 @@ impl Tangents {
     /// targets: a control the matrix cannot reach gives none. (Shaped for automation recording
     /// to use the same way.)
     pub(super) fn control_targets(&self, m: &Message) -> Option<Vec<Target>> {
+        // A control in the hotspots panel: its channel's, whichever is inspected.
+        if let Message::Hot(super::hotspots::HotMsg::Via(ch, inner)) = m {
+            let (synth, drums) = self.scope_tracks(*ch);
+            return self.targets_in(inner, synth, drums, *ch);
+        }
+        self.targets_in(m, self.studio.synth, self.studio.drums, self.tab())
+    }
+
+    /// [`Self::control_targets`] with the instrument `synth`, the drum track `drums` and the
+    /// channel `tab` its controls are about.
+    fn targets_in(
+        &self,
+        m: &Message,
+        synth: soundcraft_engine::model::TrackId,
+        drums: soundcraft_engine::model::TrackId,
+        tab: Channel,
+    ) -> Option<Vec<Target>> {
         let track = |ch: Channel| self.studio.channel_track(ch).map(|t| t.0);
         let param = |track: u64, slot: Slot, id: &str| Target { track, what: What::Param { slot, param: id.to_string() } };
         let insert = |ch: Channel, slot: usize| -> Option<(u64, Slot)> {
@@ -218,10 +235,10 @@ impl Tangents {
             Some((track(ch)?, Slot::Insert { slot: u8::try_from(slot).ok()?, plugin }))
         };
         let targets = match m {
-            Message::Knob(KnobEvent { id, input: KnobInput::Begin }) => vec![param(self.studio.synth.0, Slot::Instrument, id)],
+            Message::Knob(KnobEvent { id, input: KnobInput::Begin }) => vec![param(synth.0, Slot::Instrument, id)],
             Message::Mix(MixMsg::Volume(ch, KnobInput::Begin)) => vec![Target { track: track(*ch)?, what: What::Volume }],
             Message::Mix(MixMsg::Pan(ch, KnobInput::Begin)) => vec![Target { track: track(*ch)?, what: What::Pan }],
-            Message::Mix(MixMsg::Param(mixer::Target::Drums, id, KnobInput::Begin)) => vec![param(self.studio.drums.0, Slot::Instrument, id)],
+            Message::Mix(MixMsg::Param(mixer::Target::Drums, id, KnobInput::Begin)) => vec![param(drums.0, Slot::Instrument, id)],
             Message::Mix(MixMsg::Param(mixer::Target::Fx(ch, slot), id, KnobInput::Begin)) => {
                 let (t, s) = insert(*ch, *slot)?;
                 vec![param(t, s, id)]
@@ -231,7 +248,7 @@ impl Tangents {
                 vec![Target { track: t, what: What::Send { n: 0 } }, Target { track: t, what: What::Send { n: 1 } }]
             }
             Message::Mix(MixMsg::Brick(slot, XyInput::Begin(_))) => {
-                let (t, s) = insert(self.tab(), *slot)?;
+                let (t, s) = insert(tab, *slot)?;
                 vec![param(t, s.clone(), "character"), param(t, s, "amount")]
             }
             Message::Mix(MixMsg::Dub(ch, slot, XyInput::Begin(_))) => {
@@ -258,7 +275,7 @@ impl Tangents {
                 vec![param(t, s.clone(), "size"), param(t, s, "decay")]
             }
             Message::Mix(MixMsg::Tune(slot, which, XyInput::Begin(_))) => {
-                let (t, s) = insert(self.tab(), *slot)?;
+                let (t, s) = insert(tab, *slot)?;
                 let [x, y] = which.ids();
                 vec![param(t, s.clone(), x), param(t, s, y)]
             }
@@ -269,7 +286,7 @@ impl Tangents {
             Message::Device(super::device::DeviceMsg::Bar(t, key, crate::ui::device_bar::BarInput::Begin(_))) => vec![self.device_target(*t, key)?],
             Message::SynthPad(w, XyInput::Begin(_)) => {
                 let [x, y] = w.ids();
-                vec![param(self.studio.synth.0, Slot::Instrument, x), param(self.studio.synth.0, Slot::Instrument, y)]
+                vec![param(synth.0, Slot::Instrument, x), param(synth.0, Slot::Instrument, y)]
             }
             _ => return None,
         };
@@ -281,6 +298,7 @@ impl Tangents {
         let knob = |i: &KnobInput| Some(*i == KnobInput::End);
         let xy = |i: &XyInput| Some(*i == XyInput::End);
         match m {
+            Message::Hot(super::hotspots::HotMsg::Via(_, inner)) => Self::control_input(inner),
             Message::Knob(KnobEvent { input, .. }) => knob(input),
             Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
             Message::Mix(

@@ -5,7 +5,8 @@
 //!
 //! - **d-pad left / right**: the previous / next mixer channel, the inspector following: the
 //!   order and wrap of ctrl+tab (the instruments, the audio, piano roll and drum tracks, main;
-//!   an aux, reached from main's inspector, steps as main does).
+//!   an aux, reached from main's inspector, steps as main does), the hotspots (see `hotspots`)
+//!   the leftmost stop.
 //! - **d-pad up / down**: the active track through the order on the screen: the canvas's
 //!   instruments, then the lanes under it (audio, piano roll and drum tracks, top to bottom); it
 //!   stops at the ends (from main or an aux, down is the first, up the last). The canvas shows
@@ -97,7 +98,11 @@ impl Tangents {
         match button {
             PadButton::DPadLeft | PadButton::DPadRight => {
                 self.mix(super::mixer::MixMsg::CycleTab(button == PadButton::DPadRight));
-                self.name_channel();
+                if self.view.hotspots {
+                    self.toast("hotspots".into());
+                } else {
+                    self.name_channel();
+                }
             }
             PadButton::DPadUp | PadButton::DPadDown => return self.step_lane(button == PadButton::DPadDown),
             PadButton::South | PadButton::North => self.pad_mute_solo(button == PadButton::North),

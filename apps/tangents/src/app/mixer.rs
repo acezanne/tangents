@@ -246,20 +246,14 @@ impl Meters {
 impl Tangents {
     pub(super) fn mix(&mut self, m: MixMsg) {
         match m {
-            MixMsg::Tab(ch) => self.set_tab(ch),
-            MixMsg::CycleTab(forward) => {
-                let order = self.tab_order();
-                // An aux (reached from main's inspector) sits where main does.
-                let now = match self.tab() {
-                    Channel::Aux(_) => Channel::Main,
-                    c => c,
-                };
-                let n = order.len();
-                if let Some(i) = order.iter().position(|c| *c == now).filter(|_| n > 0) {
-                    let next = if forward { (i + 1) % n } else { (i + n - 1) % n };
-                    self.set_tab(order[next]);
-                }
+            MixMsg::Tab(ch) => {
+                // A channel's dot leaves the hotspots.
+                self.view.hotspots = false;
+                self.set_tab(ch);
             }
+            // The hotspots first, then the channels (an aux, reached from main's inspector,
+            // sits where main does).
+            MixMsg::CycleTab(forward) => self.cycle_stop(forward),
             MixMsg::Volume(ch, input) => self.volume_input(ch, input),
             MixMsg::Pan(ch, input) => self.pan_input(ch, input),
             MixMsg::PanSet(ch, v) => {
@@ -607,6 +601,7 @@ impl Tangents {
         if let Some((_, (s, i), at)) = &self.pad_drag
             && *s == slot
             && *i == ids
+            && self.pad_drag_on.is_none_or(|c| c == ch)
         {
             return *at;
         }
@@ -719,6 +714,7 @@ impl Tangents {
                 let key = self.studio.gesture("pad");
                 let from = self.pad_at(ch, slot, ids, reset);
                 self.pad_drag = Some((key.clone(), (slot, ids), at.unwrap_or(from)));
+                self.pad_drag_on = Some(ch);
                 if let Some(at) = at {
                     set(self, &key, at);
                 }
@@ -947,12 +943,18 @@ mod tests {
         assert!(order.iter().any(|c| matches!(c, Channel::Audio(_))) && order.iter().any(|c| matches!(c, Channel::Roll(_))));
         assert!(order.iter().any(|c| matches!(c, Channel::Drums | Channel::DrumTrack(_))));
         let _ = a.update(Message::Mix(MixMsg::Tab(order[0])));
-        // Forward through every channel and round to the first.
-        for want in order.iter().skip(1).chain(std::iter::once(&order[0])) {
+        // Forward through every channel, the hotspots, and round to the first.
+        for want in order.iter().skip(1) {
             let _ = a.update(Message::Mix(MixMsg::CycleTab(true)));
             assert_eq!(a.tab(), *want);
         }
-        // Back from the first: main, then the one before it.
+        let _ = a.update(Message::Mix(MixMsg::CycleTab(true)));
+        assert!(a.view.hotspots);
+        let _ = a.update(Message::Mix(MixMsg::CycleTab(true)));
+        assert!(!a.view.hotspots && a.tab() == order[0]);
+        // Back from the first: the hotspots, main, then the one before it.
+        let _ = a.update(Message::Mix(MixMsg::CycleTab(false)));
+        assert!(a.view.hotspots);
         let _ = a.update(Message::Mix(MixMsg::CycleTab(false)));
         assert_eq!(a.tab(), Channel::Main);
         let _ = a.update(Message::Mix(MixMsg::CycleTab(false)));
@@ -960,7 +962,7 @@ mod tests {
         // An aux sits where main does: on to the first, back to the one before main.
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Aux(0))));
         let _ = a.update(Message::Mix(MixMsg::CycleTab(true)));
-        assert_eq!(a.tab(), order[0]);
+        assert!(a.view.hotspots, "after main: the hotspots");
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Aux(1))));
         let _ = a.update(Message::Mix(MixMsg::CycleTab(false)));
         assert_eq!(a.tab(), order[order.len() - 2]);

@@ -293,6 +293,17 @@ pub struct ProjectFile {
     /// "track:slot". A view setting, not an undo step.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub folded: std::collections::BTreeSet<String>,
+    /// The inspector rows gathered in the hotspots panel (see `app::hotspots`), by row key
+    /// ("t12:synth.pads", "main:fx.0.tg-brick"). A view setting, not an undo step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hotspots: Vec<String>,
+    /// The inspector rows folded by their chevron (by row key; the effects keep `folded` and
+    /// their own opening), and the rows and channel groups folded in the hotspots panel (a
+    /// group by its channel's key, "t12"). View settings, not undo steps.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub rows_folded: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub hot_folded: std::collections::BTreeSet<String>,
     /// The global modulation matrix (see `model::matrix`): an undo step each, through the
     /// canvas marks.
     #[serde(default, skip_serializing_if = "crate::model::matrix::Matrix::is_empty")]
@@ -440,6 +451,9 @@ impl ProjectFile {
             zoom: None,
             brick_folded: false,
             folded: std::collections::BTreeSet::new(),
+            hotspots: Vec::new(),
+            rows_folded: std::collections::BTreeSet::new(),
+            hot_folded: std::collections::BTreeSet::new(),
             matrix: crate::model::matrix::Matrix::default(),
             perf: Perf::default(),
             spaces: std::collections::BTreeMap::new(),

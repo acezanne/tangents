@@ -288,6 +288,9 @@ pub struct View {
     /// The panel: the channel inspected (its tab), the drum pad shown, the effect opened (its
     /// slot), the effect chooser's filter.
     pub tab: crate::model::mix::Channel,
+    /// The panel shows the hotspots (its flame tab) instead of the inspected channel (`tab`
+    /// stays: the channel to go back to).
+    pub hotspots: bool,
     pub pad: usize,
     pub fx_open: Option<usize>,
     pub fx_filter: String,
@@ -357,6 +360,7 @@ impl Default for View {
             canvas_row_h: 12.0,
             canvas_centre: true,
             tab: crate::model::mix::Channel::Inst(0),
+            hotspots: false,
             pad: 0,
             fx_open: None,
             fx_filter: String::new(),

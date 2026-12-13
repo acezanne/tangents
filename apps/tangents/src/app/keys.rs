@@ -9,8 +9,10 @@
 //!
 //! n track or note colours (canvas and arrangement).
 //!
+//! h the hotspots (the panel's flame tab), again: back to the channel inspected before.
+//!
 //! ctrl tab the next channel's inspector, shift ctrl tab the one before (round, in the mixer's
-//! order).
+//! order, the hotspots first).
 //!
 //! The canvas: tab piano roll / canvas · b brush · l line · c curve · w wave (again: its next
 //! kind, shift w the one before) · k knife (b, l, c, w, k open the canvas;
@@ -99,6 +101,9 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
             }
             if c == 's' {
                 return Some(Message::ToggleSnap);
+            }
+            if c == 'h' && !shift {
+                return Some(Message::Hot(super::hotspots::HotMsg::Toggle));
             }
             if c == 'n' && !shift {
                 return Some(Message::ToggleNoteColours);

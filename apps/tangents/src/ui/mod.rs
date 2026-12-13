@@ -20,6 +20,7 @@ pub mod drums;
 pub mod dub;
 pub mod duck;
 pub mod fader;
+pub mod flame;
 pub mod gpu_guard;
 pub mod hero_buttons;
 pub mod icons;

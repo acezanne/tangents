@@ -57,16 +57,25 @@ fn the_d_pad_steps_the_channels_across_and_the_lanes_up_and_down_and_edits_nothi
     let steps = a.studio.engine.undo_history().len();
     let order = a.tab_order();
     assert!(a.pads_listen(), "a connected pad listens: quick ticks");
-    // Across: ctrl+tab's order and wrap (main included).
-    for want in order.iter().skip(1).chain(std::iter::once(&order[0])) {
+    // Across: ctrl+tab's order and wrap (main included, the hotspots first).
+    for want in order.iter().skip(1) {
         tap(&mut a, PadButton::DPadRight);
         assert_eq!(a.tab(), *want);
     }
+    // After main the hotspots (the leftmost stop), then round to the first.
+    tap(&mut a, PadButton::DPadRight);
+    assert!(a.view.hotspots && a.status.as_ref().is_some_and(|s| s.0 == "hotspots"));
+    tap(&mut a, PadButton::DPadRight);
+    assert!(!a.view.hotspots && a.tab() == order[0]);
+    tap(&mut a, PadButton::DPadLeft);
+    assert!(a.view.hotspots);
     tap(&mut a, PadButton::DPadLeft);
     assert_eq!(a.tab(), Channel::Main);
     assert!(a.status.as_ref().is_some_and(|s| s.0 == a.channel_name(Channel::Main)), "named in a toast");
     // An aux steps as main does.
     let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Aux(0))));
+    tap(&mut a, PadButton::DPadRight);
+    assert!(a.view.hotspots, "after main: the hotspots");
     tap(&mut a, PadButton::DPadRight);
     assert_eq!(a.tab(), order[0]);
     // Up and down: the canvas's instruments, then the lanes under it; no wrap, no main.

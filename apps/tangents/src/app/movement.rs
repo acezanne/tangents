@@ -49,6 +49,7 @@
 
 use super::context::{entry, hairline, short, wrap};
 use super::device::DeviceMsg;
+use super::hotspots::HotMsg;
 use super::mixer::MixMsg;
 use super::{Message, Tangents};
 use crate::controls::Control;
@@ -257,6 +258,10 @@ fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
     let b = KnobInput::Begin;
     let p = XyInput::Begin(None);
     Some(match m {
+        Message::Hot(HotMsg::Via(ch, inner)) => {
+            let (press, spot) = as_press(inner)?;
+            (Message::Hot(HotMsg::Via(*ch, Box::new(press))), spot)
+        }
         Message::Knob(KnobEvent { id, input }) => (Message::Knob(KnobEvent { id, input: b }), knob(input)),
         Message::Mix(MixMsg::Volume(ch, i)) => (Message::Mix(MixMsg::Volume(*ch, b)), knob(i)),
         Message::Mix(MixMsg::Pan(ch, i)) => (Message::Mix(MixMsg::Pan(*ch, b)), knob(i)),
@@ -302,6 +307,7 @@ fn phase(m: &Message) -> Option<i8> {
         _ => Some(0),
     };
     match m {
+        Message::Hot(HotMsg::Via(_, inner)) => phase(inner),
         Message::Knob(KnobEvent { input, .. }) => knob(input),
         Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
         Message::Mix(

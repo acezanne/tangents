@@ -9,6 +9,9 @@ use crate::model::project::{self, ProjectFile, Store};
 use crate::studio::{Res, Studio};
 use std::time::{Duration, Instant};
 
+/// A set of folded rows' keys.
+type Folded = std::collections::BTreeSet<String>;
+
 /// Quiet time after the last change before an autosave.
 pub const AUTOSAVE_AFTER: Duration = Duration::from_millis(1500);
 
@@ -151,6 +154,17 @@ impl Projects {
     pub fn set_folded(&mut self, folded: std::collections::BTreeSet<String>) {
         if self.meta.folded != folded {
             self.meta.folded = folded;
+            self.meta_dirty = true;
+        }
+    }
+
+    /// The hotspots and the folded rows changed by `f` (saved in the tangents file; not an undo
+    /// step; see `hotspots`).
+    pub fn edit_rows(&mut self, f: impl FnOnce(&mut Vec<String>, &mut Folded, &mut Folded)) {
+        let m = &mut self.meta;
+        let before = (m.hotspots.clone(), m.rows_folded.clone(), m.hot_folded.clone());
+        f(&mut m.hotspots, &mut m.rows_folded, &mut m.hot_folded);
+        if (&m.hotspots, &m.rows_folded, &m.hot_folded) != (&before.0, &before.1, &before.2) {
             self.meta_dirty = true;
         }
     }

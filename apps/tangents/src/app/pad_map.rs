@@ -554,8 +554,9 @@ impl Tangents {
         } else {
             theme::text_faint()
         };
-        let b = button(icon(Icon::Gamepad, 16.0, color))
-            .padding(3)
+        // Its size and room as the inspector rows' header glyphs (see `panel::rows`).
+        let b = button(icon(Icon::Gamepad, 14.0, color))
+            .padding(1)
             .style(theme::icon_button(held))
             .on_press(Message::PadMap(PadMapMsg::Toggle(ch, slot)));
         let words = match (held, armed, self.first_pad()) {

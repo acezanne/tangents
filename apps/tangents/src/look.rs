@@ -48,6 +48,14 @@
 //!   any system; full screen still has none);
 //! - `msg=matrix-rows:<n>`: n made-up matrix rows (a new curve each, on the synth's pan), so
 //!   the toolbar's matrix button shows its connections;
+//! - hotspots (see `app::hotspots`): `msg=hotspots` (the panel's flame tab, again: back),
+//!   `msg=inspect:<channel>`, `msg=add-fx:<channel>:<plugin>` (e.g. `add-fx:a0:tg-space`),
+//!   `msg=hotspot:<channel>:<row>` (a row's flame), `msg=collapse:<channel>:<row>` (its fold in
+//!   its inspector), `msg=hot-collapse:<channel>[:<row>]` (a group's or a row's fold in the
+//!   hotspots panel). A channel: `i0` (an instrument), `a0` (an audio track, top first), `d0` (a
+//!   drum track), `r0` (a piano roll track), `drums`, `main`; a row: `synth.pads`, `synth.osc`,
+//!   `synth.env`, `synth.out`, `piano.pads`, `piano.touch`, `plugin`, `drums.levels`,
+//!   `drums.pad`, `audio.channels`, `audio.playback`, or `fx0`, `fx1`... (its nth effect);
 //! - `msg=extract:<track id>:<melody|bass|drums>`: an audio track's extraction, run to its end;
 //! - `msg=pad:<left|right|up|down|cross|triangle|square|circle>`: a gamepad's general control
 //!   pressed on the made-up pad (see `app::pad_keys`; `msg=chop-pad` first: held by tg-chop).

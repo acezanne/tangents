@@ -62,6 +62,7 @@ mod new_mix;
 mod os_color;
 pub(crate) mod pad_map;
 mod pad_keys;
+pub mod hotspots;
 #[cfg(test)]
 mod piano_tests;
 mod panel;
@@ -208,6 +209,9 @@ pub enum Message {
     /// A drum track's message: edit that drum track (`studio.drums`), then do it. Each drum
     /// track's header and grid send theirs through this.
     OnDrums(u64, Box<Message>),
+    /// The hotspots: the panel, its rows' flames and folds, and the controls shown there (see
+    /// `hotspots`).
+    Hot(hotspots::HotMsg),
     /// Add a piano roll instrument (an undo step).
     AddRollTrack,
     /// The computer keyboard's notes end (the window lost focus).
@@ -425,6 +429,8 @@ pub struct Tangents {
     /// A tg- effect's pad held (tg-brick's, tg-tune's two): its gesture, its insert slot and
     /// parameters (across, up), and the puck's place.
     pad_drag: Option<(String, (usize, [&'static str; 2]), (f32, f32))>,
+    /// The channel of the effect whose pad `pad_drag` is (the hotspots panel shows several).
+    pad_drag_on: Option<crate::model::mix::Channel>,
     /// The last lane point the pad wrote while playing, in samples.
     pad_written: Option<i64>,
     /// A springing pad's drag (see `pad_input_on`): the undo history's length when it began.
@@ -691,6 +697,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     use crate::state::Popup;
     if name.starts_with("part") {
         return app.look_part(name);
+    }
+    if let Some(done) = hotspots::look_step(app, name) {
+        return done;
     }
     // The look in light or dark mode (its default colours): the light mode's plumbing, before it
     // has a switch.
@@ -1401,6 +1410,7 @@ impl Tangents {
             stretching: None,
             xy: None,
             pad_drag: None,
+            pad_drag_on: None,
             pad_written: None,
             pad_spring: None,
             brick_lufs,
@@ -1516,6 +1526,7 @@ impl Tangents {
             self.movement_after(m);
         }
         self.sync();
+        self.prune_rows();
         self.route_live_input();
         self.roll_live_tick();
         self.keys_follow();
@@ -1544,8 +1555,15 @@ impl Tangents {
         if let Some(task) = self.pick_takes(&message) {
             return task;
         }
+        self.handle(message)
+    }
+
+    /// A message past the interceptors (the session's page, the history's timeline, a
+    /// control's menu, pick mode): what it does.
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Ctx(m) => return self.ctx_msg(m),
+            Message::Hot(m) => return self.hot_msg(m),
             Message::Roll(input) => self.roll_input(input),
             Message::Canvas(input) => self.canvas_input(input),
             Message::Drums(input) => self.drum_input(input),

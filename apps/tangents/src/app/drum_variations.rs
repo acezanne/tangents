@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(a.variation_labels(t, 0), ["k1", "k2", "k3"]);
         assert_eq!(a.active_variation(t, 0), 0, "as its hits play");
         // The panel's switch: on the kick, not on the snare.
-        assert!(a.variation_switch(0).is_some() && a.variation_switch(1).is_none());
+        assert!(a.variation_switch_of(a.studio.drums, 0).is_some() && a.variation_switch_of(a.studio.drums, 1).is_none());
         // A stock kit: one sample a sound.
         let b = crate::app::roll::tests_support::app();
         assert_eq!(b.variation_count(b.studio.drums, 0), 0);

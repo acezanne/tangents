@@ -9,6 +9,7 @@ use crate::ui::fader;
 use crate::ui::knob::{KnobEvent, KnobInput};
 use crate::ui::menu::FILTER_ID;
 use iced::{Task, window};
+use soundcraft_engine::model::TrackId;
 use soundcraft_mix::INSTRUMENT_SLOT;
 
 /// Tempo limits.
@@ -449,14 +450,21 @@ impl Tangents {
     /// Where the built-in synth's pad `which` is (travel 0..1 each): what sounds at the playhead
     /// where a lane drives a parameter, and what the matrix moves it to while playing.
     pub(super) fn synth_pad_at(&self, which: crate::ui::synth_pads::Which) -> (f32, f32) {
-        let Some(info) = self.synth_info() else { return (0.5, 0.5) };
-        let head = self.player.position();
         let press = Message::SynthPad(which, crate::ui::xy::XyInput::Begin(None));
+        self.synth_pad_in(self.studio.synth, &self.automated, which, &press)
+    }
+
+    /// [`Self::synth_pad_at`] for the instrument on `track` (its parameters `automated`), its
+    /// pad pressed by `press` (the matrix's rows read it).
+    pub(super) fn synth_pad_in(&self, track: TrackId, automated: &[String], which: crate::ui::synth_pads::Which, press: &Message) -> (f32, f32) {
+        let info = self.studio.instrument(track).as_deref().and_then(soundcraft_dsp::plugin_info).filter(|i| i.is_instrument);
+        let Some(info) = info else { return (0.5, 0.5) };
+        let head = self.player.position();
         let at = |axis: usize, id: &str| {
             let Some(p) = info.param(id) else { return 0.5 };
-            let automated = self.automated.iter().any(|a| a == id);
-            let v = if automated { self.studio.sounding(self.studio.synth, id, head) } else { self.studio.param(id) }.unwrap_or(p.default);
-            p.to_normalized(self.moved_or(&press, axis, v))
+            let automated = automated.iter().any(|a| a == id);
+            let v = if automated { self.studio.sounding(track, id, head) } else { self.studio.param_of(track, id) }.unwrap_or(p.default);
+            p.to_normalized(self.moved_or(press, axis, v))
         };
         let [x, y] = which.ids();
         (at(0, x), at(1, y))

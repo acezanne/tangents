@@ -16,7 +16,6 @@ use crate::model::settings::{Chan, Group};
 use crate::ui::controls;
 use crate::ui::fader::{self, Fader};
 use crate::ui::knob::KnobInput;
-use crate::ui::menu::caption;
 use crate::ui::pan;
 use crate::ui::theme;
 use iced::widget::{Column, Row, button, column, container, text};
@@ -211,7 +210,7 @@ impl Tangents {
         }
         rows = rows.push(strips.width(Length::Fill));
         let missing = self.stacks.get(&t).is_some_and(|s| s.audio.is_none());
-        let mut body = Column::new().spacing(theme::ITEM_GAP).push(caption("channels · level and pan, on and solo above")).push(rows);
+        let mut body = Column::new().spacing(theme::ITEM_GAP).push(rows);
         if missing {
             body = body.push(text("a channel's file is missing: it is silent.").size(theme::CAPTION).color(theme::text_faint()));
         }

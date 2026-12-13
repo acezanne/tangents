@@ -284,7 +284,8 @@ impl Tangents {
                 }));
             }
         }
-        column![caption("playback"), body].spacing(theme::ITEM_GAP).width(Length::Fill).into()
+        // Its header ("playback") is the inspector's row's (see `panel::rows`).
+        body.width(Length::Fill).into()
     }
 
     /// A one-shot's time stretch: its length (25 to 800 %; off: vari-speed) and grain (5 to
