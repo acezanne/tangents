@@ -231,6 +231,27 @@ pub fn set_shape_velocities(studio: &mut crate::studio::Studio, shapes: &[Shape]
     Ok(())
 }
 
+/// The rendered notes' manual offsets as the shapes have them (see `Shape::nudge_ms`): each
+/// nudged shape's notes get its offset, every other rendered note none.
+pub fn set_shape_nudges(studio: &mut crate::studio::Studio, key: &str, shapes: &[Shape], g: Grid, tracks: &Tracks) -> Res<()> {
+    let ch = crate::studio::RENDER_CHANNEL;
+    for (i, inst) in studio.instruments().into_iter().enumerate() {
+        let mut want: HashMap<crate::studio::NudgeId, f64> = HashMap::new();
+        for s in shapes.iter().filter(|s| s.inst == i) {
+            let Some(ms) = s.nudge_ms.map(f64::from).and_then(soundcraft_mix::timing::kept_ms) else { continue };
+            for r in render_for(studio, std::slice::from_ref(s), g, tracks) {
+                want.insert((ch, r.key.start, r.key.pitch), ms);
+            }
+        }
+        let have: HashMap<crate::studio::NudgeId, f64> = studio.nudges_of(inst.clip).into_iter().filter(|(id, _)| id.0 == ch).collect();
+        let mut set: Vec<(crate::studio::NudgeId, Option<f64>)> = have.keys().filter(|id| !want.contains_key(id)).map(|id| (*id, None)).collect();
+        set.extend(want.iter().filter(|(id, ms)| have.get(id) != Some(ms)).map(|(id, ms)| (*id, Some(*ms))));
+        set.sort_by_key(|(id, _)| *id);
+        studio.set_nudges(key, inst.clip, &set)?;
+    }
+    Ok(())
+}
+
 impl Tangents {
     /// The active instrument's scale (the canvas' pitch lines follow it).
     pub(super) fn scale_map(&self) -> ScaleMap {
@@ -253,7 +274,17 @@ impl Tangents {
 
     pub(super) fn canvas_input(&mut self, input: CanvasInput) {
         match input {
-            CanvasInput::Press { at, mods, double } => self.canvas_press(at, mods, double),
+            CanvasInput::Press { at, mods, double } => {
+                // Alt + double-click on a shape: its timing back to automatic (see `timing`).
+                if mods.alt
+                    && double
+                    && let Some(i) = self.shape_under(at)
+                {
+                    self.timing_clear(super::timing::Item::Shape(i));
+                    return;
+                }
+                self.canvas_press(at, mods, double);
+            }
             CanvasInput::Outside { at, dist, mods } => {
                 self.margin_candidate(super::margin::Owner::Canvas, dist, super::Message::Canvas(CanvasInput::Marquee { at, mods }))
             }
@@ -275,6 +306,14 @@ impl Tangents {
             }
             CanvasInput::Wheel { at, dx, dy, zoom, lines, mods } => {
                 if self.wave_wheel(at, dy, lines, mods) {
+                    return;
+                }
+                // Alt over a shape: its timing, not the view (see `timing`).
+                if mods.alt
+                    && !zoom
+                    && let Some(i) = self.shape_under(at)
+                {
+                    self.timing_wheel(super::timing::Item::Shape(i), dx, dy, !lines, mods.shift);
                     return;
                 }
                 if zoom || dx.abs() > dy.abs() {
@@ -681,6 +720,7 @@ impl Tangents {
         self.studio.replace_rendered(key, &notes)?;
         set_detail_velocities(&mut self.studio, &self.projects.meta.tracks)?;
         set_shape_velocities(&mut self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks)?;
+        set_shape_nudges(&mut self.studio, key, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks)?;
         // Code patterns follow the shapes (`x`), the scale and the bars too.
         self.regenerate(key)
     }
@@ -745,7 +785,7 @@ impl Tangents {
             (_, Some(c)) => c.clone(),
             _ => return None,
         };
-        Some(Shape { wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors })
+        Some(Shape { nudge_ms: None, wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors })
     }
 
     /// Briefly plays the first note a shape renders to.

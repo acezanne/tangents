@@ -94,6 +94,10 @@ impl Tangents {
             RollInput::Wheel { at, dx, dy, zoom } => self.wheel(at, dx, dy, zoom),
             RollInput::Bars(step) => self.bar_step(step),
             RollInput::VelocityPress { at } => self.press_velocity(at),
+            RollInput::TimingWheel { note, dx, dy, pixels, grid } => {
+                self.timing_wheel(super::timing::Item::Note(self.studio.synth_clip, note), dx, dy, pixels, grid);
+            }
+            RollInput::AltPress { note } => self.timing_alt_press(super::timing::Item::Note(self.studio.synth_clip, note)),
             // A lane's own (see `roll_tracks`).
             RollInput::Control(_) | RollInput::RowsWheel { .. } => {}
             RollInput::Resized(size) => {

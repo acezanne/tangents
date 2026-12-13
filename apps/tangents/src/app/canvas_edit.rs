@@ -524,6 +524,7 @@ mod tests {
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
         Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,
@@ -619,6 +620,7 @@ mod tests {
     #[test]
     fn anchors_move_bend_split_toggle_and_go() {
         let curve = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,

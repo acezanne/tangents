@@ -257,6 +257,7 @@ mod tests {
     fn picking_prefers_handles_then_anchors_then_the_box_then_shapes() {
         let v = view();
         let curve = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,
@@ -266,6 +267,7 @@ mod tests {
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]),
         };
         let line = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,

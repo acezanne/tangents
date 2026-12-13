@@ -323,6 +323,7 @@ mod tests {
     fn shapes() -> Vec<Shape> {
         vec![
             Shape {
+                nudge_ms: None,
                 wave: None,
                 env: None,
                 velocity: None,
@@ -332,6 +333,7 @@ mod tests {
                 anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 2.0)]),
             },
             Shape {
+                nudge_ms: None,
                 wave: None,
                 env: None,
                 velocity: None,
@@ -385,6 +387,7 @@ mod tests {
         // Rotating a quarter turn on screen: a flat line of 96 points becomes an upright one of
         // 96 points, i.e. 96 / 14 degrees tall, whatever the units.
         let line = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,
@@ -415,6 +418,7 @@ mod tests {
         // A step up: a beat on c, then a beat on e (degrees 0 and 2 of c major).
         let scale = ScaleMap::new(0, "major");
         let step = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,

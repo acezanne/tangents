@@ -163,6 +163,7 @@ fn the_files_timing_and_velocities_survive_later_canvas_edits() {
     let i = a.studio.add_instrument(&key).unwrap();
     let mut all = a.canvas.shapes.clone();
     all.push(crate::model::shapes::Shape {
+        nudge_ms: None,
         wave: None,
         env: None,
         velocity: None,

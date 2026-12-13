@@ -208,6 +208,7 @@ mod tests {
 
     fn shape(inst: usize, d: f64) -> Shape {
         Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,

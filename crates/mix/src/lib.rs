@@ -98,6 +98,7 @@ mod send_automation;
 mod stops;
 mod strip;
 mod threads;
+pub mod timing;
 pub mod touch;
 
 use automation::{copy_with_gain, pan_at, pan_segment, send_level, transport_at, volume_level};

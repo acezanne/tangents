@@ -114,6 +114,10 @@ pub struct Shape {
     /// A brush stroke's thickness and how much of it shows and plays (see `model::ink`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ink: Option<Box<crate::model::ink::Ink>>,
+    /// Its manual timing offset (ms; see `soundcraft_mix::timing`): every note it renders sounds
+    /// that much early or late, whatever the shuffle (none: automatic).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nudge_ms: Option<f32>,
 }
 
 /// The shapes after "+" on the bars, which copies the last bar (`from` to `from + bar`, in
@@ -147,12 +151,12 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 impl Shape {
     /// A plain shape through `anchors`.
     pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
-        Shape { inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None }
+        Shape { nudge_ms: None, inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None }
     }
 
     /// A wave shape: its points made by `w`.
     pub fn of_wave(inst: usize, w: Wave) -> Shape {
-        Shape { inst, anchors: w.anchors(), wave: Some(w), env: None, velocity: None, tidy: None, ink: None }
+        Shape { nudge_ms: None, inst, anchors: w.anchors(), wave: Some(w), env: None, velocity: None, tidy: None, ink: None }
     }
 
     /// The same shape as a plain one: its points as they are, the generator and the envelope
@@ -513,6 +517,7 @@ mod tests {
     #[test]
     fn the_last_bar_copied_takes_the_shapes_starting_in_it() {
         let line = |t0: f64, t1: f64| Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,
@@ -533,6 +538,7 @@ mod tests {
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
         Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,
@@ -552,7 +558,7 @@ mod tests {
     fn straight_segments_flatten_to_their_ends_and_curves_pass_through_anchors() {
         assert_eq!(line((0.0, 0.0), (1.0, 2.0)).flatten(), vec![Pt::new(0.0, 0.0), Pt::new(1.0, 2.0)]);
         let pts = [Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)];
-        let s = Shape { wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 1, anchors: smooth(&pts) };
+        let s = Shape { nudge_ms: None, wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 1, anchors: smooth(&pts) };
         let flat = s.flatten();
         assert!(flat.len() > 10);
         assert!(flat.contains(&pts[1]) && flat.last() == Some(&pts[2]));
@@ -579,6 +585,7 @@ mod tests {
     #[test]
     fn shifting_moves_anchors_and_keeps_handles() {
         let s = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,
@@ -599,6 +606,7 @@ mod tests {
 
     fn curve() -> Shape {
         Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,
@@ -646,6 +654,7 @@ mod tests {
     #[test]
     fn anchors_toggle_between_smooth_and_corner_and_can_be_deleted() {
         let l = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,
@@ -685,6 +694,7 @@ mod tests {
     #[test]
     fn shapes_round_trip_through_json() {
         let s = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,

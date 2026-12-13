@@ -33,6 +33,7 @@ pub mod settings;
 pub mod shapes;
 pub mod theme;
 pub mod tidy;
+pub mod timing;
 pub mod transform;
 pub mod viewport;
 pub mod wave;

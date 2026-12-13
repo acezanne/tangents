@@ -362,6 +362,12 @@ impl Tangents {
             lane: false,
             velocities: &[],
             margin: self.margin_of(super::margin::Owner::Roll),
+            timing: {
+                let mut m = self.note_marks(self.studio.synth_clip, 0);
+                m.extend(self.note_marks(self.studio.synth_clip, crate::studio::RENDER_CHANNEL));
+                m
+            },
+            marks: self.look.prefs.timing.marks,
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(roll).width(w).height(Length::Fill).into();
@@ -396,6 +402,8 @@ impl Tangents {
             scale,
             head: self.head(),
             notes: self.rendered_marks().into_iter().filter(|n| shown(n.inst)).collect(),
+            timing: self.capsule_marks().into_iter().filter(|n| shown(n.0.inst)).collect(),
+            marks: self.look.prefs.timing.marks,
             sounding: self.sounding().into_iter().filter(|n| shown(n.inst)).collect(),
             generated: self.generated_marks().into_iter().filter(|n| shown(n.inst)).collect(),
             curves: self.studio.instruments().iter().map(|i| super::pattern::follows_shapes(&self.projects.meta.tracks, i.track)).collect(),
@@ -671,6 +679,8 @@ impl Tangents {
                 hits: self.studio.drum_hits_full(t).into_iter().map(|h| (h.0, h.1, h.4)).collect(),
             }),
             margin: self.margin_of(super::margin::Owner::Drums(t.0)),
+            timing: if folded { Vec::new() } else { self.hit_marks(t) },
+            marks: self.look.prefs.timing.marks,
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let h = drum_ui::height(folded, n, self.drum_row_h_of(t));

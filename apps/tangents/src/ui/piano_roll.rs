@@ -90,6 +90,19 @@ pub enum RollInput {
         at: Point,
         dy: f32,
     },
+    /// Alt + scroll over a note (see `app::timing`): as `Wheel`'s deltas; `pixels` a
+    /// trackpad's; `grid`: shift held too (a move by grid steps).
+    TimingWheel {
+        note: NoteKey,
+        dx: f32,
+        dy: f32,
+        pixels: bool,
+        grid: bool,
+    },
+    /// An alt press on a note (two soon: a double-click, its offset cleared).
+    AltPress {
+        note: NoteKey,
+    },
 }
 
 /// The small controls left of a lane's keys, top to bottom.
@@ -204,6 +217,10 @@ pub struct PianoRoll<'a> {
     /// The notes' velocities, where they are not the default (a lane).
     pub velocities: &'a [(NoteKey, u8)],
     pub margin: crate::ui::margin::Margin,
+    /// The notes (and ghosts) that sound away from where they are written (see `ui::timing`):
+    /// note, offset (ms), manual; and which marks show.
+    pub timing: Vec<(NoteKey, f32, bool)>,
+    pub marks: crate::model::timing::Marks,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -401,7 +418,36 @@ impl PianoRoll<'_> {
                 };
                 note(f, r, self.color, selected, false, a.min(1.0), self.focused);
             }
+            self.draw_timing(f, size, None);
         });
+    }
+
+    /// The notes' timing marks (see `ui::timing`), only those in sight; with `hovered`, that
+    /// note's mark alone with its value beside it.
+    fn draw_timing(&self, f: &mut Frame, size: Size, hovered: Option<NoteKey>) {
+        use crate::ui::timing::{Mark, cap_for, draw, draw_caption, visible};
+        let range = self.visible_pitches(size.height);
+        let steps = self.time.steps;
+        for &(n, ms, manual) in &self.timing {
+            if hovered.is_some_and(|h| h != n) || !range.contains(&n.pitch) {
+                continue;
+            }
+            let spacing = self.time.vp.width_of(steps.len(steps.index(n.start)));
+            if !visible(manual, self.marks, spacing) && hovered.is_none() {
+                continue;
+            }
+            let r = self.view.note_rect(&n);
+            if r.x > size.width + 30.0 || r.x + 30.0 < GUTTER {
+                continue;
+            }
+            let m = Mark { x: r.x, y: r.center_y(), ms, manual };
+            let ink = if manual { theme::text() } else { theme::text_dim() };
+            if hovered.is_some() {
+                draw_caption(f, &m, cap_for(spacing), ink);
+            } else {
+                draw(f, &m, cap_for(spacing), ink);
+            }
+        }
     }
 
     fn draw_chrome(&self, f: &mut Frame, size: Size, sounding: Option<u8>, hovered: Option<u8>, control: Option<LaneControl>) {
@@ -558,6 +604,7 @@ impl PianoRoll<'_> {
             let area = timeline::body(size.width, self.view.top, size.height);
             f.with_clip(area, |f| {
                 note(f, self.view.note_rect(&n), self.color, self.selection.contains(&n), true, if self.muted { 0.5 } else { 1.0 }, self.focused);
+                self.draw_timing(f, size, Some(n));
             });
         }
         if let Some(r) = self.marquee {
@@ -642,6 +689,13 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                     _ if at.x > timeline::right(size.width) => return self.outside(at, size, state.shift),
                     _ => {}
                 }
+                // Alt on a note (not in a lane, where it drags the velocity): its timing.
+                if !self.lane
+                    && state.alt
+                    && let Hover::Note(note, _) = self.hover_at(at, size)
+                {
+                    return Some(Action::publish(RollInput::AltPress { note }).and_capture());
+                }
                 state.pressed = true;
                 if self.lane && state.alt && matches!(self.hover_at(at, size), Hover::Note(..)) {
                     return Some(Action::publish(RollInput::VelocityPress { at }).and_capture());
@@ -694,6 +748,14 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
                 };
                 let zoom = state.zoom;
+                // Alt over a note: its timing, not the view (see `app::timing`).
+                if state.alt
+                    && !zoom
+                    && let Hover::Note(note, _) = self.hover_at(at, bounds.size())
+                {
+                    let pixels = matches!(delta, mouse::ScrollDelta::Pixels { .. });
+                    return Some(Action::publish(RollInput::TimingWheel { note, dx, dy, pixels, grid: state.shift }).and_capture());
+                }
                 if self.lane && state.alt && !zoom {
                     return Some(Action::publish(RollInput::RowsWheel { at, dy: if dy == 0.0 { dx } else { dy } }).and_capture());
                 }
@@ -720,6 +782,10 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
         let notes_key = hash_of(|h| {
             view_key(h);
             (self.notes, self.ghosts, &self.generated, self.selection, self.muted, self.focused, self.velocities).hash(h);
+            for m in &self.timing {
+                (m.0, m.1.to_bits(), m.2).hash(h);
+            }
+            self.marks.hash(h);
             [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
         });
         let hovered_key = match state.hover {

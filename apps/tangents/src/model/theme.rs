@@ -57,6 +57,9 @@ pub struct ThemePrefs {
     /// The note colours: the system, its depth, what the canvas and the arrangement colour by.
     #[serde(default, skip_serializing_if = "NoteLook::is_default")]
     pub note_colours: NoteLook,
+    /// Micro-timing: which timing marks show, and which way alt + scroll nudges.
+    #[serde(default, skip_serializing_if = "crate::model::timing::TimingLook::is_default")]
+    pub timing: crate::model::timing::TimingLook,
 }
 
 impl ThemePrefs {
@@ -96,6 +99,7 @@ mod tests {
         let t = ThemePrefs {
             mode: Mode::Light,
             backdrop: Backdrop::Plain,
+            timing: crate::model::timing::TimingLook::default(),
             dark: ModeColors { accent: Some("#ff8800".into()), ..ModeColors::default() },
             light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), mixer: None, accent: None },
             note_colours: NoteLook { system: super::super::note_colour::System::Rimsky, depth: 55, ..NoteLook::default() },

@@ -46,6 +46,7 @@ fn pick(a: &mut App, names: &[(&str, bool)]) {
 
 fn shape(inst: usize, t0: f64, t1: f64, d: f64) -> Shape {
     Shape {
+        nudge_ms: None,
         inst,
         wave: None,
         env: None,
@@ -298,6 +299,7 @@ fn audio_comes_once_and_a_missing_file_is_tolerated() {
 fn a_curve_fills_by_beats() {
     // Two bars there, four here: the stroke over the first half of theirs, twice.
     let s = Shape {
+        nudge_ms: None,
         inst: 0,
         wave: None,
         env: None,

@@ -62,6 +62,11 @@
 //!   pressed on the made-up pad (see `app::pad_keys`; `msg=chop-pad` first: held by tg-chop).
 //! - `msg=bring:versions` / `msg=bring:projects` (the chooser of tracks to bring over),
 //!   `msg=open:<name>` (a project by name), `msg=bring-from:<name>` (its tracks offered);
+//! - micro-timing (see `app::timing`): `msg=nudge:<hit|note|shape|audio>:<i>:<ms>` (the `i`th
+//!   drum hit or synth note by time, canvas shape, or audio track given a manual offset, 0:
+//!   none, one undo step), `msg=timing-marks:<all|manual|off>` (which marks show),
+//!   `msg=timing-demo` (off-beat snare ghosts the shuffle moves, chords around a3 for
+//!   tg-piano's autotouch: `msg=piano` first);
 //! - `wait=<ms>`: time passing (a tooltip's delay), then frames;
 //! - `shot=<file.png>`: a picture now (the last one is `<out.png>`).
 //!

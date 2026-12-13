@@ -59,6 +59,10 @@ pub enum LookMsg {
     DepthDone,
     /// What the canvas and the arrangement colour by.
     By(ColourBy),
+    /// Which timing marks show (see `ui::timing`).
+    Marks(crate::model::timing::Marks),
+    /// Alt + scroll's direction flipped (see `model::timing::later_by`).
+    TimingFlipped(bool),
 }
 
 /// The theme as the prefs keep it, the picker open and its hue, the settings tab shown.
@@ -135,6 +139,14 @@ impl Tangents {
             LookMsg::Depth(d) => self.set_notes(|n| n.depth = (d.clamp(0.0, 1.0) * 100.0).round() as u8, false),
             LookMsg::DepthDone => self.save_look(),
             LookMsg::By(by) => self.set_notes(|n| n.by = by, true),
+            LookMsg::Marks(m) => {
+                self.look.prefs.timing.marks = m;
+                self.save_look();
+            }
+            LookMsg::TimingFlipped(on) => {
+                self.look.prefs.timing.flipped = on;
+                self.save_look();
+            }
         }
     }
 
@@ -224,7 +236,38 @@ impl Tangents {
                 .size(theme::CAPTION)
                 .color(theme::text_faint()),
         );
-        col.push(space().height(10)).push(self.note_colours_section()).into()
+        col.push(space().height(10)).push(self.note_colours_section()).push(space().height(10)).push(self.timing_section()).into()
+    }
+
+    /// Micro-timing: which marks show, and which way alt + scroll moves an offset.
+    fn timing_section(&self) -> Element<'_, Message> {
+        use crate::model::timing::Marks;
+        let t = self.look.prefs.timing;
+        let labelled = |label: &'static str, e: Element<'static, Message>| -> Element<'static, Message> {
+            row![text(label).size(TEXT_SM).color(theme::text_dim()).width(64), e, space().width(Length::Fill)]
+                .spacing(8)
+                .padding([2, 6])
+                .align_y(Alignment::Center)
+                .into()
+        };
+        let marks = controls::group(Marks::ALL.into_iter().map(|m| (m.label().to_string(), t.marks == m, Some(Message::Look(LookMsg::Marks(m))))).collect());
+        let scroll = controls::group(
+            [(false, "normal"), (true, "flipped")]
+                .into_iter()
+                .map(|(f, w)| (w.to_string(), t.flipped == f, Some(Message::Look(LookMsg::TimingFlipped(f)))))
+                .collect(),
+        );
+        Column::new()
+            .spacing(4)
+            .push(caption("timing"))
+            .push(labelled("marks", marks))
+            .push(labelled("scroll", scroll))
+            .push(
+                text("alt + scroll over a hit, note, shape or audio: its timing in ms (normal: up or right is later); with shift, it moves by the grid. alt + double-click: back to shuffle and autotouch. solid marks are yours, dashed ones automatic.")
+                    .size(theme::CAPTION)
+                    .color(theme::text_faint()),
+            )
+            .into()
     }
 
     /// The note colours: the systems with their colours, the depth, track or note.

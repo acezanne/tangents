@@ -3,6 +3,7 @@
 //! dragged along time; the inspector's playback section. See `crate::audio_tracks` for what an
 //! audio track is in the session.
 
+use super::timing::Item;
 use super::{Message, Tangents};
 use crate::audio_tracks::{AudioTrack, Layout};
 use crate::model::audio::{self, Mode};
@@ -397,6 +398,13 @@ impl Tangents {
                 if self.audio_drag.take().is_some_and(|d| d.key.is_some()) {
                     self.studio.end_gesture();
                 }
+            }
+            AudioInput::TimingWheel { dx, dy, pixels, grid } => self.timing_wheel(Item::Audio(t), dx, dy, pixels, grid),
+            AudioInput::AltClick => {
+                if self.audio_drag.take().is_some_and(|d| d.key.is_some()) {
+                    self.studio.end_gesture();
+                }
+                self.timing_alt_press(Item::Audio(t));
             }
             AudioInput::Wheel { at, dx, dy, zoom } => {
                 // As over the drum grids: the vertical wheel scrolls time.

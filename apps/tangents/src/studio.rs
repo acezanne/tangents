@@ -49,6 +49,9 @@ use soundcraft_mix::{NoteMutes, Swing};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod timing;
+pub use timing::{NoteTiming, NudgeId};
+
 /// The built-in instrument the synth track starts with.
 pub const SYNTH: &str = "subtractive_synth";
 pub const SYNTH_TRACK: &str = "synth";
@@ -948,18 +951,36 @@ impl Studio {
         if indices.is_empty() {
             return Ok(());
         }
-        self.merged(key, "midi.note_delete", &json!({"clip": clip.0, "indices": indices})).map(drop)
+        let raw = self.raw(clip);
+        let gone: Vec<NudgeId> = indices.iter().filter_map(|i| raw.get(*i)).map(|r| (r.channel, r.key.start, r.key.pitch)).collect();
+        self.merged(key, "midi.note_delete", &json!({"clip": clip.0, "indices": indices}))?;
+        // Their manual offsets go with them (unless a note just like one is still there).
+        let have = self.nudges_of(clip);
+        let left = self.raw(clip);
+        let clear: Vec<(NudgeId, Option<f64>)> = gone
+            .into_iter()
+            .filter(|id| have.contains_key(id) && !left.iter().any(|r| (r.channel, r.key.start, r.key.pitch) == *id))
+            .map(|id| (id, None))
+            .collect();
+        self.set_nudges(key, clip, &clear)
     }
 
     /// Changes notes of one layer in place: each `(old, new)` pair, keeping its velocity (and
     /// channel, so its layer).
     fn edit_in(&mut self, key: &str, clip: ClipId, pairs: &[(NoteKey, NoteKey)], layer: Layer) -> Res<()> {
+        // Manual offsets move with their notes (see `timing`).
+        let raw = self.raw(clip);
+        let ids: Vec<(NudgeId, NudgeId)> = pairs
+            .iter()
+            .filter_map(|(o, n)| raw.iter().find(|r| r.key == *o && r.layer == layer).map(|r| ((r.channel, o.start, o.pitch), (r.channel, n.start, n.pitch))))
+            .collect();
+        let carry = self.carried(clip, &ids);
         for (old, new) in pairs.iter().filter(|(a, b)| a != b) {
             let i = self.index_of(clip, old, layer).ok_or("a note being edited is gone")?;
             let p = json!({"clip": clip.0, "index": i, "pitch": new.pitch, "start_ticks": new.start, "length_ticks": new.length.max(1)});
             self.merged(key, "midi.note_edit", &p)?;
         }
-        Ok(())
+        self.set_nudges(key, clip, &carry)
     }
 
     pub fn add_note(&mut self, key: &str, n: &NoteKey) -> Res<()> {
@@ -1196,8 +1217,14 @@ impl Studio {
                 add.push((d.0, d.1, p.2, p.3, p.4));
             }
         }
+        // Manual offsets move with their hits (see `timing`).
+        let clip = self.drum_clip_of(t)?;
+        let map = self.drum_map_of(t);
+        let ids: Vec<(NudgeId, NudgeId)> = gone.iter().zip(&add).map(|(f, d)| ((0, f.1, map.note(f.0)), (0, d.1, map.note(d.0)))).collect();
+        let carry = self.carried(clip, &ids);
         self.delete_drum_hits(key, t, &gone)?;
-        self.add_drum_hits(key, t, &add)
+        self.add_drum_hits(key, t, &add)?;
+        self.set_nudges(key, clip, &carry)
     }
 
     /// Leaves one hit of drum track `t` at each of `at` (a move or a copy landed on others).
@@ -1338,6 +1365,11 @@ impl Studio {
             }
             let _ = self.swing.set_track(t, amount);
         }
+    }
+
+    /// The shuffle track `t` plays with (its own, else the global one).
+    pub fn track_swing_of(&self, t: TrackId) -> f32 {
+        self.swing.amount_for(t)
     }
 
     /// The tracks with their own shuffle.

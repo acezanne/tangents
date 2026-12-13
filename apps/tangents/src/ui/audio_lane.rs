@@ -44,6 +44,12 @@ pub enum AudioInput {
     Drag { at: Point, free: bool },
     Release,
     Wheel { at: Point, dx: f32, dy: f32, zoom: bool },
+    /// Alt + scroll over the audio (see `app::timing`): as `Wheel`'s deltas; `pixels` a
+    /// trackpad's; `grid`: shift held too.
+    TimingWheel { dx: f32, dy: f32, pixels: bool, grid: bool },
+    /// A release with alt held and no drag between (two soon: a double-click, the offset
+    /// cleared); it is a release too.
+    AltClick,
 }
 
 #[derive(Default)]
@@ -86,6 +92,9 @@ pub struct AudioLane<'a> {
     pub quiet: Vec<bool>,
     /// A multitrack take recording: per channel, (tick, min, max) of what has come in.
     pub live: Option<Vec<Vec<(i64, f32, f32)>>>,
+    /// The track's timing (see `ui::timing`): its manual offset (ms), and which marks show.
+    pub timing: Option<f32>,
+    pub marks: crate::model::timing::Marks,
 }
 
 /// Which waveform a part draws: the file's (its channels together), or a stacked channel's.
@@ -101,6 +110,9 @@ pub struct Pointer {
     free: bool,
     zoom: bool,
     over: bool,
+    shift: bool,
+    /// The press under way has dragged.
+    dragged: bool,
 }
 
 impl AudioLane<'_> {
@@ -113,6 +125,7 @@ impl AudioLane<'_> {
         self.time.hash_into(&mut h);
         (&self.clips, self.span, self.frames, self.looped, self.muted, self.collapsed, self.onsets.len(), self.keep).hash(&mut h);
         (self.offset, self.locked, &self.pass).hash(&mut h);
+        (self.timing.map(f32::to_bits), self.marks).hash(&mut h);
         self.audio.as_ref().map(|a| Arc::as_ptr(a) as usize).hash(&mut h);
         self.stack.as_ref().map(|a| Arc::as_ptr(a) as usize).hash(&mut h);
         self.quiet.hash(&mut h);
@@ -129,6 +142,12 @@ impl AudioLane<'_> {
     fn on_region(&self, x: f32) -> bool {
         let vp = &self.time.vp;
         !self.looped && self.clips.first().is_some_and(|&(a, len)| x >= vp.x_of(a) && x <= vp.x_of(a + len) && x >= GUTTER)
+    }
+
+    /// Whether `x` is over any of the clips (a loop's too): where alt + scroll is its timing.
+    fn on_audio(&self, x: f32) -> bool {
+        let vp = &self.time.vp;
+        x >= GUTTER && self.clips.iter().any(|&(a, len)| x >= vp.x_of(a) && x <= vp.x_of(a + len))
     }
 
     fn draw_wave(&self, f: &mut Frame, size: Size) {
@@ -194,6 +213,20 @@ impl AudioLane<'_> {
             }
             on_past
         });
+        // A manual timing offset: the mark at the region's start (see `ui::timing`).
+        if let (Some(ms), Some(&(first, _))) = (self.timing, self.clips.first())
+            && self.marks.shows(true)
+        {
+            // (a loop's first window may start before the arrangement: it sounds from there)
+            let m = crate::ui::timing::Mark { x: vp.x_of(first.max(0)), y: mid, ms, manual: true };
+            let cap = crate::ui::timing::MAX_PX;
+            f.with_clip(area, |f| {
+                crate::ui::timing::draw(f, &m, cap, theme::text());
+                if !self.collapsed {
+                    crate::ui::timing::draw_caption(f, &m, cap, theme::text_dim());
+                }
+            });
+        }
         // The mark sits just past the edge, outside the body's clip.
         if let Some(repeat) = self.keep
             && (!self.looped || self.locked)
@@ -389,18 +422,22 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.zoom = m.command() || m.control();
                 state.free = m.alt();
+                state.shift = m.shift();
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = at.filter(|p| p.x <= timeline::right(bounds.width))?;
                 state.pressed = true;
+                state.dragged = false;
                 Some(Action::publish(AudioInput::Press { at }).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
-                Some(Action::publish(AudioInput::Release).and_capture())
+                let click = state.free && !state.dragged && cursor.position_in(bounds).is_some_and(|p| self.on_audio(p.x));
+                Some(Action::publish(if click { AudioInput::AltClick } else { AudioInput::Release }).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
+                state.dragged = true;
                 let p = cursor.position()?;
                 Some(Action::publish(AudioInput::Drag { at: Point::new(p.x - bounds.x, p.y - bounds.y), free: state.free }).and_capture())
             }
@@ -417,6 +454,11 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
                     mouse::ScrollDelta::Lines { x, y } => (-x * 16.0, -y * 16.0),
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
                 };
+                // Alt over the audio: its timing, not the view (see `app::timing`).
+                if state.free && !state.zoom && self.on_audio(at.x) {
+                    let pixels = matches!(delta, mouse::ScrollDelta::Pixels { .. });
+                    return Some(Action::publish(AudioInput::TimingWheel { dx, dy, pixels, grid: state.shift }).and_capture());
+                }
                 Some(Action::publish(AudioInput::Wheel { at, dx, dy, zoom: state.zoom }).and_capture())
             }
             _ => None,
@@ -527,6 +569,8 @@ mod tests {
             stack: None,
             quiet: Vec::new(),
             live: None,
+            timing: None,
+            marks: crate::model::timing::Marks::All,
         }
     }
 

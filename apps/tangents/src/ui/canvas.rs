@@ -182,6 +182,11 @@ pub struct Canvas<'a> {
     pub label: Option<(Point, String)>,
     pub caches: &'a Caches,
     pub margin: crate::ui::margin::Margin,
+    /// Timing (see `ui::timing`): the rendered notes moved automatically (the shuffle,
+    /// autotouch), each with its offset (ms), marked on its capsule; and which marks show. A
+    /// shape's manual offset (`Shape::nudge_ms`) is marked at its start.
+    pub timing: Vec<(Sounding, f32)>,
+    pub marks: crate::model::timing::Marks,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -229,6 +234,7 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
             (i.amount.to_bits(), i.nib.map(f32::to_bits), i.aspect.to_bits()).hash(h);
             i.speed.iter().for_each(|v| v.to_bits().hash(h));
         }
+        s.nudge_ms.map(f32::to_bits).hash(h);
     }
 }
 
@@ -552,6 +558,23 @@ impl Canvas<'_> {
                     self.start_bead(f, s, self.alpha_of(s.inst) * curve(s.inst).max(0.6));
                 }
             }
+            // Manual timing offsets: a mark at each nudged shape's start (see `ui::timing`).
+            if self.marks.shows(true) {
+                let spacing = self.time.vp.width_of(self.time.steps.len(0));
+                for (i, s) in self.shapes.iter().enumerate().filter(|(_, s)| !self.hidden(s.inst)) {
+                    let (Some(ms), Some(p)) = (s.nudge_ms, s.flatten().first().map(|p| self.at(*p))) else { continue };
+                    if !crate::ui::timing::visible(true, self.marks, spacing) {
+                        continue;
+                    }
+                    let m = crate::ui::timing::Mark { x: p.x, y: p.y, ms, manual: true };
+                    let ink = fade(theme::text(), self.alpha_of(s.inst));
+                    crate::ui::timing::draw(f, &m, crate::ui::timing::cap_for(spacing).max(12.0), ink);
+                    // Its value beside it while it is selected.
+                    if self.selected.contains(&i) {
+                        crate::ui::timing::draw_caption(f, &m, crate::ui::timing::cap_for(spacing).max(12.0), fade(ink, 0.8));
+                    }
+                }
+            }
             let lone = self.lone_index();
             if let Some(s) = self.lone() {
                 if s.is_made() {
@@ -729,6 +752,18 @@ impl Canvas<'_> {
                     (radius - 0.5).max(0.0).into(),
                 );
                 f.stroke(&e, Stroke::default().with_width(1.0).with_color(edge));
+            }
+            // The capsules' automatic timing marks (see `ui::timing`).
+            let steps = self.time.steps;
+            for (n, ms) in &self.timing {
+                let r = self.note_rect(n);
+                let tick = (n.from * soundcraft_time::TICKS_PER_QUARTER as f64) as i64;
+                let spacing = self.time.vp.width_of(steps.len(steps.index(tick)));
+                if !crate::ui::timing::visible(false, self.marks, spacing) || r.x > size.width + 30.0 || r.x + 30.0 < GUTTER {
+                    continue;
+                }
+                let m = crate::ui::timing::Mark { x: r.x, y: r.center_y(), ms: *ms, manual: false };
+                crate::ui::timing::draw(f, &m, crate::ui::timing::cap_for(spacing), theme::text_dim());
             }
         });
     }
@@ -990,6 +1025,10 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             for c in &self.colors {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }
+            for (n, ms) in &self.timing {
+                (n.inst, n.from.to_bits(), n.degree.to_bits(), ms.to_bits()).hash(h);
+            }
+            self.marks.hash(h);
         });
         let paper = self.caches.paper.draw(renderer, size, paper_key, |f| self.draw_paper(f, size));
         let notes = self.caches.notes.draw(renderer, size, notes_key, |f| self.draw_notes(f, size));
@@ -1147,6 +1186,7 @@ mod tests {
     #[test]
     fn the_glow_sits_where_the_renderer_reads_the_path() {
         let s = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,

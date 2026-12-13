@@ -13,6 +13,7 @@
 //! (steps, or beats with shift; up and down: rows) and cmd d (a copy a bar later). Each is one
 //! undo step. Hits a code pattern made are not selectable.
 
+use super::timing::Item;
 use super::{Part, Tangents};
 use crate::model::drum_select::{Layout, moved};
 use crate::model::drums::{GutterZone, gutter_zone, row_at_in};
@@ -80,6 +81,8 @@ impl Tangents {
                 let (dx, dy) = if zoom { (0.0, dy) } else { (if dx.abs() > dy.abs() { dx } else { dy }, 0.0) };
                 self.wheel(at, dx, dy, zoom);
             }
+            DrumInput::TimingWheel { hit, dx, dy, pixels, grid } => self.timing_wheel(Item::Hit(self.studio.drums, hit), dx, dy, pixels, grid),
+            DrumInput::AltPress { hit } => self.timing_alt_press(Item::Hit(self.studio.drums, hit)),
             DrumInput::Resized(_) => {}
         }
     }

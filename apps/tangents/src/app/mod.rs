@@ -92,6 +92,7 @@ mod settings_view;
 mod shots;
 mod space;
 mod spectrum;
+mod timing;
 mod tips;
 mod tools;
 mod transpose;
@@ -476,6 +477,8 @@ pub struct Tangents {
     /// Each drum track's grid layers, and its hits (the edited one's are also `hits`).
     drum_caches: std::collections::HashMap<TrackId, drum_ui::Caches>,
     all_hits: std::collections::HashMap<TrackId, Vec<(usize, i64)>>,
+    /// Micro-timing: the notes' timings as they play, a nudge under way (see `timing`).
+    timing: timing::TimingState,
     /// The audio tracks (read at every revision), each lane's own layers, their files' onsets.
     audio: Vec<crate::audio_tracks::AudioTrack>,
     audio_caches: std::collections::HashMap<TrackId, crate::ui::audio_lane::Caches>,
@@ -704,6 +707,24 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     }
     if let Some(done) = hotspots::look_step(app, name) {
         return done;
+    }
+    // Manual micro-timing (`nudge:<hit|note|shape|audio>:<i>:<ms>`) and its marks
+    // (`timing-marks:<all|manual|off>`, see `timing`).
+    if let Some(spec) = name.strip_prefix("nudge:") {
+        return app.look_nudge(spec);
+    }
+    if name == "timing-demo" {
+        return app.look_timing_demo();
+    }
+    if let Some(m) = name.strip_prefix("timing-marks:") {
+        let m = match m {
+            "all" => crate::model::timing::Marks::All,
+            "manual" => crate::model::timing::Marks::Manual,
+            "off" => crate::model::timing::Marks::Off,
+            _ => return false,
+        };
+        app.look_msg(look_feel::LookMsg::Marks(m));
+        return true;
     }
     // The look in light or dark mode (its default colours): the light mode's plumbing, before it
     // has a switch.
@@ -1475,6 +1496,7 @@ impl Tangents {
             roll_caches: piano_roll::Caches::default(),
             drum_caches: std::collections::HashMap::new(),
             all_hits: std::collections::HashMap::new(),
+            timing: timing::TimingState::default(),
             audio: Vec::new(),
             audio_caches: std::collections::HashMap::new(),
             onsets: std::collections::HashMap::new(),
@@ -1567,6 +1589,7 @@ impl Tangents {
             self.movement_after(m);
         }
         self.sync();
+        self.timing_follow();
         self.prune_rows();
         self.route_live_input();
         self.roll_live_tick();

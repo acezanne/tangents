@@ -23,6 +23,16 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("midi.note_edit", "Edit Note", [], None, "{clip, index, pitch?, start_ticks?, length_ticks?, velocity?, release_velocity?}", always, note_edit),
         cmd!("midi.note_delete", "Delete Notes", [], None, "{clip, indices: [n]}", always, note_delete),
         cmd!("midi.notes_move", "Move Notes", [], None, "{clip, indices: [n], ticks?: 0, semitones?: 0}", always, notes_move),
+        // tangents fork: manual micro-timing (see `soundcraft_mix::timing`).
+        cmd!(
+            "midi.nudge",
+            "Nudge Timing",
+            [],
+            None,
+            "{clip, notes: [{channel, start, pitch, ms|null}]} or {track, ms|null} (an audio track's clips); ms ±100, 0 or null: none",
+            always,
+            nudge
+        ),
     ]
 }
 
@@ -103,6 +113,51 @@ fn note_edit(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"note": edited, "index": seq.notes.iter().position(|x| *x == edited)}))
 }
 
+/// tangents fork: sets (or clears) manual timing offsets, kept in the edit values under
+/// `soundcraft_mix::timing`'s keys: of notes (by channel, start and pitch, whether or not such a
+/// note is there now) or of the whole clip.
+fn nudge(e: &mut Engine, p: &Value) -> Result<Value> {
+    use soundcraft_mix::timing::{kept_ms, note_key, track_key};
+    let ms = |v: Option<&Value>| v.and_then(Value::as_f64).and_then(kept_ms);
+    let mut set: Vec<(String, Option<f64>)> = Vec::new();
+    if p.get("clip").is_none()
+        && let Some(t) = p.get("track").and_then(Value::as_u64)
+    {
+        if e.session().track(soundcraft_model::TrackId(t)).is_none() {
+            return Err(bad("midi.nudge", "no such track"));
+        }
+        set.push((track_key(soundcraft_model::TrackId(t)), ms(p.get("ms"))));
+    } else {
+        let id = clip_id(p, "midi.nudge")?;
+        if e.session().find_clip(id).is_none() {
+            return Err(bad("midi.nudge", "no such clip"));
+        }
+        let notes = p.get("notes").and_then(Value::as_array).ok_or_else(|| bad("midi.nudge", "`notes` required"))?;
+        for n in notes {
+            let (Some(ch), Some(start), Some(pitch)) = (n.get("channel").and_then(Value::as_u64), n.get("start").and_then(Value::as_i64), n.get("pitch").and_then(Value::as_u64))
+            else {
+                return Err(bad("midi.nudge", "a note needs `channel`, `start` and `pitch`"));
+            };
+            set.push((note_key(id, ch.min(15) as u8, start, pitch.min(127) as u8), ms(n.get("ms"))));
+        }
+    }
+    let values = &e.session().edit.values;
+    if set.iter().all(|(k, v)| values.get(k).copied().and_then(kept_ms) == *v) {
+        return Ok(json!({"changed": 0}));
+    }
+    let s = e.session_mut();
+    let mut changed = 0;
+    for (k, v) in set {
+        let before = s.edit.values.get(&k).copied();
+        match v {
+            Some(v) => s.edit.values.insert(k, v),
+            None => s.edit.values.remove(&k),
+        };
+        changed += usize::from(before != v);
+    }
+    Ok(json!({"changed": changed}))
+}
+
 fn indices(p: &Value) -> Vec<usize> {
     p.get("indices").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|x| x as usize).collect()).unwrap_or_default()
 }
@@ -158,6 +213,26 @@ fn notes_move(e: &mut Engine, p: &Value) -> Result<Value> {
 mod tests {
     use super::*;
     use soundcraft_model::{ChannelFormat, TrackKind};
+
+    #[test]
+    fn nudges_are_set_cleared_and_undone() {
+        let mut e = Engine::default();
+        let t = e.session_mut().add_track(TrackKind::Instrument, ChannelFormat::Stereo, Some("Keys"));
+        let clip = e.execute("midi.new_clip", &json!({"track": t.0})).unwrap()["clip"].as_u64().unwrap();
+        let id = ClipId(clip);
+        let key = soundcraft_mix::timing::note_key(id, 0, 480, 60);
+        let r = e.execute("midi.nudge", &json!({"clip": clip, "notes": [{"channel": 0, "start": 480, "pitch": 60, "ms": 250.0}]})).unwrap();
+        assert_eq!(r["changed"], 1);
+        assert_eq!(e.session().edit.values.get(&key), Some(&100.0), "kept within the cap");
+        assert_eq!(e.execute("midi.nudge", &json!({"clip": clip, "notes": [{"channel": 0, "start": 480, "pitch": 60, "ms": 100.0}]})).unwrap()["changed"], 0);
+        e.execute("midi.nudge", &json!({"clip": clip, "notes": [{"channel": 0, "start": 480, "pitch": 60, "ms": 0}]})).unwrap();
+        assert!(!e.session().edit.values.contains_key(&key), "0 is none");
+        assert!(e.undo());
+        assert_eq!(e.session().edit.values.get(&key), Some(&100.0));
+        e.execute("midi.nudge", &json!({"track": t.0, "ms": -12.0})).unwrap();
+        assert_eq!(e.session().edit.values.get(&soundcraft_mix::timing::track_key(t)), Some(&-12.0));
+        assert!(e.execute("midi.nudge", &json!({"clip": clip, "notes": [{"start": 0}]})).is_err());
+    }
 
     #[test]
     fn create_clip_add_edit_move_delete() {

@@ -449,12 +449,16 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
         (None, None) => Speed::Plain,
     };
     for clip in t.clips() {
-        if clip.muted || !clip.is_audio() || (free.is_none() && !clip.range().overlaps(&block)) {
+        // A manual timing offset (tangents fork, see `timing`): on the timeline the clip sounds
+        // that much earlier or later (not before the timeline's start); running free it does not.
+        let nudge = if free.is_none() { super::timing::clip_offset(s, t.id, clip) } else { 0 };
+        let at = Range { start: block.start.saturating_sub(nudge), end: block.end.saturating_sub(nudge) };
+        if clip.muted || !clip.is_audio() || (free.is_none() && !clip.range().overlaps(&at)) {
             continue;
         }
         let render = |buf: &mut [Vec<f32>], _scratch: &mut [f32]| match free {
             Some(clock) => render_free_clip(s, clip, clock, frames, buf, speed),
-            None => render_clip_at(s, clip, pos, frames, buf, 0, speed),
+            None => render_clip_at(s, clip, pos.saturating_sub(nudge), frames, buf, 0, speed),
         };
         match clip_fx_params(s, clip.id.0) {
             None => render(&mut strip.buf, &mut strip.scratch),
@@ -649,7 +653,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                     &mut strip.live,
                     (chase, muted, swing, pitch, from),
                     passes,
-                    Samples::MAX,
+                    (Samples::MIN, Samples::MAX),
                     live.mods.track(t.id),
                 );
             }

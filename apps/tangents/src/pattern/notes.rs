@@ -173,6 +173,7 @@ mod tests {
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
         Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,

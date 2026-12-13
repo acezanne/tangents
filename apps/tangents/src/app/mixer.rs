@@ -1158,6 +1158,7 @@ mod tests {
         let insts: Vec<_> = a.studio.instruments().iter().map(|i| i.track).collect();
         let pt = |t, d| crate::model::shapes::Anchor::corner(crate::model::shapes::Pt { t, d });
         let shape = |inst| crate::model::shapes::Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,

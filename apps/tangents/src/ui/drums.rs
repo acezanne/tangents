@@ -86,6 +86,19 @@ pub enum DrumInput {
     },
     /// The hit under the pointer changed (for its tooltip): row, start.
     Hover(Option<(usize, i64)>),
+    /// Alt + scroll over a hit (see `app::timing`): as `Wheel`'s deltas; `pixels` a trackpad's;
+    /// `grid`: shift held too (a move by grid steps).
+    TimingWheel {
+        hit: (usize, i64),
+        dx: f32,
+        dy: f32,
+        pixels: bool,
+        grid: bool,
+    },
+    /// An alt press on a hit (two soon: a double-click, its offset cleared).
+    AltPress {
+        hit: (usize, i64),
+    },
 }
 
 /// One layer of a grid: through its cache, or (no cache of its own) drawn afresh.
@@ -145,6 +158,10 @@ pub struct DrumGrid<'a> {
     /// On a custom kit: its names, variations and the hits' variations.
     pub custom: Option<Custom>,
     pub margin: crate::ui::margin::Margin,
+    /// The hits that sound away from where they are written (see `ui::timing`): row, start,
+    /// offset (ms), manual; and which marks show.
+    pub timing: Vec<(usize, i64, f32, bool)>,
+    pub marks: crate::model::timing::Marks,
 }
 
 /// The hits' grid in a canvas `size` big: right of the row names, to the end of the arrangement.
@@ -265,6 +282,7 @@ impl DrumGrid<'_> {
                     }
                 }
             }
+            self.draw_timing(f, size, None);
         });
         timeline::gutter(f, 0.0, h);
         for (row, name) in ROWS.iter().enumerate() {
@@ -363,6 +381,33 @@ impl DrumGrid<'_> {
         let w = (self.time.vp.width_of(len) - 2.0).max(3.0);
         let top = self.top(row)?;
         Some(Rectangle { x: self.time.vp.x_of(start) + 1.0, y: top + 2.5, width: w, height: self.row_h - 5.0 })
+    }
+
+    /// The hits' timing marks (see `ui::timing`), only those in sight; with `hovered`, that
+    /// hit's mark alone with its value beside it.
+    fn draw_timing(&self, f: &mut Frame, size: Size, hovered: Option<(usize, i64)>) {
+        use crate::ui::timing::{Mark, cap_for, draw, draw_caption, visible};
+        let steps = self.time.steps;
+        for &(row, start, ms, manual) in &self.timing {
+            if hovered.is_some_and(|h| h != (row, start)) {
+                continue;
+            }
+            let spacing = self.time.vp.width_of(steps.len(steps.index(start)));
+            if !visible(manual, self.marks, spacing) && hovered.is_none() {
+                continue;
+            }
+            let Some(pill) = self.pill(row, start) else { continue };
+            if pill.x > size.width + 30.0 || pill.x + 30.0 < GUTTER {
+                continue;
+            }
+            let m = Mark { x: pill.x, y: pill.center_y(), ms, manual };
+            let ink = if manual { theme::text() } else { theme::text_dim() };
+            if hovered.is_some() {
+                draw_caption(f, &m, cap_for(spacing), ink);
+            } else {
+                draw(f, &m, cap_for(spacing), ink);
+            }
+        }
     }
 
     /// Over a hit of a custom kit: the name of the sound it plays, beside the pointer.
@@ -480,6 +525,10 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 state.carry_in = false;
                 at.map(|at| Action::publish(DrumInput::CarryDrop { at, copy: state.alt || state.shift }))
             }
+            // Alt on a hit: its timing (see `app::timing`).
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !self.collapsed && state.alt && at.is_some() && state.hit.is_some() => {
+                state.hit.map(|hit| Action::publish(DrumInput::AltPress { hit }).and_capture())
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !self.collapsed => {
                 let Some(at) = at.filter(|p| p.x <= timeline::right(size.width)) else {
                     let grid = grid_rect(size);
@@ -541,6 +590,14 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                     mouse::ScrollDelta::Lines { x, y } => (-x * 16.0, -y * 16.0),
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
                 };
+                // Alt over a hit: its timing, not the view (see `app::timing`).
+                if state.alt
+                    && !state.zoom
+                    && let Some(hit) = state.hit
+                {
+                    let pixels = matches!(delta, mouse::ScrollDelta::Pixels { .. });
+                    return Some(Action::publish(DrumInput::TimingWheel { hit, dx, dy, pixels, grid: state.shift }).and_capture());
+                }
                 Some(Action::publish(DrumInput::Wheel { at, dx, dy, zoom: state.zoom }).and_capture())
             }
             _ => None,
@@ -570,7 +627,11 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             out.push(layer(renderer, size, grid, key(&|h| hover.hash(h)), |f| self.draw_grid(f, size, hover)));
             let hits_key = key(&|h| {
                 (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused, self.variation, &self.custom)
-                    .hash(h)
+                    .hash(h);
+                for m in &self.timing {
+                    (m.0, m.1, m.2.to_bits(), m.3).hash(h);
+                }
+                self.marks.hash(h);
             });
             out.push(layer(renderer, size, hits, hits_key, |f| self.draw_hits(f, size)));
         }
@@ -580,6 +641,12 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             self.draw_audition(&mut live, hover);
             if let Some(m) = self.marquee {
                 self.draw_marquee(&mut live, m);
+            }
+            // A hovered hit's exact timing, beside its mark.
+            if !state.pressed
+                && let Some(hit) = state.hit.or_else(|| self.fake_point.and_then(|p| self.layout().hit_at(self.hits, p.x, p.y)))
+            {
+                self.draw_timing(&mut live, size, Some(hit));
             }
             if !state.pressed
                 && let Some(at) = self.fake_point.or(state.at)

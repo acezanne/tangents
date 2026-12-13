@@ -247,6 +247,7 @@ mod tests {
 
     fn poly(pts: &[(f64, f64)]) -> Shape {
         Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,
@@ -334,6 +335,7 @@ mod tests {
         assert_eq!(keys(&r), vec![n(48, 0, Q), n(60, Q, 2 * Q)]);
         // A smooth loop too.
         let lp = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,

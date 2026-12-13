@@ -831,6 +831,7 @@ pub(crate) fn schedule(
     let clock0 = live.free_clock.unwrap_or(pos);
     let a0 = phrase_origin(s, &kit, origin, len);
     let early = if notes.swing > 0.0 { TICKS_PER_QUARTER / 8 } else { 0 };
+    let nudged = t.clips().iter().any(|c| super::timing::has_nudges(s, c.id));
     let mut at = 0usize;
     while at < frames {
         let p = pos.saturating_add(at as i64);
@@ -846,8 +847,11 @@ pub(crate) fn schedule(
         let end = p.saturating_add(n as i64);
         gather(s, t, &kit, first, notes.passes, st.src);
         let b = Bar { kit: &kit, src: st.src, abs, phrase: abs - a0 };
-        let lo = s.tempo.samples_to_ticks(start, sr) - first - 1 - early;
-        let hi = s.tempo.samples_to_ticks(end, sr) - first + 1;
+        // Manual offsets (tangents fork, see `timing`): as far either way as one moves a hit.
+        let nudge = if nudged { (super::timing::MAX_MS / 1000.0 * sr.as_f64()).ceil() as i64 } else { 0 };
+        let lo = s.tempo.samples_to_ticks(start.saturating_sub(nudge), sr) - first - 1 - early;
+        let hi = s.tempo.samples_to_ticks(end.saturating_add(nudge), sr) - first + 1;
+        let bar_start = s.tempo.tick_to_samples(first, sr);
         let (k_lo, k_hi) = (kit.index(lo.max(0)), kit.index(hi.clamp(0, bar_ticks - 1)));
         for k in k_lo..=k_hi {
             let c = controls_at(t, s.tempo.tick_to_samples(first + kit.at(k), sr), live_c);
@@ -860,7 +864,11 @@ pub(crate) fn schedule(
             step(&b, k, c, &mut |o: Out| {
                 let on_tick = first.saturating_add(o.tick);
                 let off_tick = on_tick.saturating_add(o.length.max(1));
-                let (on_at, off_at) = if notes.swing > 0.0 {
+                // A kept hit with a manual offset: written + offset, unswung, within its bar.
+                let manual = if nudged && o.kept { super::timing::manual_at(s, t, on_tick, o.pitch, (bar_start, bar_end)) } else { None };
+                let (on_at, off_at) = if let Some(d) = manual {
+                    (s.tempo.tick_to_samples(on_tick, sr) + d, s.tempo.tick_to_samples(off_tick, sr) + d)
+                } else if notes.swing > 0.0 {
                     (super::midi::swung_samples(s, on_tick, notes.swing), super::midi::swung_samples(s, off_tick, notes.swing))
                 } else {
                     (s.tempo.tick_to_samples(on_tick, sr), s.tempo.tick_to_samples(off_tick, sr))

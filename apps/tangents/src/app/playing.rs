@@ -123,13 +123,13 @@ impl Tangents {
     }
 
     /// Instrument `i`'s chord map, if the chord field changes what it plays.
-    fn chord_map(&self, t: TrackId) -> Option<&Maps> {
+    pub(super) fn chord_map(&self, t: TrackId) -> Option<&Maps> {
         self.studio.chord_maps.iter().find(|m| m.0 == t).map(|m| &m.1)
     }
 
     /// A note of instrument `i` on the canvas: its time in beats, its degree at the pitch it
     /// sounds (through the chord field, as chosen).
-    fn mark(&self, i: usize, scale: &crate::model::render::ScaleMap, maps: Option<&Maps>, pitch: u8, start: i64, length: i64) -> Sounding {
+    pub(super) fn mark(&self, i: usize, scale: &crate::model::render::ScaleMap, maps: Option<&Maps>, pitch: u8, start: i64, length: i64) -> Sounding {
         let q = TICKS_PER_QUARTER as f64;
         let pitch = maps.map_or(pitch, |m| m.heard(pitch, start, length));
         Sounding {
@@ -253,6 +253,7 @@ mod tests {
         let mut a = app();
         let _ = a.update(Message::SetEditor(crate::state::Editor::Canvas));
         let line = Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,

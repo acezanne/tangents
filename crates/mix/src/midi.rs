@@ -59,7 +59,7 @@ pub(crate) fn schedule_notes(
     live: &mut LiveNotes,
     (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
-    until: Samples,
+    (floor, until): (Samples, Samples),
     mods: super::Mods<'_>,
 ) {
     let sr = s.sample_rate;
@@ -99,10 +99,21 @@ pub(crate) fn schedule_notes(
         // (And, with the touch, as far back as a note-off can be held on.)
         let early = if swing > 0.0 { TICKS_PER_QUARTER / 8 } else { 0 };
         let reach = touch.map_or(0, |_| (TOUCH_REACH_S * sr.as_f64()) as i64);
-        let near = s.tempo.samples_to_ticks(pos.saturating_sub(reach), sr).saturating_sub(base).saturating_sub(1 + early)
-            ..=s.tempo.samples_to_ticks(end, sr).saturating_sub(base).saturating_add(1);
-        let clock = ClipClock { s, base };
-        let horizon = s.tempo.samples_to_ticks(clip.end().min(until), sr).saturating_sub(base);
+        // Manual offsets (tangents fork, see `timing`): as far either way as one can move a note.
+        let nudged = super::timing::has_nudges(s, clip.id);
+        let nudge = if nudged { (super::timing::MAX_MS / 1000.0 * sr.as_f64()).ceil() as i64 } else { 0 };
+        let near = s.tempo.samples_to_ticks(pos.saturating_sub(reach + nudge), sr).saturating_sub(base).saturating_sub(1 + early)
+            ..=s.tempo.samples_to_ticks(end.saturating_add(nudge), sr).saturating_sub(base).saturating_add(1);
+        let ctx = super::timing::Ctx {
+            s,
+            clip,
+            notes: &sequence.notes,
+            swing,
+            touch: touch.map(|a| (a, t.id.0)),
+            floor,
+            until,
+            nudged,
+        };
         for (idx, n0) in sequence.notes.iter().enumerate() {
             let mut n = *n0;
             n.velocity = (i64::from(n.velocity) + dv).clamp(1, 127) as u8;
@@ -124,24 +135,10 @@ pub(crate) fn schedule_notes(
                 continue;
             }
             let on_tick = base.saturating_add(n.start);
-            let off_tick = on_tick.saturating_add(n.length);
-            let (mut on, mut off) = if swing > 0.0 {
-                (swung_samples(s, on_tick, swing), swung_samples(s, off_tick, swing))
-            } else {
-                (s.tempo.tick_to_samples(on_tick, sr), s.tempo.tick_to_samples(off_tick, sr))
-            };
-            let mut velocity = n.velocity;
-            if let Some(amount) = touch
-                && on < end
-                && off.saturating_add(reach) >= pos
-            {
-                let r = super::touch::read(&sequence.notes, idx, &clock, t.id.0, horizon);
-                let p = super::touch::play(n.velocity, &r, amount);
-                on = on.saturating_add((p.lag_s * sr.as_f64()).round() as i64);
-                off = off.saturating_add((p.hold_s * sr.as_f64()).round() as i64);
-                velocity = p.velocity;
-            }
-            let off = off.min(clip.end());
+            // Swing, the touch, a manual offset: where the note sounds (see `timing`).
+            let placed = super::timing::place(&ctx, idx, &n, |on, off| on < end && off.saturating_add(reach) >= pos);
+            let (on, velocity) = (placed.on, placed.velocity);
+            let off = placed.off.min(clip.end());
             if on >= clip.end() {
                 continue;
             }
@@ -198,25 +195,6 @@ fn touch_amount(inst: &dyn Plugin) -> Option<f64> {
         return None;
     }
     inst.param(AUTOTOUCH).map(|p| f64::from(p) / 100.0).filter(|a| a.is_finite() && *a > 0.0)
-}
-
-/// A clip's notes' ticks on the session's timeline (tangents fork, for `touch`).
-struct ClipClock<'a> {
-    s: &'a Session,
-    base: i64,
-}
-
-impl super::touch::Clock for ClipClock<'_> {
-    fn seconds(&self, tick: i64) -> f64 {
-        let sr = self.s.sample_rate;
-        self.s.tempo.tick_to_samples(self.base.saturating_add(tick), sr) as f64 / sr.as_f64().max(1.0)
-    }
-    fn bar(&self, tick: i64) -> (i64, i64) {
-        let abs = self.base.saturating_add(tick);
-        let tempo = &self.s.tempo;
-        let start = tempo.bar_start_tick(tempo.bar_beat_at_tick(abs).bar);
-        (start.saturating_sub(self.base), tempo.meter_at_tick(abs).ticks_per_bar().max(1))
-    }
 }
 
 /// The pitch each written clip note sounds at while it lasts (tangents fork: the chord field
@@ -516,7 +494,7 @@ pub(crate) fn schedule_part(
             &mut *live,
             (chase && done == 0, muted, swing, pitch, first),
             None,
-            start.saturating_add(len),
+            (start, start.saturating_add(len)),
             mods,
         );
         done += run;

@@ -497,7 +497,11 @@ impl Tangents {
             RollInput::Outside { at, dist, shift } => {
                 self.margin_candidate(super::margin::Owner::Lane(t.0), dist, Message::OnRoll(t.0, RollMsg::Lane(RollInput::Marquee { at, shift })));
             }
-            RollInput::Press { .. } | RollInput::VelocityPress { .. } | RollInput::Marquee { .. } => {
+            RollInput::Press { .. }
+            | RollInput::VelocityPress { .. }
+            | RollInput::Marquee { .. }
+            | RollInput::TimingWheel { .. }
+            | RollInput::AltPress { .. } => {
                 self.edit_roll(t);
                 self.in_lane(t, |a| a.roll_input(input));
                 self.view.focus = Focus::Roll;
@@ -871,6 +875,8 @@ impl Tangents {
             focused: editing && self.view.focus == Focus::Roll,
             caches: self.rolls_ui.caches(id),
             margin: self.margin_of(super::margin::Owner::Lane(id)),
+            timing: self.note_marks(clip, 0),
+            marks: self.look.prefs.timing.marks,
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, RollInput> = canvas(program).width(w).height(self.roll_body_h(t)).into();
@@ -996,6 +1002,8 @@ struct Lane<'a> {
     focused: bool,
     caches: Option<&'a Caches>,
     margin: crate::ui::margin::Margin,
+    timing: Vec<(NoteKey, f32, bool)>,
+    marks: crate::model::timing::Marks,
 }
 
 impl Lane<'_> {
@@ -1022,6 +1030,8 @@ impl Lane<'_> {
             lane: true,
             velocities: &self.velocities,
             margin: self.margin,
+            timing: self.timing.clone(),
+            marks: self.marks,
         }
     }
 }

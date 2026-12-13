@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 fn line(inst: usize, a: (f64, f64), b: (f64, f64)) -> Shape {
     Shape {
+        nudge_ms: None,
         wave: None,
         env: None,
         velocity: None,

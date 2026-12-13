@@ -55,6 +55,7 @@ pub mod theme;
 pub mod theme_rules;
 pub mod tile;
 pub mod timeline;
+pub mod timing;
 pub mod toolbar;
 pub mod tune;
 pub mod variance;

@@ -1003,6 +1003,7 @@ mod tests {
         let (store, _dir) = temp_store();
         let mut a = ProjectFile::new("c3".into(), 100);
         a.shapes = vec![Shape {
+            nudge_ms: None,
             wave: None,
             env: None,
             velocity: None,
