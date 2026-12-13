@@ -867,7 +867,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             return true;
         }
         // Multitrack recording (see `multitrack`): the helper, a take recording, a kept take.
-        "multi-rec" | "multi-live" | "multi" => return app.look_multi(name),
+        "multi-rec" | "multi-live" | "multi" | "multi-mixer" | "multi-chop" => return app.look_multi(name),
         // An audio track with its recording helper open.
         "rec" => {
             let _ = app.update(Message::AddAudio);

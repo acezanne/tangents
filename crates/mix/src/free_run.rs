@@ -43,8 +43,9 @@ use soundcraft_model::TrackId;
 use soundcraft_time::Samples;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
-/// How many tracks can run free at once (and, apart from them, have pattern passes).
-pub const FREE_RUN_TRACKS: usize = 16;
+/// How many tracks can run free at once (and, apart from them, have pattern passes; tangents:
+/// its sixteen tracks and the hidden channel tracks of its multitrack groups).
+pub const FREE_RUN_TRACKS: usize = 64;
 
 /// tangents fork: the MIDI channels (0-based, as clip notes store them) of notes generated from
 /// a code pattern; only they are spread over passes (see the module text).

@@ -61,7 +61,11 @@ pub fn kinds(s: &Session, meta: &ProjectFile) -> (Vec<(u64, Kind)>, Option<u64>)
         .tracks
         .iter()
         .filter_map(|t| {
-            let k = if t.kind == TrackKind::Audio {
+            // A multitrack group (see `crate::multitrack`) is not brought over yet: neither it
+            // nor its channels are offered.
+            let k = if crate::multitrack::is_member(t) || crate::multitrack::is_group(t) {
+                return None;
+            } else if t.kind == TrackKind::Audio {
                 Kind::Audio
             } else if t.instrument.is_none() || t.kind == TrackKind::Master {
                 return None;

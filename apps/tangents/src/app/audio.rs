@@ -505,6 +505,8 @@ pub fn free_tracks(studio: &crate::studio::Studio, tracks: &crate::model::settin
         .iter()
         .filter(|a| a.layout.mode == Mode::OneShot)
         .filter_map(|a| crate::model::settings::of(tracks, a.track.0).keep.map(|k| (a.track, k.repeats())))
+        // A group's channels each, as they play (see `crate::multitrack`).
+        .flat_map(|(t, r)| studio.playing_tracks(t).into_iter().map(move |m| (m, r)))
         .collect()
 }
 

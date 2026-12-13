@@ -110,7 +110,10 @@ pub fn build(s: &Session, meta: &ProjectFile, dir: Option<&Path>) -> Preview {
     let instruments: Vec<_> = s.tracks.iter().filter(|t| t.instrument.is_some()).collect();
     let base_drums = instruments.iter().find(|t| t.name == crate::studio::DRUM_TRACK).or_else(|| instruments.get(1)).map(|t| t.id);
     let kind = |t: &soundcraft_engine::model::Track| -> Option<Kind> {
-        if t.kind == TrackKind::Audio {
+        // A multitrack group is one audio track, its channels none (see `crate::multitrack`).
+        if crate::multitrack::is_member(t) {
+            None
+        } else if matches!(t.kind, TrackKind::Audio | TrackKind::Folder) {
             Some(Kind::Audio)
         } else if t.instrument.is_none() {
             None

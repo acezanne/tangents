@@ -1847,7 +1847,7 @@ fn smoke_extract() -> Res<String> {
         let tb = s.action("b", |s, k| s.import_audio(k, &b.to_string_lossy()))?;
         let steps = Grid::default().steps_in(s.ticks_per_bar());
         let scale = ScaleMap::new(0, "minor");
-        let (mono, rate_a, place, _) = crate::app::extract::sounding(&s, ta)?;
+        let (mono, rate_a, place, _) = crate::app::extract::sounding(&s, ta, None)?;
         let found = extract::melody::melody(&mono, rate_a);
         let snap = Snapping { steps, grid: true, scale: &scale, in_scale: true, keep_all: false };
         let notes: Vec<NoteKey> = extract::snap_notes(&extract::place_notes(&found, &place), &snap, place.total).into_iter().map(|n| n.0).collect();
@@ -1858,7 +1858,7 @@ fn smoke_extract() -> Res<String> {
         let mut back: Vec<NoteKey> = render(&shapes, &scale, steps, place.total).into_iter().map(|r| r.key).collect();
         back.sort_by_key(|k| (k.start, k.pitch));
         check("the shapes render the notes", back == notes)?;
-        let (mono, rate_b, place, _) = crate::app::extract::sounding(&s, tb)?;
+        let (mono, rate_b, place, _) = crate::app::extract::sounding(&s, tb, None)?;
         let hits = extract::snap_hits(&extract::place_hits(&extract::drums::hits(&mono, rate_b), &place), steps, true, place.total);
         let rows: Vec<(usize, i64)> = hits.iter().map(|h| (h.0, h.1)).collect();
         let want: Vec<(usize, i64)> = (0..8).map(|i| ([0, 7, 1, 7][i % 4], i as i64 * q / 2)).collect();

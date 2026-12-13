@@ -139,6 +139,12 @@ pub type Missing = &'static str;
 impl Tangents {
     /// A track's label for the matrix: its name, as the mixer shows it.
     fn track_label(&self, t: &Track) -> String {
+        // A group's channel: the group's name and the channel's input (see `crate::multitrack`).
+        if let Some(g) = t.folder {
+            let group = self.studio.engine.session().track(g).map_or_else(String::new, |x| x.name.to_lowercase());
+            let input = self.multi_of(g).and_then(|x| x.chans.into_iter().find(|c| c.track == t.id.0)).map(|c| crate::multitrack::label(&c));
+            return format!("{group} {}", input.unwrap_or_default());
+        }
         match t.kind {
             TrackKind::Master => "main".into(),
             _ => t.name.to_lowercase(),
@@ -153,6 +159,12 @@ impl Tangents {
         for ch in self.every_channel() {
             let Some(t) = self.studio.channel_track(ch).and_then(|id| s.track(id)) else { continue };
             self.offers_of(t, sends_from(ch), &mut out);
+            // A group's channels after it: their level and pan (see `crate::multitrack`).
+            for m in self.studio.members(t.id) {
+                if let Some(m) = s.track(m) {
+                    self.offers_of(m, false, &mut out);
+                }
+            }
         }
         // The performance panel's controls, last.
         for c in &self.projects.meta.matrix.perf {
@@ -182,6 +194,15 @@ impl Tangents {
         chans.extend(self.studio.roll_channels());
         chans.extend([Channel::Aux(0), Channel::Aux(1), Channel::Main]);
         chans
+    }
+
+    /// The channel of track `track`: one of [`Self::every_channel`], or a group's channel (its
+    /// strip is the group's submixer's, see `crate::multitrack`).
+    pub(super) fn channel_of_track(&self, track: TrackId) -> Option<crate::model::mix::Channel> {
+        if self.studio.is_member(track) {
+            return Some(crate::model::mix::Channel::Audio(track.0));
+        }
+        self.every_channel().into_iter().find(|c| self.studio.channel_track(*c) == Some(track))
     }
 
     /// The channel of track `track` when it is one that sends to the auxes (an instrument, drum

@@ -49,7 +49,7 @@ pub enum RecMsg {
     /// Multitrack on or off, and an input channel picked or not (see `crate::multitrack`).
     Multi(u64),
     Pick(u64, usize),
-    /// A multitrack take's submixer, channel by channel (see `app::multitrack`).
+    /// A group's submixer clicks, channel by channel (see `app::multitrack`).
     Sub(u64, super::multitrack::SubMsg),
 }
 
@@ -86,10 +86,6 @@ pub struct RecState {
     pub meter: Meter,
     /// The gain fader being dragged: its travel.
     gain_drag: Option<f32>,
-    /// A submixer fader or pan being dragged: its travel (see `app::multitrack`).
-    pub(super) sub_drag: Option<f32>,
-    /// The drag has changed the submix (it is mixed down again when let go).
-    pub(super) sub_moved: bool,
     /// Each input channel's level for the multitrack picks, dB (none: silent).
     pub chan_levels: Vec<Option<f32>>,
     last_meter: Option<Instant>,
@@ -218,7 +214,14 @@ impl Tangents {
                 self.route_monitor(TrackId(t));
             }
             RecMsg::Pick(t, i) => {
-                self.set_rec(TrackId(t), |r| crate::multitrack::toggle_pick(r, i));
+                let mut r = self.rec_of(TrackId(t));
+                crate::multitrack::toggle_pick(&mut r, i);
+                // Picks beyond the channels' room are refused, with a word why.
+                if let Err(e) = self.room_for_picks(TrackId(t), &r) {
+                    self.rec.note = Some(e);
+                    return;
+                }
+                self.set_rec(TrackId(t), |x| *x = r);
                 self.route_monitor(TrackId(t));
             }
             RecMsg::Sub(t, m) => self.submix(TrackId(t), m),
@@ -272,8 +275,13 @@ impl Tangents {
     fn route_monitor(&mut self, t: TrackId) {
         let rec = self.rec_of(t);
         let on = rec.monitor && self.rec.open == Some(t);
-        // Multitrack: the first picked channel is heard (stage 1).
         let mut ins = inputs(&rec, self.input_channels());
+        // A group hears each picked input through its channel (see `app::multitrack`).
+        if self.studio.is_group(t) {
+            self.route_group_monitor(t, on, &ins);
+            return;
+        }
+        // Multitrack on a plain track: the first picked channel is heard until its first take.
         if rec.multi {
             ins.truncate(1);
         }
@@ -336,6 +344,9 @@ impl Tangents {
         let ins = inputs(&rec, self.input_channels());
         if ins.is_empty() {
             return Err("pick the input channels to record".into());
+        }
+        if rec.multi {
+            self.room_for_picks(t, &rec)?;
         }
         if !self.player.is_playing() && self.rec.fake_clock.is_none() {
             self.toggle_play();
@@ -494,23 +505,26 @@ impl Tangents {
         }
         let gain = 10f32.powf(take.rec.gain_db as f32 / 20.0);
         let kept = recording::kept(&captured, (rate, session_rate), (first, take.start), (keep, take.bar), gain);
-        let path = take.raw.with_file_name(format!("take-{}-{}.wav", take.track.0, crate::model::project::new_id()));
-        // A multitrack take: a file per channel, and their mixdown is what the track plays.
-        let chans = match &take.multi {
-            Some(ins) => Some(self.split_take(take.track, &take.raw, ins, &kept, rate)?),
-            None => None,
-        };
-        match &chans {
-            Some(c) => {
-                let channels: Vec<&[f32]> = kept.iter().map(Vec::as_slice).collect();
-                recording::write_wav(&path, &crate::multitrack::mixdown(&channels, c), rate)?;
+        // A file per channel of a multitrack take (each a channel's take, see `app::multitrack`).
+        let id = crate::model::project::new_id();
+        let mut paths = Vec::new();
+        match &take.multi {
+            Some(ins) => {
+                for (input, ch) in ins.iter().zip(&kept) {
+                    let path = take.raw.with_file_name(format!("take-{}-{}-{id}.wav", take.track.0, input + 1));
+                    recording::write_wav(&path, std::slice::from_ref(ch), rate)?;
+                    paths.push(path.to_str().ok_or("the take's path is not text")?.to_string());
+                }
             }
-            None => recording::write_wav(&path, &kept, rate)?,
+            None => {
+                let path = take.raw.with_file_name(format!("take-{}-{id}.wav", take.track.0));
+                recording::write_wav(&path, &kept, rate)?;
+                paths.push(path.to_str().ok_or("the take's path is not text")?.to_string());
+            }
         }
         let bars_now = (self.studio.total_ticks() / self.studio.ticks_per_bar().max(1)).max(1);
         let (phase, _) = recording::placement(take.start, take.origin, take.bar, keep, u32::try_from(bars_now).unwrap_or(1));
         let t = take.track;
-        let path_s = path.to_str().ok_or("the take's path is not text")?.to_string();
         let key = self.studio.gesture("record");
         let mark = self.new_mark();
         let r = (|| -> Result<(), String> {
@@ -526,10 +540,18 @@ impl Tangents {
             }
             let layout =
                 Layout { mode: Mode::Loop, start: 0.0, bars: f64::from(keep), semitones: 0.0, stretch: None, window: None, phase: Some(phase) };
-            self.studio.place_take(&key, t, &path_s, layout)?;
-            // The group's channels, with the source they play through (a plain take: none).
-            let source = self.studio.audio_track(t).and_then(|a| a.source).map_or(0, |s| s.0);
-            s.multi = chans.map(|chans| crate::model::settings::Multi { source, chans });
+            s.group = match &take.multi {
+                Some(ins) => Some(self.place_group_take(&key, t, ins, &paths, layout)?),
+                None => {
+                    // A take of one input over a group: a plain audio track again.
+                    if self.studio.is_group(t) {
+                        self.studio.ungroup(&key, t)?;
+                    }
+                    let path = paths.first().ok_or("no take")?;
+                    self.studio.place_take(&key, t, path, layout)?;
+                    None
+                }
+            };
             let mut all = self.projects.meta.tracks.clone();
             crate::model::settings::put(&mut all, t.0, s);
             self.projects.set_tracks(all);
@@ -550,6 +572,14 @@ impl Tangents {
             None => format!("kept {bars}"),
         });
         Ok(())
+    }
+
+    /// Whether `rec`'s picks fit (see `crate::multitrack::MAX_CHANNELS`): the channels track `t`
+    /// would have beyond those it has.
+    fn room_for_picks(&self, t: TrackId, rec: &Rec) -> Result<(), String> {
+        let want = crate::multitrack::picks(rec, self.input_channels()).len();
+        let has = self.studio.members(t).len();
+        self.studio.room_for_channels(want.saturating_sub(has))
     }
 
     /// The helper's status: its words, and how far the take is along (see [`Progress`]).

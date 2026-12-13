@@ -17,8 +17,9 @@
 use soundcraft_model::TrackId;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// How many tracks can stretch at once.
-pub const GRAIN_TRACKS: usize = 16;
+/// How many tracks can stretch at once (tangents: its sixteen tracks and the hidden channel
+/// tracks of its multitrack groups).
+pub const GRAIN_TRACKS: usize = 64;
 /// The stretch range (output length / source length) and grain range (seconds).
 pub const STRETCH_RANGE: (f64, f64) = (0.25, 8.0);
 pub const GRAIN_RANGE: (f64, f64) = (0.005, 0.120);

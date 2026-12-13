@@ -74,7 +74,18 @@ impl Tangents {
         let key = self.studio.gesture("duplicate");
         let mut picked = Vec::new();
         let r = self.studio.duplicate_track(&key, t, states).and_then(|copy| {
+            // A group's channels come along, in its copy (see `crate::multitrack`).
+            let chans = self.studio.duplicate_channels(&key, t, copy)?;
             self.copy_settings(t, copy);
+            if let Some(mut g) = self.multi_of(t) {
+                for (c, n) in g.chans.iter_mut().zip(&chans) {
+                    c.track = n.0;
+                }
+                let mut all = self.projects.meta.tracks.clone();
+                let own = settings::TrackSettings { group: Some(g), ..settings::of(&all, copy.0) };
+                settings::put(&mut all, copy.0, own);
+                self.projects.set_tracks(all);
+            }
             let mark = self.new_mark();
             match inst {
                 Some(i) => {

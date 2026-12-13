@@ -35,19 +35,38 @@ impl Studio {
             if !self.stopped.contains(&t) {
                 self.stopped.push(t);
             }
-            if !self.stops.stop(t) {
-                crate::applog::line("too many stopped tracks: this one plays on");
+            // A group stops its channels (see `crate::multitrack`).
+            for x in self.with_channels(t) {
+                if !self.stops.stop(x) {
+                    crate::applog::line("too many stopped tracks: this one plays on");
+                }
             }
         } else {
             self.stopped.retain(|x| *x != t);
-            self.stops.start(t, running);
+            for x in self.with_channels(t) {
+                self.stops.start(x, running);
+            }
         }
+    }
+
+    /// `t` and, a group, its channels.
+    fn with_channels(&self, t: TrackId) -> Vec<TrackId> {
+        let mut all = vec![t];
+        all.extend(self.members(t));
+        all
+    }
+
+    /// The stopped tracks as they play: a stopped group's channels too.
+    pub fn stopped_sounding(&self) -> Vec<TrackId> {
+        self.stopped.iter().flat_map(|t| self.with_channels(*t)).collect()
     }
 
     /// `t` plays now, whatever it was doing (a take landed on it: it is to be heard).
     pub fn play_now(&mut self, t: TrackId) {
         self.stopped.retain(|x| *x != t);
-        self.stops.play_now(t);
+        for x in self.with_channels(t) {
+            self.stops.play_now(x);
+        }
     }
 
     /// Tracks stopped as `ids` say (a project opening): the others play.
@@ -68,7 +87,9 @@ impl Studio {
         self.stopped.retain(|t| session.track(*t).is_some());
         self.stops.retain(|t| session.track(t).is_some());
         for t in session.tracks.iter().map(|t| t.id) {
-            match (self.stopped.contains(&t), self.stops.phase(t)) {
+            // A group's channel is stopped with its group.
+            let stopped = self.stopped.contains(&t) || self.stopped.contains(&crate::multitrack::shown_as(&session, t));
+            match (stopped, self.stops.phase(t)) {
                 (true, p) if p != Phase::Stopped => {
                     let _ = self.stops.stop(t);
                 }

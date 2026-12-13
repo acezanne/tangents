@@ -49,7 +49,7 @@ impl Tangents {
         for a in &self.audio {
             let t = a.track;
             let folded = self.view.folded_audio.contains(&t.0);
-            natural += crate::model::drums::HEADER_H + audio_lane::height(folded);
+            natural += crate::model::drums::HEADER_H + self.audio_lane_height(a.track, folded);
             let header = Header {
                 track: t.0,
                 name: self.studio.engine.session().track(t).map_or_else(|| "audio".into(), |x| x.name.to_lowercase()),
@@ -84,13 +84,15 @@ impl Tangents {
             Mode::Loop => (a.layout.bars * tpb as f64).round() as i64,
             Mode::OneShot => a.clips.first().map_or(0, |c| c.1),
         };
-        let locked = self.studio.locked_loops().into_iter().find(|l| l.0 == t).map(|l| l.1);
+        // A group plays as its first channel (see `crate::multitrack`).
+        let first = self.studio.playing_tracks(t).first().copied().unwrap_or(t);
+        let locked = self.studio.locked_loops().into_iter().find(|l| l.0 == first).map(|l| l.1);
         let keep = if locked.is_some() { Some(true) } else { self.keep_of(t).map(crate::model::settings::Keep::repeats) };
         // While playing, what the one-shot that keeps on (or the long loop) plays during this
         // pass of the arrangement, on its own clock (as the engine plays it, see
         // `soundcraft_mix::FreeRun`). Stopped: the first pass, drawn as laid out.
         let pass = keep.filter(|_| self.player.is_playing()).and_then(|repeat| {
-            let clip = s.track(t)?.clips().iter().find(|c| c.is_audio())?;
+            let clip = s.track(first)?.clips().iter().find(|c| c.is_audio())?;
             let (_, end) = self.studio.loop_range();
             let n = crate::model::audio::pass_of(self.player.free_position(), self.player.position(), end);
             let free = match locked {
@@ -126,10 +128,7 @@ impl Tangents {
             pass,
             caches: self.audio_caches.get(&t),
             stack: self.stacks.get(&t).and_then(|s| s.audio.clone()),
-            quiet: self.multi_of(t).map_or_else(Vec::new, |m| {
-                let any = m.chans.iter().any(|c| c.solo);
-                m.chans.iter().map(|c| crate::multitrack::gain_of(c, any) == 0.0).collect()
-            }),
+            quiet: self.multi_of(t).map_or_else(Vec::new, |m| crate::multitrack::heard(&m.chans)),
             live: self.live_stack(t),
         };
         // A multitrack take's channel numbers in the gutter, beside their bands (if they fit).
@@ -139,7 +138,7 @@ impl Tangents {
             _ => Vec::new(),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
-        let h = audio_lane::height(folded);
+        let h = self.audio_lane_height(t, folded);
         let e: Element<'_, _> = canvas(lane).width(w).height(h).into();
         let e = e.map(move |i| msg(AudioMsg::Lane(t.0, i)));
         let band = (h - 3.0) / labels.len().max(1) as f32;
@@ -162,6 +161,14 @@ impl Tangents {
         // Empty (from the add menu): what it waits for, quietly in the lane.
         let words = container(note("drop an audio file on the window, choose one above, or record")).center_x(w).center_y(h);
         iced::widget::stack![e, words].into()
+    }
+
+    /// Audio track `t`'s lane's height: a group's (or a multitrack take's while it records)
+    /// grows a little with its channels, so their bands stay readable.
+    fn audio_lane_height(&self, t: TrackId, folded: bool) -> f32 {
+        let live = self.rec.take.as_ref().filter(|k| k.track == t).and_then(|k| k.multi.as_ref()).map(Vec::len);
+        let n = live.or_else(|| self.multi_of(t).map(|g| g.chans.len())).unwrap_or(1);
+        audio_lane::stacked_height(folded, n)
     }
 
     /// Under an audio track's name in the inspector: what it is and its file.

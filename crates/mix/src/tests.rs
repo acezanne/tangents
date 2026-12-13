@@ -130,6 +130,25 @@ fn soloing_a_vca_solos_its_members() {
 }
 
 #[test]
+fn soloing_a_folder_plays_its_members() {
+    let (mut s, member) = session_with_dc(0.5, 4800);
+    let other = add_dc_track(&mut s, 0.5, 4800);
+    s.track_mut(other).unwrap().mixer.volume_db = -6.0;
+    let folder = s.add_track(TrackKind::Folder, ChannelFormat::Stereo, Some("Folder"));
+    let bus = s.add_bus("Folder Bus", ChannelFormat::Stereo);
+    s.track_mut(folder).unwrap().mixer.input = Route::Bus(bus);
+    let m = s.track_mut(member).unwrap();
+    (m.folder, m.mixer.output) = (Some(folder), Route::Bus(bus));
+    s.track_mut(other).unwrap().mixer.mute = true;
+    let only_member = render_range(&s, Range::new(0, 4800), 512);
+    assert!(only_member[0][2000].abs() > 0.1, "the member sounds through its folder");
+    s.track_mut(other).unwrap().mixer.mute = false;
+    s.track_mut(folder).unwrap().mixer.solo = true;
+    assert_eq!(render_range(&s, Range::new(0, 4800), 512), only_member, "the folder's solo is its member's");
+    assert_eq!(shaded(&s), [false, true, false], "member, other, folder");
+}
+
+#[test]
 fn soloing_an_empty_vca_mutes_nothing() {
     let (mut s, _) = session_with_dc(0.5, 4800);
     let vca = s.add_track(TrackKind::Vca, ChannelFormat::Mono, Some("VCA"));

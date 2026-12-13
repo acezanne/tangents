@@ -127,7 +127,7 @@ impl Loop {
             parts: st.part_windows().into_iter().map(|(t, w)| (t.0, w)).collect(),
             passes: st.pattern_passes.iter().filter(|(_, n)| *n > 1).map(|(t, n)| (t.0, *n)).collect(),
             chords: st.chord_maps.iter().filter(|(_, m)| !m.is_identity()).map(|(t, m)| (t.0, *m)).collect(),
-            stopped: st.stopped.iter().map(|t| t.0).collect(),
+            stopped: st.stopped_sounding().iter().map(|t| t.0).collect(),
             silent: st.silent.iter().map(|t| t.0).collect(),
             locked: st.locked_loops().into_iter().map(|(t, at)| (t.0, at)).collect(),
             free: super::audio::free_tracks(st, &a.projects.meta.tracks).into_iter().map(|(t, r)| (t.0, r)).collect(),
@@ -616,12 +616,17 @@ pub fn unroll(a: &Tangents, meta: &SessionMeta, events: &[Event]) -> (Session, A
     let tracks = arr
         .tracks
         .iter()
-        .filter(|t| t.kind != TrackKind::Master)
+        // A multitrack group is one audio track, its clips its channels' (see `crate::multitrack`).
+        .filter(|t| t.kind != TrackKind::Master && !crate::multitrack::is_member(t))
         .map(|t| ArrangedTrack {
             id: t.id.0,
             name: t.name.clone(),
-            kind: format!("{:?}", t.kind).to_lowercase(),
-            clips: t.clips().len(),
+            kind: if crate::multitrack::is_group(t) { "audio".into() } else { format!("{:?}", t.kind).to_lowercase() },
+            clips: if crate::multitrack::is_group(t) {
+                crate::multitrack::members_in(&arr, t.id).first().and_then(|m| arr.track(*m)).map_or(0, |m| m.clips().len())
+            } else {
+                t.clips().len()
+            },
             lanes: t.automation.iter().map(|x| x.param.label()).collect(),
         })
         .collect();

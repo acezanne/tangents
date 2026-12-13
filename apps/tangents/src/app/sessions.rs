@@ -302,14 +302,16 @@ impl Tangents {
     }
 
     /// Every track's mute and solo.
-    fn mute_state(&self) -> Vec<(u64, bool, bool)> {
+    pub(super) fn mute_state(&self) -> Vec<(u64, bool, bool)> {
         self.studio
             .engine
             .session()
             .tracks
             .iter()
             .filter(|t| t.kind != soundcraft_engine::model::TrackKind::Master)
-            .map(|t| (t.id.0, t.mixer.mute, t.mixer.solo))
+            // A group's channel is soloed with its group (see `crate::multitrack`): its mute is
+            // what it is heard as within the group.
+            .map(|t| (t.id.0, t.mixer.mute, t.mixer.solo || t.folder.and_then(|f| self.studio.engine.session().track(f)).is_some_and(|f| f.mixer.solo)))
             .collect()
     }
 

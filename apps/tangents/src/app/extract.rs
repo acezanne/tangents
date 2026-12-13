@@ -50,6 +50,9 @@ pub enum ExtractMsg {
     Octave(Option<i8>),
     /// Extract from audio track (id).
     Run(u64, Kind),
+    /// A group's source (see `crate::multitrack`): the whole group (none), or one of its
+    /// channels (its track).
+    From(u64, Option<u64>),
 }
 
 /// What the analysis found.
@@ -70,6 +73,9 @@ pub struct Job {
 #[derive(Default)]
 pub struct ExtractState {
     pub job: Option<Job>,
+    /// A group's source as picked in its popup: (group, channel track); none, or another
+    /// group's: the whole group.
+    pub from: Option<(u64, u64)>,
 }
 
 impl ExtractState {
@@ -80,12 +86,31 @@ impl ExtractState {
 
 /// The sounding part of audio track `t` (mono) at its file's rate, where it plays, and the track's
 /// name.
-pub fn sounding(studio: &crate::studio::Studio, t: TrackId) -> Res<(Vec<f32>, u32, Place, String)> {
+///
+/// A group (see `crate::multitrack`): its whole sum through its channels' levels, mutes and
+/// solos (`from` none), or channel `from` alone.
+pub fn sounding(studio: &crate::studio::Studio, t: TrackId, from: Option<TrackId>) -> Res<(Vec<f32>, u32, Place, String)> {
     let a = studio.audio_track(t).ok_or("not an audio track")?;
     let s = studio.engine.session();
     let name = s.track(t).map_or_else(|| "audio".into(), |x| x.name.to_lowercase());
-    let src = a.source.and_then(|id| s.pool.get(id)).ok_or("this track has no audio")?;
-    let chans = &src.buffer.channels;
+    let summed;
+    let (chans, rate): (&[Vec<f32>], u32) = if studio.is_group(t) {
+        let one = from.filter(|m| studio.members(t).contains(m));
+        match one {
+            Some(m) => {
+                let src = studio.audio_track(m).and_then(|x| x.source).and_then(|id| s.pool.get(id)).ok_or("this channel has no audio")?;
+                (&src.buffer.channels, src.buffer.sample_rate)
+            }
+            None => {
+                let (mono, rate) = studio.group_sum(t).ok_or("this group has no audio")?;
+                summed = [mono];
+                (&summed, rate)
+            }
+        }
+    } else {
+        let src = a.source.and_then(|id| s.pool.get(id)).ok_or("this track has no audio")?;
+        (&src.buffer.channels, src.buffer.sample_rate)
+    };
     let len = chans.iter().map(Vec::len).max().unwrap_or(0);
     if len == 0 {
         return Err("this track has no audio".into());
@@ -112,7 +137,7 @@ pub fn sounding(studio: &crate::studio::Studio, t: TrackId) -> Res<(Vec<f32>, u3
     let k = chans.len().max(1) as f32;
     let mono: Vec<f32> = (from..to).map(|i| chans.iter().map(|c| c.get(i).copied().unwrap_or(0.0)).sum::<f32>() / k).collect();
     let place = Place { at, frames: n as f64, ticks_per_frame: ticks / n as f64, total, semitones };
-    Ok((mono, src.buffer.sample_rate, place, name))
+    Ok((mono, rate, place, name))
 }
 
 impl Tangents {
@@ -127,6 +152,7 @@ impl Tangents {
                 self.view.popup = None;
                 self.start_extract(TrackId(t), kind);
             }
+            ExtractMsg::From(t, m) => self.extract.from = m.map(|m| (t, m)),
         }
     }
 
@@ -140,7 +166,8 @@ impl Tangents {
             self.status = Some((format!("no room for another track ({e})"), Instant::now()));
             return;
         }
-        let (mono, rate, place, name) = match sounding(&self.studio, t) {
+        let from = self.extract.from.filter(|f| f.0 == t.0).map(|f| TrackId(f.1));
+        let (mono, rate, place, name) = match sounding(&self.studio, t, from) {
             Ok(x) => x,
             Err(e) => {
                 self.status = Some((e, Instant::now()));
@@ -283,6 +310,15 @@ impl Tangents {
             .collect();
         let octave = row![caption("octave"), space().width(Length::Fill), crate::ui::controls::group(choices)].spacing(6).align_y(Alignment::Center);
         let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::line_strong())).height(1);
+        // A group: from the whole group (its sum through the submixer) or one channel.
+        let from = self.multi_of(TrackId(t)).map(|g| {
+            let now = self.extract.from.filter(|f| f.0 == t).map(|f| f.1);
+            let mut choices: Vec<(String, bool, Option<Message>)> = vec![("group".into(), now.is_none(), Some(msg(ExtractMsg::From(t, None))))];
+            choices.extend(
+                g.chans.iter().map(|c| (crate::multitrack::label(c), now == Some(c.track), Some(msg(ExtractMsg::From(t, Some(c.track)))))),
+            );
+            row![caption("from"), space().width(Length::Fill), crate::ui::controls::group(choices)].spacing(6).align_y(Alignment::Center)
+        });
         let mut col = column![
             caption("notes from this audio"),
             go("extract melody to shape", Kind::Melody),
@@ -294,17 +330,25 @@ impl Tangents {
             text("scale, octave: melody and bass only").size(theme::CAPTION).color(theme::text_faint())
         ]
         .spacing(8);
+        if let Some(from) = from {
+            col = col.push(from);
+        }
         if busy {
             col = col.push(text("extracting…").size(theme::CAPTION).color(theme::text_dim()));
         }
         menu::panel(col.padding(6).width(240))
     }
 
-    /// The look's `msg=extract:<track>:<melody|bass|drums>`: the extraction run to its end here
-    /// (the look runs no background upkeep while a step waits).
+    /// The look's `msg=extract:<track>:<melody|bass|drums>[:<from>]`: the extraction run to its
+    /// end here (the look runs no background upkeep while a step waits). `from`, for a group:
+    /// `group` (its whole sum, the default) or a channel's input number (`1`, `2`...).
     pub(super) fn look_extract(&mut self, what: &str) -> bool {
         let mut it = what.split(':');
         let (Some(t), Some(kind)) = (it.next().and_then(|t| t.parse::<u64>().ok()), it.next()) else { return false };
+        let from = it.next().and_then(|f| f.parse::<usize>().ok()).and_then(|n| {
+            self.multi_of(TrackId(t))?.chans.into_iter().find(|c| c.input + 1 == n).map(|c| c.track)
+        });
+        self.extract.from = from.map(|m| (t, m));
         let kind = match kind {
             "melody" => Kind::Melody,
             "bass" => Kind::Bass,
@@ -354,6 +398,58 @@ mod tests {
             a.extract_tick();
         }
         assert!(!a.extract.busy(), "the extraction finished");
+    }
+
+    #[test]
+    fn a_group_extracts_from_its_sum_or_one_channel() {
+        let mut a = app();
+        let rate = a.studio.engine.session().sample_rate.hz();
+        let secs = a.studio.bar_seconds();
+        let q = secs / 4.0;
+        // Two channels, a different tune each.
+        let tunes = [[60.0, 63.0, 67.0, 72.0], [55.0, 58.0, 53.0, 51.0]];
+        let dir = crate::tempdir::TempDir::new("tangents-extract-group");
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<String> = tunes
+            .iter()
+            .enumerate()
+            .map(|(i, tune)| {
+                let notes: Vec<(f64, f64, f64, f32)> = tune.iter().enumerate().map(|(k, m)| (k as f64 * q, q * 0.9, *m, 0.5)).collect();
+                let path = dir.join(format!("chan{i}.wav"));
+                crate::audio_tracks::fixtures::write_wav(&path, &synth(&notes, secs, rate, true), rate).unwrap();
+                path.to_str().unwrap().to_string()
+            })
+            .collect();
+        let t = a.studio.action("audio", |s, k| s.add_audio_track(k)).unwrap();
+        let layout = crate::audio_tracks::Layout { mode: Mode::Loop, bars: 1.0, ..Default::default() };
+        a.studio
+            .action("record", |s, k| {
+                let m = s.regroup(k, t, &[0, 1], &[])?;
+                for (m, p) in m.iter().zip(&paths) {
+                    s.place_take(k, *m, p, layout)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        a.sync();
+        let chans: Vec<u64> = a.multi_of(t).unwrap().chans.iter().map(|c| c.track).collect();
+        // The popup offers the group and each channel.
+        let _ = a.update(Message::Toggle(Popup::Extract(t.0)));
+        let _ = a.view();
+        let found = |a: &mut Tangents, from: Option<u64>| {
+            let _ = a.update(Message::Extract(ExtractMsg::From(t.0, from)));
+            run(a, t, Kind::Melody);
+            a.canvas.shapes.last().map(|s| s.anchors.iter().map(|x| (x.at.d * 1000.0).round() as i64).collect::<Vec<_>>()).unwrap()
+        };
+        let one = found(&mut a, Some(chans[0]));
+        let two = found(&mut a, Some(chans[1]));
+        assert_ne!(one, two, "each channel its own tune");
+        // The whole group with the second channel muted in the submixer: the first's tune.
+        let _ = a.update(Message::Rec(crate::app::record::RecMsg::Sub(t.0, crate::app::multitrack::SubMsg::Mute(1))));
+        assert_eq!(found(&mut a, None), one, "the group's sum, through its submix");
+        // The look step's source.
+        assert!(a.look_extract(&format!("{}:melody:2", t.0)));
+        assert_eq!(a.canvas.shapes.last().map(|s| s.anchors.iter().map(|x| (x.at.d * 1000.0).round() as i64).collect::<Vec<_>>()).unwrap(), two);
     }
 
     #[test]

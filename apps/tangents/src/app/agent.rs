@@ -135,14 +135,15 @@ impl Tangents {
     // ---- tracks ----------------------------------------------------------------------------
 
     /// The tracks that play: instrument and audio tracks, by id.
-    fn music_tracks(&self) -> Vec<(TrackId, String)> {
+    pub(super) fn music_tracks(&self) -> Vec<(TrackId, String)> {
         let mut out: Vec<(TrackId, String)> = self
             .studio
             .engine
             .session()
             .tracks
             .iter()
-            .filter(|t| matches!(t.kind, TrackKind::Instrument | TrackKind::Audio))
+            // A multitrack group is one track, its channels none (see `crate::multitrack`).
+            .filter(|t| matches!(t.kind, TrackKind::Instrument | TrackKind::Audio | TrackKind::Folder) && !crate::multitrack::is_member(t))
             .map(|t| (t.id, t.name.clone()))
             .collect();
         out.sort_by_key(|t| t.0.0);

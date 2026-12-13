@@ -1145,7 +1145,9 @@ impl Worker {
         let before = step.parent.clone().and_then(|p| self.tracks_of(&p));
         step.tracks = match before {
             Some(b) => {
-                let mut changed: Vec<u64> = tracks.iter().filter(|t| !b.contains(t)).map(|t| t.0).collect();
+                // A group's channel is its group (see `crate::multitrack`).
+                let mut changed: Vec<u64> =
+                    tracks.iter().filter(|t| !b.contains(t)).map(|t| crate::multitrack::shown_as(session, soundcraft_engine::model::TrackId(t.0)).0).collect();
                 changed.extend(b.iter().filter(|(id, _)| !tracks.iter().any(|t| t.0 == *id)).map(|t| t.0));
                 changed.sort_unstable();
                 changed.dedup();

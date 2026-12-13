@@ -89,13 +89,26 @@ impl Studio {
     /// The audio tracks, top to bottom as shown: the newest first.
     pub fn audio_tracks(&self) -> Vec<AudioTrack> {
         let s = self.engine.session();
-        let mut out: Vec<AudioTrack> = s.tracks.iter().filter(|t| t.kind == TrackKind::Audio).map(|t| self.read_audio(t.id)).collect();
+        // A group (a multitrack take, see `crate::multitrack`) is one; its channels are not shown.
+        let mut out: Vec<AudioTrack> = s
+            .tracks
+            .iter()
+            .filter(|t| matches!(t.kind, TrackKind::Audio | TrackKind::Folder) && !crate::multitrack::is_member(t))
+            .map(|t| self.read_audio(t.id))
+            .collect();
         out.reverse();
         out
     }
 
     pub fn is_audio_track(&self, t: TrackId) -> bool {
-        self.engine.session().track(t).is_some_and(|t| t.kind == TrackKind::Audio)
+        self.engine.session().track(t).is_some_and(|t| matches!(t.kind, TrackKind::Audio | TrackKind::Folder))
+    }
+
+    /// The audio tracks as they play: every audio track but the groups, each group's channels
+    /// instead (see `crate::multitrack`).
+    pub fn sounding_audio(&self) -> Vec<AudioTrack> {
+        let s = self.engine.session();
+        s.tracks.iter().filter(|t| t.kind == TrackKind::Audio).map(|t| self.read_audio(t.id)).collect()
     }
 
     /// Audio track `t`, read from its clips.
@@ -104,6 +117,15 @@ impl Studio {
     }
 
     fn read_audio(&self, t: TrackId) -> AudioTrack {
+        // A group plays as its first channel does (they all play alike): read from it.
+        if self.is_group(t) {
+            let members = self.members(t);
+            let missing = members.iter().any(|m| self.read_audio(*m).missing);
+            return match members.first() {
+                Some(m) => AudioTrack { track: t, missing, ..self.read_audio(*m) },
+                None => AudioTrack { track: t, source: None, frames: 0, layout: Layout::default(), missing: false, clips: Vec::new() },
+            };
+        }
         let s = self.engine.session();
         let tpb = self.ticks_per_bar() as f64;
         let clips: Vec<_> = s.track(t).map(|tr| tr.clips().iter().filter(|c| c.is_audio()).cloned().collect()).unwrap_or_default();
@@ -175,6 +197,13 @@ impl Studio {
 
     /// Lays audio track `t`'s clips out for `layout` (see the module text).
     pub fn lay_out(&mut self, key: &str, t: TrackId, layout: Layout) -> Res<()> {
+        // A group: every channel alike.
+        if self.is_group(t) {
+            for m in self.members(t) {
+                self.lay_out(key, m, layout)?;
+            }
+            return Ok(());
+        }
         let a = self.audio_track(t).ok_or("no such audio track")?;
         let source = a.source.ok_or("the audio track has no file")?;
         let frames = a.frames.max(1);
@@ -311,15 +340,17 @@ impl Studio {
     }
 
     pub fn loop_extra(&self, t: TrackId) -> LoopExtra {
-        self.loop_extras.get(&t).copied().unwrap_or_default()
+        // A group's channel: the group's.
+        self.loop_extras.get(&t).or_else(|| self.loop_extras.get(&self.shown_as(t))).copied().unwrap_or_default()
     }
 
     /// The loops longer than the arrangement, which play bar-locked on the free clock (see
     /// `soundcraft_mix::FreeRun::set_locked`), each with its anchor: where its window begins.
+    /// (A group's channels each, as they play; see `crate::multitrack`.)
     pub fn locked_loops(&self) -> Vec<(TrackId, i64)> {
         let end = self.total_ticks();
         let tpb = self.ticks_per_bar() as f64;
-        self.audio_tracks()
+        self.sounding_audio()
             .into_iter()
             .filter(|a| a.layout.mode == Mode::Loop && a.source.is_some())
             .filter_map(|a| {
@@ -369,14 +400,17 @@ impl Studio {
 
     /// The newest audio track without a file, if any: where a dropped file goes.
     pub fn empty_audio_track(&self) -> Option<TrackId> {
-        self.audio_tracks().into_iter().find(|a| a.source.is_none()).map(|a| a.track)
+        self.audio_tracks().into_iter().find(|a| a.source.is_none() && !self.is_group(a.track)).map(|a| a.track)
     }
 
     pub fn remove_audio_track(&mut self, key: &str, t: TrackId) -> Res<()> {
         if !self.is_audio_track(t) {
             return Err("not an audio track".into());
         }
-        self.merged(key, "track.delete", &json!({"tracks": [t.0]})).map(drop)
+        // A group goes with its channels.
+        let mut all = vec![t.0];
+        all.extend(self.members(t).iter().map(|m| m.0));
+        self.merged(key, "track.delete", &json!({"tracks": all})).map(drop)
     }
 }
 

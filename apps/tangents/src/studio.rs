@@ -499,10 +499,12 @@ impl Studio {
         self.audition_channel(self.synth)
     }
 
-    /// Tracks of every kind (see [`MAX_TRACKS`]).
+    /// Tracks of every kind (see [`MAX_TRACKS`]): a multitrack group is one, its channels none
+    /// (see `crate::multitrack`).
     pub fn track_count(&self) -> usize {
         use soundcraft_engine::model::TrackKind as K;
-        self.engine.session().tracks.iter().filter(|t| matches!(t.kind, K::Instrument | K::Audio | K::Midi)).count()
+        let s = self.engine.session();
+        s.tracks.iter().filter(|t| matches!(t.kind, K::Instrument | K::Audio | K::Midi | K::Folder) && !crate::multitrack::is_member(t)).count()
     }
 
     /// An error when no track can be added (at [`MAX_TRACKS`]).
@@ -1353,14 +1355,17 @@ impl Studio {
 
     /// Track `t`'s time stretch, if its settings ask for one.
     pub fn grain_of(&self, t: TrackId) -> Option<soundcraft_mix::GrainSet> {
-        self.grain_sets.get(&t).copied()
+        // A group's channel: the group's (see `crate::multitrack`).
+        self.grain_sets.get(&t).or_else(|| self.grain_sets.get(&self.shown_as(t))).copied()
     }
 
     /// The one-shots that stretch, as played: (track, stretch).
     pub(crate) fn stretched_one_shots(&self) -> Vec<(TrackId, soundcraft_mix::GrainSet)> {
         let s = self.engine.session();
         let one_shot = |t: TrackId| s.track(t).and_then(|t| t.clips().iter().find(|c| c.is_audio()).map(|c| c.loop_id.is_none())).unwrap_or(false);
-        let mut out: Vec<_> = self.grain_sets.iter().filter(|(t, _)| one_shot(**t)).map(|(t, g)| (*t, *g)).collect();
+        // A group's stretch is each of its channels'.
+        let mut out: Vec<_> =
+            self.grain_sets.iter().flat_map(|(t, g)| self.playing_tracks(*t).into_iter().map(|m| (m, *g))).filter(|(t, _)| one_shot(*t)).collect();
         out.sort_by_key(|(t, _)| t.0);
         out
     }

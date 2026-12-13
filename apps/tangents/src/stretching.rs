@@ -157,7 +157,8 @@ impl Studio {
     }
 
     pub fn keeps_pitch(&self, t: TrackId) -> bool {
-        self.keep_pitch.contains(&t)
+        // A group's channel: the group's.
+        self.keep_pitch.contains(&t) || self.keep_pitch.contains(&self.shown_as(t))
     }
 
     /// The transposed loops (see `app::transpose`); the others play as recorded.
@@ -170,7 +171,7 @@ impl Studio {
     }
 
     pub fn loop_shift(&self, t: TrackId) -> Option<&LoopShift> {
-        self.stretch.shifts.get(&t)
+        self.stretch.shifts.get(&t).or_else(|| self.stretch.shifts.get(&self.shown_as(t)))
     }
 
     /// What loop `a`'s stretched copy is made of and for, as `lay_out` lays it out (none: not a
@@ -200,9 +201,10 @@ impl Studio {
     fn stretch_wants(&self) -> Vec<(Key, Spec)> {
         let mut first = Vec::new();
         let mut later = Vec::new();
-        for a in self.audio_tracks().iter().filter(|a| self.keeps_pitch(a.track)) {
+        // As they play: a group's channels each (see `crate::multitrack`).
+        for a in self.sounding_audio().iter().filter(|a| self.keeps_pitch(a.track)) {
             let Some(spec) = self.loop_spec(a) else { continue };
-            match self.stretch.shifts.get(&a.track) {
+            match self.loop_shift(a.track) {
                 None => first.push(((a.track, 0), spec)),
                 Some(sh) => {
                     let mut seen: Vec<i8> = Vec::new();
@@ -222,7 +224,7 @@ impl Studio {
             }
         }
         let channels = |t: TrackId| {
-            self.audio_tracks()
+            self.sounding_audio()
                 .iter()
                 .find(|a| a.track == t)
                 .and_then(|a| a.source)
@@ -290,12 +292,12 @@ impl Studio {
         self.sync_stretches();
         let rate = self.engine.session().sample_rate.as_f64();
         let mut changed = false;
-        for a in self.audio_tracks() {
+        for a in self.sounding_audio() {
             if !self.keeps_pitch(a.track) {
                 continue;
             }
             let Some(spec) = self.loop_spec(&a) else { continue };
-            let semis = self.stretch.shifts.get(&a.track).map_or(0, LoopShift::latest);
+            let semis = self.loop_shift(a.track).map_or(0, LoopShift::latest);
             let w = Spec { semis, ..spec };
             if self.stretch.made.get(&(a.track, semis)).is_some_and(|(s, _)| *s == w) {
                 continue;
@@ -326,7 +328,8 @@ impl Studio {
             .shifts
             .iter()
             .filter(|(t, _)| self.keeps_pitch(**t))
-            .map(|(t, s)| (*t, s.schedule.clone()))
+            // A group's schedule is each of its channels' (see `crate::multitrack`).
+            .flat_map(|(t, s)| self.playing_tracks(*t).into_iter().map(move |m| (m, s.schedule.clone())))
             .filter(|(_, s)| !s.is_empty())
             .collect();
         v.sort_by_key(|(t, _)| t.0);

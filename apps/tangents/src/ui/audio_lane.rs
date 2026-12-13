@@ -490,6 +490,16 @@ pub fn height(collapsed: bool) -> f32 {
     if collapsed { FOLDED_H } else { LANE_H }
 }
 
+/// A lane's height with `n` stacked channels: from the third on, a little more each, at most
+/// [`STACK_MAX_H`].
+pub fn stacked_height(collapsed: bool, n: usize) -> f32 {
+    if collapsed || n <= 2 { height(collapsed) } else { (LANE_H + (n - 2) as f32 * STACK_STEP_H).min(STACK_MAX_H) }
+}
+
+/// What each stacked channel past the second adds to a lane, and the tallest a lane grows.
+const STACK_STEP_H: f32 = 16.0;
+const STACK_MAX_H: f32 = 160.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;

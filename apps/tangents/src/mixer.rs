@@ -184,7 +184,12 @@ impl Studio {
     /// An audio track's number among the audio tracks, in the order they were added: its colour.
     pub fn audio_number(&self, t: TrackId) -> usize {
         let s = self.engine.session();
-        s.tracks.iter().filter(|x| x.kind == TrackKind::Audio).position(|x| x.id == t).unwrap_or(0)
+        // A group is one (its channels are not shown, see `crate::multitrack`).
+        s.tracks
+            .iter()
+            .filter(|x| matches!(x.kind, TrackKind::Audio | TrackKind::Folder) && !crate::multitrack::is_member(x))
+            .position(|x| x.id == t)
+            .unwrap_or(0)
     }
 
     /// The mixer channel of drum track `t`.

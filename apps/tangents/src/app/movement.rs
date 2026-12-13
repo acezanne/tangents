@@ -421,7 +421,7 @@ impl Tangents {
         }
         let range = self.resolve_target(t).ok()?.range;
         let track = TrackId(t.track);
-        let ch = self.every_channel().into_iter().find(|c| self.studio.channel_track(*c) == Some(track));
+        let ch = self.channel_of_track(track);
         let v = match &t.what {
             What::Volume => self.studio.volume(ch?),
             What::Pan => self.studio.pan(ch?),
@@ -1242,7 +1242,7 @@ impl Tangents {
         let id = match &t.what {
             What::Param { slot: Slot::Instrument, param } => param.clone(),
             What::Param { slot: Slot::Insert { slot, .. }, param } => {
-                let ch = self.every_channel().into_iter().find(|c| self.studio.channel_track(*c) == Some(track))?;
+                let ch = self.channel_of_track(track)?;
                 return self.studio.fx_automated(ch, usize::from(*slot), param).then(|| format!("timeline lane on {param} (rows win over it)"));
             }
             What::Variance { which } => if *which == 0 { super::variance::INTENSITY_LANE } else { super::variance::PREDICT_LANE }.to_string(),

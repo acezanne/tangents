@@ -145,11 +145,20 @@ pub fn compare(master: &Path, got: &Path) -> Result<un::Comparison, String> {
     Ok(un::compare(&want, &have, rate))
 }
 
-/// The tracks a stem is made of: every audio, instrument and MIDI track with clips.
-fn stem_tracks(s: &Session) -> Vec<(soundcraft_engine::model::TrackId, String)> {
+/// The tracks a stem is made of: every audio, instrument and MIDI track with clips, and every
+/// multitrack group with a channel with clips (its stem is the group's sum; its channels have
+/// none of their own, see `crate::multitrack`).
+pub(super) fn stem_tracks(s: &Session) -> Vec<(soundcraft_engine::model::TrackId, String)> {
+    let group_plays = |g: &soundcraft_engine::model::Track| {
+        crate::multitrack::members_in(s, g.id).iter().any(|m| s.track(*m).is_some_and(|m| !m.clips().is_empty()))
+    };
     s.tracks
         .iter()
-        .filter(|t| matches!(t.kind, TrackKind::Audio | TrackKind::Instrument | TrackKind::Midi) && !t.clips().is_empty())
+        .filter(|t| !crate::multitrack::is_member(t))
+        .filter(|t| {
+            (matches!(t.kind, TrackKind::Audio | TrackKind::Instrument | TrackKind::Midi) && !t.clips().is_empty())
+                || (crate::multitrack::is_group(t) && group_plays(t))
+        })
         .map(|t| (t.id, t.name.clone()))
         .collect()
 }

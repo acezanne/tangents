@@ -148,14 +148,22 @@ impl ArrView {
 }
 
 fn rows_of(s: &Session) -> Vec<Row> {
+    // A multitrack group is one row, its clips its first channel's (they all play alike); its
+    // channels have none of their own (see `crate::multitrack`).
+    let clips_of = |t: &soundcraft_engine::model::Track| -> Vec<soundcraft_engine::model::Clip> {
+        if crate::multitrack::is_group(t) {
+            crate::multitrack::members_in(s, t.id).first().and_then(|m| s.track(*m)).map(|m| m.clips().to_vec()).unwrap_or_default()
+        } else {
+            t.clips().to_vec()
+        }
+    };
     s.tracks
         .iter()
-        .filter(|t| t.kind != TrackKind::Master && (!t.clips().is_empty() || !t.automation.is_empty()))
+        .filter(|t| t.kind != TrackKind::Master && !crate::multitrack::is_member(t) && (!clips_of(t).is_empty() || !t.automation.is_empty()))
         .map(|t| {
             let mut lo = 127u8;
             let mut hi = 0u8;
-            let blocks: Vec<Block> = t
-                .clips()
+            let blocks: Vec<Block> = clips_of(t)
                 .iter()
                 .map(|c| {
                     let (notes, midi) = match &c.content {

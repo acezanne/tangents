@@ -16,7 +16,7 @@
 //! - `window=matrix` (opens the matrix window and looks at it) or `window=main`;
 //! - `msg=<name>`: a few app actions (`perf`, `perf-pad`, `perf-slider`, `phone`, `settings`,
 //!   `projects`, `history` (the trim popup; open `projects` first), `matrix`, `add`, `export`,
-//!   `add-roll`, `editor:<roll|canvas>`, `tab:drums`, `tab:main`, `rec` (an audio track with its recording helper), `multi-rec`, `multi-live`, `multi` (multitrack: the helper, a take recording, a kept take inspected), `space`, `brick`, `tune`, `space-pick`, `dub`,
+//!   `add-roll`, `editor:<roll|canvas>`, `tab:drums`, `tab:main`, `rec` (an audio track with its recording helper), `multi-rec`, `multi-live`, `multi`, `multi-mixer`, `multi-chop` (multitrack: the helper, a take recording, a kept group inspected, with tg-chop on it), `space`, `brick`, `tune`, `space-pick`, `dub`,
 //!   `dub-mode`, `ink` (brush strokes with expression: speed and a flat nib), `select-last` (the
 //!   last canvas shape selected, its panel), `duck`, `duck-pick` (tg-duck on the synth, its trace made up; its chooser), `duck-more`
 //!   (two more tg-ducks on the synth), `chop`, `chop-busy` (tg-chop on the synth; busy: its pads
