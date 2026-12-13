@@ -62,6 +62,7 @@ impl Tangents {
                     }
                 }
             }
+            Message::Enter if self.rec_lane_enter() => {}
             Message::Enter if self.view.editor == Editor::Canvas => self.finish_curve(),
             Message::SetEditor(e) => self.set_editor(e),
             Message::ToggleEditor => self.toggle_editor(),
@@ -657,8 +658,11 @@ impl Tangents {
         // Tied to the new project's history at the end (`attach_history`).
         self.hist = super::history::HistLink::default();
         self.studio.rolls = super::roll_tracks::rolls_in(&self.projects.meta.tracks);
-        // A piano roll take is called off; its helper closes.
-        self.cancel_roll_take(None);
+        // A take is called off (its lane belonged to the project left); its helper closes.
+        self.cancel_roll_take();
+        self.cancel_take();
+        self.rec.lane = None;
+        self.rec.open = None;
         self.roll_rec = super::roll_record::RollRec::default();
         // The computer keyboard stays on; its notes end.
         self.release_computer_keys();

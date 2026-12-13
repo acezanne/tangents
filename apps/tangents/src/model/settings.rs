@@ -431,8 +431,9 @@ pub struct Window {
     pub bars: f64,
 }
 
-/// How an audio track records.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// How an audio track records: its input (a take starts at once, see `app::record`). Fields of
+/// older files (bars to wait, bars to record, the click) are read past.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rec {
     /// The first input channel, from 0 (stereo: it and the next).
@@ -443,12 +444,6 @@ pub struct Rec {
     /// Hear the input through the track while recording (off: feedback from a built-in
     /// microphone and speakers).
     pub monitor: bool,
-    /// Bars to wait from the next bar line.
-    pub wait: u32,
-    /// Bars to record (none: until stopped).
-    pub bars: Option<u32>,
-    /// The click from start through the wait and the take (the speakers only).
-    pub click: bool,
     /// Multitrack: every picked input channel records into a file of its own (see
     /// `crate::multitrack`); off, `channel` and `stereo` say what is recorded.
     pub multi: bool,
@@ -456,42 +451,14 @@ pub struct Rec {
     pub picks: u16,
 }
 
-impl Default for Rec {
-    fn default() -> Self {
-        Rec { channel: 0, stereo: false, gain_db: 0.0, monitor: false, wait: 2, bars: Some(2), click: false, multi: false, picks: 0 }
-    }
-}
-
-impl Rec {
-    /// The most bars to wait, and to record (a fixed length is at least one bar).
-    pub const WAIT_MAX: u32 = 16;
-    pub const BARS_MAX: u32 = 64;
-}
-
-/// How a piano roll instrument records (see `app::roll_record`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// How a piano roll instrument records (see `app::roll_record`). Fields of older files (the
+/// count-in, the take's bars, play through, replace, snap, the click) are read past.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MidiRec {
-    /// Bars to count in from the next bar line.
-    pub wait: u32,
-    /// Bars: in a loop, the window played over and over; playing through, the take's length
-    /// (none: the whole arrangement looped, or until stopped).
-    pub bars: Option<u32>,
-    /// Play through: the transport runs on past the arrangement's end and the arrangement grows
-    /// to hold the take. Off: the take loops over its window, each round adding to the last.
-    pub through: bool,
-    /// The take replaces the notes in its range (off: it adds to them).
-    pub replace: bool,
-    /// The notes' starts on the track's grid (off: as played).
-    pub snap: bool,
-    /// The click from start through the count-in and the take.
-    pub click: bool,
-}
-
-impl Default for MidiRec {
-    fn default() -> Self {
-        MidiRec { wait: 1, bars: None, through: false, replace: false, snap: false, click: true }
-    }
+    /// Add (overdub): the track's notes keep playing while it records, and the take is merged
+    /// into them. Off: they are muted, and the take replaces them.
+    pub add: bool,
 }
 
 /// The grain length a one-shot stretches with unless it has its own, in milliseconds.
@@ -656,6 +623,18 @@ mod tests {
         assert_eq!(of(&t, 5).swing, Some(0.5));
         put(&mut t, 5, TrackSettings::default());
         assert!(t.is_empty(), "a track that overrides nothing is left out");
+    }
+
+    #[test]
+    fn older_recording_settings_still_load() {
+        let old = r#"{"rec":{"channel":2,"stereo":true,"gain_db":3.0,"monitor":true,"wait":4,"bars":null,"click":true,"multi":false,"picks":0},
+            "midi_rec":{"wait":1,"bars":4,"through":true,"replace":true,"snap":true,"click":false}}"#;
+        let s: TrackSettings = serde_json::from_str(old).unwrap();
+        let rec = s.rec.unwrap();
+        assert_eq!((rec.channel, rec.stereo, rec.monitor), (2, true, true));
+        assert_eq!(s.midi_rec, Some(super::MidiRec::default()), "replace was the old default's opposite: add starts off");
+        let add: TrackSettings = serde_json::from_str(r#"{"midi_rec":{"add":true}}"#).unwrap();
+        assert!(add.midi_rec.unwrap().add);
     }
 
     #[test]

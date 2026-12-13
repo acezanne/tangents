@@ -38,9 +38,6 @@ fn rig(root: &TempDir) -> Rig {
     let rate = a.studio.engine.session().sample_rate.hz();
     a.use_recorder(Recorder::detached(rate, 4));
     a.rec.open = Some(t);
-    for _ in 0..2 {
-        a.record(RecMsg::Wait(t.0, false));
-    }
     let bar = a.studio.samples_at(a.studio.ticks_per_bar());
     let origin = a.studio.samples_at(a.studio.loop_range().0);
     a.rec.fake_clock = Some((origin + bar / 2, T0));
@@ -66,19 +63,27 @@ impl Rig {
         self.a.rec.fake_clock = Some((to, ns));
     }
 
-    /// A take from start to its end: its first sample on the free clock.
+    /// A take of two whole bars, kept: the first sample kept on the free clock (the bar line
+    /// after the take began).
     fn take(&mut self) -> i64 {
-        self.a.record(RecMsg::Start(self.t.0));
-        let (start, end) = {
-            let k = self.a.rec.take.as_ref().unwrap_or_else(|| panic!("{:?}", self.a.rec.note));
-            (k.start, k.end.unwrap())
-        };
+        self.a.rec.open = Some(self.t);
+        if self.a.rec.lane.is_none() {
+            self.a.start_take(self.t).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let start = self.a.rec.take.as_ref().map(|k| k.start).unwrap();
         let from = self.a.rec.fake_clock.unwrap().0;
-        self.feed(from, end + self.bar / 4);
+        // The first bar line from the take's start (a hair before it counts).
+        let origin = self.a.studio.samples_at(self.a.studio.loop_range().0);
+        let bar_line = origin + (start - self.bar / 16 - origin).div_euclid(self.bar) * self.bar + self.bar;
+        self.feed(from, bar_line + 2 * self.bar + self.bar / 4);
         self.a.rec_tick();
-        assert!(self.a.rec.take.is_none(), "{:?}", self.a.rec.note);
+        assert!(self.a.rec_space(), "space stops it");
+        self.a.rec_tick();
+        assert!(self.a.rec.take.is_none(), "{:?}", self.a.status);
+        self.a.rec_lane_keep();
+        assert!(self.a.rec.lane.is_none(), "{:?}", self.a.status);
         self.a.sync();
-        start
+        bar_line
     }
 
     /// Multitrack on, inputs 1, 2 and 4 picked, a take: its first sample.
@@ -133,7 +138,7 @@ fn a_group_is_one_track_its_channels_hidden_engine_tracks_in_its_folder() {
     assert_eq!(crate::multitrack::picks(&r.a.rec_of(r.t), 4), vec![0, 1], "first on: inputs 1 and 2");
     r.a.record(RecMsg::Pick(r.t.0, 3));
     let start = r.take();
-    assert_eq!(r.a.rec.note.as_deref(), Some("kept 2 bars"));
+    assert_eq!(r.a.status.as_ref().map(|s| s.0.as_str()), Some("kept 2 bars"));
     let g = r.a.multi_of(r.t).expect("a group");
     assert_eq!(g.chans.iter().map(|c| c.input).collect::<Vec<_>>(), vec![0, 1, 3]);
     let s = r.a.studio.engine.session_arc();
@@ -372,8 +377,8 @@ fn a_group_is_one_of_the_sixteen_and_its_channels_have_a_room_of_their_own() {
     assert!(r.a.rec_of(t).picks & 0b100 == 0, "the pick refused");
     assert!(r.a.rec.note.as_deref().is_some_and(|n| n.contains("no room for more channels")), "{:?}", r.a.rec.note);
     r.a.rec.note = None;
-    r.a.record(RecMsg::Start(t.0));
-    assert!(r.a.rec.take.is_none() && r.a.rec.note.as_deref().is_some_and(|n| n.contains("channels")), "{:?}", r.a.rec.note);
+    assert!(r.a.start_take(t).is_err_and(|e| e.contains("channels")));
+    assert!(r.a.rec.take.is_none());
     // The group itself can record its own inputs again.
     let _ = r.take();
     assert_eq!(r.a.studio.channel_count(), crate::multitrack::MAX_CHANNELS);
@@ -415,8 +420,8 @@ fn multitrack_off_records_as_before_and_a_plain_take_ends_a_group() {
             r.a.record(RecMsg::Pick(r.t.0, i));
         }
     }
-    r.a.record(RecMsg::Start(r.t.0));
-    assert!(r.a.rec.take.is_none() && r.a.rec.note.as_deref() == Some("pick the input channels to record"));
+    assert!(r.a.rec.take.is_none());
+    assert_eq!(r.a.start_take(r.t), Err("pick the input channels to record".to_string()));
 }
 
 #[test]
@@ -482,7 +487,6 @@ fn the_lane_shows_the_channels_as_they_come_in() {
     let root = TempDir::new("tangents-multi-live");
     let mut r = rig(&root);
     r.a.record(RecMsg::Multi(r.t.0));
-    r.a.record(RecMsg::Start(r.t.0));
     let start = r.a.rec.take.as_ref().unwrap().start;
     let from = r.a.rec.fake_clock.unwrap().0;
     r.feed(from, start + r.bar / 2);

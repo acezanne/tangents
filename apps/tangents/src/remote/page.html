@@ -60,7 +60,6 @@
   }
   #rec[hidden] { display: none; }
   #rec.live { border-color: rgba(255,107,120,.7); box-shadow: 0 0 0 1px rgba(255,107,120,.25), 0 0 28px rgba(194,52,70,.35); }
-  #rec.count { border-color: var(--cd, var(--mint)); }
   .rhead { grid-area: head; display: flex; align-items: center; gap: 8px; min-width: 0; }
   .rhead .sw { flex: none; width: 12px; height: 12px; border-radius: 3px; background: var(--mint); }
   .rhead .trk { font-size: 15px; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -94,8 +93,6 @@
   .go .glyph { width: 34px; height: 34px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 5px rgba(255,255,255,.22); }
   .go.stop { background: #1b1d2b; border: 2px solid var(--rec); box-shadow: 0 0 26px rgba(255,107,120,.35); }
   .go.stop .glyph { border-radius: 5px; background: var(--rec); box-shadow: none; width: 30px; height: 30px; }
-  .go.wait { border-color: var(--cd, var(--mint)); box-shadow: 0 0 22px rgba(0,0,0,.2); }
-  .go.wait .glyph { background: var(--cd, var(--mint)); }
   .go:disabled { background: #1b1d2b; border: 2px dashed var(--line); box-shadow: none; color: var(--dim); cursor: default; }
   .go:disabled .glyph { background: none; border: 3px solid var(--dim); border-top-color: transparent; border-radius: 50%; box-shadow: none; animation: spin 1s linear infinite; width: 28px; height: 28px; }
   .go .gw { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.05; }
@@ -160,11 +157,7 @@
   </div>
   <button class="go" id="rgo" type="button"><span class="glyph"></span><span class="gw"><span id="rgw">start</span><small id="rgs"></small></span></button>
   <div class="rset">
-    <div class="fld"><span>wait</span><div class="step"><button type="button" id="wdn" aria-label="wait one bar less">−</button><output id="wv" aria-live="off">2 bars</output><button type="button" id="wup" aria-label="wait one bar more">+</button></div></div>
-    <div class="fld"><span>record</span><div class="seg"><button type="button" id="bfix" aria-pressed="true">bars</button><button type="button" id="bfree" aria-pressed="false">until stopped</button></div></div>
-    <div class="fld" id="bfld"><span>length</span><div class="step"><button type="button" id="bdn" aria-label="record one bar less">−</button><output id="bv">2 bars</output><button type="button" id="bup" aria-label="record one bar more">+</button></div></div>
     <button type="button" class="tog" id="tmon" aria-pressed="false">monitor <b id="tmonw">off</b></button>
-    <button type="button" class="tog" id="tclk" aria-pressed="false">click <b id="tclkw">off</b></button>
     <button type="button" class="discard" id="rdis" hidden>discard take</button>
   </div>
 </section>
@@ -325,12 +318,7 @@
   var recEl = $("rec"), go = $("rgo");
 
   function bars(n) { return n + (n === 1 ? " bar" : " bars"); }
-  function beats(n) { return n + (n === 1 ? " beat" : " beats"); }
   function clock(s) { s = Math.max(0, s | 0); return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2); }
-  function countdown(p) { /* the app's: mint to orange as the take nears */
-    var t = Math.min(1, Math.max(0, p / 100));
-    return "hsl(" + (167 - 137 * t) + "," + (68 + 22 * t) + "%," + (72 - 2 * t) + "%)";
-  }
 
   function ask(a, v) {
     if (!rec || !sock || sock.readyState !== 1) return false;
@@ -348,49 +336,32 @@
     $("rtrk").textContent = rec.name || "audio";
     $("rsw").style.background = rec.color || "";
     recEl.classList.toggle("live", k.s === "recording" || k.s === "keeping");
-    recEl.classList.toggle("count", k.s === "waiting");
-    $("rprog").classList.toggle("until", k.s === "recording" && k.of == null);
-    $("rprog").classList.toggle("idle", k.s === "idle" || k.s === "keeping");
-    if (k.s === "waiting") {
-      var left = k.bars > 0 ? bars(k.bars) + (k.beats > 0 ? " " + beats(k.beats) : "") : beats(k.beats);
-      big = ["recording in ", left]; word = "counting in";
-      sub = "counting in · then " + (rec.bars == null ? "until stopped" : bars(rec.bars));
-      gw = "stop"; gs = "calls the take off"; cls = "go stop wait"; fill = k.done || 0;
-      recEl.style.setProperty("--cd", countdown(fill)); go.style.setProperty("--cd", countdown(fill));
-    } else if (k.s === "recording") {
-      big = k.of != null ? ["recording · bar ", String(k.bar), " of " + k.of] : ["recording · ", bars(k.bar)];
-      word = "recording"; sub = clock(k.secs) + (k.of != null ? "" : " · until stopped") + (rec.monitor ? " · monitoring" : "");
-      gw = "stop"; gs = "keeps the whole bars"; cls = "go stop live"; fill = k.of != null ? (k.done || 0) : 100;
+    $("rprog").classList.toggle("until", k.s === "recording");
+    $("rprog").classList.toggle("idle", k.s !== "recording");
+    if (k.s === "recording") {
+      big = ["recording · ", bars(k.bars)];
+      word = "recording"; sub = clock(k.secs) + (rec.monitor ? " · monitoring" : "");
+      gw = "stop"; gs = "keeps the whole bars"; cls = "go stop live"; fill = 100;
     } else if (k.s === "keeping") {
-      big = ["keeping ", bars(k.bars)]; word = "keeping " + bars(k.bars); sub = "writing the take";
-      gw = "finishing"; cls = "go";
+      big = ["keeping the take"]; word = "keeping the take"; sub = "pick a piece in the app, or it keeps the whole bars";
+      gw = "keep"; gs = "the whole bars"; cls = "go";
     } else {
       big = ["ready"]; word = "ready";
-      sub = rec.note || ("starts on a bar line after " + (rec.wait ? bars(rec.wait) : "no wait"));
-      gw = "start"; gs = rec.bars == null ? "until stopped" : bars(rec.bars); cls = "go";
+      sub = rec.note || "records at once";
+      gw = "start"; cls = "go";
     }
     var el = $("rbig"); el.textContent = "";
     if (k.s === "recording") { var lamp = document.createElement("i"); lamp.className = "lamp"; el.appendChild(lamp); }
     big.forEach(function (t, i) { var e = document.createElement(i % 2 ? "b" : "span"); e.textContent = t; el.appendChild(e); });
     $("rsub").textContent = sub;
     $("rfill").style.width = fill + "%";
-    $("rfill").style.background = k.s === "waiting" ? countdown(fill) : "";
     $("rprog").setAttribute("aria-valuenow", String(fill));
     go.className = cls + (go.classList.contains("down") ? " down" : "");
-    go.disabled = k.s === "keeping";
     $("rgw").textContent = gw; $("rgs").textContent = gs;
     go.setAttribute("aria-label", gw + (gs ? ", " + gs : "") + ", " + (rec.name || "audio"));
-    $("rdis").hidden = k.s !== "recording";
-    $("wv").textContent = rec.wait ? bars(rec.wait) : "none";
-    $("wdn").disabled = rec.wait <= 0; $("wup").disabled = rec.wait >= 16;
-    var fixed = rec.bars != null;
-    $("bfix").setAttribute("aria-pressed", String(fixed)); $("bfree").setAttribute("aria-pressed", String(!fixed));
-    $("bfld").hidden = !fixed;
-    $("bv").textContent = fixed ? bars(rec.bars) : "–";
-    $("bdn").disabled = !fixed || rec.bars <= 1; $("bup").disabled = !fixed || rec.bars >= 64;
+    $("rdis").hidden = k.s === "idle";
     $("tmon").setAttribute("aria-pressed", String(!!rec.monitor)); $("tmonw").textContent = rec.monitor ? "on" : "off";
-    $("tclk").setAttribute("aria-pressed", String(!!rec.click)); $("tclkw").textContent = rec.click ? "on" : "off";
-    /* Said aloud when the take changes state (not every beat of the count-in). */
+    /* Said aloud when the take changes state (not every second of it). */
     var say = k.s === "idle" ? (rec.note || "ready") : word;
     if (say !== said) { said = say; $("live").textContent = (rec.name || "audio") + ": " + say; }
   }
@@ -411,17 +382,10 @@
   go.addEventListener("click", function () {
     if (!rec || Date.now() < locked) return;
     var k = (rec.take || {}).s;
-    if (ask(k === "waiting" || k === "recording" ? "stop" : "start")) locked = Date.now() + 700;
+    if (ask(k === "recording" || k === "keeping" ? "stop" : "start")) locked = Date.now() + 700;
   });
   function setting(id, f) { $(id).addEventListener("click", function () { if (rec && f()) showRec(); }); }
-  setting("wdn", function () { rec.wait = Math.max(0, rec.wait - 1); return ask("wait", rec.wait); });
-  setting("wup", function () { rec.wait = Math.min(16, rec.wait + 1); return ask("wait", rec.wait); });
-  setting("bdn", function () { if (rec.bars == null) return false; rec.bars = Math.max(1, rec.bars - 1); return ask("bars", rec.bars); });
-  setting("bup", function () { if (rec.bars == null) return false; rec.bars = Math.min(64, rec.bars + 1); return ask("bars", rec.bars); });
-  setting("bfix", function () { if (rec.bars != null) return false; rec.bars = 2; return ask("bars", 2); });
-  setting("bfree", function () { if (rec.bars == null) return false; rec.bars = null; return ask("bars", null); });
   setting("tmon", function () { rec.monitor = !rec.monitor; return ask("monitor", rec.monitor); });
-  setting("tclk", function () { rec.click = !rec.click; return ask("click", rec.click); });
   setting("rdis", function () { return ask("cancel"); });
 
   function connect() {

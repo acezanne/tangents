@@ -144,11 +144,13 @@ impl Capture {
         ((self.origin + p) / unit).round() * unit - self.origin
     }
 
-    fn floor_to(&self, p: f64, unit: f64) -> f64 {
+    /// The song's grid line of `unit` beats at or before `p` (capture beats).
+    pub fn floor_to(&self, p: f64, unit: f64) -> f64 {
         ((self.origin + p) / unit + 1e-9).floor() * unit - self.origin
     }
 
-    fn ceil_to(&self, p: f64, unit: f64) -> f64 {
+    /// The song's grid line of `unit` beats at or after `p` (capture beats).
+    pub fn ceil_to(&self, p: f64, unit: f64) -> f64 {
         ((self.origin + p) / unit - 1e-9).ceil() * unit - self.origin
     }
 

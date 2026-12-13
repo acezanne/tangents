@@ -11,7 +11,6 @@ use crate::ui::audio_header::Header;
 use crate::ui::audio_lane::{self, AudioLane};
 use crate::ui::controls;
 use crate::ui::fader::{self, Fader};
-use crate::ui::icons::{Icon, icon};
 use crate::ui::knob::KnobInput;
 use crate::ui::menu::caption;
 use crate::ui::theme::{self, TEXT_SM};
@@ -60,7 +59,7 @@ impl Tangents {
                 muted: self.studio.muted(t),
                 empty: a.source.is_none(),
                 rec_open: self.rec.open == Some(t),
-                recording: self.rec.take.as_ref().is_some_and(|k| k.track == t),
+                recording: self.rec.lane.as_ref().is_some_and(|l| l.track == t),
                 extract: self.extract_open(t.0).then(|| self.extract_panel(t.0)),
             };
             out.push(self.headed(header.view(), unit));
@@ -336,13 +335,11 @@ impl Tangents {
     }
 }
 
-/// The recording helper's height: two rows, the countdown or progress bar under them.
-pub const HELPER_H: f32 = 2.0 * HELPER_ROW_H + HELPER_GAP + 2.0 * HELPER_PAD + HELPER_BAR;
+/// The recording helper's height: the input row, the take's lane under it.
+pub const HELPER_H: f32 = HELPER_ROW_H + HELPER_GAP + super::rec_lane::LANE_H + 2.0 * HELPER_PAD;
 pub(super) const HELPER_ROW_H: f32 = 24.0;
 pub(super) const HELPER_GAP: f32 = 6.0;
 pub(super) const HELPER_PAD: f32 = 6.0;
-/// The bar and the room over it.
-const HELPER_BAR: f32 = 2.0 + 5.0;
 /// The least the helper's rows need; a lane narrower than this lends the helper its tail.
 const HELPER_MIN_W: f32 = 600.0;
 
@@ -363,16 +360,13 @@ impl Tangents {
         row![space().width(left), container(self.rec_helper(t)).width(w), space().width(rest)].into()
     }
 
-    /// The recording helper of audio track `t`, two rows: the input (channel, mono or stereo,
-    /// the gain lying down with its meter, monitoring, the click), then the take (bars to wait,
-    /// bars to record or until stopped, start) with a quiet note or the take's words at the
-    /// end. Under them a thin bar: the count-in filling from mint to orange, then the take in
-    /// red.
+    /// The recording helper of audio track `t`: the input (channel, mono or stereo, multitrack,
+    /// the gain lying down with its meter, monitoring) and the take's words; under them the
+    /// take's lane (see `rec_lane`).
     fn rec_helper(&self, t: TrackId) -> Element<'_, Message> {
         use super::record::RecMsg as R;
         let id = t.0;
         let rec = self.rec_of(t);
-        let busy = self.rec.take.is_some();
         let m = |r: R| Message::Rec(r);
         let color = crate::ui::theme::track_ink(self.audio_color(t));
         let toggle = |label: &'static str, on: bool, r: R| controls::toggle_in(label, on, color, Some(m(r)));
@@ -386,7 +380,7 @@ impl Tangents {
             ((rec.gain_db - super::record::GAIN_RANGE.0) / (super::record::GAIN_RANGE.1 - super::record::GAIN_RANGE.0)) as f32,
             format!("{:+.0} db", rec.gain_db),
         );
-        (gain.origin, gain.color, gain.width, gain.height, gain.horizontal) = (0.5, crate::ui::theme::track_ink(self.audio_color(t)), 112.0, HELPER_ROW_H, true);
+        (gain.origin, gain.color, gain.width, gain.height, gain.horizontal) = (0.5, color, 112.0, HELPER_ROW_H, true);
         gain.meter = Some(self.rec.meter);
         let gain = row![
             fader::view(gain, move |i| Message::Rec(R::Gain(id, i))),
@@ -394,50 +388,17 @@ impl Tangents {
         ]
         .spacing(4)
         .align_y(Alignment::Center);
-        let monitor = row![toggle("monitor", rec.monitor, R::Monitor(id)), toggle("click", rec.click, R::Click(id))].spacing(2);
-        let wait = row![
-            label("wait"),
-            controls::stepper(audio::bars_text(f64::from(rec.wait)), 46.0, Some(m(R::Wait(id, false))), Some(m(R::Wait(id, true))))
-        ]
-        .align_y(Alignment::Center);
-        // How long: a fixed length (its stepper) or until stopped, one of the two.
-        let fixed = rec.bars.is_some();
-        let how = controls::group(vec![
-            ("bars".into(), fixed, (!fixed).then(|| m(R::UntilStopped(id)))),
-            ("until stopped".into(), !fixed, fixed.then(|| m(R::UntilStopped(id)))),
-        ]);
-        let mut record = row![text("record").size(TEXT_SM).color(theme::text_dim()), how].spacing(6).align_y(Alignment::Center);
-        if let Some(b) = rec.bars {
-            record = record.push(controls::stepper(audio::bars_text(f64::from(b)), 46.0, Some(m(R::Bars(id, false))), Some(m(R::Bars(id, true)))));
-        }
-        let start = button(
-            row![icon(Icon::Record, 12.0, theme::rec()), text(if busy { "recording" } else { "start" }).size(theme::CAPTION)]
-                .spacing(6)
-                .align_y(Alignment::Center),
-        )
-        .padding([2, 10])
-        .style(theme::pill_primary);
-        let start = if busy { start } else { start.on_press(m(R::Start(id))) };
-        // The words at the end of the take's row: the take's, else the last note, else a hint.
-        let status = self.take_status();
-        let words = match &status {
-            Some((w, _)) => text(w.clone()).size(theme::CAPTION).color(theme::text()),
-            None => text(self.rec.note.clone().unwrap_or_else(|| "space stops a take · esc cancels".into()))
-                .size(theme::CAPTION)
-                .color(theme::text_faint()),
-        };
-        let words = container(words.wrapping(text::Wrapping::None)).width(Length::Fill).clip(true);
+        let monitor = toggle("monitor", rec.monitor, R::Monitor(id));
         let multi = toggle("multi", rec.multi, R::Multi(id));
+        let words = self.rec_words(t, self.rec.note.as_deref());
         // Multitrack: the input channels to pick instead of one (or a pair).
         let first = if rec.multi {
-            row![label("input"), self.picks_row(t, &rec, color), multi, gain, monitor]
+            row![label("input"), self.picks_row(t, &rec, color), multi, gain, monitor, words]
         } else {
-            row![label("input"), input, channels, multi, gain, monitor]
+            row![label("input"), input, channels, multi, gain, monitor, words]
         };
         let first = first.spacing(8).align_y(Alignment::Center).height(HELPER_ROW_H);
-        let second = row![wait, record, start, words].spacing(12).align_y(Alignment::Center).height(HELPER_ROW_H);
-        let bar = progress_bar(status.map(|s| s.1));
-        let body = column![first, second, bar].spacing(HELPER_GAP).padding([HELPER_PAD, 10.0]).width(Length::Fill);
+        let body = column![first, self.rec_lane_view(t)].spacing(HELPER_GAP).padding([HELPER_PAD, 10.0]).width(Length::Fill);
         container(body).height(HELPER_H).width(Length::Fill).clip(true).style(theme::card).into()
     }
 }
@@ -469,28 +430,6 @@ impl Tangents {
     }
 }
 
-/// The colour and fill of the helper's bar: counting in, mint turning to orange as the take
-/// nears, filling as the wait passes; recording, red, filling over a fixed length (whole when it
-/// runs until stopped); nothing else, no bar.
-pub fn bar_look(p: Option<super::record::Progress>) -> Option<(iced::Color, f32)> {
-    use super::record::Progress;
-    match p? {
-        Progress::Waiting(t) => Some((theme::countdown(t), t)),
-        Progress::Recording(Some(t)) => Some((theme::rec(), t)),
-        Progress::Recording(None) => Some((theme::rec(), 1.0)),
-    }
-}
-
-pub(super) fn progress_bar<'a>(p: Option<super::record::Progress>) -> Element<'a, Message> {
-    let Some((color, t)) = bar_look(p) else { return space().height(2).into() };
-    let lit = (t * 1000.0).round() as u16;
-    row![
-        container(space()).width(Length::FillPortion(lit.max(1))).height(2).style(theme::hairline(color)),
-        container(space()).width(Length::FillPortion(1000u16.saturating_sub(lit).max(1))).height(2).style(theme::hairline(theme::line()))
-    ]
-    .into()
-}
-
 pub(super) fn label<'a>(s: &'static str) -> Element<'a, Message> {
     container(text(s).size(TEXT_SM).color(theme::text_dim())).width(64).into()
 }
@@ -501,27 +440,17 @@ pub(super) fn note<'a>(s: &'static str) -> Element<'a, Message> {
 
 #[cfg(test)]
 mod helper_tests {
-    use super::{HELPER_H, bar_look, helper_span};
-    use crate::app::record::Progress;
+    use super::{HELPER_H, helper_span};
     use crate::model::viewport::{GUTTER, TAIL};
-    use crate::ui::theme;
 
     #[test]
-    fn the_helper_lines_up_with_the_waveform_and_is_two_rows_tall() {
+    fn the_helper_lines_up_with_the_waveform() {
         // A long lane: exactly the lane's span (the gutter's end to the lane's right edge).
         assert_eq!(helper_span(GUTTER + 1200.0), (GUTTER, 1200.0));
         // A short one lends the helper its tail, no more.
         assert_eq!(helper_span(GUTTER + 300.0), (GUTTER, 300.0 + TAIL));
     }
 
-    // Two rows and the bar, no third row.
-    const _: () = assert!(HELPER_H < 80.0);
-
-    #[test]
-    fn the_bar_counts_in_from_mint_to_orange_then_records_in_red() {
-        assert_eq!(bar_look(None), None);
-        assert_eq!(bar_look(Some(Progress::Waiting(0.0))), Some((theme::countdown(0.0), 0.0)));
-        assert_eq!(bar_look(Some(Progress::Recording(Some(0.25)))), Some((theme::rec(), 0.25)));
-        assert_eq!(bar_look(Some(Progress::Recording(None))), Some((theme::rec(), 1.0)), "until stopped: whole");
-    }
+    // The input row and the lane, no more (it fits a 640-point window with room to spare).
+    const _: () = assert!(HELPER_H < 130.0);
 }

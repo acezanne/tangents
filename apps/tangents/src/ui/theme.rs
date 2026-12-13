@@ -827,39 +827,6 @@ pub fn thin_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
     }
 }
 
-/// A take's countdown bar at `t` (0 when start is pressed, 1 as recording begins): from the
-/// recording bar's mint (the first audio colour) round the hue wheel through green, yellow-green
-/// and amber to orange, saturation held up so the middle never greys. Recording itself is
-/// [`rec()`].
-pub fn countdown(t: f32) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    let (h0, s0, l0) = COUNTDOWN_FROM;
-    let (h1, s1, l1) = COUNTDOWN_TO;
-    hsl(h0 + (h1 - h0) * t, s0 + (s1 - s0) * t, l0 + (l1 - l0) * t)
-}
-
-/// The countdown's ends (hue degrees, saturation, lightness): `AUDIO[0]`'s mint, and a soft
-/// orange of the same lightness.
-pub const COUNTDOWN_FROM: (f32, f32, f32) = (167.0, 0.68, 0.72);
-pub const COUNTDOWN_TO: (f32, f32, f32) = (30.0, 0.9, 0.7);
-
-/// A colour from hue (degrees), saturation and lightness.
-pub fn hsl(h: f32, s: f32, l: f32) -> Color {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let hp = h.rem_euclid(360.0) / 60.0;
-    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
-    let (r, g, b) = match hp as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = l - c / 2.0;
-    Color::from_rgb(r + m, g + m, b + m)
-}
-
 /// The zoom sliders: a hairline rail in quiet whites (a view, not a value), a small handle.
 pub fn zoom_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
     let hot = !matches!(status, slider::Status::Active);
@@ -999,29 +966,7 @@ pub fn scroller(_theme: &Theme, status: scrollable::Status) -> scrollable::Style
 
 #[cfg(test)]
 mod tests {
-    use super::{AUDIO, COUNTDOWN_TO, countdown, hsl};
     use iced::Color;
-
-    /// Hue (degrees), saturation and lightness of `c`.
-    fn hsl_of(c: Color) -> (f32, f32, f32) {
-        let (mx, mn) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b));
-        let (d, l) = (mx - mn, (mx + mn) / 2.0);
-        let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
-        let h = if d == 0.0 {
-            0.0
-        } else if mx == c.r {
-            60.0 * ((c.g - c.b) / d).rem_euclid(6.0)
-        } else if mx == c.g {
-            60.0 * ((c.b - c.r) / d + 2.0)
-        } else {
-            60.0 * ((c.r - c.g) / d + 4.0)
-        };
-        (h, s, l)
-    }
-
-    fn near(a: Color, b: Color) -> bool {
-        (a.r - b.r).abs() < 0.02 && (a.g - b.g).abs() < 0.02 && (a.b - b.b).abs() < 0.02
-    }
 
     #[test]
     fn a_faint_mark_reaches_its_contrast_in_a_dark_ink_and_a_light_one() {
@@ -1042,24 +987,6 @@ mod tests {
         // An ink that can already be read at once is used as little as reaches the ratio.
         assert!(faint(violet, background(), 1.2).r < 0.2);
     }
-
-    #[test]
-    fn the_countdown_runs_from_the_mint_to_orange_without_greying() {
-        assert!(near(countdown(0.0), AUDIO[0]), "starts at the recording bar's mint");
-        assert!(near(countdown(1.0), hsl(COUNTDOWN_TO.0, COUNTDOWN_TO.1, COUNTDOWN_TO.2)));
-        assert_eq!(countdown(-1.0), countdown(0.0));
-        assert_eq!(countdown(2.0), countdown(1.0));
-        let mut last = f32::MAX;
-        for i in 0..=20 {
-            let (h, s, _) = hsl_of(countdown(i as f32 / 20.0));
-            assert!(h <= last + 0.5, "the hue only falls towards orange: {h} after {last}");
-            assert!(s > 0.6, "never grey: saturation {s} at step {i}");
-            last = h;
-        }
-        let (mid, _, _) = hsl_of(countdown(0.5));
-        assert!((80.0..110.0).contains(&mid), "the middle is a yellow-green: {mid}");
-    }
-
 
     #[test]
     fn the_dark_defaults_are_the_old_constants() {

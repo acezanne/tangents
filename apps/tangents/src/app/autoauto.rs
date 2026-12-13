@@ -627,6 +627,7 @@ impl Tangents {
         let legend = (l.targets.len() > 1).then(|| (axis_word(&l.names, 0), axis_word(&l.names, 1)));
         let lane = Lane {
             cap: &l.cap,
+            body: scope_lane::Body::Trace,
             span: l.span,
             region: l.region,
             head: l.head,

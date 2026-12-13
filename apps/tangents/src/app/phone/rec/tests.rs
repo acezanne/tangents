@@ -64,10 +64,21 @@ impl Rig {
         self.hear(|r| r["take"]["s"] == s)
     }
 
-    /// The free clock moved to `p`.
+    /// The input fed up to free-clock `p`, the clock moved there, the app ticked.
     fn at(&mut self, p: i64) {
-        let (_, ns) = self.a.rec.fake_clock.unwrap();
-        self.a.rec.fake_clock = Some((p, ns));
+        let (h, ns) = self.a.rec.fake_clock.unwrap();
+        let rate = i64::from(self.a.studio.engine.session().sample_rate.hz());
+        let r = self.a.rec.recorder.as_ref().unwrap();
+        let mut q = h;
+        while q < p {
+            let n = (p - q).min(4096);
+            let data: Vec<f32> = (0..n).flat_map(|_| [0.25f32, 0.25]).collect();
+            r.feed(&data, (ns as i64 + (q - h) * 1_000_000_000 / rate) as u64);
+            q += n;
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        self.a.rec.fake_clock = Some((p, (ns as i64 + (p - h) * 1_000_000_000 / rate) as u64));
+        self.a.rec_tick();
     }
 }
 
@@ -77,52 +88,37 @@ fn a_phone_is_a_remote_for_the_open_recording_helper_both_ways() {
     assert!(r.hear(|_| true).is_null(), "no helper: nothing shown");
     r.ask_refused(r#""a":"start""#);
     assert!(r.a.rec.take.is_none(), "no helper: nothing started");
-    // The helper opens in the app: the phone shows it.
+    // Rec in the app: a take records at once, and the phone shows it.
     let _ = r.a.update(Message::Rec(RecMsg::Toggle(r.t.0)));
-    let v = r.hear(|r| !r.is_null());
-    assert_eq!((v["track"].as_u64(), v["take"]["s"].as_str()), (Some(r.t.0), Some("idle")));
-    // Settings from the phone reach the helper; those from the app reach the phone.
-    r.ask(r#""a":"wait","v":3"#);
-    r.ask(r#""a":"bars","v":null"#);
-    r.ask(r#""a":"monitor","v":true"#);
-    let rec = r.a.rec_of(r.t);
-    assert_eq!((rec.wait, rec.bars, rec.monitor), (3, None, true));
-    r.hear(|v| v["wait"] == 3 && v["bars"].is_null() && v["monitor"] == true);
-    let _ = r.a.update(Message::Rec(RecMsg::UntilStopped(r.t.0)));
-    r.hear(|v| v["bars"] == 2);
-    r.ask(r#""a":"bars","v":5"#);
-    r.ask(r#""a":"wait","v":0"#);
-    let rec = r.a.rec_of(r.t);
-    assert_eq!((rec.wait, rec.bars), (0, Some(5)));
-    r.ask(r#""a":"wait","v":1"#);
-    // Start, as the helper's button: a take counting in; stop calls it off, as space does.
-    r.ask(r#""a":"start""#);
     let start = r.a.rec.take.as_ref().map(|k| k.start).expect("a take");
-    let v = r.take_state("waiting");
-    assert!(v["take"]["bars"].as_i64().unwrap() + v["take"]["beats"].as_i64().unwrap() > 0, "{v}");
-    r.ask(r#""a":"stop""#);
-    assert!(r.a.rec.take.is_none());
-    r.hear(|v| v["take"]["s"] == "idle" && v["note"] == "take called off before it began");
-    // Again, into its second bar: stop keeps the whole bar so far.
-    r.ask(r#""a":"start""#);
-    let take_start = r.a.rec.take.as_ref().map(|k| k.start).unwrap();
-    assert_eq!(take_start, start, "the same bar line as the first time");
-    r.at(take_start + r.bar + r.bar / 2);
+    let v = r.hear(|r| !r.is_null());
+    assert_eq!((v["track"].as_u64(), v["take"]["s"].as_str()), (Some(r.t.0), Some("recording")));
+    // Monitoring from the phone reaches the helper; the app's reaches the phone.
+    r.ask(r#""a":"monitor","v":true"#);
+    assert!(r.a.rec_of(r.t).monitor);
+    r.hear(|v| v["monitor"] == true);
+    // Two and a half bars in: stop keeps the whole bars played, the helper stays open.
+    r.at(start + 2 * r.bar + r.bar / 2);
     let v = r.take_state("recording");
-    assert_eq!((v["take"]["bar"].as_i64(), v["take"]["of"].as_i64()), (Some(2), Some(5)));
+    assert_eq!(v["take"]["bars"].as_i64(), Some(2));
     r.ask(r#""a":"stop""#);
-    assert_eq!(r.a.rec.take.as_ref().and_then(|k| k.stopping).map(|s| s.0), Some(1));
-    r.take_state("keeping");
-    // Discard, as esc.
+    r.a.rec_tick();
+    assert!(r.a.rec.lane.is_none() && r.a.rec.open == Some(r.t), "{:?}", r.a.status);
+    assert!(r.a.audio_of(r.t).unwrap().source.is_some(), "kept");
+    r.hear(|v| v["take"]["s"] == "idle" && v["note"].as_str().is_some_and(|n| n.starts_with("kept ")));
+    let first = r.a.audio_of(r.t).unwrap().source;
+    // Again from the phone: thrown away, as esc; the first take stays.
+    r.ask(r#""a":"start""#);
+    r.take_state("recording");
     r.ask(r#""a":"cancel""#);
-    assert!(r.a.rec.take.is_none());
-    r.hear(|v| v["note"] == "take cancelled");
-    // The helper closes: gone from the phone, and its asks do nothing.
+    assert!(r.a.rec.take.is_none() && r.a.rec.lane.is_none());
+    r.hear(|v| v["note"] == "take thrown away");
+    assert_eq!(r.a.audio_of(r.t).unwrap().source, first);
+    // The rec button closes the helper: gone from the phone, and its asks do nothing.
     let _ = r.a.update(Message::Rec(RecMsg::Toggle(r.t.0)));
     r.hear(Value::is_null);
     r.ask_refused(r#""a":"start""#);
-    r.ask_refused(r#""a":"wait","v":7"#);
-    assert!(r.a.rec.take.is_none() && r.a.rec_of(r.t).wait == 1);
+    assert!(r.a.rec.take.is_none());
 }
 
 #[test]
@@ -132,12 +128,13 @@ fn an_ask_for_a_helper_that_is_no_longer_open_does_nothing() {
     let other = r.a.audio.iter().map(|x| x.track).find(|&x| x != r.t).unwrap();
     let _ = r.a.update(Message::Rec(RecMsg::Toggle(r.t.0)));
     r.hear(|v| !v.is_null());
-    // The helper moves to the other track before the app takes the phone's start.
-    r.d.send(&format!(r#"{{"t":"rec","track":{},"a":"start"}}"#, r.t.0));
+    // The take is thrown away and another track records before the app takes the phone's stop.
+    r.d.send(&format!(r#"{{"t":"rec","track":{},"a":"stop"}}"#, r.t.0));
     let s = r.a.phone.server.as_ref().unwrap();
     wait_for("the ask", || s.rec_waiting() > 0);
+    assert!(r.a.rec_escape());
     let _ = r.a.update(Message::Rec(RecMsg::Toggle(other.0)));
     r.a.phone_tick();
-    assert!(r.a.rec.take.is_none());
+    assert!(r.a.rec.lane.as_ref().is_some_and(|l| l.track == other && l.capturing()), "the other's take goes on");
     r.hear(|v| v["track"].as_u64() == Some(other.0));
 }

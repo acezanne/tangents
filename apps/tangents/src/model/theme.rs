@@ -63,6 +63,10 @@ pub struct ThemePrefs {
     /// Auto-automate switched off (it is on unless switched off; see `app::autoauto`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub auto_automate_off: bool,
+    /// A piano roll overdub shorter than the part it is added to is merged once, where it was
+    /// played, instead of repeated across the part (see `app::rec_lane`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub overdub_once: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -111,6 +115,7 @@ mod tests {
             light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), mixer: None, accent: None },
             note_colours: NoteLook { system: super::super::note_colour::System::Rimsky, depth: 55, ..NoteLook::default() },
             auto_automate_off: true,
+            overdub_once: true,
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
         let text = serde_json::to_string(&p).unwrap();

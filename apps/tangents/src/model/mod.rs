@@ -26,6 +26,7 @@ pub mod playing;
 pub mod preview;
 pub mod project;
 pub mod quotes;
+pub mod rec_take;
 pub mod render;
 pub mod rig;
 pub mod scales;

@@ -609,12 +609,12 @@ impl Tangents {
             "computer keyboard: a–l white keys, w e t y u o p black keys, z x octave, c v velocity",
         ));
         r = r.push(self.snap_toggle(t));
-        r = r.push(self.input_chooser(t));
+        r = r.push(self.input_chooser(t, false));
         let rec_open = self.roll_rec.open == Some(t);
-        let recording = self.roll_rec.take.as_ref().is_some_and(|k| k.track == t);
+        let recording = self.rec.lane.as_ref().is_some_and(|l| l.track == t);
         r = r.push(crate::ui::audio_header::tip(
             menu::icon_button(Icon::Record, 13.0, Some(super::roll_record::toggle(id)), rec_open || recording),
-            "record from the midi inputs and the computer keyboard",
+            "record from the midi inputs and the computer keyboard: at once; again stops, then keeps the piece picked",
         ));
         r = r.push(crate::ui::audio_header::tip(
             menu::icon_button(Icon::Extract, 14.0, Some(msg(RollMsg::Extract)), false),
@@ -791,20 +791,22 @@ impl Tangents {
         .into()
     }
 
-    /// The header's MIDI input chooser: "all inputs", each port, "none".
-    fn input_chooser(&self, t: TrackId) -> Element<'_, Message> {
+    /// The header's MIDI input chooser: "all inputs", each port, "none" (`rec`: the recording
+    /// helper's, the same choice).
+    pub(super) fn input_chooser(&self, t: TrackId, rec: bool) -> Element<'_, Message> {
         let id = t.0;
+        let popup = if rec { crate::state::Popup::RollRecInput(id) } else { crate::state::Popup::RollInput(id) };
         let chosen = self.settings_of(t).midi_in;
         let words = match chosen.as_deref() {
             None => "all inputs".to_string(),
             Some("") => "no input".to_string(),
             Some(p) => p.to_lowercase(),
         };
-        let open = self.view.popup == Some(crate::state::Popup::RollInput(id));
+        let open = self.view.popup == Some(popup);
         let trigger = button(crate::ui::controls::with_caret(text(words).size(theme::CAPTION).wrapping(text::Wrapping::None), open))
             .padding([2, 8])
             .style(theme::trigger(open))
-            .on_press(Message::Toggle(crate::state::Popup::RollInput(id)));
+            .on_press(Message::Toggle(popup));
         let list = open.then(|| {
             let mut col = iced::widget::Column::new().spacing(1).width(Length::Fixed(220.0));
             let mut entries: Vec<(String, Option<String>)> = vec![("all inputs".into(), None)];

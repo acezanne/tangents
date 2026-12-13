@@ -21,10 +21,7 @@ fn view(track: u64) -> RecView {
         name: "Audio 1".into(),
         color: [0x6f, 0xe0, 0xc8],
         take: TakeView::Idle,
-        wait: 2,
-        bars: Some(2),
         monitor: false,
-        click: false,
         note: None,
     }
 }
@@ -93,32 +90,11 @@ fn asks_are_for_the_open_helper_only_and_values_stay_in_its_ranges() {
         &[
             r#"{"t":"rec","track":5,"a":"start"}"#,
             r#"{"t":"rec","track":6,"a":"start"}"#,
-            r#"{"t":"rec","track":5,"a":"wait","v":99}"#,
-            r#"{"t":"rec","track":5,"a":"wait","v":-4}"#,
-            r#"{"t":"rec","track":5,"a":"wait","v":2.6}"#,
-            r#"{"t":"rec","track":5,"a":"bars","v":0}"#,
-            r#"{"t":"rec","track":5,"a":"bars","v":1e9}"#,
-            r#"{"t":"rec","track":5,"a":"bars","v":null}"#,
             r#"{"t":"rec","track":5,"a":"monitor","v":true}"#,
-            r#"{"t":"rec","track":5,"a":"click","v":false}"#,
             r#"{"t":"rec","track":5,"a":"stop"}"#,
         ],
     );
-    assert_eq!(
-        got,
-        [
-            (5, RecAction::Start),
-            (5, RecAction::Wait(16)),
-            (5, RecAction::Wait(0)),
-            (5, RecAction::Wait(3)),
-            (5, RecAction::Bars(Some(1))),
-            (5, RecAction::Bars(Some(64))),
-            (5, RecAction::Bars(None)),
-            (5, RecAction::Monitor(true)),
-            (5, RecAction::Click(false)),
-            (5, RecAction::Stop),
-        ]
-    );
+    assert_eq!(got, [(5, RecAction::Start), (5, RecAction::Monitor(true)), (5, RecAction::Stop)]);
     // Malformed asks are dropped, and the connection goes on.
     let bad = [
         r#"{"t":"rec"}"#,
@@ -130,10 +106,10 @@ fn asks_are_for_the_open_helper_only_and_values_stay_in_its_ranges() {
         r#"{"t":"rec","track":5,"a":"channel","v":3}"#,
         r#"{"t":"rec","track":5,"a":"monitor","v":"yes"}"#,
         r#"{"t":"rec","track":5,"a":"monitor"}"#,
-        r#"{"t":"rec","track":5,"a":"wait","v":"3"}"#,
-        r#"{"t":"rec","track":5,"a":"wait"}"#,
-        r#"{"t":"rec","track":5,"a":"bars","v":[2]}"#,
-        r#"{"t":"rec","track":5,"a":"bars","v":true}"#,
+        // An older page's settings, gone from the helper.
+        r#"{"t":"rec","track":5,"a":"wait","v":3}"#,
+        r#"{"t":"rec","track":5,"a":"bars","v":2}"#,
+        r#"{"t":"rec","track":5,"a":"click","v":true}"#,
         r#"{"t":"rec","track":5,"a":["start"]}"#,
         r#"{"t":"rec","track":5,"a":"wait","v":{"deep":[[[[[[]]]]]]}}"#,
         r#"["rec",5,"start"]"#,
@@ -161,24 +137,22 @@ fn every_device_hears_the_helper_as_the_app_changes_it() {
         let m = hear(d, "rec", |m| !m["rec"].is_null());
         assert_eq!(m["rec"]["color"], "#6fe0c8");
         assert_eq!(m["rec"]["take"], json!({"s": "idle"}));
-        assert_eq!((m["rec"]["wait"].clone(), m["rec"]["bars"].clone()), (json!(2), json!(2)));
+        assert_eq!(m["rec"]["monitor"], json!(false));
         assert!(m["rec"]["name"].as_str().unwrap().chars().count() <= NAME_LEN);
         hear(d, "meter", |m| m["v"] == json!([0.5, 0.75]));
     }
-    // A take counting in, then recording until stopped: both devices follow.
-    v.take = TakeView::Waiting { bars: 1, beats: 2, done: 30 };
-    v.bars = None;
+    // A take recording, then being kept: both devices follow.
+    v.take = TakeView::Recording { bars: 3, secs: 7 };
     s.publish_rec(Some(&v), None);
     for d in [&mut a, &mut b] {
-        let m = hear(d, "rec", |m| m["rec"]["take"]["s"] == "waiting");
-        assert_eq!((m["rec"]["take"]["bars"].clone(), m["rec"]["take"]["beats"].clone()), (json!(1), json!(2)));
-        assert_eq!(m["rec"]["bars"], Value::Null, "until stopped");
+        let m = hear(d, "rec", |m| m["rec"]["take"]["s"] == "recording");
+        assert_eq!(m["rec"]["take"], json!({"s": "recording", "bars": 3, "secs": 7}));
         assert_eq!(hear(d, "meter", |_| true)["v"], Value::Null, "no input, no meter");
     }
-    v.take = TakeView::Recording { bar: 3, of: None, secs: 7, done: None };
+    v.take = TakeView::Keeping;
     s.publish_rec(Some(&v), None);
-    let m = hear(&mut b, "rec", |m| m["rec"]["take"]["s"] == "recording");
-    assert_eq!(m["rec"]["take"], json!({"s": "recording", "bar": 3, "of": null, "secs": 7, "done": null}));
+    let m = hear(&mut b, "rec", |m| m["rec"]["take"]["s"] == "keeping");
+    assert_eq!(m["rec"]["take"], json!({"s": "keeping"}));
     // The same helper again is no news.
     let seq = s.shared.state().rec_seq;
     s.publish_rec(Some(&v), None);

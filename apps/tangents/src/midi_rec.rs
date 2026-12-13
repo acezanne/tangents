@@ -1,12 +1,10 @@
 //! Recording MIDI into a piano roll instrument, the arithmetic: which of the played events a
-//! track takes, the sustain pedal turned into note lengths, where a take sits and what it keeps,
-//! and the snap. The app's side (the helper, the record pass, the undo step) is
+//! track takes and the sustain pedal turned into note lengths (where a take sits and what it
+//! keeps is `model::rec_take`). The app's side (the helper, the record pass, the undo step) is
 //! `app::roll_record`; the engine reads the events into notes (`midi_take_notes`).
 //!
 //! Positions here are the timeline's samples (the record pass stamps the events so) and ticks.
 
-use crate::model::grid::Steps;
-use crate::model::notes::NoteKey;
 use soundcraft_engine::io::MidiTakeEvent;
 use soundcraft_playback::midi::RecordedMidi;
 use std::collections::HashMap;
@@ -87,27 +85,6 @@ pub fn sustained(events: &[MidiTakeEvent]) -> Vec<MidiTakeEvent> {
     out
 }
 
-/// The note starts on the grid's nearest line (`steps`), each keeping its length; none shorter
-/// than a tick. Two that land on one another are one (the louder).
-pub fn snapped(notes: &[(NoteKey, u8)], steps: Steps) -> Vec<(NoteKey, u8)> {
-    let mut out: Vec<(NoteKey, u8)> =
-        notes.iter().map(|(k, v)| (NoteKey { start: steps.snap(k.start).max(0), length: k.length.max(1), ..*k }, *v)).collect();
-    out.sort_by_key(|(k, v)| (k.start, k.pitch, std::cmp::Reverse(*v)));
-    out.dedup_by_key(|(k, _)| (k.start, k.pitch));
-    out
-}
-
-/// The sample of the bar line at or before `at` (bars `bar` samples long, the first at 0).
-pub fn bar_floor(at: i64, bar: i64) -> i64 {
-    at.div_euclid(bar.max(1)) * bar.max(1)
-}
-
-/// The bars an arrangement needs to hold ticks up to `end` (at least `bars`, at most 999).
-pub fn bars_holding(end: i64, bar_ticks: i64, bars: i64) -> i64 {
-    let need = (end + bar_ticks.max(1) - 1).div_euclid(bar_ticks.max(1));
-    need.max(bars).clamp(1, 999)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,14 +142,5 @@ mod tests {
             ev(7, 0x80, 60, 0),
         ];
         assert_eq!(sustained(&lost).len(), 3);
-    }
-
-    #[test]
-    fn snapping_moves_starts_to_the_nearest_line_and_keeps_lengths() {
-        let k = |start, length, pitch| NoteKey { pitch, start, length };
-        let got = snapped(&[(k(250, 100, 60), 90), (k(230, 50, 60), 100), (k(10, 0, 62), 80)], Steps::per_cycle(16));
-        assert_eq!(got, [(k(0, 1, 62), 80), (k(240, 50, 60), 100)], "16ths of 960 ticks: 240 apart; the louder of two kept");
-        assert_eq!((bar_floor(3 * 96_000 + 5, 96_000), bar_floor(-1, 96_000)), (3 * 96_000, -96_000));
-        assert_eq!((bars_holding(3840 * 4 + 1, 3840, 4), bars_holding(10, 3840, 4)), (5, 4));
     }
 }

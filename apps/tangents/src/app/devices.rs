@@ -221,7 +221,10 @@ impl Tangents {
     /// record ended first; the transport goes on from where it was.
     pub(super) fn reopen_audio(&mut self, output: bool, input: bool) -> Task<Message> {
         if self.rec.take.is_some() {
-            self.cancel_take(Some("the audio device changed: take cancelled".into()));
+            // Thrown away; the helper stays open on the new input.
+            let open = self.rec.open;
+            self.rec_lane_fail("the audio device changed: take cancelled");
+            self.rec.open = open;
         }
         if output {
             self.end_session(Some("the audio device changed"), false);

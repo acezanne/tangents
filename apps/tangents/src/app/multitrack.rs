@@ -218,7 +218,7 @@ impl Tangents {
     }
 
     /// A multitrack take recording onto `t`: per channel, (tick, min, max) of what has come in
-    /// since its first bar, on the bars it lands on (at most a few thousand points).
+    /// since it began, where it lands on the arrangement (at most a few thousand points).
     pub(super) fn live_stack(&self, t: TrackId) -> Option<Vec<Vec<(i64, f32, f32)>>> {
         let take = self.rec.take.as_ref().filter(|k| k.track == t && k.multi.is_some())?;
         let r = self.rec.recorder.as_ref()?;
@@ -234,11 +234,10 @@ impl Tangents {
         let (ls, le) = self.studio.loop_range();
         let live = r.live_take(t)?;
         let skip = (((take.start - first) as f64 / per_block).floor().max(0.0)) as usize;
-        let end = take.end.map(|e| (((e - first) as f64 / per_block).ceil().max(0.0)) as usize);
         let out = live
             .iter()
             .map(|blocks| {
-                let upto = end.map_or(blocks.len(), |e| e.min(blocks.len()));
+                let upto = blocks.len();
                 let blocks = blocks.get(skip.min(upto)..upto).unwrap_or(&[]);
                 let group = blocks.len().div_ceil(4000).max(1);
                 blocks
@@ -268,18 +267,19 @@ impl Tangents {
         let Some(t) = self.audio.first().map(|x| x.track) else { return false };
         let rate = self.studio.engine.session().sample_rate.hz();
         self.use_recorder(soundcraft_playback::record::Recorder::detached(rate, 4));
-        let _ = self.update(Message::Rec(RecMsg::Toggle(t.0)));
-        for m in [RecMsg::Wait(t.0, false), RecMsg::Wait(t.0, false), RecMsg::Multi(t.0), RecMsg::Pick(t.0, 3)] {
+        let bar = self.studio.samples_at(self.studio.ticks_per_bar());
+        let origin = self.studio.samples_at(self.studio.loop_range().0);
+        let (h, at) = (origin + bar / 2, 1_000_000_000u64);
+        self.rec.fake_clock = Some((h, at));
+        // The helper open, its settings made before the take that starts with it.
+        self.rec.open = Some(t);
+        for m in [RecMsg::Multi(t.0), RecMsg::Pick(t.0, 3)] {
             self.record(m);
         }
         let kept = matches!(name, "multi" | "multi-mixer" | "multi-chop");
         if kept {
             self.record(RecMsg::Pick(t.0, 2));
         }
-        let bar = self.studio.samples_at(self.studio.ticks_per_bar());
-        let origin = self.studio.samples_at(self.studio.loop_range().0);
-        let (h, at) = (origin + bar / 2, 1_000_000_000u64);
-        self.rec.fake_clock = Some((h, at));
         let ns = |p: i64| (at as i64 + (p - h) * 1_000_000_000 / i64::from(rate)) as u64;
         let sounds = [
             crate::audio_tracks::fixtures::beat(8.0, rate, self.studio.bpm()),
@@ -302,20 +302,21 @@ impl Tangents {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         };
-        if name == "multi-rec" {
-            feed(self, h, h + bar / 8);
-            self.rec_tick();
-            return true;
-        }
-        self.record(RecMsg::Start(t.0));
-        let Some((start, end)) = self.rec.take.as_ref().map(|k| (k.start, k.end.unwrap_or(k.start + 2 * bar))) else { return false };
-        let to = if name == "multi-live" { start + bar + bar / 2 } else { end + bar / 4 };
+        let Some(start) = self.rec.take.as_ref().map(|k| k.start) else { return false };
+        let to = match name {
+            "multi-rec" => start + bar / 8,
+            "multi-live" => start + bar + bar / 2,
+            _ => start + bar / 2 + 2 * bar + bar / 4,
+        };
         feed(self, h, to);
         self.rec.fake_clock = Some((to, ns(to)));
         self.rec_tick();
         self.sync();
         if kept {
-            let _ = self.update(Message::Rec(RecMsg::Toggle(t.0)));
+            // Stopped, its two whole bars kept.
+            self.rec_space();
+            self.rec_tick();
+            self.rec_lane_keep();
             let _ = self.update(Message::Mix(MixMsg::Tab(Channel::Audio(t.0))));
             let chans: Vec<u64> = self.multi_of(t).map(|g| g.chans.iter().map(|c| c.track).collect()).unwrap_or_default();
             if let (Some(a), Some(b)) = (chans.get(1), chans.get(2)) {

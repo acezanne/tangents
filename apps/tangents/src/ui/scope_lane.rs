@@ -1,5 +1,7 @@
 //! Auto-automate's lane (see `app::autoauto`, `model::autoauto`): a little oscilloscope under
-//! the row of the control just moved, as wide as its panel.
+//! the row of the control just moved, as wide as its panel. A take being recorded draws in the
+//! same lane (see `app::rec_lane`): an audio take's peaks as a mirrored glowing envelope, a piano
+//! roll take's notes as thin glowing bars, their pitches fitted to what was played ([`Body`]).
 //!
 //! A faint scope ground; along its top edge a tick per beat, along its bottom edge a tick per bar
 //! (and, while the song plays, its bar numbers); in the vertical middle the inner lane, where the
@@ -49,9 +51,21 @@ pub enum LaneInput {
     Hover(bool),
 }
 
+/// What the inner lane draws.
+#[derive(Clone, Copy, Debug)]
+pub enum Body<'a> {
+    /// The control's trace(s) (auto-automate).
+    Trace,
+    /// An audio take's peaks: (capture beat, 0…1).
+    Wave(&'a [(f64, f32)]),
+    /// A piano roll take's notes: (start, end, pitch), capture beats.
+    Notes(&'a [(f64, f64, u8)]),
+}
+
 /// What the lane shows (see the module notes).
 pub struct Lane<'a> {
     pub cap: &'a Capture,
+    pub body: Body<'a>,
     /// The beats shown across (eased by the app while the capture grows).
     pub span: (f64, f64),
     pub region: Option<Region>,
@@ -182,7 +196,11 @@ impl canvas::Program<LaneInput> for Lane<'_> {
         if let Some(r) = self.region {
             self.loop_region(&mut f, bounds.size(), r, state.drag);
         }
-        self.traces(&mut f, bounds.size());
+        match self.body {
+            Body::Trace => self.traces(&mut f, bounds.size()),
+            Body::Wave(w) => self.wave(&mut f, bounds.size(), w),
+            Body::Notes(n) => self.notes(&mut f, bounds.size(), n),
+        }
         self.words(&mut f, bounds.size());
         vec![f.into_geometry()]
     }
@@ -305,6 +323,88 @@ impl Lane<'_> {
                 f.fill(&Path::circle(p, 1.5), self.a(theme::glow_core(ink)));
             }
         }
+    }
+
+    /// The end of what is drawn of a take (capture beats): the head while recording.
+    fn take_end(&self) -> f64 {
+        if self.pick && self.region.is_some() { self.cap.end() } else { self.head.unwrap_or_else(|| self.cap.end()).max(self.cap.end()) }
+    }
+
+    /// The beam head of a take: a thin glowing line across the inner lane.
+    fn beam(&self, f: &mut Frame, s: Size) {
+        let Some(h) = self.head else { return };
+        let (top, ih) = inner(s.height);
+        let x = self.x(h, s.width).round() + 0.5;
+        let beam = Path::line(Point::new(x, top - 2.0), Point::new(x, top + ih + 2.0));
+        f.stroke(&beam, line(3.0, self.a(fade(self.ink, 0.14))));
+        f.stroke(&beam, line(1.0, self.a(fade(self.ink, 0.7))));
+        f.fill(&Path::circle(Point::new(x, top + ih / 2.0), 1.6), self.a(theme::glow_core(self.ink)));
+    }
+
+    /// An audio take: its peaks mirrored about the middle (a decibel scale, so quiet playing
+    /// shows), a soft wash under a thin bright outline.
+    fn wave(&self, f: &mut Frame, s: Size, w: &[(f64, f32)]) {
+        let (top, ih) = inner(s.height);
+        let mid = top + ih / 2.0;
+        let end = self.take_end();
+        // The loudest point per column of points.
+        let mut cols: Vec<(f32, f32)> = Vec::new();
+        for &(at, v) in w.iter().filter(|p| p.0 >= self.span.0 - 1e-9 && p.0 <= end + 1e-9) {
+            let x = self.x(at, s.width).round();
+            let db = if v > 0.0 { 20.0 * v.log10() } else { -120.0 };
+            let h = ((db + 48.0) / 48.0).clamp(0.0, 1.0) * ih / 2.0;
+            match cols.last_mut() {
+                Some(c) if (c.0 - x).abs() < 0.5 => c.1 = c.1.max(h),
+                _ => cols.push((x, h)),
+            }
+        }
+        if cols.len() >= 2 {
+            let mut b = canvas::path::Builder::new();
+            b.move_to(Point::new(cols[0].0, mid - cols[0].1));
+            for c in &cols[1..] {
+                b.line_to(Point::new(c.0, mid - c.1));
+            }
+            for c in cols.iter().rev() {
+                b.line_to(Point::new(c.0, mid + c.1));
+            }
+            b.close();
+            let shape = b.build();
+            f.fill(&shape, self.a(fade(self.ink, 0.20)));
+            for sign in [-1.0f32, 1.0] {
+                let mut e = canvas::path::Builder::new();
+                for (i, c) in cols.iter().enumerate() {
+                    let p = Point::new(c.0, mid + sign * c.1);
+                    if i == 0 { e.move_to(p) } else { e.line_to(p) }
+                }
+                let edge = e.build();
+                f.stroke(&edge, line(2.6, self.a(fade(self.ink, 0.16 * theme::glow().max(0.6)))));
+                f.stroke(&edge, line(1.0, self.a(self.ink)));
+            }
+        }
+        self.beam(f, s);
+    }
+
+    /// A piano roll take: each note a thin glowing bar at its pitch, the pitches fitted to what
+    /// was played (an octave at least).
+    fn notes(&self, f: &mut Frame, s: Size, notes: &[(f64, f64, u8)]) {
+        let (top, ih) = inner(s.height);
+        let end = self.take_end();
+        if let (Some(lo), Some(hi)) = (notes.iter().map(|n| n.2).min(), notes.iter().map(|n| n.2).max()) {
+            let (lo, hi) = (f32::from(lo), f32::from(hi));
+            let room = (hi - lo + 1.0).max(12.0);
+            let base = (lo + hi) / 2.0 - room / 2.0;
+            let row = ih / room;
+            let thick = (row * 0.6).clamp(1.2, 3.0);
+            for &(a, b, p) in notes.iter().filter(|n| n.1 >= self.span.0 && n.0 <= end) {
+                let y = top + ih - (f32::from(p) - base + 0.5) * row;
+                let (x0, x1) = (self.x(a.max(self.span.0), s.width), self.x(b.min(end), s.width));
+                let bar = Path::line(Point::new(x0, y), Point::new(x1.max(x0 + 1.5), y));
+                f.stroke(&bar, line(thick + 3.0, self.a(fade(self.ink, 0.12 * theme::glow().max(0.6)))));
+                f.stroke(&bar, line(thick, self.a(self.ink)));
+                f.fill(&Path::circle(Point::new(x0, y), thick * 0.6), self.a(theme::glow_core(self.ink)));
+            }
+        }
+        self.beam(f, s);
     }
 
     /// The loop: a quiet wash between its handles, the handles, its playhead.

@@ -1,16 +1,14 @@
 //! The recording remote from the app's side (see `crate::remote::rec` for the wire): at every
-//! tick, what devices asked of the open recording helper is applied through the helper's own
-//! messages, as its buttons would (start is the start button's message, stop is space's path,
-//! cancel esc's, a setting the helper's toggles and steppers, one step at a time), and the helper
-//! as it is then, with its input's meter, goes to the server.
+//! tick, what devices asked of the open recording helper is applied (start records at once,
+//! stop ends the take and keeps the whole bars played, cancel throws it away, as esc does;
+//! monitoring through the helper's own message), and the helper as it is then, with its input's
+//! meter, goes to the server. Driven from the phone, a take kept or thrown away leaves the
+//! helper open for the next one.
 
 use super::super::record::RecMsg;
 use super::super::{Message, Tangents};
 use crate::remote::{RecAction, RecView, TakeView};
 use soundcraft_engine::model::TrackId;
-
-/// The most steps one setting takes (the longest range, and a little more).
-const MAX_STEPS: u32 = crate::model::settings::Rec::BARS_MAX + 2;
 
 impl Tangents {
     /// What devices asked of the recording helper, applied; then the helper published.
@@ -36,50 +34,39 @@ impl Tangents {
             return;
         }
         let rec = self.rec_of(t);
+        let mine = self.rec.lane.as_ref().is_some_and(|l| l.track == t);
         match a {
-            RecAction::Start => self.phone_rec_msg(RecMsg::Start(track)),
-            RecAction::Stop => {
-                if self.stop_take() {
+            RecAction::Start => {
+                if self.rec.lane.is_none() {
+                    let r = self.start_take(t);
+                    if let Err(e) = r {
+                        self.rec.note = Some(e);
+                    }
                     self.sync();
                 }
             }
-            RecAction::Cancel => {
-                if self.rec.take.is_some() {
-                    self.cancel_take(Some("take cancelled".into()));
-                    self.sync();
+            // Stopped (or picked) from afar: the whole bars played are kept.
+            RecAction::Stop if mine => {
+                if let Some(l) = &mut self.rec.lane {
+                    l.phone = true;
                 }
+                if !self.rec_lane_space() {
+                    self.rec_lane_keep();
+                }
+                self.sync();
             }
-            RecAction::Monitor(on) if on != rec.monitor => self.phone_rec_msg(RecMsg::Monitor(track)),
-            RecAction::Click(on) if on != rec.click => self.phone_rec_msg(RecMsg::Click(track)),
-            RecAction::Monitor(_) | RecAction::Click(_) => {}
-            RecAction::Wait(n) => {
-                for _ in 0..MAX_STEPS {
-                    let now = self.rec_of(t).wait;
-                    if now == n {
-                        break;
-                    }
-                    self.phone_rec_msg(RecMsg::Wait(track, n > now));
+            RecAction::Cancel if mine => {
+                if let Some(l) = &mut self.rec.lane {
+                    l.phone = true;
                 }
+                self.rec_lane_discard();
+                self.sync();
             }
-            RecAction::Bars(n) => {
-                if n.is_some() != rec.bars.is_some() {
-                    self.phone_rec_msg(RecMsg::UntilStopped(track));
-                }
-                let Some(n) = n else { return };
-                for _ in 0..MAX_STEPS {
-                    let Some(now) = self.rec_of(t).bars else { break };
-                    if now == n {
-                        break;
-                    }
-                    self.phone_rec_msg(RecMsg::Bars(track, n > now));
-                }
+            RecAction::Monitor(on) if on != rec.monitor => {
+                let _ = self.update(Message::Rec(RecMsg::Monitor(track)));
             }
+            RecAction::Stop | RecAction::Cancel | RecAction::Monitor(_) => {}
         }
-    }
-
-    /// A helper message, down the same path as the helper's own buttons.
-    fn phone_rec_msg(&mut self, m: RecMsg) {
-        let _ = self.update(Message::Rec(m));
     }
 
     /// The open helper as devices see it (none: none is open).
@@ -89,48 +76,19 @@ impl Tangents {
         let name = self.studio.engine.session().track(t).map_or_else(|| "audio".into(), |x| x.name.to_lowercase());
         let c = self.audio_color(t);
         let color = [c.r, c.g, c.b].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
-        Some(RecView {
-            track: t.0,
-            name,
-            color,
-            take: self.phone_take_view(),
-            wait: rec.wait,
-            bars: rec.bars,
-            monitor: rec.monitor,
-            click: rec.click,
-            note: self.rec.note.clone(),
-        })
+        Some(RecView { track: t.0, name, color, take: self.phone_take_view(), monitor: rec.monitor, note: self.rec.note.clone() })
     }
 
-    /// Where the take is, in whole beats, bars, seconds and percent (so the devices hear of it
-    /// as often as that changes, not every tick); the helper's words are made of the same.
+    /// Where the take is, in whole bars and seconds (so the devices hear of it as often as that
+    /// changes, not every tick).
     fn phone_take_view(&self) -> TakeView {
-        let Some(take) = &self.rec.take else { return TakeView::Idle };
-        if let Some((keep, _)) = take.stopping {
-            return TakeView::Keeping { bars: keep };
+        let Some(l) = &self.rec.lane else { return TakeView::Idle };
+        if !l.capturing() {
+            return TakeView::Keeping;
         }
-        let (now, _) = self.heard_now();
-        let beat = self.studio.samples_at(self.studio.ticks_per_beat()).max(1);
-        let beats_per_bar = (take.bar / beat).max(1);
-        let percent = |a: i64, b: i64| ((a as f64 / b.max(1) as f64).clamp(0.0, 1.0) * 100.0).floor() as u8;
-        if now < take.start {
-            let left = (take.start - now + beat - 1) / beat;
-            return TakeView::Waiting {
-                bars: left / beats_per_bar,
-                beats: left % beats_per_bar,
-                done: percent(now - take.armed, take.start - take.armed),
-            };
-        }
-        let rate = i64::from(self.studio.engine.session().sample_rate.hz()).max(1);
-        let secs = (now - take.start) / rate;
-        let done = (now - take.start) / take.bar.max(1);
-        match take.end {
-            Some(end) => {
-                let total = (end - take.start) / take.bar.max(1);
-                TakeView::Recording { bar: (done + 1).min(total), of: Some(total), secs, done: Some(percent(now - take.start, end - take.start)) }
-            }
-            None => TakeView::Recording { bar: done, of: None, secs, done: None },
-        }
+        let beats = l.cap.end().max(0.0);
+        let secs = (beats * 60.0 / self.studio.bpm().max(1.0)).floor() as i64;
+        TakeView::Recording { bars: (beats / l.cap.bar.max(1e-9)).floor() as i64, secs }
     }
 }
 

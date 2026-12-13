@@ -193,7 +193,7 @@ impl Tangents {
         }
     }
 
-    fn save_look(&mut self) {
+    pub(super) fn save_look(&mut self) {
         if let Some(store) = &self.projects.store {
             let mut prefs = store.prefs();
             if prefs.theme == self.look.prefs {

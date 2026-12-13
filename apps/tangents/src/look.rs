@@ -62,6 +62,10 @@
 //!   filter pad), in its inspector or (`-hot`: gather the row with `msg=hotspot:i0:synth.osc` or
 //!   `synth.pads` and show the panel with `msg=hotspots` first) the hotspots panel; mid-movement,
 //!   stopped (the hint) or a loop picked and previewed; `playing`: begun at bar 2 (bar numbers);
+//! - a take's lane (see `app::rec_lane`): `msg=rec:<audio|roll>[:<recording|stopped|loop>][:add]`,
+//!   a made-up take on a new audio track or piano roll instrument, begun half a bar in:
+//!   mid-take, stopped with its whole bars picked and heard, or a one-bar piece picked; `add`: a
+//!   piano roll overdub over a two-bar part (with `loop`, the "repeat" switch shows);
 //! - `msg=extract:<track id>:<melody|bass|drums>`: an audio track's extraction, run to its end;
 //! - `msg=pad:<left|right|up|down|cross|triangle|square|circle>`: a gamepad's general control
 //!   pressed on the made-up pad (see `app::pad_keys`; `msg=chop-pad` first: held by tg-chop).

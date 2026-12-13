@@ -1,33 +1,41 @@
 use super::*;
-use crate::app::roll::tests_support::app;
+use crate::app::projects::Projects;
+use crate::app::rec_lane::{RecLaneMsg, Stage};
 use crate::app::roll_tracks::RollMsg;
+use crate::model::project::Store;
+use crate::tempdir::TempDir;
+use crate::ui::scope_lane::LaneInput;
 
 struct Rig {
     a: Tangents,
     t: TrackId,
-    /// A bar's samples and ticks.
+    /// A bar's samples and ticks, a beat's ticks.
     bar: i64,
     bar_ticks: i64,
+    q: i64,
     /// The app's port, and the track's channel on it (0-based).
     port: u8,
     ch: u8,
+    _root: TempDir,
 }
 
-/// An app with a piano roll instrument, its helper open, the free clock at 0.
-fn rig(f: impl FnOnce(&mut MidiRec)) -> Rig {
-    let mut a = app();
+/// An app on a project in a folder of its own with a piano roll instrument (adding, or
+/// replacing), an arrangement of two bars, the free clock made up (so nothing plays).
+fn rig(add: bool) -> Rig {
+    let root = TempDir::new("tangents-roll-rec");
+    let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+    let mut a = Tangents::with(studio, projects);
+    a.dialogs = false;
     let _ = a.update(Message::AddRollTrack);
-    let t = a.studio.roll_tracks()[0].track;
-    let _ = a.update(Message::RollRec(RollRecMsg::Toggle(t.0)));
-    assert_eq!(a.roll_rec.open, Some(t));
-    a.set_midi_rec(t, f);
+    let t = a.studio.roll_tracks().last().unwrap().track;
+    a.set_midi_rec(t, |m| m.add = add);
     a.studio.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
     a.rec.fake_clock = Some((0, 0));
     let bar_ticks = a.studio.ticks_per_bar();
     let bar = a.studio.samples_at(bar_ticks);
     let port = a.audition.port();
     let ch = a.studio.audition_channel(t) - 1;
-    Rig { a, t, bar, bar_ticks, port, ch }
+    Rig { a, t, bar, bar_ticks, q: bar_ticks / 4, port, ch, _root: root }
 }
 
 impl Rig {
@@ -35,163 +43,258 @@ impl Rig {
         RecordedMidi { at, port: self.port, status: if on { 0x90 } else { 0x80 } | self.ch, data1: pitch, data2: if on { 90 } else { 0 } }
     }
 
-    /// Starts a take, lets it begin with the timeline at `at`, plays `events` and stops it.
-    fn take(&mut self, at: i64, events: Vec<RecordedMidi>, stop_at: i64) {
-        let t = self.t;
-        let _ = self.a.update(Message::RollRec(RollRecMsg::Start(t.0)));
-        let start = self.a.roll_rec.take.as_ref().expect("a take").start;
-        assert_eq!(start, self.bar, "a bar's count-in from the bar line at 0");
-        self.a.roll_rec_tick();
-        assert!(self.a.roll_rec.take.as_ref().unwrap().began.is_none(), "counting in");
-        assert!(self.a.roll_take_status().unwrap().0.starts_with("recording in"));
-        self.a.rec.fake_clock = Some((start, 0));
+    fn wrap(&self) -> RecordedMidi {
+        RecordedMidi { at: self.a.studio.loop_range().1, port: u8::MAX, status: RecordedMidi::WRAP, data1: 0, data2: 0 }
+    }
+
+    /// Bar 2 of the loop: a note on its first beat; round the loop: a note on its beat 2.
+    fn played(&self) -> Vec<RecordedMidi> {
+        let bar = self.bar;
+        vec![self.ev(bar, true, 60), self.ev(bar + bar / 4, false, 60), self.wrap(), self.ev(bar / 4, true, 64), self.ev(bar / 2, false, 64)]
+    }
+
+    fn lane(&self) -> &crate::app::rec_lane::RecLane {
+        self.a.rec.lane.as_ref().expect("a lane")
+    }
+
+    /// The rec button, the timeline at `at`.
+    fn start(&mut self, at: i64) {
+        self.a.roll_rec.test_position = Some(at);
+        let _ = self.a.update(Message::RollRec(RollRecMsg::Toggle(self.t.0)));
+        assert!(self.a.rec.lane.as_ref().is_some_and(|l| l.capturing() && l.track == self.t), "{:?}", self.a.roll_rec.note);
+    }
+
+    /// The timeline at `at`, a tick.
+    fn to(&mut self, at: i64) {
         self.a.roll_rec.test_position = Some(at);
         self.a.roll_rec_tick();
-        assert!(self.a.roll_rec.take.as_ref().unwrap().began.is_some(), "begun");
+    }
+
+    /// Space, with `events` the whole pass: the take is in, its pick heard.
+    fn stop(&mut self, events: Vec<RecordedMidi>) {
         self.a.roll_rec.test_events = Some(events);
-        self.a.roll_rec.test_position = Some(stop_at);
         assert!(self.a.rec_space(), "space stops it");
         self.a.roll_rec_tick();
-        assert!(self.a.roll_rec.take.is_none(), "{:?}", self.a.roll_rec.note);
-        self.a.sync();
+        assert!(self.a.roll_rec.take.is_none());
+        assert_eq!(self.lane().stage, Stage::Picking);
+    }
+
+    /// A take begun half a bar in, played as [`Rig::played`], stopped in the next round's bar 1.
+    fn take(&mut self) {
+        let bar = self.bar;
+        self.start(bar / 2);
+        self.to(bar + bar / 8);
+        self.to(2 * bar - bar / 8);
+        self.to(bar * 3 / 4);
+        let p = self.played();
+        self.stop(p);
     }
 
     fn notes(&self) -> Vec<(i64, u8, i64)> {
-        let clip = self.a.studio.roll_tracks()[0].clip;
+        let clip = self.a.studio.roll_tracks().into_iter().find(|i| i.track == self.t).unwrap().clip;
         let mut v: Vec<_> = self.a.studio.hand_notes_of(clip).into_iter().map(|(k, _)| (k.start, k.pitch, k.length)).collect();
         v.sort_unstable();
         v
     }
+
+    fn put_notes(&mut self, notes: &[(i64, u8)]) {
+        let clip = self.a.studio.roll_tracks().into_iter().find(|i| i.track == self.t).unwrap().clip;
+        let n: Vec<(NoteKey, u8)> = notes.iter().map(|&(start, pitch)| (NoteKey { pitch, start, length: self.q }, 100)).collect();
+        self.a.studio.action("notes", |s, k| s.add_hand_notes(k, clip, &n)).unwrap();
+        self.a.sync();
+    }
+
+    /// The track's part one bar long, as the part editor would hold it.
+    fn one_bar_part(&mut self) {
+        let (t, part) = (self.t, settings::Part::whole(self.bar_ticks));
+        let key = self.a.studio.gesture("part");
+        self.a.studio.hold_part(&key, t, Some(part)).unwrap();
+        let mut all = self.a.projects.meta.tracks.clone();
+        let mut st = settings::of(&all, t.0);
+        st.part = Some(part);
+        settings::put(&mut all, t.0, st);
+        self.a.projects.set_tracks(all);
+        let mark = self.a.new_mark();
+        self.a.mark_settings(&key, mark).unwrap();
+        self.a.studio.end_gesture();
+        self.a.sync();
+    }
+
+    fn undo_len(&self) -> usize {
+        self.a.studio.engine.undo_history().len()
+    }
+
+    fn status(&self) -> String {
+        self.a.status.as_ref().map(|s| s.0.clone()).unwrap_or_default()
+    }
 }
 
 #[test]
-fn a_loop_take_goes_round_the_arrangement_each_round_adding_in_one_undo_step() {
-    let mut r = rig(|_| {});
-    let (bar, q) = (r.bar, r.bar_ticks / 4);
-    let total = r.a.studio.loop_range().1;
-    let undo = r.a.studio.engine.undo_history().len();
-    // Begins on bar 2 (an arrangement of 2 bars loops): a note, the loop goes round, another.
-    let wrap = RecordedMidi { at: total, port: u8::MAX, status: RecordedMidi::WRAP, data1: 0, data2: 0 };
-    let events = vec![r.ev(bar, true, 60), r.ev(bar + bar / 4, false, 60), wrap, r.ev(0, true, 64), r.ev(bar / 4, false, 64)];
-    r.take(bar + 5, events, bar / 2);
-    assert_eq!(r.notes(), [(0, 64, q), (r.bar_ticks, 60, q)]);
-    assert_eq!(r.a.studio.engine.undo_history().len(), undo + 1, "one undo step");
-    assert!(r.a.roll_rec.note.as_deref().is_some_and(|n| n.starts_with("kept 2 notes")), "{:?}", r.a.roll_rec.note);
+fn replacing_mutes_the_notes_while_it_records_and_the_piece_becomes_the_part_in_one_step() {
+    let mut r = rig(false);
+    let (bar, bt, q) = (r.bar, r.bar_ticks, r.q);
+    r.put_notes(&[(0, 50), (bt + q, 52)]);
+    let undo = r.undo_len();
+    r.start(bar / 2);
+    assert!(r.a.studio.stopped(r.t), "the notes muted while it records");
+    // What is played shows in the lane (and faintly in the roll) as it comes in.
+    r.a.roll_rec.take.as_mut().unwrap().events = vec![r.ev(bar, true, 60)];
+    r.to(bar + bar / 8);
+    let first = r.lane().cap.span();
+    assert_eq!(r.lane().notes.len(), 1);
+    assert_eq!(r.a.provisional_notes(r.t).iter().map(|n| (n.start, n.pitch)).collect::<Vec<_>>(), [(bt, 60)]);
+    // Round the loop: the take runs straight on, the lane holds all of it.
+    r.to(2 * bar - bar / 8);
+    r.to(bar * 3 / 4);
+    let span = r.lane().cap.span();
+    assert_eq!(first.0, -2.0, "from the bar line before the take");
+    let c = &r.lane().cap;
+    assert_eq!([-2.0, 2.0, 6.0, 10.0].map(|b| c.bar_number(b)), [1, 2, 1, 2], "the loop's bars under the take");
+    assert!((span.1 - 9.0).abs() < 1e-6 && span.1 > first.1, "{span:?}");
+    let p = r.played();
+    r.stop(p);
+    // The whole bars played are picked and heard: the notes back, the take's in their place.
+    assert!(!r.a.studio.stopped(r.t));
+    let reg = r.lane().region.unwrap();
+    assert_eq!((reg.from, reg.to), (2.0, 10.0));
+    assert_eq!(r.notes(), [(0, 60, q), (5 * q, 64, q)]);
+    let part = settings::Part { len: 2 * bt, from: 0, window: 2 * bt, anchor: bt };
+    assert_eq!(r.a.settings_of(r.t).part, Some(part), "its start sounds where it was played");
+    assert_eq!(r.undo_len(), undo + 1, "one undo step");
+    // Kept, as it is.
+    let _ = r.a.update(Message::RecLane(RecLaneMsg::Keep));
+    assert!(r.a.rec.lane.is_none() && r.a.roll_rec.open.is_none());
+    assert!(r.status().starts_with("kept 2 notes"), "{}", r.status());
+    assert_eq!(r.undo_len(), undo + 1);
     let _ = r.a.update(Message::Undo);
-    assert!(r.notes().is_empty());
-    assert_eq!(r.a.studio.loop_hold, None);
+    assert_eq!(r.notes(), [(0, 50, q), (bt + q, 52, q)]);
+    assert_eq!(r.a.settings_of(r.t).part, None);
 }
 
 #[test]
-fn playing_through_past_the_end_keeps_the_part_whole_to_play_through() {
-    let mut r = rig(|m| m.through = true);
-    let (bar, q) = (r.bar, r.bar_ticks / 4);
-    let bars = r.a.studio.bars();
-    let end = r.a.studio.loop_range().1;
-    // From the end of the arrangement on, straight: a note a bar past its end.
-    let events = vec![r.ev(end + bar, true, 60), r.ev(end + bar + bar / 4, false, 60)];
-    r.take(end, events, end + bar + bar / 2);
-    // The arrangement stays; the part is the whole take, in whole bars, and plays through on
-    // the free clock.
-    assert_eq!(r.a.studio.bars(), bars);
-    let part = settings::Part::whole(4 * r.bar_ticks);
-    assert_eq!(r.a.settings_of(r.t).part, Some(part));
-    assert_eq!(r.notes(), [(r.a.studio.ticks_at(end + bar), 60, q)], "intact past the end");
-    assert_eq!(r.a.free_run.part(r.t), Some(soundcraft_mix::PartWindow { from: 0, len: 4 * r.bar_ticks, anchor: 0, free: true }));
-    assert!(r.a.kept_take(r.t).is_none(), "no take kept the old way");
-    assert!(r.a.roll_rec.note.as_deref().is_some_and(|n| n.contains("longer than the arrangement")));
-    // Saved with the track's settings.
-    let json = serde_json::to_string(&r.a.projects.meta.tracks).unwrap();
-    let back: settings::Tracks = serde_json::from_str(&json).unwrap();
-    assert_eq!(settings::of(&back, r.t.0).part, Some(part));
-    let _ = r.a.update(Message::Undo);
-    assert_eq!((r.a.studio.bars(), r.notes().len(), r.a.settings_of(r.t).part), (bars, 0, None), "one undo step takes both back");
-    assert_eq!(r.a.free_run.part(r.t), None);
-}
-
-/// Over a part the roll shows through its window, a loop take lands where it was heard.
-#[test]
-fn a_take_over_a_short_part_window_lands_in_the_window_as_heard() {
-    let mut r = rig(|m| m.through = true);
-    let (bar, q) = (r.bar, r.bar_ticks / 4);
-    let end = r.a.studio.loop_range().1;
-    let events = vec![r.ev(end + bar, true, 60), r.ev(end + bar + bar / 4, false, 60)];
-    r.take(end, events, end + bar + bar / 2);
-    // The part's bar 3 alone, repeating over the two bars.
-    let (t, bt) = (r.t, r.bar_ticks);
-    let key = r.a.studio.gesture("part-window");
-    let mark = r.a.new_mark();
-    r.a.set_window(&key, mark, t, (2 * bt, bt)).unwrap();
-    r.a.studio.end_gesture();
-    r.a.sync();
-    r.a.set_midi_rec(t, |m| m.through = false);
-    r.a.rec.fake_clock = Some((0, 0));
-    let before = r.notes();
-    // A note on the arrangement's bar 2: the repeat of the part's bar 3.
-    let events = vec![r.ev(bar, true, 67), r.ev(bar + bar / 4, false, 67)];
-    r.take(bar + 5, events, bar + bar / 2);
-    let new: Vec<_> = r.notes().into_iter().filter(|n| !before.contains(n)).collect();
-    assert_eq!(new, [(2 * bt, 67, q)]);
-    assert!(before.iter().all(|n| r.notes().contains(n)), "the rest of the part as it was");
+fn adding_keeps_the_notes_playing_and_a_longer_piece_repeats_the_part_into_it() {
+    let mut r = rig(true);
+    let (bt, q) = (r.bar_ticks, r.q);
+    r.put_notes(&[(0, 50), (2 * q, 52)]);
+    r.one_bar_part();
+    let undo = r.undo_len();
+    r.take();
+    assert!(!r.lane().muted, "an overdub is heard over what is there");
+    // Two bars picked over a part of one: the part is played twice into the new length, the
+    // take merged in where it was played.
+    assert_eq!(r.notes(), [(0, 50, q), (0, 60, q), (2 * q, 52, q), (bt, 50, q), (5 * q, 64, q), (bt + 2 * q, 52, q)]);
+    let part = r.a.settings_of(r.t).part.unwrap();
+    assert_eq!((part.len, part.window, part.anchor), (2 * bt, 2 * bt, bt));
+    assert_eq!(r.undo_len(), undo + 1);
+    // ✕: the track as it was, playing.
+    let _ = r.a.update(Message::RecLane(RecLaneMsg::Discard));
+    assert!(r.a.rec.lane.is_none() && !r.a.studio.stopped(r.t));
+    assert_eq!(r.notes(), [(0, 50, q), (2 * q, 52, q)]);
+    assert_eq!(r.a.settings_of(r.t).part, Some(settings::Part::whole(bt)));
+    assert_eq!((r.undo_len(), r.status().as_str()), (undo, "take thrown away"));
 }
 
 #[test]
-fn replace_snap_the_pedal_and_the_tracks_input_shape_what_is_kept() {
-    let mut r = rig(|m| {
-        m.replace = true;
-        m.snap = true;
-        m.bars = Some(1);
-    });
-    let (bar, q) = (r.bar, r.bar_ticks / 4);
-    // A note already there in the window goes; one outside stays.
-    let clip = r.a.studio.roll_tracks()[0].clip;
-    let k = |start, pitch| (NoteKey { pitch, start, length: q }, 100);
-    r.a.studio.action("notes", |s, key| s.add_hand_notes(key, clip, &[k(0, 50), k(r.bar_ticks + q, 52)])).unwrap();
+fn a_shorter_overdub_repeats_across_the_part_or_plays_once_as_chosen() {
+    let mut r = rig(true);
+    let (bt, q) = (r.bar_ticks, r.q);
+    r.put_notes(&[(0, 50)]);
+    let undo = r.undo_len();
+    r.take();
+    // The whole two bars: as long as the arrangement, merged where it was played.
+    assert!(!r.a.repeat_shows(r.lane()));
+    assert_eq!(r.notes(), [(0, 50, q), (q, 64, q), (bt, 60, q)]);
+    // Bar 2 alone (the lower half picks bars): it divides the part, so it repeats across it.
+    r.a.rec_lane_msg(RecLaneMsg::Lane(LaneInput::Pick { a: 2.5, b: 2.5, bars: true }));
+    r.a.rec_lane_msg(RecLaneMsg::Lane(LaneInput::Release));
+    assert!(r.a.repeat_shows(r.lane()) && r.a.rec_repeat());
+    assert_eq!(r.notes(), [(0, 50, q), (0, 60, q), (bt, 60, q)]);
+    // Repeat off: once, where it was played; remembered app-wide.
+    let _ = r.a.update(Message::RecLane(RecLaneMsg::Repeat));
+    assert!(!r.a.rec_repeat());
+    assert_eq!(r.notes(), [(0, 50, q), (bt, 60, q)]);
+    assert!(r.a.look.prefs.overdub_once);
+    assert!(r.a.projects.store.as_ref().unwrap().prefs().theme.overdub_once, "saved in prefs.json");
+    assert_eq!(r.undo_len(), undo + 1, "still one undo step");
+    assert!(r.a.rec_lane_enter(), "enter keeps it");
+    assert!(r.status().starts_with("kept 1 note"), "{}", r.status());
+    // The next take's one bar plays once, as last chosen; repeat on again goes back to it.
+    r.take();
+    r.a.rec_lane_msg(RecLaneMsg::Lane(LaneInput::Pick { a: 2.5, b: 2.5, bars: true }));
+    r.a.rec_lane_msg(RecLaneMsg::Lane(LaneInput::Release));
+    assert!(!r.a.rec_repeat());
+    let _ = r.a.update(Message::RecLane(RecLaneMsg::Repeat));
+    assert!(r.a.rec_repeat() && !r.a.look.prefs.overdub_once);
+    assert_eq!(r.notes(), [(0, 50, q), (0, 60, q), (bt, 60, q)], "the first take's note merged with the repeat's");
+}
+
+#[test]
+fn switching_to_add_while_it_records_lets_the_notes_play_again() {
+    let mut r = rig(false);
+    r.put_notes(&[(0, 50)]);
+    r.start(r.bar / 2);
+    assert!(r.a.studio.stopped(r.t));
+    let _ = r.a.update(Message::RollRec(RollRecMsg::Add(r.t.0, true)));
+    assert!(!r.a.studio.stopped(r.t) && r.lane().add);
+    assert!(r.a.midi_rec_of(r.t).add, "kept with the track");
+    let _ = r.a.update(Message::RollRec(RollRecMsg::Add(r.t.0, false)));
+    assert!(r.a.studio.stopped(r.t));
+    assert!(r.a.rec_escape());
+    assert!(!r.a.studio.stopped(r.t) && r.a.rec.lane.is_none());
+}
+
+#[test]
+fn nothing_played_picks_nothing_and_escape_throws_the_take_away() {
+    let mut r = rig(false);
+    r.put_notes(&[(0, 50)]);
+    let undo = r.undo_len();
+    r.start(r.bar);
+    r.to(r.bar + r.bar / 2);
+    r.stop(vec![]);
+    assert!(r.lane().region.is_none());
+    assert_eq!((r.undo_len(), r.notes().len()), (undo, 1), "nothing placed");
+    assert!(r.a.rec_escape());
+    assert!(r.a.rec.lane.is_none() && r.a.roll_rec.take.is_none());
+    assert_eq!(r.notes().len(), 1);
+}
+
+#[test]
+fn the_pedal_the_tracks_input_and_the_timing_played_shape_what_is_kept() {
+    let mut r = rig(false);
+    let (bar, bt) = (r.bar, r.bar_ticks);
     // A device the track does not listen to.
     r.a.audition.stand_in_devices(&["keys", "pads"]);
     let pads = r.a.audition.feed().ports().assign("pads");
     let _ = r.a.update(Message::OnRoll(r.t.0, RollMsg::Input(Some("keys".into()))));
     let pedal = |at, v| RecordedMidi { at, port: r.port, status: 0xB0 | r.ch, data1: 64, data2: v };
     let events = vec![
-        r.ev(bar + 30, true, 60), // a little late: snapped to the bar
+        r.ev(bar + 30, true, 60), // a little late: kept so
         pedal(bar + 100, 127),
         r.ev(bar + bar / 8, false, 60), // held by the pedal...
         pedal(bar + bar / 2, 0),        // ...to here
         RecordedMidi { at: bar + 10, port: pads, status: 0x90, data1: 70, data2: 99 },
         RecordedMidi { at: bar + 20, port: pads, status: 0x80, data1: 70, data2: 0 },
     ];
-    r.take(bar + 5, events, bar + bar * 3 / 4);
-    // Snapped, the start moves and the length stays as played: to where the pedal came up.
+    r.start(bar);
+    r.to(bar + bar * 3 / 4);
+    r.stop(events);
+    let late = r.a.studio.ticks_at(bar + 30) - bt;
     let held = r.a.studio.ticks_at(bar + bar / 2) - r.a.studio.ticks_at(bar + 30);
-    assert_eq!(r.notes(), [(0, 50, q), (r.bar_ticks, 60, held)], "the window's note replaced; the pedal's length; pads left out");
-}
-
-#[test]
-fn nothing_played_keeps_nothing_and_escape_calls_a_take_off() {
-    let mut r = rig(|_| {});
-    let undo = r.a.studio.engine.undo_history().len();
-    r.take(r.bar, vec![], r.bar * 3 / 2);
-    assert_eq!(r.a.roll_rec.note.as_deref(), Some("nothing played: no take"));
-    assert_eq!(r.a.studio.engine.undo_history().len(), undo);
-    let _ = r.a.update(Message::RollRec(RollRecMsg::Start(r.t.0)));
-    assert!(r.a.rec_escape());
-    assert!(r.a.roll_rec.take.is_none());
+    assert!(late > 0);
+    assert_eq!(r.notes(), [(late, 60, held)], "not quantised; the pedal's length; pads left out");
+    assert_eq!(r.a.settings_of(r.t).part.map(|p| (p.len, p.anchor)), Some((bt, 0)), "a one-bar part");
 }
 
 #[test]
 fn extract_to_shapes_makes_a_canvas_instrument_and_leaves_the_source() {
-    let mut r = rig(|_| {});
-    let clip = r.a.studio.roll_tracks()[0].clip;
-    let q = r.bar_ticks / 4;
-    let notes: Vec<(NoteKey, u8)> =
-        [60u8, 62, 64, 65].iter().enumerate().map(|(i, &p)| (NoteKey { pitch: p, start: i as i64 * q, length: q }, 90)).collect();
-    r.a.studio.action("notes", |s, k| s.add_hand_notes(k, clip, &notes)).unwrap();
-    r.a.sync();
-    let (insts, shapes, undo) = (r.a.studio.instruments().len(), r.a.canvas.shapes.len(), r.a.studio.engine.undo_history().len());
+    let mut r = rig(false);
+    let q = r.q;
+    r.put_notes(&[(0, 60), (q, 62), (2 * q, 64), (3 * q, 65)]);
+    let (insts, shapes, undo) = (r.a.studio.instruments().len(), r.a.canvas.shapes.len(), r.undo_len());
     let _ = r.a.update(Message::OnRoll(r.t.0, RollMsg::Extract));
     assert_eq!(r.a.studio.instruments().len(), insts + 1, "{:?}", r.a.status);
     assert!(r.a.canvas.shapes.len() > shapes);
-    assert_eq!(r.a.studio.engine.undo_history().len(), undo + 1);
+    assert_eq!(r.undo_len(), undo + 1);
     assert_eq!(r.notes().len(), 4, "the source stays");
     let new = r.a.studio.instruments()[insts];
     let mut sounding: Vec<(i64, u8)> = r.a.studio.rendered_notes_of(new.clip).into_iter().map(|(k, _)| (k.start, k.pitch)).collect();
@@ -203,44 +306,39 @@ fn extract_to_shapes_makes_a_canvas_instrument_and_leaves_the_source() {
 
 #[test]
 fn snapping_to_the_scale_records_the_pitches_heard_and_shows_them_as_played() {
-    let mut r = rig(|_| {});
+    let mut r = rig(false);
     let _ = r.a.update(Message::SetRoot(0));
     let _ = r.a.update(Message::SetMode("major".into()));
     let _ = r.a.update(Message::OnRoll(r.t.0, RollMsg::Snap));
-    let (bar, q) = (r.bar, r.bar_ticks / 4);
+    let (bar, bt, q) = (r.bar, r.bar_ticks, r.q);
     // While it records: what is played so far, a key still down lasting until now.
-    let t = r.t;
-    let _ = r.a.update(Message::RollRec(RollRecMsg::Start(t.0)));
-    let start = r.a.roll_rec.take.as_ref().unwrap().start;
-    r.a.rec.fake_clock = Some((start, 0));
-    r.a.roll_rec.test_position = Some(bar);
-    r.a.roll_rec_tick();
-    let played = vec![r.ev(bar, true, 61), r.ev(bar + bar / 4, false, 61), r.ev(bar + bar / 2, true, 66)];
-    r.a.roll_rec.take.as_mut().unwrap().events = played;
-    r.a.roll_rec.test_position = Some(bar + bar * 3 / 4);
-    let shown: Vec<(i64, u8, i64)> = r.a.provisional_notes(t).iter().map(|n| (n.start, n.pitch, n.length)).collect();
-    assert_eq!(shown, [(r.bar_ticks, 60, q), (r.bar_ticks + 2 * q, 65, q)], "as they sound");
-    r.a.cancel_roll_take(None);
-    assert!(r.a.provisional_notes(t).is_empty());
-    r.a.audition.feed().forgive_passes();
-    (r.a.rec.fake_clock, r.a.roll_rec.test_position) = (Some((0, 0)), None);
+    r.start(bar);
+    r.a.roll_rec.take.as_mut().unwrap().events = vec![r.ev(bar, true, 61), r.ev(bar + bar / 4, false, 61), r.ev(bar + bar / 2, true, 66)];
+    r.to(bar + bar * 3 / 4);
+    let shown: Vec<(i64, u8, i64)> = r.a.provisional_notes(r.t).iter().map(|n| (n.start, n.pitch, n.length)).collect();
+    assert_eq!(shown, [(bt, 60, q), (bt + 2 * q, 65, q)], "as they sound");
     // Kept: the corrected pitches.
-    r.take(bar, vec![r.ev(bar, true, 61), r.ev(bar + bar / 4, false, 61)], bar + bar / 2);
-    assert_eq!(r.notes(), [(r.bar_ticks, 60, q)]);
+    r.stop(vec![r.ev(bar, true, 61), r.ev(bar + bar / 4, false, 61)]);
+    assert!(r.a.provisional_notes(r.t).is_empty());
+    assert!(r.a.rec_lane_enter());
+    assert_eq!(r.notes(), [(0, 60, q)]);
 }
 
 #[test]
 fn a_take_with_a_chord_on_keeps_the_keys_struck_so_it_plays_back_as_heard() {
-    let mut r = rig(|_| {});
+    let mut r = rig(false);
     let _ = r.a.update(Message::SetRoot(0));
     let _ = r.a.update(Message::SetMode("major".into()));
     let _ = r.a.update(Message::Chords(crate::app::chords::ChordMsg::Pick(Some((4, crate::model::chords::Kind::Triad)))));
-    let (bar, q) = (r.bar, r.bar_ticks / 4);
+    let (bar, q) = (r.bar, r.q);
     // E4 struck: heard as D4 through the chord, live.
     let t = r.t;
     assert!(r.a.chords.maps.live_map(t).is_some_and(|m| m[64] == 62));
-    r.take(bar, vec![r.ev(bar, true, 64), r.ev(bar + bar / 4, false, 64)], bar + bar / 2);
+    r.start(bar);
+    r.to(bar + bar / 2);
+    r.stop(vec![r.ev(bar, true, 64), r.ev(bar + bar / 4, false, 64)]);
+    assert!(r.a.rec_lane_enter());
     // Kept as struck (not moved twice): the player moves it to D once, as it was heard.
-    assert_eq!(r.notes(), [(r.bar_ticks, 64, q)]);
+    assert_eq!(r.notes(), [(0, 64, q)]);
     assert_eq!(r.a.chords.maps.map(t, 64, true, None), 62);
 }

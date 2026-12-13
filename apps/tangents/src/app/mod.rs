@@ -76,6 +76,7 @@ mod pad_glow;
 mod playing;
 mod points;
 mod projects;
+pub mod rec_lane;
 pub mod record;
 pub mod rewind;
 mod rig;
@@ -327,6 +328,8 @@ pub enum Message {
     Rec(record::RecMsg),
     /// A piano roll instrument's recording helper (see `roll_record`).
     RollRec(roll_record::RollRecMsg),
+    /// A take's lane (see `rec_lane`).
+    RecLane(rec_lane::RecLaneMsg),
     RollTake(roll_take::TakeMsg),
     /// The inspector's part editor (see `parts`).
     Part(parts::PartMsg),
@@ -724,6 +727,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     // Auto-automate's lane, made up (see `autoauto`).
     if let Some(what) = name.strip_prefix("auto:") {
         return app.look_auto(what);
+    }
+    // A take's lane, made up (see `rec_lane`).
+    if let Some(what) = name.strip_prefix("rec:") {
+        return app.look_rec(what);
     }
     if let Some(spec) = name.strip_prefix("nudge:") {
         return app.look_nudge(spec);
@@ -1768,7 +1775,14 @@ impl Tangents {
             }
             Message::CloseRequested => return self.close_requested(),
             Message::AddRollTrack => self.add_roll_track(),
-            Message::RollRec(m) => self.roll_record(m),
+            Message::RollRec(m) => {
+                self.roll_record(m);
+                self.sync();
+            }
+            Message::RecLane(m) => {
+                self.rec_lane_msg(m);
+                self.sync();
+            }
             Message::RollTake(m) => self.roll_take(m),
             Message::Part(m) => self.part(m),
             Message::MarginPress => return self.margin_press(),
@@ -1856,6 +1870,7 @@ impl Tangents {
             || scrubbing
             || self.pad_glow_live()
             || self.auto_live()
+            || self.rec_lane_live()
         {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Backstop)])
@@ -2094,7 +2109,7 @@ impl Tangents {
     /// Whether "to the start" may jump now: not while a take records (its bars are counted on
     /// the clock a jump restarts).
     pub(super) fn can_jump(&self) -> bool {
-        self.rec.take.is_none()
+        !self.rec.lane.as_ref().is_some_and(|l| l.stage != rec_lane::Stage::Picking)
     }
 
     /// The playhead to the arrangement's start. Playing, it plays on from there as a fresh
@@ -2181,6 +2196,7 @@ impl Tangents {
         self.meters.tick(&self.player, now);
         self.rec_tick();
         self.roll_rec_tick();
+        self.rec_lane_tick();
         self.midi_tick();
         self.device_tick();
         self.rig_tick();

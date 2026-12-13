@@ -39,10 +39,16 @@ pub fn placement(start: i64, origin: i64, bar: i64, bars: u32, arrangement: u32)
 /// The kept part of a take: `channels` (as captured, at `rate`), its first frame at free-clock
 /// `first` (session samples at `session_rate`), from free-clock `start` on, `bars` bars of `bar`
 /// samples, times `gain`. Missing audio (the take began late) is silence.
-pub fn kept(channels: &[Vec<f32>], (rate, session_rate): (u32, u32), (first, start): (i64, i64), (bars, bar): (u32, i64), gain: f32) -> Vec<Vec<f32>> {
+pub fn kept(channels: &[Vec<f32>], rates: (u32, u32), (first, start): (i64, i64), (bars, bar): (u32, i64), gain: f32) -> Vec<Vec<f32>> {
+    kept_span(channels, rates, (first, start), i64::from(bars) * bar, gain)
+}
+
+/// As [`kept`], `len` session samples from free-clock `start` (any length: a selection of a
+/// take, see `app::rec_lane`).
+pub fn kept_span(channels: &[Vec<f32>], (rate, session_rate): (u32, u32), (first, start): (i64, i64), len: i64, gain: f32) -> Vec<Vec<f32>> {
     let ratio = f64::from(rate.max(1)) / f64::from(session_rate.max(1));
     let skip = ((start - first) as f64 * ratio).round() as i64;
-    let len = (i64::from(bars) as f64 * bar as f64 * ratio).round().max(0.0) as usize;
+    let len = (len as f64 * ratio).round().max(0.0) as usize;
     channels
         .iter()
         .map(|c| {
