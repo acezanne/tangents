@@ -28,7 +28,7 @@
 //! drawn per frame.
 
 use crate::model::bars::BarStep;
-use crate::model::canvas::{CanvasView, HIT_TOL, KNOB_TOP, Pick, pick, snapped};
+use crate::model::canvas::{CanvasView, HIT_TOL, KNOB_TOP, Pick, pick_masked, snapped};
 use crate::model::notes::RULER_H;
 use crate::model::render::{ScaleMap, line_of};
 use crate::model::shapes::{self, Pt, Shape, Side};
@@ -137,8 +137,13 @@ pub struct Canvas<'a> {
     /// The selected shapes, and the selected anchor of a lone selected shape.
     pub selected: &'a [usize],
     pub anchor: Option<usize>,
+    /// The point subselection (shape, anchor): drawn filled, the rest of their shapes' points
+    /// hollow.
+    pub points: &'a [(usize, usize)],
     /// A marquee being dragged (corners).
     pub marquee: Option<(Point, Point)>,
+    /// The knife's stroke being dragged (its ends).
+    pub cut: Option<(Point, Point)>,
     /// The shape being drawn, and whether a curve is open (a rubber band follows the pointer).
     pub draft: Option<Shape>,
     pub curve_open: bool,
@@ -157,6 +162,10 @@ pub struct Canvas<'a> {
     pub curves: Vec<bool>,
     /// Per instrument: muted (its shapes drawn faded).
     pub muted: Vec<bool>,
+    /// Per instrument: its shapes locked (drawn receded, not picked) or hidden (neither drawn
+    /// nor picked; see `app::canvas_list`).
+    pub locked: Vec<bool>,
+    pub hidden: Vec<bool>,
     /// Per instrument: heard now (`Tangents::heard_track`): only those shapes light under the
     /// playhead.
     pub heard: Vec<bool>,
@@ -442,9 +451,9 @@ impl Canvas<'_> {
         }
         let v = self.view;
         if self.tool == CanvasTool::Select {
-            return Hover::Grid(pick(v, self.shapes, self.selected, self.anchor, (p.x, p.y)));
+            return Hover::Grid(pick_masked(v, self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s)));
         }
-        Hover::Grid(shapes::hit_test(self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q)).map_or(Pick::Empty, Pick::Shape))
+        Hover::Grid(shapes::hit_test_where(self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s)).map_or(Pick::Empty, Pick::Shape))
     }
 
     /// A press it does not take: a margin marquee's candidate while the select tool is on.
@@ -462,7 +471,18 @@ impl Canvas<'_> {
     }
 
     fn alpha_of(&self, inst: usize) -> f32 {
-        if self.muted.get(inst).copied().unwrap_or(false) { 0.45 } else { 1.0 }
+        let muted = if self.muted.get(inst).copied().unwrap_or(false) { 0.45 } else { 1.0 };
+        let locked = if self.locked.get(inst).copied().unwrap_or(false) { 0.5 } else { 1.0 };
+        muted * locked
+    }
+
+    fn hidden(&self, inst: usize) -> bool {
+        self.hidden.get(inst).copied().unwrap_or(false)
+    }
+
+    /// Whether shape `s` may be picked (its instrument neither locked nor hidden).
+    fn usable(&self, s: &Shape) -> bool {
+        !self.hidden(s.inst) && !self.locked.get(s.inst).copied().unwrap_or(false)
     }
 
     fn visible_degrees(&self, height: f32) -> std::ops::RangeInclusive<i64> {
@@ -507,7 +527,7 @@ impl Canvas<'_> {
         f.with_clip(area, |f| {
             // A shape that is only a curve for its pattern's x is drawn thinner and fainter.
             let curve = |inst: usize| if self.curves.get(inst).copied().unwrap_or(false) { 0.5 } else { 1.0 };
-            for (i, s) in self.shapes.iter().enumerate() {
+            for (i, s) in self.shapes.iter().enumerate().filter(|(_, s)| !self.hidden(s.inst)) {
                 if !self.selected.contains(&i) {
                     self.stroke_shape(f, s, curve(s.inst), self.alpha_of(s.inst) * curve(s.inst), area);
                 }
@@ -516,15 +536,25 @@ impl Canvas<'_> {
                 self.stroke_shape(f, s, 1.7, self.alpha_of(s.inst) * curve(s.inst).max(0.75), area);
             }
             if self.by_note {
-                for s in self.shapes {
+                for s in self.shapes.iter().filter(|s| !self.hidden(s.inst)) {
                     self.start_bead(f, s, self.alpha_of(s.inst) * curve(s.inst).max(0.6));
                 }
             }
+            let lone = self.lone_index();
             if let Some(s) = self.lone() {
                 if s.is_made() {
                     self.draw_made(f, s, None);
                 } else {
-                    self.draw_anchors(f, s, None);
+                    self.draw_anchors(f, s, None, &self.sub_of(lone.unwrap_or(usize::MAX)));
+                }
+            }
+            // The other shapes with subselected points: theirs too.
+            let mut others: Vec<usize> = self.points.iter().map(|p| p.0).filter(|i| Some(*i) != lone && self.selected.contains(i)).collect();
+            others.sort_unstable();
+            others.dedup();
+            for i in others {
+                if let Some(s) = self.shapes.get(i).filter(|s| !s.is_made()) {
+                    self.draw_anchors(f, s, None, &self.sub_of(i));
                 }
             }
         });
@@ -532,7 +562,19 @@ impl Canvas<'_> {
 
     /// A lone selected shape's anchors, and the selected anchor's handles; `hot` brightens what
     /// the pointer is on.
-    fn draw_anchors(&self, f: &mut Frame, s: &Shape, hot: Option<Pick>) {
+    /// Shape `i`'s subselected anchors.
+    fn sub_of(&self, i: usize) -> Vec<usize> {
+        self.points.iter().filter(|p| p.0 == i).map(|p| p.1).collect()
+    }
+
+    fn lone_index(&self) -> Option<usize> {
+        match self.selected {
+            [i] if self.tool == CanvasTool::Select => Some(*i),
+            _ => None,
+        }
+    }
+
+    fn draw_anchors(&self, f: &mut Frame, s: &Shape, hot: Option<Pick>, sub: &[usize]) {
         let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(theme::text(), a));
         if let Some(a) = self.anchor.and_then(|i| s.anchors.get(i)) {
             let p = self.at(a.at);
@@ -547,7 +589,7 @@ impl Canvas<'_> {
         for (i, a) in s.anchors.iter().enumerate() {
             let p = self.at(a.at);
             let on = hot == Some(Pick::Anchor(i));
-            let chosen = self.anchor == Some(i);
+            let chosen = self.anchor == Some(i) || sub.contains(&i);
             let r = if on { 3.6 } else { 2.8 };
             // A square for a corner, a circle for a smooth anchor, as in drawing programs.
             let mark = if a.has_handles() { Path::circle(p, r) } else { Path::rectangle(Point::new(p.x - r, p.y - r), Size::new(2.0 * r, 2.0 * r)) };
@@ -575,6 +617,15 @@ impl Canvas<'_> {
     /// The selection's box (see [`box_marks`]).
     fn draw_box(&self, f: &mut Frame, r: &Rect, hot: Option<BoxHandle>) {
         box_marks(f, r, hot, f64::from(KNOB_TOP));
+    }
+
+    /// The knife's stroke: a thin bright line, short ticks at its ends.
+    fn draw_cut(&self, f: &mut Frame) {
+        let Some((a, b)) = self.cut else { return };
+        f.stroke(&Path::line(a, b), Stroke::default().with_width(1.0).with_color(ink(85)));
+        for p in [a, b] {
+            f.fill(&Path::circle(p, 2.0), ink(85));
+        }
     }
 
     fn draw_marquee(&self, f: &mut Frame) {
@@ -714,7 +765,7 @@ impl Canvas<'_> {
         if let Some(s) = self.lone()
             && matches!(hot, Pick::Anchor(_) | Pick::Handle(..))
         {
-            self.draw_anchors(f, s, Some(hot));
+            self.draw_anchors(f, s, Some(hot), &self.sub_of(self.lone_index().unwrap_or(usize::MAX)));
         }
         if let Some(s) = self.lone()
             && s.is_made()
@@ -734,6 +785,7 @@ impl Canvas<'_> {
             }
         }
         self.draw_marquee(f);
+        self.draw_cut(f);
     }
 
     /// The pitch line under the pointer, its name in the gutter.
@@ -756,7 +808,7 @@ impl Canvas<'_> {
     fn draw_head_glow(&self, f: &mut Frame, area: Rectangle) {
         let t = self.head.ticks as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let x = self.view.x_of(t);
-        for s in self.shapes.iter().filter(|s| self.heard.get(s.inst).copied().unwrap_or(false)) {
+        for s in self.shapes.iter().filter(|s| self.heard.get(s.inst).copied().unwrap_or(false) && !self.hidden(s.inst)) {
             let Some(d) = degree_on(s, t) else { continue };
             let c = self.color_at(s.inst, d);
             let a = self.alpha_of(s.inst);
@@ -869,7 +921,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 let tip = match state.hover {
                     Hover::Grid(Pick::Shape(i)) => Some(i),
                     Hover::Grid(Pick::Empty) | Hover::None | Hover::Ruler | Hover::Bar(_) => None,
-                    Hover::Grid(_) => at.and_then(|p| shapes::hit_test(self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q))),
+                    Hover::Grid(_) => at.and_then(|p| shapes::hit_test_where(self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s))),
                 };
                 if tip != state.tip {
                     state.tip = tip;
@@ -909,6 +961,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             view_key(h);
             hash_shapes(self.shapes, h);
             (self.selected, self.anchor, self.tool == CanvasTool::Select, &self.muted, &self.curves).hash(h);
+            (&self.locked, &self.hidden, self.points).hash(h);
             (self.by_note, &self.scales).hash(h);
             for c in &self.colors {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);

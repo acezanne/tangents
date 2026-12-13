@@ -13,7 +13,7 @@
 //! order).
 //!
 //! The canvas: tab piano roll / canvas · b brush · l line · c curve · w wave (again: its next
-//! kind, shift w the one before) (b, l, c, w open the canvas;
+//! kind, shift w the one before) · k knife (b, l, c, w, k open the canvas;
 //! d and v pick brush and select there) · s snap on/off · return finish a curve · escape cancel
 //! it, else drop the selected anchor, else the selection · ←/→ a grid step (shift: a beat) ·
 //! ↑/↓ a scale degree (shift: an octave) for the selected shapes, or the selected anchor ·
@@ -183,7 +183,7 @@ fn digit(key: &Physical) -> Option<u8> {
 mod tests {
     use super::{Nudge, shortcut};
     use crate::app::Message;
-    use crate::state::Tool;
+    use crate::state::{CanvasTool, Tool};
     use iced::keyboard::{self, Key, Location, Modifiers, key};
 
     pub fn press(key: Key, code: key::Code, modifiers: Modifiers) -> keyboard::Event {
@@ -300,6 +300,7 @@ mod tests {
         assert!(matches!(ch("c", key::Code::KeyC, Modifiers::COMMAND), Some(Message::Copy)));
         assert!(matches!(ch("x", key::Code::KeyX, Modifiers::COMMAND), Some(Message::Cut)));
         assert!(matches!(ch("v", key::Code::KeyV, Modifiers::COMMAND), Some(Message::Paste)));
+        assert!(matches!(ch("k", key::Code::KeyK, Modifiers::empty()), Some(Message::SetCanvasTool(CanvasTool::Knife))));
         assert!(!matches!(ch("v", key::Code::KeyV, Modifiers::empty()), Some(Message::Paste)));
     }
 }

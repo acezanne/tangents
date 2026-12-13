@@ -10,7 +10,8 @@
 //! view, else the middle of the view; vertical zoom keeps the middle of the canvas or piano roll.
 //! The gestures (cmd/ctrl + scroll, cmd + / −) change the same values, so the sliders follow
 //! them. "Fit" shows the whole arrangement across, and up and down the pitches in use on the
-//! editor shown with every drum row visible below it.
+//! editor shown; it leaves the drum and audio tracks' heights as they are (the drum rows keep
+//! the factor the slider last set, `View::drum_v`).
 
 use super::{Message, Tangents};
 use crate::model::canvas::row_h_for;
@@ -67,8 +68,10 @@ fn at(t: f32, lo: f32, hi: f32) -> f32 {
 }
 
 impl Tangents {
+    /// The drum rows' height: the vertical factor's as the slider or a gesture last set it
+    /// ("fit" leaves the drums as they are).
     pub(super) fn drum_row_h(&self) -> f32 {
-        drum_row_h(self.view.v_zoom)
+        drum_row_h(self.view.drum_v)
     }
 
     /// The canvas' line spacing at the editor's height now.
@@ -106,6 +109,7 @@ impl Tangents {
         // The piano roll: the row under the middle stays there.
         let rows = (mid - RULER_H + self.view.scroll_y) / self.view.row_h;
         self.view.v_zoom = v;
+        self.view.drum_v = v;
         self.view.row_h = roll_row_h(v);
         if h > RULER_H {
             self.view.canvas_row_h = self.canvas_row_h_now();
@@ -117,11 +121,12 @@ impl Tangents {
     }
 
     pub(super) fn save_zoom(&mut self) {
-        self.projects.set_zoom(Zoom { h: self.view.vp.px_per_beat, v: self.view.v_zoom });
+        self.projects.set_zoom(Zoom { h: self.view.vp.px_per_beat, v: self.view.v_zoom, drums: Some(self.view.drum_v) });
     }
 
     /// The whole arrangement across; up and down the largest factor that shows the pitches in
-    /// use on the editor shown with every drum row visible under it.
+    /// use on the editor shown with the drum and audio tracks under it as they are (their
+    /// heights are left alone).
     pub(super) fn fit_zoom(&mut self) {
         let total = self.studio.total_ticks();
         let beats = total as f32 / self.studio.ticks_per_beat().max(1) as f32;
@@ -176,14 +181,15 @@ impl Tangents {
         V_MIN
     }
 
-    /// The canvas or piano roll's height when the drums' rows are `drum_row_h(v)` high and all
-    /// show (the editors' column less the chord field, the lane, and the drums).
+    /// The canvas or piano roll's height at factor `v` with the drums as they are and all
+    /// showing (the editors' column less the chord field, the lane, and the drums).
     fn fitted_editor_h(&self, v: f32) -> f32 {
-        let mut fixed = self.chords_h();
+        let mut fixed = self.chords_h() + self.tools_row_h();
         if self.view.editor != Editor::Canvas {
             fixed += crate::model::automation::HEADER_H + if self.view.lane_open { crate::model::automation::LANE_H } else { 0.0 };
         }
-        self.editors_h.get() - fixed - self.drums_natural_h(drum_row_h(v))
+        let _ = v;
+        self.editors_h.get() - fixed - self.drums_natural_h(self.drum_row_h())
     }
 
     /// The drum and audio tracks' height, every row shown, rows `row_h` high.
@@ -315,7 +321,7 @@ mod tests {
         assert_eq!(a.drum_row_h(), drum_row_h(V_MAX));
         let _ = a.update(Message::ZoomV(0.0));
         assert_eq!(a.view.v_zoom, V_MIN);
-        assert_eq!(a.projects.meta.zoom, Some(crate::model::project::Zoom { h: MIN_PX_PER_BEAT, v: V_MIN }), "kept in the tangents file");
+        assert_eq!(a.projects.meta.zoom, Some(crate::model::project::Zoom { h: MIN_PX_PER_BEAT, v: V_MIN, drums: Some(V_MIN) }), "kept in the tangents file");
         assert!(!a.studio.engine.can_undo(), "not an undo step");
         // The gesture moves the same zoom the slider shows.
         let _ = a.update(Message::Zoom(1.25));
@@ -323,7 +329,7 @@ mod tests {
         // Reopened at that zoom, not fitted.
         let v = crate::state::View::default().with_zoom(a.projects.meta.zoom);
         assert_eq!((v.vp.px_per_beat, v.v_zoom, v.needs_fit), (MIN_PX_PER_BEAT * 1.25, V_MIN, false), "the gesture's zoom is kept too");
-        let wild = crate::state::View::default().with_zoom(Some(crate::model::project::Zoom { h: f32::NAN, v: 99.0 }));
+        let wild = crate::state::View::default().with_zoom(Some(crate::model::project::Zoom { h: f32::NAN, v: 99.0, drums: None }));
         assert_eq!((wild.vp.px_per_beat, wild.v_zoom), (crate::model::viewport::DEFAULT_PX_PER_BEAT, V_MAX));
     }
 
@@ -338,11 +344,30 @@ mod tests {
     }
 
     #[test]
+    fn fit_leaves_the_drum_rows_as_they_are() {
+        let mut a = app();
+        a.editors_h.set(900.0);
+        for z in [0.1, 0.9] {
+            let _ = a.update(Message::ZoomV(z));
+            let rows = a.drum_row_h();
+            let _ = a.update(Message::ZoomFit);
+            assert_eq!(a.drum_row_h(), rows, "fit changes the editor above, not the drums");
+            assert_eq!(a.projects.meta.zoom.and_then(|z| z.drums), Some(at(z, V_MIN, V_MAX)), "kept");
+            // Reopened: the same.
+            let v = crate::state::View::default().with_zoom(a.projects.meta.zoom);
+            assert_eq!(v.drum_v, at(z, V_MIN, V_MAX));
+        }
+        // An older file (one factor): the drums follow it.
+        let old = crate::state::View::default().with_zoom(Some(crate::model::project::Zoom { h: 100.0, v: 2.0, drums: None }));
+        assert_eq!(old.drum_v, 2.0);
+    }
+
+    #[test]
     fn fit_shows_the_whole_arrangement_and_every_drum_row() {
         let mut a = app();
         a.editors_h.set(600.0);
         let _ = a.update(Message::ZoomH(1.0));
-        let _ = a.update(Message::ZoomV(1.0));
+        let _ = a.update(Message::ZoomV(0.3));
         let _ = a.update(Message::ZoomFit);
         let total = a.studio.total_ticks();
         assert!(!a.view.vp.scrolls(total, a.view.avail()), "the whole length in view");

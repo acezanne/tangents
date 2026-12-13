@@ -59,12 +59,16 @@ pub enum CanvasTool {
     Curve,
     /// Waves in a box: sine, saw, pulse … (the kind is `View::wave_kind`; see `model::wave`).
     Wave,
+    /// Cuts shapes (a click: there; a stroke: wherever it crosses them), halves drum hits and
+    /// piano roll notes (see `app::knife`).
+    Knife,
 }
 
 /// The canvas tools in the rail: tool, label, key. (`d` and `v` also pick brush and select;
 /// `w` again on the wave tool cycles its kind, shift-w back.)
-pub const CANVAS_TOOLS: [(CanvasTool, &str, char); 5] = [
+pub const CANVAS_TOOLS: [(CanvasTool, &str, char); 6] = [
     (CanvasTool::Select, "select · move", 'v'),
+    (CanvasTool::Knife, "knife · cut", 'k'),
     (CanvasTool::Brush, "brush", 'b'),
     (CanvasTool::Line, "line", 'l'),
     (CanvasTool::Curve, "curve", 'c'),
@@ -72,6 +76,11 @@ pub const CANVAS_TOOLS: [(CanvasTool, &str, char); 5] = [
 ];
 
 impl CanvasTool {
+    /// The tools that draw (the matrix's and movements' curve editors offer these and select).
+    pub fn draws(self) -> bool {
+        !matches!(self, CanvasTool::Knife)
+    }
+
     /// Its glyph (the wave tool's shows its kind).
     pub fn icon(self, kind: crate::model::wave::WaveKind) -> crate::ui::icons::Icon {
         use crate::ui::icons::Icon;
@@ -81,6 +90,36 @@ impl CanvasTool {
             CanvasTool::Line => Icon::Line,
             CanvasTool::Curve => Icon::Curve,
             CanvasTool::Wave => Icon::Shape(kind),
+            CanvasTool::Knife => Icon::Knife,
+        }
+    }
+}
+
+/// Where the tool switcher sits: down the left of the editors (its submenus a strip beside it),
+/// or across in a row of its own between the chord field and the editor (its submenus further
+/// along that row). Kept in the prefs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolsLayout {
+    #[default]
+    Vertical,
+    Horizontal,
+}
+
+impl ToolsLayout {
+    pub fn parse(s: &str) -> Option<ToolsLayout> {
+        match s {
+            "vertical" => Some(ToolsLayout::Vertical),
+            "horizontal" => Some(ToolsLayout::Horizontal),
+            _ => None,
+        }
+    }
+
+    /// The other one (the switcher's own button).
+    pub fn other(self) -> ToolsLayout {
+        match self {
+            ToolsLayout::Vertical => ToolsLayout::Horizontal,
+            ToolsLayout::Horizontal => ToolsLayout::Vertical,
         }
     }
 }
@@ -174,6 +213,9 @@ pub struct View {
     /// The vertical zoom: the canvas' line spacing, the piano roll's and the drums' row heights
     /// are their defaults times this (see `app::zoom`).
     pub v_zoom: f32,
+    /// The drum rows' vertical factor: `v_zoom` as the slider or a gesture last set it ("fit"
+    /// changes only `v_zoom`; see `app::zoom`).
+    pub drum_v: f32,
     /// Last known piano roll size (for its vertical scroll).
     pub roll_size: Size,
     /// Where the piano roll's rows begin (see `RollView::top`): under the ruler, or 0 while a
@@ -226,9 +268,17 @@ pub struct View {
     /// degrees; none: round); kept in the prefs (see `app::brush`, `model::ink`).
     pub brush_expression: f32,
     pub brush_tip: Option<f32>,
+    /// Where the tool switcher sits (kept in the prefs).
+    pub tools_layout: ToolsLayout,
+    /// The canvas instrument list's row under the pointer (its toggles show).
+    pub list_hover: Option<usize>,
     pub snap: bool,
     pub shape_sel: Vec<usize>,
     pub anchor_sel: Option<usize>,
+    /// The point subselection (shape, anchor), and what a shift marquee adds to (see
+    /// `app::points`).
+    pub point_sel: Vec<(usize, usize)>,
+    pub point_base: Vec<(usize, usize)>,
     pub canvas_scroll_y: f32,
     pub canvas_row_h: f32,
     /// Centre the canvas on its shapes at the next resize.
@@ -264,6 +314,7 @@ impl Default for View {
             scroll_y: 0.0,
             row_h: crate::app::zoom::ROLL_ROW_H,
             v_zoom: 1.0,
+            drum_v: 1.0,
             roll_size: Size::ZERO,
             roll_top: crate::model::notes::RULER_H,
             avail_w: 0.0,
@@ -292,9 +343,13 @@ impl Default for View {
             brush_smooth: crate::model::tidy::BRUSH_SMOOTH,
             brush_expression: 0.0,
             brush_tip: None,
+            tools_layout: ToolsLayout::Vertical,
+            list_hover: None,
             snap: true,
             shape_sel: Vec::new(),
             anchor_sel: None,
+            point_sel: Vec::new(),
+            point_base: Vec::new(),
             canvas_scroll_y: 0.0,
             canvas_row_h: 12.0,
             canvas_centre: true,
@@ -320,6 +375,7 @@ impl View {
             let (h, v) = crate::app::zoom::clamp(z.h, z.v);
             self.vp.px_per_beat = h;
             self.v_zoom = v;
+            self.drum_v = crate::app::zoom::clamp(1.0, z.drums.unwrap_or(v)).1;
             self.row_h = crate::app::zoom::roll_row_h(v);
             self.needs_fit = false;
         }

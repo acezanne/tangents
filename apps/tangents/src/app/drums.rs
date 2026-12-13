@@ -141,6 +141,11 @@ impl Tangents {
         }
         // The grid has the keyboard now (its selection, not the editor's above).
         self.view.focus = Focus::Drums;
+        if self.knife_on() {
+            let tick = self.view.vp.ticks_at(at.x);
+            self.knife_hit(self.studio.drums, row, tick);
+            return;
+        }
         if self.drum_selecting() {
             self.drum_select_press(at, shift);
             return;

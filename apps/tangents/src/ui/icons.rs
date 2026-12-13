@@ -90,6 +90,23 @@ pub enum Icon {
     Bars,
     /// Made by an agent (the command line): a four-pointed spark.
     Agent,
+    /// The brush's smoothing: a jagged line running on smooth.
+    Smooth,
+    /// The brush's expression: a stroke swelling thick and drawn thin again.
+    Expression,
+    /// The tool switcher laid down the left (an upright pill of three dots) or across over the
+    /// canvas (a level one).
+    ToolsDown,
+    ToolsAcross,
+    /// The knife: a blade and its handle.
+    Knife,
+    /// Locked: a padlock.
+    Lock,
+    /// Shown: an eye; hidden: the eye struck through.
+    Eye,
+    EyeOff,
+    /// Solo: headphones.
+    Solo,
 }
 
 #[derive(Clone, Copy)]
@@ -442,6 +459,53 @@ fn shape(icon: Icon) -> (Path, bool) {
                 let (s, c) = a.to_radians().sin_cos();
                 poly(b, &[(17.0, 8.5), (17.0 + c * 4.0, 8.5 + s * 4.0)]);
             }
+        }
+        Icon::Smooth => {
+            poly(b, &[(3.0, 14.0), (5.0, 9.5), (7.0, 15.0), (9.0, 10.5)]);
+            b.bezier_curve_to(p(12.0, 7.5), p(15.5, 16.5), p(21.0, 10.0));
+        }
+        Icon::Expression => {
+            b.move_to(p(3.0, 17.0));
+            b.bezier_curve_to(p(8.0, 6.0), p(15.0, 5.5), p(21.0, 9.0));
+            b.bezier_curve_to(p(15.0, 10.5), p(9.0, 13.0), p(3.0, 17.0));
+            b.close();
+        }
+        Icon::ToolsDown | Icon::ToolsAcross => {
+            let down = icon == Icon::ToolsDown;
+            let (o, sz) = if down { (p(8.0, 3.0), Size::new(8.0, 18.0)) } else { (p(3.0, 8.0), Size::new(18.0, 8.0)) };
+            b.rounded_rectangle(o, sz, 4.0.into());
+            for k in [-5.0_f32, 0.0, 5.0] {
+                let c = if down { p(12.0, 12.0 + k) } else { p(12.0 + k, 12.0) };
+                b.move_to(p(c.x + 0.9, c.y));
+                b.circle(c, 0.9);
+            }
+        }
+        Icon::Knife => {
+            poly(b, &[(4.0, 20.0), (14.0, 10.0), (16.5, 12.5)]);
+            b.bezier_curve_to(p(12.5, 17.0), p(8.5, 19.5), p(4.0, 20.0));
+            b.close();
+            poly(b, &[(15.8, 8.2), (19.8, 4.2)]);
+        }
+        Icon::Lock => {
+            b.rounded_rectangle(p(5.5, 11.5), Size::new(13.0, 9.0), 1.5.into());
+            poly(b, &[(8.5, 11.5), (8.5, 8.0)]);
+            arc(b, (12.0, 8.0), 3.5, 180.0, 360.0);
+            poly(b, &[(15.5, 8.0), (15.5, 11.5)]);
+        }
+        Icon::Eye | Icon::EyeOff => {
+            b.move_to(p(3.0, 12.0));
+            b.bezier_curve_to(p(7.0, 6.0), p(17.0, 6.0), p(21.0, 12.0));
+            b.bezier_curve_to(p(17.0, 18.0), p(7.0, 18.0), p(3.0, 12.0));
+            b.move_to(p(13.8, 12.0));
+            b.circle(p(12.0, 12.0), 1.8);
+            if icon == Icon::EyeOff {
+                poly(b, &[(5.0, 19.0), (19.0, 5.0)]);
+            }
+        }
+        Icon::Solo => {
+            arc(b, (12.0, 13.0), 7.0, 180.0, 360.0);
+            b.rounded_rectangle(p(4.0, 13.0), Size::new(3.0, 6.0), 1.0.into());
+            b.rounded_rectangle(p(17.0, 13.0), Size::new(3.0, 6.0), 1.0.into());
         }
         Icon::Magnet => {
             poly(b, &[(6.0, 5.0), (6.0, 12.0)]);

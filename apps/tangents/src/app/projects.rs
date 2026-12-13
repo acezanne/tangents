@@ -307,6 +307,28 @@ impl Projects {
         }
     }
 
+    /// Canvas instrument `t`'s shapes locked / hidden (see `canvas_list`).
+    pub fn is_locked(&self, t: soundcraft_engine::model::TrackId) -> bool {
+        self.meta.locked.contains(&t.0)
+    }
+
+    pub fn is_hidden(&self, t: soundcraft_engine::model::TrackId) -> bool {
+        self.meta.hidden.contains(&t.0)
+    }
+
+    /// Locks or unlocks (`hide` false), or hides or shows (true), canvas instrument `t`'s shapes
+    /// (saved in the tangents file; not an undo step).
+    pub fn toggle_view_flag(&mut self, t: soundcraft_engine::model::TrackId, hide: bool) {
+        let list = if hide { &mut self.meta.hidden } else { &mut self.meta.locked };
+        match list.iter().position(|x| *x == t.0) {
+            Some(i) => {
+                list.remove(i);
+            }
+            None => list.push(t.0),
+        }
+        self.meta_dirty = true;
+    }
+
     pub fn hides_unused(&self, t: soundcraft_engine::model::TrackId) -> bool {
         self.meta.hide_unused.contains(&t.0)
     }

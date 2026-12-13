@@ -12,7 +12,7 @@ use crate::model::automation::LANE_H;
 use crate::model::drums::{DRUM_SYNTH, map_for};
 use crate::model::scales;
 use crate::model::viewport::{GUTTER, TAIL};
-use crate::state::{Axis, CANVAS_TOOLS, CanvasTool, Editor, Focus, Popup, TOOLS, Tool};
+use crate::state::{CanvasTool, Editor, Focus, Popup};
 use crate::studio::SYNTH;
 use crate::ui::backdrop::Backdrop;
 use crate::ui::canvas::Canvas;
@@ -77,7 +77,9 @@ impl Tangents {
             (Some(v), _) => self.arrange_view(v),
             (None, Some(p)) => self.session_page(p),
             (None, None) => {
-                // The history's timeline, while open, where the rail was (and wider).
+                // The history's timeline, while open, where the rail was (and wider); with the
+                // tools laid across (see `tools`), the rail's room stays empty (the zoom corner
+                // is under it, and the editors keep their place).
                 let side = if self.hist.rewind.is_some() { self.rewind_view() } else { self.rail() };
                 let main = row![side, editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
                 container(main).padding(Padding { top: 0.0, ..Padding::new(theme::OUTER) }).into()
@@ -96,8 +98,8 @@ impl Tangents {
             bottom: theme::OUTER,
             ..Padding::ZERO
         });
-        // The brush's smoothing beside its button while it is the tool (see `brush`).
-        let mut layers = stack![Backdrop, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, corner, self.brush_popout()];
+        // The tool's submenu beside its button in the rail (see `tools`).
+        let mut layers = stack![Backdrop, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, corner, self.submenu_layer()];
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }
@@ -195,70 +197,6 @@ impl Tangents {
             lights: theme::traffic_lights(self.fullscreen) || (self.view.look_lights && !self.fullscreen),
             perf: self.perf_button(),
         }
-    }
-
-    /// The rail: the editor switch (piano roll, canvas), the tools of the editor shown (and snap
-    /// on the canvas), and what acts on selected shapes. (The instruments are the panel's tabs.)
-    fn rail(&self) -> Element<'_, Message> {
-        let tipped = |b: Element<'static, Message>, tip: String| -> Element<'static, Message> {
-            let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-            iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Right).gap(theme::GAP).into()
-        };
-        let tool = |glyph: Icon, on: bool, msg: Message, tip: String, quiet: bool| {
-            let b = button(container(icon(glyph, 17.0, if on { theme::text() } else { theme::text_dim() })).center(Length::Fill))
-                .width(theme::RAIL_BUTTON)
-                .height(theme::RAIL_BUTTON)
-                .padding(0)
-                .style(move |t, st| if quiet { theme::icon_button(on)(t, st) } else { theme::tool_button(on)(t, st) })
-                .on_press(msg);
-            tipped(b.into(), tip)
-        };
-        let divider = || {
-            container(container(space()).width(18).height(1).style(theme::hairline(theme::line_strong())))
-                .center_x(theme::RAIL_BUTTON)
-                .padding([4, 0])
-        };
-        let canvas = self.view.editor == Editor::Canvas;
-        let mut col = Column::new().spacing(4).padding(6);
-        if crate::state::ROLL_VIEW {
-            col = col.push(tool(Icon::Keys, !canvas, Message::SetEditor(Editor::Roll), "piano roll  tab".into(), true));
-            col = col.push(tool(Icon::Canvas, canvas, Message::SetEditor(Editor::Canvas), "canvas  tab".into(), true));
-            col = col.push(divider());
-        }
-        if canvas {
-            for (t, label, key) in CANVAS_TOOLS {
-                let glyph = t.icon(self.view.wave_kind);
-                let tip = if t == CanvasTool::Wave {
-                    format!("wave: {}  w · w again: next kind", self.view.wave_kind.name())
-                } else {
-                    format!("{label}  {key}")
-                };
-                col = col.push(tool(glyph, self.view.canvas_tool == t, Message::SetCanvasTool(t), tip, false));
-                // The wave tool's kinds, under it while it is the tool.
-                if t == CanvasTool::Wave && self.view.canvas_tool == CanvasTool::Wave {
-                    col = col.push(self.wave_kinds(false));
-                }
-            }
-            let snap = if self.view.snap { "snap on  s" } else { "snap off  s" };
-            col = col.push(tool(Icon::Magnet, self.view.snap, Message::ToggleSnap, snap.into(), true));
-            let notes = self.look.prefs.note_colours.by_note();
-            let tip = if notes { "note colours  n" } else { "track colours  n" };
-            col = col.push(tool(Icon::NoteColours, notes, Message::ToggleNoteColours, tip.into(), true));
-        } else {
-            for (t, label, key) in TOOLS {
-                let glyph = if t == Tool::Draw { Icon::Pencil } else { Icon::Cursor };
-                col = col.push(tool(glyph, self.view.tool == t, Message::SetTool(t), format!("{label}  {key}"), false));
-            }
-        }
-        // With shapes selected on the canvas: what acts on them, last so nothing above moves.
-        if canvas && !self.view.shape_sel.is_empty() {
-            col = col.push(divider());
-            col = col.push(tool(Icon::MirrorTime, false, Message::Mirror(Axis::Time), "mirror in time  ⇧h".into(), true));
-            col = col.push(tool(Icon::MirrorPitch, false, Message::Mirror(Axis::Pitch), "mirror in pitch  ⇧v".into(), true));
-            col = col.push(tool(Icon::Duplicate, false, Message::Duplicate, "duplicate  ⌘d".into(), true));
-        }
-        // A pill at the top, level with the editor sheet.
-        container(container(col).style(theme::rail)).width(theme::RAIL_W).height(Length::Fill).align_top(Length::Fill).into()
     }
 
     /// The history's timeline (see `rewind`): its track under the toolbar's clock.
@@ -432,14 +370,22 @@ impl Tangents {
 
     fn canvas_editor(&self) -> Element<'_, Message> {
         let scale = self.scale_map();
-        // Muted instruments, and the others while some are soloed, recede.
+        // Muted instruments, and the others while some are soloed, recede; locked ones too;
+        // hidden ones are not drawn, nor their notes (see `canvas_list`).
         let muted = self.quiet();
+        let flags = self.inst_flags();
+        let shown = |inst: usize| !flags.get(inst).is_some_and(|f| f.1);
         let c = Canvas {
             shapes: &self.canvas.shapes,
             selected: &self.view.shape_sel,
             anchor: self.view.anchor_sel,
+            points: &self.view.point_sel,
             marquee: match &self.canvas.drag {
                 Some(super::canvas::CanvasDrag::Marquee { from, to, .. }) => Some((*from, *to)),
+                _ => None,
+            },
+            cut: match &self.canvas.drag {
+                Some(super::canvas::CanvasDrag::Knife { from, to }) => Some((*from, *to)),
                 _ => None,
             },
             draft: self.draft(),
@@ -449,11 +395,13 @@ impl Tangents {
             bars: self.studio.bars(),
             scale,
             head: self.head(),
-            notes: self.rendered_marks(),
-            sounding: self.sounding(),
-            generated: self.generated_marks(),
+            notes: self.rendered_marks().into_iter().filter(|n| shown(n.inst)).collect(),
+            sounding: self.sounding().into_iter().filter(|n| shown(n.inst)).collect(),
+            generated: self.generated_marks().into_iter().filter(|n| shown(n.inst)).collect(),
             curves: self.studio.instruments().iter().map(|i| super::pattern::follows_shapes(&self.projects.meta.tracks, i.track)).collect(),
             muted,
+            locked: flags.iter().map(|f| f.0).collect(),
+            hidden: flags.iter().map(|f| f.1).collect(),
             heard: self.heard_instruments(),
             colors: self.inst_inks(),
             by_note: self.look.prefs.note_colours.by_note(),
@@ -607,8 +555,10 @@ impl Tangents {
         let top = if canvas { self.canvas_editor() } else { self.roll() };
         // The chord field over the editor, from the bars' left edge.
         let field = row![space().width(crate::model::viewport::GUTTER), container(self.chord_field()).width(Length::Fill)];
-        let mut editors = column![field, top].width(block.width()).height(Length::Fill);
-        let mut used = MIN_EDITOR_H.max(h * EDITOR_SHARE) + self.chords_h();
+        // The tools laid across: their row under the field (else an empty one).
+        let tools = self.tools_row(block.width() - crate::model::viewport::GUTTER);
+        let mut editors = column![field, tools, top].width(block.width()).height(Length::Fill);
+        let mut used = MIN_EDITOR_H.max(h * EDITOR_SHARE) + self.chords_h() + self.tools_row_h();
         if !canvas {
             editors = editors.push(self.headed(self.lane_header(), block.unit()));
             used += crate::model::automation::HEADER_H;
@@ -900,6 +850,7 @@ impl Tangents {
             ("⌥ drag", "lane points off the grid"),
             ("⌘ + wheel", "zoom"),
             ("b  l  c", "brush / line / curve"),
+            ("k", "knife: cut shapes, halve hits and notes"),
             ("s", "snap"),
             ("n", "track / note colours"),
             ("↩  esc", "finish / cancel a curve"),

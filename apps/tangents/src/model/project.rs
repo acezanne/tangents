@@ -84,6 +84,9 @@ pub struct Prefs {
     pub brush_expression: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brush_tip: Option<f32>,
+    /// Where the tool switcher sits (None: down the left; see `state::ToolsLayout`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_layout: Option<crate::state::ToolsLayout>,
     /// The devices chosen lately for "midi out" tracks, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_devices: Vec<crate::device_data::DeviceRef>,
@@ -191,6 +194,7 @@ impl Default for Prefs {
             brush_smooth: None,
             brush_expression: None,
             brush_tip: None,
+            tools_layout: None,
             recent_devices: Vec::new(),
             rig: crate::model::rig::Rig::default(),
             connected_folded: false,
@@ -248,6 +252,12 @@ pub struct ProjectFile {
     /// out of the session and its undo history (see `track_stops`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stopped: Vec<u64>,
+    /// Canvas instruments whose shapes are locked (not selected, moved, cut or erased) and
+    /// hidden (not drawn, still heard), by track id: view settings, not undo steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<u64>,
     /// Tracks' own key, scale, grid and shuffle, by track id (see `model::settings`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub tracks: crate::model::settings::Tracks,
@@ -378,6 +388,10 @@ impl Perf {
 pub struct Zoom {
     pub h: f32,
     pub v: f32,
+    /// The drum rows' factor (the vertical factor as the slider last set it; "fit" leaves it).
+    /// None in older files: `v`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drums: Option<f32>,
 }
 
 fn is_default_field(f: &crate::model::chords::Field) -> bool {
@@ -410,6 +424,8 @@ impl ProjectFile {
             drum_mutes: std::collections::BTreeMap::new(),
             hide_unused: Vec::new(),
             stopped: Vec::new(),
+            locked: Vec::new(),
+            hidden: Vec::new(),
             tracks: std::collections::BTreeMap::new(),
             colors: std::collections::BTreeMap::new(),
             chords: crate::model::chords::Field::default(),

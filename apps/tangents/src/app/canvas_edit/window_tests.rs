@@ -249,24 +249,24 @@ fn a_brush_stroke_right_after_the_brush_smoothing_slider_draws_at_the_first_try(
     let Some((mut look, off)) = window(vec![]) else { return };
     let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Brush));
     look.settle(&[]);
-    // The pop-out's slider: found along its middle, beside the brush's button.
-    let (x0, y0) = super::super::brush::popout_at();
-    let y = y0 + crate::ui::theme::RAIL_BUTTON / 2.0;
-    let on_slider = |look: &mut Look, x: f32| look.press_messages(Point::new(x, y)).iter().any(|m| matches!(m, Message::BrushSmooth(_)));
+    // The submenu's upright slider: found down its middle, in the strip beside the rail.
+    let (x0, y0) = look.app.submenu_at();
+    let x = x0 + crate::ui::theme::RAIL_W / 2.0;
+    let on_slider = |look: &mut Look, y: f32| look.press_messages(Point::new(x, y)).iter().any(|m| matches!(m, Message::BrushSmooth(_)));
     let mut grip = None;
     for k in 0..40 {
-        let x = x0 + 4.0 * k as f32;
-        let hit = on_slider(&mut look, x);
+        let y = y0 + 4.0 * k as f32;
+        let hit = on_slider(&mut look, y);
         look.settle(&[RELEASE]);
         if hit {
-            grip = Some(x + 6.0);
+            grip = Some(y + 6.0);
             break;
         }
     }
     let grip = grip.expect("the slider beside the brush");
     // Moved up, let go.
-    to(&mut look, Point::new(grip, y));
-    drag(&mut look, Point::new(grip, y), Point::new(grip + 60.0, y), |_| {});
+    to(&mut look, Point::new(x, grip));
+    drag(&mut look, Point::new(x, grip), Point::new(x, grip - 50.0), |_| {});
     let set = look.app.view.brush_smooth;
     assert!(set > 0.3, "the slider moved: {set}");
     // At once, a stroke on the canvas.
@@ -277,4 +277,22 @@ fn a_brush_stroke_right_after_the_brush_smoothing_slider_draws_at_the_first_try(
     assert_eq!(look.app.canvas.shapes.len(), 1, "the stroke became a shape at the first try");
     assert!(look.app.canvas.drag.is_none());
     assert_eq!(look.app.canvas.shapes[0].tidy.as_ref().map(|t| t.smooth), Some(set), "with the slider's smoothing");
+}
+
+#[test]
+fn a_point_subselection_drags_at_the_first_press() {
+    let Some((mut look, off)) = window(vec![line(0, (0.0, 0.0), (2.0, 0.0)), line(0, (0.0, 3.0), (2.0, 3.0))]) else { return };
+    // A marquee round the right ends of both lines.
+    let (a, b) = (win(&look, off, 1.5, 4.0), win(&look, off, 2.5, -1.0));
+    to(&mut look, a);
+    drag(&mut look, a, b, |_| {});
+    assert_eq!(look.app.view.shape_sel, vec![0, 1]);
+    assert_eq!(look.app.points().len(), 2);
+    // At once, a drag on one of them: both move, at the first try.
+    let (p, q) = (win(&look, off, 2.0, 0.0), win(&look, off, 3.0, 1.0));
+    to(&mut look, p);
+    drag(&mut look, p, q, |_| {});
+    let ends: Vec<Pt> = look.app.canvas.shapes.iter().map(|s| s.anchors[1].at).collect();
+    assert_eq!(ends, vec![Pt::new(3.0, 1.0), Pt::new(3.0, 4.0)]);
+    assert_eq!(look.app.canvas.shapes[0].anchors[0].at, Pt::new(0.0, 0.0), "the left ends stay");
 }

@@ -20,7 +20,7 @@ mod brick;
 mod brush;
 pub mod bring;
 mod canvas;
-mod canvas_list;
+pub mod canvas_list;
 mod carry;
 mod canvas_edit;
 mod chop;
@@ -44,6 +44,7 @@ pub mod history;
 pub mod keys;
 pub mod kits;
 mod kits_view;
+mod knife;
 mod lane;
 pub mod look_feel;
 mod margin;
@@ -66,6 +67,7 @@ pub mod pattern;
 pub mod perf;
 pub mod phone;
 mod playing;
+mod points;
 mod projects;
 pub mod record;
 pub mod rewind;
@@ -85,6 +87,7 @@ mod shots;
 mod space;
 mod spectrum;
 mod tips;
+mod tools;
 mod transpose;
 mod tune;
 pub mod variance;
@@ -265,6 +268,8 @@ pub enum Message {
     BrushExpression(f32),
     BrushExpressionDone,
     BrushTip(Option<f32>),
+    /// The tool switcher down the left or across over the editor (its own button), kept.
+    ToolsLayout(crate::state::ToolsLayout),
     /// The wave tool's kind (it becomes the tool); `w` (shift: back): the wave tool, or its
     /// next kind when it is the tool.
     WaveKind(crate::model::wave::WaveKind),
@@ -349,6 +354,11 @@ pub enum Message {
     PadKey(String, crate::controls::PadButton),
     /// The canvas's instrument list: instrument `.0` active, its shapes selected and in view.
     CanvasInst(usize),
+    /// A canvas instrument's toggle in the list (lock, hide, mute, solo; see `canvas_list`),
+    /// and the pointer over a row or leaving it.
+    CanvasFlag(usize, canvas_list::Flag),
+    CanvasListHover(Option<usize>),
+    CanvasListLeave(usize),
     /// The performance panel.
     Perf(perf::PerfMsg),
     /// The projects as tiles: the dropdown and the welcome screen.
@@ -713,6 +723,32 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     if let Some((r, c)) = name.strip_prefix("colour:").and_then(|s| s.split_once(':')) {
         let (Some(role), Some(c)) = (look_role(r), crate::ui::palette::parse_hex(c)) else { return false };
         app.look_msg(look_feel::LookMsg::Swatch(role, c));
+        return true;
+    }
+    // The tool switcher down the left or across (see `tools`).
+    if let Some(l) = name.strip_prefix("tools:") {
+        let Some(l) = crate::state::ToolsLayout::parse(l) else { return false };
+        let _ = app.update(Message::ToolsLayout(l));
+        return true;
+    }
+    // A canvas instrument's toggle in the list (`lock:<i>`, `hide:<i>`, `mute:<i>`, `solo:<i>`),
+    // and the pointer on its row (`list-hover:<i>`).
+    for (p, f) in [("lock:", canvas_list::Flag::Lock), ("hide:", canvas_list::Flag::Hide), ("mute:", canvas_list::Flag::Mute), ("solo:", canvas_list::Flag::Solo)] {
+        if let Some(i) = name.strip_prefix(p) {
+            let Ok(i) = i.parse::<usize>() else { return false };
+            let _ = app.update(Message::CanvasFlag(i, f));
+            return true;
+        }
+    }
+    if let Some(i) = name.strip_prefix("list-hover:") {
+        let Ok(i) = i.parse::<usize>() else { return false };
+        let _ = app.update(Message::CanvasListHover(Some(i)));
+        return true;
+    }
+    // A canvas tool by name (`tool:brush`, `tool:knife` …).
+    if let Some(t) = name.strip_prefix("tool:") {
+        let Some(&(t, _, _)) = crate::state::CANVAS_TOOLS.iter().find(|c| c.1.split(' ').next() == Some(t)) else { return false };
+        let _ = app.update(Message::SetCanvasTool(t));
         return true;
     }
     // The piano roll or the canvas above the drums.
@@ -1248,6 +1284,7 @@ impl Tangents {
             brush_smooth,
             brush_expression,
             brush_tip,
+            tools_layout: prefs.as_ref().and_then(|p| p.tools_layout).unwrap_or_default(),
             ..View::default()
         }
             .with_zoom(projects.meta.zoom);
@@ -1574,6 +1611,13 @@ impl Tangents {
             Message::Controls(m) => self.controls_msg(m),
             Message::PadKey(pad, button) => return self.pad_key(&pad, button),
             Message::CanvasInst(i) => self.canvas_inst(i),
+            Message::CanvasFlag(i, f) => self.canvas_flag(i, f),
+            Message::CanvasListHover(i) => self.view.list_hover = i,
+            Message::CanvasListLeave(i) => {
+                if self.view.list_hover == Some(i) {
+                    self.view.list_hover = None;
+                }
+            }
             Message::Perf(m) => self.perf_msg(m),
             Message::Gallery(m) => return self.gallery_msg(m),
             Message::Move(m) => return self.move_msg(m),

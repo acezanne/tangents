@@ -163,7 +163,8 @@ impl Tangents {
     /// selected (alone, unless it is already selected) and the menu has its sections.
     pub(super) fn canvas_context(&mut self, at: Point, window: Point) {
         let v = self.canvas_view();
-        let hit = shapes::hit_test(&self.canvas.shapes, (at.x, at.y), crate::model::canvas::HIT_TOL, move |q| v.to_screen(q));
+        let usable = self.editable_mask();
+        let hit = shapes::hit_test_where(&self.canvas.shapes, (at.x, at.y), crate::model::canvas::HIT_TOL, move |q| v.to_screen(q), |s| usable(s));
         if self.ctx.picking.is_none()
             && let Some(i) = hit
             && !self.view.shape_sel.contains(&i)

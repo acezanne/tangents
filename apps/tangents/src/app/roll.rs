@@ -117,7 +117,7 @@ impl Tangents {
         if zoom {
             let factor = (1.0 - dy * 0.0025).clamp(0.5, 2.0);
             self.view.vp = self.view.vp.zoomed_at(at.x, factor, total, w);
-            self.projects.set_zoom(crate::model::project::Zoom { h: self.view.vp.px_per_beat, v: self.view.v_zoom });
+            self.save_zoom();
             return;
         }
         let (h, v) = if dx.abs() > dy.abs() { (dx, 0.0) } else { (0.0, dy) };
@@ -146,7 +146,15 @@ impl Tangents {
             return;
         }
         if let Some((n, zone)) = notes::hit_test(&self.notes, at, &v) {
+            if self.knife_on() {
+                self.knife_note(n);
+                return;
+            }
             self.press_note(n, zone, at, shift);
+            return;
+        }
+        // The knife cuts notes only: a press beside them draws nothing.
+        if self.knife_on() {
             return;
         }
         match self.view.tool {

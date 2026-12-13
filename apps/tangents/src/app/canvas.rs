@@ -97,6 +97,12 @@ pub enum CanvasDrag {
         base: Vec<usize>,
     },
     Ruler,
+    /// Knife: a press at `from`, the pointer at `to` (screen points); a click cuts there, a
+    /// stroke wherever it crosses shapes (see `knife`).
+    Knife {
+        from: Point,
+        to: Point,
+    },
 }
 
 /// The canvas' state in the app.
@@ -255,12 +261,7 @@ impl Tangents {
             CanvasInput::Marquee { at, mods } => {
                 // Begun in the margin (see `margin`): on empty space, whatever is at `at`.
                 self.view.popup = None;
-                let base = if mods.shift { self.view.shape_sel.clone() } else { Vec::new() };
-                if !mods.shift {
-                    self.view.shape_sel.clear();
-                }
-                self.view.anchor_sel = None;
-                self.canvas.drag = Some(CanvasDrag::Marquee { from: at, to: at, base });
+                self.begin_marquee(at, mods.shift);
             }
             CanvasInput::Drag { at, mods } => self.canvas_drag(at, mods),
             CanvasInput::Release { at } => self.canvas_release(at),
@@ -353,6 +354,7 @@ impl Tangents {
                 self.canvas.curve.get_or_insert_with(Vec::new).push(a);
                 self.canvas.drag = Some(CanvasDrag::Pull { at });
             }
+            CanvasTool::Knife => self.canvas.drag = Some(CanvasDrag::Knife { from: at, to: at }),
         }
     }
 
@@ -364,6 +366,7 @@ impl Tangents {
                 self.seek(at.x);
                 self.canvas.drag = Some(CanvasDrag::Ruler);
             }
+            Some(CanvasDrag::Knife { from, .. }) => self.canvas.drag = Some(CanvasDrag::Knife { from, to: at }),
             Some(CanvasDrag::Brush { mut pts, mut times, from }) => {
                 if pts.last().is_none_or(|l| l.distance(at) >= 1.0) {
                     pts.push(at);
@@ -399,6 +402,7 @@ impl Tangents {
     fn canvas_release(&mut self, _at: Point) {
         match self.canvas.drag.take() {
             Some(CanvasDrag::Brush { pts, times, .. }) => self.finish_brush(&pts, &times),
+            Some(CanvasDrag::Knife { from, to }) => self.knife_cut(from, to),
             Some(CanvasDrag::Line { from, to }) => {
                 let v = self.canvas_view();
                 let (a, b) = (v.to_screen(from), v.to_screen(to));
@@ -579,6 +583,10 @@ impl Tangents {
     /// selection.
     pub(super) fn canvas_escape(&mut self) {
         if self.canvas.curve.take().is_some() {
+            return;
+        }
+        if !self.view.point_sel.is_empty() {
+            self.view.point_sel.clear();
             return;
         }
         if self.view.anchor_sel.take().is_none() {

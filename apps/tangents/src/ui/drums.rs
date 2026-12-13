@@ -356,7 +356,11 @@ impl DrumGrid<'_> {
     /// too). None if its row is not shown.
     fn pill(&self, row: usize, start: i64) -> Option<Rectangle> {
         let steps = self.time.steps;
-        let w = (self.time.vp.width_of(steps.len(steps.index(start))) - 2.0).max(3.0);
+        // A step long, or up to the next hit on its row within it (hits the knife halved).
+        let step = steps.len(steps.index(start));
+        let next = self.hits.iter().filter(|(r, s)| *r == row && *s > start && *s < start + step).map(|(_, s)| *s).min();
+        let len = next.map_or(step, |n| n - start);
+        let w = (self.time.vp.width_of(len) - 2.0).max(3.0);
         let top = self.top(row)?;
         Some(Rectangle { x: self.time.vp.x_of(start) + 1.0, y: top + 2.5, width: w, height: self.row_h - 5.0 })
     }

@@ -980,6 +980,7 @@ impl Tangents {
                     CanvasTool::Brush => self.mx.curve.drag = Some(CurveDrag::Brush(vec![at])),
                     CanvasTool::Line => self.mx.curve.drag = Some(CurveDrag::Line(pt, pt)),
                     CanvasTool::Wave => self.mx.curve.drag = Some(CurveDrag::Wave(pt, pt, None, 0.0)),
+                    CanvasTool::Knife => {}
                     CanvasTool::Curve => {
                         if double && self.mx.curve.placing.is_some() {
                             self.finish_placing();

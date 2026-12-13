@@ -6,6 +6,7 @@ pub mod automation;
 pub mod bars;
 pub mod canvas;
 pub mod chords;
+pub mod cut;
 pub mod drum_select;
 pub mod drums;
 pub mod envelope;

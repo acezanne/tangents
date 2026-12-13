@@ -128,7 +128,15 @@ pub enum Pick {
 /// What is under the pointer at `p`, nearest the user's attention first: the selected anchor's
 /// handles, the selected shape's anchors, the box handles, then any shape (the topmost).
 pub fn pick(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize>, p: (f32, f32)) -> Pick {
-    pick_with(move |q: Pt| v.to_screen(q), v.sel_rect(shapes, sel), f64::from(KNOB_TOP), shapes, sel, anchor, p)
+    pick_masked(v, shapes, sel, anchor, p, |_| true)
+}
+
+/// [`pick`] passing over the shapes `usable` does not allow (locked or hidden).
+pub fn pick_masked(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize>, p: (f32, f32), usable: impl Fn(&Shape) -> bool) -> Pick {
+    match pick_with(move |q: Pt| v.to_screen(q), v.sel_rect(shapes, sel), f64::from(KNOB_TOP), shapes, sel, anchor, p) {
+        Pick::Shape(_) => shapes::hit_test_where(shapes, p, HIT_TOL, move |q: Pt| v.to_screen(q), usable).map_or(Pick::Empty, Pick::Shape),
+        other => other,
+    }
 }
 
 /// [`pick`] on any view: `to` takes a point to the screen, `rect` is the selection's box there

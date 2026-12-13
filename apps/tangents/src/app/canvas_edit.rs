@@ -27,7 +27,7 @@
 use super::Tangents;
 use super::canvas::CanvasDrag;
 use super::keys::Nudge;
-use crate::model::canvas::{CanvasView, Pick, pick};
+use crate::model::canvas::{CanvasView, Pick, pick, pick_masked};
 use crate::model::notes::DRAG_THRESHOLD;
 use crate::model::shapes::{self, Pt, Shape, Side};
 use crate::model::transform::{self, BoxHandle, Mods, Rect};
@@ -83,6 +83,10 @@ pub enum Grip {
     Anchor {
         anchor: usize,
     },
+    /// The point subselection, by one of its points (shape, anchor; see `points`).
+    Points {
+        grab: (usize, usize),
+    },
     Handle {
         anchor: usize,
         side: Side,
@@ -99,7 +103,16 @@ impl Tangents {
         let v = self.canvas_view();
         let p = (at.x, at.y);
         let sel = self.view.shape_sel.clone();
-        match pick(v, &self.canvas.shapes, &sel, self.view.anchor_sel, p) {
+        // A subselected point: the whole subselection moves with it.
+        if !double && let Some(grab) = self.point_under(at) {
+            let mut idx: Vec<usize> = self.points().iter().map(|p| p.0).collect();
+            idx.sort_unstable();
+            idx.dedup();
+            self.begin_edit(Grip::Points { grab }, &idx, at, "move-points");
+            return;
+        }
+        let usable = self.editable_mask();
+        match pick_masked(v, &self.canvas.shapes, &sel, self.view.anchor_sel, p, |s| usable(s)) {
             Pick::Handle(anchor, side) => {
                 let shape = sel[0];
                 self.begin_edit(Grip::Handle { anchor, side }, &[shape], at, "bend");
@@ -111,6 +124,7 @@ impl Tangents {
             }
             Pick::Anchor(anchor) if double => self.toggle_anchor(sel[0], anchor),
             Pick::Anchor(anchor) => {
+                self.view.point_sel.clear();
                 self.view.anchor_sel = Some(anchor);
                 let shape = sel[0];
                 self.begin_edit(Grip::Anchor { anchor }, &[shape], at, "move-anchor");
@@ -133,6 +147,7 @@ impl Tangents {
             Pick::Shape(i) => {
                 if !sel.contains(&i) {
                     self.view.shape_sel = vec![i];
+                    self.view.point_sel.clear();
                 }
                 // The shape clicked last decides the active instrument.
                 self.follow_shapes(&[i]);
@@ -140,15 +155,20 @@ impl Tangents {
                 let all = self.view.shape_sel.clone();
                 self.begin_edit(Grip::Move { grab: i }, &all, at, "move-shape");
             }
-            Pick::Empty => {
-                let base = if mods.shift { sel } else { Vec::new() };
-                if !mods.shift {
-                    self.view.shape_sel.clear();
-                }
-                self.view.anchor_sel = None;
-                self.canvas.drag = Some(CanvasDrag::Marquee { from: at, to: at, base });
-            }
+            Pick::Empty => self.begin_marquee(at, mods.shift),
         }
+    }
+
+    /// A marquee from `at` (shift: adding to the shapes and points selected).
+    pub(super) fn begin_marquee(&mut self, at: Point, shift: bool) {
+        let base = if shift { self.view.shape_sel.clone() } else { Vec::new() };
+        self.view.point_base = if shift { self.points() } else { Vec::new() };
+        self.view.point_sel = self.view.point_base.clone();
+        if !shift {
+            self.view.shape_sel.clear();
+        }
+        self.view.anchor_sel = None;
+        self.canvas.drag = Some(CanvasDrag::Marquee { from: at, to: at, base });
     }
 
     fn begin_edit(&mut self, what: Grip, indices: &[usize], from: Point, name: &'static str) {
@@ -169,6 +189,7 @@ impl Tangents {
         let changed: Vec<(usize, Shape)> = match d.what {
             Grip::Move { grab } => self.moved(&d, grab, at),
             Grip::Anchor { anchor } => self.anchor_moved(&d, anchor, at),
+            Grip::Points { grab } => self.points_dragged(&d, grab, at),
             Grip::Handle { anchor, side } => d.orig.iter().map(|(i, s)| (*i, bend(v, s, anchor, side, v.to_pt(at.x, at.y), mods.alt))).collect(),
             Grip::Box { handle: BoxHandle::Scale { x, y }, .. } if mods.cmd && x != 0 && y != 0 && d.orig.len() == 1 => {
                 d.orig.iter().map(|(i, s)| (*i, distort(|x, y| v.to_pt(x, y), s, (x, y), d.from, at, mods))).collect()
@@ -261,7 +282,7 @@ impl Tangents {
         let v = self.canvas_view();
         let mut sel = base.to_vec();
         if from.distance(to) >= DRAG_THRESHOLD {
-            for (i, s) in self.canvas.shapes.iter().enumerate() {
+            for (i, s) in self.canvas.shapes.iter().enumerate().filter(|(_, s)| self.shape_editable(s)) {
                 if !sel.contains(&i) && shapes::meets_rect(s, (from.x, from.y), (to.x, to.y), move |q| v.to_screen(q)) {
                     sel.push(i);
                 }
@@ -273,6 +294,12 @@ impl Tangents {
             self.follow_shapes(&sel);
         }
         self.view.shape_sel = sel;
+        // And the points inside it, of every shape it selects.
+        let mut points = self.view.point_base.clone();
+        if from.distance(to) >= DRAG_THRESHOLD {
+            points.extend(self.points_in(from, to).into_iter().filter(|p| !self.view.point_base.contains(p)));
+        }
+        self.view.point_sel = points;
     }
 
     /// Makes the instrument of `shapes` the active one (swatch, synth pane), when they all have
@@ -299,7 +326,7 @@ impl Tangents {
     }
 
     pub(super) fn select_all_shapes(&mut self) {
-        self.view.shape_sel = (0..self.canvas.shapes.len()).collect();
+        self.view.shape_sel = (0..self.canvas.shapes.len()).filter(|i| self.shape_editable(&self.canvas.shapes[*i])).collect();
         self.view.anchor_sel = None;
     }
 
@@ -335,6 +362,9 @@ impl Tangents {
     pub(super) fn nudge_selection(&mut self, n: Nudge) {
         let dt = n.steps as f64 * self.steps().beats() + n.beats as f64 * self.studio.ticks_per_beat() as f64 / TICKS_PER_QUARTER as f64;
         let dd = if n.semitones.abs() == 12 { n.semitones.signum() as f64 * self.scale_map().len() as f64 } else { f64::from(n.semitones) };
+        if self.nudge_points(dt, dd) {
+            return;
+        }
         let mut all = self.canvas.shapes.clone();
         if let Some((s, a)) = self.sel_anchor() {
             all[s].anchors[a].at = all[s].anchors[a].at.add(Pt::new(dt, dd));

@@ -73,6 +73,7 @@ impl Tangents {
                 self.view.brush_tip = t;
                 self.keep_brush_ink();
             }
+            Message::ToolsLayout(l) => self.set_tools_layout(l),
             Message::WaveKind(k) => {
                 self.ctx.menu = None;
                 self.set_wave_kind(k);

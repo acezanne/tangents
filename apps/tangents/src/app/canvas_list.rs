@@ -4,6 +4,11 @@
 //! one makes it the active channel (the inspector follows), selects all its shapes (select
 //! tool), and fits the canvas to them: zoomed across to their span, centred on their pitches.
 //! Neither the click nor the fit is an undo step.
+//!
+//! Each row has four small toggles, shown while the pointer is on the row (and always while
+//! on): lock (its shapes cannot be selected, moved, cut or erased; drawn receded), hide (its
+//! shapes and note marks are not drawn nor picked; it still sounds), both view settings kept
+//! per instrument in the tangents file; and mute and solo, the mixer's own (an undo step each).
 
 use super::{Message, Tangents};
 use crate::model::mix::Channel;
@@ -11,14 +16,67 @@ use crate::model::shapes::Shape;
 use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, MIN_PX_PER_BEAT, Viewport, grid_room};
 use crate::state::CanvasTool;
 use crate::ui::theme;
-use iced::widget::{Column, button, container, row, text};
+use crate::ui::icons::{Icon, icon};
+use iced::widget::{Column, button, container, mouse_area, row, text};
 use iced::{Alignment, Element, Length, Padding};
 
 /// The most instruments listed (the rest summed up in a line).
 const MOST: usize = 6;
 
+/// A row's toggles' side, and the glyph in it.
+const TOGGLE: f32 = 20.0;
+const GLYPH: f32 = 15.0;
+
+/// One of a row's toggles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flag {
+    Lock,
+    Hide,
+    Mute,
+    Solo,
+}
+
 impl Tangents {
-    /// The list, for the canvas's lower left corner (None: no instruments).
+    /// Per canvas instrument: (locked, hidden).
+    pub(super) fn inst_flags(&self) -> Vec<(bool, bool)> {
+        self.studio.instruments().iter().map(|i| (self.projects.is_locked(i.track), self.projects.is_hidden(i.track))).collect()
+    }
+
+    /// Whether a shape may be edited (selected, moved, cut, erased): its instrument neither
+    /// locked nor hidden. Owns what it needs, so it may be held while the app changes.
+    pub(super) fn editable_mask(&self) -> impl Fn(&Shape) -> bool + use<> {
+        let flags = self.inst_flags();
+        move |s: &Shape| flags.get(s.inst).is_none_or(|(l, h)| !l && !h)
+    }
+
+    /// Whether shape `s` may be edited (see [`Tangents::editable_mask`]).
+    pub(super) fn shape_editable(&self, s: &Shape) -> bool {
+        self.editable_mask()(s)
+    }
+
+    /// A row's toggle pressed: lock or hide (view settings in the tangents file, not undo
+    /// steps; the selection lets go of the shapes they take out of reach), mute or solo (the
+    /// mixer's own, an undo step each).
+    pub(super) fn canvas_flag(&mut self, i: usize, f: Flag) {
+        let Some(t) = self.studio.instruments().get(i).map(|x| x.track) else { return };
+        match f {
+            Flag::Lock | Flag::Hide => {
+                self.projects.toggle_view_flag(t, f == Flag::Hide);
+                let usable = self.editable_mask();
+                let shapes = &self.canvas.shapes;
+                let before = self.view.shape_sel.len();
+                self.view.shape_sel.retain(|k| shapes.get(*k).is_some_and(&usable));
+                if self.view.shape_sel.len() != before {
+                    self.view.anchor_sel = None;
+                }
+            }
+            Flag::Mute => self.mix(super::mixer::MixMsg::Mute(Channel::Inst(i))),
+            Flag::Solo => self.mix(super::mixer::MixMsg::Solo(Channel::Inst(i))),
+        }
+    }
+
+    /// The list, for the canvas's lower left corner (None: no instruments). A row's toggles
+    /// (lock, hide, mute, solo) show while the pointer is on it; one that is on shows always.
     pub(super) fn canvas_list(&self) -> Option<Element<'_, Message>> {
         let insts = self.studio.instruments();
         if insts.is_empty() {
@@ -26,34 +84,61 @@ impl Tangents {
         }
         let colors = self.inst_inks();
         let heard = self.heard_instruments();
+        let flags = self.inst_flags();
         let active = self.studio.active;
         let mut col = Column::new().spacing(0);
-        for i in 0..insts.len().min(MOST) {
+        for (i, inst) in insts.iter().enumerate().take(MOST) {
             let n = self.canvas.shapes.iter().filter(|s| s.inst == i).count();
             let on = i == active;
             let quiet = !heard.get(i).copied().unwrap_or(true);
+            let (locked, hidden) = flags.get(i).copied().unwrap_or_default();
             let ink = if on {
                 theme::text()
-            } else if quiet {
+            } else if quiet || hidden {
                 theme::text_faint()
             } else {
                 theme::text_dim()
             };
             let color = colors.get(i).copied().unwrap_or(theme::text_dim());
-            let dot = container(iced::widget::space().width(6).height(6)).style(move |_: &iced::Theme| container::Style {
-                background: Some(iced::Background::Color(if quiet { theme::fade(color, 0.4) } else { color })),
-                border: iced::Border { radius: 3.0.into(), ..iced::Border::default() },
+            let dot = container(iced::widget::space().width(7).height(7)).style(move |_: &iced::Theme| container::Style {
+                background: Some(iced::Background::Color(if quiet || hidden { theme::fade(color, 0.4) } else { color })),
+                border: iced::Border { radius: 3.5.into(), ..iced::Border::default() },
                 ..container::Style::default()
             });
-            let name = text(self.channel_name(Channel::Inst(i))).size(theme::CAPTION - 1.0).color(ink).wrapping(text::Wrapping::None);
-            let count = text(n.to_string()).size(theme::CAPTION - 1.0).color(theme::text_faint());
-            let line = row![dot, name, count].spacing(5).align_y(Alignment::Center);
-            col = col.push(button(line).padding([1, 4]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i)));
+            let name = text(self.channel_name(Channel::Inst(i))).size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
+            let count = text(n.to_string()).size(theme::TEXT_SM).color(theme::text_faint());
+            let line = row![dot, name, count].spacing(6).align_y(Alignment::Center);
+            let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
+            let hover = self.view.list_hover == Some(i);
+            let (muted, soloed) = (self.studio.muted(inst.track), self.studio.soloed(inst.track));
+            let toggles = [
+                (Flag::Lock, locked, Icon::Lock, theme::text(), if locked { "unlock shapes" } else { "lock shapes" }),
+                (Flag::Hide, hidden, if hidden { Icon::EyeOff } else { Icon::Eye }, theme::text(), if hidden { "show shapes" } else { "hide shapes" }),
+                (Flag::Mute, muted, Icon::SpeakerOff, theme::mute(), "mute"),
+                (Flag::Solo, soloed, Icon::Solo, theme::solo(), "solo"),
+            ];
+            let mut r = row![pick].spacing(2).align_y(Alignment::Center);
+            for (f, lit, glyph, lit_ink, tip) in toggles {
+                if !(hover || lit) {
+                    r = r.push(iced::widget::space().width(TOGGLE).height(TOGGLE));
+                    continue;
+                }
+                let b = button(container(icon(glyph, GLYPH, if lit { lit_ink } else { theme::text_faint() })).center(Length::Fill))
+                    .width(TOGGLE)
+                    .height(TOGGLE)
+                    .padding(0)
+                    .style(theme::icon_button(false))
+                    .on_press(Message::CanvasFlag(i, f));
+                let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+                r = r.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
+            }
+            let r = mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i));
+            col = col.push(r);
         }
         if insts.len() > MOST {
             col = col.push(
-                container(text(format!("+{} more", insts.len() - MOST)).size(theme::CAPTION - 1.0).color(theme::text_faint()))
-                    .padding(Padding { left: 15.0, ..Padding::ZERO }),
+                container(text(format!("+{} more", insts.len() - MOST)).size(theme::TEXT_SM).color(theme::text_faint()))
+                    .padding(Padding { left: 18.0, ..Padding::ZERO }),
             );
         }
         let pad = Padding { left: GUTTER + 4.0, bottom: 6.0, ..Padding::ZERO };
@@ -91,5 +176,87 @@ impl Tangents {
         if h > crate::model::notes::RULER_H {
             self.view.canvas_scroll_y = self.canvas_view().centred_on(lo, hi, h);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Projects;
+    use crate::model::project::Store;
+    use crate::model::shapes::{Anchor, Pt};
+    use crate::model::transform::Mods;
+    use crate::ui::canvas::CanvasInput;
+
+    fn line(inst: usize, d: f64) -> Shape {
+        Shape::new(inst, vec![Anchor::corner(Pt::new(0.0, d)), Anchor::corner(Pt::new(2.0, d))])
+    }
+
+    fn app(root: &std::path::Path) -> Tangents {
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+        let mut a = Tangents::with(studio, projects);
+        let _ = a.update(Message::SetEditor(crate::state::Editor::Canvas));
+        let _ = a.update(Message::Canvas(CanvasInput::Resized(iced::Size::new(1000.0, 600.0))));
+        let _ = a.update(Message::AddInstrument);
+        a.edit_shapes("setup", vec![line(0, 0.0), line(1, 2.0)]);
+        let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
+        a
+    }
+
+    fn click(a: &mut Tangents, t: f64, d: f64) {
+        let (x, y) = a.canvas_view().to_screen(Pt::new(t, d));
+        let p = iced::Point::new(x, y);
+        let _ = a.update(Message::Canvas(CanvasInput::Press { at: p, mods: Mods::default(), double: false }));
+        let _ = a.update(Message::Canvas(CanvasInput::Release { at: p }));
+    }
+
+    #[test]
+    fn a_locked_or_hidden_instruments_shapes_are_out_of_reach_and_the_flags_are_kept() {
+        let root = crate::tempdir::TempDir::new("canvas-flags");
+        let mut a = app(&root);
+        a.view.shape_sel = vec![0, 1];
+        let steps = a.studio.engine.can_undo();
+        let _ = a.update(Message::CanvasFlag(1, Flag::Lock));
+        assert_eq!(a.view.shape_sel, vec![0], "the selection lets go of it");
+        assert_eq!(a.studio.engine.can_undo(), steps);
+        click(&mut a, 1.0, 2.0);
+        assert!(a.view.shape_sel.is_empty(), "a click passes it over");
+        let _ = a.update(Message::SelectAll);
+        assert_eq!(a.view.shape_sel, vec![0], "select all too");
+        // The knife leaves it whole.
+        let _ = a.update(Message::SetCanvasTool(CanvasTool::Knife));
+        click(&mut a, 1.0, 2.0);
+        assert_eq!(a.canvas.shapes.len(), 2);
+        let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
+        // Unlocked, hidden: the same, and it still sounds.
+        let _ = a.update(Message::CanvasFlag(1, Flag::Lock));
+        let _ = a.update(Message::CanvasFlag(1, Flag::Hide));
+        click(&mut a, 1.0, 2.0);
+        assert!(a.view.shape_sel.is_empty());
+        assert!(a.studio.rendered().iter().any(|r| r.inst == 1), "a hidden instrument is heard");
+        a.projects.save(&mut a.studio).unwrap();
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+        let b = Tangents::with(studio, projects);
+        assert_eq!(b.inst_flags(), vec![(false, false), (false, true)], "kept in the tangents file");
+        // Shown again: in reach.
+        let _ = a.update(Message::CanvasFlag(1, Flag::Hide));
+        click(&mut a, 1.0, 2.0);
+        assert_eq!(a.view.shape_sel, vec![1]);
+    }
+
+    #[test]
+    fn mute_and_solo_are_the_mixers_own() {
+        let root = crate::tempdir::TempDir::new("canvas-mute");
+        let mut a = app(&root);
+        let t = a.studio.instruments()[1].track;
+        let _ = a.update(Message::CanvasFlag(1, Flag::Mute));
+        assert!(a.studio.muted(t));
+        let _ = a.update(Message::Mix(crate::app::mixer::MixMsg::Mute(Channel::Inst(1))));
+        assert!(!a.studio.muted(t), "the mixer's mute is the same switch");
+        let _ = a.update(Message::Undo);
+        assert!(a.studio.muted(t), "an undo step each, as in the mixer");
+        let _ = a.update(Message::CanvasFlag(0, Flag::Solo));
+        assert!(a.studio.soloed(a.studio.instruments()[0].track));
+        assert_eq!(a.quiet(), vec![false, true]);
     }
 }

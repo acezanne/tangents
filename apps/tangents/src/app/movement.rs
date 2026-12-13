@@ -1382,7 +1382,7 @@ impl Tangents {
     fn editor_view<'a>(&'a self, p: &'a Panel, e: Option<&'a Edit>) -> (Element<'a, Message>, f32) {
         let m = |x: MoveMsg| Message::Move(x);
         let mut tools = row![].spacing(2).align_y(Alignment::Center);
-        for (t, name, _) in CANVAS_TOOLS {
+        for (t, name, _) in CANVAS_TOOLS.into_iter().filter(|t| t.0.draws() || t.0 == CanvasTool::Select) {
             let on = self.mx.tool == t;
             let b = button(container(icon(t.icon(self.view.wave_kind), 13.0, if on { theme::text() } else { theme::text_dim() })).center(L::Fill))
                 .width(26)

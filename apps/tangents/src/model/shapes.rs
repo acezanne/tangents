@@ -276,7 +276,7 @@ impl Shape {
         Some([a.at, a.at.add(a.h_out.unwrap_or_default()), b.at.add(b.h_in.unwrap_or_default()), b.at])
     }
 
-    fn is_straight(&self, seg: usize) -> bool {
+    pub(crate) fn is_straight(&self, seg: usize) -> bool {
         self.anchors.get(seg).is_some_and(|a| a.h_out.is_none()) && self.anchors.get(seg + 1).is_some_and(|b| b.h_in.is_none())
     }
 
@@ -448,7 +448,18 @@ pub fn meets_rect(shape: &Shape, r0: (f32, f32), r1: (f32, f32), to_screen: impl
 
 /// The topmost shape (last drawn) the point `p` is on, if any.
 pub fn hit_test(shapes: &[Shape], p: (f32, f32), tol: f32, to_screen: impl Fn(Pt) -> (f32, f32) + Copy) -> Option<usize> {
-    shapes.iter().enumerate().rev().find(|(_, s)| hits(s, p, tol, to_screen)).map(|(i, _)| i)
+    hit_test_where(shapes, p, tol, to_screen, |_| true)
+}
+
+/// [`hit_test`] among the shapes `usable` allows (locked and hidden ones are passed over).
+pub fn hit_test_where(
+    shapes: &[Shape],
+    p: (f32, f32),
+    tol: f32,
+    to_screen: impl Fn(Pt) -> (f32, f32) + Copy,
+    usable: impl Fn(&Shape) -> bool,
+) -> Option<usize> {
+    shapes.iter().enumerate().rev().find(|(_, s)| usable(s) && hits(s, p, tol, to_screen)).map(|(i, _)| i)
 }
 
 /// Ramer–Douglas–Peucker: the points of `pts` (screen units) that keep the polyline within `eps`

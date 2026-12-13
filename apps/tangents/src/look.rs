@@ -36,6 +36,10 @@
 //!   `msg=colour-by:<track|note>` (also `canvas-colours:`, `arrangement-colours:`: the one
 //!   switch): the look's note colours;
 //! - `msg=theme:<light|dark>`: the look in that mode (its default colours);
+//! - `msg=tools:<vertical|horizontal>`: the tool switcher's layout; `msg=tool:<name>`: a canvas
+//!   tool (`select`, `knife`, `brush`, `line`, `curve`, `wave`); `msg=lock:<i>`, `hide:<i>`,
+//!   `mute:<i>`, `solo:<i>` (canvas instrument i's toggles in its list), `list-hover:<i>` (the
+//!   pointer on its row);
 //! - `msg=fullscreen` (the app's full screen flag toggled: there is no real window),
 //!   `msg=traffic-lights` (the toolbar laid out as under macOS's traffic lights, windowed, on
 //!   any system; full screen still has none);

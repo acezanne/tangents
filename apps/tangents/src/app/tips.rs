@@ -472,7 +472,7 @@ impl Tangents {
             .width(Length::Fill)
             .style(theme::thin_slider);
         let words = if v <= 0.0 { "off".to_string() } else { format!("{:.0} %", v * 100.0) };
-        let tip = crate::ui::nib::picker(&crate::model::ink::NIBS, ink.nib, v <= 0.0, |n| Message::Tip(TipMsg::Nib(n)));
+        let tip = crate::ui::nib::picker(&crate::model::ink::NIBS, ink.nib, v <= 0.0, false, |n| Message::Tip(TipMsg::Nib(n)));
         vec![
             row![label("expression"), s, container(text(words).size(theme::CAPTION).color(theme::text())).width(64)]
                 .spacing(6)

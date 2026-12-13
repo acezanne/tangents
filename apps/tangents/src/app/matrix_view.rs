@@ -306,7 +306,7 @@ nudge: pushing moves the value along, let go it stays",
     fn curve_editor(&self, cid: u64, color: Color) -> Element<'_, Message> {
         let Some(c) = self.projects.meta.matrix.curve(cid) else { return space().into() };
         let mut tools = Column::new().spacing(2).align_x(Alignment::Center);
-        for (t, name, key) in CANVAS_TOOLS {
+        for (t, name, key) in CANVAS_TOOLS.into_iter().filter(|t| t.0.draws() || t.0 == CanvasTool::Select) {
             let glyph = t.icon(self.view.wave_kind);
             let on = self.mx.tool == t;
             let b = button(container(icon(glyph, 15.0, if on { theme::text() } else { theme::text_dim() })).center(Length::Fill))
@@ -345,6 +345,7 @@ nudge: pushing moves the value along, let go it stays",
             CanvasTool::Line => "drag a straight line",
             CanvasTool::Curve => "click anchors; return or a double-click ends it, escape drops it",
             CanvasTool::Wave => "drag a box; the wheel while dragging sets the frequency",
+            CanvasTool::Knife => "",
         };
         let label = self.curve_wave_label();
         let hint = label.as_deref().unwrap_or(hint);

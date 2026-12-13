@@ -113,6 +113,16 @@ impl Ink {
         Ink { speed: self.speed.iter().rev().copied().collect(), ..self.clone() }
     }
 
+    /// The part of it from share `from` to share `to` of the length (a piece of a cut stroke),
+    /// sampled about as densely as the whole.
+    pub fn part(&self, from: f32, to: f32) -> Ink {
+        let (a, b) = (from.clamp(0.0, 1.0), to.clamp(0.0, 1.0));
+        let whole = self.speed.len().max(MIN_SAMPLES) - 1;
+        let n = (((b - a).abs() * whole as f32).round() as usize + 1).clamp(MIN_SAMPLES, MAX_SAMPLES);
+        let speed = (0..n).map(|k| self.speed_at(a + (b - a) * k as f32 / (n - 1) as f32)).collect();
+        Ink { speed, ..self.clone() }
+    }
+
     /// The same, for the shape mapped by `m` (canvas space): the nib turns with it.
     pub fn mapped(&self, m: &Affine) -> Ink {
         let Some(deg) = self.nib else { return self.clone() };
@@ -173,6 +183,11 @@ pub fn speed_profile(pts: &[(f32, f32)], times: &[f32]) -> Vec<f32> {
             (v * 100.0).round() / 100.0
         })
         .collect()
+}
+
+/// The length of the polyline `pts` in an ink's space (`aspect`: beats a degree is as wide).
+pub fn path_len(pts: &[Pt], aspect: f64) -> f64 {
+    pts.windows(2).map(|w| (w[1].t - w[0].t).hypot((w[1].d - w[0].d) * aspect)).sum()
 }
 
 /// The path's points (as [`Shape::flatten`] gives them) in the ink's space, and each one's
