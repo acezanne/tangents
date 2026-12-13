@@ -9,7 +9,10 @@
 //!   velocity and variation; a note or hit that would reach past the new end is cut there;
 //! - every automation lane (synth parameters and drum variance), wrap and all;
 //! - the matrix's curves (they span the arrangement: each is squeezed into both halves, so a row
-//!   plays as it did at any speed); a movement take is a curve, so it repeats too;
+//!   plays as it did at any speed); a movement take is a curve, so it repeats too. Not an
+//!   auto-automate loop: it plays on its own cycle, counted from the arrangement's start straight
+//!   on, so it is left as it is and goes on as it did (one longer than the arrangement plays
+//!   through, a shorter one keeps looping; see `bars::retimed_curves`);
 //! - the details of notes an imported MIDI file rendered (timing and velocity), onto the copies;
 //! - audio loops run on into the second half (as long as the loop divides the old length, it is
 //!   the same); code patterns render again over the new length.
@@ -23,8 +26,9 @@
 //!
 //! **/2** and **−1** cut the arrangement: everything that starts at or past the new end goes
 //! (notes, hits, automation points, the canvas shapes, and for /2 the second half of every
-//! matrix curve, the first stretched over the pass); notes reaching past it are cut; an undo
-//! brings it all back. ×2 then /2 is the arrangement as it was.
+//! matrix curve, the first stretched over the pass, an auto-automate loop left whole as for ×2);
+//! notes reaching past it are cut; an undo brings it all back. ×2 then /2 is the arrangement as
+//! it was.
 //!
 //! **Playing**, the loop follows the new length at once (`hand_session`): ×2 plays on into the
 //! second half; a cut with the playhead past the new end moves it to the same place in the bar
@@ -82,10 +86,7 @@ impl Tangents {
         let q = soundcraft_time::TICKS_PER_QUARTER as f64;
         let shapes = bars::tiled_shapes(&self.canvas.shapes, end as f64 / q, new_end as f64 / q);
         let times = new_end as f64 / end.max(1) as f64;
-        let mut matrix = self.projects.meta.matrix.clone();
-        for c in &mut matrix.curves {
-            c.strokes = bars::tiled_strokes(&c.strokes, times);
-        }
+        let matrix = bars::retimed_curves(&self.projects.meta.matrix, |s| bars::tiled_strokes(s, times));
         let mut tracks = self.projects.meta.tracks.clone();
         for s in tracks.values_mut() {
             s.take = None;
@@ -101,7 +102,7 @@ impl Tangents {
     }
 
     /// "−1" and "/2": the arrangement `bars` long (see the module notes); `halve`, the matrix's
-    /// curves keep their first half.
+    /// curves keep their first half (an auto-automate loop stays whole).
     fn cut_bars(&mut self, bars: i64, halve: bool) {
         let key = self.studio.gesture("bars");
         let r = self.cut_in(&key, bars, halve);
@@ -116,12 +117,7 @@ impl Tangents {
         self.studio.set_bars(key, bars)?;
         let beats = self.studio.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let shapes = bars::cut_shapes(&self.canvas.shapes, beats);
-        let mut matrix = self.projects.meta.matrix.clone();
-        if halve {
-            for c in &mut matrix.curves {
-                c.strokes = bars::halved_strokes(&c.strokes);
-            }
-        }
+        let matrix = if halve { bars::retimed_curves(&self.projects.meta.matrix, bars::halved_strokes) } else { self.projects.meta.matrix.clone() };
         if shapes == self.canvas.shapes && matrix == self.projects.meta.matrix {
             return self.rerender(key);
         }
@@ -384,6 +380,59 @@ mod tests {
         let diff = rms(&mut a[..n].iter().zip(&b[..n]).map(|(x, y)| x - y));
         assert!(level > 0.01, "it sounds: {level}");
         assert!(diff < level * 0.01, "the same within 1%: {diff} against {level}");
+    }
+
+    /// What matrix row `row` sends at song beat `b`, counted from the arrangement's start straight
+    /// on across its loop (as the free clock counts it).
+    fn heard(a: &Tangents, row: u64, b: f64) -> f32 {
+        let r = a.projects.meta.matrix.rows.iter().find(|r| r.id == row).unwrap();
+        let sig = a.row_signal(r).unwrap();
+        soundcraft_mix::sample_signal(&sig, b / a.arrangement_beats() * a.row_ratio(r))
+    }
+
+    /// The owner's case: a one-bar arrangement with auto-automate loops, one four bars long, one
+    /// two beats from beat 1, one three beats (off the bar lines), and a curve across the
+    /// arrangement. ×2: every loop goes on as it did (the long one plays through, not cut to a
+    /// bar and repeated), the curve plays twice; ×2 then /2 and an undo: the matrix as it was.
+    #[test]
+    fn auto_automate_loops_play_on_through_doubling() {
+        use crate::model::matrix::{Cycle, Source, Target, What};
+        let mut a = app();
+        assert_eq!(a.studio.bars(), 1);
+        let target = Target { track: a.studio.synth.0, what: What::Volume };
+        let mut m = a.projects.meta.matrix.clone();
+        let mut rows = Vec::new();
+        for cycle in [Some(Cycle { beats: 16.0, at: 0.0 }), Some(Cycle { beats: 2.0, at: 1.0 }), Some(Cycle { beats: 3.0, at: 0.0 }), None] {
+            let id = m.add_curve();
+            m.curve_mut(id).unwrap().strokes = vec![line(0, &[(0.0, 0.1), (0.3, 0.9), (0.6, 0.2), (1.0, 0.7)])];
+            let row = m.add_row(Source::Curve { id }, vec![target.clone()]).unwrap();
+            m.row_mut(row).unwrap().cycle = cycle;
+            rows.push(row);
+        }
+        a.projects.set_matrix(m);
+        a.edit_shapes("shapes", vec![line(0, &[(0.0, 0.0), (2.0, 3.0)])]);
+        let one = a.projects.meta.matrix.clone();
+        let beats: Vec<f64> = (0..256).map(|k| f64::from(k) / 8.0).collect();
+        let before: Vec<Vec<f32>> = rows.iter().map(|&r| beats.iter().map(|&b| heard(&a, r, b)).collect()).collect();
+        press(&mut a, BarStep::Double);
+        assert!(a.status.is_none(), "{:?}", a.status);
+        assert_eq!(a.studio.bars(), 2);
+        for (k, &r) in rows.iter().enumerate() {
+            let after: Vec<f32> = beats.iter().map(|&b| heard(&a, r, b)).collect();
+            let worst = before[k].iter().zip(&after).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+            assert!(worst < 0.02, "row {k}: off by {worst} after ×2");
+        }
+        let strokes = |m: &crate::model::matrix::Matrix| m.curves.iter().map(|c| c.strokes.clone()).collect::<Vec<_>>();
+        let (was, now) = (strokes(&one), strokes(&a.projects.meta.matrix));
+        assert_eq!(now[..3], was[..3], "the loops as they were");
+        assert_ne!(now[3], was[3], "the curve across the arrangement twice over");
+        let two = a.projects.meta.matrix.clone();
+        press(&mut a, BarStep::Halve);
+        assert_eq!(a.projects.meta.matrix, one, "×2 then /2");
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.projects.meta.matrix, two, "undo of /2");
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.projects.meta.matrix, one, "undo of ×2");
     }
 
     #[test]

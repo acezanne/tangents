@@ -10,7 +10,7 @@
 //!   odd counts (half of an odd count is not a whole number of bars).
 //! - **−1** takes the last bar away. Disabled at one bar.
 
-use crate::model::matrix::{Strokes, value_at};
+use crate::model::matrix::{Curve, Matrix, Row, Source, Strokes, value_at};
 use crate::model::settings::Detail;
 use crate::model::shapes::{Anchor, Pt, Shape};
 
@@ -114,6 +114,39 @@ fn retimed(s: &Shape, k: f64, off: f64) -> Shape {
     let t = |p: Pt| Pt::new(p.t * k, p.d);
     let anchors = s.anchors.iter().map(|a| Anchor { at: Pt::new(a.at.t * k + off, a.at.d), h_in: a.h_in.map(t), h_out: a.h_out.map(t) }).collect();
     Shape::new(s.inst, anchors)
+}
+
+/// The matrix after the arrangement's length changes, each curve's strokes put through `f` (×2:
+/// [`tiled_strokes`], /2: [`halved_strokes`]), except a curve that loops on its own cycle
+/// (auto-automate's, see `matrix::Cycle`): such a row plays on its own clock, counted from the
+/// arrangement's start straight on across its loop whatever the arrangement's length, so its
+/// curve is left exactly as it is and sounds as it did (one longer than the arrangement plays
+/// through, keeping its phase; a shorter one keeps looping, on or off the bar lines). A curve
+/// read both on its own cycle and across the arrangement stays with the looping rows; the
+/// others get a copy of it ("<name> copy", right after it) put through `f`.
+pub fn retimed_curves(m: &Matrix, f: impl Fn(&[Shape]) -> Vec<Shape>) -> Matrix {
+    let mut m = m.clone();
+    let curve = |r: &Row| match r.source {
+        Source::Curve { id } => Some(id),
+        _ => None,
+    };
+    let own: Vec<u64> = m.rows.iter().filter(|r| r.cycle.is_some()).filter_map(curve).collect();
+    let across = |id: u64| m.rows.iter().any(|r| r.cycle.is_none() && curve(r) == Some(id));
+    let shared: Vec<u64> = m.curves.iter().map(|c| c.id).filter(|id| own.contains(id) && across(*id)).collect();
+    for c in m.curves.iter_mut().filter(|c| !own.contains(&c.id)) {
+        c.strokes = f(&c.strokes);
+    }
+    for id in shared {
+        let Some(i) = m.curves.iter().position(|c| c.id == id) else { continue };
+        let copy = m.next_id();
+        let c = &m.curves[i];
+        let c = Curve { id: copy, name: format!("{} copy", c.name), strokes: f(&c.strokes) };
+        m.curves.insert(i + 1, c);
+        for r in m.rows.iter_mut().filter(|r| r.cycle.is_none() && curve(r) == Some(id)) {
+            r.source = Source::Curve { id: copy };
+        }
+    }
+    m
 }
 
 /// A matrix curve's strokes after "×2" (see [`tiled_strokes`]).
@@ -246,6 +279,46 @@ mod tests {
         // One and a half times: the second copy's first half only.
         let half = curve_signal(&tiled_strokes(&c, 1.5), 450);
         assert!((0..450).all(|k| (half[k] - one[k % 300]).abs() < 0.01));
+    }
+
+    /// A curve on its own cycle (auto-automate's) is left as it is by ×2 and /2; one read across
+    /// the arrangement is tiled or halved; one read both ways stays with the looping row and the
+    /// other row gets a copy.
+    #[test]
+    fn looping_curves_are_left_as_they_are() {
+        use crate::model::matrix::{Cycle, Target, What};
+        let t = Target { track: 1, what: What::Volume };
+        let mut m = Matrix::default();
+        let (looped, across, both) = (m.add_curve(), m.add_curve(), m.add_curve());
+        for c in &mut m.curves {
+            c.strokes = vec![line(0, &[(0.0, 0.1), (1.0, 0.9)])];
+        }
+        let loop_row = |m: &mut Matrix, id: u64| {
+            let r = m.add_row(Source::Curve { id }, vec![t.clone()]).unwrap();
+            m.row_mut(r).unwrap().cycle = Some(Cycle { beats: 16.0, at: 0.0 });
+        };
+        loop_row(&mut m, looped);
+        loop_row(&mut m, both);
+        m.add_row(Source::Curve { id: across }, vec![t.clone()]).unwrap();
+        let plain = m.add_row(Source::Curve { id: both }, vec![t.clone()]).unwrap();
+        let strokes = |m: &Matrix, id: u64| m.curve(id).unwrap().strokes.clone();
+        let one = strokes(&m, looped);
+        let ops =
+            [(retimed_curves(&m, |s| tiled_strokes(s, 2.0)), tiled_strokes(&one, 2.0)), (retimed_curves(&m, halved_strokes), halved_strokes(&one))];
+        for (d, f) in ops {
+            assert_eq!(strokes(&d, looped), one, "a loop as it was");
+            assert_eq!(strokes(&d, both), one, "a loop as it was, though shared");
+            assert_eq!(strokes(&d, across), f, "across the arrangement: tiled or halved");
+            let Source::Curve { id } = d.rows.iter().find(|r| r.id == plain).unwrap().source else { panic!() };
+            assert!(id != both && strokes(&d, id) == f, "the other row reads a copy");
+            assert_eq!(d.curve(id).unwrap().name, format!("{} copy", m.curve(both).unwrap().name));
+            assert_eq!(d.curves.len(), 4);
+        }
+        // Nothing looping: as before, every curve tiled.
+        let mut plain_only = m.clone();
+        plain_only.rows.retain(|r| r.cycle.is_none());
+        let d = retimed_curves(&plain_only, |s| tiled_strokes(s, 2.0));
+        assert!(d.curves.iter().all(|c| c.strokes == tiled_strokes(&one, 2.0)) && d.curves.len() == 3);
     }
 
     #[test]
