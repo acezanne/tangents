@@ -272,6 +272,12 @@ pub struct ProjectFile {
     pub locked: Vec<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<u64>,
+    /// Canvas groups muted and soloed, by group id (see `model::group`): their shapes play no
+    /// notes and their curves drive nothing. Undo steps, as a mixer's mute is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_muted: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_soloed: Vec<u64>,
     /// Tracks' heights set by hand (their header's handle dragged; see `app::heights`): the
     /// lane or grid under the header, in points, by track id. A view setting, not an undo step.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -471,6 +477,8 @@ impl ProjectFile {
             stopped: Vec::new(),
             locked: Vec::new(),
             hidden: Vec::new(),
+            group_muted: Vec::new(),
+            group_soloed: Vec::new(),
             heights: std::collections::BTreeMap::new(),
             tracks: std::collections::BTreeMap::new(),
             colors: std::collections::BTreeMap::new(),
@@ -1039,7 +1047,7 @@ mod tests {
         let (store, _dir) = temp_store();
         let mut a = ProjectFile::new("c3".into(), 100);
         a.shapes = vec![Shape {
-            nudge_ms: None,
+            nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
             tangents: Vec::new(),
             wave: None,
             env: None,

@@ -96,7 +96,10 @@ pub fn tiled_shapes(shapes: &[Shape], end: f64, new_end: f64) -> Vec<Shape> {
     let mut out: Vec<Shape> = shapes.iter().map(|s| if inside(s) || start_of(s).is_none() { s.clone() } else { s.shifted(grow, 0.0) }).collect();
     let mut by = end;
     while by < new_end - 1e-9 {
-        out.extend(shapes.iter().filter(|s| inside(s) && start_of(s).is_some_and(|t| t + by < new_end - 1e-9)).map(|s| s.shifted(by, 0.0)));
+        let copies: Vec<Shape> = shapes.iter().filter(|s| inside(s) && start_of(s).is_some_and(|t| t + by < new_end - 1e-9)).map(|s| s.shifted(by, 0.0)).collect();
+        // Each pass's copies of a group are a group of their own.
+        let copies = crate::model::group::renumbered(copies, &out);
+        out.extend(copies);
         by += end;
     }
     out

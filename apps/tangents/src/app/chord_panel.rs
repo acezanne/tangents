@@ -92,6 +92,8 @@ pub enum Source {
     Cell(usize, Kind),
     /// A scratchpad chord by its place.
     Scratch(usize),
+    /// The chord a block chord on the canvas plays (its popup's chord), by the shape's place.
+    Block(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -149,6 +151,11 @@ pub struct PanelState {
     /// Where a chord dropped now lands in the scratchpad; over the lane.
     pub drop_at: Option<usize>,
     pub over_lane: bool,
+    /// Over the canvas: where (a chord dropped there becomes a block chord, see
+    /// `block_chords`).
+    pub canvas_at: Option<Point>,
+    /// Where the pointer was first seen over the canvas during a press (a drag from there).
+    pub canvas_from: Option<Point>,
     /// A scratchpad chord pulsing (dragged in again), since when.
     pub pulse: Option<(usize, Instant)>,
     pub sound: Option<Sounding>,
@@ -363,6 +370,11 @@ impl Tangents {
                             self.chord_click(ChordMsg::Abs(a), true);
                         }
                     }
+                    Source::Block(i) => {
+                        if let Some(a) = self.canvas.shapes.get(i).and_then(|s| self.block_chord(s)) {
+                            self.chord_preview(&a);
+                        }
+                    }
                 }
             }
             PanelMsg::Move(at) => {
@@ -435,7 +447,12 @@ impl Tangents {
         let dragging = std::mem::take(&mut self.chords.panel.dragging);
         self.chords.panel.from = None;
         let (drop_at, lane) = (self.chords.panel.drop_at.take(), self.chords.panel.over_lane && self.projects.meta.lane_scratch);
+        let canvas_at = self.chords.panel.canvas_at.take();
+        self.chords.panel.canvas_from = None;
         let Some(src) = p.filter(|_| dragging) else { return };
+        if drop_at.is_none() && !lane && self.chord_drop(&src, canvas_at) {
+            return;
+        }
         let target = drop_at.or(lane.then_some(self.projects.meta.scratchpad.len()));
         let Some(at) = target else { return };
         match src {
@@ -445,6 +462,11 @@ impl Tangents {
                 }
             }
             Source::Scratch(i) => self.scratch_move(i, at),
+            Source::Block(_) => {
+                if let Some(a) = self.dragged_chord(&src) {
+                    self.scratch_add(a, Some(at));
+                }
+            }
         }
     }
 
@@ -456,6 +478,10 @@ impl Tangents {
 
     /// Escape closes the panel (the key panel, when open too, takes it first).
     pub(super) fn chord_panel_takes(&mut self, m: &Message) -> bool {
+        // A chord being dragged: escape drops the drag (nothing is made), not the panel.
+        if matches!(m, Message::Escape) && self.chord_drag_escape() {
+            return true;
+        }
         if !self.chords.open || self.view.key_panel {
             return false;
         }
@@ -511,7 +537,8 @@ impl Tangents {
             p.hover = None;
             p.dwell = None;
             p.drop_at = None;
-            if p.press.is_some() && !p.dragging {
+            // (A block chord's chord, pressed in its popup, may be dragged to the lane.)
+            if p.press.is_some() && !p.dragging && !matches!(p.press, Some(Source::Block(_))) {
                 p.press = None;
             }
         }
@@ -600,11 +627,9 @@ impl Tangents {
         let body = mouse_area(body).on_move(move |p| msg(PanelMsg::Move(p)));
         // The chord dragged, under the pointer (an empty pin when there is none).
         let ghost: Element<'_, Message> = match (&self.chords.panel.press, self.chords.panel.dragging, self.chords.panel.at) {
-            (Some(src), true, Some(at)) => {
-                let a = match src {
-                    Source::Cell(d, k) => self.cell_abs(*d, *k),
-                    Source::Scratch(i) => self.projects.meta.scratchpad.get(*i).cloned(),
-                };
+            // Over the canvas the canvas shows it (as the notes it would drop).
+            (Some(src), true, Some(at)) if self.chords.panel.canvas_at.is_none() => {
+                let a = self.dragged_chord(src);
                 let e: Element<'_, Message> = match a {
                     Some(a) => self.abs_block(&a, &scale, (PAD_W, PAD_BLOCK_H), true, 1.0, true),
                     None => space().into(),

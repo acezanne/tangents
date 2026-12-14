@@ -467,7 +467,7 @@ pub(super) mod tests {
         let t = a.studio.synth;
         // A held line on degree 2 over the first bar.
         let line = Shape {
-            nudge_ms: None,
+            nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
             tangents: Vec::new(),
             wave: None,
             env: None,

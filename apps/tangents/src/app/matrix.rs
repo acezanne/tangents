@@ -440,7 +440,12 @@ impl Tangents {
     pub fn source_status(&self, source: &Source) -> Option<Missing> {
         match source {
             Source::Curve { id } => self.projects.meta.matrix.curve(*id).is_none().then_some("curve gone"),
-            Source::Shape { index } => self.canvas.shapes.get(*index).is_none().then_some("source missing"),
+            Source::Shape { index } => match self.canvas.shapes.get(*index) {
+                None => Some("source missing"),
+                // A muted group's curve drives nothing (see `groups`).
+                Some(s) if !crate::model::group::audible(s, &self.projects.meta.group_muted, &self.projects.meta.group_soloed) => Some("its group is muted"),
+                Some(_) => None,
+            },
             Source::Tangent { id } => crate::model::physics::find(&self.canvas.shapes, *id).is_none().then_some("tangent gone"),
             Source::Control { control } => match control {
                 crate::controls::Control::Panel { id, .. } => self.projects.meta.matrix.perf_control(*id).is_none().then_some("control gone"),
@@ -468,7 +473,11 @@ impl Tangents {
                         .get(sh.inst)
                         .and_then(|i| s.track(i.track))
                         .map_or_else(|| "instrument".into(), |t| t.name.to_lowercase());
-                    let n = self.canvas.shapes.iter().take(*index + 1).filter(|x| x.inst == sh.inst).count();
+                    if sh.mod_curve {
+                        let n = self.canvas.shapes.iter().take(*index + 1).filter(|x| x.mod_curve).count();
+                        return format!("canvas curve {n}");
+                    }
+                    let n = self.canvas.shapes.iter().take(*index + 1).filter(|x| x.inst == sh.inst && !x.mod_curve).count();
                     format!("{inst} · shape {n}")
                 }
                 None => "source missing".into(),

@@ -341,7 +341,12 @@ impl Tangents {
         let full = self.studio.drum_hits_full(t);
         let add: Vec<crate::studio::FullHit> =
             sel.iter().zip(&copies).filter_map(|(h, c)| full.iter().find(|f| (f.0, f.1) == *h).map(|f| (c.0, c.1, f.2, f.3, f.4))).collect();
-        let r = self.studio.action("drums-duplicate", |s, k| s.add_drum_hits(k, t, &add).and_then(|()| s.dedupe_drum_hits(k, t, &copies)));
+        // Manual timing offsets go with the copies (see `timing`).
+        let nudges: Vec<((usize, i64), f64)> = sel.iter().zip(&copies).filter_map(|(h, c)| self.studio.hit_nudge(t, *h).map(|ms| (*c, ms))).collect();
+        let r = self.studio.action("drums-duplicate", |s, k| {
+            s.add_drum_hits(k, t, &add).and_then(|()| s.dedupe_drum_hits(k, t, &copies))?;
+            nudges.iter().try_for_each(|(c, ms)| s.set_hit_nudges(k, t, &[*c], Some(*ms)))
+        });
         self.report(r);
         self.view.drum_sel = copies;
     }

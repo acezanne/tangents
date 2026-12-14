@@ -40,7 +40,16 @@
 //! - `msg=credits`: the credits (settings → help & credits → credits; see `app::credits`);
 //!   `msg=credits-crates`: so, with the crates' list unfolded (`wheel=` scrolls it);
 //! - `msg=tools:<vertical|horizontal>`: the tool switcher's layout; `msg=tool:<name>`: a canvas
-//!   tool (`select`, `knife`, `brush`, `line`, `curve`, `wave`); `msg=lock:<i>`, `hide:<i>`,
+//!   tool (`select`, `knife`, `brush`, `line`, `curve`, `wave`, `block`);
+//! - `msg=blocks` (four block chords: upright, turned, rolled, one from a chord),
+//!   `msg=select-block:<i>` (block i selected: its box, handles and popup),
+//!   `msg=chord-ghost:<degree>` (that degree's seventh dragged from the chord panel over the
+//!   canvas: its ghost notes), `msg=shape-menu:<i>` (shape i's right-click menu),
+//!   `msg=make-curve:<i>` (shape i a modulation curve on the synth's pan),
+//!   `msg=curve-colour:<white|ink|accent|cyan|mint|amber|pink|violet>`;
+//! - `msg=group-demo` (a line on the synth, one on a second instrument and a modulation curve,
+//!   grouped and selected), `msg=group-enter` (inside that group, a member picked),
+//!   `msg=group-two` (a second group of two lines; the layers list then shows both groups); `msg=lock:<i>`, `hide:<i>`,
 //!   `mute:<i>`, `solo:<i>` (canvas instrument i's toggles in its list), `list-hover:<i>` (the
 //!   pointer on its row); `msg=subselect` (part of a shape's points subselected), `msg=cut` (the
 //!   knife across a shape: two pieces, the right one selected), `msg=full-width` (a line across

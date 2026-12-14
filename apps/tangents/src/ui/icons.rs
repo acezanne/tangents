@@ -121,6 +121,10 @@ pub enum Icon {
     ChordsKey,
     /// The chord lane on the scratchpad's chords: two blocks lying loose in an open tray.
     ChordsPad,
+    /// The block chord tool: a box, leaning a little, its notes as rows across it.
+    BlockChord,
+    /// The canvas's modulation curves: a dotted wave.
+    ModCurve,
 }
 
 #[derive(Clone, Copy)]
@@ -507,6 +511,24 @@ fn shape(icon: Icon) -> (Path, bool) {
                 let c = if down { p(12.0, 12.0 + k) } else { p(12.0 + k, 12.0) };
                 b.move_to(p(c.x + 0.9, c.y));
                 b.circle(c, 0.9);
+            }
+        }
+        Icon::BlockChord => {
+            // A box leaning right (an up-arpeggio), its top and bottom notes the edges, two rows
+            // between.
+            poly(b, &[(4.0, 19.0), (16.0, 19.0), (20.0, 5.0), (8.0, 5.0)]);
+            b.close();
+            for (y, x0, x1) in [(14.33_f32, 9.6_f32, 13.8_f32), (9.67, 10.9, 15.1)] {
+                poly(b, &[(x0, y), (x1, y)]);
+            }
+        }
+        Icon::ModCurve => {
+            // A wave of dots.
+            for k in 0..6 {
+                let x = 2.5 + k as f32 * 3.8;
+                let y = 12.0 - 6.0 * ((x - 2.5) / 19.0 * std::f32::consts::TAU).sin();
+                b.move_to(p(x + 0.4, y));
+                b.circle(p(x, y), 0.4);
             }
         }
         Icon::Knife => {

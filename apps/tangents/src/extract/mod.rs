@@ -260,7 +260,7 @@ pub fn shapes_of(notes: &[NoteKey], scale: &ScaleMap, join: i64, inst: usize) ->
             anchors.push(Anchor::corner(Pt::new(beats(e), d)));
         }
         if !anchors.is_empty() {
-            out.push(Shape { nudge_ms: None, tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors });
+            out.push(Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors });
         }
         phrase.clear();
     };

@@ -123,7 +123,8 @@ impl Projects {
         studio.set_swing(meta.swing as f32);
         super::settings::apply_swings(&mut studio, &meta.tracks);
         super::settings::apply_grains(&mut studio, &meta.tracks);
-        let want = super::canvas::render_for(&studio, &meta.shapes, meta.grid(), &meta.tracks);
+        let audible = crate::model::group::audible_shapes(&meta.shapes, &meta.group_muted, &meta.group_soloed);
+        let want = super::canvas::render_for(&studio, &audible, meta.grid(), &meta.tracks);
         // Code patterns' notes are made again the same way (a file saved by an older tangents,
         // or a session saved without its tangents file). Rendered notes in a piano roll
         // instrument (from an older tangents that opened projects before it knew their piano
@@ -134,7 +135,7 @@ impl Projects {
             studio.action("repair", |s, k| {
                 s.replace_rendered(k, &want)?;
                 super::canvas::set_detail_velocities(s, &meta.tracks)?;
-                super::canvas::set_shape_velocities(s, &meta.shapes, meta.grid(), &meta.tracks)?;
+                super::canvas::set_shape_velocities(s, &audible, meta.grid(), &meta.tracks)?;
                 for (_, clip, gens, _) in &generated {
                     s.replace_generated(k, *clip, gens)?;
                 }
@@ -290,6 +291,31 @@ impl Projects {
     }
 
     /// The chord scratchpad changed (an undo step, through the canvas' marks).
+    /// The canvas groups muted and soloed (see `groups`).
+    pub fn set_group_flags(&mut self, muted: Vec<u64>, soloed: Vec<u64>) {
+        if self.meta.group_muted != muted || self.meta.group_soloed != soloed {
+            self.meta.group_muted = muted;
+            self.meta.group_soloed = soloed;
+            self.meta_dirty = true;
+        }
+    }
+
+    /// Only the flags of groups `ids` kept: mute and solo, lock and hide (see `groups`).
+    pub fn keep_group_flags(&mut self, ids: &[u64]) {
+        let gone = |t: &u64| {
+            let g = u64::MAX - 1 - *t;
+            *t >= u64::MAX / 2 && *t != u64::MAX && !ids.contains(&g)
+        };
+        let (m, s) = (self.meta.group_muted.clone(), self.meta.group_soloed.clone());
+        self.set_group_flags(m.into_iter().filter(|g| ids.contains(g)).collect(), s.into_iter().filter(|g| ids.contains(g)).collect());
+        for list in [&mut self.meta.hidden, &mut self.meta.locked] {
+            if list.iter().any(gone) {
+                list.retain(|t| !gone(t));
+                self.meta_dirty = true;
+            }
+        }
+    }
+
     pub fn set_scratchpad(&mut self, pad: Vec<crate::model::chords::Abs>) {
         if self.meta.scratchpad != pad {
             self.meta.scratchpad = pad;

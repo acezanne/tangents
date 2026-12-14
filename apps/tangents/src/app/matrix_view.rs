@@ -123,7 +123,9 @@ impl Tangents {
     /// A row's colour: its shape's instrument's, the accent for a curve.
     pub(super) fn row_color(&self, s: &Source) -> Color {
         match s {
-            Source::Shape { index } => self.canvas.shapes.get(*index).map_or(theme::accent(), |sh| crate::ui::theme::track_ink(self.inst_color(sh.inst))),
+            Source::Shape { index } => self.canvas.shapes.get(*index).map_or(theme::accent(), |sh| {
+                if sh.mod_curve { theme::curve_ink(self.look.prefs.curve_colour) } else { crate::ui::theme::track_ink(self.inst_color(sh.inst)) }
+            }),
             Source::Tangent { id } => self.tangent_color_of(*id).unwrap_or_else(theme::accent),
             Source::Curve { .. } | Source::Control { .. } => theme::accent(),
         }
@@ -385,7 +387,7 @@ nudge: pushing moves the value along, let go it stays",
             CanvasTool::Line => "drag a straight line",
             CanvasTool::Curve => "click anchors; return or a double-click ends it, escape drops it",
             CanvasTool::Wave => "drag a box; the wheel while dragging sets the frequency",
-            CanvasTool::Knife => "",
+            CanvasTool::Knife | CanvasTool::Block => "",
         };
         let label = self.curve_wave_label();
         let hint = label.as_deref().unwrap_or(hint);

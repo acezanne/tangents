@@ -178,7 +178,7 @@ fn piano_roll_notes_take_alt_scroll_the_selection_alike() {
 
 fn line(inst: usize, a: (f64, f64), b: (f64, f64)) -> Shape {
     Shape {
-        nudge_ms: None,
+        nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
         tangents: Vec::new(),
         wave: None,
         env: None,

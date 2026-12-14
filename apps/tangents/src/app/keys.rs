@@ -81,8 +81,7 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         _ if *repeat => None,
         _ if cmd && latin == Some('z') => Some(if shift { Message::Redo } else { Message::Undo }),
         _ if modifiers.control() && latin == Some('y') => Some(Message::Redo),
-        _ if cmd && latin == Some('a') => Some(Message::SelectAll),
-        _ if cmd && !shift && latin.and_then(edit_letter).is_some() => latin.and_then(edit_letter),
+        _ if cmd && latin.and_then(|c| cmd_letter(c, shift)).is_some() => latin.and_then(|c| cmd_letter(c, shift)),
         _ if cmd && matches!(key.as_ref(), Key::Character("=" | "+")) => Some(Message::Zoom(1.25)),
         _ if cmd && matches!(key.as_ref(), Key::Character("-")) => Some(Message::Zoom(0.8)),
         _ if !cmd && !modifiers.control() && !modifiers.alt() => {
@@ -123,6 +122,16 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
             CANVAS_TOOLS.iter().find(|t| t.2 == c && t.0 != CanvasTool::Select).map(|t| Message::SetCanvasTool(t.0))
         }
         _ => None,
+    }
+}
+
+/// Cmd (and shift) and a letter: select all, group and ungroup (shift), and the edit letters.
+fn cmd_letter(c: char, shift: bool) -> Option<Message> {
+    match c {
+        'a' => Some(Message::SelectAll),
+        'g' => Some(Message::Group(!shift)),
+        _ if shift => None,
+        _ => edit_letter(c),
     }
 }
 

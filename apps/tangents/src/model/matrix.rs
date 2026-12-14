@@ -756,7 +756,7 @@ mod tests {
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
         Shape {
-            nudge_ms: None,
+            nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
             tangents: Vec::new(),
             wave: None,
             env: None,

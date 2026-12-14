@@ -80,6 +80,10 @@ pub enum TipMsg {
     /// The selected brush strokes' expression (0 to 1) and tip (see `model::ink`).
     Expression(f32),
     Nib(Option<f32>),
+    /// The selected block chords' steps (0 to 8) and roll (-1 to 1 grid steps a note; see
+    /// `model::block`).
+    Steps(f32),
+    Roll(f32),
 }
 
 /// The tooltip's item and since when; a panel slider's drag: its gesture, the canvas mark, the
@@ -145,6 +149,12 @@ fn moved(v: u8, by: f32) -> u8 {
 
 /// What a shape is: how it was drawn.
 fn kind(s: &Shape) -> &'static str {
+    if s.mod_curve {
+        return "mod curve";
+    }
+    if s.block.is_some() {
+        return "block chord";
+    }
     match (s.wave.is_some(), s.anchors.len()) {
         (true, _) => "wave",
         (false, 2) if s.anchors.iter().all(|a| a.h_in.is_none() && a.h_out.is_none()) => "line",
@@ -411,7 +421,14 @@ impl Tangents {
                         lines += 1;
                         body = body.push(panel_row(name, s.into(), Some(percent(value))));
                     }
-                } else {
+                }
+                let blocks = self.block_rows(&shapes);
+                if !blocks.is_empty() {
+                    lines += blocks.len();
+                    for r in blocks {
+                        body = body.push(r);
+                    }
+                } else if shapes.iter().all(|s| s.is_made()) {
                     // One line, as tall as a row (a wave's or a distorted shape's points).
                     lines += 1;
                     let note = text("points are made: nothing to smooth").size(theme::CAPTION).color(theme::text_faint());
@@ -491,6 +508,8 @@ impl Tangents {
                 self.report(r);
             }
             TipMsg::Expression(v) => self.set_expression(owner, v),
+            TipMsg::Steps(v) => self.set_block(owner, v, true),
+            TipMsg::Roll(v) => self.set_block(owner, v, false),
             TipMsg::Nib(n) => {
                 let mut all = self.canvas.shapes.clone();
                 for i in &self.view.shape_sel {
@@ -531,6 +550,82 @@ impl Tangents {
             .style(theme::thin_slider);
         let tip = crate::ui::nib::picker(&crate::model::ink::NIBS, ink.nib, v <= 0.0, false, |n| Message::Tip(TipMsg::Nib(n)));
         vec![panel_row("expression", s.into(), Some(percent(v))), panel_row("tip", tip, None)]
+    }
+
+    /// The panel's rows for the block chords among `shapes` (see `model::block`): their steps
+    /// and roll (the first one's), and the chord the first plays: a chord block to drag to the
+    /// scratchpad (a click sounds it), its notes' names, faint, when the chord field has no
+    /// name for them. None without blocks.
+    fn block_rows(&self, shapes: &[&Shape]) -> Vec<Element<'_, Message>> {
+        let Some((first, b)) = shapes.iter().find_map(|s| s.block.as_deref().map(|b| (*s, b))) else { return Vec::new() };
+        let steps = slider(0.0..=f32::from(crate::model::block::STEPS_MAX), f32::from(b.steps), |v| Message::Tip(TipMsg::Steps(v)))
+            .step(1.0_f32)
+            .on_release(Message::Tip(TipMsg::Done))
+            .width(Length::Fill)
+            .style(theme::thin_slider);
+        let roll = slider(-crate::model::block::ROLL_MAX..=crate::model::block::ROLL_MAX, b.roll, |v| Message::Tip(TipMsg::Roll(v)))
+            .step(0.05_f32)
+            .on_release(Message::Tip(TipMsg::Done))
+            .width(Length::Fill)
+            .style(theme::thin_slider);
+        let held = if b.chord.is_some() { "chord" } else { "" };
+        let steps_words = if held.is_empty() { b.steps.to_string() } else { format!("{}·", b.steps) };
+        let roll_words = match b.roll {
+            r if r.abs() < 0.025 => "off".to_string(),
+            r => format!("{}{:.0}%", if r > 0.0 { "↑" } else { "↓" }, r.abs() * 100.0),
+        };
+        vec![
+            panel_row("steps", steps.into(), Some(steps_words)),
+            panel_row("roll", roll.into(), Some(roll_words)),
+            panel_row("chord", self.block_chord_chip(first), None),
+        ]
+    }
+
+    /// The chord a block plays, as the chord lane shows chords (dragged to the scratchpad or
+    /// the lane; a click sounds it); its notes' names, faint, when it has no name.
+    fn block_chord_chip(&self, s: &Shape) -> Element<'_, Message> {
+        let i = self.canvas.shapes.iter().position(|x| std::ptr::eq(x, s)).unwrap_or(usize::MAX);
+        let chip_w = PANEL_W - 2.0 * PANEL_PAD - LABEL_W - COL_GAP;
+        let (Some(a), Some(scale)) = (self.block_chord(s), self.chord_scale()) else {
+            let names: Vec<String> = s
+                .block
+                .as_ref()
+                .map(|b| b.pitches(&self.inst_scale(s.inst)).into_iter().map(|p| crate::model::scales::pitch_name(p).to_lowercase()).collect())
+                .unwrap_or_default();
+            let words = if names.is_empty() { "no notes".to_string() } else { names.join(" ") };
+            return text(words).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None).into();
+        };
+        let msg = |m: super::chord_panel::PanelMsg| Message::Chords(super::chords::ChordMsg::Panel(m));
+        let src = super::chord_panel::Source::Block(i);
+        let block = self.abs_block(&a, &scale, (chip_w.min(96.0), ROW_H - 2.0), false, 1.0, false);
+        iced::widget::mouse_area(block)
+            .on_press(msg(super::chord_panel::PanelMsg::Press(src.clone())))
+            .on_release(msg(super::chord_panel::PanelMsg::Click(src)))
+            .interaction(iced::mouse::Interaction::Grab)
+            .into()
+    }
+
+    /// The steps or roll slider at `v`: the selected block chords' (one undo step a drag).
+    fn set_block(&mut self, owner: Owner, v: f32, steps: bool) {
+        self.begin_panel_drag(owner, if steps { "block-steps" } else { "block-roll" }, v);
+        let Some(d) = &self.tips.drag else { return };
+        let (key, mark) = (d.key.clone(), d.mark);
+        let mut shapes = self.canvas.shapes.clone();
+        for (i, was) in self.view.shape_sel.iter().zip(&d.shapes) {
+            let (Some(s), Some(b)) = (shapes.get_mut(*i), was.block.as_deref()) else { continue };
+            let n = v.round().clamp(0.0, f32::from(crate::model::block::STEPS_MAX)) as u8;
+            let nb = if steps {
+                if n == b.steps && b.chord.is_some() { b.clone() } else { b.with_steps(n) }
+            } else {
+                crate::model::block::Block { roll: v.clamp(-crate::model::block::ROLL_MAX, crate::model::block::ROLL_MAX), ..b.clone() }
+            };
+            *s = was.with_block(nb);
+        }
+        if shapes == self.canvas.shapes {
+            return;
+        }
+        let r = self.commit(&key, mark, shapes);
+        self.report(r);
     }
 
     /// The expression slider at `v`: the selected brush strokes' (one undo step a drag).

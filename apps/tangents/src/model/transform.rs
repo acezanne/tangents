@@ -94,6 +94,10 @@ impl Affine {
 
 /// `shape` with `m` (a map of canvas space) applied to its anchors and handles.
 pub fn transformed(shape: &Shape, m: &Affine) -> Shape {
+    // A block chord stretches, mirrors and leans as a block (see `model::block`).
+    if let Some(b) = &shape.block {
+        return shape.with_block(b.mapped(m));
+    }
     let pt = |p: Pt| {
         let (t, d) = m.apply(p.t, p.d);
         Pt::new(t, d)
@@ -114,7 +118,7 @@ pub fn transformed(shape: &Shape, m: &Affine) -> Shape {
         && m.c.abs() < 1e-12
         && let Some(w) = w.mapped(m.a, m.e, m.d, m.f)
     {
-        return Shape::of_wave(shape.inst, w);
+        return Shape { mod_curve: shape.mod_curve, group: shape.group.clone(), nudge_ms: shape.nudge_ms, ..Shape::of_wave(shape.inst, w) };
     }
     if shape.is_made()
         && let Some(e) = shape.envelope()
@@ -129,7 +133,7 @@ pub fn transformed(shape: &Shape, m: &Affine) -> Shape {
     }
     let anchors = shape.anchors.iter().map(|a| Anchor { at: pt(a.at), h_in: dir(a.h_in), h_out: dir(a.h_out) }).collect();
     // A brush stroke's ink stays (its profile goes by shares of the length), its nib turned.
-    Shape { ink: shape.ink.as_ref().map(|i| Box::new(i.mapped(m))), ..Shape::new(shape.inst, anchors) }
+    Shape { ink: shape.ink.as_ref().map(|i| Box::new(i.mapped(m))), mod_curve: shape.mod_curve, group: shape.group.clone(), nudge_ms: shape.nudge_ms, ..Shape::new(shape.inst, anchors) }
 }
 
 /// The shapes reversed in time about the middle of their span: the last note first. Each path
@@ -323,7 +327,7 @@ mod tests {
     fn shapes() -> Vec<Shape> {
         vec![
             Shape {
-                nudge_ms: None,
+                nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
                 tangents: Vec::new(),
                 wave: None,
                 env: None,
@@ -334,7 +338,7 @@ mod tests {
                 anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 2.0)]),
             },
             Shape {
-                nudge_ms: None,
+                nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
                 tangents: Vec::new(),
                 wave: None,
                 env: None,
@@ -389,7 +393,7 @@ mod tests {
         // Rotating a quarter turn on screen: a flat line of 96 points becomes an upright one of
         // 96 points, i.e. 96 / 14 degrees tall, whatever the units.
         let line = Shape {
-            nudge_ms: None,
+            nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
             tangents: Vec::new(),
             wave: None,
             env: None,
@@ -421,7 +425,7 @@ mod tests {
         // A step up: a beat on c, then a beat on e (degrees 0 and 2 of c major).
         let scale = ScaleMap::new(0, "major");
         let step = Shape {
-            nudge_ms: None,
+            nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
             tangents: Vec::new(),
             wave: None,
             env: None,

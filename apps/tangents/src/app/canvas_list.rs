@@ -10,6 +10,11 @@
 //! while the pointer is on the row (and always while on): lock (its shapes cannot be selected, moved, cut or erased; drawn receded), hide (its
 //! shapes and note marks are not drawn nor picked; it still sounds), both view settings kept
 //! per instrument in the tangents file; and mute and solo, the mixer's own (an undo step each).
+//!
+//! Under them, while there are any, the modulation curves (see `Shape::mod_curve`): a row of
+//! their own, "curves", with lock and hide (they play nothing, so no mute or solo); a click
+//! selects them all and fits the canvas to them. Their flags are kept with the instruments', by
+//! a track id no track has ([`CURVES_TRACK`]).
 
 use super::{Message, Tangents};
 use crate::model::mix::Channel;
@@ -23,6 +28,31 @@ use iced::{Alignment, Element, Length, Padding};
 
 /// The most instruments listed (the rest summed up in a line).
 const MOST: usize = 6;
+
+/// The curves' row, where the list's messages name an instrument.
+pub const CURVES: usize = usize::MAX;
+
+/// The track id the curves' lock and hide are kept under.
+pub const CURVES_TRACK: soundcraft_engine::model::TrackId = soundcraft_engine::model::TrackId(u64::MAX);
+
+/// The row of canvas group `g` (see `groups`), where the list's messages name an instrument.
+pub fn group_row(g: u64) -> usize {
+    usize::MAX - 1 - usize::try_from(g).unwrap_or(0)
+}
+
+/// The group a row is (none: an instrument's row or the curves').
+pub fn row_group(i: usize) -> Option<u64> {
+    (i != CURVES && i >= usize::MAX / 2).then(|| (usize::MAX - 1 - i) as u64)
+}
+
+/// The track id group `g`'s lock and hide are kept under (with the instruments' flags).
+pub fn group_track(g: u64) -> soundcraft_engine::model::TrackId {
+    soundcraft_engine::model::TrackId(u64::MAX - 1 - g)
+}
+
+/// The groups listed one by one while there are this many at most; more fold into a "groups"
+/// row that opens them.
+const GROUPS_SHOWN: usize = 3;
 
 /// A row's toggles' side, and the glyph in it.
 const TOGGLE: f32 = 20.0;
@@ -47,7 +77,30 @@ impl Tangents {
     /// locked nor hidden. Owns what it needs, so it may be held while the app changes.
     pub(super) fn editable_mask(&self) -> impl Fn(&Shape) -> bool + use<> {
         let flags = self.inst_flags();
-        move |s: &Shape| flags.get(s.inst).is_none_or(|(l, h)| !l && !h)
+        let (cl, ch) = self.curve_flags();
+        let (gl, gh) = self.group_view_flags();
+        move |s: &Shape| {
+            let layer = if s.mod_curve { !cl && !ch } else { flags.get(s.inst).is_none_or(|(l, h)| !l && !h) };
+            // A member of a locked or hidden group is too (either way).
+            layer && !s.group.iter().any(|g| gl.contains(g) || gh.contains(g))
+        }
+    }
+
+    /// The canvas groups locked, and hidden (see `groups`).
+    pub(super) fn group_view_flags(&self) -> (Vec<u64>, Vec<u64>) {
+        let ids = crate::model::group::ids(&self.canvas.shapes);
+        let of = |hide: bool| ids.iter().copied().filter(|g| if hide { self.projects.is_hidden(group_track(*g)) } else { self.projects.is_locked(group_track(*g)) }).collect();
+        (of(false), of(true))
+    }
+
+    /// The modulation curves' layer: (locked, hidden).
+    pub(super) fn curve_flags(&self) -> (bool, bool) {
+        (self.projects.is_locked(CURVES_TRACK), self.projects.is_hidden(CURVES_TRACK))
+    }
+
+    /// How many modulation curves the canvas has.
+    pub(super) fn curve_count(&self) -> usize {
+        self.canvas.shapes.iter().filter(|s| s.mod_curve).count()
     }
 
     /// Whether shape `s` may be edited (see [`Tangents::editable_mask`]).
@@ -59,7 +112,18 @@ impl Tangents {
     /// steps; the selection lets go of the shapes they take out of reach), mute or solo (the
     /// mixer's own, an undo step each).
     pub(super) fn canvas_flag(&mut self, i: usize, f: Flag) {
-        let Some(t) = self.studio.instruments().get(i).map(|x| x.track) else { return };
+        if let Some(g) = row_group(i) {
+            return self.group_flag(g, f);
+        }
+        let t = if i == CURVES {
+            if !matches!(f, Flag::Lock | Flag::Hide) {
+                return;
+            }
+            CURVES_TRACK
+        } else {
+            let Some(t) = self.studio.instruments().get(i).map(|x| x.track) else { return };
+            t
+        };
         match f {
             Flag::Lock | Flag::Hide => {
                 self.projects.toggle_view_flag(t, f == Flag::Hide);
@@ -82,8 +146,8 @@ impl Tangents {
     /// selection's panel can keep off it (see `tips`).
     pub(super) fn canvas_list_reach(&self, size: iced::Size) -> Option<iced::Rectangle> {
         let insts = self.studio.instruments();
-        let rows = insts.len().min(MOST) + usize::from(insts.len() > MOST);
-        let longest = (0..insts.len().min(MOST)).map(|i| self.channel_name(Channel::Inst(i)).chars().count()).max()?;
+        let rows = insts.len().min(MOST) + usize::from(insts.len() > MOST) + usize::from(self.curve_count() > 0) + self.group_rows_shown();
+        let longest = (0..insts.len().min(MOST)).map(|i| self.channel_name(Channel::Inst(i)).chars().count()).max()?.max(6);
         let (row_h, w) = (22.0, 40.0 + longest as f32 * 7.5 + 4.0 * (TOGGLE + 2.0));
         let h = rows as f32 * row_h + 6.0;
         Some(iced::Rectangle::new(iced::Point::new(0.0, size.height - h), iced::Size::new(GUTTER + 4.0 + w, h)))
@@ -100,7 +164,7 @@ impl Tangents {
         let active = self.studio.active;
         let mut col = Column::new().spacing(0);
         for (i, inst) in insts.iter().enumerate().take(MOST) {
-            let n = self.canvas.shapes.iter().filter(|s| s.inst == i).count();
+            let n = self.canvas.shapes.iter().filter(|s| s.inst == i && !s.mod_curve).count();
             let on = i == active;
             let quiet = !heard.get(i).copied().unwrap_or(true);
             let (locked, hidden) = flags.get(i).copied().unwrap_or_default();
@@ -160,20 +224,214 @@ impl Tangents {
                     .padding(Padding { left: 18.0, ..Padding::ZERO }),
             );
         }
+        for r in self.group_rows() {
+            col = col.push(r);
+        }
+        if let Some(r) = self.curves_row() {
+            col = col.push(r);
+        }
         let pad = Padding { left: GUTTER + 4.0, bottom: 6.0, ..Padding::ZERO };
         Some(container(col).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill).into())
     }
 
-    /// Instrument `i` from the list: active, its shapes selected, the canvas fitted to them.
+    /// The modulation curves' row (none while there are none): a dotted wave in the curve
+    /// colour, "curves", how many; lock and hide.
+    fn curves_row(&self) -> Option<Element<'_, Message>> {
+        let n = self.curve_count();
+        if n == 0 {
+            return None;
+        }
+        let (locked, hidden) = self.curve_flags();
+        let hover = self.view.list_hover == Some(CURVES);
+        let c = theme::curve_ink(self.look.prefs.curve_colour);
+        let glyph = icon(Icon::ModCurve, 12.0, if hidden { theme::fade(c, 0.4) } else { c });
+        let ink = if hidden { theme::text_faint() } else { theme::text_dim() };
+        let name = text("curves").size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
+        let count = text(n.to_string()).size(theme::TEXT_SM).color(theme::text_faint());
+        let line = row![glyph, name, count].spacing(4).align_y(Alignment::Center);
+        let pick = button(line).padding([2, 3]).style(theme::icon_button(false)).on_press(Message::CanvasInst(CURVES));
+        let mut r = row![pick].spacing(2).align_y(Alignment::Center);
+        let toggles = [
+            (Flag::Lock, locked, Icon::Lock, if locked { "unlock curves" } else { "lock curves" }),
+            (Flag::Hide, hidden, if hidden { Icon::EyeOff } else { Icon::Eye }, if hidden { "show curves" } else { "hide curves" }),
+        ];
+        for (f, lit, glyph, tip) in toggles {
+            if !(hover || lit) {
+                r = r.push(iced::widget::space().width(TOGGLE).height(TOGGLE));
+                continue;
+            }
+            let b = button(container(icon(glyph, GLYPH, if lit { theme::text() } else { theme::text_faint() })).center(Length::Fill))
+                .width(TOGGLE)
+                .height(TOGGLE)
+                .padding(0)
+                .style(theme::icon_button(false))
+                .on_press(Message::CanvasFlag(CURVES, f));
+            let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            r = r.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
+        }
+        let r = container(r).style(move |_: &iced::Theme| container::Style {
+            background: hover.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
+            border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
+            ..container::Style::default()
+        });
+        Some(mouse_area(r).on_enter(Message::CanvasListHover(Some(CURVES))).on_exit(Message::CanvasListLeave(CURVES)).into())
+    }
+
+    /// How many rows the groups take in the list.
+    fn group_rows_shown(&self) -> usize {
+        let n = crate::model::group::ids(&self.canvas.shapes).len();
+        match n {
+            0 => 0,
+            n if n <= GROUPS_SHOWN => n,
+            n => 1 + if self.view.groups_open { n.min(MOST) } else { 0 },
+        }
+    }
+
+    /// The groups' rows (see `groups`): each "group n", dots of its instruments' colours (a
+    /// dotted wave if it holds curves), how many shapes; lock, hide, mute and solo as an
+    /// instrument's. More than [`GROUPS_SHOWN`] fold into a "groups" row that opens them.
+    fn group_rows(&self) -> Vec<Element<'_, Message>> {
+        let ids = crate::model::group::ids(&self.canvas.shapes);
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let folded = ids.len() > GROUPS_SHOWN;
+        if folded {
+            let open = self.view.groups_open;
+            let line = row![
+                icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_faint()),
+                text("groups").size(theme::TEXT_MD).color(theme::text_dim()).wrapping(text::Wrapping::None),
+                text(ids.len().to_string()).size(theme::TEXT_SM).color(theme::text_faint()),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center);
+            out.push(button(line).padding([2, 5]).style(theme::icon_button(false)).on_press(Message::GroupsOpen(!open)).into());
+            if !open {
+                return out;
+            }
+        }
+        let colors = self.inst_inks();
+        let picked = self.selection_is_group().then(|| self.view.shape_sel.first().and_then(|i| self.canvas.shapes.get(*i)).and_then(|s| s.group.get(self.view.group_iso.len())).copied()).flatten();
+        let more = ids.len().saturating_sub(MOST);
+        for g in ids.into_iter().take(MOST) {
+            let members: Vec<&Shape> = self.canvas.shapes.iter().filter(|s| s.group.contains(&g)).collect();
+            let (locked, hidden) = (self.projects.is_locked(group_track(g)), self.projects.is_hidden(group_track(g)));
+            let (muted, soloed) = (self.projects.meta.group_muted.contains(&g), self.projects.meta.group_soloed.contains(&g));
+            let on = picked == Some(g);
+            let mut insts: Vec<usize> = members.iter().filter(|s| !s.mod_curve).map(|s| s.inst).collect();
+            insts.sort_unstable();
+            insts.dedup();
+            let mut hint = row![].spacing(2).align_y(Alignment::Center);
+            for k in insts.into_iter().take(3) {
+                let c = colors.get(k).copied().unwrap_or_else(theme::text_dim);
+                hint = hint.push(container(iced::widget::space().width(6).height(6)).style(move |_: &iced::Theme| container::Style {
+                    background: Some(iced::Background::Color(if hidden { theme::fade(c, 0.4) } else { c })),
+                    border: iced::Border { radius: 3.0.into(), ..iced::Border::default() },
+                    ..container::Style::default()
+                }));
+            }
+            if members.iter().any(|s| s.mod_curve) {
+                hint = hint.push(icon(Icon::ModCurve, 10.0, theme::curve_ink(self.look.prefs.curve_colour)));
+            }
+            let ink = if on { theme::text() } else if hidden || muted { theme::text_faint() } else { theme::text_dim() };
+            let name = text(format!("group {g}")).size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
+            let count = text(members.len().to_string()).size(theme::TEXT_SM).color(theme::text_faint());
+            let line = row![hint, name, count].spacing(6).align_y(Alignment::Center);
+            let i = group_row(g);
+            let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
+            let hover = self.view.list_hover == Some(i);
+            let toggles = [
+                (Flag::Lock, locked, Icon::Lock, theme::text(), if locked { "unlock group" } else { "lock group" }),
+                (Flag::Hide, hidden, if hidden { Icon::EyeOff } else { Icon::Eye }, theme::text(), if hidden { "show group" } else { "hide group" }),
+                (Flag::Mute, muted, Icon::Mute, theme::mute(), "mute group"),
+                (Flag::Solo, soloed, Icon::Solo, theme::solo(), "solo group"),
+            ];
+            let mut r = row![pick].spacing(2).align_y(Alignment::Center);
+            for (f, lit, glyph, lit_ink, tip) in toggles {
+                if !(hover || lit) {
+                    r = r.push(iced::widget::space().width(TOGGLE).height(TOGGLE));
+                    continue;
+                }
+                let b = button(container(icon(glyph, GLYPH, if lit { lit_ink } else { theme::text_faint() })).center(Length::Fill))
+                    .width(TOGGLE)
+                    .height(TOGGLE)
+                    .padding(0)
+                    .style(theme::icon_button(false))
+                    .on_press(Message::CanvasFlag(i, f));
+                let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+                r = r.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
+            }
+            let r = container(r).padding(Padding { left: if folded { 10.0 } else { 0.0 }, ..Padding::ZERO }).style(move |_: &iced::Theme| container::Style {
+                background: hover.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
+                border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
+                ..container::Style::default()
+            });
+            out.push(mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i)).into());
+        }
+        if more > 0 {
+            out.push(container(text(format!("+{more} more")).size(theme::TEXT_SM).color(theme::text_faint())).padding(Padding { left: 28.0, ..Padding::ZERO }).into());
+        }
+        out
+    }
+
+    /// Group `g`'s toggle: lock and hide as an instrument's (view settings, not undo steps);
+    /// mute and solo an undo step each (as the mixer's are), its shapes rendered again.
+    fn group_flag(&mut self, g: u64, f: Flag) {
+        match f {
+            Flag::Lock | Flag::Hide => {
+                self.projects.toggle_view_flag(group_track(g), f == Flag::Hide);
+                let usable = self.editable_mask();
+                let shapes = &self.canvas.shapes;
+                self.view.shape_sel.retain(|k| shapes.get(*k).is_some_and(&usable));
+            }
+            Flag::Mute | Flag::Solo => {
+                let (mut muted, mut soloed) = (self.projects.meta.group_muted.clone(), self.projects.meta.group_soloed.clone());
+                let list = if f == Flag::Mute { &mut muted } else { &mut soloed };
+                match list.iter().position(|x| *x == g) {
+                    Some(k) => {
+                        list.remove(k);
+                    }
+                    None => list.push(g),
+                }
+                self.projects.set_group_flags(muted, soloed);
+                let shapes = self.canvas.shapes.clone();
+                self.edit_shapes(if f == Flag::Mute { "group-mute" } else { "group-solo" }, shapes);
+            }
+        }
+    }
+
+    /// Group `g` from the list: its shapes selected (outside any group being edited), the
+    /// canvas fitted to them.
+    fn select_group(&mut self, g: u64) {
+        self.view.group_iso.clear();
+        self.set_canvas_tool(CanvasTool::Select);
+        let first = self.canvas.shapes.iter().position(|s| s.group.contains(&g));
+        let Some(first) = first else { return };
+        let path = self.canvas.shapes[first].group.iter().position(|x| *x == g).map(|k| self.canvas.shapes[first].group[..=k].to_vec()).unwrap_or_default();
+        self.view.shape_sel = self.canvas.shapes.iter().enumerate().filter(|(_, s)| s.group.starts_with(&path)).map(|(i, _)| i).collect();
+        self.view.anchor_sel = None;
+    }
+
+    /// Instrument `i` from the list (or the curves, [`CURVES`]): active, its shapes selected,
+    /// the canvas fitted to them.
     pub(super) fn canvas_inst(&mut self, i: usize) {
-        if i >= self.studio.instruments().len() {
+        if let Some(g) = row_group(i) {
+            return self.select_group(g);
+        }
+        let curves = i == CURVES;
+        if i >= self.studio.instruments().len() && !curves {
             return;
         }
-        self.set_tab(Channel::Inst(i));
+        if !curves {
+            self.set_tab(Channel::Inst(i));
+        }
         self.set_canvas_tool(CanvasTool::Select);
-        self.view.shape_sel = self.canvas.shapes.iter().enumerate().filter(|(_, s)| s.inst == i).map(|(k, _)| k).collect();
+        let mine = move |s: &Shape| if curves { s.mod_curve } else { s.inst == i && !s.mod_curve };
+        let usable = self.editable_mask();
+        self.view.shape_sel = self.canvas.shapes.iter().enumerate().filter(|(_, s)| mine(s) && (!curves || usable(s))).map(|(k, _)| k).collect();
         self.view.anchor_sel = None;
-        let span = self.canvas.shapes.iter().filter(|s| s.inst == i).filter_map(Shape::bounds).fold(
+        let span = self.canvas.shapes.iter().filter(|s| mine(s)).filter_map(Shape::bounds).fold(
             None,
             |acc: Option<(f64, f64, f64, f64)>, (t0, t1, lo, hi)| {
                 Some(acc.map_or((t0, t1, lo, hi), |(a, b, c, d)| (a.min(t0), b.max(t1), c.min(lo), d.max(hi))))

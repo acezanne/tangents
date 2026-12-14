@@ -81,6 +81,8 @@ pub enum CanvasInput {
     },
     /// One of the bar buttons right of the grid.
     Bars(BarStep),
+    /// While a chord is dragged from the chord panel: the pointer over the grid (none: off it).
+    ChordOver(Option<Point>),
     Resized(Size),
     /// A left press it did not take, with the select tool on (see `ui::margin`): where, clamped
     /// to the grid, and how far from it.
@@ -200,6 +202,26 @@ pub struct Canvas<'a> {
     /// shape's manual offset (`Shape::nudge_ms`) is marked at its start.
     pub timing: Vec<(Sounding, f32)>,
     pub marks: crate::model::timing::Marks,
+    /// Modulation curves (see `Shape::mod_curve`): their colour, and whether the layer is
+    /// locked and hidden (see `app::canvas_list`).
+    pub curve_color: Color,
+    pub curves_locked: bool,
+    pub curves_hidden: bool,
+    /// A chord being dragged in from the chord panel: the block it would make (drawn as ghost
+    /// notes).
+    pub ghost: Option<Shape>,
+    /// A chord may be being dragged from the chord panel: the pointer's place over the grid is
+    /// published ([`CanvasInput::ChordOver`]).
+    pub chord_drag: bool,
+    /// The selection is a group (its box gets corner brackets), and the shapes outside the group
+    /// being edited inside (drawn dimmed; see `app::groups`).
+    pub group_box: bool,
+    pub dimmed: Vec<usize>,
+    /// Canvas groups hidden, locked, and not heard (muted, or outside the soloed ones): their
+    /// members as if their layer were (see `app::groups`).
+    pub groups_hidden: Vec<u64>,
+    pub groups_locked: Vec<u64>,
+    pub groups_quiet: Vec<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -248,6 +270,11 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
             i.speed.iter().for_each(|v| v.to_bits().hash(h));
         }
         s.nudge_ms.map(f32::to_bits).hash(h);
+        (s.mod_curve, &s.group).hash(h);
+        if let Some(b) = &s.block {
+            (b.steps, b.skew.to_bits(), b.roll.to_bits()).hash(h);
+            b.chord.as_ref().map(|c| (&c.pitches, c.at.to_bits())).hash(h);
+        }
     }
 }
 
@@ -314,6 +341,39 @@ fn glow(f: &mut Frame, pts: &[Point], ink: Ink<'_>, level: f32, alpha: f32) {
     if level > 1.2 {
         f.stroke(&path, style(1.0, 0.5 * (level - 1.0)).with_color(fade(theme::text(), 0.5 * (level - 1.0) * alpha)));
     }
+}
+
+/// A group's box: dashed corner brackets a little outside its handles.
+fn group_brackets(f: &mut Frame, r: &Rect) {
+    let g = r.grown(crate::model::transform::BOX_PAD + 5.0);
+    let (x0, y0, x1, y1) = (g.x0 as f32, g.y0 as f32, g.x1 as f32, g.y1 as f32);
+    let arm = 14.0_f32.min((x1 - x0) / 3.0).min((y1 - y0) / 3.0);
+    let dash = canvas::LineDash { segments: &[3.0, 2.0], offset: 0 };
+    let stroke = Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(fade(theme::accent(), 0.85)) };
+    for (cx, cy, sx, sy) in [(x0, y0, 1.0, 1.0), (x1, y0, -1.0, 1.0), (x1, y1, -1.0, -1.0), (x0, y1, 1.0, -1.0)] {
+        let path = Path::new(|b| {
+            b.move_to(Point::new(cx + sx * arm, cy));
+            b.line_to(Point::new(cx, cy));
+            b.line_to(Point::new(cx, cy + sy * arm));
+        });
+        f.stroke(&path, stroke);
+    }
+}
+
+/// A modulation curve: a soft glow under a line of bright dots, in `c`.
+fn curve_dots(f: &mut Frame, pts: &[Point], c: Color, level: f32, alpha: f32) {
+    if pts.len() < 2 {
+        return glow(f, pts, &|a| Style::Solid(fade(c, a)), level, alpha);
+    }
+    let path = polyline(pts);
+    let g = theme::glow();
+    let wide = |w: f32, a: f32| Stroke { width: w, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default().with_color(fade(c, (a * alpha).min(1.0))) };
+    for (w, a) in [(9.0, 0.03 * level * g), (4.5, 0.07 * level * g)] {
+        f.stroke(&path, wide(w, a));
+    }
+    let dots = canvas::LineDash { segments: &[0.01, 4.5], offset: 0 };
+    let core = if level > 1.2 { 2.6 } else { 2.0 };
+    f.stroke(&path, Stroke { line_dash: dots, ..wide(core, 0.95) });
 }
 
 /// A band along `pts`, `ws` wide at each (screen points), its ends round: a variable-width
@@ -393,6 +453,45 @@ impl Canvas<'_> {
     /// instrument's colour, or by note through its pitches' colours; `clip` is the frame's clip
     /// (the bands' clips are cut to it).
     fn stroke_shape(&self, f: &mut Frame, s: &Shape, level: f32, alpha: f32, clip: Rectangle) {
+        if s.mod_curve {
+            return curve_dots(f, &self.screen(s), self.curve_color, level, alpha);
+        }
+        self.stroke_path(f, s, level, alpha, clip);
+        if let Some(b) = &s.block {
+            self.block_rows(f, s.inst, b, level, alpha, false);
+        }
+    }
+
+    /// A block chord's notes: a glowing row across it for each, in its note's colour (by note)
+    /// or the instrument's; `ghost`: as the ghost notes of a chord being dropped (soft capsules).
+    fn block_rows(&self, f: &mut Frame, inst: usize, b: &crate::model::block::Block, level: f32, alpha: f32, ghost: bool) {
+        let scale = self.scales.get(inst).unwrap_or(&self.scale);
+        let row_h = (self.view.y_of(0.0) - self.view.y_of(1.0)).abs();
+        for r in b.rows(scale, self.time.steps.beats()) {
+            let y = self.view.y_of(r.degree);
+            let (x0, x1) = (self.view.x_of(r.from), self.view.x_of(r.to));
+            let c = match self.scales.get(inst) {
+                Some(sc) if self.by_note => crate::ui::note_colour::at_degree(sc, r.degree),
+                _ => self.color(inst),
+            };
+            if ghost {
+                let h = (row_h * 0.7).clamp(3.0, 12.0);
+                let rect = Rectangle { x: x0, y: y - h / 2.0, width: (x1 - x0).max(1.0), height: h };
+                rounded(f, rect, h / 2.0, fade(c, 0.12 * alpha));
+                let dash = canvas::LineDash { segments: &[4.0, 3.0], offset: 0 };
+                f.stroke(
+                    &Path::rounded_rectangle(Point::new(rect.x, rect.y), rect.size(), (h / 2.0).into()),
+                    Stroke { line_dash: dash, ..Stroke::default().with_width(1.2).with_color(fade(c, 0.85 * alpha)) },
+                );
+                continue;
+            }
+            let inset = 3.0_f32.min((x1 - x0) / 4.0);
+            glow(f, &[Point::new(x0 + inset, y), Point::new(x1 - inset, y)], &|a| Style::Solid(fade(c, a)), level * 0.8, alpha * 0.85);
+        }
+    }
+
+    /// A shape's path as a glowing stroke (see [`Canvas::stroke_shape`]).
+    fn stroke_path(&self, f: &mut Frame, s: &Shape, level: f32, alpha: f32, clip: Rectangle) {
         let pts = self.screen(s);
         let thick = crate::model::ink::along(s).filter(|t| t.len() == pts.len());
         let draw = |f: &mut Frame, ink: Ink<'_>| match &thick {
@@ -511,8 +610,35 @@ impl Canvas<'_> {
         self.hidden.get(inst).copied().unwrap_or(false)
     }
 
-    /// Whether shape `s` may be picked (its instrument neither locked nor hidden).
+    /// Whether shape `s` is not drawn (its layer hidden: its instrument's, or the curves').
+    fn hides(&self, s: &Shape) -> bool {
+        let layer = if s.mod_curve { self.curves_hidden } else { self.hidden(s.inst) };
+        layer || s.group.iter().any(|g| self.groups_hidden.contains(g))
+    }
+
+    /// How strongly a shape's groups let it be drawn (locked or not heard: receding).
+    fn alpha_groups(&self, s: &Shape) -> f32 {
+        if s.group.iter().any(|g| self.groups_locked.contains(g) || self.groups_quiet.contains(g)) { 0.5 } else { 1.0 }
+    }
+
+    /// How strongly shape `s` is drawn (its layer muted or locked recedes).
+    fn alpha_shape(&self, s: &Shape) -> f32 {
+        let layer = if s.mod_curve {
+            if self.curves_locked { 0.5 } else { 1.0 }
+        } else {
+            self.alpha_of(s.inst)
+        };
+        layer * self.alpha_groups(s)
+    }
+
+    /// Whether shape `s` may be picked (its layer neither locked nor hidden).
     fn usable(&self, s: &Shape) -> bool {
+        if s.group.iter().any(|g| self.groups_hidden.contains(g) || self.groups_locked.contains(g)) {
+            return false;
+        }
+        if s.mod_curve {
+            return !self.curves_hidden && !self.curves_locked;
+        }
         !self.hidden(s.inst) && !self.locked.get(s.inst).copied().unwrap_or(false)
     }
 
@@ -558,23 +684,24 @@ impl Canvas<'_> {
         f.with_clip(area, |f| {
             // A shape that is only a curve for its pattern's x is drawn thinner and fainter.
             let curve = |inst: usize| if self.curves.get(inst).copied().unwrap_or(false) { 0.5 } else { 1.0 };
-            for (i, s) in self.shapes.iter().enumerate().filter(|(_, s)| !self.hidden(s.inst)) {
+            for (i, s) in self.shapes.iter().enumerate().filter(|(_, s)| !self.hides(s)) {
                 if !self.selected.contains(&i) {
-                    self.stroke_shape(f, s, curve(s.inst), self.alpha_of(s.inst) * curve(s.inst), area);
+                    let dim = if self.dimmed.contains(&i) { 0.3 } else { 1.0 };
+                    self.stroke_shape(f, s, curve(s.inst), self.alpha_shape(s) * curve(s.inst) * dim, area);
                 }
             }
             for s in self.selected.iter().filter_map(|i| self.shapes.get(*i)) {
-                self.stroke_shape(f, s, 1.7, self.alpha_of(s.inst) * curve(s.inst).max(0.75), area);
+                self.stroke_shape(f, s, 1.7, self.alpha_shape(s) * curve(s.inst).max(0.75), area);
             }
             if self.by_note {
-                for s in self.shapes.iter().filter(|s| !self.hidden(s.inst)) {
+                for s in self.shapes.iter().filter(|s| !self.hides(s) && !s.mod_curve) {
                     self.start_bead(f, s, self.alpha_of(s.inst) * curve(s.inst).max(0.6));
                 }
             }
             // Manual timing offsets: a mark at each nudged shape's start (see `ui::timing`).
             if self.marks.shows(true) {
                 let spacing = self.time.vp.width_of(self.time.steps.len(0));
-                for (i, s) in self.shapes.iter().enumerate().filter(|(_, s)| !self.hidden(s.inst)) {
+                for (i, s) in self.shapes.iter().enumerate().filter(|(_, s)| !self.hides(s) && !s.mod_curve) {
                     let (Some(ms), Some(p)) = (s.nudge_ms, s.flatten().first().map(|p| self.at(*p))) else { continue };
                     if !crate::ui::timing::visible(true, self.marks, spacing) {
                         continue;
@@ -822,6 +949,9 @@ impl Canvas<'_> {
         };
         if let Some(r) = self.view.sel_rect(self.shapes, self.selected) {
             self.draw_box(f, &r, if let Pick::Box(h) = hot { Some(h) } else { None });
+            if self.group_box {
+                group_brackets(f, &r);
+            }
         }
         if let Some(s) = self.lone()
             && matches!(hot, Pick::Anchor(_) | Pick::Handle(..))
@@ -869,7 +999,7 @@ impl Canvas<'_> {
     fn draw_head_glow(&self, f: &mut Frame, area: Rectangle) {
         let t = self.head.ticks as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let x = self.view.x_of(t);
-        for s in self.shapes.iter().filter(|s| self.heard.get(s.inst).copied().unwrap_or(false) && !self.hidden(s.inst)) {
+        for s in self.shapes.iter().filter(|s| self.heard.get(s.inst).copied().unwrap_or(false) && !self.hides(s) && !s.mod_curve) {
             let Some(d) = degree_on(s, t) else { continue };
             let c = self.color_at(s.inst, d);
             let a = self.alpha_of(s.inst);
@@ -919,6 +1049,13 @@ impl Canvas<'_> {
 
     /// The shape being drawn, its anchors, and a curve's rubber band to the pointer.
     fn draw_draft(&self, f: &mut Frame, state: &Pointer, area: Rectangle) {
+        // A chord dragged in from the chord panel: its block faint, its notes as ghost notes.
+        if let Some(g) = &self.ghost
+            && let Some(b) = &g.block
+        {
+            self.stroke_path(f, g, 0.8, 0.45, area);
+            self.block_rows(f, g.inst, b, 1.0, 1.0, true);
+        }
         let Some(d) = &self.draft else { return };
         let c = self.color(self.active);
         self.stroke_shape(f, d, 1.3, 1.0, area);
@@ -1003,6 +1140,10 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.margin.owner && !state.pressed => {
                 Some(Action::publish(CanvasInput::Release { at: margin::clamp(local?, grid_rect(size)) }))
             }
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) if self.chord_drag && !state.pressed => {
+                let over = at.filter(|p| p.x >= GUTTER && p.y >= RULER_H && p.x <= timeline::right(size.width));
+                Some(Action::publish(CanvasInput::ChordOver(over)))
+            }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
                 state.at = local;
                 Some(Action::publish(CanvasInput::Drag { at: local?, mods: state.mods }).and_capture())
@@ -1057,8 +1198,9 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             hash_shapes(self.shapes, h);
             (self.selected, self.anchor, self.tool == CanvasTool::Select, &self.muted, &self.curves).hash(h);
             (&self.locked, &self.hidden, self.points).hash(h);
-            (self.by_note, &self.scales).hash(h);
-            for c in &self.colors {
+            (self.by_note, &self.scales, self.curves_locked, self.curves_hidden, &self.dimmed).hash(h);
+            (&self.groups_hidden, &self.groups_locked, &self.groups_quiet).hash(h);
+            for c in self.colors.iter().chain([&self.curve_color]) {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }
         });
@@ -1233,7 +1375,7 @@ mod tests {
     #[test]
     fn the_glow_sits_where_the_renderer_reads_the_path() {
         let s = Shape {
-            nudge_ms: None,
+            nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
             tangents: Vec::new(),
             wave: None,
             env: None,

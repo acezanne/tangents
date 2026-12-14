@@ -243,6 +243,16 @@ pub fn accent() -> Color {
     current().accent
 }
 
+/// The colour modulation curves are drawn in (see `model::theme::CurveColour`): readable on
+/// either background (the white is the text's ink: the warm black on paper).
+pub fn curve_ink(c: crate::model::theme::CurveColour) -> Color {
+    match (c, c.palette_index()) {
+        (_, Some(k)) => track_ink(crate::ui::palette::PALETTE[k]),
+        (crate::model::theme::CurveColour::Accent, None) => accent(),
+        _ => text(),
+    }
+}
+
 /// The accent as a wash at `alpha` (0..1): on paper a little lighter-handed, where a strong
 /// accent tint turns muddy.
 pub fn accent_wash(alpha: f32) -> Color {

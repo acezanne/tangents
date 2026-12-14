@@ -65,6 +65,8 @@ pub enum LookMsg {
     TimingFlipped(bool),
     /// Auto-automate on or off (see `autoauto`).
     AutoAutomate(bool),
+    /// The canvas's modulation curves' colour.
+    CurveColour(crate::model::theme::CurveColour),
 }
 
 /// The theme as the prefs keep it, the picker open and its hue, the settings tab shown.
@@ -155,6 +157,10 @@ impl Tangents {
                     self.auto_close_now();
                 }
                 self.movement.menu = None;
+                self.save_look();
+            }
+            LookMsg::CurveColour(c) => {
+                self.look.prefs.curve_colour = c;
                 self.save_look();
             }
         }
@@ -251,7 +257,49 @@ impl Tangents {
             .push(space().height(10))
             .push(self.timing_section())
             .push(space().height(10))
+            .push(self.curve_colour_section())
+            .push(space().height(10))
             .push(self.auto_section())
+            .into()
+    }
+
+    /// The canvas's modulation curves' colour: a swatch each (the one in use ringed), its name.
+    fn curve_colour_section(&self) -> Element<'_, Message> {
+        use crate::model::theme::CurveColour;
+        let now = self.look.prefs.curve_colour;
+        let dark = theme::is_dark();
+        let mut swatches = row![].spacing(4).align_y(Alignment::Center);
+        for c in CurveColour::ALL {
+            let ink = theme::curve_ink(c);
+            let on = c == now;
+            let dot = container(space().width(12).height(12)).style(move |_: &iced::Theme| container::Style {
+                background: Some(iced::Background::Color(ink)),
+                border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
+                ..container::Style::default()
+            });
+            let ring = container(dot).padding(3).style(move |_: &iced::Theme| container::Style {
+                border: iced::Border { color: if on { theme::text() } else { iced::Color::TRANSPARENT }, width: 1.0, radius: 9.0.into() },
+                ..container::Style::default()
+            });
+            let b = button(ring).padding(0).style(theme::icon_button(false)).on_press(Message::Look(LookMsg::CurveColour(c)));
+            let tip = container(text(c.name(dark)).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            swatches = swatches.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
+        }
+        Column::new()
+            .spacing(4)
+            .push(caption("modulation curves"))
+            .push(
+                row![
+                    text("colour").size(TEXT_SM).color(theme::text_dim()).width(64),
+                    swatches,
+                    text(now.name(dark)).size(TEXT_SM).color(theme::text()),
+                    space().width(Length::Fill)
+                ]
+                .spacing(8)
+                .padding([2, 6])
+                .align_y(Alignment::Center),
+            )
+            .push(text("canvas shapes made modulation curves are drawn dotted in it.").size(theme::CAPTION).color(theme::text_faint()))
             .into()
     }
 

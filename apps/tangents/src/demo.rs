@@ -65,7 +65,7 @@ pub fn fill(studio: &mut Studio) -> Res<()> {
 pub fn shapes() -> Vec<crate::model::shapes::Shape> {
     use crate::model::shapes::{Anchor, Pt, Shape, smooth};
     let line = |inst: usize, a: (f64, f64), b: (f64, f64)| Shape {
-        nudge_ms: None,
+        nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
         tangents: Vec::new(),
         wave: None,
         env: None,
@@ -80,7 +80,7 @@ pub fn shapes() -> Vec<crate::model::shapes::Shape> {
         .map(|&(t, d)| Pt::new(t, d))
         .collect();
     let curve = Shape {
-        nudge_ms: None,
+        nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
         tangents: Vec::new(),
         wave: None,
         env: None,
@@ -95,7 +95,7 @@ pub fn shapes() -> Vec<crate::model::shapes::Shape> {
         ],
     };
     vec![
-        Shape { nudge_ms: None, tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors: smooth(&wave) },
+        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors: smooth(&wave) },
         line(1, (0.0, 4.0), (4.0, 4.0)),
         line(1, (4.0, 5.0), (8.0, 5.0)),
         line(2, (0.5, 7.0), (1.5, 11.0)),

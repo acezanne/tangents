@@ -253,7 +253,7 @@ mod tests {
         let mut a = app();
         let _ = a.update(Message::SetEditor(crate::state::Editor::Canvas));
         let line = Shape {
-            nudge_ms: None,
+            nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
             tangents: Vec::new(),
             wave: None,
             env: None,

@@ -70,9 +70,10 @@ impl Tangents {
         self.edit_shapes("cut", all);
     }
 
-    /// Whether shape `i` may be cut (its instrument neither locked nor hidden).
+    /// Whether shape `i` may be cut (its layer neither locked nor hidden; not a block chord).
     fn cuttable(&self, i: usize) -> bool {
-        self.canvas.shapes.get(i).is_some_and(|s| self.shape_editable(s))
+        // A block chord is not cut (it is a box of notes; stretch it instead).
+        self.canvas.shapes.get(i).is_some_and(|s| self.shape_editable(s) && s.block.is_none())
     }
 
     /// The cut `c` (segment, parameter) of `s`, near the screen point `near`: with snap on, where

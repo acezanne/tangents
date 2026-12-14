@@ -56,6 +56,9 @@ pub struct Snapshot {
     pub sections: Vec<crate::model::sections::Section>,
     /// The chord scratchpad (see `chord_panel`).
     pub scratchpad: Vec<crate::model::chords::Abs>,
+    /// The canvas groups muted and soloed (see `groups`).
+    pub group_muted: Vec<u64>,
+    pub group_soloed: Vec<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +104,11 @@ pub enum CanvasDrag {
         base: Vec<usize>,
     },
     Ruler,
+    /// Block chord tool: the box from `from` to `to` (see `model::block`).
+    Block {
+        from: Pt,
+        to: Pt,
+    },
     /// Knife: a press at `from`, the pointer at `to` (screen points); a click cuts there, a
     /// stroke wherever it crosses shapes (see `knife`).
     Knife {
@@ -130,19 +138,22 @@ pub struct CanvasState {
 }
 
 impl CanvasState {
-    /// The canvas of a project just opened: its shapes, under the session's mark.
-    pub fn new(
-        shapes: Vec<Shape>,
-        mark: u64,
-        grid: Grid,
-        tracks: Tracks,
-        matrix: crate::model::matrix::Matrix,
-        sections: Vec<crate::model::sections::Section>,
-        scratchpad: Vec<crate::model::chords::Abs>,
-    ) -> CanvasState {
+    /// The canvas of a project just opened (`meta`): its shapes, under the session's mark.
+    pub fn new(meta: &crate::model::project::ProjectFile, mark: u64, grid: Grid) -> CanvasState {
+        let m = meta;
+        let snap = Snapshot {
+            shapes: m.shapes.clone(),
+            grid,
+            tracks: m.tracks.clone(),
+            matrix: m.matrix.clone(),
+            sections: m.sections.clone(),
+            scratchpad: m.scratchpad.clone(),
+            group_muted: m.group_muted.clone(),
+            group_soloed: m.group_soloed.clone(),
+        };
         let mut history = HashMap::new();
-        history.insert(mark, Snapshot { shapes: shapes.clone(), grid, tracks, matrix, sections, scratchpad });
-        CanvasState { shapes, history, mark, next_mark: mark, ..CanvasState::default() }
+        history.insert(mark, snap);
+        CanvasState { shapes: m.shapes.clone(), history, mark, next_mark: mark, ..CanvasState::default() }
     }
 
     /// The snapshot kept under `mark`, if any.
@@ -193,7 +204,9 @@ pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tra
     let mut out = Vec::new();
     for (i, inst) in studio.instruments().iter().enumerate() {
         // A shape with a notes tangent plays its ball (see `model::physics`).
-        let mine: Vec<Shape> = shapes.iter().filter(|s| s.inst == i).map(|s| crate::model::physics::played(s).into_owned()).collect();
+        // Modulation curves play no notes (they are the matrix's sources).
+        let mine: Vec<Shape> =
+            shapes.iter().filter(|s| s.inst == i && !s.mod_curve).map(|s| crate::model::physics::played(s).into_owned()).collect();
         // Shapes a code pattern samples (`x`) are curves only: they render no notes themselves.
         if mine.is_empty() || super::pattern::follows_shapes(tracks, inst.track) {
             continue;
@@ -204,6 +217,8 @@ pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tra
         let to: HashMap<NoteKey, NoteKey> = own.detail.iter().flat_map(|d| d.0.iter().map(|x| (x.at(), x.key()))).collect();
         // Shapes whose ink shows render on their own: their notes changed by it (see
         // `model::ink`), but for those a track's detail names (it has them as they were set).
+        // Block chords play their own notes (see `model::block`).
+        let (blocks, mine): (Vec<Shape>, Vec<Shape>) = mine.into_iter().partition(|s| s.block.is_some());
         let (inked, plain): (Vec<Shape>, Vec<Shape>) = mine.into_iter().partition(|s| s.ink.as_ref().is_some_and(|i| i.shows()));
         let notes = render::render(&plain, &scale, steps, total);
         let mut seen: HashSet<NoteKey> = notes.iter().map(|r| r.key).collect();
@@ -213,6 +228,11 @@ pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tra
             let (named, free): (Vec<NoteKey>, Vec<NoteKey>) = keys.partition(|k| to.contains_key(k));
             let expressed = ink::express(s, &free, total);
             out.extend(named.iter().filter_map(|k| to.get(k)).chain(&expressed).map(|key| Rendered { inst: s.inst, key: *key }));
+        }
+        for s in &blocks {
+            let Some(b) = &s.block else { continue };
+            let keys = b.notes(&scale, steps, total).into_iter().filter(|k| seen.insert(*k));
+            out.extend(keys.map(|k| Rendered { inst: s.inst, key: to.get(&k).copied().unwrap_or(k) }).collect::<Vec<_>>());
         }
     }
     out.sort();
@@ -339,6 +359,7 @@ impl Tangents {
                 }
             }
             CanvasInput::Bars(step) => self.bar_step(step),
+            CanvasInput::ChordOver(at) => self.chord_over(at),
             CanvasInput::Resized(size) => {
                 self.view.roll_size = size;
                 self.fit_if_needed();
@@ -420,6 +441,10 @@ impl Tangents {
                 self.canvas.drag = Some(CanvasDrag::Pull { at });
             }
             CanvasTool::Knife => self.canvas.drag = Some(CanvasDrag::Knife { from: at, to: at }),
+            CanvasTool::Block => {
+                let p = self.snap(pt);
+                self.canvas.drag = Some(CanvasDrag::Block { from: p, to: p });
+            }
         }
     }
 
@@ -440,6 +465,7 @@ impl Tangents {
                 self.canvas.drag = Some(CanvasDrag::Brush { pts, times, from });
             }
             Some(CanvasDrag::Line { from, .. }) => self.canvas.drag = Some(CanvasDrag::Line { from, to: self.snap(pt) }),
+            Some(CanvasDrag::Block { from, .. }) => self.canvas.drag = Some(CanvasDrag::Block { from, to: self.snap(pt) }),
             Some(CanvasDrag::Wave { from, period, .. }) => self.canvas.drag = Some(CanvasDrag::Wave { from, to: self.snap(pt), period, at }),
             Some(CanvasDrag::WaveGrip { i, width, orig, from, gesture, .. }) => {
                 let gesture = self.wave_grip(i, width, &orig, from, at, mods, gesture);
@@ -473,6 +499,12 @@ impl Tangents {
                 let (a, b) = (v.to_screen(from), v.to_screen(to));
                 if (a.0 - b.0).hypot(a.1 - b.1) >= DRAG_THRESHOLD {
                     self.add_shape(vec![Anchor::corner(from), Anchor::corner(to)]);
+                }
+            }
+            Some(CanvasDrag::Block { from, to }) => {
+                let v = self.canvas_view();
+                if (v.x_of(to.t) - v.x_of(from.t)).abs() >= DRAG_THRESHOLD {
+                    self.add(Shape::of_block(self.studio.active, crate::model::block::Block::new(from, to)));
                 }
             }
             Some(CanvasDrag::Wave { from, to, period, .. }) => {
@@ -654,6 +686,9 @@ impl Tangents {
             self.view.point_sel.clear();
             return;
         }
+        if self.view.anchor_sel.is_none() && self.leave_group() {
+            return;
+        }
         if self.view.anchor_sel.take().is_none() {
             self.view.shape_sel.clear();
         }
@@ -694,6 +729,8 @@ impl Tangents {
                 matrix: self.projects.meta.matrix.clone(),
                 sections: self.projects.meta.sections.clone(),
                 scratchpad: self.projects.meta.scratchpad.clone(),
+                group_muted: self.projects.meta.group_muted.clone(),
+                group_soloed: self.projects.meta.group_soloed.clone(),
             },
         );
         self.canvas.mark = mark;
@@ -714,6 +751,10 @@ impl Tangents {
         let mut shapes = shapes;
         matrix.follow_shapes(&self.canvas.shapes, &shapes);
         crate::model::physics::keep(&mut matrix, &self.canvas.shapes, &mut shapes);
+        // A group left with one shape is no more (see `model::group`).
+        crate::model::group::dissolve_singles(&mut shapes);
+        // Its flags go with it (a later group may get its number).
+        self.projects.keep_group_flags(&crate::model::group::ids(&shapes));
         self.projects.set_matrix(matrix);
         self.canvas.history.insert(
             mark,
@@ -724,6 +765,8 @@ impl Tangents {
                 matrix: self.projects.meta.matrix.clone(),
                 sections: self.projects.meta.sections.clone(),
                 scratchpad: self.projects.meta.scratchpad.clone(),
+                group_muted: self.projects.meta.group_muted.clone(),
+                group_soloed: self.projects.meta.group_soloed.clone(),
             },
         );
         self.canvas.shapes = shapes;
@@ -736,11 +779,13 @@ impl Tangents {
     /// Within gesture `key`: renders the shapes into the engine again (after a change of key,
     /// metre, bars or grid).
     pub(super) fn rerender(&mut self, key: &str) -> Res<()> {
-        let notes = render_for(&self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks);
+        // Shapes of a muted group (or outside the soloed ones) play nothing (see `groups`).
+        let shapes = crate::model::group::audible_shapes(&self.canvas.shapes, &self.projects.meta.group_muted, &self.projects.meta.group_soloed);
+        let notes = render_for(&self.studio, &shapes, self.view.grid, &self.projects.meta.tracks);
         self.studio.replace_rendered(key, &notes)?;
         set_detail_velocities(&mut self.studio, &self.projects.meta.tracks)?;
-        set_shape_velocities(&mut self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks)?;
-        set_shape_nudges(&mut self.studio, key, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks)?;
+        set_shape_velocities(&mut self.studio, &shapes, self.view.grid, &self.projects.meta.tracks)?;
+        set_shape_nudges(&mut self.studio, key, &shapes, self.view.grid, &self.projects.meta.tracks)?;
         // Code patterns follow the shapes (`x`), the scale and the bars too.
         self.regenerate(key)
     }
@@ -783,6 +828,7 @@ impl Tangents {
             self.projects.set_matrix(snap.matrix);
             self.projects.set_sections(snap.sections);
             self.projects.set_scratchpad(snap.scratchpad);
+            self.projects.set_group_flags(snap.group_muted, snap.group_soloed);
             self.projects.set_shapes(&self.canvas.shapes);
         }
         self.canvas.curve = None;
@@ -804,10 +850,11 @@ impl Tangents {
             (Some(CanvasDrag::Brush { pts, times, .. }), _) => return Some(self.brush_shape(pts, times, false)),
             (Some(CanvasDrag::Line { from, to }), _) => vec![Anchor::corner(*from), Anchor::corner(*to)],
             (Some(CanvasDrag::Wave { from, to, period, .. }), _) => return Some(Shape::of_wave(inst, self.draft_wave(*from, *to, *period))),
+            (Some(CanvasDrag::Block { from, to }), _) => return Some(Shape::of_block(inst, crate::model::block::Block::new(*from, *to))),
             (_, Some(c)) => c.clone(),
             _ => return None,
         };
-        Some(Shape { nudge_ms: None, tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors })
+        Some(Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors })
     }
 
     /// Briefly plays the first note a shape renders to.

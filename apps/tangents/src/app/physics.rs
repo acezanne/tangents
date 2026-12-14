@@ -310,7 +310,8 @@ impl Tangents {
     /// With no tangents yet, the quiet way to add one, in the panel's title line (so the panel
     /// is no taller): "physics +", faint.
     pub(super) fn physics_title_plus(&self, shape: usize) -> Option<Element<'_, Message>> {
-        self.canvas.shapes.get(shape).filter(|s| s.tangents.is_empty())?;
+        // A block chord plays its own notes: no ball.
+        self.canvas.shapes.get(shape).filter(|s| s.tangents.is_empty() && s.block.is_none())?;
         let body = row![text("physics").size(theme::CAPTION).color(theme::text_faint()), icon(Icon::Plus, 10.0, theme::text_faint())]
             .spacing(3)
             .align_y(Alignment::Center);

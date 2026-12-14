@@ -50,7 +50,7 @@ impl Tangents {
             }
             Message::Undo | Message::Redo => self.history(matches!(message, Message::Redo)),
             Message::Escape => {
-                if self.move_escape() || self.ctx_escape() {
+                if self.chord_drag_escape() || self.move_escape() || self.ctx_escape() {
                     return Task::none();
                 }
                 if self.view.popup.take().is_none() && !self.lane_escape() {
@@ -65,6 +65,11 @@ impl Tangents {
             Message::Enter if self.rec_lane_enter() || self.sections_enter() => {}
             Message::Enter if self.view.editor == Editor::Canvas => self.finish_curve(),
             Message::SetEditor(e) => self.set_editor(e),
+            Message::Group(on) => {
+                if self.view.editor == Editor::Canvas {
+                    self.group_selection(on);
+                }
+            }
             Message::ToggleEditor => self.toggle_editor(),
             Message::SetCanvasTool(t) => self.set_canvas_tool(t),
             Message::BrushSmooth(v) => self.view.brush_smooth = v.clamp(0.0, 1.0),
@@ -677,15 +682,7 @@ impl Tangents {
         // The bounce's variance is made afresh for it (a version of the project has the same).
         self.variance.forget_bounce();
         self.pattern.editors.clear();
-        self.canvas = super::canvas::CanvasState::new(
-            self.projects.meta.shapes.clone(),
-            self.studio.canvas_mark(),
-            self.projects.grid(),
-            self.projects.meta.tracks.clone(),
-            self.projects.meta.matrix.clone(),
-            self.projects.meta.sections.clone(),
-            self.projects.meta.scratchpad.clone(),
-        );
+        self.canvas = super::canvas::CanvasState::new(&self.projects.meta, self.studio.canvas_mark(), self.projects.grid());
         // The new project's matrix (built afresh).
         self.matrix = super::matrix::MatrixState::default();
         self.apply_matrix();

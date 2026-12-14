@@ -440,6 +440,16 @@ impl Tangents {
             label: self.canvas_label(),
             caches: &self.canvas.caches,
             margin: self.margin_of(super::margin::Owner::Canvas),
+            curve_color: crate::ui::theme::curve_ink(self.look.prefs.curve_colour),
+            curves_locked: self.curve_flags().0,
+            curves_hidden: self.curve_flags().1,
+            ghost: self.chord_ghost(),
+            chord_drag: self.chords.panel.press.is_some(),
+            group_box: self.selection_is_group(),
+            dimmed: self.outside_group(),
+            groups_hidden: self.group_view_flags().1,
+            groups_locked: self.group_view_flags().0,
+            groups_quiet: self.groups_quiet(),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(c).width(w).height(Length::Fill).into();

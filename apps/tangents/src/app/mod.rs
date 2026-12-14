@@ -19,6 +19,8 @@ mod audition;
 mod aux_solo;
 mod bars;
 mod basics;
+mod block_chords;
+mod groups;
 mod brick;
 mod brush;
 pub mod bring;
@@ -168,6 +170,8 @@ pub enum Message {
     Escape,
     SelectAll,
     DeleteSelection,
+    /// Cmd g, cmd shift g: the canvas selection grouped (true) or ungrouped (see `groups`).
+    Group(bool),
     Nudge(keys::Nudge),
     Zoom(f32),
     /// The zoom sliders (each 0 to 1 along its travel), and "fit".
@@ -398,6 +402,8 @@ pub enum Message {
     /// and the pointer over a row or leaving it.
     CanvasFlag(usize, canvas_list::Flag),
     CanvasListHover(Option<usize>),
+    /// The layers list's groups opened or folded.
+    GroupsOpen(bool),
     CanvasListLeave(usize),
     /// A track's header handle (drag: its height; double click: its own again; see `heights`).
     TrackHeight(u64, heights::HeightMsg),
@@ -756,6 +762,14 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         return app.look_part(name);
     }
     if let Some(done) = hotspots::look_step(app, name) {
+        return done;
+    }
+    // Block chords, a chord dragged onto the canvas, a shape's menu, modulation curves (see
+    // `block_chords::look_step`).
+    if let Some(done) = block_chords::look_step(app, name) {
+        return done;
+    }
+    if let Some(done) = groups::look_step(app, name) {
         return done;
     }
     // Manual micro-timing (`nudge:<hit|note|shape|audio>:<i>:<ms>`) and its marks
@@ -1620,15 +1634,7 @@ impl Tangents {
             ..View::default()
         }
             .with_zoom(projects.meta.zoom);
-        let canvas = canvas::CanvasState::new(
-            projects.meta.shapes.clone(),
-            studio.canvas_mark(),
-            projects.grid(),
-            projects.meta.tracks.clone(),
-            projects.meta.matrix.clone(),
-            projects.meta.sections.clone(),
-            projects.meta.scratchpad.clone(),
-        );
+        let canvas = canvas::CanvasState::new(&projects.meta, studio.canvas_mark(), projects.grid());
         let mut app = Tangents {
             last_rev: studio.engine.revision,
             stretches_sent: None,
@@ -2027,6 +2033,7 @@ impl Tangents {
             Message::CanvasInst(i) => self.canvas_inst(i),
             Message::CanvasFlag(i, f) => self.canvas_flag(i, f),
             Message::CanvasListHover(i) => self.view.list_hover = i,
+            Message::GroupsOpen(on) => self.view.groups_open = on,
             Message::TrackHeight(t, m) => self.height_msg(t, m),
             Message::CanvasListLeave(i) => {
                 if self.view.list_hover == Some(i) {

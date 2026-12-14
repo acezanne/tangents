@@ -133,20 +133,38 @@ impl Tangents {
                 let Some(rect) = v.sel_rect(&self.canvas.shapes, &sel) else { return };
                 self.begin_edit(Grip::Box { handle, rect }, &sel, at, "transform");
             }
+            // Groups (see `groups`): a double-click enters one, cmd-click picks a member alone,
+            // a click outside the group being edited leaves it.
+            Pick::Shape(i) if !self.view.group_iso.is_empty() && !self.canvas.shapes[i].group.starts_with(&self.view.group_iso) => {
+                self.view.group_iso.clear();
+                self.select_press(at, mods, false);
+            }
+            Pick::Shape(i) if double && crate::model::group::unit(&self.canvas.shapes[i], &self.view.group_iso).is_some_and(|u| !u.is_empty()) => {
+                self.enter_group(i);
+            }
             Pick::Shape(i) if double => self.insert_anchor(i, p),
+            Pick::Shape(i) if mods.cmd => {
+                self.view.shape_sel = vec![i];
+                self.view.point_sel.clear();
+                self.view.anchor_sel = None;
+                self.follow_shapes(&[i]);
+                self.begin_edit(Grip::Move { grab: i }, &[i], at, "move-shape");
+            }
             Pick::Shape(i) if mods.shift => {
-                if let Some(k) = sel.iter().position(|s| *s == i) {
-                    self.view.shape_sel.remove(k);
+                let unit = self.with_groups(&[i]);
+                if sel.contains(&i) {
+                    self.view.shape_sel.retain(|k| !unit.contains(k));
                 } else {
-                    self.view.shape_sel.push(i);
+                    self.view.shape_sel.extend(unit);
                     self.view.shape_sel.sort_unstable();
+                    self.view.shape_sel.dedup();
                     self.follow_shapes(&[i]);
                 }
                 self.view.anchor_sel = None;
             }
             Pick::Shape(i) => {
                 if !sel.contains(&i) {
-                    self.view.shape_sel = vec![i];
+                    self.view.shape_sel = self.with_groups(&[i]);
                     self.view.point_sel.clear();
                 }
                 // The shape clicked last decides the active instrument.
@@ -155,7 +173,10 @@ impl Tangents {
                 let all = self.view.shape_sel.clone();
                 self.begin_edit(Grip::Move { grab: i }, &all, at, "move-shape");
             }
-            Pick::Empty => self.begin_marquee(at, mods.shift),
+            Pick::Empty => {
+                self.view.group_iso.clear();
+                self.begin_marquee(at, mods.shift);
+            }
         }
     }
 
@@ -191,7 +212,9 @@ impl Tangents {
             Grip::Anchor { anchor } => self.anchor_moved(&d, anchor, at),
             Grip::Points { grab } => self.points_dragged(&d, grab, at),
             Grip::Handle { anchor, side } => d.orig.iter().map(|(i, s)| (*i, bend(v, s, anchor, side, v.to_pt(at.x, at.y), mods.alt))).collect(),
-            Grip::Box { handle: BoxHandle::Scale { x, y }, .. } if mods.cmd && x != 0 && y != 0 && d.orig.len() == 1 => {
+            Grip::Box { handle: BoxHandle::Scale { x, y }, .. }
+                if mods.cmd && x != 0 && y != 0 && d.orig.len() == 1 && d.orig.iter().all(|(_, s)| s.block.is_none()) =>
+            {
                 d.orig.iter().map(|(i, s)| (*i, distort(|x, y| v.to_pt(x, y), s, (x, y), d.from, at, mods))).collect()
             }
             Grip::Box { handle, rect } => {
@@ -199,7 +222,16 @@ impl Tangents {
                 let screen =
                     transform::drag_map(handle, &rect, (f64::from(d.from.x), f64::from(d.from.y)), (f64::from(at.x), f64::from(at.y)), mods, snap);
                 let m = screen.conjugate(&v.affine());
-                d.orig.iter().map(|(i, s)| (*i, transform::transformed(s, &m))).collect()
+                // A block chord turned leans instead (an arpeggio; see `model::block`).
+                let turn = (handle == BoxHandle::Rotate).then(|| screen.b.atan2(screen.a).to_degrees());
+                let aspect = f64::from(v.row_h) / f64::from(v.vp.px_per_beat).max(1e-6);
+                d.orig
+                    .iter()
+                    .map(|(i, s)| match (&s.block, turn) {
+                        (Some(b), Some(deg)) => (*i, s.with_block(b.turned(b.angle(aspect) + deg, aspect))),
+                        _ => (*i, transform::transformed(s, &m)),
+                    })
+                    .collect()
             }
         };
         let before: Vec<Option<i64>> = changed.iter().map(|(i, _)| self.first_line(*i)).collect();
@@ -288,6 +320,10 @@ impl Tangents {
                 }
             }
         }
+        // Whole groups (inside one: only its members).
+        let iso = self.view.group_iso.clone();
+        sel = self.with_groups(&sel);
+        sel.retain(|i| self.canvas.shapes.get(*i).is_some_and(|s| s.group.starts_with(&iso)) || base.contains(i));
         sel.sort_unstable();
         // The marquee changes the active instrument only when everything in it shares one.
         if sel != self.view.shape_sel {
@@ -397,7 +433,10 @@ impl Tangents {
         let dt = if t1 + bar <= end + 1e-9 { bar } else { self.steps().beats() };
         let mut all = self.canvas.shapes.clone();
         let first = all.len();
-        all.extend(sel.iter().map(|i| self.canvas.shapes[*i].shifted(dt, 0.0)));
+        // Copies of a group are a group of their own (see `model::group`).
+        let copies: Vec<Shape> = sel.iter().map(|i| self.canvas.shapes[*i].shifted(dt, 0.0)).collect();
+        let copies = crate::model::group::renumbered(copies, &all);
+        all.extend(copies);
         self.view.shape_sel = (first..all.len()).collect();
         self.view.anchor_sel = None;
         self.edit_shapes("duplicate", all);
@@ -524,7 +563,7 @@ mod tests {
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Shape {
         Shape {
-            nudge_ms: None,
+            nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
             tangents: Vec::new(),
             wave: None,
             env: None,
@@ -621,7 +660,7 @@ mod tests {
     #[test]
     fn anchors_move_bend_split_toggle_and_go() {
         let curve = Shape {
-            nudge_ms: None,
+            nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
             tangents: Vec::new(),
             wave: None,
             env: None,

@@ -334,7 +334,7 @@ mod tests {
 
     fn line(inst: usize, t0: f64, t1: f64, d: f64) -> Shape {
         Shape {
-            nudge_ms: None,
+            nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
             tangents: Vec::new(),
             wave: None,
             env: None,

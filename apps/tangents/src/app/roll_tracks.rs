@@ -393,7 +393,14 @@ impl Tangents {
                 (NoteKey { start: n.start + d, ..*n }, v)
             })
             .collect();
-        let r = self.studio.action("duplicate", |s, k| s.add_notes_with(k, &copies));
+        // Manual timing offsets go with the copies (see `timing`).
+        let clip = self.studio.synth_clip;
+        let nudges: Vec<(NoteKey, f64)> =
+            sel.iter().filter_map(|n| self.studio.note_nudge(clip, n).map(|ms| (NoteKey { start: n.start + d, ..*n }, ms))).collect();
+        let r = self.studio.action("duplicate", |s, k| {
+            s.add_notes_with(k, &copies)?;
+            nudges.iter().try_for_each(|(n, ms)| s.set_note_nudges(k, clip, &[*n], Some(*ms)))
+        });
         if r.is_ok() {
             self.view.selection = copies.iter().map(|c| c.0).collect();
         }

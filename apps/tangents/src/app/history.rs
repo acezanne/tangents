@@ -319,7 +319,10 @@ impl Tangents {
         if m.version < crate::model::project::VERSION {
             super::parts::repair_long_starts(&self.studio, &mut tracks);
         }
-        self.canvas.keep(mark, Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks, matrix: m.matrix.clone(), sections: m.sections.clone(), scratchpad: m.scratchpad.clone() });
+        self.canvas.keep(mark, Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks, matrix: m.matrix.clone(), sections: m.sections.clone(), scratchpad: m.scratchpad.clone(),
+            group_muted: m.group_muted.clone(),
+            group_soloed: m.group_soloed.clone(),
+        });
         (serial, missing.into_iter().next())
     }
 

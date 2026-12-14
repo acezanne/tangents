@@ -62,23 +62,26 @@ pub enum CanvasTool {
     /// Cuts shapes (a click: there; a stroke: wherever it crosses them), halves drum hits and
     /// piano roll notes (see `app::knife`).
     Knife,
+    /// Block chords: a box whose top and bottom are notes, steps between (see `model::block`).
+    Block,
 }
 
 /// The canvas tools in the rail: tool, label, key. (`d` and `v` also pick brush and select;
 /// `w` again on the wave tool cycles its kind, shift-w back.)
-pub const CANVAS_TOOLS: [(CanvasTool, &str, char); 6] = [
+pub const CANVAS_TOOLS: [(CanvasTool, &str, char); 7] = [
     (CanvasTool::Select, "select · move", 'v'),
     (CanvasTool::Knife, "knife · cut", 'k'),
     (CanvasTool::Brush, "brush", 'b'),
     (CanvasTool::Line, "line", 'l'),
     (CanvasTool::Curve, "curve", 'c'),
     (CanvasTool::Wave, "wave", 'w'),
+    (CanvasTool::Block, "block chord", 'r'),
 ];
 
 impl CanvasTool {
     /// The tools that draw (the matrix's and movements' curve editors offer these and select).
     pub fn draws(self) -> bool {
-        !matches!(self, CanvasTool::Knife)
+        !matches!(self, CanvasTool::Knife | CanvasTool::Block)
     }
 
     /// Its glyph (the wave tool's shows its kind).
@@ -91,6 +94,7 @@ impl CanvasTool {
             CanvasTool::Curve => Icon::Curve,
             CanvasTool::Wave => Icon::Shape(kind),
             CanvasTool::Knife => Icon::Knife,
+            CanvasTool::Block => Icon::BlockChord,
         }
     }
 }
@@ -285,6 +289,10 @@ pub struct View {
     pub resizing: Option<crate::app::heights::Resize>,
     pub snap: bool,
     pub shape_sel: Vec<usize>,
+    /// The group being edited inside (its path; empty: none, see `app::groups`).
+    pub group_iso: Vec<u64>,
+    /// The layers list's "groups" row opened (with many groups, see `app::canvas_list`).
+    pub groups_open: bool,
     pub anchor_sel: Option<usize>,
     /// The point subselection (shape, anchor), and what a shift marquee adds to (see
     /// `app::points`).
@@ -375,6 +383,8 @@ impl Default for View {
             resizing: None,
             snap: true,
             shape_sel: Vec::new(),
+            group_iso: Vec::new(),
+            groups_open: false,
             anchor_sel: None,
             point_sel: Vec::new(),
             point_base: Vec::new(),

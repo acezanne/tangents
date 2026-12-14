@@ -1298,7 +1298,7 @@ fn smoke_matrix() -> Res<String> {
     let t = s.action("audio", |s, k| s.import_audio(k, path.to_str().unwrap_or_default()))?;
     let beats = s.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
     let rise = Shape {
-        nudge_ms: None,
+        nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
         tangents: Vec::new(),
         wave: None,
         env: None,

@@ -25,6 +25,10 @@
 //! - into the canvas: as drawn notes of the instrument the inspector shows (it becomes the
 //!   active one), else of the active one; no shapes are made from notes.
 //!
+//! Manual timing offsets (see `timing`) go with what is copied (a canvas shape's with the notes
+//! it renders) and come back with a paste of the same kind (notes into notes, hits onto the
+//! same rows); a conversion drops them.
+//!
 //! The pasted notes or hits become the selection. One undo step. A note or hit that is already
 //! there exactly (pitch or row, start, and a note's length) is not pasted again.
 
@@ -48,6 +52,8 @@ pub struct Piece {
     pub at: i64,
     pub velocity: u8,
     pub kind: Kind,
+    /// Its manual timing offset, in microseconds (whole, so the clipboard compares exactly).
+    pub nudge_us: Option<i32>,
 }
 
 /// The clipboard: its pieces, the drum track the hits came from (their variations are its).
@@ -83,9 +89,19 @@ pub fn rows_of_pitches(pitches: &[u8]) -> Vec<usize> {
 pub fn clip_of(items: &[(i64, u8, Kind)], bar: i64, from_drums: Option<TrackId>) -> NoteClip {
     let first = items.iter().map(|i| i.0).min().unwrap_or(0);
     let base = first.div_euclid(bar.max(1)) * bar.max(1);
-    let mut pieces: Vec<Piece> = items.iter().map(|&(s, v, kind)| Piece { at: s - base, velocity: v, kind }).collect();
+    let mut pieces: Vec<Piece> = items.iter().map(|&(s, v, kind)| Piece { at: s - base, velocity: v, kind, nudge_us: None }).collect();
     pieces.sort_by_key(|p| p.at);
     NoteClip { pieces, from_drums }
+}
+
+/// `clip` (made by [`clip_of`] from items starting at `first` at the earliest) with the manual
+/// offsets `nudge(start, kind)` (ms) of its pieces.
+pub fn with_nudges(mut clip: NoteClip, first: i64, bar: i64, nudge: impl Fn(i64, Kind) -> Option<f64>) -> NoteClip {
+    let base = first.div_euclid(bar.max(1)) * bar.max(1);
+    for p in &mut clip.pieces {
+        p.nudge_us = nudge(base + p.at, p.kind).map(|ms| (ms * 1000.0).round() as i32);
+    }
+    clip
 }
 
 /// The bar line at or before tick `t`.
@@ -190,10 +206,24 @@ impl Tangents {
             }
             Focus::Notes if self.view.editor == Editor::Canvas => {
                 let mine: Vec<_> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i).cloned()).collect();
-                let notes = super::canvas::render_for(&self.studio, &mine, self.projects.grid(), &self.projects.meta.tracks);
-                let items =
+                let (grid, tracks) = (self.projects.grid(), &self.projects.meta.tracks);
+                let notes = super::canvas::render_for(&self.studio, &mine, grid, tracks);
+                let items: Vec<(i64, u8, Kind)> =
                     notes.iter().map(|r| (r.key.start, crate::studio::VELOCITY, Kind::Note { pitch: r.key.pitch, length: r.key.length })).collect();
-                (items, None)
+                // A nudged shape's offset is its notes'.
+                let mut offsets: Vec<(NoteKey, f64)> = Vec::new();
+                for s in mine.iter().filter(|s| s.nudge_ms.is_some()) {
+                    let ms = f64::from(s.nudge_ms.unwrap_or(0.0));
+                    offsets.extend(super::canvas::render_for(&self.studio, std::slice::from_ref(s), grid, tracks).into_iter().map(|r| (r.key, ms)));
+                }
+                let first = items.iter().map(|i| i.0).min().unwrap_or(0);
+                let clip = clip_of(&items, bar, None);
+                return (!items.is_empty()).then(|| {
+                    with_nudges(clip, first, bar, |start, kind| match kind {
+                        Kind::Note { pitch, length } => offsets.iter().find(|o| o.0 == NoteKey { pitch, start, length }).map(|o| o.1),
+                        Kind::Hit { .. } => None,
+                    })
+                });
             }
             Focus::Notes | Focus::Roll => {
                 let sel = notes::resolve(&self.view.selection, &self.notes);
@@ -208,7 +238,15 @@ impl Tangents {
                 (items, None)
             }
         };
-        (!items.is_empty()).then(|| clip_of(&items, bar, from))
+        let first = items.iter().map(|i| i.0).min().unwrap_or(0);
+        let clip = clip_of(&items, bar, from);
+        let synth = self.studio.synth_clip;
+        let nudge = |start: i64, kind: Kind| match (kind, from) {
+            (Kind::Hit { row, .. }, Some(t)) => self.studio.hit_nudge(t, (row, start)),
+            (Kind::Note { pitch, length }, None) => self.studio.note_nudge(synth, &NoteKey { pitch, start, length }),
+            _ => None,
+        };
+        (!items.is_empty()).then(|| with_nudges(clip, first, bar, nudge))
     }
 
     /// Cmd c: the selection to the clipboard.
@@ -258,10 +296,24 @@ impl Tangents {
                     &self.studio.drum_hits_of(t),
                 );
                 let n = hits.len();
+                // Offsets come back onto the same rows.
+                let nudges: Vec<((usize, i64), f64)> = clip
+                    .pieces
+                    .iter()
+                    .filter_map(|p| match (p.kind, p.nudge_us) {
+                        (Kind::Hit { row, .. }, Some(us)) => Some(((row, base + p.at), f64::from(us) / 1000.0)),
+                        _ => None,
+                    })
+                    .filter(|(h, _)| hits.iter().any(|x| (x.0, x.1) == *h))
+                    .collect();
                 if n > 0 {
+                    let put = |s: &mut crate::studio::Studio, k: &str| -> crate::studio::Res<()> {
+                        s.add_drum_hits(k, t, &hits)?;
+                        nudges.iter().try_for_each(|(h, ms)| s.set_hit_nudges(k, t, &[*h], Some(*ms)))
+                    };
                     let r = match key {
-                        Some(k) => self.studio.add_drum_hits(k, t, &hits),
-                        None => self.studio.action(label, |s, k| s.add_drum_hits(k, t, &hits)),
+                        Some(k) => put(&mut self.studio, k),
+                        None => self.studio.action(label, put),
                     };
                     if r.is_ok() {
                         self.view.drum_sel = hits.iter().map(|h| (h.0, h.1)).collect();
@@ -284,10 +336,25 @@ impl Tangents {
                 let there = self.studio.notes();
                 let add = as_notes(clip, base, total, |s| steps.len(steps.index(s)), &there);
                 let n = add.len();
+                let nudges: Vec<(NoteKey, f64)> = clip
+                    .pieces
+                    .iter()
+                    .filter_map(|p| match (p.kind, p.nudge_us) {
+                        (Kind::Note { pitch, .. }, Some(us)) => {
+                            add.iter().find(|a| a.0.pitch == pitch && a.0.start == base + p.at).map(|a| (a.0, f64::from(us) / 1000.0))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let synth = self.studio.synth_clip;
                 if n > 0 {
+                    let put = |s: &mut crate::studio::Studio, k: &str| -> crate::studio::Res<()> {
+                        s.add_notes_with(k, &add)?;
+                        nudges.iter().try_for_each(|(a, ms)| s.set_note_nudges(k, synth, &[*a], Some(*ms)))
+                    };
                     let r = match key {
-                        Some(k) => self.studio.add_notes_with(k, &add),
-                        None => self.studio.action(label, |s, k| s.add_notes_with(k, &add)),
+                        Some(k) => put(&mut self.studio, k),
+                        None => self.studio.action(label, put),
                     };
                     if r.is_ok() {
                         self.notes = self.studio.notes();

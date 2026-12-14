@@ -67,6 +67,65 @@ pub struct ThemePrefs {
     /// played, instead of repeated across the part (see `app::rec_lane`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub overdub_once: bool,
+    /// The canvas's modulation curves' colour (see `Shape::mod_curve`).
+    #[serde(default, skip_serializing_if = "CurveColour::is_default")]
+    pub curve_colour: CurveColour,
+}
+
+/// The colour modulation curves are drawn in: the text's ink (white on the dark theme, the warm
+/// black on the light one), the accent, or one of a few palette hues (made to read on either
+/// background, as track colours are).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CurveColour {
+    #[default]
+    White,
+    Accent,
+    Cyan,
+    Mint,
+    Amber,
+    Pink,
+    Violet,
+}
+
+impl CurveColour {
+    pub const ALL: [CurveColour; 7] =
+        [CurveColour::White, CurveColour::Accent, CurveColour::Cyan, CurveColour::Mint, CurveColour::Amber, CurveColour::Pink, CurveColour::Violet];
+
+    pub fn is_default(&self) -> bool {
+        *self == CurveColour::White
+    }
+
+    /// Its name in the settings (the white one is "ink" on the light theme).
+    pub fn name(self, dark: bool) -> &'static str {
+        match self {
+            CurveColour::White => {
+                if dark {
+                    "white"
+                } else {
+                    "ink"
+                }
+            }
+            CurveColour::Accent => "accent",
+            CurveColour::Cyan => "cyan",
+            CurveColour::Mint => "mint",
+            CurveColour::Amber => "amber",
+            CurveColour::Pink => "pink",
+            CurveColour::Violet => "violet",
+        }
+    }
+
+    /// Its palette colour (`ui::palette::PALETTE`'s index), for the hues.
+    pub fn palette_index(self) -> Option<usize> {
+        match self {
+            CurveColour::White | CurveColour::Accent => None,
+            CurveColour::Cyan => Some(12),
+            CurveColour::Mint => Some(11),
+            CurveColour::Amber => Some(9),
+            CurveColour::Pink => Some(15),
+            CurveColour::Violet => Some(14),
+        }
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -116,11 +175,13 @@ mod tests {
             note_colours: NoteLook { system: super::super::note_colour::System::Rimsky, depth: 55, ..NoteLook::default() },
             auto_automate_off: true,
             overdub_once: true,
+            curve_colour: CurveColour::Cyan,
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
         let text = serde_json::to_string(&p).unwrap();
         assert!(text.contains("\"mode\":\"light\"") && text.contains("\"backdrop\":\"plain\""), "{text}");
         assert!(text.contains("\"note_colours\":{\"system\":\"rimsky\",\"depth\":55"), "{text}");
+        assert!(text.contains("\"curve_colour\":\"cyan\""), "{text}");
         let back: crate::model::project::Prefs = serde_json::from_str(&text).unwrap();
         assert_eq!(back.theme, t);
         // An older file, with no theme: the defaults.
@@ -128,6 +189,7 @@ mod tests {
         assert_eq!(old.theme, ThemePrefs::default());
         assert_eq!(old.theme.mode, Mode::Dark);
         assert_eq!(old.theme.note_colours, NoteLook::default());
+        assert_eq!(old.theme.curve_colour, CurveColour::White, "curves white unless set");
     }
 
     #[test]

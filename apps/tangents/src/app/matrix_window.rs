@@ -976,7 +976,7 @@ impl Tangents {
             Some(CurveDrag::Wave(a, b, period, _)) => return Some(Shape::of_wave(0, self.curve_wave(*a, *b, *period))),
             _ => e.placing.clone()?,
         };
-        Some(Shape { nudge_ms: None, tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors })
+        Some(Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors })
     }
 
     pub(super) fn curve_input(&mut self, cid: u64, input: CurveInput) {
@@ -990,7 +990,7 @@ impl Tangents {
                     CanvasTool::Brush => self.mx.curve.drag = Some(CurveDrag::Brush(vec![at])),
                     CanvasTool::Line => self.mx.curve.drag = Some(CurveDrag::Line(pt, pt)),
                     CanvasTool::Wave => self.mx.curve.drag = Some(CurveDrag::Wave(pt, pt, None, 0.0)),
-                    CanvasTool::Knife => {}
+                    CanvasTool::Knife | CanvasTool::Block => {}
                     CanvasTool::Curve => {
                         if double && self.mx.curve.placing.is_some() {
                             self.finish_placing();

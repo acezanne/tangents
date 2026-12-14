@@ -83,6 +83,11 @@ pub enum CtxMsg {
     Variation(usize),
     Plain(usize),
     Reset(usize),
+    /// The selected shapes onto instrument `inst` as notes (a modulation curve among them
+    /// plays notes again), or (`None`) made modulation curves (see `Shape::mod_curve`).
+    Layer(Option<usize>),
+    /// The selected shapes out of their group (see `groups`).
+    Ungroup,
 }
 
 pub(super) fn wrap(m: Message) -> Message {
@@ -137,6 +142,14 @@ impl Tangents {
                 self.ctx.menu = None;
                 self.edit_one("shape-reset", i, |s| s.env.is_some().then(|| s.reset()));
             }
+            CtxMsg::Layer(to) => {
+                self.ctx.menu = None;
+                self.move_layer(to);
+            }
+            CtxMsg::Ungroup => {
+                self.ctx.menu = None;
+                self.remove_from_group();
+            }
         }
         Task::none()
     }
@@ -147,6 +160,37 @@ impl Tangents {
         let mut all = self.canvas.shapes.clone();
         all[i] = new;
         self.edit_shapes(what, all);
+    }
+
+    /// The selected shapes (those that may be edited) onto instrument `to`'s notes, or made
+    /// modulation curves (`None`; block chords stay notes): one undo step. They keep their
+    /// places, so the matrix rows they drive keep them.
+    pub(super) fn move_layer(&mut self, to: Option<usize>) {
+        let usable = self.editable_mask();
+        let mut all = self.canvas.shapes.clone();
+        // With note shapes among them (a group), the curves stay curves.
+        let notes = self.view.shape_sel.iter().any(|i| all.get(*i).is_some_and(|s| !s.mod_curve));
+        for i in &self.view.shape_sel {
+            let Some(s) = all.get_mut(*i).filter(|s| usable(s) || !s.group.is_empty()) else { continue };
+            match to {
+                Some(_) if notes && s.mod_curve => {}
+                Some(inst) => *s = s.on_layer(inst, false),
+                None if s.block.is_none() => *s = s.on_layer(s.inst, true),
+                None => {}
+            }
+        }
+        if all == self.canvas.shapes {
+            return;
+        }
+        let what = match to {
+            None => "make-curve",
+            Some(_) if self.view.shape_sel.iter().any(|i| self.canvas.shapes.get(*i).is_some_and(|s| s.mod_curve)) => "make-notes",
+            Some(_) => "move-to-instrument",
+        };
+        self.edit_shapes(what, all);
+        if let Some(inst) = to {
+            self.set_tab(crate::model::mix::Channel::Inst(inst));
+        }
     }
 
     /// A right click at `at` (window) on the arrangement, over canvas shape `shape` if any:
@@ -172,7 +216,7 @@ impl Tangents {
             && let Some(i) = hit
             && !self.view.shape_sel.contains(&i)
         {
-            self.view.shape_sel = vec![i];
+            self.view.shape_sel = self.with_groups(&[i]);
             self.view.anchor_sel = None;
         }
         self.open_context(window, hit);
@@ -472,7 +516,28 @@ impl Tangents {
             col = col.push(hairline());
             col = col.push(menu::caption("modulation"));
             col = col.push(self.modulation_list(i));
-            col = col.push(entry("add modulation target", Message::Ctx(CtxMsg::AddTarget(i))));
+            col = col.push(entry(if s.mod_curve { "map to…" } else { "add modulation target" }, Message::Ctx(CtxMsg::AddTarget(i))));
+            // Grouping (see `groups`).
+            let (can, has) = self.group_state();
+            let mut grouping = Vec::new();
+            if can {
+                grouping.push(entry("group", wrap(Message::Group(true))));
+            }
+            if has && self.selection_is_group() {
+                grouping.push(entry("ungroup", wrap(Message::Group(false))));
+            }
+            if self.group_member_picked() {
+                grouping.push(entry("remove from group", Message::Ctx(CtxMsg::Ungroup)));
+            }
+            if !grouping.is_empty() {
+                col = col.push(hairline());
+                col = col.push(menu::caption("group"));
+                col = col.push(Column::from_vec(grouping).spacing(1).width(Length::Fill));
+            }
+            if let Some(layers) = self.layer_entries(s) {
+                col = col.push(hairline());
+                col = col.push(layers);
+            }
             let mut made = Vec::new();
             if s.wave.is_some_and(|w| matches!(w.kind, WaveKind::Random | WaveKind::Perlin)) {
                 made.push(entry("new variation", Message::Ctx(CtxMsg::Variation(i))));
@@ -480,16 +545,61 @@ impl Tangents {
             if s.env.is_some() {
                 made.push(entry("reset shape", Message::Ctx(CtxMsg::Reset(i))));
             }
-            if s.is_made() {
+            if s.is_made() && s.block.is_none() {
                 made.push(entry("make plain shape", Message::Ctx(CtxMsg::Plain(i))));
             }
             if !made.is_empty() {
                 col = col.push(hairline());
                 col = col.push(menu::caption("shape"));
-                col = col.push(Column::from_vec(made).spacing(1));
+                col = col.push(Column::from_vec(made).spacing(1).width(Length::Fill));
             }
         }
         menu::panel(container(col).width(MENU_W))
+    }
+
+    /// The menu's layer entries for shape `s` (and the selection with it): a note shape moves
+    /// to another instrument ("move to", with their colour dots; none with one instrument) or
+    /// becomes a modulation curve (not a block chord); a curve plays notes again, on the
+    /// instrument picked.
+    fn layer_entries(&self, s: &Shape) -> Option<Element<'_, Message>> {
+        let insts = self.studio.instruments();
+        let colors = self.inst_inks();
+        let dot_entry = |k: usize| -> Element<'_, Message> {
+            let c = colors.get(k).copied().unwrap_or_else(theme::text_dim);
+            let dot = container(space().width(7).height(7)).style(move |_: &iced::Theme| container::Style {
+                background: Some(iced::Background::Color(c)),
+                border: iced::Border { radius: 3.5.into(), ..iced::Border::default() },
+                ..container::Style::default()
+            });
+            let name = text(short(&self.channel_name(Channel::Inst(k)), NAME_MAX)).size(TEXT_SM).color(theme::text());
+            button(row![dot, name].spacing(8).align_y(Alignment::Center))
+                .padding([5, 10])
+                .width(Length::Fill)
+                .style(theme::menu_item(false))
+                .on_press(Message::Ctx(CtxMsg::Layer(Some(k))))
+                .into()
+        };
+        let mut col = Column::new().spacing(1);
+        if s.mod_curve {
+            col = col.push(menu::caption("make notes again on"));
+            for k in 0..insts.len() {
+                col = col.push(dot_entry(k));
+            }
+            return Some(col.into());
+        }
+        let others: Vec<usize> = (0..insts.len()).filter(|k| *k != s.inst).collect();
+        if !others.is_empty() {
+            col = col.push(menu::caption("move to"));
+            for k in others.iter().copied() {
+                col = col.push(dot_entry(k));
+            }
+        }
+        if s.block.is_none() {
+            col = col.push(entry("make modulation curve", Message::Ctx(CtxMsg::Layer(None))));
+        } else if others.is_empty() {
+            return None;
+        }
+        Some(col.into())
     }
 
     /// The rows canvas shape `i` drives: target names, an LED, a ×.
