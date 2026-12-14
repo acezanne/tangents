@@ -1,3 +1,19 @@
+tangents
+Copyright (c) 2026 André Cezanne.
+
+tangents is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version. It is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. The licence text is in LICENSE.
+
+tangents is a fork of SoundCraft. SoundCraft's own code remains available from its authors under
+the MIT License or the Apache License, Version 2.0 (LICENSE-MIT, LICENSE-APACHE); its notice
+follows unchanged. This repository as a whole, with the changes made for tangents, is offered
+under the GNU General Public License above.
+
+----------------------------------------------------------------------------------------------
+
 SoundCraft
 Copyright (c) 2026 ArtCraft Team and the SoundCraft contributors.
 Licensed under the MIT License or the Apache License, Version 2.0, at your option
