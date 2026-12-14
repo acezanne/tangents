@@ -18,6 +18,14 @@
 //!   the transfer curve: input level across, output up, cut under the gate's threshold, bent
 //!   over the compressor's.
 //!
+//! tg-mid's two:
+//!
+//! - "filter": the same as the synth's (its cutoff and resonance; fully open, the sound as the
+//!   bank makes it).
+//! - "space": across the chorus, up the reverb. Behind the puck, a note's sound over time: a
+//!   strike and its tail, longer as the reverb rises, doubled into wavering copies as the
+//!   chorus widens.
+//!
 //! The pads and the synth's parameters are one: moving a pad sets them (a lane on them is
 //! written, as a fader writes it).
 
@@ -35,13 +43,17 @@ pub enum Which {
     /// tg-piano's.
     PianoFilter,
     PianoDynamics,
+    /// tg-mid's.
+    MidFilter,
+    MidSpace,
 }
 
 impl Which {
     /// The parameters across and up.
     pub fn ids(self) -> [&'static str; 2] {
         match self {
-            Which::Filter | Which::PianoFilter => ["cutoff", "resonance"],
+            Which::Filter | Which::PianoFilter | Which::MidFilter => ["cutoff", "resonance"],
+            Which::MidSpace => ["chorus", "reverb"],
             Which::Env => ["filter_env_amount", "filter_attack"],
             Which::PianoDynamics => ["gate", "compress"],
         }
@@ -49,7 +61,8 @@ impl Which {
 
     pub fn name(self) -> &'static str {
         match self {
-            Which::Filter | Which::PianoFilter => "filter",
+            Which::Filter | Which::PianoFilter | Which::MidFilter => "filter",
+            Which::MidSpace => "space",
             Which::Env => "filter env",
             Which::PianoDynamics => "dynamics",
         }
@@ -151,6 +164,38 @@ impl Pad {
         f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
     }
 
+    /// A note's sound over time (left to right, level up from the floor): the strike, then its
+    /// tail, which the reverb lengthens; the chorus doubles it into two wavering copies, apart as
+    /// far as it is wide.
+    fn space(&self, f: &mut Frame, fl: Rectangle) {
+        let floor = fl.y + fl.height - 2.0;
+        f.stroke(
+            &Path::line(Point::new(fl.x, floor), Point::new(fl.x + fl.width, floor)),
+            Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(26)) },
+        );
+        let top = fl.height * 0.78;
+        let tail = 0.06 + 0.55 * self.y.clamp(0.0, 1.0);
+        let level = |u: f32| if u < 0.03 { u / 0.03 } else { (-(u - 0.03) / tail).exp() };
+        let curve = |wobble: f32| {
+            Path::new(|b| {
+                let steps = 96;
+                for i in 0..=steps {
+                    let u = i as f32 / steps as f32;
+                    let w = 1.0 + wobble * (std::f32::consts::TAU * 4.0 * u).sin();
+                    let p = Point::new(fl.x + fl.width * u, floor - top * (level(u) * w).clamp(0.0, 1.1));
+                    if i == 0 { b.move_to(p) } else { b.line_to(p) }
+                }
+            })
+        };
+        let x = self.x.clamp(0.0, 1.0);
+        if x > 0.0 {
+            for side in [-1.0, 1.0] {
+                f.stroke(&curve(side * 0.22 * x), Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.2 + 0.3 * x)));
+            }
+        }
+        f.stroke(&curve(0.0), Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+    }
+
     /// The envelope over the cutoff: from the middle line up (or down) by the amount, the attack
     /// as wide as it is slow, then the decay to the sustain and a held stretch.
     fn envelope(&self, f: &mut Frame, fl: Rectangle) {
@@ -188,12 +233,14 @@ impl canvas::Program<XyInput> for Pad {
         let fl = field(size);
         draw_plate(&mut f, size, state.hot());
         match self.which {
-            Which::Filter | Which::PianoFilter => self.response(&mut f, fl),
+            Which::Filter | Which::PianoFilter | Which::MidFilter => self.response(&mut f, fl),
+            Which::MidSpace => self.space(&mut f, fl),
             Which::Env => self.envelope(&mut f, fl),
             Which::PianoDynamics => self.transfer(&mut f, fl),
         }
         let words = match self.which {
-            Which::Filter | Which::PianoFilter => ["ringing", "flat", "dark", "bright"],
+            Which::Filter | Which::PianoFilter | Which::MidFilter => ["ringing", "flat", "dark", "bright"],
+            Which::MidSpace => ["hall", "dry", "plain", "wide"],
             Which::Env => ["slow", "fast", "closes", "opens"],
             Which::PianoDynamics => ["squeezed", "open", "no gate", "gated"],
         };

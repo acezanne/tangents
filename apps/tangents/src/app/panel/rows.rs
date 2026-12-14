@@ -200,6 +200,10 @@ impl Tangents {
                 Some(info) => self.piano_row(info, s, kind),
                 None => space().into(),
             },
+            RowKind::MidSound | RowKind::MidPads | RowKind::MidShape => match info {
+                Some(info) => self.mid_row(info, s, kind),
+                None => space().into(),
+            },
             RowKind::Plugin => match (s.ch, info) {
                 (Channel::Drums | Channel::DrumTrack(_), Some(info)) => self.generic(info, |p| self.studio.param_of(s.track, p.id), Target::Drums),
                 (Channel::Drums | Channel::DrumTrack(_), None) => self.hosted_note_of(s.track, Part::Drums),

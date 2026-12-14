@@ -36,6 +36,7 @@ mod drum_tracks;
 mod ducking;
 mod duplicate;
 mod extract;
+mod gm_bank;
 mod history;
 mod isolation;
 mod kits;

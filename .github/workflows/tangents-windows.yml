@@ -1,4 +1,7 @@
-# Builds the tangents app for Windows x86_64 and uploads the executable.
+# Builds the tangents app for Windows x86_64 and uploads it as a folder (zipped by the upload):
+# the executable in `bin/`, the device data, tg-chop's and tg-piano's samples and tg-mid's
+# General MIDI bank (GeneralUser GS, unmodified, its licence beside it) in `Resources/` beside
+# it (where the app looks for them: `..\Resources` from the executable).
 #
 # Runs only when something is pushed to the `build-windows` branch, so ordinary
 # pushes to `tangents` cost no runner minutes:
@@ -82,10 +85,21 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: ./target/release/tangents.exe --smoke
+      - name: Pack
+        shell: pwsh
+        run: |
+          $d = 'dist/tangents'
+          New-Item -ItemType Directory -Force "$d/bin", "$d/Resources/devices", "$d/Resources/samples" | Out-Null
+          Copy-Item target/release/tangents.exe "$d/bin/tangents.exe"
+          Copy-Item -Recurse apps/tangents/assets/devices/midi-guide "$d/Resources/devices/midi-guide"
+          Copy-Item -Recurse apps/tangents/assets/samples/chop "$d/Resources/samples/chop"
+          Copy-Item -Recurse apps/tangents/assets/samples/piano "$d/Resources/samples/piano"
+          Copy-Item -Recurse apps/tangents/assets/samples/gm "$d/Resources/samples/gm"
+          Get-ChildItem -Recurse $d | Measure-Object -Property Length -Sum | Select-Object Count, Sum
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tangents-windows-x86_64-${{ matrix.variant }}
-          path: target/release/tangents.exe
+          path: dist/tangents
           if-no-files-found: error
           retention-days: 14

@@ -617,6 +617,35 @@ fn smoke_piano() -> Res<String> {
     Ok(format!("tg-piano: {plain:.1} lufs as written, {touched:.1} lufs at autotouch 100 %"))
 }
 
+/// tg-mid on the demo's synth: its bank loads, it sounds, its filter pad closed darkens it
+/// (quieter), the same way twice.
+fn smoke_mid() -> Res<String> {
+    use soundcraft_dsp::plugins::mid::MID_ID;
+    crate::gm_bank::ensure(true);
+    check(&format!("tg-mid's bank loads ({:?})", crate::gm_bank::status()), crate::gm_bank::status() == crate::gm_bank::Status::Ready)?;
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    s.action("instrument", |s, k| s.set_synth_instrument(k, MID_ID))?;
+    let (a, b) = s.loop_range();
+    let range = soundcraft_time::Range::new(a, b);
+    let measure = |s: &Studio| {
+        let x = soundcraft_mix::render_range(s.engine.session(), range, 1024);
+        let rate = s.engine.session().sample_rate.as_f64() as f32;
+        let mut m = soundcraft_dsp::meter::LoudnessMeter::new(rate, x.len());
+        m.process(&x, x.first().map_or(0, Vec::len));
+        (m.integrated_lufs(), x)
+    };
+    let (plain, x0) = measure(&s);
+    let (_, again) = measure(&s);
+    check(&format!("tg-mid sounds ({plain:.1} lufs)"), plain.is_finite() && plain > -60.0)?;
+    check("tg-mid renders the same twice", x0 == again)?;
+    s.action("p", |s, k| s.set_param(k, "cutoff", 200.0))?;
+    let (dark, _) = measure(&s);
+    // The demo's drums play on as they were: the drop is the instrument's share.
+    check(&format!("tg-mid's filter pad closed is quieter ({plain:.1} -> {dark:.1} lufs)"), dark < plain - 1.0)?;
+    Ok(format!("tg-mid: {plain:.1} lufs on the grand, {dark:.1} lufs filtered at 200 hz"))
+}
+
 /// tg-space: a file space (a temporary one, two taps) brought in as the app does gives back an
 /// impulse at once as its taps; the generated hall rings for seconds; on main of the demo at
 /// its default mix the bounce is finite and about as loud.
@@ -1901,6 +1930,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_piano().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_mid().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_space().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_dub().map(|b| format!("{a}; {b}")))

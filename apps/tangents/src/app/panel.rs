@@ -1667,6 +1667,7 @@ fn tab_dot<'a>(color: Color, on: bool, quiet: bool) -> Element<'a, Message> {
         .into()
 }
 
+pub(in crate::app) mod mid;
 mod piano;
 mod rows;
 

@@ -22,7 +22,7 @@
 //!   shape of that kind selected; a wave drawn first where there is none), `select-all`, `roll-chords` (a piano roll instrument with notes, a chord chosen, its override section open: its chord role), `pad-hits` (the drums inspected, shown playing just after bar 2's second beat: the pads' hit marks), `aux-solo` (main's aux solo switched on; `tab:main` shows its switch), `duck`, `duck-pick` (tg-duck on the synth, its trace made up; its chooser), `duck-more`
 //!   (two more tg-ducks on the synth), `chop`, `chop-busy` (tg-chop on the synth; busy: its pads
 //!   off centre, a repeat playing (made up), its left slot held), `chop-gate`, `chop-sends` (so,
-//!   the right pad up in the gate, down in the phaser's last fifth), `chop-pad-armed`, `chop-pad`, `piano`, `piano-busy` (tg-piano on the synth, its panel; busy: its pads and sliders moved), `basics`, `basics-busy` (the synth's tg-basics; busy: bands, filters, compressing, a chorus), `sunnnnnnn`, `sunnnnnnn-busy` (tg-sunnnnnnn on main, its panel open; busy: pushed hard, scooped, the 2×15 ribbon, well worn) (its gamepad icon armed with no pad; held by a made-up DualSense, gyro on), `rig` ("connected devices" with named devices), `visual:<spectrum|waveform|drift|off>` (the picture behind the window in that style, on a test signal), `reopen` (the project opened again from the store, as from the welcome screen), `device`, `device-pick`, `device-drums` (the synth on a
+//!   the right pad up in the gate, down in the phaser's last fifth), `chop-pad-armed`, `chop-pad`, `piano`, `piano-busy` (tg-piano on the synth, its panel; busy: its pads and sliders moved), `mid`, `mid-busy`, `mid-pick` (tg-mid on the synth, its panel; busy: strings, its pads and envelope moved; pick: its sound picker open on the fingered bass), `basics`, `basics-busy` (the synth's tg-basics; busy: bands, filters, compressing, a chorus), `sunnnnnnn`, `sunnnnnnn-busy` (tg-sunnnnnnn on main, its panel open; busy: pushed hard, scooped, the 2×15 ribbon, well worn) (its gamepad icon armed with no pad; held by a made-up DualSense, gyro on), `rig` ("connected devices" with named devices), `visual:<spectrum|waveform|drift|off>` (the picture behind the window in that style, on a test signal), `reopen` (the project opened again from the store, as from the welcome screen), `device`, `device-pick`, `device-drums` (the synth on a
 //!   midi out device with its parameters, its chooser; the drums on the TR-8S's notes),
 //!   `move-notes` (the synth's notes to a piano roll track), `fold-all` (every lane folded), `play`, `escape`, `fixtures` (fake projects of different character in the data
 //!   folder), `welcome` (the welcome screen as at start), `welcome-back`, `filter:<text>` (the
@@ -68,8 +68,9 @@
 //!   its inspector), `msg=hot-collapse:<channel>[:<row>]` (a group's or a row's fold in the
 //!   hotspots panel). A channel: `i0` (an instrument), `a0` (an audio track, top first), `d0` (a
 //!   drum track), `r0` (a piano roll track), `drums`, `main`; a row: `synth.pads`, `synth.osc`,
-//!   `synth.env`, `synth.out`, `piano.pads`, `piano.touch`, `plugin`, `drums.levels`,
-//!   `drums.pad`, `audio.channels`, `audio.playback`, or `fx0`, `fx1`... (its nth effect);
+//!   `synth.env`, `synth.out`, `piano.pads`, `piano.touch`, `mid.sound`, `mid.pads`, `mid.env`,
+//!   `plugin`, `drums.levels`, `drums.pad`, `audio.channels`, `audio.playback`, or `fx0`,
+//!   `fx1`... (its nth effect);
 //! - an xy pad's automation (see `app::xy_route`): `msg=xy-path:<both|one|sends|perf>`, the
 //!   synth's filter pad driven by made-up loops on both axes (a Lissajous figure) or across only,
 //!   its sends' pad by two, or a performance pad by two (the panel open);

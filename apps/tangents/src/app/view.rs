@@ -909,6 +909,8 @@ impl Tangents {
             super::device_view::credit(),
             text(crate::chop_samples::CREDIT).size(theme::CAPTION).color(theme::text_faint()),
             text(crate::piano_samples::CREDIT).size(theme::CAPTION).color(theme::text_faint()),
+            text(crate::gm_bank::CREDIT).size(theme::CAPTION).color(theme::text_faint()),
+            text(crate::gm_bank::READER_CREDIT).size(theme::CAPTION).color(theme::text_faint()),
             self.log_line(),
         ]
         .spacing(6)

@@ -148,6 +148,8 @@ pub enum Popup {
     OvRoot,
     OvMode,
     OvGrid,
+    /// tg-mid's sound picker (the inspected tg-mid's).
+    MidSound,
     /// tg-tune's own key and scale menus (its override).
     TuneRoot,
     TuneMode,
@@ -245,6 +247,9 @@ pub struct View {
     /// At the first layout: the default zoom, less if the arrangement would not fit.
     pub needs_fit: bool,
     pub mode_filter: String,
+    /// tg-mid's sound picker: its filter, and the family shown (none: the sound's).
+    pub mid_filter: String,
+    pub mid_family: Option<usize>,
     pub grid: Grid,
     /// The automation lane: open (or folded to its header), the parameter it shows, its selected
     /// points (by position in samples), the filter of its parameter list.
@@ -347,6 +352,8 @@ impl Default for View {
             needs_centre: true,
             needs_fit: true,
             mode_filter: String::new(),
+            mid_filter: String::new(),
+            mid_family: None,
             grid: Grid::default(),
             lane_open: true,
             lane_param: String::from("cutoff"),
@@ -449,6 +456,10 @@ impl View {
         }
         if self.popup == Some(Popup::LaneParam) {
             self.lane_filter.clear();
+        }
+        if self.popup == Some(Popup::MidSound) {
+            self.mid_filter.clear();
+            self.mid_family = None;
         }
     }
 }

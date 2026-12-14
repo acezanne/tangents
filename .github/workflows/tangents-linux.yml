@@ -1,6 +1,6 @@
 # Builds tangents for Linux x86_64 and uploads it as a tarball: the binary in `bin/`, the
-# device data and tg-chop's and tg-piano's samples in `Resources/` beside it (where the app
-# looks for them).
+# device data, tg-chop's and tg-piano's samples and tg-mid's General MIDI bank (GeneralUser GS,
+# unmodified, its licence beside it) in `Resources/` beside it (where the app looks for them).
 #
 # Runs only when something is pushed to the `build-linux` branch, so ordinary pushes to
 # `tangents` cost no runner minutes:
@@ -63,6 +63,7 @@ jobs:
           cp -R apps/tangents/assets/devices/midi-guide "$d/Resources/devices/midi-guide"
           cp -R apps/tangents/assets/samples/chop "$d/Resources/samples/chop"
           cp -R apps/tangents/assets/samples/piano "$d/Resources/samples/piano"
+          cp -R apps/tangents/assets/samples/gm "$d/Resources/samples/gm"
           cp apps/tangents/assets/tangents.icns "$d/Resources/" 2>/dev/null || true
           ldd "$d/bin/tangents" | sort
           tar -C dist -czf dist/tangents-linux-x86_64.tar.gz tangents

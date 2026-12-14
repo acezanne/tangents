@@ -70,6 +70,8 @@ pub(crate) mod pad_map;
 mod pad_keys;
 pub mod hotspots;
 #[cfg(test)]
+mod mid_tests;
+#[cfg(test)]
 mod piano_tests;
 #[cfg(test)]
 mod seam_tests;
@@ -190,6 +192,8 @@ pub enum Message {
     SetMode(String),
     /// The key panel (see `key_panel`).
     KeyPanel(key_panel::KeyMsg),
+    /// tg-mid's sound row and picker (see `panel::mid`).
+    Mid(panel::mid::MidMsg),
     ModeFilter(String),
     TempoInput(String),
     TempoDone,
@@ -1312,6 +1316,30 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             }
             return true;
         }
+        // tg-mid on the synth, its panel shown; busy: a string sound, the filter part shut with some
+        // resonance, chorus and reverb, a slower attack and longer release; pick: its sound picker
+        // open on a search.
+        "mid" | "mid-busy" | "mid-pick" => {
+            crate::gm_bank::ensure(true);
+            let _ = app.update(Message::SetInstrument(Part::Synth, soundcraft_dsp::plugins::mid::MID_ID.into()));
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Inst(0))));
+            if name == "mid-busy" {
+                let r = app.studio.action("look", |s, k| {
+                    let set = [("sound", 48.0), ("cutoff", 3_200.0), ("resonance", 40.0), ("chorus", 55.0), ("reverb", 35.0), ("attack", 45.0)];
+                    for (id, v) in set.into_iter().chain([("release", 30.0), ("octave", 1.0), ("fine", -12.0), ("velocity", 70.0), ("level", -4.0)]) {
+                        s.set_param(k, id, v)?;
+                    }
+                    Ok(())
+                });
+                app.report(r);
+            }
+            if name == "mid-pick" {
+                let r = app.studio.action("look", |s, k| s.set_param(k, "sound", 33.0));
+                app.report(r);
+                let _ = app.update(Message::Toggle(crate::state::Popup::MidSound));
+            }
+            return true;
+        }
         // The synth's tg-basics (added if the project has none); busy: bands moved, a fifth
         // added, the filters in, compressing (its reduction made up), a chorus.
         "basics" | "basics-busy" => {
@@ -1710,6 +1738,7 @@ impl Tangents {
         app.use_spaces();
         app.load_chop(true);
         crate::piano_samples::ensure(false);
+        crate::gm_bank::ensure(false);
         app.apply_transpose(None);
         app.apply_matrix();
         app.attach_history();
@@ -1759,6 +1788,10 @@ impl Tangents {
         if let Some(task) = self.key_panel_takes(&message) {
             return task;
         }
+        // tg-mid's sound picker takes the up and down keys while open.
+        if let Some(task) = self.mid_takes(&message) {
+            return task;
+        }
         // The aux solo's automation menu wants main's track: made first if need be.
         if matches!(message, Message::Mix(mixer::MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Context(_))))
             && self.studio.main_track().is_none()
@@ -1783,6 +1816,7 @@ impl Tangents {
         match message {
             Message::Ctx(m) => return self.ctx_msg(m),
             Message::KeyPanel(m) => return self.key_msg(m),
+            Message::Mid(m) => return self.mid_msg(m),
             Message::Hot(m) => return self.hot_msg(m),
             Message::Roll(input) => self.roll_input(input),
             Message::Canvas(input) => self.canvas_input(input),

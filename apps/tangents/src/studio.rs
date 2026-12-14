@@ -2069,11 +2069,15 @@ impl Studio {
         (p, Some(session))
     }
 
-    /// tg-piano's samples, read (and waited for) before a bounce plays a track that has it.
+    /// tg-piano's samples and tg-mid's bank, read (and waited for) before a bounce plays a
+    /// track that has them.
     fn ready_samples(&self) {
-        let piano = soundcraft_dsp::plugins::piano::PIANO_ID;
-        if self.engine.session().tracks.iter().any(|t| t.instrument.as_ref().is_some_and(|i| i.plugin == piano)) {
+        let uses = |id: &str| self.engine.session().tracks.iter().any(|t| t.instrument.as_ref().is_some_and(|i| i.plugin == id));
+        if uses(soundcraft_dsp::plugins::piano::PIANO_ID) {
             crate::piano_samples::ensure(true);
+        }
+        if uses(soundcraft_dsp::plugins::mid::MID_ID) {
+            crate::gm_bank::ensure(true);
         }
     }
 

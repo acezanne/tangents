@@ -36,6 +36,10 @@ pub enum RowKind {
     /// tg-piano: its two pads; its touch sliders.
     PianoPads,
     Touch,
+    /// tg-mid: its sound; its two pads; its envelope and output.
+    MidSound,
+    MidPads,
+    MidShape,
     /// Any other instrument: its sound (a plugin's window, or a built-in's faders).
     Plugin,
     /// The drum sampler: every pad's level; the chosen pad's sound.
@@ -59,6 +63,9 @@ impl RowKind {
             RowKind::Output => "synth.out".into(),
             RowKind::PianoPads => "piano.pads".into(),
             RowKind::Touch => "piano.touch".into(),
+            RowKind::MidSound => "mid.sound".into(),
+            RowKind::MidPads => "mid.pads".into(),
+            RowKind::MidShape => "mid.env".into(),
             RowKind::Plugin => "plugin".into(),
             RowKind::DrumLevels => "drums.levels".into(),
             RowKind::DrumPad => "drums.pad".into(),
@@ -78,6 +85,9 @@ impl RowKind {
             RowKind::Output => "output",
             RowKind::PianoPads => "pads",
             RowKind::Touch => "touch",
+            RowKind::MidSound => "sound",
+            RowKind::MidPads => "pads",
+            RowKind::MidShape => "envelope · output",
             RowKind::Plugin => "sound",
             RowKind::DrumLevels => "pads · level, on above",
             RowKind::DrumPad => "pad",
@@ -162,6 +172,7 @@ impl Tangents {
             Channel::Inst(_) | Channel::Roll(_) => match id.as_deref() {
                 Some(crate::studio::SYNTH) => vec![RowKind::SynthPads, RowKind::Osc, RowKind::Envs, RowKind::Output],
                 Some(soundcraft_dsp::plugins::piano::PIANO_ID) => vec![RowKind::PianoPads, RowKind::Touch],
+                Some(soundcraft_dsp::plugins::mid::MID_ID) => vec![RowKind::MidSound, RowKind::MidPads, RowKind::MidShape],
                 _ => vec![RowKind::Plugin],
             },
             Channel::Drums | Channel::DrumTrack(_) => match id.as_deref() {

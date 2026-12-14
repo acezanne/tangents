@@ -303,7 +303,7 @@ impl Tangents {
                 return super::keys::focus_in(super::keys::MAIN_ROOT, super::gallery::FILTER_ID);
             }
         }
-        if matches!(self.view.popup, Some(Popup::TuneMode))
+        if matches!(self.view.popup, Some(Popup::TuneMode | Popup::MidSound))
             || (self.view.popup == Some(Popup::LaneParam) && matches!(self.lane_params, super::lane::LaneParams::Hosted(..)))
         {
             return super::keys::focus_in(super::keys::MAIN_ROOT, FILTER_ID);
