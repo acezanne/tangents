@@ -351,7 +351,7 @@ impl Tangents {
                 }
                 if zoom || dx.abs() > dy.abs() {
                     let keep = self.view.scroll_y;
-                    self.wheel(at, dx, if zoom { dy } else { 0.0 }, zoom);
+                    self.wheel(at, dx, if zoom { dy } else { 0.0 }, zoom, lines);
                     self.view.scroll_y = keep;
                 } else {
                     let max = self.canvas_view().max_scroll_y(self.view.roll_size.height);

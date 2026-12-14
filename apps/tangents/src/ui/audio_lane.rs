@@ -43,7 +43,7 @@ pub enum AudioInput {
     /// `free`: alt held (no snapping).
     Drag { at: Point, free: bool },
     Release,
-    Wheel { at: Point, dx: f32, dy: f32, zoom: bool },
+    Wheel { at: Point, dx: f32, dy: f32, zoom: bool, lines: bool },
     /// Alt + scroll over the audio (see `app::timing`): as `Wheel`'s deltas; `pixels` a
     /// trackpad's; `grid`: shift held too.
     TimingWheel { dx: f32, dy: f32, pixels: bool, grid: bool },
@@ -462,7 +462,7 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
                     let pixels = matches!(delta, mouse::ScrollDelta::Pixels { .. });
                     return Some(Action::publish(AudioInput::TimingWheel { dx, dy, pixels, grid: state.shift }).and_capture());
                 }
-                Some(Action::publish(AudioInput::Wheel { at, dx, dy, zoom: state.zoom }).and_capture())
+                Some(Action::publish(AudioInput::Wheel { at, dx, dy, zoom: state.zoom, lines: matches!(delta, mouse::ScrollDelta::Lines { .. }) }).and_capture())
             }
             _ => None,
         }

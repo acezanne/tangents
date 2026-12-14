@@ -195,6 +195,7 @@ impl Tangents {
             self.view.synth_open = true;
         }
         self.view.needs_fit = false;
+        self.view.glide = None;
         self.view.vp = r.vp;
     }
 

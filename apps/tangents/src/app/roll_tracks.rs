@@ -483,10 +483,10 @@ impl Tangents {
                 self.rolls_ui.sizes.insert(t.0, size);
             }
             RollInput::Control(c) => self.lane_control(t, c),
-            RollInput::Wheel { at, dx, dy, zoom } => {
+            RollInput::Wheel { at, dx, dy, zoom, lines } => {
                 if zoom || dx.abs() > dy.abs() {
                     // Across: as every lane (the shared zoom and scroll).
-                    self.wheel(at, dx, dy, zoom);
+                    self.wheel(at, dx, dy, zoom, lines);
                 } else {
                     let v = self.roll_view_of(t);
                     self.set_roll_view(t, (v.0 + dy, v.1));

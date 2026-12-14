@@ -60,6 +60,8 @@ pub enum RollInput {
         dx: f32,
         dy: f32,
         zoom: bool,
+        /// Whole lines (a mouse's notches), not a trackpad's pixels.
+        lines: bool,
     },
     /// One of the bar buttons right of the grid.
     Bars(BarStep),
@@ -939,7 +941,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                 if self.lane && state.alt && !zoom {
                     return Some(Action::publish(RollInput::RowsWheel { at, dy: if dy == 0.0 { dx } else { dy } }).and_capture());
                 }
-                Some(Action::publish(RollInput::Wheel { at, dx, dy, zoom }).and_capture())
+                Some(Action::publish(RollInput::Wheel { at, dx, dy, zoom, lines: matches!(delta, mouse::ScrollDelta::Lines { .. }) }).and_capture())
             }
             _ => None,
         }

@@ -217,6 +217,8 @@ pub struct View {
     pub selection: Vec<NoteKey>,
     /// The shared horizontal zoom and scroll.
     pub vp: Viewport,
+    /// A wheel zoom gliding to its target (see `model::zoom_glide`): `vp` is the zoom shown.
+    pub glide: Option<crate::model::zoom_glide::Glide>,
     /// The piano roll's vertical scroll and row height.
     pub scroll_y: f32,
     pub row_h: f32,
@@ -344,6 +346,7 @@ impl Default for View {
             tool: Tool::Draw,
             selection: Vec::new(),
             vp: Viewport::default(),
+            glide: None,
             scroll_y: 0.0,
             row_h: crate::app::zoom::ROLL_ROW_H,
             v_zoom: 1.0,

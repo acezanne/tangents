@@ -70,6 +70,8 @@ pub enum DrumInput {
         dx: f32,
         dy: f32,
         zoom: bool,
+        /// Whole lines (a mouse's notches), not a trackpad's pixels.
+        lines: bool,
     },
     Resized(Size),
     /// A left press it did not take, with the select tool on (see `ui::margin`): where, clamped
@@ -598,7 +600,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                     let pixels = matches!(delta, mouse::ScrollDelta::Pixels { .. });
                     return Some(Action::publish(DrumInput::TimingWheel { hit, dx, dy, pixels, grid: state.shift }).and_capture());
                 }
-                Some(Action::publish(DrumInput::Wheel { at, dx, dy, zoom: state.zoom }).and_capture())
+                Some(Action::publish(DrumInput::Wheel { at, dx, dy, zoom: state.zoom, lines: matches!(delta, mouse::ScrollDelta::Lines { .. }) }).and_capture())
             }
             _ => None,
         }

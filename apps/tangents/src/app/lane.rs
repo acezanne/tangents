@@ -214,10 +214,10 @@ impl Tangents {
             LaneInput::Release { .. } => self.lane_release(),
             LaneInput::DoubleClick { at } => self.lane_double_click(at),
             LaneInput::Wheel { dy, .. } if matches!(self.lane_drag, Some(LaneDrag::Stamp { .. })) => self.stamp_wheel(dy),
-            LaneInput::Wheel { at, dx, dy, zoom } => {
+            LaneInput::Wheel { at, dx, dy, zoom, lines } => {
                 // As over the drums: the vertical wheel scrolls time.
                 let (dx, dy) = if zoom { (0.0, dy) } else { (if dx.abs() > dy.abs() { dx } else { dy }, 0.0) };
-                self.wheel(at, dx, dy, zoom);
+                self.wheel(at, dx, dy, zoom, lines);
             }
             LaneInput::Resized(_) => {}
         }
@@ -640,7 +640,7 @@ mod tests {
         let _ = a.update(Message::Lane(LaneInput::Drag { at: to, free: false }));
         assert!(a.lane_draft().len() > 8, "drawn while dragged");
         assert_eq!(a.lane_stamp_label().as_deref(), Some("2 per bar · 1 cycles"));
-        let _ = a.update(Message::Lane(LaneInput::Wheel { at: to, dx: 0.0, dy: -16.0, zoom: false }));
+        let _ = a.update(Message::Lane(LaneInput::Wheel { at: to, dx: 0.0, dy: -16.0, zoom: false, lines: true }));
         assert_eq!(a.lane_stamp_label().as_deref(), Some("4 per bar · 2 cycles"));
         let _ = a.update(Message::Lane(LaneInput::Release { at: to }));
         let t = ticks(&a);

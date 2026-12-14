@@ -33,7 +33,7 @@ pub enum LaneInput {
     Drag { at: Point, free: bool },
     Release { at: Point },
     DoubleClick { at: Point },
-    Wheel { at: Point, dx: f32, dy: f32, zoom: bool },
+    Wheel { at: Point, dx: f32, dy: f32, zoom: bool, lines: bool },
     Resized(Size),
 }
 
@@ -310,7 +310,7 @@ impl canvas::Program<LaneInput> for Lane<'_> {
                     mouse::ScrollDelta::Lines { x, y } => (-x * 16.0, -y * 16.0),
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
                 };
-                Some(Action::publish(LaneInput::Wheel { at, dx, dy, zoom: state.zoom }).and_capture())
+                Some(Action::publish(LaneInput::Wheel { at, dx, dy, zoom: state.zoom, lines: matches!(delta, mouse::ScrollDelta::Lines { .. }) }).and_capture())
             }
             _ => None,
         }

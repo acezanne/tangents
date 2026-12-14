@@ -103,7 +103,7 @@ fn the_lanes_controls_and_wheel_move_its_rows_not_the_document() {
     assert!((v0.0 - v1.0 - 12.0 * v0.1).abs() < 0.01, "an octave up");
     lane(&mut a, t, RollInput::Control(LaneControl::ZoomIn));
     assert!(a.roll_view_of(t).1 > v1.1);
-    lane(&mut a, t, RollInput::Wheel { at: Point::new(200.0, 50.0), dx: 0.0, dy: 30.0, zoom: false });
+    lane(&mut a, t, RollInput::Wheel { at: Point::new(200.0, 50.0), dx: 0.0, dy: 30.0, zoom: false, lines: false });
     lane(&mut a, t, RollInput::Control(LaneControl::Fit));
     assert_eq!(a.roll_view_of(t), default_view(a.effective(t).root, LANE_H), "fit without notes: the default");
     assert_eq!(a.studio.engine.revision, rev, "never an undo step");

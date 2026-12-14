@@ -139,7 +139,7 @@ fn the_direction_flips_with_the_look_and_a_swipe_right_is_later() {
 fn a_plain_wheel_on_the_drums_changes_no_timing() {
     let mut a = app();
     let h = with_hits(&mut a, &[0]);
-    let _ = a.update(Message::Drums(DrumInput::Wheel { at: iced::Point::new(300.0, 30.0), dx: 0.0, dy: UP, zoom: false }));
+    let _ = a.update(Message::Drums(DrumInput::Wheel { at: iced::Point::new(300.0, 30.0), dx: 0.0, dy: UP, zoom: false, lines: true }));
     assert_eq!(ms(&a, h[0]), None);
     assert!(a.studio.engine.session().edit.values.keys().all(|k| !k.starts_with(soundcraft_mix::timing::PREFIX)));
 }

@@ -91,7 +91,7 @@ impl Tangents {
             }
             RollInput::Drag { at, shift } => self.drag_to(at, shift),
             RollInput::Release { at } => self.release(at),
-            RollInput::Wheel { at, dx, dy, zoom } => self.wheel(at, dx, dy, zoom),
+            RollInput::Wheel { at, dx, dy, zoom, lines } => self.wheel(at, dx, dy, zoom, lines),
             RollInput::Bars(step) => self.bar_step(step),
             RollInput::VelocityPress { at } => self.press_velocity(at),
             RollInput::TimingWheel { note, dx, dy, pixels, grid } => {
@@ -115,17 +115,18 @@ impl Tangents {
         }
     }
 
-    pub(super) fn wheel(&mut self, at: Point, dx: f32, dy: f32, zoom: bool) {
+    /// The editors' and lanes' wheel: with `zoom` (cmd/ctrl held) the horizontal zoom about
+    /// `at` (gliding; see `zoom::zoom_wheel`), else scrolling. `lines`: a mouse's notches.
+    pub(super) fn wheel(&mut self, at: Point, dx: f32, dy: f32, zoom: bool, lines: bool) {
         let total = self.studio.total_ticks();
         let w = self.view.avail();
         if zoom {
-            let factor = (1.0 - dy * 0.0025).clamp(0.5, 2.0);
-            self.view.vp = self.view.vp.zoomed_at(at.x, factor, total, w);
-            self.save_zoom();
+            self.zoom_wheel(at.x, dy, lines);
             return;
         }
         let (h, v) = if dx.abs() > dy.abs() { (dx, 0.0) } else { (0.0, dy) };
         self.view.vp = self.view.vp.scrolled(h, total, w);
+        self.scroll_glide();
         let max = self.view.roll().max_scroll_y(self.view.roll_size.height);
         self.view.scroll_y = (self.view.scroll_y + v).clamp(0.0, max);
     }

@@ -120,6 +120,8 @@ pub mod variance;
 mod view;
 mod xy_route;
 pub mod zoom;
+#[cfg(test)]
+mod zoom_bench;
 
 pub use lane::lane_params;
 pub use projects::Projects;
@@ -2065,6 +2067,7 @@ impl Tangents {
             || self.auto_live()
             || self.rec_lane_live()
             || self.sections_live()
+            || self.zoom_gliding()
         {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Backstop)])
@@ -2257,6 +2260,7 @@ impl Tangents {
     /// if the arrangement would overflow it.
     fn fit_if_needed(&mut self) {
         if self.view.needs_fit && self.view.avail_w > 0.0 {
+            self.view.glide = None;
             self.view.vp = self.view.vp.fitting(self.studio.total_ticks(), self.studio.ticks_per_beat(), self.view.avail_w);
             self.view.needs_fit = false;
         }
@@ -2282,14 +2286,19 @@ impl Tangents {
                 let grab = if (at..=at + len).contains(&on) { on - at } else { len / 2.0 };
                 self.view.thumb_grab = Some(grab);
                 self.view.vp = self.view.vp.with_thumb_at(on - grab, total, avail);
+                self.scroll_glide();
             }
             ScrollInput::Drag { x } => {
                 if let Some(grab) = self.view.thumb_grab {
                     self.view.vp = self.view.vp.with_thumb_at(x - track_x - grab, total, avail);
+                    self.scroll_glide();
                 }
             }
             ScrollInput::Release => self.view.thumb_grab = None,
-            ScrollInput::Wheel { dx } => self.view.vp = self.view.vp.scrolled(dx, total, avail),
+            ScrollInput::Wheel { dx } => {
+                self.view.vp = self.view.vp.scrolled(dx, total, avail);
+                self.scroll_glide();
+            }
         }
     }
 
@@ -2320,6 +2329,7 @@ impl Tangents {
         }
         let (start, _) = self.studio.loop_range();
         self.player.locate(start);
+        self.end_glide();
         self.view.vp = crate::model::viewport::Viewport { scroll_x: 0.0, ..self.view.vp };
     }
 
@@ -2372,6 +2382,7 @@ impl Tangents {
 
     fn tick(&mut self, now: Instant) -> Task<Message> {
         self.last_tick = Some(now);
+        self.zoom_tick(now);
         self.gallery_poll();
         self.move_tick();
         self.auto_tick();
@@ -2423,7 +2434,13 @@ impl Tangents {
             let r = self.projects.autosave(&mut self.studio, now, false).map(drop);
             self.report(r);
         }
-        if self.player.is_playing() && self.drag.is_none() && self.canvas.drag.is_none() && self.lane_drag.is_none() && self.view.avail_w > 0.0 {
+        if self.player.is_playing()
+            && self.drag.is_none()
+            && self.canvas.drag.is_none()
+            && self.lane_drag.is_none()
+            && self.view.glide.is_none()
+            && self.view.avail_w > 0.0
+        {
             self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.avail_w);
         }
         // The gamepads' general controls (see `pad_keys`), as if pressed in the window.

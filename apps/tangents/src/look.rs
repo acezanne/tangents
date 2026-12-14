@@ -372,6 +372,11 @@ impl Look {
                 break;
             }
         }
+        // A zoom glide lands (the picture shows where it goes, not a frame on the way).
+        if self.app.view.glide.is_some() {
+            self.app.finish_glide();
+            self.frame(&[]);
+        }
     }
 
     fn at(v: &str) -> Result<Vec<f32>, String> {

@@ -403,10 +403,10 @@ impl Tangents {
                 }
                 self.timing_alt_press(Item::Audio(t));
             }
-            AudioInput::Wheel { at, dx, dy, zoom } => {
+            AudioInput::Wheel { at, dx, dy, zoom, lines } => {
                 // As over the drum grids: the vertical wheel scrolls time.
                 let (dx, dy) = if zoom { (0.0, dy) } else { (if dx.abs() > dy.abs() { dx } else { dy }, 0.0) };
-                self.wheel(at, dx, dy, zoom);
+                self.wheel(at, dx, dy, zoom, lines);
             }
         }
     }

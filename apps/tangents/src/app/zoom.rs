@@ -19,13 +19,15 @@ use crate::model::drums::ROW_H;
 use crate::model::notes::{NoteKey, RULER_H, initial_range};
 use crate::model::project::Visual;
 use crate::model::project::Zoom;
-use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, MIN_PX_PER_BEAT, grid_room};
+use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, MIN_PX_PER_BEAT, Viewport, grid_room};
+use crate::model::zoom_glide::{Glide, beat_at, limit, wheel_ln};
 use crate::state::Editor;
 use crate::ui::icons::Icon;
 use crate::ui::menu;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, slider, space, text, vertical_slider};
 use iced::{Alignment, Element, Length};
+use std::time::Instant;
 
 /// The picture's button: this much further from the horizontal slider than the slider's gaps.
 const SWITCH_GAP: f32 = 6.0;
@@ -88,8 +90,96 @@ impl Tangents {
         }
     }
 
+    /// The zoom wheel (cmd/ctrl + scroll) at `x` (the editor block's coordinates): `dy` as the
+    /// editors give it. A mouse's notches move the target and the zoom glides there (see
+    /// `model::zoom_glide`); a trackpad's pixels zoom at once, one to one (a glide under way
+    /// keeps what it had left). The time under the pointer stays there either way; the anchor
+    /// is taken again when the pointer has moved since the last notch.
+    pub(super) fn zoom_wheel(&mut self, x: f32, dy: f32, lines: bool) {
+        let (total, avail) = (self.studio.total_ticks(), self.view.avail());
+        let vp = self.view.vp;
+        let x = x.max(GUTTER);
+        let ln = wheel_ln(dy, lines);
+        let mut g = match self.view.glide {
+            Some(g) if (g.x - x).abs() < 0.5 => g,
+            Some(g) => Glide { x, beat: beat_at(vp, x), ..g },
+            None => Glide::new(vp, vp.px_per_beat, x, Instant::now()),
+        };
+        g.target = limit(f64::from(g.target) * ln.exp());
+        if lines {
+            self.view.glide = Some(g);
+            return;
+        }
+        let shown = limit(f64::from(vp.px_per_beat) * ln.exp());
+        self.view.vp = g.at(shown, total, avail);
+        if self.view.glide.is_some() && shown != g.target {
+            self.view.glide = Some(g);
+        } else {
+            self.view.glide = None;
+            self.save_zoom();
+        }
+    }
+
+    /// A frame of the glide (from the app's tick): the zoom shown eases on; once there, the
+    /// glide ends (and with it the frame ticks) and the zoom is kept.
+    pub(super) fn zoom_tick(&mut self, now: Instant) {
+        let Some(g) = self.view.glide else { return };
+        let dt = now.saturating_duration_since(g.last).as_secs_f64();
+        let (vp, done) = g.advance(self.view.vp, dt, self.studio.total_ticks(), self.view.avail());
+        self.view.vp = vp;
+        if done {
+            self.view.glide = None;
+            self.save_zoom();
+        } else {
+            self.view.glide = Some(Glide { last: now, ..g });
+        }
+    }
+
+    /// Whether a zoom glide is under way (the app ticks every frame while it is).
+    pub(super) fn zoom_gliding(&self) -> bool {
+        self.view.glide.is_some()
+    }
+
+    /// The view was scrolled during a glide: the anchor keeps the beat now under it.
+    pub(super) fn scroll_glide(&mut self) {
+        if let Some(g) = &mut self.view.glide {
+            g.beat = beat_at(self.view.vp, g.x);
+        }
+    }
+
+    /// Stops a glide where it is (something set the view outright).
+    pub(super) fn end_glide(&mut self) {
+        if self.view.glide.take().is_some() {
+            self.save_zoom();
+        }
+    }
+
+    /// Glides to the view `to` (zoom and scroll together), or sets it at once when the zoom
+    /// hardly changes.
+    pub(super) fn glide_to(&mut self, to: Viewport) {
+        let (total, avail) = (self.studio.total_ticks(), self.view.avail());
+        let to = to.clamped(total, avail);
+        match Glide::towards(self.view.vp, to, Instant::now()) {
+            Some(g) => self.view.glide = Some(g),
+            None => {
+                self.view.glide = None;
+                self.view.vp = to;
+                self.save_zoom();
+            }
+        }
+    }
+
+    /// Lands a glide on its target at once (the offscreen look, tests).
+    pub fn finish_glide(&mut self) {
+        if let Some(g) = self.view.glide.take() {
+            self.view.vp = g.at(g.target, self.studio.total_ticks(), self.view.avail());
+            self.save_zoom();
+        }
+    }
+
     /// Points per beat `ppb`, about the playhead when it is in view, else the view's middle.
     pub(super) fn set_h_zoom(&mut self, ppb: f32) {
+        self.end_glide();
         let total = self.studio.total_ticks();
         let grid_w = self.view.block(total).grid_w;
         let head = self.view.vp.x_of(self.head_ticks());
@@ -133,7 +223,8 @@ impl Tangents {
         let room = grid_room(self.view.avail()) - 8.0;
         if beats > 0.0 && room > 0.0 {
             let (ppb, _) = clamp(room / beats, 1.0);
-            self.view.vp = crate::model::viewport::Viewport { px_per_beat: ppb, scroll_x: 0.0 }.clamped(total, self.view.avail());
+            self.end_glide();
+            self.glide_to(Viewport { px_per_beat: ppb, scroll_x: 0.0 });
         }
         let v = self.fitting_v();
         self.view.v_zoom = v;
@@ -358,6 +449,7 @@ mod tests {
         let _ = a.update(Message::ZoomH(1.0));
         let _ = a.update(Message::ZoomV(0.3));
         let _ = a.update(Message::ZoomFit);
+        a.finish_glide();
         let total = a.studio.total_ticks();
         assert!(!a.view.vp.scrolls(total, a.view.avail()), "the whole length in view");
         assert_eq!(a.view.vp.scroll_x, 0.0);
@@ -369,5 +461,85 @@ mod tests {
         // A taller window fits taller.
         a.editors_h.set(1400.0);
         assert!(a.fitting_v() > v);
+    }
+
+    fn notch(a: &mut crate::app::Tangents, x: f32, notches: f32, lines: bool) {
+        let at = iced::Point::new(x, 20.0);
+        let dy = -notches * crate::model::zoom_glide::LINE_PX;
+        let _ = a.update(Message::Drums(crate::ui::drums::DrumInput::Wheel { at, dx: 0.0, dy, zoom: true, lines }));
+    }
+
+    #[test]
+    fn a_notch_glides_there_and_the_frames_stop_once_it_has() {
+        let mut a = app();
+        let _ = a.update(Message::ZoomH(0.3));
+        let before = a.view.vp.px_per_beat;
+        notch(&mut a, 400.0, 1.0, true);
+        assert_eq!(a.view.vp.px_per_beat, before, "nothing jumps: it glides from here");
+        assert!(a.zoom_gliding(), "the app ticks every frame while it glides");
+        let g = a.view.glide.unwrap();
+        assert!((g.target / before - crate::model::zoom_glide::NOTCH as f32).abs() < 1e-4);
+        // Another notch mid-way: the target moves on, the zoom shown carries on.
+        let _ = a.update(Message::Tick(g.last + std::time::Duration::from_millis(16)));
+        notch(&mut a, 400.0, 1.0, true);
+        let target = a.view.glide.unwrap().target;
+        assert!((target / before - (crate::model::zoom_glide::NOTCH as f32).powi(2)).abs() < 1e-4);
+        let mut last = a.view.vp.px_per_beat;
+        let mut at = a.view.glide.unwrap().last;
+        let mut n = 0;
+        while a.zoom_gliding() {
+            n += 1;
+            assert!(n < 60, "it arrives");
+            at += std::time::Duration::from_millis(16);
+            let _ = a.update(Message::Tick(at));
+            assert!(a.view.vp.px_per_beat >= last && a.view.vp.px_per_beat <= target, "towards the target, never past it");
+            last = a.view.vp.px_per_beat;
+        }
+        assert_eq!(a.view.vp.px_per_beat, target, "exactly there");
+        assert_eq!(a.projects.meta.zoom.map(|z| z.h), Some(target), "kept once there");
+        assert!(!a.studio.engine.can_undo(), "not an undo step");
+    }
+
+    #[test]
+    fn a_trackpad_zooms_at_once_one_to_one() {
+        let mut a = app();
+        let before = a.view.vp.px_per_beat;
+        // Twenty small pixel deltas make the zoom one big one would.
+        for _ in 0..20 {
+            notch(&mut a, 500.0, 0.25, false);
+            assert!(!a.zoom_gliding(), "no glide behind a trackpad");
+        }
+        let one = crate::model::zoom_glide::wheel_ln(-5.0 * crate::model::zoom_glide::LINE_PX, false);
+        assert!((a.view.vp.px_per_beat / before - one.exp() as f32).abs() < 1e-3);
+    }
+
+    #[test]
+    fn every_lane_shows_the_one_zoom_on_every_frame() {
+        let mut a = app();
+        let _ = a.update(Message::AddRollTrack);
+        notch(&mut a, 600.0, 4.0, true);
+        let start = a.view.glide.unwrap().last;
+        for k in 1..4 {
+            let _ = a.update(Message::Tick(start + std::time::Duration::from_millis(16 * k)));
+            let rolls: Vec<_> = a.studio.roll_tracks().iter().map(|r| r.track).collect();
+            for t in [a.studio.synth, a.studio.drums].into_iter().chain(rolls) {
+                assert_eq!(a.time_of(t).vp, a.view.vp, "one value for every lane and the ruler");
+            }
+        }
+    }
+
+    #[test]
+    fn fit_glides_to_the_whole_arrangement() {
+        let mut a = app();
+        a.view.avail_w = 1200.0;
+        let _ = a.update(Message::ZoomH(1.0));
+        let _ = a.update(Message::ZoomFit);
+        assert!(a.zoom_gliding());
+        a.finish_glide();
+        assert!(!a.view.vp.scrolls(a.studio.total_ticks(), a.view.avail()));
+        // The slider sets the zoom outright, stopping a glide.
+        notch(&mut a, 600.0, 3.0, true);
+        let _ = a.update(Message::ZoomH(0.5));
+        assert!(!a.zoom_gliding());
     }
 }

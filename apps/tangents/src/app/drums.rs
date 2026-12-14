@@ -76,10 +76,10 @@ impl Tangents {
                 self.drum_select_release();
                 self.held_row = None;
             }
-            DrumInput::Wheel { at, dx, dy, zoom } => {
+            DrumInput::Wheel { at, dx, dy, zoom, lines } => {
                 // Vertical wheel scrolls time here: the drum rows do not scroll.
                 let (dx, dy) = if zoom { (0.0, dy) } else { (if dx.abs() > dy.abs() { dx } else { dy }, 0.0) };
-                self.wheel(at, dx, dy, zoom);
+                self.wheel(at, dx, dy, zoom, lines);
             }
             DrumInput::TimingWheel { hit, dx, dy, pixels, grid } => self.timing_wheel(Item::Hit(self.studio.drums, hit), dx, dy, pixels, grid),
             DrumInput::AltPress { hit } => self.timing_alt_press(Item::Hit(self.studio.drums, hit)),
