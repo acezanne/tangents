@@ -13,15 +13,25 @@
 //! beats; under a beat, nothing.
 //!
 //! **Kept as a part** ([`replaced`]): the selection, `l` ticks long, starting on song tick `s0`
-//! (counted straight on from the arrangement's start), becomes a part that long whose start
-//! sounds on `s0` and every `l` from there: a note played on song tick `x` lands at
-//! `(x - s0) mod l`. A note struck a hair before the selection's start belongs to it (it sounds
-//! at the end of the loop before the next round, as it was heard).
+//! (counted straight on from the arrangement's start), becomes a part that long: a note played
+//! on song tick `x` lands at `(x - s0) mod l`. A note struck a hair before the selection's start
+//! belongs to it (it sounds at the end of the loop before the next round, as it was heard).
+//!
+//! **Where its start sounds** (its anchor, see [`kept_anchor`]): a part as long as the
+//! arrangement or shorter repeats on the arrangement's own bars, so it keeps its place: its
+//! start sounds on `s0` and every `l` from there, as it was played. A part longer than the
+//! arrangement plays through the loop wraps on the free clock, which counts from where playback
+//! starts: its start sounds at the arrangement's start (anchor 0), so played from the top it
+//! begins at its beginning, whatever bar of the arrangement the take began on. (Anchoring it
+//! on `s0` there made the top play the part's last bars first: `(0 - s0) mod l` is its tail.)
+//! The track's "start" (`app::parts`) moves that later by hand.
 //!
 //! **Added to the part** ([`overdub`]): the track's part (or its arrangement-long notes) plays
 //! `p` ticks round, its window's start on song tick `anchor` and every `p`.
 //! - Longer than it (`l > p`): the part is repeated to the new length (on its own phase, so it
-//!   keeps sounding where it did) and the take merged into that.
+//!   keeps sounding where it did against the take) and the take merged into that; longer than
+//!   the arrangement too, the new part begins at the top (see [`kept_anchor`]), the old notes
+//!   moving with the take.
 //! - As long or shorter: the take is merged into the part where it was played; with `repeat`,
 //!   once per `l` across the whole part (from the selection's place: tiles that do not fit at
 //!   the part's ends are cut there). Repeat is the default where `l` divides `p`
@@ -130,12 +140,19 @@ pub fn in_selection(notes: &[(NoteKey, u8)], s0: i64, l: i64, early: i64) -> Vec
     notes.iter().copied().filter(|(n, _)| n.start >= s0 - early && n.start < s0 + l - early).collect()
 }
 
-/// The selection's notes (song ticks, see [`in_selection`]) as a part of its own (see the
-/// module notes).
-pub fn replaced(new: &[(NoteKey, u8)], s0: i64, l: i64) -> Shaped {
+/// The anchor a part `len` long kept with its start on song tick `s0` gets over an arrangement
+/// `total` ticks long (see the module notes): `s0` modulo its length where it repeats on the
+/// arrangement's bars, the arrangement's start where it plays through the loop wraps.
+pub fn kept_anchor(s0: i64, len: i64, total: i64) -> i64 {
+    if len > total { 0 } else { s0.rem_euclid(len.max(1)) }
+}
+
+/// The selection's notes (song ticks, see [`in_selection`]) as a part of its own over an
+/// arrangement `total` ticks long (see the module notes).
+pub fn replaced(new: &[(NoteKey, u8)], s0: i64, l: i64, total: i64) -> Shaped {
     let l = l.max(1);
     let notes = new.iter().map(|(n, v)| (NoteKey { start: (n.start - s0).rem_euclid(l), ..*n }, *v)).collect();
-    Shaped { notes: tidy(notes, l), len: l, anchor: s0.rem_euclid(l) }
+    Shaped { notes: tidy(notes, l), len: l, anchor: kept_anchor(s0, l, total) }
 }
 
 /// Whether the repeat choice applies: an added selection `l` long shorter than the part `p`.
@@ -149,11 +166,12 @@ pub fn repeats_by_default(l: i64, p: i64) -> bool {
 }
 
 /// The selection's notes (song ticks) added to `old` (window positions, `p` round, its start
-/// sounding on song tick `anchor`); see the module notes.
-pub fn overdub(old: &[(NoteKey, u8)], p: i64, anchor: i64, new: &[(NoteKey, u8)], s0: i64, l: i64, repeat: bool) -> Shaped {
+/// sounding on song tick `anchor`) over an arrangement `total` ticks long; see the module notes.
+pub fn overdub(old: &[(NoteKey, u8)], p: i64, anchor: i64, new: &[(NoteKey, u8)], (s0, l): (i64, i64), total: i64, repeat: bool) -> Shaped {
     let (p, l) = (p.max(1), l.max(1));
     if l > p {
-        // The part repeated to the new length, on its own phase; the take on the selection's.
+        // The part repeated to the new length, on its own phase against the take's (which
+        // starts the new part); where the new part's start sounds, as a kept part's does.
         let a = s0.rem_euclid(l);
         let mut notes: Vec<(NoteKey, u8)> = Vec::new();
         for (n, v) in old {
@@ -164,7 +182,7 @@ pub fn overdub(old: &[(NoteKey, u8)], p: i64, anchor: i64, new: &[(NoteKey, u8)]
             }
         }
         notes.extend(new.iter().map(|(n, v)| (NoteKey { start: (n.start - s0).rem_euclid(l), ..*n }, *v)));
-        return Shaped { notes: tidy(notes, l), len: l, anchor: a };
+        return Shaped { notes: tidy(notes, l), len: l, anchor: kept_anchor(s0, l, total) };
     }
     let mut notes = old.to_vec();
     let q0 = (s0 - anchor).rem_euclid(p);
@@ -196,10 +214,12 @@ fn tidy(notes: Vec<(NoteKey, u8)>, len: i64) -> Vec<(NoteKey, u8)> {
 }
 
 /// Where an audio loop `bars` long, its first bar on song bar `at` (counted straight on), sits on
-/// an arrangement `arrangement` bars long: its phase in bars (see `recording::placement`).
+/// an arrangement `arrangement` bars long: its phase in bars (see `recording::placement`). As a
+/// piano roll part's (see [`kept_anchor`]): on the bars it was played on where it repeats on
+/// the arrangement's, from the arrangement's start (0) where it is longer and plays through.
 pub fn audio_phase(at: f64, bars: f64, arrangement: f64) -> f64 {
     let (l, a) = (bars.max(1e-9), arrangement.max(1e-9));
-    let p = if l > a + 1e-9 { at.rem_euclid(l) } else { at.rem_euclid(a).rem_euclid(l) };
+    let p = if l > a + 1e-9 { 0.0 } else { at.rem_euclid(a).rem_euclid(l) };
     // A hair under a whole length is the start again.
     if (p - l).abs() < 1e-9 { 0.0 } else { p }
 }

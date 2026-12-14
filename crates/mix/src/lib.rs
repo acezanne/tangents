@@ -87,6 +87,8 @@ mod grains;
 mod stretch;
 // tangents fork: audio loops' seams crossfaded.
 mod seams;
+// tangents fork: an audio track's jumps to a new layout smoothed.
+mod jumps;
 // tangents fork: the global modulation matrix.
 mod modulation;
 /// tangents fork: tangential physics, a ball that follows a curve (pure; shared by the host's
@@ -488,6 +490,7 @@ impl MixEngine {
             }
             s.fade.reset();
             s.stopped = false;
+            s.jumps.rest();
         }
         // A start, stop or locate: armed tracks play, origins are forgotten (see `stops`).
         if let Some(st) = &self.stops {

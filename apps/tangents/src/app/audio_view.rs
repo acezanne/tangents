@@ -131,6 +131,7 @@ impl Tangents {
             live: self.live_stack(t),
             timing: self.item_nudge(super::timing::Item::Audio(t)).map(|v| v as f32),
             marks: self.look.prefs.timing.marks,
+            flags: self.loop_flags(t),
         };
         // A multitrack take's channel numbers in the gutter, beside their bands (if they fit).
         let labels: Vec<String> = match (&lane.live, &lane.stack) {

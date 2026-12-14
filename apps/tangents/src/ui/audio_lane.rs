@@ -95,6 +95,9 @@ pub struct AudioLane<'a> {
     /// The track's timing (see `ui::timing`): its manual offset (ms), and which marks show.
     pub timing: Option<f32>,
     pub marks: crate::model::timing::Marks,
+    /// Where the loop begins anew in the arrangement, when it does not at the top (see
+    /// `app::parts::loop_flags`): flagged in `color`.
+    pub flags: Vec<i64>,
 }
 
 /// Which waveform a part draws: the file's (its channels together), or a stacked channel's.
@@ -478,6 +481,11 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
         };
         // The playhead moves over this pass's waveform: no other mark of what sounds is needed.
         let mut live = Frame::new(renderer, size);
+        if !self.collapsed {
+            for &at in &self.flags {
+                timeline::loop_flag(&mut live, &self.time, at, (0.0, size.height), size.width, self.color);
+            }
+        }
         timeline::playhead(&mut live, &self.time, Head { marker: false, ..self.head }, (0.0, size.height), size.width);
         vec![wave, live.into_geometry()]
     }
@@ -571,6 +579,7 @@ mod tests {
             live: None,
             timing: None,
             marks: crate::model::timing::Marks::All,
+            flags: Vec::new(),
         }
     }
 

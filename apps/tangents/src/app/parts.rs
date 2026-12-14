@@ -18,6 +18,17 @@
 //! "fit arrangement" makes the arrangement the loop's length, rounded up to whole bars: longer,
 //! the other tracks play their old bars over and over into the new ones (the "×2" copy,
 //! generalised; see `bars`); shorter, it cuts as "−1" does. The part's own track is not copied.
+//!
+//! **Start**: where in the loop playback begins when the arrangement plays from the top (bars
+//! and beats into the window, from its beginning, 1.1 by default), the same control for a
+//! piano roll part and an audio loop: a stepper (by the part's snap) and a flag in the part
+//! editor to drag (snapped; alt does not snap). It is the loop's anchor read the other way
+//! round (`settings::Part::start`; an audio loop's `phase`, see `start_of`), so it rewrites no
+//! notes and no audio: the player reads it each block, ending what sounds where it moves (an
+//! audio loop's jump is smoothed, see `soundcraft_mix`'s strip). Each change is one undo step.
+//! Moving or resizing the window keeps it (from the window's new beginning; past its new end,
+//! at the beginning). The roll and the audio lane flag where the loop begins when it does not
+//! begin at the top (see `loop_flags`).
 
 use super::audio_view::label;
 use super::{Message, Tangents};
@@ -42,6 +53,8 @@ pub enum PartMsg {
     Fit(u64),
     /// The roll steps to the long loop's next (1) or previous (-1) pass.
     Page(u64, i64),
+    /// The start a snap step later (1) or earlier (-1).
+    Start(u64, i64),
 }
 
 /// A window being dragged: what was held, where, the window then, the gesture and its mark.
@@ -50,6 +63,8 @@ pub struct PartDrag {
     grip: Grip,
     at: f32,
     window: (i64, i64),
+    /// The start then (ticks into the window).
+    start: i64,
     key: String,
     mark: u64,
 }
@@ -89,6 +104,29 @@ pub fn dragged(grip: Grip, window: (i64, i64), len: i64, by: i64, step: Option<i
             (from, at - from)
         }
         Grip::Body => (snap(from + by).clamp(0, (len - w).max(0)), w),
+        // The start's flag moves no window (see `dragged_start`).
+        Grip::Flag => window,
+    }
+}
+
+/// A start `start` (ticks into a loop `w` long) a step of `step` ticks later (`by` > 0) or
+/// earlier, onto the step's grid from the loop's beginning; it stays inside the loop.
+pub fn stepped(start: i64, by: i64, step: i64, w: i64) -> i64 {
+    let step = step.max(1);
+    let to = if by > 0 { (start.div_euclid(step) + 1) * step } else { ((start + step - 1).div_euclid(step) - 1) * step };
+    if to < 0 || to >= w { start } else { to }
+}
+
+/// The start dragged `by` ticks from `start` in a loop `w` long: on multiples of `step` from
+/// the loop's beginning unless `free` (or no step), inside the loop.
+pub fn dragged_start(start: i64, by: i64, w: i64, step: Option<i64>, free: bool) -> i64 {
+    let last = (w - 1).max(0);
+    match step.filter(|_| !free).map(|s| s.max(1)) {
+        Some(s) => {
+            let at = (((start + by) as f64 / s as f64).round() as i64 * s).max(0);
+            if at > last { last / s * s } else { at }
+        }
+        None => (start + by).clamp(0, last),
     }
 }
 
@@ -114,6 +152,46 @@ pub fn bars_for(ticks: i64, bar: i64) -> i64 {
     ((ticks + bar.max(1) - 1) / bar.max(1)).max(1)
 }
 
+/// A start (ticks into a loop) in bars and beats, counted from 1 as the bars are, with the
+/// sixteenth after them where it is not on a beat ("1.1", "15.3", "2.1.3").
+pub fn start_words(ticks: i64, bar: i64, beat: i64) -> String {
+    let (bar, beat) = (bar.max(1), beat.max(1));
+    let (b, rest) = (ticks.div_euclid(bar), ticks.rem_euclid(bar));
+    let (k, rest) = (rest / beat, rest % beat);
+    let six = soundcraft_time::TICKS_PER_QUARTER / 4;
+    if rest == 0 { format!("{}.{}", b + 1, k + 1) } else { format!("{}.{}.{}", b + 1, k + 1, rest / six.max(1) + 1) }
+}
+
+/// Opening a file from before version 4 (see `Projects::prepare`): a recorded piano roll part
+/// or audio loop longer than the arrangement was anchored where its take began on the song, so
+/// played from the top it began with its last bars and then wrapped round to its beginning (see
+/// `model::rec_take::kept_anchor`). Nothing else set those starts then (there was no control
+/// for them), so such a part or loop now starts at its beginning. Parts and loops as long as
+/// the arrangement or shorter keep theirs: they repeat on its bars where they were played.
+/// Returns whether anything changed.
+pub fn repair_long_starts(studio: &crate::studio::Studio, tracks: &mut settings::Tracks) -> bool {
+    let total = studio.total_ticks();
+    let bar = studio.ticks_per_bar() as f64;
+    let mut changed = false;
+    for (id, s) in tracks.iter_mut() {
+        if let Some(p) = s.part.as_mut()
+            && p.window > total
+            && p.anchor != 0
+        {
+            p.anchor = 0;
+            changed = true;
+        }
+        let Some(phase) = s.phase.filter(|p| *p != 0.0) else { continue };
+        let Some(a) = id.parse().ok().and_then(|t| studio.audio_track(TrackId(t))) else { continue };
+        let (_, bars) = window_in(s.window.map(|w| (w.from, w.bars)), a.layout.bars);
+        if a.layout.mode == Mode::Loop && (bars * bar).round() as i64 > total && phase.rem_euclid(bars.max(1e-9)) != 0.0 {
+            s.phase = Some(0.0);
+            changed = true;
+        }
+    }
+    changed
+}
+
 impl Tangents {
     pub(super) fn part(&mut self, m: PartMsg) {
         match m {
@@ -134,6 +212,20 @@ impl Tangents {
                 self.apply_views();
             }
             PartMsg::Input(t, i) => self.part_input(TrackId(t), i),
+            PartMsg::Start(t, by) => {
+                let t = TrackId(t);
+                let Some((start, w)) = self.start_of(t) else { return };
+                let step = shortest(self.part_snap(t).ticks(self.studio.ticks_per_bar()));
+                let to = stepped(start, by, step, w);
+                if to == start {
+                    return;
+                }
+                let key = self.studio.gesture("part-start");
+                let mark = self.new_mark();
+                let r = self.set_start(&key, mark, t, to);
+                self.studio.end_gesture();
+                self.report(r);
+            }
         }
     }
 
@@ -141,18 +233,24 @@ impl Tangents {
         match i {
             PartInput::Press { grip, at } => {
                 let Some(shown) = self.shown_part(t) else { return };
-                let key = self.studio.gesture("part-window");
+                let start = self.start_of(t).map_or(0, |s| s.0);
+                let key = self.studio.gesture(if grip == Grip::Flag { "part-start" } else { "part-window" });
                 let mark = self.new_mark();
-                self.part_drag = Some(PartDrag { track: t, grip, at, window: shown.window, key, mark });
+                self.part_drag = Some(PartDrag { track: t, grip, at, window: shown.window, start, key, mark });
             }
             PartInput::Drag { at, free } => {
                 let Some(d) = &self.part_drag else { return };
                 let Some(shown) = self.shown_part(d.track) else { return };
                 let by = (f64::from(at - d.at) * shown.len as f64).round() as i64;
                 let step = self.part_snap(d.track).ticks(self.studio.ticks_per_bar());
-                let w = dragged(d.grip, d.window, shown.len, by, step, free);
                 let (track, key, mark) = (d.track, d.key.clone(), d.mark);
-                let r = self.set_window(&key, mark, track, w);
+                let r = if d.grip == Grip::Flag {
+                    let to = dragged_start(d.start, by, shown.window.1, step, free);
+                    self.set_start(&key, mark, track, to)
+                } else {
+                    let w = dragged(d.grip, d.window, shown.len, by, step, free);
+                    self.set_window(&key, mark, track, w)
+                };
                 self.report(r);
             }
             PartInput::Release => {
@@ -164,21 +262,27 @@ impl Tangents {
     }
 
     /// Within gesture `key`, under canvas mark `mark`: track `t`'s window (from, length) ticks.
+    /// Its start stays where it is in the window (at its beginning if the window is now
+    /// shorter than that).
     pub(super) fn set_window(&mut self, key: &str, mark: u64, t: TrackId, (from, w): (i64, i64)) -> Result<(), String> {
         let Some(shown) = self.shown_part(t) else { return Ok(()) };
         if shown.window == (from, w) {
             return Ok(());
         }
+        let start = self.start_of(t).map_or(0, |s| s.0);
+        let start = if start < w { start } else { 0 };
         if shown.audio {
             let bar = self.studio.ticks_per_bar().max(1) as f64;
             let whole = (from, w) == (0, shown.len);
             let window = (!whole).then(|| settings::Window { from: from as f64 / bar, bars: w as f64 / bar });
-            return self.set_audio_settings(key, mark, t, |s| s.window = window);
+            let phase = self.phase_for(t, start, w);
+            return self.set_audio_settings(key, mark, t, |s| (s.window, s.phase) = (window, phase));
         }
         let mut all = self.projects.meta.tracks.clone();
         let mut s = settings::of(&all, t.0);
         let Some(p) = s.part.as_mut() else { return Ok(()) };
         (p.from, p.window) = (from, w);
+        *p = p.with_start(start);
         let part = *p;
         settings::put(&mut all, t.0, s);
         self.projects.set_tracks(all);
@@ -187,6 +291,81 @@ impl Tangents {
         // Heard at once.
         self.apply_free_run();
         Ok(())
+    }
+
+    /// Track `t`'s start, and its loop's length (ticks): where in the loop playback begins when
+    /// the arrangement plays from the top (see the module notes). A piano roll part's, or an
+    /// audio loop's: its window begins on its phase (or its first tile) and every window length.
+    pub(super) fn start_of(&self, t: TrackId) -> Option<(i64, i64)> {
+        let shown = self.shown_part(t)?;
+        let w = shown.window.1.max(1);
+        if !shown.audio {
+            let p = self.studio.parts.get(&t)?;
+            return Some((p.start(), w));
+        }
+        let a = self.audio_of(t)?;
+        let tpb = self.studio.ticks_per_bar() as f64;
+        let anchor = a.layout.phase.map_or(a.clips.first().map_or(0, |c| c.0), |p| (p * tpb).round() as i64);
+        Some(((-anchor).rem_euclid(w), w))
+    }
+
+    /// Audio loop `t`'s phase (bars) for start `start` in a window `w` ticks long: none where
+    /// that is where it is laid out from anyway.
+    fn phase_for(&self, t: TrackId, start: i64, w: i64) -> Option<f64> {
+        let anchor = (-start).rem_euclid(w.max(1));
+        let laid = self.audio_of(t).and_then(|a| a.clips.first().map(|c| c.0)).unwrap_or(0);
+        (anchor != 0 || laid != 0).then(|| anchor as f64 / self.studio.ticks_per_bar().max(1) as f64)
+    }
+
+    /// Within gesture `key`, under canvas mark `mark`: track `t`'s start (ticks into its loop,
+    /// see the module notes), heard at once.
+    pub(super) fn set_start(&mut self, key: &str, mark: u64, t: TrackId, start: i64) -> Result<(), String> {
+        let Some((now, w)) = self.start_of(t) else { return Ok(()) };
+        let start = start.clamp(0, w - 1);
+        if start == now {
+            return Ok(());
+        }
+        if self.shown_part(t).is_some_and(|s| s.audio) {
+            let phase = self.phase_for(t, start, w);
+            self.set_audio_settings(key, mark, t, |s| s.phase = phase)?;
+            self.apply_free_run();
+            return Ok(());
+        }
+        let mut all = self.projects.meta.tracks.clone();
+        let mut s = settings::of(&all, t.0);
+        let Some(p) = s.part.as_mut() else { return Ok(()) };
+        *p = p.with_start(start);
+        let part = *p;
+        settings::put(&mut all, t.0, s);
+        self.projects.set_tracks(all);
+        self.mark_settings(key, mark)?;
+        self.studio.parts.insert(t, part);
+        self.apply_free_run();
+        Ok(())
+    }
+
+    /// Where track `t`'s loop begins anew in the arrangement (ticks; a long piano roll part's on
+    /// the pass the roll shows), flagged in the roll and the audio lane: nowhere while it begins
+    /// at the top (its start at its beginning).
+    pub(super) fn loop_flags(&self, t: TrackId) -> Vec<i64> {
+        if self.start_of(t).is_none_or(|s| s.0 == 0) {
+            return Vec::new();
+        }
+        if self.studio.parts.contains_key(&t) {
+            return self.part_view(t).map(|v| v.beginnings()).unwrap_or_default();
+        }
+        let total = self.studio.total_ticks();
+        let Some(a) = self.audio_of(t) else { return Vec::new() };
+        let (start, w) = self.start_of(t).unwrap_or((0, 1));
+        if w > total {
+            // Bar-locked on the free clock: where it begins anew in the pass playing (stopped,
+            // the first), as the lane draws that pass.
+            let (_, end) = self.studio.loop_range();
+            let n = if self.player.is_playing() { crate::model::audio::pass_of(self.player.free_position(), self.player.position(), end) } else { 0 };
+            let at = (-start - n * total).rem_euclid(w);
+            return if at < total { vec![at] } else { Vec::new() };
+        }
+        self.studio.loop_parts(a).into_iter().map(|p| p.0).filter(|&at| at >= 0 && at < total).collect()
     }
 
     /// "fit arrangement": the arrangement the loop's length in whole bars (see the module notes),
@@ -291,13 +470,26 @@ impl Tangents {
         let v = self.part_view(t)?;
         let bar = self.studio.ticks_per_bar().max(1);
         let (a, b) = v.span();
-        let words = if a % bar == 0 && b % bar == 0 {
-            let (x, y) = (a / bar + 1, b / bar);
-            if x == y { format!("part bar {x}") } else { format!("part bars {x}–{y}") }
+        // A pass running on past the window's end goes on from its beginning: two stretches.
+        let end = v.from + v.w;
+        let parts = if b > end { vec![(a, end), (v.from, b - v.w)] } else { vec![(a, b)] };
+        let whole = parts.iter().all(|(x, y)| x % bar == 0 && y % bar == 0);
+        let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+        let said: Vec<String> = parts
+            .iter()
+            .map(|&(x, y)| {
+                let (x, y) = if whole { (x / bar + 1, y / bar) } else { ((x as f64 / q + 1.0).floor() as i64, (y as f64 / q).ceil() as i64) };
+                if x == y { format!("{x}") } else { format!("{x}–{y}") }
+            })
+            .collect();
+        let unit = if !whole {
+            "beats"
+        } else if said.len() == 1 && !said[0].contains('–') {
+            "bar"
         } else {
-            let q = soundcraft_time::TICKS_PER_QUARTER as f64;
-            format!("part beats {}–{}", (a as f64 / q + 1.0).floor(), (b as f64 / q).ceil())
+            "bars"
         };
+        let words = format!("part {unit} {}", said.join(", "));
         let words = if v.tiled() && v.w < v.total {
             format!("{words}, repeated")
         } else if !v.tiled() {
@@ -356,6 +548,21 @@ impl Tangents {
         Some(from + (clock - anchor).rem_euclid(w.max(1)))
     }
 
+    /// The "start" row of track `t`'s part section: a stepper in bars and beats (by the part's
+    /// snap), the same for a piano roll part and an audio loop.
+    fn start_row(&self, t: TrackId) -> Element<'_, Message> {
+        let id = t.0;
+        let (start, w) = self.start_of(t).unwrap_or((0, 1));
+        let step = shortest(self.part_snap(t).ticks(self.studio.ticks_per_bar()));
+        let by = |k: i64| (stepped(start, k, step, w) != start).then_some(Message::Part(PartMsg::Start(id, k)));
+        let words = start_words(start, self.studio.ticks_per_bar(), self.studio.ticks_per_beat());
+        let stepper = crate::ui::audio_header::tip(
+            controls::stepper(words, 52.0, by(-1), by(1)),
+            "where the loop begins when the arrangement plays from the top,\nin bars and beats (1.1: its beginning). steps by the snap;\nor drag the flag above, alt-drag ignores the snap",
+        );
+        row![label("start"), stepper].spacing(8).align_y(Alignment::Center).into()
+    }
+
     /// The inspector's "part" section for track `t`, if it has a part (or is an audio loop).
     pub(super) fn part_section(&self, t: TrackId) -> Option<Element<'_, Message>> {
         let shown = self.shown_part(t)?;
@@ -373,6 +580,7 @@ impl Tangents {
             len: shown.len,
             bar,
             window: shown.window,
+            start: self.start_of(t).map(|s| s.0),
             playhead: self.part_playhead(t, shown),
             color,
             on: Box::new(move |i| Message::Part(PartMsg::Input(id, i))),
@@ -384,6 +592,7 @@ impl Tangents {
         );
         let (from, w) = shown.window;
         let words = window_words(from, w, shown.len, bar);
+        let start = self.start_row(t);
         let fit = bars_for(w, bar);
         let fit_button = crate::ui::audio_header::tip(
             controls::action("fit arrangement", (fit != self.studio.bars()).then_some(Message::Part(PartMsg::Fit(id)))),
@@ -401,6 +610,7 @@ impl Tangents {
                 caption("part"),
                 strip,
                 row![label("snap"), snaps].spacing(8).align_y(Alignment::Center),
+                start,
                 row![text(words).size(theme::CAPTION).color(theme::text_dim()).width(Length::Fill), fit_button].spacing(8).align_y(Alignment::Center),
                 text(note).size(theme::CAPTION).color(theme::text_faint()),
             ]
@@ -416,7 +626,8 @@ impl Tangents {
     /// long over a two-bar arrangement, the inspector on it), `part-audio` (a four-bar audio loop
     /// over two bars, the inspector on it), `part-window` (the inspected part's window dragged to
     /// bars 2 and 3), `part-short` (the edited part's window on bar 3 alone), `part-next` (the
-    /// roll on the edited part's next pass).
+    /// roll on the edited part's next pass), `part-start` (the inspected part's or loop's start
+    /// on bar 2, beat 3: its flags in the part editor, the roll or the audio lane).
     pub(super) fn look_part(&mut self, name: &str) -> bool {
         let r = match name {
             "part" => self.look_roll_part(),
@@ -430,6 +641,18 @@ impl Tangents {
                 let key = self.studio.gesture("part-window");
                 let mark = self.new_mark();
                 let r = self.set_window(&key, mark, t, (bar, 2 * bar));
+                self.studio.end_gesture();
+                r
+            }
+            "part-start" => {
+                let t = match self.tab() {
+                    crate::model::mix::Channel::Audio(t) => TrackId(t),
+                    _ => self.studio.synth,
+                };
+                let at = self.studio.ticks_per_bar() + 2 * self.studio.ticks_per_beat();
+                let key = self.studio.gesture("part-start");
+                let mark = self.new_mark();
+                let r = self.set_start(&key, mark, t, at);
                 self.studio.end_gesture();
                 r
             }
@@ -509,6 +732,9 @@ impl Tangents {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod start_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

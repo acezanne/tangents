@@ -7,8 +7,8 @@
 //! loops against the arrangement at once; ✓ keeps it, ✕ (or esc) throws it away.
 //!
 //! - Replacing, the piece becomes the track's part: as long as the piece, its start sounding
-//!   where it was played (see `model::rec_take::replaced`; as long as the arrangement and on its
-//!   start, plain notes).
+//!   where it was played, or at the top where it is longer than the arrangement (see
+//!   `model::rec_take::replaced`; as long as the arrangement and on its start, plain notes).
 //! - Adding, a piece longer than the track's part (or its notes, the arrangement long) makes the
 //!   part that long, the part repeated into it; as long or shorter, it is merged in where it was
 //!   played, repeated across the part or once (the lane's "repeat"; see
@@ -292,12 +292,12 @@ impl Tangents {
         let as_part = |s: &rec_take::Shaped| (s.len != total || s.anchor != 0).then_some(settings::Part { len: s.len, from: 0, window: s.len, anchor: s.anchor });
         // (The part, the notes going, the notes coming.)
         let (part, gone, notes) = if !add {
-            let s = rec_take::replaced(&new, s0, l);
+            let s = rec_take::replaced(&new, s0, l, total);
             (as_part(&s), all.iter().map(|n| n.0).collect::<Vec<_>>(), s.notes)
         } else {
             let window: Vec<(NoteKey, u8)> = all.iter().filter(|(n, _)| n.start >= from && n.start < from + p).copied().collect();
             let old: Vec<(NoteKey, u8)> = window.iter().map(|(n, v)| (NoteKey { start: n.start - from, ..*n }, *v)).collect();
-            let s = rec_take::overdub(&old, p, anchor, &new, s0, l, repeat);
+            let s = rec_take::overdub(&old, p, anchor, &new, (s0, l), total, repeat);
             if l > p {
                 (as_part(&s), all.iter().map(|n| n.0).collect(), s.notes)
             } else {

@@ -65,7 +65,7 @@ fn a_selection_kept_as_a_part_sounds_where_it_was_played() {
     let all = [n(s0, 60), n(s0 - 5, 61), n(s0 + 1000, 62), n(s0 + l + 5, 63)];
     let sel = in_selection(&all, s0, l, 120);
     assert_eq!(sel.len(), 3);
-    let p = replaced(&sel, s0, l);
+    let p = replaced(&sel, s0, l, 2 * l);
     assert_eq!((p.len, p.anchor), (l, s0 % l));
     let starts: Vec<(i64, u8)> = p.notes.iter().map(|(k, _)| (k.start, k.pitch)).collect();
     assert_eq!(starts, vec![(0, 60), (1000, 62), (l - 5, 61)]);
@@ -77,7 +77,7 @@ fn a_longer_overdub_repeats_the_part_to_its_length_then_merges() {
     // A one-bar part (1920) from song tick 0, a note on its beat 2; a two-bar overdub from
     // song tick 1920 (bar 2), a note half a bar in.
     let old = [n(480, 60)];
-    let p = overdub(&old, 1920, 0, &[n(1920 + 960, 72)], 1920, 3840, true);
+    let p = overdub(&old, 1920, 0, &[n(1920 + 960, 72)], (1920, 3840), 3840, true);
     assert_eq!((p.len, p.anchor), (3840, 1920));
     let starts: Vec<(i64, u8)> = p.notes.iter().map(|(k, _)| (k.start, k.pitch)).collect();
     // The new part's start sounds on bar 2: the old note (on beat 2 of every bar) at 480 and
@@ -90,25 +90,55 @@ fn a_shorter_overdub_repeats_across_the_part_or_merges_once() {
     // A two-bar part from song tick 0; a one-bar overdub on bar 2 with a note on its beat 3.
     let old = [n(0, 60)];
     let new = [n(1920 + 960, 72)];
-    let rep = overdub(&old, 3840, 0, &new, 1920, 1920, true);
+    let rep = overdub(&old, 3840, 0, &new, (1920, 1920), 3840, true);
     assert_eq!(rep.len, 3840);
     let starts: Vec<(i64, u8)> = rep.notes.iter().map(|(k, _)| (k.start, k.pitch)).collect();
     assert_eq!(starts, vec![(0, 60), (960, 72), (2880, 72)], "once per bar across the part");
-    let once = overdub(&old, 3840, 0, &new, 1920, 1920, false);
+    let once = overdub(&old, 3840, 0, &new, (1920, 1920), 3840, false);
     let starts: Vec<(i64, u8)> = once.notes.iter().map(|(k, _)| (k.start, k.pitch)).collect();
     assert_eq!(starts, vec![(0, 60), (2880, 72)], "where it was played");
     // A three-beat overdub on a two-bar part does not divide it: once unless asked.
     assert!(repeat_applies(1440, 3840) && !repeats_by_default(1440, 3840) && repeats_by_default(1920, 3840));
     assert!(!repeat_applies(3840, 3840));
     // A part with a phase of its own (its start on song tick 480): the take lands where heard.
-    let shifted = overdub(&[], 3840, 480, &[n(1000, 50)], 960, 960, false);
+    let shifted = overdub(&[], 3840, 480, &[n(1000, 50)], (960, 960), 3840, false);
     assert_eq!(shifted.notes[0].0.start, 520);
+}
+
+/// The owner's project: a 16-bar take (4/4 at 960 ticks a quarter: 3840 a bar) over a 2-bar
+/// arrangement, its selection begun 1.5 bars into the song. Anchored there, the top played
+/// `(0 - 5760) mod 61440` = bar 14.5 of 16 (the part's tail) and then wrapped to its beginning;
+/// now a part longer than the arrangement starts at the top.
+#[test]
+fn a_part_longer_than_the_arrangement_begins_at_the_top() {
+    let (bar, total) = (3840, 2 * 3840);
+    let (s0, l) = (5760, 16 * bar);
+    let take = [n(s0, 69), n(s0 + 2 * bar, 62)];
+    let p = replaced(&take, s0, l, total);
+    assert_eq!((p.len, p.anchor), (l, 0));
+    assert_eq!(p.notes.iter().map(|(k, _)| k.start).collect::<Vec<_>>(), vec![0, 2 * bar], "the take's beginning is the part's");
+    // What plays from the top (clock 0) is the part's tick `(0 - anchor) mod len`.
+    let at_top = |anchor: i64| (0 - anchor).rem_euclid(l);
+    assert_eq!(at_top(s0.rem_euclid(l)), 55_680, "the old anchor: bar 14.5 of 16");
+    assert_eq!(at_top(p.anchor), 0);
+    // As long as the arrangement or shorter: where it was played (it repeats on its bars).
+    assert_eq!(kept_anchor(s0, total, total), s0 % total);
+    assert_eq!(kept_anchor(s0, bar, total), s0 % bar);
+    assert_eq!(kept_anchor(s0, total + 1, total), 0);
+    // A longer overdub over a one-bar part: the new part begins at the top, the old part's notes
+    // where they were against the take (the take began half a bar into the old part).
+    let old = [n(0, 50)];
+    let o = overdub(&old, bar, 0, &[n(s0, 72)], (s0, l), total, true);
+    assert_eq!((o.len, o.anchor), (l, 0));
+    let starts: Vec<(i64, u8)> = o.notes.iter().take(3).map(|(k, _)| (k.start, k.pitch)).collect();
+    assert_eq!(starts, vec![(0, 72), (bar / 2, 50), (bar + bar / 2, 50)]);
 }
 
 #[test]
 fn audio_phases_and_short_loops() {
     assert_eq!(audio_phase(5.0, 2.0, 4.0), 1.0, "bar 5 on a 4-bar arrangement is its bar 1, odd in a 2-bar loop");
-    assert_eq!(audio_phase(6.0, 8.0, 4.0), 6.0, "longer than the arrangement: on the free clock");
+    assert_eq!(audio_phase(6.0, 8.0, 4.0), 0.0, "longer than the arrangement: from its beginning at the top");
+    assert_eq!(audio_phase(1.0, 16.0, 2.0), 0.0, "begun on the arrangement's bar 2: still from its beginning");
     assert_eq!(audio_phase(1.5, 0.5, 4.0), 0.0);
     assert_eq!((audio_repeats(2.0), audio_repeats(0.25), audio_repeats(0.375)), (1, 2, 2));
 }

@@ -122,6 +122,9 @@ pub(crate) struct Strip {
     /// were ended by a stop (they are not struck again until it plays).
     pub(crate) fade: super::stops::Fade,
     pub(crate) stopped: bool,
+    /// An audio track's last block, so a jump to a new layout is smoothed (tangents fork, see
+    /// `jumps`).
+    pub(crate) jumps: super::jumps::Jumps,
 }
 
 /// Most latency delay compensation handles: 2^20 samples, about 22 s at 48 kHz. A strip reports
@@ -238,6 +241,7 @@ impl Strip {
             failures: PluginFailures::default(),
             fade: super::stops::Fade::default(),
             stopped: false,
+            jumps: super::jumps::Jumps::default(),
         }
     }
 }
@@ -438,6 +442,7 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
     let clock = live.free_clock.map(|c| if one_shot { c.saturating_add(live.free_shift) } else { c });
     let gate = super::stops::gate(live.stops, s, t.id, pos, frames, clock);
     if strip.fade.silent(gate) {
+        strip.jumps.rest();
         return;
     }
     let origin = match gate {
@@ -497,6 +502,9 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
         }
     }
     strip.fade.apply(gate, &mut strip.buf, frames, live.sample_rate);
+    // Laid out anew while it plays (tangents fork): the jump smoothed (see `jumps`).
+    let print = super::jumps::print(t, live.free_run.and_then(|f| f.locked(t.id)));
+    strip.jumps.after(print, (pos, frames), &mut strip.buf, live.sample_rate);
 }
 
 /// An aux or folder reads the bus its input is routed from.

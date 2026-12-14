@@ -26,14 +26,15 @@ pub fn whole_bars(start: i64, stop: i64, bar: i64) -> u32 {
 }
 
 /// Where the kept bars go: (`phase` in bars, `locked`): the loop's first bar falls on the bars
-/// `phase` + every `bars`; a loop longer than the arrangement (`arrangement` bars) plays
-/// bar-locked on the free clock, counted from where playback started (`origin`), else on the
-/// arrangement's own bars.
+/// `phase` + every `bars`, on the arrangement's own bars (counted from where playback started,
+/// `origin`); a loop longer than the arrangement (`arrangement` bars) plays bar-locked on the
+/// free clock from the arrangement's start, so played from the top it begins at its beginning
+/// (as `model::rec_take::audio_phase`).
 pub fn placement(start: i64, origin: i64, bar: i64, bars: u32, arrangement: u32) -> (f64, bool) {
     let bar = bar.max(1);
     let b = (start - origin).div_euclid(bar);
     let (l, a) = (i64::from(bars.max(1)), i64::from(arrangement.max(1)));
-    if l > a { (b.rem_euclid(l) as f64, true) } else { (b.rem_euclid(a).rem_euclid(l) as f64, false) }
+    if l > a { (0.0, true) } else { (b.rem_euclid(a).rem_euclid(l) as f64, false) }
 }
 
 /// The kept part of a take: `channels` (as captured, at `rate`), its first frame at free-clock
@@ -151,9 +152,9 @@ mod tests {
         // Recorded from bar 6 of a 4-bar arrangement, 2 bars: on the arrangement's bars 2, 0, 2…
         assert_eq!(placement(6 * BAR, 0, BAR, 2, 4), (0.0, false));
         assert_eq!(placement(5 * BAR, 0, BAR, 2, 4), (1.0, false));
-        // 8 bars over a 1-bar arrangement: bar-locked, from bar 3 of the free count.
-        assert_eq!(placement(3 * BAR, 0, BAR, 8, 1), (3.0, true));
-        assert_eq!(placement(11 * BAR, 0, BAR, 8, 1), (3.0, true));
+        // 8 bars over a 1-bar arrangement: bar-locked. Longer than the arrangement: from its beginning at the top, whatever bar it began on.
+        assert_eq!(placement(3 * BAR, 0, BAR, 8, 1), (0.0, true));
+        assert_eq!(placement(11 * BAR, 0, BAR, 8, 1), (0.0, true));
     }
 
     #[test]

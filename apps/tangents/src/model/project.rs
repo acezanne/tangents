@@ -206,7 +206,13 @@ impl Default for Prefs {
         }
     }
 }
-pub const VERSION: u32 = 3;
+/// The tangents file's version: 3 brought the signature red (older files keep their violet,
+/// see `app::projects::pin_old_default`); 4 the start of a recorded part or audio loop longer
+/// than the arrangement at its beginning (older files are repaired on opening, see
+/// `app::parts::repair_long_starts`).
+pub const VERSION: u32 = 4;
+/// The first version with the signature red.
+pub const SIGNATURE_RED: u32 = 3;
 
 /// The tangents file of a project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

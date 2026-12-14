@@ -385,6 +385,7 @@ impl Tangents {
             // Its notes and the shapes' sound through the chord the instrument follows.
             sound: chord,
             ghost_sound: chord,
+            flags: self.loop_flags(self.studio.synth),
         }
     }
 

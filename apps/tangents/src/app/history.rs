@@ -312,11 +312,13 @@ impl Tangents {
         self.keep_audio(&s);
         let mark = self.studio.canvas_mark_in(&s);
         let m = &state.meta;
-        self.canvas.keep(
-            mark,
-            Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks: m.tracks.clone(), matrix: m.matrix.clone(), sections: m.sections.clone() },
-        );
         let serial = self.studio.engine.step_to(s, label, redo);
+        let mut tracks = m.tracks.clone();
+        // A step an older tangents wrote: its long parts' and loops' starts as on opening it.
+        if m.version < crate::model::project::VERSION {
+            super::parts::repair_long_starts(&self.studio, &mut tracks);
+        }
+        self.canvas.keep(mark, Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks, matrix: m.matrix.clone(), sections: m.sections.clone() });
         (serial, missing.into_iter().next())
     }
 

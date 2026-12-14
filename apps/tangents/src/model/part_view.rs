@@ -5,8 +5,10 @@
 //! shows it tiled as heard: every repeat is the same notes, and an edit on any repeat edits the
 //! one note under it. A longer window plays through the arrangement's loop wraps; the roll shows
 //! one pass of it at a time, an arrangement's length (the "page" the playhead is in while
-//! playing; stepped through by hand when stopped). Notes outside the window are not shown, and
-//! no edit reaches them.
+//! playing; stepped through by hand when stopped). The passes are counted from its start (where
+//! it begins when the arrangement plays from the top: `-anchor` into the window, see
+//! `settings::Part::start`), so a pass may run on over the window's end into its beginning.
+//! Notes outside the window are not shown, and no edit reaches them.
 
 use crate::model::notes::NoteKey;
 
@@ -15,7 +17,8 @@ pub struct PartView {
     /// The window: from, length (ticks into the part).
     pub from: i64,
     pub w: i64,
-    /// Where in the arrangement the window's start falls (a short window's repeats).
+    /// Where in the arrangement the window's start falls (a short window's repeats; a long one's
+    /// start, read the other way round).
     pub anchor: i64,
     /// The arrangement's length.
     pub total: i64,
@@ -34,20 +37,35 @@ impl PartView {
         if self.tiled() { 1 } else { (self.w + self.total - 1) / self.total.max(1) }
     }
 
-    /// Where the shown pass starts in the part.
-    pub fn page_start(&self) -> i64 {
-        if self.tiled() { self.from } else { self.from + self.page.clamp(0, self.pages() - 1) * self.total }
+    /// Where playback begins in the window from the top (ticks into it).
+    fn start(&self) -> i64 {
+        (-self.anchor).rem_euclid(self.w.max(1))
     }
 
-    /// The part's ticks the roll shows: the window, or the pass of it (from, to).
+    /// How far into the loop (from its start) the shown pass begins.
+    fn pass_at(&self) -> i64 {
+        self.page.clamp(0, self.pages() - 1) * self.total
+    }
+
+    /// The part's tick `rel` ticks on from the loop's start.
+    fn tick(&self, rel: i64) -> i64 {
+        self.from + (self.start() + rel).rem_euclid(self.w.max(1))
+    }
+
+    /// The part's ticks the roll shows: the window, or the pass of it (from, to; a pass running
+    /// on past the window's end goes `to` past it, the rest from the window's beginning).
     pub fn span(&self) -> (i64, i64) {
-        let a = self.page_start();
-        if self.tiled() { (a, a + self.w) } else { (a, (a + self.total).min(self.from + self.w)) }
+        if self.tiled() {
+            return (self.from, self.from + self.w);
+        }
+        let rel = self.pass_at();
+        let a = self.tick(rel);
+        (a, a + self.total.min(self.w - rel))
     }
 
     /// The pass holding part tick `p` (a long window's).
     pub fn page_of(&self, p: i64) -> i64 {
-        if self.tiled() { 0 } else { ((p - self.from) / self.total.max(1)).clamp(0, self.pages() - 1) }
+        if self.tiled() { 0 } else { ((p - self.from - self.start()).rem_euclid(self.w.max(1)) / self.total.max(1)).clamp(0, self.pages() - 1) }
     }
 
     /// The part's tick under arrangement tick `d` (none past the window's end on the last pass).
@@ -55,21 +73,20 @@ impl PartView {
         if self.tiled() {
             return Some(self.from + (d - self.anchor).rem_euclid(self.w.max(1)));
         }
-        let (a, b) = self.span();
-        let p = a + d;
-        (d >= 0 && p < b).then_some(p)
+        let rel = self.pass_at() + d;
+        (d >= 0 && d < self.total && rel < self.w).then(|| self.tick(rel))
     }
 
     /// Where part tick `p` shows in the arrangement: every repeat (none outside the window).
     pub fn shown(&self, p: i64) -> Vec<i64> {
-        let (a, b) = self.span();
-        if p < a || p >= b {
+        if p < self.from || p >= self.from + self.w {
             return Vec::new();
         }
-        if !self.tiled() {
-            return vec![p - a];
-        }
         let w = self.w.max(1);
+        if !self.tiled() {
+            let d = (p - self.from - self.start()).rem_euclid(w) - self.pass_at();
+            return if (0..self.total).contains(&d) { vec![d] } else { Vec::new() };
+        }
         let mut d = (self.anchor + p - self.from).rem_euclid(w);
         let mut out = Vec::new();
         while d < self.total {
@@ -87,6 +104,15 @@ impl PartView {
     /// The part's note under shown note `n` (none past the window).
     pub fn back(&self, n: NoteKey) -> Option<NoteKey> {
         self.part_at(n.start).map(|start| NoteKey { start, ..n })
+    }
+
+    /// Where in the arrangement (ticks, on the shown pass) the window begins anew: where its
+    /// beginning sounds, if it does not at the top (the roll's flags, see `app::parts`).
+    pub fn beginnings(&self) -> Vec<i64> {
+        if self.start() == 0 {
+            return Vec::new();
+        }
+        self.shown(self.from)
     }
 }
 
@@ -121,6 +147,31 @@ mod tests {
         let v = PartView { w: 3 * BAR, page: 1, ..v };
         assert_eq!(v.span(), (3 * BAR, 4 * BAR));
         assert_eq!(v.back(n(60, BAR + 5)), None);
+    }
+
+    #[test]
+    fn a_long_windows_passes_count_from_its_start() {
+        // Sixteen bars over two, its start at bar 15 (anchor two bars): the first pass is bars
+        // 15 and 16, the second bars 1 and 2, where the window begins anew.
+        let v = PartView { from: 0, w: 16 * BAR, anchor: 2 * BAR, total: 2 * BAR, page: 0 };
+        assert_eq!(v.pages(), 8);
+        assert_eq!(v.span(), (14 * BAR, 16 * BAR));
+        assert_eq!(v.part_at(10), Some(14 * BAR + 10));
+        assert_eq!(v.show(n(60, 15 * BAR)), vec![n(60, BAR)]);
+        assert_eq!(v.page_of(0), 1);
+        assert!(v.beginnings().is_empty(), "not on the first pass");
+        let v = PartView { page: 1, ..v };
+        assert_eq!(v.show(n(60, 0)), vec![n(60, 0)]);
+        assert_eq!(v.beginnings(), vec![0]);
+        // A start a bar and a half in over three bars: a pass runs on over the window's end.
+        let v = PartView { from: BAR, w: 3 * BAR, anchor: 3 * BAR / 2, total: 2 * BAR, page: 0 };
+        assert_eq!(v.span(), (BAR + 3 * BAR / 2, BAR + 7 * BAR / 2));
+        assert_eq!(v.part_at(BAR + BAR / 2), Some(BAR), "past the window's end: its beginning");
+        assert_eq!(v.beginnings(), vec![3 * BAR / 2]);
+        assert_eq!(v.back(n(1, 3 * BAR / 2)), Some(n(1, BAR)));
+        let v = PartView { page: 1, ..v };
+        assert_eq!(v.span(), (3 * BAR / 2, 5 * BAR / 2));
+        assert_eq!(v.part_at(BAR), None, "the loop ends half a bar into the last pass");
     }
 
     #[test]

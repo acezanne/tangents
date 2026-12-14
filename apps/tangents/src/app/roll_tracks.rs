@@ -891,6 +891,7 @@ impl Tangents {
             marks: self.look.prefs.timing.marks,
             by_note: self.look.prefs.note_colours.by_note(),
             sound,
+            flags: self.loop_flags(t),
         }
     }
 }
@@ -1045,6 +1046,8 @@ struct Lane<'a> {
     by_note: bool,
     /// What the notes sound at (see `Tangents::roll_sound`); the ghosts are drawn there already.
     sound: Option<crate::model::chords::Maps>,
+    /// Where its part's loop begins anew (see `Tangents::loop_flags`).
+    flags: Vec<i64>,
 }
 
 impl Lane<'_> {
@@ -1076,6 +1079,7 @@ impl Lane<'_> {
             by_note: self.by_note,
             sound: self.sound,
             ghost_sound: None,
+            flags: self.flags.clone(),
         }
     }
 }

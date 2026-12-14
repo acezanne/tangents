@@ -137,6 +137,25 @@ pub fn playhead(f: &mut Frame, t: &Time, head: Head, (y0, y1): (f32, f32), width
     }
 }
 
+/// Where a loop begins anew (`ticks`, on the arrangement), when it does not begin at the top:
+/// a thin line in the track's `color` from `y0` to `y1`, a small flag at its top pointing on
+/// (as the start's flag in the part editor, see `ui::part_editor`).
+pub fn loop_flag(f: &mut Frame, t: &Time, ticks: i64, (y0, y1): (f32, f32), width: f32, color: Color) {
+    let x = t.vp.x_of(ticks);
+    if x < GUTTER - 0.5 || x > right(width) + 0.5 || ticks >= t.total {
+        return;
+    }
+    vline(f, x, y0, y1, super::theme::fade(color, 0.55));
+    let x = x.round();
+    let flag = Path::new(|b| {
+        b.move_to(Point::new(x, y0));
+        b.line_to(Point::new(x + 6.0, y0 + 4.0));
+        b.line_to(Point::new(x, y0 + 8.0));
+        b.close();
+    });
+    f.fill(&flag, color);
+}
+
 /// The playhead's marker: a small triangle hanging from `y` at `x`.
 pub fn head_marker(f: &mut Frame, x: f32, y: f32) {
     let x = x.round() + 0.5;

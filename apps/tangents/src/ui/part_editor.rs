@@ -1,9 +1,11 @@
 //! The inspector's part editor: the whole of a recorded part (an audio loop's file as its
 //! waveform, a piano roll part's notes as thin lines, in the folded strips' language) with its
 //! loop window over it: the window lit, the rest dimmed, a handle at each end to drag its start
-//! or its end, and the window itself to slide it along keeping its length. The playhead shows
-//! where the part is while it plays. What a drag does is the app's (`app::parts`); this only
-//! draws and reports where the pointer is, as a fraction of the part, and whether alt is held.
+//! or its end, and the window itself to slide it along keeping its length. The start (where the
+//! loop begins when the arrangement plays from the top) is a thin line with a small flag at its
+//! top, in the track's colour: the flag drags it. The playhead shows where the part is while it
+//! plays. What a drag does is the app's (`app::parts`); this only draws and reports where the
+//! pointer is, as a fraction of the part, and whether alt is held.
 
 use crate::ui::take_overview::Overview;
 use crate::ui::theme::{self, fade};
@@ -16,6 +18,10 @@ use std::sync::Arc;
 const GRAB: f32 = 7.0;
 /// The handles' bead.
 const BEAD: f32 = 5.0;
+/// The start's flag: how wide and tall, and how far down a press takes it.
+const FLAG_W: f32 = 6.0;
+const FLAG_H: f32 = 8.0;
+const FLAG_GRAB: f32 = 13.0;
 
 /// What a press took hold of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +29,8 @@ pub enum Grip {
     Start,
     End,
     Body,
+    /// The start's flag.
+    Flag,
 }
 
 /// What the pointer did, as a fraction of the part across; `free`: alt held (no snap).
@@ -47,6 +55,8 @@ pub struct PartEditor<'a, M> {
     pub bar: i64,
     /// The window, ticks: (from, length).
     pub window: (i64, i64),
+    /// The start, ticks into the window (none: no flag).
+    pub start: Option<i64>,
     /// Where the part is playing now (ticks into it), while it plays.
     pub playhead: Option<i64>,
     pub color: Color,
@@ -70,7 +80,21 @@ impl<M> PartEditor<'_, M> {
         (self.x_of(self.window.0, w), self.x_of(self.window.0 + self.window.1, w))
     }
 
-    fn grip_at(&self, x: f32, w: f32) -> Option<Grip> {
+    /// The start's line across, in points.
+    fn flag_x(&self, w: f32) -> Option<f32> {
+        self.start.map(|s| self.x_of(self.window.0 + s, w))
+    }
+
+    /// What a press at (`x`, `y`) takes, the strip `w` wide: the start's flag near its top, else
+    /// the nearer handle, else the window.
+    fn grip_at(&self, (x, y): (f32, f32), w: f32) -> Option<Grip> {
+        if let Some(f) = self.flag_x(w)
+            && y <= FLAG_GRAB
+            && x >= f - GRAB / 2.0
+            && x <= f + FLAG_W + GRAB / 2.0
+        {
+            return Some(Grip::Flag);
+        }
         let (lo, hi) = self.ends(w);
         // The nearer handle wins where they are close; inside but off them, the window.
         let (dl, dh) = ((x - lo).abs(), (x - hi).abs());
@@ -129,6 +153,19 @@ impl<M> PartEditor<'_, M> {
         if hot == Some(Grip::Body) {
             f.stroke(&Path::line(Point::new(lo, 0.5), Point::new(hi, 0.5)), Stroke::default().with_width(1.0).with_color(fade(self.color, 0.6)));
         }
+        if let Some(x) = self.flag_x(w) {
+            // The start: a thin line, a small flag at its top pointing on.
+            let lit = hot == Some(Grip::Flag);
+            let ink = if lit { self.color } else { fade(self.color, 0.85) };
+            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(fade(ink, 0.7)));
+            let flag = Path::new(|b| {
+                b.move_to(Point::new(x, 0.5));
+                b.line_to(Point::new(x + FLAG_W, 0.5 + FLAG_H / 2.0));
+                b.line_to(Point::new(x, 0.5 + FLAG_H));
+                b.close();
+            });
+            f.fill(&flag, ink);
+        }
         if let Some(p) = self.playhead {
             let x = self.x_of(p, w);
             f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(theme::ink(200)));
@@ -149,7 +186,7 @@ impl<M> canvas::Program<M> for PartEditor<'_, M> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = cursor.position_over(bounds)?;
-                let grip = self.grip_at(p.x - bounds.x, w)?;
+                let grip = self.grip_at((p.x - bounds.x, p.y - bounds.y), w)?;
                 state.held = Some(grip);
                 Some(Action::publish((self.on)(PartInput::Press { grip, at: frac(p) })).and_capture())
             }
@@ -158,7 +195,7 @@ impl<M> canvas::Program<M> for PartEditor<'_, M> {
                     let p = cursor.position()?;
                     return Some(Action::publish((self.on)(PartInput::Drag { at: frac(p), free: state.alt })).and_capture());
                 }
-                let hover = cursor.position_over(bounds).and_then(|p| self.grip_at(p.x - bounds.x, w));
+                let hover = cursor.position_over(bounds).and_then(|p| self.grip_at((p.x - bounds.x, p.y - bounds.y), w));
                 if hover != state.hover {
                     state.hover = hover;
                     return Some(Action::request_redraw());
@@ -181,7 +218,7 @@ impl<M> canvas::Program<M> for PartEditor<'_, M> {
 
     fn mouse_interaction(&self, state: &Pointer, _bounds: Rectangle, _cursor: mouse::Cursor) -> mouse::Interaction {
         match state.held.or(state.hover) {
-            Some(Grip::Start | Grip::End) => mouse::Interaction::ResizingHorizontally,
+            Some(Grip::Start | Grip::End | Grip::Flag) => mouse::Interaction::ResizingHorizontally,
             Some(Grip::Body) if state.held.is_some() => mouse::Interaction::Grabbing,
             Some(Grip::Body) => mouse::Interaction::Grab,
             None => mouse::Interaction::default(),
@@ -199,6 +236,7 @@ mod tests {
             len: 1000,
             bar: 250,
             window,
+            start: Some(100),
             playhead: None,
             color: Color::WHITE,
             on: Box::new(|i| i),
@@ -208,14 +246,17 @@ mod tests {
     #[test]
     fn a_press_takes_the_nearer_handle_or_the_window() {
         let e = editor((200, 400));
-        // 100 points wide: the window from 20 to 60.
-        assert_eq!(e.grip_at(21.0, 100.0), Some(Grip::Start));
-        assert_eq!(e.grip_at(58.0, 100.0), Some(Grip::End));
-        assert_eq!(e.grip_at(40.0, 100.0), Some(Grip::Body));
-        assert_eq!(e.grip_at(90.0, 100.0), None);
+        // 100 points wide: the window from 20 to 60, its start at 30.
+        assert_eq!(e.grip_at((21.0, 20.0), 100.0), Some(Grip::Start));
+        assert_eq!(e.grip_at((58.0, 20.0), 100.0), Some(Grip::End));
+        assert_eq!(e.grip_at((40.0, 20.0), 100.0), Some(Grip::Body));
+        assert_eq!(e.grip_at((90.0, 20.0), 100.0), None);
+        // The start's flag, at the top only (lower, its line is the window's).
+        assert_eq!(e.grip_at((32.0, 4.0), 100.0), Some(Grip::Flag));
+        assert_eq!(e.grip_at((30.0, 20.0), 100.0), Some(Grip::Body));
         // A narrow window: the end handle stays reachable from the right.
         let e = editor((500, 20));
-        assert_eq!(e.grip_at(53.0, 100.0), Some(Grip::End));
-        assert_eq!(e.grip_at(49.0, 100.0), Some(Grip::Start));
+        assert_eq!(e.grip_at((53.0, 20.0), 100.0), Some(Grip::End));
+        assert_eq!(e.grip_at((49.0, 20.0), 100.0), Some(Grip::Start));
     }
 }

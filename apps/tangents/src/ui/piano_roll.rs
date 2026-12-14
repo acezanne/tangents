@@ -229,6 +229,9 @@ pub struct PianoRoll<'a> {
     pub sound: Option<crate::model::chords::Maps>,
     /// The same for the ghosts (none where they are drawn where they sound already: a lane's).
     pub ghost_sound: Option<crate::model::chords::Maps>,
+    /// Where the part's loop begins anew in the arrangement, when it does not at the top
+    /// (see `app::parts::loop_flags`): flagged in `color`.
+    pub flags: Vec<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -658,6 +661,9 @@ impl PianoRoll<'_> {
         let hot = if let Hover::Bar(s) = hover { Some(s) } else { None };
         if !self.lane {
             draw_tail_buttons(f, self.bars, size, hot);
+        }
+        for &at in &self.flags {
+            timeline::loop_flag(f, &self.time, at, (self.view.top, size.height), size.width, self.color);
         }
         timeline::playhead(f, &self.time, self.head, (0.0, size.height), size.width);
     }

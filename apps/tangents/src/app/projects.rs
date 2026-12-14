@@ -95,7 +95,9 @@ impl Projects {
 
     /// A project's studio made ready from its session and tangents file (as saved, or a step of
     /// its history): kits, row mutes, the active instrument, stops, shuffles, grains, and the
-    /// rendered and generated notes made again when they do not match.
+    /// rendered and generated notes made again when they do not match. A file from an older
+    /// tangents is brought up to date (see `pin_old_default`, `parts::repair_long_starts`); its
+    /// history then records the change as a step "opened" (see `History::opened`).
     pub fn prepare(store: &Store, mut studio: Studio, mut meta: ProjectFile) -> Res<(Studio, ProjectFile)> {
         // The piano roll instruments' kind first (it is in the tangents file): without it they
         // count as canvas instruments, and the shapes would render into them.
@@ -103,6 +105,10 @@ impl Projects {
         // Its custom kits' names and sounds, before its patterns are checked.
         for k in crate::kits::Store::new(store.data()).list() {
             crate::kits::remember(&k);
+        }
+        // A file from before version 4: its long parts' and loops' starts at their beginnings.
+        if meta.version < project::VERSION {
+            super::parts::repair_long_starts(&studio, &mut meta.tracks);
         }
         pin_old_default(&mut meta, studio.instruments().first().map(|i| i.track));
         let base = studio.base_drums;
@@ -497,7 +503,9 @@ pub fn pin_old_default(meta: &mut ProjectFile, first: Option<soundcraft_engine::
     if meta.version >= project::VERSION {
         return;
     }
-    if let Some(t) = first {
+    if meta.version < project::SIGNATURE_RED
+        && let Some(t) = first
+    {
         meta.colors.entry(t.0.to_string()).or_insert_with(|| crate::ui::palette::hex(crate::ui::theme::OLD_FIRST));
     }
     meta.version = project::VERSION;

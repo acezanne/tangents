@@ -239,6 +239,20 @@ impl Part {
     pub fn whole(len: i64) -> Part {
         Part { len, from: 0, window: len, anchor: 0 }
     }
+
+    /// Its start: where in its window (ticks from the window's beginning, `0 ≤ start <
+    /// window`) playback begins when the arrangement plays from the top. The window's beginning
+    /// sounds on timeline tick `anchor` and every window length from it, so the top is
+    /// `-anchor` into it: the anchor is the start, kept the other way round.
+    pub fn start(&self) -> i64 {
+        (-self.anchor).rem_euclid(self.window.max(1))
+    }
+
+    /// The part with start `start` (clamped into its window; see [`Part::start`]).
+    pub fn with_start(self, start: i64) -> Part {
+        let w = self.window.max(1);
+        Part { anchor: (-start.clamp(0, w - 1)).rem_euclid(w), ..self }
+    }
 }
 
 /// The part editor's snap: off, or a note value (see [`PartSnap::beats`]).

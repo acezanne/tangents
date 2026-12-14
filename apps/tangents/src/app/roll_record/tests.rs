@@ -377,3 +377,35 @@ fn a_second_take_replacing_or_adding_draws_as_it_comes_in() {
         second_take_draws_live(&mut r, "after an undone take");
     }
 }
+
+/// A take longer than the arrangement, begun in its second bar: the part begins at the top
+/// (its start at its beginning), so played from the top it begins with what was played first.
+/// (It was anchored where the take began: the top played its last bar first.)
+#[test]
+fn a_take_longer_than_the_arrangement_begins_at_the_top() {
+    let mut r = rig(false);
+    let (bar, bt, q) = (r.bar, r.bar_ticks, r.q);
+    r.start(bar / 2);
+    r.to(bar + bar / 8);
+    r.to(2 * bar - bar / 8);
+    r.to(bar / 4);
+    r.to(2 * bar - bar / 8);
+    r.to(bar * 3 / 4);
+    let events = vec![
+        r.ev(bar, true, 60),
+        r.ev(bar + bar / 4, false, 60),
+        r.wrap(),
+        r.ev(bar / 4, true, 64),
+        r.ev(bar / 2, false, 64),
+        r.wrap(),
+        r.ev(bar / 2, true, 67),
+        r.ev(bar * 3 / 4, false, 67),
+    ];
+    r.stop(events);
+    let reg = r.lane().region.unwrap();
+    assert_eq!((reg.from, reg.to), (2.0, 18.0), "bar 2 to the end of the third round's first bar");
+    assert_eq!(r.notes(), [(0, 60, q), (bt + q, 64, q), (3 * bt + 2 * q, 67, q)]);
+    let part = r.a.settings_of(r.t).part.unwrap();
+    assert_eq!((part.len, part.window, part.anchor, part.start()), (4 * bt, 4 * bt, 0, 0));
+    assert_eq!(r.a.free_run.part(r.t).map(|w| (w.anchor, w.free)), Some((0, true)));
+}
