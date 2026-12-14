@@ -5,7 +5,8 @@
 //! recording: its readout and cancel beside it), "to the start" right of it. A project with
 //! sessions shows their count after export, a list under it. On the right the
 //! musical settings (key, scale; tempo, grid, shuffle) and the window's (fullscreen,
-//! settings). Every control opens its popover in place. Narrower windows drop the right end's
+//! settings). Every control opens its popover in place, but the key and the scale, which both
+//! open the key panel over the editors (see `app::key_panel`). Narrower windows drop the right end's
 //! extras first (see [`fit`]). There is no metre: a bar is a cycle of four beats, and the grid
 //! alone says how it is divided.
 
@@ -42,7 +43,8 @@ pub struct Toolbar<'a> {
     pub name: &'a str,
     pub root: u8,
     pub mode: &'a str,
-    pub mode_filter: &'a str,
+    /// The key panel is open (the key and the scale both open and close it).
+    pub key_open: bool,
     pub tempo_text: &'a str,
     pub grid: Grid,
     /// The grid menu's number field.
@@ -435,25 +437,15 @@ impl<'a> Toolbar<'a> {
     /// Key, scale; tempo, grid, shuffle; fullscreen, settings.
     fn right(&mut self, f: &Fit, key: String) -> Element<'a, Message> {
         let cap = |c: &'a str| f.captions.then_some(c);
-        let root = anchored(
-            menu::trigger(cap("key"), key, self.open(Popup::Root), Message::Toggle(Popup::Root)),
-            self.open(Popup::Root).then(|| menu::roots_menu(self.root, Message::SetRoot)),
-            Align::Start,
-            Message::Dismiss,
-        );
-        let mode_open = self.open(Popup::Mode);
+        let toggle = || Message::KeyPanel(crate::app::key_panel::KeyMsg::Toggle);
+        let root = menu::trigger(cap("key"), key, self.key_open, toggle());
         let mode_label = row![
             clipped(text(self.mode.to_string()).size(theme::TEXT_MD).font(theme::LIGHT), f.mode_w, false),
-            crate::ui::controls::caret(mode_open)
+            crate::ui::controls::caret(self.key_open)
         ]
         .spacing(6)
         .align_y(Alignment::Center);
-        let mode = anchored(
-            button(mode_label).padding([6, 8]).height(30).style(theme::trigger(mode_open)).on_press(Message::Toggle(Popup::Mode)),
-            mode_open.then(|| menu::modes_menu(self.mode, self.mode_filter, Message::SetMode)),
-            Align::Start,
-            Message::Dismiss,
-        );
+        let mode = button(mode_label).padding([6, 8]).height(30).style(theme::trigger(self.key_open)).on_press(toggle());
         let tempo_field = text_input("120", self.tempo_text)
             .id(TEMPO_ID)
             .on_input(Message::TempoInput)
@@ -499,7 +491,7 @@ impl<'a> Toolbar<'a> {
         // Groups (key, time: tempo, grid and shuffle, window) set apart by a hairline with room
         // around it.
         let group = |items: Vec<Element<'a, Message>>| Row::from_vec(items).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
-        row![group(vec![root.into(), mode.into()]), sep(), group(vec![tempo.into(), grid.into(), shuffle]), sep(), group(window)]
+        row![group(vec![root, mode.into()]), sep(), group(vec![tempo.into(), grid.into(), shuffle]), sep(), group(window)]
             .spacing(theme::GROUP_GAP / 2.0 + 2.0)
             .align_y(Alignment::Center)
             .into()

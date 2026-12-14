@@ -231,6 +231,10 @@ impl Tangents {
         if self.across() {
             return self.submenu_under();
         }
+        // Beside the rail it would lie over the key panel's roots: it waits while that is open.
+        if self.view.key_panel {
+            return space().into();
+        }
         let Some(menu) = self.submenu(Dir::Down) else { return space().into() };
         let strip = container(menu).width(theme::RAIL_W).padding([8, 0]).style(theme::rail);
         let (x, y) = self.submenu_at();

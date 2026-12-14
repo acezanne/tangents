@@ -132,13 +132,7 @@ impl Tangents {
                 Ok(parcel) => self.place(&path, parcel.take(), into.map(TrackId)),
                 Err(e) => self.report(Err(e)),
             },
-            AudioMsg::Fold(t) => {
-                if let Some(i) = self.view.folded_audio.iter().position(|x| *x == t) {
-                    self.view.folded_audio.remove(i);
-                } else {
-                    self.view.folded_audio.push(t);
-                }
-            }
+            AudioMsg::Fold(t) => self.toggle_fold(true, t),
             AudioMsg::Mute(t) => {
                 let t = TrackId(t);
                 let on = !self.studio.muted(t);

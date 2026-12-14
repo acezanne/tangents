@@ -32,8 +32,7 @@ pub fn stage(app: &mut Tangents, plan: &Plan) {
             app.view.synth_open = false;
         }
         Scene::Menu => {
-            app.view.popup = Some(Popup::Mode);
-            app.view.mode_filter = "min".into();
+            let _ = app.dispatch(Message::KeyPanel(super::key_panel::KeyMsg::Toggle));
         }
         Scene::DrumMenu => app.view.popup = Some(Popup::DrumInstrument),
         Scene::Scroll => {

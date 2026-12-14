@@ -88,14 +88,6 @@ impl Tangents {
         audio.chain(rolls).chain(self.studio.drum_tracks().into_iter().map(|d| d.track)).collect()
     }
 
-    fn folded_list(&mut self, kind: Kind) -> &mut Vec<u64> {
-        match kind {
-            Kind::Drums => &mut self.view.folded_drums,
-            Kind::Audio => &mut self.view.folded_audio,
-            Kind::Roll => &mut self.rolls_ui.folded,
-        }
-    }
-
     /// The least and most track `t`'s lane or grid may be by hand.
     fn height_range(&self, t: TrackId, kind: Kind) -> (f32, f32) {
         match kind {
@@ -146,8 +138,8 @@ impl Tangents {
     pub(super) fn track_h(&self, t: TrackId) -> f32 {
         let Some(kind) = self.lane_kind(t) else { return 0.0 };
         let folded = match kind {
-            Kind::Drums => self.view.folded_drums.contains(&t.0),
-            Kind::Audio => self.view.folded_audio.contains(&t.0),
+            Kind::Drums => self.drum_folded(t.0),
+            Kind::Audio => self.audio_folded(t.0),
             Kind::Roll => self.rolls_ui.folded.contains(&t.0),
         };
         match (kind, folded) {
@@ -179,13 +171,20 @@ impl Tangents {
                     Some(r) => r,
                     None => {
                         // A folded track opens and grows from its least height.
-                        let list = self.folded_list(kind);
-                        let from = match list.iter().position(|x| *x == t) {
-                            Some(i) => {
-                                list.remove(i);
-                                self.height_range(track, kind).0
+                        let folded = match kind {
+                            Kind::Drums => self.drum_folded(t),
+                            Kind::Audio => self.audio_folded(t),
+                            Kind::Roll => self.rolls_ui.folded.contains(&t),
+                        };
+                        let from = if folded {
+                            match kind {
+                                Kind::Drums => self.toggle_fold(false, t),
+                                Kind::Audio => self.toggle_fold(true, t),
+                                Kind::Roll => self.rolls_ui.folded.retain(|x| *x != t),
                             }
-                            None => self.body_h(track, kind),
+                            self.height_range(track, kind).0
+                        } else {
+                            self.body_h(track, kind)
                         };
                         Resize { track: t, from, moved: 0.0, scrolls: self.lanes_scroll.get() }
                     }

@@ -87,6 +87,9 @@ pub struct Prefs {
     /// Where the tool switcher sits (None: down the left; see `state::ToolsLayout`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools_layout: Option<crate::state::ToolsLayout>,
+    /// The key panel's tablature instrument (None: guitar; see `app::key_panel`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_instrument: Option<crate::model::spelling::TabInstrument>,
     /// The devices chosen lately for "midi out" tracks, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_devices: Vec<crate::device_data::DeviceRef>,
@@ -195,6 +198,7 @@ impl Default for Prefs {
             brush_expression: None,
             brush_tip: None,
             tools_layout: None,
+            tab_instrument: None,
             recent_devices: Vec::new(),
             rig: crate::model::rig::Rig::default(),
             connected_folded: false,

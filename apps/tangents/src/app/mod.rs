@@ -47,6 +47,7 @@ pub mod gallery;
 pub mod heights;
 pub mod history;
 pub mod keys;
+pub mod key_panel;
 pub mod kits;
 mod kits_view;
 mod knife;
@@ -184,6 +185,8 @@ pub enum Message {
     NameDone,
     SetRoot(u8),
     SetMode(String),
+    /// The key panel (see `key_panel`).
+    KeyPanel(key_panel::KeyMsg),
     ModeFilter(String),
     TempoInput(String),
     TempoDone,
@@ -488,6 +491,8 @@ pub struct Tangents {
     /// The key held on the gutter, the drum row being previewed.
     held_key: Option<u8>,
     held_row: Option<usize>,
+    /// The key panel's scale preview while it plays (see `key_panel`).
+    scale_preview: Option<key_panel::Preview>,
     /// Screenshots only: the playhead drawn as if playing there (ticks).
     shot_play: Option<i64>,
     /// Screenshots only: the drum gutter cell drawn as if the pointer were over it.
@@ -746,6 +751,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     // The chord row, a chord take's lane, parts (see `sections`).
     if let Some(what) = name.strip_prefix("chords:") {
         return app.look_chords(what);
+    }
+    // The key panel (see `key_panel`).
+    if let Some(what) = name.strip_prefix("key-panel") {
+        return app.look_key_panel(what);
     }
     if let Some(spec) = name.strip_prefix("nudge:") {
         return app.look_nudge(spec);
@@ -1496,6 +1505,7 @@ impl Tangents {
             brush_expression,
             brush_tip,
             tools_layout: prefs.as_ref().and_then(|p| p.tools_layout).unwrap_or_default(),
+            tab_inst: prefs.as_ref().and_then(|p| p.tab_instrument).unwrap_or_default(),
             ..View::default()
         }
             .with_zoom(projects.meta.zoom);
@@ -1550,6 +1560,7 @@ impl Tangents {
             builtin,
             held_key: None,
             held_row: None,
+            scale_preview: None,
             shot_hover: None,
             shot_play: None,
             pending_states: Vec::new(),
@@ -1665,6 +1676,7 @@ impl Tangents {
         self.feed_variance();
         self.session_after(control.as_ref());
         self.carry_settle(false);
+        self.key_panel_follow();
         task
     }
 
@@ -1676,6 +1688,10 @@ impl Tangents {
         // The history's timeline takes escape and the up and down keys while open.
         if self.rewind_takes(&message) {
             return Task::none();
+        }
+        // The key panel takes escape and the up and down keys while open.
+        if let Some(task) = self.key_panel_takes(&message) {
+            return task;
         }
         // The aux solo's automation menu wants main's track: made first if need be.
         if matches!(message, Message::Mix(mixer::MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Context(_))))
@@ -1700,6 +1716,7 @@ impl Tangents {
     fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Ctx(m) => return self.ctx_msg(m),
+            Message::KeyPanel(m) => return self.key_msg(m),
             Message::Hot(m) => return self.hot_msg(m),
             Message::Roll(input) => self.roll_input(input),
             Message::Canvas(input) => self.canvas_input(input),
@@ -1916,6 +1933,7 @@ impl Tangents {
             || self.color_panel.is_some()
             || !self.pending_states.is_empty()
             || self.audition.busy()
+            || self.preview_live()
             || self.projects.pending()
             || self.export.busy()
             || self.devices.scanning()
@@ -2219,6 +2237,7 @@ impl Tangents {
             self.stretch_tick();
         }
         self.poll_system_colors();
+        self.preview_tick(now);
         self.audition.tick(now);
         self.kits_tick(now);
         self.spaces_tick();

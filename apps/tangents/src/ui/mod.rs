@@ -24,6 +24,7 @@ pub mod flame;
 pub mod gpu_guard;
 pub mod hero_buttons;
 pub mod icons;
+pub mod key_panel;
 pub mod knob;
 pub mod lane;
 pub mod lane_header;

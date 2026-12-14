@@ -129,8 +129,6 @@ impl ToolsLayout {
 pub enum Popup {
     Projects,
     Settings,
-    Root,
-    Mode,
     Grid,
     SynthInstrument,
     DrumInstrument,
@@ -312,6 +310,17 @@ pub struct View {
     /// The look tool only: draw the toolbar as if the window's own controls (macOS, windowed)
     /// were over its left end (`msg=traffic-lights`).
     pub look_lights: bool,
+    /// The key panel is open (see `app::key_panel`): the first row of its mode list in view
+    /// (and a wheel's fraction of a row), the key it last showed.
+    pub key_panel: bool,
+    pub key_list_top: usize,
+    pub key_list_frac: f32,
+    pub key_seen: Option<(u8, String)>,
+    /// Its tablature's instrument (kept in the prefs).
+    pub tab_inst: crate::model::spelling::TabInstrument,
+    /// Drum and audio tracks opened by hand while the key panel or the chord matrix holds the
+    /// tracks folded (see `app::key_panel`).
+    pub fold_except: Vec<u64>,
 }
 
 impl Default for View {
@@ -375,6 +384,12 @@ impl Default for View {
             grid_text: String::new(),
             color_text: String::new(),
             look_lights: false,
+            key_panel: false,
+            key_list_top: 0,
+            key_list_frac: 0.0,
+            key_seen: None,
+            tab_inst: crate::model::spelling::TabInstrument::Guitar,
+            fold_except: Vec::new(),
         }
     }
 }
@@ -429,7 +444,7 @@ impl View {
         if matches!(self.popup, Some(Popup::Grid | Popup::OvGrid)) {
             self.grid_text.clear();
         }
-        if matches!(self.popup, Some(Popup::Mode | Popup::OvMode | Popup::TuneMode)) {
+        if matches!(self.popup, Some(Popup::OvMode | Popup::TuneMode)) {
             self.mode_filter.clear();
         }
         if self.popup == Some(Popup::LaneParam) {

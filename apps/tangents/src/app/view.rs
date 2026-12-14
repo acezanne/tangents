@@ -179,7 +179,7 @@ impl Tangents {
             name: &self.projects.meta.name,
             root,
             mode,
-            mode_filter: &self.view.mode_filter,
+            key_open: self.view.key_panel,
             tempo_text: &self.tempo_text,
             grid: self.view.grid,
             grid_text: &self.view.grid_text,
@@ -576,8 +576,11 @@ impl Tangents {
         let field = row![space().width(crate::model::viewport::GUTTER), container(self.chord_field()).width(Length::Fill)];
         // The tools laid across: their row under the field (else an empty one).
         let tools = self.tools_row(block.width() - crate::model::viewport::GUTTER);
-        let mut editors = column![field, tools, top].width(block.width()).height(Length::Fill);
-        let mut used = MIN_EDITOR_H.max(h * EDITOR_SHARE) + self.chords_h() + self.tools_row_h();
+        // The key panel over the chord field, pushing it and the editor down (an empty slot
+        // while closed: the column keeps its shape).
+        let panel = self.key_panel(block.width());
+        let mut editors = column![panel, field, tools, top].width(block.width()).height(Length::Fill);
+        let mut used = MIN_EDITOR_H.max(h * EDITOR_SHARE) + self.key_panel_h() + self.chords_h() + self.tools_row_h();
         if !canvas {
             editors = editors.push(self.headed(self.lane_header(), block.unit()));
             used += crate::model::automation::HEADER_H;
@@ -636,7 +639,7 @@ impl Tangents {
             track: t.0,
             name: self.studio.engine.session().track(t).map_or_else(|| "drums".into(), |t| t.name.clone()),
             color: crate::ui::theme::track_ink(self.drum_color(t)),
-            collapsed: self.view.folded_drums.contains(&t.0),
+            collapsed: self.drum_folded(t.0),
             hide_unused: self.projects.hides_unused(t),
             removable: t != self.studio.base_drums,
             popup: self.view.popup.filter(|_| mine),
@@ -657,7 +660,7 @@ impl Tangents {
 
     fn drum_grid(&self, t: TrackId, rows: Vec<usize>) -> Element<'_, Message> {
         let mine = t == self.studio.drums;
-        let folded = self.view.folded_drums.contains(&t.0);
+        let folded = self.drum_folded(t.0);
         let n = rows.len();
         let grid = DrumGrid {
             hits: self.all_hits.get(&t).map_or(&[], Vec::as_slice),

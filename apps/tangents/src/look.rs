@@ -86,6 +86,9 @@
 //!   switch faint); `now` timing now (the word that it leaves no lead-in). The parts end on the
 //!   canvas's right edge and the chevron sits in the tail beside the row, over the bar buttons
 //!   (`size=960x640` for the crowded row, `msg=theme:light` for the light look);
+//! - the key panel (see `app::key_panel`): `msg=key-panel[:<root>:<mode>][:tab=<guitar|bass|ukulele|banjo>][:preview=<i>]`,
+//!   open; on a root (`C`, `D#`...) and mode (dashes for spaces: `harmonic-minor`); its tab on
+//!   that instrument; a preview shown sounding its `i`th note (held there);
 //! - `msg=extract:<track id>:<melody|bass|drums>`: an audio track's extraction, run to its end;
 //! - `msg=pad:<left|right|up|down|cross|triangle|square|circle>`: a gamepad's general control
 //!   pressed on the made-up pad (see `app::pad_keys`; `msg=chop-pad` first: held by tg-chop).

@@ -249,14 +249,7 @@ impl Tangents {
             }
             Message::DrumKit(v) => self.choose_kit(v),
             Message::ToggleSynthPane => self.view.synth_open = !self.view.synth_open,
-            Message::ToggleDrums => {
-                let t = self.studio.drums.0;
-                if let Some(i) = self.view.folded_drums.iter().position(|x| *x == t) {
-                    self.view.folded_drums.remove(i);
-                } else {
-                    self.view.folded_drums.push(t);
-                }
-            }
+            Message::ToggleDrums => self.toggle_fold(false, self.studio.drums.0),
             Message::Choice(id, v) => {
                 let r = self.studio.action("param", |s, k| s.set_param(k, id, v));
                 self.report(r);
@@ -310,7 +303,7 @@ impl Tangents {
                 return super::keys::focus_in(super::keys::MAIN_ROOT, super::gallery::FILTER_ID);
             }
         }
-        if matches!(self.view.popup, Some(Popup::Mode | Popup::TuneMode))
+        if matches!(self.view.popup, Some(Popup::TuneMode))
             || (self.view.popup == Some(Popup::LaneParam) && matches!(self.lane_params, super::lane::LaneParams::Hosted(..)))
         {
             return super::keys::focus_in(super::keys::MAIN_ROOT, FILTER_ID);
@@ -650,6 +643,8 @@ impl Tangents {
         studio.share_live_targets(self.studio.live_targets());
         studio.share_grains(self.studio.grains_arc());
         studio.share_stops(self.studio.stops_arc());
+        // A scale preview's note ends (the panel closes with the view below).
+        self.preview_stop();
         self.player.stop();
         // The project left leaves no effect tails ringing into the next one.
         self.player.silence();
@@ -713,6 +708,7 @@ impl Tangents {
             avail_w: self.view.avail_w,
             room: self.view.room,
             pane_w: self.view.pane_w,
+            tab_inst: self.view.tab_inst,
             tab: crate::model::mix::Channel::parse(&self.projects.meta.tab, self.studio.active),
             ..crate::state::View::default()
         }

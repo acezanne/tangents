@@ -47,7 +47,7 @@ impl Tangents {
         let mut natural = 0.0;
         for a in &self.audio {
             let t = a.track;
-            let folded = self.view.folded_audio.contains(&t.0);
+            let folded = self.audio_folded(t.0);
             natural += crate::model::drums::HEADER_H + self.audio_lane_height(a.track, folded);
             let header = Header {
                 track: t.0,

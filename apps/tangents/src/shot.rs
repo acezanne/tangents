@@ -27,7 +27,7 @@ pub enum Scene {
     Scroll,
     /// The same with the drum grid collapsed and the synth pane folded away.
     Collapsed,
-    /// The populated project with the mode list open and filtered.
+    /// The populated project with the key panel open.
     Menu,
     /// The drum instrument list open.
     DrumMenu,
