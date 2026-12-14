@@ -4,21 +4,22 @@
 //! - Folded (one quiet line, "transform") while every selected shape is as drawn; open while
 //!   one is moved or scaled; a click on the line folds or opens it by hand (kept while the
 //!   selection is the same).
-//! - Sliders as the panel's others: a drag is one undo step; shift steps finer (a hundredth of
-//!   a beat, a tenth of a semitone, a finer scale); cmd-click on a slider, or a double-click on
-//!   its name or its value, puts it back (no offset, 100 %), one undo step. A drag sets every
-//!   selected shape to the value; while they differ the readout shows their range.
+//! - Bound sliders as the panel's others (see `bind`): a drag is one undo step; shift is finer;
+//!   a double-click on the slider, its name or its value puts it back (no offset, 100 %), one
+//!   undo step. A drag sets every selected shape to the value; while they differ the readout
+//!   shows their range; while rows move them, the value at the playhead (see `shape_targets`).
 //! - The anchor: nine dots beside the scale sliders, the box's corners, edges' middles and
 //!   centre (the chosen one filled); the scales work about it. A click is one undo step.
 
+use super::bind::SliderLook;
 use super::tips::{COL_GAP, ROW_H, TipMsg};
 use super::{Message, Tangents};
 use crate::model::shape_xf::{Field, Xf};
 use crate::model::shapes::Shape;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme;
-use iced::widget::{button, column, container, mouse_area, row, slider, text};
-use iced::{Alignment, Element, Length};
+use iced::widget::{button, column, container, row, text};
+use iced::{Alignment, Element};
 
 /// The section's readouts' width ("+0.25 beats").
 pub(super) const XF_VALUE_W: f32 = 60.0;
@@ -29,52 +30,6 @@ const DOT_CELL: f32 = 8.0;
 #[derive(Clone, Debug, Default)]
 pub struct XfFold {
     pub(super) on: Option<(Vec<u64>, bool)>,
-}
-
-/// The slider's step and finer step (shift) for field `f`, in slider units: offsets in their own
-/// units, scales along the travel (0 … 1000).
-fn steps(f: Field) -> (f32, f32) {
-    match f {
-        Field::Dx => (0.25, 0.01),
-        Field::Dy => (1.0, 0.1),
-        Field::Sx | Field::Sy => (5.0, 0.5),
-    }
-}
-
-/// Field `f`'s value as the slider's position, and back (scales along their log travel, the
-/// position in thousandths; 100 % has a detent).
-fn to_slider(f: Field, v: f64) -> f32 {
-    match f {
-        Field::Dx | Field::Dy => v as f32,
-        Field::Sx | Field::Sy => (f.norm(v) * 1000.0) as f32,
-    }
-}
-
-pub(super) fn from_slider(f: Field, x: f32) -> f64 {
-    match f {
-        Field::Dx | Field::Dy => f64::from(x),
-        Field::Sx | Field::Sy => {
-            let v = f.value(f64::from(x) / 1000.0);
-            if (v - 100.0).abs() < 1.5 { 100.0 } else { (v * 10.0).round() / 10.0 }
-        }
-    }
-}
-
-/// The readout of `vals` for field `f`: the value, or the range while they differ.
-fn words(f: Field, vals: &[f64]) -> String {
-    let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    if vals.is_empty() {
-        return String::new();
-    }
-    if (hi - lo).abs() < 1e-9 {
-        return f.text(lo);
-    }
-    match f {
-        Field::Sx | Field::Sy => format!("{}–{} %", lo.round() as i64, hi.round() as i64),
-        Field::Dy => format!("{:+}–{:+} st", lo.round() as i64, hi.round() as i64),
-        Field::Dx => format!("{lo:+.1}–{hi:+.1}"),
-    }
 }
 
 impl Tangents {
@@ -90,7 +45,8 @@ impl Tangents {
         let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
         match &self.tips.xf_fold.on {
             Some((on, open)) if *on == ids => *open,
-            _ => shapes.iter().any(|s| !s.xf.is_neutral()),
+            // Open while one is moved, scaled or driven by rows (its values show at the playhead).
+            _ => shapes.iter().any(|s| !s.xf.is_neutral() || self.shown_auto().get(&s.id).is_some_and(|m| !m.xf_still())),
         }
     }
 
@@ -109,43 +65,23 @@ impl Tangents {
             .height(ROW_H)
             .align_y(Alignment::Center)
             .into();
-        let vals = |f: Field| shapes.iter().map(|s| s.xf.get(f)).collect::<Vec<f64>>();
-        let line = |f: Field, label: Element<'static, Message>, lead: f32| -> Element<'_, Message> {
-            let (lo, hi, _) = f.range();
-            let (step, fine) = steps(f);
-            let at = to_slider(f, first.xf.get(f));
-            let (a, b) = (to_slider(f, lo), to_slider(f, hi));
-            let s = slider(a..=b, at, move |x| Message::Tip(TipMsg::Xf(f, x)))
-                .step(step)
-                .shift_step(fine)
-                .default(to_slider(f, f.range().2))
-                .on_release(Message::Tip(TipMsg::Done))
-                .width(Length::Fill)
-                .style(theme::thin_slider);
-            let value = mouse_area(container(text(words(f, &vals(f))).size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None)).align_right(XF_VALUE_W))
-                .on_double_click(Message::Tip(TipMsg::XfReset(f)));
-            let mut r = row![label];
-            if lead > 0.0 {
-                r = r.push(iced::widget::Space::new().width(lead - COL_GAP));
+        // Each a bound slider on the selected shapes (see `bind`): its name, the app's lying
+        // fader, its readout; the panel's auto-automate lane under the panel.
+        let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
+        let host = self.shape_panel_host();
+        let line = |f: Field, lead: f32| -> Element<'_, Message> {
+            let look = SliderLook { label_w: super::tips::LABEL_W, lead, value_w: XF_VALUE_W, height: ROW_H, gap: COL_GAP };
+            match self.shape_binding(&ids, f) {
+                Some(b) => self.bound_hslider(&b, Some(host.clone()), look),
+                None => iced::widget::Space::new().height(ROW_H).into(),
             }
-            r.push(container(self.pickable(s.into())).width(Length::Fill).align_y(Alignment::Center))
-                .push(value)
-                .spacing(COL_GAP)
-                .align_y(Alignment::Center)
-                .height(ROW_H)
-                .into()
-        };
-        let name = |f: Field, w: f32| -> Element<'static, Message> {
-            mouse_area(container(text(f.label()).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(w))
-                .on_double_click(Message::Tip(TipMsg::XfReset(f)))
-                .into()
         };
         // The scales' sliders start after the anchor picker (between their names and them).
         let lead = anchor_w() + COL_GAP;
         let label_w = super::tips::LABEL_W;
-        let mut out = vec![head, line(Field::Dx, name(Field::Dx, label_w), 0.0), line(Field::Dy, name(Field::Dy, label_w), 0.0)];
+        let mut out = vec![head, line(Field::Dx, 0.0), line(Field::Dy, 0.0)];
         // The scales: their names, the anchor between them and the sliders, spanning both.
-        let scales = column![line(Field::Sx, name(Field::Sx, label_w), lead), line(Field::Sy, name(Field::Sy, label_w), lead)].spacing(super::tips::ROW_GAP);
+        let scales = column![line(Field::Sx, lead), line(Field::Sy, lead)].spacing(super::tips::ROW_GAP);
         let picker = container(self.anchor_picker(first.xf.anchor, shapes.iter().all(|s| s.xf.anchor == first.xf.anchor)))
             .height(2.0 * ROW_H + super::tips::ROW_GAP)
             .align_y(Alignment::Center);
@@ -187,46 +123,6 @@ impl Tangents {
         let rows = (0..3u8).map(|r| iced::widget::Row::with_children((0..3u8).map(|c| dot(r * 3 + c))).spacing(1).into());
         let grid = iced::widget::Column::with_children(rows).spacing(1);
         crate::ui::audio_header::tip(grid.into(), "the scale's anchor: the point of the shape's box that stays put")
-    }
-
-    /// A transform slider moved to `x` (slider units): every selected shape gets the value, one
-    /// undo step a drag (a cmd-click, which puts it back, is a step of its own).
-    pub(super) fn xf_slide(&mut self, f: Field, x: f32) {
-        let v = from_slider(f, x);
-        if self.tips.drag_is_none() && (v - f.range().2).abs() < 1e-9 {
-            self.xf_reset(f);
-            return;
-        }
-        self.begin_xf_drag(f);
-        let Some((key, mark, was)) = self.tips.drag_shapes() else { return };
-        let mut shapes = self.canvas.shapes.clone();
-        for (i, w) in self.view.shape_sel.iter().zip(&was) {
-            if let Some(s) = shapes.get_mut(*i) {
-                s.xf = w.xf.with(f, v);
-            }
-        }
-        if shapes == self.canvas.shapes {
-            return;
-        }
-        let r = self.commit(&key, mark, shapes);
-        self.report(r);
-    }
-
-    fn begin_xf_drag(&mut self, f: Field) {
-        if self.tips.drag_is_none() {
-            let what = match f {
-                Field::Dx => "x-offset",
-                Field::Dy => "y-offset",
-                Field::Sx => "x-scale",
-                Field::Sy => "y-scale",
-            };
-            self.begin_canvas_panel_drag(what);
-        }
-    }
-
-    /// Field `f` of the selected shapes back to neutral: one undo step.
-    pub(super) fn xf_reset(&mut self, f: Field) {
-        self.xf_set_all(|x| x.with(f, f.range().2), "transform-reset");
     }
 
     /// The selected shapes' anchor: one undo step.

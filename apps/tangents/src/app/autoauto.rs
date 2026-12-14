@@ -72,6 +72,21 @@ pub struct RowAt {
     pub ch: Channel,
 }
 
+/// Where a bound control sits, for its lane (see `bind`): an inspector row (or the same row in
+/// the hotspots panel), or a popup (its key starts with [`POPUP`]; its channel gives the lane its
+/// colour).
+pub type HostAt = RowAt;
+
+/// The keys of popups as hosts.
+pub const POPUP: &str = "popup · ";
+
+impl RowAt {
+    /// Popup `name` as a host, its lane in channel `ch`'s colour.
+    pub fn popup(name: &str, ch: Channel) -> RowAt {
+        RowAt { key: format!("{POPUP}{name}"), hot: false, ch }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum AutoMsg {
     Lane(LaneInput),
@@ -93,6 +108,7 @@ pub enum Touch {
 struct Armed {
     row: RowAt,
     targets: Vec<Target>,
+    links: Vec<Vec<Target>>,
     rest: Vec<f32>,
     history: usize,
 }
@@ -109,7 +125,10 @@ pub enum Stage {
 #[derive(Debug)]
 pub struct AutoLane {
     pub row: RowAt,
+    /// Per axis, its first target (what the capture reads), and all it moves (a slider on
+    /// several selected shapes: each of them; kept as one row with a link each).
     pub targets: Vec<Target>,
+    pub links: Vec<Vec<Target>>,
     /// The parameters' short names (per axis).
     pub names: Vec<String>,
     pub cap: Capture,
@@ -161,6 +180,7 @@ fn touch_of(m: &Message) -> Option<Touch> {
         _ => None,
     };
     match m {
+        Message::Bound(e) => e.touch(),
         Message::Hot(HotMsg::Via(_, inner)) => touch_of(inner),
         Message::Knob(KnobEvent { input, .. }) => knob(input),
         Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
@@ -223,6 +243,11 @@ impl Tangents {
     /// A message from a row: unwrapped, its row noted for this message only.
     pub(super) fn auto_unwrap(&mut self, m: Message) -> Message {
         match m {
+            // A bound control carries its host (see `bind`).
+            Message::Bound(e) => {
+                self.auto.row = e.host.clone();
+                Message::Bound(e)
+            }
             Message::InRow(row, inner) => {
                 let inner = self.auto_unwrap(*inner);
                 self.auto.row = Some(row);
@@ -247,15 +272,21 @@ impl Tangents {
         }
         let touch = touch_of(m)?;
         let (press, None) = super::movement::as_press(m)? else { return None };
-        let targets: Vec<Target> =
-            self.control_targets(&press)?.into_iter().filter(|t| !matches!(t.what, What::AuxSolo | What::Perf { .. } | What::Chord | What::Part)).collect();
+        let skip = |t: &Target| matches!(t.what, What::AuxSolo | What::Perf { .. } | What::Chord | What::Part);
+        // Per axis all it moves: a bound control's axes (see `bind`), else one target each.
+        let links: Vec<Vec<Target>> = match m {
+            Message::Bound(e) => e.axes.clone(),
+            _ => self.control_targets(&press)?.into_iter().map(|t| vec![t]).collect(),
+        };
+        let links: Vec<Vec<Target>> = links.into_iter().filter(|a| a.first().is_some_and(|t| !skip(t))).collect();
+        let targets: Vec<Target> = links.iter().filter_map(|a| a.first().cloned()).collect();
         if targets.is_empty() {
             return None;
         }
         if !matches!(touch, Touch::Press | Touch::Wheel) {
             return Some((touch, targets));
         }
-        let same = self.auto.lane.as_ref().filter(|l| l.closing.is_none() && l.targets == targets && l.row == row);
+        let same = self.auto.lane.as_ref().filter(|l| l.closing.is_none() && l.links == links && l.row == row);
         if let Some(l) = same
             && l.capturing()
         {
@@ -270,7 +301,7 @@ impl Tangents {
         self.auto.armed = None;
         let rest = targets.iter().map(|t| self.target_travel(t).unwrap_or(0.5)).collect();
         let history = self.studio.engine.undo_history().len();
-        self.auto.armed = Some(Armed { row, targets: targets.clone(), rest, history });
+        self.auto.armed = Some(Armed { row, targets: targets.clone(), links, rest, history });
         Some((touch, targets))
     }
 
@@ -326,6 +357,7 @@ impl Tangents {
         self.auto.lane = Some(AutoLane {
             row: a.row,
             targets: a.targets,
+            links: a.links,
             names,
             cap,
             stage: Stage::Capturing { held: true, released: None },
@@ -458,7 +490,7 @@ impl Tangents {
     pub(super) fn auto_preview_travel(&self, t: &Target) -> Option<f32> {
         let l = self.auto.lane.as_ref()?;
         let (cells, _) = l.preview.as_ref()?;
-        let k = l.targets.iter().position(|x| x == t)?;
+        let k = l.links.iter().position(|a| a.contains(t))?;
         Some(soundcraft_mix::live_value(cells.get(k)?))
     }
 
@@ -487,6 +519,8 @@ impl Tangents {
             && l.preview.take().is_some()
         {
             self.matrix.preview.clear();
+            // Shapes tried under the loop play and show as the matrix has them again.
+            self.set_overlay(Vec::new());
             self.apply_matrix();
         }
     }
@@ -528,6 +562,7 @@ impl Tangents {
             }
         }
         self.auto_preview_start(now);
+        self.auto_overlay();
     }
 
     /// The loop starts sounding (if it is not already): a live cell per axis on its target.
@@ -537,10 +572,37 @@ impl Tangents {
             return;
         }
         let cells: Vec<Arc<AtomicU32>> = (0..l.targets.len()).map(|k| super::movement::mod_cell(l.cap.value_at(k, l.cap.end()))).collect();
-        self.matrix.preview = l.targets.iter().cloned().zip(cells.iter().cloned()).collect();
+        self.matrix.preview = l.links.iter().zip(&cells).flat_map(|(a, c)| a.iter().map(|t| (t.clone(), Arc::clone(c)))).collect();
         l.preview = Some((cells, now));
         self.auto_play(now);
         self.apply_matrix();
+        self.auto_overlay();
+    }
+
+    /// The loop picked as the rows a keep would make on the targets the app renders (canvas
+    /// shapes' values, see `shape_targets`): laid over the matrix so the shapes play and show
+    /// the loop at once (rendered again, out of the history, as the pick changes).
+    fn auto_overlay(&mut self) {
+        let Some(l) = &self.auto.lane else { return };
+        let Some(r) = l.region.filter(|_| l.preview.is_some()) else { return };
+        if !l.links.iter().flatten().any(|t| self.io_kind(t) == super::bind::IoKind::Rendered) {
+            return;
+        }
+        let lp = aa::as_loop(&l.cap, r);
+        let m = &self.projects.meta.matrix;
+        let overlay = l
+            .links
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.iter().any(|t| self.io_kind(t) == super::bind::IoKind::Rendered))
+            .filter_map(|(k, a)| {
+                let stroke = lp.curves.get(k).and_then(|pts| mv::stroke(&mv::thin(pts, THIN)))?;
+                let mut row = crate::model::matrix::Row::new(0, Source::Curve { id: u64::MAX }, a.clone());
+                row.cycle = Some(Cycle { beats: lp.beats, at: lp.at });
+                Some(super::shape_targets::Overlay { row, strokes: vec![stroke], replaces: earlier_takes(m, a).into_iter().map(|x| x.0).collect() })
+            })
+            .collect();
+        self.set_overlay(overlay);
     }
 
     /// The hand's steps since the capture began taken back and forgotten.
@@ -551,6 +613,9 @@ impl Tangents {
             guard += 1;
         }
         self.studio.engine.drop_redo();
+        // The app as the document now is (the canvas's shapes under its restored mark), before
+        // anything is made on top of it.
+        self.sync();
     }
 
     /// ✓: the loop kept as a matrix take on the control (see the module notes).
@@ -558,23 +623,15 @@ impl Tangents {
         let Some(l) = &self.auto.lane else { return };
         let Some(r) = l.region.filter(|_| !l.capturing()) else { return };
         let lp = aa::as_loop(&l.cap, r);
-        let (targets, names, history) = (l.targets.clone(), l.names.clone(), l.history);
+        let (links, names, history) = (l.links.clone(), l.names.clone(), l.history);
         self.auto_unpreview();
         self.auto_take_back(history);
         let title = if names.len() > 1 { super::movement::common_prefix(&names) } else { names[0].clone() };
         let what = format!("auto-automate · {}", title.trim());
         self.edit_matrix(&what, |m| {
-            for (k, t) in targets.iter().enumerate() {
+            for (k, a) in links.iter().enumerate() {
                 // An earlier auto-automate take on it goes; other rows stay.
-                let old: Vec<(u64, u64)> = m
-                    .rows
-                    .iter()
-                    .filter(|r| r.cycle.is_some() && r.targets.len() == 1 && r.targets[0].target == *t)
-                    .filter_map(|r| match r.source {
-                        Source::Curve { id } => m.curve(id).filter(|c| c.name.starts_with(CURVE_PREFIX)).map(|_| (r.id, id)),
-                        _ => None,
-                    })
-                    .collect();
+                let old = earlier_takes(m, a);
                 m.rows.retain(|r| !old.iter().any(|(row, _)| *row == r.id));
                 m.curves.retain(|c| !old.iter().any(|(_, curve)| *curve == c.id));
                 let Some(stroke) = lp.curves.get(k).and_then(|pts| mv::stroke(&mv::thin(pts, THIN))) else { continue };
@@ -583,7 +640,8 @@ impl Tangents {
                     c.name = format!("{CURVE_PREFIX}{}", names[k]);
                     c.strokes = vec![stroke];
                 }
-                if let Some(row) = m.add_row(Source::Curve { id: curve }, vec![t.clone()])
+                // One row, a link on each target (several selected shapes move together).
+                if let Some(row) = m.add_row(Source::Curve { id: curve }, a.clone())
                     && let Some(r) = m.row_mut(row)
                 {
                     r.cycle = Some(Cycle { beats: lp.beats, at: lp.at });
@@ -607,13 +665,20 @@ impl Tangents {
 
     // ---- the view ---------------------------------------------------------------------------
 
+    /// The height of the lane's slot under row (or host) `row` now.
+    pub(super) fn auto_slot_h(&self, row: &RowAt) -> f32 {
+        let now = self.auto_now();
+        let lane = self.auto.lane.as_ref().filter(|l| l.row == *row);
+        (scope_lane::HEIGHT + GAP) * lane.map_or(0.0, |l| l.openness(now))
+    }
+
     /// The lane's slot under row `row`: always there (no height, closed), so the row's
     /// controls keep their place in the widget tree when it opens.
     pub(super) fn auto_slot(&self, row: &RowAt) -> Element<'_, Message> {
         let now = self.auto_now();
         let lane = self.auto.lane.as_ref().filter(|l| l.row == *row);
         let open = lane.map_or(0.0, |l| l.openness(now));
-        let h = (scope_lane::HEIGHT + GAP) * open;
+        let h = self.auto_slot_h(row);
         let inner: Element<'_, Message> = match lane {
             Some(l) if h >= 1.0 => self.auto_lane_view(l, open),
             _ => space().into(),
@@ -664,9 +729,10 @@ impl Tangents {
 }
 
 impl Tangents {
-    /// The look-only instance's steps (see `look`): `auto:<slider|pad>[-hot][:<stage>][:playing]`,
+    /// The look-only instance's steps (see `look`): `auto:<slider|pad|shape>[-hot][:<stage>][:playing]`,
     /// a made-up capture on the synth's mix fader (its oscillators' row) or its filter pad, in
-    /// its inspector or (`-hot`) the hotspots panel (gather the row there first); the stage is
+    /// its inspector or (`-hot`) the hotspots panel (gather the row there first), or (`shape`)
+    /// on the selected canvas shapes' y offset, in their panel; the stage is
     /// `capturing` (mid-movement, the default), `stopped` (the hint) or `loop` (a loop picked and
     /// previewed); `playing`: begun at the song's bar 2, beat 3 and a half (bar numbers).
     pub(super) fn look_auto(&mut self, what: &str) -> bool {
@@ -678,7 +744,9 @@ impl Tangents {
         let hot = kind.ends_with("-hot");
         let pad = kind.starts_with("pad");
         let ch = Channel::Inst(0);
-        if !hot {
+        // `shape`: the selected canvas shapes' y offset, its lane in their panel.
+        let on_shape = kind == "shape";
+        if !hot && !on_shape {
             let _ = self.update(Message::Mix(MixMsg::Tab(ch)));
         }
         let (row_kind, press) = if pad {
@@ -687,8 +755,19 @@ impl Tangents {
             (RowKind::Osc, Message::Knob(KnobEvent { id: "osc_mix", input: KnobInput::Begin }))
         };
         let press = if hot { via(ch, press) } else { press };
-        let Some(targets) = self.control_targets(&press).filter(|t| !t.is_empty()) else { return false };
-        let row = RowAt { key: row_key(&self.chan_key(ch), &row_kind), hot, ch };
+        let shape_links = on_shape.then(|| {
+            let ids: Vec<u64> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).map(|s| s.id).collect();
+            self.shape_binding(&ids, crate::model::shape_xf::Field::Dy).map(|b| b.targets())
+        });
+        let (targets, links, row) = match shape_links {
+            Some(Some(links)) => (links.iter().filter_map(|a| a.first().cloned()).collect(), links, self.shape_panel_host()),
+            Some(None) => return false,
+            None => {
+                let Some(targets) = self.control_targets(&press).filter(|t| !t.is_empty()) else { return false };
+                let links = targets.iter().map(|t| vec![t.clone()]).collect();
+                (targets, links, RowAt { key: row_key(&self.chan_key(ch), &row_kind), hot, ch })
+            }
+        };
         let now = self.auto_now();
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let (bar, beat) = (self.studio.ticks_per_bar() as f64 / tpq, self.studio.ticks_per_beat() as f64 / tpq);
@@ -730,6 +809,7 @@ impl Tangents {
         self.auto.lane = Some(AutoLane {
             row,
             targets,
+            links,
             names,
             cap,
             stage: if capturing { Stage::Capturing { held: true, released: None } } else { Stage::Stopped { since: now } },
@@ -759,6 +839,20 @@ const GAP: f32 = 6.0;
 
 /// Auto-automate's curves are named so ("auto · cutoff").
 pub const CURVE_PREFIX: &str = "auto · ";
+
+/// The auto-automate takes on exactly `targets` (rows with a cycle from a curve auto-automate
+/// named): (row, curve).
+fn earlier_takes(m: &crate::model::matrix::Matrix, targets: &[Target]) -> Vec<(u64, u64)> {
+    let same = |r: &crate::model::matrix::Row| r.targets.len() == targets.len() && r.targets.iter().all(|l| targets.contains(&l.target));
+    m.rows
+        .iter()
+        .filter(|r| r.cycle.is_some() && same(r))
+        .filter_map(|r| match r.source {
+            Source::Curve { id } => m.curve(id).filter(|c| c.name.starts_with(CURVE_PREFIX)).map(|_| (r.id, id)),
+            _ => None,
+        })
+        .collect()
+}
 
 /// An xy pad's axis as the legend says it: what differs from the other axis' name.
 fn axis_word(names: &[String], k: usize) -> &str {

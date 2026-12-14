@@ -383,6 +383,8 @@ fn the_panel_left_of_a_shape_takes_its_slider_at_the_first_press() {
     let (p, side) = look.app.tips.spot.get().expect("the panel placed");
     assert_eq!(side, crate::app::tips::Side::Left, "room on the left: left of the shape");
     let (x0, x1, y) = crate::app::tips::velocity_slider_in(p);
+    // A bound slider (see `bind`): the app's lying fader, its track inset from its ends.
+    let (x0, x1) = (x0 + crate::ui::fader::PAD, x1 - crate::ui::fader::PAD);
     // From the slider's own value (100), pressed and dragged to its lower third.
     let at = |f: f32| Point::new(x0 + (x1 - x0) * f + off.x, y + off.y);
     let knob = at((100.0 - 1.0) / 126.0);

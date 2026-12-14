@@ -138,6 +138,10 @@ pub struct CanvasState {
     seed: u64,
     /// The shapes' transforms as the matrix moves them (see `shape_targets`).
     pub auto: shape_xf::Automation,
+    /// The shapes rendered with a loop being tried (see `shape_targets::Preview`), and whether
+    /// it is to be rendered again.
+    pub preview: Option<super::shape_targets::Preview>,
+    pub preview_due: bool,
 }
 
 impl CanvasState {
@@ -222,9 +226,12 @@ pub fn render_moving(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, 
         let (scale, steps) = (ScaleMap::new(e.root, &e.mode), e.grid.steps_in(bar));
         // Each shape as its offset and scale have it (see `model::shape_xf`), in this scale.
         let k = shape_xf::per_semitone(scale.len());
+        // Shapes whose smooth, simplify, steps or roll the matrix moves render on their own,
+        // version by version (see [`reshaped_notes`]).
+        let reshaped = |s: &&Shape| auto.get(&s.id).is_some_and(shape_xf::Moving::reshapes);
         let mine: Vec<Shape> = shapes
             .iter()
-            .filter(|s| s.inst == i && !s.mod_curve)
+            .filter(|s| s.inst == i && !s.mod_curve && !reshaped(s))
             .map(|s| crate::model::physics::played(&shape_xf::applied_moving(s, auto.get(&s.id), k)).into_owned())
             .collect();
         let to: HashMap<NoteKey, NoteKey> = own.detail.iter().flat_map(|d| d.0.iter().map(|x| (x.at(), x.key()))).collect();
@@ -247,8 +254,34 @@ pub fn render_moving(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, 
             let keys = b.notes(&scale, steps, total).into_iter().filter(|k| seen.insert(*k));
             out.extend(keys.map(|k| Rendered { inst: s.inst, key: to.get(&k).copied().unwrap_or(k) }).collect::<Vec<_>>());
         }
+        for s in shapes.iter().filter(|s| s.inst == i && !s.mod_curve).filter(reshaped) {
+            let Some(m) = auto.get(&s.id) else { continue };
+            let keys = reshaped_notes(s, m, &scale, steps, total, k).into_iter().filter(|k| seen.insert(*k));
+            out.extend(keys.map(|k| Rendered { inst: s.inst, key: to.get(&k).copied().unwrap_or(k) }).collect::<Vec<_>>());
+        }
     }
     out.sort();
+    out
+}
+
+/// The notes of shape `s` whose smooth, simplify, steps or roll the matrix moves (`m`): each
+/// version of it ([`shape_xf::Moving::versions`]) rendered as the shape would be, a note kept
+/// from the version its start (as drawn, see [`shape_xf::base_time`]) falls in: each note takes
+/// the values at its start, as the transform's do.
+fn reshaped_notes(s: &Shape, m: &shape_xf::Moving, scale: &ScaleMap, steps: crate::model::grid::Steps, total: i64, k: f64) -> Vec<NoteKey> {
+    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    let mut out = Vec::new();
+    for (key, v) in m.versions(s) {
+        let p = crate::model::physics::played(&shape_xf::applied_moving(&v, Some(m), k)).into_owned();
+        let notes = match &p.block {
+            Some(b) => b.notes(scale, steps, total),
+            None => {
+                let keys: Vec<NoteKey> = render::render(std::slice::from_ref(&p), scale, steps, total).into_iter().map(|r| r.key).collect();
+                if p.ink.as_ref().is_some_and(|i| i.shows()) { ink::express(&p, &keys, total) } else { keys }
+            }
+        };
+        out.extend(notes.into_iter().filter(|n| m.version_at(shape_xf::base_time(s, Some(m), n.start as f64 / q)) == key));
+    }
     out
 }
 
@@ -266,12 +299,25 @@ pub fn set_detail_velocities(studio: &mut crate::studio::Studio, tracks: &Tracks
 
 /// Each shape's velocity on the notes it renders (those its own velocity has not been set on
 /// note by note, see [`set_detail_velocities`], which comes first). Without one: the default.
+///
+/// A velocity the matrix moves: each note takes it at its start (as drawn, see
+/// [`shape_xf::base_time`]).
 pub fn set_shape_velocities(studio: &mut crate::studio::Studio, shapes: &[Shape], g: Grid, tracks: &Tracks, auto: &shape_xf::Automation) -> Res<()> {
     let insts = studio.instruments();
-    for s in shapes.iter().filter(|s| s.velocity.is_some_and(|v| v != VELOCITY)) {
-        let (Some(v), Some(inst)) = (s.velocity, insts.get(s.inst)) else { continue };
-        let notes: Vec<(NoteKey, u8)> =
-            render_moving(studio, std::slice::from_ref(s), g, tracks, auto).into_iter().map(|r| (r.key, v.clamp(1, 127))).collect();
+    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    let moving = |s: &Shape| auto.get(&s.id).filter(|m| m.fields[shape_xf::Field::Velocity.index()].is_some());
+    for s in shapes.iter().filter(|s| s.velocity.is_some_and(|v| v != VELOCITY) || moving(s).is_some()) {
+        let Some(inst) = insts.get(s.inst) else { continue };
+        let own = s.velocity.unwrap_or(VELOCITY);
+        let notes: Vec<(NoteKey, u8)> = render_moving(studio, std::slice::from_ref(s), g, tracks, auto)
+            .into_iter()
+            .map(|r| {
+                let v = moving(s)
+                    .and_then(|m| m.value(shape_xf::Field::Velocity, shape_xf::base_time(s, Some(m), r.key.start as f64 / q)))
+                    .map_or(own, |v| v.round().clamp(1.0, 127.0) as u8);
+                (r.key, v.clamp(1, 127))
+            })
+            .collect();
         studio.set_rendered_velocities(inst.clip, &notes)?;
     }
     Ok(())
@@ -318,12 +364,12 @@ impl Tangents {
     /// The shapes as they show (and are picked): each with its offset and scale (see
     /// `model::shape_xf`); the shapes themselves when none has one.
     pub(super) fn shown_shapes(&self) -> std::borrow::Cow<'_, [Shape]> {
-        shape_xf::all_at(&self.canvas.shapes, &self.canvas.auto, self.head_beats(), self.per_semitone())
+        shape_xf::all_at(&self.canvas.shapes, self.shown_auto(), self.head_beats(), self.per_semitone())
     }
 
     /// Shape `s`'s transform as it shows: moved by the matrix, its values at the playhead.
     pub(super) fn xf_now(&self, s: &Shape) -> shape_xf::Xf {
-        self.canvas.auto.get(&s.id).map_or(s.xf, |m| m.at(&s.xf, self.head_beats()))
+        self.shown_auto().get(&s.id).map_or(s.xf, |m| m.at(&s.xf, self.head_beats()))
     }
 
     /// Shape `i` as it shows.
@@ -847,11 +893,17 @@ impl Tangents {
     /// Within gesture `key`: renders the shapes into the engine again (after a change of key,
     /// metre, bars or grid).
     pub(super) fn rerender(&mut self, key: &str) -> Res<()> {
-        // Shapes of a muted group (or outside the soloed ones) play nothing (see `groups`).
-        let shapes = crate::model::group::audible_shapes(&self.canvas.shapes, &self.projects.meta.group_muted, &self.projects.meta.group_soloed);
         // Shapes moved by the matrix move as it has them (see `shape_targets`).
         self.refresh_xf_automation();
-        let auto = &self.canvas.auto;
+        let auto = self.canvas.auto.clone();
+        self.render_with(key, &auto)
+    }
+
+    /// Within gesture `key`: renders the shapes into the engine with their values moving as
+    /// `auto` has them.
+    pub(super) fn render_with(&mut self, key: &str, auto: &shape_xf::Automation) -> Res<()> {
+        // Shapes of a muted group (or outside the soloed ones) play nothing (see `groups`).
+        let shapes = crate::model::group::audible_shapes(&self.canvas.shapes, &self.projects.meta.group_muted, &self.projects.meta.group_soloed);
         let notes = render_moving(&self.studio, &shapes, self.view.grid, &self.projects.meta.tracks, auto);
         self.studio.replace_rendered(key, &notes)?;
         set_detail_velocities(&mut self.studio, &self.projects.meta.tracks)?;

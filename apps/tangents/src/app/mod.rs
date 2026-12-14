@@ -13,6 +13,7 @@
 pub mod add_hover;
 pub mod agent;
 pub mod autoauto;
+pub mod bind;
 pub mod audio;
 mod audio_view;
 mod audition;
@@ -435,6 +436,8 @@ pub enum Message {
     Move(movement::MoveMsg),
     /// A control row's message, with the row it came from (see `autoauto`).
     InRow(autoauto::RowAt, Box<Message>),
+    /// A bound control's input (see `bind`).
+    Bound(Box<bind::BoundEvent>),
     /// Auto-automate's lane (see `autoauto`).
     Auto(autoauto::AutoMsg),
     /// The dialog of a dropped MIDI file (see `midi_drop`).
@@ -602,6 +605,8 @@ pub struct Tangents {
     pub(crate) movement: movement::MoveUi,
     /// Auto-automate's lane (see `autoauto`).
     pub(crate) auto: autoauto::AutoState,
+    /// A bound control held (see `bind`).
+    pub(crate) bind: bind::BindState,
     /// Song parts: a chord take, the part playing (see `sections`).
     pub(crate) sections: sections::SectionState,
     /// The windows, and the matrix window's own state (see `matrix_window`).
@@ -1765,6 +1770,7 @@ impl Tangents {
             gallery: gallery::Gallery::default(),
             movement: movement::MoveUi::default(),
             auto: autoauto::AutoState::default(),
+            bind: bind::BindState::default(),
             sections: sections::SectionState::default(),
             mx: matrix_window::MatrixUi::new(matrix_place),
             add_hover: add_hover::AddHover::default(),
@@ -2091,6 +2097,7 @@ impl Tangents {
             Message::Move(m) => return self.move_msg(m),
             Message::Auto(m) => self.auto_msg(m),
             Message::InRow(_, m) => return self.handle(*m),
+            Message::Bound(e) => return self.bound_msg(*e),
             Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
             Message::ToStart => self.jump_to_start(),
             Message::NextVisual => self.next_visual(),
@@ -2302,6 +2309,10 @@ impl Tangents {
         // An undo may bring another matrix back; a track, effect or shape may have come or gone.
         self.apply_matrix();
         self.canvas.rendered = self.studio.rendered();
+        // A loop being tried on shapes renders again on the new document (see `shape_targets`).
+        if self.canvas.preview.is_some() {
+            self.preview_render();
+        }
         self.ghosts = self.studio.ghosts();
         self.notes = self.studio.notes();
         self.hits = self.studio.drum_hits();
@@ -2318,7 +2329,7 @@ impl Tangents {
         self.read_patterns();
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
         self.refresh_lane();
-        hand_session(&self.player, &self.studio);
+        self.hand_shown_session();
         self.stretch_tick();
         if self.tempo_key.is_none() {
             self.tempo_text = fmt_bpm(self.studio.bpm());
@@ -2474,6 +2485,7 @@ impl Tangents {
         self.gallery_poll();
         self.move_tick();
         self.auto_tick();
+        self.shape_preview_tick();
         self.poll_editor();
         if self.studio.stretching() {
             self.stretch_tick();

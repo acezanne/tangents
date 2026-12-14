@@ -32,7 +32,10 @@ pub const S_MAX: f64 = 400.0;
 /// The anchor in the middle of the box.
 pub const CENTRE: u8 = 4;
 
-/// One of the four values (the automatable ones; the anchor is not).
+/// One of a shape's automatable values: the four of its transform (the anchor is not), and its
+/// other settings the panel has sliders for: the velocity of its notes, its smooth and simplify
+/// (see `model::tidy`), a block chord's steps and roll (see `model::block`). Each is a matrix
+/// target per shape (see `app::shape_targets`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Field {
@@ -40,10 +43,39 @@ pub enum Field {
     Dy,
     Sx,
     Sy,
+    Velocity,
+    Smooth,
+    Simplify,
+    Steps,
+    Roll,
 }
 
 impl Field {
-    pub const ALL: [Field; 4] = [Field::Dx, Field::Dy, Field::Sx, Field::Sy];
+    /// The transform's four.
+    pub const XF: [Field; 4] = [Field::Dx, Field::Dy, Field::Sx, Field::Sy];
+    /// Every one, in the order [`Moving::fields`] has them.
+    pub const ALL: [Field; 9] = [Field::Dx, Field::Dy, Field::Sx, Field::Sy, Field::Velocity, Field::Smooth, Field::Simplify, Field::Steps, Field::Roll];
+
+    /// Whether it is one of the transform's (applied as a map of the drawing; the others are
+    /// baked into the notes, see [`baked_at`]).
+    pub fn is_xf(self) -> bool {
+        matches!(self, Field::Dx | Field::Dy | Field::Sx | Field::Sy)
+    }
+
+    /// Its place in [`Field::ALL`].
+    pub fn index(self) -> usize {
+        Field::ALL.iter().position(|f| *f == self).unwrap_or(0)
+    }
+
+    /// Whether shape `s` has it: the transform's and the velocity always; smooth and simplify
+    /// where its points are drawn (not made); steps and roll on a block chord.
+    pub fn of_shape(self, s: &Shape) -> bool {
+        match self {
+            Field::Smooth | Field::Simplify => !s.is_made(),
+            Field::Steps | Field::Roll => s.block.is_some(),
+            _ => true,
+        }
+    }
 
     /// Its label, lowercase.
     pub fn label(self) -> &'static str {
@@ -52,6 +84,11 @@ impl Field {
             Field::Dy => "y offset",
             Field::Sx => "x scale",
             Field::Sy => "y scale",
+            Field::Velocity => "velocity",
+            Field::Smooth => "smooth",
+            Field::Simplify => "simplify",
+            Field::Steps => "steps",
+            Field::Roll => "roll",
         }
     }
 
@@ -61,7 +98,16 @@ impl Field {
             Field::Dx => (-DX_MAX, DX_MAX, 0.0),
             Field::Dy => (-DY_MAX, DY_MAX, 0.0),
             Field::Sx | Field::Sy => (S_MIN, S_MAX, 100.0),
+            Field::Velocity => (1.0, 127.0, f64::from(crate::studio::VELOCITY)),
+            Field::Smooth | Field::Simplify => (0.0, 1.0, 0.0),
+            Field::Steps => (0.0, f64::from(crate::model::block::STEPS_MAX), f64::from(crate::model::block::STEPS_DEFAULT)),
+            Field::Roll => (-f64::from(crate::model::block::ROLL_MAX), f64::from(crate::model::block::ROLL_MAX), 0.0),
         }
+    }
+
+    /// Whether its values are whole steps (the matrix moves it in zones, as `ModRange::Steps`).
+    pub fn stepped(self) -> bool {
+        matches!(self, Field::Steps)
     }
 
     /// Value `v` as a share of the travel (0 … 1). Scales go by ratio (a log taper: 10 % …
@@ -69,22 +115,31 @@ impl Field {
     pub fn norm(self, v: f64) -> f64 {
         let (lo, hi, _) = self.range();
         match self {
-            Field::Dx | Field::Dy => ((v - lo) / (hi - lo)).clamp(0.0, 1.0),
             Field::Sx | Field::Sy => ((v.clamp(lo, hi) / lo).ln() / (hi / lo).ln()).clamp(0.0, 1.0),
+            // The middle of its zone.
+            Field::Steps => {
+                let n = hi - lo + 1.0;
+                ((v.round().clamp(lo, hi) - lo + 0.5) / n).clamp(0.0, 1.0)
+            }
+            _ => ((v - lo) / (hi - lo)).clamp(0.0, 1.0),
         }
     }
 
-    /// The value at share `u` of the travel (the inverse of [`Field::norm`]).
+    /// The value at share `u` of the travel (the inverse of [`Field::norm`]; a stepped one's
+    /// zones as `ModRange::Steps` has them: each whole value an equal share).
     pub fn value(self, u: f64) -> f64 {
         let (lo, hi, _) = self.range();
-        let u = u.clamp(0.0, 1.0);
+        let u = if u.is_finite() { u.clamp(0.0, 1.0) } else { 0.0 };
         match self {
-            Field::Dx | Field::Dy => lo + u * (hi - lo),
             Field::Sx | Field::Sy => lo * (hi / lo).powf(u),
+            Field::Steps => lo + (u * (hi - lo + 1.0)).floor().min(hi - lo),
+            Field::Velocity => (lo + u * (hi - lo)).round(),
+            _ => lo + u * (hi - lo),
         }
     }
 
-    /// The value as its readout: "+1.50 beats", "-3 st", "125 %".
+    /// The value as its readout: "+1.50 beats", "-3 st", "125 %", "96", "off", "35 %", "3",
+    /// "↑40%".
     pub fn text(self, v: f64) -> String {
         match self {
             Field::Dx => {
@@ -97,7 +152,55 @@ impl Field {
                 if (v - v.round()).abs() < 0.05 { format!("{:+} st", v.round() as i64) } else { format!("{v:+.1} st") }
             }
             Field::Sx | Field::Sy => format!("{} %", v.round() as i64),
+            Field::Velocity | Field::Steps => format!("{}", v.round() as i64),
+            Field::Smooth | Field::Simplify => {
+                if v <= 0.0 { "off".into() } else { format!("{:.0} %", v * 100.0) }
+            }
+            Field::Roll => {
+                if v.abs() < 0.025 { "off".into() } else { format!("{}{:.0}%", if v > 0.0 { "↑" } else { "↓" }, v.abs() * 100.0) }
+            }
         }
+    }
+}
+
+/// Shape `s`'s value of field `f` as set (None: it has no such field).
+pub fn shape_value(s: &Shape, f: Field) -> Option<f64> {
+    if !f.of_shape(s) {
+        return None;
+    }
+    Some(match f {
+        Field::Dx | Field::Dy | Field::Sx | Field::Sy => s.xf.get(f),
+        Field::Velocity => f64::from(s.velocity.unwrap_or(crate::studio::VELOCITY)),
+        Field::Smooth => f64::from(crate::model::tidy::Tidy::of(s).smooth),
+        Field::Simplify => f64::from(crate::model::tidy::Tidy::of(s).simplify),
+        Field::Steps => f64::from(s.block.as_ref()?.steps),
+        Field::Roll => f64::from(s.block.as_ref()?.roll),
+    })
+}
+
+/// Shape `s` with field `f` at `v` (held within its travel; a field it has not: itself).
+pub fn shape_with(s: &Shape, f: Field, v: f64) -> Shape {
+    let (lo, hi, n) = f.range();
+    let v = if v.is_finite() { v.clamp(lo, hi) } else { n };
+    match f {
+        Field::Dx | Field::Dy | Field::Sx | Field::Sy => Shape { xf: s.xf.with(f, v), ..s.clone() },
+        Field::Velocity => {
+            let v = v.round() as u8;
+            Shape { velocity: (v != crate::studio::VELOCITY).then_some(v), ..s.clone() }
+        }
+        Field::Smooth => crate::model::tidy::tidy(s, Some(v as f32), None),
+        Field::Simplify => crate::model::tidy::tidy(s, None, Some(v as f32)),
+        Field::Steps => match s.block.as_deref() {
+            Some(b) => {
+                let n = v.round() as u8;
+                if n == b.steps { s.clone() } else { s.with_block(b.with_steps(n)) }
+            }
+            None => s.clone(),
+        },
+        Field::Roll => match s.block.as_deref() {
+            Some(b) => s.with_block(crate::model::block::Block { roll: v as f32, ..b.clone() }),
+            None => s.clone(),
+        },
     }
 }
 
@@ -152,6 +255,7 @@ impl Xf {
             Field::Dy => self.dy,
             Field::Sx => self.sx,
             Field::Sy => self.sy,
+            _ => f.range().2,
         }
     }
 
@@ -165,6 +269,7 @@ impl Xf {
             Field::Dy => x.dy = v,
             Field::Sx => x.sx = v,
             Field::Sy => x.sy = v,
+            _ => {}
         }
         x
     }
@@ -270,12 +375,13 @@ pub fn back_with(shown: &Shape, base: &Shape, now: &Xf, k: f64) -> Shape {
 /// values at its own time: a 48th of a beat, as the matrix samples its signals.
 pub const MOVING_STEP: f64 = 1.0 / 48.0;
 
-/// A shape's transform over the arrangement, as the matrix drives it: per field, its value at
-/// `n` even points over one pass of `beats` (None: the shape's own value, as set).
+/// A shape's values over the arrangement, as the matrix drives them: per field (in the order of
+/// [`Field::ALL`]), its value at `n` even points over one pass of `beats` (None: the shape's own
+/// value, as set).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Moving {
     pub beats: f64,
-    pub fields: [Option<std::sync::Arc<[f64]>>; 4],
+    pub fields: [Option<std::sync::Arc<[f64]>>; 9],
 }
 
 /// The moving transforms, by shape id.
@@ -286,21 +392,114 @@ impl Moving {
     /// the anchor as set.
     pub fn at(&self, own: &Xf, t: f64) -> Xf {
         let mut x = *own;
-        for (f, sig) in Field::ALL.iter().zip(&self.fields) {
-            let Some(sig) = sig else { continue };
-            if sig.is_empty() || self.beats <= 0.0 {
-                continue;
+        for f in Field::XF {
+            if let Some(v) = self.value(f, t) {
+                x = x.with(f, v);
             }
-            let u = (t / self.beats).clamp(0.0, 1.0) * sig.len() as f64;
-            let i = (u.floor() as usize).min(sig.len() - 1);
-            x = x.with(*f, sig[i]);
         }
         x
     }
 
-    pub fn is_still(&self) -> bool {
-        self.fields.iter().all(Option::is_none)
+    /// Field `f`'s value at song beat `t`, if it is driven.
+    pub fn value(&self, f: Field, t: f64) -> Option<f64> {
+        let sig = self.fields.get(f.index())?.as_ref()?;
+        if sig.is_empty() || self.beats <= 0.0 {
+            return None;
+        }
+        let u = (t / self.beats).clamp(0.0, 1.0) * sig.len() as f64;
+        let i = (u.floor() as usize).min(sig.len() - 1);
+        Some(sig[i])
     }
+
+    /// No transform field driven (the others may be).
+    pub fn xf_still(&self) -> bool {
+        Field::ALL.iter().filter(|f| f.is_xf()).all(|f| self.fields[f.index()].is_none())
+    }
+
+    /// Whether a field that changes the shape's notes as drawn is driven: smooth, simplify,
+    /// steps or roll (rendered per version, see [`versions`]; the velocity is set per note).
+    pub fn reshapes(&self) -> bool {
+        RESHAPING.iter().any(|f| self.fields[f.index()].is_some())
+    }
+
+    /// The reshaping fields' values at song beat `t`, each on its level (see [`level`]): which
+    /// version of the shape a note starting there (as drawn) comes from.
+    pub fn version_at(&self, t: f64) -> Vec<i64> {
+        RESHAPING.iter().filter_map(|f| self.value(*f, t).map(|v| level(*f, v))).collect()
+    }
+}
+
+/// The fields that change a shape's notes as drawn.
+const RESHAPING: [Field; 4] = [Field::Smooth, Field::Simplify, Field::Steps, Field::Roll];
+
+/// How finely a reshaping field's moving value is taken (one version of the shape a level):
+/// a fiftieth of smooth's and simplify's travel, a twentieth of a step of roll, whole steps.
+fn level(f: Field, v: f64) -> i64 {
+    match f {
+        Field::Steps => v.round() as i64,
+        Field::Roll => (v * 20.0).round() as i64,
+        _ => (v * 50.0).round() as i64,
+    }
+}
+
+fn unlevel(f: Field, l: i64) -> f64 {
+    match f {
+        Field::Steps => l as f64,
+        Field::Roll => l as f64 / 20.0,
+        _ => l as f64 / 50.0,
+    }
+}
+
+impl Moving {
+    /// `shape` with its reshaping fields at their values at song beat `t` (as the canvas shows
+    /// it there): itself when none is driven.
+    pub fn reshaped_at(&self, shape: &Shape, t: f64) -> Shape {
+        RESHAPING.iter().fold(shape.clone(), |s, f| match self.value(*f, t) {
+            Some(v) => shape_with(&s, *f, unlevel(*f, level(*f, v))),
+            None => s,
+        })
+    }
+
+    /// The versions of `shape` its reshaping fields take over the arrangement: each the shape
+    /// with those values (see [`shape_with`]) and its key (see [`Moving::version_at`]).
+    pub fn versions(&self, shape: &Shape) -> Vec<(Vec<i64>, Shape)> {
+        let n = RESHAPING.iter().filter_map(|f| self.fields[f.index()].as_ref().map(|s| s.len())).max().unwrap_or(0);
+        let mut keys: Vec<Vec<i64>> = Vec::new();
+        for i in 0..n {
+            let t = (i as f64 + 0.5) / n as f64 * self.beats;
+            let k = self.version_at(t);
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+        let driven: Vec<Field> = RESHAPING.iter().copied().filter(|f| self.fields[f.index()].is_some()).collect();
+        keys.into_iter()
+            .map(|k| {
+                let s = driven.iter().zip(&k).fold(shape.clone(), |s, (f, l)| shape_with(&s, *f, unlevel(*f, *l)));
+                (k, s)
+            })
+            .collect()
+    }
+}
+
+/// Where in time (beats, as drawn) the point of `shape` that plays at song beat `t` is, its
+/// transform moving as `moving` has it (None: as set): the inverse of the transform's map
+/// across, taken at the values there (a few rounds, as they move with it).
+pub fn base_time(shape: &Shape, moving: Option<&Moving>, t: f64) -> f64 {
+    let Some(b) = shape.bounds() else { return t };
+    let own = shape.xf;
+    let xf_at = |x: f64| moving.map_or(own, |m| m.at(&own, x));
+    if xf_at(t).is_neutral() && moving.is_none_or(Moving::xf_still) {
+        return t;
+    }
+    let mut x = t;
+    for _ in 0..4 {
+        let xf = xf_at(x);
+        let a = xf.anchor_in(b).t;
+        let s = (xf.sx / 100.0).max(1e-6);
+        x = a + (t - xf.dx - a) / s;
+    }
+    x
 }
 
 /// The path of `shape` cut so no piece is longer than [`MOVING_STEP`] in time (vertical and
@@ -325,7 +524,7 @@ fn fine_path(shape: &Shape) -> Vec<Pt> {
 /// (which starts where the path is at its start) takes them at its base start; a block chord
 /// takes them at its start. Still: [`applied`].
 pub fn applied_moving<'a>(shape: &'a Shape, moving: Option<&Moving>, k: f64) -> Cow<'a, Shape> {
-    let Some(m) = moving.filter(|m| !m.is_still()) else { return applied(shape, k) };
+    let Some(m) = moving.filter(|m| !m.xf_still()) else { return applied(shape, k) };
     let Some(b) = shape.bounds() else { return Cow::Borrowed(shape) };
     if shape.block.is_some() {
         let xf = m.at(&shape.xf, b.0);
@@ -352,7 +551,7 @@ pub fn all_at<'a>(shapes: &'a [Shape], auto: &Automation, t: f64, k: f64) -> Cow
         shapes
             .iter()
             .map(|s| match auto.get(&s.id) {
-                Some(m) => applied_with(s, &m.at(&s.xf, t), k).into_owned(),
+                Some(m) => applied_with(&m.reshaped_at(s, t), &m.at(&s.xf, t), k).into_owned(),
                 None => applied(s, k).into_owned(),
             })
             .collect(),

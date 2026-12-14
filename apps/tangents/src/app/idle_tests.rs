@@ -217,6 +217,25 @@ fn an_auto_automate_lane_with_the_pointer_resting_on_it_rests() {
 }
 
 #[test]
+fn the_shape_panel_open_with_its_lane_faded_rests() {
+    rests("shape panel, lane faded", |l| {
+        msg(l, "xf-demo");
+        msg(l, "auto:shape:stopped");
+        // Left alone, the lane fades while the audit waits (as the slider's does).
+        assert!(!l.app.view.shape_sel.is_empty(), "the panel open");
+    });
+}
+
+#[test]
+fn the_shape_panel_with_a_loop_tried_kept_rests() {
+    rests("shape panel, loop kept", |l| {
+        msg(l, "xf-demo");
+        msg(l, "auto:shape:loop");
+        let _ = l.app.update(Message::Auto(crate::app::autoauto::AutoMsg::Keep));
+    });
+}
+
+#[test]
 fn a_matrix_curve_row_on_a_pad_rests() {
     rests("matrix shapes", |l| msg(l, "matrix-shapes:3"));
 }

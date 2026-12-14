@@ -64,6 +64,9 @@ pub struct MatrixState {
     pub generation: u64,
     /// The xy pads' routes (see `xy_route`).
     pub routes: super::xy_route::Routes,
+    /// Rows not in the matrix yet, laid over it (a loop auto-automate is trying on shapes, see
+    /// `shape_targets::Overlay`).
+    pub overlay: Vec<super::shape_targets::Overlay>,
 }
 
 /// The engine's side of the matrix: connections, drivers of performance controls, and the
@@ -414,8 +417,12 @@ impl Tangents {
         if let What::Physics { owner, .. } = target.what {
             return (!self.physics_owner_is(owner)).then_some("physics gone");
         }
-        if let What::ShapeXf { shape, .. } = target.what {
-            return (!self.canvas.shapes.iter().any(|s| s.id == shape)).then_some("shape gone");
+        if let What::ShapeXf { shape, field } = target.what {
+            return match self.canvas.shapes.iter().find(|s| s.id == shape) {
+                None => Some("shape gone"),
+                Some(s) if !field.of_shape(s) => Some("not on this shape"),
+                Some(_) => None,
+            };
         }
         if target.what.selector() {
             return None;

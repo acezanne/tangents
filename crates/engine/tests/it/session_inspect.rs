@@ -47,8 +47,8 @@ fn assert_reports_session_state(v: &Value) {
 
 /// The README text with line breaks and indentation folded to single spaces.
 fn readme() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md");
-    std::fs::read_to_string(path).expect("README.md").split_whitespace().collect::<Vec<_>>().join(" ")
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/soundcraft-README.md");
+    std::fs::read_to_string(path).expect("docs/soundcraft-README.md").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Adds one track with default parameters and returns its id.

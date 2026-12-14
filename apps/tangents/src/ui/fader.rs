@@ -31,8 +31,9 @@ pub const DRAG_RANGE_PX: f32 = 160.0;
 const LABEL_H: f32 = 16.0;
 /// Room above the track for a readout.
 const TOP_H: f32 = 12.0;
-/// Space above and below the track (the thumb's radius and a little).
-const PAD: f32 = 8.0;
+/// Space above and below the track (the thumb's radius and a little); lying down, left and
+/// right of it.
+pub const PAD: f32 = 8.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 
 /// New travel after a drag of `dy` points (down positive).
@@ -70,6 +71,11 @@ pub struct Fader {
     /// The main output's: its left and right meters as segmented LED columns beside the track
     /// (`meter` is then not drawn).
     pub stereo: Option<[Meter; 2]>,
+    /// While the value shown is driven (rows, a loop being tried, a controller): where its own
+    /// setting is (travel), drawn as a quiet tick on the track, the thumb ringed in the accent.
+    pub set_mark: Option<f32>,
+    /// Lying down only: as wide as its place (`width` is then not used).
+    pub fill: bool,
     pub width: f32,
     pub height: f32,
 }
@@ -92,6 +98,8 @@ impl Fader {
             sturdy: false,
             horizontal: false,
             stereo: None,
+            set_mark: None,
+            fill: false,
             width: 44.0,
             height: 96.0,
         }
@@ -116,7 +124,7 @@ pub struct State {
 
 /// The fader as an element of size `width` × `height`, its input mapped by `on`.
 pub fn view<'a, M: 'a>(f: Fader, on: impl Fn(KnobInput) -> M + 'a) -> Element<'a, M> {
-    let (w, h) = (f.width, f.height);
+    let (w, h) = (if f.fill { iced::Length::Fill } else { iced::Length::Fixed(f.width) }, f.height);
     let e: Element<'a, KnobInput> = canvas::Canvas::new(f).width(w).height(h).into();
     e.map(on)
 }
@@ -160,7 +168,7 @@ impl canvas::Program<KnobInput> for Fader {
                 // Lying down, right is up (and the travel is the track's length, not the drag
                 // range's); either way up raises it.
                 let dy = if self.horizontal {
-                    (position.y - state.last_y) - (position.x - state.last_x) * DRAG_RANGE_PX / (self.width - 2.0 * PAD).max(1.0)
+                    (position.y - state.last_y) - (position.x - state.last_x) * DRAG_RANGE_PX / (bounds.width - 2.0 * PAD).max(1.0)
                 } else {
                     position.y - state.last_y
                 };
@@ -200,7 +208,7 @@ impl canvas::Program<KnobInput> for Fader {
         let mut f = Frame::new(renderer, bounds.size());
         let hot = state.hovered || state.pressed;
         if self.horizontal {
-            self.draw_lying(&mut f, hot, state.pressed);
+            self.draw_lying(&mut f, bounds.width, hot, state.pressed);
             return vec![f.into_geometry()];
         }
         let (top, bottom) = self.track();
@@ -299,8 +307,8 @@ impl canvas::Program<KnobInput> for Fader {
 impl Fader {
     /// The lying-down fader: the track across the middle, the value lit from its origin, the
     /// level glowing along it with its peak tick, the thumb a small upright cap.
-    fn draw_lying(&self, f: &mut Frame, hot: bool, pressed: bool) {
-        let (left, right) = (PAD, (self.width - PAD).max(PAD + 1.0));
+    fn draw_lying(&self, f: &mut Frame, width: f32, hot: bool, pressed: bool) {
+        let (left, right) = (PAD, (width - PAD).max(PAD + 1.0));
         let y = (self.height / 2.0).round() + 0.5;
         let x_of = |n: f32| left + n.clamp(0.0, 1.0) * (right - left);
         let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
@@ -323,6 +331,11 @@ impl Fader {
                 f.stroke(&Path::line(Point::new(xp, y + 3.0), Point::new(xp, y + 7.0)), line(1.0, theme::fade(self.color, 0.9)));
             }
         }
+        // Driven: its own setting, a quiet tick across the track.
+        if let Some(m) = self.set_mark {
+            let xm = x_of(m).round() + 0.5;
+            f.stroke(&Path::line(Point::new(xm, y - 4.0), Point::new(xm, y + 4.0)), line(1.0, theme::text_faint()));
+        }
         let (cw, ch) = if pressed { (9.0, 16.0) } else { (8.0, 14.0) };
         let cap = |pad: f32| {
             Path::rounded_rectangle(
@@ -336,6 +349,10 @@ impl Fader {
             f.fill(&cap(0.0), if hot { theme::text() } else { theme::fade(theme::text(), 0.85) });
         } else {
             light_cap(f, &cap(0.0), hot);
+        }
+        // Driven: the thumb ringed in the accent (the value it shows is the rows').
+        if self.set_mark.is_some() {
+            f.stroke(&cap(2.0), Stroke::default().with_width(1.2).with_color(theme::accent()));
         }
     }
 }

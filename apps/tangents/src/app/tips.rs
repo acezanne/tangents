@@ -19,6 +19,7 @@
 use super::margin::Owner;
 use super::{Message, Tangents};
 use crate::model::notes::{NoteKey, RollView};
+use crate::model::shape_xf::Field;
 use crate::model::shapes::Shape;
 use crate::state::Editor;
 use crate::studio::VELOCITY;
@@ -74,20 +75,12 @@ pub enum TipMsg {
     Done,
     /// The selected hits' variation.
     Variation(u8),
-    /// The selected shapes' smooth and simplify (0 to 1).
-    Smooth(f32),
-    Simplify(f32),
     /// The selected brush strokes' expression (0 to 1) and tip (see `model::ink`).
     Expression(f32),
     Nib(Option<f32>),
-    /// The selected block chords' steps (0 to 8) and roll (-1 to 1 grid steps a note; see
-    /// `model::block`).
-    Steps(f32),
-    Roll(f32),
-    /// The transform section (see `xf_panel`): a slider moved (slider units), a slider put
-    /// back, the anchor picked, the section folded or opened.
-    Xf(crate::model::shape_xf::Field, f32),
-    XfReset(crate::model::shape_xf::Field),
+    /// The transform section (see `xf_panel`): the anchor picked, the section folded or
+    /// opened. (Its sliders, and a shape's velocity, smooth, simplify, steps and roll, are bound
+    /// controls: see `bind`.)
     XfAnchor(u8),
     XfFold,
 }
@@ -104,17 +97,6 @@ pub struct Tips {
     pub(super) spot: std::cell::Cell<Option<(Point, Side)>>,
     /// The transform section folded or opened by hand (see `xf_panel`).
     pub(super) xf_fold: super::xf_panel::XfFold,
-}
-
-impl Tips {
-    pub(super) fn drag_is_none(&self) -> bool {
-        self.drag.is_none()
-    }
-
-    /// The panel drag's gesture, mark and the selected shapes as they were when it began.
-    pub(super) fn drag_shapes(&self) -> Option<(String, u64, Vec<Shape>)> {
-        self.drag.as_ref().map(|d| (d.key.clone(), d.mark, d.shapes.clone()))
-    }
 }
 
 struct Drag {
@@ -395,6 +377,7 @@ impl Tangents {
             .width(Length::Fill)
             .style(theme::thin_slider);
         let mut lines = 1usize;
+        let mut extra = 0.0;
         let mut pw = PANEL_W;
         let title = text(panel_title(&title)).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
         let title = container(title).width(Length::Fill).height(TITLE_H).align_y(Alignment::Center).clip(true);
@@ -415,7 +398,13 @@ impl Tangents {
                 r.into()
             }
         };
-        let mut body = column![title, panel_row("velocity", vel.into(), Some(velocity_words(&vels)))].spacing(ROW_GAP);
+        // A canvas shape's velocity is a bound slider (see `bind`), the others' the panel's own.
+        let ids: Vec<u64> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).map(|s| s.id).collect();
+        let vel = match owner {
+            Owner::Canvas => self.shape_row(&ids, Field::Velocity).unwrap_or_else(|| panel_row("velocity", vel.into(), Some(velocity_words(&vels)))),
+            _ => panel_row("velocity", vel.into(), Some(velocity_words(&vels))),
+        };
+        let mut body = column![title, vel].spacing(ROW_GAP);
         match owner {
             Owner::Drums(t) => {
                 let t = TrackId(t);
@@ -437,24 +426,19 @@ impl Tangents {
             }
             Owner::Canvas => {
                 let shapes: Vec<&Shape> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).collect();
+                // Auto-automate's lane for the panel's sliders opens at its foot (see `bind`):
+                // always there, no height while closed.
+                let host = self.shape_panel_host();
+                let slot_h = self.auto_slot_h(&host);
                 // Offset and scale (see `xf_panel`): a folded line, or four rows open.
                 let (xf, n) = self.xf_rows();
                 if self.xf_open() {
                     pw = PANEL_W + super::xf_panel::XF_VALUE_W - VALUE_W;
                 }
-                if shapes.iter().any(|s| !s.is_made()) {
-                    let first = shapes.iter().find(|s| !s.is_made()).map(|s| crate::model::tidy::Tidy::of(s)).unwrap_or_default();
-                    for (name, value, m) in
-                        [("smooth", first.smooth, TipMsg::Smooth as fn(f32) -> TipMsg), ("simplify", first.simplify, TipMsg::Simplify)]
-                    {
-                        let s = slider(0.0..=1.0, value, move |v| Message::Tip(m(v)))
-                            .step(0.01_f32)
-                            .on_release(Message::Tip(TipMsg::Done))
-                            .width(Length::Fill)
-                            .style(theme::thin_slider);
-                        lines += 1;
-                        body = body.push(panel_row(name, s.into(), Some(percent(value))));
-                    }
+                let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
+                for r in [Field::Smooth, Field::Simplify].into_iter().filter_map(|f| self.shape_row(&ids, f)) {
+                    lines += 1;
+                    body = body.push(r);
                 }
                 let blocks = self.block_rows(&shapes);
                 if !blocks.is_empty() {
@@ -478,29 +462,31 @@ impl Tangents {
                     [i] => self.physics_rows(*i),
                     _ => Vec::new(),
                 };
-                if n > 0 && panel_height(lines + n + phys.len()) > room {
+                if n > 0 && panel_height(lines + n + phys.len()) + slot_h > room {
                     let xf_w = PANEL_W + super::xf_panel::XF_VALUE_W - VALUE_W;
                     for r in phys {
                         lines += 1;
                         body = body.push(r);
                     }
+                    body = body.push(self.auto_slot(&host));
                     let side = container(iced::widget::Column::with_children(xf).spacing(ROW_GAP)).padding(Padding { top: TITLE_H + ROW_GAP, ..Padding::ZERO }).width(xf_w - 2.0 * PANEL_PAD);
                     let both = row![body.width(PANEL_W - 2.0 * PANEL_PAD), side].spacing(2.0 * PANEL_PAD);
                     let w = PANEL_W + xf_w;
                     let el = container(both).padding(PANEL_PAD).width(w).style(theme::popover).into();
-                    return Some((at, (w, panel_height(lines.max(n))), el));
+                    return Some((at, (w, (panel_height(lines) + slot_h).max(panel_height(n))), el));
                 }
                 // A lone shape's physics tangents (see `physics`): below, or beside where the
                 // editor is too short for one column.
                 if !phys.is_empty() {
                     let rows = phys;
-                    if rows.len() > 1 && panel_height(lines + rows.len()) > room {
+                    if rows.len() > 1 && panel_height(lines + rows.len()) + slot_h > room {
                         let n = rows.len();
+                        body = body.push(self.auto_slot(&host));
                         let side = container(iced::widget::Column::with_children(rows).spacing(ROW_GAP)).padding(Padding { top: TITLE_H + ROW_GAP, ..Padding::ZERO }).width(PANEL_W - 2.0 * PANEL_PAD);
                         let both = row![body.width(pw - 2.0 * PANEL_PAD), side].spacing(2.0 * PANEL_PAD);
                         let w = pw + PANEL_W;
                         let el = container(both).padding(PANEL_PAD).width(w).style(theme::popover).into();
-                        return Some((at, (w, panel_height(lines.max(n))), el));
+                        return Some((at, (w, (panel_height(lines) + slot_h).max(panel_height(n))), el));
                     }
                     for r in rows {
                         lines += 1;
@@ -511,16 +497,20 @@ impl Tangents {
                 for r in xf {
                     body = body.push(r);
                 }
+                body = body.push(self.auto_slot(&host));
+                extra = slot_h;
             }
             _ => {}
         }
-        Some((at, (pw, panel_height(lines)), container(body).padding(PANEL_PAD).width(pw).style(theme::popover).into()))
+        Some((at, (pw, panel_height(lines) + extra), container(body).padding(PANEL_PAD).width(pw).style(theme::popover).into()))
     }
 
     /// Where the canvas selection's panel goes (see [`shape_spot`]), `at` the selection, in a
     /// canvas `size` big: its side kept while a panel slider is dragged.
     fn shape_panel_spot(&self, at: Rectangle, size: Size, w: f32, h: f32) -> Point {
-        let held = if self.tips.drag.is_some() { self.tips.spot.get().map(|s| s.1) } else { None };
+        // Kept while a slider is held or its auto-automate lane is open in the panel.
+        let lane = self.auto.lane.as_ref().is_some_and(|l| l.row.key.starts_with(super::autoauto::POPUP));
+        let held = if self.tips.drag.is_some() || self.bind.held() || lane { self.tips.spot.get().map(|s| s.1) } else { None };
         let list = self.canvas_list_reach(size);
         let (p, side) = shape_spot(at, size, w, h, list, held);
         self.tips.spot.set(Some((p, side)));
@@ -564,12 +554,8 @@ impl Tangents {
                 self.report(r);
             }
             TipMsg::Expression(v) => self.set_expression(owner, v),
-            TipMsg::Xf(f, x) => self.xf_slide(f, x),
-            TipMsg::XfReset(f) => self.xf_reset(f),
             TipMsg::XfAnchor(a) => self.xf_anchor(a),
             TipMsg::XfFold => self.xf_fold(),
-            TipMsg::Steps(v) => self.set_block(owner, v, true),
-            TipMsg::Roll(v) => self.set_block(owner, v, false),
             TipMsg::Nib(n) => {
                 let mut all = self.canvas.shapes.clone();
                 for i in &self.view.shape_sel {
@@ -580,20 +566,6 @@ impl Tangents {
                 if all != self.canvas.shapes {
                     self.edit_shapes("shape-tip", all);
                 }
-            }
-            TipMsg::Smooth(v) | TipMsg::Simplify(v) => {
-                let smooth = matches!(m, TipMsg::Smooth(_));
-                self.begin_panel_drag(owner, if smooth { "smooth" } else { "simplify" }, v);
-                let Some(d) = &self.tips.drag else { return };
-                let (key, mark) = (d.key.clone(), d.mark);
-                let mut shapes = self.canvas.shapes.clone();
-                for (i, was) in self.view.shape_sel.iter().zip(&d.shapes) {
-                    if let Some(s) = shapes.get_mut(*i) {
-                        *s = if smooth { crate::model::tidy::tidy(was, Some(v), None) } else { crate::model::tidy::tidy(was, None, Some(v)) };
-                    }
-                }
-                let r = self.commit(&key, mark, shapes);
-                self.report(r);
             }
         }
     }
@@ -617,28 +589,25 @@ impl Tangents {
     /// scratchpad (a click sounds it), its notes' names, faint, when the chord field has no
     /// name for them. None without blocks.
     fn block_rows(&self, shapes: &[&Shape]) -> Vec<Element<'_, Message>> {
-        let Some((first, b)) = shapes.iter().find_map(|s| s.block.as_deref().map(|b| (*s, b))) else { return Vec::new() };
-        let steps = slider(0.0..=f32::from(crate::model::block::STEPS_MAX), f32::from(b.steps), |v| Message::Tip(TipMsg::Steps(v)))
-            .step(1.0_f32)
-            .on_release(Message::Tip(TipMsg::Done))
-            .width(Length::Fill)
-            .style(theme::thin_slider);
-        let roll = slider(-crate::model::block::ROLL_MAX..=crate::model::block::ROLL_MAX, b.roll, |v| Message::Tip(TipMsg::Roll(v)))
-            .step(0.05_f32)
-            .on_release(Message::Tip(TipMsg::Done))
-            .width(Length::Fill)
-            .style(theme::thin_slider);
-        let held = if b.chord.is_some() { "chord" } else { "" };
-        let steps_words = if held.is_empty() { b.steps.to_string() } else { format!("{}·", b.steps) };
-        let roll_words = match b.roll {
-            r if r.abs() < 0.025 => "off".to_string(),
-            r => format!("{}{:.0}%", if r > 0.0 { "↑" } else { "↓" }, r.abs() * 100.0),
-        };
-        vec![
-            panel_row("steps", steps.into(), Some(steps_words)),
-            panel_row("roll", roll.into(), Some(roll_words)),
-            panel_row("chord", self.block_chord_chip(first), None),
-        ]
+        let Some(first) = shapes.iter().find(|s| s.block.is_some()) else { return Vec::new() };
+        let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
+        let mut out: Vec<Element<'_, Message>> = [Field::Steps, Field::Roll].into_iter().filter_map(|f| self.shape_row(&ids, f)).collect();
+        out.push(panel_row("chord", self.block_chord_chip(first), None));
+        out
+    }
+
+    /// The panel's bound slider for field `f` of the selected shapes `ids` (see `bind`): None
+    /// when none has it.
+    fn shape_row(&self, ids: &[u64], f: Field) -> Option<Element<'_, Message>> {
+        let b = self.shape_binding(ids, f)?;
+        let look = super::bind::SliderLook { label_w: LABEL_W, lead: 0.0, value_w: VALUE_W, height: ROW_H, gap: COL_GAP };
+        Some(self.bound_hslider(&b, Some(self.shape_panel_host()), look))
+    }
+
+    /// The canvas panel as the host of its bound sliders (auto-automate's lane opens in it).
+    pub(super) fn shape_panel_host(&self) -> super::autoauto::HostAt {
+        let inst = self.view.shape_sel.first().and_then(|i| self.canvas.shapes.get(*i)).map_or(self.studio.active, |s| s.inst);
+        super::autoauto::RowAt::popup("canvas shapes", crate::model::mix::Channel::Inst(inst))
     }
 
     /// The chord a block plays, as the chord lane shows chords (dragged to the scratchpad or
@@ -665,29 +634,6 @@ impl Tangents {
             .into()
     }
 
-    /// The steps or roll slider at `v`: the selected block chords' (one undo step a drag).
-    fn set_block(&mut self, owner: Owner, v: f32, steps: bool) {
-        self.begin_panel_drag(owner, if steps { "block-steps" } else { "block-roll" }, v);
-        let Some(d) = &self.tips.drag else { return };
-        let (key, mark) = (d.key.clone(), d.mark);
-        let mut shapes = self.canvas.shapes.clone();
-        for (i, was) in self.view.shape_sel.iter().zip(&d.shapes) {
-            let (Some(s), Some(b)) = (shapes.get_mut(*i), was.block.as_deref()) else { continue };
-            let n = v.round().clamp(0.0, f32::from(crate::model::block::STEPS_MAX)) as u8;
-            let nb = if steps {
-                if n == b.steps && b.chord.is_some() { b.clone() } else { b.with_steps(n) }
-            } else {
-                crate::model::block::Block { roll: v.clamp(-crate::model::block::ROLL_MAX, crate::model::block::ROLL_MAX), ..b.clone() }
-            };
-            *s = was.with_block(nb);
-        }
-        if shapes == self.canvas.shapes {
-            return;
-        }
-        let r = self.commit(&key, mark, shapes);
-        self.report(r);
-    }
-
     /// The expression slider at `v`: the selected brush strokes' (one undo step a drag).
     fn set_expression(&mut self, owner: Owner, v: f32) {
         self.begin_panel_drag(owner, "expression", v);
@@ -701,11 +647,6 @@ impl Tangents {
         }
         let r = self.commit(&key, mark, shapes);
         self.report(r);
-    }
-
-    /// A canvas panel slider's drag begins (see [`Tangents::begin_panel_drag`]).
-    pub(super) fn begin_canvas_panel_drag(&mut self, what: &str) {
-        self.begin_panel_drag(Owner::Canvas, what, 0.0);
     }
 
     /// A slider drag begins (unless it has): one gesture, the selection as it was.
@@ -1025,19 +966,18 @@ mod tests {
         let rendered = |a: &Tangents| a.studio.rendered().len();
         let n = rendered(&a);
         assert!(n > 0);
-        let _ = a.update(Message::Tip(TipMsg::Velocity(60.0)));
-        let _ = a.update(Message::Tip(TipMsg::Done));
+        // The shapes' sliders are bound (see `bind`).
+        use crate::app::bind::drag_field;
+        use crate::model::shape_xf::Field;
+        drag_field(&mut a, Field::Velocity, 60.0);
         assert_eq!(a.canvas.shapes[0].velocity, Some(60));
         let clip = a.studio.instruments()[0].clip;
         assert!(a.studio.raw_velocities(clip).iter().all(|v| *v == 60), "its notes as loud");
-        let _ = a.update(Message::Tip(TipMsg::Simplify(1.0)));
-        let _ = a.update(Message::Tip(TipMsg::Done));
+        drag_field(&mut a, Field::Simplify, 1.0);
         assert!(a.canvas.shapes[0].anchors.len() < pts.len());
-        let _ = a.update(Message::Tip(TipMsg::Smooth(0.6)));
-        let _ = a.update(Message::Tip(TipMsg::Done));
-        for m in [TipMsg::Smooth(0.0), TipMsg::Done, TipMsg::Simplify(0.0), TipMsg::Done] {
-            let _ = a.update(Message::Tip(m));
-        }
+        drag_field(&mut a, Field::Smooth, 0.6);
+        drag_field(&mut a, Field::Smooth, 0.0);
+        drag_field(&mut a, Field::Simplify, 0.0);
         assert_eq!(a.canvas.shapes[0].anchors, pts, "both at 0: as drawn");
         assert_eq!(a.canvas.shapes[0].velocity, Some(60));
         // Three undos: back before the smoothing, simplified (each drag a step).

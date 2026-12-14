@@ -187,6 +187,22 @@ impl Clipboard {
     }
 }
 
+/// tangents fork: the engine's state set aside by [`Engine::dry_begin`].
+pub struct DryRun {
+    doc: Arc<Session>,
+    undo: Vec<HistoryEntry>,
+    redo: Vec<HistoryEntry>,
+    next_serial: u64,
+    revision: u64,
+    dirty: bool,
+    merge_key: Option<String>,
+    merge_hold: Option<String>,
+    journal: std::collections::VecDeque<(String, Value)>,
+    messages: usize,
+    last_selection: Option<(soundcraft_time::Range, Vec<TrackId>)>,
+    transport_requests: usize,
+}
+
 #[derive(Debug, Clone)]
 struct HistoryEntry {
     label: String,
@@ -443,6 +459,47 @@ impl Engine {
         self.end_merge();
         self.undo.clear();
         self.redo.clear();
+    }
+
+    /// tangents fork: sets the engine's state aside before a *dry run*: commands run after this
+    /// change the document as usual, then [`Engine::dry_end`] hands back the document they made
+    /// and puts everything back as it was here (the document, both stacks, the revision, the
+    /// gesture being merged, the journal, the messages), so a dry run leaves no undo step, no
+    /// redo step lost, nothing dirty. For a preview made by the app's own commands (a canvas
+    /// re-rendered under a loop being tried) that goes to the player alone.
+    pub fn dry_begin(&mut self) -> DryRun {
+        DryRun {
+            doc: Arc::clone(&self.doc),
+            undo: std::mem::take(&mut self.undo),
+            redo: std::mem::take(&mut self.redo),
+            next_serial: self.next_serial,
+            revision: self.revision,
+            dirty: self.dirty,
+            merge_key: self.merge_key.take(),
+            merge_hold: self.merge_hold.take(),
+            journal: self.journal.clone(),
+            messages: self.messages.len(),
+            last_selection: self.last_selection.clone(),
+            transport_requests: self.transport_requests.len(),
+        }
+    }
+
+    /// tangents fork: the end of a dry run (see [`Engine::dry_begin`]): the document it made; the
+    /// engine as it was before it.
+    pub fn dry_end(&mut self, d: DryRun) -> Arc<Session> {
+        let made = std::mem::replace(&mut self.doc, d.doc);
+        self.undo = d.undo;
+        self.redo = d.redo;
+        self.next_serial = d.next_serial;
+        self.revision = d.revision;
+        self.dirty = d.dirty;
+        self.merge_key = d.merge_key;
+        self.merge_hold = d.merge_hold;
+        self.journal = d.journal;
+        self.messages.truncate(d.messages);
+        self.last_selection = d.last_selection;
+        self.transport_requests.truncate(d.transport_requests);
+        made
     }
 
     /// tangents fork: forgets the next redo step (a step just undone that should leave no trace,
@@ -977,5 +1034,31 @@ mod panic_tests {
         assert_eq!(e.messages, messages);
         assert_eq!(e.transport_requests, requests);
         assert_eq!(e.last_selection, selection);
+    }
+}
+
+#[cfg(test)]
+mod dry_tests {
+    use super::*;
+
+    #[test]
+    fn a_dry_run_hands_back_its_document_and_leaves_no_trace() {
+        let mut e = Engine::default();
+        let t = e.session_mut().add_track(soundcraft_model::TrackKind::Audio, soundcraft_model::ChannelFormat::Mono, None);
+        e.execute("mix.volume", &json!({"track": t.0, "db": -3.0})).unwrap();
+        e.execute("mix.volume", &json!({"track": t.0, "db": -6.0})).unwrap();
+        e.undo();
+        let (undo, redo, rev, dirty) = (e.stack_serials().0, e.stack_serials().1, e.revision, e.is_dirty());
+        let before = e.session_arc();
+        let d = e.dry_begin();
+        e.execute_merged("mix.volume", &json!({"track": t.0, "db": -12.0}), "preview").unwrap();
+        e.execute("mix.mute", &json!({"track": t.0})).unwrap();
+        let made = e.dry_end(d);
+        assert_eq!(made.track(t).unwrap().mixer.volume_db, -12.0, "the dry run's document");
+        assert!(Arc::ptr_eq(&before, &e.session_arc()), "the document as it was");
+        assert_eq!(e.stack_serials(), (undo, redo), "no undo step, the redo step kept");
+        assert_eq!((e.revision, e.is_dirty()), (rev, dirty));
+        assert!(e.redo(), "the redo still there");
+        assert_eq!(e.session().track(t).unwrap().mixer.volume_db, -6.0);
     }
 }

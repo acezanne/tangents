@@ -117,20 +117,19 @@ fn the_box_handles_stretch_it_and_the_knob_leans_it_into_an_arpeggio() {
 
 #[test]
 fn the_popup_sets_steps_and_roll_one_undo_step_a_drag() {
-    use crate::app::tips::TipMsg;
+    // Bound sliders (see `bind`): a drag through values is one gesture.
+    use crate::app::bind::{drag_through, selected_axes};
+    use crate::model::shape_xf::Field;
     let mut a = canvas_app();
     a.edit_shapes("setup", vec![block_shape(0, Pt::new(0.0, 0.0), Pt::new(2.0, 7.0))]);
     let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
     a.view.shape_sel = vec![0];
-    for v in [3.0, 4.0, 5.0] {
-        let _ = a.update(Message::Tip(TipMsg::Steps(v)));
-    }
-    let _ = a.update(Message::Tip(TipMsg::Done));
+    let steps = selected_axes(&a, Field::Steps);
+    drag_through(&mut a, &steps, &[3.0, 4.0, 5.0]);
     assert_eq!(a.canvas.shapes[0].block.as_deref().unwrap().steps, 5);
     assert_eq!(rendered(&a).len(), 7);
-    let _ = a.update(Message::Tip(TipMsg::Roll(0.25)));
-    let _ = a.update(Message::Tip(TipMsg::Roll(0.5)));
-    let _ = a.update(Message::Tip(TipMsg::Done));
+    let roll = selected_axes(&a, Field::Roll);
+    drag_through(&mut a, &roll, &[0.25, 0.5]);
     let mut starts: Vec<i64> = rendered(&a).iter().map(|n| n.start).collect();
     starts.sort_unstable();
     assert_eq!(starts, (0..7).map(|k| k * 120).collect::<Vec<_>>(), "half a sixteenth a note");

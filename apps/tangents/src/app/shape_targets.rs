@@ -29,6 +29,37 @@ use crate::model::matrix::{self as mx, Row, Source, Target, What};
 use crate::model::shape_xf::{Automation, Field, Moving};
 use std::collections::HashMap;
 
+/// How often at most a loop being tried on shapes renders them again (see
+/// [`Tangents::shape_preview_tick`]).
+pub const PREVIEW_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// A row not in the matrix yet, laid over it (see [`Tangents::set_overlay`]): its source's
+/// strokes (a curve's), and the rows it would replace.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Overlay {
+    pub row: Row,
+    pub strokes: Vec<crate::model::shapes::Shape>,
+    pub replaces: Vec<u64>,
+}
+
+impl Overlay {
+    /// Its signal: its curve over its cycle (or the arrangement's points, without one).
+    fn signal(&self) -> Option<Vec<f32>> {
+        Some(match self.row.cycle {
+            Some(c) => c.phased(&mx::curve_signal(&self.strokes, mx::points_for(c.beats))),
+            None => mx::curve_signal(&self.strokes, 4096),
+        })
+    }
+}
+
+/// The canvas rendered with an overlay (see [`Tangents::preview_render`]).
+#[derive(Debug)]
+pub struct Preview {
+    pub auto: Automation,
+    pub session: std::sync::Arc<soundcraft_engine::model::Session>,
+    pub at: std::time::Instant,
+}
+
 /// Why the engine does not see a shape's transform: the app plays it.
 pub const SHAPE_TARGET: Missing = "moved by the app";
 /// A row from a shape to its own transform.
@@ -42,13 +73,14 @@ impl Tangents {
         self.canvas.shapes.iter().position(|s| s.id == id)
     }
 
-    /// The offers of every canvas shape: its four fields.
+    /// The offers of every canvas shape: its transform's four fields, its velocity, and where
+    /// it has them its smooth and simplify, a block chord's steps and roll.
     pub(super) fn shape_offers(&self) -> Vec<Offer> {
         let mut out = Vec::new();
         for (i, s) in self.canvas.shapes.iter().enumerate() {
             // Under "shapes" (as tangents' settings are under "physics"): "synth · shape 2".
             let thing = self.source_label(&Source::Shape { index: i });
-            for field in Field::ALL {
+            for field in Field::ALL.into_iter().filter(|f| f.of_shape(s)) {
                 out.push(Offer {
                     track: "shapes".into(),
                     thing: thing.clone(),
@@ -96,22 +128,32 @@ impl Tangents {
         self.target_status(target)
     }
 
-    /// The shapes' moving transforms as the matrix drives them (see the module notes).
+    /// The shapes' moving values as the matrix drives them (see the module notes).
     pub(super) fn xf_automation(&self) -> Automation {
+        self.shape_automation(&[])
+    }
+
+    /// [`Self::xf_automation`] with rows not in the matrix yet (`overlay`: a loop being tried,
+    /// see [`Overlay`]) laid over it, and the rows they would replace left out.
+    fn shape_automation(&self, overlay: &[Overlay]) -> Automation {
         let m = &self.projects.meta.matrix;
-        if !m.rows.iter().any(|r| r.targets.iter().any(|l| matches!(l.target.what, What::ShapeXf { .. }))) {
+        let on_shape = |r: &Row| r.targets.iter().any(|l| matches!(l.target.what, What::ShapeXf { .. }));
+        if !m.rows.iter().any(on_shape) && !overlay.iter().any(|o| on_shape(&o.row)) {
             return Automation::new();
         }
+        let replaced: Vec<u64> = overlay.iter().flat_map(|o| o.replaces.iter().copied()).collect();
         // Per shape and field: each row's signal, ratio, transformer and range, in order.
         let mut rows: HashMap<(u64, Field), Vec<(Vec<f32>, f64, mx::Standard, mx::Link)>> = HashMap::new();
-        for r in m.rows.iter().filter(|r| r.enabled && self.source_status(&r.source).is_none()) {
+        let committed = m.rows.iter().filter(|r| r.enabled && !replaced.contains(&r.id) && self.source_status(&r.source).is_none()).map(|r| (r, None));
+        let laid = overlay.iter().map(|o| (&o.row, Some(o)));
+        for (r, o) in committed.chain(laid) {
             let mut sig: Option<Option<Vec<f32>>> = None;
             for l in &r.targets {
                 let What::ShapeXf { shape, field } = l.target.what else { continue };
                 if self.link_status(r, &l.target).is_some() {
                     continue;
                 }
-                let Some(s) = sig.get_or_insert_with(|| self.row_signal(r)).clone() else { continue };
+                let Some(s) = sig.get_or_insert_with(|| o.map_or_else(|| self.row_signal(r), Overlay::signal)).clone() else { continue };
                 rows.entry((shape, field)).or_default().push((s, self.row_ratio(r), r.standard(), l.clone()));
             }
         }
@@ -131,10 +173,88 @@ impl Tangents {
                 })
                 .collect();
             let e = out.entry(shape).or_insert_with(|| Moving { beats, ..Moving::default() });
-            let at = Field::ALL.iter().position(|f| *f == field).unwrap_or(0);
-            e.fields[at] = Some(values.into());
+            e.fields[field.index()] = Some(values.into());
         }
         out
+    }
+
+    /// The moving values the canvas shows: a loop being tried's (see [`Overlay`]), else the
+    /// matrix's.
+    pub(super) fn shown_auto(&self) -> &Automation {
+        self.canvas.preview.as_ref().map_or(&self.canvas.auto, |p| &p.auto)
+    }
+
+    /// Rows not in the matrix yet laid over it (a loop auto-automate is trying on shapes):
+    /// what plays and shows is rendered again, out of the history (see [`Tangents::preview_render`]),
+    /// soon (a few times a second at most while the loop is moved). Empty: the matrix's own.
+    pub(super) fn set_overlay(&mut self, overlay: Vec<Overlay>) {
+        if overlay == self.matrix.overlay {
+            return;
+        }
+        let none = overlay.is_empty();
+        self.matrix.overlay = overlay;
+        if none {
+            self.preview_clear();
+        } else {
+            self.canvas.preview_due = true;
+        }
+    }
+
+    /// Each tick: the preview rendered again when it is due and the last was long enough ago.
+    pub(super) fn shape_preview_tick(&mut self) {
+        if !self.canvas.preview_due {
+            return;
+        }
+        if self.canvas.preview.as_ref().is_some_and(|p| p.at.elapsed() < PREVIEW_EVERY) {
+            return;
+        }
+        self.preview_render();
+    }
+
+    /// The shapes rendered with the overlay's rows, as a dry run (see
+    /// `soundcraft_engine::Engine::dry_begin`): the document and its history untouched, the
+    /// session it makes handed to the player alone (and its notes shown).
+    pub(super) fn preview_render(&mut self) {
+        self.canvas.preview_due = false;
+        let overlay = self.matrix.overlay.clone();
+        if overlay.is_empty() {
+            self.preview_clear();
+            return;
+        }
+        let auto = self.shape_automation(&overlay);
+        let dry = self.studio.engine.dry_begin();
+        let key = self.studio.gesture("preview");
+        let r = self.render_with(&key, &auto);
+        self.studio.end_gesture();
+        let rendered = self.studio.rendered();
+        let session = self.studio.engine.dry_end(dry);
+        self.report(r);
+        self.canvas.rendered = rendered;
+        self.canvas.preview = Some(Preview { auto, session, at: std::time::Instant::now() });
+        self.hand_shown_session();
+    }
+
+    /// The preview gone: the document's session to the player again, its notes shown.
+    pub(super) fn preview_clear(&mut self) {
+        self.canvas.preview_due = false;
+        if self.canvas.preview.take().is_some() {
+            self.canvas.rendered = self.studio.rendered();
+            self.hand_shown_session();
+        }
+    }
+
+    /// The player gets the session that sounds: a preview's while there is one.
+    pub(super) fn hand_shown_session(&self) {
+        match &self.canvas.preview {
+            Some(p) => {
+                self.player.update_session(std::sync::Arc::clone(&p.session));
+                if self.player.is_playing() {
+                    let (start, end) = self.studio.loop_hold.unwrap_or_else(|| self.studio.loop_range());
+                    self.player.set_loop(Some(soundcraft_time::Range::new(start, end)));
+                }
+            }
+            None => super::hand_session(&self.player, &self.studio),
+        }
     }
 
     /// The playhead in beats (where the canvas shows moving shapes).

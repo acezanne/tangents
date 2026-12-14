@@ -121,6 +121,14 @@ impl MoveUi {
 pub struct Menu {
     pub spot: Spot,
     pub targets: Vec<Target>,
+    /// Per axis, all it moves (a bound slider on several selected things: each; see `bind`):
+    /// a row made here gets a link on each.
+    pub links: Vec<Vec<Target>>,
+}
+
+/// One target an axis.
+fn single(targets: &[Target]) -> Vec<Vec<Target>> {
+    targets.iter().map(|t| vec![t.clone()]).collect()
 }
 
 #[derive(Debug)]
@@ -128,6 +136,8 @@ pub struct Panel {
     pub spot: Spot,
     /// One target, or an xy pad's two (across, up).
     pub targets: Vec<Target>,
+    /// Per axis, all it moves (see [`Menu::links`]).
+    pub links: Vec<Vec<Target>>,
     pub stage: Stage,
 }
 
@@ -259,6 +269,7 @@ pub(super) fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
     let b = KnobInput::Begin;
     let p = XyInput::Begin(None);
     Some(match m {
+        Message::Bound(e) => (Message::Bound(Box::new(e.as_press())), e.spot()),
         Message::Hot(HotMsg::Via(ch, inner)) => {
             let (press, spot) = as_press(inner)?;
             (Message::Hot(HotMsg::Via(*ch, Box::new(press))), spot)
@@ -316,6 +327,7 @@ fn phase(m: &Message) -> Option<i8> {
         _ => Some(0),
     };
     match m {
+        Message::Bound(e) => e.phase(),
         Message::Hot(HotMsg::Via(_, inner)) => phase(inner),
         Message::Knob(KnobEvent { input, .. }) => knob(input),
         Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
@@ -366,13 +378,17 @@ impl Tangents {
         }
         if let Message::Perf(super::perf::PerfMsg::Surface(id, SurfaceInput::Context(spot))) = m {
             let pad = self.projects.meta.matrix.perf_control(*id).is_some_and(|c| c.kind == matrix::PerfKind::Pad);
-            self.open_move_menu(*spot, perf_targets(*id, pad));
+            let t = perf_targets(*id, pad);
+            self.open_move_menu(*spot, single(&t), t);
             return Some(Task::none());
         }
         let (press, spot) = as_press(m)?;
         if let Some(spot) = spot {
             match self.control_targets(&press) {
-                Some(t) if !t.is_empty() => self.open_move_menu(spot, t),
+                Some(t) if !t.is_empty() => {
+                    let links = if let Message::Bound(e) = m { e.axes.clone() } else { single(&t) };
+                    self.open_move_menu(spot, links, t);
+                }
                 _ => self.report(Err("the matrix cannot reach that control".into())),
             }
             return Some(Task::none());
@@ -421,13 +437,13 @@ impl Tangents {
         }
     }
 
-    fn open_move_menu(&mut self, spot: Spot, targets: Vec<Target>) {
+    fn open_move_menu(&mut self, spot: Spot, links: Vec<Vec<Target>>, targets: Vec<Target>) {
         if self.movement.taking() {
             return;
         }
         self.view.popup = None;
         self.ctx.menu = None;
-        self.movement.menu = Some(Menu { spot, targets });
+        self.movement.menu = Some(Menu { spot, targets, links });
     }
 
     /// Rows on `t`: (id, enabled).
@@ -444,7 +460,8 @@ impl Tangents {
             return self.physics_travel(owner, param);
         }
         if let What::ShapeXf { shape, field } = t.what {
-            return self.canvas.shapes.iter().find(|s| s.id == shape).map(|s| field.norm(s.xf.get(field)) as f32);
+            let s = self.canvas.shapes.iter().find(|s| s.id == shape)?;
+            return crate::model::shape_xf::shape_value(s, field).map(|v| field.norm(v) as f32);
         }
         if t.what.selector() {
             // The middle of the option's zone: the chord sounding, the part playing.
@@ -531,7 +548,7 @@ impl Tangents {
             MoveMsg::Record => {
                 let Some(menu) = self.movement.menu.take() else { return Task::none() };
                 self.close_move_panel();
-                self.movement.panel = Some(Panel { spot: menu.spot, targets: menu.targets, stage: Stage::Rec(Rec::new()) });
+                self.movement.panel = Some(Panel { spot: menu.spot, targets: menu.targets, links: menu.links, stage: Stage::Rec(Rec::new()) });
             }
             MoveMsg::Draw => {
                 let Some(menu) = self.movement.menu.take() else { return Task::none() };
@@ -540,7 +557,7 @@ impl Tangents {
                 if self.mx.tool == CanvasTool::Select {
                     self.mx.tool = CanvasTool::Brush;
                 }
-                self.movement.panel = Some(Panel { spot: menu.spot, targets: menu.targets, stage: Stage::Draw(vec![None; n]) });
+                self.movement.panel = Some(Panel { spot: menu.spot, targets: menu.targets, links: menu.links, stage: Stage::Draw(vec![None; n]) });
             }
             MoveMsg::OpenRow(id) => {
                 let Some(menu) = self.movement.menu.take() else { return Task::none() };
@@ -553,7 +570,7 @@ impl Tangents {
                     .map(|t| r.targets.iter().any(|l| l.target == *t).then(|| Made { row: id, curve, replaced: Vec::new(), add: true }))
                     .collect();
                 let edit = Edit { axes, raw: None, length: Length::Arrangement, detail: 0, note: None, rec: None, drag: None };
-                self.movement.panel = Some(Panel { spot: menu.spot, targets: menu.targets, stage: Stage::Edit(edit) });
+                self.movement.panel = Some(Panel { spot: menu.spot, targets: menu.targets, links: menu.links, stage: Stage::Edit(edit) });
             }
             MoveMsg::ShowRow(id) => {
                 self.movement.menu = None;
@@ -597,7 +614,7 @@ impl Tangents {
         self.movement.menu = None;
         let at = Point::new(PANEL_W / 2.0 + 60.0, theme::TOOLBAR_TOP + theme::TOOLBAR_H + 24.0);
         let spot = Spot { at, bounds: Rectangle::new(at, Size::ZERO) };
-        self.movement.panel = Some(Panel { spot, targets, stage: Stage::Rec(Rec::new()) });
+        self.movement.panel = Some(Panel { spot, links: single(&targets), targets, stage: Stage::Rec(Rec::new()) });
     }
 
     /// The helper's start, from the pad.
@@ -803,7 +820,7 @@ impl Tangents {
 
     /// The hand off, the click off, the take's undo step taken back (the controls where they
     /// were): what ending or calling off a take share.
-    fn end_take(&mut self) -> Option<(Take, Vec<Target>, Rec)> {
+    fn end_take(&mut self) -> Option<(Take, Vec<Target>, Vec<Vec<Target>>, Rec)> {
         let panel = self.movement.panel.take()?;
         let Stage::Rec(r) = panel.stage else {
             self.movement.panel = Some(panel);
@@ -823,9 +840,9 @@ impl Tangents {
             self.set_click(false);
         }
         let spot = panel.spot;
-        let targets = panel.targets.clone();
-        self.movement.panel = Some(Panel { spot, targets: targets.clone(), stage: Stage::Rec(r.again()) });
-        Some((r.take.clone(), targets, r))
+        let (targets, links) = (panel.targets.clone(), panel.links.clone());
+        self.movement.panel = Some(Panel { spot, targets: targets.clone(), links: links.clone(), stage: Stage::Rec(r.again()) });
+        Some((r.take.clone(), targets, links, r))
     }
 
     fn cancel_movement(&mut self) {
@@ -833,7 +850,7 @@ impl Tangents {
     }
 
     fn stop_movement(&mut self) {
-        let Some((take, targets, r)) = self.end_take() else { return };
+        let Some((take, targets, links, r)) = self.end_take() else { return };
         if take.is_empty() {
             if let Some(Panel { stage: Stage::Rec(again), .. }) = &mut self.movement.panel {
                 again.note = Some("nothing moved: nothing kept".into());
@@ -841,7 +858,7 @@ impl Tangents {
             return;
         }
         let begin = r.began.unwrap_or(0.0);
-        let (axes, note) = self.keep_movement(&targets, &take, r.length, 0);
+        let (axes, note) = self.keep_movement(&targets, &links, &take, r.length, 0);
         if axes.iter().all(Option::is_none) {
             if let Some(Panel { stage: Stage::Rec(again), .. }) = &mut self.movement.panel {
                 again.note = Some(note.unwrap_or_else(|| "nothing moved: nothing kept".into()));
@@ -858,7 +875,7 @@ impl Tangents {
 
     /// The take as curves and rows on `targets`, replacing the rows on them (kept, bypassed):
     /// one undo step. Per axis what was made, and what was done to fit it.
-    fn keep_movement(&mut self, targets: &[Target], take: &Take, length: Length, detail: usize) -> (Vec<Option<Made>>, Option<String>) {
+    fn keep_movement(&mut self, targets: &[Target], links: &[Vec<Target>], take: &Take, length: Length, detail: usize) -> (Vec<Option<Made>>, Option<String>) {
         let tol = mv::DETAIL[detail.min(mv::DETAIL.len() - 1)].0;
         let names: Vec<String> = targets.iter().map(|t| self.param_short(t)).collect();
         let before = self.projects.meta.matrix.clone();
@@ -893,7 +910,8 @@ impl Tangents {
                 c.name = format!("{} take", names[k]);
                 c.strokes = vec![stroke];
             }
-            let Some(row) = m.add_row(Source::Curve { id: curve }, vec![t.clone()]) else {
+            let on = links.get(k).cloned().unwrap_or_else(|| vec![t.clone()]);
+            let Some(row) = m.add_row(Source::Curve { id: curve }, on) else {
                 axes.push(None);
                 continue;
             };
@@ -1035,6 +1053,7 @@ impl Tangents {
     fn move_curve(&mut self, axis: usize, input: CurveInput) {
         let Some(panel) = &self.movement.panel else { return };
         let Some(target) = panel.targets.get(axis).cloned() else { return };
+        let on = panel.links.get(axis).cloned().unwrap_or_else(|| vec![target.clone()]);
         let drawing = matches!(panel.stage, Stage::Draw(_));
         let pressed = matches!(input, CurveInput::Press { .. });
         let mut rc = self.axis_curve(axis);
@@ -1051,7 +1070,7 @@ impl Tangents {
                 if let Some(c) = m.curve_mut(curve) {
                     c.name = name;
                 }
-                made = m.add_row(Source::Curve { id: curve }, vec![target.clone()]).map(|row| (row, curve));
+                made = m.add_row(Source::Curve { id: curve }, on).map(|row| (row, curve));
             });
             if let (Some(made), Some(Panel { stage: Stage::Draw(axes), .. })) = (made, &mut self.movement.panel)
                 && let Some(a) = axes.get_mut(axis)
@@ -1156,7 +1175,7 @@ impl Tangents {
             }
             "move-take" => {
                 let Some(p) = &self.movement.panel else { return false };
-                let targets = p.targets.clone();
+                let (targets, links) = (p.targets.clone(), p.links.clone());
                 let mut take = Take::default();
                 for i in 0..=400 {
                     let at = 0.1 + 0.85 * f64::from(i) / 400.0;
@@ -1164,7 +1183,7 @@ impl Tangents {
                         take.touch(t, at, made_up(at, k) as f32);
                     }
                 }
-                let (axes, note) = self.keep_movement(&targets, &take, Length::Arrangement, 0);
+                let (axes, note) = self.keep_movement(&targets, &links, &take, Length::Arrangement, 0);
                 if let Some(p) = &mut self.movement.panel {
                     p.stage =
                         Stage::Edit(Edit { axes, raw: Some(take), length: Length::Arrangement, detail: 0, note, rec: Some(Rec::new()), drag: None });

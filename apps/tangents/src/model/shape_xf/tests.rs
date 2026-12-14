@@ -97,7 +97,7 @@ fn x_scale_stretches_the_notes() {
 fn the_fields_clamp_and_go_through_their_travel() {
     let x = Xf::default().with(Field::Sx, 1000.0).with(Field::Dx, -99.0).with(Field::Dy, f64::NAN);
     assert_eq!((x.sx, x.dx, x.dy), (400.0, -16.0, 0.0));
-    for f in Field::ALL {
+    for f in Field::XF {
         let (lo, hi, n) = f.range();
         for v in [lo, n, hi, (lo + hi) / 3.0] {
             assert!((f.value(f.norm(v)) - v).abs() < 1e-9, "{f:?} {v}");
@@ -179,4 +179,53 @@ fn copies_mirrors_and_shape_edits_keep_the_transform() {
     assert_eq!(s.on_layer(2, true).xf, xf);
     assert_eq!(crate::model::transform::mirror_time(std::slice::from_ref(&s))[0].xf, xf);
     assert_eq!(crate::model::shapes::with_last_bar_copied(std::slice::from_ref(&s), 4.0, 4.0)[1].xf, xf);
+}
+
+#[test]
+fn the_shape_fields_travel_name_and_save_by_name() {
+    use super::{Moving, base_time, shape_value, shape_with};
+    // Names in the file: the old four as before, the new five by name.
+    let names: Vec<String> = Field::ALL.iter().map(|f| serde_json::to_string(f).unwrap()).collect();
+    assert_eq!(names, ["\"dx\"", "\"dy\"", "\"sx\"", "\"sy\"", "\"velocity\"", "\"smooth\"", "\"simplify\"", "\"steps\"", "\"roll\""]);
+    for f in Field::ALL {
+        let (lo, hi, n) = f.range();
+        assert!(lo <= n && n <= hi, "{f:?}");
+        for v in [lo, n, hi] {
+            assert!((f.value(f.norm(v)) - v).abs() < 1e-6, "{f:?} {v}");
+        }
+    }
+    // Steps in equal zones, each value at its zone's middle.
+    assert_eq!(Field::Steps.value(0.0), 0.0);
+    assert_eq!(Field::Steps.value(1.0), 8.0);
+    assert_eq!(Field::Steps.value(0.5), 4.0);
+    assert!((Field::Steps.norm(0.0) - 0.5 / 9.0).abs() < 1e-9);
+    assert_eq!((Field::Velocity.text(96.0), Field::Smooth.text(0.0), Field::Simplify.text(0.35), Field::Roll.text(-0.4)), ("96".into(), "off".into(), "35 %".into(), "↓40%".into()));
+    // On a drawn line: velocity, smooth and simplify; no steps or roll.
+    let s = poly(&[(0.0, 0.0), (1.0, 2.0), (2.0, 0.0), (3.0, 2.0)]);
+    assert!(Field::Smooth.of_shape(&s) && !Field::Steps.of_shape(&s));
+    assert_eq!(shape_value(&s, Field::Velocity), Some(100.0));
+    assert_eq!(shape_value(&s, Field::Steps), None);
+    let loud = shape_with(&s, Field::Velocity, 120.0);
+    assert_eq!(loud.velocity, Some(120));
+    assert_eq!(shape_with(&loud, Field::Velocity, 100.0).velocity, None, "the default is no setting");
+    let smoothed = shape_with(&s, Field::Smooth, 0.5);
+    assert!(shape_value(&smoothed, Field::Smooth).is_some_and(|v| (v - 0.5).abs() < 1e-6));
+    assert_eq!(shape_with(&smoothed, Field::Smooth, 0.0).anchors, s.anchors, "back to the drawing");
+    // A block chord's steps and roll.
+    let b = Shape::of_block(0, Block::new(Pt::new(0.0, 0.0), Pt::new(2.0, 4.0)));
+    assert_eq!(shape_value(&shape_with(&b, Field::Steps, 5.0), Field::Steps), Some(5.0));
+    assert_eq!(shape_value(&shape_with(&b, Field::Roll, 0.5), Field::Roll), Some(0.5));
+    // The base time of a moved shape: the inverse of its transform across.
+    let moved = Shape { xf: Xf { dx: 1.0, sx: 200.0, anchor: 0, ..Xf::default() }, ..s.clone() };
+    assert!((base_time(&moved, None, 1.0 + 2.0 * 1.5) - 1.5).abs() < 1e-9);
+    assert_eq!(base_time(&s, None, 2.25), 2.25);
+    // A moving smooth: one version a level, each note's version by its start.
+    let sig: std::sync::Arc<[f64]> = vec![0.0, 0.0, 0.6, 0.6].into();
+    let mut m = Moving { beats: 4.0, ..Moving::default() };
+    m.fields[Field::Smooth.index()] = Some(sig);
+    assert!(m.reshapes() && m.xf_still());
+    let v = m.versions(&s);
+    assert_eq!(v.len(), 2);
+    assert_ne!(m.version_at(0.5), m.version_at(3.5));
+    assert!(shape_value(&m.reshaped_at(&s, 3.5), Field::Smooth).is_some_and(|v| (v - 0.6).abs() < 1e-6));
 }

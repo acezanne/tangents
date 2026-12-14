@@ -5,6 +5,7 @@ pub mod artifacts;
 pub mod audio;
 pub mod autoauto;
 pub mod automation;
+pub mod binding;
 pub mod bars;
 pub mod block;
 pub mod canvas;

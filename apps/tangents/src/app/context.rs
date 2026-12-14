@@ -264,6 +264,10 @@ impl Tangents {
     /// targets: a control the matrix cannot reach gives none. (Shaped for automation recording
     /// to use the same way.)
     pub(super) fn control_targets(&self, m: &Message) -> Option<Vec<Target>> {
+        // A bound control says (see `bind`).
+        if let Message::Bound(e) = m {
+            return Some(e.targets());
+        }
         // A control in the hotspots panel: its channel's, whichever is inspected.
         if let Message::Hot(super::hotspots::HotMsg::Via(ch, inner)) = m {
             let (synth, drums) = self.scope_tracks(*ch);
@@ -362,6 +366,7 @@ impl Tangents {
         let knob = |i: &KnobInput| Some(*i == KnobInput::End);
         let xy = |i: &XyInput| Some(*i == XyInput::End);
         match m {
+            Message::Bound(e) => e.release(),
             Message::Hot(super::hotspots::HotMsg::Via(_, inner)) => Self::control_input(inner),
             Message::Knob(KnobEvent { input, .. }) => knob(input),
             Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
@@ -424,6 +429,13 @@ impl Tangents {
         let Some(targets) = self.control_targets(m) else { return Some(Task::none()) };
         // A click (a chord or a part block) has no release to wait for.
         self.ctx.swallow = !Self::is_click(m);
+        // A bound slider on several things (see `bind`): one row, a link on each.
+        if let Message::Bound(e) = m
+            && let [axis] = e.axes.as_slice()
+            && axis.len() > 1
+        {
+            return Some(self.connect_shape(shape, axis.clone()));
+        }
         let offers = self.matrix_offers();
         let mut named: Vec<(String, Target)> =
             targets.into_iter().filter_map(|t| offers.iter().find(|o| o.target == t).map(|o| (o.label(), t))).collect();
