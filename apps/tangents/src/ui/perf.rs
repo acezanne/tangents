@@ -110,7 +110,12 @@ impl canvas::Program<SurfaceInput> for Surface {
         let size = bounds.size();
         let f = field(size);
         let hot = state.pressed || cursor.is_over(bounds);
-        frame.fill(&Path::rounded_rectangle(Point::ORIGIN, size, 6.0.into()), Color { a: 0.035, ..crate::ui::theme::text() });
+        let theme_lift = |hot: bool| crate::ui::theme::pad_face(hot)[1];
+        // The secondary background, opaque (the performance view's pads float on the plain
+        // background, not on a panel), lighter under the pointer.
+        let face = Path::rounded_rectangle(Point::ORIGIN, size, 6.0.into());
+        frame.fill(&face, crate::ui::theme::secondary_ground());
+        frame.fill(&face, theme_lift(hot));
         frame.stroke(
             &Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(size.width - 1.0, size.height - 1.0), 6.0.into()),
             Stroke::default().with_width(1.0).with_color(ink(if hot { 102 } else { 56 })),

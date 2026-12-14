@@ -223,13 +223,13 @@ mod tests {
     }
 
     #[test]
-    fn the_submenu_is_there_with_the_brush_only() {
+    fn the_submenu_is_there_with_the_brush_and_the_wave_only() {
         use super::super::tools::Dir;
         let mut a = app();
         assert!(a.submenu(Dir::Down).is_some());
         for t in [CanvasTool::Select, CanvasTool::Line, CanvasTool::Curve, CanvasTool::Wave] {
             let _ = a.update(Message::SetCanvasTool(t));
-            assert!(a.submenu(Dir::Down).is_none(), "{t:?}");
+            assert_eq!(a.submenu(Dir::Down).is_some(), t == CanvasTool::Wave, "{t:?}");
         }
         let _ = a.update(Message::SetCanvasTool(CanvasTool::Brush));
         assert!(a.submenu(Dir::Across { labels: true }).is_some());

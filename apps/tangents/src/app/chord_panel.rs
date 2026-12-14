@@ -9,10 +9,15 @@
 //! panel's fretted instrument (its switch here too; see `model::fretboard`) and a keyboard with
 //! its keys lit. Hovering changes only what the widgets show, never their shape.
 //!
-//! **Layout.** From [`SIDE_BY_SIDE`] points wide, the options sit under the matrix on the left;
-//! narrower (960 × 640 with the inspector open), they run across the whole panel under both
-//! halves. The matrix's cells narrow to the room there is (their words shorten), the right half
-//! keeps at least [`RIGHT_MIN`]. The options flow into as many lines as their width needs.
+//! **Layout.** The panel spans the canvas's grid exactly (from the bar-1 line to the grid's right
+//! edge; the margins' icons stay in the margins). **Left**, on the panel's own ground, the matrix:
+//! its blocks the lane's blocks (the same width and height), its columns under the lane's (column
+//! `i` under lane chord `i`; the row labels under the lane's "off"), then the options under it.
+//! **Right**, on the secondary background (`theme::secondary_bg`, a full-height side with the
+//! panel's rounded corners), the scratchpad on top and the chord's info centred in the room under
+//! it as one composition. In a short window (when the canvas would keep less than
+//! [`CANVAS_KEEP`]) the panel is compact: the matrix's blocks less tall, the options tighter, the
+//! keyboard smaller (see [`layout`]).
 //!
 //! **The scratchpad** is the project's own list of chords (absolute: a root and a stack, so a
 //! chord keeps its identity when the key changes; see `model::chords::Abs`), saved in its
@@ -35,6 +40,7 @@
 use super::chords::{ChordMsg, plain_block, root_ink};
 use super::{Message, Tangents};
 use crate::model::chords::{self, Abs, Kind, LeadIn, Pick, Rule, Timing, Voicing};
+use crate::model::sections::Fit;
 use crate::model::fretboard;
 use crate::model::spelling::{self, Spelled, TabInstrument};
 use crate::state::Popup;
@@ -53,21 +59,26 @@ use std::time::{Duration, Instant};
 /// The room under the panel before the canvas.
 pub const BELOW: f32 = 10.0;
 const PAD: f32 = 12.0;
-/// From this panel width on, the options sit under the matrix; narrower, across the panel.
-pub const SIDE_BY_SIDE: f32 = 900.0;
-/// The right half's least and most width.
-pub const RIGHT_MIN: f32 = 236.0;
-const RIGHT_MAX: f32 = 600.0;
-/// A matrix row's height, its block's, a cell's widest and narrowest, the row labels' width.
-const CELL_H: f32 = 22.0;
-const CELL_BLOCK_H: f32 = 20.0;
-const CELL_W: f32 = 58.0;
-const CELL_MIN: f32 = 28.0;
-const LABEL_W: f32 = 46.0;
-const LABEL_NARROW: f32 = 36.0;
-const CELL_GAP: f32 = 4.0;
-/// An options line's height, the gap between groups on it; the notes' line under them.
+/// The secondary side's inner padding, and its least width (the info stacked).
+const SIDE_PAD: f32 = 10.0;
+pub const RIGHT_MIN: f32 = sheet::LEAST_STACKED_W + 2.0 * SIDE_PAD;
+/// The panel's edge (its content inside it).
+const EDGE: f32 = 1.0;
+/// A compact matrix's blocks' height and row pitch (else the lane's blocks', a gap apart).
+const BLOCK_H_COMPACT: f32 = 17.0;
+const ROW_COMPACT: f32 = 19.0;
+const ROW_GAP: f32 = 3.0;
+/// A matrix column's narrowest pitch.
+const MIN_PITCH: f32 = 20.0;
+/// The options' left inset (in line with the row labels' words).
+const OPT_INSET: f32 = 6.0;
+/// The least room the canvas keeps under an open panel before it goes compact, and what the
+/// drum tracks under it take at least (folded).
+pub const CANVAS_KEEP: f32 = 100.0;
+const DRUMS_LEAST: f32 = 56.0;
+/// An options line's height (compact), the gap between groups on it; the notes' line under them.
 const OPTION_H: f32 = 25.0;
+const OPTION_H_COMPACT: f32 = 22.0;
 const GROUP_GAP: f32 = 14.0;
 const NOTE_H: f32 = 14.0;
 /// The scratchpad: its header's height, its blocks' height and widest, narrowest width.
@@ -75,7 +86,8 @@ const PAD_HEAD_H: f32 = 18.0;
 const PAD_BLOCK_H: f32 = 26.0;
 const PAD_W: f32 = 62.0;
 const PAD_MIN: f32 = 30.0;
-/// The info title's height.
+/// The gap under the scratchpad, and the info title's height.
+const PAD_GAP: f32 = 8.0;
 const TITLE_H: f32 = 24.0;
 /// How long the pointer rests on a chord before "play on hover" sounds it.
 pub const DWELL: Duration = Duration::from_millis(120);
@@ -195,34 +207,36 @@ pub fn preview_pitches(a: &Abs, voicing: Voicing, inversion: usize) -> Vec<u8> {
     out
 }
 
-/// The scratchpad's options laid out: which groups go on which line, at `width` (each group's
-/// width in `widths`, in order).
+/// The panel's options laid out: which groups go on which line, at `width` (each group's
+/// width in `widths`, in order). First fit: each group on the first line with room for it (the
+/// order kept within a line), so short groups fill the gaps long ones leave.
 pub fn flow(widths: &[f32], width: f32) -> Vec<Vec<usize>> {
-    let mut lines: Vec<Vec<usize>> = Vec::new();
-    let mut used = 0.0;
+    let mut lines: Vec<(Vec<usize>, f32)> = Vec::new();
     for (i, w) in widths.iter().enumerate() {
-        match lines.last_mut() {
-            Some(line) if used + GROUP_GAP + w <= width => {
+        match lines.iter_mut().find(|(_, used)| used + GROUP_GAP + w <= width) {
+            Some((line, used)) => {
                 line.push(i);
-                used += GROUP_GAP + w;
+                *used += GROUP_GAP + w;
             }
-            _ => {
-                lines.push(vec![i]);
-                used = *w;
-            }
+            None => lines.push((vec![i], *w)),
         }
     }
-    lines
+    lines.into_iter().map(|(l, _)| l).collect()
 }
 
-/// About how wide a caption's words are.
+/// About how wide a caption's words are (a little over, so a line never overflows).
 fn est(s: &str) -> f32 {
+    s.chars().count() as f32 * 4.9
+}
+
+/// About how wide a block's words are (generous: a block's words must never touch its edges).
+fn est_block(s: &str) -> f32 {
     s.chars().count() as f32 * 5.9
 }
 
-/// A segmented group's width for these labels after a caption.
-fn group_w(caption: &str, labels: &[&str]) -> f32 {
-    est(caption) + 6.0 + labels.iter().map(|l| est(l) + 14.0).sum::<f32>() + 2.0
+/// A segmented group's width for these labels after a caption, each label padded `pad` a side.
+fn group_w(caption: &str, labels: &[&str], pad: f32) -> f32 {
+    est(caption) + 6.0 + labels.iter().map(|l| est(l) + 2.0 * pad).sum::<f32>() + 2.0
 }
 
 /// The insertion place in a list of `n` scratchpad blocks for a pointer at `x` in block `i`
@@ -231,35 +245,68 @@ pub fn insertion(i: usize, x: f32, w: f32) -> usize {
     if x < w / 2.0 { i } else { i + 1 }
 }
 
-/// The panel's geometry at a width: whether the options run across, the right half's width,
-/// the matrix cells' width, and the options' width.
+/// The panel's geometry (see the module's layout).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
-    pub across: bool,
+    pub compact: bool,
+    /// A matrix column's pitch (the lane's: a block and the gap after it), the gap, a block's
+    /// size, a row's pitch down.
+    pub pitch: f32,
+    pub gap: f32,
+    pub block: (f32, f32),
+    pub row: f32,
+    /// The matrix's width (the label column and the degrees' columns).
+    pub matrix_w: f32,
+    /// The left side's width (from the panel's left edge, the matrix and the room after it),
+    /// the secondary side's (to the panel's right edge, inside its 1-point edge), the options'.
+    pub left: f32,
     pub right: f32,
-    pub cell: f32,
     pub options: f32,
-    /// The room left of the matrix (wide: the canvas's margin, so the matrix starts under the
-    /// lane's blocks), the row labels' width.
-    pub left_pad: f32,
-    pub label: f32,
-    /// A matrix row's height, its blocks'.
-    pub row_h: f32,
-    pub block_h: f32,
 }
 
-pub fn layout(width: f32, degrees: usize) -> Layout {
-    let across = width < SIDE_BY_SIDE;
-    let left_pad = crate::model::viewport::GUTTER;
-    let label = if across { LABEL_NARROW } else { LABEL_W };
-    let inner = (width - left_pad - PAD - 2.0).max(0.0);
-    let n = degrees.max(1) as f32;
-    let natural = label + 8.0 + n * (CELL_W + CELL_GAP);
-    let right = (inner - PAD - natural).clamp(RIGHT_MIN, RIGHT_MAX);
-    let left = (inner - PAD - right).max(0.0);
-    let cell = ((left - label - 8.0) / n - CELL_GAP).floor().clamp(CELL_MIN, CELL_W);
-    let (row_h, block_h) = if across { (CELL_H - 2.0, CELL_BLOCK_H - 2.0) } else { (CELL_H, CELL_BLOCK_H) };
-    Layout { across, right, cell, options: if across { inner } else { left }, left_pad, label, row_h, block_h }
+/// The panel's geometry over a grid `grid_w` wide whose lane has blocks `fit`, for `degrees`
+/// columns (and the row labels' under "off"); `compact` in a short window.
+///
+/// The matrix's columns take the lane's pitch, so they sit under its blocks; only a grid too
+/// narrow to leave the secondary side its least ([`RIGHT_MIN`]) narrows them. Compact, the left
+/// side widens up to that least so the options take fewer lines.
+pub fn layout(grid_w: f32, fit: &Fit, degrees: usize, compact: bool) -> Layout {
+    let cols = (degrees + 1) as f32;
+    let most = ((grid_w - EDGE - PAD - RIGHT_MIN) / cols).floor();
+    let pitch = fit.pitch().min(most).max(MIN_PITCH);
+    let gap = fit.gap.min(pitch - 1.0);
+    let bh = if compact { BLOCK_H_COMPACT } else { super::sections::BLOCK_H };
+    let row = if compact { ROW_COMPACT } else { bh + ROW_GAP };
+    let matrix_w = cols * pitch - gap;
+    let mut left = matrix_w + PAD;
+    if compact {
+        left = left.max(grid_w - EDGE - RIGHT_MIN);
+    }
+    let right = (grid_w - EDGE - left).max(0.0);
+    Layout { compact, pitch, gap, block: (pitch - gap, bh), row, matrix_w, left, right, options: (left - PAD - OPT_INSET).max(0.0) }
+}
+
+/// Where the info composition `comp` sits in its room `room`: centred, on whole points.
+pub fn info_place(room: iced::Size, comp: iced::Size) -> (f32, f32) {
+    (((room.width - comp.width) / 2.0).floor().max(0.0), ((room.height - comp.height) / 2.0).floor().max(0.0))
+}
+
+/// The panel's measures at one moment: its layout, its content's height, the scratchpad's, the
+/// info composition's size and its room.
+#[derive(Clone, Copy, Debug)]
+pub struct Geo {
+    pub l: Layout,
+    pub content_h: f32,
+    pub scratch_h: f32,
+    pub comp: iced::Size,
+    pub room: iced::Size,
+}
+
+impl Geo {
+    /// The panel's height (inside the room under it).
+    pub fn panel_h(&self) -> f32 {
+        self.content_h + 2.0 * PAD + 2.0 * EDGE
+    }
 }
 
 impl Tangents {
@@ -572,57 +619,92 @@ impl Tangents {
     }
 
     /// The options' groups' widths (see [`flow`]), in the order [`Self::option_groups`] makes
-    /// them.
-    fn option_widths(&self) -> Vec<f32> {
+    /// them; `compact` with less padding.
+    fn option_widths(&self, compact: bool) -> Vec<f32> {
         let field = &self.projects.meta.chords;
+        let pad = if compact { 5.0 } else { 7.0 };
         let tones = self.chosen_abs().map_or(3, |a| a.tones(field.voicing).len()).max(1);
         let inv: Vec<&str> = ["root", "1st", "2nd", "3rd", "4th", "5th", "6th"].into_iter().take(tones).collect();
         let borrow = field.borrow.clone().unwrap_or_else(|| "own scale".into());
         vec![
-            group_w("inversion", &inv),
+            group_w("inversion", &inv, pad),
             est("mode") + 6.0 + est(&borrow) + 30.0 + if field.borrow.is_some() { 46.0 } else { 0.0 },
-            group_w("voicing", &["shell", "full"]),
-            group_w("rule", &["snap", "shift", "shift + snap strong"]),
+            group_w("voicing", &["shell", "full"], pad),
+            group_w("rule", &["snap", "shift", "shift + snap strong"], pad),
             est("pin lowest to root") + 18.0,
-            group_w("timing", &["now", "next beat", "next bar"]),
-            group_w("lead-in", &["off", "1/8", "1/4", "custom"]) + 6.0 + 66.0,
+            group_w("timing", &["now", "next beat", "next bar"], pad),
+            group_w("lead-in", &["off", "1/8", "1/4", "custom"], pad) + 6.0 + 66.0,
             est("held notes") + 18.0,
             est("play on hover") + 18.0,
         ]
     }
 
-    /// The panel's height with the options' lines at its width (none while closed).
-    pub(super) fn chord_panel_h(&self) -> f32 {
-        if !self.chords.open {
-            return 0.0;
-        }
-        let width = self.view.block(self.studio.total_ticks()).width();
-        let l = layout(width, self.panel_degrees());
-        let rows = self.chord_scale().map_or(0, |s| s.matrix(self.projects.meta.chords.voicing).len());
-        let grid = rows as f32 * l.row_h + 6.0;
-        let options = flow(&self.option_widths(), l.options).len() as f32 * OPTION_H + NOTE_H;
-        let n = self.projects.meta.scratchpad.len();
-        let lines = n.max(1).div_ceil(pad_rows(l.right, n).0) as f32;
-        let right = PAD_HEAD_H + lines * (PAD_BLOCK_H + 2.0) + 7.0 + TITLE_H + 4.0 + sheet::HEIGHT;
-        let body = if l.across { grid.max(right) + 6.0 + options } else { (grid + 6.0 + options).max(right) };
-        2.0 * PAD + body + BELOW
+    /// The left side's height: the matrix, the options' lines and their note.
+    fn left_h(&self, l: &Layout) -> f32 {
+        let rows = self.chord_scale().map_or(0, |s| s.matrix(self.projects.meta.chords.voicing).len()) as f32;
+        let grid = rows * l.row - (l.row - l.block.1);
+        let line = if l.compact { OPTION_H_COMPACT } else { OPTION_H };
+        grid + 6.0 + flow(&self.option_widths(l.compact), l.options).len() as f32 * line + NOTE_H
     }
 
-    /// The panel, `width` wide; while closed an empty slot (the column keeps its shape).
-    pub(super) fn chord_panel(&self, width: f32) -> Element<'_, Message> {
+    /// The panel's measures at `compact` (none without a scale).
+    fn panel_geo_at(&self, compact: bool) -> Geo {
+        let grid_w = self.chord_room();
+        let l = layout(grid_w, &self.lane_fit(), self.panel_degrees(), compact);
+        let inner = (l.right - 2.0 * SIDE_PAD).max(0.0);
+        let n = self.projects.meta.scratchpad.len();
+        let lines = n.max(1).div_ceil(pad_rows(inner, n).0) as f32;
+        let scratch_h = PAD_HEAD_H + lines * (PAD_BLOCK_H + 2.0) + 2.0 + PAD_GAP;
+        let comp_w = inner.min(sheet::MOST_W);
+        let a = self.info_chord();
+        let voicing = self.projects.meta.chords.voicing;
+        let (key_root, key_mode) = self.panel_key();
+        let notes: Vec<Spelled> = a.as_ref().map(|a| spelling::spell_chord(key_root, &key_mode, a, voicing)).unwrap_or_default();
+        let span = (notes.first().map_or(60, |n| n.midi), notes.last().map_or(67, |n| n.midi));
+        let comp_h = TITLE_H + 4.0 + sheet::boxes(comp_w, compact, span).size.height;
+        let content_h = self.left_h(&l).max(scratch_h + comp_h);
+        let comp = iced::Size::new(comp_w, comp_h);
+        Geo { l, content_h, scratch_h, comp, room: iced::Size::new(inner, content_h - scratch_h) }
+    }
+
+    /// The panel's measures as laid out now: compact when the canvas would keep less than
+    /// [`CANVAS_KEEP`] under it at full size.
+    pub(super) fn panel_geo(&self) -> Geo {
+        let full = self.panel_geo_at(false);
+        let editors = self.editors_h.get();
+        if editors <= 0.0 {
+            return full;
+        }
+        let rest = super::chords::ROW_H + self.take_lane_h() + self.key_panel_h() + self.tools_row_h() + DRUMS_LEAST;
+        if editors - rest - full.panel_h() - BELOW < CANVAS_KEEP { self.panel_geo_at(true) } else { full }
+    }
+
+    /// The panel's height with the options' lines at its width (none while closed).
+    pub(super) fn chord_panel_h(&self) -> f32 {
+        if !self.chords.open || self.chord_scale().is_none() {
+            return 0.0;
+        }
+        self.panel_geo().panel_h() + BELOW
+    }
+
+    /// The panel, as wide as the canvas's grid; while closed an empty slot (the column keeps its
+    /// shape).
+    pub(super) fn chord_panel(&self) -> Element<'_, Message> {
         if !self.chords.open {
             return space().height(0).into();
         }
         let Some(scale) = self.chord_scale() else { return space().height(0).into() };
-        let l = layout(width, scale.len());
+        let g = self.panel_geo();
+        let l = g.l;
         let grid = self.matrix_grid(&scale, &l);
-        let options = self.panel_options(l.options);
-        let right = column![self.scratchpad_view(l.right), self.chord_info(l.right)].width(l.right);
-        let body: Element<'_, Message> = if l.across {
-            column![row![grid, space().width(Length::Fill), right].spacing(PAD), space().height(6), options].into()
-        } else {
-            row![column![grid, space().height(6), options].width(Length::Fill), right].spacing(PAD).into()
-        };
+        let options = container(self.panel_options(&l)).padding(Padding { left: OPT_INSET, ..Padding::ZERO });
+        let left = column![grid, space().height(6), options].width(l.left).padding(Padding { top: PAD, bottom: PAD, ..Padding::ZERO });
+        let (x, y) = info_place(g.room, g.comp);
+        let info = container(self.chord_info(g.comp.width, l.compact)).padding(Padding { left: x, top: y, ..Padding::ZERO }).width(g.room.width).height(g.room.height);
+        let scratch = container(self.scratchpad_view(g.room.width)).height(g.scratch_h);
+        let right = column![scratch, info].padding([PAD, SIDE_PAD]);
+        let right = container(right).width(l.right).height(Length::Fill).style(theme::secondary_side);
+        let body = row![left, right];
         let msg = |m: PanelMsg| Message::Chords(ChordMsg::Panel(m));
         let body = mouse_area(body).on_move(move |p| msg(PanelMsg::Move(p)));
         // The chord dragged, under the pointer (an empty pin when there is none).
@@ -639,11 +721,10 @@ impl Tangents {
             _ => iced::widget::pin(space()).into(),
         };
         let inner = stack![body, ghost].width(Length::Fill).height(Length::Fill);
-        let h = self.chord_panel_h() - BELOW;
         let panel = container(inner)
-            .padding(Padding { top: PAD, bottom: PAD, left: l.left_pad, right: PAD + 2.0 })
-            .width(width)
-            .height(h)
+            .padding(Padding { top: EDGE, bottom: EDGE, left: 0.0, right: EDGE })
+            .width(self.chord_room())
+            .height(g.panel_h())
             .style(theme::panel);
         container(panel).padding(Padding { bottom: BELOW, ..Padding::ZERO }).into()
     }
@@ -660,28 +741,33 @@ impl Tangents {
         plain_block(abs_label(a, scale, size.0, tint), on, glow, tint, inks, size, hot)
     }
 
+    /// The matrix: a row per kind, its label in the column under the lane's "off", then a block
+    /// per degree, each column under the lane's chord of that place (the lane's pitch and
+    /// block width; its block height unless compact).
     fn matrix_grid(&self, scale: &chords::Scale, l: &Layout) -> Element<'_, Message> {
-        let (cell, label_w) = (l.cell, l.label);
+        let (bw, bh) = l.block;
         let field = &self.projects.meta.chords;
         let sounding = self.sounding_pick();
         let glow = if self.chords_pending() { self.pending_pulse() } else { 1.0 };
         let msg = |m: PanelMsg| Message::Chords(ChordMsg::Panel(m));
-        let mut grid = Column::new().spacing(0).padding([2, 4]);
+        let mut grid = Column::new().spacing(l.row - bh);
         for r in scale.matrix(field.voicing) {
-            let mut line = Row::new().spacing(CELL_GAP).align_y(Alignment::Center).height(l.row_h);
-            line = line.push(container(caption(r.label.clone())).width(label_w).clip(true));
+            let mut line = Row::new().spacing(l.gap).align_y(Alignment::Center).height(bh);
+            let (words, size) = row_label(r.kind, &r.label, bw);
+            let words = text(words).size(size).color(theme::text_faint()).wrapping(text::Wrapping::None);
+            line = line.push(container(words).width(bw).center_x(bw).clip(true));
             for (d, c) in r.cells.iter().enumerate() {
                 let Some(c) = c else {
-                    line = line.push(space().width(cell));
+                    line = line.push(space().width(bw));
                     continue;
                 };
                 let p = Pick { degree: d, kind: r.kind, mode: field.borrow.clone(), abs: None };
                 let on = sounding == Some(&p);
                 let a = Abs::of(c);
                 let hot = self.chords.panel.hover.as_ref() == Some(&a);
-                let label = cell_label(c, cell);
+                let label = cell_label(c, bw);
                 let tint = self.chord_tint(scale.pc(d as i64));
-                let b = plain_block(label, on, if on { glow } else { 1.0 }, tint, self.chord_inks(c), (cell, l.block_h), hot);
+                let b = plain_block(label, on, if on { glow } else { 1.0 }, tint, self.chord_inks(c), (bw, bh), hot);
                 let src = Source::Cell(d, r.kind);
                 let b = mouse_area(b)
                     .on_press(msg(PanelMsg::Press(src.clone())))
@@ -693,12 +779,7 @@ impl Tangents {
             }
             grid = grid.push(line);
         }
-        container(grid)
-            .style(|_| container::Style {
-                border: iced::Border { color: theme::line_strong(), width: 1.0, radius: 10.0.into() },
-                ..container::Style::default()
-            })
-            .into()
+        grid.into()
     }
 
     /// The scratchpad: its header (and the panel's close button), then its chords in a row,
@@ -751,7 +832,11 @@ impl Tangents {
         rows.push(blocks.into());
         let lines = rows.len() as f32;
         let blocks = Column::with_children(rows).spacing(2);
-        let words = if dragging { "drop it here" } else { "drag chords here from the matrix" };
+        let words = match (dragging, w < 260.0) {
+            (true, _) => "drop it here",
+            (false, true) => "drag chords here",
+            (false, false) => "drag chords here from the matrix",
+        };
         let hint = text(if n == 0 { words } else { "" }).size(theme::CAPTION).color(if dragging { theme::text_dim() } else { theme::text_faint() });
         let tray = row![blocks, hint].spacing(6).align_y(Alignment::Center);
         let over = dragging && drop_at.is_some();
@@ -787,8 +872,9 @@ impl Tangents {
         anchored(b, menu, Align::Start, Message::Dismiss).into()
     }
 
-    /// The info: the chord's name and numeral, its notes in their colours, then the drawing.
-    fn chord_info(&self, w: f32) -> Element<'_, Message> {
+    /// The info: the chord's name and numeral, its notes in their colours, then the drawing; one
+    /// composition `w` wide.
+    fn chord_info(&self, w: f32, compact: bool) -> Element<'_, Message> {
         let (key_root, key_mode) = self.panel_key();
         let voicing = self.projects.meta.chords.voicing;
         let a = self.info_chord();
@@ -796,11 +882,13 @@ impl Tangents {
         let scale = self.chord_scale();
         let symbol = a.as_ref().map_or_else(String::new, |a| a.name().unwrap_or_else(|| a.symbol()));
         let numeral = a.as_ref().zip(scale.as_ref()).and_then(|(a, s)| a.numeral(s)).unwrap_or_default();
-        // Always seven slots for the notes' names (the widgets keep their shape on hover).
-        let mut names = Row::new().spacing(6);
+        // Always seven slots for the notes' names (the widgets keep their shape on hover); an
+        // empty one takes no room.
+        let mut names = Row::new();
         for k in 0..7 {
             let (s, c) = notes.get(k).map_or((String::new(), theme::text_faint()), |n| (n.name(), crate::ui::note_colour::of(i32::from(n.midi))));
-            names = names.push(text(s).size(theme::CAPTION).color(c).wrapping(text::Wrapping::None));
+            let gap = if s.is_empty() || k == 0 { 0.0 } else { 6.0 };
+            names = names.push(container(text(s).size(theme::CAPTION).color(c).wrapping(text::Wrapping::None)).padding(Padding { left: gap, ..Padding::ZERO }));
         }
         let what = if self.chords.panel.hover.is_some() {
             ""
@@ -812,29 +900,29 @@ impl Tangents {
         let title = row![
             text(symbol).size(theme::TEXT_MD).font(theme::LIGHT).color(theme::text()).wrapping(text::Wrapping::None),
             text(numeral).size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None),
-            container(names).clip(true).width(Length::Fill),
+            names,
             text(what).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
         ]
         .spacing(10)
-        .align_y(Alignment::Center)
-        .height(TITLE_H);
+        .align_y(Alignment::Center);
+        let title = container(title).center_x(w).height(TITLE_H).align_y(Alignment::Center).clip(true);
         let inst = self.view.tab_inst;
         let diagram = a.as_ref().and_then(|a| fretboard::diagram(inst, &a.tones(voicing)));
-        let s = ChordSheet { notes, root: a.as_ref().map_or(key_root, |a| a.root), inst, diagram };
-        let drawing = sheet::view(s).map(|SheetInput::Tab(t)| Message::Chords(ChordMsg::Panel(PanelMsg::Tab(t))));
-        let hairline = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
-        column![hairline, space().height(3), title, space().height(4), drawing].width(w.max(0.0)).into()
+        let s = ChordSheet { notes, root: a.as_ref().map_or(key_root, |a| a.root), inst, diagram, compact };
+        let drawing = sheet::view(s, w).map(|SheetInput::Tab(t)| Message::Chords(ChordMsg::Panel(PanelMsg::Tab(t))));
+        column![title, space().height(4), drawing].width(w).into()
     }
 
     /// The options: groups of one of a few and toggles, flowed into lines (see [`flow`]); a
     /// line of quiet notes under them (empty when there is nothing to say).
-    fn panel_options(&self, width: f32) -> Element<'_, Message> {
-        let mut groups = self.option_groups();
-        let lines = flow(&self.option_widths(), width);
+    fn panel_options(&self, l: &Layout) -> Element<'_, Message> {
+        let mut groups = self.option_groups(l.compact);
+        let lines = flow(&self.option_widths(l.compact), l.options);
+        let line_h = if l.compact { OPTION_H_COMPACT } else { OPTION_H };
         let mut slots: Vec<Option<Element<'_, Message>>> = groups.drain(..).map(Some).collect();
         let mut col = Column::new();
         for line in lines {
-            let mut r = Row::new().spacing(GROUP_GAP).align_y(Alignment::Center).height(OPTION_H);
+            let mut r = Row::new().spacing(GROUP_GAP).align_y(Alignment::Center).height(line_h);
             for i in line {
                 if let Some(e) = slots.get_mut(i).and_then(Option::take) {
                     r = r.push(e);
@@ -863,8 +951,9 @@ impl Tangents {
         }
     }
 
-    fn option_groups(&self) -> Vec<Element<'_, Message>> {
+    fn option_groups(&self, compact: bool) -> Vec<Element<'_, Message>> {
         let field = &self.projects.meta.chords;
+        let pad = [1.0, if compact { 5.0 } else { 7.0 }];
         let msg = Message::Chords;
         let opt = |label: &str, on: bool, m: ChordMsg| (label.to_string(), on, Some(msg(m)));
         let with = |c: &'static str, e: Element<'static, Message>| -> Element<'static, Message> {
@@ -873,7 +962,7 @@ impl Tangents {
         let tones = self.chosen_abs().map_or(3, |a| a.tones(field.voicing).len()).max(1);
         let words = ["root", "1st", "2nd", "3rd", "4th", "5th", "6th"];
         let inversion = (0..tones).map(|i| opt(words[i.min(6)], field.inversion % tones == i, ChordMsg::Inversion(i))).collect();
-        let inversion = with("inversion", controls::group_padded(inversion, [1.0, 7.0]));
+        let inversion = with("inversion", controls::group_padded(inversion, pad));
         let (_, mode) = self.key_of_active();
         let borrowing = self.view.popup == Some(Popup::ChordMode);
         let borrow_label = field.borrow.clone().unwrap_or_else(|| "own scale".into());
@@ -902,7 +991,7 @@ impl Tangents {
                     opt("shell", field.voicing == Voicing::Shell, ChordMsg::Voicing(Voicing::Shell)),
                     opt("full", field.voicing == Voicing::Full, ChordMsg::Voicing(Voicing::Full)),
                 ],
-                [1.0, 7.0],
+                pad,
             ),
         );
         let rule = with(
@@ -913,7 +1002,7 @@ impl Tangents {
                     opt("shift", field.rule == Rule::Shift, ChordMsg::Rule(Rule::Shift)),
                     opt("shift + snap strong", field.rule == Rule::ShiftSnap, ChordMsg::Rule(Rule::ShiftSnap)),
                 ],
-                [1.0, 7.0],
+                pad,
             ),
         );
         let pin = controls::toggle("pin lowest to root", field.pin_lowest, Some(msg(ChordMsg::PinLowest)));
@@ -925,10 +1014,10 @@ impl Tangents {
                     opt("next beat", field.timing == Timing::Beat, ChordMsg::Timing(Timing::Beat)),
                     opt("next bar", field.timing == Timing::Bar, ChordMsg::Timing(Timing::Bar)),
                 ],
-                [1.0, 7.0],
+                pad,
             ),
         );
-        let (lead, held) = self.lead_groups();
+        let (lead, held) = self.lead_groups(pad);
         let hover = controls::toggle("play on hover", self.chords.panel.hover_play, Some(Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay))));
         let hover = crate::ui::audio_header::tip(hover, "play on hover: with the transport stopped, a chord sounds when the pointer rests on it");
         vec![inversion, borrow_row.into(), voicing, rule, pin, timing, lead, held, hover]
@@ -983,13 +1072,12 @@ impl Tangents {
                 self.view.tab_inst = t;
             } else if let Some(c) = p.strip_prefix("drag=") {
                 let Some((d, k)) = cell(c) else { return false };
-                let w = self.view.block(self.studio.total_ticks()).width();
-                let l = layout(w, self.panel_degrees());
-                let x = w - l.right + 40.0 + PAD_W;
+                let l = self.panel_geo().l;
+                let x = l.left + SIDE_PAD + PAD_W;
                 let p = &mut self.chords.panel;
                 p.press = Some(Source::Cell(d, k));
                 p.dragging = true;
-                p.at = Some(Point::new(x, PAD_HEAD_H + PAD_BLOCK_H * 0.75));
+                p.at = Some(Point::new(x, PAD + PAD_HEAD_H + PAD_BLOCK_H * 0.75));
                 p.drop_at = Some(1);
             } else if let Some(i) = p.strip_prefix("pulse=") {
                 let Ok(i) = i.parse::<usize>() else { return false };
@@ -1059,7 +1147,7 @@ impl Tangents {
 fn cell_label<'a>(c: &chords::Chord, w: f32) -> Element<'a, Message> {
     let tones = || c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>();
     match &c.name {
-        Some(n) if est(n) * 0.95 <= w - 4.0 => {
+        Some(n) if est_block(n) * 0.95 <= w - 4.0 => {
             text(n.clone()).size(if w < 44.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into()
         }
         Some(n) => text(short_name(n)).size(theme::CAPTION - 0.5).wrapping(text::Wrapping::None).into(),
@@ -1069,6 +1157,28 @@ fn cell_label<'a>(c: &chords::Chord, w: f32) -> Element<'a, Message> {
             text(s).size(theme::CAPTION).wrapping(text::Wrapping::None).into()
         }
     }
+}
+
+/// A matrix row's label in a column `w` wide (under the lane's "off"): its word where it fits
+/// (smaller where it only just does), else a short one.
+fn row_label(kind: Kind, label: &str, w: f32) -> (String, f32) {
+    let n = label.chars().count() as f32;
+    if n * 5.4 <= w - 4.0 {
+        return (label.to_string(), theme::CAPTION);
+    }
+    if n * 4.7 <= w - 2.0 {
+        return (label.to_string(), 9.0);
+    }
+    let short = match kind {
+        Kind::Triad => "tri",
+        Kind::Fifth => "5th",
+        Kind::Quartal => "4ths",
+        Kind::Cluster => "cl",
+        Kind::Sus2 => "s2",
+        Kind::Sus4 => "s4",
+        _ => label,
+    };
+    (short.to_string(), 9.0)
 }
 
 /// A chord's name for a narrow cell: "maj" as "M", "m7b5" as "ø7" (Cmaj13 → CM13, Bm7b5 → Bø7).
@@ -1082,15 +1192,15 @@ fn abs_label<'a>(a: &Abs, scale: &chords::Scale, w: f32, tint: Option<iced::Colo
     let name = a.name().unwrap_or_else(|| a.symbol());
     let numeral = a.numeral(scale);
     match numeral {
-        Some(num) if est(&num) + est(&name) * 0.85 + 6.0 <= w - 6.0 => row![
+        Some(num) if est_block(&num) + est_block(&name) * 0.85 + 6.0 <= w - 6.0 => row![
             text(num).size(theme::TEXT_SM).wrapping(text::Wrapping::None),
             text(name).size(9.5).color(tint.unwrap_or_else(theme::text_faint)).wrapping(text::Wrapping::None)
         ]
         .spacing(3)
         .align_y(Alignment::End)
         .into(),
-        Some(num) if est(&num) <= w - 4.0 => text(num).size(theme::TEXT_SM).wrapping(text::Wrapping::None).into(),
-        _ => text(name).size(if est(&a.symbol()) <= w - 4.0 { theme::TEXT_SM } else { theme::CAPTION }).wrapping(text::Wrapping::None).into(),
+        Some(num) if est_block(&num) <= w - 4.0 => text(num).size(theme::TEXT_SM).wrapping(text::Wrapping::None).into(),
+        _ => text(name).size(if est_block(&a.symbol()) <= w - 4.0 { theme::TEXT_SM } else { theme::CAPTION }).wrapping(text::Wrapping::None).into(),
     }
 }
 

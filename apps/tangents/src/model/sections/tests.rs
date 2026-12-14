@@ -100,19 +100,52 @@ fn a_section_is_saved_and_read_back() {
 }
 
 #[test]
-fn the_row_fits_its_room_on_one_line() {
-    // Room to spare: as wide as they like.
-    let f = fit(1200.0, 8, 3, 40.0);
-    assert_eq!((f.chord, f.part, f.label), (CHORD_W, PART_W, Label::Full));
-    // 960 × 640's canvas (about 470 points) with 7 chords, off and 8 parts: scaled down, still
-    // one row within the room.
-    let f = fit(470.0, 8, 8, 40.0);
-    assert!(f.chord < CHORD_W && f.part < PART_W);
-    assert!(f.width(8, 8, 40.0) <= 470.0 + 0.5, "{f:?} is {}", f.width(8, 8, 40.0));
-    assert_ne!(f.label, Label::Full);
-    // Narrower still: the labels go, the blocks keep their least.
-    let f = fit(200.0, 8, 8, 40.0);
-    assert_eq!((f.chord, f.part, f.label), (CHORD_MIN, PART_MIN, Label::None));
+fn the_lane_takes_half_the_grid_and_grows_when_crowded() {
+    // Off and seven chords over a 1440 × 900 window's one-bar grid: half of it, shared.
+    for room in [512.0, 700.0, 860.0, 1300.0] {
+        let f = lane(room, 8, 0, 0.0);
+        let w = 8.0 * f.pitch();
+        assert!((w - room / 2.0).abs() <= 8.0, "{room}: the lane {w}, half {}", room / 2.0);
+        assert!(w <= room / 2.0 + 0.01, "{room}: never past half while not crowded");
+        assert!(f.chord >= CHORD_COMFY);
+    }
+    // 960 × 640's scrolling grid: half would make the blocks too narrow; it grows past half to
+    // a comfortable width each.
+    let f = lane(405.0, 8, 0, 0.0);
+    assert_eq!(f.chord, CHORD_COMFY);
+    assert!(8.0 * f.pitch() > 405.0 / 2.0);
+    // Twelve scratchpad chords and off on a one-bar grid: crowded, grows.
+    let f = lane(512.0, 13, 0, 0.0);
+    assert!(13.0 * f.pitch() > 256.0 && f.chord >= CHORD_COMFY);
+    // Twenty: up to the full width, then the blocks shrink.
+    let f = lane(512.0, 20, 0, 0.0);
+    assert!(f.chord < CHORD_COMFY && 20.0 * f.pitch() <= 512.0 - BETWEEN + 0.01, "{f:?}");
+}
+
+#[test]
+fn the_lane_and_the_parts_never_overlap() {
+    for room in [300.0, 405.0, 512.0, 700.0, 1200.0] {
+        for slots in [6, 8, 13, 20] {
+            for parts in [0, 1, 3, 8] {
+                for fixed in [0.0, 22.0] {
+                    let f = lane(room, slots, parts, fixed);
+                    let lane_w = slots as f32 * f.pitch();
+                    let parts_w = parts as f32 * (f.part + f.gap);
+                    let what = format!("{room} {slots} {parts} {fixed}: {f:?}");
+                    assert!(f.part >= PART_MIN && f.part <= PART_W, "{what}");
+                    // While the room holds everyone's least, the row fits it.
+                    let least = slots as f32 * (CHORD_MIN + 1.0) + parts as f32 * (PART_MIN + 1.0) + BETWEEN + fixed;
+                    if room >= least {
+                        assert!(lane_w + BETWEEN + parts_w + fixed <= room + 0.5, "{what}: {lane_w} + {parts_w}");
+                    }
+                    // The parts are at their own width unless the lane needs the room.
+                    if parts > 0 && f.part < PART_W {
+                        assert!(f.chord <= CHORD_COMFY.max((room / 2.0 / slots as f32 - 3.0).floor()), "{what}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

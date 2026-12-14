@@ -595,13 +595,16 @@ impl Tangents {
         // Its lane toggle in the margin left of it, in line with the lane (the chevron's mirror).
         let toggle = container(self.lane_toggle()).center_x(crate::model::viewport::GUTTER).center_y(super::chords::ROW_H).width(crate::model::viewport::GUTTER);
         let field = row![toggle, container(self.chord_field()).width(Length::Fill)];
-        // The chord panel under the field, as wide as the canvas (an empty slot while closed).
-        let chord_panel = self.chord_panel(block.width());
+        // The chord panel under the field, as wide as the canvas's grid: from the bar-1 line to
+        // the grid's right edge, the margins either side left to their icons (an empty slot
+        // while closed).
+        let gutter = crate::model::viewport::GUTTER;
+        let chord_panel = row![space().width(gutter), self.chord_panel()];
         // The tools laid across: their row under the field (else an empty one).
-        let tools = self.tools_row(block.width() - crate::model::viewport::GUTTER);
-        // The key panel over the chord field, pushing it and the editor down (an empty slot
-        // while closed: the column keeps its shape).
-        let panel = self.key_panel(block.width());
+        let tools = self.tools_row(block.width() - gutter);
+        // The key panel over the chord field, pushing it and the editor down, as wide as the
+        // grid too (an empty slot while closed: the column keeps its shape).
+        let panel = row![space().width(gutter), self.key_panel(block.grid_w)];
         let mut editors = column![panel, field, chord_panel, tools, top].width(block.width()).height(Length::Fill);
         let mut used = MIN_EDITOR_H.max(h * EDITOR_SHARE) + self.key_panel_h() + self.chords_h() + self.tools_row_h();
         if !canvas {

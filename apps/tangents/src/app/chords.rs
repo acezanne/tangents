@@ -483,7 +483,7 @@ impl Tangents {
     /// The room the chord row's blocks have across: the visible grid's width, so the last part
     /// ends on the canvas's right edge (the row starts at the bars' left edge). The chevron sits
     /// past it, in the tail where the bar buttons are.
-    fn chord_room(&self) -> f32 {
+    pub(super) fn chord_room(&self) -> f32 {
         let w = self.view.block(self.studio.total_ticks()).grid_w;
         if w > 0.0 && w < 1.0e5 { w } else { 1200.0 }
     }
@@ -495,12 +495,25 @@ impl Tangents {
         (room, room + crate::model::viewport::TAIL / 2.0)
     }
 
+    /// The chord lane's blocks (see `model::sections::lane`): half the grid shared by off and the
+    /// chords unless crowded. In scratchpad mode there are as many places as the key's chords at
+    /// least, so the chord panel's matrix (whose columns sit under the lane's blocks) keeps its
+    /// columns whatever the lane shows.
+    pub(super) fn lane_fit(&self) -> crate::model::sections::Fit {
+        let degrees = self.chord_scale().map_or(7, |s| s.len());
+        let n = if self.projects.meta.lane_scratch { self.projects.meta.scratchpad.len() } else { degrees };
+        let parts = self.projects.meta.sections.len();
+        let fixed = if self.part_playing().is_some() { super::sections::CANCEL_W } else { 0.0 };
+        crate::model::sections::lane(self.chord_room(), n.max(degrees) + 1, parts, fixed)
+    }
+
     /// The chord field: one row, the take's lane under it while there is one (the chord panel,
     /// unfolded by the chevron, is laid out under it by the editors; see `chord_panel`). The
     /// row: "off" and the basic chord of each degree (or, in scratchpad mode, the scratchpad's
     /// chords in order) as blocks washed in their roots' colours, the parts right-aligned to the
-    /// grid's right edge (see `sections`), all on one line, scaled down to the room there is
-    /// (see `model::sections::fit`); the chevron in the tail beside it, over the bar buttons.
+    /// grid's right edge (see `sections`), all on one line, the chords sharing half the grid
+    /// unless crowded (see [`Self::lane_fit`]); the chevron in the tail beside it, over the bar
+    /// buttons.
     pub(super) fn chord_field(&self) -> Element<'_, Message> {
         let field = &self.projects.meta.chords;
         let msg = Message::Chords;
@@ -518,7 +531,7 @@ impl Tangents {
         let parts = self.projects.meta.sections.len();
         let fixed = if self.part_playing().is_some() { super::sections::CANCEL_W } else { 0.0 };
         let (room, _) = self.chord_row_geometry();
-        let fit = crate::model::sections::fit(room, n_chords + 1, parts, fixed);
+        let fit = self.lane_fit();
         let label_for = |numeral: String, name: String, root: Option<iced::Color>| -> Element<'_, Message> {
             match fit.label {
                 Label::Full => row![
@@ -644,11 +657,11 @@ impl Tangents {
     /// The lead-in's options (see `model::chords::lead_window`): off, an eighth, a quarter or a
     /// custom length (its stepper live only then); and whether held notes move too (live only
     /// with a lead-in). Always the same widgets, whatever is chosen.
-    pub(super) fn lead_groups(&self) -> (Element<'_, Message>, Element<'_, Message>) {
+    pub(super) fn lead_groups(&self, pad: [f32; 2]) -> (Element<'_, Message>, Element<'_, Message>) {
         let field = &self.projects.meta.chords;
         let msg = Message::Chords;
         let opt = |label: &str, l: LeadIn| (label.to_string(), field.lead == l, Some(msg(ChordMsg::Lead(l))));
-        let lead = controls::group_padded(vec![opt("off", LeadIn::Off), opt("1/8", LeadIn::Eighth), opt("1/4", LeadIn::Quarter), opt("custom", LeadIn::Custom)], [1.0, 7.0]);
+        let lead = controls::group_padded(vec![opt("off", LeadIn::Off), opt("1/8", LeadIn::Eighth), opt("1/4", LeadIn::Quarter), opt("custom", LeadIn::Custom)], pad);
         let lead = crate::ui::audio_header::tip(lead, "lead-in: before a chord change, notes walk to the new chord through the scale's tones between");
         let custom = field.lead == LeadIn::Custom;
         let len = chords::lead_stepped(field.lead_custom, 0);
@@ -1017,7 +1030,7 @@ mod tests {
         a.view.avail_w = 960.0 - theme::RAIL_W - a.view.pane_w;
         a.view.synth_open = true;
         let (room, _) = a.chord_row_geometry();
-        let fit = crate::model::sections::fit(room, 8, 8, crate::app::sections::CANCEL_W);
+        let fit = crate::model::sections::lane(room, 8, 8, crate::app::sections::CANCEL_W);
         assert!(fit.width(8, 8, crate::app::sections::CANCEL_W) <= room + 0.5, "{fit:?} in {room}");
     }
 

@@ -1,7 +1,7 @@
 //! The look's choices as `prefs.json` keeps them (app-wide): light or dark, the backdrop, and per
-//! mode the four colours a person may set (main background, panel background, mixer background,
-//! accent), each `None` while it is the mode's default. Everything else is derived from these
-//! (see `ui::theme`).
+//! mode the four colours a person may set (main background, panel background, secondary
+//! background, accent), each `None` while it is the mode's default. Everything else is derived
+//! from these (see `ui::theme`).
 
 use super::note_colour::NoteLook;
 use serde::{Deserialize, Serialize};
@@ -31,8 +31,10 @@ pub struct ModeColors {
     pub background: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mixer: Option<String>,
+    /// The secondary background (the mixer's lighter ground, reused by other panels' quieter
+    /// sides). Kept under its first name, "mixer", so the themes people saved keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "mixer", alias = "secondary")]
+    pub secondary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
 }
@@ -171,7 +173,7 @@ mod tests {
             backdrop: Backdrop::Plain,
             timing: crate::model::timing::TimingLook::default(),
             dark: ModeColors { accent: Some("#ff8800".into()), ..ModeColors::default() },
-            light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), mixer: None, accent: None },
+            light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), secondary: None, accent: None },
             note_colours: NoteLook { system: super::super::note_colour::System::Rimsky, depth: 55, ..NoteLook::default() },
             auto_automate_off: true,
             overdub_once: true,
@@ -190,6 +192,26 @@ mod tests {
         assert_eq!(old.theme.mode, Mode::Dark);
         assert_eq!(old.theme.note_colours, NoteLook::default());
         assert_eq!(old.theme.curve_colour, CurveColour::White, "curves white unless set");
+    }
+
+    #[test]
+    fn the_secondary_background_keeps_its_saved_key() {
+        // A theme saved when the colour was the "mixer background": its value is the secondary
+        // background now, and written back under the same key (older builds still read it).
+        let old = r##"{"mode":"dark","dark":{"mixer":"#3a3560"},"light":{"mixer":"#c8c0b0","accent":"#6a3fc0"}}"##;
+        let t: ThemePrefs = serde_json::from_str(old).unwrap();
+        assert_eq!(t.dark.secondary.as_deref(), Some("#3a3560"));
+        assert_eq!(t.light.secondary.as_deref(), Some("#c8c0b0"));
+        let text = serde_json::to_string(&t).unwrap();
+        assert!(text.contains("\"mixer\":\"#3a3560\"") && !text.contains("secondary"), "{text}");
+        assert_eq!(serde_json::from_str::<ThemePrefs>(&text).unwrap(), t);
+        // And the palette drawn from it uses it.
+        let p = crate::ui::theme::Palette::from_prefs(&t);
+        let want = crate::ui::theme::Palette::from_prefs(&ThemePrefs { dark: ModeColors::default(), ..t.clone() });
+        assert_ne!(p.secondary, want.secondary, "the kept colour, not the default");
+        // A file written with the new name reads too.
+        let new: ThemePrefs = serde_json::from_str(r##"{"dark":{"secondary":"#3a3560"}}"##).unwrap();
+        assert_eq!(new.dark.secondary.as_deref(), Some("#3a3560"));
     }
 
     #[test]

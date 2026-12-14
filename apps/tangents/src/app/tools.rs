@@ -2,7 +2,8 @@
 //! and its own layout button. Two layouts (see [`ToolsLayout`], kept in the prefs):
 //!
 //! - vertical: the rail down the left of the editors; a tool's submenu (the brush's smoothing,
-//!   expression and tip) opens as a narrow strip of icons beside it, level with the tool's button;
+//!   expression and tip; the wave's kinds) opens as a narrow strip of icons beside it, parallel
+//!   to the rail, level with the tool's button, on the secondary background;
 //! - horizontal: a pill in a row of its own between the chord field and the editor (the editor
 //!   moves down by the row's height, one row always); a submenu continues that row (labelled, or
 //!   in icons with its amounts in tooltips when the row is short), or where even that does not
@@ -105,11 +106,8 @@ impl Tangents {
                 } else {
                     format!("{label}  {key}")
                 };
+                // (The wave tool's kinds are its submenu, as the brush's options are.)
                 out.push(tool(glyph, self.view.canvas_tool == t, Message::SetCanvasTool(t), tip, false));
-                // The wave tool's kinds, beside it while it is the tool.
-                if t == CanvasTool::Wave && self.view.canvas_tool == CanvasTool::Wave {
-                    out.push(self.wave_kinds(across));
-                }
             }
             let snap = if self.view.snap { "snap on  s" } else { "snap off  s" };
             out.push(tool(Icon::Magnet, self.view.snap, Message::ToggleSnap, snap.into(), true));
@@ -172,8 +170,7 @@ impl Tangents {
     /// The tools pill's width across.
     fn pill_w(&self) -> f32 {
         let n = self.tool_buttons(true).len() as f32;
-        let kinds = if self.view.canvas_tool == CanvasTool::Wave { 9.0 * 22.0 - STEP } else { 0.0 };
-        n * STEP - 4.0 + 12.0 + kinds
+        n * STEP - 4.0 + 12.0
     }
 
     /// How the row fits in `room`: (the submenu labelled, it beside the tools on one line).
@@ -188,7 +185,14 @@ impl Tangents {
 
     /// The current tool's submenu's width across: (labelled, with icons).
     fn submenu_w(&self) -> Option<(f32, f32)> {
-        (self.view.editor == Editor::Canvas && self.view.canvas_tool == CanvasTool::Brush).then_some((LABELLED_W, ICONS_W))
+        if self.view.editor != Editor::Canvas {
+            return None;
+        }
+        match self.view.canvas_tool {
+            CanvasTool::Brush => Some((LABELLED_W, ICONS_W)),
+            CanvasTool::Wave => Some((WAVE_W + 40.0, WAVE_W)),
+            _ => None,
+        }
     }
 
     /// The horizontal layout's row between the chord field and the editor, `room` wide from the
@@ -204,7 +208,7 @@ impl Tangents {
         let (labels, one_line) = self.row_fit(room);
         let menu = self
             .submenu(Dir::Across { labels })
-            .map(|m| container(m).padding([0, 8]).height(theme::RAIL_W).center_y(theme::RAIL_W).style(theme::rail));
+            .map(|m| container(m).padding([0, 8]).height(theme::RAIL_W).center_y(theme::RAIL_W).style(theme::secondary_strip));
         // Not beside the tools: under the tool's button instead (see `submenu_layer`).
         let body: Element<'_, Message> = match menu {
             Some(m) if one_line => row![pill, m].spacing(6).align_y(Alignment::Center).into(),
@@ -220,6 +224,7 @@ impl Tangents {
         }
         match self.view.canvas_tool {
             CanvasTool::Brush => Some(self.brush_menu(dir)),
+            CanvasTool::Wave => Some(self.wave_menu(dir)),
             _ => None,
         }
     }
@@ -237,7 +242,7 @@ impl Tangents {
             return space().into();
         }
         let Some(menu) = self.submenu(Dir::Down) else { return space().into() };
-        let strip = container(menu).width(theme::RAIL_W).padding([8, 0]).style(theme::rail);
+        let strip = container(menu).width(theme::RAIL_W).padding([8, 0]).style(theme::secondary_strip);
         let (x, y) = self.submenu_at();
         // Opaque: a press on the strip is its own, never the canvas' under it.
         pin(opaque(strip)).x(x).y(y).width(Length::Fill).height(Length::Fill).into()
@@ -257,7 +262,7 @@ impl Tangents {
         }
         let Some(menu) = self.submenu(Dir::Across { labels: false }) else { return space().into() };
         // Solid, over what is under it (the editor's top, a selection's panel).
-        let strip = container(menu).padding([0, 8]).height(theme::RAIL_W).center_y(theme::RAIL_W).style(theme::popover);
+        let strip = container(menu).padding([0, 8]).height(theme::RAIL_W).center_y(theme::RAIL_W).style(theme::secondary_strip);
         let (x, y) = self.submenu_under_at();
         pin(opaque(strip)).x(x).y(y).width(Length::Fill).height(Length::Fill).into()
     }
@@ -285,9 +290,39 @@ impl Tangents {
     }
 }
 
-/// The room the brush's submenu wants across, labelled and with icons.
+/// The room the brush's submenu wants across, labelled and with icons; the wave's kinds'.
 const LABELLED_W: f32 = 560.0;
 const ICONS_W: f32 = 300.0;
+const WAVE_W: f32 = 9.0 * 22.0;
+
+impl Tangents {
+    /// The wave tool's submenu: its nine kinds as small glyph buttons, the current one lit (the
+    /// tooltip names it). Down the strip beside the rail: one column on the strip's centre line,
+    /// as the brush's controls; across: a row, after the word "kind" when there is room.
+    pub(super) fn wave_menu(&self, dir: Dir) -> Element<'_, Message> {
+        use crate::model::wave::WaveKind;
+        let across = dir != Dir::Down;
+        let kind = |k: WaveKind| -> Element<'static, Message> {
+            let on = self.view.wave_kind == k;
+            let b = button(container(icon(Icon::Shape(k), 14.0, if on { theme::text() } else { theme::text_dim() })).center(Length::Fill))
+                .width(20)
+                .height(20)
+                .padding(0)
+                .style(theme::tool_button(on))
+                .on_press(Message::WaveKind(k));
+            tipped(b, k.name().to_string(), across)
+        };
+        if !across {
+            return Column::from_iter(WaveKind::ALL.into_iter().map(kind)).spacing(6).align_x(Alignment::Center).width(Length::Fill).into();
+        }
+        let kinds = Row::from_iter(WaveKind::ALL.into_iter().map(kind)).spacing(2).align_y(Alignment::Center);
+        if dir == (Dir::Across { labels: true }) {
+            row![text("kind").size(theme::CAPTION).color(theme::text_dim()), kinds].spacing(8).align_y(Alignment::Center).into()
+        } else {
+            kinds.into()
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -348,12 +383,19 @@ mod tests {
     }
 
     #[test]
-    fn only_the_brush_has_a_submenu_so_far_in_either_layout() {
+    fn the_brush_and_the_wave_have_submenus_in_either_layout() {
         let mut a = Tangents::boot(None);
         let _ = a.update(Message::SetEditor(Editor::Canvas));
-        let _ = a.update(Message::SetCanvasTool(CanvasTool::Brush));
-        assert!(a.submenu(Dir::Down).is_some() && a.submenu(Dir::Across { labels: false }).is_some());
-        for t in [CanvasTool::Select, CanvasTool::Line, CanvasTool::Curve, CanvasTool::Wave] {
+        for t in [CanvasTool::Brush, CanvasTool::Wave] {
+            let _ = a.update(Message::SetCanvasTool(t));
+            assert!(a.submenu(Dir::Down).is_some() && a.submenu(Dir::Across { labels: false }).is_some(), "{t:?}");
+            assert!(a.submenu(Dir::Across { labels: true }).is_some() && a.submenu_w().is_some(), "{t:?}");
+        }
+        // The wave's kinds are no longer in the rail: its buttons are the same with any tool.
+        let n = a.tool_buttons(false).len();
+        let _ = a.update(Message::SetCanvasTool(CanvasTool::Line));
+        assert_eq!(a.tool_buttons(false).len(), n, "the rail keeps its buttons");
+        for t in [CanvasTool::Select, CanvasTool::Line, CanvasTool::Curve, CanvasTool::Block] {
             let _ = a.update(Message::SetCanvasTool(t));
             assert!(a.submenu(Dir::Down).is_none(), "{t:?}");
         }

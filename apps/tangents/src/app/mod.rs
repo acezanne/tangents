@@ -1497,7 +1497,7 @@ fn look_role(name: &str) -> Option<crate::ui::theme_rules::Role> {
     Some(match name {
         "background" => Role::Background,
         "panel" => Role::Panel,
-        "mixer" => Role::Mixer,
+        "secondary" | "mixer" => Role::Secondary,
         "accent" => Role::Accent,
         _ => return None,
     })

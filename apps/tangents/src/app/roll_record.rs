@@ -362,7 +362,7 @@ impl Tangents {
         let words = self.rec_words(t, self.roll_rec.note.as_deref());
         let first = row![label("input"), self.input_chooser(t, true), mode, words].spacing(12).align_y(Alignment::Center).height(HELPER_ROW_H);
         let body = column![first, self.rec_lane_view(t)].spacing(HELPER_GAP).padding([HELPER_PAD, 10.0]).width(Length::Fill);
-        container(body).height(HELPER_H).width(Length::Fill).clip(true).style(theme::card).into()
+        container(body).height(HELPER_H).width(Length::Fill).clip(true).style(theme::secondary_card).into()
     }
 }
 

@@ -127,7 +127,7 @@ fn the_settings_show_three_tabs_no_instruments_and_the_code_only_while_the_remot
     let _ = l.app.update(look(LookMsg::Tab(SettingsTab::LookFeel)));
     l.settle(&[]);
     let texts = l.texts();
-    for t in ["dark", "light", "main background", "panel background", "mixer background", "accent"] {
+    for t in ["dark", "light", "main background", "panel background", "secondary background", "accent"] {
         assert!(texts.iter().any(|x| x == t), "{t} in {texts:?}");
     }
     let _ = l.app.update(look(LookMsg::Tab(SettingsTab::HelpCredits)));

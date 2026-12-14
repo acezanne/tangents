@@ -1,5 +1,5 @@
 //! The settings' "look & feel" tab: light or dark, and per mode the four colours a person may
-//! set (main background, panel background, mixer background, accent), each with its picker (see
+//! set (main background, panel background, secondary background, accent), each with its picker (see
 //! `ui::color_picker`, `ui::theme_rules`). A drag shows the colour live; letting go keeps it in
 //! `prefs.json`. A colour equal to its default is kept as the default (nothing stored).
 //!
@@ -83,7 +83,7 @@ fn slot(c: &mut ModeColors, role: Role) -> &mut Option<String> {
     match role {
         Role::Background => &mut c.background,
         Role::Panel => &mut c.panel,
-        Role::Mixer => &mut c.mixer,
+        Role::Secondary => &mut c.secondary,
         Role::Accent => &mut c.accent,
     }
 }
@@ -231,7 +231,7 @@ impl Tangents {
             let own = match role {
                 Role::Background => kept.background.is_some(),
                 Role::Panel => kept.panel.is_some(),
-                Role::Mixer => kept.mixer.is_some(),
+                Role::Secondary => kept.secondary.is_some(),
                 Role::Accent => kept.accent.is_some(),
             };
             col = col.push(self.color_row(role, own));
@@ -479,7 +479,7 @@ fn word(m: Mode) -> &'static str {
 fn rule_of(role: Role) -> &'static str {
     match role {
         Role::Background => "hatched: text would not read on it",
-        Role::Panel | Role::Mixer => "hatched: text would not read, or too far from the main background",
+        Role::Panel | Role::Secondary => "hatched: text would not read, or too far from the main background",
         Role::Accent => "hatched: too faint on the background, or its text would not read",
     }
 }

@@ -1,9 +1,12 @@
 //! The key panel: the project's root and mode chosen in one large panel over the editors, as
-//! wide as the canvas, pushing the chord row and the canvas down while it is open (the
-//! toolbar's key and scale both open and close it). On the left the twelve roots in their note
-//! colours, then the mode list, then what the scale is: its name, a word on its character, its
-//! notes on a staff and as tablature (guitar, bass, ukulele or banjo, see `model::spelling`), a
-//! keyboard with its keys lit, and a preview that plays it up on the selected instrument.
+//! wide as the canvas's grid (from the bar-1 line to its right edge), pushing the chord row and
+//! the canvas down while it is open (the toolbar's key and scale both open and close it). On the
+//! left the twelve roots as blocks (the chord blocks' shape, a little less tall: the chosen one
+//! washed in its note colour, the others just their colour line), then the mode list; on the
+//! right, on the secondary background, what the scale is: its name, a word on its character, its
+//! notes on a staff and as tablature (guitar, bass, ukulele or banjo, see `model::spelling`; the
+//! switch stacked beside it), a keyboard with its keys lit, and a preview that plays it up on the
+//! selected instrument.
 //!
 //! While open: ↑/↓ the mode before or after (stopping at the list's ends), shift ↑/↓ the root
 //! (round the twelve), escape closes it; nothing else takes those keys then, and a focused text
@@ -35,18 +38,31 @@ use crate::model::spelling::{self, Spelled, TabInstrument};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::key_panel::{self as draw, Sheet, SheetInput};
 use crate::ui::theme;
-use iced::widget::{Column, button, column, container, mouse_area, row, space, text, tooltip};
+use iced::widget::{Column, Row, button, column, container, mouse_area, row, space, text, tooltip};
 use iced::{Alignment, Element, Length, Padding, Task};
 use soundcraft_engine::model::TrackId;
 use std::time::{Duration, Instant};
 
-/// The panel's height, and the room under it before the chord row.
-pub const PANEL_H: f32 = 252.0;
+/// The room under the panel before the chord row.
 const BELOW: f32 = 10.0;
-/// The roots' and the modes' columns.
-const ROOT_W: f32 = 50.0;
-const ROOT_H: f32 = 17.0;
+/// The roots' blocks (two columns of six; a little less tall than the chord blocks) and the gap
+/// between them; the modes' rows.
+pub const ROOT_W: f32 = 30.0;
+pub const ROOT_H: f32 = 24.0;
+const ROOT_GAP: f32 = 3.0;
 const MODE_H: f32 = 20.0;
+/// The modes' column, wide and narrow (under [`MODES_WIDE_FROM`] points of panel).
+const MODES_W: f32 = 172.0;
+const MODES_W_NARROW: f32 = 112.0;
+const MODES_WIDE_FROM: f32 = 700.0;
+/// The panel's edge, the secondary side's padding.
+const EDGE: f32 = 1.0;
+const SIDE_PAD: f32 = 10.0;
+/// The mode's words: at most this many lines, this tall.
+const ABOUT_LINES: usize = 3;
+const ABOUT_LINE_H: f32 = 14.0;
+/// The title line's height.
+const TITLE_H: f32 = 24.0;
 /// Rows of the mode list in view.
 pub const MODES_SHOWN: usize = 10;
 const PAD: f32 = 12.0;
@@ -387,51 +403,54 @@ impl Tangents {
 
     /// The panel's height in the editors' column (none while closed).
     pub(super) fn key_panel_h(&self) -> f32 {
-        if self.view.key_panel { PANEL_H + BELOW } else { 0.0 }
+        if self.view.key_panel { self.key_geo(self.chord_room()).1 + BELOW } else { 0.0 }
     }
 
-    /// The panel, `width` wide; while closed an empty slot (the column keeps its shape).
+    /// The panel's measures at `width`: the info's width and the panel's height (the left side's
+    /// or the info's, whichever is taller).
+    pub(super) fn key_geo(&self, width: f32) -> (f32, f32) {
+        let (root, mode) = self.studio.key();
+        let mode_w = if width >= MODES_WIDE_FROM { MODES_W } else { MODES_W_NARROW };
+        let left = PAD + roots_w() + PAD + 1.0 + PAD + mode_w + PAD;
+        let info_w = (width - EDGE - left - 2.0 * SIDE_PAD).max(100.0);
+        let notes = spelling::spell(root, &mode).unwrap_or_default();
+        let span = (notes.first().map_or(60, |n| n.midi), notes.last().map_or(72, |n| n.midi));
+        let info_h = TITLE_H + 4.0 + ABOUT_LINES as f32 * ABOUT_LINE_H + 4.0 + draw::boxes(info_w, span).size.height;
+        let left_h = MODES_SHOWN as f32 * MODE_H + 6.0 + 14.0;
+        (info_w, left_h.max(info_h) + 2.0 * PAD + 2.0 * EDGE)
+    }
+
+    /// The panel, `width` wide (the canvas's grid); while closed an empty slot (the column keeps
+    /// its shape).
     pub(super) fn key_panel(&self, width: f32) -> Element<'_, Message> {
         if !self.view.key_panel {
             return space().height(0).into();
         }
         let (root, mode) = self.studio.key();
         let names = scales::mode_names();
-        let mode_w = if width >= 760.0 { 172.0 } else { 136.0 };
-        let info_w = (width - 2.0 * PAD - ROOT_W - mode_w - 2.0 - 4.0 * PAD).max(120.0);
-        let body = row![self.roots_column(root), vrule(), self.modes_column(&names, &mode, mode_w), vrule(), self.info(root, &mode, info_w)]
-            .spacing(PAD)
-            .height(Length::Fill);
-        let panel =
-            container(body).padding(Padding { top: PAD, bottom: PAD, left: PAD, right: PAD + 2.0 }).width(width).height(PANEL_H).style(theme::panel);
+        let mode_w = if width >= MODES_WIDE_FROM { MODES_W } else { MODES_W_NARROW };
+        let (info_w, h) = self.key_geo(width);
+        let left = row![self.roots_column(root), vrule(), self.modes_column(&names, &mode, mode_w)].spacing(PAD).padding(PAD).height(Length::Fill);
+        let right = container(self.info(root, &mode, info_w)).padding([PAD, SIDE_PAD]).width(Length::Fill).height(Length::Fill).style(theme::secondary_side);
+        let panel = container(row![left, right].height(Length::Fill))
+            .padding(Padding { top: EDGE, bottom: EDGE, left: 0.0, right: EDGE })
+            .width(width)
+            .height(h)
+            .style(theme::panel);
         container(panel).padding(Padding { bottom: BELOW, ..Padding::ZERO }).into()
     }
 
+    /// The twelve roots as blocks, two to a row (c c♯, d d♯ …): the chosen one washed in its
+    /// note colour, the others just their name over their colour line.
     fn roots_column(&self, root: u8) -> Element<'_, Message> {
-        let mut col = Column::new().width(ROOT_W);
-        for pc in 0..12u8 {
-            let c = crate::ui::note_colour::of(i32::from(pc));
-            let on = pc == root % 12;
-            let mark = container(space()).width(3).height(if on { 11 } else { 5 }).style(move |_| container::Style {
-                background: Some(iced::Background::Color(if on { c } else { theme::fade(c, 0.55) })),
-                border: iced::Border { radius: 1.5.into(), ..iced::Border::default() },
-                ..container::Style::default()
-            });
-            let name = text(NOTE_NAMES[usize::from(pc)].to_lowercase()).size(theme::TEXT_SM).color(if on { theme::text() } else { c });
-            let label = row![container(mark).center_y(ROOT_H).width(6), name].spacing(6).align_y(Alignment::Center);
-            let b = button(label).padding(Padding { left: 4.0, ..Padding::ZERO }).width(Length::Fill).height(ROOT_H).style(move |_, status| {
-                let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
-                button::Style {
-                    background: if on {
-                        Some(iced::Background::Color(theme::fade(c, 0.2)))
-                    } else {
-                        hot.then_some(iced::Background::Color(theme::surface_2()))
-                    },
-                    border: iced::Border { radius: theme::RADIUS_SM.into(), ..iced::Border::default() },
-                    ..button::Style::default()
-                }
-            });
-            col = col.push(b.on_press(Message::KeyPanel(KeyMsg::Root(pc))));
+        let mut col = Column::new().spacing(ROOT_GAP).width(roots_w());
+        for pair in 0..6u8 {
+            let mut line = Row::new().spacing(ROOT_GAP);
+            for pc in [pair * 2, pair * 2 + 1] {
+                let on = pc == root % 12;
+                line = line.push(root_block(pc, on).on_press(Message::KeyPanel(KeyMsg::Root(pc))));
+            }
+            col = col.push(line);
         }
         col.into()
     }
@@ -492,20 +511,20 @@ impl Tangents {
             row![text(format!("{tonic} {mode}")).size(theme::TEXT_MD).font(theme::LIGHT).color(theme::text()).wrapping(text::Wrapping::None)]
                 .spacing(10)
                 .align_y(Alignment::Center);
-        // The notes' names in their colours, where there is room for them.
+        // The notes' names in their colours, where there is room for them (always the same
+        // widgets: empty where there is none).
         let names_w = notes.iter().map(|n| n.name().chars().count() as f32 * 6.0 + 7.0).sum::<f32>();
-        if w - (tonic.len() + mode.len()) as f32 * 7.5 - 200.0 > names_w {
-            let row_notes = notes
-                .iter()
-                .take(notes.len().saturating_sub(1))
-                .fold(row![].spacing(7), |r, n| r.push(text(n.name()).size(theme::CAPTION).color(crate::ui::note_colour::of(i32::from(n.midi)))));
-            title = title.push(row_notes);
-        }
-        let title = row![title, space().width(Length::Fill), self.preview_button(), close_button()].spacing(6).align_y(Alignment::Center).height(24);
+        let room = w - (tonic.len() + mode.len()) as f32 * 7.5 - 200.0 > names_w;
+        let row_notes = notes.iter().take(notes.len().saturating_sub(1)).fold(row![].spacing(7), |r, n| {
+            r.push(text(if room { n.name() } else { String::new() }).size(theme::CAPTION).color(crate::ui::note_colour::of(i32::from(n.midi))))
+        });
+        title = title.push(row_notes);
+        let narrow = w < 220.0;
+        let title = row![container(title).width(Length::Fill).clip(true), self.preview_button(narrow), close_button()].spacing(6).align_y(Alignment::Center).height(TITLE_H);
         let words = mode_info::info(mode).unwrap_or("");
-        let chars = ((w / 5.1) as usize).max(20);
-        let lines = wrap(words, chars, 3);
-        let mut about = Column::new().spacing(1).height(3.0 * 14.0);
+        let chars = ((w / 5.1) as usize).max(16);
+        let lines = wrap(words, chars, ABOUT_LINES);
+        let mut about = Column::new().spacing(1).height(ABOUT_LINES as f32 * ABOUT_LINE_H);
         for l in lines {
             about = about.push(text(l).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
         }
@@ -518,11 +537,12 @@ impl Tangents {
             root,
             pcs: scales::pitch_classes(root, mode),
         };
-        let sheet = draw::view(sheet).map(|SheetInput::Tab(t)| Message::KeyPanel(KeyMsg::Tab(t)));
-        column![title, about, sheet].spacing(4).width(Length::Fill).into()
+        let sheet = draw::view(sheet, w).map(|SheetInput::Tab(t)| Message::KeyPanel(KeyMsg::Tab(t)));
+        column![title, about, sheet].spacing(4).width(w).into()
     }
 
-    fn preview_button(&self) -> Element<'_, Message> {
+    /// The preview's button (`narrow`: its icon alone, the words in its tip).
+    fn preview_button(&self, narrow: bool) -> Element<'_, Message> {
         let playing = self.scale_preview.is_some();
         let can = self.preview_track().is_some();
         let ink = if !can {
@@ -532,14 +552,12 @@ impl Tangents {
         } else {
             theme::text_dim()
         };
-        let label = row![
-            icon(if playing { Icon::Stop } else { Icon::Play }, 10.0, ink),
-            text(if playing { "stop" } else { "preview" }).size(theme::CAPTION).color(ink)
-        ]
+        let words = if narrow { "" } else if playing { "stop" } else { "preview" };
+        let label = row![icon(if playing { Icon::Stop } else { Icon::Play }, 10.0, ink), text(words).size(theme::CAPTION).color(ink)]
         .spacing(6)
         .align_y(Alignment::Center);
         let b = button(label)
-            .padding([3, 10])
+            .padding([3.0, if narrow { 6.0 } else { 10.0 }])
             .height(22)
             .style(theme::trigger(playing))
             .on_press_maybe(can.then_some(Message::KeyPanel(KeyMsg::Preview)));
@@ -557,6 +575,32 @@ impl Tangents {
 fn close_button<'a>() -> Element<'a, Message> {
     let b = crate::ui::menu::icon_button(Icon::Reset, 11.0, Some(Message::KeyPanel(KeyMsg::Close)), false);
     tooltip(b, container(text("close  esc").size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
+}
+
+/// The roots' column's width: two blocks and the gap between.
+pub fn roots_w() -> f32 {
+    2.0 * ROOT_W + ROOT_GAP
+}
+
+/// Root `pc`'s block: its name over its colour line, as a chord block a little less tall; `on`
+/// (the chosen root) washed in its note colour (the chord block's lit style), else no fill and no
+/// edge (a quiet wash under the pointer).
+pub fn root_block<'a>(pc: u8, on: bool) -> button::Button<'a, Message> {
+    let c = crate::ui::note_colour::of(i32::from(pc));
+    let name = text(NOTE_NAMES[usize::from(pc)].to_lowercase()).size(theme::TEXT_SM).wrapping(text::Wrapping::None);
+    let body = super::chords::block_body(name.into(), on, 1.0, Some(c), vec![c]);
+    button(body).width(ROOT_W).height(ROOT_H).padding(0).style(move |t, status| {
+        if on {
+            return theme::chord_block(true, 1.0, Some(c))(t, status);
+        }
+        let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: hot.then(|| iced::Background::Color(theme::fade(c, if theme::is_dark() { 0.12 } else { 0.1 }))),
+            text_color: if hot { theme::text() } else { theme::text_dim() },
+            border: iced::Border { radius: theme::BLOCK_RADIUS.into(), ..iced::Border::default() },
+            ..button::Style::default()
+        }
+    })
 }
 
 fn vrule<'a>() -> Element<'a, Message> {

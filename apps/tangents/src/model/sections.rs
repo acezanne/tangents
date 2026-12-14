@@ -211,7 +211,7 @@ pub fn default_pick(c: &Capture, first: Option<f64>) -> Region {
     Region { from, to, unit: bar }
 }
 
-/// How the row of chords and parts is laid out in its room (see [`fit`]).
+/// How the row of chords and parts is laid out in its room (see [`lane`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fit {
     /// A chord's block width, a part's, the gap between blocks.
@@ -232,8 +232,7 @@ pub enum Label {
     None,
 }
 
-/// The widths blocks take with room to spare, and at the least.
-pub const CHORD_W: f32 = 62.0;
+/// The widths part blocks take with room to spare, and the blocks' least.
 pub const PART_W: f32 = 64.0;
 pub const CHORD_MIN: f32 = 18.0;
 pub const PART_MIN: f32 = 20.0;
@@ -242,17 +241,36 @@ const GAP_MIN: f32 = 1.0;
 /// Between the chords and the parts, at the least.
 pub const BETWEEN: f32 = 10.0;
 
-/// The row's blocks for `chords` chord blocks (off among them) and `parts` part blocks in
-/// `room` points, of which `fixed` go to other things (buttons): as wide as they like if they
-/// fit, else scaled down together to their least; the labels follow the chord blocks' width.
-pub fn fit(room: f32, chords: usize, parts: usize, fixed: f32) -> Fit {
-    let n = (chords + parts) as f32;
+/// A chord block's comfortable least width: under it the lane is crowded (see [`lane`]).
+pub const CHORD_COMFY: f32 = 28.0;
+
+/// The chord lane's blocks over a grid `room` wide, `slots` blocks sharing it (off and the
+/// chords; in scratchpad mode as many as the key's chords at least, so the chord panel's matrix
+/// keeps the same columns), with `parts` part blocks right-aligned after it and `fixed` points for
+/// other things (buttons).
+///
+/// The rule: the chords share half the room. Where that leaves a block narrower than
+/// [`CHORD_COMFY`] (many scratchpad chords, a short canvas) the lane is crowded and grows, as far
+/// as a comfortable width for each needs, up to all of the room the parts leave at their least
+/// ([`PART_MIN`] each, and [`BETWEEN`]); only then do its blocks shrink (to [`CHORD_MIN`], the gap
+/// to its least). The parts take what is left after the lane, up to their own width
+/// ([`PART_W`]) and never under their least: lane and parts never overlap while the room holds
+/// their least widths.
+pub fn lane(room: f32, slots: usize, parts: usize, fixed: f32) -> Fit {
+    let m = slots.max(1) as f32;
     let free = (room - fixed - BETWEEN).max(0.0);
-    let want = chords as f32 * CHORD_W + parts as f32 * PART_W + n * GAP;
-    let k = if want <= free || want <= 0.0 { 1.0 } else { free / want };
-    let gap = (GAP * k).max(GAP_MIN);
-    let chord = (CHORD_W * k).max(CHORD_MIN).floor();
-    let part = (PART_W * k).max(PART_MIN).floor();
+    // The parts' least width, with the gap they will be drawn with.
+    let cap = |gap: f32| (free - parts as f32 * (PART_MIN + gap)).max(0.0);
+    let half = (room * 0.5).floor();
+    let want = if (half / m - GAP).floor() >= CHORD_COMFY { half } else { m * (CHORD_COMFY + GAP) };
+    let w = want.min(cap(GAP));
+    let (mut chord, mut gap) = ((w / m - GAP).floor(), GAP);
+    if chord < CHORD_MIN {
+        gap = GAP_MIN;
+        chord = (want.min(cap(GAP_MIN)) / m - GAP_MIN).floor().max(CHORD_MIN);
+    }
+    let left = free - m * (chord + gap);
+    let part = if parts == 0 { PART_W } else { (left / parts as f32 - gap).floor().clamp(PART_MIN, PART_W) };
     let label = match chord {
         w if w >= 46.0 => Label::Full,
         w if w >= 24.0 => Label::Short,
@@ -262,6 +280,11 @@ pub fn fit(room: f32, chords: usize, parts: usize, fixed: f32) -> Fit {
 }
 
 impl Fit {
+    /// A chord column's pitch: a block and the gap after it.
+    pub fn pitch(&self) -> f32 {
+        self.chord + self.gap
+    }
+
     /// The row's width with these blocks.
     pub fn width(&self, chords: usize, parts: usize, fixed: f32) -> f32 {
         chords as f32 * (self.chord + self.gap) + parts as f32 * (self.part + self.gap) + fixed + BETWEEN

@@ -231,11 +231,13 @@ impl State {
     }
 }
 
-/// The pad's card: a rounded glass plate.
+/// The pad's card: a rounded glass plate on the secondary background (see `theme::pad_face`).
 pub(crate) fn draw_plate(f: &mut Frame, size: Size, hot: bool) {
     let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(size.width - 1.0, size.height - 1.0), 5.0.into());
-    f.fill(&outline, ink(if hot { 8 } else { 4 }));
-    f.stroke(&outline, Stroke::default().with_width(1.0).with_color(ink(if hot { 60 } else { 38 })));
+    for c in theme::pad_face(hot) {
+        f.fill(&outline, c);
+    }
+    f.stroke(&outline, Stroke::default().with_width(1.0).with_color(ink(if hot { 66 } else { 44 })));
 }
 
 /// The crosshair through the puck at `p`, to the field's edges (a dark line under a light one,

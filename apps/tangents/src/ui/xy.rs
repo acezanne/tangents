@@ -160,12 +160,13 @@ impl canvas::Program<XyInput> for Xy {
         let fl = field();
         // The outline and graticule.
         let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(WIDTH - 1.0, HEIGHT - 1.0), 4.0.into());
-        // The sends' pad wears the mixer's lighter ground (it sends to the mixer's auxes).
-        if self.lift {
-            f.fill(&outline, theme::mixer_fill());
+        // Every pad on the secondary background (see `theme::pad_face`); the sends' pad, on the
+        // mixer's own ground already, keeps a firmer edge so it still reads as a pad.
+        for c in theme::pad_face(hot) {
+            f.fill(&outline, c);
         }
-        f.fill(&outline, ink(if hot { 8 } else { 4 }));
-        f.stroke(&outline, line(1.0, ink(if hot { 60 } else { 38 })));
+        let edge = if self.lift { 18 } else { 0 };
+        f.stroke(&outline, line(1.0, ink(if hot { 66 } else { 44 } + edge)));
         let (cx, cy) = ((fl.x + fl.width / 2.0).round() + 0.5, (fl.y + fl.height / 2.0).round() + 0.5);
         let dash = Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..line(1.0, ink(26)) };
         f.stroke(&Path::line(Point::new(cx, fl.y), Point::new(cx, fl.y + fl.height)), dash);

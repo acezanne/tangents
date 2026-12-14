@@ -1,25 +1,30 @@
 //! The chord panel's info drawing (see `app::chord_panel`): the chord's tones stacked on a staff
 //! as one chord (seconds' heads side by side, accidentals in columns so none collide), a chord
-//! diagram on the fretted instrument of the key panel's switch (shown here too), and a keyboard
-//! with the chord's keys lit in their note colours, the root stronger. The staff, the switch and
-//! the keyboard are the key panel's own pieces (`ui::key_panel`).
+//! diagram on the fretted instrument of the key panel's switch (stacked on its right, as the key
+//! panel's), and a keyboard with the chord's keys lit in their note colours, the root stronger.
+//! The staff, the switch and the keyboard are the key panel's own pieces (`ui::key_panel`).
 //!
-//! Wide (from [`WIDE`]), the switch sits over the diagram on the right, the staff left of it;
-//! narrow, the switch runs across the top. The keyboard is always underneath.
+//! One composition: the staff and the diagram side by side, the keyboard under them spanning
+//! its width. Narrower than [`LEAST_W`] the staff runs across the top and the diagram sits under
+//! it. Compact (a short window) the keyboard's keys are smaller, so it is less tall.
 
 use crate::model::fretboard::{Diagram, Shape, pitch_at};
 use crate::model::spelling::{Spelled, TabInstrument};
-use crate::ui::key_panel::{self as kp, SheetInput, accidental, hair, head, ledgers, staff_lines, switch_boxes, text, y_at};
+use crate::ui::key_panel::{self as kp, Keys, SWITCH_W, SheetInput, accidental, hair, head, ledgers, staff_lines, switch_rows, text, y_at};
 use crate::ui::note_colour;
 use crate::ui::theme::{self, fade};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path};
 use iced::widget::text::Alignment;
-use iced::{Element, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
+use iced::{Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 
-/// The drawing's height.
-pub const HEIGHT: f32 = 160.0;
-/// From this width on, the switch over the diagram.
-pub const WIDE: f32 = 330.0;
+/// The composition's widest (the keyboard under it spans it).
+pub const MOST_W: f32 = 330.0;
+/// Its least side by side, and stacked.
+pub const LEAST_W: f32 = 214.0;
+pub const LEAST_STACKED_W: f32 = 120.0;
+/// The keyboard's white keys about this wide, and compact.
+const KEY_WHITE: f32 = 14.0;
+const KEY_WHITE_COMPACT: f32 = 10.5;
 
 pub struct ChordSheet {
     /// The voiced tones as written (ascending).
@@ -28,47 +33,59 @@ pub struct ChordSheet {
     pub root: u8,
     pub inst: TabInstrument,
     pub diagram: Option<Diagram>,
+    /// A short window: smaller keys.
+    pub compact: bool,
 }
 
-pub fn view<'a>(s: ChordSheet) -> Element<'a, SheetInput> {
-    canvas::Canvas::new(s).width(Length::Fill).height(HEIGHT).into()
+/// The drawing `w` wide (as tall as [`boxes`] needs).
+pub fn view<'a>(s: ChordSheet, w: f32) -> Element<'a, SheetInput> {
+    let h = boxes(w, s.compact, s.span()).size.height;
+    canvas::Canvas::new(s).width(w).height(h).into()
 }
 
-/// The parts' boxes at a size: staff, switch, diagram, keyboard.
+/// The parts' boxes at a width: staff, switch, diagram, keyboard.
 #[derive(Clone, Copy, Debug)]
 pub struct Boxes {
     pub staff: Rectangle,
     pub switch: Rectangle,
     pub diagram: Rectangle,
-    pub keys: Rectangle,
+    pub keys_at: Point,
+    pub keys: Keys,
     pub sp: f32,
+    pub size: Size,
 }
 
-pub fn boxes(size: Size) -> Boxes {
-    let w = size.width;
-    let keys = Rectangle::new(Point::new(0.0, 118.0), Size::new(w.min(15.0 * 26.0), 40.0));
-    if w >= WIDE {
-        // Staff and diagram side by side as one unit about the keyboard's width.
-        let dw = 176.0;
-        let sw = (w - dw - 16.0).min(200.0);
-        let x = sw + 16.0;
-        Boxes {
-            staff: Rectangle::new(Point::new(0.0, 8.0), Size::new(sw, 100.0)),
-            switch: Rectangle::new(Point::new(x - 14.0, 0.0), Size::new(dw + 14.0, 15.0)),
-            diagram: Rectangle::new(Point::new(x, 18.0), Size::new(dw, 96.0)),
-            keys,
-            sp: 7.5,
-        }
-    } else {
-        let dw = 92.0;
-        Boxes {
-            staff: Rectangle::new(Point::new(0.0, 20.0), Size::new((w - dw - 8.0).max(40.0), 92.0)),
-            switch: Rectangle::new(Point::new(-14.0, 0.0), Size::new(w + 14.0, 15.0)),
-            diagram: Rectangle::new(Point::new(w - dw, 20.0), Size::new(dw, 94.0)),
-            keys,
-            sp: 6.5,
-        }
+#[cfg(test)]
+impl Boxes {
+    pub fn keys_rect(&self) -> Rectangle {
+        Rectangle::new(self.keys_at, Size::new(self.keys.width(), self.keys.height()))
     }
+}
+
+/// The layout `w` wide (stacked under [`LEAST_W`]; `compact`: smaller keys) for tones from
+/// `span.0` to `span.1`.
+pub fn boxes(w: f32, compact: bool, span: (u8, u8)) -> Boxes {
+    let switch_h = 4.0 * kp::SWITCH_ROW;
+    let target = if compact { KEY_WHITE_COMPACT } else { KEY_WHITE };
+    let (staff, diagram, switch, top, sp) = if w < LEAST_W {
+        let staff = Rectangle::new(Point::ORIGIN, Size::new(w, 50.0));
+        let dw = (w - SWITCH_W - 6.0).clamp(40.0, 90.0);
+        let x = ((w - dw - 6.0 - SWITCH_W) / 2.0).floor().max(0.0);
+        let row = 84.0;
+        let diagram = Rectangle::new(Point::new(x, 54.0), Size::new(dw, row));
+        let switch = Rectangle::new(Point::new(x + dw + 6.0, 54.0 + ((row - switch_h) / 2.0).floor()), Size::new(SWITCH_W, switch_h));
+        (staff, diagram, switch, 54.0 + row + 8.0, 6.0)
+    } else {
+        let row = 96.0;
+        let dw = 84.0;
+        let switch = Rectangle::new(Point::new(w - SWITCH_W, ((row - switch_h) / 2.0).floor()), Size::new(SWITCH_W, switch_h));
+        let diagram = Rectangle::new(Point::new(switch.x - 4.0 - dw, 0.0), Size::new(dw, row));
+        let staff = Rectangle::new(Point::new(0.0, 4.0), Size::new((diagram.x - 12.0).max(40.0), row - 8.0));
+        (staff, diagram, switch, row + 10.0, 7.5)
+    };
+    let keys = kp::keys_for(w, span.0, span.1, target);
+    let keys_at = Point::new(((w - keys.width()) / 2.0).floor(), top);
+    Boxes { staff, switch, diagram, keys_at, keys, sp, size: Size::new(w, top + keys.height() + 1.0) }
 }
 
 impl ChordSheet {
@@ -120,16 +137,9 @@ impl ChordSheet {
         }
     }
 
-    fn switch(&self, f: &mut Frame, b: Rectangle) {
-        for (t, r) in switch_boxes(b) {
-            let on = t == self.inst;
-            let ink = if on { theme::text() } else { theme::text_faint() };
-            text(f, t.name(), Point::new(r.x + 4.0, r.y + r.height / 2.0), theme::CAPTION, ink, Alignment::Left);
-            if on {
-                let y = r.y + r.height + 0.5;
-                f.stroke(&Path::line(Point::new(r.x + 4.0, y), Point::new(r.x + r.width - 4.0, y)), hair(1.0, fade(theme::accent(), 0.9)));
-            }
-        }
+    /// The lowest and highest tones (the keyboard shows them).
+    pub fn span(&self) -> (u8, u8) {
+        (self.notes.first().map_or(60, |n| n.midi), self.notes.last().map_or(67, |n| n.midi))
     }
 
     fn diagram(&self, f: &mut Frame, b: Rectangle) {
@@ -151,7 +161,7 @@ impl ChordSheet {
         let marks = 11.0;
         let foot = 13.0;
         let fs = ((b.height - marks - foot) / f32::from(shown)).min(15.0).floor();
-        let gs = ((b.width - 40.0) / (n - 1) as f32).min(15.0).floor();
+        let gs = ((b.width - 30.0) / (n - 1) as f32).min(15.0).floor();
         let w = gs * (n - 1) as f32;
         let x0 = (b.x + (b.width - w) / 2.0).round() + 0.5;
         let y0 = (b.y + marks).round() + 0.5;
@@ -225,13 +235,9 @@ impl ChordSheet {
         text(f, &foot_words, Point::new(x0 + w / 2.0, y_bot + foot / 2.0 + 2.0), theme::CAPTION, theme::text_faint(), Alignment::Center);
     }
 
-    fn keys(&self, f: &mut Frame, b: Rectangle) {
-        let lo = self.notes.first().map_or(60, |n| n.midi);
-        let hi = self.notes.last().map_or(72, |n| n.midi);
-        let from = lo - lo % 12;
-        let to = (from + 24).max(hi + (12 - hi % 12) % 12).min(127);
+    fn keys(&self, f: &mut Frame, at: Point, k: &Keys) {
         let midis: Vec<u8> = self.notes.iter().map(|n| n.midi).collect();
-        kp::keyboard(f, b, (from, to), &|p| midis.contains(&p), self.root, &|_| false);
+        kp::keyboard(f, at, k, &|p| midis.contains(&p), self.root, &|_| false);
     }
 }
 
@@ -241,7 +247,7 @@ impl canvas::Program<SheetInput> for ChordSheet {
     fn update(&self, _: &mut (), event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<SheetInput>> {
         let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event else { return None };
         let at = cursor.position_in(bounds)?;
-        switch_boxes(boxes(bounds.size()).switch)
+        switch_rows(boxes(bounds.width, self.compact, self.span()).switch)
             .into_iter()
             .find(|(_, r)| r.contains(at))
             .map(|(t, _)| Action::publish(SheetInput::Tab(t)).and_capture())
@@ -249,17 +255,17 @@ impl canvas::Program<SheetInput> for ChordSheet {
 
     fn draw(&self, _: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        let b = boxes(bounds.size());
+        let b = boxes(bounds.width, self.compact, self.span());
         self.staff(&mut f, b.staff, b.sp);
-        self.switch(&mut f, b.switch);
+        kp::switch(&mut f, b.switch, self.inst);
         self.diagram(&mut f, b.diagram);
-        self.keys(&mut f, b.keys);
+        self.keys(&mut f, b.keys_at, &b.keys);
         vec![f.into_geometry()]
     }
 
     fn mouse_interaction(&self, _: &(), bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
         let Some(at) = cursor.position_in(bounds) else { return mouse::Interaction::default() };
-        if switch_boxes(boxes(bounds.size()).switch).iter().any(|(_, r)| r.contains(at)) {
+        if switch_rows(boxes(bounds.width, self.compact, self.span()).switch).iter().any(|(_, r)| r.contains(at)) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::default()
@@ -277,26 +283,43 @@ mod tests {
 
     #[test]
     fn the_parts_stay_inside_and_apart() {
-        for w in [220.0, 280.0, WIDE - 1.0, WIDE, 480.0, 700.0] {
-            let b = boxes(Size::new(w, HEIGHT));
-            for r in [b.staff, b.diagram, b.keys] {
-                assert!(r.x >= 0.0 && r.x + r.width <= w + 0.01 && r.y + r.height <= HEIGHT, "{w}: {r:?}");
+        for (w, compact) in [(LEAST_W, false), (280.0, false), (MOST_W, false), (LEAST_STACKED_W, true), (180.0, true), (240.0, true)] {
+            for span in [(60, 67), (48, 74), (57, 64)] {
+                let b = boxes(w, compact, span);
+                let h = b.size.height;
+                for r in [b.staff, b.diagram, b.switch, b.keys_rect()] {
+                    assert!(r.x >= -0.01 && r.x + r.width <= w + 0.01 && r.y >= 0.0 && r.y + r.height <= h + 0.01, "{w} {compact}: {r:?}");
+                }
+                let apart = |a: &Rectangle, c: &Rectangle| a.intersection(c).is_none_or(|i| i.width < 0.5 || i.height < 0.5);
+                assert!(apart(&b.staff, &b.diagram) && apart(&b.diagram, &b.switch) && apart(&b.staff, &b.switch), "{w} {compact}");
+                let keys = b.keys_rect();
+                assert!(keys.y >= b.staff.y + b.staff.height && keys.y >= b.diagram.y + b.diagram.height, "{w} {compact}");
+                // The tones are on the keyboard.
+                assert!(b.keys.from <= span.0 && b.keys.to >= span.1, "{w} {compact}: {:?}", b.keys);
             }
-            assert!(b.staff.x + b.staff.width <= b.diagram.x, "{w}");
-            assert!(b.keys.y >= b.staff.y + b.staff.height && b.keys.y >= b.diagram.y + b.diagram.height, "{w}");
-            let last = switch_boxes(b.switch).last().map_or(0.0, |x| x.1.x + x.1.width);
-            assert!(last <= w + 0.01, "{w}: switch to {last}");
+        }
+    }
+
+    #[test]
+    fn the_switch_is_stacked_right_of_the_diagram() {
+        for (w, compact) in [(LEAST_W, false), (MOST_W, false), (LEAST_STACKED_W, true), (200.0, true)] {
+            let b = boxes(w, compact, (60, 67));
+            let rows = switch_rows(b.switch);
+            assert!(rows.windows(2).all(|p| p[0].1.x == p[1].1.x && p[1].1.y > p[0].1.y), "{w}: stacked");
+            assert!(b.switch.x >= b.diagram.x + b.diagram.width, "{w}: right of the diagram");
+            let (mid_s, mid_d) = (b.switch.center_y(), b.diagram.center_y());
+            assert!((mid_s - mid_d).abs() <= 1.0, "{w}: beside it, centred: {mid_s} {mid_d}");
         }
     }
 
     #[test]
     fn seconds_sit_side_by_side_and_accidentals_do_not_collide() {
-        let s = ChordSheet { notes: vec![n(28, 0), n(29, 0), n(30, 0)], root: 0, inst: TabInstrument::Guitar, diagram: None };
+        let s = ChordSheet { notes: vec![n(28, 0), n(29, 0), n(30, 0)], root: 0, inst: TabInstrument::Guitar, diagram: None, compact: false };
         // c d e: d beside c, e back in line.
         let sh = s.head_shifts(8.0);
         assert!(sh[0] == 0.0 && sh[1] > 0.0 && sh[2] == 0.0);
         // e♭ g b♭ d♭ (thirds apart): alternate columns where within a sixth.
-        let s = ChordSheet { notes: vec![n(30, -1), n(32, 0), n(34, -1), n(36, -1)], root: 3, inst: TabInstrument::Guitar, diagram: None };
+        let s = ChordSheet { notes: vec![n(30, -1), n(32, 0), n(34, -1), n(36, -1)], root: 3, inst: TabInstrument::Guitar, diagram: None, compact: false };
         let cols = s.acc_columns();
         for i in 0..4 {
             for j in 0..4 {

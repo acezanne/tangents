@@ -7,7 +7,7 @@
 //! place.
 //!
 //! The colours come from the theme ([`Palette`]): light or dark, and four base colours (main
-//! background, panel background, mixer background, accent); everything else is derived from those
+//! background, panel background, secondary background, accent); everything else is derived from those
 //! by the functions below. The app holds its palette in its state (from `prefs.json`) and
 //! installs it here ([`install`]) on the UI thread; views, canvases and style functions read it
 //! with [`current`] and the colour functions. A thread-local, not a parameter: some 900 places
@@ -33,8 +33,9 @@ pub struct Palette {
     pub background: Color,
     /// The floating panels' ground (drawn translucent in dark mode).
     pub panel: Color,
-    /// The mixer's wash over the panel (drawn as a light wash).
-    pub mixer: Color,
+    /// The secondary background: a lighter wash over the panel (the mixer's ground, the chord
+    /// and key panels' right sides; see [`secondary_bg`]).
+    pub secondary: Color,
     pub accent: Color,
 }
 
@@ -45,7 +46,7 @@ impl Palette {
         backdrop: Backdrop::Plain,
         background: Color::from_rgb8(0x02, 0x02, 0x09),
         panel: Color::from_rgb8(14, 11, 32),
-        mixer: Color::from_rgb8(82, 79, 128),
+        secondary: Color::from_rgb8(82, 79, 128),
         accent: Color::from_rgb8(0xc9, 0xa2, 0xff),
     };
 
@@ -55,7 +56,7 @@ impl Palette {
         backdrop: Backdrop::Plain,
         background: Color::from_rgb8(0xdd, 0xd7, 0xcc),
         panel: Color::from_rgb8(0xe9, 0xe4, 0xdb),
-        mixer: Color::from_rgb8(0xcf, 0xc8, 0xbb),
+        secondary: Color::from_rgb8(0xcf, 0xc8, 0xbb),
         accent: Color::from_rgb8(0x6a, 0x3f, 0xc0),
     };
 
@@ -77,7 +78,7 @@ impl Palette {
             backdrop: p.backdrop,
             background: pick(&c.background, d.background),
             panel: pick(&c.panel, d.panel),
-            mixer: pick(&c.mixer, d.mixer),
+            secondary: pick(&c.secondary, d.secondary),
             accent: pick(&c.accent, d.accent),
         })
     }
@@ -208,10 +209,50 @@ pub fn panel_shadow() -> Color {
     by_mode(rgba(0, 0, 4, 170), rgba(70, 55, 30, 56))
 }
 
-/// The upper part of the right panel (the connected devices, the strips, the tabs): a wash of the
-/// mixer colour over the panel's ground, down to the inspected channel's line.
-pub fn mixer_fill() -> Color {
-    with_alpha(current().mixer, if is_dark() { 51 } else { 150 })
+/// The secondary background: the panel's lighter ground, a wash of the theme's secondary colour
+/// over the panel (set in settings → look & feel as "secondary background"). Meant for reuse
+/// wherever a panel sets a quieter part apart: the right panel's upper part (the connected
+/// devices, the strips, the tabs, down to the inspected channel's line), the chord and key
+/// panels' right sides (see [`secondary_side`]), the sends' xy pad.
+pub fn secondary_bg() -> Color {
+    with_alpha(current().secondary, if is_dark() { 51 } else { 150 })
+}
+
+/// A drawn keyboard's white keys (the key and chord panels): white-ish in both modes, as a real
+/// one. Dark: a soft off-white, the panel's hue in it; light: paper, a touch whiter than the
+/// panel (its keys set apart by [`key_white_edge`]).
+pub fn key_white() -> Color {
+    let p = current().panel;
+    if is_dark() { over(ink(214), p) } else { mix(p, Color::WHITE, 0.82) }
+}
+
+/// The white keys' edge: the gap between them (dark: the panel's ground shows; light: a line).
+pub fn key_white_edge() -> Color {
+    by_mode(over(ink(70), current().panel), ink(70))
+}
+
+/// A drawn keyboard's black keys: near black in both modes (the background's in dark, the warm
+/// ink in light), a thin lighter edge ([`key_black_edge`]).
+pub fn key_black() -> Color {
+    if is_dark() { over(ink(12), background()) } else { over(ink(222), current().panel) }
+}
+
+pub fn key_black_edge() -> Color {
+    by_mode(ink(84), ink(255))
+}
+
+/// The secondary background as an opaque ground, for what floats off the panels (the tool
+/// switcher's submenu strip, the recording helper): [`secondary_bg`] over the panel's ground over
+/// the background, the same colour the mixer shows.
+pub fn secondary_ground() -> Color {
+    over(secondary_bg(), over(panel_fill(), background()))
+}
+
+/// An xy pad's face (every pad: the tg- effects', the synth's, the sends', variance, the
+/// performance pads): the secondary background, a touch lighter under the pointer. On a panel
+/// already on the secondary background the pad's hairline edge still sets it apart.
+pub fn pad_face(hot: bool) -> [Color; 2] {
+    [secondary_bg(), ink(if hot { 8 } else { 3 })]
 }
 
 /// The grid's own field, where the arrangement is: a faint lift off the background.
@@ -919,12 +960,24 @@ pub fn panel(_theme: &Theme) -> container::Style {
     floating(panel_fill(), RADIUS_PANEL)
 }
 
-/// The right panel's upper part (see [`mixer_fill()`]): inside the panel's edge, its top corners
+/// A floating panel's right side on the secondary background (see [`secondary_bg`]): inside the
+/// panel's edge (the panel padded by its 1-point edge), its right corners following the panel's,
+/// square on the left where it meets the panel's own ground: one full-height region.
+pub fn secondary_side(_theme: &Theme) -> container::Style {
+    let r = RADIUS_PANEL - 1.0;
+    container::Style {
+        background: Some(Background::Color(secondary_bg())),
+        border: Border { radius: iced::border::Radius { top_left: 0.0, top_right: r, bottom_right: r, bottom_left: 0.0 }, ..Border::default() },
+        ..container::Style::default()
+    }
+}
+
+/// The right panel's upper part (see [`secondary_bg()`]): inside the panel's edge, its top corners
 /// following the panel's, square where the inspected channel's line closes it.
 pub fn mixer_lift(_theme: &Theme) -> container::Style {
     let r = RADIUS_PANEL - 1.0;
     container::Style {
-        background: Some(Background::Color(mixer_fill())),
+        background: Some(Background::Color(secondary_bg())),
         border: Border { radius: iced::border::Radius { top_left: r, top_right: r, bottom_right: 0.0, bottom_left: 0.0 }, ..Border::default() },
         ..container::Style::default()
     }
@@ -964,6 +1017,11 @@ pub fn rail(_theme: &Theme) -> container::Style {
     floating(panel_fill(), 999.0)
 }
 
+/// The tool switcher's submenu strip: a floating pill as the rail, on the secondary ground.
+pub fn secondary_strip(_theme: &Theme) -> container::Style {
+    floating(secondary_ground(), 999.0)
+}
+
 /// A popover's surface.
 pub fn popover(_theme: &Theme) -> container::Style {
     container::Style {
@@ -978,6 +1036,11 @@ pub fn popover(_theme: &Theme) -> container::Style {
 /// A module card in the synth pane: barely there, a hairline grouping.
 pub fn card(_theme: &Theme) -> container::Style {
     container::Style { background: Some(Background::Color(ink(6))), border: border(line(), 1.0, RADIUS), ..container::Style::default() }
+}
+
+/// A card on the secondary ground (the recording helper).
+pub fn secondary_card(_theme: &Theme) -> container::Style {
+    container::Style { background: Some(Background::Color(secondary_ground())), border: border(line_strong(), 1.0, RADIUS), ..container::Style::default() }
 }
 
 /// A card lit in the accent (a matrix row just made or asked for).
@@ -1038,6 +1101,31 @@ mod tests {
     use iced::Color;
 
     #[test]
+    fn every_secondary_ground_follows_the_themes_secondary_background() {
+        use super::*;
+        let bg = |s: container::Style| match s.background {
+            Some(Background::Color(c)) => c,
+            _ => Color::TRANSPARENT,
+        };
+        let t = Theme::Dark;
+        for base in [Palette::DARK, Palette::LIGHT] {
+            install(base);
+            let before = [bg(secondary_side(&t)), bg(secondary_strip(&t)), bg(secondary_card(&t)), pad_face(false)[0], secondary_ground()];
+            // The chord and key panels' sides, the tool submenu strip, the recording helper's
+            // card, the xy pads' face: all of them move with the one colour.
+            install(Palette { secondary: Color::from_rgb8(40, 90, 70), ..base });
+            let after = [bg(secondary_side(&t)), bg(secondary_strip(&t)), bg(secondary_card(&t)), pad_face(false)[0], secondary_ground()];
+            for (i, (a, b)) in before.iter().zip(&after).enumerate() {
+                assert_ne!(a, b, "{i}: follows the secondary background");
+            }
+            assert_eq!(after[0], secondary_bg(), "the panels' sides are its wash");
+            assert_eq!(after[3], secondary_bg(), "the pads' face too");
+            assert_eq!(after[1], secondary_ground(), "the strip its opaque ground");
+        }
+        install(Palette::DARK);
+    }
+
+    #[test]
     fn a_faint_mark_reaches_its_contrast_in_a_dark_ink_and_a_light_one() {
         use super::{SIGNATURE, background, contrast, faint, mix};
         let violet = Color::from_rgb8(0xe6, 0xd4, 0xff);
@@ -1069,7 +1157,7 @@ mod tests {
         assert_eq!(surface_2(), rgba8(255, 255, 255, 23));
         assert_eq!(line_strong(), rgba8(255, 255, 255, 41));
         assert_eq!(panel_fill(), rgba8(14, 11, 32, 188));
-        assert_eq!(mixer_fill(), rgba8(82, 79, 128, 51));
+        assert_eq!(secondary_bg(), rgba8(82, 79, 128, 51));
         assert_eq!(popover_fill(), rgba8(18, 14, 40, 255));
         assert_eq!(panel_edge(), rgba8(196, 204, 255, 30));
         assert_eq!(panel_shadow(), rgba8(0, 0, 4, 170));
@@ -1099,7 +1187,7 @@ mod tests {
             // The grounds text sits on: the background, a panel over it, the mixer's wash over
             // that, a popover.
             let panel = over(panel_fill(), bg);
-            for (name, ground) in [("background", bg), ("panel", panel), ("mixer", over(mixer_fill(), panel)), ("popover", popover_fill())] {
+            for (name, ground) in [("background", bg), ("panel", panel), ("mixer", over(secondary_bg(), panel)), ("popover", popover_fill())] {
                 let primary = contrast(over(text(), ground), ground);
                 let dim = contrast(over(text_dim(), ground), ground);
                 let faint = contrast(over(text_faint(), ground), ground);

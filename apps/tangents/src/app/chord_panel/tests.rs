@@ -252,3 +252,120 @@ fn the_scratchpad_wraps_its_chords_rather_than_squeezing_them() {
     assert_eq!(pad_rows(236.0, 3).1, PAD_W.min(pad_rows(236.0, 3).1), "few: full width");
     assert!(pad_rows(236.0, 12).0 < 12, "many in a narrow column: wrapped");
 }
+
+/// The window sizes looked at: the room the editors have (rail and inspector out), bars.
+fn sizes() -> Vec<(f32, i64)> {
+    [1, 4, 16].into_iter().flat_map(|bars| [560.0, 700.0, 960.0, 1240.0, 1700.0].map(|avail| (avail, bars))).collect()
+}
+
+fn at_size(a: &mut Tangents, avail: f32, bars: i64) {
+    let r = a.studio.action("bars", |s, k| s.set_bars(k, bars));
+    a.report(r);
+    a.view.avail_w = avail;
+}
+
+#[test]
+fn the_panels_span_the_grid_exactly() {
+    use crate::model::viewport::GUTTER;
+    let mut a = panel();
+    for (avail, bars) in sizes() {
+        at_size(&mut a, avail, bars);
+        let block = a.view.block(a.studio.total_ticks());
+        // Both panels sit after the gutter (the editors' column starts at the block's left) and
+        // are the grid's width: their edges the bar-1 line and the grid's right edge.
+        let what = format!("{avail} {bars}");
+        assert!((a.chord_room() - block.grid_w).abs() < 0.01, "{what}");
+        let left = block.left + GUTTER;
+        let right = left + a.chord_room();
+        assert!((left - (block.left + GUTTER)).abs() < 0.01 && (right - (block.left + block.unit())).abs() < 0.01, "{what}");
+        // The chord panel's sides fill it: the left side, the secondary side, the edge.
+        let g = a.panel_geo();
+        assert!((g.l.left + g.l.right + EDGE - block.grid_w).abs() < 0.01, "{what}: {:?}", g.l);
+        // The key panel's info and its left side within it.
+        a.view.key_panel = true;
+        let (info_w, h) = a.key_geo(block.grid_w);
+        assert!(info_w > 0.0 && info_w < block.grid_w && h > 0.0, "{what}");
+        a.view.key_panel = false;
+    }
+}
+
+#[test]
+fn the_matrix_columns_sit_under_the_lanes_blocks_and_match_them() {
+    let mut a = panel();
+    for scratch in [false, true] {
+        if scratch {
+            // Twelve scratchpad chords in the lane: crowded, its pitch is the matrix's still.
+            let pad: Vec<Abs> = (0..12u8).map(|r| triad(r, r % 2 == 1)).collect();
+            a.projects.set_scratchpad(pad);
+            a.projects.set_lane_scratch(true);
+        }
+        for (avail, bars) in sizes() {
+            at_size(&mut a, avail, bars);
+            let fit = a.lane_fit();
+            let g = a.panel_geo_at(false);
+            let what = format!("{scratch} {avail} {bars}: {fit:?} {:?}", g.l);
+            if g.l.right < RIGHT_MIN + 0.5 {
+                continue; // a grid too narrow for the matrix and the info side by side
+            }
+            // Column i at i × pitch from the grid's left edge, as lane block i.
+            assert_eq!(g.l.pitch, fit.pitch(), "{what}");
+            assert_eq!(g.l.gap, fit.gap, "{what}");
+            assert_eq!(g.l.block, (fit.chord, crate::app::sections::BLOCK_H), "{what}: the lane's blocks' size");
+            for i in 0..8 {
+                assert_eq!(i as f32 * g.l.pitch, i as f32 * (fit.chord + fit.gap), "{what}");
+            }
+            // Compact keeps the columns, only their height changes.
+            let c = a.panel_geo_at(true);
+            assert_eq!((c.l.pitch, c.l.block.0), (g.l.pitch, g.l.block.0), "{what}");
+            assert!(c.panel_h() < g.panel_h(), "{what}: compact is shorter");
+        }
+    }
+}
+
+#[test]
+fn the_info_block_is_centred_in_its_room() {
+    let mut a = panel();
+    for (avail, bars) in sizes() {
+        at_size(&mut a, avail, bars);
+        for compact in [false, true] {
+            let g = a.panel_geo_at(compact);
+            let (x, y) = info_place(g.room, g.comp);
+            let what = format!("{avail} {bars} {compact}: {g:?}");
+            assert!(g.comp.width <= g.room.width + 0.01 && g.comp.height <= g.room.height + 0.01, "{what}: it fits");
+            assert!((x + g.comp.width / 2.0 - g.room.width / 2.0).abs() <= 1.0, "{what}: across");
+            assert!((y + g.comp.height / 2.0 - g.room.height / 2.0).abs() <= 1.0, "{what}: down");
+            assert!((g.scratch_h + g.room.height - g.content_h).abs() < 0.01, "{what}: the room is what the scratchpad leaves");
+        }
+    }
+}
+
+#[test]
+fn a_short_window_makes_the_panel_compact_and_leaves_some_canvas() {
+    let mut a = panel();
+    let room = 960.0 - crate::ui::theme::RAIL_W - a.view.pane_w;
+    at_size(&mut a, room, 1);
+    a.editors_h.set(0.0);
+    assert!(!a.panel_geo().l.compact, "before the first layout: full size");
+    a.editors_h.set(900.0);
+    assert!(!a.panel_geo().l.compact, "a tall window: the lane's block height");
+    a.editors_h.set(470.0);
+    let g = a.panel_geo();
+    assert!(g.l.compact, "960 × 640: compact");
+    assert!(g.panel_h() < a.panel_geo_at(false).panel_h());
+}
+
+#[test]
+fn the_options_flow_into_lines_within_the_width() {
+    for width in [200.0, 260.0, 400.0, 900.0] {
+        let widths = [126.0, 94.0, 94.0, 178.0, 88.0, 162.0, 223.0, 58.0, 70.0];
+        let lines = flow(&widths, width);
+        let mut seen: Vec<usize> = lines.iter().flatten().copied().collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..widths.len()).collect::<Vec<_>>(), "{width}: each once");
+        for l in &lines {
+            let used = l.iter().map(|i| widths[*i]).sum::<f32>() + GROUP_GAP * (l.len() as f32 - 1.0);
+            assert!(used <= width || l.len() == 1, "{width}: {l:?}");
+            assert!(l.windows(2).all(|p| p[0] < p[1]), "{width}: in order within a line");
+        }
+    }
+}

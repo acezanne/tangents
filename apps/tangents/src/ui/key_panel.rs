@@ -1,11 +1,18 @@
 //! The key panel's drawing (see `app::key_panel`): the scale on a five-line staff with a treble
-//! clef, its tablature on a fretted instrument (with the instrument switch over it), and a
-//! two-octave keyboard with the scale's keys lit in their note colours, the root stronger. All
-//! thin vector lines: the clef, the accidentals and the note heads are paths drawn here, no
-//! glyphs. The note playing in a preview lights up on all three.
+//! clef, its tablature on a fretted instrument (the instrument switch stacked on its right), and
+//! a keyboard with the scale's keys lit in their note colours, the root stronger. All thin vector
+//! lines: the clef, the accidentals and the note heads are paths drawn here, no glyphs. The note
+//! playing in a preview lights up on all three.
 //!
-//! Wide, the staff and the tab sit side by side over the keyboard; narrow (under [`WIDE`]), they
-//! stack: staff, tab, keyboard.
+//! Wide (from [`WIDE`]), the staff and the tab sit side by side over the keyboard; narrower they
+//! stack: staff, tab, keyboard. The drawing is as tall as its parts need at its width.
+//!
+//! **The keyboard** ([`keyboard`], shared with the chord panel) has a real piano's proportions:
+//! white keys [`KEY_RATIO`] times as long as they are wide, black keys [`BLACK_W`] of a white
+//! key's width and [`BLACK_L`] of its length, set where a real keyboard sets them (c♯ and d♯ off
+//! centre in the c–e group, f♯ g♯ a♯ in the f–b group; see [`black_centre`]). As many octaves
+//! show as the width holds at about the key width asked for ([`keys_for`]), the notes that must
+//! show always among them. The white keys are white-ish in both modes.
 
 use crate::model::spelling::{Spelled, TabInstrument};
 use crate::ui::note_colour;
@@ -15,13 +22,13 @@ use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke, T
 use iced::widget::text::Alignment;
 use iced::{Color, Element, Length, Pixels, Point, Radians, Rectangle, Renderer, Size, Theme, Vector, mouse};
 
-/// The drawing's height (both layouts).
-pub const HEIGHT: f32 = 150.0;
 /// From this width on, staff and tab side by side.
-pub const WIDE: f32 = 460.0;
-/// The keyboard: c4 up to c6.
-const KEYS_FROM: u8 = 60;
-const KEYS_TO: u8 = 84;
+pub const WIDE: f32 = 440.0;
+/// The stacked instrument switch: its width, a row's height.
+pub const SWITCH_W: f32 = 54.0;
+pub const SWITCH_ROW: f32 = 16.0;
+/// The keyboard's white keys about this wide (the width sets how many octaves show).
+pub const KEY_WHITE: f32 = 12.5;
 
 pub struct Sheet {
     pub notes: Vec<Spelled>,
@@ -40,63 +47,74 @@ pub enum SheetInput {
     Tab(TabInstrument),
 }
 
-pub fn view<'a>(s: Sheet) -> Element<'a, SheetInput> {
-    canvas::Canvas::new(s).width(Length::Fill).height(HEIGHT).into()
+/// The drawing `w` wide (as tall as its layout needs, see [`boxes`]).
+pub fn view<'a>(s: Sheet, w: f32) -> Element<'a, SheetInput> {
+    let h = boxes(w, s.span()).size.height;
+    canvas::Canvas::new(s).width(Length::Fill).height(h).into()
 }
 
-/// The three parts' boxes at a size: staff, tab (its switch on top), keyboard.
+/// The parts' boxes at a width: staff, tab (strings), its switch, keyboard.
 #[derive(Clone, Copy, Debug)]
 pub struct Boxes {
     pub staff: Rectangle,
     pub tab: Rectangle,
-    pub keys: Rectangle,
+    pub switch: Rectangle,
+    pub keys_at: Point,
+    pub keys: Keys,
     /// The staff's line spacing.
     pub sp: f32,
-    /// The tab's string spacing, and its first string's distance under the box's top.
+    /// The tab's string spacing.
     pub string_gap: f32,
-    pub strings_top: f32,
     /// The strings' labels' size.
     pub label: f32,
+    /// The whole drawing.
+    pub size: Size,
 }
 
-pub fn boxes(size: Size) -> Boxes {
-    let w = size.width;
-    if w >= WIDE {
+/// The layout `w` wide for notes from `span.0` to `span.1` (MIDI).
+pub fn boxes(w: f32, span: (u8, u8)) -> Boxes {
+    let keys = keys_for(w, span.0, span.1, KEY_WHITE);
+    let switch_h = 4.0 * SWITCH_ROW;
+    let (staff, tab, switch, top, sp, string_gap, label) = if w >= WIDE {
         let sw = (w * 0.5).floor();
-        Boxes {
-            staff: Rectangle::new(Point::ORIGIN, Size::new(sw, 80.0)),
-            tab: Rectangle::new(Point::new(sw + 18.0, 0.0), Size::new(w - sw - 18.0, 80.0)),
-            keys: Rectangle::new(Point::new(0.0, 90.0), Size::new(w.min(15.0 * 30.0), 56.0)),
-            sp: 8.5,
-            string_gap: 10.0,
-            strings_top: 26.0,
-            label: theme::CAPTION,
-        }
+        let row = 76.0;
+        let tab = Rectangle::new(Point::new(sw + 18.0, 0.0), Size::new(w - sw - 18.0 - SWITCH_W - 10.0, row));
+        let switch = Rectangle::new(Point::new(w - SWITCH_W, (row - switch_h) / 2.0), Size::new(SWITCH_W, switch_h));
+        (Rectangle::new(Point::ORIGIN, Size::new(sw, row)), tab, switch, row + 10.0, 8.0, 10.0, theme::CAPTION)
     } else {
-        Boxes {
-            staff: Rectangle::new(Point::ORIGIN, Size::new(w, 50.0)),
-            tab: Rectangle::new(Point::new(0.0, 50.0), Size::new(w, 64.0)),
-            keys: Rectangle::new(Point::new(0.0, 118.0), Size::new(w.min(15.0 * 26.0), 32.0)),
-            sp: 6.0,
-            string_gap: 8.4,
-            strings_top: 20.0,
-            label: 8.5,
-        }
-    }
+        let staff = Rectangle::new(Point::ORIGIN, Size::new(w, 50.0));
+        let row = switch_h;
+        let tab = Rectangle::new(Point::new(0.0, 54.0), Size::new((w - SWITCH_W - 10.0).max(40.0), row));
+        let switch = Rectangle::new(Point::new(w - SWITCH_W, 54.0), Size::new(SWITCH_W, switch_h));
+        (staff, tab, switch, 54.0 + row + 10.0, 6.0, 9.0, 8.5)
+    };
+    let keys_at = Point::new(((w - keys.width()) / 2.0).floor(), top);
+    let size = Size::new(w, top + keys.height() + 1.0);
+    Boxes { staff, tab, switch, keys_at, keys, sp, string_gap, label, size }
 }
 
-/// The switch's labels' boxes in the tab's box.
-pub fn switch_boxes(tab: Rectangle) -> Vec<(TabInstrument, Rectangle)> {
-    let mut x = tab.x + 14.0;
+/// The stacked switch's rows in its box: one per instrument, top to bottom.
+pub fn switch_rows(r: Rectangle) -> Vec<(TabInstrument, Rectangle)> {
     TabInstrument::ALL
         .into_iter()
-        .map(|t| {
-            let w = t.name().chars().count() as f32 * 5.6 + 8.0;
-            let r = Rectangle::new(Point::new(x - 4.0, tab.y), Size::new(w, 15.0));
-            x += w + 6.0;
-            (t, r)
-        })
+        .enumerate()
+        .map(|(i, t)| (t, Rectangle::new(Point::new(r.x, r.y + i as f32 * SWITCH_ROW), Size::new(r.width, SWITCH_ROW))))
         .collect()
+}
+
+/// The switch stacked in box `r`, `on` chosen: its name bright with an accent tick before it,
+/// the others faint. The same control in both panels.
+pub fn switch(f: &mut Frame, r: Rectangle, on: TabInstrument) {
+    for (t, b) in switch_rows(r) {
+        let chosen = t == on;
+        let ink = if chosen { theme::text() } else { theme::text_faint() };
+        let y = b.y + b.height / 2.0;
+        text(f, t.name(), Point::new(b.x + 9.0, y), theme::CAPTION, ink, Alignment::Left);
+        if chosen {
+            let x = b.x + 2.5;
+            f.stroke(&Path::line(Point::new(x, y - 4.5), Point::new(x, y + 4.5)), hair(1.5, fade(theme::accent(), 0.95)));
+        }
+    }
 }
 
 pub fn text(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: Alignment) {
@@ -120,6 +138,11 @@ impl Sheet {
         note_colour::of(i32::from(midi))
     }
 
+    /// The lowest and highest notes (the keyboard shows them).
+    pub fn span(&self) -> (u8, u8) {
+        (self.notes.first().map_or(60, |n| n.midi), self.notes.last().map_or(72, |n| n.midi))
+    }
+
     /// The notes' x positions in a box from `x0` to `x1`, after `lead` points.
     fn xs(&self, x0: f32, x1: f32, lead: f32, most: f32) -> Vec<f32> {
         let n = self.notes.len().max(2);
@@ -140,25 +163,15 @@ impl Sheet {
         }
     }
 
-    fn tab(&self, f: &mut Frame, b: Rectangle, gap: f32, top: f32, label: f32) {
-        // The switch.
-        for (t, r) in switch_boxes(b) {
-            let on = t == self.inst;
-            let ink = if on { theme::text() } else { theme::text_faint() };
-            text(f, t.name(), Point::new(r.x + 4.0, r.y + r.height / 2.0), theme::CAPTION, ink, Alignment::Left);
-            if on {
-                let y = r.y + r.height + 0.5;
-                f.stroke(&Path::line(Point::new(r.x + 4.0, y), Point::new(r.x + r.width - 4.0, y)), hair(1.0, fade(theme::accent(), 0.9)));
-            }
-        }
+    fn tab(&self, f: &mut Frame, b: Rectangle, gap: f32, label: f32) {
         let strings = self.inst.strings();
         let n = strings.len();
-        let first_y = b.y + top;
-        // The top line is the first string (the last listed).
+        // The strings centred in the box; the top line is the first string (the last listed).
+        let first_y = b.y + (b.height - (n.max(1) - 1) as f32 * gap) / 2.0;
         let y_of = |i: usize| first_y + (n - 1 - i) as f32 * gap;
         let lx = b.x + 14.0;
         let x1 = b.x + b.width;
-        let xs = self.xs(lx, x1, 18.0, 30.0);
+        let xs = self.xs(lx, x1, 14.0, 30.0);
         let lines = theme::line_strong();
         for (i, s) in strings.iter().enumerate() {
             let y = y_of(i).round() + 0.5;
@@ -191,7 +204,7 @@ impl Sheet {
                 f.stroke(&Path::line(Point::new(at, y), Point::new(x1, y)), hair(1.0, lines));
             }
         }
-        // The tab's bars at its ends.
+        // The tab's bar at its start.
         let (ya, yb) = (y_of(n - 1), y_of(0));
         f.stroke(&Path::line(Point::new(lx, ya), Point::new(lx, yb)), hair(1.0, lines));
         for (k, ((si, fret), x)) in self.tab.iter().zip(&xs).enumerate() {
@@ -204,50 +217,168 @@ impl Sheet {
         }
     }
 
-    fn keys(&self, f: &mut Frame, b: Rectangle) {
+    fn keys(&self, f: &mut Frame, at: Point, k: &Keys) {
         let lit = self.lit.and_then(|i| self.notes.get(i)).map(|n| n.midi);
-        keyboard(f, b, (KEYS_FROM, KEYS_TO), &|p| self.pcs[usize::from(p % 12)], self.root, &|p| lit == Some(p));
+        keyboard(f, at, k, &|p| self.pcs[usize::from(p % 12)], self.root, &|p| lit == Some(p));
     }
 }
 
-/// A keyboard from `range.0` to `range.1` (white keys at both ends) in box `b`: the keys
-/// `inside` washed in their note colours with a bar at their foot, the root's (`root`, a pitch
-/// class) stronger with a dot; the keys `lit` filled. Shared by the key and chord panels.
-pub fn keyboard(f: &mut Frame, b: Rectangle, range: (u8, u8), inside: &dyn Fn(u8) -> bool, root: u8, lit: &dyn Fn(u8) -> bool) {
-    let whites: Vec<u8> = (range.0..=range.1).filter(|p| !is_black(*p)).collect();
-    let kw = (b.width / whites.len().max(1) as f32).min(30.0).floor();
-    let kh = b.height;
-    let x_of_white = |p: u8| whites.iter().position(|w| *w == p).map_or(0.0, |i| b.x + i as f32 * kw);
-    let line = theme::line_strong();
-    let key = |f: &mut Frame, p: u8, r: Rectangle, black: bool| {
-        let pc = p % 12;
-        let inside = inside(p);
-        let c = note_colour::of(i32::from(p));
-        let is_root = pc == root % 12;
-        let shape = Path::rounded_rectangle(r.position(), r.size(), 2.0.into());
-        if black {
-            f.fill(&shape, theme::over(theme::shade(120), theme::background()));
-        }
-        if inside {
-            let a = if is_root { 0.34 } else { 0.12 };
-            f.fill(&shape, fade(c, if black { a + 0.2 } else { a }));
-            let bar = Path::line(Point::new(r.x + 3.0, r.y + r.height - 3.5), Point::new(r.x + r.width - 3.0, r.y + r.height - 3.5));
-            f.stroke(&bar, hair(if is_root { 2.0 } else { 1.2 }, c));
-        }
-        if lit(p) {
-            f.fill(&shape, fade(c, 0.75));
-        }
-        f.stroke(&shape, hair(1.0, if inside { fade(c, 0.7) } else { line }));
-        if inside && is_root {
-            f.fill(&Path::circle(Point::new(r.x + r.width / 2.0, r.y + r.height - 10.0), 2.2), c);
-        }
-    };
-    for &p in &whites {
-        key(f, p, Rectangle::new(Point::new(x_of_white(p) + 0.5, b.y + 0.5), Size::new(kw - 1.0, kh - 1.0)), false);
+// ---- the keyboard ------------------------------------------------------------------------------
+
+/// A white key's length over its width (a real one: about 150 by 23.5 mm).
+pub const KEY_RATIO: f32 = 6.0;
+/// A black key's width and length, of a white key's.
+pub const BLACK_W: f32 = 0.58;
+pub const BLACK_L: f32 = 0.64;
+
+/// A white key's place among the white keys from MIDI 0 (a black key: the white under it).
+pub fn white_index(p: u8) -> i32 {
+    const AT: [i32; 12] = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
+    i32::from(p / 12) * 7 + AT[usize::from(p % 12)]
+}
+
+/// A black key's centre, in white key widths from its octave's c, as on a real keyboard: the
+/// c–e group's three white keys shared by five equal keys (c♯ at 0.9, d♯ at 2.1), the f–b
+/// group's four by seven (f♯ at 3 6/7, g♯ at 5, a♯ at 6 1/7). None for a white key.
+pub fn black_centre(pc: u8) -> Option<f32> {
+    match pc % 12 {
+        1 => Some(0.9),
+        3 => Some(2.1),
+        6 => Some(3.0 + 6.0 / 7.0),
+        8 => Some(5.0),
+        10 => Some(3.0 + 22.0 / 7.0),
+        _ => None,
     }
-    for p in (range.0..=range.1).filter(|p| is_black(*p)) {
-        let x = x_of_white(p - 1) + kw * 0.68;
-        key(f, p, Rectangle::new(Point::new(x, b.y + 0.5), Size::new(kw * 0.62, kh * 0.6)), true);
+}
+
+/// A keyboard: from `from` to `to` (white keys at both ends), its white keys `white` wide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keys {
+    pub from: u8,
+    pub to: u8,
+    pub white: f32,
+}
+
+impl Keys {
+    pub fn whites(&self) -> usize {
+        (white_index(self.to) - white_index(self.from) + 1).max(0) as usize
+    }
+
+    pub fn width(&self) -> f32 {
+        self.whites() as f32 * self.white
+    }
+
+    pub fn height(&self) -> f32 {
+        (self.white * KEY_RATIO).round()
+    }
+
+    /// Its keys' boxes with its top left at `at`: the white keys left to right, then the black
+    /// ones (each between two of its white keys).
+    pub fn rects(&self, at: Point) -> Vec<(u8, Rectangle)> {
+        let (ww, h) = (self.white, self.height());
+        let first = white_index(self.from);
+        let mut out: Vec<(u8, Rectangle)> = (self.from..=self.to)
+            .filter(|p| !is_black(*p))
+            .map(|p| (p, Rectangle::new(Point::new(at.x + (white_index(p) - first) as f32 * ww, at.y), Size::new(ww, h))))
+            .collect();
+        for p in (self.from..=self.to).filter(|p| is_black(*p) && *p > self.from && *p < self.to) {
+            let c = black_centre(p).unwrap_or(0.0);
+            let octave_c = white_index(p - p % 12);
+            let cx = at.x + ((octave_c - first) as f32 + c) * ww;
+            let bw = (ww * BLACK_W).round().max(2.0);
+            out.push((p, Rectangle::new(Point::new(cx - bw / 2.0, at.y), Size::new(bw, (h * BLACK_L).round()))));
+        }
+        out
+    }
+}
+
+/// The white key a note sits on or just under (`up`: just over).
+fn white_at(p: u8, up: bool) -> u8 {
+    if !is_black(p) {
+        p
+    } else if up {
+        p + 1
+    } else {
+        p - 1
+    }
+}
+
+/// The keyboard for a box `width` wide that must show `lo` to `hi`: at least an octave and the
+/// notes, then as many keys as fit at about `target` points a white key (the notes kept in the
+/// middle), each white key as wide as divides the width.
+pub fn keys_for(width: f32, lo: u8, hi: u8, target: f32) -> Keys {
+    let (lo, hi) = (lo.clamp(21, 108), hi.clamp(21, 108).max(lo.clamp(21, 108)));
+    let (mut from, mut to) = (white_at(lo, false), white_at(hi, true));
+    let count = |a: u8, b: u8| (white_index(b) - white_index(a) + 1) as usize;
+    let next = |p: u8| if p >= 108 { p } else { white_at(p + 1, true) };
+    let prev = |p: u8| if p <= 21 { p } else { white_at(p - 1, false) };
+    // At least an octave (eight white keys: c to c).
+    while count(from, to) < 8 && to < 108 {
+        to = next(to);
+    }
+    let need = count(from, to);
+    let fit = (width / target.max(1.0)).floor() as usize;
+    let mut extra = fit.saturating_sub(need);
+    // The extra keys shared below and above (so the notes sit in the middle).
+    let mut below = true;
+    while extra > 0 {
+        let (a, b) = if below { (prev(from), to) } else { (from, next(to)) };
+        if (a, b) == (from, to) {
+            if prev(from) == from && next(to) == to {
+                break;
+            }
+        } else {
+            (from, to) = (a, b);
+            extra -= 1;
+        }
+        below = !below;
+    }
+    let n = count(from, to).max(1);
+    Keys { from, to, white: (width / n as f32).floor().max(1.0) }
+}
+
+/// Keyboard `k` with its top left at `at`: the keys `inside` in their note colours (a white key a
+/// pale wash of its colour with a solid band of it along its foot; a black key filled with it),
+/// the root's (`root`, a pitch class) stronger (a taller band and a dot); the keys `lit` (a
+/// preview's note sounding) filled. Shared by the key and chord panels.
+pub fn keyboard(f: &mut Frame, at: Point, k: &Keys, inside: &dyn Fn(u8) -> bool, root: u8, lit: &dyn Fn(u8) -> bool) {
+    let dark = theme::is_dark();
+    let ww = k.white;
+    for (p, r) in k.rects(at) {
+        let c = note_colour::of(i32::from(p));
+        let (on, is_root, sounding) = (inside(p), p % 12 == root % 12, lit(p));
+        if is_black(p) {
+            let shape = Path::rounded_rectangle(r.position(), r.size(), 1.5.into());
+            f.fill(&shape, theme::key_black());
+            if on || sounding {
+                let inset = Rectangle::new(Point::new(r.x + 1.0, r.y + 1.0), Size::new(r.width - 2.0, r.height - 2.0));
+                let fill = Path::rounded_rectangle(inset.position(), inset.size(), 1.0.into());
+                let a = if sounding { 1.0 } else if is_root { 0.95 } else { 0.72 };
+                f.fill(&fill, theme::over(fade(c, a), theme::key_black()));
+                if is_root {
+                    let d = Point::new(r.x + r.width / 2.0, r.y + r.height - r.width * 0.55);
+                    f.fill(&Path::circle(d, (r.width * 0.2).max(1.4)), theme::key_white());
+                }
+            }
+            f.stroke(&shape, hair(0.8, fade(theme::key_black_edge(), if dark { 1.0 } else { 0.0 })));
+            continue;
+        }
+        let key = Rectangle::new(Point::new(r.x + 0.5, r.y), Size::new(r.width - 1.0, r.height));
+        let shape = Path::rounded_rectangle(key.position(), key.size(), 1.5.into());
+        f.fill(&shape, theme::key_white());
+        if on || sounding {
+            let wash = if sounding { 0.8 } else if is_root { 0.26 } else { 0.12 };
+            f.fill(&shape, fade(c, wash));
+            // The band along its foot: the note's colour, solid.
+            let bh = (key.height * if is_root { 0.2 } else { 0.12 }).max(3.0).round();
+            let band = Rectangle::new(Point::new(key.x + 1.5, key.y + key.height - bh - 1.5), Size::new(key.width - 3.0, bh));
+            f.fill(&Path::rounded_rectangle(band.position(), band.size(), 1.0.into()), c);
+            if is_root {
+                let d = Point::new(key.x + key.width / 2.0, band.y - (ww * 0.42).max(3.0));
+                f.fill(&Path::circle(d, (ww * 0.2).max(1.6)), c);
+            }
+        }
+        f.stroke(&shape, hair(if dark { 1.0 } else { 0.8 }, theme::key_white_edge()));
     }
 }
 
@@ -373,45 +504,26 @@ impl canvas::Program<SheetInput> for Sheet {
     fn update(&self, _: &mut (), event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<SheetInput>> {
         let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event else { return None };
         let at = cursor.position_in(bounds)?;
-        let b = boxes(bounds.size());
-        switch_boxes(b.tab).into_iter().find(|(_, r)| r.contains(at)).map(|(t, _)| Action::publish(SheetInput::Tab(t)).and_capture())
+        let b = boxes(bounds.width, self.span());
+        switch_rows(b.switch).into_iter().find(|(_, r)| r.contains(at)).map(|(t, _)| Action::publish(SheetInput::Tab(t)).and_capture())
     }
 
     fn draw(&self, _: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        let b = boxes(bounds.size());
+        let b = boxes(bounds.width, self.span());
         self.staff(&mut f, b.staff, b.sp);
-        self.tab(&mut f, b.tab, b.string_gap, b.strings_top, b.label);
-        self.keys(&mut f, b.keys);
+        self.tab(&mut f, b.tab, b.string_gap, b.label);
+        switch(&mut f, b.switch, self.inst);
+        self.keys(&mut f, b.keys_at, &b.keys);
         vec![f.into_geometry()]
     }
 
     fn mouse_interaction(&self, _: &(), bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
         let Some(at) = cursor.position_in(bounds) else { return mouse::Interaction::default() };
-        let b = boxes(bounds.size());
-        if switch_boxes(b.tab).iter().any(|(_, r)| r.contains(at)) { mouse::Interaction::Pointer } else { mouse::Interaction::default() }
+        let b = boxes(bounds.width, self.span());
+        if switch_rows(b.switch).iter().any(|(_, r)| r.contains(at)) { mouse::Interaction::Pointer } else { mouse::Interaction::default() }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{WIDE, boxes, switch_boxes};
-    use iced::Size;
-
-    #[test]
-    fn the_parts_never_overlap_and_stay_inside() {
-        for w in [240.0, 300.0, WIDE - 1.0, WIDE, 700.0, 1200.0] {
-            let b = boxes(Size::new(w, super::HEIGHT));
-            for r in [b.staff, b.tab, b.keys] {
-                assert!(r.x >= 0.0 && r.x + r.width <= w + 0.01 && r.y >= 0.0 && r.y + r.height <= super::HEIGHT, "{w}: {r:?}");
-            }
-            assert!(b.staff.intersection(&b.tab).is_none_or(|i| i.width < 0.5 || i.height < 0.5), "{w}");
-            assert!(b.keys.y >= b.staff.y + b.staff.height && b.keys.y >= b.tab.y + b.tab.height, "{w}");
-            // The switch's labels fit the tab's width from the narrow layout up.
-            if w >= 280.0 {
-                let last = switch_boxes(b.tab).last().map_or(0.0, |x| x.1.x + x.1.width);
-                assert!(last <= b.tab.x + b.tab.width, "{w}: switch {last}");
-            }
-        }
-    }
-}
+mod tests;
