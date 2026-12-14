@@ -27,6 +27,10 @@
 //! trigger or button let go), and takes the parameter back as soon as the input moves: the hand
 //! wins, as on the screen. While a take records, the bindings never let go.
 //!
+//! **Relative layouts** (tg-sunnnnnnn): each input moves its parameter from where the panel
+//! has it instead of over its whole range, so let go the device sounds as the panel shows it;
+//! the panel's controls go on setting (and storing) the values while the pad plays around them.
+//!
 //! **Gyro → sends** (tg-chop): with its switch on, while the pad is held, the pad's motion moves
 //! this track's two aux sends: rolling it (tilt across) send 1, pitching it (tilt toward) send
 //! 2. Relative: each send starts where it is and moves as the pad tilts from where it was when
@@ -57,6 +61,10 @@ pub struct Layout {
     pub gyro: bool,
     /// What a suspended mapping says.
     pub held: &'static str,
+    /// Each input moves its parameter from where the panel has it (at rest: the panel's value),
+    /// rather than over its whole range; the panel's own controls keep setting the values
+    /// (stored, undoable) while the pad plays around them, and its pads never spring.
+    pub relative: bool,
 }
 
 const fn stick(side: Side, axis: Axis) -> PadInput {
@@ -81,11 +89,32 @@ pub static CHOP: Layout = Layout {
     ],
     gyro: true,
     held: "held by tg-chop",
+    relative: false,
+};
+
+/// tg-sunnnnnnn: its panel's row as the pad's (slider, pad, pad, slider): the left trigger the
+/// master, the left stick the two channels (across normal, up brite), the right stick the tone
+/// (across bass, up treble), the right trigger presence. Relative (see [`Layout::relative`]):
+/// let go, every control is where the panel set it; a trigger pulled pushes its control up from
+/// there, a stick moves its two either way.
+pub static SUNNNNNNN: Layout = Layout {
+    plugin: "tg-sunnnnnnn",
+    bindings: &[
+        Binding { input: PadInput::Trigger { side: Side::Left }, param: "master" },
+        Binding { input: stick(Side::Left, Axis::X), param: "normal" },
+        Binding { input: stick(Side::Left, Axis::Y), param: "brite" },
+        Binding { input: stick(Side::Right, Axis::X), param: "bass" },
+        Binding { input: stick(Side::Right, Axis::Y), param: "treble" },
+        Binding { input: PadInput::Trigger { side: Side::Right }, param: "presence" },
+    ],
+    gyro: false,
+    held: "held by tg-sunnnnnnn",
+    relative: true,
 };
 
 /// The layout a device declares, if any.
 pub fn layout(plugin: &str) -> Option<&'static Layout> {
-    [&CHOP].into_iter().find(|l| l.plugin == plugin)
+    [&CHOP, &SUNNNNNNN].into_iter().find(|l| l.plugin == plugin)
 }
 
 /// The live rows' ids (out of the matrix's way): a binding's is this plus its index; the gyro's
@@ -240,9 +269,28 @@ impl Tangents {
     }
 
     /// Whether the pads of `ch`'s insert `slot` spring back to their centre when let go (a
-    /// device with a gamepad layout, its spring switch on).
+    /// device with a gamepad layout that is not relative, its spring switch on).
     pub(super) fn springs(&self, ch: Channel, slot: usize) -> bool {
-        self.device_key(ch, slot).is_some() && !self.pad_device(ch, slot).is_some_and(|d| d.sticky)
+        self.device_key(ch, slot).is_some_and(|(_, _, p)| layout(&p).is_some_and(|l| !l.relative))
+            && !self.pad_device(ch, slot).is_some_and(|d| d.sticky)
+    }
+
+    /// Whether `ch`'s insert `slot` has a relative layout (see [`Layout::relative`]).
+    fn relative(&self, ch: Channel, slot: usize) -> bool {
+        self.device_key(ch, slot).is_some_and(|(_, _, p)| layout(&p).is_some_and(|l| l.relative))
+    }
+
+    /// A relative binding's offset: its parameter's travel as the panel has it, less the
+    /// input's rest (so at rest the binding gives the panel's value).
+    fn relative_offset(&self, h: &Holder, param: &str, input: PadInput) -> f32 {
+        let ch = self.channel_of_track(soundcraft_engine::model::TrackId(h.track));
+        let info = soundcraft_dsp::plugin_info(h.layout).and_then(|i| i.param(param));
+        let travel = match (ch, info) {
+            (Some(ch), Some(p)) => p.to_normalized(self.studio.fx_param(ch, usize::from(h.slot), param).unwrap_or(p.default)),
+            _ => return 0.0,
+        };
+        let rest = Control::Pad { pad: None, input }.rest();
+        travel - rest
     }
 
     pub(super) fn has_send(&self, track: u64, n: usize) -> bool {
@@ -313,7 +361,8 @@ impl Tangents {
             .filter(|(i, _)| !yields.get(*i).copied().unwrap_or(false))
             .map(|(i, b)| {
                 let t = Target { track: h.track, what: What::Param { slot: slot.clone(), param: b.param.to_string() } };
-                (ROW_BASE + i as u64, Control::Pad { pad: pad.clone(), input: b.input }, 0.0, 0.0, t)
+                let offset = if l.relative { self.relative_offset(&h, b.param, b.input) } else { 0.0 };
+                (ROW_BASE + i as u64, Control::Pad { pad: pad.clone(), input: b.input }, 0.0, offset, t)
             })
             .collect();
         if h.gyro {
@@ -454,7 +503,8 @@ impl Tangents {
     /// rests it. False when the pad does not drive `ids`.
     pub(super) fn device_pad(&mut self, ch: Channel, slot: usize, ids: [&'static str; 2], reset: (f32, f32), input: crate::ui::xy::XyInput) -> bool {
         use crate::ui::xy::XyInput;
-        if ids.iter().any(|id| self.bound(ch, slot, id).is_none()) {
+        // A relative layout's panel sets the values the pad plays around: as ever.
+        if self.relative(ch, slot) || ids.iter().any(|id| self.bound(ch, slot, id).is_none()) {
             return false;
         }
         let put = |app: &mut Tangents, (x, y): (f32, f32)| {
@@ -504,6 +554,9 @@ impl Tangents {
     /// trigger's value. False when the pad does not drive it.
     pub(super) fn device_knob(&mut self, ch: Channel, slot: usize, id: &str, input: crate::ui::knob::KnobInput) -> bool {
         use crate::ui::knob::KnobInput;
+        if self.relative(ch, slot) {
+            return false;
+        }
         let Some(now) = self.device_travel(ch, slot, id) else { return false };
         match input {
             KnobInput::Drag { dy, fine } => {

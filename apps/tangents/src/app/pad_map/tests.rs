@@ -264,3 +264,39 @@ fn the_right_sticks_last_fifth_cranks_the_sends_and_lifts_the_gyros() {
     assert!((send_of(&a, 0) - tilted).abs() < 0.01, "back to the gyro's: {}", send_of(&a, 0));
     assert_eq!(a.studio.engine.undo_history().len(), steps, "no steps (the gyro's sends existed)");
 }
+
+/// tg-sunnnnnnn's relative layout: let go, every control is where the panel has it; the sticks
+/// and triggers move them from there; the panel still stores; its pads never spring back.
+#[test]
+fn the_amp_plays_around_its_panel_and_its_pads_stay_put() {
+    use soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO;
+    let mut a = crate::app::roll::tests_support::app();
+    let _ = a.update(Message::Mix(MixMsg::Tab(BASS)));
+    let _ = a.update(Message::Mix(MixMsg::AddFx(SUNNNNNNN_INFO.id.into())));
+    let slot = a.studio.effects(BASS).iter().find(|f| f.plugin == SUNNNNNNN_INFO.id).unwrap().slot;
+    let amp = |a: &Tangents, id: &str| {
+        let plugin = SUNNNNNNN_INFO.id.to_string();
+        sounding(a, slot, What::Param { slot: Slot::Insert { slot: u8::try_from(slot).unwrap(), plugin }, param: id.into() })
+    };
+    let trigger = |side, value| PadEvent::Trigger { pad: PAD.into(), side, value };
+    send(&mut a, vec![PadEvent::Connected(dualsense())]);
+    let _ = a.update(Message::PadMap(PadMapMsg::Toggle(BASS, slot)));
+    assert!(a.holds_pad(BASS, slot));
+    assert!(!a.springs(BASS, slot));
+    send(&mut a, vec![stick(Side::Left, Axis::X, 0.0), trigger(Side::Left, 0.0)]);
+    assert!((amp(&a, "normal") - 0.5).abs() < 1e-3 && (amp(&a, "master") - 0.6).abs() < 1e-3, "{} {}", amp(&a, "normal"), amp(&a, "master"));
+    // The panel's pad stores (an undo step) and stays where left.
+    let steps = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::Mix(MixMsg::Sunnnnnnn(BASS, slot, crate::ui::sunnnnnnn::Which::Volume, XyInput::Begin(Some((0.2, 0.4))))));
+    let _ = a.update(Message::Mix(MixMsg::Sunnnnnnn(BASS, slot, crate::ui::sunnnnnnn::Which::Volume, XyInput::End)));
+    assert_eq!(a.studio.engine.undo_history().len(), steps + 1);
+    assert!((a.studio.fx_param(BASS, slot, "normal").unwrap() - 0.2).abs() < 1e-5);
+    send(&mut a, vec![stick(Side::Left, Axis::X, 0.01)]);
+    assert!((amp(&a, "normal") - 0.2).abs() < 1e-2, "at rest: the panel's ({})", amp(&a, "normal"));
+    // The stick moves it from there; the trigger pushes the master up from the panel's.
+    send(&mut a, vec![stick(Side::Left, Axis::X, 0.6), trigger(Side::Left, 0.2)]);
+    // (the stick's dead zone takes a little off)
+    assert!((0.42..0.51).contains(&amp(&a, "normal")), "{}", amp(&a, "normal"));
+    assert!((0.72..0.81).contains(&amp(&a, "master")), "{}", amp(&a, "master"));
+    assert!((a.studio.fx_param(BASS, slot, "normal").unwrap() - 0.2).abs() < 1e-5, "playing is no edit");
+}

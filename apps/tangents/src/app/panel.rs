@@ -46,6 +46,7 @@ use soundcraft_dsp::plugins::chop::CHOP_INFO;
 use soundcraft_dsp::plugins::dub::{DUB_INFO, MODES};
 use soundcraft_dsp::plugins::duck::DUCK_INFO;
 use soundcraft_dsp::plugins::space::SPACE_INFO;
+use soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO;
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 
 /// A mixer strip's width, and the least it narrows to when the window leaves the panel no more
@@ -900,6 +901,7 @@ impl Tangents {
             Some(info) if info.id == DUCK_INFO.id => self.duck(ch, slot),
             Some(info) if info.id == CHOP_INFO.id => self.chop(ch, slot),
             Some(info) if info.id == BASICS_INFO.id => self.basics(ch, slot),
+            Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, slot),
             Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)),
             None => button(row![icon(Icon::Window, 14.0, theme::text_dim()), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
                 .padding([3, 12])
@@ -1257,6 +1259,94 @@ impl Tangents {
         column![top, pads, makeup, types].spacing(6).into()
     }
 
+    /// tg-sunnnnnnn: the gamepad's row as the pad has it (the master fader, the "volume" pad,
+    /// the "tone" pad, the presence fader), mid under the tone pad; the speaker's switch; and set
+    /// apart under them, the condition from mint to trash.
+    fn sunnnnnnn(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use crate::ui::sunnnnnnn::{self as amp_ui, Which};
+        use soundcraft_dsp::plugins::sunnnnnnn::CABS;
+        let target = Target::Fx(ch, slot);
+        let ink = self.channel_color(ch);
+        let default = |id: &str| SUNNNNNNN_INFO.param(id).map_or(0.0, |p| p.default);
+        // A control's travel as it sounds: the gamepad's (held), the rows', the stored value.
+        let travel = |id: &'static str| {
+            let stored = self.studio.fx_param(ch, slot, id).unwrap_or_else(|| default(id));
+            self.device_travel(ch, slot, id).unwrap_or_else(|| self.moved_or(&mix(MixMsg::Param(target, id, KnobInput::Begin)), 0, stored))
+        };
+        let side = |id: &'static str, short: &str, words: String| {
+            let mut f = Fader::new(travel(id), words);
+            f.label = Some(short.to_string());
+            f.width = CHOP_FADER_W;
+            f.height = pads::PAD_H + 34.0;
+            f.automated = self.studio.fx_automated(ch, slot, id);
+            f.color = ink;
+            self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, id, i))))
+        };
+        let pad = |which: Which| {
+            let (x, y) = self.pad_at(ch, slot, which.ids(), which.reset());
+            let p = amp_ui::Pad {
+                which,
+                x,
+                y,
+                mid: travel("mid"),
+                ink,
+                automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
+                route: self.fx_glide(ch, mix(MixMsg::Sunnnnnnn(ch, slot, which, xy::XyInput::Begin(None))), (x, y)),
+            };
+            let values = p.values();
+            pads::cell(Some(which.name()), self.pickable(amp_ui::view(p, move |i| mix(MixMsg::Sunnnnnnn(ch, slot, which, i)))), values)
+        };
+        let master = travel("master");
+        let presence = travel("presence");
+        let top = row![
+            side("master", "mstr", amp_ui::master_text(master)),
+            container(pads::pair(pad(Which::Volume), pad(Which::Tone))).width(Length::Fill),
+            side("presence", "pres", amp_ui::dial(presence)),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Start);
+        // A small lying fader: its name, the fader, its value.
+        let small = |id: &'static str, name: &'static str, w: f32, value: String| {
+            let mut f = Fader::new(travel(id), String::new());
+            f.horizontal = true;
+            f.width = w;
+            f.height = 18.0;
+            f.color = ink;
+            f.automated = self.studio.fx_automated(ch, slot, id);
+            let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, id, i))));
+            (caption(name), fader, text(value).size(theme::CAPTION).color(theme::text_dim()))
+        };
+        // Mid, under the tone pad.
+        let mid = travel("mid");
+        let (name, fader, value) = small("mid", "mid", 56.0, amp_ui::dial(mid));
+        let mid = row![name, space().width(Length::Fill), fader, value].spacing(6).align_y(Alignment::Center);
+        let under = row![
+            space().width(CHOP_FADER_W),
+            Row::new().push(space().width(Length::FillPortion(1))).push(container(mid).width(Length::FillPortion(1))).spacing(pads::PAD_GAP),
+            space().width(CHOP_FADER_W),
+        ]
+        .spacing(4);
+        // The speaker and mic.
+        let cab = (self.studio.fx_param(ch, slot, "cab").unwrap_or(0.0).round().max(0.0) as usize).min(CABS.len() - 1);
+        let cabs = CABS.iter().enumerate().map(|(k, name)| ((*name).to_string(), k == cab, Some(mix(MixMsg::SunnnnnnnSet(ch, slot, "cab", k as f32))))).collect();
+        let speaker = row![caption("speaker"), space().width(Length::Fill), controls::group_padded(cabs, [2.0, 7.0])].spacing(6).align_y(Alignment::Center);
+        // The condition, its own: mint … trash.
+        let c = travel("condition");
+        let (_, fader, _) = small("condition", "condition", 132.0, String::new());
+        let faint = |s: &'static str| text(s).size(theme::CAPTION).color(theme::text_faint());
+        let tip = container(
+            text("the amp's age: sag, drifting tubes and tone,\nhum and hiss; past six, dirty pots and\nringing tubes. the same amp every time.")
+                .size(theme::CAPTION),
+        )
+        .padding([4, 8])
+        .style(theme::popover);
+        let name = iced::widget::tooltip(caption("condition"), tip, iced::widget::tooltip::Position::Top).gap(4);
+        let word = text(amp_ui::condition_word(c)).size(theme::CAPTION).color(theme::text_dim());
+        let condition =
+            row![name, container(word).width(40), space().width(Length::Fill), faint("mint"), fader, faint("trash")].spacing(6).align_y(Alignment::Center);
+        column![top, under, speaker, container(condition).padding(Padding { top: 6.0, ..Padding::ZERO })].spacing(8).into()
+    }
+
     /// A device's "gyro → sends" switch (see `pad_map`): available with a pad whose motion is
     /// read; on, its sends follow the pad's tilt while the pad is held.
     fn gyro_switch(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
@@ -1506,6 +1596,7 @@ impl Tangents {
             Some(info) if info.id == DUCK_INFO.id => self.duck(ch, 0),
             Some(info) if info.id == CHOP_INFO.id => self.chop(ch, 0),
             Some(info) if info.id == BASICS_INFO.id => self.basics(ch, 0),
+            Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, 0),
             Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0)),
             None => {
                 text("this plugin is shaped in its own window (open it from a track's chain).").size(theme::CAPTION).color(theme::text_faint()).into()

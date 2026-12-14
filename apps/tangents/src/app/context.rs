@@ -274,6 +274,11 @@ impl Tangents {
                 let [x, y] = which.ids();
                 vec![param(t, s.clone(), x), param(t, s, y)]
             }
+            Message::Mix(MixMsg::Sunnnnnnn(ch, slot, which, XyInput::Begin(_))) => {
+                let (t, s) = insert(*ch, *slot)?;
+                let [x, y] = which.ids();
+                vec![param(t, s.clone(), x), param(t, s, y)]
+            }
             Message::Mix(MixMsg::BasicsEq(ch, slot, crate::ui::basics::EqInput::Band(n, XyInput::Begin(_)))) => {
                 let (t, s) = insert(*ch, *slot)?;
                 let ids = soundcraft_dsp::plugins::basics::BAND_IDS[*n];
@@ -324,6 +329,7 @@ impl Tangents {
                 | MixMsg::Dub(_, _, i)
                 | MixMsg::Duck(_, _, _, i)
                 | MixMsg::Basics(_, _, _, i)
+                | MixMsg::Sunnnnnnn(_, _, _, i)
                 | MixMsg::BasicsEq(_, _, crate::ui::basics::EqInput::Band(_, i)),
             ) => xy(i),
             Message::Mix(MixMsg::PanSet(..) | MixMsg::PanRelease) => Some(matches!(m, Message::Mix(MixMsg::PanRelease))),

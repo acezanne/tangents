@@ -19,6 +19,7 @@ pub mod reverb;
 pub mod sampler;
 pub mod space;
 pub mod strip;
+pub mod sunnnnnnn;
 pub mod synth;
 pub mod tune;
 pub mod utility;
@@ -34,6 +35,7 @@ pub(crate) static REGISTRY: &[&PluginInfo] = &[
     &dub::DUB_INFO,
     &duck::DUCK_INFO,
     &chop::CHOP_INFO,
+    &sunnnnnnn::SUNNNNNNN_INFO,
     &eq::EQ1_INFO,
     &eq::EQ7_INFO,
     &dynamics::COMP_INFO,
@@ -79,6 +81,7 @@ pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
         "tg-dub" => Box::new(dub::Dub::new()),
         "tg-duck" => Box::new(duck::Duck::new()),
         "tg-chop" => Box::new(chop::Chop::new()),
+        "tg-sunnnnnnn" => Box::new(sunnnnnnn::Sunnnnnnn::new()),
         "eq_1band" => Box::new(eq::Eq1::new()),
         "eq_7band" => Box::new(eq::Eq7::new()),
         "compressor" => Box::new(dynamics::Compressor::new()),

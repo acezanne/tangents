@@ -26,7 +26,7 @@ mod tests {
     fn it_is_in_the_tg_group() {
         let fx = crate::mixer::builtin_effects();
         let tg: Vec<&str> = fx.iter().take_while(|p| crate::mixer::is_tg(&p.name)).map(|p| p.name.as_str()).collect();
-        assert_eq!(tg, ["tg-basics", "tg-brick", "tg-chop", "tg-dub", "tg-duck", "tg-space", "tg-tune"]);
+        assert_eq!(tg, ["tg-basics", "tg-brick", "tg-chop", "tg-dub", "tg-duck", "tg-space", "tg-sunnnnnnn", "tg-tune"]);
     }
 
     #[test]

@@ -50,6 +50,7 @@ pub mod scope_lane;
 pub mod scrollbar;
 pub mod space;
 pub mod spectrum;
+pub mod sunnnnnnn;
 pub mod synth_pads;
 pub mod switch;
 pub mod synth_pane;

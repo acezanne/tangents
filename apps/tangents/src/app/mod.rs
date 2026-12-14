@@ -103,6 +103,7 @@ mod settings_view;
 mod shots;
 mod space;
 mod spectrum;
+mod sunnnnnnn;
 mod timing;
 mod tips;
 pub mod physics;
@@ -1268,6 +1269,29 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 }
                 let _ = app.update(Message::Chop(chop::ChopMsg::Hold(ch, slot, 0, true)));
                 app.crank_tick();
+            }
+            return true;
+        }
+        // tg-sunnnnnnn on main (its panel in view at any size), open; busy: pushed hard,
+        // scooped, on the 2×15 ribbon, well worn.
+        "sunnnnnnn" | "sunnnnnnn-busy" => {
+            let ch = Channel::Main;
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
+            let id = soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO.id;
+            if !app.studio.effects(ch).iter().any(|f| f.plugin == id) {
+                let _ = app.update(Message::Mix(mixer::MixMsg::AddFx(id.into())));
+            }
+            let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == id).map(|f| f.slot) else { return false };
+            app.view.fx_open = Some(slot);
+            if name == "sunnnnnnn-busy" {
+                let r = app.studio.action("look", |s, k| {
+                    let set = [("master", 0.45), ("normal", 0.85), ("brite", 0.6), ("bass", 0.7), ("mid", 0.25), ("treble", 0.75), ("presence", 0.8)];
+                    for (id, v) in set.into_iter().chain([("condition", 0.78), ("cab", 1.0)]) {
+                        s.set_fx_param(k, ch, slot, id, v)?;
+                    }
+                    Ok(())
+                });
+                app.report(r);
             }
             return true;
         }

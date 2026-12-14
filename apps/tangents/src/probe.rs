@@ -751,6 +751,70 @@ fn smoke_dub() -> Res<String> {
     Ok(format!("tg-dub: repeats at {:.0} ms, sings bounded at full intensity ({peak:.2} peak)", head_ms(0.5)))
 }
 
+/// tg-sunnnnnnn: a 220 Hz sine through the amp (speaker off) stays near clean with the normal
+/// volume low and squares up with both channels full; at trash, a silent input is silent again
+/// soon after a note; on main of the demo, with a speaker, it stays finite.
+fn smoke_sunnnnnnn() -> Res<String> {
+    use crate::model::mix::Channel;
+    let run = |params: &[(&str, f32)], secs: f32, tone_secs: f32| -> Res<Vec<f32>> {
+        let mut fx = soundcraft_dsp::create("tg-sunnnnnnn").ok_or("no tg-sunnnnnnn")?;
+        for (id, v) in params {
+            fx.set_param(id, *v);
+        }
+        fx.prepare(48_000.0, 512, 2);
+        let n = (secs * 48_000.0) as usize;
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n {
+            let at = out.len();
+            let mut io = vec![vec![0.0f32; 512]; 2];
+            for c in &mut io {
+                for (i, v) in c.iter_mut().enumerate() {
+                    let t = (at + i) as f32 / 48_000.0;
+                    *v = if t < tone_secs { 0.25 * (std::f32::consts::TAU * 220.0 * t).sin() } else { 0.0 };
+                }
+            }
+            fx.process(&mut io, 512);
+            out.extend_from_slice(&io[0]);
+        }
+        Ok(out)
+    };
+    // Its distortion: the harmonics 2 to 9 over the 220 Hz line, in the last half second (a
+    // whole number of cycles).
+    let rough = |y: &[f32]| {
+        let s = &y[y.len() - 24_000..];
+        let line = |hz: f32| {
+            let (mut c, mut q) = (0.0f32, 0.0f32);
+            for (i, v) in s.iter().enumerate() {
+                let w = std::f32::consts::TAU * hz * i as f32 / 48_000.0;
+                c += v * w.cos();
+                q += v * w.sin();
+            }
+            (c * c + q * q).sqrt()
+        };
+        let harmonics = (2..10).map(|k| line(220.0 * k as f32).powi(2)).sum::<f32>().sqrt();
+        harmonics / line(220.0).max(1e-12)
+    };
+    let base = [("cab", 3.0), ("condition", 0.0)];
+    let clean = run(&[base[0], base[1], ("normal", 0.3), ("brite", 0.0), ("master", 0.9)], 1.0, 2.0)?;
+    let roar = run(&[base[0], base[1], ("normal", 1.0), ("brite", 1.0), ("master", 0.7)], 1.0, 2.0)?;
+    let (c, r) = (rough(&clean), rough(&roar));
+    let peak = roar.iter().chain(&clean).fold(0.0f32, |m, v| m.max(v.abs()));
+    check(
+        &format!("tg-sunnnnnnn: clean {:.1}% thd, roaring {:.0}%, bounded ({peak:.2})", c * 100.0, r * 100.0),
+        c < 0.03 && r > 0.1 && peak < 4.0 && roar.iter().chain(&clean).all(|v| v.is_finite()),
+    )?;
+    let trash = run(&[("condition", 1.0), ("normal", 0.8)], 6.0, 0.5)?;
+    let tail = trash[5 * 48_000..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    check(&format!("tg-sunnnnnnn at trash goes quiet after a note ({tail:e} at 5 s)"), tail == 0.0 && trash.iter().all(|v| v.is_finite()))?;
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    s.action("fx", |s, k| s.add_effect(k, Channel::Main, "tg-sunnnnnnn"))?;
+    let (a, b) = s.loop_range();
+    let x = soundcraft_mix::render_range(s.engine.session(), soundcraft_time::Range::new(a, b), 1024);
+    check("tg-sunnnnnnn on main is finite", x.iter().flatten().all(|v| v.is_finite()))?;
+    Ok(format!("tg-sunnnnnnn: clean {:.1}% thd, roaring {:.0}%, quiet at trash after the note", c * 100.0, r * 100.0))
+}
+
 /// tg-tune: a saw sung 40 cents sharp of E3 comes out on E3 (in C major, at the centre), and on
 /// main of the demo it keeps the mix's loudness and stays finite.
 /// Drum variance on the demo's drums, rendered offline as an export renders it: at intensity 0
@@ -1840,6 +1904,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_space().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_dub().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_sunnnnnnn().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_duck().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_history().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_variance().map(|b| format!("{a}; {b}")))

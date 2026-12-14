@@ -1,0 +1,238 @@
+//! tg-sunnnnnnn's two pads, side by side, in tg-brick's family: the same plate, puck, crosshair
+//! and mouse ([`crate::ui::brick::interact`]); the gamepad's sticks move them when the panel is
+//! armed (see `app::pad_map`).
+//!
+//! "volume" (the left stick): across the normal channel's volume (left "clean", right "roar"),
+//! up the brite channel's (bottom "warm", top "glass"). Behind its puck, the output stage's
+//! transfer curve at what those volumes drive it with: a straight diagonal while it is clean,
+//! bending into an S as it breaks up (a faint dashed diagonal for reference).
+//!
+//! "tone" (the right stick): across bass (left "thin", right "deep"), up treble (bottom "dark",
+//! top "bite"). Behind its puck, the tone stack's response from 40 Hz to 10 kHz with the mid
+//! knob as it is: the stack's own scoop, its lows following the puck across, its highs up.
+//!
+//! The values under the pads read as the amp's dials do: 0 to 10.
+
+use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
+use crate::ui::theme::{self, ink};
+use crate::ui::xy::XyInput;
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
+use iced::{Color, Element, Point, Rectangle, Renderer, Theme, mouse};
+use soundcraft_dsp::plugins::sunnnnnnn::stack::{Knobs, response_db};
+use soundcraft_dsp::plugins::sunnnnnnn::{SUNNNNNNN_INFO, drive_at, master_db, power_curve};
+
+/// Which of the two pads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Which {
+    /// Pad 1 (the left stick): normal across, brite up.
+    Volume,
+    /// Pad 2 (the right stick): bass across, treble up.
+    Tone,
+}
+
+impl Which {
+    /// The parameters across and up.
+    pub fn ids(self) -> [&'static str; 2] {
+        match self {
+            Which::Volume => ["normal", "brite"],
+            Which::Tone => ["bass", "treble"],
+        }
+    }
+
+    /// Where a double-click puts the puck: the parameters' defaults.
+    pub fn reset(self) -> (f32, f32) {
+        let d = |id: &str| SUNNNNNNN_INFO.param(id).map_or(0.5, |p| p.default);
+        let [a, b] = self.ids();
+        (d(a), d(b))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Which::Volume => "volume",
+            Which::Tone => "tone",
+        }
+    }
+}
+
+/// A knob's travel as the amp's dial reads it: "5.0" (0 to 10).
+pub fn dial(t: f32) -> String {
+    format!("{:.1}", 10.0 * t.clamp(0.0, 1.0))
+}
+
+/// The master's readout: "-4.8 db", "off".
+pub fn master_text(t: f32) -> String {
+    master_db(t).map_or_else(|| "off".to_string(), |db| format!("{db:+.1} db"))
+}
+
+/// The condition in a word.
+pub fn condition_word(c: f32) -> &'static str {
+    match c {
+        c if c < 0.08 => "mint",
+        c if c < 0.3 => "kept",
+        c if c < 0.6 => "gigged",
+        c if c < 0.85 => "tired",
+        _ => "trash",
+    }
+}
+
+pub struct Pad {
+    pub which: Which,
+    pub x: f32,
+    pub y: f32,
+    /// The mid knob (the tone pad's curve).
+    pub mid: f32,
+    pub ink: Color,
+    pub automated: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`).
+    pub route: crate::ui::xy_path::Glide,
+}
+
+/// The curve's clearing round the puck (its glow and a little air).
+const CLEAR: f32 = 11.0;
+/// Points along a curve.
+const STEPS: usize = 72;
+
+/// A pad across what it is given, [`crate::ui::pads::PAD_H`] tall.
+pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(iced::Length::Fill).height(crate::ui::pads::PAD_H).into();
+    e.map(on)
+}
+
+/// The output stage's curve at grid drive `d`, as a shape: input −1 … 1 to output −1 … 1
+/// (scaled so its ends meet the corners).
+pub fn transfer(u: f32, d: f32) -> f32 {
+    if d < 1e-3 {
+        return u;
+    }
+    let end = power_curve(d, 1.0).abs().max(1e-6);
+    (power_curve(u * d, 1.0) / end).clamp(-1.0, 1.0)
+}
+
+/// How hard the volume pad's corner drives the output stage, as the curve shows it.
+pub fn drive(normal: f32, brite: f32) -> f32 {
+    // The feedback gives way as the stage clips: the curve's drive is the open loop's.
+    (1.6 * drive_at(normal, brite)).min(3.0)
+}
+
+impl Pad {
+    /// What it reads (see `pads::cell`): across, up.
+    pub fn values(&self) -> (String, String) {
+        let [a, b] = self.which.ids();
+        (format!("{a} {}", dial(self.x)), format!("{b} {}", dial(self.y)))
+    }
+
+    /// `points` as a thin glowing line, broken round the puck.
+    fn glow(&self, f: &mut Frame, points: &[Point], puck: Point) {
+        let line = Path::new(|b| {
+            let mut pen = false;
+            for p in points {
+                if p.distance(puck) < CLEAR {
+                    pen = false;
+                } else if pen {
+                    b.line_to(*p);
+                } else {
+                    b.move_to(*p);
+                    pen = true;
+                }
+            }
+        });
+        f.stroke(&line, Stroke::default().with_width(3.5).with_color(theme::fade(self.ink, 0.14)));
+        f.stroke(&line, Stroke::default().with_width(1.1).with_color(theme::fade(self.ink, 0.75)));
+    }
+
+    /// The volume pad's ground: the transfer curve over a dashed diagonal.
+    fn curve(&self, f: &mut Frame, fl: Rectangle, puck: Point) {
+        let inset = 0.12;
+        let (x0, x1) = (fl.x + fl.width * inset, fl.x + fl.width * (1.0 - inset));
+        let (y0, y1) = (fl.y + fl.height * inset, fl.y + fl.height * (1.0 - inset));
+        let at = |u: f32, v: f32| Point::new(x0 + (x1 - x0) * (u + 1.0) / 2.0, y1 - (y1 - y0) * (v + 1.0) / 2.0);
+        f.stroke(
+            &Path::line(at(-1.0, -1.0), at(1.0, 1.0)),
+            Stroke { line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(34)) },
+        );
+        let d = drive(self.x, self.y);
+        let points: Vec<Point> = (0..=STEPS)
+            .map(|i| {
+                let u = -1.0 + 2.0 * i as f32 / STEPS as f32;
+                at(u, transfer(u, d))
+            })
+            .collect();
+        self.glow(f, &points, puck);
+    }
+
+    /// The tone pad's ground: the stack's response, 40 Hz to 10 kHz, -36 … 0 dB.
+    fn response(&self, f: &mut Frame, fl: Rectangle, puck: Point) {
+        let k = Knobs { bass: f64::from(self.x), mid: f64::from(self.mid), treble: f64::from(self.y), drift: [1.0; 4] };
+        let (lo, hi) = (40.0f64, 10_000.0f64);
+        let (top, bottom) = (fl.y + fl.height * 0.1, fl.y + fl.height * 0.9);
+        let points: Vec<Point> = (0..=STEPS)
+            .map(|i| {
+                let t = i as f64 / STEPS as f64;
+                let db = response_db(&k, lo * (hi / lo).powf(t)).clamp(-36.0, 0.0) as f32;
+                Point::new(fl.x + fl.width * t as f32, top + (bottom - top) * (-db / 36.0))
+            })
+            .collect();
+        // Faint ticks at 100 Hz and 1 kHz on the bottom edge.
+        for hz in [100.0f64, 1000.0] {
+            let x = (fl.x + fl.width * ((hz / lo).ln() / (hi / lo).ln()) as f32).round() + 0.5;
+            let y = fl.y + fl.height;
+            f.stroke(&Path::line(Point::new(x, y - 3.0), Point::new(x, y)), Stroke::default().with_width(1.0).with_color(ink(50)));
+        }
+        self.glow(f, &points, puck);
+    }
+}
+
+impl canvas::Program<XyInput> for Pad {
+    type State = State;
+
+    fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<XyInput>> {
+        interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
+    }
+
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let size = bounds.size();
+        let mut f = Frame::new(renderer, size);
+        let fl = field(size);
+        let puck = puck_at(size, (self.x, self.y));
+        draw_plate(&mut f, size, state.hot());
+        let words = match self.which {
+            Which::Volume => {
+                self.curve(&mut f, fl, puck);
+                ["glass", "warm", "clean", "roar"]
+            }
+            Which::Tone => {
+                self.response(&mut f, fl, puck);
+                ["bite", "dark", "thin", "deep"]
+            }
+        };
+        draw_axes(&mut f, size, words);
+        finish(f, renderer, fl, puck, state, self.automated, &self.route, self.ink)
+    }
+
+    fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        pointer(state, bounds, cursor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_readouts_read_as_dials() {
+        assert_eq!((dial(0.0), dial(0.5), dial(1.0)), ("0.0".to_string(), "5.0".to_string(), "10.0".to_string()));
+        assert_eq!(master_text(0.0), "off");
+        assert_eq!(master_text(1.0), "+6.0 db");
+        assert_eq!((condition_word(0.0), condition_word(1.0)), ("mint", "trash"));
+        let p = Pad { which: Which::Tone, x: 0.3, y: 0.7, mid: 0.5, ink: Color::WHITE, automated: false, route: Default::default() };
+        assert_eq!(p.values(), ("bass 3.0".to_string(), "treble 7.0".to_string()));
+    }
+
+    #[test]
+    fn the_curve_is_straight_when_clean_and_bends_when_driven() {
+        let bend = |d: f32| (transfer(0.5, d) - 0.5).abs();
+        assert!(bend(drive(0.1, 0.0)) < 0.03, "clean: {}", bend(drive(0.1, 0.0)));
+        assert!(bend(drive(1.0, 1.0)) > 0.25, "driven: {}", bend(drive(1.0, 1.0)));
+        assert!((transfer(1.0, 2.0) - 1.0).abs() < 1e-6 && (transfer(-1.0, 2.0) + 1.0).abs() < 1e-6);
+    }
+}

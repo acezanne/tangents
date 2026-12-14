@@ -100,6 +100,11 @@ pub enum MixMsg {
     BasicsSet(Channel, usize, &'static str, f32),
     /// tg-basics' makeup taken over from auto at this value (dB): one undo step.
     BasicsOverride(Channel, usize, f32),
+    /// One of tg-sunnnnnnn's pads in insert `slot` of a channel: the channels (across normal,
+    /// up brite) or the tone (across bass, up treble).
+    Sunnnnnnn(Channel, usize, crate::ui::sunnnnnnn::Which, XyInput),
+    /// tg-sunnnnnnn's speaker switch set: one undo step.
+    SunnnnnnnSet(Channel, usize, &'static str, f32),
     /// tg-duck's source chosen ("ducked by"): a track and its note (none: every note), or
     /// nothing. One undo step.
     DuckSource(Channel, usize, Option<(TrackId, Option<u8>)>),
@@ -310,6 +315,11 @@ impl Tangents {
                 match self.studio.action("fx-add", |s, k| {
                     let slot = s.add_effect(k, ch, &plugin)?;
                     s.store_defaults(k, ch, slot)?;
+                    // tg-sunnnnnnn's serial number: its wear's own (see `app::sunnnnnnn`).
+                    if plugin == soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO.id {
+                        let serial = super::sunnnnnnn::serial_for(s, ch, slot);
+                        s.set_fx_param(k, ch, slot, "serial", serial)?;
+                    }
                     for n in &missing {
                         s.set_send(k, ch, *n, crate::model::mix::send_db(0.0))?;
                     }
@@ -390,6 +400,11 @@ impl Tangents {
                     });
                     self.report(r);
                 }
+            }
+            MixMsg::Sunnnnnnn(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
+            MixMsg::SunnnnnnnSet(ch, slot, id, v) => {
+                let r = self.studio.action("tg-sunnnnnnn", |s, k| s.set_fx_param(k, ch, slot, id, v));
+                self.report(r);
             }
             MixMsg::BasicsSet(ch, slot, id, v) => {
                 let r = self.studio.action("tg-basics", |s, k| s.set_fx_param(k, ch, slot, id, v));

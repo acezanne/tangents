@@ -172,6 +172,7 @@ fn touch_of(m: &Message) -> Option<Touch> {
             | MixMsg::Dub(_, _, i)
             | MixMsg::Duck(_, _, _, i)
             | MixMsg::Basics(_, _, _, i)
+            | MixMsg::Sunnnnnnn(_, _, _, i)
             | MixMsg::BasicsEq(_, _, crate::ui::basics::EqInput::Band(_, i)),
         ) => xy(i),
         Message::Variance(super::variance::VarianceMsg::Pad(_, i)) | Message::SynthPad(_, i) => xy(i),
