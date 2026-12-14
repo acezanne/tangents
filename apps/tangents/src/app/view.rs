@@ -39,6 +39,9 @@ pub(super) const MIN_EDITOR_H: f32 = 200.0;
 /// audio, drums) scroll before they squeeze it.
 const EDITOR_SHARE: f32 = 0.42;
 
+/// The toolbar's add menu's width.
+const ADD_MENU_W: f32 = 264.0;
+
 /// Id of the project name field.
 pub const NAME_ID: &str = "tangents-name";
 
@@ -193,7 +196,14 @@ impl Tangents {
             sessions: self.sess.listed.len(),
             sessions_list: (self.view.popup == Some(Popup::Sessions)).then(|| self.sessions_panel()),
             matrix_open: self.matrix_open(),
-            matrix_rows: self.projects.meta.matrix.rows.len(),
+            matrix: self
+                .projects
+                .meta
+                .matrix
+                .rows
+                .iter()
+                .map(|r| crate::ui::hero_buttons::Cable { id: r.id, color: self.row_color(&r.source), enabled: r.enabled })
+                .collect(),
             lights: theme::traffic_lights(self.fullscreen) || (self.view.look_lights && !self.fullscreen),
             perf: self.perf_button(),
         }
@@ -251,48 +261,42 @@ impl Tangents {
         container(col).center_x(theme::RAIL_BUTTON).into()
     }
 
-    /// The add menu: instrument, drums, audio, each with its glyph; one at its limit is dimmed
-    /// and says why.
+    /// The add menu: the kinds of track, each with its drawing and a line on what it is for
+    /// (one at its limit faint, saying why), and tracks from elsewhere; "a" opens it too. The
+    /// pointer on it keeps it open (see `add_hover`).
     fn add_menu(&self) -> Element<'_, Message> {
-        menu::panel(container(column![caption("add"), self.add_rows(|m| m)].spacing(4)).width(250))
+        let head = row![caption("add"), space().width(Length::Fill), caption("a")].align_y(Alignment::Center).padding([0, 8]);
+        let panel = menu::panel(container(column![head, self.add_rows(|m| m)].spacing(6)).width(ADD_MENU_W));
+        iced::widget::mouse_area(panel)
+            .on_enter(Message::AddHover(super::add_hover::AddHoverMsg::Panel(true)))
+            .on_exit(Message::AddHover(super::add_hover::AddHoverMsg::Panel(false)))
+            .into()
     }
 
     /// The add menu's entries; `wrap` the message each sends (the context menu closes first).
     pub(super) fn add_rows(&self, wrap: fn(Message) -> Message) -> Element<'_, Message> {
-        let full = || (self.studio.track_count() >= crate::studio::MAX_TRACKS).then(|| format!("{} tracks at most", crate::studio::MAX_TRACKS));
-        let rows = [
-            (Icon::Canvas, "canvas shape instrument", Message::AddInstrument, full()),
-            (Icon::Keys, "piano roll instrument", Message::AddRollTrack, full()),
-            (Icon::Pads, "drums", Message::AddDrumTrack, full()),
-            (Icon::Wave, "audio", Message::AddAudio, full()),
-        ];
-        let mut col = Column::new().spacing(1).width(Length::Fill);
-        for (glyph, label, on, full) in rows {
-            let at_limit = full.is_some();
-            let ink = if full.is_some() { theme::text_faint() } else { theme::text() };
-            let mut line =
-                row![icon(glyph, 14.0, if full.is_some() { theme::text_faint() } else { theme::text_dim() }), text(label).size(TEXT_SM).color(ink)]
-                    .spacing(10)
-                    .align_y(Alignment::Center);
-            if let Some(why) = full {
-                line = line.push(space().width(Length::Fill)).push(text(why).size(theme::CAPTION).color(theme::text_faint()));
-            }
-            let b = button(line).padding([5, 10]).width(Length::Fill).style(theme::menu_item(false));
-            col = col.push(if at_limit { b } else { b.on_press(wrap(on)) });
+        use crate::ui::add_menu::{Kind, entry};
+        let full = (self.studio.track_count() >= crate::studio::MAX_TRACKS).then(|| format!("{} tracks at most", crate::studio::MAX_TRACKS));
+        let mut col = Column::new().spacing(2).width(Length::Fill);
+        for kind in Kind::TRACKS {
+            let on = match kind {
+                Kind::Canvas => Message::AddInstrument,
+                Kind::Roll => Message::AddRollTrack,
+                Kind::Drums => Message::AddDrumTrack,
+                _ => Message::AddAudio,
+            };
+            col = col.push(entry(kind, full.is_none().then(|| wrap(on)), full.clone()));
         }
         // Tracks of another project (see `bring`).
         let versions = self.other_versions().next().is_some();
         let others = !self.bring.others.is_empty();
         if versions || others {
-            col = col.push(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line())));
+            col = col.push(container(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()))).padding([3, 8]));
         }
-        for (show, label, versions) in [(versions, "from another version…", true), (others, "from another project…", false)] {
-            if !show {
-                continue;
+        for (show, kind, versions) in [(versions, Kind::Version, true), (others, Kind::Project, false)] {
+            if show {
+                col = col.push(entry(kind, Some(wrap(Message::Bring(super::bring::BringMsg::Choose(versions)))), None));
             }
-            let line = row![icon(Icon::Version, 14.0, theme::text_dim()), text(label).size(TEXT_SM)].spacing(10).align_y(Alignment::Center);
-            let b = button(line).padding([5, 10]).width(Length::Fill).style(theme::menu_item(false));
-            col = col.push(b.on_press(wrap(Message::Bring(super::bring::BringMsg::Choose(versions)))));
         }
         col.into()
     }

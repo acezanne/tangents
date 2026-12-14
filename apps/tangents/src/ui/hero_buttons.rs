@@ -1,7 +1,6 @@
-//! The toolbar's three hero buttons, drawn on canvases: play as a machined metal hi-fi transport
-//! button, the add "+" on a candy swirl, and the modulation matrix as a ring with two jack plugs
-//! patched into it, a cable with its plug dangling out of it for each connection (up to
-//! [`MAX_CABLES`]).
+//! The toolbar's hero buttons, drawn on canvases: play as a flat disc of machined metal with a
+//! sharp cut edge, the add "+" on a candy swirl, and the modulation matrix as a ring of small
+//! jacks, a slack patch cord between two of them for each connection (up to [`MAX_CABLES`]).
 //!
 //! Each stays a real `button` (its message, its hit area); the canvas reads hover from the
 //! pointer, keeps its own pressed look (it sees the press before the button does, and lets it
@@ -13,18 +12,14 @@
 
 use crate::ui::theme;
 use iced::widget::canvas::{self, Cache, Frame, Geometry, LineCap, LineJoin, Path, Stroke, gradient::Linear};
-use iced::widget::{Space, button, container, stack};
-use iced::{Alignment, Color, Element, Point, Radians, Rectangle, Renderer, Size, Theme, Vector, mouse};
+use iced::widget::button;
+use iced::{Color, Element, Point, Radians, Rectangle, Renderer, Size, Theme, Vector, mouse};
 use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
 
-/// The most connections the matrix button shows as dangling cables (more would tangle it).
+/// The most connections the matrix button draws as cords (more would tangle it; past it a hub
+/// where the cords meet stands for the rest).
 pub const MAX_CABLES: usize = 6;
-
-/// How many dangling cables `connections` matrix rows show.
-pub fn cables(connections: usize) -> usize {
-    connections.min(MAX_CABLES)
-}
 
 /// A button with nothing of its own drawn: the canvas in it (or over it) is the look.
 fn bare(_: &Theme, _: button::Status) -> button::Style {
@@ -41,20 +36,10 @@ pub fn add<'a, M: Clone + 'a>(open: bool, d: f32, press: M) -> Element<'a, M> {
     button(canvas::Canvas::new(Swirl { open }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
 }
 
-/// The matrix window's button: a `d` round button centred in `w` by `h`, the drawing (its
-/// cables reach past the ring) over it. `wrap` dresses the button (a tooltip): only the ring
-/// takes clicks.
-pub fn matrix<'a, M: Clone + 'a>(
-    open: bool,
-    connections: usize,
-    (d, w, h): (f32, f32, f32),
-    press: M,
-    wrap: impl FnOnce(Element<'a, M>) -> Element<'a, M>,
-) -> Element<'a, M> {
-    let b = button(Space::new().width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press);
-    let under = container(wrap(b.into())).width(w).height(h).align_x(Alignment::Center).align_y(Alignment::Center);
-    let over = canvas::Canvas::new(Patch { open, cables: cables(connections), d }).width(w).height(h);
-    stack![under, over].width(w).height(h).into()
+/// The matrix window's button, `d` round: its rows' cords on the ring of jacks; `open` while the
+/// window is.
+pub fn matrix<'a, M: Clone + 'a>(open: bool, cables: Vec<Cable>, d: f32, press: M) -> Element<'a, M> {
+    button(canvas::Canvas::new(Jacks { open, cables }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
 }
 
 // ---- shared ---------------------------------------------------------------------------------
@@ -175,39 +160,20 @@ impl<M> canvas::Program<M> for Metal {
 fn metal(f: &mut Frame, size: Size, playing: bool, hot: bool, pressed: bool) {
     let c = Point::new(size.width / 2.0, size.height / 2.0);
     let r = size.width.min(size.height) / 2.0 - 1.75;
-    // The shadow it casts (on the paper; lost on the night, where the glow and the rim carry it).
-    for (k, a) in [64u8, 40, 22, 10].into_iter().enumerate() {
+    // The shadow it casts (on the paper; lost on the night, where the glow carries it).
+    for (k, a) in [56u8, 34, 18, 8].into_iter().enumerate() {
         let k = k as f32;
         let drop = if pressed { 0.4 } else { 0.9 };
-        f.fill(&Path::circle(c + Vector::new(0.0, drop + 0.35 * k), r + 0.15 + 0.45 * k), theme::shade(a));
+        f.fill(&Path::circle(c + Vector::new(0.0, drop + 0.35 * k), r + 0.1 + 0.45 * k), theme::shade(a));
     }
+    // Playing: a soft halo of the accent round it (a haze, not a ring).
     if playing {
-        for (k, a) in [0.32, 0.16, 0.07].into_iter().enumerate() {
-            f.stroke(&Path::circle(c, r + 0.5 + 0.55 * k as f32), line(1.1, theme::fade(theme::accent(), a * theme::glow())));
+        for k in 0..4 {
+            f.fill(&Path::circle(c, r + 0.4 + 0.5 * k as f32), theme::fade(theme::accent(), 0.11 * theme::glow()));
         }
     }
-    // The bezel: a convex ring, lit from the top left (pressed: the light falls the other way).
-    let bezel = Path::circle(c, r);
-    let (hi, lo) = if pressed { (0.40, 0.86) } else { (0.99, 0.30) };
-    let d = r * 0.72;
-    f.fill(
-        &bezel,
-        Linear::new(c + Vector::new(-d, -d), c + Vector::new(d, d))
-            .add_stop(0.0, steel(hi))
-            .add_stop(0.45, steel((hi + lo) / 2.0 + 0.08))
-            .add_stop(1.0, steel(lo)),
-    );
-    f.stroke(&bezel, line(0.8, black(0.5)));
-    // The groove between bezel and face: dark, lit in the accent while playing.
-    let groove = Path::circle(c, r - 2.3);
-    f.stroke(&groove, line(1.4, black(0.55)));
-    if playing {
-        f.stroke(&groove, line(2.8, theme::fade(theme::accent(), 0.35 * theme::glow().max(0.6))));
-        f.stroke(&groove, line(1.0, theme::accent()));
-    }
-    // The face: a conic sheen (bright to the top left and bottom right, darker bands between),
-    // from thin overlapping wedges.
-    let rf = r - 3.3;
+    // One flat disc of metal to its edge: a conic sheen (bright to the top left and bottom
+    // right, darker bands between), from thin overlapping wedges.
     let n = 120;
     let step = TAU / n as f32;
     let turn = if pressed {
@@ -221,19 +187,19 @@ fn metal(f: &mut Frame, size: Size, playing: bool, hot: bool, pressed: bool) {
         let a = i as f32 * step;
         let mid = a + step / 2.0;
         let v = (2.0 * (mid - PI / 4.0 - turn)).cos();
-        let mut b = 0.60 + 0.30 * v + 0.10 * v.max(0.0).powi(6) - 0.04 * mid.sin();
+        let mut b = 0.60 + 0.28 * v + 0.10 * v.max(0.0).powi(6) - 0.04 * mid.sin();
         if hot {
             b += 0.05;
         }
         if pressed {
             b -= 0.08;
         }
-        f.fill(&wedge(c, rf, a, a + step * 1.7), steel(b));
+        f.fill(&wedge(c, r, a, a + step * 1.7), steel(b));
     }
     // Concentric brushing: hairline rings, a little lighter or darker by turns.
     let mut i = 0u32;
     let mut rr = 0.9;
-    while rr < rf - 0.3 {
+    while rr < r - 0.4 {
         let a = 0.008 + 0.025 * grain(i);
         let ink = if i.is_multiple_of(2) { white(a * 1.2) } else { black(a) };
         f.stroke(&Path::circle(c, rr), Stroke::default().with_width(0.4).with_color(ink));
@@ -243,26 +209,29 @@ fn metal(f: &mut Frame, size: Size, playing: bool, hot: bool, pressed: bool) {
     // A soft bloom of light to the top left.
     for k in 0..5 {
         let k = k as f32;
-        f.fill(&Path::circle(c + Vector::new(-rf * 0.30, -rf * 0.36), rf * (0.56 - 0.1 * k)), white(0.035));
+        f.fill(&Path::circle(c + Vector::new(-r * 0.30, -r * 0.36), r * (0.56 - 0.1 * k)), white(0.03));
     }
-    // The face's lip, set into the bezel: in shadow at the top left, catching light at the
-    // bottom right.
-    let lip = Path::circle(c, rf);
-    let e = rf * 0.72;
-    let depth = if pressed { 0.7 } else { 0.5 };
+    // The cut edge: a hairline catching the light at the top left and falling dark at the
+    // bottom right, as a machined disc's sharp edge does (no rim, no bevel).
+    let e = r * 0.72;
+    let (lit, dark) = if pressed { (0.35, 0.55) } else { (0.9, 0.45) };
     f.stroke(
-        &lip,
+        &Path::circle(c, r - 0.3),
         Stroke {
             style: canvas::Style::Gradient(
-                Linear::new(c + Vector::new(-e, -e), c + Vector::new(e, e)).add_stop(0.0, black(depth)).add_stop(1.0, white(0.75)).into(),
+                Linear::new(c + Vector::new(-e, -e), c + Vector::new(e, e))
+                    .add_stop(0.0, white(lit))
+                    .add_stop(0.5, white(0.12))
+                    .add_stop(1.0, black(dark))
+                    .into(),
             ),
-            width: 1.1,
+            width: 0.7,
             ..Stroke::default()
         },
     );
     // The glyph, engraved: a lit lower edge, a shaded upper one; lit in the accent while playing.
     let at = c + Vector::new(0.0, if pressed { 0.5 } else { 0.0 });
-    let g = r * 0.62;
+    let g = r * 0.6;
     glyph(f, playing, at + Vector::new(0.0, 0.55), g, white(0.5));
     glyph(f, playing, at + Vector::new(0.0, -0.45), g, black(0.3));
     let ink = if playing { legible(theme::accent(), steel(FACE_MID), 3.2) } else { steel(0.14) };
@@ -388,178 +357,189 @@ fn swirl(f: &mut Frame, size: Size, hot: bool, pressed: bool) {
     f.stroke(&plus, line(w, Color::WHITE));
 }
 
-// ---- matrix: jack plugs ---------------------------------------------------------------------
+// ---- matrix: a ring of jacks ----------------------------------------------------------------
 
-struct Patch {
-    open: bool,
-    cables: usize,
-    /// The ring's diameter (the button's), centred in the canvas.
-    d: f32,
+/// One matrix connection as the button draws it: its row's id (which dots it joins), its colour
+/// (the matrix window's colour for the row) and whether it is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cable {
+    pub id: u64,
+    pub color: Color,
+    pub enabled: bool,
 }
 
-impl Patch {
-    fn hit(&self, bounds: Rectangle) -> Rectangle {
-        let c = bounds.center();
-        Rectangle::new(Point::new(c.x - self.d / 2.0, c.y - self.d / 2.0), Size::new(self.d, self.d))
+/// The dots round the ring (0 at the top, then clockwise).
+pub const DOTS: usize = 8;
+
+/// The dots the empty matrix's one dashed cable hangs between: left and right.
+pub const EMPTY_PAIR: (usize, usize) = (6, 2);
+
+/// The pairs of dots a cable may join: at least two apart round the ring, so each one sags
+/// across it rather than hugging its edge (20 for 8 dots).
+pub fn pairs() -> Vec<(usize, usize)> {
+    let mut v = Vec::new();
+    for a in 0..DOTS {
+        for b in a + 2..DOTS {
+            if b - a <= DOTS - 2 {
+                v.push((a, b));
+            }
+        }
+    }
+    v
+}
+
+/// A fixed scramble of a row id (splitmix64): the same id, the same pair, every frame and run.
+fn scramble(id: u64) -> u64 {
+    let mut z = id.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// The dots each of the first [`MAX_CABLES`] rows `ids` joins, in order: a pair picked from the
+/// row's id, or the next one round the list when an earlier cord has it, or (while there are
+/// such) has either of its dots, so no two cords lie on each other and they share jacks only
+/// once the ring is full.
+pub fn endpoints(ids: &[u64]) -> Vec<(usize, usize)> {
+    let all = pairs();
+    let mut taken = vec![false; all.len()];
+    let mut used = [false; DOTS];
+    let mut out = Vec::new();
+    for &id in ids.iter().take(MAX_CABLES) {
+        let start = (scramble(id) % all.len() as u64) as usize;
+        let order = || (0..all.len()).map(|i| (start + i) % all.len()).filter(|&k| !taken[k]);
+        let k = order().find(|&k| !used[all[k].0] && !used[all[k].1]).or_else(|| order().next()).unwrap_or(start);
+        taken[k] = true;
+        used[all[k].0] = true;
+        used[all[k].1] = true;
+        out.push(all[k]);
+    }
+    out
+}
+
+/// Dot `i`'s place on a ring of radius `r` round `c`.
+fn dot_at(c: Point, r: f32, i: usize) -> Point {
+    let a = -PI / 2.0 + TAU * i as f32 / DOTS as f32;
+    Point::new(c.x + r * a.cos(), c.y + r * a.sin())
+}
+
+/// A slack cable from `a` to `b` on a ring round `c`: a quadratic whose handle is drawn in
+/// towards the centre and let down by a part of its length, as a patch cord hangs.
+pub fn sag(c: Point, a: Point, b: Point) -> Point {
+    let m = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    let len = a.distance(b);
+    Point::new(m.x + (c.x - m.x) * 0.7, m.y + (c.y - m.y) * 0.7 + 0.28 * len)
+}
+
+struct Jacks {
+    open: bool,
+    cables: Vec<Cable>,
+}
+
+impl Jacks {
+    fn key(&self, hot: bool, pressed: bool) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.open, hot, pressed, theme::generation(), self.cables.len()).hash(&mut h);
+        for c in self.cables.iter().take(MAX_CABLES) {
+            (c.id, c.enabled, [c.color.r, c.color.g, c.color.b, c.color.a].map(f32::to_bits)).hash(&mut h);
+        }
+        h.finish()
     }
 }
 
-impl<M> canvas::Program<M> for Patch {
+impl<M> canvas::Program<M> for Jacks {
     type State = State;
 
     fn update(&self, state: &mut State, event: &canvas::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<M>> {
-        track(state, event, self.hit(bounds), cursor)
+        track(state, event, bounds, cursor)
     }
 
     fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
-        let hot = cursor.is_over(self.hit(bounds));
+        let hot = cursor.is_over(bounds);
         let pressed = state.pressed;
-        let flags = bits(&[self.open, hot, pressed]) | (self.cables as u64) << 4;
-        vec![cached(state, renderer, bounds.size(), flags, |f| patch(f, bounds.size(), self.d, self.open, hot, pressed, self.cables))]
+        let key = self.key(hot, pressed);
+        if state.key.get() != Some(key) {
+            state.cache.clear();
+            state.key.set(Some(key));
+        }
+        vec![state.cache.draw(renderer, bounds.size(), |f| jacks(f, bounds.size(), self.open, hot, pressed, &self.cables))]
     }
 }
 
-/// A dangling cable, relative to the ring's centre, for a ring `d` across: where it leaves the
-/// ring (inside it, so the ring passes over it), its curve's two handles, where its plug hangs,
-/// and the plug's direction (radians, 0 to the right, a quarter turn straight down).
-#[derive(Clone, Copy, Debug)]
-pub struct Dangle {
-    pub from: Vector,
-    pub c1: Vector,
-    pub c2: Vector,
-    pub to: Vector,
-    pub dir: f32,
-}
-
-/// A plug's length at scale 1 (back of the strain relief to the tip).
-const PLUG_LEN: f32 = 11.4;
-const DANGLE_SCALE: f32 = 0.7;
-
-/// The `k`th dangling cable (the first ones lower down, later ones out to the sides): where it
-/// leaves the ring (degrees, a quarter turn straight down), how far its plug hangs from there
-/// (x, y, for a ring 30 across) and the plug's lean (degrees).
-const SLOTS: [(f32, f32, f32, f32); MAX_CABLES] = [
-    (116.0, -3.5, 6.0, 101.0),
-    (64.0, 3.0, 5.0, 80.0),
-    (146.0, -5.0, 7.5, 110.0),
-    (34.0, 5.0, 7.0, 72.0),
-    (90.0, 0.4, 3.4, 92.0),
-    (6.0, 4.0, 4.5, 58.0),
-];
-
-/// The colours of the dangling cables (instrument colours, read for the mode's paper).
-const CABLE_COLOURS: [usize; MAX_CABLES] = [0, 2, 1, 4, 3, 8];
-
-pub fn dangle(k: usize, d: f32) -> Dangle {
-    let s = d / 30.0;
-    let (at, dx, dy, lean) = SLOTS[k % MAX_CABLES];
-    let a = at.to_radians();
-    let radial = Vector::new(a.cos(), a.sin());
-    let from = radial * (d / 2.0 - 2.5);
-    let to = from + Vector::new(dx, dy) * s;
-    let dir = lean.to_radians();
-    let axis = Vector::new(dir.cos(), dir.sin());
-    Dangle { from, c1: from + radial * (3.5 * s), c2: to - axis * (3.0 * s), to, dir }
-}
-
-fn patch(f: &mut Frame, size: Size, d: f32, open: bool, hot: bool, pressed: bool, cables: usize) {
-    let c = Point::new(size.width / 2.0, size.height / 2.0 + if pressed { 0.5 } else { 0.0 });
-    let r = d / 2.0 - 0.75;
-    let ink = if open || hot { theme::text() } else { theme::text_dim() };
-    let ring = if open { theme::fade(theme::accent(), 0.9) } else { ink };
+fn jacks(f: &mut Frame, size: Size, open: bool, hot: bool, pressed: bool, cables: &[Cable]) {
+    let d = size.width.min(size.height);
+    let c = Point::new(size.width / 2.0, size.height / 2.0 + if pressed { 0.4 } else { 0.0 });
+    // Under the pointer or open: the round ground the other round buttons get.
     if open || hot {
-        f.fill(&Path::circle(c, r + 0.75), if pressed { theme::surface_2() } else { theme::surface() });
+        f.fill(&Path::circle(c, d / 2.0 - 0.5), if pressed { theme::surface_2() } else { theme::surface() });
     }
-    // The dangling cables, under the ring, their plugs after it.
-    let hanging: Vec<(Dangle, Color)> =
-        (0..cables).map(|k| (dangle(k, d), theme::track_ink(theme::instrument(CABLE_COLOURS[k % MAX_CABLES])))).collect();
-    for (h, col) in &hanging {
-        let path = Path::new(|b| {
-            b.move_to(c + h.from);
-            b.bezier_curve_to(c + h.c1, c + h.c2, c + h.to);
-        });
-        f.stroke(&path, line(1.8 * d / 30.0, *col));
-    }
-    f.stroke(&Path::circle(c, r), line(1.5, ring));
-    let metal = theme::fade(ink, 0.8);
-    for (h, col) in &hanging {
-        plug(f, c + h.to, h.dir, DANGLE_SCALE * d / 30.0, *col, metal);
-    }
-    // The two main cables, in from the edges (faded in), to the plugs that face each other.
-    let s = d / 30.0;
-    let back = 12.6 * s;
-    for side in [-1.0f32, 1.0] {
-        let edge = Point::new(if side < 0.0 { 2.0 } else { size.width - 2.0 }, c.y + 0.5);
-        let end = Point::new(c.x + side * back, c.y);
-        let cable = Path::new(|b| {
-            b.move_to(edge);
-            b.bezier_curve_to(Point::new(edge.x - side * 3.5, edge.y + 2.6 * s), Point::new(end.x + side * 3.5, end.y), end);
-        });
-        let fade_to = Point::new(edge.x - side * 6.0, edge.y);
-        f.stroke(
-            &cable,
-            Stroke {
-                style: canvas::Style::Gradient(Linear::new(edge, fade_to).add_stop(0.0, theme::fade(ink, 0.0)).add_stop(1.0, ink).into()),
-                width: 1.8 * s,
-                line_cap: LineCap::Round,
-                ..Stroke::default()
-            },
-        );
-        plug(f, end, if side < 0.0 { 0.0 } else { PI }, s, ink, metal);
-    }
-    // Open: a little spark where the tips meet.
     if open {
-        let spark = theme::accent();
-        for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (0.7, -0.7), (-0.7, 0.7), (0.7, 0.7), (-0.7, -0.7)] {
-            let u = Vector::new(dx, dy);
-            let p = Path::line(c + u * (2.2 * s), c + u * (4.4 * s));
-            f.stroke(&p, line(0.9, spark));
+        f.stroke(&Path::circle(c, d / 2.0 - 1.0), line(1.0, theme::fade(theme::accent(), 0.55)));
+    }
+    let r = d * 0.34;
+    let s = d / 30.0;
+    let ends = endpoints(&cables.iter().map(|k| k.id).collect::<Vec<_>>());
+    // The dots' inks: plain ones dim (the text's when hot, the accent's when open), a patched
+    // one in its cable's colour.
+    let plain = if open {
+        theme::accent()
+    } else if hot {
+        theme::text()
+    } else {
+        theme::text_dim()
+    };
+    let mut inks: [Option<Color>; DOTS] = [None; DOTS];
+    let cord = |f: &mut Frame, (a, b): (usize, usize), stroke: Stroke<'_>| {
+        let (pa, pb) = (dot_at(c, r, a), dot_at(c, r, b));
+        let h = sag(c, pa, pb);
+        f.stroke(
+            &Path::new(|p| {
+                p.move_to(pa);
+                p.quadratic_curve_to(h, pb);
+            }),
+            stroke,
+        );
+    };
+    if cables.is_empty() {
+        // Nothing patched: one faint dashed cord, waiting.
+        let dash = [2.0 * s, 2.2 * s];
+        let stroke = Stroke { line_dash: canvas::LineDash { segments: &dash, offset: 0 }, ..line(1.0, theme::fade(plain, 0.55)) };
+        cord(f, EMPTY_PAIR, stroke);
+    }
+    for (k, ends) in cables.iter().zip(&ends) {
+        if k.enabled {
+            cord(f, *ends, line(1.25 * s.max(0.85), k.color));
+        } else {
+            // Bypassed: its cord dashed and quieter.
+            let dash = [1.6 * s, 1.8 * s];
+            cord(f, *ends, Stroke { line_dash: canvas::LineDash { segments: &dash, offset: 0 }, ..line(1.1, theme::fade(k.color, 0.55)) });
+        }
+        inks[ends.0] = Some(if k.enabled { k.color } else { theme::fade(k.color, 0.7) });
+        inks[ends.1] = inks[ends.0];
+    }
+    for (i, ink) in inks.iter().enumerate() {
+        let p = dot_at(c, r, i);
+        match ink {
+            Some(col) => f.fill(&Path::circle(p, 1.55 * s), *col),
+            None => f.fill(&Path::circle(p, 1.25 * s), plain),
         }
     }
-}
-
-/// A 3.5 mm patch plug from `back` (where its cable comes in) towards `dir`: strain relief,
-/// grip with two ridges, the metal sleeve, a gap of insulator, the tip.
-fn plug(f: &mut Frame, back: Point, dir: f32, scale: f32, body: Color, metal: Color) {
-    f.with_save(|f| {
-        f.translate(Vector::new(back.x, back.y));
-        f.rotate(Radians(dir));
-        f.scale(scale);
-        let relief = Path::new(|b| {
-            b.move_to(Point::new(0.0, -1.0));
-            b.line_to(Point::new(2.6, -1.7));
-            b.line_to(Point::new(2.6, 1.7));
-            b.line_to(Point::new(0.0, 1.0));
-            b.close();
-        });
-        f.fill(&relief, body);
-        f.fill(&Path::rounded_rectangle(Point::new(2.2, -2.5), Size::new(5.2, 5.0), 1.4.into()), body);
-        for x in [4.1, 5.5] {
-            f.stroke(
-                &Path::line(Point::new(x, -2.5), Point::new(x, 2.5)),
-                Stroke::default().with_width(0.6).with_color(theme::fade(theme::background(), 0.55)),
-            );
-        }
-        f.fill(&Path::rectangle(Point::new(7.4, -1.2), Size::new(2.3, 2.4)), metal);
-        let tip = Path::new(|b| {
-            b.move_to(Point::new(10.2, -0.95));
-            b.line_to(Point::new(10.7, -0.95));
-            b.quadratic_curve_to(Point::new(PLUG_LEN, -0.95), Point::new(PLUG_LEN, 0.0));
-            b.quadratic_curve_to(Point::new(PLUG_LEN, 0.95), Point::new(10.7, 0.95));
-            b.line_to(Point::new(10.2, 0.95));
-            b.close();
-        });
-        f.fill(&tip, metal);
-    });
+    // More rows than cords: a small hub where the cords meet stands for the rest.
+    if cables.len() > MAX_CABLES {
+        let hub = c + Vector::new(0.0, 0.3 * r);
+        f.fill(&Path::circle(hub, 1.6 * s), theme::background());
+        f.stroke(&Path::circle(hub, 1.6 * s), line(1.0, theme::text()));
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DANGLE_SCALE, MAX_CABLES, PLUG_LEN, cables, dangle};
+    use super::{DOTS, EMPTY_PAIR, MAX_CABLES, endpoints, pairs};
 
-    /// The dangling plugs' length, for a ring `d` across.
-    fn dangle_plug_len(d: f32) -> f32 {
-        PLUG_LEN * DANGLE_SCALE * d / 30.0
+    /// How many cords `connections` matrix rows show.
+    fn cables(connections: usize) -> usize {
+        endpoints(&(0..connections as u64).collect::<Vec<_>>()).len()
     }
 
     #[test]
@@ -570,25 +550,36 @@ mod tests {
             assert!(k >= last && k <= n && k <= MAX_CABLES, "{n}: {k}");
             last = k;
         }
-        assert_eq!(cables(0), 0, "no connections: the clean icon");
+        assert_eq!(cables(0), 0, "no connections: the one dashed cord");
         assert!(cables(3) > cables(1));
+        let ids: Vec<u64> = (1..=30).collect();
+        assert_eq!(endpoints(&ids).len(), MAX_CABLES, "no more cords than the cap");
     }
 
     #[test]
-    fn dangling_plugs_stay_below_the_ring_and_inside_the_toolbar() {
-        use crate::ui::theme;
-        use crate::ui::toolbar::{CENTRE_COMPACT, CENTRE_FULL};
-        for c in [CENTRE_FULL, CENTRE_COMPACT] {
-            let reach = dangle_plug_len(c.round);
-            for k in 0..MAX_CABLES {
-                let h = dangle(k, c.round);
-                let tip = h.to + iced::Vector::new(h.dir.cos(), h.dir.sin()) * reach;
-                for p in [h.to, tip] {
-                    assert!(p.y > 0.0, "cable {k} hangs down");
-                    assert!(p.y + 1.5 < theme::TOOLBAR_H / 2.0, "cable {k} inside the toolbar: {p:?}");
-                    assert!(p.x.abs() + 1.5 < c.matrix_w() / 2.0, "cable {k} inside its canvas: {p:?}");
-                }
-            }
+    fn a_cords_dots_come_from_its_row_and_differ() {
+        assert_eq!(pairs().len(), 20);
+        let ids = [7_u64, 3, 1_000_001, 42, 9, 12, 99, 5];
+        let first = endpoints(&ids);
+        // The same rows, the same dots: every frame and every run (nothing random, no clock).
+        assert_eq!(first, endpoints(&ids));
+        for (a, b) in &first {
+            assert!(a < b && *b < DOTS, "two distinct dots on the ring: {a} {b}");
+            assert!(b - a >= 2 && b - a <= DOTS - 2, "never two neighbours: {a} {b}");
         }
+        // No two cords on the same pair of dots.
+        let mut seen = first.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), first.len());
+        // The first three share no jack (always possible on eight dots).
+        let mut jacks: Vec<usize> = first[..3].iter().flat_map(|&(a, b)| [a, b]).collect();
+        jacks.sort_unstable();
+        jacks.dedup();
+        assert_eq!(jacks.len(), 6);
+        // A row keeps its cord when rows are added after it.
+        assert_eq!(endpoints(&ids[..3]), first[..3].to_vec());
+        // The empty cord joins two distinct dots too.
+        assert_ne!(EMPTY_PAIR.0, EMPTY_PAIR.1);
     }
 }

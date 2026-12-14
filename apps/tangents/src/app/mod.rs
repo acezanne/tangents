@@ -10,6 +10,7 @@
 //! keyboard, `edit` holds the toolbar and pane actions, `audition` plays notes briefly,
 //! `projects` keeps the project on disk, `shots` runs the screenshot modes, `view` lays it out.
 
+pub mod add_hover;
 pub mod agent;
 pub mod autoauto;
 pub mod audio;
@@ -392,6 +393,9 @@ pub enum Message {
     TrackHeight(u64, heights::HeightMsg),
     /// The performance panel.
     Perf(perf::PerfMsg),
+    /// The pointer on or off the toolbar's add button or its menu, or the button pressed (see
+    /// `add_hover`).
+    AddHover(add_hover::AddHoverMsg),
     /// The projects as tiles: the dropdown and the welcome screen.
     Gallery(gallery::GalleryMsg),
     /// A control's automation menu, its recording helper and curve editor.
@@ -565,6 +569,8 @@ pub struct Tangents {
     pub(crate) sections: sections::SectionState,
     /// The windows, and the matrix window's own state (see `matrix_window`).
     pub(crate) mx: matrix_window::MatrixUi,
+    /// The toolbar's add menu opening on hover (see `add_hover`).
+    add_hover: add_hover::AddHover,
     /// Drum variance: the player's table and what feeds it (see `variance`).
     variance: variance::VarianceState,
     /// The editors' column's height at the last layout (for "fit"; see `zoom`).
@@ -795,6 +801,36 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 if m.add_row(crate::model::matrix::Source::Curve { id: curve }, vec![target]).is_none() {
                     break;
                 }
+            }
+        });
+        return true;
+    }
+    // Made-up matrix rows from the canvas's shapes, each in its shape's instrument's colour
+    // (curves where there are no shapes), on the synth's pan: `matrix-shapes:<n>`; and row `i`
+    // bypassed: `matrix-off:<i>` (the toolbar's ring of jacks shows both).
+    if let Some(n) = name.strip_prefix("matrix-shapes:") {
+        let Ok(n) = n.parse::<usize>() else { return false };
+        let (track, shapes) = (app.studio.synth.0, app.canvas.shapes.len());
+        app.edit_matrix("look-rows", |m| {
+            for k in 0..n {
+                let source = if shapes > 0 {
+                    crate::model::matrix::Source::Shape { index: k % shapes }
+                } else {
+                    crate::model::matrix::Source::Curve { id: m.add_curve() }
+                };
+                let target = crate::model::matrix::Target { track, what: crate::model::matrix::What::Pan };
+                if m.add_row(source, vec![target]).is_none() {
+                    break;
+                }
+            }
+        });
+        return true;
+    }
+    if let Some(i) = name.strip_prefix("matrix-off:") {
+        let Some(id) = i.parse::<usize>().ok().and_then(|i| app.projects.meta.matrix.rows.get(i)).map(|r| r.id) else { return false };
+        app.edit_matrix("look-off", |m| {
+            if let Some(r) = m.row_mut(id) {
+                r.enabled = false;
             }
         });
         return true;
@@ -1605,6 +1641,7 @@ impl Tangents {
             auto: autoauto::AutoState::default(),
             sections: sections::SectionState::default(),
             mx: matrix_window::MatrixUi::new(matrix_place),
+            add_hover: add_hover::AddHover::default(),
             variance,
             editors_h: std::cell::Cell::new(0.0),
             lanes_scroll: std::cell::Cell::new(false),
@@ -1901,6 +1938,7 @@ impl Tangents {
                 }
             }
             Message::Perf(m) => self.perf_msg(m),
+            Message::AddHover(m) => return self.add_hover_msg(m),
             Message::Gallery(m) => return self.gallery_msg(m),
             Message::Move(m) => return self.move_msg(m),
             Message::Auto(m) => self.auto_msg(m),
@@ -1947,6 +1985,7 @@ impl Tangents {
             || self.phone.server.is_some()
             || self.hist.busy()
             || self.sess.busy()
+            || self.add_hover.busy()
         {
             time::every(BUSY_TICK).map(Message::Tick)
         } else {
@@ -2245,6 +2284,7 @@ impl Tangents {
         self.pad_map_tick();
         self.crank_tick();
         self.rewind_tick();
+        let hover = self.add_hover_tick(now);
         self.sync();
         self.follow_parts();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);
@@ -2282,7 +2322,7 @@ impl Tangents {
             self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.avail_w);
         }
         // The gamepads' general controls (see `pad_keys`), as if pressed in the window.
-        let mut tasks = Vec::new();
+        let mut tasks = vec![hover];
         for m in self.pad_keys_tick() {
             tasks.push(self.update(m));
         }

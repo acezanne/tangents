@@ -121,7 +121,7 @@ impl Tangents {
     }
 
     /// A row's colour: its shape's instrument's, the accent for a curve.
-    fn row_color(&self, s: &Source) -> Color {
+    pub(super) fn row_color(&self, s: &Source) -> Color {
         match s {
             Source::Shape { index } => self.canvas.shapes.get(*index).map_or(theme::accent(), |sh| crate::ui::theme::track_ink(self.inst_color(sh.inst))),
             Source::Tangent { id } => self.tangent_color_of(*id).unwrap_or_else(theme::accent),

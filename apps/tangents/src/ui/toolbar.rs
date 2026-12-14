@@ -1,8 +1,11 @@
 //! The toolbar, across the window's top, its controls floating straight on the background. On
 //! the left, from the rail's left edge: the project (its list, a new one), export, then undo,
-//! redo and the history's clock (its timeline runs down from it while open, see `ui::rewind`). In the middle, the play button on the window's centre line whatever is beside it: the
-//! matrix window's round button, the add "+" and the session record left of it (armed or
-//! recording: its readout and cancel beside it), "to the start" right of it. A project with
+//! redo and the history's clock (its timeline runs down from it while open, see `ui::rewind`).
+//! The transport in the middle, the play button on the window's centre line whatever is beside
+//! it: the session record left of it (armed or recording: its readout and cancel beside it), "to
+//! the start" right of it. Between the history and the record button, centred in that room, the
+//! making group: the add "+" (its menu also opens on hover, see `app::add_hover`), the matrix
+//! window's ring of jacks, and the performance panel's button once it exists. A project with
 //! sessions shows their count after export, a list under it. On the right the
 //! musical settings (key, scale; tempo, grid, shuffle) and the window's (fullscreen,
 //! settings). Every control opens its popover in place, but the key and the scale, which both
@@ -11,6 +14,7 @@
 //! alone says how it is divided.
 
 use crate::app::Message;
+use crate::app::add_hover::AddHoverMsg;
 use crate::model::grid::Grid;
 use crate::model::scales::NOTE_NAMES;
 use crate::state::Popup;
@@ -20,7 +24,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, TEXT_SM};
-use iced::widget::{Row, button, container, mouse_area, row, slider, space, stack, text, text_input};
+use iced::widget::{Row, button, container, mouse_area, row, slider, space, text, text_input};
 use iced::{Alignment, Element, Length, Padding, mouse};
 
 /// Id of the tempo field.
@@ -65,9 +69,9 @@ pub struct Toolbar<'a> {
     /// The open project's sessions (the counter shows when there are any), and their list.
     pub sessions: usize,
     pub sessions_list: Option<Element<'a, Message>>,
-    /// The matrix window is open, and its connections (rows), shown as cables on its button.
+    /// The matrix window is open, and its connections (rows), shown as cords on its button.
     pub matrix_open: bool,
-    pub matrix_rows: usize,
+    pub matrix: Vec<hero_buttons::Cable>,
     /// The performance panel's button: shown once a control exists; whether it is open.
     pub perf: Option<bool>,
 }
@@ -98,24 +102,28 @@ impl Fit {
     }
 }
 
-/// The centre cluster's sizes: the play button, and the round ones beside it (add, record,
-/// matrix, performance).
+/// The centre's sizes: the play button, and the round ones (add, matrix, performance; record,
+/// to the start).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Centre {
     pub play: f32,
     pub round: f32,
+    /// Between the making group's buttons.
+    pub gap: f32,
 }
 
 /// The sizes the centre has room for from a little over the least width up, and below that.
-pub const CENTRE_FULL: Centre = Centre { play: 46.0, round: 30.0 };
-pub const CENTRE_COMPACT: Centre = Centre { play: 42.0, round: 24.0 };
-/// The matrix button's drawing reaches this far either side of its ring (the cables in from
-/// the sides, the dangling ones, see `hero_buttons`), in place of the gaps beside it.
-pub const MATRIX_SIDE: f32 = 8.0;
+pub const CENTRE_FULL: Centre = Centre { play: 46.0, round: 30.0, gap: 8.0 };
+pub const CENTRE_COMPACT: Centre = Centre { play: 42.0, round: 24.0, gap: 6.0 };
+/// Between the making group and the record button, at the least (it is centred in its room, so
+/// it is mostly more).
+const MAKE_MIN: f32 = 12.0;
 
 impl Centre {
-    pub fn matrix_w(self) -> f32 {
-        self.round + 2.0 * MATRIX_SIDE
+    /// The making group's width: add, matrix and the performance panel's button (its room kept
+    /// whether it shows or not).
+    pub fn make_w(self) -> f32 {
+        3.0 * self.round + 2.0 * self.gap
     }
 }
 
@@ -131,7 +139,7 @@ pub const MIN_WINDOW_W: f32 = 960.0;
 /// The project name's least room (a few letters; at the least width, recording, the folder on
 /// the rail's centre line leaves no more).
 const NAME_MIN_W: f32 = 30.0;
-/// Between the side groups and the centre cluster, at the least.
+/// Between the side groups, the making group and the transport, at the least.
 const MIN_GAP: f32 = 16.0;
 /// The centre cluster: the gap either side of the play button (its size, and the add, session
 /// record, matrix and performance buttons', are [`Centre`]'s).
@@ -195,12 +203,12 @@ pub fn clock_x(width: f32, name: &str, key: &str, mode: &str, grid: &str, record
     theme::TOOLBAR_LEFT + TRIGGER_FIXED + f.name_w + middle + gap + ROUND_D + item + ROUND_D + item + ROUND_D / 2.0
 }
 
-/// The centre cluster's reach left and right of the window's centre.
+/// The centre's reach left and right of the window's centre: on the left the record button (a
+/// session's readout beside it), the least gap, then the making group, which sits centred in
+/// the room between the history and the record button; on the right "to the start".
 pub fn centre_reach(recording: bool, c: Centre) -> (f32, f32) {
     let elapsed = if recording { SESSION_W } else { 0.0 };
-    // Record, add, the matrix (its drawing in place of the gaps beside it) and the performance
-    // panel's button, whose room is kept whether it shows or not.
-    (c.play / 2.0 + CENTRE_GAP + c.round + 8.0 + c.round + c.matrix_w() + c.round + elapsed, c.play / 2.0 + CENTRE_GAP + ROUND_D)
+    (c.play / 2.0 + CENTRE_GAP + c.round + elapsed + MAKE_MIN + c.make_w(), c.play / 2.0 + CENTRE_GAP + c.round)
 }
 
 /// The right group's width with `f`'s choices, the key `key` and the grid `grid`.
@@ -274,61 +282,61 @@ impl<'a> Toolbar<'a> {
         self.popup == Some(p)
     }
 
-    /// The left and right groups in a row across the window, the centre cluster over them with
-    /// the play button on the window's centre line, whatever is beside it.
+    /// Two halves either side of the play button, as wide as each other, so it sits on the
+    /// window's centre line: on the left the left group, the making group centred in the room
+    /// after it, the record button; on the right "to the start" and the right group.
     pub fn view(mut self) -> Element<'a, Message> {
         let key = NOTE_NAMES[usize::from(self.root % 12)].to_lowercase();
         let f = fit(self.width, self.name, &key, self.mode, &self.grid.label(), self.session.is_some());
+        let c = f.centre();
         // Under the traffic lights, the left end drops (its room above is padding).
-        let left = container(self.left(&f)).padding(Padding { top: 2.0 * left_drop(self.lights, f.centre()), ..Padding::ZERO });
+        let left = container(self.left(&f)).padding(Padding { top: 2.0 * left_drop(self.lights, c), ..Padding::ZERO });
+        let make = self.making(c);
+        let rec = self.record(c);
         let right = self.right(&f, key);
-        let sides = row![left, space().width(Length::Fill), right]
+        let to_start = to_start_button(self.can_jump, c.round);
+        let play = hero_buttons::play(self.playing, c.play, Message::TogglePlay);
+        let west = row![left, space().width(Length::Fill), make, space().width(Length::Fill), rec]
             .align_y(Alignment::Center)
-            .padding(Padding { left: theme::TOOLBAR_LEFT, right: TOOLBAR_RIGHT, ..Padding::ZERO })
-            .height(theme::TOOLBAR_H);
-        let centre = self.centre(f.centre());
-        stack![sides, centre].width(Length::Fill).height(theme::TOOLBAR_H).into()
+            .width(Length::Fill)
+            .padding(Padding { left: theme::TOOLBAR_LEFT, ..Padding::ZERO });
+        let east = row![to_start, space().width(Length::Fill), right]
+            .align_y(Alignment::Center)
+            .width(Length::Fill)
+            .padding(Padding { right: TOOLBAR_RIGHT, ..Padding::ZERO });
+        row![west, play, east].spacing(CENTRE_GAP).align_y(Alignment::Center).width(Length::Fill).height(theme::TOOLBAR_H).into()
     }
 
-    /// matrix, add, the session record, play, to start: play in the middle, the halves either
-    /// side of it as wide as each other.
-    fn centre(&mut self, c: Centre) -> Element<'a, Message> {
-        let play = hero_buttons::play(self.playing, c.play, Message::TogglePlay);
-        let add_open = self.open(Popup::Add);
-        let add = add_button(add_open, c.round);
+    /// Add (its menu opens on hover too), the matrix, the performance panel's button.
+    fn making(&mut self, c: Centre) -> Element<'a, Message> {
+        let hover = Message::AddHover;
+        // Always the same shape (a mouse area round the button, the popover round that), so
+        // hovering and the menu coming and going never start the button's state over.
+        let add = mouse_area(hero_buttons::add(self.open(Popup::Add), c.round, hover(AddHoverMsg::Press)))
+            .on_enter(hover(AddHoverMsg::Button(true)))
+            .on_exit(hover(AddHoverMsg::Button(false)));
         let add = anchored(add, self.add.take(), Align::Start, Message::Dismiss);
-        // The matrix button's drawing takes the gaps either side of it.
-        let mut patched = row![].align_y(Alignment::Center);
+        let matrix = matrix_button(self.matrix_open, std::mem::take(&mut self.matrix), c.round);
+        let mut make = row![add, matrix].spacing(c.gap).align_y(Alignment::Center);
         if let Some(open) = self.perf {
-            patched = patched.push(perf_button(open, c.round));
+            make = make.push(perf_button(open, c.round));
         }
-        let patched = patched.push(matrix_button(self.matrix_open, self.matrix_rows, c)).push(add);
-        let mut before = row![patched].spacing(8).align_y(Alignment::Center);
+        make.into()
+    }
+
+    /// The session record, a session's readout before it while armed or recording.
+    fn record(&mut self, c: Centre) -> Element<'a, Message> {
         let toggle = Message::Sess(crate::app::sessions::SessMsg::Toggle);
+        let mut r = row![].spacing(8).align_y(Alignment::Center);
         let rec = match self.session.take() {
-            Some(r) => {
-                before = before.push(readout(&r));
-                let (lamp, tip) = if r.recording { (Lamp::Recording, "end the session") } else { (Lamp::Armed, "disarm") };
-                tipped(session_button(lamp, r.pulse, toggle, c.round), tip, iced::widget::tooltip::Position::Bottom)
+            Some(s) => {
+                r = r.push(readout(&s));
+                let (lamp, tip) = if s.recording { (Lamp::Recording, "end the session") } else { (Lamp::Armed, "disarm") };
+                tipped(session_button(lamp, s.pulse, toggle, c.round), tip, iced::widget::tooltip::Position::Bottom)
             }
             None => tipped(session_button(Lamp::Off, 0.0, toggle, c.round), "record a session", iced::widget::tooltip::Position::Bottom),
         };
-        let before = before.push(rec);
-        let to_start = tipped(
-            menu::icon_button(Icon::ToStart, 16.0, self.can_jump.then_some(Message::ToStart), false),
-            if self.can_jump { "to the start  home" } else { "to the start (not while a take records)" },
-            iced::widget::tooltip::Position::Bottom,
-        );
-        row![
-            container(before).width(Length::Fill).align_right(Length::Fill).align_y(Alignment::Center),
-            play,
-            container(to_start).width(Length::Fill).align_left(Length::Fill).align_y(Alignment::Center),
-        ]
-        .spacing(CENTRE_GAP)
-        .align_y(Alignment::Center)
-        .width(Length::Fill)
-        .height(theme::TOOLBAR_H)
-        .into()
+        r.push(rec).into()
     }
 
     /// The project (its list, a new one), create mixdown, undo and redo.
@@ -510,10 +518,17 @@ fn tipped<'a>(b: Element<'a, Message>, tip: &'a str, at: iced::widget::tooltip::
     iced::widget::tooltip(b, container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), at).gap(4).into()
 }
 
-/// The "+" on its swirl: the one way to add a track (instrument, drums, audio); `a`.
-fn add_button<'a>(open: bool, d: f32) -> Element<'a, Message> {
-    let b = hero_buttons::add(open, d, Message::Toggle(Popup::Add));
-    if open { b } else { tipped(b, "add a track  a", iced::widget::tooltip::Position::Bottom) }
+/// "To the start": its glyph on a small round of the tool rail's ground, as big as the record
+/// button.
+fn to_start_button<'a>(can_jump: bool, d: f32) -> Element<'a, Message> {
+    let ink = if can_jump { theme::text_dim() } else { theme::fade(theme::text_dim(), crate::ui::controls::DISABLED) };
+    let b = button(container(icon(Icon::ToStart, (d * 0.5).round(), ink)).center(Length::Fill))
+        .width(d)
+        .height(d)
+        .padding(0)
+        .style(theme::rail_round)
+        .on_press_maybe(can_jump.then_some(Message::ToStart));
+    tipped(b.into(), if can_jump { "to the start  home" } else { "to the start (not while a take records)" }, iced::widget::tooltip::Position::Bottom)
 }
 
 /// The performance panel's button: a small pad with its puck; lit while the panel is open.
@@ -544,12 +559,18 @@ fn perf_button<'a>(open: bool, d: f32) -> Element<'a, Message> {
     tipped(b.into(), if open { "close the performance panel" } else { "performance panel" }, iced::widget::tooltip::Position::Bottom)
 }
 
-/// The matrix window's button: a ring with two jack plugs patched into it, a cable dangling
-/// out of it for each connection; lit while the window is open.
-fn matrix_button<'a>(open: bool, rows: usize, c: Centre) -> Element<'a, Message> {
-    hero_buttons::matrix(open, rows, (c.round, c.matrix_w(), theme::TOOLBAR_H), Message::Matrix(crate::app::matrix_window::MatrixMsg::Open), |b| {
-        tipped(b, "modulation matrix (its own window)", iced::widget::tooltip::Position::Bottom)
-    })
+/// The matrix window's button: a ring of jacks, a cord between two of them for each
+/// connection in its own colour (see `hero_buttons`); lit while the window is open.
+fn matrix_button<'a>(open: bool, cables: Vec<hero_buttons::Cable>, d: f32) -> Element<'a, Message> {
+    let tip = match cables.len() {
+        0 => "modulation matrix (its own window)".to_string(),
+        1 => "modulation matrix: 1 connection".to_string(),
+        n => format!("modulation matrix: {n} connections"),
+    };
+    let b = hero_buttons::matrix(open, cables, d, Message::Matrix(crate::app::matrix_window::MatrixMsg::Open));
+    iced::widget::tooltip(b, container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Bottom)
+        .gap(4)
+        .into()
 }
 
 /// The record button's lamp.

@@ -705,6 +705,26 @@ pub fn tool_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style
     }
 }
 
+/// A round button on the tool rail's own ground (the toolbar's "to the start"): the rail's
+/// translucent fill and hairline edge, a small soft shadow; a little lifted under the pointer.
+pub fn rail_round(_theme: &Theme, status: button::Status) -> button::Style {
+    let ground = panel_fill();
+    let lift = |c: Color| Color { a: ground.a, ..over(c, Color { a: 1.0, ..ground }) };
+    let fill = match status {
+        button::Status::Hovered => lift(surface()),
+        button::Status::Pressed => lift(surface_2()),
+        _ => ground,
+    };
+    let edge = if hot(status) { line_strong() } else { panel_edge() };
+    button::Style {
+        background: Some(Background::Color(fill)),
+        text_color: text(),
+        border: border(edge, 1.0, 999.0),
+        shadow: Shadow { color: panel_shadow(), offset: Vector::new(0.0, 3.0), blur_radius: 10.0 },
+        snap: true,
+    }
+}
+
 /// The play button: a glass disc that glows with the accent while playing.
 pub fn play_button(playing: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {

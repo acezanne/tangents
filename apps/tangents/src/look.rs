@@ -49,6 +49,11 @@
 //!   any system; full screen still has none);
 //! - `msg=matrix-rows:<n>`: n made-up matrix rows (a new curve each, on the synth's pan), so
 //!   the toolbar's matrix button shows its connections;
+//! - `msg=matrix-shapes:<n>`: n made-up matrix rows from the canvas's shapes (each in its
+//!   instrument's colour; curves where there are none), and `msg=matrix-off:<i>` (row i
+//!   bypassed): the toolbar's ring of jacks with its cords in their colours, past its cap, and
+//!   a bypassed one dashed; `move=` onto the add "+" then `wait=300` opens the add menu by
+//!   hover;
 //! - `msg=matrix-pick` (the matrix window's picker for new rows, every kind of target) and
 //!   `msg=matrix-chords` (its "chords" kind: the chord and part selectors, a new curve and the
 //!   chord picked); look with `window=matrix` after;
