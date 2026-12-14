@@ -130,6 +130,8 @@ pub struct Play {
     /// What the player was last told, and the song beat it comes in at while it waits.
     told: Option<Sounding>,
     pending: Option<f64>,
+    /// The song beat the last change told comes in at (a lead-in never reaches back past it).
+    came: f64,
     /// The song beat at the last tick (counted straight on), and whether the song played.
     pub beat: f64,
     was_playing: bool,
@@ -323,7 +325,8 @@ impl Tangents {
                     let root = crate::model::scales::NOTE_NAMES[usize::from(s.sound.root % 12)].to_lowercase();
                     name = format!("{name} · {root} {}", s.sound.mode);
                 }
-                ChordSpan { from: s.at, to: t.steps.get(i + 1).map_or(end, |n| n.at), ink: self.sounding_ink(&s.sound), name }
+                let tones = self.sounding_tones(&s.sound);
+                ChordSpan { from: s.at, to: t.steps.get(i + 1).map_or(end, |n| n.at), ink: self.sounding_ink(&s.sound), name, tones }
             })
             .collect();
         if let Some(t) = &mut self.sections.take {
@@ -379,6 +382,7 @@ impl Tangents {
             song,
             told: None,
             pending: None,
+            came: 0.0,
             beat: 0.0,
             was_playing: playing,
         });
@@ -546,7 +550,7 @@ impl Tangents {
         let mut play = self.sections.play.take().filter(|p| !p.preview).unwrap_or_else(|| {
             // Until it comes in, what the hand chose holds.
             let hold = Run { steps: vec![Step { at: 0.0, sound: before }], beats: 1e9, anchor: 0.0 };
-            Play { now: Cued { id: None, run: hold }, next: None, preview: false, song: Unwrap::new(loop_len), told: None, pending: None, beat: 0.0, was_playing: playing }
+            Play { now: Cued { id: None, run: hold }, next: None, preview: false, song: Unwrap::new(loop_len), told: None, pending: None, came: 0.0, beat: 0.0, was_playing: playing }
         });
         let song = play.song.beats(pos);
         let bar_line = ((song + 1e-9) / bar).floor() * bar;
@@ -587,8 +591,10 @@ impl Tangents {
         self.apply_chords(true);
     }
 
-    /// Each tick: what plays told to the player a little ahead of when it comes in.
+    /// Each tick: what plays told to the player a little ahead of when it comes in (ahead of
+    /// its lead-in, with one: see `model::chords::lead_window`).
     fn play_tick(&mut self) {
+        let lead_beats = self.projects.meta.chords.lead_beats();
         let playing = self.sec_playing();
         let pos = self.sec_beat();
         let spb = self.samples_per_beat().max(1.0);
@@ -607,6 +613,7 @@ impl Tangents {
             p.now.run.anchor = line;
             p.told = None;
             p.pending = None;
+            p.came = line;
         }
         p.was_playing = playing;
         if p.pending.is_some_and(|b| song >= b - 1e-6) {
@@ -618,25 +625,29 @@ impl Tangents {
             p.now = c;
         }
         let want = p.at(song);
-        let mut tell: Option<(Sounding, Option<i64>)> = None;
+        let mut tell: Option<(Sounding, Option<i64>, Option<(i64, u8)>)> = None;
         if p.pending.is_none() && want.is_some() && p.told != want {
-            tell = want.clone().map(|w| (w, None));
+            tell = want.clone().map(|w| (w, None, None));
             p.told = want;
+            p.came = song;
         } else if p.pending.is_none() && playing {
             let b = p.next_change(song);
-            if (b - song) * spb / rate < AHEAD {
+            let window = chords::lead_window(lead_beats, b - p.came, spb);
+            let early = window.map_or(0.0, |w| w.0 as f64);
+            if ((b - song) * spb - early) / rate < AHEAD {
                 let then = p.at(b + 1e-6);
                 if then.is_some() && then != p.told {
                     let at = free + ((b - song) * spb).round() as i64;
-                    tell = then.clone().map(|w| (w, Some(at)));
+                    tell = then.clone().map(|w| (w, Some(at), window.map(|(len, steps)| (at - len, steps))));
                     p.told = then;
                     p.pending = Some(b);
+                    p.came = b;
                 }
             }
         }
-        if let Some((s, at)) = tell {
+        if let Some((s, at, lead)) = tell {
             self.sections.sounding = Some(s);
-            self.apply_chords_at(at);
+            self.apply_chords_led(at, lead);
         }
     }
 
@@ -750,6 +761,12 @@ impl Tangents {
         root.map(|pc| self.chord_tint(pc).unwrap_or_else(theme::accent))
     }
 
+    /// A sounding's other tones' colours (after its root), by note; by track or off none.
+    fn sounding_tones(&self, s: &Sounding) -> Vec<iced::Color> {
+        let Some(p) = &s.pick else { return Vec::new() };
+        chords::realise(p, s.root, &s.mode, self.projects.meta.chords.voicing).map_or_else(Vec::new, |(_, c)| self.chord_inks(&c).into_iter().skip(1).collect())
+    }
+
     /// The take's lane's height now (it slides out).
     pub(super) fn take_lane_h(&self) -> f32 {
         let Some(t) = &self.sections.take else { return 0.0 };
@@ -801,13 +818,11 @@ impl Tangents {
         container(body).padding(iced::Padding { top: 4.0, ..iced::Padding::ZERO }).width(Length::Fill).height(h).clip(true).into()
     }
 
-    /// The parts at the right of the chord row, `fit` wide each, and the ✕ that stops the one
-    /// playing (no width while none plays, so the row keeps its shape).
+    /// The parts at the right of the chord row, `fit` wide each, the last on the canvas's right
+    /// edge, and before them the ✕ that stops the one playing (no width while none plays, so the
+    /// row keeps its shape and the parts never move).
     pub(super) fn parts_row(&self, fit: &Fit) -> Element<'_, Message> {
         let mut r = Row::new().spacing(fit.gap).align_y(Alignment::Center);
-        for s in &self.projects.meta.sections {
-            r = r.push(self.part_block(s, fit.part));
-        }
         let playing = self.part_playing().is_some();
         let stop = button(container(icon(Icon::Reset, 11.0, theme::text_dim())).center(Length::Fill))
             .width(CANCEL_W)
@@ -816,7 +831,11 @@ impl Tangents {
             .style(theme::icon_button(false))
             .on_press_maybe(playing.then_some(Message::Section(SectionMsg::Cancel)));
         let stop = crate::ui::audio_header::tip(stop.into(), "stop the part: chords off, the arrangement loops as it is");
-        r.push(container(stop).width(if playing { CANCEL_W } else { 0.0 }).clip(true)).into()
+        r = r.push(container(stop).width(if playing { CANCEL_W } else { 0.0 }).clip(true));
+        for s in &self.projects.meta.sections {
+            r = r.push(self.part_block(s, fit.part));
+        }
+        r.into()
     }
 
     /// A part's block: its name over its progression (a strip of its chords' colours), lit and
@@ -886,7 +905,7 @@ impl Tangents {
     }
 
     /// The look-only instance's steps (see `look`): `chords:<idle|recording|stopped|parts:<n>|
-    /// playing:<letter>[:<n>]|menu>`: a made-up chord take in a four-bar arrangement in C major (I,
+    /// playing:<letter>[:<n>]|menu|matrix[:<custom|seventh|off|now>[:<n>]]>`: a made-up chord take in a four-bar arrangement in C major (I,
     /// then V, vi and IV a bar each, begun half a bar in) mid-take (`recording`) or stopped with
     /// its whole bars picked and heard (`stopped`); `n` parts made up (two to five bars of the
     /// same progression, turned), `playing:B` the second of three (or `n`) playing half way in, `menu`
@@ -989,6 +1008,7 @@ impl Tangents {
                     song,
                     told: None,
                     pending: None,
+                    came: 0.0,
                     beat: 0.0,
                     was_playing: false,
                 });
@@ -997,6 +1017,32 @@ impl Tangents {
             "menu" => {
                 self.projects.set_sections(made(3));
                 self.view.popup = Some(Popup::PartMenu(1));
+            }
+            "matrix" => {
+                // V chosen, the matrix unfolded; `custom`: a custom lead-in of a dotted eighth
+                // (3/16) with held notes moving; `seventh`: G7 chosen, full voicing (its line
+                // through four tones); `off`: the lead-in off (held notes faint); `now`: timing
+                // now (its word).
+                let mut field = self.projects.meta.chords.clone();
+                field.pick = Some(chords::Pick { degree: 4, kind: chords::Kind::Triad, mode: None });
+                match arg {
+                    Some("custom") => {
+                        field.lead = chords::LeadIn::Custom;
+                        field.lead_custom = 0.75;
+                        field.lead_held = true;
+                    }
+                    Some("seventh") => {
+                        field.pick = Some(chords::Pick { degree: 4, kind: chords::Kind::Seventh, mode: None });
+                        field.voicing = chords::Voicing::Full;
+                    }
+                    Some("off") => field.lead = chords::LeadIn::Off,
+                    Some("now") => field.timing = Timing::Now,
+                    _ => {}
+                }
+                self.projects.set_chords(field);
+                self.chords.open = true;
+                self.projects.set_sections(made(parts.next().and_then(|a| a.parse().ok()).unwrap_or(3)));
+                self.apply_chords(false);
             }
             _ => return false,
         }

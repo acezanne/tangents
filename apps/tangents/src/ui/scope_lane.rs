@@ -64,13 +64,16 @@ pub enum Body<'a> {
     Chords(&'a [ChordSpan]),
 }
 
-/// A stretch of a chord take: capture beats `from` … `to`, its colour (none: off) and name.
+/// A stretch of a chord take: capture beats `from` … `to`, its colour (none: off) and name, and
+/// by note its other tones' colours (its top edge: the root's colour, then a gradient through
+/// these, as the chord blocks' bars).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChordSpan {
     pub from: f64,
     pub to: f64,
     pub ink: Option<Color>,
     pub name: String,
+    pub tones: Vec<Color>,
 }
 
 /// What the lane shows (see the module notes).
@@ -443,7 +446,22 @@ impl Lane<'_> {
             f.fill(&body, self.a(fade(ink, wash)));
             let edge = Path::line(Point::new(x0 + 0.5, top + 0.5), Point::new(x0 + w - 0.5, top + 0.5));
             f.stroke(&edge, line(3.0, self.a(fade(ink, 0.18 * theme::glow().max(0.6)))));
-            f.stroke(&edge, line(1.25, self.a(ink)));
+            // By note, wide enough: the second half of the edge goes through the other tones.
+            match c.tones.as_slice() {
+                [first, ..] if w >= 24.0 => {
+                    let mid = x0 + w / 2.0;
+                    f.stroke(&Path::line(Point::new(x0 + 0.5, top + 0.5), Point::new(mid, top + 0.5)), line(1.25, self.a(ink)));
+                    let inks: Vec<Color> = std::iter::once(ink).chain(c.tones.iter().copied()).collect();
+                    let mut g = canvas::gradient::Linear::new(Point::new(x0 + 0.5, 0.0), Point::new(x0 + w - 0.5, 0.0));
+                    for (o, col) in theme::chord_bar_stops(&inks).into_iter().filter(|(o, _)| *o > 0.5) {
+                        g = g.add_stop(o, self.a(col));
+                    }
+                    g = g.add_stop(0.5, self.a(*first));
+                    let s = Stroke { style: canvas::Style::Gradient(g.into()), ..line(1.25, ink) };
+                    f.stroke(&Path::line(Point::new(mid, top + 0.5), Point::new(x0 + w - 0.5, top + 0.5)), s);
+                }
+                _ => f.stroke(&edge, line(1.25, self.a(ink))),
+            }
             let tick = Path::line(Point::new(x0.round() + 0.5, top), Point::new(x0.round() + 0.5, top + ih));
             f.stroke(&tick, line(1.0, self.a(fade(ink, 0.8))));
             if w > c.name.chars().count() as f32 * size * 0.6 + 8.0 {

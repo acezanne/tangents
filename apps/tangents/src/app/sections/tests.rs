@@ -33,6 +33,10 @@ fn rig(bars: i64) -> Rig {
         })
         .unwrap();
     let _ = a.update(Message::Tick(Instant::now()));
+    // These tests are about when changes come in: jumped to (the lead-in's own are below).
+    let mut field = a.projects.meta.chords.clone();
+    field.lead = chords::LeadIn::Off;
+    a.projects.set_chords(field);
     let mut r = Rig { a, lead, beat: 0.0 };
     r.at(0.0);
     r
@@ -416,4 +420,158 @@ fn a_mixdown_of_a_part_changes_on_the_samples_the_live_player_does() {
         r.at(next);
     }
     assert_eq!(k, mine.len(), "every change met");
+}
+
+/// A rig whose instruments follow by "shift" (so a chord moves C4 a long way: through passing
+/// tones), with lead-in `lead` and timing `timing`.
+fn lead_rig(lead: chords::LeadIn, timing: Timing) -> Rig {
+    let mut r = rig(8);
+    let _ = r.a.update(Message::Chords(ChordMsg::Rule(chords::Rule::Shift)));
+    let mut field = r.a.projects.meta.chords.clone();
+    field.lead = lead;
+    field.timing = timing;
+    r.a.projects.set_chords(field);
+    r
+}
+
+#[test]
+fn a_chord_by_hand_is_approached_through_its_lead_in() {
+    let mut r = lead_rig(chords::LeadIn::Eighth, Timing::Beat);
+    r.run(1.2);
+    // V chosen on 1.2: in on the next beat, 2; the eighth before it (1.5 … 2) walks C4 to G4 in
+    // two sixteenth steps: D4, F4.
+    r.pick(Some(4));
+    let walk: Vec<u8> = [1.4, 1.5, 1.7, 1.75, 1.99, 2.0, 2.5].iter().map(|b| r.c4_at(*b)).collect();
+    assert_eq!(walk, [60, 62, 62, 65, 65, 67, 67]);
+    assert!(!r.a.chords.maps.held_lead(r.lead), "held notes stay by default");
+    // Held notes on: the table moves them too.
+    r.run(2.1);
+    let _ = r.a.update(Message::Chords(ChordMsg::LeadHeld));
+    r.pick(Some(0));
+    assert!(r.a.chords.maps.held_lead(r.lead));
+    assert_eq!((r.c4_at(2.5), r.c4_at(2.75), r.c4_at(3.0)), (65, 62, 60), "back down to C4");
+}
+
+/// Lead-in off: the table plays exactly what it did before lead-ins, sample for sample: the old
+/// chord to the change's sample, the new from it; a part's mixdown plan carries none.
+#[test]
+fn lead_in_off_changes_nothing() {
+    let mut r = lead_rig(chords::LeadIn::Off, Timing::Beat);
+    r.run(1.2);
+    r.pick(Some(4));
+    let at = F0 + (2.0 * r.spb()).round() as i64;
+    let plain = soundcraft_mix::PitchMaps::new();
+    let maps = |m: &chords::Maps| soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong };
+    let v = r.a.studio.chord_maps.iter().find(|m| m.0 == r.lead).map(|m| m.1).unwrap();
+    plain.set(r.lead, &soundcraft_mix::PitchMap::identity(), None);
+    plain.set(r.lead, &maps(&v), Some(at));
+    for k in (-30_000..30_000).step_by(997).chain([-1, 0, 1]) {
+        for p in [48u8, 60, 62, 64, 67, 71] {
+            for strong in [false, true] {
+                assert_eq!(r.a.chords.maps.map(r.lead, p, strong, Some(at + k)), plain.map(r.lead, p, strong, Some(at + k)), "{p} at {k}");
+            }
+        }
+    }
+    assert!(!r.a.chords.maps.held_lead(r.lead));
+    let part = Section { id: 3, name: "A".into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: sound(Some(0), 0) }, Step { at: 4.0, sound: sound(Some(4), 0) }] };
+    let (_, changes) = r.a.part_plan(&part, 2);
+    assert!(!changes.is_empty() && changes.iter().all(|c| c.lead.is_none()));
+}
+
+#[test]
+fn a_lead_in_never_reaches_back_past_the_chord_it_leaves() {
+    let mut r = lead_rig(chords::LeadIn::Custom, Timing::Beat);
+    let mut field = r.a.projects.meta.chords.clone();
+    field.lead_custom = 2.0;
+    r.a.projects.set_chords(field);
+    // vi chosen on 0.1 (in on 1: C4 to A4), then ii on 1.1 (in on 2): two beats of lead-in asked,
+    // one since vi came in: from 1 to 2 in four steps, A4 down to D4 by G4, F4, E4.
+    r.run(0.1);
+    r.pick(Some(5));
+    r.run(1.1);
+    assert_eq!(r.c4_at(1.05), 69);
+    r.pick(Some(1));
+    let walk: Vec<u8> = [1.0, 1.25, 1.5, 1.75, 2.0].iter().map(|b| r.c4_at(*b)).collect();
+    assert_eq!(walk, [67, 65, 64, 64, 62]);
+}
+
+#[test]
+fn timing_now_has_no_lead_in() {
+    let mut r = lead_rig(chords::LeadIn::Quarter, Timing::Now);
+    r.run(1.2);
+    r.pick(Some(4));
+    assert_eq!((r.c4_at(1.2), r.c4_at(1.3)), (67, 67), "at once");
+    assert!(!r.a.chords.maps.held_lead(r.lead));
+}
+
+#[test]
+fn a_part_approaches_each_change_and_its_wrap_to_the_first_chord() {
+    let mut r = lead_rig(chords::LeadIn::Eighth, Timing::Now);
+    let part = Section { id: 9, name: "A".into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: sound(Some(0), 0) }, Step { at: 4.0, sound: sound(Some(4), 0) }] };
+    r.a.projects.set_sections(vec![part]);
+    let _ = r.a.update(Message::Section(SectionMsg::Play(9)));
+    // Up to V on 4: D4 and F4 on the way.
+    r.run(3.4);
+    assert_eq!([3.4, 3.5, 3.75, 4.0].map(|b| r.c4_at(b)), [60, 62, 65, 67]);
+    r.run(4.0);
+    // The wrap back to I on 8: down by F4 and D4.
+    r.run(7.4);
+    assert_eq!([7.4, 7.5, 7.75, 8.0].map(|b| r.c4_at(b)), [67, 65, 62, 60]);
+    r.run(8.0);
+    // And the next cycle.
+    r.run(11.4);
+    assert_eq!([11.5, 11.75, 12.0].map(|b| r.c4_at(b)), [62, 65, 67]);
+}
+
+/// With a lead-in (held notes on and off) a part's mixdown plays what the live player is told:
+/// for every change, the same maps on the same samples through its lead-in and from it on.
+#[test]
+fn a_mixdown_with_lead_ins_plays_what_the_live_player_does() {
+    for held in [false, true] {
+        let mut r = lead_rig(chords::LeadIn::Eighth, Timing::Now);
+        let mut field = r.a.projects.meta.chords.clone();
+        field.lead_held = held;
+        r.a.projects.set_chords(field);
+        let steps = vec![
+            Step { at: 0.0, sound: sound(Some(0), 0) },
+            Step { at: 4.0, sound: sound(Some(4), 0) },
+            Step { at: 6.0, sound: sound(Some(5), 0) },
+            Step { at: 8.0, sound: sound(Some(3), 0) },
+            Step { at: 10.5, sound: sound(Some(3), 2) },
+        ];
+        let part = Section { id: 7, name: "A".into(), beats: 12.0, steps };
+        r.a.projects.set_sections(vec![part.clone()]);
+        let _ = r.a.update(Message::Section(SectionMsg::Play(7)));
+        let loops = r.a.mixdown_part().map(|p| p.1).unwrap();
+        let (init, changes) = r.a.part_plan(&part, loops);
+        let lead = r.lead;
+        let mine: Vec<_> = changes.iter().filter(|c| c.track == lead).collect();
+        assert!(mine.len() >= 12 && mine.iter().all(|c| c.lead.is_some_and(|l| l.held == held && l.steps == 2 && l.scale != 0)));
+        // The plan as the render tells it, on its own table (render sample 0 is F0 live).
+        let plan = soundcraft_mix::PitchMaps::new();
+        plan.set(lead, &init.iter().find(|m| m.0 == lead).unwrap().1, None);
+        let mut k = 0;
+        let end = f64::from(loops) * r.a.loop_beats();
+        while r.beat < end {
+            let next = (r.beat + 0.05).min(end);
+            let to = F0 + (next * r.spb()).round() as i64;
+            while let Some(c) = mine.get(k).filter(|c| F0 + c.lead.unwrap().from < to) {
+                let l = c.lead.unwrap();
+                plan.set_led(lead, &c.maps, Some(c.at), Some(l));
+                let mid = (l.from + c.at) / 2;
+                assert_eq!(r.a.chords.maps.held_lead(lead), held, "told with held {held} for {}", c.at);
+                for x in [l.from - 1, l.from, mid - 1, mid, mid + 1, c.at - 1, c.at, c.at + 500] {
+                    for p in [48u8, 60, 62, 64, 65, 67, 69, 71] {
+                        for strong in [false, true] {
+                            assert_eq!(r.a.chords.maps.map(lead, p, strong, Some(F0 + x)), plan.map(lead, p, strong, Some(x)), "{p} at {x}, change {}", c.at);
+                        }
+                    }
+                }
+                plan.land(lead, Some(c.at + 1));
+                k += 1;
+            }
+            r.at(next);
+        }
+        assert_eq!(k, mine.len(), "every change met");
+    }
 }

@@ -1812,6 +1812,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_midi_out().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_chords().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_parts().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_lead_in().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mixdowns().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_export().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_devices().map(|b| format!("{a}; {b}")))
@@ -2290,7 +2291,7 @@ fn smoke_parts() -> Res<String> {
             Ok(soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong })
         };
         let spb = s.samples_at(soundcraft_time::TICKS_PER_QUARTER) as f64;
-        let change = soundcraft_mix::PitchChange { at: (4.0 * spb).round() as i64, track: s.synth, maps: mapped(4)? };
+        let change = soundcraft_mix::PitchChange { at: (4.0 * spb).round() as i64, track: s.synth, maps: mapped(4)?, lead: None };
         let f = dir.join("cycle.wav");
         s.export_job(&f, 2, 0.5, &[])?.with_pitch_plan(&[(s.synth, mapped(0)?)], vec![change]).run().map_err(|e| e.to_string())?;
         let (w, rate) = crate::recording::read_wav(&f)?;
@@ -2321,6 +2322,104 @@ fn smoke_parts() -> Res<String> {
         "parts: A plays I–V over 2 bars across a 1-bar loop ({:.0}, {:.0}, {:.0} Hz), bounce differs from off, a mixdown of a whole cycle follows it",
         heard[0], heard[1], heard[2]
     ))
+}
+
+/// A chord change's lead-in (see `soundcraft_mix::pitch_maps`), as a mixdown plays it: a one-bar
+/// loop of C4 eighths, I then V by "shift" (C4 to G4), V in on the second loop's first beat
+/// with a quarter-note lead-in (four sixteenth steps through C major): the eighths on the
+/// lead-in's first and third step play D4 and F4, the change G4; without a lead-in C4 to the
+/// change.
+fn smoke_lead_in() -> Res<String> {
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-lead");
+    let r = (|| -> Res<[f64; 4]> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let f = dir.join("lead.wav");
+        let phrase = LeadPhrase { eighths: vec![60], held: None, bars: 1, rule: crate::model::chords::Rule::Shift };
+        lead_demo(&f, &phrase, 1.0, false, 2)?;
+        let (w, rate) = crate::recording::read_wav(&f)?;
+        let rate = f64::from(rate);
+        let beat = rate * 0.5;
+        // A note's middle (an eighth is 0.25 s at 120 bpm).
+        let at = |b: f64| -> Res<f64> {
+            let i = (b * beat) as usize + (rate * 0.03) as usize;
+            let part = w.first().and_then(|c| c.get(i..i + (rate * 0.18) as usize)).ok_or("short")?;
+            Ok(fundamental(part, rate, 150.0, 500.0))
+        };
+        let heard = [at(2.5)?, at(3.0)?, at(3.5)?, at(4.0)?];
+        let near = |f: f64, want: f64| (f / want - 1.0).abs() < 0.02;
+        check(
+            &format!("before the lead-in C4, in it D4 and F4, at the change G4 ({:.1}, {:.1}, {:.1}, {:.1} Hz)", heard[0], heard[1], heard[2], heard[3]),
+            near(heard[0], 261.63) && near(heard[1], 293.66) && near(heard[2], 349.23) && near(heard[3], 392.0),
+        )?;
+        Ok(heard)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let h = r?;
+    Ok(format!("lead-in: C4 {:.0} Hz, passing D4 {:.0} Hz and F4 {:.0} Hz, lands on G4 {:.0} Hz at the change", h[0], h[1], h[2], h[3]))
+}
+
+/// A phrase for [`lead_demo`]: eighths cycling through `eighths` (MIDI pitches) over `bars`
+/// bars, a long note `held` (pitch, from beat, beats) if any, re-pitched by `rule`.
+pub struct LeadPhrase {
+    pub eighths: Vec<u8>,
+    pub held: Option<(u8, f64, f64)>,
+    pub bars: i64,
+    pub rule: crate::model::chords::Rule,
+}
+
+/// A mixdown of `phrase` in C major over `passes` loops of it, a bar each of I and V in turn
+/// (the change on every bar line after the first), each change approached by a lead-in
+/// `lead` beats long (0: none; sixteenth steps), held notes moving too with `held`, written to
+/// `path`: as the app's mixdown of a part plays it (see `app::export::part_plan`).
+pub fn lead_demo(path: &std::path::Path, phrase: &LeadPhrase, lead: f64, held: bool, passes: u32) -> Res<()> {
+    use crate::model::chords::{self, Kind, Pick, Role, Voicing};
+    let q = soundcraft_time::TICKS_PER_QUARTER;
+    let mut s = Studio::new()?;
+    s.action("setup", |s, k| {
+        s.set_mute(k, s.drums, true)?;
+        s.set_bars(k, phrase.bars)?;
+        let n = phrase.bars * 8;
+        for i in 0..n {
+            let pitch = phrase.eighths[(i as usize) % phrase.eighths.len().max(1)];
+            s.add_note(k, &NoteKey { pitch, start: i * q / 2, length: q / 2 - q / 16 })?;
+        }
+        if let Some((pitch, from, beats)) = phrase.held {
+            s.add_note(k, &NoteKey { pitch, start: (from * q as f64) as i64, length: (beats * q as f64) as i64 })?;
+        }
+        Ok(())
+    })?;
+    let scale = chords::Scale::of(0, "major").ok_or("no c major")?;
+    let mapped = |degree: usize| -> Res<soundcraft_mix::PitchMap> {
+        let (sc, c) = chords::realise(&Pick { degree, kind: Kind::Triad, mode: None }, 0, "major", Voicing::Shell).ok_or("no chord")?;
+        let m = chords::maps(&sc, &c, 0, phrase.rule, Role::Follow);
+        Ok(soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong })
+    };
+    let spb = s.samples_at(q) as f64;
+    let bars = i64::from(passes) * phrase.bars;
+    let mut changes = Vec::new();
+    for b in 1..bars {
+        let beat = (b * 4) as f64;
+        let at = (beat * spb).round() as i64;
+        let lead = chords::lead_window(lead, 4.0, spb).map(|(len, steps)| soundcraft_mix::PitchLead { from: at - len, steps, scale: scale.mask(), held });
+        changes.push(soundcraft_mix::PitchChange { at, track: s.synth, maps: mapped(if b % 2 == 1 { 4 } else { 0 })?, lead });
+    }
+    s.export_job(path, passes, 0.5, &[])?.with_pitch_plan(&[(s.synth, mapped(0)?)], changes).run().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The lead-in demo (see [`lead_demo`]): the same I–V phrase with the lead-in off, an eighth, a
+/// quarter, and an eighth with held notes moving, into `TANGENTS_DEMO_DIR`.
+#[cfg(test)]
+#[test]
+#[ignore = "writes demo files; run by hand"]
+fn lead_in_demo_files() {
+    let Some(dir) = std::env::var_os("TANGENTS_DEMO_DIR").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    // An arpeggio of eighths and, across each change, a long E4 (beat 2 to beat 6 of each two bars).
+    let phrase = LeadPhrase { eighths: vec![60, 64, 67, 72, 67, 64], held: Some((52, 2.0, 4.0)), bars: 2, rule: crate::model::chords::Rule::Shift };
+    for (name, lead, held) in [("lead-off", 0.0, false), ("lead-1-8", 0.5, false), ("lead-1-4", 1.0, false), ("lead-1-8-held", 0.5, true)] {
+        lead_demo(&dir.join(format!("{name}.wav")), &phrase, lead, held, 2).unwrap();
+    }
 }
 
 /// Chord and part selectors and the mixdowns a project keeps: a swept controller picks each

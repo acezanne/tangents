@@ -9,7 +9,7 @@
 
 use super::{Message, Tangents};
 use crate::model::artifacts::{self, Artifact, ArtifactKind};
-use crate::model::chords::Maps;
+use crate::model::chords::{self, Maps};
 use crate::model::sections::{self, Run, Section};
 use crate::state::Popup;
 use crate::ui::menu::{self, caption};
@@ -17,7 +17,7 @@ use crate::ui::theme;
 use iced::widget::{column, row, space, text};
 use iced::{Alignment, Element, Length, Task};
 use soundcraft_engine::model::TrackId;
-use soundcraft_mix::{PitchChange, PitchMap};
+use soundcraft_mix::{PitchChange, PitchLead, PitchMap};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -226,13 +226,23 @@ impl Tangents {
         let mut init = Vec::new();
         let mut changes = Vec::new();
         let mut was: HashMap<TrackId, Maps> = HashMap::new();
+        let field = self.projects.meta.chords.clone();
+        let mut came = 0.0;
         for (i, (b, sound)) in sections::changes(&run, beats).into_iter().enumerate() {
             let at = (b * spb).round() as i64;
-            for (t, m) in self.maps_for(sound) {
+            // Its lead-in, as the live player is told it: back from the change, never past the
+            // change before.
+            let window = chords::lead_window(field.lead_beats(), b - came, spb).filter(|_| i > 0);
+            came = b;
+            let keep = self.sections.sounding.replace(sound);
+            let want: Vec<(TrackId, Maps, u16)> = self.wanted_maps().into_iter().map(|(t, m)| (t, m, self.lead_scale(t))).collect();
+            self.sections.sounding = keep;
+            for (t, m, scale) in want {
                 if i == 0 {
                     init.push((t, mixed(&m)));
                 } else if was.get(&t) != Some(&m) {
-                    changes.push(PitchChange { at, track: t, maps: mixed(&m) });
+                    let lead = window.map(|(len, steps)| PitchLead { from: at - len, steps, scale, held: field.lead_held });
+                    changes.push(PitchChange { at, track: t, maps: mixed(&m), lead });
                 }
                 was.insert(t, m);
             }

@@ -79,6 +79,13 @@
 //!   chosen; a made-up chord take (I V vi IV and a modulation, begun half a bar in) mid-take or
 //!   stopped with its whole bars picked and heard; `n` made-up parts; part `letter` of `n` (at
 //!   least 3) playing half way through; the first part's right-click menu;
+//!   `msg=chords:matrix[:<custom|seventh|off|now>[:<n>]]`: V chosen, the matrix unfolded (its
+//!   chords as the row's blocks, each colour line its root then a gradient through its other
+//!   tones) with the options under it and `n` parts (3); `custom` a 3/16 custom lead-in with held
+//!   notes moving; `seventh` G7 chosen in the full voicing; `off` the lead-in off (its held-notes
+//!   switch faint); `now` timing now (the word that it leaves no lead-in). The parts end on the
+//!   canvas's right edge and the chevron sits in the tail beside the row, over the bar buttons
+//!   (`size=960x640` for the crowded row, `msg=theme:light` for the light look);
 //! - `msg=extract:<track id>:<melody|bass|drums>`: an audio track's extraction, run to its end;
 //! - `msg=pad:<left|right|up|down|cross|triangle|square|circle>`: a gamepad's general control
 //!   pressed on the made-up pad (see `app::pad_keys`; `msg=chop-pad` first: held by tg-chop).

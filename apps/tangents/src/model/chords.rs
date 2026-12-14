@@ -96,6 +96,62 @@ pub enum Timing {
     Bar,
 }
 
+/// How a chord change is approached while playing (see [`lead_window`]): not at all, from an
+/// eighth or a quarter note before it, or from a length of one's own ([`Field::lead_custom`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LeadIn {
+    Off,
+    #[default]
+    Eighth,
+    Quarter,
+    Custom,
+}
+
+/// The lengths a custom lead-in steps through, beats: 1/32 to a bar (of 4/4).
+pub const LEAD_CUSTOM: [f64; 10] = [0.125, 0.25, 0.375, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0];
+/// A custom lead-in's length when none was set: a dotted eighth.
+pub const LEAD_CUSTOM_DEFAULT: f64 = 0.75;
+/// A lead-in's step: a sixteenth note.
+pub const LEAD_STEP: f64 = 0.25;
+
+/// A lead-in length in beats as a note value: "1/32" … "3/4", "1 bar" for four beats.
+pub fn lead_words(beats: f64) -> String {
+    if (beats - 4.0).abs() < 1e-9 {
+        return "1 bar".into();
+    }
+    // In 32nd notes, reduced.
+    let n = (beats * 8.0).round().max(1.0) as i64;
+    let mut d = 32;
+    let mut n2 = n;
+    while n2 % 2 == 0 && d > 1 {
+        n2 /= 2;
+        d /= 2;
+    }
+    format!("{n2}/{d}")
+}
+
+/// A custom lead-in length `beats` moved `by` places along [`LEAD_CUSTOM`] (snapped to the
+/// nearest first).
+pub fn lead_stepped(beats: f64, by: i32) -> f64 {
+    let i = LEAD_CUSTOM.iter().enumerate().min_by(|a, b| (a.1 - beats).abs().total_cmp(&(b.1 - beats).abs())).map_or(0, |(i, _)| i);
+    let j = (i as i64 + i64::from(by)).clamp(0, LEAD_CUSTOM.len() as i64 - 1) as usize;
+    LEAD_CUSTOM[j]
+}
+
+/// The lead-in before a change at `since` beats after the change before it, for a lead-in
+/// `beats` long, at `spb` samples a beat: how many samples before the change it starts (never
+/// before the change before) and its steps (sixteenths, at least one); none when off.
+pub fn lead_window(beats: f64, since: f64, spb: f64) -> Option<(i64, u8)> {
+    let eff = beats.min(since);
+    if eff.is_nan() || eff <= 1e-6 {
+        return None;
+    }
+    let len = (eff * spb).round() as i64;
+    let steps = (eff / LEAD_STEP).round().clamp(1.0, 64.0) as u8;
+    (len >= 1).then_some((len, steps))
+}
+
 /// The chosen chord: a cell of the field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pick {
@@ -122,11 +178,42 @@ pub struct Field {
     /// The lowest instrument track plays the bass tone (off by default).
     pub pin_lowest: bool,
     pub timing: Timing,
+    /// How a change is approached while playing (an eighth by default; a file from before
+    /// lead-ins loads with it too).
+    pub lead: LeadIn,
+    /// The custom lead-in's length, beats (one of [`LEAD_CUSTOM`]).
+    pub lead_custom: f64,
+    /// Notes already sounding move through the lead-in too, struck again on each step (off by
+    /// default: pads and basses hold, the moving notes walk).
+    pub lead_held: bool,
 }
 
 impl Default for Field {
     fn default() -> Self {
-        Field { pick: None, inversion: 0, borrow: None, rule: Rule::Snap, voicing: Voicing::Shell, pin_lowest: false, timing: Timing::Bar }
+        Field {
+            pick: None,
+            inversion: 0,
+            borrow: None,
+            rule: Rule::Snap,
+            voicing: Voicing::Shell,
+            pin_lowest: false,
+            timing: Timing::Bar,
+            lead: LeadIn::Eighth,
+            lead_custom: LEAD_CUSTOM_DEFAULT,
+            lead_held: false,
+        }
+    }
+}
+
+impl Field {
+    /// The lead-in's length, beats (0: off).
+    pub fn lead_beats(&self) -> f64 {
+        match self.lead {
+            LeadIn::Off => 0.0,
+            LeadIn::Eighth => 0.5,
+            LeadIn::Quarter => 1.0,
+            LeadIn::Custom => lead_stepped(self.lead_custom, 0),
+        }
     }
 }
 
@@ -262,6 +349,11 @@ impl Scale {
             Some([0, 4, 8]) => format!("{r}+"),
             _ => r.to_string(),
         }
+    }
+
+    /// Its pitch classes, a bit each (bit 0: C).
+    pub fn mask(&self) -> u16 {
+        (0..self.len() as i64).fold(0, |m, i| m | 1 << self.pc(i))
     }
 
     /// Whether every note of the scale is a tone of `chord` (snapping then changes nothing).
@@ -746,7 +838,18 @@ mod tests {
 
     #[test]
     fn the_field_saves_and_reads_back() {
-        let f = Field { pick: Some(Pick { degree: 4, kind: Kind::Thirteenth, mode: Some("minor".into()) }), inversion: 1, borrow: Some("minor".into()), rule: Rule::ShiftSnap, voicing: Voicing::Full, pin_lowest: false, timing: Timing::Now };
+        let f = Field {
+            pick: Some(Pick { degree: 4, kind: Kind::Thirteenth, mode: Some("minor".into()) }),
+            inversion: 1,
+            borrow: Some("minor".into()),
+            rule: Rule::ShiftSnap,
+            voicing: Voicing::Full,
+            pin_lowest: false,
+            timing: Timing::Now,
+            lead: LeadIn::Custom,
+            lead_custom: 1.5,
+            lead_held: true,
+        };
         let text = serde_json::to_string(&f).unwrap();
         assert!(text.contains("\"shift-snap\"") && text.contains("\"thirteenth\""), "{text}");
         assert_eq!(serde_json::from_str::<Field>(&text).unwrap(), f);
@@ -785,5 +888,46 @@ mod tests {
         let mut up = Maps::identity();
         up.weak[62] = 99;
         assert_eq!(up.after(&modulation(&c, &d)).weak[60], 99);
+    }
+
+    #[test]
+    fn the_lead_in_defaults_to_an_eighth_and_old_files_load_with_it() {
+        let d = Field::default();
+        assert_eq!((d.lead, d.lead_beats(), d.lead_held), (LeadIn::Eighth, 0.5, false));
+        // A file from before lead-ins: the default (an eighth, held notes stay).
+        let old: Field = serde_json::from_str(r#"{"timing":"beat","pin_lowest":true}"#).unwrap();
+        assert_eq!((old.lead, old.lead_beats(), old.lead_held, old.timing), (LeadIn::Eighth, 0.5, false, Timing::Beat));
+        let f = Field { lead: LeadIn::Custom, lead_custom: 0.375, lead_held: true, ..Field::default() };
+        let text = serde_json::to_string(&f).unwrap();
+        assert!(text.contains(r#""lead":"custom""#), "{text}");
+        assert_eq!(serde_json::from_str::<Field>(&text).unwrap(), f);
+        assert_eq!(Field { lead: LeadIn::Off, ..f.clone() }.lead_beats(), 0.0);
+        assert_eq!(Field { lead: LeadIn::Quarter, ..f.clone() }.lead_beats(), 1.0);
+        assert_eq!(f.lead_beats(), 0.375);
+    }
+
+    #[test]
+    fn custom_lead_ins_snap_to_note_values() {
+        let words: Vec<String> = LEAD_CUSTOM.iter().map(|b| lead_words(*b)).collect();
+        assert_eq!(words, ["1/32", "1/16", "3/32", "1/8", "3/16", "1/4", "3/8", "1/2", "3/4", "1 bar"]);
+        assert_eq!(lead_stepped(0.5, 1), 0.75);
+        assert_eq!(lead_stepped(0.5, -1), 0.375);
+        assert_eq!(lead_stepped(0.13, -5), 0.125, "the least");
+        assert_eq!(lead_stepped(4.0, 3), 4.0, "the most");
+        assert_eq!(lead_stepped(0.6, 0), 0.5, "snapped to the nearest");
+    }
+
+    #[test]
+    fn a_lead_in_is_clamped_to_the_time_since_the_change_before() {
+        // At 24000 samples a beat: an eighth is 12000 samples in two sixteenth steps.
+        assert_eq!(lead_window(0.5, 8.0, 24_000.0), Some((12_000, 2)));
+        assert_eq!(lead_window(1.0, 8.0, 24_000.0), Some((24_000, 4)));
+        // Only a quarter since the last change: a quarter, one step.
+        assert_eq!(lead_window(1.0, 0.25, 24_000.0), Some((6_000, 1)));
+        assert_eq!(lead_window(0.125, 4.0, 24_000.0), Some((3_000, 1)), "a 32nd: one step");
+        assert_eq!(lead_window(0.0, 4.0, 24_000.0), None, "off");
+        assert_eq!(lead_window(0.5, 0.0, 24_000.0), None, "no time since");
+        let c = Scale::of(0, "major").unwrap();
+        assert_eq!(c.mask(), 0b1010_1011_0101);
     }
 }

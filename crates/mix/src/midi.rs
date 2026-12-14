@@ -46,10 +46,67 @@ fn midi_offset(s: &Session, t: &Track) -> i64 {
 /// note plays as its reading has it at that amount: its velocity, a later onset and a changed
 /// length, after the swing (the groove is the written time; the touch plays around it). Nothing
 /// moves to or past `until` (a part window's end; the clip's end in any case).
+///
+/// A chord change's lead-in that moves held notes too (see `pitch_maps`): the block is played
+/// in pieces cut at each moment they move, and there every clip note sounding (struck before it,
+/// not ending there) whose pitch the maps now put elsewhere is struck again at the new pitch,
+/// at the velocity it was struck with (its old pitch let go first).
 // The block, the instrument, its held and live notes, and whether this block chases: one call per
 // block from `render_instrument`, so a struct would only repack these.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn schedule_notes(
+    s: &Session,
+    t: &Track,
+    pos: Samples,
+    frames: usize,
+    inst: &mut dyn Plugin,
+    (held, sounding): (&mut Vec<u8>, &mut Sounding),
+    live: &mut LiveNotes,
+    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>, usize),
+    passes: Option<(i64, i64)>,
+    (floor, until): (Samples, Samples),
+    mods: super::Mods<'_>,
+) {
+    let led = pitch.and_then(|(m, c)| Some((m, c?))).filter(|(m, _)| m.held_lead(t.id));
+    let Some((maps, clock)) = led else {
+        return schedule_piece(s, t, pos, frames, inst, (held, sounding), live, (chase, muted, swing, pitch, from), passes, (floor, until), mods);
+    };
+    let end = clock.saturating_add(frames as i64);
+    let offset = midi_offset(s, t);
+    let (mut x, mut look) = (clock, clock);
+    loop {
+        let mark = maps.next_mark(t.id, look, end);
+        let stop = mark.unwrap_or(end);
+        if stop > x {
+            let done = usize::try_from(x - clock).unwrap_or(0);
+            let run = usize::try_from(stop - x).unwrap_or(0);
+            let mut shifted = Shifted { inner: &mut *inst, shift: done };
+            let piece = (chase && done == 0, muted, swing, Some((maps, Some(x))), from.saturating_sub(done));
+            schedule_piece(s, t, pos.saturating_add(done as i64), run, &mut shifted, (&mut *held, &mut *sounding), &mut *live, piece, passes, (floor, until), mods);
+            x = stop;
+        }
+        let Some(m) = mark else { break };
+        let at = usize::try_from(m - clock).unwrap_or(0);
+        let here = pos.saturating_sub(offset).saturating_add(at as i64);
+        sounding.restrike(here, |w, strong| maps.map(t.id, w, strong, Some(m)), |old, new, vel| {
+            if let Some(p) = old {
+                held.retain(|h| *h != p);
+                if !live.holds(p) {
+                    inst.note_off(at, p);
+                }
+            }
+            inst.note_on(at, new, vel);
+            if !held.contains(&new) && held.len() < 128 {
+                held.push(new);
+            }
+        });
+        look = m.saturating_add(1);
+    }
+}
+
+/// A piece of a block, as [`schedule_notes`] plays it.
+#[allow(clippy::too_many_arguments)]
+fn schedule_piece(
     s: &Session,
     t: &Track,
     pos: Samples,
@@ -152,7 +209,12 @@ pub(crate) fn schedule_notes(
                 sounding.ends_at(n.pitch, off);
                 // A drum hit's sound variation rides on its release velocity (see `variation_of`).
                 // A row's velocity the modulation matrix scales (tangents fork, see `modulation`).
-                inst.note_on_variant(at, p, mods.velocity(n0.pitch, velocity), super::variation_of(n0.release_velocity));
+                let vel = mods.velocity(n0.pitch, velocity);
+                if pitch.is_some() {
+                    let strong = on_tick.rem_euclid(TICKS_PER_QUARTER) == 0 || n.length >= TICKS_PER_QUARTER;
+                    sounding.struck(n.pitch, vel, strong);
+                }
+                inst.note_on_variant(at, p, vel, super::variation_of(n0.release_velocity));
                 if !held.contains(&p) && held.len() < 128 {
                     held.push(p);
                 }
@@ -207,6 +269,10 @@ pub(crate) struct Sounding {
     /// When each written clip note ends (its note-off's timeline sample), for a loop wrap
     /// (tangents fork); [`NO_END`] for notes struck otherwise (a drum variation ends its own).
     until: [Samples; 128],
+    /// The velocity each written clip note was struck with and whether it is strong (tangents
+    /// fork: a lead-in strikes held notes again, see [`schedule_notes`]); 0: not known.
+    vel: [u8; 128],
+    strong: u128,
 }
 
 const SILENT: u8 = u8::MAX;
@@ -214,7 +280,7 @@ const NO_END: Samples = Samples::MIN;
 
 impl Default for Sounding {
     fn default() -> Sounding {
-        Sounding { of: [SILENT; 128], count: [0; 128], until: [NO_END; 128] }
+        Sounding { of: [SILENT; 128], count: [0; 128], until: [NO_END; 128], vel: [0; 128], strong: 0 }
     }
 }
 
@@ -224,6 +290,7 @@ impl Sounding {
     pub(crate) fn on(&mut self, w: u8, p: u8) {
         let (w, p) = (usize::from(w & 0x7F), p & 0x7F);
         self.until[w] = NO_END;
+        self.vel[w] = 0;
         if let Some(&old) = self.of.get(w).filter(|o| **o != SILENT) {
             let c = &mut self.count[usize::from(old)];
             *c = c.saturating_sub(1);
@@ -239,6 +306,7 @@ impl Sounding {
     pub(crate) fn off(&mut self, w: u8) -> Option<u8> {
         let wi = usize::from(w & 0x7F);
         self.until[wi] = NO_END;
+        self.vel[wi] = 0;
         let p = std::mem::replace(&mut self.of[wi], SILENT);
         if p == SILENT {
             return (self.count[wi] == 0).then_some(w & 0x7F);
@@ -251,6 +319,41 @@ impl Sounding {
     /// Nothing sounds (a stop or seek).
     pub(crate) fn clear(&mut self) {
         *self = Sounding::default();
+    }
+
+    /// Written clip note `w` (struck just now) at velocity `vel`, strong or not.
+    pub(crate) fn struck(&mut self, w: u8, vel: u8, strong: bool) {
+        let w = usize::from(w & 0x7F);
+        self.vel[w] = vel.max(1);
+        if strong {
+            self.strong |= 1 << w;
+        } else {
+            self.strong &= !(1 << w);
+        }
+    }
+
+    /// Every clip note sounding at timeline sample `here` (struck with a known velocity, not
+    /// ending there) that `to` (written pitch, strong) now puts elsewhere moves there: `strike`
+    /// gets the pitch to let go (none while another note still sounds there), the new one and
+    /// the velocity.
+    pub(crate) fn restrike(&mut self, here: Samples, to: impl Fn(u8, bool) -> u8, mut strike: impl FnMut(Option<u8>, u8, u8)) {
+        for w in 0..128usize {
+            let (p, vel, until) = (self.of[w], self.vel[w], self.until[w]);
+            if p == SILENT || vel == 0 || (until != NO_END && until <= here) {
+                continue;
+            }
+            let q = to(w as u8, self.strong & (1 << w) != 0) & 0x7F;
+            if q == p {
+                continue;
+            }
+            let c = &mut self.count[usize::from(p)];
+            *c = c.saturating_sub(1);
+            let old = (*c == 0).then_some(p);
+            self.of[w] = q;
+            let c = &mut self.count[usize::from(q)];
+            *c = c.saturating_add(1);
+            strike(old, q, vel);
+        }
     }
 
     /// Written clip note `w` (struck just now) ends at timeline sample `off`.
@@ -281,6 +384,7 @@ impl Sounding {
             }
             self.of[w] = SILENT;
             self.until[w] = NO_END;
+            self.vel[w] = 0;
             let c = &mut self.count[usize::from(p)];
             *c = c.saturating_sub(1);
             if *c == 0 {

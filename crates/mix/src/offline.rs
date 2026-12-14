@@ -185,7 +185,7 @@ impl RangeRender {
     }
 
     /// Tells the table the plan's changes falling in the block of `n` samples from free-clock
-    /// sample `clock`; returns the block's length, cut short at a second change of one track.
+    /// sample `clock` (a change with a lead-in: its lead-in's start); returns the block's length, cut short at a second change of one track.
     fn tell_pitch_plan(&mut self, clock: Samples, n: usize) -> usize {
         let (Some(plan), Some(maps)) = (&self.pitch_plan, &self.eng.pitch_maps) else { return n };
         let mut n = n;
@@ -193,15 +193,18 @@ impl RangeRender {
         let mut k = 0;
         while let Some(c) = plan.get(self.plan_next) {
             let at = self.start.saturating_add(c.at);
-            if at >= clock.saturating_add(n as i64) {
+            // A change with a lead-in is told by its lead-in's start.
+            let lead = c.lead.map(|l| super::PitchLead { from: self.start.saturating_add(l.from), ..l });
+            let tell = lead.map_or(at, |l| l.from.min(at));
+            if tell >= clock.saturating_add(n as i64) {
                 break;
             }
             let again = told.iter().flatten().any(|t| *t == c.track);
-            if at > clock && (again || k == told.len()) {
-                n = usize::try_from(at - clock).unwrap_or(n).clamp(1, n);
+            if tell > clock && (again || k == told.len()) {
+                n = usize::try_from(tell - clock).unwrap_or(n).clamp(1, n);
                 break;
             }
-            maps.set(c.track, &c.maps, Some(at));
+            maps.set_led(c.track, &c.maps, Some(at), lead);
             if !again && k < told.len() {
                 told[k] = Some(c.track);
                 k += 1;

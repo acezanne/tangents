@@ -14,11 +14,20 @@
 //! table just before each one's block, as the app tells the live table ahead of each change
 //! (see `RangeRender::set_pitch_plan`).
 //!
+//! **Lead-in.** A change that waits can come with a lead-in ([`Lead`]): from its `from` sample
+//! until the change, notes starting there play passing tones on the way from the pitch the
+//! playing maps give them to the one the next maps give ([`passing`]): the window is cut into
+//! `steps` equal steps, and step `i` plays the tone `i + 1` of `steps + 1` along the path of the
+//! incoming scale's notes between the two, so the change is approached and lands exactly on its
+//! target. A pitch both maps agree on is left alone. With `held`, notes already sounding move
+//! too, struck again at each step's start and at the change ([`PitchMaps::next_mark`], see
+//! `midi::schedule_notes`). Without a lead-in nothing differs from before.
+//!
 //! Lock-free: the app writes the set that is not playing and then says when it plays; the audio
 //! thread reads, and turns the next into the current once its moment has passed.
 
 use soundcraft_model::TrackId;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU16, AtomicU64, Ordering};
 
 /// Tracks the table holds.
 pub const PITCH_MAP_TRACKS: usize = 16;
@@ -36,6 +45,12 @@ struct Slot {
     /// From when (free clock) the other one plays; `NONE`: no change waits.
     next_at: AtomicI64,
     sets: [Vec<AtomicU8>; 2],
+    /// The waiting change's lead-in (see [`Lead`]): from when (`NONE`: none), its steps, the
+    /// incoming scale's pitch classes, whether held notes move.
+    lead_from: AtomicI64,
+    lead_steps: AtomicU8,
+    lead_scale: AtomicU16,
+    lead_held: AtomicBool,
 }
 
 impl Default for Slot {
@@ -47,6 +62,10 @@ impl Default for Slot {
             cur: AtomicU8::new(0),
             next_at: AtomicI64::new(NONE),
             sets: [identity(), identity()],
+            lead_from: AtomicI64::new(NONE),
+            lead_steps: AtomicU8::new(1),
+            lead_scale: AtomicU16::new(0),
+            lead_held: AtomicBool::new(false),
         }
     }
 }
@@ -55,6 +74,78 @@ impl Slot {
     fn set_of(&self, i: u8) -> &[AtomicU8] {
         &self.sets[usize::from(i & 1)]
     }
+
+    /// The waiting change's lead-in, if it has one: (its start, the change, its steps).
+    fn lead(&self) -> Option<(i64, i64, u32)> {
+        let next = self.next_at.load(Ordering::Acquire);
+        let from = self.lead_from.load(Ordering::Acquire);
+        (next != NONE && from != NONE && from < next).then(|| (from, next, u32::from(self.lead_steps.load(Ordering::Acquire).max(1))))
+    }
+}
+
+/// A change's lead-in: from free-clock sample `from` until the change, in `steps` equal steps,
+/// notes walk along `scale` (bit `pc` set for each pitch class of the incoming scale; none: every
+/// semitone) toward their pitch under the incoming maps; with `held`, sounding notes too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lead {
+    pub from: i64,
+    pub steps: u8,
+    pub scale: u16,
+    pub held: bool,
+}
+
+/// The step of a lead-in from `from` to `next` in `steps` steps that sample `at` falls in.
+fn step_of(at: i64, from: i64, next: i64, steps: u32) -> u32 {
+    let len = i128::from((next - from).max(1));
+    let k = (i128::from(at - from).max(0) * i128::from(steps)) / len;
+    u32::try_from(k).unwrap_or(u32::MAX).min(steps.saturating_sub(1))
+}
+
+/// Where step `i` of a lead-in from `from` to `next` in `steps` steps starts (the first sample
+/// [`step_of`] puts in it).
+fn step_start(i: u32, from: i64, next: i64, steps: u32) -> i64 {
+    let len = i128::from((next - from).max(1));
+    let s = i128::from(steps.max(1));
+    from + i64::try_from((i128::from(i) * len + s - 1) / s).unwrap_or(0)
+}
+
+/// The passing tone of step `step` (of `steps`) of a lead-in from pitch `from` to pitch `to`:
+/// the path is `from`, the notes of `scale` strictly between them (bit per pitch class; none:
+/// every semitone), then `to`. With fewer steps than the path has moves, step `i` plays the
+/// tone `(i + 1) / (steps + 1)` of the way along (rounded); with as many or more, a tone a
+/// step from the first, then the tone next to `to` until the change. Either way the walk is
+/// monotonic and the change itself lands on `to`.
+pub fn passing(from: u8, to: u8, scale: u16, step: u32, steps: u32) -> u8 {
+    if from == to {
+        return from;
+    }
+    let scale = if scale & 0x0FFF == 0 { 0x0FFF } else { scale };
+    let up = to > from;
+    let (lo, hi) = if up { (from, to) } else { (to, from) };
+    let between = (lo + 1..hi).filter(|p| scale & (1 << (p % 12)) != 0).count() as u32;
+    let moves = between + 1;
+    let n = steps.max(1) + 1;
+    let i = step.min(steps.max(1) - 1) + 1;
+    // Fewer steps than tones: spread over them; more: a tone a step, then the one next to the
+    // target until the change.
+    let k = if n > moves { i.min(moves - 1) } else { (i * moves * 2 + n) / (2 * n) };
+    if k == 0 {
+        return from;
+    }
+    if k >= moves {
+        return to;
+    }
+    let mut seen = 0;
+    let path: Box<dyn Iterator<Item = u8>> = if up { Box::new(lo + 1..hi) } else { Box::new((lo + 1..hi).rev()) };
+    for p in path {
+        if scale & (1 << (p % 12)) != 0 {
+            seen += 1;
+            if seen == k {
+                return p;
+            }
+        }
+    }
+    to
 }
 
 /// Two maps, written pitch to sounding pitch: for weak notes and for strong ones.
@@ -84,6 +175,8 @@ pub struct PitchChange {
     pub at: i64,
     pub track: TrackId,
     pub maps: Maps,
+    /// Its lead-in, `from` on the same clock as `at` (none: it is jumped to).
+    pub lead: Option<Lead>,
 }
 
 impl Default for PitchMaps {
@@ -110,6 +203,13 @@ impl PitchMaps {
     /// `track` plays `maps` from free-clock sample `at` on (None: at once). False when every
     /// slot is taken by other tracks.
     pub fn set(&self, track: TrackId, maps: &Maps, at: Option<i64>) -> bool {
+        self.set_led(track, maps, at, None)
+    }
+
+    /// [`Self::set`] with a lead-in (see [`Lead`]; only a change that waits has one). A change
+    /// still waiting that comes in by the lead-in's start plays first.
+    pub fn set_led(&self, track: TrackId, maps: &Maps, at: Option<i64>, lead: Option<Lead>) -> bool {
+        let lead = lead.filter(|l| at.is_some_and(|a| l.from < a));
         let slot = match self.slot(track) {
             Some(s) => s,
             None => {
@@ -127,10 +227,24 @@ impl PitchMaps {
                 s
             }
         };
+        // A change due by the lead-in's start has come in by then.
+        if let Some(l) = lead {
+            let next = slot.next_at.load(Ordering::Acquire);
+            if next != NONE && next <= l.from && slot.next_at.compare_exchange(next, NONE, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                slot.cur.fetch_xor(1, Ordering::AcqRel);
+            }
+        }
         // No change waits while the other set is written.
         slot.next_at.store(NONE, Ordering::Release);
+        slot.lead_from.store(NONE, Ordering::Release);
         let other = slot.cur.load(Ordering::Acquire) ^ 1;
         write(slot.set_of(other), maps);
+        if let Some(l) = lead {
+            slot.lead_steps.store(l.steps.max(1), Ordering::Release);
+            slot.lead_scale.store(l.scale, Ordering::Release);
+            slot.lead_held.store(l.held, Ordering::Release);
+            slot.lead_from.store(l.from, Ordering::Release);
+        }
         slot.next_at.store(at.unwrap_or(i64::MIN), Ordering::Release);
         true
     }
@@ -174,11 +288,42 @@ impl PitchMaps {
         let Some(s) = self.slot(track) else { return pitch };
         let next = s.next_at.load(Ordering::Acquire);
         let mut set = s.cur.load(Ordering::Acquire);
+        let i = usize::from(pitch & 0x7F) + if strong { 128 } else { 0 };
+        let read = |set: u8| s.set_of(set).get(i).map_or(pitch, |v| v.load(Ordering::Relaxed) & 0x7F);
         if next != NONE && at.is_none_or(|a| a >= next) {
             set ^= 1;
+        } else if let (Some(a), Some((from, next, steps))) = (at, s.lead()) {
+            // In the lead-in: on the way.
+            if a >= from && a < next {
+                let (was, will) = (read(set), read(set ^ 1));
+                return passing(was, will, s.lead_scale.load(Ordering::Acquire), step_of(a, from, next, steps), steps);
+            }
         }
-        let i = usize::from(pitch & 0x7F) + if strong { 128 } else { 0 };
-        s.set_of(set).get(i).map_or(pitch, |v| v.load(Ordering::Relaxed) & 0x7F)
+        read(set)
+    }
+
+    /// Whether `track` has a lead-in waiting that moves held notes too.
+    pub fn held_lead(&self, track: TrackId) -> bool {
+        self.slot(track).is_some_and(|s| s.lead().is_some() && s.lead_held.load(Ordering::Acquire))
+    }
+
+    /// The first moment in `at .. end` (free clock) where `track`'s held notes move: a step of
+    /// a lead-in that moves them starts, or its change comes in. None without one.
+    pub fn next_mark(&self, track: TrackId, at: i64, end: i64) -> Option<i64> {
+        let s = self.slot(track)?;
+        if !s.lead_held.load(Ordering::Acquire) {
+            return None;
+        }
+        let (from, next, steps) = s.lead()?;
+        if at <= from {
+            return (from < end).then_some(from);
+        }
+        if at > next {
+            return None;
+        }
+        let i = step_of(at, from, next, steps);
+        let mark = if step_start(i, from, next, steps) >= at { step_start(i, from, next, steps) } else if i + 1 < steps { step_start(i + 1, from, next, steps) } else { next };
+        (mark < end).then_some(mark)
     }
 
     /// The block that ends at free-clock `end` (None: stopped) was played: a change whose
@@ -188,6 +333,7 @@ impl PitchMaps {
         let next = s.next_at.load(Ordering::Acquire);
         if next != NONE && end.is_none_or(|e| e > next) && s.next_at.compare_exchange(next, NONE, Ordering::AcqRel, Ordering::Acquire).is_ok() {
             s.cur.fetch_xor(1, Ordering::AcqRel);
+            s.lead_from.store(NONE, Ordering::Release);
         }
     }
 
@@ -256,5 +402,62 @@ mod tests {
         assert_eq!((p.map(t, 60, false, Some(0)), p.map(t, 60, true, Some(0))), (60, 48));
         p.retain(|_| false);
         assert_eq!(p.map(t, 60, true, None), 60);
+    }
+
+    #[test]
+    fn passing_tones_walk_the_scale_and_land_on_the_target() {
+        let c_major: u16 = [0, 2, 4, 5, 7, 9, 11].iter().map(|p| 1u16 << p).sum();
+        // C up to G in two steps: by way of D and F (E, F, D being the tones between).
+        assert_eq!((0..2).map(|i| passing(60, 67, c_major, i, 2)).collect::<Vec<_>>(), [62, 65]);
+        assert_eq!((0..2).map(|i| passing(67, 60, c_major, i, 2)).collect::<Vec<_>>(), [65, 62]);
+        // Four steps: every tone on the way, then the target at the change.
+        assert_eq!((0..4).map(|i| passing(60, 67, c_major, i, 4)).collect::<Vec<_>>(), [62, 64, 65, 65]);
+        // A neighbour: nothing between, so it stays until the change.
+        assert_eq!((0..2).map(|i| passing(64, 65, c_major, i, 2)).collect::<Vec<_>>(), [64, 64]);
+        // Agreed pitches stay; no scale: every semitone.
+        assert_eq!(passing(60, 60, c_major, 0, 2), 60);
+        assert_eq!(passing(60, 62, 0, 0, 1), 61);
+        // Monotonic for any length.
+        for steps in 1..9 {
+            let w: Vec<u8> = (0..steps).map(|i| passing(55, 72, c_major, i, steps)).collect();
+            assert!(w.windows(2).all(|p| p[0] <= p[1]) && w.iter().all(|p| (55..=72).contains(p)), "{w:?}");
+        }
+    }
+
+    #[test]
+    fn a_lead_in_plays_before_its_change_and_marks_the_held_notes_moments() {
+        let p = PitchMaps::new();
+        let t = TrackId(3);
+        assert!(p.set(t, &up(0), None));
+        let lead = Lead { from: 800, steps: 2, scale: 0, held: false };
+        assert!(p.set_led(t, &up(2), Some(1000), Some(lead)));
+        let at = |a: i64| p.map(t, 60, false, Some(a));
+        assert_eq!((at(799), at(800), at(899), at(900), at(999), at(1000)), (60, 61, 61, 61, 61, 62));
+        assert_eq!(p.map(t, 60, false, None), 62, "stopped: the latest");
+        assert!(!p.held_lead(t) && p.next_mark(t, 0, 2000).is_none(), "held notes stay");
+        // Held: they move at the lead-in's start, each step's and the change.
+        assert!(p.set_led(t, &up(2), Some(1000), Some(Lead { held: true, ..lead })));
+        assert!(p.held_lead(t));
+        let mut marks = Vec::new();
+        let mut x = 0;
+        while let Some(m) = p.next_mark(t, x, 2000) {
+            marks.push(m);
+            x = m + 1;
+        }
+        assert_eq!(marks, [800, 900, 1000]);
+        assert_eq!(p.next_mark(t, 0, 800), None, "none in a block before it");
+        // Landed: no lead-in any more.
+        p.land(t, Some(1001));
+        assert!(!p.held_lead(t));
+        assert_eq!(at(900), 62);
+        // A change due by a new lead-in's start comes in first.
+        assert!(p.set(t, &up(4), Some(1500)));
+        assert!(p.set_led(t, &up(7), Some(2000), Some(Lead { from: 1500, steps: 1, scale: 0, held: false })));
+        assert_eq!(p.map(t, 60, false, Some(1600)), passing(64, 67, 0, 0, 1));
+        assert_eq!(at(2000), 67);
+        // No lead-in: as before, at once from the change.
+        p.land(t, Some(2001));
+        assert!(p.set_led(t, &up(1), Some(3000), None));
+        assert_eq!((at(2999), at(3000)), (67, 61));
     }
 }

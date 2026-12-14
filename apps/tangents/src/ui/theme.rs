@@ -19,7 +19,7 @@
 
 use crate::model::theme::{Backdrop, Mode};
 use iced::widget::{button, container, scrollable, slider, text_input};
-use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, font, theme};
+use iced::{Background, Border, Color, Font, Radians, Shadow, Theme, Vector, font, gradient, theme};
 use std::cell::Cell;
 
 // ---- the palette ---------------------------------------------------------------------------
@@ -805,6 +805,42 @@ pub fn chord_block(on: bool, glow: f32, tint: Option<Color>) -> impl Fn(&Theme, 
         }
         s
     }
+}
+
+/// A chord block's colour bar from `inks` (the root's colour, then its other tones' in stack
+/// order), at `alpha`: its first half the root's colour alone, its second a gradient through the
+/// other tones, left to right (see [`chord_bar_stops`]). One ink: a plain fill.
+pub fn chord_bar(inks: &[Color], alpha: f32) -> Background {
+    let stops = chord_bar_stops(inks);
+    match stops.as_slice() {
+        [] => Background::Color(Color::TRANSPARENT),
+        [(_, c)] => Background::Color(fade(*c, alpha)),
+        _ => {
+            let g = stops.iter().fold(gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_2)), |g, (o, c)| g.add_stop(*o, fade(*c, alpha)));
+            Background::Gradient(g.into())
+        }
+    }
+}
+
+/// The colour bar's stops (offset, colour) for `inks`: the root at 0 and ½, then the other
+/// tones from just past ½ to 1, evenly (one other tone: from just past ½ to 1 alone); one ink: one
+/// stop. Eight at most (a full 13th: the root twice and six more).
+pub fn chord_bar_stops(inks: &[Color]) -> Vec<(f32, Color)> {
+    let Some((root, rest)) = inks.split_first() else { return Vec::new() };
+    let rest = &rest[..rest.len().min(6)];
+    if rest.is_empty() {
+        return vec![(0.0, *root)];
+    }
+    const EDGE: f32 = 0.505;
+    let mut out = vec![(0.0, *root), (0.5, *root)];
+    match rest {
+        [one] => out.extend([(EDGE, *one), (1.0, *one)]),
+        _ => {
+            let k = (rest.len() - 1) as f32;
+            out.extend(rest.iter().enumerate().map(|(j, c)| (EDGE + (1.0 - EDGE) * j as f32 / k, *c)));
+        }
+    }
+    out
 }
 
 /// A plain fill of `c` (a block's colour bar, a part's progression segment).

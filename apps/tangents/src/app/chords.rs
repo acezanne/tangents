@@ -18,7 +18,7 @@
 //! Keys: shift 1…9 choose the basic chord of degrees 1…9, shift ` turns the field off.
 
 use super::{Message, Tangents};
-use crate::model::chords::{self, Kind, Maps, Pick, Role, Rule, Timing, Voicing};
+use crate::model::chords::{self, Kind, LeadIn, Maps, Pick, Role, Rule, Timing, Voicing};
 use crate::model::sections::Label;
 use crate::state::Popup;
 use crate::ui::controls;
@@ -36,7 +36,7 @@ use std::time::Instant;
 /// The folded row's height: its chord and part blocks and a little air.
 pub const ROW_H: f32 = super::sections::BLOCK_H + 6.0;
 /// A matrix row's height.
-const CELL_H: f32 = 22.0;
+const CELL_H: f32 = 23.0;
 /// An options line's height.
 const OPTION_H: f32 = 26.0;
 /// The width of the matrix's row labels.
@@ -55,6 +55,12 @@ pub enum ChordMsg {
     Voicing(Voicing),
     PinLowest,
     Timing(Timing),
+    /// The lead-in before a change (see `model::chords::lead_window`).
+    Lead(LeadIn),
+    /// The custom lead-in a place shorter (-1) or longer (+1) along its note values.
+    LeadCustom(i32),
+    /// Held notes move through the lead-in too, or not.
+    LeadHeld,
     /// Fold or unfold the matrix.
     Open,
     /// An instrument's role (by track id; follow is the default).
@@ -67,6 +73,13 @@ pub struct ChordState {
     told: HashMap<TrackId, Maps>,
     /// The free-clock sample the latest change waits for, while it waits.
     at: Option<i64>,
+    /// Its lead-in (see `model::chords::lead_window`): the free-clock sample it starts at, its
+    /// steps.
+    lead: Option<(i64, u8)>,
+    /// When the latest change told comes in (free clock; none: stopped), and the one before:
+    /// a lead-in never reaches back past the chord it leaves.
+    last: Option<i64>,
+    prev: Option<i64>,
     /// Since when the app runs (the pending pulse's clock).
     since: Instant,
     /// The matrix is unfolded (kept app-wide).
@@ -75,7 +88,16 @@ pub struct ChordState {
 
 impl Default for ChordState {
     fn default() -> Self {
-        ChordState { maps: Arc::new(soundcraft_mix::PitchMaps::new()), told: HashMap::new(), at: None, since: Instant::now(), open: false }
+        ChordState {
+            maps: Arc::new(soundcraft_mix::PitchMaps::new()),
+            told: HashMap::new(),
+            at: None,
+            lead: None,
+            last: None,
+            prev: None,
+            since: Instant::now(),
+            open: false,
+        }
     }
 }
 
@@ -137,6 +159,12 @@ impl Tangents {
                 timed = true;
             }
             ChordMsg::Timing(t) => field.timing = t,
+            ChordMsg::Lead(l) => field.lead = l,
+            ChordMsg::LeadCustom(by) => {
+                field.lead = LeadIn::Custom;
+                field.lead_custom = chords::lead_stepped(field.lead_custom, by);
+            }
+            ChordMsg::LeadHeld => field.lead_held = !field.lead_held,
             ChordMsg::Open => {
                 self.chords.open = !self.chords.open;
                 if let Some(store) = &self.projects.store {
@@ -261,14 +289,6 @@ impl Tangents {
         want
     }
 
-    /// [`Self::wanted_maps`] while `s` sounds (a part's step), as the player would be told.
-    pub(super) fn maps_for(&mut self, s: crate::model::sections::Sounding) -> Vec<(TrackId, Maps)> {
-        let keep = self.sections.sounding.replace(s);
-        let want = self.wanted_maps();
-        self.sections.sounding = keep;
-        want
-    }
-
     /// What each canvas instrument track plays of the chosen chord.
     fn chord_maps(&self) -> Vec<(TrackId, Maps)> {
         let lowest = self.chord_lowest();
@@ -280,19 +300,53 @@ impl Tangents {
     /// change waits for the moment the last choice waits for, if it still does, else comes in
     /// at once.
     pub(super) fn apply_chords(&mut self, timed: bool) {
-        let at = if timed { self.chord_landing() } else { self.chords.at.filter(|_| self.chords_pending()) };
-        self.apply_chords_at(at);
+        if timed {
+            let at = self.chord_landing();
+            // The lead-in: from the change's moment back, never past the chord it leaves.
+            let since = self.chord_since(at);
+            let lead = at.zip(since).and_then(|(a, since)| {
+                let spb = self.samples_per_beat().max(1.0);
+                chords::lead_window(self.projects.meta.chords.lead_beats(), since, spb).map(|(len, steps)| (a - len, steps))
+            });
+            self.apply_chords_led(at, lead);
+        } else {
+            let pending = self.chords_pending();
+            let (at, lead) = if pending { (self.chords.at, self.chords.lead) } else { (None, None) };
+            self.apply_chords_led(at, lead);
+        }
+    }
+
+    /// Beats from when the chord in force came in to free-clock sample `at` (none: unknown, or
+    /// no moment to wait for).
+    fn chord_since(&self, at: Option<i64>) -> Option<f64> {
+        let at = at?;
+        let from = if self.chords_pending() { self.chords.prev } else { self.chords.last };
+        let spb = self.samples_per_beat().max(1.0);
+        Some(from.map_or(f64::INFINITY, |f| (at - f) as f64 / spb))
+    }
+
+    /// The incoming scale track `t` walks along in a lead-in: the chord sounding's (its
+    /// borrowed mode on the track's root), else the key the track hears.
+    pub(super) fn lead_scale(&self, t: TrackId) -> u16 {
+        let (root, mode, _) = self.heard_key(t);
+        let mode = self.sounding_pick().and_then(|p| p.mode.clone()).unwrap_or(mode);
+        chords::Scale::of(root, &mode).map_or(0, |s| s.mask())
     }
 
     /// Tells the player's table what the field (or a part) asks for, coming in at free-clock
-    /// sample `at` (none: at once).
-    pub(super) fn apply_chords_at(&mut self, at: Option<i64>) {
+    /// sample `at` (none: at once), with a lead-in from free-clock sample `lead.0` in `lead.1`
+    /// steps (none: jumped to; the field's held-notes switch goes with it).
+    pub(super) fn apply_chords_led(&mut self, at: Option<i64>, lead: Option<(i64, u8)>) {
+        let lead = lead.filter(|_| at.is_some());
+        let was_pending = self.chords_pending();
         let want = self.wanted_maps();
         let rolls = self.studio.roll_tracks().iter().map(|i| i.track).collect::<Vec<_>>();
+        let held = self.projects.meta.chords.lead_held;
         let mut changed = false;
         for (t, m) in &want {
             let cur = self.chords.told.get(t).copied().unwrap_or_else(Maps::identity);
-            if cur != *m && self.chords.maps.set(*t, &soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong }, at) {
+            let led = lead.map(|(from, steps)| soundcraft_mix::PitchLead { from, steps, scale: self.lead_scale(*t), held });
+            if cur != *m && self.chords.maps.set_led(*t, &soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong }, at, led) {
                 self.chords.told.insert(*t, *m);
                 changed = true;
             }
@@ -305,6 +359,11 @@ impl Tangents {
         self.chords.told.retain(|t, _| keep.contains(t));
         if changed {
             self.chords.at = at;
+            self.chords.lead = lead;
+            if !was_pending {
+                self.chords.prev = self.chords.last;
+            }
+            self.chords.last = at.or_else(|| self.sec_playing().then(|| self.sec_free()));
         }
         self.studio.chord_maps = want.into_iter().filter(|(_, m)| !m.is_identity()).collect();
         // Loops following the chords land with them (see `transpose`).
@@ -354,7 +413,7 @@ impl Tangents {
             return ROW_H + lane;
         }
         let rows = self.chord_scale().map_or(0, |s| s.matrix(self.projects.meta.chords.voicing).len());
-        ROW_H + lane + rows as f32 * CELL_H + 2.0 * OPTION_H + 8.0
+        ROW_H + lane + rows as f32 * CELL_H + 4.0 + 3.0 * OPTION_H + 8.0
     }
 
     /// The scale the field shows: the active instrument's, or its root in the borrowed mode.
@@ -376,16 +435,36 @@ impl Tangents {
         std::iter::once(None).chain((0..scale.len()).map(|d| self.chord_tint(scale.pc(d as i64)))).collect()
     }
 
-    /// The room the chord row has across (the editors' block, from the bars' left edge).
+    /// A chord's colour-bar inks (see [`theme::chord_bar`]): by note, its root's colour, then
+    /// its other tones' in stack order (the tones it has as voiced now); by track none (the
+    /// accent, as before).
+    pub(super) fn chord_inks(&self, c: &chords::Chord) -> Vec<iced::Color> {
+        if !self.look.prefs.note_colours.by_note() {
+            return Vec::new();
+        }
+        c.tones.iter().map(|pc| root_ink(*pc)).collect()
+    }
+
+    /// The room the chord row's blocks have across: the visible grid's width, so the last part
+    /// ends on the canvas's right edge (the row starts at the bars' left edge). The chevron sits
+    /// past it, in the tail where the bar buttons are.
     fn chord_room(&self) -> f32 {
-        let w = self.view.block(self.studio.total_ticks()).width() - crate::model::viewport::GUTTER;
+        let w = self.view.block(self.studio.total_ticks()).grid_w;
         if w > 0.0 && w < 1.0e5 { w } else { 1200.0 }
+    }
+
+    /// The chord row's geometry from the bars' left edge: where the parts end (the grid's right
+    /// edge) and the chevron's centre (the middle of the tail: the bar buttons' column).
+    pub(super) fn chord_row_geometry(&self) -> (f32, f32) {
+        let room = self.chord_room();
+        (room, room + crate::model::viewport::TAIL / 2.0)
     }
 
     /// The chord field (folded: one row, the take's lane under it while there is one; unfolded:
     /// the matrix and the options too). The row: "off" and the basic chord of each degree as
-    /// blocks washed in their roots' colours, the parts at its right (see `sections`), all on one
-    /// line, scaled down to the room there is (see `model::sections::fit`).
+    /// blocks washed in their roots' colours, the parts right-aligned to the grid's right edge
+    /// (see `sections`), all on one line, scaled down to the room there is (see
+    /// `model::sections::fit`); the chevron in the tail beside it, over the bar buttons.
     pub(super) fn chord_field(&self) -> Element<'_, Message> {
         let field = &self.projects.meta.chords;
         let msg = Message::Chords;
@@ -397,10 +476,10 @@ impl Tangents {
         let current = |p: &Pick| sounding == Some(p);
         let tint = |pc: u8| self.chord_tint(pc);
         let row_tints = self.chord_row_tints();
-        let chevron_w = 20.0 + 6.0;
         let parts = self.projects.meta.sections.len();
-        let fixed = chevron_w + if self.part_playing().is_some() { super::sections::CANCEL_W } else { 0.0 };
-        let fit = crate::model::sections::fit(self.chord_room(), scale.len() + 1, parts, fixed);
+        let fixed = if self.part_playing().is_some() { super::sections::CANCEL_W } else { 0.0 };
+        let (room, _) = self.chord_row_geometry();
+        let fit = crate::model::sections::fit(room, scale.len() + 1, parts, fixed);
         let label_for = |numeral: String, name: String, root: Option<iced::Color>| -> Element<'_, Message> {
             match fit.label {
                 Label::Full => row![
@@ -418,19 +497,21 @@ impl Tangents {
         let mut chords_row = Row::new().spacing(fit.gap).align_y(Alignment::Center);
         let off_on = sounding.is_none();
         let off_label: Element<'_, Message> = if fit.label == Label::None { space().into() } else { text("off").size(theme::CAPTION).into() };
-        chords_row = chords_row.push(block(off_label, off_on, 1.0, Some(theme::text_dim()), fit.chord, msg(ChordMsg::Pick(None))));
+        let size = (fit.chord, super::sections::BLOCK_H);
+        chords_row = chords_row.push(block(off_label, off_on, 1.0, Some(theme::text_dim()), Vec::new(), size, msg(ChordMsg::Pick(None))));
         for d in 0..scale.len() {
             let p = Pick { degree: d, kind: Kind::Triad, mode: field.borrow.clone() };
             let root = row_tints.get(d + 1).copied().flatten();
+            let inks = scale.chord(d, Kind::Triad, field.voicing).map(|c| self.chord_inks(&c)).unwrap_or_default();
             let on = current(&p);
             let label = label_for(scale.numeral(d), scale.note_name(d).to_lowercase(), root);
-            chords_row = chords_row.push(block(label, on, if on { glow } else { 1.0 }, root, fit.chord, msg(ChordMsg::Pick(Some((d, Kind::Triad))))));
+            chords_row = chords_row.push(block(label, on, if on { glow } else { 1.0 }, root, inks, size, msg(ChordMsg::Pick(Some((d, Kind::Triad))))));
         }
         let mut top = Row::new().spacing(0).align_y(Alignment::Center).push(chords_row);
         // What plays now (on the active instrument), quietly, where there is room for it.
         let (root, mode, _) = self.heard_key(self.studio.synth);
         let chosen = sounding.and_then(|p| chords::realise(p, root, &mode, field.voicing));
-        let spare = self.chord_room() - fit.width(scale.len() + 1, parts, fixed);
+        let spare = room - fit.width(scale.len() + 1, parts, fixed);
         if let Some((s, c)) = chosen.as_ref().filter(|_| spare > 150.0) {
             let tones: Vec<String> = c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect();
             let name = c.name.clone().unwrap_or_else(|| s.numeral(c.degree));
@@ -450,24 +531,27 @@ impl Tangents {
         let chevron = button(
             container(icon(if self.chords.open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint())).center(Length::Fill),
         )
-        .width(20)
-        .height(20)
+        .width(CHEVRON)
+        .height(CHEVRON)
         .padding(0)
         .style(theme::icon_button(self.chords.open))
         .on_press(msg(ChordMsg::Open));
         let chevron = crate::ui::audio_header::tip(chevron.into(), "all chords and the options");
         // In pick mode the chords and the parts are targets too (see `chord_drive`).
         let parts_row = if self.projects.meta.sections.is_empty() { self.parts_row(&fit) } else { self.pickable(self.parts_row(&fit)) };
-        let top = row![self.pickable(container(top).clip(true).into()), space().width(Length::Fill), space().width(crate::model::sections::BETWEEN), parts_row, space().width(6), chevron]
+        let blocks = row![self.pickable(container(top).clip(true).into()), space().width(Length::Fill), space().width(crate::model::sections::BETWEEN), parts_row]
             .align_y(Alignment::Center)
+            .width(room)
             .height(ROW_H);
+        let tail = crate::model::viewport::TAIL;
+        let top = row![blocks, container(chevron).center_x(tail).center_y(ROW_H).width(tail)].align_y(Alignment::Center).height(ROW_H);
         // The take's lane under the row (no height without one).
         let top = column![top, self.take_lane()];
         if !self.chords.open {
             return top.into();
         }
-        // The matrix: a row per kind, a column per degree; the same one choice, so its cells
-        // share one frame.
+        // The matrix: a row per kind, a column per degree, each chord a block as the row's are;
+        // the same one choice, so its cells share one frame.
         let mut grid = Column::new().spacing(0).padding([2, 4]);
         for r in scale.matrix(field.voicing) {
             let mut line = Row::new().spacing(4).align_y(Alignment::Center).height(CELL_H);
@@ -479,19 +563,16 @@ impl Tangents {
                 };
                 let p = Pick { degree: d, kind: r.kind, mode: field.borrow.clone() };
                 let on = current(&p);
-                let words = c.name.clone().unwrap_or_else(|| {
-                    c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>().join(" ")
-                });
-                let words = text(words).size(theme::CAPTION).wrapping(text::Wrapping::None);
-                let root = tint(scale.pc(d as i64));
-                // By note: a short bar of the root's colour before the name.
-                let label: Element<'_, Message> = match root {
-                    Some(ink) => row![bar(ink), words].spacing(4).align_y(Alignment::Center).into(),
-                    None => words.into(),
+                let label: Element<'_, Message> = match &c.name {
+                    Some(n) => text(n.clone()).size(theme::TEXT_SM).wrapping(text::Wrapping::None).into(),
+                    None => {
+                        let tones = c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>();
+                        text(tones.join(" ")).size(theme::CAPTION).wrapping(text::Wrapping::None).into()
+                    }
                 };
                 let g = if on { glow } else { 1.0 };
-                let cell = cell_button(label, on, g, msg(ChordMsg::Pick(Some((d, r.kind))))).style(theme::chord_block(on, g, root));
-                line = line.push(cell.width(CELL_W));
+                let cell = block(label, on, g, tint(scale.pc(d as i64)), self.chord_inks(c), (CELL_W, CELL_BLOCK_H), msg(ChordMsg::Pick(Some((d, r.kind)))));
+                line = line.push(cell);
             }
             grid = grid.push(line);
         }
@@ -572,7 +653,43 @@ impl Tangents {
                 .push(space().width(10))
                 .push(text("every scale note is a chord tone: snap changes nothing").size(theme::CAPTION).color(theme::text_faint()));
         }
-        column![top, grid, line1, line2].spacing(0).padding(Padding { bottom: 8.0, ..Padding::ZERO }).into()
+        column![top, grid, line1, line2, self.lead_line()].spacing(0).padding(Padding { bottom: 8.0, ..Padding::ZERO }).into()
+    }
+
+    /// The lead-in's options line (see `model::chords::lead_window`): off, an eighth, a quarter
+    /// or a custom length (its stepper live only then), and whether held notes move too (live
+    /// only with a lead-in); a quiet word where timing "now" leaves no time for one. Always the
+    /// same widgets, whatever is chosen.
+    fn lead_line(&self) -> Element<'_, Message> {
+        let field = &self.projects.meta.chords;
+        let msg = Message::Chords;
+        let opt = |label: &str, l: LeadIn| (label.to_string(), field.lead == l, Some(msg(ChordMsg::Lead(l))));
+        let lead = controls::group_padded(vec![opt("off", LeadIn::Off), opt("1/8", LeadIn::Eighth), opt("1/4", LeadIn::Quarter), opt("custom", LeadIn::Custom)], [1.0, 7.0]);
+        let lead = crate::ui::audio_header::tip(lead, "lead-in: before a chord change, notes walk to the new chord through the scale's tones between");
+        let custom = field.lead == LeadIn::Custom;
+        let len = chords::lead_stepped(field.lead_custom, 0);
+        let first = (len - chords::LEAD_CUSTOM[0]).abs() < 1e-9;
+        let last = (len - chords::LEAD_CUSTOM[chords::LEAD_CUSTOM.len() - 1]).abs() < 1e-9;
+        let stepper = controls::stepper(
+            chords::lead_words(len),
+            34.0,
+            (custom && !first).then(|| msg(ChordMsg::LeadCustom(-1))),
+            (custom && !last).then(|| msg(ChordMsg::LeadCustom(1))),
+        );
+        let stepper = container(stepper).style(move |_| container::Style {
+            text_color: Some(if custom { theme::text() } else { theme::text_faint() }),
+            ..container::Style::default()
+        });
+        let stepper = crate::ui::audio_header::tip(stepper.into(), "the custom lead-in's length: 1/32 to a bar, in note values");
+        let on = field.lead != LeadIn::Off;
+        let held = controls::toggle("held notes", field.lead_held, on.then(|| msg(ChordMsg::LeadHeld)));
+        let held = crate::ui::audio_header::tip(held, "held notes: notes already sounding move through the lead-in too, struck again on each step");
+        let note = if on && field.timing == Timing::Now { "timing now: a change comes in at once, no lead-in (parts still have one)" } else { "" };
+        row![caption("lead-in"), lead, stepper, space().width(14), held, space().width(10), text(note).size(theme::CAPTION).color(theme::text_faint())]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .height(OPTION_H)
+            .into()
     }
 
     /// The inspector's chord role row for instrument track `t` (in the override section).
@@ -591,8 +708,11 @@ impl Tangents {
     }
 }
 
-/// A matrix cell's width.
+/// A matrix cell's width, its block's height.
 const CELL_W: f32 = 58.0;
+const CELL_BLOCK_H: f32 = 21.0;
+/// The chevron's size.
+const CHEVRON: f32 = 20.0;
 
 fn timing_word(t: Timing) -> &'static str {
     match t {
@@ -602,19 +722,20 @@ fn timing_word(t: Timing) -> &'static str {
     }
 }
 
-/// A matrix cell, lit in the accent when chosen (`glow` its strength: the pulse).
-fn cell_button<'a>(label: Element<'a, Message>, on: bool, glow: f32, press: Message) -> iced::widget::Button<'a, Message> {
-    button(container(label).center_x(Length::Fill)).padding([2, 7]).height(CELL_H - 4.0).style(theme::chord_block(on, glow, None)).on_press(press)
-}
-
-/// A block of the chord row, `w` wide: its label over a colour bar of `tint` (none: the
-/// accent), washed in it, lit when `on` (`glow` its strength).
-fn block<'a>(label: Element<'a, Message>, on: bool, glow: f32, tint: Option<iced::Color>, w: f32, press: Message) -> Element<'a, Message> {
-    let ink = tint.unwrap_or_else(theme::accent);
-    let bar = container(space()).width(Length::Fill).height(3).style(theme::fill(theme::fade(ink, if on { 0.95 * glow } else { 0.5 })));
+/// A chord's block, in the row and the matrix alike, `size` (width, height): its label over a
+/// colour bar (`inks`: its root's colour, then its other tones'; see [`theme::chord_bar`]; none:
+/// `tint`, else the accent), washed in `tint` (none: the accent), lit when `on` (`glow` its
+/// strength).
+pub(super) fn block<'a>(label: Element<'a, Message>, on: bool, glow: f32, tint: Option<iced::Color>, inks: Vec<iced::Color>, size: (f32, f32), press: Message) -> Element<'a, Message> {
+    let alpha = if on { 0.95 * glow } else { 0.5 };
+    let inks = if inks.is_empty() { vec![tint.unwrap_or_else(theme::accent)] } else { inks };
+    let bar = container(space()).width(Length::Fill).height(3).style(move |_| container::Style {
+        background: Some(theme::chord_bar(&inks, alpha)),
+        ..container::Style::default()
+    });
     let body = column![container(label).center_x(Length::Fill).center_y(Length::Fill).height(Length::Fill), bar]
         .padding(Padding { top: 2.0, right: 3.0, bottom: 3.0, left: 3.0 });
-    button(body).width(w).height(super::sections::BLOCK_H).padding(0).style(theme::chord_block(on, glow, tint)).on_press(press).into()
+    button(body).width(size.0).height(size.1).padding(0).style(theme::chord_block(on, glow, tint)).on_press(press).into()
 }
 
 /// A chord's colour by note: its root's (see `ui::note_colour`), the one source of every note
@@ -628,16 +749,6 @@ fn dot<'a>(ink: iced::Color) -> Element<'a, Message> {
     container(space()).width(6).height(6).style(move |_| container::Style {
         background: Some(iced::Background::Color(ink)),
         border: iced::Border { radius: 3.0.into(), ..iced::Border::default() },
-        ..container::Style::default()
-    })
-    .into()
-}
-
-/// A short upright bar of `ink` before a matrix cell's name.
-fn bar<'a>(ink: iced::Color) -> Element<'a, Message> {
-    container(space()).width(2).height(9).style(move |_| container::Style {
-        background: Some(iced::Background::Color(theme::fade(ink, 0.85))),
-        border: iced::Border { radius: 1.0.into(), ..iced::Border::default() },
         ..container::Style::default()
     })
     .into()
@@ -816,5 +927,125 @@ mod tests {
         let back: crate::model::project::ProjectFile = serde_json::from_str(&text).unwrap();
         assert_eq!(back.chords, a.projects.meta.chords);
         assert_eq!(back.chords.pick, Some(Pick { degree: 1, kind: Kind::Ninth, mode: None }));
+    }
+
+    /// The look's note colours by note (they may start either way).
+    fn by_note(a: &mut Tangents) {
+        if !a.look.prefs.note_colours.by_note() {
+            let _ = a.update(Message::ToggleNoteColours);
+        }
+        assert!(a.look.prefs.note_colours.by_note());
+    }
+
+    #[test]
+    fn a_chords_line_is_its_root_then_a_gradient_through_its_other_tones() {
+        let (mut a, _, _) = two_instruments();
+        let _ = a.update(Message::SetRoot(0));
+        let _ = a.update(Message::SetMode("major".into()));
+        by_note(&mut a);
+        let scale = a.chord_scale().unwrap();
+        let ink = |pc: u8| root_ink(pc);
+        // G: g, then b and d from just past the middle to the end.
+        let g = scale.chord(4, Kind::Triad, Voicing::Shell).unwrap();
+        let inks = a.chord_inks(&g);
+        assert_eq!(inks, vec![ink(7), ink(11), ink(2)]);
+        let stops = theme::chord_bar_stops(&inks);
+        assert_eq!(stops.iter().map(|s| s.0).collect::<Vec<_>>(), [0.0, 0.5, 0.505, 1.0]);
+        assert_eq!(stops.iter().map(|s| s.1).collect::<Vec<_>>(), [ink(7), ink(7), ink(11), ink(2)]);
+        // G7 shell has four tones; full voicing's 13th seven: the root twice and six more (eight
+        // stops, iced's most), evenly over the second half.
+        let g7 = scale.chord(4, Kind::Seventh, Voicing::Shell).unwrap();
+        assert_eq!(theme::chord_bar_stops(&a.chord_inks(&g7)).len(), 5);
+        let g13 = scale.chord(4, Kind::Thirteenth, Voicing::Full).unwrap();
+        let st = theme::chord_bar_stops(&a.chord_inks(&g13));
+        assert_eq!(st.len(), 8);
+        assert!(st.windows(2).all(|w| w[0].0 < w[1].0) && st[7].0 == 1.0);
+        // The shell 13th: the notes it has as voiced now (g b f e).
+        let shell = scale.chord(4, Kind::Thirteenth, Voicing::Shell).unwrap();
+        assert_eq!(a.chord_inks(&shell), vec![ink(7), ink(11), ink(5), ink(4)]);
+        // A fifth: g then d alone over the second half; one ink: a plain fill.
+        let five = scale.chord(4, Kind::Fifth, Voicing::Shell).unwrap();
+        assert_eq!(theme::chord_bar_stops(&a.chord_inks(&five)).iter().map(|s| s.1).collect::<Vec<_>>(), [ink(7), ink(7), ink(2), ink(2)]);
+        assert!(matches!(theme::chord_bar(&a.chord_inks(&g), 0.5), iced::Background::Gradient(_)));
+        assert_eq!(theme::chord_bar(&[ink(7)], 0.5), iced::Background::Color(theme::fade(ink(7), 0.5)));
+        // By track: no note colours, the accent as before.
+        let _ = a.update(Message::ToggleNoteColours);
+        assert!(a.chord_inks(&g).is_empty());
+    }
+
+    #[test]
+    fn the_row_and_the_matrix_draw_the_same_blocks() {
+        // One block function draws both (see `block`); what it is given for a chord is the same
+        // in the row and in the matrix's triad row: its tint and its line's inks.
+        let (mut a, _, _) = two_instruments();
+        by_note(&mut a);
+        let field = a.projects.meta.chords.clone();
+        let scale = a.chord_scale().unwrap();
+        let rows = scale.matrix(field.voicing);
+        let triads = rows.iter().find(|r| r.kind == Kind::Triad).unwrap();
+        let tints = a.chord_row_tints();
+        for d in 0..scale.len() {
+            let row = scale.chord(d, Kind::Triad, field.voicing).unwrap();
+            let cell = triads.cells[d].as_ref().unwrap();
+            assert_eq!(a.chord_inks(&row), a.chord_inks(cell), "degree {d}");
+            assert_eq!(tints[d + 1], a.chord_tint(scale.pc(d as i64)), "degree {d}");
+        }
+        // The view builds with the matrix open and closed.
+        let _ = a.chord_field();
+        a.chords.open = true;
+        let _ = a.chord_field();
+    }
+
+    #[test]
+    fn the_parts_end_on_the_canvas_edge_and_the_chevron_sits_over_the_bar_buttons() {
+        use crate::model::viewport::GUTTER;
+        let (mut a, _, _) = two_instruments();
+        for bars in [1, 4, 16] {
+            let r = a.studio.action("bars", |s, k| s.set_bars(k, bars));
+            a.report(r);
+            for avail in [560.0, 700.0, 900.0, 1240.0, 1700.0] {
+                for open in [false, true] {
+                    a.view.avail_w = avail;
+                    a.view.synth_open = open;
+                    let block = a.view.block(a.studio.total_ticks());
+                    let (parts_right, chevron) = a.chord_row_geometry();
+                    let what = format!("{bars} bars in {avail}, inspector {open}");
+                    // The editors' canvases are the block wide; the grid ends `TAIL` before.
+                    assert!((GUTTER + parts_right - crate::ui::timeline::right(block.width())).abs() < 0.01, "{what}");
+                    let (_, buttons) = crate::ui::piano_roll::tail_buttons(iced::Size::new(block.width(), 400.0));
+                    assert!(buttons.iter().all(|(_, c)| (c.x - GUTTER - chevron).abs() < 0.01), "{what}");
+                }
+            }
+        }
+        // Crowded: seven chords, off and eight parts, one playing (its ✕), fit in the room left at
+        // 960 × 640 with the inspector open.
+        a.view.avail_w = 960.0 - theme::RAIL_W - a.view.pane_w;
+        a.view.synth_open = true;
+        let (room, _) = a.chord_row_geometry();
+        let fit = crate::model::sections::fit(room, 8, 8, crate::app::sections::CANCEL_W);
+        assert!(fit.width(8, 8, crate::app::sections::CANCEL_W) <= room + 0.5, "{fit:?} in {room}");
+    }
+
+    #[test]
+    fn lead_in_options_are_saved_and_old_files_load_an_eighth() {
+        let (mut a, _, _) = two_instruments();
+        assert_eq!(a.projects.meta.chords.lead, LeadIn::Eighth, "a new project: an eighth");
+        let _ = a.update(Message::Chords(ChordMsg::LeadCustom(1)));
+        assert_eq!((a.projects.meta.chords.lead, a.projects.meta.chords.lead_beats()), (LeadIn::Custom, 1.0), "3/16 to 1/4");
+        let _ = a.update(Message::Chords(ChordMsg::LeadHeld));
+        let text = serde_json::to_string(&a.projects.meta).unwrap();
+        let back: crate::model::project::ProjectFile = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.chords, a.projects.meta.chords);
+        assert!(back.chords.lead_held);
+        // A file from before lead-ins.
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let c = v["chords"].as_object_mut().unwrap();
+        for k in ["lead", "lead_custom", "lead_held"] {
+            c.remove(k);
+        }
+        let old: crate::model::project::ProjectFile = serde_json::from_value(v).unwrap();
+        assert_eq!((old.chords.lead, old.chords.lead_beats(), old.chords.lead_held), (LeadIn::Eighth, 0.5, false));
+        let _ = a.update(Message::Chords(ChordMsg::Lead(LeadIn::Off)));
+        assert_eq!(a.projects.meta.chords.lead_beats(), 0.0);
     }
 }

@@ -204,7 +204,7 @@ fn a_pitch_plan_changes_the_notes_on_their_exact_samples_across_the_passes() {
         PitchMap { weak: m, strong: m }
     };
     let plan: Vec<(i64, u8)> = vec![(0, 2), (6 * 24_000, 5), (LEN + 12_007, 7), (LEN + 6 * 24_000, 1), (LEN + 6 * 24_000 + 5, 3)];
-    let changes: Vec<PitchChange> = plan.iter().map(|(at, n)| PitchChange { at: *at, track: t, maps: up(*n) }).collect();
+    let changes: Vec<PitchChange> = plan.iter().map(|(at, n)| PitchChange { at: *at, track: t, maps: up(*n), lead: None }).collect();
     let render = |planned: bool| {
         let mut r = RangeRender::new(&s, None, Range::new(0, LEN), 1024);
         r.set_passes(2, 0);
@@ -235,4 +235,57 @@ fn a_pitch_plan_changes_the_notes_on_their_exact_samples_across_the_passes() {
         assert_eq!(*p, w + shift, "a note at render sample {clock}");
     }
     assert!(heard.iter().any(|(at, _)| *at == 6 * 24_000), "a note on a change's sample");
+}
+
+/// A pitch plan's change with a lead-in (tangents fork, see `pitch_maps`): notes starting in it
+/// walk to the change; with `held`, the chord sounding from before is struck again at the
+/// lead-in's start on its passing tones (its old pitches let go), and every note still ends.
+#[test]
+fn a_lead_in_walks_new_notes_and_with_held_the_sounding_chord_too() {
+    let s = session(0.0);
+    let t = s.tracks[0].id;
+    let up = |n: u8| {
+        let m: [u8; 128] = std::array::from_fn(|i| (i as u8).saturating_add(n).min(127));
+        PitchMap { weak: m, strong: m }
+    };
+    let render = |held: bool| {
+        // Up two semitones on beat 2, approached from beat 1 in two steps, every semitone a tone.
+        let lead = PitchLead { from: 24_000, steps: 2, scale: 0, held };
+        let changes = vec![PitchChange { at: 48_000, track: t, maps: up(2), lead: Some(lead) }];
+        let mut r = RangeRender::new(&s, None, Range::new(0, LEN), 1024);
+        r.set_passes(1, 0);
+        r.set_pitch_maps(None);
+        r.set_pitch_plan(Some(changes.into()));
+        r.engine().set_external_instances(true);
+        let (inst, heard) = ears(&s);
+        r.engine().adopt(vec![inst]);
+        while r.next_block(&s).is_some() {}
+        heard.lock().unwrap().clone()
+    };
+    let ons = |h: &[(i64, u8, u8, bool)], at: i64| -> Vec<u8> {
+        let mut v: Vec<u8> = h.iter().filter(|e| e.3 && e.0 == at).map(|e| e.1).collect();
+        v.sort_unstable();
+        v
+    };
+    for held in [false, true] {
+        let h = render(held);
+        // Before: as written; in the lead-in: the passing tone (76 to 78 by way of 77, 74 to 76
+        // by way of 75); from the change: up two.
+        assert_eq!(ons(&h, 12_000), [74], "held {held}");
+        assert_eq!(ons(&h, 24_000), if held { vec![49, 56, 61, 65, 77] } else { vec![77] }, "held {held}");
+        assert_eq!(ons(&h, 36_000), [75]);
+        assert_eq!(ons(&h, 48_000), [74]);
+        if held {
+            // The chord's old pitches let go where it moved, at the velocity it was struck with.
+            let offs: Vec<u8> = h.iter().filter(|e| !e.3 && e.0 == 24_000).map(|e| e.1).collect();
+            assert!([48, 55, 60, 64].iter().all(|p| offs.contains(p)), "{offs:?}");
+            assert!(h.iter().filter(|e| e.3 && e.0 == 24_000 && e.1 != 77).all(|e| e.2 == 80));
+        }
+        // Nothing hangs: every pitch the lead-in touches is let go as often as struck.
+        for p in 40..80u8 {
+            let on = h.iter().filter(|e| e.3 && e.1 == p).count();
+            let off = h.iter().filter(|e| !e.3 && e.1 == p).count();
+            assert_eq!(on, off, "pitch {p}, held {held}");
+        }
+    }
 }
