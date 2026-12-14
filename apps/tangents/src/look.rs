@@ -10,8 +10,8 @@
 //! data folder or inside it). Then the steps, in order, as the pointer and keyboard would do them:
 //!
 //! - `size=1440x900`, `scale=2`: the window's size in points, and its scale (1 or 2);
-//! - `move=x,y` (the pointer there: hover), `click=x,y`, `rclick=x,y`, `drag=x,y,x2,y2`,
-//!   `wheel=x,y,dy` (lines), in points;
+//! - `move=x,y` (the pointer there: hover), `click=x,y`, `rclick=x,y`, `drag=x,y,x2,y2`
+//!   (or on through more points: `drag=x,y,x2,y2,x3,y3...`), `wheel=x,y,dy` (lines), in points;
 //! - `key=space`, `key=cmd+z`, `key=a`; `type=some text` (into the focused field);
 //! - `window=matrix` (opens the matrix window and looks at it) or `window=main`;
 //! - `msg=<name>`: a few app actions (`perf`, `perf-pad`, `perf-slider`, `phone`, `settings`,
@@ -70,6 +70,11 @@
 //!   drum track), `r0` (a piano roll track), `drums`, `main`; a row: `synth.pads`, `synth.osc`,
 //!   `synth.env`, `synth.out`, `piano.pads`, `piano.touch`, `plugin`, `drums.levels`,
 //!   `drums.pad`, `audio.channels`, `audio.playback`, or `fx0`, `fx1`... (its nth effect);
+//! - an xy pad's automation (see `app::xy_route`): `msg=xy-path:<both|one|sends|perf>`, the
+//!   synth's filter pad driven by made-up loops on both axes (a Lissajous figure) or across only,
+//!   its sends' pad by two, or a performance pad by two (the panel open);
+//!   `msg=move-playhead:<0..1>` then shows its dot there, and a `drag=` on the pad followed by
+//!   `wait=<ms>` its hand's trail fading;
 //! - auto-automate (see `app::autoauto`): `msg=auto:<slider|pad>[-hot][:<capturing|stopped|loop>][:playing]`,
 //!   a made-up capture under the synth's oscillators' row (its mix fader) or its pads' row (the
 //!   filter pad), in its inspector or (`-hot`: gather the row with `msg=hotspot:i0:synth.osc` or
@@ -378,14 +383,20 @@ impl Look {
                 }
             }
             "drag" => {
+                // Through every point given (two or more), eight moves a leg.
                 let p = Self::at(v)?;
-                let [x0, y0, x1, y1] = p[..] else { return Err("drag=x,y,x2,y2".into()) };
-                self.cursor = Point::new(x0, y0);
+                if p.len() < 4 || p.len() % 2 != 0 {
+                    return Err("drag=x,y,x2,y2[,x3,y3...]".into());
+                }
+                let pts: Vec<Point> = p.chunks(2).map(|c| Point::new(c[0], c[1])).collect();
+                self.cursor = pts[0];
                 self.settle(&[mouse_at(self.cursor), Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))]);
-                for k in 1..=8 {
-                    let f = k as f32 / 8.0;
-                    self.cursor = Point::new(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
-                    self.settle(&[mouse_at(self.cursor)]);
+                for w in pts.windows(2) {
+                    for k in 1..=8 {
+                        let f = k as f32 / 8.0;
+                        self.cursor = Point::new(w[0].x + (w[1].x - w[0].x) * f, w[0].y + (w[1].y - w[0].y) * f);
+                        self.settle(&[mouse_at(self.cursor)]);
+                    }
                 }
                 self.settle(&[Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))]);
             }

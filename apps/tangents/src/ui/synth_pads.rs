@@ -21,7 +21,7 @@
 //! The pads and the synth's parameters are one: moving a pad sets them (a lane on them is
 //! written, as a fader writes it).
 
-use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
+use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
 use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
@@ -66,6 +66,8 @@ pub struct Pad {
     pub sustain: f32,
     pub ink: Color,
     pub automated: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`).
+    pub route: crate::ui::xy_path::Glide,
 }
 
 /// A pad across what it is given, [`crate::ui::pads::PAD_H`] tall.
@@ -190,14 +192,13 @@ impl canvas::Program<XyInput> for Pad {
             Which::Env => self.envelope(&mut f, fl),
             Which::PianoDynamics => self.transfer(&mut f, fl),
         }
-        draw_puck(&mut f, fl, puck_at(size, (self.x, self.y)), state, self.automated);
         let words = match self.which {
             Which::Filter | Which::PianoFilter => ["ringing", "flat", "dark", "bright"],
             Which::Env => ["slow", "fast", "closes", "opens"],
             Which::PianoDynamics => ["squeezed", "open", "no gate", "gated"],
         };
         draw_axes(&mut f, size, words);
-        vec![f.into_geometry()]
+        finish(f, renderer, fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

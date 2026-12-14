@@ -180,9 +180,10 @@ impl Tangents {
         let id = r.id;
         let (x, y) = r.st.puck();
         let depth = format!("{:+.2}", r.st.depth);
-        let pad = xy::view(Xy { x, y, color: theme::accent(), readout: (r.speed.to_string(), depth), dim: !r.enabled, lift: false }, move |i| {
-            msg(MatrixMsg::Pad(id, i))
-        });
+        let pad = xy::view(
+            Xy { x, y, color: theme::accent(), readout: (r.speed.to_string(), depth), dim: !r.enabled, lift: false, route: Default::default() },
+            move |i| msg(MatrixMsg::Pad(id, i)),
+        );
         let pad = tip(
             pad,
             "speed across: faster left, slower right (steps, ×1 in the middle)\ndepth up: as drawn at the bottom, flat in the middle, upside down at the top\ndouble-click: back to ×1, as drawn",
@@ -253,9 +254,10 @@ impl Tangents {
         let id = r.id;
         let (_, y) = r.st.puck();
         let depth = format!("{:+.2}", r.st.depth);
-        let pad = xy::view(Xy { x: 0.5, y, color: theme::accent(), readout: ("no speed".into(), depth), dim: !r.enabled, lift: false }, move |i| {
-            msg(MatrixMsg::Pad(id, i))
-        });
+        let pad = xy::view(
+            Xy { x: 0.5, y, color: theme::accent(), readout: ("no speed".into(), depth), dim: !r.enabled, lift: false, route: Default::default() },
+            move |i| msg(MatrixMsg::Pad(id, i)),
+        );
         let pad = tip(
             pad,
             "depth up: as it comes at the bottom, flat in the middle, upside down at the top

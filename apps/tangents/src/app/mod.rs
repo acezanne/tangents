@@ -111,6 +111,7 @@ mod transpose;
 mod tune;
 pub mod variance;
 mod view;
+mod xy_route;
 pub mod zoom;
 
 pub use lane::lane_params;
@@ -749,6 +750,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     // Auto-automate's lane, made up (see `autoauto`).
     if let Some(what) = name.strip_prefix("auto:") {
         return app.look_auto(what);
+    }
+    // An xy pad's automation drawn on it, made up (see `xy_route`).
+    if let Some(what) = name.strip_prefix("xy-path:") {
+        return app.look_xy_path(what);
     }
     // A take's lane, made up (see `rec_lane`).
     if let Some(what) = name.strip_prefix("rec:") {

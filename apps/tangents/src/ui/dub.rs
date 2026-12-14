@@ -8,7 +8,7 @@
 //! by. When the mode has the spring, a small coil in the corner shivers with its level. Fed 30
 //! times a second; drawn only while something moves.
 
-use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
+use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
 use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
@@ -81,6 +81,8 @@ pub struct Pad {
     pub display: Option<Display>,
     pub ink: Color,
     pub automated: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`).
+    pub route: crate::ui::xy_path::Glide,
 }
 
 impl Pad {
@@ -164,9 +166,8 @@ impl canvas::Program<XyInput> for Pad {
             Stroke::default().with_width(1.0).with_color(theme::fade(theme::SIGNATURE, if sings(self.intensity) { 0.55 } else { 0.22 })),
         );
         self.tape(&mut f, fl);
-        draw_puck(&mut f, fl, puck_at(size, (self.rate, self.intensity)), state, self.automated);
         draw_axes(&mut f, size, ["endless", "once", "slow", "fast"]);
-        vec![f.into_geometry()]
+        finish(f, renderer, fl, puck_at(size, (self.rate, self.intensity)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

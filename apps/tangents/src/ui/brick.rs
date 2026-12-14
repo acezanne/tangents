@@ -13,6 +13,7 @@
 use crate::ui::piano_roll::label;
 use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
+use crate::ui::xy_path::{self, Glide, Layer};
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::text::Alignment;
@@ -46,6 +47,8 @@ pub struct Pad {
     pub output: [f32; BANDS],
     /// A lane drives a parameter: the puck follows playback, and moving it writes points.
     pub automated: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`).
+    pub route: Glide,
 }
 
 /// The bricks' levels as shown: instant up, released at [`RELEASE_DB_S`], stepped at most 30
@@ -117,6 +120,8 @@ pub struct State {
     last: Point,
     last_press: Option<Instant>,
     shift: bool,
+    /// The route's drawings and the hand's trail (see `xy_path`).
+    layer: Layer,
 }
 
 pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
@@ -165,6 +170,8 @@ impl Pad {
 pub(crate) fn interact(state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor, puck: Point) -> Option<Action<XyInput>> {
     let publish = |input| Some(Action::publish(input).and_capture());
     match event {
+        // A fading trail's frames.
+        Event::Window(_) => state.layer.frame(event),
         Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
             state.shift = m.shift();
             None
@@ -185,7 +192,9 @@ pub(crate) fn interact(state: &mut State, event: &Event, bounds: Rectangle, curs
             state.pressed = true;
             state.last = p;
             let on_puck = p.distance(puck) <= PUCK_R + 4.0;
-            publish(XyInput::Begin((!on_puck).then(|| travel_at(bounds.size(), p))))
+            let at = travel_at(bounds.size(), if on_puck { puck } else { p });
+            state.layer.begin(at);
+            publish(XyInput::Begin((!on_puck).then_some(at)))
         }
         Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
             let p = cursor.position_from(bounds.position())?;
@@ -195,10 +204,13 @@ pub(crate) fn interact(state: &mut State, event: &Event, bounds: Rectangle, curs
                 return None;
             }
             let f = field(bounds.size());
-            publish(XyInput::Drag { dx: dx / f.width, dy: dy / f.height, fine: state.shift })
+            let (dx, dy) = (dx / f.width, dy / f.height);
+            state.layer.drag(dx, dy, state.shift);
+            publish(XyInput::Drag { dx, dy, fine: state.shift })
         }
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
             state.pressed = false;
+            state.layer.end();
             publish(XyInput::End)
         }
         Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
@@ -226,18 +238,23 @@ pub(crate) fn draw_plate(f: &mut Frame, size: Size, hot: bool) {
     f.stroke(&outline, Stroke::default().with_width(1.0).with_color(ink(if hot { 60 } else { 38 })));
 }
 
-/// The crosshair through the puck at `p` and the puck: the main fader's glass cap, round, on a
-/// dark disc (a white ring while held, an accent dot while a lane drives it).
-pub(crate) fn draw_puck(f: &mut Frame, fl: Rectangle, p: Point, state: &State, automated: bool) {
-    let hot = state.hot();
+/// The crosshair through the puck at `p`, to the field's edges (a dark line under a light one,
+/// readable over anything behind).
+pub(crate) fn draw_cross(f: &mut Frame, fl: Rectangle, p: Point, state: &State) {
     let under = Stroke::default().with_width(3.0).with_color(theme::fade(theme::background(), 0.7));
-    let over = Stroke::default().with_width(1.0).with_color(ink(if hot { 150 } else { 110 }));
+    let over = Stroke::default().with_width(1.0).with_color(ink(if state.hot() { 150 } else { 110 }));
     for line in
         [Path::line(Point::new(p.x, fl.y), Point::new(p.x, fl.y + fl.height)), Path::line(Point::new(fl.x, p.y), Point::new(fl.x + fl.width, p.y))]
     {
         f.stroke(&line, under);
         f.stroke(&line, over);
     }
+}
+
+/// The puck at `p`: the main fader's glass cap, round, on a dark disc (a white ring while held,
+/// an accent dot while a lane drives it).
+pub(crate) fn draw_cap(f: &mut Frame, p: Point, state: &State, automated: bool) {
+    let hot = state.hot();
     f.fill(&Path::circle(p, PUCK_R + 2.0), theme::fade(theme::background(), 0.75));
     let cap = Path::circle(p, PUCK_R);
     f.fill(&cap, theme::fade(theme::text(), if hot { 0.16 } else { 0.11 }));
@@ -248,6 +265,32 @@ pub(crate) fn draw_puck(f: &mut Frame, fl: Rectangle, p: Point, state: &State, a
     if automated {
         f.fill(&Path::circle(p, 1.5), theme::accent());
     }
+}
+
+/// A tg- pad's drawing finished from its ground `f` (the plate and what is behind the puck,
+/// drawn): the crosshair on it, then the automation's route (cached, see `xy_path`), then the
+/// hand's trail, the puck at `p`, and the automation's dot on top.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish(
+    mut f: Frame,
+    renderer: &Renderer,
+    fl: Rectangle,
+    p: Point,
+    state: &State,
+    automated: bool,
+    route: &Glide,
+    ink: Color,
+) -> Vec<Geometry> {
+    let size = f.size();
+    draw_cross(&mut f, fl, p, state);
+    let mut out = vec![f.into_geometry()];
+    out.extend(state.layer.route(renderer, size, fl, route, ink));
+    let mut top = Frame::new(renderer, size);
+    state.layer.marks(&mut top, fl, route, ink, xy_path::travel(fl, p));
+    draw_cap(&mut top, p, state, automated);
+    xy_path::dot(&mut top, fl, route, ink);
+    out.push(top.into_geometry());
+    out
 }
 
 /// The four axis words (top, bottom, left and right along the bottom edge). The values go under
@@ -308,10 +351,10 @@ impl canvas::Program<XyInput> for Pad {
                 f.fill(&Path::rounded_rectangle(Point::new(x, y), Size::new((cw - GAP).max(1.0), (rh - GAP).max(1.0)), 1.5.into()), color);
             }
         }
-        // The crosshair (a dark line under a light one, readable over lit bricks) and the puck.
-        draw_puck(&mut f, fl, self.puck(size), state, self.automated);
         draw_axes(&mut f, size, ["bricked", "open", "clean", "hard"]);
-        vec![f.into_geometry()]
+        // The crosshair (a dark line under a light one, readable over lit bricks), the route
+        // and the puck.
+        finish(f, renderer, fl, self.puck(size), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

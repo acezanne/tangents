@@ -254,7 +254,17 @@ impl Tangents {
                     let press = s.press(Message::SynthPad(which, crate::ui::xy::XyInput::Begin(None)));
                     let (x, y) = self.synth_pad_in(s.track, &s.automated, which, &press);
                     let auto = which.ids().iter().any(|id| automated(id));
-                    let pad = synth_pads::Pad { which, x, y, decay: travel("filter_decay"), sustain: travel("filter_sustain"), ink, automated: auto };
+                    let route = self.pad_glide(&press, (x, y));
+                    let pad = synth_pads::Pad {
+                        which,
+                        x,
+                        y,
+                        decay: travel("filter_decay"),
+                        sustain: travel("filter_sustain"),
+                        ink,
+                        automated: auto,
+                        route,
+                    };
                     let [a, b] = which.ids();
                     let say = |id: &str| info.param(id).map(|p| readout(p, p.from_normalized(if id == a { x } else { y }))).unwrap_or_default();
                     let values = (say(a), say(b));

@@ -4,6 +4,7 @@
 //! (or the slider's level) in the control's colour.
 
 use crate::ui::theme::ink;
+use crate::ui::xy_path::{Glide, Layer};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 use std::time::{Duration, Instant};
@@ -28,12 +29,16 @@ pub struct Surface {
     pub pad: bool,
     pub value: [f32; 2],
     pub color: Color,
+    /// A pad's automation: its route, dot and the hand's trail (see `xy_path`).
+    pub route: Glide,
 }
 
 #[derive(Default)]
 pub struct State {
     pressed: bool,
     last_press: Option<Instant>,
+    /// The route's drawings and the hand's trail (see `xy_path`).
+    layer: Layer,
 }
 
 impl Surface {
@@ -62,6 +67,8 @@ impl canvas::Program<SurfaceInput> for Surface {
     fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<SurfaceInput>> {
         let publish = |input| Some(Action::publish(input).and_capture());
         match event {
+            // A fading trail's frames.
+            Event::Window(_) => state.layer.frame(event),
             // A right click: its menu (automation), where it is.
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if cursor.is_over(bounds) => {
                 let at = cursor.position()?;
@@ -77,14 +84,21 @@ impl canvas::Program<SurfaceInput> for Surface {
                 }
                 state.last_press = Some(now);
                 state.pressed = true;
-                publish(SurfaceInput::Set(value_at(self.pad, p, bounds.size())))
+                let v = value_at(self.pad, p, bounds.size());
+                if self.pad {
+                    state.layer.begin((v[0], v[1]));
+                }
+                publish(SurfaceInput::Set(v))
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
                 let p = cursor.position_from(bounds.position())?;
-                publish(SurfaceInput::Set(value_at(self.pad, p, bounds.size())))
+                let v = value_at(self.pad, p, bounds.size());
+                state.layer.to((v[0], v[1]));
+                publish(SurfaceInput::Set(v))
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
+                state.layer.end();
                 publish(SurfaceInput::End)
             }
             _ => None,
@@ -112,8 +126,16 @@ impl canvas::Program<SurfaceInput> for Surface {
             let line = Stroke::default().with_width(1.0).with_color(Color { a: 0.35, ..self.color });
             frame.stroke(&Path::line(Point::new(f.x, puck.y), Point::new(f.x + f.width, puck.y)), line);
             frame.stroke(&Path::line(Point::new(puck.x, f.y), Point::new(puck.x, f.y + f.height)), line);
-            frame.fill(&Path::circle(puck, PUCK_R + 4.0), Color { a: 0.18, ..self.color });
-            frame.fill(&Path::circle(puck, PUCK_R), self.color);
+            // The automation's route (cached), the trail, the puck, and the automation's dot on it.
+            let mut out = vec![frame.into_geometry()];
+            out.extend(state.layer.route(renderer, size, f, &self.route, self.color));
+            let mut top = Frame::new(renderer, size);
+            state.layer.marks(&mut top, f, &self.route, self.color, (self.value[0], self.value[1]));
+            top.fill(&Path::circle(puck, PUCK_R + 4.0), Color { a: 0.18, ..self.color });
+            top.fill(&Path::circle(puck, PUCK_R), self.color);
+            crate::ui::xy_path::dot(&mut top, f, &self.route, self.color);
+            out.push(top.into_geometry());
+            return out;
         } else {
             let y = y_of(self.value[0]);
             let w = (f.width * 0.5).max(6.0);

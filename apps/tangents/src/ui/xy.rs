@@ -9,6 +9,7 @@
 use crate::ui::knob::FINE;
 use crate::ui::piano_roll::label;
 use crate::ui::theme::{self, ink};
+use crate::ui::xy_path::{Glide, Layer};
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineDash, Path, Stroke};
 use iced::widget::text::Alignment;
@@ -49,6 +50,8 @@ pub struct Xy {
     pub dim: bool,
     /// On the mixer's lighter ground (the panel's sends), not the plain dark one.
     pub lift: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`).
+    pub route: Glide,
 }
 
 #[derive(Default)]
@@ -58,6 +61,8 @@ pub struct State {
     last: Point,
     last_press: Option<Instant>,
     shift: bool,
+    /// The route's drawings and the hand's trail (see `xy_path`).
+    layer: Layer,
 }
 
 pub fn view<'a, M: 'a>(xy: Xy, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
@@ -95,6 +100,8 @@ impl canvas::Program<XyInput> for Xy {
     fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<XyInput>> {
         let publish = |input| Some(Action::publish(input).and_capture());
         match event {
+            // A fading trail's frames.
+            Event::Window(_) => state.layer.frame(event),
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.shift = m.shift();
                 None
@@ -115,6 +122,7 @@ impl canvas::Program<XyInput> for Xy {
                 state.pressed = true;
                 state.last = p;
                 let on_puck = p.distance(self.puck()) <= PUCK_R + 4.0;
+                state.layer.begin(if on_puck { (self.x, self.y) } else { travel_at(p) });
                 publish(XyInput::Begin((!on_puck).then(|| travel_at(p))))
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
@@ -125,10 +133,13 @@ impl canvas::Program<XyInput> for Xy {
                     return None;
                 }
                 let f = field();
-                publish(XyInput::Drag { dx: dx / f.width, dy: dy / f.height, fine: state.shift })
+                let (dx, dy) = (dx / f.width, dy / f.height);
+                state.layer.drag(dx, dy, state.shift);
+                publish(XyInput::Drag { dx, dy, fine: state.shift })
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
+                state.layer.end();
                 publish(XyInput::End)
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
@@ -174,16 +185,24 @@ impl canvas::Program<XyInput> for Xy {
             f.stroke(&Path::line(Point::new(p.x, fl.y + fl.height), p), line(1.0, c));
             f.stroke(&Path::line(Point::new(fl.x, p.y), p), line(1.0, c));
         }
-        // The puck: the track's dot, with a little glow.
+        // The automation's route (cached), then the trail, then the puck (the track's dot, with
+        // a little glow), and the automation's dot on it.
+        let size = f.size();
+        let mut out = vec![f.into_geometry()];
+        out.extend(state.layer.route(renderer, size, fl, &self.route, self.color));
+        let mut f = Frame::new(renderer, size);
+        state.layer.marks(&mut f, fl, &self.route, self.color, (self.x, self.y));
         f.fill(&Path::circle(p, PUCK_R + 3.0), theme::fade(self.color, 0.18 * a));
         f.fill(&Path::circle(p, if state.pressed { PUCK_R + 0.75 } else { PUCK_R }), theme::fade(self.color, a));
+        crate::ui::xy_path::dot(&mut f, fl, &self.route, self.color);
         if hot {
             let (one, two) = &self.readout;
             // Small: across along the bottom edge, up at the top left, inside the outline.
             label(&mut f, one, Point::new(WIDTH - 4.0, HEIGHT - 9.0), theme::CAPTION - 2.5, theme::text(), Alignment::Right);
             label(&mut f, two, Point::new(4.0, 8.0), theme::CAPTION - 2.5, theme::text(), Alignment::Left);
         }
-        vec![f.into_geometry()]
+        out.push(f.into_geometry());
+        out
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

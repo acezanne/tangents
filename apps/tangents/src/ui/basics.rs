@@ -11,7 +11,7 @@
 //!
 //! Hovered or held, a band says what it is at the top ("2 · bell · 1.20 khz · +3.5 db · q 1.0").
 
-use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
+use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
 use crate::ui::piano_roll::label;
 use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
@@ -96,6 +96,8 @@ pub struct Pad {
     /// The modulation's type.
     pub kind: usize,
     pub automated: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`).
+    pub route: crate::ui::xy_path::Glide,
 }
 
 pub fn pad<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
@@ -171,13 +173,12 @@ impl canvas::Program<XyInput> for Pad {
             Which::Comp => self.comp(&mut f, fl),
             Which::Mod => self.sweep(&mut f, fl),
         }
-        draw_puck(&mut f, fl, puck_at(size, (self.x, self.y)), state, self.automated);
         let words = match self.which {
             Which::Comp => ["more", "off", "gentle", "hard"],
             Which::Mod => ["deep", "dry", "slow", "fast"],
         };
         draw_axes(&mut f, size, words);
-        vec![f.into_geometry()]
+        finish(f, renderer, fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

@@ -4,7 +4,7 @@
 //! faint line where fills begin (0.3) and where the anchors may go (0.8). Drawn uncached, and
 //! not at all while the section is folded.
 
-use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
+use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
 use crate::ui::theme::ink;
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
@@ -17,6 +17,8 @@ pub struct Pad {
     pub intensity: f32,
     /// Variance is on (off: the pad still moves, faintly).
     pub on: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`), in the accent.
+    pub route: crate::ui::xy_path::Glide,
 }
 
 impl Pad {
@@ -51,15 +53,15 @@ impl canvas::Program<XyInput> for Pad {
                 Stroke { line_dash: canvas::LineDash { segments: &[2.0, 4.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(a)) };
             f.stroke(&Path::line(Point::new(fl.x, at), Point::new(fl.x + fl.width, at)), dash);
         }
+        draw_axes(&mut f, size, ["busy", "plain", "ruled", "random"]);
+        let p = puck_at(size, (self.predict, self.intensity));
         if self.on || hot {
-            draw_puck(&mut f, fl, puck_at(size, (self.predict, self.intensity)), state, false);
+            finish(f, renderer, fl, p, state, false, &self.route, crate::ui::theme::accent())
         } else {
             // Off: the puck's place, faintly.
-            let p = puck_at(size, (self.predict, self.intensity));
             f.stroke(&Path::circle(p, crate::ui::brick::PUCK_R), Stroke::default().with_width(1.0).with_color(ink(60)));
+            vec![f.into_geometry()]
         }
-        draw_axes(&mut f, size, ["busy", "plain", "ruled", "random"]);
-        vec![f.into_geometry()]
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

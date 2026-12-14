@@ -17,7 +17,7 @@
 //!
 //! The centre band of each stepped axis is the dead zone (a stick's rest): there nothing happens.
 
-use crate::ui::brick::{State, draw_plate, draw_puck, field, interact, pointer, puck_at};
+use crate::ui::brick::{State, draw_plate, field, finish, interact, pointer, puck_at};
 use crate::ui::piano_roll::label;
 use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
@@ -117,6 +117,8 @@ pub struct Pad {
     /// What the effect is doing (the repeat pad's column and phase).
     pub reading: Option<ChopReading>,
     pub automated: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`).
+    pub route: crate::ui::xy_path::Glide,
 }
 
 /// A pad across what it is given, [`crate::ui::pads::PAD_H`] tall.
@@ -244,13 +246,12 @@ impl canvas::Program<XyInput> for Pad {
         let fl = field(size);
         draw_plate(&mut f, size, state.hot());
         self.grid(&mut f, fl);
-        draw_puck(&mut f, fl, puck_at(size, (self.x, self.y)), state, self.automated);
         let words = match self.which {
             Which::Pitch => ["pitch ↑", "↓", "← back", "forward →"],
             Which::Repeat => ["gate ↑", "↓ phaser", "← ½ steps", "triplets →"],
         };
         axes(&mut f, size, fl, words);
-        vec![f.into_geometry()]
+        finish(f, renderer, fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
@@ -266,7 +267,7 @@ mod tests {
     fn the_pads_map_travel_to_the_effects_values_and_read_them() {
         assert_eq!((value("pitch", 0.5), value("pitch", 1.0), value("shape", 0.0)), (0.0, 12.0, -1.0));
         assert!((travel("repeat", value("repeat", 0.3)) - 0.3).abs() < 1e-6);
-        let p = |which, x, y| Pad { which, x, y, ink: Color::WHITE, reading: None, automated: false }.values();
+        let p = |which, x, y| Pad { which, x, y, ink: Color::WHITE, reading: None, automated: false, route: Default::default() }.values();
         assert_eq!(p(Which::Pitch, 0.5, 0.5), ("now".to_string(), "pitch 0".to_string()), "at rest");
         assert_eq!(p(Which::Pitch, 0.5, 1.0).1, "+12 st");
         assert_eq!(p(Which::Pitch, 0.0, 0.5).0, "16 q back", "left: back");

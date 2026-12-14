@@ -484,7 +484,8 @@ impl Tangents {
         // Moved by rows while playing, the puck follows them.
         let follow = |axis: usize, at: f32| self.moved_by(&Message::Variance(VarianceMsg::Pad(id, XyInput::Begin(None))), axis).unwrap_or(at);
         let (x, y) = (follow(0, x), follow(1, y));
-        let pad = crate::ui::variance::Pad { predict: x, intensity: y, on };
+        let route = self.pad_glide(&Message::Variance(VarianceMsg::Pad(id, XyInput::Begin(None))), (x, y));
+        let pad = crate::ui::variance::Pad { predict: x, intensity: y, on, route };
         let values = pad.values();
         let pad = crate::ui::pads::single(crate::ui::pads::cell(
             None,

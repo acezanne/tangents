@@ -64,3 +64,4 @@ pub mod tune;
 pub mod variance;
 pub mod wordmark;
 pub mod xy;
+pub mod xy_path;

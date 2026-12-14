@@ -6,7 +6,7 @@
 //! cut at the length. The time axis spans twice the response as loaded (its largest size), so
 //! the shape grows to the right as the puck does.
 
-use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
+use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
 use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
@@ -26,6 +26,8 @@ pub struct Pad {
     pub envelope: Option<(Vec<f32>, f32)>,
     pub ink: Color,
     pub automated: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`).
+    pub route: crate::ui::xy_path::Glide,
 }
 
 pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
@@ -113,9 +115,8 @@ impl canvas::Program<XyInput> for Pad {
                 f.stroke(&line, Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.8)));
             }
         }
-        draw_puck(&mut f, fl, puck_at(size, (self.size, self.decay)), state, self.automated);
         draw_axes(&mut f, size, ["longer", "shorter", "small", "large"]);
-        vec![f.into_geometry()]
+        finish(f, renderer, fl, puck_at(size, (self.size, self.decay)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

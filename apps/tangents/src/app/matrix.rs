@@ -60,6 +60,10 @@ pub struct MatrixState {
     solo: bool,
     /// The rows driving the chord and the part (see `chord_drive`).
     pub drive: super::chord_drive::DriveState,
+    /// Counts the tables built: what the xy pads' routes were worked out from (see `xy_route`).
+    pub generation: u64,
+    /// The xy pads' routes (see `xy_route`).
+    pub routes: super::xy_route::Routes,
 }
 
 /// The engine's side of the matrix: connections, drivers of performance controls, and the
@@ -721,6 +725,7 @@ impl Tangents {
         if same {
             return;
         }
+        self.matrix.generation += 1;
         let cells: Vec<PerfSlot> = slots.iter().map(|k| self.matrix.slots.entry(*k).or_default().clone()).collect();
         let table = Arc::new(Modulation::new(0, len, conns.clone()).with_drivers(drivers.clone(), cells).with_aux_solo(solo));
         self.matrix.built = Some((len, conns, drivers, slots));

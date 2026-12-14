@@ -14,7 +14,7 @@
 //!
 //! Fed 30 times a second; drawn only while something moves.
 
-use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
+use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
 use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
@@ -149,6 +149,8 @@ pub struct Pad {
     /// The duck pad's trace.
     pub trace: Option<Trace>,
     pub automated: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`).
+    pub route: crate::ui::xy_path::Glide,
 }
 
 /// The trace's clearing round the puck (its glow and a little air).
@@ -259,13 +261,12 @@ impl canvas::Program<XyInput> for Pad {
             }
             Which::Shape => self.envelope(&mut f, fl),
         }
-        draw_puck(&mut f, fl, puck_at(size, (self.x, self.y)), state, self.automated);
         let words = match self.which {
             Which::Duck => ["full", "none", "short", "long"],
             Which::Shape => ["pump", "snap", "early", "soft"],
         };
         draw_axes(&mut f, size, words);
-        vec![f.into_geometry()]
+        finish(f, renderer, fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

@@ -11,7 +11,7 @@
 //!
 //! Drawn uncached at most 30 times a second, and not at all while the effect is folded.
 
-use crate::ui::brick::{State, draw_axes, draw_plate, draw_puck, field, interact, pointer, puck_at};
+use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
 use crate::ui::piano_roll::label;
 use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
@@ -136,6 +136,8 @@ pub struct Pad {
     /// The key the trace's lines show: root and scale bits.
     pub key: (u8, u16),
     pub automated: bool,
+    /// Its automation's route, dot and the hand's trail (see `xy_path`).
+    pub route: crate::ui::xy_path::Glide,
 }
 
 /// A pad across what it is given, [`crate::ui::pads::PAD_H`] tall.
@@ -254,13 +256,12 @@ impl canvas::Program<XyInput> for Pad {
             }
             Which::Voice => Pad::dots(&mut f, fl),
         }
-        draw_puck(&mut f, fl, puck_at(size, (self.x, self.y)), state, self.automated);
         let words = match self.which {
             Which::Pitch => ["locked", "loose", "slow", "instant"],
             Which::Voice => ["glitch", "clean", "natural", "synthetic"],
         };
         draw_axes(&mut f, size, words);
-        vec![f.into_geometry()]
+        finish(f, renderer, fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

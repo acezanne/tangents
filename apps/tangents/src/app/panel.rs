@@ -727,7 +727,15 @@ impl Tangents {
             _ => self.studio.muted(self.studio.drums),
         };
         let pad = self.pickable(xy::view(
-            Xy { x, y, color, readout: (format!("1 {}", send_text(send_db(x))), format!("2 {}", send_text(send_db(y)))), dim: quiet, lift: true },
+            Xy {
+                x,
+                y,
+                color,
+                readout: (format!("1 {}", send_text(send_db(x))), format!("2 {}", send_text(send_db(y)))),
+                dim: quiet,
+                lift: true,
+                route: self.pad_glide(&mix(MixMsg::Sends(ch, xy::XyInput::Begin(None))), (x, y)),
+            },
             move |i| mix(MixMsg::Sends(ch, i)),
         ));
         iced::widget::tooltip(
@@ -907,7 +915,8 @@ impl Tangents {
         let shown = self.studio.channel_track(ch).and_then(|t| self.meters.bricks.get(&t)).filter(|d| d.slot == slot).copied();
         let d = shown.unwrap_or_default();
         let automated = ["amount", "character"].iter().any(|id| self.studio.fx_automated(ch, slot, id));
-        let pad = crate::ui::brick::Pad { character, amount, ink: self.channel_color(ch), input: d.input, output: d.output, automated };
+        let route = self.fx_glide(ch, mix(MixMsg::Brick(slot, xy::XyInput::Begin(None))), (character, amount));
+        let pad = crate::ui::brick::Pad { character, amount, ink: self.channel_color(ch), input: d.input, output: d.output, automated, route };
         let values = pad.values();
         let pad = pads::single(pads::cell(None, self.pickable(crate::ui::brick::view(pad, move |i| mix(MixMsg::Brick(slot, i)))), values));
         let on = self.brick_lufs;
@@ -1003,6 +1012,7 @@ impl Tangents {
             envelope: loaded.map(|l| (l.envelope.clone(), l.seconds)),
             ink: self.channel_color(ch),
             automated,
+            route: self.fx_glide(ch, mix(MixMsg::Space(ch, slot, xy::XyInput::Begin(None))), (size, decay)),
         };
         let values = pad.values();
         col = col.push(pads::single(pads::cell(None, self.pickable(crate::ui::space::view(pad, move |i| mix(MixMsg::Space(ch, slot, i)))), values)));
@@ -1047,6 +1057,7 @@ impl Tangents {
             display,
             ink: self.channel_color(ch),
             automated: DUB_PAD.iter().any(|id| self.studio.fx_automated(ch, slot, id)),
+            route: self.fx_glide(ch, mix(MixMsg::Dub(ch, slot, xy::XyInput::Begin(None))), (rate, intensity)),
         };
         let values = pad.values();
         let pad = pads::single(pads::cell(None, self.pickable(crate::ui::dub::view(pad, move |i| mix(MixMsg::Dub(ch, slot, i)))), values));
@@ -1090,6 +1101,7 @@ impl Tangents {
                 ink: self.channel_color(ch),
                 trace: (which == Which::Duck).then(|| trace.unwrap_or_default()),
                 automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
+                route: self.fx_glide(ch, mix(MixMsg::Duck(ch, slot, which, xy::XyInput::Begin(None))), (x, y)),
             };
             let name = match which {
                 Which::Duck => "duck",
@@ -1148,6 +1160,8 @@ impl Tangents {
                 ink: self.channel_color(ch),
                 reading,
                 automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
+                // Its pads spring back and the matrix does not reach them: no route.
+                route: crate::ui::xy_path::Glide::default(),
             };
             let values = p.values();
             pads::cell(Some(which.name()), self.pickable(chop_ui::view(p, move |i| mix(MixMsg::Chop(ch, slot, which, i)))), values)
@@ -1210,6 +1224,7 @@ impl Tangents {
                 gr_db: reading.map_or(0.0, |r| r.gr_db),
                 kind,
                 automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
+                route: self.fx_glide(ch, mix(MixMsg::Basics(ch, slot, which, xy::XyInput::Begin(None))), (x, y)),
             };
             let values = p.values();
             pads::cell(Some(which.name()), self.pickable(basics_ui::pad(p, move |i| mix(MixMsg::Basics(ch, slot, which, i)))), values)
@@ -1387,6 +1402,7 @@ impl Tangents {
                 trace: (which == Which::Pitch).then(|| trace.unwrap_or_default()),
                 key: (root, mask),
                 automated,
+                route: self.fx_glide(ch, mix(MixMsg::Tune(slot, which, xy::XyInput::Begin(None))), (x, y)),
             };
             let name = match which {
                 Which::Pitch => "pitch",

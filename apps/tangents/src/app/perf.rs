@@ -289,7 +289,8 @@ impl Tangents {
             .style(theme::field);
         let remove = crate::ui::menu::icon_button(Icon::Trash, 11.0, Some(Message::Perf(PerfMsg::Remove(id))), false);
         let head = row![name, remove].spacing(2).align_y(Alignment::Center);
-        let surface = Surface { pad, value: v, color: theme::accent() }.view(w, side, move |i| Message::Perf(PerfMsg::Surface(id, i)));
+        let route = if pad { self.perf_glide(id, v) } else { crate::ui::xy_path::Glide::default() };
+        let surface = Surface { pad, value: v, color: theme::accent(), route }.view(w, side, move |i| Message::Perf(PerfMsg::Surface(id, i)));
         let readout = if pad { format!("{:.2} · {:.2}", v[0], v[1]) } else { format!("{:.2}", v[0]) };
         let mut col = Column::new().spacing(3).width(if pad { side } else { (w + 40.0).max(90.0) });
         col = col.push(head).push(surface).push(text(readout).size(theme::CAPTION).color(theme::text_faint()));

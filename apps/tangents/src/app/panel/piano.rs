@@ -60,7 +60,8 @@ impl Tangents {
             let pad = |which: Which| {
                 let press = s.press(Message::SynthPad(which, crate::ui::xy::XyInput::Begin(None)));
                 let (x, y) = self.synth_pad_in(s.track, &s.automated, which, &press);
-                let pad = synth_pads::Pad { which, x, y, decay: 0.0, sustain: 0.0, ink, automated: automated(&which.ids()) };
+                let route = self.pad_glide(&press, (x, y));
+                let pad = synth_pads::Pad { which, x, y, decay: 0.0, sustain: 0.0, ink, automated: automated(&which.ids()), route };
                 let values = pad_values(info, which, x, y);
                 pads::cell(Some(which.name()), self.pickable(synth_pads::view(pad, move |i| Message::SynthPad(which, i))), values)
             };
