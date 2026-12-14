@@ -107,6 +107,14 @@ pub enum VarianceMsg {
     Pad(u64, XyInput),
 }
 
+impl VarianceState {
+    /// Another project is open: its studio has no bounce table yet, so the next feed makes it,
+    /// even from the same kits and controls (a version of the project left).
+    pub(super) fn forget_bounce(&mut self) {
+        self.bounce = None;
+    }
+}
+
 /// A fresh seed.
 fn new_seed() -> u64 {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);

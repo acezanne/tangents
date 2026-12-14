@@ -69,6 +69,8 @@ mod pad_keys;
 pub mod hotspots;
 #[cfg(test)]
 mod piano_tests;
+#[cfg(test)]
+mod switch_tests;
 mod panel;
 pub mod parts;
 pub mod pattern;

@@ -212,6 +212,9 @@ pub(crate) struct AudioState {
     quiet: usize,
     /// Deleted tracks still to drop from the shared snapshot (it was locked when they went).
     forget_shared: Vec<TrackId>,
+    /// tangents fork: the next session is another document: the instances go when it arrives
+    /// (see `Player::anew`).
+    anew: bool,
 }
 
 /// Live MIDI events one device callback can take in. More than that in one callback counts as
@@ -281,6 +284,7 @@ impl AudioState {
             before_capture: None,
             unsent: MeterSnapshot::default(),
             forget_shared: Vec::new(),
+            anew: false,
             tail: 0,
             quiet: 0,
         }
@@ -317,6 +321,7 @@ impl AudioState {
                     self.midi_loss_seen = [i64::MIN; 64];
                     self.midi_flag_seen = [i64::MIN; 64];
                 }
+                Cmd::Anew => self.anew = true,
                 Cmd::Forget(gone) => {
                     self.unsent.forget(&gone);
                     if self.forget_shared.is_empty() {
@@ -360,6 +365,11 @@ impl AudioState {
                         self.mix.stretches = old.stretches.take();
                         self.mix.modulation = old.modulation.take();
                         self.mix.midi_ports = self.midi.as_ref().map(|f| Arc::clone(f.ports()));
+                    }
+                    if std::mem::take(&mut self.anew) {
+                        // Another document: every instance is made anew for it (the next
+                        // render's sync), the hosted ones are among `instances`.
+                        let _ = self.garbage.send(self.mix.drain_plugins());
                     }
                     self.mix.adopt(instances);
                     // The main format changed (a document edit, not steady state): resize.
@@ -1228,6 +1238,14 @@ impl Side {
         let _ = tx.send(Cmd::OldSessions(otx));
     }
 
+    /// Every instance is made anew with the next session (another engine, another document).
+    pub(crate) fn forget_all(&mut self) {
+        let keys: Vec<(TrackId, usize)> = self.shadow.keys().copied().collect();
+        for k in keys {
+            self.forget(k);
+        }
+    }
+
     pub(crate) fn forget(&mut self, key: (TrackId, usize)) {
         self.shadow.remove(&key);
         self.states.remove(&key);
@@ -1331,10 +1349,7 @@ impl Side {
         let sr = s.sample_rate.as_f64() as f32;
         if (sr - self.rate).abs() > 0.5 {
             // The audio thread rebuilds its engine: everything is created anew.
-            let keys: Vec<(TrackId, usize)> = self.shadow.keys().copied().collect();
-            for k in keys {
-                self.forget(k);
-            }
+            self.forget_all();
             self.rate = sr;
         }
         let specs = soundcraft_mix::instance_specs(s);

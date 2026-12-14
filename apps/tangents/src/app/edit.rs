@@ -654,6 +654,10 @@ impl Tangents {
         // The project left leaves no effect tails ringing into the next one.
         self.player.silence();
         self.player.close_editors();
+        // Nor anything its instances held: the next project's tracks may have the same ids and
+        // plugins (a new project's drum track always does), and an instance kept would go on
+        // with what it was last sent that the next one does not store (the kit before).
+        self.player.anew();
         self.pending_states.clear();
         self.studio = studio;
         self.projects = projects;
@@ -675,6 +679,8 @@ impl Tangents {
         // The new project's chord field (its tracks are others); no part plays, no take.
         self.sections = super::sections::SectionState::default();
         self.apply_chords(false);
+        // The bounce's variance is made afresh for it (a version of the project has the same).
+        self.variance.forget_bounce();
         self.pattern.editors.clear();
         self.canvas = super::canvas::CanvasState::new(
             self.projects.meta.shapes.clone(),

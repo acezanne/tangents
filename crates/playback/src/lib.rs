@@ -185,6 +185,9 @@ enum Cmd {
     Loop(Option<Range>),
     /// Tracks the latest session no longer has (worked out on the UI thread): their meters go.
     Forget(Vec<TrackId>),
+    /// tangents fork: the next session is another document; its instances are made anew (see
+    /// [`Player::anew`]).
+    Anew,
 }
 
 struct Shared {
@@ -596,6 +599,17 @@ impl Player {
         if !gone.is_empty() {
             let _ = self.tx.send(Cmd::Forget(gone));
         }
+    }
+
+    /// tangents fork: the next session sent is another document (a project opened in the
+    /// running app). It gets instances of its own, made anew as when the player started, so
+    /// nothing an instance held for the document before carries over: values it was sent that
+    /// the new one does not store, automation and modulation last sent, its voices and inner
+    /// state. Hosted plugins are created again from the new session's stored state. Call on the
+    /// UI thread, before [`Player::update_session`].
+    pub fn anew(&self) {
+        self.side().forget_all();
+        let _ = self.tx.send(Cmd::Anew);
     }
 
     /// Reads the state of every live third-party plugin, for saving the session.

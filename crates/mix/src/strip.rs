@@ -29,6 +29,9 @@ pub(crate) struct PluginSlot {
     pub(crate) plugin: Box<dyn Plugin>,
     /// Last values pushed to the plugin, in the insert's parameter-map order.
     applied: Vec<f32>,
+    /// The stored parameters `applied` is for, in the same order (tangents fork): one that is
+    /// no longer stored is put back to its default (see `apply_values`).
+    keys: Vec<String>,
     /// Scratch for `apply_params`: indexes of the track's automation lanes for this slot, kept
     /// so the audio thread reuses its allocation.
     lanes: Vec<usize>,
@@ -48,7 +51,7 @@ pub(crate) struct PluginSlot {
 #[cfg(test)]
 impl PluginSlot {
     pub(crate) fn test_instance(id: String, ch: usize, plugin: Box<dyn Plugin>) -> Self {
-        Self { id, ch, plugin, applied: Vec::new(), lanes: Vec::new(), unmapped: Vec::new(), modded: Vec::new(), failed: false, retried: false }
+        Self { id, ch, plugin, applied: Vec::new(), keys: Vec::new(), lanes: Vec::new(), unmapped: Vec::new(), modded: Vec::new(), failed: false, retried: false }
     }
 }
 
@@ -285,6 +288,7 @@ impl SlotCtx<'_> {
             ch,
             plugin,
             applied: Vec::new(),
+            keys: Vec::new(),
             lanes: Vec::new(),
             unmapped: Vec::new(),
             modded: Vec::new(),
@@ -1027,8 +1031,8 @@ fn apply_modded(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, mods: sup
 
 /// Sends each stored param (as mapped by `value`) to the plugin when it changed since last time.
 fn apply_values(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, mut value: impl FnMut(&str, f32) -> f32) {
-    if slot.applied.len() != ins.params.len() {
-        slot.applied = vec![f32::NAN; ins.params.len()];
+    if slot.keys.len() != ins.params.len() || !slot.keys.iter().zip(ins.params.keys()).all(|(a, b)| a == b) {
+        restore_dropped(slot, ins);
     }
     for ((k, v), last) in ins.params.iter().zip(slot.applied.iter_mut()) {
         let val = value(k, *v);
@@ -1037,6 +1041,30 @@ fn apply_values(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, mut value
             *last = val;
         }
     }
+}
+
+/// The stored parameters changed (tangents fork): another document's track in this slot (a
+/// project opened in the running player), an undo of a parameter's first edit. A parameter no
+/// longer stored is put back to the plugin's default, as a new instance would have it: the
+/// instance does not keep playing the value it was last sent (a new project's drum track, which
+/// stores no kit, playing the kit of the project before). Every value is then sent again, and
+/// the lanes and modulation missing from the map with them. Allocates, only when the stored set
+/// changes.
+fn restore_dropped(slot: &mut PluginSlot, ins: &soundcraft_model::Insert) {
+    let info = slot.plugin.info();
+    for k in &slot.keys {
+        if !ins.params.contains_key(k)
+            && let Some(p) = info.param(k)
+        {
+            slot.plugin.set_param(k, p.default);
+        }
+    }
+    slot.keys.clear();
+    slot.keys.extend(ins.params.keys().cloned());
+    slot.applied.clear();
+    slot.applied.resize(ins.params.len(), f32::NAN);
+    slot.unmapped.clear();
+    slot.modded.clear();
 }
 
 #[cfg(test)]
@@ -1082,6 +1110,7 @@ mod apply_params_tests {
                 ch: 2,
                 plugin,
                 applied: Vec::new(),
+                keys: Vec::new(),
                 lanes: Vec::new(),
                 unmapped: Vec::new(),
                 modded: Vec::new(),
@@ -1125,6 +1154,30 @@ mod apply_params_tests {
         // Unchanged values are not sent again.
         apply_params(&mut slot, &ins, tr, 0, 0, crate::Mods::default());
         assert_eq!(sets.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_param_no_longer_stored_goes_back_to_its_default() {
+        let mut s = Session::default();
+        let t = s.add_track(TrackKind::Audio, ChannelFormat::Stereo, None);
+        let tr = s.track_mut(t).unwrap();
+        let (mut slot, sets) = recorder();
+        let mut ins = Insert::new("gain");
+        ins.params.insert("gain".into(), -6.0);
+        apply_params(&mut slot, &ins, tr, 0, 0, crate::Mods::default());
+        // Another document's track in the slot (or the first edit undone): nothing stored.
+        let bare = Insert::new("gain");
+        apply_params(&mut slot, &bare, tr, 0, 0, crate::Mods::default());
+        apply_params(&mut slot, &bare, tr, 0, 0, crate::Mods::default());
+        let want: Vec<(String, f32)> = vec![("gain".into(), -6.0), ("gain".into(), 0.0)];
+        assert_eq!(*sets.lock().unwrap(), want, "back to the default, once");
+        // As many stored, other names: the one gone is restored, the other sent.
+        let mut other = Insert::new("gain");
+        other.params.insert("x".into(), 2.0);
+        apply_params(&mut slot, &ins, tr, 0, 0, crate::Mods::default());
+        apply_params(&mut slot, &other, tr, 0, 0, crate::Mods::default());
+        let got = sets.lock().unwrap().clone();
+        assert_eq!(got[2..], [("gain".into(), -6.0), ("gain".into(), 0.0), ("x".into(), 2.0)]);
     }
 
     #[test]

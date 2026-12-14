@@ -550,6 +550,53 @@ fn instances_arrive_with_the_session_and_leave_through_the_return_channel() {
 }
 
 #[test]
+fn another_document_gets_instances_of_its_own() {
+    use soundcraft_model::{ChannelFormat, Insert, TrackKind};
+    let mut a = soundcraft_model::Session::default();
+    let t = a.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+    let tr = a.track_mut(t).unwrap();
+    tr.instrument = Some(Insert::new("drum_sampler"));
+    tr.mixer.inserts[0] = Some(Insert::new("gain"));
+    // The same track, the same plugins: another project, opened.
+    let b = Arc::new(a.clone());
+    let shared = Arc::new(Shared {
+        position: AtomicI64::new(0),
+        free_position: AtomicI64::new(0),
+        heard: crate::clock::Heard::default(),
+        playing: AtomicBool::new(false),
+        speed: AtomicU32::new(1000),
+        meters: Mutex::new(MeterSnapshot::default()),
+        scope: Arc::new(crate::scope::Scope::new()),
+    });
+    let (tx, rx) = channel();
+    let (gtx, grx) = channel();
+    let mut st = AudioState::new(rx, shared, Arc::new(soundcraft_model::Session::default()), 48_000.0, gtx);
+    tx.send(Cmd::Session(Arc::new(a), Vec::new())).unwrap();
+    tx.send(Cmd::Play { from: 0, end: None, looped: None }).unwrap();
+    let mut out = vec![0.0f32; 2 * 256];
+    st.fill(&mut out, 2);
+    // An edit of the same document keeps them.
+    tx.send(Cmd::Session(Arc::clone(&b), Vec::new())).unwrap();
+    st.fill(&mut out, 2);
+    assert!(grx.try_recv().is_err(), "kept");
+    // Another document: both go (back to the UI thread), and the next block has new ones.
+    tx.send(Cmd::Anew).unwrap();
+    st.fill(&mut out, 2);
+    assert!(grx.try_recv().is_err(), "only with the session that follows");
+    tx.send(Cmd::Session(b, Vec::new())).unwrap();
+    st.fill(&mut out, 2);
+    assert_eq!(grx.try_recv().unwrap().len(), 2);
+    let ids: Vec<String> = st.mix.drain_plugins().iter().map(|p| p.info().id.to_string()).collect();
+    assert_eq!(ids, ["gain", "drum_sampler"], "made again for it");
+    // The UI side forgets its hosted instances, so they are made again too.
+    let mut side = Side::new(48_000.0, channel().1);
+    side.shadow.insert((t, 0), ("clap:test.fake".into(), 2, true));
+    side.known.insert((t, 0), 1);
+    side.forget_all();
+    assert!(side.shadow.is_empty() && side.known.is_empty());
+}
+
+#[test]
 fn plugin_states_are_read_without_the_audio_thread() {
     let mut side = Side::new(48_000.0, channel().1);
     let (a, b) = (TrackId(1), TrackId(2));
