@@ -145,7 +145,11 @@ pub struct BallPath {
 }
 
 pub struct Canvas<'a> {
-    pub shapes: &'a [Shape],
+    /// The shapes as they show: their offsets and scales applied (see `model::shape_xf`).
+    pub shapes: std::borrow::Cow<'a, [Shape]>,
+    /// The selected shapes moved or scaled away from their drawing: their drawing, as faint
+    /// dashed ghosts.
+    pub ghosts: Vec<Shape>,
     /// The physics tangents' ball paths to show (thin dashed glows; a ball on each under the
     /// playhead while playing).
     pub balls: Vec<BallPath>,
@@ -462,6 +466,23 @@ impl Canvas<'_> {
         }
     }
 
+    /// A transformed shape's drawing (see `model::shape_xf`): a thin dashed line, faint, in its
+    /// colour.
+    fn ghost_outline(&self, f: &mut Frame, s: &Shape) {
+        let pts = self.screen(s);
+        if pts.len() < 2 {
+            return;
+        }
+        let c = if s.mod_curve { self.curve_color } else { self.color(s.inst) };
+        let mut b = canvas::path::Builder::new();
+        b.move_to(pts[0]);
+        for p in &pts[1..] {
+            b.line_to(*p);
+        }
+        let dash = canvas::LineDash { segments: &[3.0, 4.0], offset: 0 };
+        f.stroke(&b.build(), Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(fade(c, 0.55 * self.alpha_shape(s))) });
+    }
+
     /// A block chord's notes: a glowing row across it for each, in its note's colour (by note)
     /// or the instrument's; `ghost`: as the ghost notes of a chord being dropped (soft capsules).
     fn block_rows(&self, f: &mut Frame, inst: usize, b: &crate::model::block::Block, level: f32, alpha: f32, ghost: bool) {
@@ -562,7 +583,7 @@ impl Canvas<'_> {
         if self.tool != CanvasTool::Select || self.selected.is_empty() {
             return None;
         }
-        Some(pick_masked(self.view, self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s))).filter(|g| g.is_grip())
+        Some(pick_masked(self.view, &self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s))).filter(|g| g.is_grip())
     }
 
     fn hover_at(&self, p: Point, size: Size) -> Hover {
@@ -581,9 +602,9 @@ impl Canvas<'_> {
         }
         let v = self.view;
         if self.tool == CanvasTool::Select {
-            return Hover::Grid(pick_masked(v, self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s)));
+            return Hover::Grid(pick_masked(v, &self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s)));
         }
-        Hover::Grid(shapes::hit_test_where(self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s)).map_or(Pick::Empty, Pick::Shape))
+        Hover::Grid(shapes::hit_test_where(&self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s)).map_or(Pick::Empty, Pick::Shape))
     }
 
     /// A press it does not take: a margin marquee's candidate while the select tool is on.
@@ -689,6 +710,9 @@ impl Canvas<'_> {
                     let dim = if self.dimmed.contains(&i) { 0.3 } else { 1.0 };
                     self.stroke_shape(f, s, curve(s.inst), self.alpha_shape(s) * curve(s.inst) * dim, area);
                 }
+            }
+            for g in &self.ghosts {
+                self.ghost_outline(f, g);
             }
             for s in self.selected.iter().filter_map(|i| self.shapes.get(*i)) {
                 self.stroke_shape(f, s, 1.7, self.alpha_shape(s) * curve(s.inst).max(0.75), area);
@@ -947,7 +971,7 @@ impl Canvas<'_> {
         } else {
             Pick::Empty
         };
-        if let Some(r) = self.view.sel_rect(self.shapes, self.selected) {
+        if let Some(r) = self.view.sel_rect(&self.shapes, self.selected) {
             self.draw_box(f, &r, if let Pick::Box(h) = hot { Some(h) } else { None });
             if self.group_box {
                 group_brackets(f, &r);
@@ -1157,7 +1181,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 let tip = match state.hover {
                     Hover::Grid(Pick::Shape(i)) => Some(i),
                     Hover::Grid(Pick::Empty) | Hover::None | Hover::Ruler | Hover::Bar(_) => None,
-                    Hover::Grid(_) => at.and_then(|p| shapes::hit_test_where(self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s))),
+                    Hover::Grid(_) => at.and_then(|p| shapes::hit_test_where(&self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s))),
                 };
                 if tip != state.tip {
                     state.tip = tip;
@@ -1195,7 +1219,8 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         });
         let shapes_key = hash_of(|h| {
             view_key(h);
-            hash_shapes(self.shapes, h);
+            hash_shapes(&self.shapes, h);
+            hash_shapes(&self.ghosts, h);
             (self.selected, self.anchor, self.tool == CanvasTool::Select, &self.muted, &self.curves).hash(h);
             (&self.locked, &self.hidden, self.points).hash(h);
             (self.by_note, &self.scales, self.curves_locked, self.curves_hidden, &self.dimmed).hash(h);

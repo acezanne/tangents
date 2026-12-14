@@ -39,6 +39,7 @@ pub mod sections;
 pub mod sessions;
 pub mod unroll;
 pub mod settings;
+pub mod shape_xf;
 pub mod shapes;
 pub mod spelling;
 pub mod theme;

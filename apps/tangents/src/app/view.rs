@@ -401,7 +401,8 @@ impl Tangents {
         let flags = self.inst_flags();
         let shown = |inst: usize| !flags.get(inst).is_some_and(|f| f.1);
         let c = Canvas {
-            shapes: &self.canvas.shapes,
+            shapes: self.shown_shapes(),
+            ghosts: self.shape_ghosts(),
             balls: self.ball_paths(),
             selected: &self.view.shape_sel,
             anchor: self.view.anchor_sel,

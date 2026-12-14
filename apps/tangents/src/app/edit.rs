@@ -686,6 +686,7 @@ impl Tangents {
         // The new project's matrix (built afresh).
         self.matrix = super::matrix::MatrixState::default();
         self.apply_matrix();
+        self.adopt_xf_automation();
         self.canvas.rendered = self.studio.rendered();
         self.kits.menu = None;
         self.kits.editor = None;

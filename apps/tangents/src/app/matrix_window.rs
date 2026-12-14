@@ -600,7 +600,7 @@ impl Tangents {
                     .targets
                     .iter()
                     .map(|l| {
-                        let missing = self.target_status(&l.target);
+                        let missing = self.link_status(r, &l.target);
                         let shared = m.rows.iter().filter(|o| o.targets.iter().any(|x| x.target == l.target)).count() > 1;
                         let value = out.filter(|_| r.enabled && missing.is_none()).map(|o| l.map(o));
                         LinkView { label: label(&l.target), missing, min: l.min, max: l.max, value, shared }

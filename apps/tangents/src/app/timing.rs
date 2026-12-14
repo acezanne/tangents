@@ -140,7 +140,7 @@ impl Tangents {
     pub(super) fn shape_under(&self, at: iced::Point) -> Option<usize> {
         let v = self.canvas_view();
         let usable = self.editable_mask();
-        crate::model::shapes::hit_test_where(&self.canvas.shapes, (at.x, at.y), crate::model::canvas::HIT_TOL, move |q| v.to_screen(q), |s| usable(s))
+        crate::model::shapes::hit_test_where(&self.shown_shapes(), (at.x, at.y), crate::model::canvas::HIT_TOL, move |q| v.to_screen(q), |s| usable(s))
     }
 
     /// What an alt gesture on `item` acts on: the selection when the item is in it, else the

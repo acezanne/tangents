@@ -89,6 +89,8 @@ pub enum Kind {
     Physics,
     /// The chord field's chord and the part playing: selectors (see `chord_drive`).
     Chords,
+    /// A canvas shape's offset and scale (see `shape_targets`).
+    Shape,
 }
 
 impl Kind {
@@ -102,6 +104,7 @@ impl Kind {
             Kind::Variance => "variance",
             Kind::Perf => "performance",
             Kind::Physics => "physics",
+            Kind::Shape => "shape",
             Kind::Chords => "chords",
         }
     }
@@ -185,6 +188,8 @@ impl Tangents {
         }
         // The physics settings of tangents and rows (see `physics`).
         out.extend(self.physics_offers());
+        // Canvas shapes' offsets and scales (see `shape_targets`).
+        out.extend(self.shape_offers());
         // The chord field's chord and the part playing (selectors, see `chord_drive`).
         for (thing, param, what) in [("chord field", "chord", What::Chord), ("parts", "part", What::Part)] {
             out.push(Offer { track: "chords".into(), thing: thing.into(), param: param.into(), kind: Kind::Chords, target: Target { track: 0, what } });
@@ -345,6 +350,9 @@ impl Tangents {
         if let What::Physics { .. } = target.what {
             return Err(PHYSICS_TARGET);
         }
+        if let What::ShapeXf { .. } = target.what {
+            return Err(super::shape_targets::SHAPE_TARGET);
+        }
         if target.what.selector() {
             return Err(SELECTOR_TARGET);
         }
@@ -389,6 +397,7 @@ impl Tangents {
             }
             What::Perf { .. } => return Err(PERF_TARGET),
             What::Physics { .. } => return Err(PHYSICS_TARGET),
+            What::ShapeXf { .. } => return Err(super::shape_targets::SHAPE_TARGET),
             What::Chord | What::Part => return Err(SELECTOR_TARGET),
             What::AuxSolo if t.kind == TrackKind::Master => (ModParam::AuxSolo, ModRange::Steps { min: 0.0, max: 1.0 }),
             What::AuxSolo => return Err("not main"),
@@ -404,6 +413,9 @@ impl Tangents {
         }
         if let What::Physics { owner, .. } = target.what {
             return (!self.physics_owner_is(owner)).then_some("physics gone");
+        }
+        if let What::ShapeXf { shape, .. } = target.what {
+            return (!self.canvas.shapes.iter().any(|s| s.id == shape)).then_some("shape gone");
         }
         if target.what.selector() {
             return None;
@@ -432,6 +444,7 @@ impl Tangents {
                 let p = soundcraft_mix::physics::Param::from_index(*param).map_or("setting", |p| p.name());
                 return format!("physics · gone · {p}");
             }
+            What::ShapeXf { shape, field } => return self.shape_target_label(*shape, *field),
         };
         format!("track {} · {what}", target.track)
     }
@@ -503,7 +516,12 @@ impl Tangents {
         let n = matrix::points_for(beats);
         match source {
             Source::Curve { id } => self.projects.meta.matrix.curve(*id).map(|c| matrix::curve_signal(&c.strokes, n)),
-            Source::Shape { index } => self.canvas.shapes.get(*index).map(|sh| matrix::shape_signal(sh, beats, n)),
+            // As it shows (its offset and scale, see `model::shape_xf`), in its drawing's range.
+            Source::Shape { index } => self
+                .canvas
+                .shapes
+                .get(*index)
+                .map(|sh| matrix::shape_signal_shown(&crate::model::shape_xf::applied(sh, self.per_semitone()), sh, beats, n)),
             Source::Tangent { id } => self.tangent_source(*id, n, depth),
             // Live: no signal over the arrangement.
             Source::Control { .. } => None,
@@ -593,6 +611,7 @@ impl Tangents {
             What::Velocity { pitch } => format!("velocity {pitch}"),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.into(),
             What::AuxSolo => "aux solo".into(),
+            What::ShapeXf { field, .. } => field.label().into(),
             What::Chord => "chord".into(),
             What::Part => "part".into(),
             What::Physics { param, .. } => soundcraft_mix::physics::Param::from_index(*param).map_or("physics", |p| p.name()).into(),
@@ -770,6 +789,10 @@ impl Tangents {
     /// Within gesture `key`: the matrix becomes `m`, kept under a new canvas mark.
     pub(super) fn put_matrix(&mut self, key: &str, m: Matrix) -> crate::studio::Res<()> {
         self.projects.set_matrix(m);
+        // Shapes the matrix moves play as it now moves them (see `shape_targets`).
+        if self.xf_automation() != self.canvas.auto {
+            self.rerender(key)?;
+        }
         let mark = self.new_mark();
         self.mark_settings(key, mark)
     }

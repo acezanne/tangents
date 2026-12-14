@@ -73,12 +73,16 @@ mod os_color;
 pub(crate) mod pad_map;
 mod pad_keys;
 pub mod hotspots;
+mod xf_panel;
+mod shape_targets;
 #[cfg(test)]
 mod mid_tests;
 #[cfg(test)]
 mod piano_tests;
 #[cfg(test)]
 mod seam_tests;
+#[cfg(test)]
+mod xf_tests;
 #[cfg(test)]
 mod switch_tests;
 mod panel;
@@ -772,6 +776,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         return done;
     }
     if let Some(done) = groups::look_step(app, name) {
+        return done;
+    }
+    // Shapes' offset and scale (see `xf_panel::look_step`).
+    if let Some(done) = xf_panel::look_step(app, name) {
         return done;
     }
     // Manual micro-timing (`nudge:<hit|note|shape|audio>:<i>:<ms>`) and its marks
@@ -1778,6 +1786,7 @@ impl Tangents {
         crate::gm_bank::ensure(false);
         app.apply_transpose(None);
         app.apply_matrix();
+        app.adopt_xf_automation();
         app.attach_history();
         app.sync_rolls();
         // Its code patterns' notes to show, and their passes for the player and a bounce.

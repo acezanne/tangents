@@ -50,8 +50,9 @@ impl Tangents {
         let v = self.canvas_view();
         let (x0, x1, y0, y1) = (from.x.min(to.x), from.x.max(to.x), from.y.min(to.y), from.y.max(to.y));
         let mut out = Vec::new();
+        let shown = self.shown_shapes();
         for &i in &self.view.shape_sel {
-            let Some(s) = self.canvas.shapes.get(i).filter(|s| !s.is_made()) else { continue };
+            let Some(s) = shown.get(i).filter(|s| !s.is_made()) else { continue };
             for (a, an) in s.anchors.iter().enumerate() {
                 let (x, y) = v.to_screen(an.at);
                 if (x0..=x1).contains(&x) && (y0..=y1).contains(&y) {
@@ -65,8 +66,9 @@ impl Tangents {
     /// The subselected point under the screen point `at`, if any (the topmost shape's).
     pub(super) fn point_under(&self, at: Point) -> Option<(usize, usize)> {
         let v = self.canvas_view();
+        let shown = self.shown_shapes();
         self.points().into_iter().rev().find(|(i, a)| {
-            self.canvas.shapes.get(*i).and_then(|s| s.anchors.get(*a)).is_some_and(|an| {
+            shown.get(*i).and_then(|s| s.anchors.get(*a)).is_some_and(|an| {
                 let (x, y) = v.to_screen(an.at);
                 (x - at.x).hypot(y - at.y) <= GRIP_TOL
             })
@@ -92,9 +94,11 @@ impl Tangents {
         let mut idx: Vec<usize> = points.iter().map(|p| p.0).collect();
         idx.sort_unstable();
         idx.dedup();
-        let orig: Vec<(usize, Shape)> = idx.iter().map(|i| (*i, self.canvas.shapes[*i].clone())).collect();
+        // On the shapes as they show (see `model::shape_xf`), carried back.
+        let base: Vec<(usize, Shape)> = idx.iter().map(|i| (*i, self.canvas.shapes[*i].clone())).collect();
+        let orig: Vec<(usize, Shape)> = idx.iter().filter_map(|i| self.shown_shape(*i).map(|s| (*i, s))).collect();
         let mut all = self.canvas.shapes.clone();
-        for (i, s) in moved_points(&orig, &points, dt, dd) {
+        for (i, s) in self.backed(&base, moved_points(&orig, &points, dt, dd)) {
             all[i] = s;
         }
         self.edit_shapes("nudge-points", all);

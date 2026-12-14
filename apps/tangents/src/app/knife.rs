@@ -34,17 +34,20 @@ impl Tangents {
         let v = self.canvas_view();
         let screen = move |q: Pt| v.to_screen(q);
         let n = self.canvas.shapes.len();
+        // Cut where they show (see `model::shape_xf`); the pieces carried back.
+        let shown = self.shown_shapes().into_owned();
+        let k = self.per_semitone();
         let mut at: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
         if from.distance(to) < DRAG_THRESHOLD {
             let tol = crate::model::canvas::HIT_TOL;
-            let hit = (0..n).rev().filter(|i| self.cuttable(*i)).find(|i| shapes::hits(&self.canvas.shapes[*i], (from.x, from.y), tol, screen));
+            let hit = (0..n).rev().filter(|i| self.cuttable(*i)).find(|i| shapes::hits(&shown[*i], (from.x, from.y), tol, screen));
             let Some(i) = hit else { return };
-            if let Some(o) = shapes::nearest(&self.canvas.shapes[i], (from.x, from.y), screen) {
-                at[i].push(self.snapped_cut(&self.canvas.shapes[i], (o.seg, o.u), from));
+            if let Some(o) = shapes::nearest(&shown[i], (from.x, from.y), screen) {
+                at[i].push(self.snapped_cut(&shown[i], (o.seg, o.u), from));
             }
         } else {
             for (i, places) in at.iter_mut().enumerate().filter(|(i, _)| self.cuttable(*i)) {
-                let s = &self.canvas.shapes[i];
+                let s = &shown[i];
                 for c in cut::crossings(s, (from.x, from.y), (to.x, to.y), screen) {
                     let p = cut::point_on(s, c).map_or(from, |p| {
                         let (x, y) = screen(p);
@@ -56,8 +59,8 @@ impl Tangents {
         }
         let mut all: Vec<Shape> = Vec::with_capacity(n + 2);
         let mut cuts = 0;
-        for (s, places) in self.canvas.shapes.iter().zip(&at) {
-            let pieces = if places.is_empty() { vec![s.clone()] } else { cut::cut(s, places) };
+        for ((s, sh), places) in self.canvas.shapes.iter().zip(&shown).zip(&at) {
+            let pieces = if places.is_empty() { vec![s.clone()] } else { cut::cut(sh, places).iter().map(|p| crate::model::shape_xf::back(p, s, k)).collect() };
             cuts += pieces.len() - 1;
             all.extend(pieces);
         }

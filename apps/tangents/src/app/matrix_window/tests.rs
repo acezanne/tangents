@@ -163,7 +163,7 @@ fn the_picker_filters_and_groups() {
     assert!(!mine.is_empty() && mine.iter().all(|o| o.target.track == synth));
     assert!(mine.len() < offers.len());
     let vols = filter_offers(&offers, "mixer VOLUME", None, None);
-    let channels = tracks_of(&offers).into_iter().filter(|(_, name)| name != "chords" && name != "physics").count();
+    let channels = tracks_of(&offers).into_iter().filter(|(_, name)| name != "chords" && name != "physics" && name != "shapes").count();
     assert_eq!(vols.len(), channels, "one volume a track");
     // The chord and part selectors: their own kind and branch.
     let sel = filter_offers(&offers, "", Some(Kind::Chords), None);
@@ -172,7 +172,10 @@ fn the_picker_filters_and_groups() {
     // The tree: each track once, its things in order, every offer in it.
     let all: Vec<&Offer> = offers.iter().collect();
     let t = tree(&all);
-    assert_eq!(t.len(), tracks_of(&offers).len());
+    // (The app's own targets share id 0, a branch each: chords, shapes.)
+    let mut branches: Vec<(u64, &str)> = offers.iter().map(|o| (o.target.track, o.track.as_str())).collect();
+    branches.dedup();
+    assert_eq!(t.len(), branches.len());
     assert_eq!(t.iter().map(|b| b.things.iter().map(|(_, p)| p.len()).sum::<usize>()).sum::<usize>(), offers.len());
     assert_eq!(t[0].things[0].0, "mixer");
     // Sources: "new" first, then the curves, then the shapes by instrument.

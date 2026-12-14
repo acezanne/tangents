@@ -112,14 +112,16 @@ impl Tangents {
             return;
         }
         let usable = self.editable_mask();
-        match pick_masked(v, &self.canvas.shapes, &sel, self.view.anchor_sel, p, |s| usable(s)) {
+        // Picked as they show (their offsets and scales applied, see `model::shape_xf`).
+        let shown = self.shown_shapes().into_owned();
+        match pick_masked(v, &shown, &sel, self.view.anchor_sel, p, |s| usable(s)) {
             Pick::Handle(anchor, side) => {
                 let shape = sel[0];
                 self.begin_edit(Grip::Handle { anchor, side }, &[shape], at, "bend");
             }
             Pick::Freq(i) | Pick::Width(i) => {
                 let Some(orig) = self.canvas.shapes.get(i).cloned().map(Box::new) else { return };
-                let width = matches!(pick(v, &self.canvas.shapes, &sel, self.view.anchor_sel, p), Pick::Width(_));
+                let width = matches!(pick(v, &shown, &sel, self.view.anchor_sel, p), Pick::Width(_));
                 self.canvas.drag = Some(CanvasDrag::WaveGrip { i, width, orig, from: at, at, gesture: None });
             }
             Pick::Anchor(anchor) if double => self.toggle_anchor(sel[0], anchor),
@@ -130,7 +132,7 @@ impl Tangents {
                 self.begin_edit(Grip::Anchor { anchor }, &[shape], at, "move-anchor");
             }
             Pick::Box(handle) => {
-                let Some(rect) = v.sel_rect(&self.canvas.shapes, &sel) else { return };
+                let Some(rect) = v.sel_rect(&shown, &sel) else { return };
                 self.begin_edit(Grip::Box { handle, rect }, &sel, at, "transform");
             }
             // Groups (see `groups`): a double-click enters one, cmd-click picks a member alone,
@@ -207,10 +209,31 @@ impl Tangents {
         }
         let Some((key, mark)) = d.gesture.clone() else { return d };
         let v = self.canvas_view();
-        let changed: Vec<(usize, Shape)> = match d.what {
-            Grip::Move { grab } => self.moved(&d, grab, at),
-            Grip::Anchor { anchor } => self.anchor_moved(&d, anchor, at),
-            Grip::Points { grab } => self.points_dragged(&d, grab, at),
+        // The edit is made on the shapes as they show and carried back onto their drawing (see
+        // `model::shape_xf`): the pointer tracks.
+        let k = self.per_semitone();
+        let base = std::mem::take(&mut d.orig);
+        d.orig = base.iter().map(|(i, s)| (*i, crate::model::shape_xf::applied(s, k).into_owned())).collect();
+        let changed = self.edit_changed(&d, v, at, mods);
+        d.orig = base;
+        let changed = self.backed(&d.orig, changed);
+        let before: Vec<Option<i64>> = changed.iter().map(|(i, _)| self.first_line(*i)).collect();
+        if self.replace(&key, mark, &changed) {
+            // A note sounds when a shape's first note changes line.
+            let moved = changed.iter().zip(before).find(|((i, _), b)| self.first_line(*i) != *b).map(|((_, s), _)| s.clone());
+            if let Some(s) = moved {
+                self.audition_shape(&s);
+            }
+        }
+        d
+    }
+
+    /// The shapes an edit drag makes of `d.orig` with the pointer at `at`.
+    fn edit_changed(&self, d: &EditDrag, v: CanvasView, at: Point, mods: Mods) -> Vec<(usize, Shape)> {
+        match d.what {
+            Grip::Move { grab } => self.moved(d, grab, at),
+            Grip::Anchor { anchor } => self.anchor_moved(d, anchor, at),
+            Grip::Points { grab } => self.points_dragged(d, grab, at),
             Grip::Handle { anchor, side } => d.orig.iter().map(|(i, s)| (*i, bend(v, s, anchor, side, v.to_pt(at.x, at.y), mods.alt))).collect(),
             Grip::Box { handle: BoxHandle::Scale { x, y }, .. }
                 if mods.cmd && x != 0 && y != 0 && d.orig.len() == 1 && d.orig.iter().all(|(_, s)| s.block.is_none()) =>
@@ -233,16 +256,7 @@ impl Tangents {
                     })
                     .collect()
             }
-        };
-        let before: Vec<Option<i64>> = changed.iter().map(|(i, _)| self.first_line(*i)).collect();
-        if self.replace(&key, mark, &changed) {
-            // A note sounds when a shape's first note changes line.
-            let moved = changed.iter().zip(before).find(|((i, _), b)| self.first_line(*i) != *b).map(|((_, s), _)| s.clone());
-            if let Some(s) = moved {
-                self.audition_shape(&s);
-            }
         }
-        d
     }
 
     fn first_line(&self, i: usize) -> Option<i64> {
@@ -314,7 +328,8 @@ impl Tangents {
         let v = self.canvas_view();
         let mut sel = base.to_vec();
         if from.distance(to) >= DRAG_THRESHOLD {
-            for (i, s) in self.canvas.shapes.iter().enumerate().filter(|(_, s)| self.shape_editable(s)) {
+            let shown = self.shown_shapes();
+            for (i, s) in shown.iter().enumerate().filter(|(_, s)| self.shape_editable(s)) {
                 if !sel.contains(&i) && shapes::meets_rect(s, (from.x, from.y), (to.x, to.y), move |q| v.to_screen(q)) {
                     sel.push(i);
                 }
@@ -403,7 +418,10 @@ impl Tangents {
         }
         let mut all = self.canvas.shapes.clone();
         if let Some((s, a)) = self.sel_anchor() {
-            all[s].anchors[a].at = all[s].anchors[a].at.add(Pt::new(dt, dd));
+            // On the shape as it shows (see `model::shape_xf`).
+            let Some(mut shown) = self.shown_shape(s) else { return };
+            shown.anchors[a].at = shown.anchors[a].at.add(Pt::new(dt, dd));
+            all[s] = crate::model::shape_xf::back(&shown, &all[s], self.per_semitone());
             self.edit_shapes("nudge-anchor", all);
             return;
         }
@@ -449,14 +467,16 @@ impl Tangents {
         if sel.is_empty() {
             return;
         }
-        let picked: Vec<Shape> = sel.iter().map(|i| self.canvas.shapes[*i].clone()).collect();
+        // As they show (see `model::shape_xf`), carried back onto their drawing.
+        let picked: Vec<Shape> = sel.iter().filter_map(|i| self.shown_shape(*i)).collect();
         let flipped = match axis {
             Axis::Time => transform::mirror_time(&picked),
             Axis::Pitch => transform::mirror_pitch(&picked),
         };
         let mut all = self.canvas.shapes.clone();
+        let k = self.per_semitone();
         for (i, s) in sel.iter().zip(flipped) {
-            all[*i] = s;
+            all[*i] = crate::model::shape_xf::back(&s, &all[*i], k);
         }
         // A mirrored path runs the other way: its anchors are counted from the other end.
         self.view.anchor_sel = None;
@@ -474,7 +494,9 @@ impl Tangents {
     /// Double-click on a path: an anchor there, the curve unchanged; it becomes the selection.
     fn insert_anchor(&mut self, shape: usize, p: (f32, f32)) {
         let v = self.canvas_view();
-        let Some(on) = shapes::nearest(&self.canvas.shapes[shape], p, move |q| v.to_screen(q)) else { return };
+        // Found on the shape as it shows: a curve's parameter is the same on its drawing.
+        let Some(shown) = self.shown_shape(shape) else { return };
+        let Some(on) = shapes::nearest(&shown, p, move |q| v.to_screen(q)) else { return };
         let mut all = self.canvas.shapes.clone();
         all[shape] = all[shape].split(on.seg, on.u);
         self.view.shape_sel = vec![shape];

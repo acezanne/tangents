@@ -30,6 +30,7 @@ use crate::model::ink;
 use crate::model::notes::{DRAG_THRESHOLD, NoteKey, RULER_H};
 use crate::model::render::{self, Rendered, ScaleMap};
 use crate::model::settings::{self, Global, Tracks};
+use crate::model::shape_xf;
 use crate::model::shapes::{self, Anchor, Pt, Shape};
 use crate::model::transform::Mods;
 use crate::model::viewport::GUTTER;
@@ -135,6 +136,8 @@ pub struct CanvasState {
     wheel: f32,
     /// The variation of the random or perlin wave being drawn.
     seed: u64,
+    /// The shapes' transforms as the matrix moves them (see `shape_targets`).
+    pub auto: shape_xf::Automation,
 }
 
 impl CanvasState {
@@ -198,6 +201,11 @@ pub fn drawing_time(s: &Shape, p: Pt) -> f64 {
 /// The notes `shapes` render to in `studio`'s length: each instrument's in its own key, scale
 /// and grid (`tracks`' overrides, else the project's key and grid `g`).
 pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tracks: &Tracks) -> Vec<Rendered> {
+    render_moving(studio, shapes, g, tracks, &shape_xf::Automation::new())
+}
+
+/// [`render_for`] with the shapes' transforms moving as `auto` has them (see `shape_targets`).
+pub fn render_moving(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tracks: &Tracks, auto: &shape_xf::Automation) -> Vec<Rendered> {
     let (root, mode) = studio.key();
     let global = Global { root, mode, grid: g, swing: 0.0 };
     let (bar, total) = (studio.ticks_per_bar(), studio.total_ticks());
@@ -205,15 +213,20 @@ pub fn render_for(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, tra
     for (i, inst) in studio.instruments().iter().enumerate() {
         // A shape with a notes tangent plays its ball (see `model::physics`).
         // Modulation curves play no notes (they are the matrix's sources).
-        let mine: Vec<Shape> =
-            shapes.iter().filter(|s| s.inst == i && !s.mod_curve).map(|s| crate::model::physics::played(s).into_owned()).collect();
         // Shapes a code pattern samples (`x`) are curves only: they render no notes themselves.
-        if mine.is_empty() || super::pattern::follows_shapes(tracks, inst.track) {
+        if !shapes.iter().any(|s| s.inst == i && !s.mod_curve) || super::pattern::follows_shapes(tracks, inst.track) {
             continue;
         }
         let own = settings::of(tracks, inst.track.0);
         let e = own.effective(&global);
         let (scale, steps) = (ScaleMap::new(e.root, &e.mode), e.grid.steps_in(bar));
+        // Each shape as its offset and scale have it (see `model::shape_xf`), in this scale.
+        let k = shape_xf::per_semitone(scale.len());
+        let mine: Vec<Shape> = shapes
+            .iter()
+            .filter(|s| s.inst == i && !s.mod_curve)
+            .map(|s| crate::model::physics::played(&shape_xf::applied_moving(s, auto.get(&s.id), k)).into_owned())
+            .collect();
         let to: HashMap<NoteKey, NoteKey> = own.detail.iter().flat_map(|d| d.0.iter().map(|x| (x.at(), x.key()))).collect();
         // Shapes whose ink shows render on their own: their notes changed by it (see
         // `model::ink`), but for those a track's detail names (it has them as they were set).
@@ -253,12 +266,12 @@ pub fn set_detail_velocities(studio: &mut crate::studio::Studio, tracks: &Tracks
 
 /// Each shape's velocity on the notes it renders (those its own velocity has not been set on
 /// note by note, see [`set_detail_velocities`], which comes first). Without one: the default.
-pub fn set_shape_velocities(studio: &mut crate::studio::Studio, shapes: &[Shape], g: Grid, tracks: &Tracks) -> Res<()> {
+pub fn set_shape_velocities(studio: &mut crate::studio::Studio, shapes: &[Shape], g: Grid, tracks: &Tracks, auto: &shape_xf::Automation) -> Res<()> {
     let insts = studio.instruments();
     for s in shapes.iter().filter(|s| s.velocity.is_some_and(|v| v != VELOCITY)) {
         let (Some(v), Some(inst)) = (s.velocity, insts.get(s.inst)) else { continue };
         let notes: Vec<(NoteKey, u8)> =
-            render_for(studio, std::slice::from_ref(s), g, tracks).into_iter().map(|r| (r.key, v.clamp(1, 127))).collect();
+            render_moving(studio, std::slice::from_ref(s), g, tracks, auto).into_iter().map(|r| (r.key, v.clamp(1, 127))).collect();
         studio.set_rendered_velocities(inst.clip, &notes)?;
     }
     Ok(())
@@ -266,13 +279,13 @@ pub fn set_shape_velocities(studio: &mut crate::studio::Studio, shapes: &[Shape]
 
 /// The rendered notes' manual offsets as the shapes have them (see `Shape::nudge_ms`): each
 /// nudged shape's notes get its offset, every other rendered note none.
-pub fn set_shape_nudges(studio: &mut crate::studio::Studio, key: &str, shapes: &[Shape], g: Grid, tracks: &Tracks) -> Res<()> {
+pub fn set_shape_nudges(studio: &mut crate::studio::Studio, key: &str, shapes: &[Shape], g: Grid, tracks: &Tracks, auto: &shape_xf::Automation) -> Res<()> {
     let ch = crate::studio::RENDER_CHANNEL;
     for (i, inst) in studio.instruments().into_iter().enumerate() {
         let mut want: HashMap<crate::studio::NudgeId, f64> = HashMap::new();
         for s in shapes.iter().filter(|s| s.inst == i) {
             let Some(ms) = s.nudge_ms.map(f64::from).and_then(soundcraft_mix::timing::kept_ms) else { continue };
-            for r in render_for(studio, std::slice::from_ref(s), g, tracks) {
+            for r in render_moving(studio, std::slice::from_ref(s), g, tracks, auto) {
                 want.insert((ch, r.key.start, r.key.pitch), ms);
             }
         }
@@ -295,6 +308,46 @@ impl Tangents {
     /// Grid `g`'s steps in this project's bars.
     pub(super) fn steps_of(&self, g: Grid) -> crate::model::grid::Steps {
         g.steps_in(self.studio.ticks_per_bar())
+    }
+
+    /// Degrees a semitone on the canvas (its lines follow the active instrument's scale).
+    pub(super) fn per_semitone(&self) -> f64 {
+        shape_xf::per_semitone(self.scale_map().len())
+    }
+
+    /// The shapes as they show (and are picked): each with its offset and scale (see
+    /// `model::shape_xf`); the shapes themselves when none has one.
+    pub(super) fn shown_shapes(&self) -> std::borrow::Cow<'_, [Shape]> {
+        shape_xf::all_at(&self.canvas.shapes, &self.canvas.auto, self.head_beats(), self.per_semitone())
+    }
+
+    /// Shape `s`'s transform as it shows: moved by the matrix, its values at the playhead.
+    pub(super) fn xf_now(&self, s: &Shape) -> shape_xf::Xf {
+        self.canvas.auto.get(&s.id).map_or(s.xf, |m| m.at(&s.xf, self.head_beats()))
+    }
+
+    /// Shape `i` as it shows.
+    pub(super) fn shown_shape(&self, i: usize) -> Option<Shape> {
+        self.canvas.shapes.get(i).map(|s| shape_xf::applied_with(s, &self.xf_now(s), self.per_semitone()).into_owned())
+    }
+
+    /// The selected shapes that show away from their drawing: their drawing (the canvas draws
+    /// it as a ghost).
+    pub(super) fn shape_ghosts(&self) -> Vec<Shape> {
+        self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).filter(|s| !self.xf_now(s).is_neutral()).cloned().collect()
+    }
+
+    /// Edits made on shapes as they showed (see [`Tangents::shown_shapes`]) carried back onto
+    /// their drawing: `orig` the shapes before the edit, by index.
+    pub(super) fn backed(&self, orig: &[(usize, Shape)], changed: Vec<(usize, Shape)>) -> Vec<(usize, Shape)> {
+        let k = self.per_semitone();
+        changed
+            .into_iter()
+            .map(|(i, s)| match orig.iter().find(|(j, _)| *j == i) {
+                Some((_, base)) => (i, shape_xf::back_with(&s, base, &self.xf_now(base), k)),
+                None => (i, s),
+            })
+            .collect()
     }
 
     pub(super) fn canvas_view(&self) -> canvas::CanvasView {
@@ -394,7 +447,7 @@ impl Tangents {
     fn grip_under(&self, at: Point) -> bool {
         let usable = self.editable_mask();
         let sel = &self.view.shape_sel;
-        !sel.is_empty() && crate::model::canvas::pick_masked(self.canvas_view(), &self.canvas.shapes, sel, self.view.anchor_sel, (at.x, at.y), usable).is_grip()
+        !sel.is_empty() && crate::model::canvas::pick_masked(self.canvas_view(), &self.shown_shapes(), sel, self.view.anchor_sel, (at.x, at.y), usable).is_grip()
     }
 
     fn canvas_press(&mut self, at: Point, mods: Mods, double: bool) {
@@ -602,16 +655,22 @@ impl Tangents {
         mods: Mods,
         gesture: Option<(String, u64)>,
     ) -> Option<(String, u64)> {
-        let Some(w) = orig.wave else { return gesture };
+        if orig.wave.is_none() {
+            return gesture;
+        }
         if gesture.is_none() && from.distance(at) < DRAG_THRESHOLD {
             return None;
         }
         let gesture = gesture.or_else(|| Some((self.studio.gesture(if width { "pulse-width" } else { "wave-frequency" }), self.new_mark())));
         let v = self.canvas_view();
-        let w = gripped(orig, w, v.to_pt(at.x, at.y), width, mods.shift, self.bar_beats());
+        // Held on the wave as it shows (see `model::shape_xf`), carried back.
+        let k = self.per_semitone();
+        let shown = shape_xf::applied(orig, k).into_owned();
+        let Some(sw) = shown.wave else { return gesture };
+        let w = gripped(&shown, sw, v.to_pt(at.x, at.y), width, mods.shift, self.bar_beats());
         if let Some((key, mark)) = &gesture {
             let (key, mark) = (key.clone(), *mark);
-            self.replace(&key, mark, &[(i, orig.with_wave(w))]);
+            self.replace(&key, mark, &[(i, shape_xf::back(&shown.with_wave(w), orig, k))]);
         }
         gesture
     }
@@ -751,8 +810,14 @@ impl Tangents {
         let mut shapes = shapes;
         // New shapes and copies get their ids (see `shapes::assign_ids`).
         crate::model::shapes::adopt_ids(&self.canvas.shapes, &mut shapes);
+        let was: Vec<u64> = shapes.iter().map(|s| s.id).collect();
         crate::model::shapes::assign_ids(&mut shapes);
         matrix.follow_shapes(&self.canvas.shapes, &shapes);
+        // Rows on shapes' transforms: a copy gets its own, the gone take theirs (see
+        // `shape_targets`).
+        let copies: Vec<(u64, u64)> = was.iter().zip(&shapes).filter(|(w, s)| **w != 0 && **w != s.id).map(|(w, s)| (s.id, *w)).collect();
+        matrix.copy_shape_rows(&copies);
+        matrix.drop_shape_targets(&shapes.iter().map(|s| s.id).collect());
         crate::model::physics::keep(&mut matrix, &self.canvas.shapes, &mut shapes);
         // A group left with one shape is no more (see `model::group`).
         crate::model::group::dissolve_singles(&mut shapes);
@@ -784,11 +849,14 @@ impl Tangents {
     pub(super) fn rerender(&mut self, key: &str) -> Res<()> {
         // Shapes of a muted group (or outside the soloed ones) play nothing (see `groups`).
         let shapes = crate::model::group::audible_shapes(&self.canvas.shapes, &self.projects.meta.group_muted, &self.projects.meta.group_soloed);
-        let notes = render_for(&self.studio, &shapes, self.view.grid, &self.projects.meta.tracks);
+        // Shapes moved by the matrix move as it has them (see `shape_targets`).
+        self.refresh_xf_automation();
+        let auto = &self.canvas.auto;
+        let notes = render_moving(&self.studio, &shapes, self.view.grid, &self.projects.meta.tracks, auto);
         self.studio.replace_rendered(key, &notes)?;
         set_detail_velocities(&mut self.studio, &self.projects.meta.tracks)?;
-        set_shape_velocities(&mut self.studio, &shapes, self.view.grid, &self.projects.meta.tracks)?;
-        set_shape_nudges(&mut self.studio, key, &shapes, self.view.grid, &self.projects.meta.tracks)?;
+        set_shape_velocities(&mut self.studio, &shapes, self.view.grid, &self.projects.meta.tracks, auto)?;
+        set_shape_nudges(&mut self.studio, key, &shapes, self.view.grid, &self.projects.meta.tracks, auto)?;
         // Code patterns follow the shapes (`x`), the scale and the bars too.
         self.regenerate(key)
     }
@@ -835,6 +903,8 @@ impl Tangents {
             self.projects.set_shapes(&self.canvas.shapes);
         }
         self.canvas.curve = None;
+        // The moving transforms as the matrix restored has them (the engine has their notes).
+        self.refresh_xf_automation();
         let n = self.canvas.shapes.len();
         self.view.shape_sel.retain(|i| *i < n);
         if let [s] = self.view.shape_sel.as_slice()

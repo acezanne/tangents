@@ -443,6 +443,9 @@ impl Tangents {
         if let What::Physics { owner, param } = t.what {
             return self.physics_travel(owner, param);
         }
+        if let What::ShapeXf { shape, field } = t.what {
+            return self.canvas.shapes.iter().find(|s| s.id == shape).map(|s| field.norm(s.xf.get(field)) as f32);
+        }
         if t.what.selector() {
             // The middle of the option's zone: the chord sounding, the part playing.
             let i = match t.what {
@@ -480,7 +483,7 @@ impl Tangents {
                 return Some(if *which == 0 { intensity } else { predict });
             }
             What::Velocity { .. } => return Some(1.0),
-            What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part => return None,
+            What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ShapeXf { .. } => return None,
             What::AuxSolo => return Some(if self.aux_solo_rest() { 1.0 } else { 0.0 }),
         };
         Some(range.travel(v))

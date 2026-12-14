@@ -138,6 +138,10 @@ pub struct Shape {
     /// made, or one from a file saved before shapes had ids).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub id: u64,
+    /// Its offset and scale (see `model::shape_xf`): applied on top of the geometry above when
+    /// it is drawn and rendered, never baked into it.
+    #[serde(default, skip_serializing_if = "crate::model::shape_xf::Xf::is_default")]
+    pub xf: crate::model::shape_xf::Xf,
 }
 
 impl PartialEq for Shape {
@@ -154,6 +158,7 @@ impl PartialEq for Shape {
             && self.block == o.block
             && self.mod_curve == o.mod_curve
             && self.group == o.group
+            && self.xf == o.xf
     }
 }
 
@@ -223,7 +228,7 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 impl Shape {
     /// A plain shape through `anchors`.
     pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
-        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0 }
+        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, xf: Default::default() }
     }
 
     /// A block chord shape (see `model::block`).
@@ -256,6 +261,7 @@ impl Shape {
             nudge_ms: self.nudge_ms,
             mod_curve: self.mod_curve, group: self.group.clone(),
             id: self.id,
+            xf: self.xf,
             ..Shape::new(self.inst, self.anchors.clone())
         }
     }
@@ -403,7 +409,7 @@ impl Shape {
         let mut anchors = self.anchors.clone();
         if self.is_straight(seg) {
             anchors.insert(seg + 1, Anchor::corner(p0.lerp(p3, u)));
-            return Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, ..Shape::new(self.inst, anchors) };
+            return Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, xf: self.xf, ..Shape::new(self.inst, anchors) };
         }
         let (a, b, c) = (p0.lerp(p1, u), p1.lerp(p2, u), p2.lerp(p3, u));
         let (ab, bc) = (a.lerp(b, u), b.lerp(c, u));
@@ -412,7 +418,7 @@ impl Shape {
         anchors[seg + 1].h_in = Some(c.sub(p3));
         anchors.insert(seg + 1, Anchor { at: m, h_in: Some(ab.sub(m)), h_out: Some(bc.sub(m)) });
         // The same curve: its ink stays (the path's length shares do not change).
-        Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, ..Shape::new(self.inst, anchors) }
+        Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, xf: self.xf, ..Shape::new(self.inst, anchors) }
     }
 
     /// The same path drawn the other way round (anchors reversed, in and out handles swapped;
@@ -423,7 +429,7 @@ impl Shape {
             return self.clone();
         }
         let anchors = self.anchors.iter().rev().map(|a| Anchor { at: a.at, h_in: a.h_out, h_out: a.h_in }).collect();
-        Shape { ink: self.ink.as_ref().map(|i| Box::new(i.reversed())), mod_curve: self.mod_curve, group: self.group.clone(), nudge_ms: self.nudge_ms, id: self.id, ..Shape::new(self.inst, anchors) }
+        Shape { ink: self.ink.as_ref().map(|i| Box::new(i.reversed())), mod_curve: self.mod_curve, group: self.group.clone(), nudge_ms: self.nudge_ms, id: self.id, xf: self.xf, ..Shape::new(self.inst, anchors) }
     }
 
     /// Anchor `i` toggled between a corner (no handles) and a smooth anchor (handles along the

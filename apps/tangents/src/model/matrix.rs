@@ -275,6 +275,9 @@ pub enum What {
     Chord,
     /// The part playing, a selector (its target's track is 0): off (none), then A, B, C …
     Part,
+    /// A canvas shape's offset or scale (see `model::shape_xf`), by the shape's id (its
+    /// target's track is 0): the app moves the shape, the engine never sees it.
+    ShapeXf { shape: u64, field: crate::model::shape_xf::Field },
 }
 
 impl What {
@@ -542,6 +545,36 @@ impl Matrix {
         self.drop_targets(|t| matches!(t.what, What::Physics { owner: o, .. } if o == owner));
     }
 
+    /// Takes away the targets on the transforms of shapes whose ids are not in `ids` (shapes
+    /// deleted), and rows left with none.
+    pub fn drop_shape_targets(&mut self, ids: &std::collections::HashSet<u64>) {
+        self.drop_targets(|t| matches!(t.what, What::ShapeXf { shape, .. } if !ids.contains(&shape)));
+    }
+
+    /// Copies (`copies`: new id, the id of the shape it copies) get rows of their own: each row
+    /// with a target on the copied shape's transform is added again, on the copy (as many as
+    /// fit, [`MAX_ROWS`]).
+    pub fn copy_shape_rows(&mut self, copies: &[(u64, u64)]) {
+        for (new, old) in copies {
+            let rows: Vec<Row> = self.rows.iter().filter(|r| r.targets.iter().any(|l| matches!(l.target.what, What::ShapeXf { shape, .. } if shape == *old))).cloned().collect();
+            for r in rows {
+                if self.rows.len() >= MAX_ROWS {
+                    return;
+                }
+                let id = self.next_id();
+                let targets = r
+                    .targets
+                    .iter()
+                    .filter_map(|l| match l.target.what {
+                        What::ShapeXf { shape, field } if shape == *old => Some(Link { target: Target { track: 0, what: What::ShapeXf { shape: *new, field } }, ..l.clone() }),
+                        _ => None,
+                    })
+                    .collect();
+                self.rows.push(Row { id, targets, ..r });
+            }
+        }
+    }
+
     /// Takes away the targets `gone` says, and the rows that loses their last (a row emptied by
     /// hand stays, waiting for a target).
     fn drop_targets(&mut self, gone: impl Fn(&Target) -> bool) {
@@ -705,9 +738,17 @@ pub fn curve_signal(strokes: &[Shape], n: usize) -> Vec<f32> {
 /// A canvas shape over one pass of an arrangement `beats` long, `n` points: its y over its own
 /// time span, normalised to its own vertical extent (a flat shape is 0.5); outside the span
 /// it holds the nearer end.
+#[cfg(test)]
 pub fn shape_signal(shape: &Shape, beats: f64, n: usize) -> Vec<f32> {
-    let s = Strokes::new(std::slice::from_ref(shape));
-    let Some((lo, hi)) = s.extent() else { return vec![0.5; n.max(1)] };
+    shape_signal_shown(shape, shape, beats, n)
+}
+
+/// [`shape_signal`] of `shown` (a shape with its offset and scale applied, see
+/// `model::shape_xf`) normalised to `drawn`'s vertical extent (its drawing's): offset up, it
+/// rises (and clips at the top); scaled about its bottom, it spans less or more of the range.
+pub fn shape_signal_shown(shown: &Shape, drawn: &Shape, beats: f64, n: usize) -> Vec<f32> {
+    let s = Strokes::new(std::slice::from_ref(shown));
+    let Some((lo, hi)) = Strokes::new(std::slice::from_ref(drawn)).extent() else { return vec![0.5; n.max(1)] };
     let span = hi - lo;
     (0..n.max(1))
         .map(|k| {

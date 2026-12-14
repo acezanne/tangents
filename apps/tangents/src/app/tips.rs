@@ -40,9 +40,9 @@ const PANEL_W: f32 = 228.0;
 const PANEL_PAD: f32 = 10.0;
 const TITLE_H: f32 = 16.0;
 pub(super) const ROW_H: f32 = 24.0;
-const ROW_GAP: f32 = 4.0;
+pub(super) const ROW_GAP: f32 = 4.0;
 /// The panel's columns: labels, then the slider (the rest), then the value, right-aligned.
-const LABEL_W: f32 = 62.0;
+pub(super) const LABEL_W: f32 = 62.0;
 pub(super) const VALUE_W: f32 = 34.0;
 pub(super) const COL_GAP: f32 = 8.0;
 /// The most characters of the panel's title (a caption's are about 4 to 5 px wide).
@@ -84,6 +84,12 @@ pub enum TipMsg {
     /// `model::block`).
     Steps(f32),
     Roll(f32),
+    /// The transform section (see `xf_panel`): a slider moved (slider units), a slider put
+    /// back, the anchor picked, the section folded or opened.
+    Xf(crate::model::shape_xf::Field, f32),
+    XfReset(crate::model::shape_xf::Field),
+    XfAnchor(u8),
+    XfFold,
 }
 
 /// The tooltip's item and since when; a panel slider's drag: its gesture, the canvas mark, the
@@ -96,6 +102,19 @@ pub struct Tips {
     /// side is kept while one of its sliders is dragged (smooth and simplify change the shape's
     /// box), so it never flips under the pointer.
     pub(super) spot: std::cell::Cell<Option<(Point, Side)>>,
+    /// The transform section folded or opened by hand (see `xf_panel`).
+    pub(super) xf_fold: super::xf_panel::XfFold,
+}
+
+impl Tips {
+    pub(super) fn drag_is_none(&self) -> bool {
+        self.drag.is_none()
+    }
+
+    /// The panel drag's gesture, mark and the selected shapes as they were when it began.
+    pub(super) fn drag_shapes(&self) -> Option<(String, u64, Vec<Shape>)> {
+        self.drag.as_ref().map(|d| (d.key.clone(), d.mark, d.shapes.clone()))
+    }
 }
 
 struct Drag {
@@ -228,7 +247,8 @@ impl Tangents {
                 Some(Rectangle::new(Point::new(x0, y), Size::new((x1 - x0).max(4.0), row_h)))
             }
             Item::Shape(i) => {
-                let (t0, t1, d0, d1) = self.canvas.shapes.get(i)?.bounds()?;
+                // Where it shows (its offset and scale applied, see `model::shape_xf`).
+                let (t0, t1, d0, d1) = self.shown_shape(i)?.bounds()?;
                 let v = self.canvas_view();
                 let (x0, y1) = v.to_screen(crate::model::shapes::Pt::new(t0, d0));
                 let (x1, y0) = v.to_screen(crate::model::shapes::Pt::new(t1, d1));
@@ -265,7 +285,7 @@ impl Tangents {
             }
             Item::Shape(i) => {
                 let s = self.canvas.shapes.get(i)?;
-                let (t0, t1, ..) = s.bounds()?;
+                let (t0, t1, ..) = self.shown_shape(i)?.bounds()?;
                 let q = soundcraft_time::TICKS_PER_QUARTER as f64;
                 let (a, b) = ((t0 * q).round() as i64, (t1 * q).round() as i64);
                 let inst = self
@@ -375,6 +395,7 @@ impl Tangents {
             .width(Length::Fill)
             .style(theme::thin_slider);
         let mut lines = 1usize;
+        let mut pw = PANEL_W;
         let title = text(panel_title(&title)).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
         let title = container(title).width(Length::Fill).height(TITLE_H).align_y(Alignment::Center).clip(true);
         // A lone shape with no physics tangents: their quiet "+" in the title line.
@@ -382,9 +403,17 @@ impl Tangents {
             (Owner::Canvas, [i]) => self.physics_title_plus(*i),
             _ => None,
         };
-        let title: Element<'_, Message> = match plus {
-            Some(p) => row![title, p].spacing(4).height(TITLE_H).align_y(Alignment::Center).into(),
-            None => title.into(),
+        // The transform section folded: its quiet "transform" in the title line (see `xf_panel`).
+        let chip = if owner == Owner::Canvas { self.xf_title_chip() } else { None };
+        let title: Element<'_, Message> = match (chip, plus) {
+            (None, None) => title.into(),
+            (chip, plus) => {
+                let mut r = row![title].spacing(6).height(TITLE_H).align_y(Alignment::Center);
+                for e in [chip, plus].into_iter().flatten() {
+                    r = r.push(e);
+                }
+                r.into()
+            }
         };
         let mut body = column![title, panel_row("velocity", vel.into(), Some(velocity_words(&vels)))].spacing(ROW_GAP);
         match owner {
@@ -408,6 +437,11 @@ impl Tangents {
             }
             Owner::Canvas => {
                 let shapes: Vec<&Shape> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).collect();
+                // Offset and scale (see `xf_panel`): a folded line, or four rows open.
+                let (xf, n) = self.xf_rows();
+                if self.xf_open() {
+                    pw = PANEL_W + super::xf_panel::XF_VALUE_W - VALUE_W;
+                }
                 if shapes.iter().any(|s| !s.is_made()) {
                     let first = shapes.iter().find(|s| !s.is_made()).map(|s| crate::model::tidy::Tidy::of(s)).unwrap_or_default();
                     for (name, value, m) in
@@ -438,15 +472,33 @@ impl Tangents {
                     lines += 1;
                     body = body.push(r);
                 }
+                // The transform section, open, last: beside, in a column of its own, where the
+                // editor is too short for one.
+                let phys = match self.view.shape_sel.as_slice() {
+                    [i] => self.physics_rows(*i),
+                    _ => Vec::new(),
+                };
+                if n > 0 && panel_height(lines + n + phys.len()) > room {
+                    let xf_w = PANEL_W + super::xf_panel::XF_VALUE_W - VALUE_W;
+                    for r in phys {
+                        lines += 1;
+                        body = body.push(r);
+                    }
+                    let side = container(iced::widget::Column::with_children(xf).spacing(ROW_GAP)).padding(Padding { top: TITLE_H + ROW_GAP, ..Padding::ZERO }).width(xf_w - 2.0 * PANEL_PAD);
+                    let both = row![body.width(PANEL_W - 2.0 * PANEL_PAD), side].spacing(2.0 * PANEL_PAD);
+                    let w = PANEL_W + xf_w;
+                    let el = container(both).padding(PANEL_PAD).width(w).style(theme::popover).into();
+                    return Some((at, (w, panel_height(lines.max(n))), el));
+                }
                 // A lone shape's physics tangents (see `physics`): below, or beside where the
                 // editor is too short for one column.
-                if let [i] = self.view.shape_sel.as_slice() {
-                    let rows = self.physics_rows(*i);
+                if !phys.is_empty() {
+                    let rows = phys;
                     if rows.len() > 1 && panel_height(lines + rows.len()) > room {
                         let n = rows.len();
                         let side = container(iced::widget::Column::with_children(rows).spacing(ROW_GAP)).padding(Padding { top: TITLE_H + ROW_GAP, ..Padding::ZERO }).width(PANEL_W - 2.0 * PANEL_PAD);
-                        let both = row![body.width(PANEL_W - 2.0 * PANEL_PAD), side].spacing(2.0 * PANEL_PAD);
-                        let w = 2.0 * PANEL_W;
+                        let both = row![body.width(pw - 2.0 * PANEL_PAD), side].spacing(2.0 * PANEL_PAD);
+                        let w = pw + PANEL_W;
                         let el = container(both).padding(PANEL_PAD).width(w).style(theme::popover).into();
                         return Some((at, (w, panel_height(lines.max(n))), el));
                     }
@@ -455,10 +507,14 @@ impl Tangents {
                         body = body.push(r);
                     }
                 }
+                lines += n;
+                for r in xf {
+                    body = body.push(r);
+                }
             }
             _ => {}
         }
-        Some((at, (PANEL_W, panel_height(lines)), container(body).padding(PANEL_PAD).width(PANEL_W).style(theme::popover).into()))
+        Some((at, (pw, panel_height(lines)), container(body).padding(PANEL_PAD).width(pw).style(theme::popover).into()))
     }
 
     /// Where the canvas selection's panel goes (see [`shape_spot`]), `at` the selection, in a
@@ -508,6 +564,10 @@ impl Tangents {
                 self.report(r);
             }
             TipMsg::Expression(v) => self.set_expression(owner, v),
+            TipMsg::Xf(f, x) => self.xf_slide(f, x),
+            TipMsg::XfReset(f) => self.xf_reset(f),
+            TipMsg::XfAnchor(a) => self.xf_anchor(a),
+            TipMsg::XfFold => self.xf_fold(),
             TipMsg::Steps(v) => self.set_block(owner, v, true),
             TipMsg::Roll(v) => self.set_block(owner, v, false),
             TipMsg::Nib(n) => {
@@ -641,6 +701,11 @@ impl Tangents {
         }
         let r = self.commit(&key, mark, shapes);
         self.report(r);
+    }
+
+    /// A canvas panel slider's drag begins (see [`Tangents::begin_panel_drag`]).
+    pub(super) fn begin_canvas_panel_drag(&mut self, what: &str) {
+        self.begin_panel_drag(Owner::Canvas, what, 0.0);
     }
 
     /// A slider drag begins (unless it has): one gesture, the selection as it was.
