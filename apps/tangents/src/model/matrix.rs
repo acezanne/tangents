@@ -576,7 +576,11 @@ impl Matrix {
     /// when as many come after it in both lists; one deleted is gone (its rows show the source
     /// missing). New shapes are added at the end.
     pub fn follow_shapes(&mut self, old: &[Shape], new: &[Shape]) {
-        if old.len() == new.len() || !self.rows.iter().any(|r| matches!(r.source, Source::Shape { .. })) {
+        if !self.rows.iter().any(|r| matches!(r.source, Source::Shape { .. })) {
+            return;
+        }
+        // Without ids on both sides, an edit in place of the same count moves nothing.
+        if old.len() == new.len() && !with_ids(old, new) {
             return;
         }
         let map = shape_moves(old, new);
@@ -591,7 +595,14 @@ impl Matrix {
 /// Where each of `old`'s shapes went in `new` (None: deleted), as [`Matrix::follow_shapes`] says:
 /// a shape found again (at or after the place reached) is there; one not found is deleted when
 /// the next old shape comes next in `new`, else edited in place.
+///
+/// With ids on every shape (see `shapes::assign_ids`), a shape is where its id is (reordered,
+/// edited, moved to another instrument: it is followed), and gone when its id is.
 pub fn shape_moves(old: &[Shape], new: &[Shape]) -> Vec<Option<usize>> {
+    if with_ids(old, new) {
+        let at: std::collections::HashMap<u64, usize> = new.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+        return old.iter().map(|s| at.get(&s.id).copied()).collect();
+    }
     let mut out = Vec::with_capacity(old.len());
     let mut j = 0usize;
     for (i, s) in old.iter().enumerate() {
@@ -606,6 +617,11 @@ pub fn shape_moves(old: &[Shape], new: &[Shape]) -> Vec<Option<usize>> {
         }
     }
     out
+}
+
+/// Whether every shape on both sides has an id.
+fn with_ids(old: &[Shape], new: &[Shape]) -> bool {
+    old.iter().chain(new).all(|s| s.id != 0)
 }
 
 // ---- signals ----------------------------------------------------------------------------------
@@ -765,6 +781,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
+            ..Default::default()
         }
     }
 

@@ -1260,7 +1260,8 @@ impl Tangents {
     }
 
     /// tg-sunnnnnnn: the gamepad's row as the pad has it (the master fader, the "volume" pad,
-    /// the "tone" pad, the presence fader), mid under the tone pad; the speaker's switch; and set
+    /// the "tone" pad, the presence fader), the input gain under the volume pad and mid under the
+    /// tone pad (both outside the gamepad's row); the speaker's switch; and set
     /// apart under them, the condition from mint to trash.
     fn sunnnnnnn(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
         use crate::ui::sunnnnnnn::{self as amp_ui, Which};
@@ -1316,13 +1317,35 @@ impl Tangents {
             let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, id, i))));
             (caption(name), fader, text(value).size(theme::CAPTION).color(theme::text_dim()))
         };
+        // Input, under the volume pad: its value in db, its travel the parameter's own.
+        let input_db = {
+            let stored = self.studio.fx_param(ch, slot, "input").unwrap_or_else(|| default("input"));
+            self.moved_or(&mix(MixMsg::Param(target, "input", KnobInput::Begin)), 0, stored)
+        };
+        let input = {
+            let travel = SUNNNNNNN_INFO.param("input").map_or(0.0, |p| p.to_normalized(input_db));
+            let mut f = Fader::new(travel, String::new());
+            f.horizontal = true;
+            // Narrower than mid's: its readout is longer and the pad's half is all it has.
+            f.width = 32.0;
+            f.height = 18.0;
+            f.color = ink;
+            f.automated = self.studio.fx_automated(ch, slot, "input");
+            let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, "input", i))));
+            let tip = container(text("gain before the first tube: push a quiet\nsource into the amp without touching\nmaster. 0 db as the amp always was.").size(theme::CAPTION))
+                .padding([4, 8])
+                .style(theme::popover);
+            let name = iced::widget::tooltip(caption("input"), tip, iced::widget::tooltip::Position::Top).gap(4);
+            let value = text(amp_ui::input_text(input_db)).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
+            row![name, space().width(Length::Fill), fader, value].spacing(4).align_y(Alignment::Center)
+        };
         // Mid, under the tone pad.
         let mid = travel("mid");
         let (name, fader, value) = small("mid", "mid", 56.0, amp_ui::dial(mid));
         let mid = row![name, space().width(Length::Fill), fader, value].spacing(6).align_y(Alignment::Center);
         let under = row![
             space().width(CHOP_FADER_W),
-            Row::new().push(space().width(Length::FillPortion(1))).push(container(mid).width(Length::FillPortion(1))).spacing(pads::PAD_GAP),
+            Row::new().push(container(input).width(Length::FillPortion(1))).push(container(mid).width(Length::FillPortion(1))).spacing(pads::PAD_GAP),
             space().width(CHOP_FADER_W),
         ]
         .spacing(4);
@@ -1330,6 +1353,8 @@ impl Tangents {
         let cab = (self.studio.fx_param(ch, slot, "cab").unwrap_or(0.0).round().max(0.0) as usize).min(CABS.len() - 1);
         let cabs = CABS.iter().enumerate().map(|(k, name)| ((*name).to_string(), k == cab, Some(mix(MixMsg::SunnnnnnnSet(ch, slot, "cab", k as f32))))).collect();
         let speaker = row![caption("speaker"), space().width(Length::Fill), controls::group_padded(cabs, [2.0, 7.0])].spacing(6).align_y(Alignment::Center);
+        let feedback = self.sunnnnnnn_feedback(ch, slot);
+        let tuner = self.sunnnnnnn_tuner(ch, slot);
         // The condition, its own: mint … trash.
         let c = travel("condition");
         let (_, fader, _) = small("condition", "condition", 132.0, String::new());
@@ -1344,7 +1369,60 @@ impl Tangents {
         let word = text(amp_ui::condition_word(c)).size(theme::CAPTION).color(theme::text_dim());
         let condition =
             row![name, container(word).width(40), space().width(Length::Fill), faint("mint"), fader, faint("trash")].spacing(6).align_y(Alignment::Center);
-        column![top, under, speaker, container(condition).padding(Padding { top: 6.0, ..Padding::ZERO })].spacing(8).into()
+        let body = column![top, under, speaker, feedback, container(condition).padding(Padding { top: 6.0, ..Padding::ZERO })].spacing(8);
+        column![tuner, body].into()
+    }
+
+    /// tg-sunnnnnnn's tuner row, under its header: the note in its colour, the cents meter, the
+    /// cents. Closed, the same row with no height (the tree keeps its shape).
+    fn sunnnnnnn_tuner(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use crate::ui::sunnnnnnn::{self as amp_ui, IN_TUNE};
+        let open = self.view.tuners.contains(&(ch, slot));
+        let shown = self.studio.channel_track(ch).and_then(|t| self.meters.amps.get(&t)).filter(|t| t.slot == slot).and_then(|t| t.shown);
+        let (note, cents) = amp_ui::tuner_words(shown);
+        let colour = match shown {
+            Some((n, _)) => crate::ui::note_colour::of(n),
+            None => theme::text_faint(),
+        };
+        let in_tune = shown.is_some_and(|(_, c)| c.abs() <= IN_TUNE);
+        let cents = text(cents).size(theme::CAPTION).color(if in_tune { theme::accent() } else { theme::text_dim() });
+        let line = row![
+            container(text(note).size(TEXT_SM).color(colour)).width(34),
+            amp_ui::meter(shown.map(|(_, c)| c)),
+            container(cents).width(26).align_x(iced::alignment::Horizontal::Right),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        let pad = if open { Padding { bottom: 10.0, ..Padding::ZERO } } else { Padding::ZERO };
+        container(line).height(if open { Length::Shrink } else { Length::Fixed(0.0) }).padding(pad).clip(true).into()
+    }
+
+    /// tg-sunnnnnnn's room feedback: its switch, and the intensity (1 … 11, dimmed while off).
+    fn sunnnnnnn_feedback(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use crate::ui::sunnnnnnn as amp_ui;
+        let target = Target::Fx(ch, slot);
+        let on = self.studio.fx_param(ch, slot, "feedback").unwrap_or(0.0) >= 0.5;
+        let info = SUNNNNNNN_INFO.param("feedback_amount");
+        let stored = self.studio.fx_param(ch, slot, "feedback_amount").or(info.map(|p| p.default)).unwrap_or(5.0);
+        let v = self.moved_or(&mix(MixMsg::Param(target, "feedback_amount", KnobInput::Begin)), 0, stored);
+        let mut f = Fader::new(info.map_or(0.4, |p| p.to_normalized(v)), String::new());
+        f.horizontal = true;
+        f.width = 72.0;
+        f.height = 18.0;
+        f.color = if on { self.channel_color(ch) } else { theme::fade(self.channel_color(ch), 0.35) };
+        f.automated = self.studio.fx_automated(ch, slot, "feedback_amount");
+        let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, "feedback_amount", i))));
+        let words = |s: &'static str| text(s).size(theme::CAPTION);
+        let tip = |e: Element<'static, Message>, s: &'static str| -> Element<'static, Message> {
+            let t = container(words(s)).padding([4, 8]).style(theme::popover);
+            iced::widget::tooltip(e, t, iced::widget::tooltip::Position::Top).gap(4).into()
+        };
+        let switch = controls::toggle("room feedback", on, Some(mix(MixMsg::SunnnnnnnSet(ch, slot, "feedback", if on { 0.0 } else { 1.0 }))));
+        let switch = tip(switch, "the speaker's sound coming back through the\nstrings: a held note blooms into feedback.\nthe speaker setting shapes the room.");
+        let dim = if on { theme::text_dim() } else { theme::text_faint() };
+        let name = tip(words("intensity").color(dim).into(), "how strongly the room couples back:\n1 a little sustain, 11 takes off readily.");
+        let value = container(text(amp_ui::intensity_text(v)).size(theme::CAPTION).color(dim)).width(16).align_x(iced::alignment::Horizontal::Right);
+        row![switch, space().width(Length::Fill), name, fader, value].spacing(6).align_y(Alignment::Center).into()
     }
 
     /// A device's "gyro → sends" switch (see `pad_map`): available with a pad whose motion is

@@ -175,6 +175,7 @@ fn the_files_timing_and_velocities_survive_later_canvas_edits() {
             crate::model::shapes::Anchor::corner(crate::model::shapes::Pt::new(0.0, 3.0)),
             crate::model::shapes::Anchor::corner(crate::model::shapes::Pt::new(2.0, 3.0)),
         ],
+        ..Default::default()
     });
     let mark = a.new_mark();
     a.commit(&key, mark, all).unwrap();

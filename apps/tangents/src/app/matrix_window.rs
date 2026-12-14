@@ -976,7 +976,7 @@ impl Tangents {
             Some(CurveDrag::Wave(a, b, period, _)) => return Some(Shape::of_wave(0, self.curve_wave(*a, *b, *period))),
             _ => e.placing.clone()?,
         };
-        Some(Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors })
+        Some(Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors, ..Default::default() })
     }
 
     pub(super) fn curve_input(&mut self, cid: u64, input: CurveInput) {

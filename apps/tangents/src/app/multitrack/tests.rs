@@ -283,6 +283,7 @@ fn the_folders_strip_works_on_the_sum_and_a_channels_level_is_automatable() {
             ink: None,
             inst: 0,
             anchors: vec![crate::model::shapes::Anchor::corner(pt(0.0, 0.0)), crate::model::shapes::Anchor::corner(pt(1.0, 0.0))],
+            ..Default::default()
         }];
     });
     let target = crate::model::matrix::Target { track: ch[0].0, what: crate::model::matrix::What::Volume };

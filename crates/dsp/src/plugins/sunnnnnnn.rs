@@ -4,6 +4,9 @@
 //!
 //! **The signal path**, every nonlinear stage at four times the host rate (see `os`):
 //!
+//! 0. **Input gain** (`input`, -12 … +24 dB, 0 by default): a level before the first grid, so
+//!    a quiet source can push the amp as a hot guitar would. It is not compensated after: the
+//!    power stage's own compression keeps the output from rising as fast as the drive.
 //! 1. **Input**: two channels, normal and brite, jumpered (both hear the guitar). Each channel's
 //!    first triode is the same (one stage computed for both): gain 35, its plate swinging softly
 //!    towards cutoff and harder into grid conduction (asymmetric: even harmonics when pushed),
@@ -41,6 +44,14 @@
 //!     here `master` is a level after the power stage, so the power amp can be driven hard at
 //!     any loudness. At 0 it is silent.
 //!
+//! **Room feedback** (see `howl`; off by default): the loop a loud amp closes through the air,
+//! from the speaker back to the strings and the pickup, its strings tuned by the pitch tracker.
+//! `feedback_amount` is its intensity, 1 to 11.
+//!
+//! **The tuner** (see `pitch`): the same tracker reads the input's note for the panel's tuner
+//! (see [`Plugin::amp_reading`]). It runs only while the loop is on or a tuner is open
+//! ([`set_tuner_open`]): otherwise it costs nothing.
+//!
 //! **Condition** (see `wear`): sag, tube mismatch and drift, tone drift, hum and hiss, and from
 //! 0.6 up dirty pots and microphonics. All of it follows the timeline position and the
 //! instance's `serial` (its seed), so a bounce sounds as the live transport does. The noise is
@@ -55,17 +66,20 @@
 //! every state; inputs that are not finite count as silence.
 
 mod cab;
+pub mod howl;
 mod os;
+pub mod pitch;
 pub mod stack;
 mod wear;
 
 pub use cab::{CABS, OFF, response_db as cab_response_db};
 pub use wear::ROUGH_FROM;
 
-use crate::params::{Params, choice, lin, param_plumbing};
+use crate::params::{Params, choice, lin, param_plumbing, toggle};
 use crate::util::{Smoother, flush, frames_in, sane_channels, sane_sr, time_coef};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Transport, Unit};
 use os::{FACTOR, Oversampler};
+use std::sync::atomic::{AtomicBool, Ordering};
 use stack::{Knobs, Stack};
 use wear::{Ring, Wear};
 
@@ -80,8 +94,11 @@ const PRESENCE: usize = 6;
 const CONDITION: usize = 7;
 const CAB: usize = 8;
 const SERIAL: usize = 9;
+const INPUT: usize = 10;
+const FEEDBACK: usize = 11;
+const FEEDBACK_AMOUNT: usize = 12;
 
-static PARAMS: [ParamInfo; 10] = [
+static PARAMS: [ParamInfo; 13] = [
     lin("master", "Master", 0.0, 1.0, 0.6, Unit::None),
     lin("normal", "Normal", 0.0, 1.0, 0.5, Unit::None),
     lin("brite", "Brite", 0.0, 1.0, 0.25, Unit::None),
@@ -92,7 +109,39 @@ static PARAMS: [ParamInfo; 10] = [
     lin("condition", "Condition", 0.0, 1.0, 0.2, Unit::None),
     choice("cab", "Speaker", &CABS, 0),
     lin("serial", "Serial", 0.0, 9999.0, 0.0, Unit::None),
+    // Last, so the older parameters keep their places.
+    lin("input", "Input", INPUT_MIN_DB, INPUT_MAX_DB, 0.0, Unit::Db),
+    toggle("feedback", "Room Feedback", false),
+    lin("feedback_amount", "Feedback Intensity", 1.0, 11.0, 5.0, Unit::None),
 ];
+
+/// Whether a tuner is open on a panel (the app sets it): the pitch tracker runs then.
+static TUNER_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Tells the amps a tuner is open (or none is), so they track the input's pitch (or stop).
+pub fn set_tuner_open(open: bool) {
+    TUNER_OPEN.store(open, Ordering::Relaxed);
+}
+
+/// What the amp tells the panel after each block while it tracks (see [`set_tuner_open`]):
+/// the input's pitch, `hz` 0 when there is no clear note.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct AmpReading {
+    pub hz: f32,
+    pub clarity: f32,
+    /// Analyses finished so far (a new reading when it moves).
+    pub count: u32,
+}
+
+/// The input gain's range (dB).
+pub const INPUT_MIN_DB: f32 = -12.0;
+pub const INPUT_MAX_DB: f32 = 24.0;
+
+/// The input gain for `input` dB (0 dB is exactly 1).
+pub fn input_gain(db: f32) -> f32 {
+    let db = if db.is_finite() { db.clamp(INPUT_MIN_DB, INPUT_MAX_DB) } else { 0.0 };
+    10f32.powf(db / 20.0)
+}
 
 pub static SUNNNNNNN_INFO: PluginInfo = PluginInfo {
     id: "tg-sunnnnnnn",
@@ -160,6 +209,13 @@ const SUB: usize = 16;
 const SLOW_EVERY: usize = 64;
 /// Dirty-pot chunks (samples).
 const CHUNK: usize = 64;
+/// The strings' glide to a new note (s), the least clarity they follow, the air's drift (ms;
+/// more when worn) and the tail with the room feedback on (s).
+const GLIDE_S: f32 = 0.04;
+const FOLLOW: f32 = 0.85;
+const DRIFT_MS: f32 = 0.04;
+const DRIFT_WORN_MS: f32 = 0.2;
+const FEEDBACK_TAIL_S: f32 = 3.0;
 
 /// The output level for `master` travel.
 pub fn master_gain(t: f32) -> f32 {
@@ -435,6 +491,7 @@ pub struct Sunnnnnnn {
     ch: usize,
     amps: [Amp; 2],
     master: Smoother,
+    input: Smoother,
     normal: Smoother,
     brite: Smoother,
     bass: Smoother,
@@ -466,6 +523,22 @@ pub struct Sunnnnnnn {
     stack_dirty: bool,
     /// Amps running in the last block.
     lanes: usize,
+    /// The room feedback: each amp's loop, its switch (faded) and coupling, the speaker
+    /// setting's path, the strings' note (0: none yet) and where it glides to.
+    loops: [howl::Loop; 2],
+    fb_gate: Smoother,
+    fb_couple: Smoother,
+    fb_on: bool,
+    room: usize,
+    note: f32,
+    note_to: f32,
+    seen: u32,
+    delays: [f32; 3],
+    /// The pitch tracker (the tuner's and the strings'), and whether it ran last block.
+    tracker: pitch::Tracker,
+    tracking: bool,
+    /// Whether the loop ran last sub-block (it starts clean).
+    fed: bool,
 }
 
 impl Default for Sunnnnnnn {
@@ -483,6 +556,7 @@ impl Sunnnnnnn {
             ch: 2,
             amps: [Amp::default(), Amp::default()],
             master: Smoother::new(0.0),
+            input: Smoother::new(1.0),
             normal: Smoother::new(0.0),
             brite: Smoother::new(0.0),
             bass: Smoother::new(0.5),
@@ -509,6 +583,18 @@ impl Sunnnnnnn {
             slow_stale: true,
             stack_dirty: true,
             lanes: 1,
+            loops: [howl::Loop::default(), howl::Loop::default()],
+            fb_gate: Smoother::new(0.0),
+            fb_couple: Smoother::new(howl::coupling(5.0)),
+            fb_on: false,
+            room: 0,
+            note: 0.0,
+            note_to: 0.0,
+            seen: 0,
+            delays: [1.0; 3],
+            tracker: pitch::Tracker::default(),
+            tracking: false,
+            fed: false,
         };
         s.update();
         s.snap();
@@ -522,6 +608,7 @@ impl Sunnnnnnn {
 
     fn update(&mut self) {
         self.master.set(master_gain(self.p.v(MASTER)));
+        self.input.set(input_gain(self.p.v(INPUT)));
         self.normal.set(stack::audio_taper(f64::from(self.p.v(NORMAL))) as f32);
         self.brite.set(self.p.v(BRITE));
         self.bass.set(self.p.v(BASS));
@@ -532,6 +619,18 @@ impl Sunnnnnnn {
         let cab = self.p.choice(CAB).min(OFF);
         for a in &mut self.amps {
             a.cab.choose(cab);
+        }
+        self.fb_on = self.p.v(FEEDBACK) >= 0.5;
+        self.fb_gate.set(if self.fb_on { 1.0 } else { 0.0 });
+        self.fb_couple.set(howl::coupling(self.p.v(FEEDBACK_AMOUNT)));
+        if cab != self.room {
+            self.room = cab;
+            for l in &mut self.loops {
+                l.choose(cab, self.sr);
+                if self.note > 0.0 {
+                    l.tune(self.note, self.sr);
+                }
+            }
         }
         let serial = self.serial();
         if Wear::new(serial).seed != self.wear.seed {
@@ -544,6 +643,7 @@ impl Sunnnnnnn {
     fn snap(&mut self) {
         for s in [
             &mut self.master,
+            &mut self.input,
             &mut self.normal,
             &mut self.brite,
             &mut self.bass,
@@ -551,6 +651,8 @@ impl Sunnnnnnn {
             &mut self.treble,
             &mut self.presence,
             &mut self.condition,
+            &mut self.fb_gate,
+            &mut self.fb_couple,
         ] {
             s.snap();
         }
@@ -588,6 +690,64 @@ impl Sunnnnnnn {
     /// Whether a knob is moving (dirty pots crackle then).
     fn knobs_moving(&self) -> bool {
         [&self.normal, &self.brite, &self.bass, &self.mid, &self.treble, &self.presence].iter().any(|s| s.settling())
+    }
+
+    /// Whether the room feedback runs (on, or fading out).
+    fn feeding(&self) -> bool {
+        self.fb_on || self.fb_gate.value() > 0.0
+    }
+
+    /// Once per sub-block (`len` samples): the tracker on or off, the strings' note, the
+    /// room's delays.
+    fn steer(&mut self, len: usize) {
+        let feeding = self.feeding();
+        let track = feeding || TUNER_OPEN.load(Ordering::Relaxed);
+        if track != self.tracking {
+            if !track {
+                self.tracker.reset();
+            }
+            self.tracking = track;
+        }
+        if feeding != self.fed {
+            self.fed = feeding;
+            self.loops.iter_mut().for_each(howl::Loop::reset);
+        }
+        if !feeding {
+            return;
+        }
+        // A new clear note: the strings glide to it.
+        if self.tracker.analyses != self.seen {
+            self.seen = self.tracker.analyses;
+            if let Some(p) = self.tracker.found
+                && p.clarity >= FOLLOW
+            {
+                self.note_to = p.hz;
+            }
+        }
+        if self.note_to > 0.0 {
+            let before = self.note;
+            self.note = if before <= 0.0 {
+                self.note_to
+            } else {
+                let k = (-(len as f32) / (GLIDE_S * self.sr)).exp();
+                self.note_to * (before / self.note_to).powf(k)
+            };
+            if before <= 0.0 || (self.note / before - 1.0).abs() > 1e-5 {
+                for l in &mut self.loops {
+                    l.tune(self.note, self.sr);
+                }
+            }
+        }
+        // The air drifts: two slow swings set by the seed, wider when worn.
+        let t = self.pos as f64 / f64::from(self.sr);
+        let seed = self.wear.seed;
+        let phase = |k: u32| ((seed >> k) & 0xffff) as f64 / 65_536.0 * std::f64::consts::TAU;
+        let tau = std::f64::consts::TAU;
+        let swing = 0.6 * (tau * 0.17 * t + phase(0)).sin() + 0.4 * (tau * 0.071 * t + phase(16)).sin();
+        let ms = (DRIFT_MS + DRIFT_WORN_MS * self.condition.value()) * swing as f32;
+        let room = &howl::ROOMS[self.room.min(howl::ROOMS.len() - 1)];
+        let per_ms = 0.001 * self.sr;
+        self.delays = [(room.delay_ms + ms) * per_ms, (room.reflections[0].0 + ms) * per_ms, (room.reflections[1].0 + ms) * per_ms];
     }
 
     /// The input's level, for the wake and the microphonics.
@@ -689,14 +849,19 @@ impl Sunnnnnnn {
             for a in &mut self.amps {
                 a.shift = 0.0;
             }
+            self.loops.iter_mut().for_each(howl::Loop::reset);
         }
         true
     }
 
     fn block(&mut self, io: &mut [Vec<f32>], ch: usize, from: usize, to: usize, lanes: usize) {
+        let feeding = self.feeding();
         for n in from..to {
             let read = |c: usize| io.get(c).and_then(|b| b.get(n)).copied().filter(|v| v.is_finite()).unwrap_or(0.0);
             let ins = [read(0), if lanes > 1 { read(1) } else { 0.0 }];
+            if self.tracking {
+                self.tracker.push(if lanes > 1 { 0.5 * (ins[0] + ins[1]) } else { ins[0] });
+            }
             let kick = self.listen(ins[0].abs().max(ins[1].abs()));
             let c = self.condition.next();
             let (grid, ripple) = self.noise(c, kick);
@@ -711,10 +876,22 @@ impl Sunnnnnnn {
             };
             let load = 0.7 + 0.6 * (1.0 - self.supply.level) / self.slow.sag.max(0.01);
             let master = self.master.next();
+            // At 0 dB exactly `IN_VOLTS`: the grid sees what it always did.
+            let volts = IN_VOLTS * self.input.next();
+            // The room feedback's coupling now: faded in and out, asleep with the amp.
+            let couple = if feeding { self.fb_gate.next() * self.fb_couple.next() * self.wake } else { 0.0 };
             let mut draw = 0.0;
             let mut out = [0.0f32; 2];
             for (i, o) in out.iter_mut().enumerate().take(lanes) {
-                *o = self.lane(i, (ins[i] * contact) * IN_VOLTS + grid, &now, ripple * load, &mut draw) * master;
+                let x = ins[i] * contact;
+                // The strings' sound joins the guitar's at the pickup.
+                let x = if feeding { x + self.loops[i].out } else { x };
+                let y = self.lane(i, x * volts + grid, &now, ripple * load, &mut draw);
+                if feeding {
+                    let room = &howl::ROOMS[self.room.min(howl::ROOMS.len() - 1)];
+                    self.loops[i].run(y, room, self.delays, couple, self.note > 0.0);
+                }
+                *o = y * master;
             }
             self.sag(draw, lanes);
             let mut peak = 0.0f32;
@@ -741,10 +918,15 @@ impl Plugin for Sunnnnnnn {
         for a in &mut self.amps {
             a.prepare(sr, cab);
         }
-        for s in [&mut self.master, &mut self.normal, &mut self.presence, &mut self.condition] {
+        self.room = cab;
+        for l in &mut self.loops {
+            l.prepare(sr, cab);
+        }
+        self.tracker.prepare(sr);
+        for s in [&mut self.master, &mut self.input, &mut self.normal, &mut self.presence, &mut self.condition, &mut self.fb_gate] {
             s.set_time(25.0, sr);
         }
-        for s in [&mut self.brite, &mut self.bass, &mut self.mid, &mut self.treble] {
+        for s in [&mut self.brite, &mut self.bass, &mut self.mid, &mut self.treble, &mut self.fb_couple] {
             s.set_time(40.0, sr);
         }
         self.supply.fall = time_coef(SAG_ATTACK_MS, sr * FACTOR as f32);
@@ -766,6 +948,9 @@ impl Plugin for Sunnnnnnn {
         self.crackle = (0, 0.0);
         self.asleep = false;
         self.quiet = 0;
+        self.loops.iter_mut().for_each(howl::Loop::reset);
+        self.tracker.reset();
+        (self.note, self.note_to, self.seen) = (0.0, 0.0, self.tracker.analyses);
         self.slow_stale = true;
         self.update();
         self.snap();
@@ -809,13 +994,23 @@ impl Plugin for Sunnnnnnn {
                 self.slow_now();
             }
             self.refresh(len);
+            self.steer(len);
             self.block(io, ch, at, at + len, lanes);
             at += len;
         }
     }
 
     fn tail_samples(&self) -> usize {
-        (0.3 * self.sr) as usize
+        // With the room feedback on: the wake's two seconds, its fade and the strings' ring.
+        let secs = if self.fb_on { FEEDBACK_TAIL_S } else { 0.3 };
+        (secs * self.sr) as usize
+    }
+
+    fn amp_reading(&self) -> Option<AmpReading> {
+        self.tracking.then(|| {
+            let p = self.tracker.found.unwrap_or_default();
+            AmpReading { hz: p.hz, clarity: p.clarity, count: self.tracker.analyses }
+        })
     }
 }
 

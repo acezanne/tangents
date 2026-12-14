@@ -33,6 +33,7 @@ pub use plugins::chop::ChopReading;
 pub use plugins::dub::DubReading;
 pub use plugins::duck::DuckReading;
 pub use plugins::eq::{eq1_response, eq7_response};
+pub use plugins::sunnnnnnn::AmpReading;
 pub use plugins::tune::TuneReading;
 
 use std::sync::Arc;
@@ -256,6 +257,11 @@ pub trait Plugin: Send {
     }
     /// tg-basics' compressor (none for every other plugin), read like [`Plugin::brick_reading`].
     fn basics_reading(&self) -> Option<BasicsReading> {
+        None
+    }
+    /// tg-sunnnnnnn's tuner (none for every other plugin, and none while it does not track),
+    /// read like [`Plugin::brick_reading`].
+    fn amp_reading(&self) -> Option<AmpReading> {
         None
     }
     /// Gain reduction in dB for metering (a non-negative amount); 0 for non-dynamics plugins.

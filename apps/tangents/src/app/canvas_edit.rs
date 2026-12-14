@@ -572,6 +572,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
+            ..Default::default()
         }
     }
 
@@ -669,6 +670,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]),
+            ..Default::default()
         };
         let mut a = canvas_app(vec![curve.clone()]);
         let p = at(&a, 0.0, 0.0);
@@ -753,5 +755,64 @@ mod tests {
         assert_eq!(a.canvas.shapes[0], line((0.0, 2.0), (1.0, 0.0)));
         assert!(a.status.is_none(), "{:?}", a.status);
         let _ = BoxHandle::Rotate;
+    }
+
+    #[test]
+    fn shapes_keep_their_ids_through_edits_and_undo_and_copies_get_their_own() {
+        let mut a = canvas_app(vec![line((0.0, 0.0), (1.0, 0.0)), line((0.0, 4.0), (1.0, 4.0))]);
+        let ids = |a: &Tangents| a.canvas.shapes.iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(&a), vec![1, 2], "new shapes get fresh ids");
+        // An edit keeps them.
+        let _ = a.update(Message::SelectAll);
+        let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 0, beats: 1, semitones: 0 }));
+        assert_eq!(ids(&a), vec![1, 2]);
+        // Duplicate and the bars' "+" (copies of the last bar's shapes): the copies get their own.
+        let _ = a.update(Message::Duplicate);
+        assert_eq!(ids(&a), vec![1, 2, 3, 4]);
+        let _ = a.update(Message::Canvas(CanvasInput::Bars(crate::model::bars::BarStep::Add)));
+        let got = ids(&a);
+        assert!(got.len() > 4 && got[..4] == [1, 2, 3, 4], "{got:?}");
+        let mut unique = got.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), got.len(), "every id once: {got:?}");
+        // Undo and redo bring the ids back as they were; a shape made again equal to one there
+        // (not cloned) is that shape.
+        let _ = a.update(Message::Undo);
+        assert_eq!(ids(&a), vec![1, 2, 3, 4]);
+        let mut remade = a.canvas.shapes.clone();
+        remade[1] = line((1.0, 4.0), (2.0, 4.0));
+        let mut fresh = remade.clone();
+        crate::model::shapes::adopt_ids(&a.canvas.shapes, &mut fresh);
+        assert_eq!(fresh.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+        let _ = a.update(Message::Undo);
+        assert_eq!(ids(&a), vec![1, 2]);
+        let _ = a.update(Message::Redo);
+        assert_eq!(ids(&a), vec![1, 2, 3, 4]);
+        // Moved to another layer (a modulation curve): the same id.
+        let moved: Vec<Shape> = a.canvas.shapes.iter().enumerate().map(|(i, s)| if i == 0 { s.on_layer(s.inst, true) } else { s.clone() }).collect();
+        a.edit_shapes("make curve", moved);
+        assert_eq!(ids(&a), vec![1, 2, 3, 4]);
+        assert!(a.canvas.shapes[0].mod_curve);
+    }
+
+    #[test]
+    fn old_shapes_get_ids_in_order_and_ids_follow_a_reorder() {
+        // A file from before ids: none in it.
+        let json = r#"[{"inst":0,"anchors":[{"at":{"t":0.0,"d":0.0}}]},{"inst":1,"anchors":[{"at":{"t":1.0,"d":2.0}}]}]"#;
+        let mut shapes: Vec<Shape> = serde_json::from_str(json).unwrap();
+        assert!(shapes.iter().all(|s| s.id == 0));
+        crate::model::shapes::assign_ids(&mut shapes);
+        assert_eq!(shapes.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2]);
+        // Saved with them, read back the same; a second assignment changes nothing.
+        let again: Vec<Shape> = serde_json::from_str(&serde_json::to_string(&shapes).unwrap()).unwrap();
+        assert_eq!(again, shapes);
+        // A row on shape 2 follows it to the front when the shapes are reordered.
+        let reordered = vec![shapes[1].clone(), shapes[0].clone()];
+        assert_eq!(crate::model::matrix::shape_moves(&shapes, &reordered), vec![Some(1), Some(0)]);
+        let mut m = crate::model::matrix::Matrix::default();
+        m.rows.push(crate::model::matrix::Row::new(1, crate::model::matrix::Source::Shape { index: 1 }, Vec::new()));
+        m.follow_shapes(&shapes, &reordered);
+        assert_eq!(m.rows[0].source, crate::model::matrix::Source::Shape { index: 0 });
     }
 }

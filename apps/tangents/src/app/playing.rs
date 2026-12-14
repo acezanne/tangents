@@ -262,6 +262,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt { t: 0.0, d: 3.0 }), Anchor::corner(Pt { t: 2.0, d: 3.0 })],
+            ..Default::default()
         };
         a.edit_shapes("draw", vec![line]);
         let _ = a.update(Message::Dismiss);

@@ -749,6 +749,9 @@ impl Tangents {
         // copies get ids and rows of their own, the gone take theirs (see `model::physics`).
         let mut matrix = self.projects.meta.matrix.clone();
         let mut shapes = shapes;
+        // New shapes and copies get their ids (see `shapes::assign_ids`).
+        crate::model::shapes::adopt_ids(&self.canvas.shapes, &mut shapes);
+        crate::model::shapes::assign_ids(&mut shapes);
         matrix.follow_shapes(&self.canvas.shapes, &shapes);
         crate::model::physics::keep(&mut matrix, &self.canvas.shapes, &mut shapes);
         // A group left with one shape is no more (see `model::group`).
@@ -854,7 +857,7 @@ impl Tangents {
             (_, Some(c)) => c.clone(),
             _ => return None,
         };
-        Some(Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors })
+        Some(Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst, anchors, ..Default::default() })
     }
 
     /// Briefly plays the first note a shape renders to.

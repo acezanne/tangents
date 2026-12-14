@@ -217,6 +217,7 @@ mod tests {
             ink: None,
             inst,
             anchors: vec![Anchor::corner(Pt { t: 0.0, d }), Anchor::corner(Pt { t: 1.0, d })],
+            ..Default::default()
         }
     }
 

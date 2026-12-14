@@ -19,6 +19,8 @@ use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
 use iced::{Color, Element, Point, Rectangle, Renderer, Theme, mouse};
 use soundcraft_dsp::plugins::sunnnnnnn::stack::{Knobs, response_db};
+use soundcraft_dsp::AmpReading;
+use soundcraft_dsp::plugins::sunnnnnnn::pitch::{Pitch, Steady};
 use soundcraft_dsp::plugins::sunnnnnnn::{SUNNNNNNN_INFO, drive_at, master_db, power_curve};
 
 /// Which of the two pads.
@@ -64,6 +66,17 @@ pub fn master_text(t: f32) -> String {
     master_db(t).map_or_else(|| "off".to_string(), |db| format!("{db:+.1} db"))
 }
 
+/// The input gain's readout: "+6 db", "0 db" (whole decibels: the slider is small).
+pub fn input_text(db: f32) -> String {
+    let db = if db.is_finite() { db.round() } else { 0.0 };
+    if db == 0.0 { "0 db".to_string() } else { format!("{db:+.0} db") }
+}
+
+/// The feedback intensity's readout: "1" … "11".
+pub fn intensity_text(v: f32) -> String {
+    format!("{}", if v.is_finite() { v.round().clamp(1.0, 11.0) } else { 5.0 } as i32)
+}
+
 /// The condition in a word.
 pub fn condition_word(c: f32) -> &'static str {
     match c {
@@ -73,6 +86,79 @@ pub fn condition_word(c: f32) -> &'static str {
         c if c < 0.85 => "tired",
         _ => "trash",
     }
+}
+
+/// A tuner's readout, by track (see `app::mixer::Meters`): the amp's slot, the last reading
+/// taken, and the steadied note with its cents.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Tuner {
+    pub slot: usize,
+    count: u32,
+    steady: Steady,
+    pub shown: Option<(i32, f32)>,
+}
+
+impl Tuner {
+    /// A reading in: only a new analysis moves the readout.
+    pub fn feed(&mut self, slot: usize, r: AmpReading) {
+        if slot != self.slot {
+            *self = Tuner { slot, ..Tuner::default() };
+        }
+        if r.count == self.count {
+            return;
+        }
+        self.count = r.count;
+        let p = (r.hz > 0.0).then_some(Pitch { hz: r.hz, clarity: r.clarity });
+        self.shown = self.steady.feed(p);
+    }
+}
+
+/// In tune within this many cents.
+pub const IN_TUNE: f32 = 3.0;
+
+/// The tuner's words: the note ("e2"), its cents ("+4"); a dash with no note.
+pub fn tuner_words(shown: Option<(i32, f32)>) -> (String, String) {
+    match shown {
+        Some((n, c)) => (crate::model::scales::pitch_name(n.clamp(0, 127) as u8), format!("{:+.0}", c.round()).replace("+0", "0").replace("-0", "0")),
+        None => ("–".into(), String::new()),
+    }
+}
+
+/// The tuner's meter: a hairline from -50 to +50 cents, its centre marked, the needle a glowing
+/// dot (the accent within [`IN_TUNE`] cents).
+pub struct Meter {
+    pub cents: Option<f32>,
+}
+
+impl<M> canvas::Program<M> for Meter {
+    type State = ();
+
+    fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let (w, h) = (bounds.width, bounds.height);
+        let mid = (h / 2.0).round() + 0.5;
+        let x_of = |c: f32| 4.0 + (w - 8.0) * (c.clamp(-50.0, 50.0) + 50.0) / 100.0;
+        f.stroke(&Path::line(Point::new(x_of(-50.0), mid), Point::new(x_of(50.0), mid)), Stroke::default().with_width(1.0).with_color(ink(40)));
+        for c in [-25.0f32, 25.0] {
+            let x = x_of(c).round() + 0.5;
+            f.stroke(&Path::line(Point::new(x, mid - 2.0), Point::new(x, mid + 2.0)), Stroke::default().with_width(1.0).with_color(ink(40)));
+        }
+        let x = x_of(0.0).round() + 0.5;
+        f.stroke(&Path::line(Point::new(x, mid - 5.0), Point::new(x, mid + 5.0)), Stroke::default().with_width(1.0).with_color(ink(90)));
+        if let Some(c) = self.cents {
+            let color = if c.abs() <= IN_TUNE { theme::accent() } else { theme::text() };
+            let at = Point::new(x_of(c), mid);
+            f.stroke(&Path::line(Point::new(x, mid), at), Stroke::default().with_width(1.5).with_color(theme::fade(color, 0.5)));
+            f.fill(&Path::circle(at, 5.0), theme::fade(color, 0.18));
+            f.fill(&Path::circle(at, 2.5), color);
+        }
+        vec![f.into_geometry()]
+    }
+}
+
+/// The tuner's meter, across what it is given.
+pub fn meter<'a, M: 'a>(cents: Option<f32>) -> Element<'a, M> {
+    canvas::Canvas::new(Meter { cents }).width(iced::Length::Fill).height(16).into()
 }
 
 pub struct Pad {
@@ -224,6 +310,12 @@ mod tests {
         assert_eq!(master_text(0.0), "off");
         assert_eq!(master_text(1.0), "+6.0 db");
         assert_eq!((condition_word(0.0), condition_word(1.0)), ("mint", "trash"));
+        assert_eq!(tuner_words(None), ("–".to_string(), String::new()));
+        assert_eq!(tuner_words(Some((40, 4.4))), ("e2".to_string(), "+4".to_string()));
+        assert_eq!(tuner_words(Some((69, -0.3))), ("a4".to_string(), "0".to_string()));
+        assert_eq!(intensity_text(5.0), "5");
+        assert_eq!(intensity_text(10.6), "11");
+        assert_eq!((input_text(0.0), input_text(-0.3), input_text(17.6), input_text(-12.0)), ("0 db".into(), "0 db".into(), "+18 db".into(), "-12 db".into()));
         let p = Pad { which: Which::Tone, x: 0.3, y: 0.7, mid: 0.5, ink: Color::WHITE, automated: false, route: Default::default() };
         assert_eq!(p.values(), ("bass 3.0".to_string(), "treble 7.0".to_string()));
     }

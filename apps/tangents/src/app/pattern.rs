@@ -476,6 +476,7 @@ pub(super) mod tests {
             ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(0.0, 2.0)), Anchor::corner(Pt::new(4.0, 2.0))],
+            ..Default::default()
         };
         a.edit_shapes("draw", vec![line.clone()]);
         assert!(!a.studio.rendered().is_empty(), "the shape renders notes");

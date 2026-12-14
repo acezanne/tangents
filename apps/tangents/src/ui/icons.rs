@@ -125,6 +125,8 @@ pub enum Icon {
     BlockChord,
     /// The canvas's modulation curves: a dotted wave.
     ModCurve,
+    /// A tuner: a tuning fork, its two tines over a short stem.
+    Fork,
 }
 
 #[derive(Clone, Copy)]
@@ -521,6 +523,13 @@ fn shape(icon: Icon) -> (Path, bool) {
             for (y, x0, x1) in [(14.33_f32, 9.6_f32, 13.8_f32), (9.67, 10.9, 15.1)] {
                 poly(b, &[(x0, y), (x1, y)]);
             }
+        }
+        Icon::Fork => {
+            // The tines meet in a rounded yoke; the stem stands under it.
+            poly(b, &[(17.0, 2.5), (17.0, 9.5)]);
+            b.arc(canvas::path::Arc { center: p(12.0, 9.5), radius: 5.0, start_angle: Radians(0.0), end_angle: Radians(std::f32::consts::PI) });
+            b.line_to(p(7.0, 2.5));
+            poly(b, &[(12.0, 14.5), (12.0, 21.5)]);
         }
         Icon::ModCurve => {
             // A wave of dots.

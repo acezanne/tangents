@@ -256,6 +256,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: pts.iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
+            ..Default::default()
         }
     }
 
@@ -345,6 +346,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(2.0, 2.0), Pt::new(1.0, 5.0), Pt::new(0.5, 2.0), Pt::new(3.0, 1.0)]),
+            ..Default::default()
         };
         assert!(monophonic(&render(&[lp], &c_major(), every(S), BAR)));
     }

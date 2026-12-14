@@ -93,8 +93,9 @@ pub struct OnPath {
     pub dist: f32,
 }
 
-/// An open stroke in one instrument's colour.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+/// An open stroke in one instrument's colour. Two shapes are equal when they are drawn and play
+/// the same: the id (which shape it is, not what it is) does not count.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Shape {
     /// The instrument (its place in the instrument list, see `Studio::instruments`).
     pub inst: usize,
@@ -132,6 +133,63 @@ pub struct Shape {
     /// The groups it is in, outermost first (see `model::group`): an editing unit only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group: Vec<u64>,
+    /// Its stable id (see [`assign_ids`]): kept through edits, moves to another instrument,
+    /// making it a curve and grouping; a copy gets its own. 0: not given one yet (a shape just
+    /// made, or one from a file saved before shapes had ids).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub id: u64,
+}
+
+impl PartialEq for Shape {
+    fn eq(&self, o: &Shape) -> bool {
+        self.inst == o.inst
+            && self.anchors == o.anchors
+            && self.wave == o.wave
+            && self.env == o.env
+            && self.velocity == o.velocity
+            && self.tidy == o.tidy
+            && self.ink == o.ink
+            && self.nudge_ms == o.nudge_ms
+            && self.tangents == o.tangents
+            && self.block == o.block
+            && self.mod_curve == o.mod_curve
+            && self.group == o.group
+    }
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+/// Before [`assign_ids`] on an edit's result: a shape there without an id that is drawn just as
+/// one of `old` was, whose id is not taken in `new`, is that shape (made again rather than
+/// cloned): it takes its id.
+pub fn adopt_ids(old: &[Shape], new: &mut [Shape]) {
+    if !new.iter().any(|s| s.id == 0) {
+        return;
+    }
+    let mut taken: std::collections::HashSet<u64> = new.iter().map(|s| s.id).filter(|id| *id != 0).collect();
+    for s in new.iter_mut().filter(|s| s.id == 0) {
+        if let Some(o) = old.iter().find(|o| o.id != 0 && !taken.contains(&o.id) && **o == *s) {
+            s.id = o.id;
+            taken.insert(o.id);
+        }
+    }
+}
+
+/// Gives every shape without an id, and every copy (a second shape with an id already seen,
+/// earlier in the list), a fresh one: one past the highest there. Deterministic: an old file's
+/// shapes get 1, 2, 3 … in their order, once (then they are saved with them).
+pub fn assign_ids(shapes: &mut [Shape]) {
+    let mut next = shapes.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+    let mut seen = std::collections::HashSet::with_capacity(shapes.len());
+    for s in shapes.iter_mut() {
+        if s.id == 0 || !seen.insert(s.id) {
+            s.id = next;
+            seen.insert(next);
+            next += 1;
+        }
+    }
 }
 
 /// The shapes after "+" on the bars, which copies the last bar (`from` to `from + bar`, in
@@ -165,7 +223,7 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 impl Shape {
     /// A plain shape through `anchors`.
     pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
-        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None }
+        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0 }
     }
 
     /// A block chord shape (see `model::block`).
@@ -185,7 +243,7 @@ impl Shape {
 
     /// A wave shape: its points made by `w`.
     pub fn of_wave(inst: usize, w: Wave) -> Shape {
-        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors: w.anchors(), wave: Some(w), env: None, velocity: None, tidy: None, ink: None }
+        Shape { anchors: w.anchors(), wave: Some(w), ..Shape::new(inst, Vec::new()) }
     }
 
     /// The same shape as a plain one: its points as they are, the generator and the envelope
@@ -197,6 +255,7 @@ impl Shape {
             tangents: self.tangents.clone(),
             nudge_ms: self.nudge_ms,
             mod_curve: self.mod_curve, group: self.group.clone(),
+            id: self.id,
             ..Shape::new(self.inst, self.anchors.clone())
         }
     }
@@ -344,7 +403,7 @@ impl Shape {
         let mut anchors = self.anchors.clone();
         if self.is_straight(seg) {
             anchors.insert(seg + 1, Anchor::corner(p0.lerp(p3, u)));
-            return Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), ..Shape::new(self.inst, anchors) };
+            return Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, ..Shape::new(self.inst, anchors) };
         }
         let (a, b, c) = (p0.lerp(p1, u), p1.lerp(p2, u), p2.lerp(p3, u));
         let (ab, bc) = (a.lerp(b, u), b.lerp(c, u));
@@ -353,7 +412,7 @@ impl Shape {
         anchors[seg + 1].h_in = Some(c.sub(p3));
         anchors.insert(seg + 1, Anchor { at: m, h_in: Some(ab.sub(m)), h_out: Some(bc.sub(m)) });
         // The same curve: its ink stays (the path's length shares do not change).
-        Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), ..Shape::new(self.inst, anchors) }
+        Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, ..Shape::new(self.inst, anchors) }
     }
 
     /// The same path drawn the other way round (anchors reversed, in and out handles swapped;
@@ -364,7 +423,7 @@ impl Shape {
             return self.clone();
         }
         let anchors = self.anchors.iter().rev().map(|a| Anchor { at: a.at, h_in: a.h_out, h_out: a.h_in }).collect();
-        Shape { ink: self.ink.as_ref().map(|i| Box::new(i.reversed())), mod_curve: self.mod_curve, group: self.group.clone(), nudge_ms: self.nudge_ms, ..Shape::new(self.inst, anchors) }
+        Shape { ink: self.ink.as_ref().map(|i| Box::new(i.reversed())), mod_curve: self.mod_curve, group: self.group.clone(), nudge_ms: self.nudge_ms, id: self.id, ..Shape::new(self.inst, anchors) }
     }
 
     /// Anchor `i` toggled between a corner (no handles) and a smooth anchor (handles along the
@@ -580,6 +639,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(t0, 1.0)), Anchor::corner(Pt::new(t1, 2.0))],
+            ..Default::default()
         };
         // Two bars (8 beats): one shape in the first, one starting in the last, one crossing in.
         let shapes = vec![line(0.0, 2.0), line(4.0, 7.5), line(3.0, 5.0)];
@@ -602,6 +662,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
+            ..Default::default()
         }
     }
 
@@ -614,7 +675,7 @@ mod tests {
     fn straight_segments_flatten_to_their_ends_and_curves_pass_through_anchors() {
         assert_eq!(line((0.0, 0.0), (1.0, 2.0)).flatten(), vec![Pt::new(0.0, 0.0), Pt::new(1.0, 2.0)]);
         let pts = [Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)];
-        let s = Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 1, anchors: smooth(&pts) };
+        let s = Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 1, anchors: smooth(&pts), ..Default::default() };
         let flat = s.flatten();
         assert!(flat.len() > 10);
         assert!(flat.contains(&pts[1]) && flat.last() == Some(&pts[2]));
@@ -650,6 +711,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.0), Pt::new(2.0, 0.0)]),
+            ..Default::default()
         };
         let m = s.shifted(0.5, -2.0);
         assert_eq!(m.anchors[1].at, Pt::new(1.5, -1.0));
@@ -672,6 +734,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.5, -1.0), Pt::new(3.0, 0.0)]),
+            ..Default::default()
         }
     }
 
@@ -721,6 +784,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: [(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
+            ..Default::default()
         };
         let smooth = l.toggled_smooth(1);
         let a = smooth.anchors[1];
@@ -762,6 +826,7 @@ mod tests {
             ink: None,
             inst: 2,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 1.5), Pt::new(2.0, 0.0)]),
+            ..Default::default()
         };
         let text = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Shape>(&text).unwrap(), s);

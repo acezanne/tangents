@@ -138,7 +138,7 @@ fn registered_with_every_parameter_and_no_latency() {
     let mut p = crate::create("tg-sunnnnnnn").expect("tg-sunnnnnnn");
     p.prepare(SR, 256, 2);
     assert_eq!((p.info().id, p.latency()), ("tg-sunnnnnnn", 0));
-    for id in ["master", "normal", "brite", "bass", "mid", "treble", "presence", "condition", "cab", "serial"] {
+    for id in ["master", "normal", "brite", "bass", "mid", "treble", "presence", "condition", "cab", "serial", "input"] {
         assert!(p.param(id).is_some(), "{id}");
     }
     assert_eq!(CABS, ["4×12 close", "2×15 ribbon", "4×12 room", "off"]);
@@ -188,7 +188,7 @@ fn every_setting_and_every_signal_stays_finite_and_bounded() {
 #[test]
 fn hostile_values_and_inputs_do_not_break_it() {
     let mut a = amp(&[("normal", 1.0), ("brite", 1.0), ("condition", 1.0)]);
-    for id in ["master", "normal", "brite", "bass", "mid", "treble", "presence", "condition", "cab", "serial"] {
+    for id in ["master", "normal", "brite", "bass", "mid", "treble", "presence", "condition", "cab", "serial", "input"] {
         for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1e30, 1e30] {
             assert!(a.set_param(id, v));
         }
@@ -381,6 +381,7 @@ fn a_step_in_any_control_glides() {
     // than the tone's own.
     for (id, from, to) in [
         ("master", 0.1, 1.0),
+        ("input", -12.0, 24.0),
         ("normal", 0.1, 0.6),
         ("brite", 0.0, 0.8),
         ("bass", 0.0, 1.0),
@@ -632,4 +633,488 @@ fn demos() {
     let mut tick = vec![0.0f32; (4.0 * SR) as usize];
     tick[0] = 1e-4;
     render("11-trash-silent-input", &with(&[("normal", 0.8), ("brite", 0.6), ("master", 0.7), ("condition", 1.0)]), &tick);
+}
+
+// ---- input gain -----------------------------------------------------------------------------
+
+/// An FNV-1a hash of the output's bits: what the amp played, exactly.
+fn bits_hash(y: &[f32]) -> u64 {
+    y.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// The golden renders: a riff through a few settings (worn too), played as the transport does.
+fn golden() -> Vec<u64> {
+    let settings: [&[(&str, f32)]; 3] = [
+        &[],
+        &[("normal", 1.0), ("brite", 0.8), ("master", 0.7), ("condition", 0.7), ("cab", 0.0), ("serial", 12.0)],
+        &[("normal", 0.4), ("brite", 0.1), ("presence", 0.9), ("cab", 2.0)],
+    ];
+    settings
+        .iter()
+        .map(|params| {
+            let mut a = amp(params);
+            a.set_transport(&Transport { playing: true, samples: 0, ..Transport::default() });
+            bits_hash(&run(&mut a, &riff(3.0), 512))
+        })
+        .collect()
+}
+
+/// The hashes `golden` gave before the input gain was added.
+const GOLDEN: [u64; 3] = [0x970a_cee9_92d1_45c3, 0xccab_1bab_2340_7d77, 0xd0cc_6250_da4d_9c68];
+
+#[test]
+fn input_at_its_default_plays_bit_for_bit_as_before() {
+    assert_eq!(golden(), GOLDEN);
+    assert_eq!(input_gain(0.0).to_bits(), 1.0f32.to_bits());
+    let p = SUNNNNNNN_INFO.param("input").expect("input");
+    assert_eq!((p.min, p.max, p.default, p.unit), (-12.0, 24.0, 0.0, Unit::Db));
+    // Set to 0 dB explicitly (a project that saved it): the same.
+    let mut a = amp(&[("input", 0.0)]);
+    a.set_transport(&Transport { playing: true, samples: 0, ..Transport::default() });
+    assert_eq!(bits_hash(&run(&mut a, &riff(3.0), 512)), GOLDEN[0]);
+}
+
+#[test]
+fn input_drives_a_quiet_source_into_breakup() {
+    // A -24 dBFS sine at the default volumes: the thd climbs with the input gain.
+    let level = 10f32.powf(-24.0 / 20.0);
+    let mut last = 0.0;
+    for g in [-12.0, 0.0, 6.0, 12.0, 18.0, 24.0] {
+        let t = thd(&steady(&[("input", g)], 220.0, level), 220.0);
+        assert!(t >= last, "{g} db: thd {:.2} % after {:.2} %", 100.0 * t, 100.0 * last);
+        last = t;
+    }
+    assert!(last > 0.1, "+24 db: {:.1} %", 100.0 * last);
+    // +24 dB on a -24 dBFS sine is a 0 dBFS sine at 0 dB (mint: no noise to tell them apart).
+    for (normal, brite) in [(0.5, 0.25), (1.0, 1.0)] {
+        let pushed = steady(&[("normal", normal), ("brite", brite), ("input", 24.0)], 220.0, 10f32.powf(-24.0 / 20.0));
+        let full = steady(&[("normal", normal), ("brite", brite)], 220.0, 1.0);
+        let (a, b) = (thd(&pushed, 220.0), thd(&full, 220.0));
+        assert!((a - b).abs() < 0.002, "{normal}/{brite}: {:.2} % vs {:.2} %", 100.0 * a, 100.0 * b);
+        assert!((db(rms(&pushed)) - db(rms(&full))).abs() < 0.05);
+    }
+}
+
+#[test]
+fn input_extremes_stay_finite_and_bounded() {
+    let n = 12_000;
+    let mut rng = Rng::new(5);
+    let noise: Vec<f32> = (0..n).map(|_| rng.bipolar()).collect();
+    for g in [-12.0, 0.0, 24.0] {
+        for (normal, brite, presence) in [(0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (1.0, 0.0, 1.0)] {
+            for x in [sine(41.0, 1.0, n), sine(1000.0, 1.0, n), vec![1.0; n], noise.clone()] {
+                let mut a = amp(&[("input", g), ("normal", normal), ("brite", brite), ("presence", presence), ("master", 1.0), ("condition", 1.0)]);
+                let y = run(&mut a, &x, 333);
+                assert!(y.iter().all(|v| v.is_finite()) && peak(&y) < 8.0, "{g} db: peak {}", peak(&y));
+            }
+        }
+    }
+}
+
+#[test]
+fn master_is_a_clean_level_after_the_amp() {
+    // The volumes fixed, master swept: the thd does not move, the level follows master's db.
+    let at = |m: f32| steady(&[("normal", 0.8), ("brite", 0.5), ("master", m)], 220.0, 0.25);
+    let reference = at(1.0);
+    let (t0, r0) = (thd(&reference, 220.0), rms(&reference));
+    for m in [0.2, 0.5, 0.8] {
+        let y = at(m);
+        assert!((thd(&y, 220.0) - t0).abs() < 1e-4, "master {m}: thd {} vs {t0}", thd(&y, 220.0));
+        let want = master_db(m).unwrap() - master_db(1.0).unwrap();
+        assert!((db(rms(&y)) - db(r0) - want).abs() < 0.01, "master {m}");
+    }
+}
+
+#[test]
+#[ignore = "prints the golden hashes and the input survey: cargo test -- --ignored --nocapture input_survey"]
+fn input_survey() {
+    eprintln!("golden: {:x?}", golden());
+    // Master: the thd of a sine at fixed volumes while master sweeps.
+    for m in [0.2, 0.5, 0.8, 1.0] {
+        let y = steady(&[("normal", 0.8), ("brite", 0.5), ("master", m)], 220.0, 0.25);
+        eprintln!("master {m:.1}: out {:6.1} db rms, thd {:6.2} %", db(rms(&y)), 100.0 * thd(&y, 220.0));
+    }
+    // Volumes full: thd for quieter sources.
+    for level_db in [0.0f32, -6.0, -12.0, -18.0, -24.0, -36.0] {
+        let level = 10f32.powf(level_db / 20.0);
+        let y = steady(&[("normal", 1.0), ("brite", 1.0)], 220.0, level);
+        eprintln!("volumes full, sine {level_db:5.1} dbfs: out {:6.1} db rms, thd {:6.2} %", db(rms(&y)), 100.0 * thd(&y, 220.0));
+    }
+    // The default volumes: thd for quieter sources.
+    for level_db in [0.0f32, -12.0, -24.0] {
+        let level = 10f32.powf(level_db / 20.0);
+        let y = steady(&[], 220.0, level);
+        eprintln!("default volumes, sine {level_db:5.1} dbfs: out {:6.1} db rms, thd {:6.2} %", db(rms(&y)), 100.0 * thd(&y, 220.0));
+    }
+    // The input swept: a -24 dBFS sine and the riff at -24 dBFS peak, the default volumes.
+    let quiet = 10f32.powf(-24.0 / 20.0);
+    let x: Vec<f32> = riff(4.0).iter().map(|v| v * 4.0 * quiet).collect();
+    for g in [-12.0, 0.0, 6.0, 12.0, 18.0, 24.0] {
+        let y = steady(&[("input", g)], 220.0, quiet);
+        let mut a = amp(&[("input", g)]);
+        let r = run(&mut a, &x, 512);
+        eprintln!(
+            "input {g:+5.1} db, sine -24 dbfs: out {:6.1} db rms, thd {:6.2} %; riff: out {:6.1} db rms, {:6.1} dbfs peak",
+            db(rms(&y)),
+            100.0 * thd(&y, 220.0),
+            db(rms(&r)),
+            db(peak(&r))
+        );
+    }
+}
+
+#[test]
+#[ignore = "renders the input demos into $TG_DEMO_DIR"]
+fn input_demos() {
+    let Ok(dir) = std::env::var("TG_DEMO_DIR") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // A quiet source: the riff peaking at -24 dBFS.
+    let x: Vec<f32> = riff(8.0).iter().map(|v| v * 0.25).collect();
+    for (name, g) in [("input-0db", 0.0), ("input-plus18db", 18.0)] {
+        let params = [("condition", 0.2), ("cab", 0.0), ("normal", 0.6), ("brite", 0.4), ("treble", 0.55), ("master", 0.75), ("input", g)];
+        let mut a = amp(&params);
+        a.set_transport(&Transport { playing: true, samples: 0, ..Transport::default() });
+        let y = run(&mut a, &x, 512);
+        eprintln!("{name}: peak {:.1} dbfs, rms {:.1} dbfs", db(peak(&y)), db(rms(&y)));
+        write_wav(&dir.join(format!("{name}.wav")), &y);
+    }
+}
+
+// ---- the pitch tracker ----------------------------------------------------------------------
+
+/// `x` through a fresh tracker: its last reading.
+fn track(x: &[f32]) -> Option<pitch::Pitch> {
+    let mut t = pitch::Tracker::default();
+    t.prepare(SR);
+    for v in x {
+        t.push(*v);
+    }
+    t.found
+}
+
+fn cents(got: f32, want: f32) -> f32 {
+    1200.0 * (got / want).log2()
+}
+
+/// A plucked tone made of its harmonics (1 … 10), each decaying faster the higher it is; `weak`
+/// scales the fundamental.
+fn harmonic_pluck(hz: f32, secs: f32, weak: f32) -> Vec<f32> {
+    let n = (secs * SR) as usize;
+    (0..n)
+        .map(|i| {
+            let t = i as f32 / SR;
+            (1..=10)
+                .filter(|k| hz * *k as f32 <= 0.45 * SR)
+                .map(|k| {
+                    let a = if k == 1 { weak } else { 1.0 / k as f32 };
+                    0.2 * a * (-t * (1.0 + 0.6 * k as f32)).exp() * (std::f32::consts::TAU * hz * k as f32 * t + 0.7 * k as f32).sin()
+                })
+                .sum()
+        })
+        .collect()
+}
+
+#[test]
+fn the_tracker_reads_notes_from_b0_to_e6_within_two_cents() {
+    let mut worst = 0.0f32;
+    // B0 (30.9 Hz) … E6 (1319 Hz), sines and harmonic plucks (one with a weak fundamental).
+    for midi in [23, 28, 33, 40, 45, 52, 57, 64, 69, 76, 81, 88] {
+        let hz = 440.0 * 2f32.powf((midi as f32 - 69.0) / 12.0);
+        for (what, x) in [("sine", sine(hz, 0.3, (0.6 * SR) as usize)), ("pluck", harmonic_pluck(hz, 0.6, 1.0)), ("weak", harmonic_pluck(hz, 0.6, 0.15))] {
+            let got = track(&x).unwrap_or_else(|| panic!("{what} {midi}: no reading"));
+            let c = cents(got.hz, hz);
+            assert!(c.abs() < 2.0, "{what} {midi} ({hz:.1} Hz): {:.1} Hz, {c:.2} cents", got.hz);
+            worst = worst.max(c.abs());
+        }
+    }
+    // Karplus-Strong plucks: their pitch is the rate over the loop (`pluck` averages each
+    // sample with the next one, so the loop is half a sample short of its length).
+    for len in [1300usize, 580, 291, 145, 72, 48] {
+        let hz = SR / (len as f32 - 0.5);
+        let x: Vec<f32> = pluck(SR / len as f32, 0.6, 0.996, len as u32).iter().map(|v| 0.3 * v).collect();
+        let got = track(&x).unwrap_or_else(|| panic!("karplus {len}: no reading"));
+        let c = cents(got.hz, hz);
+        assert!(c.abs() < 2.0, "karplus {hz:.1} Hz: {:.1}, {c:.2} cents", got.hz);
+        worst = worst.max(c.abs());
+    }
+    eprintln!("tracker: worst {worst:.2} cents");
+}
+
+#[test]
+fn the_tracker_reads_detuning_and_ignores_silence_and_noise() {
+    for off in [-20.0f32, -7.0, 3.0, 10.0, 35.0] {
+        let hz = 110.0 * 2f32.powf(off / 1200.0);
+        let got = track(&harmonic_pluck(hz, 0.6, 0.5)).unwrap();
+        let c = cents(got.hz, 110.0);
+        assert!((c - off).abs() < 1.5, "{off}: read {c:.2}");
+    }
+    assert!(track(&vec![0.0; 24_000]).is_none());
+    let mut rng = Rng::new(9);
+    let noise: Vec<f32> = (0..24_000).map(|_| 0.3 * rng.bipolar()).collect();
+    assert!(track(&noise).is_none(), "noise: {:?}", track(&noise));
+}
+
+#[test]
+fn the_steadied_readout_holds_its_note() {
+    let mut s = pitch::Steady::default();
+    let at = |cents: f32| Some(pitch::Pitch { hz: 440.0 * 2f32.powf(cents / 1200.0), clarity: 0.95 });
+    // A note played between A and A♯, wobbling: it stays on A.
+    for c in [45.0, 55.0, 48.0, 58.0, 52.0, 47.0] {
+        let (n, _) = s.feed(at(c)).unwrap();
+        assert_eq!(n, 69);
+    }
+    // A few dropped readings keep it; many clear it.
+    assert!(s.feed(None).is_some());
+    for _ in 0..5 {
+        s.feed(None);
+    }
+    assert!(s.feed(None).is_none());
+    let (n, c) = s.feed(at(-12.0)).unwrap();
+    assert_eq!(n, 69);
+    assert!((c + 12.0).abs() < 0.1);
+}
+
+#[test]
+fn the_tracker_runs_only_while_a_tuner_is_open_or_the_loop_is_on() {
+    // Closed: nothing tracks, nothing is read.
+    let mut a = amp(&[]);
+    let x = sine(220.0, 0.3, 24_000);
+    let _ = run(&mut a, &x, 512);
+    assert_eq!((a.amp_reading(), a.tracker.analyses), (None, 0));
+    // The loop on: it tracks (and reads the note).
+    let mut b = amp(&[("feedback", 1.0)]);
+    let _ = run(&mut b, &x, 512);
+    let r = b.amp_reading().unwrap();
+    assert!(cents(r.hz, 220.0).abs() < 2.0 && r.count > 0, "{r:?}");
+    // A tuner open: every amp tracks; closed again, it stops.
+    set_tuner_open(true);
+    let _ = run(&mut a, &x, 512);
+    let r = a.amp_reading();
+    set_tuner_open(false);
+    assert!(r.is_some_and(|r| cents(r.hz, 220.0).abs() < 2.0), "{r:?}");
+    let _ = run(&mut a, &x, 512);
+    assert_eq!(a.amp_reading(), None);
+}
+
+// ---- room feedback --------------------------------------------------------------------------
+
+/// A held power chord (A2) then a single sustained note (E3), decaying, `secs` long.
+fn held(secs: f32, level: f32) -> Vec<f32> {
+    let n = (secs * SR) as usize;
+    let mut x = vec![0.0f32; n];
+    for (k, m) in [1.0, 1.5, 2.0].iter().enumerate() {
+        for (i, v) in pluck(110.0 * m, 4.0, 0.9993, 3 + k as u32).iter().enumerate() {
+            if let Some(o) = x.get_mut(i + 60 * k) {
+                *o += 0.5 * v;
+            }
+        }
+    }
+    let at = (0.5 * secs * SR) as usize;
+    for (i, v) in pluck(164.8, secs * 0.5, 0.9995, 11).iter().enumerate() {
+        if let Some(o) = x.get_mut(at + i) {
+            *o += 0.8 * v;
+        }
+    }
+    let p = peak(&x).max(1e-9);
+    x.iter_mut().for_each(|v| *v *= level / p);
+    x
+}
+
+/// A plucked note (`hz`) at `level` through the amp, `secs` long, played as the transport does.
+fn plucked(params: &[(&str, f32)], hz: f32, level: f32, secs: f32) -> Vec<f32> {
+    let mut a = amp(params);
+    a.set_transport(&Transport { playing: true, samples: 0, ..Transport::default() });
+    let x: Vec<f32> = pluck(hz, secs, 0.997, 5).iter().map(|v| v * level).collect();
+    run(&mut a, &x, 512)
+}
+
+fn span(y: &[f32], from: f32, to: f32) -> &[f32] {
+    &y[((from * SR) as usize).min(y.len())..((to * SR) as usize).min(y.len())]
+}
+
+/// The strongest frequency (1 Hz steps, 40 Hz … 1.5 kHz) in `y`.
+fn dominant(y: &[f32]) -> f32 {
+    let y = &y[..y.len().min(24_000)];
+    (40..1500).map(|f| (f as f32, tone(y, f as f32))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0
+}
+
+/// When the bloom arrives: the first 10 ms window after `from` seconds whose level is within
+/// 2 dB of where the output settles (its level at 3.5 … 4.5 s).
+fn onset(y: &[f32], from: f32) -> f32 {
+    let w = (0.01 * SR) as usize;
+    let settled = db(rms(span(y, 3.5, 4.5)));
+    let start = (from * SR) as usize;
+    (start..y.len().saturating_sub(w)).step_by(w).find(|i| db(rms(&y[*i..*i + w])) > settled - 2.0).map_or(f32::INFINITY, |i| i as f32 / SR)
+}
+
+const HOT: [(&str, f32); 4] = [("normal", 1.0), ("brite", 0.8), ("cab", 0.0), ("master", 0.7)];
+
+fn hot(more: &[(&'static str, f32)]) -> Vec<(&'static str, f32)> {
+    HOT.iter().copied().chain(more.iter().copied()).collect()
+}
+
+#[test]
+fn room_feedback_sustains_a_dying_note_more_with_more_intensity() {
+    let hz = 110.0;
+    let energy = |more: &[(&'static str, f32)]| db(rms(span(&plucked(&hot(more), hz, 0.1, 5.0), 2.0, 4.0)));
+    let off = energy(&[]);
+    let (one, five, eleven) = (energy(&[("feedback", 1.0), ("feedback_amount", 1.0)]), energy(&[("feedback", 1.0)]), energy(&[("feedback", 1.0), ("feedback_amount", 11.0)]));
+    eprintln!("2 … 4 s after the pluck: off {off:.1} db, 1: {one:.1}, 5: {five:.1}, 11: {eleven:.1}");
+    assert!(one >= off - 0.1 && five > one + 1.0 && eleven > five + 1.0, "off {off:.1}, 1 {one:.1}, 5 {five:.1}, 11 {eleven:.1}");
+    // What it sings is the note or one of its harmonics.
+    let y = plucked(&hot(&[("feedback", 1.0), ("feedback_amount", 11.0)]), hz, 0.1, 5.0);
+    let f = dominant(span(&y, 3.0, 4.0));
+    let k = (f / hz).round();
+    assert!(k >= 1.0 && (f / hz - k).abs() < 0.05, "it sings {f} Hz");
+}
+
+/// A moderate drive: the pluck dies away before the loop takes over.
+const WARM: [(&str, f32); 4] = [("normal", 0.6), ("brite", 0.4), ("cab", 0.0), ("master", 0.7)];
+
+fn warm(more: &[(&'static str, f32)]) -> Vec<(&'static str, f32)> {
+    WARM.iter().copied().chain(more.iter().copied()).collect()
+}
+
+#[test]
+fn the_speaker_setting_moves_the_feedback() {
+    let hz = 110.0;
+    let seen: Vec<(f32, f32)> = (0..4)
+        .map(|cab| {
+            let y = plucked(&warm(&[("feedback", 1.0), ("feedback_amount", 11.0), ("cab", cab as f32)]), hz, 0.05, 5.0);
+            let o = onset(&y, 0.5);
+            let f = dominant(span(&y, 3.0, 4.0));
+            eprintln!("{}: blooms at {o:.2} s, sings {f} Hz", CABS[cab]);
+            (o, f)
+        })
+        .collect();
+    for a in 0..3 {
+        for b in a + 1..3 {
+            let differ = (seen[a].0 - seen[b].0).abs() >= 0.05 || seen[a].1 != seen[b].1;
+            assert!(differ, "{} and {} feed back alike: {:?} {:?}", CABS[a], CABS[b], seen[a], seen[b]);
+        }
+    }
+}
+
+#[test]
+fn a_tiny_change_in_the_input_changes_the_bloom_and_each_render_is_exact() {
+    let params = warm(&[("feedback", 1.0), ("feedback_amount", 11.0)]);
+    let render = |level: f32, hz: f32| plucked(&params, hz, level, 5.0);
+    let a = render(0.05, 110.0);
+    assert_eq!(bits_hash(&a), bits_hash(&render(0.05, 110.0)), "deterministic");
+    // The bloom's course: the level in 20 ms windows from 0.5 to 2.5 s, and its settled pitch.
+    let course = |y: &[f32]| -> (Vec<f32>, f32) {
+        let w = (0.02 * SR) as usize;
+        let levels = (0..100).map(|k| db(rms(&y[(0.5 * SR) as usize + k * w..][..w]))).collect();
+        (levels, dominant(span(y, 3.0, 4.0)))
+    };
+    let (base, f0) = course(&a);
+    for (what, y) in [("0.5 db quieter", render(0.05 * 10f32.powf(-0.5 / 20.0), 110.0)), ("5 cents sharp", render(0.05, 110.0 * 2f32.powf(5.0 / 1200.0)))] {
+        let (levels, f) = course(&y);
+        let most = levels.iter().zip(&base).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        let at = levels.iter().zip(&base).position(|(x, y)| (x - y).abs() == most).unwrap_or(0);
+        let (o, o0) = (onset(&y, 0.5), onset(&a, 0.5));
+        eprintln!(
+            "{what}: blooms at {o:.2} s against {o0:.2} s; its course differs by up to {most:.1} db (at {:.2} s); sings {f} Hz against {f0} Hz",
+            0.5 + 0.02 * at as f32
+        );
+        assert!((o - o0).abs() >= 0.02 || most > 1.0 || f != f0, "{what}: the same bloom");
+    }
+}
+
+#[test]
+fn room_feedback_dies_to_silence_and_stays_bounded() {
+    // A note, then silence: the loop fades with the amp's wake and the amp sleeps.
+    for condition in [0.0, 1.0] {
+        let mut a = amp(&hot(&[("feedback", 1.0), ("feedback_amount", 11.0), ("condition", condition), ("input", 24.0)]));
+        a.set_transport(&Transport { playing: true, samples: 0, ..Transport::default() });
+        let mut x: Vec<f32> = pluck(110.0, 1.0, 0.99, 3).iter().map(|v| 0.2 * v).collect();
+        x.extend(std::iter::repeat_n(0.0, (8.0 * SR) as usize));
+        let y = run(&mut a, &x, 512);
+        assert!(y.iter().all(|v| v.is_finite()) && peak(&y) < 8.0);
+        assert!(span(&y, 7.0, 9.0).iter().all(|v| *v == 0.0), "condition {condition}: silent at the end");
+        assert!(a.asleep, "condition {condition}: asleep");
+    }
+    // Silence in, the loop on at its most: nothing.
+    let mut a = amp(&hot(&[("feedback", 1.0), ("feedback_amount", 11.0), ("input", 24.0)]));
+    assert!(run(&mut a, &vec![0.0; 48_000], 512).iter().all(|v| *v == 0.0));
+}
+
+#[test]
+fn room_feedback_is_stable_everywhere() {
+    let n = 24_000;
+    let mut rng = Rng::new(4);
+    let noise: Vec<f32> = (0..n).map(|_| rng.bipolar()).collect();
+    for cab in 0..4 {
+        for condition in [0.0, 1.0] {
+            for (normal, brite, input) in [(1.0, 1.0, 24.0), (0.3, 0.0, 0.0)] {
+                for x in [sine(41.0, 1.0, n), held(0.5, 1.0), noise.clone(), vec![1.0; n]] {
+                    let params = [
+                        ("feedback", 1.0),
+                        ("feedback_amount", 11.0),
+                        ("cab", cab as f32),
+                        ("condition", condition),
+                        ("normal", normal),
+                        ("brite", brite),
+                        ("input", input),
+                        ("presence", 1.0),
+                        ("master", 1.0),
+                    ];
+                    let mut a = amp(&params);
+                    let y = run(&mut a, &x, 333);
+                    assert!(y.iter().all(|v| v.is_finite()) && peak(&y) < 8.0, "cab {cab}, condition {condition}: {}", peak(&y));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "a survey of the room feedback: cargo test -- --ignored --nocapture feedback_survey"]
+fn feedback_survey() {
+    for (cab, name) in CABS.iter().enumerate() {
+        for i in [1.0, 3.0, 5.0, 6.0, 7.0, 9.0, 11.0] {
+            let y = plucked(&hot(&[("feedback", 1.0), ("feedback_amount", i), ("cab", cab as f32)]), 110.0, 0.1, 5.0);
+            let e: Vec<String> = (0..5).map(|s| format!("{:6.1}", db(rms(span(&y, s as f32, s as f32 + 1.0))))).collect();
+            eprintln!("{name} {i:4.0}: {} sings {}", e.join(" "), dominant(span(&y, 3.0, 4.0)));
+        }
+    }
+    for (cab, name) in CABS.iter().enumerate() {
+        for i in [5.0, 9.0, 11.0] {
+            let y = plucked(&warm(&[("feedback", 1.0), ("feedback_amount", i), ("cab", cab as f32)]), 110.0, 0.05, 5.0);
+            let e: Vec<String> = (0..5).map(|s| format!("{:6.1}", db(rms(span(&y, s as f32, s as f32 + 1.0))))).collect();
+            eprintln!("warm {name} {i:4.0}: {} sings {}, blooms {:.2}", e.join(" "), dominant(span(&y, 3.0, 4.0)), onset(&y, 0.5));
+        }
+    }
+    let y = plucked(&warm(&[]), 110.0, 0.05, 5.0);
+    let e: Vec<String> = (0..5).map(|s| format!("{:6.1}", db(rms(span(&y, s as f32, s as f32 + 1.0))))).collect();
+    eprintln!("warm off : {}", e.join(" "));
+    let y = plucked(&hot(&[]), 110.0, 0.1, 5.0);
+    let e: Vec<String> = (0..5).map(|s| format!("{:6.1}", db(rms(span(&y, s as f32, s as f32 + 1.0))))).collect();
+    eprintln!("off      : {}", e.join(" "));
+}
+
+#[test]
+#[ignore = "renders the feedback demos into $TG_DEMO_DIR"]
+fn feedback_demos() {
+    let Ok(dir) = std::env::var("TG_DEMO_DIR") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let x = held(10.0, 0.1);
+    for (name, more) in [
+        ("feedback-off", vec![]),
+        ("feedback-5", vec![("feedback", 1.0)]),
+        ("feedback-11", vec![("feedback", 1.0), ("feedback_amount", 11.0)]),
+        ("feedback-11-2x15", vec![("feedback", 1.0), ("feedback_amount", 11.0), ("cab", 1.0)]),
+        ("feedback-11-room", vec![("feedback", 1.0), ("feedback_amount", 11.0), ("cab", 2.0)]),
+    ] {
+        let params = hot(&[("condition", 0.2), ("master", 0.6)].into_iter().chain(more).collect::<Vec<_>>());
+        let mut a = amp(&params);
+        a.set_transport(&Transport { playing: true, samples: 0, ..Transport::default() });
+        let start = std::time::Instant::now();
+        let y = run(&mut a, &x, 512);
+        let took = start.elapsed().as_secs_f32();
+        eprintln!("{name}: peak {:.1} dbfs, rms {:.1} dbfs, {:.0}× realtime", db(peak(&y)), db(rms(&y)), 10.0 / took);
+        write_wav(&dir.join(format!("{name}.wav")), &y);
+    }
 }

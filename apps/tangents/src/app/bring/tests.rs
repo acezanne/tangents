@@ -55,6 +55,7 @@ fn shape(inst: usize, t0: f64, t1: f64, d: f64) -> Shape {
         tidy: None,
         ink: None,
         anchors: vec![Anchor::corner(Pt::new(t0, d)), Anchor::corner(Pt::new(t1, d + 2.0))],
+        ..Default::default()
     }
 }
 
@@ -309,6 +310,7 @@ fn a_curve_fills_by_beats() {
         tidy: None,
         ink: None,
         anchors: vec![Anchor::corner(Pt::new(0.0, 0.2)), Anchor::corner(Pt::new(0.5, 0.8))],
+        ..Default::default()
     };
     let out = filled_strokes(&[s], 8.0, 16.0);
     let spans: Vec<(f64, f64)> = out.iter().map(|s| (s.anchors[0].at.t, s.anchors[1].at.t)).collect();

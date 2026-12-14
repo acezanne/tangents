@@ -74,6 +74,7 @@ pub fn shapes() -> Vec<crate::model::shapes::Shape> {
         ink: None,
         inst,
         anchors: vec![Anchor::corner(Pt::new(a.0, a.1)), Anchor::corner(Pt::new(b.0, b.1))],
+        ..Default::default()
     };
     let wave: Vec<Pt> = [(0.0, -3.0), (1.0, -1.0), (2.0, -3.0), (3.0, 0.0), (4.0, -3.0), (5.0, -1.0), (6.0, 1.0), (7.0, -2.0), (8.0, -3.0)]
         .iter()
@@ -93,9 +94,10 @@ pub fn shapes() -> Vec<crate::model::shapes::Shape> {
             Anchor { at: Pt::new(6.0, 11.0), h_in: Some(Pt::new(-0.8, 0.0)), h_out: Some(Pt::new(0.8, 0.0)) },
             Anchor { at: Pt::new(7.75, 7.0), h_in: Some(Pt::new(-0.6, 2.0)), h_out: None },
         ],
+        ..Default::default()
     };
     vec![
-        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors: smooth(&wave) },
+        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), wave: None, env: None, velocity: None, tidy: None, ink: None, inst: 0, anchors: smooth(&wave), ..Default::default() },
         line(1, (0.0, 4.0), (4.0, 4.0)),
         line(1, (4.0, 5.0), (8.0, 5.0)),
         line(2, (0.5, 7.0), (1.5, 11.0)),

@@ -1384,6 +1384,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: [(0.0, 0.0), (2.0, 4.0), (2.0, 6.0)].iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect(),
+            ..Default::default()
         };
         assert_eq!(degree_on(&s, 1.0), Some(2.0));
         assert_eq!(degree_on(&s, 2.0), Some(6.0), "the latest point at that time");

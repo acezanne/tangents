@@ -781,7 +781,7 @@ fn smoke_dub() -> Res<String> {
 }
 
 /// tg-sunnnnnnn: a 220 Hz sine through the amp (speaker off) stays near clean with the normal
-/// volume low and squares up with both channels full; at trash, a silent input is silent again
+/// volume low and squares up with both channels full; the input gain pushes it; at trash, a silent input is silent again
 /// soon after a note; on main of the demo, with a speaker, it stays finite.
 fn smoke_sunnnnnnn() -> Res<String> {
     use crate::model::mix::Channel;
@@ -832,6 +832,9 @@ fn smoke_sunnnnnnn() -> Res<String> {
         &format!("tg-sunnnnnnn: clean {:.1}% thd, roaring {:.0}%, bounded ({peak:.2})", c * 100.0, r * 100.0),
         c < 0.03 && r > 0.1 && peak < 4.0 && roar.iter().chain(&clean).all(|v| v.is_finite()),
     )?;
+    // The input gain pushes the clean setting (master untouched) into breakup.
+    let pushed = rough(&run(&[base[0], base[1], ("normal", 0.3), ("brite", 0.0), ("master", 0.9), ("input", 24.0)], 1.0, 2.0)?);
+    check(&format!("tg-sunnnnnnn: input +24 db pushes the clean setting to {:.0}% thd", pushed * 100.0), pushed > 4.0 * c && pushed > 0.05)?;
     let trash = run(&[("condition", 1.0), ("normal", 0.8)], 6.0, 0.5)?;
     let tail = trash[5 * 48_000..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
     check(&format!("tg-sunnnnnnn at trash goes quiet after a note ({tail:e} at 5 s)"), tail == 0.0 && trash.iter().all(|v| v.is_finite()))?;
@@ -841,7 +844,7 @@ fn smoke_sunnnnnnn() -> Res<String> {
     let (a, b) = s.loop_range();
     let x = soundcraft_mix::render_range(s.engine.session(), soundcraft_time::Range::new(a, b), 1024);
     check("tg-sunnnnnnn on main is finite", x.iter().flatten().all(|v| v.is_finite()))?;
-    Ok(format!("tg-sunnnnnnn: clean {:.1}% thd, roaring {:.0}%, quiet at trash after the note", c * 100.0, r * 100.0))
+    Ok(format!("tg-sunnnnnnn: clean {:.1}% thd, roaring {:.0}%, input +24 db {:.0}%, quiet at trash after the note", c * 100.0, r * 100.0, pushed * 100.0))
 }
 
 /// tg-tune: a saw sung 40 cents sharp of E3 comes out on E3 (in C major, at the centre), and on
@@ -1307,6 +1310,7 @@ fn smoke_matrix() -> Res<String> {
         ink: None,
         inst: 0,
         anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 1.0))],
+        ..Default::default()
     };
     let signal = matrix::curve_signal(&[rise], matrix::points_for(beats));
     let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };

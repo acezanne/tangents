@@ -266,6 +266,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 3.0), Pt::new(2.0, 0.0)]),
+            ..Default::default()
         };
         let line = Shape {
             nudge_ms: None, block: None, mod_curve: false, group: Vec::new(),
@@ -277,6 +278,7 @@ mod tests {
             ink: None,
             inst: 0,
             anchors: vec![Anchor::corner(Pt::new(0.0, 6.0)), Anchor::corner(Pt::new(2.0, 6.0))],
+            ..Default::default()
         };
         let shapes = [curve.clone(), line];
         let s = |p: Pt| v.to_screen(p);

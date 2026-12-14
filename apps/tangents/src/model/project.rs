@@ -634,10 +634,12 @@ impl Store {
     pub fn read(&self, id: &str) -> Result<ProjectFile, String> {
         let path = self.dir(id).join(META_FILE);
         let text = std::fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
-        let meta: ProjectFile = serde_json::from_str(&text).map_err(|e| io_err(&path, e))?;
+        let mut meta: ProjectFile = serde_json::from_str(&text).map_err(|e| io_err(&path, e))?;
         if meta.id != id {
             return Err(io_err(&path, "names another project"));
         }
+        // A file from before shapes had ids: they get theirs, in order (saved with the next save).
+        crate::model::shapes::assign_ids(&mut meta.shapes);
         Ok(meta)
     }
 
@@ -1056,6 +1058,7 @@ mod tests {
             ink: None,
             inst: 1,
             anchors: vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(1.0, 2.5))],
+            ..Default::default()
         }];
         a.editor = "canvas".into();
         a.active = 1;

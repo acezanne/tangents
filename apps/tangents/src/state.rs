@@ -312,6 +312,8 @@ pub struct View {
     pub hotspots: bool,
     pub pad: usize,
     pub fx_open: Option<usize>,
+    /// The tg-sunnnnnnn panels whose tuner row is open (channel, slot): the view's, not saved.
+    pub tuners: Vec<(crate::model::mix::Channel, usize)>,
     pub fx_filter: String,
     /// The aux return whose effect's parameters show (main tab).
     pub aux_open: Option<usize>,
@@ -398,6 +400,7 @@ impl Default for View {
             hotspots: false,
             pad: 0,
             fx_open: None,
+            tuners: Vec::new(),
             fx_filter: String::new(),
             aux_open: None,
             overrides_open: false,

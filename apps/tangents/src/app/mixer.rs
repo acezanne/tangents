@@ -105,6 +105,8 @@ pub enum MixMsg {
     Sunnnnnnn(Channel, usize, crate::ui::sunnnnnnn::Which, XyInput),
     /// tg-sunnnnnnn's speaker switch set: one undo step.
     SunnnnnnnSet(Channel, usize, &'static str, f32),
+    /// tg-sunnnnnnn's tuner row opened or closed (the view's: no undo step).
+    Tuner(Channel, usize),
     /// tg-duck's source chosen ("ducked by"): a track and its note (none: every note), or
     /// nothing. One undo step.
     DuckSource(Channel, usize, Option<(TrackId, Option<u8>)>),
@@ -145,6 +147,8 @@ pub struct Meters {
     pub chops: HashMap<TrackId, (usize, soundcraft_dsp::ChopReading)>,
     /// The tg-basics compressors, by track (the first tg-basics of each): its slot and reading.
     pub basics: HashMap<TrackId, (usize, soundcraft_dsp::BasicsReading)>,
+    /// The tg-sunnnnnnn tuners, by track (the first tracking tg-sunnnnnnn of each).
+    pub amps: HashMap<TrackId, crate::ui::sunnnnnnn::Tuner>,
     snap: MeterSnapshot,
     last: Option<Instant>,
     /// Fixed readings (screenshots): the player is not read.
@@ -183,6 +187,12 @@ impl Meters {
                 self.ducks.entry(*id).or_default().feed(slot, r);
             }
             if fresh {
+                match m.amp {
+                    Some((slot, r)) => self.amps.entry(*id).or_default().feed(slot, r),
+                    None => {
+                        self.amps.remove(id);
+                    }
+                }
                 match m.basics {
                     Some(b) => {
                         self.basics.insert(*id, b);
@@ -405,6 +415,15 @@ impl Tangents {
             MixMsg::SunnnnnnnSet(ch, slot, id, v) => {
                 let r = self.studio.action("tg-sunnnnnnn", |s, k| s.set_fx_param(k, ch, slot, id, v));
                 self.report(r);
+            }
+            MixMsg::Tuner(ch, slot) => {
+                let t = &mut self.view.tuners;
+                if let Some(i) = t.iter().position(|x| *x == (ch, slot)) {
+                    t.remove(i);
+                } else {
+                    t.push((ch, slot));
+                }
+                soundcraft_dsp::plugins::sunnnnnnn::set_tuner_open(!t.is_empty());
             }
             MixMsg::BasicsSet(ch, slot, id, v) => {
                 let r = self.studio.action("tg-basics", |s, k| s.set_fx_param(k, ch, slot, id, v));
@@ -1182,6 +1201,7 @@ mod tests {
             ink: None,
             inst,
             anchors: vec![pt(0.0, 0.0), pt(2.0, 3.0)],
+            ..Default::default()
         };
         a.edit_shapes("test", vec![shape(0), shape(1), shape(2)]);
         let shapes = a.canvas.shapes.clone();

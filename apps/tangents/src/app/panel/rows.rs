@@ -155,6 +155,16 @@ impl Tangents {
                 .style(controls::toggle_style(!bypass))
                 .on_press(Message::Mix(MixMsg::Bypass(slot)));
                 let mut extras = Vec::new();
+                // tg-sunnnnnnn's tuner: its row opens under the header.
+                if plugin == soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO.id {
+                    let open = self.view.tuners.contains(&(s.ch, slot));
+                    let fork = icon(Icon::Fork, HEAD_GLYPH, if open { theme::text() } else { theme::text_faint() });
+                    let b = button(container(fork).center(HEAD_GLYPH))
+                        .padding(HEAD_PAD)
+                        .style(theme::icon_button(open))
+                        .on_press(Message::Mix(MixMsg::Tuner(s.ch, slot)));
+                    extras.push(tip(b, if open { "close the tuner" } else { "tuner: the note going into the amp" }));
+                }
                 if let Some(pad) = self.pad_icon(s.ch, slot) {
                     extras.push(pad);
                 }
