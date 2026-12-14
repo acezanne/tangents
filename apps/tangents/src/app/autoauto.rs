@@ -210,9 +210,14 @@ impl Tangents {
         Instant::now() + self.auto.skew
     }
 
-    /// Whether the lane animates (frames wanted).
+    /// Whether the lane animates (frames wanted): capturing, opening or closing, its time axis
+    /// still easing, or a pick's loop previewed (it moves the control, playing or stopped).
+    /// Waiting for a pick (the pointer resting on it, or until it fades) nothing on it moves.
     pub(super) fn auto_live(&self) -> bool {
-        self.auto.lane.is_some()
+        let now = self.auto_now();
+        self.auto.lane.as_ref().is_some_and(|l| {
+            l.capturing() || l.closing.is_some() || l.openness(now) < 1.0 || !l.cap.eased(l.span) || l.preview.is_some()
+        })
     }
 
     /// A message from a row: unwrapped, its row noted for this message only.

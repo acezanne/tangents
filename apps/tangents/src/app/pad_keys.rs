@@ -63,7 +63,8 @@ impl Tangents {
         !self.ctl.controls.settings().pad_keys_off.contains(&canonical(name))
     }
 
-    /// Whether a connected pad listens (the window then ticks quickly).
+    /// Whether a connected pad listens (its presses wake the app: see `wake`).
+    #[cfg(test)]
     pub(super) fn pads_listen(&self) -> bool {
         self.ctl.status.pads.iter().any(|p| self.pad_keys_on(&p.name))
     }

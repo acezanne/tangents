@@ -56,7 +56,8 @@ fn the_d_pad_steps_the_channels_across_and_the_lanes_up_and_down_and_edits_nothi
     let mut a = app_with_lanes();
     let steps = a.studio.engine.undo_history().len();
     let order = a.tab_order();
-    assert!(a.pads_listen(), "a connected pad listens: quick ticks");
+    assert!(a.pads_listen(), "a connected pad listens");
+    assert!(!a.busy_reasons().contains(&"pads"), "its presses wake the app: no quick poll for them");
     // Across: ctrl+tab's order and wrap (main included, the hotspots first).
     for want in order.iter().skip(1) {
         tap(&mut a, PadButton::DPadRight);

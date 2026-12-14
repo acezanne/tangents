@@ -686,10 +686,11 @@ impl Tangents {
         }
     }
 
-    /// Whether the live display wants frequent ticks: a piano roll instrument is edited and a
-    /// device may play it, or it shows something.
+    /// Whether the live display wants frequent ticks: a piano roll instrument is edited and it
+    /// shows something played.
     pub(super) fn roll_live_busy(&self) -> bool {
-        self.studio.is_roll_track(self.studio.synth) && (!self.rolls_ui.live.pitches.is_empty() || !self.audition.devices().is_empty())
+        // A key played on a device ticks the app at once (see `wake`): no quick poll for it.
+        self.studio.is_roll_track(self.studio.synth) && !self.rolls_ui.live.pitches.is_empty()
     }
 
     /// The strip over lane `t`: left, over the keys, what is played live (the edited lane only)

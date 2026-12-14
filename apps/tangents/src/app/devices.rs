@@ -73,7 +73,29 @@ impl DeviceState {
 /// Opens the player on `cfg` (never a device in tests: the silent clock).
 pub(super) fn open_player(studio: &Studio, cfg: &AudioConfig) -> Player {
     let session = studio.engine.session_arc();
+    #[cfg(test)]
+    if DRIVE_NEXT.with(|d| d.borrow().is_some()) {
+        let (player, driver) = Player::driven(session);
+        DRIVE_NEXT.with(|d| *d.borrow_mut() = Some(Some(driver)));
+        return player;
+    }
     if crate::isolation::offline() { Player::detached(session) } else { Player::with_config(session, cfg) }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the next app made on this thread plays through a driven player (the test renders
+    /// its device buffers); its driver waits here. `Some(None)`: asked for, not made yet.
+    static DRIVE_NEXT: std::cell::RefCell<Option<Option<soundcraft_playback::Driver>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests: runs `make` (which makes an app) with a driven player, and hands back its driver.
+#[cfg(test)]
+pub(crate) fn driven<T>(make: impl FnOnce() -> T) -> (T, soundcraft_playback::Driver) {
+    DRIVE_NEXT.with(|d| *d.borrow_mut() = Some(None));
+    let made = make();
+    let driver = DRIVE_NEXT.with(|d| d.borrow_mut().take()).flatten().expect("the app opened its player");
+    (made, driver)
 }
 
 /// Opens the take recorder on `cfg`'s system and input device (never a device in tests: a

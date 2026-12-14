@@ -85,6 +85,8 @@ mod seam_tests;
 mod xf_tests;
 #[cfg(test)]
 mod switch_tests;
+#[cfg(test)]
+mod idle_tests;
 mod panel;
 pub mod parts;
 pub mod pattern;
@@ -122,6 +124,7 @@ mod transpose;
 mod tune;
 pub mod variance;
 mod view;
+pub(crate) mod wake;
 mod xy_route;
 pub mod zoom;
 #[cfg(test)]
@@ -156,6 +159,14 @@ const BUSY_TICK: Duration = Duration::from_millis(30);
 const PLAY_TICK: Duration = Duration::from_millis(33);
 /// Upkeep tick when idle: stores late plugin states, notices trouble.
 const IDLE_TICK: Duration = Duration::from_millis(500);
+/// Upkeep tick for what only shows the sound (the meters and their displays, the picture behind
+/// the window) once the transport has rested a while with nothing played live: a sound that
+/// goes on by itself while stopped (an effect's hiss, a delay singing) is drawn ten times a
+/// second, not every frame.
+const AMBIENT_TICK: Duration = Duration::from_millis(100);
+/// How long after the transport stops, or after something was played live, the sound's
+/// displays still get every frame (a stop's meters falling, a key's spectrum).
+const LIVELY_FOR: Duration = Duration::from_secs(3);
 /// How long an error stays in the toast.
 const STATUS_FOR: Duration = Duration::from_secs(6);
 /// A change waiting this long is saved even while a gesture goes on.
@@ -453,6 +464,8 @@ struct KnobTurn {
 pub struct Tangents {
     pub studio: Studio,
     pub player: Player,
+    /// Ticks the app when another thread has something for it (see `wake`).
+    wake: wake::Wake,
     audition: Audition,
     pub view: View,
     pub projects: Projects,
@@ -640,6 +653,9 @@ pub struct Tangents {
     pub(crate) rolls_ui: roll_tracks::RollsUi,
     /// When upkeep last ran (see `Message::Backstop`).
     pub(crate) last_tick: Option<Instant>,
+    /// The last tick at which the transport played or something was played live (see
+    /// `Tangents::lively`).
+    lively_at: Option<Instant>,
     /// The last save before quitting failed: the next close quits anyway.
     pub(crate) quit_anyway: bool,
     /// The windowed app locks the project it has open (see `lock`); the lock held now.
@@ -1618,12 +1634,19 @@ impl Tangents {
         // through a tap. Tests never open devices, even on a store.
         let devices = projects.store.as_ref().filter(|_| !crate::isolation::offline()).map(|s| s.prefs().midi_inputs_off);
         let audition = Audition::new(&player, devices);
+        // Pressed gamepad buttons and keys played on a device tick the app at once (it does not
+        // poll for them quickly).
+        let wake = wake::Wake::default();
+        let waker = wake.waker();
+        ctl.controls.hub.set_wake(Some(std::sync::Arc::new(move || waker.ping())));
         // The piano roll's live display hears them too (see `audition::Held`).
         let controls_tap = crate::controls::midi_in::tap(std::sync::Arc::clone(&ctl.controls.hub), std::sync::Arc::clone(audition.feed().ports()));
         let held = std::sync::Arc::clone(audition.held());
+        let waker = wake.waker();
         audition.feed().set_tap(Some(std::sync::Arc::new(move |port: u8, bytes: &[u8]| {
             held.hear(port, bytes);
             controls_tap(port, bytes);
+            waker.ping();
         })));
         let spectrum =
             spectrum::Spectrum::new(player.scope(), projects.store.as_ref().map_or(crate::model::project::Visual::Spectrum, |s| s.prefs().visual()));
@@ -1665,6 +1688,7 @@ impl Tangents {
             name_text: projects.meta.name.clone(),
             studio,
             player,
+            wake,
             audition,
             view,
             projects,
@@ -1767,6 +1791,7 @@ impl Tangents {
             hist: history::HistLink::default(),
             rolls_ui: roll_tracks::RollsUi::default(),
             last_tick: None,
+            lively_at: None,
             quit_anyway: false,
             locking: false,
             lock: None,
@@ -2074,45 +2099,84 @@ impl Tangents {
         Task::none()
     }
 
-    pub fn subscription(&self) -> Subscription<Message> {
+    /// What wants every frame (the playhead, something moving): the reasons' names, empty when
+    /// nothing does. Each is cheap to ask and must fall silent once its motion has settled (see
+    /// `idle_tests`, which holds every state the app can rest in to that).
+    pub(crate) fn frame_reasons(&self) -> Vec<&'static str> {
         let scrubbing = self.hist.rewind.as_ref().is_some_and(|r| r.dragging);
-        let upkeep = if self.player.is_playing()
+        let lively = self.lively();
+        [
+            ("playing", self.player.is_playing()),
+            ("screenshot", self.shot.is_some()),
+            ("spectrum", lively && self.spectrum.live()),
+            ("meters", lively && self.meters.live()),
+            ("history scrub", scrubbing),
+            ("pad glow", self.pad_glow_live()),
+            ("auto-automate lane", self.auto_live()),
+            ("rec lane", self.rec_lane_live()),
+            ("sections", self.sections_live()),
+            ("zoom glide", self.zoom_gliding()),
+        ]
+        .into_iter()
+        .filter_map(|(n, on)| on.then_some(n))
+        .collect()
+    }
+
+    /// What only shows the sound and is still moving while the transport rests and nothing is
+    /// played live: the reasons for the [`AMBIENT_TICK`], empty when nothing does.
+    pub(crate) fn ambient_reasons(&self) -> Vec<&'static str> {
+        if self.lively() {
+            return Vec::new();
+        }
+        [("spectrum", self.spectrum.live()), ("meters", self.meters.live())].into_iter().filter_map(|(n, on)| on.then_some(n)).collect()
+    }
+
+    /// Whether the transport plays, or did (or something was played live) within
+    /// [`LIVELY_FOR`] of the last tick.
+    fn lively(&self) -> bool {
+        self.player.is_playing()
             || self.shot.is_some()
-            || self.spectrum.live()
-            || self.meters.live()
-            || scrubbing
-            || self.pad_glow_live()
-            || self.auto_live()
-            || self.rec_lane_live()
-            || self.sections_live()
-            || self.zoom_gliding()
-        {
+            || self.last_tick.zip(self.lively_at).is_some_and(|(t, l)| t.saturating_duration_since(l) < LIVELY_FOR)
+    }
+
+    /// What wants the quick ([`BUSY_TICK`]) upkeep tick: the reasons' names, empty when nothing
+    /// does (the slow idle tick runs then).
+    pub(crate) fn busy_reasons(&self) -> Vec<&'static str> {
+        [
+            ("plug-in editor", self.player.any_editor_open()),
+            // A tooltip waiting for its delay.
+            ("tip", self.tip_pending()),
+            ("colour panel", self.color_panel.is_some()),
+            ("plug-in states", !self.pending_states.is_empty()),
+            ("audition", self.audition.busy()),
+            ("key preview", self.preview_live()),
+            ("chord panel", self.chord_panel_live()),
+            ("autosave", self.projects.pending()),
+            ("export", self.export.busy()),
+            ("device scan", self.devices.scanning()),
+            ("extract", self.extract.busy()),
+            ("kits", self.kits.busy()),
+            ("stretching", self.studio.stretching()),
+            ("status", self.status.is_some()),
+            ("controllers", self.controls_busy()),
+            ("roll live", self.roll_live_busy()),
+            ("history", self.hist.busy()),
+            ("session", self.sess.busy()),
+            ("add hover", self.add_hover.busy()),
+        ]
+        .into_iter()
+        .filter_map(|(n, on)| on.then_some(n))
+        .collect()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let upkeep = if !self.frame_reasons().is_empty() {
             // Every frame for a smooth playhead, plus a timer for when frames stop coming.
             Subscription::batch([window::frames().map(Message::Tick), time::every(PLAY_TICK).map(Message::Backstop)])
-        } else if self.player.any_editor_open()
-            // A tooltip waiting for its delay.
-            || self.tip_pending()
-            || self.color_panel.is_some()
-            || !self.pending_states.is_empty()
-            || self.audition.busy()
-            || self.preview_live()
-            || self.chord_panel_live()
-            || self.projects.pending()
-            || self.export.busy()
-            || self.devices.scanning()
-            || self.extract.busy()
-            || self.kits.busy()
-            || self.studio.stretching()
-            || self.status.is_some()
-            || self.controls_busy()
-            || self.pads_listen()
-            || self.roll_live_busy()
-            || self.phone.server.is_some()
-            || self.hist.busy()
-            || self.sess.busy()
-            || self.add_hover.busy()
-        {
+        } else if !self.busy_reasons().is_empty() {
             time::every(BUSY_TICK).map(Message::Tick)
+        } else if !self.ambient_reasons().is_empty() {
+            time::every(AMBIENT_TICK).map(Message::Tick)
         } else {
             time::every(IDLE_TICK).map(Message::Tick)
         };
@@ -2125,6 +2189,8 @@ impl Tangents {
         Subscription::batch([
             upkeep,
             glow,
+            // Something another thread has for the app (see `wake`).
+            self.wake.subscription().map(|()| Message::Tick(Instant::now())),
             // Keys, close buttons, drops and moves by window: each window's go to it.
             iced::event::listen_with(window_event),
             window::close_requests().map(|id| Message::In(id, Box::new(Message::CloseRequested))),
@@ -2399,7 +2465,11 @@ impl Tangents {
     }
 
     fn tick(&mut self, now: Instant) -> Task<Message> {
+        self.wake.woke();
         self.last_tick = Some(now);
+        if self.player.is_playing() || self.shot.is_some() || self.audition.busy() || !self.audition.held().pitches(|_, _| true).is_empty() {
+            self.lively_at = Some(now);
+        }
         self.zoom_tick(now);
         self.gallery_poll();
         self.move_tick();

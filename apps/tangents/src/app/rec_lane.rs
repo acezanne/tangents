@@ -555,9 +555,17 @@ impl Tangents {
         }
     }
 
-    /// Whether the lane animates (frames wanted).
+    /// Whether the lane animates (frames wanted): recording (or its last input on its way),
+    /// opening, its time axis still easing, or its pick heard looping while the song plays.
+    /// Stopped and waiting for ✓ or ✕, nothing on it moves.
     pub(super) fn rec_lane_live(&self) -> bool {
-        self.rec.lane.is_some()
+        self.rec.lane.as_ref().is_some_and(|l| {
+            l.stage != Stage::Picking
+                || l.opened.elapsed() < OPEN
+                || !l.cap.eased(l.span)
+                || self.player.is_playing()
+                || self.shot_play.is_some()
+        })
     }
 
     /// Enter: a picked take kept. Whether it took the key.

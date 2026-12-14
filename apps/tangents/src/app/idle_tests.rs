@@ -1,0 +1,497 @@
+//! The idle audit: every state the app can rest in, stopped or paused, must stop asking for
+//! frames once its motion has settled. A window that keeps asking redraws its whole user
+//! interface again and again (iced rebuilds and draws every window after any message), which a
+//! musician sees as a hot laptop with a paused song.
+//!
+//! Each test sets a state up offscreen (the look-only harness: `crate::look::Look`), lets time
+//! pass (a real moment for what reads the clock itself, then [`SETTLE`] of ticks on a virtual
+//! clock, past every fade and timeout the app documents), then asks:
+//!
+//! - nothing wants every frame (`Tangents::frame_reasons`) or the quick tick
+//!   (`Tangents::busy_reasons`), nor the welcome wordmark's glow;
+//! - the window's widgets, given a redraw (as a window gives them after each frame it draws),
+//!   ask for no other and send no message.
+//!
+//! What still moves is named in the failure, so a future always-on animation fails here.
+//! States that need sound (meters after loud playback, a tuner hearing silence) run through a
+//! driven player (see `devices::driven`): the test renders the device's buffers, playing and
+//! then stopped, as a device keeps calling the engine while the transport rests.
+
+use crate::app::{Message, Tangents, devices};
+use crate::look::Look;
+use iced::Point;
+use soundcraft_playback::Driver;
+use std::time::{Duration, Instant};
+
+/// How long the virtual clock runs on before the app is asked (past every fade: the
+/// auto-automate lane's 5 s, the toast's 6 s, the autosave's settling).
+const SETTLE: Duration = Duration::from_secs(10);
+/// The virtual clock's step (a tick each, as the quick tick comes).
+const STEP: Duration = Duration::from_millis(50);
+/// A real moment for what reads the machine's clock (a pad's hit mark, a tooltip's delay).
+const REAL: Duration = Duration::from_millis(700);
+/// Device buffer size, frames.
+const BLOCK: usize = 512;
+
+/// An app on a new project, offscreen (none without a GPU: the audit is then skipped).
+fn look() -> Option<Look> {
+    Look::new(Tangents::boot(None)).ok()
+}
+
+/// So, playing through a driven player.
+fn look_driven() -> Option<(Look, Driver)> {
+    let (app, driver) = devices::driven(|| Tangents::boot(None));
+    Some((Look::new(app).ok()?, driver))
+}
+
+fn step(l: &mut Look, s: &str) {
+    l.step(s).unwrap_or_else(|e| panic!("step {s}: {e}"));
+}
+
+fn msg(l: &mut Look, m: &str) {
+    step(l, &format!("msg={m}"));
+}
+
+/// Renders `secs` seconds of device buffers, the app ticking along (every block's worth).
+fn sound(l: &mut Look, d: &mut Driver, secs: f32) {
+    let rate = l.app.studio.engine.session().sample_rate.hz() as f32;
+    let blocks = (secs * rate / BLOCK as f32).ceil() as usize;
+    for _ in 0..blocks {
+        d.render(BLOCK);
+        let _ = l.app.update(Message::Tick(Instant::now()));
+    }
+}
+
+/// Time passes: a real moment, then [`SETTLE`] on the virtual clock, a tick and a redraw at each
+/// step (and the device's buffers meanwhile, if there is one; auto-automate's clock skewed along),
+/// then a real moment again for what reads the machine's clock after the last sound. The last
+/// tick's time.
+fn settle(l: &mut Look, mut d: Option<&mut Driver>) -> Instant {
+    std::thread::sleep(REAL);
+    let t0 = Instant::now();
+    let rate = l.app.studio.engine.session().sample_rate.hz() as f64;
+    let per_step = (STEP.as_secs_f64() * rate / BLOCK as f64).ceil() as usize;
+    let steps = (SETTLE.as_millis() / STEP.as_millis()) as u32;
+    let mut now = t0;
+    for i in 1..=steps {
+        now = t0 + STEP * i;
+        l.app.auto.skew = now.saturating_duration_since(Instant::now());
+        if let Some(d) = d.as_deref_mut() {
+            for _ in 0..per_step {
+                d.render(BLOCK);
+            }
+        }
+        let _ = l.app.update(Message::Tick(now));
+        let _ = l.after_redraw(now);
+    }
+    // What eases on the machine's clock (the lanes' time axes) gets a few real ticks to land.
+    for _ in 0..3 {
+        std::thread::sleep(REAL / 2);
+        now = now.max(Instant::now()) + STEP;
+        l.app.auto.skew = now.saturating_duration_since(Instant::now());
+        let _ = l.app.update(Message::Tick(now));
+        let _ = l.after_redraw(now);
+    }
+    now
+}
+
+/// What still moves after the app has settled: empty at rest.
+fn moving(l: &mut Look, now: Instant) -> Vec<String> {
+    let mut out: Vec<String> = l.app.frame_reasons().into_iter().map(|r| format!("frames: {r}")).collect();
+    out.extend(l.app.busy_reasons().into_iter().map(|r| format!("quick tick: {r}")));
+    out.extend(l.app.ambient_reasons().into_iter().map(|r| format!("ambient tick: {r}")));
+    if l.app.gallery.welcome.is_some() {
+        out.push("glow tick: welcome wordmark".into());
+    }
+    let (wanted, sent) = l.after_redraw(now + STEP);
+    if let Some(w) = wanted {
+        out.push(format!("a widget asks for a redraw: {w:?}"));
+    }
+    if sent > 0 {
+        out.push(format!("widgets sent {sent} message(s) on a redraw"));
+    }
+    out
+}
+
+/// Sets a state up with `setup`, lets it settle, and asserts it rests.
+fn rests(what: &str, setup: impl FnOnce(&mut Look)) {
+    let Some(mut l) = look() else { return };
+    setup(&mut l);
+    let now = settle(&mut l, None);
+    let m = moving(&mut l, now);
+    assert!(m.is_empty(), "{what}: still moving at rest: {m:?}");
+}
+
+/// So, with sound: `setup` gets the driver too.
+fn rests_driven(what: &str, setup: impl FnOnce(&mut Look, &mut Driver)) {
+    let m = moving_driven(setup);
+    assert!(m.is_empty(), "{what}: still moving at rest: {m:?}");
+}
+
+/// What still moves in the state `setup` makes, with sound, once settled.
+fn moving_driven(setup: impl FnOnce(&mut Look, &mut Driver)) -> Vec<String> {
+    let Some((mut l, mut d)) = look_driven() else { return Vec::new() };
+    setup(&mut l, &mut d);
+    let now = settle(&mut l, Some(&mut d));
+    moving(&mut l, now)
+}
+
+/// Plays from the start for `secs` seconds of sound, then stops (the playhead stays: a pause).
+fn play_then_pause(l: &mut Look, d: &mut Driver, secs: f32) {
+    let _ = l.app.update(Message::TogglePlay);
+    sound(l, d, secs);
+    assert!(l.app.player.is_playing(), "it played");
+    let _ = l.app.update(Message::TogglePlay);
+    sound(l, d, 0.05);
+    assert!(!l.app.player.is_playing(), "it stopped");
+}
+
+#[test]
+fn a_fresh_project_stopped_rests() {
+    rests("fresh project", |_| {});
+}
+
+#[test]
+fn a_project_stopped_at_bar_one_after_playing_rests() {
+    rests_driven("stopped at bar 1", |l, d| {
+        play_then_pause(l, d, 1.0);
+        let _ = l.app.update(Message::ToStart);
+    });
+}
+
+#[test]
+fn a_project_paused_mid_song_rests() {
+    rests_driven("paused mid-song", |l, d| {
+        msg(l, "roll-chords");
+        play_then_pause(l, d, 3.0);
+        assert!(l.app.player.position() > 0, "paused away from the start");
+    });
+}
+
+#[test]
+fn the_mixer_after_loud_playback_rests() {
+    rests_driven("mixer after loud playback", |l, d| {
+        msg(l, "roll-chords");
+        msg(l, "tab:main");
+        play_then_pause(l, d, 2.0);
+        assert!(l.app.meters.live(), "the meters showed the playback");
+    });
+}
+
+#[test]
+fn automated_xy_pads_stopped_rest() {
+    for what in ["both", "one", "sends", "perf"] {
+        rests(&format!("xy path {what}"), |l| msg(l, &format!("xy-path:{what}")));
+    }
+}
+
+#[test]
+fn an_automated_xy_pad_paused_mid_song_rests() {
+    rests_driven("xy path paused", |l, d| {
+        msg(l, "xy-path:both");
+        play_then_pause(l, d, 1.5);
+    });
+}
+
+#[test]
+fn an_auto_automate_loop_kept_rests() {
+    rests("auto-automate kept", |l| {
+        msg(l, "auto:pad:loop");
+        let _ = l.app.update(Message::Auto(crate::app::autoauto::AutoMsg::Keep));
+    });
+}
+
+#[test]
+fn an_auto_automate_lane_left_alone_fades_and_rests() {
+    rests("auto-automate stopped", |l| {
+        msg(l, "auto:slider:stopped");
+    });
+}
+
+#[test]
+fn an_auto_automate_lane_with_the_pointer_resting_on_it_rests() {
+    rests("auto-automate hovered", |l| {
+        msg(l, "auto:slider:stopped");
+        let _ = l.app.update(Message::Auto(crate::app::autoauto::AutoMsg::Lane(crate::ui::scope_lane::LaneInput::Hover(true))));
+    });
+}
+
+#[test]
+fn a_matrix_curve_row_on_a_pad_rests() {
+    rests("matrix shapes", |l| msg(l, "matrix-shapes:3"));
+}
+
+#[test]
+fn the_performance_view_rests() {
+    rests("performance view", |l| msg(l, "perf"));
+    rests("performance pad", |l| msg(l, "perf-pad"));
+}
+
+#[test]
+fn the_key_panel_after_a_preview_rests() {
+    rests_driven("key panel", |l, d| {
+        msg(l, "key-panel:C:major");
+        let _ = l.app.update(Message::KeyPanel(crate::app::key_panel::KeyMsg::Preview));
+        sound(l, d, 0.2);
+    });
+}
+
+#[test]
+fn the_chord_panel_with_play_on_hover_rests() {
+    rests("chord panel hover", |l| {
+        msg(l, "chords:panel:hover=5,triad");
+        l.app.chords.panel.hover_play = true;
+    });
+}
+
+#[test]
+fn the_add_menu_opened_by_hover_and_left_rests() {
+    rests("add menu", |l| {
+        msg(l, "add");
+        l.rest_pointer(Point::new(700.0, 500.0));
+        step(l, "move=700,500");
+    });
+}
+
+#[test]
+fn a_sunnnnnnn_hearing_silence_rests() {
+    rests_driven("tg-sunnnnnnn", |l, d| {
+        msg(l, "sunnnnnnn");
+        sound(l, d, 0.5);
+    });
+    rests_driven("tg-sunnnnnnn tuner", |l, d| {
+        msg(l, "sunnnnnnn-tuner");
+        sound(l, d, 0.5);
+    });
+}
+
+#[test]
+fn a_mid_on_a_track_rests() {
+    rests_driven("tg-mid", |l, d| {
+        msg(l, "mid");
+        play_then_pause(l, d, 1.0);
+    });
+}
+
+#[test]
+fn an_audio_track_with_a_kept_take_rests() {
+    rests("audio take kept", |l| {
+        msg(l, "rec:audio:stopped");
+        l.app.shot_play = None;
+        let _ = l.app.update(Message::RecLane(crate::app::rec_lane::RecLaneMsg::Keep));
+    });
+}
+
+#[test]
+fn a_piano_roll_track_selected_rests() {
+    rests("piano roll", |l| msg(l, "add-roll"));
+    // Choosing the chord began a chord take, and the transport with it: stopped, it waits for
+    // its pick.
+    // (Space first stops the take, then the transport.)
+    rests("piano roll chords", |l| {
+        msg(l, "roll-chords");
+        let _ = l.app.update(Message::TogglePlay);
+        if l.app.player.is_playing() {
+            let _ = l.app.update(Message::TogglePlay);
+        }
+        assert!(!l.app.player.is_playing(), "stopped");
+    });
+}
+
+#[test]
+fn the_phone_link_on_loopback_rests() {
+    rests("phone link", |l| l.app.phone_start(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
+}
+
+#[test]
+fn dialogs_open_rest() {
+    rests("settings", |l| msg(l, "settings"));
+    rests("credits", |l| msg(l, "credits"));
+}
+
+#[test]
+fn an_isolated_group_rests() {
+    rests("group", |l| {
+        msg(l, "group-demo");
+        msg(l, "group-enter");
+    });
+}
+
+#[test]
+fn the_history_timeline_rests() {
+    rests("timeline", |l| msg(l, "timeline"));
+}
+
+#[test]
+fn both_themes_rest() {
+    rests("light", |l| msg(l, "theme:light"));
+    rests("dark", |l| msg(l, "theme:dark"));
+}
+
+#[test]
+fn each_effect_after_playback_rests() {
+    for fx in ["tg-space", "tg-dub", "tg-chop", "tg-duck", "tg-brick", "tg-tune", "tg-basics", "tg-sunnnnnnn"] {
+        rests_driven(fx, |l, d| {
+            msg(l, "roll-chords");
+            msg(l, &format!("add-fx:main:{fx}"));
+            msg(l, "tab:main");
+            play_then_pause(l, d, 2.0);
+        });
+    }
+}
+
+/// An effect that hisses on its own (tg-dub's tape noise), on main: the engine keeps rendering
+/// while stopped (every instrument is monitored for live playing), so the hiss goes on and the
+/// meters, the tape display and the picture behind the window see it.
+#[test]
+fn a_hissing_effect_on_main_while_paused_rests() {
+    let m = moving_driven(hissing);
+    // The sound is there: its displays are drawn, ten times a second (not every frame).
+    assert!(m.iter().all(|r| r.starts_with("ambient tick:")), "tg-dub hiss: more than its displays move: {m:?}");
+}
+
+/// tg-dub on main with its tape hiss up, played and paused.
+fn hissing(l: &mut Look, d: &mut Driver) {
+    use crate::model::mix::Channel;
+    msg(l, "roll-chords");
+    let slot = l.app.studio.action("fx", |s, k| s.add_effect(k, Channel::Main, soundcraft_dsp::plugins::dub::DUB_INFO.id)).unwrap();
+    l.app.studio.action("dub", |s, k| s.set_fx_param(k, Channel::Main, slot, "noise", 0.4)).unwrap();
+    l.app.sync();
+    msg(l, "tab:main");
+    play_then_pause(l, d, 2.0);
+}
+
+#[test]
+fn a_chord_take_stopped_and_waiting_for_its_pick_rests() {
+    rests("chord take picking", |l| msg(l, "chords:stopped"));
+}
+
+#[test]
+fn a_part_kept_then_paused_rests() {
+    rests_driven("part paused", |l, d| {
+        msg(l, "chords:parts:3");
+        let id = l.app.projects.meta.sections.first().map(|s| s.id).expect("a part");
+        let _ = l.app.update(Message::Section(crate::app::sections::SectionMsg::Play(id)));
+        sound(l, d, 1.0);
+        let _ = l.app.update(Message::TogglePlay);
+        sound(l, d, 0.05);
+        assert!(!l.app.player.is_playing(), "it stopped");
+        assert!(l.app.sections.play.is_some(), "the part is still the one chosen");
+    });
+}
+
+#[test]
+fn a_take_stopped_and_waiting_for_its_pick_rests() {
+    // (The made-up take is shown playing for its picture: not here.)
+    rests("audio take picking", |l| {
+        msg(l, "rec:audio:stopped");
+        l.app.shot_play = None;
+    });
+    rests("roll take picking", |l| {
+        msg(l, "rec:roll:stopped");
+        l.app.shot_play = None;
+    });
+}
+
+/// Frames a second the window would draw in `l`'s state now, on the machine's clock for `secs`,
+/// as iced's loop does: a tick message (from the subscription the state asks for: every frame at
+/// [`DISPLAY_HZ`], the quick or the idle tick) rebuilds and redraws the window, and so does a
+/// widget's own redraw request. Each frame is drawn offscreen. Returns frames a second and the
+/// milliseconds one costs.
+/// `before`: as the app chose its pace before the idle audit (the lanes and a chosen part
+/// wanting every frame while they exist, the phone link the quick tick while on).
+fn frames_per_second(l: &mut Look, d: &mut Driver, secs: f64, before: bool) -> (f64, f64) {
+    let start = Instant::now();
+    let rate = l.app.studio.engine.session().sample_rate.hz() as f64;
+    let mut rendered = 0usize;
+    let (mut frames, mut drawing) = (0usize, Duration::ZERO);
+    let mut next = start;
+    while start.elapsed().as_secs_f64() < secs {
+        let now = Instant::now();
+        if now < next {
+            std::thread::sleep(next - now);
+            continue;
+        }
+        // The device keeps calling the engine meanwhile.
+        while (rendered as f64) < start.elapsed().as_secs_f64() * rate {
+            d.render(BLOCK);
+            rendered += BLOCK;
+        }
+        let t = Instant::now();
+        let _ = l.app.update(Message::Tick(t));
+        l.draw();
+        let (wanted, _) = l.after_redraw(Instant::now());
+        drawing += t.elapsed();
+        frames += 1;
+        let a = &l.app;
+        let old_frames = before
+            && (a.sections.take.is_some()
+                || a.sections.play.is_some()
+                || a.rec.lane.is_some()
+                || a.auto.lane.is_some()
+                || a.meters.live()
+                || a.spectrum.live());
+        let old_busy = before && a.phone.server.is_some();
+        let tick = if old_frames || !a.frame_reasons().is_empty() {
+            Duration::from_secs_f64(1.0 / DISPLAY_HZ)
+        } else if old_busy || !a.busy_reasons().is_empty() {
+            super::BUSY_TICK
+        } else if !a.ambient_reasons().is_empty() {
+            super::AMBIENT_TICK
+        } else {
+            super::IDLE_TICK
+        };
+        let widget = match wanted {
+            Some(iced::window::RedrawRequest::NextFrame) => Some(Duration::from_secs_f64(1.0 / DISPLAY_HZ)),
+            Some(iced::window::RedrawRequest::At(at)) => Some(at.saturating_duration_since(Instant::now())),
+            _ => None,
+        };
+        next = t + widget.map_or(tick, |w| w.min(tick));
+    }
+    let n = frames.max(1) as f64;
+    (frames as f64 / start.elapsed().as_secs_f64(), drawing.as_secs_f64() * 1000.0 / n)
+}
+
+/// The display's refresh rate the measure assumes (a 120 Hz ProMotion panel draws twice this).
+const DISPLAY_HZ: f64 = 60.0;
+
+/// A measure, by hand (a GPU and a minute):
+/// `cargo test --release --offline -p tangents idle_frames -- --ignored --nocapture`
+#[test]
+#[ignore = "a measure: run by hand with --ignored --nocapture"]
+fn idle_frames() {
+    type Setup = fn(&mut Look, &mut Driver);
+    let states: [(&str, Setup); 8] = [
+        ("fresh project", |_, _| {}),
+        ("paused mid-song, chord take waiting", |l, d| {
+            msg(l, "roll-chords");
+            play_then_pause(l, d, 2.0);
+        }),
+        ("paused, a part chosen", |l, d| {
+            msg(l, "chords:parts:3");
+            let id = l.app.projects.meta.sections.first().map(|s| s.id).expect("a part");
+            let _ = l.app.update(Message::Section(crate::app::sections::SectionMsg::Play(id)));
+            sound(l, d, 1.0);
+            let _ = l.app.update(Message::TogglePlay);
+        }),
+        ("take waiting for its pick", |l, _| {
+            msg(l, "rec:audio:stopped");
+            l.app.shot_play = None;
+        }),
+        ("auto-automate lane hovered", |l, _| {
+            msg(l, "auto:slider:stopped");
+            let _ = l.app.update(Message::Auto(crate::app::autoauto::AutoMsg::Lane(crate::ui::scope_lane::LaneInput::Hover(true))));
+        }),
+        ("phone link on", |l, _| l.app.phone_start(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))),
+        ("xy pads automated", |l, _| msg(l, "xy-path:both")),
+        ("paused, an effect hissing on main", hissing),
+    ];
+    for (what, setup) in states {
+        let Some((mut l, mut d)) = look_driven() else { return };
+        setup(&mut l, &mut d);
+        let _ = settle(&mut l, Some(&mut d));
+        let (old, old_ms) = frames_per_second(&mut l, &mut d, 3.0, true);
+        let (fps, ms) = frames_per_second(&mut l, &mut d, 3.0, false);
+        println!("{what}: before {old:.1} frames/s ({old_ms:.1} ms each), now {fps:.1} frames/s ({ms:.1} ms each)");
+    }
+}

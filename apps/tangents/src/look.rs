@@ -351,6 +351,38 @@ impl Look {
         }
     }
 
+    /// What the window's widgets ask for after a redraw at `now` (as a window delivers one after
+    /// each frame it draws): the next redraw they want, if any, and the messages they made then
+    /// (given to the app, as a window would). A window at rest asks for nothing.
+    #[cfg(test)]
+    pub fn after_redraw(&mut self, now: Instant) -> (Option<window::RedrawRequest>, usize) {
+        let mut messages = Vec::new();
+        let state = {
+            let view = self.app.view_window(self.window);
+            let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
+            let events = [Event::Window(window::Event::RedrawRequested(now))];
+            let (state, _) = ui.update(&events, self.cursor(), &mut self.renderer, &mut iced_runtime::core::clipboard::Null, &mut messages);
+            self.cache = Some(ui.into_cache());
+            state
+        };
+        let n = messages.len();
+        for m in messages {
+            let _ = self.app.update(m);
+        }
+        let wanted = match state {
+            iced_runtime::user_interface::State::Updated { redraw_request: window::RedrawRequest::Wait, .. } => None,
+            iced_runtime::user_interface::State::Updated { redraw_request, .. } => Some(redraw_request),
+            iced_runtime::user_interface::State::Outdated => Some(window::RedrawRequest::NextFrame),
+        };
+        (wanted, n)
+    }
+
+    /// The pointer placed at `p` (no frames): where it rests while the app is watched.
+    #[cfg(test)]
+    pub fn rest_pointer(&mut self, p: Point) {
+        self.cursor = p;
+    }
+
     /// Draws the window as it is now, without taking a picture (for timing).
     #[cfg(test)]
     pub fn draw(&mut self) {

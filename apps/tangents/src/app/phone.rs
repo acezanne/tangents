@@ -91,9 +91,12 @@ impl Tangents {
             return;
         }
         let hub = Arc::clone(&self.ctl.controls.hub);
+        // A move from a device ticks the app (it does not poll the link quickly).
+        let waker = self.wake.waker();
         let sink: remote::Sink = Arc::new(move |id, v| {
             hub.set(Control::Panel { id, axis: 0 }, v[0]);
             hub.set(Control::Panel { id, axis: 1 }, v[1]);
+            waker.ping();
         });
         match Server::start(ip, sink) {
             Ok(s) => {

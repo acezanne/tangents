@@ -700,9 +700,15 @@ impl Tangents {
         self.take_spans();
     }
 
-    /// Whether the lane or a part animates (frames wanted).
+    /// Whether the lane or a part animates (frames wanted): a take recording, the lane opening
+    /// or its time axis still easing, or a part (or a pick) heard while the song plays. Stopped,
+    /// a lane waiting for its pick and a part chosen are still: nothing on them moves (the
+    /// upkeep tick goes on serving them).
     pub(super) fn sections_live(&self) -> bool {
-        self.sections.take.is_some() || self.sections.play.is_some()
+        let take = self.sections.take.as_ref().is_some_and(|t| {
+            t.stage == Stage::Capturing || t.opened.elapsed() < OPEN || !t.cap.eased(t.span) || (t.head.is_some() && self.sec_playing())
+        });
+        take || (self.sections.play.is_some() && self.sec_playing())
     }
 
     pub(super) fn section_msg(&mut self, m: SectionMsg) -> Task<Message> {

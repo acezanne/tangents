@@ -378,7 +378,12 @@ pub struct Hub {
     /// Gamepad buttons pressed (each a button going down), oldest first, for the app's general
     /// gamepad controls (`app::pad_keys`); the oldest dropped past [`PRESSES_MAX`].
     presses: Mutex<VecDeque<Control>>,
+    /// Told when a button is pressed, so the app ticks for it (see `app::wake`).
+    wake: Mutex<Option<Wake>>,
 }
+
+/// What a hub calls when the app should look at it soon.
+pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// The most button presses kept for the app between its ticks.
 pub const PRESSES_MAX: usize = 32;
@@ -415,8 +420,17 @@ impl Hub {
                 q.pop_front();
             }
             q.push_back(c.clone());
+            drop(q);
+            if let Some(w) = self.wake.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+                w();
+            }
         }
         raw.set(c, v);
+    }
+
+    /// What to call when a button is pressed (none: nothing).
+    pub fn set_wake(&self, wake: Option<Wake>) {
+        *self.wake.lock().unwrap_or_else(PoisonError::into_inner) = wake;
     }
 
     /// The gamepad buttons pressed since the last call, oldest first.

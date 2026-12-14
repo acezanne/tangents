@@ -124,6 +124,13 @@ impl Capture {
         (a, self.end().max(a + self.beat))
     }
 
+    /// Whether a lane's eased time axis `shown` has (all but) reached [`Self::span`]: nothing
+    /// left to move on screen (a hundredth of a beat is under a pixel at any lane's width).
+    pub fn eased(&self, shown: (f64, f64)) -> bool {
+        let (a, b) = self.span();
+        (shown.0 - a).abs() < 0.01 && (shown.1 - b).abs() < 0.01
+    }
+
     /// Axis `axis` at beat `at`: linear between points, holding the rest before the first and
     /// the last after the end.
     pub fn value_at(&self, axis: usize, at: f64) -> f32 {
