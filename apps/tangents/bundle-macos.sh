@@ -28,6 +28,11 @@ mkdir -p "$app/Contents/Resources/samples"
 cp -R "$here/assets/samples/chop" "$app/Contents/Resources/samples/chop"
 cp -R "$here/assets/samples/piano" "$app/Contents/Resources/samples/piano"
 cp -R "$here/assets/samples/gm" "$app/Contents/Resources/samples/gm"
+# The licence (GPL-3.0-or-later) and its notice, upstream SoundCraft's licences and the
+# attributions of everything bundled (the credits view points here).
+for f in LICENSE NOTICE LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md; do
+  cp "$root/$f" "$app/Contents/Resources/$f"
+done
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

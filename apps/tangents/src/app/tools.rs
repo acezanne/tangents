@@ -231,8 +231,9 @@ impl Tangents {
         if self.across() {
             return self.submenu_under();
         }
-        // Beside the rail it would lie over the key panel's roots: it waits while that is open.
-        if self.view.key_panel {
+        // Beside the rail it would lie over the key panel's roots or the chord panel's left
+        // edge: it waits while either is open.
+        if self.submenu_waits() {
             return space().into();
         }
         let Some(menu) = self.submenu(Dir::Down) else { return space().into() };
@@ -240,6 +241,12 @@ impl Tangents {
         let (x, y) = self.submenu_at();
         // Opaque: a press on the strip is its own, never the canvas' under it.
         pin(opaque(strip)).x(x).y(y).width(Length::Fill).height(Length::Fill).into()
+    }
+
+    /// Whether the vertical layout's submenu waits: while the key panel or the chord panel is
+    /// open (it would lie over them), back when they close.
+    pub(super) fn submenu_waits(&self) -> bool {
+        self.view.key_panel || self.chords.open
     }
 
     /// The horizontal layout's submenu when it does not fit beside the tools: a strip under the
@@ -321,6 +328,23 @@ mod tests {
         assert!(a.hist.rewind.is_some(), "the timeline open");
         assert!(!a.tools_shown());
         assert_eq!(a.tools_row_h(), 0.0, "hidden with the history's timeline");
+    }
+
+    #[test]
+    fn the_rails_submenu_waits_while_the_key_or_chord_panel_is_open() {
+        let mut a = Tangents::boot(None);
+        let _ = a.update(Message::SetEditor(Editor::Canvas));
+        let _ = a.update(Message::SetCanvasTool(CanvasTool::Brush));
+        assert!(!a.submenu_waits() && a.submenu(Dir::Down).is_some(), "shown beside the rail");
+        assert!(!a.chords.open);
+        let toggle = Message::Chords(super::super::chords::ChordMsg::Open);
+        let _ = a.update(toggle.clone());
+        assert!(a.chords.open, "the chord panel open");
+        assert!(a.submenu_waits(), "the brush's strip waits");
+        let _ = a.update(toggle);
+        assert!(!a.chords.open && !a.submenu_waits(), "back when it closes");
+        let _ = a.update(Message::KeyPanel(super::super::key_panel::KeyMsg::Toggle));
+        assert!(a.view.key_panel && a.submenu_waits(), "and while the key panel is open");
     }
 
     #[test]

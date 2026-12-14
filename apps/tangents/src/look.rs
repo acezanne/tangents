@@ -37,6 +37,8 @@
 //!   `msg=colour-by:<track|note>` (also `canvas-colours:`, `arrangement-colours:`: the one
 //!   switch): the look's note colours;
 //! - `msg=theme:<light|dark>`: the look in that mode (its default colours);
+//! - `msg=credits`: the credits (settings → help & credits → credits; see `app::credits`);
+//!   `msg=credits-crates`: so, with the crates' list unfolded (`wheel=` scrolls it);
 //! - `msg=tools:<vertical|horizontal>`: the tool switcher's layout; `msg=tool:<name>`: a canvas
 //!   tool (`select`, `knife`, `brush`, `line`, `curve`, `wave`); `msg=lock:<i>`, `hide:<i>`,
 //!   `mute:<i>`, `solo:<i>` (canvas instrument i's toggles in its list), `list-hover:<i>` (the

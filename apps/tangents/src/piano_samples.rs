@@ -20,8 +20,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 const APP_DIR: [&str; 2] = ["samples", "piano"];
 /// The zone map's file.
 pub const MAP: &str = "piano.json";
-/// Settings → about.
-pub const CREDIT: &str = "tg-piano's upright: upright piano kw, freepats project, cc0";
 /// Where the samples go, as the panel says it when they are missing.
 pub const WHERE: &str = "tg-piano's samples are missing: they go in samples/piano in the app's resources folder";
 

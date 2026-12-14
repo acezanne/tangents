@@ -77,3 +77,43 @@ here. The subset uses default_fonts; the parent face uses monochrome_emoji_fonts
 | `assets/app-icon/soundcraft-nightly.ico` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
 | `crates/dsp/assets/drum_kits/` | MckAudio (recordings); trimmed and converted by SoundCraft contributors | https://github.com/MckAudio/MckSamplePacks `TR8` at `5db40e8fe26785c256845a5bb38921b2654a887f` (see `crates/dsp/assets/drum_kits/README.md`) | CC0-1.0 (`crates/dsp/assets/drum_kits/LICENSE`) |
 | `docs/images/` | SoundCraft contributors | screenshots of SoundCraft rendered from the synthesised demo session | MIT OR Apache-2.0 |
+
+---
+
+# tangents
+
+The material below ships with tangents (the `tangents` package, `apps/tangents`), beside or
+inside the app, in addition to the upstream SoundCraft material above that tangents still uses
+(the Drum Sampler kits). It is shown in the app's credits view (`apps/tangents/src/app/credits.rs`,
+whose tests fail when a folder under `apps/tangents/assets/samples` or `apps/tangents/assets/devices`
+has no entry). tangents itself is GPL-3.0-or-later (see `LICENSE` and `NOTICE`).
+
+## Shipped beside the app (`Resources/` in each bundle)
+
+| Path | What | Author | Source | Licence |
+|---|---|---|---|---|
+| `apps/tangents/assets/samples/piano/` | tg-piano's sound: Upright Piano KW, version 2022-02-21 (MP3 samples) | Gonzalo and Roberto, FreePats project (recorded January 2017) | http://freepats.zenvoid.org/Piano/acoustic-grand-piano.html#UprightKW (see `readme.txt` beside it) | CC0 1.0 Universal (`LICENSE.txt` beside it) |
+| `apps/tangents/assets/samples/gm/GeneralUser-GS.sf2` | tg-mid's General MIDI bank: GeneralUser GS v2.0.3, unmodified | S. Christian Collins | https://www.schristiancollins.com | GeneralUser GS License v2.0 (`LICENSE.txt` beside it) |
+| `apps/tangents/assets/samples/chop/dubsiren.wav` | tg-chop's left default sample, "siren" | zoltan87 | https://freesound.org/people/zoltan87/sounds/187768/ | CC0 1.0 (stated in `README.md` beside it) |
+| `apps/tangents/assets/samples/chop/airhorn.wav` | tg-chop's right default sample, "airhorn" | jacksonacademyashmore | https://freesound.org/people/jacksonacademyashmore/sounds/414208/ | CC0 1.0 (stated in `README.md` beside it) |
+| `apps/tangents/assets/devices/midi-guide/` | MIDI Guide device data (the parameters of "midi out" instruments), unmodified | Pencil Research and contributors | https://github.com/pencilresearch/midi at `215c64e8d3b33e0b248f62f75531b409a002ea2f`, shown at https://midi.guide | CC BY-SA 4.0 (`LICENSE` beside it) |
+
+## Compiled into the binary
+
+| Item | Author | Source | Licence |
+|---|---|---|---|
+| tg-808, tg-909, tg-707 and tg-606 kits (`crates/dsp/assets/drum_kits/`, the Drum Sampler's, listed above) | MckAudio (recordings) | https://github.com/MckAudio/MckSamplePacks | CC0-1.0 (`crates/dsp/assets/drum_kits/LICENSE`) |
+| `Iced-Icons.ttf`, the icon font embedded by the `iced_graphics` 0.14 crate | the iced authors; generated with Fontello (the font's own copyright string: "Copyright (C) 2020 by original authors @ fontello.com") | https://github.com/iced-rs/iced | shipped inside `iced_graphics`, whose licence is MIT; the glyphs' own sources are not stated |
+
+tangents' own app icon (`apps/tangents/assets/icon.png`, `icon-window.png`, `tangents.icns`,
+`tangents.ico`) is drawn in code by `apps/tangents/src/app_icon.rs`, the wordmark by
+`apps/tangents/src/ui/wordmark.rs`, and the interface's icons by `apps/tangents/src/ui/icons.rs`;
+the drum synth is synthesised in code. Text is drawn with the operating system's own fonts,
+which are not redistributed. tangents does not use the egui fonts listed above (it does not link
+egui), nor the ArtCraft brand assets.
+
+## Crates
+
+The open source crates the tangents binary links or builds with are listed, with versions,
+licences and repositories, in `apps/tangents/src/app/credits/crates.tsv` (generated; a test
+fails when it is stale or when a crate's licence is not on the GPL-compatible allow-list).

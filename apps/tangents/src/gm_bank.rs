@@ -18,10 +18,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 const APP_DIR: [&str; 2] = ["samples", "gm"];
 /// The bank's file.
 pub const FILE: &str = "GeneralUser-GS.sf2";
-/// Settings → about.
-pub const CREDIT: &str = "tg-mid's sounds: generaluser gs by s. christian collins, generaluser gs licence v2.0";
-/// Settings → about: the SoundFont reader.
-pub const READER_CREDIT: &str = "tg-mid reads soundfonts with rustysynth by nobuaki tanaka, mit licence";
 /// Where the bank goes, as the panel says it when it is missing.
 pub const WHERE: &str = "tg-mid's sounds are missing: they go in samples/gm in the app's resources folder";
 

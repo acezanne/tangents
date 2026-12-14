@@ -29,7 +29,7 @@ use soundcraft_mix::device_out::DeviceAddr;
 use std::path::{Path, PathBuf};
 use usage::Usage;
 
-/// The credit the dataset asks for, where devices are chosen and in the settings.
+/// The credit the dataset asks for, where devices are chosen (the credits list it too).
 pub const CREDIT: &str = "device data from midi guide (midi.guide) by pencil research and contributors · cc by-sa 4.0";
 pub const CREDIT_URL: &str = "https://midi.guide";
 

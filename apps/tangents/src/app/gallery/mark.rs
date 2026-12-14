@@ -50,7 +50,7 @@ impl Mark {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let mark: Element<'_, Moved> = canvas(Wordmark { bend: &self.bend, phase: self.phase }).width(Length::Fill).height(Length::Fill).into();
+        let mark: Element<'_, Moved> = canvas(Wordmark { bend: &self.bend, phase: self.phase, handles: true, weight: 1.0 }).width(Length::Fill).height(Length::Fill).into();
         let mark = container(mark.map(|m| Message::Gallery(GalleryMsg::Bend(m)))).max_width(MAX_W).width(Length::Fill).height(Length::Fill);
         let q = quotes::of_day(crate::model::project::now());
         let quote = row![

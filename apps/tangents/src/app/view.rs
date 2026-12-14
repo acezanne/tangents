@@ -127,6 +127,10 @@ impl Tangents {
             layers = layers.push(d);
             dialog = true;
         }
+        if let Some(d) = self.credits_dialog() {
+            layers = layers.push(d);
+            dialog = true;
+        }
         // A dialog's scrim covers the toolbar band: a band over it still moves the window (short
         // of the dialog's panel, which keeps 48 points from the window's edges).
         if dialog {
@@ -872,7 +876,8 @@ impl Tangents {
         menu::panel(column![container(self.settings_tabs()).padding([0, 4]), body].spacing(10).width(316))
     }
 
-    /// Help & credits: the keys, about, the licence and version, the credits, the log.
+    /// Help & credits: the keys, about, the licence and version, the credits' button (see
+    /// `credits`), the log.
     fn help_tab(&self) -> Element<'_, Message> {
         let keys = [
             ("space", "play / pause"),
@@ -910,11 +915,12 @@ impl Tangents {
                 .color(theme::text_dim()),
             space().height(4),
             caption("credits"),
-            super::device_view::credit(),
-            text(crate::chop_samples::CREDIT).size(theme::CAPTION).color(theme::text_faint()),
-            text(crate::piano_samples::CREDIT).size(theme::CAPTION).color(theme::text_faint()),
-            text(crate::gm_bank::CREDIT).size(theme::CAPTION).color(theme::text_faint()),
-            text(crate::gm_bank::READER_CREDIT).size(theme::CAPTION).color(theme::text_faint()),
+            row![
+                button(text("credits").size(TEXT_SM)).padding([4, 10]).style(theme::trigger(false)).on_press(Message::Credits(super::credits::CreditsMsg::Open)),
+                caption("who made tangents, and what it carries")
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
             self.log_line(),
         ]
         .spacing(6)

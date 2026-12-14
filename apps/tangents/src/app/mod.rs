@@ -26,6 +26,7 @@ mod canvas;
 pub mod canvas_list;
 mod carry;
 mod canvas_edit;
+pub mod credits;
 mod chop;
 pub mod chords;
 mod chord_drive;
@@ -333,6 +334,8 @@ pub enum Message {
     Backstop(Instant),
     /// The settings' "open log folder".
     OpenLogFolder,
+    /// The credits (see `credits`).
+    Credits(credits::CreditsMsg),
     /// A press on the title strip: move the window.
     DragWindow,
     /// The picture behind the window: the next style, or off (kept app-wide).
@@ -558,6 +561,8 @@ pub struct Tangents {
     pub(crate) midi_drop: midi_drop::MidiDropState,
     /// Bringing tracks over from another project (see `bring`).
     pub(crate) bring: bring::BringState,
+    /// The credits dialog (see `credits`).
+    pub(crate) credits: credits::CreditsState,
     /// The phone link (see `phone`).
     pub(crate) phone: phone::PhoneState,
     /// The global modulation matrix's table (see `matrix`).
@@ -1024,6 +1029,12 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             return true;
         }
         "settings" => Message::Toggle(Popup::Settings),
+        // The credits (`credits-crates`: the crates' list unfolded).
+        "credits" => Message::Credits(credits::CreditsMsg::Open),
+        "credits-crates" => {
+            let _ = app.update(Message::Credits(credits::CreditsMsg::Open));
+            Message::Credits(credits::CreditsMsg::Crates)
+        }
         "projects" => Message::Toggle(Popup::Projects),
         "add" => Message::Toggle(Popup::Add),
         "export" => Message::Toggle(Popup::Export),
@@ -1696,6 +1707,7 @@ impl Tangents {
             pad_map: pad_map::PadMapState::default(),
             midi_drop: midi_drop::MidiDropState::default(),
             bring: bring::BringState::default(),
+            credits: credits::CreditsState::default(),
             phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
             aux_hold: aux_solo::AuxHold::default(),
@@ -1895,6 +1907,13 @@ impl Tangents {
                     }
                     return Task::none();
                 }
+                // The credits take no shortcuts but escape.
+                if self.credits.open {
+                    if matches!(keys::shortcut(&event), Some(Message::Escape)) {
+                        self.credits_msg(credits::CreditsMsg::Close);
+                    }
+                    return Task::none();
+                }
                 // The bring dialog takes no shortcuts but escape.
                 if self.bring.dialog.is_some() {
                     if matches!(keys::shortcut(&event), Some(Message::Escape)) {
@@ -1978,6 +1997,7 @@ impl Tangents {
             Message::Extract(m) => self.extract_msg(m),
             Message::MidiFile(m) => self.midi_drop_msg(m),
             Message::Bring(m) => return self.bring_msg(m),
+            Message::Credits(m) => self.credits_msg(m),
             Message::Phone(m) => self.phone_msg(m),
             Message::Look(m) => self.look_msg(m),
             Message::History(m) => self.history_msg(m),

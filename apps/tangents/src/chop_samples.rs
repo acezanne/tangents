@@ -39,9 +39,6 @@ pub struct Bundled {
 pub const BUNDLED: [Bundled; 2] =
     [Bundled { number: LEFT_DEFAULT, file: "dubsiren.wav", name: "siren" }, Bundled { number: RIGHT_DEFAULT, file: "airhorn.wav", name: "airhorn" }];
 
-/// Settings → about.
-pub const CREDIT: &str = "tg-chop's siren by zoltan87 and airhorn by jacksonacademyashmore, from freesound (cc0)";
-
 /// A user's sample as the project names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChopRef {
@@ -159,6 +156,8 @@ mod tests {
     fn the_bundled_samples_load_at_the_engines_rate_mono_on_both_sides() {
         let dir = app_dir().expect("the samples ship with the app (assets/samples/chop)");
         assert!(dir.join("README.md").is_file(), "with their credits");
+        let credited: Vec<&str> = crate::app::credits::BUNDLED.iter().filter(|b| b.dir == Some("samples/chop")).map(|b| b.author).collect();
+        assert!(credited.iter().any(|a| a.contains("zoltan87")) && credited.iter().any(|a| a.contains("jacksonacademyashmore")));
         let siren = decode(&dir.join("dubsiren.wav"), 48_000).unwrap();
         assert_eq!((siren.rate, siren.channels.len()), (48_000.0, 2));
         assert!((siren.len() as f64 / 48_000.0 - 8.0).abs() < 0.05, "{}", siren.len());

@@ -60,12 +60,13 @@ fn the_bundled_bank_ships_with_its_licence_and_its_credits() {
     let Some(dir) = app_dir() else { return skip("licence") };
     let licence = std::fs::read_to_string(dir.join("LICENSE.txt")).unwrap();
     assert!(licence.contains("GeneralUser GS") && licence.contains("License v2.0"));
-    for c in [CREDIT, READER_CREDIT, WHERE] {
-        assert_eq!(c, c.to_lowercase());
-    }
-    assert!(CREDIT.contains("generaluser gs") && CREDIT.contains("s. christian collins"));
-    assert!(READER_CREDIT.contains("rustysynth") && READER_CREDIT.contains("mit"));
+    assert_eq!(WHERE, WHERE.to_lowercase());
     assert!(WHERE.contains("samples/gm"));
+    // Its entry in the credits (see `app::credits`), and its reader among the crates.
+    let c = crate::app::credits::BUNDLED.iter().find(|b| b.dir == Some("samples/gm")).unwrap();
+    assert!(c.name.contains("generaluser gs") && c.author == "s. christian collins" && c.licence.contains("v2.0"));
+    let crates = crate::app::credits::crates(crate::app::credits::CRATES);
+    assert!(crates.iter().any(|k| k.name == "rustysynth" && k.licence == "MIT"));
 }
 
 #[test]

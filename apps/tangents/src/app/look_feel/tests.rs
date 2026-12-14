@@ -133,8 +133,26 @@ fn the_settings_show_three_tabs_no_instruments_and_the_code_only_while_the_remot
     let _ = l.app.update(look(LookMsg::Tab(SettingsTab::HelpCredits)));
     l.settle(&[]);
     let texts = l.texts();
-    assert!(has(&texts, "keys") && has(&texts, "version") && has(&texts, "midi guide"), "{texts:?}");
+    assert!(has(&texts, "keys") && has(&texts, "version") && texts.iter().any(|x| x == "credits"), "{texts:?}");
     assert!(gone(&texts));
+    // Its "credits" button opens the credits (see `credits`): the names in order, then the
+    // bundled material, the settings gone.
+    let _ = l.app.update(Message::Credits(super::super::credits::CreditsMsg::Open));
+    l.settle(&[]);
+    let texts = l.texts();
+    let at = |s: &str| texts.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} in {texts:?}"));
+    let order = [
+        at("created and/or directed by andré cezanne"),
+        at("engineered by claude fable 5.2 and opus 5.5"),
+        at("source code available on github"),
+        at("based on soundcraft"),
+        at("in the lineage of cakewalk 2.0, sonic foundry acid,"),
+        at("gnu general public license, version 3 or later"),
+        at("bundled material"),
+        at("midi guide device data"),
+    ];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    assert!(!texts.iter().any(|x| x == "help & credits"), "the settings made way");
 }
 
 #[test]

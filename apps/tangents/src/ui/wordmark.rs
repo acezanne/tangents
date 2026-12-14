@@ -292,10 +292,14 @@ pub struct Moved {
     pub to: Pt,
 }
 
-/// The wordmark: the line with `bend`, its gradient at `phase` (seconds).
+/// The wordmark: the line with `bend`, its gradient at `phase` (seconds). `handles`: its handles
+/// shown and draggable (the welcome screen's); without, a still picture (the credits' small
+/// logo). `weight` scales the tube's strokes and glows (1: the welcome screen's).
 pub struct Wordmark<'a> {
     pub bend: &'a Bend,
     pub phase: f32,
+    pub handles: bool,
+    pub weight: f32,
 }
 
 #[derive(Default)]
@@ -341,7 +345,8 @@ impl Wordmark<'_> {
             line.iter().map(|s| s.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum()).collect();
         let total: f32 = lengths.iter().sum::<f32>().max(1.0);
         let shift = self.phase / CYCLE_S;
-        let style = |w: f32, c: Color| Stroke { width: w, line_cap: LineCap::Butt, line_join: LineJoin::Round, ..Stroke::default().with_color(c) };
+        let wt = self.weight;
+        let style = |w: f32, c: Color| Stroke { width: w * wt, line_cap: LineCap::Butt, line_join: LineJoin::Round, ..Stroke::default().with_color(c) };
         let mut run = 0.0;
         for stroke in &line {
             let pts: Vec<Point> = stroke.iter().map(|p| Self::screen(size, *p)).collect();
@@ -387,8 +392,8 @@ impl Wordmark<'_> {
                     let d = crate::ui::theme::deepen(c);
                     (d, crate::ui::theme::flash(d, 0.5))
                 };
-                f.fill(&Path::circle(p, 5.0), fade(c, 0.12));
-                f.fill(&Path::circle(p, 1.6), core);
+                f.fill(&Path::circle(p, 5.0 * wt), fade(c, 0.12));
+                f.fill(&Path::circle(p, 1.6 * wt), core);
             }
         }
     }
@@ -402,6 +407,9 @@ impl canvas::Program<Moved> for Wordmark<'_> {
     type State = State;
 
     fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<Moved>> {
+        if !self.handles {
+            return None;
+        }
         let size = bounds.size();
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
@@ -442,6 +450,9 @@ impl canvas::Program<Moved> for Wordmark<'_> {
             state.drawn.set(Some(key));
         }
         let line = state.line.draw(renderer, size, |f| self.draw_line(f, size));
+        if !self.handles {
+            return vec![line];
+        }
         let mut f = Frame::new(renderer, size);
         // The handles: the mixer's beads. At rest a ring filled with the ground (the line does
         // not show through); under the pointer or held, lit in the line's ink there, glowing.
@@ -463,7 +474,9 @@ impl canvas::Program<Moved> for Wordmark<'_> {
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        if state.drag.is_some() {
+        if !self.handles {
+            mouse::Interaction::default()
+        } else if state.drag.is_some() {
             mouse::Interaction::Grabbing
         } else if cursor.position_in(bounds).and_then(|p| self.handle_under(bounds.size(), p)).is_some() {
             mouse::Interaction::Grab

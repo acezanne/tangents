@@ -2,6 +2,9 @@
 //! Explorer with it selected on Windows (`explorer /select,`), the folder it is in elsewhere
 //! (`xdg-open`; desktops have no common way to select a file).
 //!
+//! Opening an address (a link in the credits) in the system's browser goes the same way: `open`
+//! on macOS, `explorer` on Windows, `xdg-open` elsewhere ([`open_command`]).
+//!
 //! The opener is injectable: in tests and in the look-only instance (`isolation::offline`) it
 //! only remembers what it was asked to show, and launches nothing.
 
@@ -41,6 +44,16 @@ pub fn command(sys: System, file: &Path) -> (&'static str, Vec<OsString>) {
     }
 }
 
+/// The program and arguments that open `address` (a web address) in the system's browser.
+pub fn open_command(sys: System, address: &str) -> (&'static str, Vec<OsString>) {
+    let prog = match sys {
+        System::Mac => "open",
+        System::Windows => "explorer",
+        System::Other => "xdg-open",
+    };
+    (prog, vec![address.into()])
+}
+
 /// Shows files: for real, or (offline) by remembering them.
 #[derive(Debug)]
 pub enum Opener {
@@ -67,6 +80,23 @@ impl Opener {
                 let mut child = std::process::Command::new(prog).args(args).spawn().map_err(|e| format!("could not show {}: {e}", file.display()))?;
                 // Waited for elsewhere, so it is not left behind.
                 let _ = std::thread::Builder::new().name("tangents reveal".into()).spawn(move || child.wait());
+                Ok(())
+            }
+        }
+    }
+
+    /// Opens `address` (a web address) in the system's browser; offline, only remembers it.
+    pub fn open(&mut self, address: &str) -> Result<(), String> {
+        match self {
+            Opener::Mock(shown) => {
+                shown.push(PathBuf::from(address));
+                Ok(())
+            }
+            Opener::System => {
+                let (prog, args) = open_command(System::this(), address);
+                let mut child = std::process::Command::new(prog).args(args).spawn().map_err(|e| format!("could not open {address}: {e}"))?;
+                // Waited for elsewhere, so it is not left behind.
+                let _ = std::thread::Builder::new().name("tangents opener".into()).spawn(move || child.wait());
                 Ok(())
             }
         }
@@ -99,5 +129,16 @@ mod tests {
         assert!(matches!(o, Opener::Mock(_)));
         o.reveal(f).unwrap();
         assert_eq!(o.shown(), [f.to_path_buf()]);
+    }
+
+    #[test]
+    fn an_address_opens_in_the_browser_and_tests_launch_nothing() {
+        let url = "https://github.com/acezanne/tangents";
+        assert_eq!(open_command(System::Mac, url), ("open", vec![OsString::from(url)]));
+        assert_eq!(open_command(System::Windows, url), ("explorer", vec![OsString::from(url)]));
+        assert_eq!(open_command(System::Other, url), ("xdg-open", vec![OsString::from(url)]));
+        let mut o = Opener::default();
+        o.open(url).unwrap();
+        assert_eq!(o.shown(), [PathBuf::from(url)]);
     }
 }

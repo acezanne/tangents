@@ -41,8 +41,9 @@ fn the_bundled_upright_loads_with_its_licence_and_its_credit() {
     assert!(b.zones().iter().any(|z| z.hard) && b.zones().iter().any(|z| !z.hard));
     assert!(b.zones().iter().all(|z| z.rate == 44_100.0 && !z.data.is_empty()));
     assert_eq!(b.split, 81.0);
-    assert_eq!(CREDIT, CREDIT.to_lowercase());
-    assert!(CREDIT.contains("upright piano kw") && CREDIT.contains("freepats") && CREDIT.contains("cc0"));
+    // Its entry in the credits (see `app::credits`).
+    let c = crate::app::credits::BUNDLED.iter().find(|b| b.dir == Some("samples/piano")).unwrap();
+    assert!(c.name == "upright piano kw" && c.author.contains("freepats") && c.licence == "cc0 1.0");
 }
 
 #[test]

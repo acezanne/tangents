@@ -1,5 +1,6 @@
 # Builds the tangents app for Windows x86_64 and uploads it as a folder (zipped by the upload):
-# the executable in `bin/`, the device data, tg-chop's and tg-piano's samples and tg-mid's
+# the executable in `bin/`, the licence files (LICENSE, NOTICE, LICENSE-MIT, LICENSE-APACHE,
+# ATTRIBUTION.md) at the top, the device data, tg-chop's and tg-piano's samples and tg-mid's
 # General MIDI bank (GeneralUser GS, unmodified, its licence beside it) in `Resources/` beside
 # it (where the app looks for them: `..\Resources` from the executable).
 #
@@ -95,6 +96,8 @@ jobs:
           Copy-Item -Recurse apps/tangents/assets/samples/chop "$d/Resources/samples/chop"
           Copy-Item -Recurse apps/tangents/assets/samples/piano "$d/Resources/samples/piano"
           Copy-Item -Recurse apps/tangents/assets/samples/gm "$d/Resources/samples/gm"
+          # The licence, its notice, upstream SoundCraft's licences and the attributions.
+          Copy-Item LICENSE, NOTICE, LICENSE-MIT, LICENSE-APACHE, ATTRIBUTION.md "$d/"
           Get-ChildItem -Recurse $d | Measure-Object -Property Length -Sum | Select-Object Count, Sum
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

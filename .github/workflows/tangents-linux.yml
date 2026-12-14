@@ -1,4 +1,5 @@
 # Builds tangents for Linux x86_64 and uploads it as a tarball: the binary in `bin/`, the
+# licence files (LICENSE, NOTICE, LICENSE-MIT, LICENSE-APACHE, ATTRIBUTION.md) at the top, the
 # device data, tg-chop's and tg-piano's samples and tg-mid's General MIDI bank (GeneralUser GS,
 # unmodified, its licence beside it) in `Resources/` beside it (where the app looks for them).
 #
@@ -65,6 +66,8 @@ jobs:
           cp -R apps/tangents/assets/samples/piano "$d/Resources/samples/piano"
           cp -R apps/tangents/assets/samples/gm "$d/Resources/samples/gm"
           cp apps/tangents/assets/tangents.icns "$d/Resources/" 2>/dev/null || true
+          # The licence, its notice, upstream SoundCraft's licences and the attributions.
+          cp LICENSE NOTICE LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md "$d/"
           ldd "$d/bin/tangents" | sort
           tar -C dist -czf dist/tangents-linux-x86_64.tar.gz tangents
       - name: Upload
