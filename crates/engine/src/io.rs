@@ -488,6 +488,21 @@ impl Bounce {
         self
     }
 
+    /// tangents fork: audio loops whose seams play as cut, not crossfaded (see
+    /// `soundcraft_mix::Grains::set_plain_seams`), as playback does.
+    pub fn with_cut_seams(mut self, tracks: &[soundcraft_model::TrackId]) -> Bounce {
+        if tracks.is_empty() {
+            return self;
+        }
+        let grains = self.grains.take().unwrap_or_default();
+        for t in tracks {
+            let _ = grains.set_plain_seams(*t, true);
+        }
+        self.render.set_grains(Some(Arc::clone(&grains)));
+        self.grains = Some(grains);
+        self
+    }
+
     /// tangents fork: audio loops playing from their pitch-keeping stretches (see
     /// `soundcraft_mix::Stretches`), as playback does.
     pub fn with_stretches(mut self, stretches: Option<Arc<soundcraft_mix::Stretches>>) -> Bounce {

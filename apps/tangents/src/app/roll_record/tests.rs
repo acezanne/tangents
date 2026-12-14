@@ -342,3 +342,38 @@ fn a_take_with_a_chord_on_keeps_the_keys_struck_so_it_plays_back_as_heard() {
     assert_eq!(r.notes(), [(0, 64, q)]);
     assert_eq!(r.a.chords.maps.map(t, 64, true, None), 62);
 }
+
+/// A take on the rig's track, begun half a bar in: what is played shows in the lane as it
+/// comes in (its notes, the take growing).
+fn second_take_draws_live(r: &mut Rig, what: &str) {
+    let bar = r.bar;
+    // The last pass confirmed, as the audio thread does (none runs here).
+    r.a.audition.feed().forgive_passes();
+    r.start(bar / 2);
+    r.a.roll_rec.take.as_mut().unwrap().events = vec![r.ev(bar, true, 67)];
+    r.to(bar + bar / 8);
+    let (n, end) = (r.lane().notes.len(), r.lane().cap.end());
+    r.to(bar + bar / 2);
+    assert!(n == 1 && r.lane().notes.len() == 1, "{what}: the note played shows as it comes in");
+    assert!(r.lane().cap.end() > end && end > 0.0, "{what}: the take grows ({end} → {})", r.lane().cap.end());
+}
+
+#[test]
+fn a_second_take_replacing_or_adding_draws_as_it_comes_in() {
+    for add in [false, true] {
+        let mut r = rig(add);
+        r.take();
+        let _ = r.a.update(Message::RecLane(RecLaneMsg::Keep));
+        assert!(r.a.rec.lane.is_none() && !r.notes().is_empty());
+        second_take_draws_live(&mut r, if add { "add, after a kept take" } else { "replace, after a kept take" });
+        // Thrown away while it records, then again.
+        let _ = r.a.update(Message::RecLane(RecLaneMsg::Discard));
+        second_take_draws_live(&mut r, "after a cancelled take");
+        let p = r.played();
+        r.stop(p);
+        let _ = r.a.update(Message::RecLane(RecLaneMsg::Keep));
+        // Kept, undone, then again.
+        let _ = r.a.update(Message::Undo);
+        second_take_draws_live(&mut r, "after an undone take");
+    }
+}

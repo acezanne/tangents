@@ -397,6 +397,7 @@ impl AudioState {
                     }
                     self.pos = from;
                     self.free_pos = from;
+                    self.shared.heard.landed();
                     self.mix.free_shift = 0;
                     self.end = end;
                     self.looped = looped.filter(|r| super::loops(*r));
@@ -447,6 +448,8 @@ impl AudioState {
                     self.midi_stopped = None;
                     self.pos = at;
                     self.free_pos = at;
+                    self.shared.free_position.store(at, Ordering::Relaxed);
+                    self.shared.heard.landed();
                     self.mix.free_shift = 0;
                     self.pending_len = 0;
                     self.read = 0.0;

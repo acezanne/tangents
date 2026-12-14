@@ -70,6 +70,8 @@ pub mod hotspots;
 #[cfg(test)]
 mod piano_tests;
 #[cfg(test)]
+mod seam_tests;
+#[cfg(test)]
 mod switch_tests;
 mod panel;
 pub mod parts;

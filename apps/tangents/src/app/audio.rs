@@ -70,6 +70,8 @@ pub enum AudioMsg {
     Grain(u64, KnobInput),
     /// A loop keeps its pitch at any tempo, or not (see `stretching`).
     KeepPitch(u64),
+    /// A loop's seams crossfaded, or played as cut (see `soundcraft_mix`'s `seams`).
+    Crossfade(u64),
     /// A keep-pitch loop follows the key, the chords; its own pitch steps (see `transpose`).
     FollowKey(u64),
     FollowChords(u64),
@@ -165,6 +167,7 @@ impl Tangents {
             AudioMsg::Stretch(t, input) => self.time_input(TrackId(t), TimeFader::Stretch, input),
             AudioMsg::Grain(t, input) => self.time_input(TrackId(t), TimeFader::Grain, input),
             AudioMsg::KeepPitch(t) => self.audio_settings_step(TrackId(t), "keep pitch", |s| s.keep_pitch = !s.keep_pitch),
+            AudioMsg::Crossfade(t) => self.audio_settings_step(TrackId(t), "crossfade", |s| s.cut_seams = !s.cut_seams),
             AudioMsg::FollowKey(t) | AudioMsg::FollowChords(t) | AudioMsg::LoopPitch(t, _) => {
                 let root = self.effective(TrackId(t)).root;
                 self.audio_settings_step(TrackId(t), "transpose", |s| {

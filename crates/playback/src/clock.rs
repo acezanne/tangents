@@ -9,7 +9,7 @@
 //! latency included, as far as the device reports its latencies.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, AtomicU8, Ordering};
 use std::time::Instant;
 
 static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -33,7 +33,14 @@ pub struct Heard {
     seq: AtomicU64,
     at: AtomicI64,
     ns: AtomicU64,
+    /// A move of the free clock (a play or a locate) on its way to the audio thread: the pairs
+    /// noted before it are stale (see [`Heard::hold`]). `LIVE`, `HELD`, `LANDED`.
+    moving: AtomicU8,
 }
+
+const LIVE: u8 = 0;
+const HELD: u8 = 1;
+const LANDED: u8 = 2;
 
 impl Heard {
     /// The block starting at free-clock position `at` is heard at `ns`. One writer only.
@@ -53,6 +60,28 @@ impl Heard {
         self.at.store(at, Ordering::Release);
         self.ns.store(ns, Ordering::Release);
         self.seq.fetch_add(1, Ordering::AcqRel);
+        // The first pair noted after a move landed is the moved clock's.
+        let _ = self.moving.compare_exchange(LANDED, LIVE, Ordering::AcqRel, Ordering::Relaxed);
+    }
+
+    /// The free clock is about to move (a play or a locate was asked for, off the audio thread):
+    /// [`Heard::current`] reports nothing until the audio thread has moved it
+    /// ([`Heard::landed`]) and a pair of the moved clock is noted.
+    pub fn hold(&self) {
+        self.moving.store(HELD, Ordering::Release);
+    }
+
+    /// The audio thread moved the free clock (as asked for since the last [`Heard::hold`]).
+    pub fn landed(&self) {
+        let _ = self.moving.compare_exchange(HELD, LANDED, Ordering::AcqRel, Ordering::Relaxed);
+    }
+
+    /// As [`Heard::get`], but none while the free clock is moving (its pairs are stale).
+    pub fn current(&self) -> Option<(i64, u64)> {
+        if self.moving.load(Ordering::Acquire) != LIVE {
+            return None;
+        }
+        self.get()
     }
 
     /// The last pair noted: (free-clock position, when heard), if any.
@@ -92,5 +121,23 @@ mod tests {
         // Captured 10 ms before that block was heard: 480 samples earlier on the free clock.
         assert_eq!(position_at((48_000, 2_000_000_000), 1_990_000_000, 48_000), 47_520);
         assert!(now_ns() <= now_ns());
+    }
+
+    #[test]
+    fn pairs_noted_before_a_move_are_not_current() {
+        let h = Heard::default();
+        h.note(96_000, 1_000);
+        assert_eq!(h.current(), Some((96_000, 1_000)));
+        // A play asked for: the stale pair goes, also when noted again before the audio thread
+        // moved the clock.
+        h.hold();
+        assert_eq!(h.current(), None);
+        h.note(96_000, 2_000);
+        assert_eq!(h.current(), None, "not moved yet");
+        h.landed();
+        assert_eq!(h.current(), None, "moved, its first pair not noted yet");
+        h.note(0, 3_000);
+        assert_eq!(h.current(), Some((0, 3_000)));
+        assert_eq!(h.get(), Some((0, 3_000)));
     }
 }

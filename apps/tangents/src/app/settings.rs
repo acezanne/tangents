@@ -299,6 +299,7 @@ impl Tangents {
 pub fn apply_grains(studio: &mut crate::studio::Studio, tracks: &settings::Tracks) {
     studio.set_grains(tracks.iter().filter_map(|(id, s)| Some((TrackId(id.parse().ok()?), s.grain_set()?))));
     studio.set_keep_pitch(tracks.iter().filter(|(_, s)| s.keep_pitch).filter_map(|(id, _)| Some(TrackId(id.parse().ok()?))));
+    studio.set_cut_seams(tracks.iter().filter(|(_, s)| s.cut_seams).filter_map(|(id, _)| Some(TrackId(id.parse().ok()?))));
     studio.set_loop_extras(tracks.iter().filter_map(|(id, s)| {
         let extra = crate::audio_tracks::LoopExtra { window: s.window.map(|w| (w.from, w.bars)), phase: s.phase };
         (extra != crate::audio_tracks::LoopExtra::default()).then(|| Some((TrackId(id.parse().ok()?), extra)))?

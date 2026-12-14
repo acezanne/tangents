@@ -85,6 +85,8 @@ mod variance;
 mod grains;
 // tangents fork: the clean, pitch-keeping time stretch of audio loops.
 mod stretch;
+// tangents fork: audio loops' seams crossfaded.
+mod seams;
 // tangents fork: the global modulation matrix.
 mod modulation;
 /// tangents fork: tangential physics, a ball that follows a curve (pure; shared by the host's

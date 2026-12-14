@@ -190,3 +190,103 @@ fn a_press_in_the_lane_while_it_records_stops_it_and_picks_there() {
     assert!(r.a.rec_lane_enter());
     assert_eq!(r.status(), "kept 2 beats");
 }
+
+/// The lane's drawn peaks: how many, and the loudest.
+fn drawn(r: &Rig) -> (usize, f32) {
+    let w = &r.lane().wave;
+    (w.len(), w.iter().fold(0.0f32, |a, p| a.max(p.1)))
+}
+
+/// Records a bar of a new take on the rig's track and checks that the lane draws it as it
+/// comes in (not only once it is stopped).
+fn second_take_draws_live(r: &mut Rig, what: &str) {
+    // The arrangement played on a while (a two-bar loop wrapping) before the take.
+    let (h, _) = r.a.rec.fake_clock.unwrap();
+    let to = h + 37 * r.bar + r.bar / 3;
+    r.feed(to);
+    let start = r.start();
+    r.feed(start + r.bar / 2);
+    let (n0, _) = drawn(r);
+    r.feed(start + r.bar);
+    let (n1, peak) = drawn(r);
+    assert!(n1 > n0 && peak > 0.1, "{what}: the lane draws the take as it comes in ({n0} → {n1}, peak {peak})");
+}
+
+#[test]
+fn a_second_take_on_a_track_with_audio_draws_as_it_comes_in() {
+    let mut r = rig();
+    r.take();
+    r.a.rec_lane_keep();
+    assert!(r.source().is_some());
+    second_take_draws_live(&mut r, "after a kept take");
+    // Thrown away while it records, then again.
+    assert!(r.a.rec_escape());
+    second_take_draws_live(&mut r, "after a cancelled take");
+    assert!(r.a.rec_space());
+    r.a.rec_tick();
+    r.a.rec_lane_keep();
+    // A kept take undone, then again.
+    let _ = r.a.update(Message::Undo);
+    second_take_draws_live(&mut r, "after an undone take");
+}
+
+/// The rig's app on a driven player (the app's own clock, no made-up one), as a device plays it.
+fn driven(r: &mut Rig) -> soundcraft_playback::Driver {
+    r.a.rec.fake_clock = None;
+    let (player, driver) = soundcraft_playback::Player::driven(r.a.studio.engine.session_arc());
+    r.a.player = player;
+    driver
+}
+
+/// `frames` of playback rendered, the input fed alongside (a steady level), the app ticking.
+fn run(r: &mut Rig, driver: &mut soundcraft_playback::Driver, frames: i64) {
+    let mut n = 0;
+    while n < frames {
+        driver.render(512);
+        r.a.rec.recorder.as_ref().unwrap().feed(&[0.25f32; 1024], soundcraft_playback::clock::now_ns());
+        n += 512;
+        r.a.rec_tick();
+    }
+}
+
+/// The rec button on a driven rig: the take records from where playback is (or starts again)
+/// and the lane draws it as it comes in.
+fn records_live(r: &mut Rig, driver: &mut soundcraft_playback::Driver, what: &str) {
+    let _ = r.a.update(Message::Rec(RecMsg::Toggle(r.t.0)));
+    assert!(r.a.rec.lane.as_ref().is_some_and(RecLane::capturing), "{what}: {:?}", r.a.rec.note);
+    let start = r.a.rec.take.as_ref().unwrap().start;
+    let now = r.a.player.free_position();
+    assert!((start - now).abs() < r.bar / 8, "{what}: the take starts where playback is ({start}, {now})");
+    let half = r.bar / 2;
+    run(r, driver, half);
+    let (n0, _) = drawn(r);
+    run(r, driver, half);
+    let (n1, peak) = drawn(r);
+    assert!(n1 > n0 && n0 > 0 && peak > 0.1, "{what}: the lane draws the take as it comes in ({n0} → {n1}, peak {peak})");
+    assert!((r.lane().cap.end() - 4.0).abs() < 0.3, "{what}: a bar in: {}", r.lane().cap.end());
+}
+
+#[test]
+fn a_second_take_from_a_stopped_transport_draws_as_it_comes_in() {
+    let mut r = rig();
+    let mut driver = driven(&mut r);
+    // A first take from the start (the transport stopped), two bars and a bit, kept.
+    records_live(&mut r, &mut driver, "first take");
+    let more = r.bar + r.bar / 3;
+    run(&mut r, &mut driver, more);
+    assert!(r.a.rec_space());
+    std::thread::sleep(crate::app::record::TAIL);
+    run(&mut r, &mut driver, 512);
+    assert_eq!(r.lane().stage, Stage::Picking, "{:?}", r.a.status);
+    r.a.rec_lane_keep();
+    assert!(r.source().is_some() && r.a.rec.lane.is_none());
+    // Played on through the arrangement's wraps, stopped mid-way: the free clock stands far
+    // past where playback starts again.
+    let (s, e) = r.a.studio.loop_range();
+    run(&mut r, &mut driver, 3 * (e - s));
+    r.a.toggle_play();
+    driver.render(512);
+    assert!(!r.a.player.is_playing() && r.a.player.free_position() > e);
+    // The second take, on the track with the first's audio: playback starts again with it.
+    records_live(&mut r, &mut driver, "second take");
+}

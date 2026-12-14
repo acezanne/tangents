@@ -1454,6 +1454,49 @@ fn smoke_transpose() -> Res<String> {
     Ok(format!("transpose: a 440 Hz loop up a fifth sounds {p:.1} Hz, exact bars, lands on its sample (copy made in {took:.0} ms)"))
 }
 
+/// Audio loops' seams crossfaded (see `soundcraft_mix`'s `seams`): a two-bar sine cut
+/// mid-waveform, looped over four bars and bounced: the jump where it wraps, as cut and
+/// crossfaded (the whole file: a dip), then its window moved in (a pre-roll crossfade).
+fn smoke_seams() -> Res<String> {
+    use crate::audio_tracks::{LoopExtra, fixtures};
+    let dir = crate::tempdir::TempDir::new("tangents-smoke-seams");
+    let r = (|| -> Res<String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut s = Studio::new()?;
+        s.action("bars", |s, k| s.set_bars(k, 4))?;
+        let drums = s.drums;
+        s.action("quiet", |s, k| s.set_mute(k, drums, true))?;
+        let rate = s.engine.session().sample_rate.hz();
+        let bar = s.samples_at(s.ticks_per_bar()) as usize;
+        let tone: Vec<f32> =
+            (0..2 * bar).map(|i| 0.5 * (std::f64::consts::TAU * 221.3 * i as f64 / f64::from(rate) + 0.3).sin() as f32).collect();
+        let path = dir.join("tone.wav");
+        fixtures::write_wav(&path, &tone, rate)?;
+        let t = s.action("audio", |s, k| s.import_audio(k, path.to_str().unwrap_or_default()))?;
+        let wav = dir.join("mix.wav");
+        let jumps = |s: &mut Studio, cut: bool, at: usize| -> Res<f32> {
+            s.set_cut_seams(cut.then_some(t));
+            s.bounce(&wav)?;
+            let x = read_wav_left(&wav)?;
+            check("the mixdown is the arrangement long", x.len() == 4 * bar)?;
+            Ok((x[at] - x[at - 1]).abs())
+        };
+        let (cut, faded) = (jumps(&mut s, true, 2 * bar)?, jumps(&mut s, false, 2 * bar)?);
+        check(&format!("seam: jump {cut:.2} → {faded:.2}"), cut > 0.2 && faded < 0.02)?;
+        // The window moved in: half a bar on, a bar long; its seams follow.
+        s.set_loop_extras([(t, LoopExtra { window: Some((0.5, 1.0)), phase: None })]);
+        s.action("window", |s, k| {
+            let layout = s.audio_track(t).ok_or("no audio track")?.layout;
+            s.lay_out(k, t, layout)
+        })?;
+        let (cut2, faded2) = (jumps(&mut s, true, bar)?, jumps(&mut s, false, bar)?);
+        check(&format!("moved seam: jump {cut2:.2} → {faded2:.2}"), cut2 > 0.2 && faded2 < 0.02)?;
+        Ok(format!("seam: jump {cut:.2} → {faded:.2} (a dip), its window moved {cut2:.2} → {faded2:.2} (a crossfade)"))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
 fn smoke_keep_pitch() -> Res<String> {
     use crate::audio_tracks::fixtures;
     use soundcraft_mix::MixEngine;
@@ -1806,6 +1849,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_keep().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_stretch().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_keep_pitch().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_seams().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_add().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_record().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_sixteen().map(|b| format!("{a}; {b}")))

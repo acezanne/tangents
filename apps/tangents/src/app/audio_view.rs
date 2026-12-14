@@ -219,6 +219,10 @@ impl Tangents {
                 }
                 let keep = self.studio.keeps_pitch(t);
                 let color = crate::ui::theme::track_ink(self.audio_color(t));
+                // Where it wraps, a few milliseconds crossfaded so it does not click.
+                let xf = controls::toggle_in("crossfade", self.studio.crossfades(t), color, Some(msg(AudioMsg::Crossfade(id))));
+                let xf = crate::ui::audio_header::tip(xf, "crossfade where the loop wraps, so it does not click");
+                body = body.push(row![label("seams"), xf].spacing(8).align_y(Alignment::Center));
                 body = body.push(
                     row![label("tempo"), controls::toggle_in("keep pitch", keep, color, Some(msg(AudioMsg::KeepPitch(id))))]
                         .spacing(8)

@@ -103,6 +103,10 @@ pub struct TrackSettings {
     /// it on; projects from before it have it off, and sound as they did.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_pitch: bool,
+    /// An audio loop's seams play as cut: its crossfade (on unless this says, see
+    /// `soundcraft_mix`'s `seams`) off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_seams: bool,
     /// A keep-pitch loop's transposition: following the key, the chords, and its own pitch
     /// (see `app::transpose`; none: as recorded).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -550,6 +554,7 @@ impl TrackSettings {
         self.lineage.is_some()
             || self.overrides()
             || self.keep_pitch
+            || self.cut_seams
             || self.transpose.is_some()
             || self.pattern.is_some()
             || self.code.is_some()

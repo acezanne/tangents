@@ -399,7 +399,14 @@ enum Free {
 
 /// A free-running clip's block (tangents fork, see `free_run`): from clock time `clock` on, in
 /// the parts where it plays without a jump, each as the transport there would hear it.
-fn render_free_clip(s: &Session, clip: &soundcraft_model::Clip, free: Free, frames: usize, buf: &mut [Vec<f32>], speed: Speed<'_>) {
+fn render_free_clip(
+    s: &Session,
+    clip: &soundcraft_model::Clip,
+    free: Free,
+    frames: usize,
+    buf: &mut [Vec<f32>],
+    (speed, seams): (Speed<'_>, Option<super::seams::Neighbours>),
+) {
     let mut done = 0;
     while done < frames {
         let (at, run) = match free {
@@ -413,7 +420,7 @@ fn render_free_clip(s: &Session, clip: &soundcraft_model::Clip, free: Free, fram
             }
         };
         if let Some(p) = at {
-            render_clip_at(s, clip, p, run, buf, done, speed);
+            render_clip_at(s, clip, p, run, buf, done, speed, seams);
         }
         done += run;
     }
@@ -452,6 +459,10 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
         (None, Some(g)) => Speed::Grains(g),
         (None, None) => Speed::Plain,
     };
+    // A loop's seams are crossfaded unless its track says not (see `seams`); a bar-locked
+    // loop's clip cycles into itself.
+    let crossfade = !live.grains.is_some_and(|g| g.plain_seams(t.id));
+    let cycles = matches!(free, Some(Free::Locked(..)));
     for clip in t.clips() {
         // A manual timing offset (tangents fork, see `timing`): on the timeline the clip sounds
         // that much earlier or later (not before the timeline's start); running free it does not.
@@ -460,9 +471,10 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
         if clip.muted || !clip.is_audio() || (free.is_none() && !clip.range().overlaps(&at)) {
             continue;
         }
+        let seams = if crossfade && clip.loop_id.is_some() { super::seams::neighbours(t.clips(), clip, live.sample_rate, cycles) } else { None };
         let render = |buf: &mut [Vec<f32>], _scratch: &mut [f32]| match free {
-            Some(clock) => render_free_clip(s, clip, clock, frames, buf, speed),
-            None => render_clip_at(s, clip, pos.saturating_sub(nudge), frames, buf, 0, speed),
+            Some(clock) => render_free_clip(s, clip, clock, frames, buf, (speed, seams)),
+            None => render_clip_at(s, clip, pos.saturating_sub(nudge), frames, buf, 0, speed, seams),
         };
         match clip_fx_params(s, clip.id.0) {
             None => render(&mut strip.buf, &mut strip.scratch),

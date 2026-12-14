@@ -126,7 +126,7 @@ impl ClipFx {
 }
 
 pub(crate) fn render_clip(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], _scratch: &mut [f32]) {
-    render_clip_at(s, clip, pos, frames, buf, 0, Speed::Plain);
+    render_clip_at(s, clip, pos, frames, buf, 0, Speed::Plain, None);
 }
 
 /// tangents fork: how an audio clip's file plays.
@@ -151,8 +151,19 @@ fn sample_at(src: &[f32], f: f64) -> f32 {
 }
 
 /// [`render_clip`] into `buf` from index `at` on (tangents fork: a free-running clip's block is
-/// rendered in parts, see `free_run`), played as `speed` says.
-pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], at: usize, speed: Speed<'_>) {
+/// rendered in parts, see `free_run`), played as `speed` says, its loop seams crossfaded as
+/// `seams` says (tangents fork, see `seams`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_clip_at(
+    s: &Session,
+    clip: &Clip,
+    pos: Samples,
+    frames: usize,
+    buf: &mut [Vec<f32>],
+    at: usize,
+    speed: Speed<'_>,
+    seams: Option<super::seams::Neighbours>,
+) {
     let ClipContent::Audio { source, offset } = clip.content else { return };
     let block = Range { start: pos, end: pos.saturating_add(frames as i64) };
     let Some(isect) = clip.range().intersect(&block) else { return };
@@ -177,6 +188,18 @@ pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usi
     };
     let i0 = usize::try_from(isect.start - pos).unwrap_or(0);
     let i1 = usize::try_from(isect.end - pos).unwrap_or(0).min(frames);
+    // A loop's seams (tangents fork): as the file plays, or from a stretched copy that is the
+    // window itself (the take's own tempo, not transposed), which plays as the file does.
+    let exact = (stretch - 1.0).abs() < 1e-9;
+    let (seam, exact) = match (speed, kept) {
+        (Speed::Plain, _) => (seams, exact),
+        (Speed::Kept(_), Some((c, _))) if c.semis == 0 && c.len() as i64 == c.frames => (seams, true),
+        _ => (None, exact),
+    };
+    let frames_in = audio.buffer.channels.iter().map(Vec::len).min().unwrap_or(0);
+    let seam = seam
+        .map(|n| super::seams::Seam::new(n, offset, clip.length, stretch, frames_in))
+        .filter(|m| m.touches(pos.saturating_add(i0 as i64) - clip.start, pos.saturating_add(i1 as i64) - clip.start));
     // Gain is evaluated every 32 samples and interpolated (fades and envelopes stay smooth).
     const STEP: usize = 32;
     for (ch, dst) in buf.iter_mut().enumerate() {
@@ -224,6 +247,17 @@ pub(crate) fn render_clip_at(s: &Session, clip: &Clip, pos: Samples, frames: usi
                     usize::try_from(offset.saturating_add(rel)).ok().and_then(|x| src.get(x)).copied().unwrap_or(0.0)
                 } else {
                     sample_at(src, offset as f64 + rel as f64 / stretch)
+                };
+                let v = match &seam {
+                    Some(m) => m.blend(v, rel, |f| {
+                        if exact {
+                            let x = f.round();
+                            if x >= 0.0 { src.get(x as usize).copied().unwrap_or(0.0) } else { 0.0 }
+                        } else {
+                            sample_at(src, f)
+                        }
+                    }),
+                    None => v,
                 };
                 let t = (k - i) as f32 / n;
                 if let Some(d) = dst.get_mut(at + k) {

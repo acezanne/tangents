@@ -104,7 +104,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 crate::io::import_video_bytes(e, &path, bytes, at)
             }
         ),
-        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, source?: main|bus name, normalize?: false, dither?: true, fold_down?: stereo, swing?: 0..1, swing_tracks?: {track id: 0..1}, grains?: {track id: [stretch 0.25..8, grain seconds]}, locked?: {track id: anchor sample}, silent?: [track id], pitch_maps?: {track id: [256 pitches: weak notes 0..128, then strong]}, passes?: 1..1024 (looped as playback loops), tail?: seconds, free?: {track id: repeat true|false}, evolve?: {track id: [passes, ticks a pass]}}", always, bounce),
+        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, source?: main|bus name, normalize?: false, dither?: true, fold_down?: stereo, swing?: 0..1, swing_tracks?: {track id: 0..1}, grains?: {track id: [stretch 0.25..8, grain seconds]}, cut_seams?: [track id], locked?: {track id: anchor sample}, silent?: [track id], pitch_maps?: {track id: [256 pitches: weak notes 0..128, then strong]}, passes?: 1..1024 (looped as playback loops), tail?: seconds, free?: {track id: repeat true|false}, evolve?: {track id: [passes, ticks a pass]}}", always, bounce),
         cmd!(noundo "file.bounce_stems", "Bounce Stems...", [], None, "{dir, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, dither?: true, fold_down?: stereo}", has_tracks, |e, p| {
             let dir = str_param(p, "dir").ok_or_else(|| bad("file.bounce_stems", "`dir` required"))?.to_string();
             let r = range_param(e, "file.bounce_stems", p)?;
@@ -365,6 +365,9 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .flatten()
         .filter_map(|(k, v)| Some((soundcraft_model::TrackId(k.parse().ok()?), v.get(0)?.as_f64()?, v.get(1)?.as_f64()?)))
         .collect();
+    // tangents fork: audio loops whose seams play as cut, not crossfaded (`soundcraft_mix::Grains`).
+    let cut_seams: Vec<soundcraft_model::TrackId> =
+        p.get("cut_seams").and_then(Value::as_array).into_iter().flatten().filter_map(|v| Some(soundcraft_model::TrackId(v.as_u64()?))).collect();
     // tangents fork: bar-locked audio tracks (`soundcraft_mix::FreeRun::set_locked`): {"track id": anchor}.
     let locked: Vec<(soundcraft_model::TrackId, i64)> = p
         .get("locked")
@@ -420,6 +423,7 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
     let b = crate::io::Bounce::new(e.session_arc(), std::path::Path::new(&path), r, &opts, bus, normalize, fold)?
         .with_swings(swing, &tracks)
         .with_grains(&grains)
+        .with_cut_seams(&cut_seams)
         .with_locked(&locked)
         .with_free(&free)
         .with_evolve(&evolve)

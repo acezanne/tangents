@@ -52,15 +52,20 @@ struct Slot {
     grain: AtomicU32,
 }
 
-/// The stretching tracks.
+/// The stretching tracks; and (tangents fork, see `seams`) the audio tracks whose loop seams
+/// play as cut, not crossfaded.
 #[derive(Debug)]
 pub struct Grains {
     slots: [Slot; GRAIN_TRACKS],
+    plain: [AtomicU64; GRAIN_TRACKS],
 }
 
 impl Default for Grains {
     fn default() -> Self {
-        Grains { slots: std::array::from_fn(|_| Slot { track: AtomicU64::new(FREE), stretch: AtomicU32::new(1f32.to_bits()), grain: AtomicU32::new(0.03f32.to_bits()) }) }
+        Grains {
+            slots: std::array::from_fn(|_| Slot { track: AtomicU64::new(FREE), stretch: AtomicU32::new(1f32.to_bits()), grain: AtomicU32::new(0.03f32.to_bits()) }),
+            plain: std::array::from_fn(|_| AtomicU64::new(FREE)),
+        }
     }
 }
 
@@ -108,11 +113,37 @@ impl Grains {
         Some(GrainSet { stretch: f64::from(f32::from_bits(s.stretch.load(Ordering::Acquire))), grain: f64::from(f32::from_bits(s.grain.load(Ordering::Acquire))) })
     }
 
-    /// Every track off.
+    /// Every track off (and every loop's seams crossfaded).
     pub fn clear(&self) {
         for s in &self.slots {
             s.track.store(FREE, Ordering::Release);
         }
+        for p in &self.plain {
+            p.store(FREE, Ordering::Release);
+        }
+    }
+
+    /// `track`'s loop seams play as cut (`true`), or crossfaded (the default; see `seams`).
+    /// False when every slot is taken by other tracks (nothing changes then). Safe on any thread.
+    pub fn set_plain_seams(&self, track: TrackId, plain: bool) -> bool {
+        if track.0 == FREE {
+            return !plain;
+        }
+        let at = self.plain.iter().find(|p| p.load(Ordering::Acquire) == track.0);
+        match (at, plain) {
+            (Some(_), true) => true,
+            (Some(p), false) => {
+                p.store(FREE, Ordering::Release);
+                true
+            }
+            (None, false) => true,
+            (None, true) => self.plain.iter().any(|p| p.compare_exchange(FREE, track.0, Ordering::AcqRel, Ordering::Acquire).is_ok()),
+        }
+    }
+
+    /// Whether `track`'s loop seams play as cut.
+    pub fn plain_seams(&self, track: TrackId) -> bool {
+        track.0 != FREE && self.plain.iter().any(|p| p.load(Ordering::Acquire) == track.0)
     }
 }
 

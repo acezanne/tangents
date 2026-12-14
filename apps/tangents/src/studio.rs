@@ -169,6 +169,10 @@ pub struct Studio {
     grain_sets: HashMap<TrackId, soundcraft_mix::GrainSet>,
     grains: Arc<soundcraft_mix::Grains>,
     grains_told: Vec<TrackId>,
+    /// Audio loops whose seams play as cut, their crossfade off (see `soundcraft_mix`'s
+    /// `seams`; told to the player in the grains table), and those told so.
+    cut_seams: Vec<TrackId>,
+    cuts_told: Vec<TrackId>,
     /// Loops' windows and phases, as the settings say (see `audio_tracks::LoopExtra`).
     pub(crate) loop_extras: HashMap<TrackId, crate::audio_tracks::LoopExtra>,
     /// Piano roll parts, as the settings say (see `app::parts`): their clips hold the whole part
@@ -338,6 +342,8 @@ impl Studio {
             grain_sets: HashMap::new(),
             grains: Arc::default(),
             grains_told: Vec::new(),
+            cut_seams: Vec::new(),
+            cuts_told: Vec::new(),
             loop_extras: HashMap::new(),
             parts: HashMap::new(),
             views: HashMap::new(),
@@ -586,6 +592,8 @@ impl Studio {
             grain_sets: HashMap::new(),
             grains: Arc::default(),
             grains_told: Vec::new(),
+            cut_seams: Vec::new(),
+            cuts_told: Vec::new(),
             loop_extras: HashMap::new(),
             parts: HashMap::new(),
             views: HashMap::new(),
@@ -1426,6 +1434,27 @@ impl Studio {
             let _ = self.grains.set(*t, Some(*g));
         }
         self.grains_told = want.into_iter().map(|(t, _)| t).collect();
+        // A group's channels play as it does.
+        let cut: Vec<TrackId> = self.cut_seams.iter().flat_map(|t| self.playing_tracks(*t)).collect();
+        for t in self.cuts_told.iter().filter(|t| !cut.contains(t)) {
+            self.grains.set_plain_seams(*t, false);
+        }
+        for t in &cut {
+            let _ = self.grains.set_plain_seams(*t, true);
+        }
+        self.cuts_told = cut;
+    }
+
+    /// The audio loops whose seams play as cut (their settings' crossfade off); the others'
+    /// are crossfaded.
+    pub fn set_cut_seams(&mut self, tracks: impl IntoIterator<Item = TrackId>) {
+        self.cut_seams = tracks.into_iter().collect();
+        self.tell_grains();
+    }
+
+    /// Whether loop `t`'s seams are crossfaded.
+    pub fn crossfades(&self, t: TrackId) -> bool {
+        !(self.cut_seams.contains(&t) || self.cut_seams.contains(&self.shown_as(t)))
     }
 
     /// The shared table, for the player.
@@ -1438,6 +1467,7 @@ impl Studio {
         grains.clear();
         self.grains = grains;
         self.grains_told.clear();
+        self.cuts_told.clear();
         self.tell_grains();
     }
 
@@ -1996,6 +2026,7 @@ impl Studio {
         let grains: serde_json::Map<String, Value> =
             self.stretched_one_shots().iter().map(|(t, g)| (t.0.to_string(), json!([g.stretch, g.grain]))).collect();
         // And loops longer than the arrangement play their first pass, bar-locked.
+        let cut_seams: Vec<u64> = self.cuts_told.iter().map(|t| t.0).collect();
         let locked: serde_json::Map<String, Value> = self.locked_loops().iter().map(|(t, a)| (t.0.to_string(), json!(a))).collect();
         // And piano roll parts play their window.
         let parts: serde_json::Map<String, Value> =
@@ -2017,7 +2048,7 @@ impl Studio {
             .filter(|(t, n)| *n > 1 && self.engine.session().track(*t).is_some())
             .map(|(t, n)| (t.0.to_string(), json!([n, pass])))
             .collect();
-        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "evolve": evolve, "parts": parts});
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "cut_seams": cut_seams, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "evolve": evolve, "parts": parts});
         let muted: Vec<(ClipId, u128)> =
             self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
         if muted.is_empty() && self.stopped.is_empty() {

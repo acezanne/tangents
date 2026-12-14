@@ -690,6 +690,10 @@ impl Player {
     /// Start playback at `from`, stopping at `end`, or looping `looped`.
     pub fn play(&self, from: Samples, end: Option<Samples>, looped: Option<Range>) {
         self.shared.position.store(from, Ordering::Relaxed);
+        // tangents fork: the free clock restarts at `from`; until the audio thread has moved it,
+        // that is where it is, and what was heard before is stale (see `clock::Heard::hold`).
+        self.shared.heard.hold();
+        self.shared.free_position.store(from, Ordering::Relaxed);
         self.shared.playing.store(true, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::Play { from, end, looped });
     }
@@ -947,6 +951,9 @@ impl Player {
 
     pub fn locate(&self, at: Samples) {
         self.shared.position.store(at, Ordering::Relaxed);
+        // tangents fork: the free clock moves too (as `play`).
+        self.shared.heard.hold();
+        self.shared.free_position.store(at, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::Locate(at));
     }
 
@@ -972,8 +979,10 @@ impl Player {
 
     /// tangents fork: (free-clock position, when it was heard on [`clock::now_ns`]) of the latest
     /// block the output played (none before a device played one: the silent clock reports none).
+    /// None too while a play or a locate is on its way to the audio thread (the free clock is
+    /// then [`Player::free_position`]).
     pub fn heard(&self) -> Option<(Samples, u64)> {
-        self.shared.heard.get()
+        self.shared.heard.current()
     }
 
     pub fn is_playing(&self) -> bool {
