@@ -578,13 +578,17 @@ impl Tangents {
         let canvas = self.view.editor == Editor::Canvas;
         let top = if canvas { self.canvas_editor() } else { self.roll() };
         // The chord field over the editor, from the bars' left edge.
-        let field = row![space().width(crate::model::viewport::GUTTER), container(self.chord_field()).width(Length::Fill)];
+        // Its lane toggle in the margin left of it, in line with the lane (the chevron's mirror).
+        let toggle = container(self.lane_toggle()).center_x(crate::model::viewport::GUTTER).center_y(super::chords::ROW_H).width(crate::model::viewport::GUTTER);
+        let field = row![toggle, container(self.chord_field()).width(Length::Fill)];
+        // The chord panel under the field, as wide as the canvas (an empty slot while closed).
+        let chord_panel = self.chord_panel(block.width());
         // The tools laid across: their row under the field (else an empty one).
         let tools = self.tools_row(block.width() - crate::model::viewport::GUTTER);
         // The key panel over the chord field, pushing it and the editor down (an empty slot
         // while closed: the column keeps its shape).
         let panel = self.key_panel(block.width());
-        let mut editors = column![panel, field, tools, top].width(block.width()).height(Length::Fill);
+        let mut editors = column![panel, field, chord_panel, tools, top].width(block.width()).height(Length::Fill);
         let mut used = MIN_EDITOR_H.max(h * EDITOR_SHARE) + self.key_panel_h() + self.chords_h() + self.tools_row_h();
         if !canvas {
             editors = editors.push(self.headed(self.lane_header(), block.unit()));

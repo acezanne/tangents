@@ -2403,7 +2403,7 @@ fn smoke_parts() -> Res<String> {
         s.set_bars(k, 1)?;
         s.add_note(k, &NoteKey { pitch: 60, start: 0, length: 4 * soundcraft_time::TICKS_PER_QUARTER })
     })?;
-    let chord = |degree| Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None }), root: 0, mode: "major".into() };
+    let chord = |degree| Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() };
     let a = Section { id: 1, name: "A".into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: chord(0) }, Step { at: 4.0, sound: chord(4) }] };
     let run = Run::of(&a, 0.0);
     let dir = crate::tempdir::TempDir::new("tangents-smoke-parts");
@@ -2425,7 +2425,7 @@ fn smoke_parts() -> Res<String> {
         // The mixdown of one whole cycle (two loops in one file, as the app makes it while A
         // plays): I from the start, V from the second loop's first sample on.
         let mapped = |degree: usize| -> Res<soundcraft_mix::PitchMap> {
-            let (scale, c) = chords::realise(&Pick { degree, kind: Kind::Triad, mode: None }, 0, "major", Voicing::Shell).ok_or("no chord")?;
+            let (scale, c) = chords::realise(&Pick { degree, kind: Kind::Triad, mode: None, abs: None }, 0, "major", Voicing::Shell).ok_or("no chord")?;
             let m = chords::maps(&scale, &c, 0, Rule::Snap, Role::Follow);
             Ok(soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong })
         };
@@ -2529,7 +2529,7 @@ pub fn lead_demo(path: &std::path::Path, phrase: &LeadPhrase, lead: f64, held: b
     })?;
     let scale = chords::Scale::of(0, "major").ok_or("no c major")?;
     let mapped = |degree: usize| -> Res<soundcraft_mix::PitchMap> {
-        let (sc, c) = chords::realise(&Pick { degree, kind: Kind::Triad, mode: None }, 0, "major", Voicing::Shell).ok_or("no chord")?;
+        let (sc, c) = chords::realise(&Pick { degree, kind: Kind::Triad, mode: None, abs: None }, 0, "major", Voicing::Shell).ok_or("no chord")?;
         let m = chords::maps(&sc, &c, 0, phrase.rule, Role::Follow);
         Ok(soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong })
     };

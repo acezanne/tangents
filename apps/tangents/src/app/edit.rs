@@ -684,6 +684,7 @@ impl Tangents {
             self.projects.meta.tracks.clone(),
             self.projects.meta.matrix.clone(),
             self.projects.meta.sections.clone(),
+            self.projects.meta.scratchpad.clone(),
         );
         // The new project's matrix (built afresh).
         self.matrix = super::matrix::MatrixState::default();

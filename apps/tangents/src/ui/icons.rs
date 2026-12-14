@@ -117,6 +117,10 @@ pub enum Icon {
     Physics,
     /// A mixdown: a disc, its hole, a short wave across its face.
     Mixdown,
+    /// The chord lane on the key's chords: three blocks climbing like degrees on a staircase.
+    ChordsKey,
+    /// The chord lane on the scratchpad's chords: two blocks lying loose in an open tray.
+    ChordsPad,
 }
 
 #[derive(Clone, Copy)]
@@ -204,6 +208,16 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(13.5, 17.0), (16.5, 17.0)]);
             poly(b, &[(16.5, 12.0), (19.5, 12.0)]);
             poly(b, &[(19.5, 7.0), (21.0, 7.0)]);
+        }
+        Icon::ChordsKey => {
+            b.rounded_rectangle(p(3.5, 14.0), Size::new(4.5, 5.5), 1.2.into());
+            b.rounded_rectangle(p(9.75, 10.5), Size::new(4.5, 9.0), 1.2.into());
+            b.rounded_rectangle(p(16.0, 7.0), Size::new(4.5, 12.5), 1.2.into());
+        }
+        Icon::ChordsPad => {
+            poly(b, &[(3.5, 12.0), (3.5, 19.5), (20.5, 19.5), (20.5, 12.0)]);
+            b.rounded_rectangle(p(6.5, 9.0), Size::new(4.5, 7.5), 1.2.into());
+            b.rounded_rectangle(p(13.0, 5.0), Size::new(4.5, 7.5), 1.2.into());
         }
         Icon::Pads => {
             for (x, y) in [(5.0, 5.0), (13.0, 5.0), (5.0, 13.0), (13.0, 13.0)] {

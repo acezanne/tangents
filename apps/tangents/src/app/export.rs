@@ -444,7 +444,7 @@ mod tests {
         run_job(job, &AtomicU32::new(0), &AtomicBool::new(false)).unwrap();
         let direct = std::fs::read(&path).unwrap();
         assert_eq!(plain, direct, "no part: the export as before");
-        let chord = |d: usize| Sounding { pick: Some(Pick { degree: d, kind: Kind::Triad, mode: None }), root: 0, mode: "major".into() };
+        let chord = |d: usize| Sounding { pick: Some(Pick { degree: d, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() };
         let part = Section { id: 1, name: "A".into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: chord(0) }, Step { at: 4.0, sound: chord(4) }] };
         a.projects.set_sections(vec![part]);
         assert_eq!(render(&mut a, "kept.wav"), plain, "a part kept, not playing: the same");

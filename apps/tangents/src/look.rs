@@ -97,6 +97,13 @@
 //!   switch faint); `now` timing now (the word that it leaves no lead-in). The parts end on the
 //!   canvas's right edge and the chevron sits in the tail beside the row, over the bar buttons
 //!   (`size=960x640` for the crowded row, `msg=theme:light` for the light look);
+//!   `msg=chords:panel[:pad=<n>][:hover=<d>,<kind>][:tab=<instrument>][:drag=<d>,<kind>][:pulse=<i>][:lane][:pick=<i>][:menu=<i>][:roll][:key=<root>:<mode>][:closed]`:
+//!   the chord panel (see `app::chord_panel`) open in c major, V chosen: `n` chords in the
+//!   scratchpad, a cell hovered (its info on the right: staff, keys, fretboard), the tab
+//!   instrument, a cell dragged over the scratchpad's second place, a scratchpad chord pulsing,
+//!   the lane in scratchpad mode, scratchpad chord `i` chosen or its menu, a piano roll
+//!   instrument playing chords the roll recognises (its strip's chord blocks; `move=` over one
+//!   shows its "+"), another key, the panel closed again;
 //! - the key panel (see `app::key_panel`): `msg=key-panel[:<root>:<mode>][:tab=<guitar|bass|ukulele|banjo>][:preview=<i>]`,
 //!   open; on a root (`C`, `D#`...) and mode (dashes for spaces: `harmonic-minor`); its tab on
 //!   that instrument; a preview shown sounding its `i`th note (held there);

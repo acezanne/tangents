@@ -1,0 +1,1091 @@
+//! The chord panel: the chord field's whole matrix in a panel like the key panel's (see
+//! `key_panel`), as wide as the canvas, under the chord lane, pushing the canvas down while it is
+//! open (the lane's chevron opens and closes it, as does its close button; escape closes it).
+//!
+//! **Left**, the matrix (a row per kind, a column per degree, each chord a block as the lane's)
+//! and its options. **Right**, the chord scratchpad on top and under it what the chord the
+//! pointer is on is (else the chosen one, else the key's tonic chord): its name and roman
+//! numeral, its notes spelled in the key and stacked on a staff, a chord diagram for the key
+//! panel's fretted instrument (its switch here too; see `model::fretboard`) and a keyboard with
+//! its keys lit. Hovering changes only what the widgets show, never their shape.
+//!
+//! **Layout.** From [`SIDE_BY_SIDE`] points wide, the options sit under the matrix on the left;
+//! narrower (960 × 640 with the inspector open), they run across the whole panel under both
+//! halves. The matrix's cells narrow to the room there is (their words shorten), the right half
+//! keeps at least [`RIGHT_MIN`]. The options flow into as many lines as their width needs.
+//!
+//! **The scratchpad** is the project's own list of chords (absolute: a root and a stack, so a
+//! chord keeps its identity when the key changes; see `model::chords::Abs`), saved in its
+//! tangents file, every change an undo step. A chord is dragged into it from the matrix (a line
+//! shows where it lands; one already there pulses instead), reordered by dragging inside it,
+//! and removed or moved by its right-click menu. Its chords behave as the lane's: a click
+//! chooses one for the arrangement (`ChordMsg::Abs`), with the lead-in, the held notes, a take
+//! recording it, the matrix targets; the chord lane can show them instead of the key's (its
+//! toggle in the canvas margin, see `chords`), and a chord can be dropped on the lane then too.
+//!
+//! **Preview.** With the transport stopped, a chord clicked (in the matrix, the scratchpad or
+//! the lane) also sounds, on the key panel's preview instrument (the inspected instrument, else
+//! the first one; see `key_panel::preview_target`), through the same audition path, voiced as
+//! the chord engine plays it (its tones, the inversion's in the bass) for a beat; another click
+//! cuts it off. "play on hover" (an app-wide switch among the options, off by default) sounds a
+//! chord the pointer rests on for [`DWELL`]. Nothing is written into the project; closing the
+//! panel, playing, another project or another preview instrument ends what sounds. While
+//! playing, a click only chooses, as ever.
+
+use super::chords::{ChordMsg, plain_block, root_ink};
+use super::{Message, Tangents};
+use crate::model::chords::{self, Abs, Kind, LeadIn, Pick, Rule, Timing, Voicing};
+use crate::model::fretboard;
+use crate::model::spelling::{self, Spelled, TabInstrument};
+use crate::state::Popup;
+use crate::ui::chord_sheet::{self as sheet, ChordSheet};
+use crate::ui::controls;
+use crate::ui::icons::Icon;
+use crate::ui::key_panel::SheetInput;
+use crate::ui::menu::{self, caption};
+use crate::ui::popover::{Align, anchored};
+use crate::ui::theme;
+use iced::widget::{Column, Row, button, column, container, mouse_area, row, space, stack, text, tooltip};
+use iced::{Alignment, Element, Length, Padding, Point};
+use soundcraft_engine::model::TrackId;
+use std::time::{Duration, Instant};
+
+/// The room under the panel before the canvas.
+pub const BELOW: f32 = 10.0;
+const PAD: f32 = 12.0;
+/// From this panel width on, the options sit under the matrix; narrower, across the panel.
+pub const SIDE_BY_SIDE: f32 = 900.0;
+/// The right half's least and most width.
+pub const RIGHT_MIN: f32 = 236.0;
+const RIGHT_MAX: f32 = 600.0;
+/// A matrix row's height, its block's, a cell's widest and narrowest, the row labels' width.
+const CELL_H: f32 = 22.0;
+const CELL_BLOCK_H: f32 = 20.0;
+const CELL_W: f32 = 58.0;
+const CELL_MIN: f32 = 28.0;
+const LABEL_W: f32 = 46.0;
+const LABEL_NARROW: f32 = 36.0;
+const CELL_GAP: f32 = 4.0;
+/// An options line's height, the gap between groups on it; the notes' line under them.
+const OPTION_H: f32 = 25.0;
+const GROUP_GAP: f32 = 14.0;
+const NOTE_H: f32 = 14.0;
+/// The scratchpad: its header's height, its blocks' height and widest, narrowest width.
+const PAD_HEAD_H: f32 = 18.0;
+const PAD_BLOCK_H: f32 = 26.0;
+const PAD_W: f32 = 62.0;
+const PAD_MIN: f32 = 30.0;
+/// The info title's height.
+const TITLE_H: f32 = 24.0;
+/// How long the pointer rests on a chord before "play on hover" sounds it.
+pub const DWELL: Duration = Duration::from_millis(120);
+/// How long a chord dragged in again pulses where it already is.
+const PULSE: Duration = Duration::from_millis(700);
+/// How far the pointer moves with the button down before a press is a drag.
+const DRAG_FROM: f32 = 4.0;
+const VELOCITY: u8 = 92;
+
+/// What a press in the panel is on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// A matrix cell: its degree and kind.
+    Cell(usize, Kind),
+    /// A scratchpad chord by its place.
+    Scratch(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PanelMsg {
+    /// The pointer onto a chord, or off one (only that one: moving between two neighbours
+    /// never shows nothing in between).
+    Hover(Abs),
+    HoverOut(Abs),
+    /// The button down on a chord (it may become a drag), up on it (a click).
+    Press(Source),
+    Click(Source),
+    /// The pointer over the panel, at a point in it.
+    Move(Point),
+    /// Over the scratchpad: where a chord dropped now lands (none: not over it).
+    Over(Option<usize>),
+    /// Over the chord lane (a drop target in scratchpad mode).
+    OverLane(bool),
+    /// The button up anywhere (the window's events): a drag ends.
+    Release,
+    /// A scratchpad chord's menu; played (from it); removed; moved by places.
+    Menu(usize),
+    Play(usize),
+    Remove(usize),
+    Shift(usize, i32),
+    /// A chord added from a piano roll's recognised chords.
+    Add(Abs),
+    /// The chord lane between the key's chords and the scratchpad's.
+    LaneMode,
+    HoverPlay,
+    Tab(TabInstrument),
+    Close,
+}
+
+/// A chord sounding as a preview.
+#[derive(Clone, Debug)]
+pub struct Sounding {
+    pub track: TrackId,
+    channel: u8,
+    pub pitches: Vec<u8>,
+    until: Instant,
+    project: String,
+}
+
+/// The panel's passing state (none of it in the project).
+#[derive(Clone, Debug, Default)]
+pub struct PanelState {
+    /// The chord the pointer is on, and since when while "play on hover" waits to sound it.
+    pub hover: Option<Abs>,
+    dwell: Option<Instant>,
+    /// A press on a chord; whether it became a drag; where the pointer was first and is now.
+    pub press: Option<Source>,
+    pub dragging: bool,
+    from: Option<Point>,
+    pub at: Option<Point>,
+    /// Where a chord dropped now lands in the scratchpad; over the lane.
+    pub drop_at: Option<usize>,
+    pub over_lane: bool,
+    /// A scratchpad chord pulsing (dragged in again), since when.
+    pub pulse: Option<(usize, Instant)>,
+    pub sound: Option<Sounding>,
+    /// "play on hover" (kept in the prefs).
+    pub hover_play: bool,
+}
+
+/// The scratchpad's `n` chords in a tray `w` wide: how many to a row and each one's width (as
+/// wide as they can be up to `PAD_W`, never under `PAD_MIN`: past that they wrap).
+pub fn pad_rows(w: f32, n: usize) -> (usize, f32) {
+    // The tray's padding and edge, a drop line and a little room each.
+    let avail = w - 8.0;
+    let fit = |k: usize| ((avail - (k + 1) as f32 * (PAD_SLOT + 2.0)) / k as f32).floor();
+    let per = (1..=n.max(1)).rev().find(|k| fit(*k) >= PAD_MIN).unwrap_or(1);
+    (per, fit(per).clamp(PAD_MIN, PAD_W))
+}
+
+/// A drop line's width between scratchpad chords.
+const PAD_SLOT: f32 = 3.0;
+
+/// The pitches a chord's preview plays: its voiced tones from the inversion's on up, stacked
+/// from the octave under middle c (as the chord engine would land a track's notes on them).
+pub fn preview_pitches(a: &Abs, voicing: Voicing, inversion: usize) -> Vec<u8> {
+    let tones = a.tones(voicing);
+    let n = tones.len().max(1);
+    let mut out: Vec<u8> = Vec::with_capacity(tones.len());
+    for k in 0..tones.len() {
+        let pc = tones[(inversion + k) % n];
+        let mut p = 48 + pc;
+        if let Some(&last) = out.last() {
+            while p <= last {
+                p += 12;
+            }
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// The scratchpad's options laid out: which groups go on which line, at `width` (each group's
+/// width in `widths`, in order).
+pub fn flow(widths: &[f32], width: f32) -> Vec<Vec<usize>> {
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    let mut used = 0.0;
+    for (i, w) in widths.iter().enumerate() {
+        match lines.last_mut() {
+            Some(line) if used + GROUP_GAP + w <= width => {
+                line.push(i);
+                used += GROUP_GAP + w;
+            }
+            _ => {
+                lines.push(vec![i]);
+                used = *w;
+            }
+        }
+    }
+    lines
+}
+
+/// About how wide a caption's words are.
+fn est(s: &str) -> f32 {
+    s.chars().count() as f32 * 5.9
+}
+
+/// A segmented group's width for these labels after a caption.
+fn group_w(caption: &str, labels: &[&str]) -> f32 {
+    est(caption) + 6.0 + labels.iter().map(|l| est(l) + 14.0).sum::<f32>() + 2.0
+}
+
+/// The insertion place in a list of `n` scratchpad blocks for a pointer at `x` in block `i`
+/// `w` wide.
+pub fn insertion(i: usize, x: f32, w: f32) -> usize {
+    if x < w / 2.0 { i } else { i + 1 }
+}
+
+/// The panel's geometry at a width: whether the options run across, the right half's width,
+/// the matrix cells' width, and the options' width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layout {
+    pub across: bool,
+    pub right: f32,
+    pub cell: f32,
+    pub options: f32,
+    /// The room left of the matrix (wide: the canvas's margin, so the matrix starts under the
+    /// lane's blocks), the row labels' width.
+    pub left_pad: f32,
+    pub label: f32,
+    /// A matrix row's height, its blocks'.
+    pub row_h: f32,
+    pub block_h: f32,
+}
+
+pub fn layout(width: f32, degrees: usize) -> Layout {
+    let across = width < SIDE_BY_SIDE;
+    let left_pad = crate::model::viewport::GUTTER;
+    let label = if across { LABEL_NARROW } else { LABEL_W };
+    let inner = (width - left_pad - PAD - 2.0).max(0.0);
+    let n = degrees.max(1) as f32;
+    let natural = label + 8.0 + n * (CELL_W + CELL_GAP);
+    let right = (inner - PAD - natural).clamp(RIGHT_MIN, RIGHT_MAX);
+    let left = (inner - PAD - right).max(0.0);
+    let cell = ((left - label - 8.0) / n - CELL_GAP).floor().clamp(CELL_MIN, CELL_W);
+    let (row_h, block_h) = if across { (CELL_H - 2.0, CELL_BLOCK_H - 2.0) } else { (CELL_H, CELL_BLOCK_H) };
+    Layout { across, right, cell, options: if across { inner } else { left }, left_pad, label, row_h, block_h }
+}
+
+impl Tangents {
+    // ---- the scratchpad ------------------------------------------------------------------------
+
+    /// The scratchpad as `pad`, one undo step `label`.
+    fn put_scratchpad(&mut self, label: &str, pad: Vec<Abs>) {
+        if pad == self.projects.meta.scratchpad {
+            return;
+        }
+        let key = self.studio.gesture(label);
+        self.projects.set_scratchpad(pad);
+        let mark = self.new_mark();
+        let r = self.mark_settings(&key, mark);
+        self.studio.end_gesture();
+        self.report(r);
+    }
+
+    /// Adds `a` at `at` (none: the end); one already there pulses instead. Whether it was added.
+    pub(super) fn scratch_add(&mut self, a: Abs, at: Option<usize>) -> bool {
+        let pad = &self.projects.meta.scratchpad;
+        if let Some(i) = pad.iter().position(|c| *c == a) {
+            self.chords.panel.pulse = Some((i, Instant::now()));
+            return false;
+        }
+        let mut pad = pad.clone();
+        let at = at.unwrap_or(pad.len()).min(pad.len());
+        pad.insert(at, a);
+        self.put_scratchpad("scratchpad add", pad);
+        true
+    }
+
+    /// Moves chord `from` to land before place `to` (in the list as it is).
+    fn scratch_move(&mut self, from: usize, to: usize) {
+        let mut pad = self.projects.meta.scratchpad.clone();
+        if from >= pad.len() {
+            return;
+        }
+        let c = pad.remove(from);
+        let to = if to > from { to - 1 } else { to }.min(pad.len());
+        pad.insert(to, c);
+        self.put_scratchpad("scratchpad order", pad);
+    }
+
+    /// Whether `a` is in the scratchpad.
+    pub(super) fn in_scratchpad(&self, a: &Abs) -> bool {
+        self.projects.meta.scratchpad.contains(a)
+    }
+
+    // ---- what the panel shows ------------------------------------------------------------------
+
+    /// The key the panel reads the matrix in: the active instrument's (its root, the mode
+    /// borrowed or its own).
+    fn panel_key(&self) -> (u8, String) {
+        let (root, mode) = self.key_of_active();
+        (root, self.projects.meta.chords.borrow.clone().unwrap_or(mode))
+    }
+
+    /// The chord a matrix cell plays, absolute.
+    pub(super) fn cell_abs(&self, degree: usize, kind: Kind) -> Option<Abs> {
+        self.chord_scale().and_then(|s| s.chord(degree, kind, self.projects.meta.chords.voicing)).map(|c| Abs::of(&c))
+    }
+
+    /// The chord sounding now, absolute (in the active instrument's key).
+    pub(super) fn chosen_abs(&self) -> Option<Abs> {
+        let (root, mode) = self.key_of_active();
+        self.sounding_pick().and_then(|p| p.absolute(root, &mode, self.projects.meta.chords.voicing))
+    }
+
+    /// What the info shows: the chord hovered, else the one chosen, else the tonic's triad.
+    pub(super) fn info_chord(&self) -> Option<Abs> {
+        self.chords.panel.hover.clone().or_else(|| self.chosen_abs()).or_else(|| self.cell_abs(0, Kind::Triad))
+    }
+
+    // ---- messages ----------------------------------------------------------------------------
+
+    pub(super) fn panel_msg(&mut self, m: PanelMsg) {
+        let now = Instant::now();
+        match m {
+            PanelMsg::Hover(a) => {
+                if self.chords.panel.hover.as_ref() != Some(&a) {
+                    self.chords.panel.hover = Some(a);
+                    self.chords.panel.dwell = Some(now);
+                }
+            }
+            PanelMsg::HoverOut(a) => {
+                if self.chords.panel.hover.as_ref() == Some(&a) {
+                    self.chords.panel.hover = None;
+                    self.chords.panel.dwell = None;
+                }
+            }
+            PanelMsg::Press(s) => {
+                let p = &mut self.chords.panel;
+                p.press = Some(s);
+                p.dragging = false;
+                p.from = None;
+            }
+            PanelMsg::Click(s) => {
+                let p = &mut self.chords.panel;
+                if p.dragging || p.press.as_ref() != Some(&s) {
+                    return;
+                }
+                p.press = None;
+                match s {
+                    Source::Cell(d, k) => self.chord_click(ChordMsg::Pick(Some((d, k))), true),
+                    Source::Scratch(i) => {
+                        if let Some(a) = self.projects.meta.scratchpad.get(i).cloned() {
+                            self.chord_click(ChordMsg::Abs(a), true);
+                        }
+                    }
+                }
+            }
+            PanelMsg::Move(at) => {
+                let p = &mut self.chords.panel;
+                p.at = Some(at);
+                if p.press.is_some() && !p.dragging {
+                    let from = *p.from.get_or_insert(at);
+                    if (at.x - from.x).hypot(at.y - from.y) >= DRAG_FROM {
+                        p.dragging = true;
+                    }
+                }
+            }
+            PanelMsg::Over(at) => self.chords.panel.drop_at = at,
+            PanelMsg::OverLane(on) => self.chords.panel.over_lane = on,
+            PanelMsg::Release => self.panel_release(),
+            PanelMsg::Menu(i) => {
+                let want = Some(Popup::ScratchMenu(i));
+                self.view.popup = if self.view.popup == want { None } else { want };
+            }
+            PanelMsg::Play(i) => {
+                self.view.popup = None;
+                if let Some(a) = self.projects.meta.scratchpad.get(i).cloned() {
+                    self.chord_click(ChordMsg::Abs(a), true);
+                }
+            }
+            PanelMsg::Remove(i) => {
+                self.view.popup = None;
+                let mut pad = self.projects.meta.scratchpad.clone();
+                if i < pad.len() {
+                    pad.remove(i);
+                    self.put_scratchpad("scratchpad remove", pad);
+                }
+            }
+            PanelMsg::Shift(i, by) => {
+                self.view.popup = None;
+                let n = self.projects.meta.scratchpad.len() as i64;
+                let to = (i as i64 + i64::from(by)).clamp(0, (n - 1).max(0)) as usize;
+                if to != i {
+                    self.scratch_move(i, if to > i { to + 1 } else { to });
+                }
+            }
+            PanelMsg::Add(a) => {
+                self.scratch_add(a, None);
+            }
+            PanelMsg::LaneMode => {
+                let on = !self.projects.meta.lane_scratch;
+                self.projects.set_lane_scratch(on);
+                // The matrix targets follow the lane: their options start over.
+                self.drive_build();
+            }
+            PanelMsg::HoverPlay => {
+                let on = !self.chords.panel.hover_play;
+                self.chords.panel.hover_play = on;
+                if let Some(store) = &self.projects.store {
+                    let mut prefs = store.prefs();
+                    prefs.chords_hover_play = on;
+                    let r = store.write_prefs(&prefs);
+                    self.report(r);
+                }
+            }
+            PanelMsg::Tab(t) => self.set_tab_instrument(t),
+            PanelMsg::Close => self.close_chord_panel(),
+        }
+    }
+
+    /// The button up: a drag drops where it is (into the scratchpad, or onto the lane in
+    /// scratchpad mode); a press that never moved was a click (its cell's own message).
+    fn panel_release(&mut self) {
+        let p = std::mem::take(&mut self.chords.panel.press);
+        let dragging = std::mem::take(&mut self.chords.panel.dragging);
+        self.chords.panel.from = None;
+        let (drop_at, lane) = (self.chords.panel.drop_at.take(), self.chords.panel.over_lane && self.projects.meta.lane_scratch);
+        let Some(src) = p.filter(|_| dragging) else { return };
+        let target = drop_at.or(lane.then_some(self.projects.meta.scratchpad.len()));
+        let Some(at) = target else { return };
+        match src {
+            Source::Cell(d, k) => {
+                if let Some(a) = self.cell_abs(d, k) {
+                    self.scratch_add(a, Some(at));
+                }
+            }
+            Source::Scratch(i) => self.scratch_move(i, at),
+        }
+    }
+
+    pub(super) fn close_chord_panel(&mut self) {
+        if self.chords.open {
+            self.chord_msg(ChordMsg::Open);
+        }
+    }
+
+    /// Escape closes the panel (the key panel, when open too, takes it first).
+    pub(super) fn chord_panel_takes(&mut self, m: &Message) -> bool {
+        if !self.chords.open || self.view.key_panel {
+            return false;
+        }
+        if matches!(m, Message::Escape) && self.view.popup.is_none() && self.ctx.menu.is_none() {
+            self.close_chord_panel();
+            return true;
+        }
+        false
+    }
+
+    // ---- the preview -------------------------------------------------------------------------
+
+    /// Sounds `a` as a preview (stopped only), ending one sounding.
+    pub(super) fn chord_preview(&mut self, a: &Abs) {
+        self.chord_preview_stop();
+        if self.player.is_playing() {
+            return;
+        }
+        let Some(track) = self.preview_track() else { return };
+        let field = &self.projects.meta.chords;
+        let pitches = preview_pitches(a, field.voicing, field.inversion);
+        let channel = self.studio.audition_channel(track);
+        let beat = Duration::from_secs_f64((60.0 / self.studio.bpm().max(1.0)).clamp(0.25, 1.2));
+        for p in &pitches {
+            self.audition.play(channel, *p, VELOCITY, beat);
+        }
+        let project = self.projects.meta.id.clone();
+        self.chords.panel.sound = Some(Sounding { track, channel, pitches, until: Instant::now() + beat, project });
+    }
+
+    /// Ends a preview's notes.
+    pub(super) fn chord_preview_stop(&mut self) {
+        if let Some(s) = self.chords.panel.sound.take() {
+            for p in s.pitches {
+                self.audition.release(s.channel, p);
+            }
+        }
+    }
+
+    /// After every message: what sounds ends when playing starts, the project or the preview
+    /// instrument changes; "play on hover" sounds a chord rested on; a pulse runs out; a press
+    /// is forgotten once the panel closes.
+    pub(super) fn chord_panel_follow(&mut self, now: Instant) {
+        if let Some(s) = &self.chords.panel.sound {
+            let ended = now >= s.until;
+            let moved = self.player.is_playing() || s.project != self.projects.meta.id || self.preview_track() != Some(s.track);
+            if moved || ended {
+                self.chord_preview_stop();
+            }
+        }
+        if !self.chords.open {
+            let p = &mut self.chords.panel;
+            p.hover = None;
+            p.dwell = None;
+            p.drop_at = None;
+            if p.press.is_some() && !p.dragging {
+                p.press = None;
+            }
+        }
+        if self.chords.panel.pulse.is_some_and(|(_, at)| now.duration_since(at) >= PULSE) {
+            self.chords.panel.pulse = None;
+        }
+        let due = self.chords.panel.dwell.filter(|at| now.duration_since(*at) >= DWELL);
+        if due.is_some() {
+            self.chords.panel.dwell = None;
+            let busy = self.chords.panel.press.is_some() || self.player.is_playing();
+            if self.chords.panel.hover_play
+                && self.chords.open
+                && !busy
+                && let Some(a) = self.chords.panel.hover.clone()
+            {
+                self.chord_preview(&a);
+            }
+        }
+    }
+
+    /// Whether the panel needs the busy tick: a dwell waiting, a pulse, a preview sounding.
+    pub(super) fn chord_panel_live(&self) -> bool {
+        let p = &self.chords.panel;
+        (p.dwell.is_some() && p.hover_play) || p.pulse.is_some() || p.sound.is_some()
+    }
+
+    // ---- the view ----------------------------------------------------------------------------
+
+    fn panel_degrees(&self) -> usize {
+        self.chord_scale().map_or(7, |s| s.len())
+    }
+
+    /// The options' groups' widths (see [`flow`]), in the order [`Self::option_groups`] makes
+    /// them.
+    fn option_widths(&self) -> Vec<f32> {
+        let field = &self.projects.meta.chords;
+        let tones = self.chosen_abs().map_or(3, |a| a.tones(field.voicing).len()).max(1);
+        let inv: Vec<&str> = ["root", "1st", "2nd", "3rd", "4th", "5th", "6th"].into_iter().take(tones).collect();
+        let borrow = field.borrow.clone().unwrap_or_else(|| "own scale".into());
+        vec![
+            group_w("inversion", &inv),
+            est("mode") + 6.0 + est(&borrow) + 30.0 + if field.borrow.is_some() { 46.0 } else { 0.0 },
+            group_w("voicing", &["shell", "full"]),
+            group_w("rule", &["snap", "shift", "shift + snap strong"]),
+            est("pin lowest to root") + 18.0,
+            group_w("timing", &["now", "next beat", "next bar"]),
+            group_w("lead-in", &["off", "1/8", "1/4", "custom"]) + 6.0 + 66.0,
+            est("held notes") + 18.0,
+            est("play on hover") + 18.0,
+        ]
+    }
+
+    /// The panel's height with the options' lines at its width (none while closed).
+    pub(super) fn chord_panel_h(&self) -> f32 {
+        if !self.chords.open {
+            return 0.0;
+        }
+        let width = self.view.block(self.studio.total_ticks()).width();
+        let l = layout(width, self.panel_degrees());
+        let rows = self.chord_scale().map_or(0, |s| s.matrix(self.projects.meta.chords.voicing).len());
+        let grid = rows as f32 * l.row_h + 6.0;
+        let options = flow(&self.option_widths(), l.options).len() as f32 * OPTION_H + NOTE_H;
+        let n = self.projects.meta.scratchpad.len();
+        let lines = n.max(1).div_ceil(pad_rows(l.right, n).0) as f32;
+        let right = PAD_HEAD_H + lines * (PAD_BLOCK_H + 2.0) + 7.0 + TITLE_H + 4.0 + sheet::HEIGHT;
+        let body = if l.across { grid.max(right) + 6.0 + options } else { (grid + 6.0 + options).max(right) };
+        2.0 * PAD + body + BELOW
+    }
+
+    /// The panel, `width` wide; while closed an empty slot (the column keeps its shape).
+    pub(super) fn chord_panel(&self, width: f32) -> Element<'_, Message> {
+        if !self.chords.open {
+            return space().height(0).into();
+        }
+        let Some(scale) = self.chord_scale() else { return space().height(0).into() };
+        let l = layout(width, scale.len());
+        let grid = self.matrix_grid(&scale, &l);
+        let options = self.panel_options(l.options);
+        let right = column![self.scratchpad_view(l.right), self.chord_info(l.right)].width(l.right);
+        let body: Element<'_, Message> = if l.across {
+            column![row![grid, space().width(Length::Fill), right].spacing(PAD), space().height(6), options].into()
+        } else {
+            row![column![grid, space().height(6), options].width(Length::Fill), right].spacing(PAD).into()
+        };
+        let msg = |m: PanelMsg| Message::Chords(ChordMsg::Panel(m));
+        let body = mouse_area(body).on_move(move |p| msg(PanelMsg::Move(p)));
+        // The chord dragged, under the pointer (an empty pin when there is none).
+        let ghost: Element<'_, Message> = match (&self.chords.panel.press, self.chords.panel.dragging, self.chords.panel.at) {
+            (Some(src), true, Some(at)) => {
+                let a = match src {
+                    Source::Cell(d, k) => self.cell_abs(*d, *k),
+                    Source::Scratch(i) => self.projects.meta.scratchpad.get(*i).cloned(),
+                };
+                let e: Element<'_, Message> = match a {
+                    Some(a) => self.abs_block(&a, &scale, (PAD_W, PAD_BLOCK_H), true, 1.0, true),
+                    None => space().into(),
+                };
+                iced::widget::pin(e).x(at.x - PAD_W / 2.0).y(at.y - PAD_BLOCK_H / 2.0).into()
+            }
+            _ => iced::widget::pin(space()).into(),
+        };
+        let inner = stack![body, ghost].width(Length::Fill).height(Length::Fill);
+        let h = self.chord_panel_h() - BELOW;
+        let panel = container(inner)
+            .padding(Padding { top: PAD, bottom: PAD, left: l.left_pad, right: PAD + 2.0 })
+            .width(width)
+            .height(h)
+            .style(theme::panel);
+        container(panel).padding(Padding { bottom: BELOW, ..Padding::ZERO }).into()
+    }
+
+    /// A block for absolute chord `a`: its numeral in the key over its name where there is
+    /// room (the symbol alone outside the key), washed in its root's colour.
+    pub(super) fn abs_block(&self, a: &Abs, scale: &chords::Scale, size: (f32, f32), on: bool, glow: f32, hot: bool) -> Element<'_, Message> {
+        let tint = self.chord_tint(a.root);
+        let inks = if self.look.prefs.note_colours.by_note() {
+            a.tones(self.projects.meta.chords.voicing).iter().map(|pc| root_ink(*pc)).collect()
+        } else {
+            Vec::new()
+        };
+        plain_block(abs_label(a, scale, size.0, tint), on, glow, tint, inks, size, hot)
+    }
+
+    fn matrix_grid(&self, scale: &chords::Scale, l: &Layout) -> Element<'_, Message> {
+        let (cell, label_w) = (l.cell, l.label);
+        let field = &self.projects.meta.chords;
+        let sounding = self.sounding_pick();
+        let glow = if self.chords_pending() { self.pending_pulse() } else { 1.0 };
+        let msg = |m: PanelMsg| Message::Chords(ChordMsg::Panel(m));
+        let mut grid = Column::new().spacing(0).padding([2, 4]);
+        for r in scale.matrix(field.voicing) {
+            let mut line = Row::new().spacing(CELL_GAP).align_y(Alignment::Center).height(l.row_h);
+            line = line.push(container(caption(r.label.clone())).width(label_w).clip(true));
+            for (d, c) in r.cells.iter().enumerate() {
+                let Some(c) = c else {
+                    line = line.push(space().width(cell));
+                    continue;
+                };
+                let p = Pick { degree: d, kind: r.kind, mode: field.borrow.clone(), abs: None };
+                let on = sounding == Some(&p);
+                let a = Abs::of(c);
+                let hot = self.chords.panel.hover.as_ref() == Some(&a);
+                let label = cell_label(c, cell);
+                let tint = self.chord_tint(scale.pc(d as i64));
+                let b = plain_block(label, on, if on { glow } else { 1.0 }, tint, self.chord_inks(c), (cell, l.block_h), hot);
+                let src = Source::Cell(d, r.kind);
+                let b = mouse_area(b)
+                    .on_press(msg(PanelMsg::Press(src.clone())))
+                    .on_release(msg(PanelMsg::Click(src)))
+                    .on_enter(msg(PanelMsg::Hover(a.clone())))
+                    .on_exit(msg(PanelMsg::HoverOut(a)))
+                    .interaction(iced::mouse::Interaction::Pointer);
+                line = line.push(b);
+            }
+            grid = grid.push(line);
+        }
+        container(grid)
+            .style(|_| container::Style {
+                border: iced::Border { color: theme::line_strong(), width: 1.0, radius: 10.0.into() },
+                ..container::Style::default()
+            })
+            .into()
+    }
+
+    /// The scratchpad: its header (and the panel's close button), then its chords in a row,
+    /// narrowed to fit, a line where a dragged chord would land; empty, a hint.
+    fn scratchpad_view(&self, w: f32) -> Element<'_, Message> {
+        let msg = |m: PanelMsg| Message::Chords(ChordMsg::Panel(m));
+        let pad = &self.projects.meta.scratchpad;
+        let count = if pad.is_empty() { String::new() } else { format!("{}", pad.len()) };
+        let head =
+            row![caption("scratchpad"), text(count).size(theme::CAPTION).color(theme::text_faint()), space().width(Length::Fill), close_button()]
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .height(PAD_HEAD_H);
+        let Some(scale) = self.chord_scale() else { return head.into() };
+        let n = pad.len();
+        let slot = PAD_SLOT;
+        let (per, bw) = pad_rows(w, n);
+        let dragging = self.chords.panel.dragging;
+        let drop_at = self.chords.panel.drop_at.filter(|_| dragging);
+        let chosen = self.sounding_pick().and_then(|p| p.abs.clone());
+        let glow = if self.chords_pending() { self.pending_pulse() } else { 1.0 };
+        let pulse = self.chords.panel.pulse.map(|(i, at)| (i, at.elapsed().as_secs_f32() / PULSE.as_secs_f32()));
+        let mut rows: Vec<Element<'_, Message>> = Vec::new();
+        let mut blocks = Row::new().spacing(1).align_y(Alignment::Center).height(PAD_BLOCK_H);
+        for (i, a) in pad.iter().enumerate() {
+            if i > 0 && i % per == 0 {
+                rows.push(std::mem::replace(&mut blocks, Row::new().spacing(1).align_y(Alignment::Center).height(PAD_BLOCK_H)).into());
+            }
+            blocks = blocks.push(drop_line(drop_at == Some(i), slot));
+            let on = chosen.as_ref() == Some(a);
+            let hot = self.chords.panel.hover.as_ref() == Some(a);
+            // A chord dragged in again: a pulse of light, fading out.
+            let (lit, g) = match pulse {
+                Some((j, t)) if j == i => (true, 0.4 + 0.6 * (1.0 - t).max(0.0) * (t * std::f32::consts::TAU * 1.5).cos().abs()),
+                _ => (on, if on { glow } else { 1.0 }),
+            };
+            let b = self.abs_block(a, &scale, (bw, PAD_BLOCK_H), lit, g, hot);
+            let src = Source::Scratch(i);
+            let b = mouse_area(b)
+                .on_press(msg(PanelMsg::Press(src.clone())))
+                .on_release(msg(PanelMsg::Click(src)))
+                .on_right_press(msg(PanelMsg::Menu(i)))
+                .on_enter(msg(PanelMsg::Hover(a.clone())))
+                .on_exit(msg(PanelMsg::HoverOut(a.clone())))
+                .on_move(move |p| msg(PanelMsg::Over(Some(insertion(i, p.x, bw)))))
+                .interaction(iced::mouse::Interaction::Pointer);
+            blocks = blocks.push(self.scratch_menu(i, b.into()));
+        }
+        blocks = blocks.push(drop_line(drop_at == Some(n), slot));
+        rows.push(blocks.into());
+        let lines = rows.len() as f32;
+        let blocks = Column::with_children(rows).spacing(2);
+        let words = if dragging { "drop it here" } else { "drag chords here from the matrix" };
+        let hint = text(if n == 0 { words } else { "" }).size(theme::CAPTION).color(if dragging { theme::text_dim() } else { theme::text_faint() });
+        let tray = row![blocks, hint].spacing(6).align_y(Alignment::Center);
+        let over = dragging && drop_at.is_some();
+        let tray_h = lines * (PAD_BLOCK_H + 2.0) + 2.0;
+        let tray = container(tray).padding([0, 2]).width(Length::Fill).height(tray_h).center_y(tray_h).style(move |_| container::Style {
+            border: iced::Border {
+                color: if over { theme::fade(theme::accent(), 0.7) } else { theme::line() },
+                width: 1.0,
+                radius: theme::RADIUS_SM.into(),
+            },
+            ..container::Style::default()
+        });
+        let tray = mouse_area(tray).on_enter(msg(PanelMsg::Over(Some(n)))).on_exit(msg(PanelMsg::Over(None)));
+        column![head, tray, space().height(5)].into()
+    }
+
+    /// A scratchpad chord with its right-click menu.
+    fn scratch_menu<'a>(&'a self, i: usize, b: Element<'a, Message>) -> Element<'a, Message> {
+        let msg = |m: PanelMsg| Message::Chords(ChordMsg::Panel(m));
+        let n = self.projects.meta.scratchpad.len();
+        let open = self.view.popup == Some(Popup::ScratchMenu(i));
+        let menu = open.then(|| {
+            let mut items = vec![menu::item("play", msg(PanelMsg::Play(i)), false)];
+            if i > 0 {
+                items.push(menu::item("move left", msg(PanelMsg::Shift(i, -1)), false));
+            }
+            if i + 1 < n {
+                items.push(menu::item("move right", msg(PanelMsg::Shift(i, 1)), false));
+            }
+            items.push(menu::item("remove", msg(PanelMsg::Remove(i)), false));
+            menu::panel(menu::list(items, None, 96.0, 120.0))
+        });
+        anchored(b, menu, Align::Start, Message::Dismiss).into()
+    }
+
+    /// The info: the chord's name and numeral, its notes in their colours, then the drawing.
+    fn chord_info(&self, w: f32) -> Element<'_, Message> {
+        let (key_root, key_mode) = self.panel_key();
+        let voicing = self.projects.meta.chords.voicing;
+        let a = self.info_chord();
+        let notes: Vec<Spelled> = a.as_ref().map(|a| spelling::spell_chord(key_root, &key_mode, a, voicing)).unwrap_or_default();
+        let scale = self.chord_scale();
+        let symbol = a.as_ref().map_or_else(String::new, |a| a.name().unwrap_or_else(|| a.symbol()));
+        let numeral = a.as_ref().zip(scale.as_ref()).and_then(|(a, s)| a.numeral(s)).unwrap_or_default();
+        // Always seven slots for the notes' names (the widgets keep their shape on hover).
+        let mut names = Row::new().spacing(6);
+        for k in 0..7 {
+            let (s, c) = notes.get(k).map_or((String::new(), theme::text_faint()), |n| (n.name(), crate::ui::note_colour::of(i32::from(n.midi))));
+            names = names.push(text(s).size(theme::CAPTION).color(c).wrapping(text::Wrapping::None));
+        }
+        let what = if self.chords.panel.hover.is_some() {
+            ""
+        } else if self.chosen_abs().is_some() {
+            "chosen"
+        } else {
+            "tonic"
+        };
+        let title = row![
+            text(symbol).size(theme::TEXT_MD).font(theme::LIGHT).color(theme::text()).wrapping(text::Wrapping::None),
+            text(numeral).size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None),
+            container(names).clip(true).width(Length::Fill),
+            text(what).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .height(TITLE_H);
+        let inst = self.view.tab_inst;
+        let diagram = a.as_ref().and_then(|a| fretboard::diagram(inst, &a.tones(voicing)));
+        let s = ChordSheet { notes, root: a.as_ref().map_or(key_root, |a| a.root), inst, diagram };
+        let drawing = sheet::view(s).map(|SheetInput::Tab(t)| Message::Chords(ChordMsg::Panel(PanelMsg::Tab(t))));
+        let hairline = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
+        column![hairline, space().height(3), title, space().height(4), drawing].width(w.max(0.0)).into()
+    }
+
+    /// The options: groups of one of a few and toggles, flowed into lines (see [`flow`]); a
+    /// line of quiet notes under them (empty when there is nothing to say).
+    fn panel_options(&self, width: f32) -> Element<'_, Message> {
+        let mut groups = self.option_groups();
+        let lines = flow(&self.option_widths(), width);
+        let mut slots: Vec<Option<Element<'_, Message>>> = groups.drain(..).map(Some).collect();
+        let mut col = Column::new();
+        for line in lines {
+            let mut r = Row::new().spacing(GROUP_GAP).align_y(Alignment::Center).height(OPTION_H);
+            for i in line {
+                if let Some(e) = slots.get_mut(i).and_then(Option::take) {
+                    r = r.push(e);
+                }
+            }
+            col = col.push(r);
+        }
+        col.push(
+            container(text(self.options_note()).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None))
+                .height(NOTE_H)
+                .clip(true),
+        )
+        .into()
+    }
+
+    fn options_note(&self) -> &'static str {
+        let field = &self.projects.meta.chords;
+        let (root, mode) = self.key_of_active();
+        let chosen = self.sounding_pick().and_then(|p| chords::realise(p, root, &mode, field.voicing));
+        if field.rule != Rule::Shift && chosen.as_ref().is_some_and(|(s, c)| s.covered_by(c)) {
+            "every scale note is a chord tone: snap changes nothing"
+        } else if field.lead != LeadIn::Off && field.timing == Timing::Now {
+            "timing now: a change comes in at once, no lead-in (parts still have one)"
+        } else {
+            ""
+        }
+    }
+
+    fn option_groups(&self) -> Vec<Element<'_, Message>> {
+        let field = &self.projects.meta.chords;
+        let msg = Message::Chords;
+        let opt = |label: &str, on: bool, m: ChordMsg| (label.to_string(), on, Some(msg(m)));
+        let with = |c: &'static str, e: Element<'static, Message>| -> Element<'static, Message> {
+            row![caption(c), e].spacing(6).align_y(Alignment::Center).into()
+        };
+        let tones = self.chosen_abs().map_or(3, |a| a.tones(field.voicing).len()).max(1);
+        let words = ["root", "1st", "2nd", "3rd", "4th", "5th", "6th"];
+        let inversion = (0..tones).map(|i| opt(words[i.min(6)], field.inversion % tones == i, ChordMsg::Inversion(i))).collect();
+        let inversion = with("inversion", controls::group_padded(inversion, [1.0, 7.0]));
+        let (_, mode) = self.key_of_active();
+        let borrowing = self.view.popup == Some(Popup::ChordMode);
+        let borrow_label = field.borrow.clone().unwrap_or_else(|| "own scale".into());
+        let borrow = anchored(
+            button(controls::with_caret(
+                text(borrow_label).size(theme::CAPTION).color(if field.borrow.is_some() { theme::text() } else { theme::text_dim() }),
+                borrowing,
+            ))
+            .padding([2, 7])
+            .style(theme::trigger(borrowing))
+            .on_press(Message::Toggle(Popup::ChordMode)),
+            borrowing.then(|| {
+                menu::modes_menu(field.borrow.as_deref().unwrap_or(&mode), &self.view.mode_filter, |m| Message::Chords(ChordMsg::Borrow(Some(m))))
+            }),
+            Align::Start,
+            Message::Dismiss,
+        );
+        let mut borrow_row = row![caption("mode"), borrow].spacing(6).align_y(Alignment::Center);
+        if field.borrow.is_some() {
+            borrow_row = borrow_row.push(controls::action("own", Some(msg(ChordMsg::Borrow(None)))));
+        }
+        let voicing = with(
+            "voicing",
+            controls::group_padded(
+                vec![
+                    opt("shell", field.voicing == Voicing::Shell, ChordMsg::Voicing(Voicing::Shell)),
+                    opt("full", field.voicing == Voicing::Full, ChordMsg::Voicing(Voicing::Full)),
+                ],
+                [1.0, 7.0],
+            ),
+        );
+        let rule = with(
+            "rule",
+            controls::group_padded(
+                vec![
+                    opt("snap", field.rule == Rule::Snap, ChordMsg::Rule(Rule::Snap)),
+                    opt("shift", field.rule == Rule::Shift, ChordMsg::Rule(Rule::Shift)),
+                    opt("shift + snap strong", field.rule == Rule::ShiftSnap, ChordMsg::Rule(Rule::ShiftSnap)),
+                ],
+                [1.0, 7.0],
+            ),
+        );
+        let pin = controls::toggle("pin lowest to root", field.pin_lowest, Some(msg(ChordMsg::PinLowest)));
+        let timing = with(
+            "timing",
+            controls::group_padded(
+                vec![
+                    opt("now", field.timing == Timing::Now, ChordMsg::Timing(Timing::Now)),
+                    opt("next beat", field.timing == Timing::Beat, ChordMsg::Timing(Timing::Beat)),
+                    opt("next bar", field.timing == Timing::Bar, ChordMsg::Timing(Timing::Bar)),
+                ],
+                [1.0, 7.0],
+            ),
+        );
+        let (lead, held) = self.lead_groups();
+        let hover = controls::toggle("play on hover", self.chords.panel.hover_play, Some(Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay))));
+        let hover = crate::ui::audio_header::tip(hover, "play on hover: with the transport stopped, a chord sounds when the pointer rests on it");
+        vec![inversion, borrow_row.into(), voicing, rule, pin, timing, lead, held, hover]
+    }
+}
+
+// ---- look steps --------------------------------------------------------------------------------
+
+impl Tangents {
+    /// `chords:panel[:<step>]...`: the chord panel open in C major, V chosen; then, in order:
+    /// `pad=<n>` the scratchpad filled with n chords (I V vi IV ii iii, then sevenths), `hover=<d>,<kind>` the pointer on a matrix cell
+    /// (degree from 0, a kind's name: triad, seventh, ninth …), `tab=<instrument>` the diagram's
+    /// instrument, `drag=<d>,<kind>` that cell dragged over the scratchpad (landing second),
+    /// `pulse=<i>` the scratchpad's ith chord pulsing (dragged in again), `lane` the lane on the
+    /// scratchpad, `pick=<i>` its ith chord chosen, `key=<root>:<mode>` the key, `closed` the panel folded
+    /// again (to see the lane alone), `menu=<i>` a scratchpad chord's menu, `roll` a piano roll
+    /// instrument playing chords the roll recognises (its strip's chord blocks).
+    pub(super) fn look_chord_panel(&mut self, spec: &str) -> bool {
+        let _ = self.dispatch(Message::SetRoot(0));
+        let _ = self.dispatch(Message::SetMode("major".into()));
+        let mut field = self.projects.meta.chords.clone();
+        field.pick = Some(Pick { degree: 4, kind: Kind::Triad, mode: None, abs: None });
+        self.projects.set_chords(field);
+        self.chords.open = true;
+        let kind = |k: &str| Kind::ALL.into_iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(k));
+        let cell = |s: &str| -> Option<(usize, Kind)> {
+            let (d, k) = s.split_once(',')?;
+            Some((d.parse().ok()?, kind(k)?))
+        };
+        let mut parts = spec.split(':').filter(|s| !s.is_empty()).peekable();
+        while let Some(p) = parts.next() {
+            if let Some(n) = p.strip_prefix("pad=") {
+                let Ok(n) = n.parse::<usize>() else { return false };
+                let order = [
+                    (0, Kind::Triad),
+                    (4, Kind::Triad),
+                    (5, Kind::Triad),
+                    (3, Kind::Triad),
+                    (1, Kind::Seventh),
+                    (2, Kind::Triad),
+                    (4, Kind::Seventh),
+                    (0, Kind::Sus4),
+                    (5, Kind::Ninth),
+                ];
+                let pad: Vec<Abs> = order.iter().take(n).filter_map(|(d, k)| self.cell_abs(*d, *k)).collect();
+                self.projects.set_scratchpad(pad);
+            } else if let Some(c) = p.strip_prefix("hover=") {
+                let Some((d, k)) = cell(c) else { return false };
+                self.chords.panel.hover = self.cell_abs(d, k);
+            } else if let Some(t) = p.strip_prefix("tab=") {
+                let Some(t) = TabInstrument::parse(t) else { return false };
+                self.view.tab_inst = t;
+            } else if let Some(c) = p.strip_prefix("drag=") {
+                let Some((d, k)) = cell(c) else { return false };
+                let w = self.view.block(self.studio.total_ticks()).width();
+                let l = layout(w, self.panel_degrees());
+                let x = w - l.right + 40.0 + PAD_W;
+                let p = &mut self.chords.panel;
+                p.press = Some(Source::Cell(d, k));
+                p.dragging = true;
+                p.at = Some(Point::new(x, PAD_HEAD_H + PAD_BLOCK_H * 0.75));
+                p.drop_at = Some(1);
+            } else if let Some(i) = p.strip_prefix("pulse=") {
+                let Ok(i) = i.parse::<usize>() else { return false };
+                self.chords.panel.pulse = Some((i, Instant::now() - PULSE / 4));
+            } else if p == "lane" {
+                self.projects.set_lane_scratch(true);
+            } else if let Some(i) = p.strip_prefix("pick=") {
+                let Some(a) = i.parse::<usize>().ok().and_then(|i| self.projects.meta.scratchpad.get(i).cloned()) else { return false };
+                self.chord_choose_quiet(a);
+            } else if let Some(i) = p.strip_prefix("menu=") {
+                let Ok(i) = i.parse::<usize>() else { return false };
+                self.view.popup = Some(Popup::ScratchMenu(i));
+            } else if p == "roll" {
+                // A piano roll instrument playing chords the roll recognises: C, Am7, F, G7 half a
+                // bar each, then Dm and Esus4 a beat each, quicker C and G a half beat each.
+                let _ = self.update(Message::AddRollTrack);
+                let Some(r) = self.studio.roll_tracks().last().copied() else { return false };
+                let q = self.studio.ticks_per_beat();
+                let mut notes = Vec::new();
+                let chords: [(i64, i64, &[u8]); 8] = [
+                    (0, 2, &[48, 52, 55]),
+                    (2, 2, &[57, 60, 64, 67]),
+                    (4, 2, &[53, 57, 60]),
+                    (6, 2, &[55, 59, 62, 65]),
+                    (8, 1, &[50, 53, 57]),
+                    (9, 1, &[52, 57, 59]),
+                    (10, 1, &[48, 52, 55]),
+                    (11, 1, &[55, 59, 62]),
+                ];
+                for (at, len, pitches) in chords {
+                    for p in pitches {
+                        notes.push((crate::model::notes::NoteKey { pitch: *p, start: at * q, length: len * q }, 100));
+                    }
+                }
+                let res = self.studio.action("look", |s, k| s.add_hand_notes(k, r.clip, &notes));
+                self.report(res);
+                self.sync();
+                // Off: the roll recognises the chords as written.
+                let mut field = self.projects.meta.chords.clone();
+                field.pick = None;
+                self.projects.set_chords(field);
+            } else if p == "closed" {
+                self.chords.open = false;
+            } else if let Some(r) = p.strip_prefix("key=") {
+                let Some(root) = crate::model::scales::NOTE_NAMES.iter().position(|n| n.eq_ignore_ascii_case(r)) else { return false };
+                let Some(m) = parts.next().map(|m| m.replace('-', " ")) else { return false };
+                let _ = self.dispatch(Message::SetRoot(root as u8));
+                let _ = self.dispatch(Message::SetMode(m));
+            } else {
+                return false;
+            }
+        }
+        self.apply_chords(false);
+        true
+    }
+
+    /// Chooses absolute chord `a` without a preview (look steps, tests).
+    pub(super) fn chord_choose_quiet(&mut self, a: Abs) {
+        let mut field = self.projects.meta.chords.clone();
+        field.pick = Some(Pick::of_abs(a));
+        self.projects.set_chords(field);
+        self.apply_chords(false);
+    }
+}
+
+/// A matrix cell's words: its name where it fits, else its tones run together.
+fn cell_label<'a>(c: &chords::Chord, w: f32) -> Element<'a, Message> {
+    let tones = || c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>();
+    match &c.name {
+        Some(n) if est(n) * 0.95 <= w - 4.0 => {
+            text(n.clone()).size(if w < 44.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into()
+        }
+        Some(n) => text(short_name(n)).size(theme::CAPTION - 0.5).wrapping(text::Wrapping::None).into(),
+        None => {
+            let t = tones();
+            let s = if w >= 50.0 { t.join(" ") } else { t.concat() };
+            text(s).size(theme::CAPTION).wrapping(text::Wrapping::None).into()
+        }
+    }
+}
+
+/// A chord's name for a narrow cell: "maj" as "M", "m7b5" as "ø7" (Cmaj13 → CM13, Bm7b5 → Bø7).
+pub fn short_name(n: &str) -> String {
+    n.replace("m7b5", "ø7").replace("maj", "M")
+}
+
+/// An absolute chord's words in a block `w` wide: the numeral over… beside its name when both
+/// fit, else the one that does (the numeral in the key, the symbol outside it).
+fn abs_label<'a>(a: &Abs, scale: &chords::Scale, w: f32, tint: Option<iced::Color>) -> Element<'a, Message> {
+    let name = a.name().unwrap_or_else(|| a.symbol());
+    let numeral = a.numeral(scale);
+    match numeral {
+        Some(num) if est(&num) + est(&name) * 0.85 + 6.0 <= w - 6.0 => row![
+            text(num).size(theme::TEXT_SM).wrapping(text::Wrapping::None),
+            text(name).size(9.5).color(tint.unwrap_or_else(theme::text_faint)).wrapping(text::Wrapping::None)
+        ]
+        .spacing(3)
+        .align_y(Alignment::End)
+        .into(),
+        Some(num) if est(&num) <= w - 4.0 => text(num).size(theme::TEXT_SM).wrapping(text::Wrapping::None).into(),
+        _ => text(name).size(if est(&a.symbol()) <= w - 4.0 { theme::TEXT_SM } else { theme::CAPTION }).wrapping(text::Wrapping::None).into(),
+    }
+}
+
+/// Where a dragged chord would land: a thin accent line, else nothing (the same widget).
+fn drop_line<'a>(on: bool, w: f32) -> Element<'a, Message> {
+    container(space())
+        .width(w)
+        .height(PAD_BLOCK_H - 4.0)
+        .style(move |_| container::Style {
+            background: on.then(|| iced::Background::Color(theme::accent())),
+            border: iced::Border { radius: 1.5.into(), ..iced::Border::default() },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+fn close_button<'a>() -> Element<'a, Message> {
+    let b = crate::ui::menu::icon_button(Icon::Reset, 11.0, Some(Message::Chords(ChordMsg::Panel(PanelMsg::Close))), false);
+    tooltip(b, container(text("close  esc").size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
+}
+
+#[cfg(test)]
+mod tests;

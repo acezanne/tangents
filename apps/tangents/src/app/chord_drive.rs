@@ -4,7 +4,9 @@
 //!
 //! **Options.** The chord: off, then the basic chord of each degree the scale has (the active
 //! instrument's, or the mode the field borrows: I … VII in a seven-note scale), as shift and a
-//! digit choose them. The part: off (none playing), then A, B, C … in their order. A row's value,
+//! digit choose them; while the chord lane shows the scratchpad (see `chord_panel`), off then the
+//! scratchpad's chords in order (a choice then stores the chord itself, so a part recorded from
+//! it plays the same chord whatever the lane shows later). The part: off (none playing), then A, B, C … in their order. A row's value,
 //! through its transformer and its range, picks an option in equal zones of the travel; it stays
 //! on an option a little past the zone's edges, so a value resting on an edge does not chatter.
 //! The first enabled row on a selector decides it.
@@ -83,6 +85,7 @@ impl Tangents {
     /// How many options selector `which` has now: off, and the chords of the scale or the parts.
     pub(super) fn selector_options(&self, which: &What) -> usize {
         match which {
+            What::Chord if self.projects.meta.lane_scratch => 1 + self.projects.meta.scratchpad.len(),
             What::Chord => {
                 let (root, mode) = self.key_of_active();
                 let borrow = self.projects.meta.chords.borrow.clone();
@@ -98,6 +101,10 @@ impl Tangents {
     pub(super) fn selector_word(&self, which: &What, i: usize) -> String {
         let Some(k) = i.checked_sub(1) else { return "off".into() };
         match which {
+            What::Chord if self.projects.meta.lane_scratch => {
+                let a = self.projects.meta.scratchpad.get(k);
+                a.map_or_else(|| "gone".into(), |a| self.chord_scale().and_then(|s| a.numeral(&s)).unwrap_or_else(|| a.symbol()))
+            }
             What::Chord => {
                 let (root, mode) = self.key_of_active();
                 let borrow = self.projects.meta.chords.borrow.clone();

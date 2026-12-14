@@ -29,6 +29,7 @@ mod canvas_edit;
 mod chop;
 pub mod chords;
 mod chord_drive;
+pub mod chord_panel;
 pub mod reveal;
 pub mod computer_keys;
 pub mod context;
@@ -666,6 +667,8 @@ pub(crate) fn window_event(e: iced::Event, status: iced::event::Status, id: wind
         iced::Event::Window(window::Event::FileDropped(p)) => Message::Audio(audio::AudioMsg::Dropped(p)),
         iced::Event::Window(window::Event::Moved(p)) => Message::Moved(p),
         iced::Event::Window(window::Event::Resized(s)) => Message::Resized(s),
+        // A drag in the chord panel ends wherever the button comes up.
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Message::Chords(chords::ChordMsg::Panel(chord_panel::PanelMsg::Release)),
         _ => return None,
     };
     Some(Message::In(id, Box::new(m)))
@@ -765,6 +768,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         return app.look_rec(what);
     }
     // The chord row, a chord take's lane, parts (see `sections`).
+    if let Some(what) = name.strip_prefix("chords:panel") {
+        return app.look_chord_panel(what);
+    }
     if let Some(what) = name.strip_prefix("chords:") {
         return app.look_chords(what);
     }
@@ -1559,6 +1565,7 @@ impl Tangents {
         let custom_colors = crate::ui::palette::customs_from(&projects.store.as_ref().map(|s| s.prefs().custom_colors).unwrap_or_default());
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
+        chord_state.panel.hover_play = projects.store.as_ref().is_some_and(|s| s.prefs().chords_hover_play);
         let brick_lufs = projects.store.as_ref().is_some_and(|s| s.prefs().brick_lufs);
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
         let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
@@ -1609,6 +1616,7 @@ impl Tangents {
             projects.meta.tracks.clone(),
             projects.meta.matrix.clone(),
             projects.meta.sections.clone(),
+            projects.meta.scratchpad.clone(),
         );
         let mut app = Tangents {
             last_rev: studio.engine.revision,
@@ -1772,6 +1780,7 @@ impl Tangents {
         self.session_after(control.as_ref());
         self.carry_settle(false);
         self.key_panel_follow();
+        self.chord_panel_follow(std::time::Instant::now());
         task
     }
 
@@ -1787,6 +1796,10 @@ impl Tangents {
         // The key panel takes escape and the up and down keys while open.
         if let Some(task) = self.key_panel_takes(&message) {
             return task;
+        }
+        // The chord panel takes escape while open.
+        if self.chord_panel_takes(&message) {
+            return Task::none();
         }
         // tg-mid's sound picker takes the up and down keys while open.
         if let Some(task) = self.mid_takes(&message) {
@@ -2035,6 +2048,7 @@ impl Tangents {
             || !self.pending_states.is_empty()
             || self.audition.busy()
             || self.preview_live()
+            || self.chord_panel_live()
             || self.projects.pending()
             || self.export.busy()
             || self.devices.scanning()
@@ -2340,6 +2354,7 @@ impl Tangents {
         }
         self.poll_system_colors();
         self.preview_tick(now);
+        self.chord_panel_follow(now);
         self.audition.tick(now);
         self.kits_tick(now);
         self.spaces_tick();

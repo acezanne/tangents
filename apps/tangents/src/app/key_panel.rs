@@ -261,7 +261,7 @@ impl Tangents {
     }
 
     /// The tablature's instrument, kept in the prefs (app-wide).
-    fn set_tab_instrument(&mut self, t: TabInstrument) {
+    pub(super) fn set_tab_instrument(&mut self, t: TabInstrument) {
         if self.view.tab_inst == t {
             return;
         }

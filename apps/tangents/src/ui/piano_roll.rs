@@ -117,8 +117,6 @@ pub enum LaneControl {
 }
 
 impl LaneControl {
-    pub const ALL: [LaneControl; 5] = [LaneControl::ZoomIn, LaneControl::ZoomOut, LaneControl::OctaveUp, LaneControl::OctaveDown, LaneControl::Fit];
-
     fn tip(self) -> &'static str {
         match self {
             LaneControl::ZoomIn => "taller rows",
@@ -130,23 +128,84 @@ impl LaneControl {
     }
 }
 
-/// A lane's controls: their strip's width (the keys take the rest of the gutter) and each one's
-/// height.
+/// A lane's controls: their strip's width (the keys take the rest of the gutter).
 pub const STRIP_W: f32 = GUTTER / 2.0;
-const CONTROL_H: f32 = 18.0;
+/// A control's button: its height and width, the room between two of a pair and between
+/// groups (zoom in/out, octave up/down, fit), roomy and compact.
+pub const BUTTON_H: f32 = 16.0;
+pub const BUTTON_W: f32 = 22.0;
+const PAIR_GAP: f32 = 2.0;
+const GROUP_GAP: f32 = 7.0;
+const GROUP_GAP_TIGHT: f32 = 3.0;
+/// The margin kept above and below the column.
+const EDGE: f32 = 3.0;
 
-/// The control at `p` in a lane `h` tall (the strip's buttons stand centred, top to bottom).
-pub fn control_at(p: Point, h: f32) -> Option<LaneControl> {
+/// What a control's place holds: a control, or "more" (the controls folded away).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Slot {
+    Control(LaneControl),
+    More,
+}
+
+/// The controls laid out in a lane `h` tall: one column on the strip's centre line, the pairs
+/// together and the groups apart, centred top to bottom. Where they do not all fit (the lane
+/// at its least), the zoom pair and fit fold into "more" (the octave pair stays out: the most
+/// used), which opens them beside it (see [`popout`]). Each slot's box, top to bottom, and the
+/// controls folded.
+pub fn control_layout(h: f32) -> (Vec<(Slot, Rectangle)>, Vec<LaneControl>) {
+    use LaneControl::*;
+    let full = |gap: f32| 5.0 * BUTTON_H + 2.0 * PAIR_GAP + 2.0 * gap;
+    let (groups, folded): (Vec<Vec<Slot>>, Vec<LaneControl>) = if h >= full(GROUP_GAP_TIGHT) + 2.0 * EDGE {
+        (vec![vec![Slot::Control(ZoomIn), Slot::Control(ZoomOut)], vec![Slot::Control(OctaveUp), Slot::Control(OctaveDown)], vec![Slot::Control(Fit)]], Vec::new())
+    } else {
+        (vec![vec![Slot::Control(OctaveUp), Slot::Control(OctaveDown)], vec![Slot::More]], vec![ZoomIn, ZoomOut, Fit])
+    };
+    let gap = if h >= full(GROUP_GAP) + 2.0 * EDGE { GROUP_GAP } else { GROUP_GAP_TIGHT };
+    let n: usize = groups.iter().map(Vec::len).sum();
+    let total = n as f32 * BUTTON_H + groups.iter().map(|g| g.len().saturating_sub(1) as f32 * PAIR_GAP).sum::<f32>() + (groups.len() - 1) as f32 * gap;
+    let mut y = ((h - total) / 2.0).max(EDGE).round();
+    let x = ((STRIP_W - BUTTON_W) / 2.0).round();
+    let mut out = Vec::with_capacity(n);
+    for (gi, g) in groups.iter().enumerate() {
+        if gi > 0 {
+            y += gap;
+        }
+        for (k, slot) in g.iter().enumerate() {
+            if k > 0 {
+                y += PAIR_GAP;
+            }
+            out.push((*slot, Rectangle::new(Point::new(x, y), Size::new(BUTTON_W, BUTTON_H))));
+            y += BUTTON_H;
+        }
+    }
+    (out, folded)
+}
+
+/// The folded controls opened beside "more" (over the keys), in their order, kept inside the
+/// lane.
+pub fn popout(more: Rectangle, folded: &[LaneControl], h: f32) -> Vec<(LaneControl, Rectangle)> {
+    let n = folded.len() as f32;
+    let total = n * BUTTON_H + (n - 1.0).max(0.0) * PAIR_GAP;
+    let y0 = (more.y + more.height / 2.0 - total / 2.0).clamp(EDGE, (h - total - EDGE).max(EDGE)).round();
+    let x = STRIP_W + 2.0;
+    folded.iter().enumerate().map(|(i, c)| (*c, Rectangle::new(Point::new(x, y0 + i as f32 * (BUTTON_H + PAIR_GAP)), Size::new(BUTTON_W, BUTTON_H)))).collect()
+}
+
+/// What is at `p` in a lane `h` tall (`open`: "more" opened): a control (in the column or the
+/// opened ones), "more", or nothing.
+pub fn slot_at(p: Point, h: f32, open: bool) -> Option<Slot> {
+    let (slots, folded) = control_layout(h);
+    if open
+        && let Some((_, more)) = slots.iter().find(|s| s.0 == Slot::More)
+        && let Some((c, _)) = popout(*more, &folded, h).into_iter().find(|(_, r)| r.contains(p))
+    {
+        return Some(Slot::Control(c));
+    }
     if p.x >= STRIP_W || p.x < 0.0 {
         return None;
     }
-    let top = control_top(h);
-    let i = ((p.y - top) / CONTROL_H).floor();
-    (p.y >= top && i >= 0.0).then(|| LaneControl::ALL.get(i as usize).copied()).flatten()
-}
-
-fn control_top(h: f32) -> f32 {
-    ((h - CONTROL_H * LaneControl::ALL.len() as f32) / 2.0).max(2.0)
+    // The whole strip's width answers for a button, and the gaps of a pair.
+    slots.into_iter().find(|(_, r)| p.y >= r.y - PAIR_GAP / 2.0 && p.y < r.y + r.height + PAIR_GAP / 2.0).map(|(s, _)| s)
 }
 
 /// A cached layer and the fingerprint of what it shows.
@@ -243,10 +302,13 @@ enum Hover {
     Ruler,
     Bar(BarStep),
     Control(LaneControl),
+    More,
 }
 
 #[derive(Default)]
 pub struct Pointer {
+    /// A lane's "more" opened (its folded controls beside it).
+    more: bool,
     pressed: bool,
     hover: Hover,
     shift: bool,
@@ -365,7 +427,11 @@ impl PianoRoll<'_> {
                 return Hover::None;
             }
             if p.x < STRIP_W {
-                return control_at(p, size.height).map_or(Hover::None, Hover::Control);
+                return match slot_at(p, size.height, false) {
+                    Some(Slot::Control(c)) => Hover::Control(c),
+                    Some(Slot::More) => Hover::More,
+                    None => Hover::None,
+                };
             }
             if p.x < GUTTER {
                 let pitch = self.view.pitch_at(p.y);
@@ -489,7 +555,7 @@ impl PianoRoll<'_> {
         }
     }
 
-    fn draw_chrome(&self, f: &mut Frame, size: Size, sounding: Option<u8>, hovered: Option<u8>, control: Option<LaneControl>) {
+    fn draw_chrome(&self, f: &mut Frame, size: Size, sounding: Option<u8>, hovered: Option<u8>, control: Option<Slot>, more_open: bool) {
         let top = self.view.top;
         timeline::gutter(f, top, size.height);
         let v = &self.view;
@@ -498,6 +564,7 @@ impl PianoRoll<'_> {
         if self.lane {
             self.draw_controls(f, size.height, control);
         }
+        let popped = self.lane && more_open;
         let keys = Rectangle { x: left, y: top, width: GUTTER - left, height: size.height - top };
         f.with_clip(keys, |f| {
             let key_w = GUTTER - left - 4.0;
@@ -551,52 +618,85 @@ impl PianoRoll<'_> {
                 }
             }
         });
+        if popped {
+            self.draw_popout(f, size.height, control);
+        }
         if !self.lane {
             ruler(f, &self.time, self.bars, size);
         }
     }
 
-    /// A lane's controls: small vector glyphs stacked in the strip left of the keys.
-    fn draw_controls(&self, f: &mut Frame, h: f32, hot: Option<LaneControl>) {
-        let top = control_top(h);
-        for (i, c) in LaneControl::ALL.iter().enumerate() {
-            let cy = top + CONTROL_H * (i as f32 + 0.5);
-            let cx = STRIP_W / 2.0;
-            let ink = if hot == Some(*c) { theme::text() } else { theme::text_dim() };
-            if hot == Some(*c) {
-                rounded(f, Rectangle { x: 3.0, y: cy - CONTROL_H / 2.0 + 1.0, width: STRIP_W - 6.0, height: CONTROL_H - 2.0 }, 3.0, theme::ink(20));
+    /// A lane's controls: small vector glyphs of one weight in a column on the strip's centre
+    /// line (see [`control_layout`]); the one under the pointer on a quiet plate, its words
+    /// beside the keys.
+    fn draw_controls(&self, f: &mut Frame, h: f32, hot: Option<Slot>) {
+        let (slots, _) = control_layout(h);
+        for (slot, r) in slots {
+            draw_button(f, slot, r, hot == Some(slot));
+            if hot == Some(slot) {
+                let words = match slot {
+                    Slot::Control(c) => c.tip(),
+                    Slot::More => "zoom and fit",
+                };
+                label(f, words, Point::new(GUTTER + 6.0, r.center_y()), 9.5, theme::text_dim(), Alignment::Left);
             }
-            let s = Stroke { line_cap: canvas::LineCap::Round, ..Stroke::default().with_width(1.3).with_color(ink) };
-            let line = |f: &mut Frame, a: (f32, f32), b: (f32, f32)| {
-                f.stroke(&Path::line(Point::new(cx + a.0, cy + a.1), Point::new(cx + b.0, cy + b.1)), s)
-            };
-            match c {
-                LaneControl::ZoomIn => {
-                    line(f, (-4.0, 0.0), (4.0, 0.0));
-                    line(f, (0.0, -4.0), (0.0, 4.0));
-                }
-                LaneControl::ZoomOut => line(f, (-4.0, 0.0), (4.0, 0.0)),
-                // An octave: an arrow with a small "8" beside it.
-                LaneControl::OctaveUp | LaneControl::OctaveDown => {
-                    let d = if *c == LaneControl::OctaveUp { -1.0 } else { 1.0 };
-                    line(f, (-3.0, -4.0 * d), (-3.0, 4.0 * d));
-                    line(f, (-6.0, 1.0 * d), (-3.0, 4.0 * d));
-                    line(f, (0.0, 1.0 * d), (-3.0, 4.0 * d));
-                    label(f, "8", Point::new(cx + 4.5, cy), 9.0, ink, Alignment::Center);
-                }
-                // Fit: two bars, an arrow between them reaching both.
-                LaneControl::Fit => {
-                    line(f, (-4.0, -5.0), (4.0, -5.0));
-                    line(f, (-4.0, 5.0), (4.0, 5.0));
-                    line(f, (0.0, -3.0), (0.0, 3.0));
-                    line(f, (-2.0, -1.0), (0.0, -3.0));
-                    line(f, (2.0, -1.0), (0.0, -3.0));
-                    line(f, (-2.0, 1.0), (0.0, 3.0));
-                    line(f, (2.0, 1.0), (0.0, 3.0));
-                }
-            }
-            if hot == Some(*c) {
-                label(f, c.tip(), Point::new(GUTTER + 6.0, cy), 9.5, theme::text_dim(), Alignment::Left);
+        }
+    }
+
+    /// The folded controls opened beside "more", on a small panel over the keys.
+    fn draw_popout(&self, f: &mut Frame, h: f32, hot: Option<Slot>) {
+        let (slots, folded) = control_layout(h);
+        let Some((_, more)) = slots.iter().find(|s| s.0 == Slot::More) else { return };
+        let boxes = popout(*more, &folded, h);
+        let (Some(first), Some(last)) = (boxes.first(), boxes.last()) else { return };
+        let plate = Rectangle::new(Point::new(first.1.x - 2.0, first.1.y - 2.0), Size::new(first.1.width + 4.0, last.1.y + last.1.height - first.1.y + 4.0));
+        rounded(f, plate, 4.0, theme::over(theme::panel_fill(), theme::background()));
+        f.stroke(&Path::rounded_rectangle(plate.position(), plate.size(), 4.0.into()), Stroke::default().with_width(1.0).with_color(theme::line_strong()));
+        for (c, r) in boxes {
+            draw_button(f, Slot::Control(c), r, hot == Some(Slot::Control(c)));
+        }
+    }
+}
+
+/// One control's button at `r`: its glyph (every one about 9 points across, 1.3 thick, centred
+/// on the box), a plate when `hot`.
+fn draw_button(f: &mut Frame, slot: Slot, r: Rectangle, hot: bool) {
+    let (cx, cy) = (r.center_x().round(), r.center_y().round());
+    let ink = if hot { theme::text() } else { theme::text_dim() };
+    if hot {
+        rounded(f, r, 3.0, theme::ink(20));
+    }
+    let s = Stroke { line_cap: canvas::LineCap::Round, line_join: canvas::LineJoin::Round, ..Stroke::default().with_width(1.3).with_color(ink) };
+    let line = |f: &mut Frame, a: (f32, f32), b: (f32, f32)| f.stroke(&Path::line(Point::new(cx + a.0, cy + a.1), Point::new(cx + b.0, cy + b.1)), s);
+    match slot {
+        Slot::Control(LaneControl::ZoomIn) => {
+            line(f, (-4.5, 0.0), (4.5, 0.0));
+            line(f, (0.0, -4.5), (0.0, 4.5));
+        }
+        Slot::Control(LaneControl::ZoomOut) => line(f, (-4.5, 0.0), (4.5, 0.0)),
+        // An octave: an arrow and a small "8", the pair centred together.
+        Slot::Control(c @ (LaneControl::OctaveUp | LaneControl::OctaveDown)) => {
+            let d = if c == LaneControl::OctaveUp { -1.0 } else { 1.0 };
+            let ax = -2.5;
+            line(f, (ax, -4.5 * d), (ax, 4.5 * d));
+            line(f, (ax - 3.0, 1.5 * d), (ax, 4.5 * d));
+            line(f, (ax + 3.0, 1.5 * d), (ax, 4.5 * d));
+            label(f, "8", Point::new(cx + 4.0, cy + 0.5), 8.5, ink, Alignment::Center);
+        }
+        // Fit: two bars, an arrow between them reaching both.
+        Slot::Control(LaneControl::Fit) => {
+            line(f, (-4.5, -5.0), (4.5, -5.0));
+            line(f, (-4.5, 5.0), (4.5, 5.0));
+            line(f, (0.0, -2.5), (0.0, 2.5));
+            line(f, (-2.0, -0.5), (0.0, -2.5));
+            line(f, (2.0, -0.5), (0.0, -2.5));
+            line(f, (-2.0, 0.5), (0.0, 2.5));
+            line(f, (2.0, 0.5), (0.0, 2.5));
+        }
+        // More: three dots in a row.
+        Slot::More => {
+            for dx in [-4.0, 0.0, 4.0] {
+                f.fill(&Path::circle(Point::new(cx + dx, cy), 1.2), ink);
             }
         }
     }
@@ -739,7 +839,24 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let Some(at) = at else { return self.outside(margin::local(cursor, bounds)?, size, state.shift) };
+                let Some(at) = at else {
+                    state.more = false;
+                    return self.outside(margin::local(cursor, bounds)?, size, state.shift);
+                };
+                // A lane's "more": opens its folded controls beside it; one of them pressed, or
+                // a press anywhere else, closes them again.
+                if self.lane {
+                    let open = std::mem::take(&mut state.more);
+                    match slot_at(at, size.height, open) {
+                        Some(Slot::More) => {
+                            state.more = !open;
+                            return Some(Action::request_redraw().and_capture());
+                        }
+                        Some(Slot::Control(c)) => return Some(Action::publish(RollInput::Control(c)).and_capture()),
+                        None if open => return Some(Action::request_redraw().and_capture()),
+                        None => {}
+                    }
+                }
                 match self.hover_at(at, size) {
                     Hover::Control(c) => return Some(Action::publish(RollInput::Control(c)).and_capture()),
                     _ if self.lane && at.x < STRIP_W => return self.outside(at, size, state.shift),
@@ -792,7 +909,11 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                 Some(Action::publish(RollInput::Drag { at: Point::new(p.x - bounds.x, p.y - bounds.y), shift: state.shift }).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
-                let hover = at.map_or(Hover::None, |p| self.hover_at(p, size));
+                let opened = |p: Point| match slot_at(p, size.height, true) {
+                    Some(Slot::Control(c)) if state.more && p.x >= STRIP_W => Some(Hover::Control(c)),
+                    _ => None,
+                };
+                let hover = at.map_or(Hover::None, |p| opened(p).unwrap_or_else(|| self.hover_at(p, size)));
                 let note = |h: Hover| if let Hover::Note(k, _) = h { Some(k) } else { None };
                 let was = std::mem::replace(&mut state.hover, hover);
                 if note(hover) != note(was) {
@@ -856,12 +977,14 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             _ => None,
         };
         let control = match state.hover {
-            Hover::Control(c) => Some(c),
+            Hover::Control(c) => Some(Slot::Control(c)),
+            Hover::More => Some(Slot::More),
             _ => None,
         };
+        let more_open = state.more;
         let chrome_key = hash_of(|h| {
             view_key(h);
-            (self.bars, self.sounding, hovered_key, control, self.lane, self.root, self.by_note).hash(h);
+            (self.bars, self.sounding, hovered_key, control, more_open, self.lane, self.root, self.by_note).hash(h);
             [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
         });
         let layer = |l: Option<&Layer>, key: u64, f: &dyn Fn(&mut Frame)| match l {
@@ -875,7 +998,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
         let c = self.caches;
         let lanes = layer(c.map(|c| &c.lanes), lanes_key, &|f| self.draw_lanes(f, size));
         let notes = layer(c.map(|c| &c.notes), notes_key, &|f| self.draw_notes(f, size));
-        let chrome = layer(c.map(|c| &c.chrome), chrome_key, &|f| self.draw_chrome(f, size, self.sounding, hovered_key, control));
+        let chrome = layer(c.map(|c| &c.chrome), chrome_key, &|f| self.draw_chrome(f, size, self.sounding, hovered_key, control, more_open));
         let mut live = Frame::new(renderer, size);
         self.draw_live(&mut live, size, if state.pressed { Hover::None } else { state.hover });
         vec![lanes, notes, chrome, live.into_geometry()]
@@ -887,7 +1010,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
         }
         match state.hover {
             Hover::Bar(s) if s.refusal(self.bars).is_some() => mouse::Interaction::NotAllowed,
-            Hover::Bar(_) | Hover::Ruler | Hover::Key(_) | Hover::Control(_) => mouse::Interaction::Pointer,
+            Hover::Bar(_) | Hover::Ruler | Hover::Key(_) | Hover::Control(_) | Hover::More => mouse::Interaction::Pointer,
             Hover::Note(_, Zone::End) => mouse::Interaction::ResizingHorizontally,
             Hover::Note(_, Zone::Body) if state.pressed => mouse::Interaction::Grabbing,
             Hover::Note(_, Zone::Body) => mouse::Interaction::Grab,
@@ -914,5 +1037,52 @@ mod tests {
         assert!(!layer.rekey(7));
         theme::install(Palette::DARK);
         assert!(layer.rekey(7), "and back");
+    }
+
+    /// The lane's buttons: one column on one centre line, equal boxes, pairs closer than
+    /// groups, none overlapping or leaving the lane at any height from the least up; at the
+    /// least the zoom pair and fit fold into "more", whose opened ones stay in the lane too.
+    #[test]
+    fn the_lane_buttons_line_up_apart_and_inside_at_every_height() {
+        use super::{BUTTON_H, BUTTON_W, LaneControl, STRIP_W, Slot, control_layout, popout, slot_at};
+        let least = crate::app::heights::ROLL_MIN;
+        let mut h = least;
+        while h <= 400.0 {
+            let (slots, folded) = control_layout(h);
+            let centre = slots[0].1.center_x();
+            for (k, (slot, r)) in slots.iter().enumerate() {
+                assert_eq!((r.width, r.height), (BUTTON_W, BUTTON_H), "{h}: equal sizes");
+                assert!((r.center_x() - centre).abs() < 0.01 && r.x >= 0.0 && r.x + r.width <= STRIP_W, "{h}: one centre line, in the strip");
+                assert!(r.y >= 0.0 && r.y + r.height <= h, "{h}: {slot:?} inside the lane");
+                if let Some((_, next)) = slots.get(k + 1) {
+                    assert!(next.y >= r.y + r.height, "{h}: {slot:?} overlaps the next");
+                }
+                // The pointer on it finds it.
+                assert_eq!(slot_at(r.center(), h, false), Some(*slot), "{h}");
+            }
+            let order: Vec<Slot> = slots.iter().map(|s| s.0).collect();
+            if folded.is_empty() {
+                use LaneControl::*;
+                assert_eq!(order, [ZoomIn, ZoomOut, OctaveUp, OctaveDown, Fit].map(Slot::Control), "{h}: the order kept");
+                let gap = |a: usize| slots[a + 1].1.y - (slots[a].1.y + BUTTON_H);
+                assert!(gap(0) < gap(1) && gap(2) < gap(3) && (gap(1) - gap(3)).abs() < 0.01, "{h}: pairs together, groups apart");
+            } else {
+                assert_eq!(order, [Slot::Control(LaneControl::OctaveUp), Slot::Control(LaneControl::OctaveDown), Slot::More], "{h}");
+                assert_eq!(folded, [LaneControl::ZoomIn, LaneControl::ZoomOut, LaneControl::Fit]);
+                let more = slots[2].1;
+                let out = popout(more, &folded, h);
+                for (k, (c, r)) in out.iter().enumerate() {
+                    assert!(r.y >= 0.0 && r.y + r.height <= h && r.x >= STRIP_W, "{h}: {c:?} opened inside, beside the strip");
+                    assert_eq!(slot_at(r.center(), h, true), Some(Slot::Control(*c)));
+                    assert_eq!(slot_at(r.center(), h, false), None, "closed: not there");
+                    if let Some((_, next)) = out.get(k + 1) {
+                        assert!(next.y >= r.y + r.height);
+                    }
+                }
+            }
+            h += 2.0;
+        }
+        assert!(!control_layout(least).1.is_empty(), "the least height folds");
+        assert!(control_layout(190.0).1.is_empty(), "a lane's usual height shows them all");
     }
 }

@@ -104,6 +104,42 @@ pub fn root_of(words: &str) -> Option<u8> {
     })
 }
 
+/// The chord a label's words name, as the chord field's kinds have it (an absolute chord, see
+/// `model::chords::Abs`): triads, sevenths, ninths, sus, fifths; none for a note's name ("e2")
+/// or a shape without a kind (6, add9, 7sus4). The bass after a slash is left out.
+pub fn abs_of(words: &str) -> Option<crate::model::chords::Abs> {
+    use crate::model::chords::{Abs, Kind};
+    let root = root_of(words)?;
+    let head = words.split('/').next().unwrap_or("");
+    let skip = if matches!(head.chars().nth(1), Some('#' | 'b')) { 2 } else { 1 };
+    let suffix: String = head.chars().skip(skip).collect();
+    let (kind, stack): (Kind, &[u8]) = match suffix.as_str() {
+        "" => (Kind::Triad, &[0, 4, 7]),
+        "m" => (Kind::Triad, &[0, 3, 7]),
+        "dim" => (Kind::Triad, &[0, 3, 6]),
+        "aug" => (Kind::Triad, &[0, 4, 8]),
+        "7" => (Kind::Seventh, &[0, 4, 7, 10]),
+        "m7" => (Kind::Seventh, &[0, 3, 7, 10]),
+        "maj7" => (Kind::Seventh, &[0, 4, 7, 11]),
+        "m7b5" => (Kind::Seventh, &[0, 3, 6, 10]),
+        "dim7" => (Kind::Seventh, &[0, 3, 6, 9]),
+        "mmaj7" => (Kind::Seventh, &[0, 3, 7, 11]),
+        "5" => (Kind::Fifth, &[0, 7]),
+        "sus4" => (Kind::Sus4, &[0, 5, 7]),
+        "sus2" => (Kind::Sus2, &[0, 2, 7]),
+        "9" => (Kind::Ninth, &[0, 4, 7, 10, 2]),
+        "m9" => (Kind::Ninth, &[0, 3, 7, 10, 2]),
+        "maj9" => (Kind::Ninth, &[0, 4, 7, 11, 2]),
+        _ => return None,
+    };
+    Some(Abs { root, kind, stack: stack.to_vec() })
+}
+
+/// Whether a label's words name a single note ("e2", "f#3"), not a chord.
+pub fn is_note(words: &str) -> bool {
+    words.chars().last().is_some_and(|c| c.is_ascii_digit()) && abs_of(words).is_none() && !words.contains(' ')
+}
+
 /// A pitch's name with its octave ("e2"; c4 is 60), in the key.
 pub fn note_name(pitch: u8, flats: bool) -> String {
     format!("{}{}", pc_name(pitch % 12, flats), i32::from(pitch / 12) - 1)

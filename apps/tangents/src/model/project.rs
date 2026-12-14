@@ -42,6 +42,9 @@ pub struct Prefs {
     /// The chord field shows its whole matrix (folded: the basic row only).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chords_open: bool,
+    /// The chord panel's "play on hover": a chord sounds when the pointer rests on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chords_hover_play: bool,
     /// The folder the last export or session record went to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export_dir: Option<String>,
@@ -183,6 +186,7 @@ impl Default for Prefs {
             visual: None,
             midi_outputs: Vec::new(),
             chords_open: false,
+            chords_hover_play: false,
             export_dir: None,
             session_trim: true,
             audio: soundcraft_playback::AudioConfig::default(),
@@ -285,6 +289,15 @@ pub struct ProjectFile {
     /// The song parts recorded from the chord field (A, B, C …; see `model::sections`). Undoable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<crate::model::sections::Section>,
+    /// The chord scratchpad: chords gathered from the chord panel's matrix and the piano roll's
+    /// recognised chords, absolute (they keep their identity whatever the key; see
+    /// `app::chord_panel`). Undoable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scratchpad: Vec<crate::model::chords::Abs>,
+    /// The chord lane shows the scratchpad's chords instead of the key's. A view of the project,
+    /// saved with it; not an undo step.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lane_scratch: bool,
     /// Notes extracted from audio snap to the grid, and (a melody's) to the scale.
     #[serde(default = "yes")]
     pub extract_grid: bool,
@@ -463,6 +476,8 @@ impl ProjectFile {
             colors: std::collections::BTreeMap::new(),
             chords: crate::model::chords::Field::default(),
             sections: Vec::new(),
+            scratchpad: Vec::new(),
+            lane_scratch: false,
             extract_grid: true,
             extract_scale: true,
             extract_octave: None,

@@ -112,3 +112,39 @@ fn the_usual_shapes_come_out() {
         }
     }
 }
+
+/// A chord of the key's matrix, written out in that key.
+fn chord_names(root: u8, mode: &str, degree: usize, kind: crate::model::chords::Kind) -> Vec<String> {
+    use crate::model::chords::{Abs, Scale, Voicing};
+    let s = Scale::of(root, mode).unwrap();
+    let a = Abs::of(&s.chord(degree, kind, Voicing::Full).unwrap());
+    spell_chord(root, mode, &a, Voicing::Full).iter().map(Spelled::name).collect()
+}
+
+#[test]
+fn chords_are_spelled_in_thirds_in_their_key() {
+    use crate::model::chords::{Abs, Kind, Voicing};
+    assert_eq!(chord_names(0, "major", 4, Kind::Seventh), ["g", "b", "d", "f"]);
+    // E major's iii is g♯ minor (not a♭ c♭ e♭); a♭ major's IV is d♭ (not c♯).
+    assert_eq!(chord_names(4, "major", 2, Kind::Triad), ["g♯", "b", "d♯"]);
+    assert_eq!(chord_names(8, "major", 3, Kind::Triad), ["d♭", "f", "a♭"]);
+    // D harmonic minor's V7: a c♯ e g.
+    assert_eq!(chord_names(2, "harmonic minor", 4, Kind::Seventh), ["a", "c♯", "e", "g"]);
+    // B♭ minor's i9 runs up past the octave: b♭ d♭ f a♭ c, on rising steps.
+    let n = chord_names(10, "minor", 0, Kind::Ninth);
+    assert_eq!(n, ["b♭", "d♭", "f", "a♭", "c"]);
+    // Sus4 on its fourth's letter: c f g.
+    assert_eq!(chord_names(0, "major", 0, Kind::Sus4), ["c", "f", "g"]);
+    // A chord outside the key keeps its own simpler spelling: e♭ major in c major.
+    let eb = Abs { root: 3, kind: Kind::Triad, stack: vec![0, 4, 7] };
+    let n: Vec<String> = spell_chord(0, "major", &eb, Voicing::Full).iter().map(Spelled::name).collect();
+    assert_eq!(n, ["e♭", "g", "b♭"]);
+    // The staff's steps rise and the pitches sound the chord.
+    let s = spell_chord(0, "major", &eb, Voicing::Full);
+    assert!(s.windows(2).all(|w| w[0].step < w[1].step && w[0].midi < w[1].midi));
+    assert_eq!(s.iter().map(|n| n.midi % 12).collect::<Vec<_>>(), [3, 7, 10]);
+    // A shell 13th writes only its voiced tones (g b f e), still on their stack's letters.
+    let g13 = Abs { root: 7, kind: Kind::Thirteenth, stack: vec![0, 4, 7, 10, 2, 5, 9] };
+    let n: Vec<String> = spell_chord(0, "major", &g13, Voicing::Shell).iter().map(Spelled::name).collect();
+    assert_eq!(n, ["g", "b", "f", "e"]);
+}

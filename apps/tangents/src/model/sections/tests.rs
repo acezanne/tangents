@@ -2,7 +2,7 @@ use super::*;
 use crate::model::chords::Kind;
 
 fn chord(degree: usize) -> Sounding {
-    Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None }), root: 0, mode: "major".into() }
+    Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() }
 }
 
 fn off() -> Sounding {

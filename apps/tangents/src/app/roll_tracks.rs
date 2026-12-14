@@ -31,7 +31,7 @@ use std::collections::HashMap;
 pub const LANE_H: f32 = 190.0;
 /// The strip over a lane: what is played live (over the keys) and what the notes spell (over
 /// the grid).
-pub const STRIP_H: f32 = 16.0;
+pub const STRIP_H: f32 = 20.0;
 /// How long the live display keeps what was played after the keys went up.
 pub const LINGER: std::time::Duration = std::time::Duration::from_millis(1200);
 /// The rows a default view shows: an octave and its top note, three to spare on each side.
@@ -687,16 +687,39 @@ impl Tangents {
 
     /// The strip over lane `t`: left, over the keys, what is played live (the edited lane only)
     /// with the key button; over the grid, what its notes spell.
+    /// The chord strip over lane `t`'s grid: what the roll recognises in `notes` as they sound
+    /// (chords applied), each label's chord block.
+    fn strip_of(&self, t: TrackId, notes: &[NoteKey], flats: bool) -> Strip {
+        let sounding = self.sounding_notes(t, notes);
+        let bar = self.studio.ticks_per_bar();
+        let labels = self.labels_of(t, &sounding, bar, flats);
+        let by_note = self.look.prefs.note_colours.by_note();
+        let voicing = self.projects.meta.chords.voicing;
+        // Each label's chord (none: a note, or a shape the chord field has no kind for), its
+        // tint and colour line as the lane's blocks have them, and whether the scratchpad has it.
+        let chords = labels
+            .iter()
+            .map(|l| {
+                let a = harmony::abs_of(&l.text);
+                let tint = a.as_ref().and_then(|a| self.chord_tint(a.root)).or_else(|| harmony::root_of(&l.text).and_then(|pc| self.chord_tint(pc)));
+                let inks = a.as_ref().filter(|_| by_note).map(|a| a.tones(voicing).iter().map(|pc| super::chords::root_ink(*pc)).collect()).unwrap_or_default();
+                let kept = a.as_ref().is_some_and(|a| self.in_scratchpad(a));
+                // A chord's words as the lane's and the matrix's blocks have them ("Am7"), its bass kept.
+                // Spelled as the roll spells them in its key ("Bbmaj7" in f, "A#" in b).
+                let words = if a.is_some() { capitalised(&l.text) } else { l.text.clone() };
+                StripChord { abs: a, tint, inks, kept, note: harmony::is_note(&l.text), words }
+            })
+            .collect();
+        Strip { labels, chords, vp: self.view.vp, muted: self.studio.muted(t), by_note }
+    }
+
     fn roll_strip(&self, t: TrackId, clip: soundcraft_engine::model::ClipId) -> Element<'_, Message> {
         let (root, mode) = self.studio.key();
         let e = self.effective(t);
         let flats = harmony::flat_key(e.root, &e.mode);
         let editing = self.studio.synth == t;
         let notes: Vec<NoteKey> = if editing { self.notes.clone() } else { self.studio.notes_of(clip) };
-        let sounding = self.sounding_notes(t, &notes);
-        let bar = self.studio.ticks_per_bar();
-        let labels = self.labels_of(t, &sounding, bar, flats);
-        let strip = Strip { labels, vp: self.view.vp, muted: self.studio.muted(t), by_note: self.look.prefs.note_colours.by_note() };
+        let strip = self.strip_of(t, &notes, flats);
         let w = self.view.block(self.studio.total_ticks()).width();
         let labels: Element<'_, Message> = canvas(strip).width(w).height(STRIP_H).into();
         // Over the keys.
@@ -974,33 +997,166 @@ impl canvas::Program<Message> for Folded {
     }
 }
 
-/// The labels over a lane's grid: quiet words where each harmony starts, as many as fit
-/// without touching (the longest lasting first; see `harmony::lay_out`).
+/// The labels over a lane's grid: each recognised chord a block over its stretch, drawn as the
+/// chord lane's and the chord panel's (see `ui::chord_block`), its words where they fit (else
+/// its colour alone, as the lane's crowded blocks); a single note's name as quiet words where it
+/// fits (see `harmony::lay_out`). The pointer on a chord the scratchpad does not have shows a
+/// small "+" at its right end that adds it (an undo step); one the scratchpad has wears a small
+/// dot instead. The "+" shows on hover only: on every block it would crowd a busy part.
 struct Strip {
     labels: std::rc::Rc<Vec<harmony::Label>>,
+    chords: Vec<StripChord>,
     vp: crate::model::viewport::Viewport,
     muted: bool,
     /// By note: each label in its root's colour (see `chords::root_ink`).
     by_note: bool,
 }
 
+/// What a label's block shows.
+struct StripChord {
+    abs: Option<crate::model::chords::Abs>,
+    tint: Option<iced::Color>,
+    inks: Vec<iced::Color>,
+    /// In the scratchpad already.
+    kept: bool,
+    /// A single note's name, not a chord.
+    note: bool,
+    /// Its words on the block.
+    words: String,
+}
+
+/// A chord's words with its root and bass capitalised ("am7" → "Am7", "c/e" → "C/E").
+fn capitalised(words: &str) -> String {
+    let mut up = true;
+    words
+        .chars()
+        .map(|c| {
+            let c2 = if up { c.to_ascii_uppercase() } else { c };
+            up = c == '/';
+            c2
+        })
+        .collect()
+}
+
 /// About how wide a caption's character is.
 const CHAR_W: f32 = 6.0;
+/// The "+" button's width at a block's right end.
+const ADD_W: f32 = 14.0;
+
+impl Strip {
+    /// The chords' blocks: (label, its box), those in view.
+    fn blocks(&self, width: f32, height: f32) -> Vec<(usize, iced::Rectangle)> {
+        let gutter = crate::model::viewport::GUTTER;
+        self.labels
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.chords.get(*i).is_some_and(|c| !c.note))
+            .filter_map(|(i, l)| {
+                let x0 = self.vp.x_of(l.start) + 1.0;
+                let x1 = self.vp.x_of(l.start + l.length) - 1.0;
+                let x1 = x1.min(crate::ui::timeline::right(width) - 1.0);
+                (x1 > gutter && x0 < width && x1 - x0 >= 4.0).then(|| (i, iced::Rectangle::new(iced::Point::new(x0, 1.5), iced::Size::new(x1 - x0, height - 3.0))))
+            })
+            .collect()
+    }
+
+    /// The "+" of block `r`: its right end (a narrow block: all of it).
+    fn add_box(r: iced::Rectangle) -> iced::Rectangle {
+        if r.width < 2.5 * ADD_W { r } else { iced::Rectangle::new(iced::Point::new(r.x + r.width - ADD_W, r.y), iced::Size::new(ADD_W, r.height)) }
+    }
+
+    /// The block under `p` whose chord could be added.
+    fn addable_at(&self, p: iced::Point, size: iced::Size) -> Option<(usize, iced::Rectangle)> {
+        self.blocks(size.width, size.height).into_iter().find(|(i, r)| r.contains(p) && self.chords[*i].abs.is_some() && !self.chords[*i].kept)
+    }
+}
+
+/// The strip's state: the block the pointer is on.
+#[derive(Default)]
+struct StripState {
+    hover: Option<usize>,
+}
 
 impl canvas::Program<Message> for Strip {
-    type State = ();
+    type State = StripState;
 
-    fn draw(&self, _: &(), renderer: &iced::Renderer, _: &iced::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<canvas::Geometry> {
+    fn update(&self, state: &mut StripState, event: &canvas::Event, bounds: iced::Rectangle, cursor: iced::mouse::Cursor) -> Option<canvas::Action<Message>> {
+        use iced::mouse;
+        let at = cursor.position_in(bounds);
+        match event {
+            canvas::Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                let hover = at.and_then(|p| self.blocks(bounds.width, bounds.height).into_iter().find(|(_, r)| r.contains(p)).map(|(i, _)| i));
+                if hover != state.hover {
+                    state.hover = hover;
+                    return Some(canvas::Action::request_redraw());
+                }
+                None
+            }
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let p = at?;
+                let (i, r) = self.addable_at(p, bounds.size())?;
+                if !Self::add_box(r).contains(p) {
+                    return None;
+                }
+                let a = self.chords[i].abs.clone()?;
+                Some(canvas::Action::publish(Message::Chords(super::chords::ChordMsg::Panel(super::chord_panel::PanelMsg::Add(a)))).and_capture())
+            }
+            _ => None,
+        }
+    }
+
+    fn mouse_interaction(&self, _: &StripState, bounds: iced::Rectangle, cursor: iced::mouse::Cursor) -> iced::mouse::Interaction {
+        let Some(p) = cursor.position_in(bounds) else { return iced::mouse::Interaction::default() };
+        match self.addable_at(p, bounds.size()) {
+            Some((_, r)) if Self::add_box(r).contains(p) => iced::mouse::Interaction::Pointer,
+            _ => iced::mouse::Interaction::default(),
+        }
+    }
+
+    fn draw(&self, state: &StripState, renderer: &iced::Renderer, theme_: &iced::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut f = canvas::Frame::new(renderer, bounds.size());
         let gutter = crate::model::viewport::GUTTER;
         let ink = |words: &str| {
             let c = harmony::root_of(words).filter(|_| self.by_note).map_or_else(theme::text_faint, super::chords::root_ink);
             if self.muted { theme::fade(c, 0.5) } else { c }
         };
+        // The notes' names: only those single notes kept by the layout.
         let kept = harmony::lay_out(&self.labels, |t| self.vp.x_of(t), |s| s.chars().count() as f32 * CHAR_W, 6.0);
-        f.with_clip(iced::Rectangle::new(iced::Point::new(gutter, 0.0), iced::Size::new((bounds.width - gutter).max(0.0), bounds.height)), |f| {
+        let blocks = self.blocks(bounds.width, bounds.height);
+        let right = crate::ui::timeline::right(bounds.width);
+        f.with_clip(iced::Rectangle::new(iced::Point::new(gutter, 0.0), iced::Size::new((right - gutter).max(0.0), bounds.height)), |f| {
+            for (i, r) in &blocks {
+                let c = &self.chords[*i];
+                let hot = state.hover == Some(*i);
+                let adding = hot && c.abs.is_some() && !c.kept;
+                let room = r.width - 6.0 - if adding { ADD_W } else { 0.0 } - if c.kept { 6.0 } else { 0.0 };
+                let words = (crate::ui::chord_block::words_w(&c.words) <= room).then_some(c.words.as_str());
+                let tint = c.tint.map(|t| if self.muted { theme::fade(t, 0.5) } else { t });
+                let mut body = *r;
+                if adding && r.width >= 2.5 * ADD_W {
+                    body.width -= ADD_W - 2.0;
+                }
+                crate::ui::chord_block::draw(f, theme_, body, &crate::ui::chord_block::Block { words, tint, inks: &c.inks, on: false, hot });
+                if adding {
+                    let b = Strip::add_box(*r);
+                    let ctr = iced::Point::new(b.x + b.width / 2.0, b.y + b.height / 2.0 - 0.5);
+                    let rr = canvas::Path::rounded_rectangle(iced::Point::new(b.x + 1.0, b.y), iced::Size::new(b.width - 1.0, b.height), theme::BLOCK_RADIUS.into());
+                    f.fill(&rr, theme::fade(tint.unwrap_or_else(theme::accent), 0.25));
+                    f.stroke(&rr, canvas::Stroke::default().with_width(1.0).with_color(theme::fade(tint.unwrap_or_else(theme::accent), 0.8)));
+                    let k = 3.5;
+                    let s = canvas::Stroke::default().with_width(1.3).with_color(theme::text());
+                    f.stroke(&canvas::Path::line(iced::Point::new(ctr.x - k, ctr.y), iced::Point::new(ctr.x + k, ctr.y)), s);
+                    f.stroke(&canvas::Path::line(iced::Point::new(ctr.x, ctr.y - k), iced::Point::new(ctr.x, ctr.y + k)), s);
+                } else if c.kept && r.width >= 16.0 {
+                    // In the scratchpad: a small dot in its top right corner.
+                    f.fill(&canvas::Path::circle(iced::Point::new(r.x + r.width - 4.5, r.y + 4.5), 1.6), theme::fade(theme::text(), 0.6));
+                }
+            }
             for i in kept {
                 let l = &self.labels[i];
+                if !self.chords.get(i).is_some_and(|c| c.note) {
+                    continue;
+                }
                 let x = self.vp.x_of(l.start) + 2.0;
                 if x > bounds.width || x + l.text.len() as f32 * CHAR_W < gutter {
                     continue;

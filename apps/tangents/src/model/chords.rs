@@ -161,6 +161,115 @@ pub struct Pick {
     /// The mode it was borrowed from (none: each track's own scale).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// An absolute chord (a scratchpad chord, see [`Abs`]): it sounds as itself in any key; the
+    /// degree and mode are then unused (0, none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abs: Option<Abs>,
+}
+
+impl Pick {
+    /// A pick of absolute chord `a`.
+    pub fn of_abs(a: Abs) -> Pick {
+        Pick { degree: 0, kind: a.kind, mode: None, abs: Some(a) }
+    }
+
+    /// The chord this pick plays as an absolute chord, on a track in key `root`, `mode`.
+    pub fn absolute(&self, root: u8, mode: &str, voicing: Voicing) -> Option<Abs> {
+        match &self.abs {
+            Some(a) => Some(a.clone()),
+            None => realise(self, root, mode, voicing).map(|(_, c)| Abs::of(&c)),
+        }
+    }
+}
+
+/// A chord in absolute terms: its root's pitch class, its kind, and its stack (every note,
+/// voiced or not) as semitones above the root, in stack order. It keeps its identity whatever
+/// the key: the chord scratchpad holds these (see `app::chord_panel`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Abs {
+    pub root: u8,
+    pub kind: Kind,
+    pub stack: Vec<u8>,
+}
+
+impl Abs {
+    /// A chord of a scale made absolute.
+    pub fn of(c: &Chord) -> Abs {
+        let root = c.full.first().copied().unwrap_or(0) % 12;
+        Abs { root, kind: c.kind, stack: c.full.iter().map(|t| (12 + t % 12 - root) % 12).collect() }
+    }
+
+    /// Its stack's pitch classes, root first.
+    pub fn full(&self) -> Vec<u8> {
+        self.stack.iter().map(|s| (self.root + s) % 12).collect()
+    }
+
+    /// Its tones as voiced (pitch classes, root first): the 9th, 11th and 13th as shells (see
+    /// [`Voicing::Shell`]) from their stack, as a scale's chord would be.
+    pub fn tones(&self, voicing: Voicing) -> Vec<u8> {
+        let full = self.full();
+        let major = self.stack.get(1) == Some(&4);
+        let shell: Option<&[usize]> = match (self.kind, voicing) {
+            (Kind::Ninth, Voicing::Shell) => Some(&[0, 1, 3, 4]),
+            (Kind::Eleventh, Voicing::Shell) if major => Some(&[0, 3, 4, 5]),
+            (Kind::Eleventh, Voicing::Shell) => Some(&[0, 1, 3, 5]),
+            (Kind::Thirteenth, Voicing::Shell) => Some(&[0, 1, 3, 6]),
+            _ => None,
+        };
+        match shell {
+            Some(idx) => {
+                let t = dedup(idx.iter().filter_map(|i| full.get(*i).copied()));
+                if t.len() >= 3 { t } else { full }
+            }
+            None => full,
+        }
+    }
+
+    /// Its conventional name ("G7", "Am"), if it has one.
+    pub fn name(&self) -> Option<String> {
+        // Its root as players name chords outside a key: Db, Eb, F#, Ab, Bb.
+        const ROOTS: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+        let n = name(self.root, self.kind, &self.full())?;
+        let sharp = scales::NOTE_NAMES[usize::from(self.root % 12)];
+        Some(format!("{}{}", ROOTS[usize::from(self.root % 12)], &n[sharp.len()..]))
+    }
+
+    /// Its name, else its tones ("c f b").
+    pub fn symbol(&self) -> String {
+        self.name().unwrap_or_else(|| self.full().iter().map(|t| scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>().join(" "))
+    }
+
+    /// The degree of `scale` its root is on (none: outside the scale).
+    pub fn degree_in(&self, scale: &Scale) -> Option<usize> {
+        (0..scale.len()).find(|d| scale.pc(*d as i64) == self.root)
+    }
+
+    /// As a chord of `scale` (for the maps): on its root's degree, or on the scale note under
+    /// its root when the root is outside the scale (shifting moves by that).
+    pub fn chord(&self, scale: &Scale, voicing: Voicing) -> Chord {
+        let below = |d: &usize| (i16::from(self.root) - i16::from(scale.pc(*d as i64))).rem_euclid(12);
+        let degree = self.degree_in(scale).unwrap_or_else(|| (0..scale.len()).min_by_key(below).unwrap_or(0));
+        Chord { degree, kind: self.kind, tones: self.tones(voicing), full: self.full(), name: self.name() }
+    }
+
+    /// Its roman numeral in `scale` ("V7", "vi", "ii°", "viiø7"), when its root is a degree of
+    /// the scale and it has a name; none otherwise.
+    pub fn numeral(&self, scale: &Scale) -> Option<String> {
+        const ROMAN: [&str; 12] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
+        let d = self.degree_in(scale)?;
+        let name = self.name()?;
+        let suffix = name.get(scales::NOTE_NAMES[usize::from(self.root)].len()..).unwrap_or("");
+        let r = ROMAN.get(d).copied().unwrap_or("?");
+        let lower = r.to_lowercase();
+        Some(match suffix {
+            "m7b5" => format!("{lower}ø7"),
+            "dim" => format!("{lower}°"),
+            "dim7" => format!("{lower}°7"),
+            "aug" => format!("{r}+"),
+            s if s.starts_with('m') && !s.starts_with("maj") => format!("{lower}{}", &s[1..]),
+            s => format!("{r}{s}"),
+        })
+    }
 }
 
 /// The field's state, saved with the project. Choosing is not an undo step.
@@ -475,6 +584,10 @@ fn name(root: u8, kind: Kind, full: &[u8]) -> Option<String> {
 /// track's own) and chord. None when it does not exist there (a degree past the scale's end).
 pub fn realise(pick: &Pick, root: u8, mode: &str, voicing: Voicing) -> Option<(Scale, Chord)> {
     let scale = Scale::of(root, pick.mode.as_deref().unwrap_or(mode))?;
+    if let Some(a) = &pick.abs {
+        let chord = a.chord(&scale, voicing);
+        return Some((scale, chord));
+    }
     let chord = scale.chord(pick.degree, pick.kind, voicing)?;
     Some((scale, chord))
 }
@@ -807,15 +920,15 @@ mod tests {
     #[test]
     fn a_borrowed_pick_plays_its_own_mode_on_the_tracks_root() {
         // iv borrowed from minor in C major: F Ab C.
-        let pick = Pick { degree: 3, kind: Kind::Triad, mode: Some("minor".into()) };
+        let pick = Pick { degree: 3, kind: Kind::Triad, mode: Some("minor".into()), abs: None };
         let (scale, chord) = realise(&pick, 0, "major", Voicing::Shell).unwrap();
         assert_eq!((names(&chord.tones), chord.name.as_deref()), ("F G# C".into(), Some("Fm")));
         assert_eq!(scale.steps, Scale::of(0, "minor").unwrap().steps);
         // Not borrowed: each track's own scale and root.
-        let own = Pick { degree: 3, kind: Kind::Triad, mode: None };
+        let own = Pick { degree: 3, kind: Kind::Triad, mode: None, abs: None };
         assert_eq!(realise(&own, 2, "dorian", Voicing::Shell).unwrap().1.name.as_deref(), Some("G"));
         // A degree past a five-note scale's end: the track plays as written.
-        assert!(realise(&Pick { degree: 6, kind: Kind::Triad, mode: None }, 0, "minor pentatonic", Voicing::Shell).is_none());
+        assert!(realise(&Pick { degree: 6, kind: Kind::Triad, mode: None, abs: None }, 0, "minor pentatonic", Voicing::Shell).is_none());
     }
 
     #[test]
@@ -839,7 +952,7 @@ mod tests {
     #[test]
     fn the_field_saves_and_reads_back() {
         let f = Field {
-            pick: Some(Pick { degree: 4, kind: Kind::Thirteenth, mode: Some("minor".into()) }),
+            pick: Some(Pick { degree: 4, kind: Kind::Thirteenth, mode: Some("minor".into()), abs: None }),
             inversion: 1,
             borrow: Some("minor".into()),
             rule: Rule::ShiftSnap,

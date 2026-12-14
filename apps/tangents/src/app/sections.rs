@@ -176,6 +176,11 @@ pub struct SectionState {
 /// basic chord, else its name (none: off).
 pub fn sounding_words(s: &Sounding, voicing: chords::Voicing) -> (Option<u8>, String) {
     let Some(p) = &s.pick else { return (None, "off".into()) };
+    // A scratchpad chord: its numeral in the part's key where it has one, else its symbol.
+    if let Some(a) = &p.abs {
+        let words = chords::Scale::of(s.root, &s.mode).and_then(|sc| a.numeral(&sc)).unwrap_or_else(|| a.name().unwrap_or_else(|| a.symbol()));
+        return (Some(a.root), words);
+    }
     match chords::realise(p, s.root, &s.mode, voicing) {
         Some((scale, c)) => {
             let name = if c.kind == chords::Kind::Triad { scale.numeral(c.degree) } else { c.name.clone().unwrap_or_else(|| scale.numeral(c.degree)) };
@@ -918,7 +923,7 @@ impl Tangents {
         self.sync();
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let bar = self.studio.ticks_per_bar() as f64 / tpq;
-        let chord = |d: usize| Sounding { pick: Some(chords::Pick { degree: d, kind: chords::Kind::Triad, mode: None }), root: 0, mode: "major".into() };
+        let chord = |d: usize| Sounding { pick: Some(chords::Pick { degree: d, kind: chords::Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() };
         let mut parts = what.split(':');
         let stage = parts.next().unwrap_or("idle");
         let arg = parts.next();
@@ -936,7 +941,7 @@ impl Tangents {
             "idle" => {
                 // V chosen (as a click would, without the take it starts).
                 let mut field = self.projects.meta.chords.clone();
-                field.pick = Some(chords::Pick { degree: 4, kind: chords::Kind::Triad, mode: None });
+                field.pick = Some(chords::Pick { degree: 4, kind: chords::Kind::Triad, mode: None, abs: None });
                 self.projects.set_chords(field);
                 self.apply_chords(false);
             }
@@ -1024,7 +1029,7 @@ impl Tangents {
                 // through four tones); `off`: the lead-in off (held notes faint); `now`: timing
                 // now (its word).
                 let mut field = self.projects.meta.chords.clone();
-                field.pick = Some(chords::Pick { degree: 4, kind: chords::Kind::Triad, mode: None });
+                field.pick = Some(chords::Pick { degree: 4, kind: chords::Kind::Triad, mode: None, abs: None });
                 match arg {
                     Some("custom") => {
                         field.lead = chords::LeadIn::Custom;
@@ -1032,7 +1037,7 @@ impl Tangents {
                         field.lead_held = true;
                     }
                     Some("seventh") => {
-                        field.pick = Some(chords::Pick { degree: 4, kind: chords::Kind::Seventh, mode: None });
+                        field.pick = Some(chords::Pick { degree: 4, kind: chords::Kind::Seventh, mode: None, abs: None });
                         field.voicing = chords::Voicing::Full;
                     }
                     Some("off") => field.lead = chords::LeadIn::Off,

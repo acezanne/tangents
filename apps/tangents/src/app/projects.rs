@@ -289,6 +289,22 @@ impl Projects {
         }
     }
 
+    /// The chord scratchpad changed (an undo step, through the canvas' marks).
+    pub fn set_scratchpad(&mut self, pad: Vec<crate::model::chords::Abs>) {
+        if self.meta.scratchpad != pad {
+            self.meta.scratchpad = pad;
+            self.meta_dirty = true;
+        }
+    }
+
+    /// The chord lane's mode: the scratchpad's chords or the key's.
+    pub fn set_lane_scratch(&mut self, on: bool) {
+        if self.meta.lane_scratch != on {
+            self.meta.lane_scratch = on;
+            self.meta_dirty = true;
+        }
+    }
+
     /// Tracks' own settings changed (see `model::settings`).
     pub fn set_tracks(&mut self, tracks: crate::model::settings::Tracks) {
         if self.meta.tracks != tracks {

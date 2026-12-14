@@ -199,6 +199,90 @@ fn plain(root: u8, steps: &[u8]) -> Vec<Spelled> {
     out
 }
 
+// ---- chords ---------------------------------------------------------------------------------
+
+/// The letters (offsets from the root's) of a chord's stack by its kind: thirds for the stacked
+/// kinds, sus2 1-2-5, sus4 1-4-5, a fifth 1-5, quartal 1-4-7, a cluster 1-2-3.
+fn chord_letters(kind: crate::model::chords::Kind, n: usize) -> Vec<u8> {
+    use crate::model::chords::Kind;
+    match kind {
+        Kind::Sus2 => vec![0, 1, 4],
+        Kind::Sus4 => vec![0, 3, 4],
+        Kind::Fifth => vec![0, 4],
+        Kind::Quartal => vec![0, 3, 6],
+        Kind::Cluster => vec![0, 1, 2],
+        _ => (0..n as u8).map(|k| 2 * k).collect(),
+    }
+}
+
+/// The letter offset an interval is written with when its kind's letters do not do (a stack
+/// from a scale of another size).
+fn letter_of_interval(iv: u8) -> u8 {
+    [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6][usize::from(iv % 12)]
+}
+
+/// The chord `a`'s voiced tones written on the staff in the key of `key_root` `key_mode`: the
+/// root as the key writes it when it is a note of the key (else the simpler of its sharp and
+/// flat names), each tone on its letter in the chord's stack (thirds: c e g b d; sus4: c f g),
+/// stacked upward from the root near middle c (lower when the stack is tall). Ascending.
+pub fn spell_chord(key_root: u8, key_mode: &str, a: &crate::model::chords::Abs, voicing: crate::model::chords::Voicing) -> Vec<Spelled> {
+    let full = a.full();
+    let voiced = a.tones(voicing);
+    let key = spell(key_root, key_mode).unwrap_or_default();
+    // The root's candidates: the key's writing, else natural / sharp below / flat above.
+    let root_pc = a.root % 12;
+    let mut candidates: Vec<u8> = key.iter().filter(|n| n.midi % 12 == root_pc).map(|n| n.letter).take(1).collect();
+    if candidates.is_empty() {
+        candidates = match NAT.iter().position(|n| *n == root_pc) {
+            Some(l) => vec![l as u8],
+            None => {
+                let below = NAT.iter().rposition(|n| *n < root_pc).unwrap_or(0) as u8;
+                vec![below, (below + 1) % 7]
+            }
+        };
+    }
+    let by_kind = chord_letters(a.kind, full.len());
+    let offsets = |use_kind: bool| -> Vec<u8> {
+        a.stack
+            .iter()
+            .enumerate()
+            .map(|(i, iv)| if use_kind { by_kind.get(i).copied().unwrap_or_else(|| letter_of_interval(*iv)) } else { letter_of_interval(*iv) })
+            .collect()
+    };
+    let cost_of = |letter: u8, offs: &[u8]| -> Option<u32> { full.iter().zip(offs).map(|(pc, o)| acc_cost(acc_of(letter + o, *pc))).sum() };
+    let mut best: Option<(u32, u8, Vec<u8>)> = None;
+    for letter in &candidates {
+        for use_kind in [true, false] {
+            let offs = offsets(use_kind);
+            if let Some(c) = cost_of(*letter, &offs)
+                && best.as_ref().is_none_or(|b| c < b.0)
+            {
+                best = Some((c, *letter, offs));
+            }
+        }
+    }
+    let Some((_, letter, offs)) = best else { return Vec::new() };
+    // The root near middle c; a tall stack (past an octave and a half) starts an octave lower.
+    let span = offs.iter().copied().max().unwrap_or(0);
+    let octave = if span > 9 && root_pc >= 5 { 3 } else { 4 };
+    let root_step = octave * 7 + i32::from(letter);
+    let mut out: Vec<Spelled> = full
+        .iter()
+        .zip(&offs)
+        .filter(|(pc, _)| voiced.contains(pc))
+        .map(|(pc, o)| {
+            let step = root_step + i32::from(*o);
+            let l = step.rem_euclid(7) as u8;
+            let acc = acc_of(l, *pc);
+            let midi = (12 * (step.div_euclid(7) + 1) + i32::from(NAT[usize::from(l)]) + i32::from(acc)).clamp(0, 127) as u8;
+            Spelled { letter: l, acc, midi, step }
+        })
+        .collect();
+    out.sort_by_key(|s| (s.step, s.midi));
+    out.dedup_by_key(|s| s.step);
+    out
+}
+
 // ---- tablature ------------------------------------------------------------------------------
 
 /// A string: its label, its open pitch, and where it starts on the neck (0 at the nut; the

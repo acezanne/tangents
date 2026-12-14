@@ -1,0 +1,254 @@
+use super::*;
+use crate::app::roll::tests_support::app;
+use crate::model::project::ProjectFile;
+
+/// An app in c major, the panel open.
+fn panel() -> Tangents {
+    let mut a = app();
+    let _ = a.update(Message::SetRoot(0));
+    let _ = a.update(Message::SetMode("major".into()));
+    a.chords.open = true;
+    a
+}
+
+fn send(a: &mut Tangents, m: PanelMsg) {
+    let _ = a.update(Message::Chords(ChordMsg::Panel(m)));
+}
+
+/// A press and release on `s` without moving: a click.
+fn click(a: &mut Tangents, s: Source) {
+    send(a, PanelMsg::Press(s.clone()));
+    send(a, PanelMsg::Click(s));
+    send(a, PanelMsg::Release);
+}
+
+fn triad(root: u8, minor: bool) -> Abs {
+    Abs { root, kind: Kind::Triad, stack: vec![0, if minor { 3 } else { 4 }, 7] }
+}
+
+fn held(a: &Tangents) -> Vec<u8> {
+    let port = a.audition.port();
+    a.audition.held().pitches(|pt, _| pt == port)
+}
+
+#[test]
+fn the_info_shows_the_chord_hovered_else_chosen_else_the_tonic() {
+    let mut a = panel();
+    assert_eq!(a.info_chord(), Some(triad(0, false)), "nothing chosen: the tonic's triad");
+    let _ = a.update(Message::Chords(ChordMsg::Key(Some(4))));
+    assert_eq!(a.info_chord(), Some(triad(7, false)), "V chosen");
+    send(&mut a, PanelMsg::Hover(triad(9, true)));
+    assert_eq!(a.info_chord(), Some(triad(9, true)), "vi hovered");
+    // Leaving another chord changes nothing; leaving this one falls back.
+    send(&mut a, PanelMsg::HoverOut(triad(2, true)));
+    assert_eq!(a.info_chord(), Some(triad(9, true)));
+    send(&mut a, PanelMsg::HoverOut(triad(9, true)));
+    assert_eq!(a.info_chord(), Some(triad(7, false)));
+}
+
+#[test]
+fn a_click_previews_on_the_scale_previews_instrument_only_when_stopped_and_writes_nothing() {
+    let mut a = panel();
+    let (rev, notes, sections) = (a.studio.engine.revision, a.studio.notes(), a.projects.meta.sections.clone());
+    let undo = a.studio.engine.undo_history().len();
+    click(&mut a, Source::Cell(4, Kind::Triad));
+    assert!(!a.player.is_playing(), "the panel's click starts no transport");
+    assert!(a.sections.take.is_none(), "and no take");
+    let s = a.chords.panel.sound.as_ref().expect("sounding");
+    assert_eq!(Some(s.track), a.preview_track(), "the scale preview's instrument");
+    assert_eq!(s.pitches, vec![55, 59, 62], "G B D from the octave under middle c");
+    assert_eq!(held(&a), vec![55, 59, 62]);
+    assert_eq!(a.projects.meta.chords.pick.as_ref().map(|p| p.degree), Some(4), "chosen too");
+    assert_eq!((a.studio.engine.revision, a.studio.notes(), a.studio.engine.undo_history().len()), (rev, notes.clone(), undo), "nothing written");
+    assert_eq!(a.projects.meta.sections, sections);
+    // About a beat on, it ends: nothing left sounding.
+    let until = s.until;
+    a.chord_panel_follow(until + Duration::from_millis(1));
+    assert!(a.chords.panel.sound.is_none());
+    // The next one ends what sounded before it.
+    click(&mut a, Source::Cell(0, Kind::Triad));
+    click(&mut a, Source::Cell(5, Kind::Seventh));
+    assert_eq!(held(&a), vec![57, 60, 64, 67], "Am7 alone");
+    a.chord_preview_stop();
+    assert!(held(&a).is_empty());
+    // Playing: a click sounds nothing of its own, and what sounded stops.
+    click(&mut a, Source::Cell(3, Kind::Triad));
+    a.toggle_play();
+    a.chord_panel_follow(Instant::now());
+    assert!(held(&a).is_empty(), "stopped by the transport");
+    click(&mut a, Source::Cell(1, Kind::Triad));
+    assert!(a.chords.panel.sound.is_none() && held(&a).is_empty());
+    assert_eq!(a.projects.meta.chords.pick.as_ref().map(|p| p.degree), Some(1), "still chosen");
+    a.player.stop();
+    // No instrument to play on: no preview.
+    assert_eq!(preview_pitches(&triad(0, false), Voicing::default(), 1), vec![52, 55, 60], "the first inversion");
+}
+
+#[test]
+fn play_on_hover_waits_its_dwell_and_only_when_switched_on_and_stopped() {
+    let mut a = panel();
+    let t0 = Instant::now();
+    send(&mut a, PanelMsg::Hover(triad(5, false)));
+    a.chord_panel_follow(t0 + DWELL * 3);
+    assert!(a.chords.panel.sound.is_none(), "off by default");
+    assert!(!crate::model::project::Prefs::default().chords_hover_play);
+    a.chords.panel.hover_play = true;
+    send(&mut a, PanelMsg::HoverOut(triad(5, false)));
+    send(&mut a, PanelMsg::Hover(triad(9, true)));
+    let at = a.chords.panel.dwell.expect("waiting");
+    a.chord_panel_follow(at + DWELL / 2);
+    assert!(a.chords.panel.sound.is_none(), "not yet");
+    // Moved on before the dwell: the first never sounds.
+    send(&mut a, PanelMsg::HoverOut(triad(9, true)));
+    send(&mut a, PanelMsg::Hover(triad(2, true)));
+    let at = a.chords.panel.dwell.expect("waiting");
+    a.chord_panel_follow(at + DWELL);
+    assert_eq!(held(&a), vec![50, 53, 57], "Dm after the dwell");
+    assert!(a.chords.panel.dwell.is_none(), "once");
+    assert_eq!(a.projects.meta.chords.pick, None, "hovering chooses nothing");
+    // Playing: nothing.
+    a.chord_preview_stop();
+    a.toggle_play();
+    send(&mut a, PanelMsg::HoverOut(triad(2, true)));
+    send(&mut a, PanelMsg::Hover(triad(7, false)));
+    a.chord_panel_follow(Instant::now() + DWELL * 2);
+    assert!(a.chords.panel.sound.is_none());
+    a.player.stop();
+}
+
+#[test]
+fn the_scratchpad_adds_ignores_duplicates_reorders_and_removes_each_an_undo_step() {
+    let mut a = panel();
+    let (c, g, am, f) = (triad(0, false), triad(7, false), triad(9, true), triad(5, false));
+    let undo = a.studio.engine.undo_history().len();
+    // Dragged in from the matrix: to the place it is let go over.
+    for (cell, at) in [((0, Kind::Triad), 0), ((4, Kind::Triad), 1), ((5, Kind::Triad), 1)] {
+        send(&mut a, PanelMsg::Press(Source::Cell(cell.0, cell.1)));
+        send(&mut a, PanelMsg::Move(Point::new(10.0, 10.0)));
+        send(&mut a, PanelMsg::Move(Point::new(40.0, 10.0)));
+        send(&mut a, PanelMsg::Over(Some(at)));
+        send(&mut a, PanelMsg::Release);
+    }
+    assert_eq!(a.projects.meta.scratchpad, vec![c.clone(), am.clone(), g.clone()]);
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 3, "one step each");
+    assert!(a.chords.panel.press.is_none() && !a.chords.panel.dragging);
+    // Again: ignored, the one there pulses.
+    assert!(!a.scratch_add(g.clone(), Some(0)));
+    assert_eq!(a.chords.panel.pulse.map(|p| p.0), Some(2));
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 3);
+    // A drag let go nowhere adds nothing.
+    send(&mut a, PanelMsg::Press(Source::Cell(3, Kind::Triad)));
+    send(&mut a, PanelMsg::Move(Point::new(0.0, 0.0)));
+    send(&mut a, PanelMsg::Move(Point::new(50.0, 0.0)));
+    send(&mut a, PanelMsg::Release);
+    assert_eq!(a.projects.meta.scratchpad.len(), 3);
+    // Reordered by dragging: G to the front; by its menu: C right.
+    send(&mut a, PanelMsg::Press(Source::Scratch(2)));
+    send(&mut a, PanelMsg::Move(Point::new(0.0, 0.0)));
+    send(&mut a, PanelMsg::Move(Point::new(-50.0, 0.0)));
+    send(&mut a, PanelMsg::Over(Some(0)));
+    send(&mut a, PanelMsg::Release);
+    assert_eq!(a.projects.meta.scratchpad, vec![g.clone(), c.clone(), am.clone()]);
+    send(&mut a, PanelMsg::Shift(1, 1));
+    assert_eq!(a.projects.meta.scratchpad, vec![g.clone(), am.clone(), c.clone()]);
+    send(&mut a, PanelMsg::Shift(2, 1));
+    assert_eq!(a.projects.meta.scratchpad, vec![g.clone(), am.clone(), c.clone()], "held at the end");
+    send(&mut a, PanelMsg::Remove(0));
+    assert_eq!(a.projects.meta.scratchpad, vec![am.clone(), c.clone()]);
+    send(&mut a, PanelMsg::Add(f.clone()));
+    assert_eq!(a.projects.meta.scratchpad, vec![am.clone(), c.clone(), f]);
+    // Undone step by step, and redone.
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.projects.meta.scratchpad, vec![am.clone(), c.clone()]);
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.projects.meta.scratchpad, vec![g.clone(), am.clone(), c.clone()]);
+    let _ = a.update(Message::Undo);
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.projects.meta.scratchpad, vec![c.clone(), am.clone(), g.clone()]);
+    let _ = a.update(Message::Redo);
+    assert_eq!(a.projects.meta.scratchpad, vec![g, c, am]);
+}
+
+#[test]
+fn the_scratchpad_and_the_lanes_mode_are_saved_and_old_files_load() {
+    let mut p = ProjectFile::new("x".into(), 1);
+    let old = serde_json::to_string(&p).unwrap();
+    assert!(!old.contains("scratchpad") && !old.contains("lane_scratch"), "nothing written while empty");
+    let back: ProjectFile = serde_json::from_str(&old).unwrap();
+    assert!(back.scratchpad.is_empty() && !back.lane_scratch, "an older file loads: empty, the key's chords");
+    p.scratchpad = vec![triad(10, false), Abs { root: 4, kind: Kind::Seventh, stack: vec![0, 4, 7, 10] }];
+    p.lane_scratch = true;
+    let back: ProjectFile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(back, p);
+}
+
+#[test]
+fn a_scratchpad_chord_keeps_its_identity_across_keys() {
+    let mut a = panel();
+    let e7 = Abs { root: 4, kind: Kind::Seventh, stack: vec![0, 4, 7, 10] };
+    a.projects.set_scratchpad(vec![triad(0, false), e7.clone(), triad(10, false)]);
+    let words = |a: &Tangents| -> Vec<String> {
+        let (root, mode) = a.panel_key();
+        let s = chords::Scale::of(root, &mode).unwrap();
+        a.projects.meta.scratchpad.iter().map(|c| c.numeral(&s).unwrap_or_else(|| c.symbol())).collect()
+    };
+    assert_eq!(words(&a), ["I", "III7", "Bb"], "c major: E7 on iii's root, Bb outside it");
+    let _ = a.update(Message::SetRoot(9));
+    let _ = a.update(Message::SetMode("minor".into()));
+    assert_eq!(a.projects.meta.scratchpad[1], e7, "the chord itself unchanged");
+    assert_eq!(words(&a), ["III", "V7", "Bb"], "a minor: E7 its dominant, Bb still outside");
+    // Chosen there, it is that chord in any key.
+    let _ = a.update(Message::Chords(ChordMsg::Abs(e7.clone())));
+    assert_eq!(a.chosen_abs(), Some(e7));
+}
+
+#[test]
+fn the_lane_shows_the_scratchpad_in_its_mode_and_the_digits_and_targets_follow() {
+    use crate::model::matrix::{Target, What, zone_middle};
+    let mut a = panel();
+    assert!(!a.projects.meta.lane_scratch);
+    assert_eq!(a.selector_options(&What::Chord), 8, "off and the key's seven");
+    send(&mut a, PanelMsg::LaneMode);
+    assert!(a.projects.meta.lane_scratch);
+    // Empty: off alone; a digit chooses nothing.
+    assert_eq!(a.selector_options(&What::Chord), 1);
+    let _ = a.update(Message::Chords(ChordMsg::Key(Some(0))));
+    assert_eq!(a.projects.meta.chords.pick, None);
+    let _ = a.view();
+    let bb = triad(10, false);
+    a.projects.set_scratchpad(vec![bb.clone(), triad(9, true)]);
+    a.drive_build();
+    assert_eq!(a.selector_options(&What::Chord), 3, "off and the two");
+    let t = Target { track: 0, what: What::Chord };
+    assert_eq!(a.target_text(&t, 0.0), "off");
+    assert_eq!(a.target_text(&t, zone_middle(1, 3)), "Bb");
+    assert_eq!(a.target_text(&t, 1.0), "vi");
+    // A controller in Bb's zone, and the digit 1: the scratchpad's first.
+    a.chord_by_control(Some(0));
+    assert_eq!(a.chosen_abs(), Some(bb.clone()));
+    let _ = a.update(Message::Chords(ChordMsg::Key(None)));
+    let _ = a.update(Message::Chords(ChordMsg::Key(Some(1))));
+    assert_eq!(a.chosen_abs(), Some(triad(9, true)));
+    let _ = a.update(Message::Chords(ChordMsg::Key(Some(2))));
+    assert_eq!(a.chosen_abs(), Some(triad(9, true)), "no third: nothing");
+    let _ = a.view();
+    // Back: the key's chords, and the chord chosen still sounds.
+    send(&mut a, PanelMsg::LaneMode);
+    assert!(!a.projects.meta.lane_scratch);
+    assert_eq!(a.selector_options(&What::Chord), 8);
+    assert_eq!(a.chosen_abs(), Some(triad(9, true)));
+}
+
+#[test]
+fn the_scratchpad_wraps_its_chords_rather_than_squeezing_them() {
+    for w in [236.0, 300.0, 420.0, 600.0] {
+        for n in 0..24 {
+            let (per, bw) = pad_rows(w, n);
+            assert!(per >= 1 && (PAD_MIN..=PAD_W).contains(&bw), "{w} {n}");
+            let row = per.min(n.max(1)) as f32 * (bw + PAD_SLOT + 2.0) + PAD_SLOT + 2.0;
+            assert!(row <= w, "{w} {n}: a row of {per} at {bw} fits");
+        }
+    }
+    assert_eq!(pad_rows(236.0, 3).1, PAD_W.min(pad_rows(236.0, 3).1), "few: full width");
+    assert!(pad_rows(236.0, 12).0 < 12, "many in a narrow column: wrapped");
+}

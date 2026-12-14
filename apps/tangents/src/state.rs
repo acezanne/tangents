@@ -183,6 +183,8 @@ pub enum Popup {
     Device(u64),
     /// A song part's right-click menu (by its id, see `app::sections`).
     PartMenu(u64),
+    /// A scratchpad chord's right-click menu (by its place; see `app::chord_panel`).
+    ScratchMenu(usize),
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.

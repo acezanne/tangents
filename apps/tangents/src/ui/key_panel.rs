@@ -86,7 +86,7 @@ pub fn boxes(size: Size) -> Boxes {
 }
 
 /// The switch's labels' boxes in the tab's box.
-fn switch_boxes(tab: Rectangle) -> Vec<(TabInstrument, Rectangle)> {
+pub fn switch_boxes(tab: Rectangle) -> Vec<(TabInstrument, Rectangle)> {
     let mut x = tab.x + 14.0;
     TabInstrument::ALL
         .into_iter()
@@ -99,7 +99,7 @@ fn switch_boxes(tab: Rectangle) -> Vec<(TabInstrument, Rectangle)> {
         .collect()
 }
 
-fn text(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: Alignment) {
+pub fn text(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: Alignment) {
     f.fill_text(Text {
         content: s.to_string(),
         position: at,
@@ -111,7 +111,7 @@ fn text(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: Align
     });
 }
 
-fn hair(width: f32, color: Color) -> Stroke<'static> {
+pub fn hair(width: f32, color: Color) -> Stroke<'static> {
     Stroke::default().with_width(width).with_color(color)
 }
 
@@ -128,34 +128,13 @@ impl Sheet {
     }
 
     fn staff(&self, f: &mut Frame, b: Rectangle, sp: f32) {
-        // The bottom line (e4) and the step of a letter (half a space).
-        let top = b.y + b.height / 2.0 - 2.0 * sp + if b.height > 60.0 { 1.0 } else { -1.0 };
-        let bottom = top + 4.0 * sp;
-        let y_of = |step: i32| bottom - (step - 30) as f32 * sp / 2.0;
-        let lines = theme::line_strong();
-        for i in 0..5 {
-            let y = (top + i as f32 * sp).round() + 0.5;
-            f.stroke(&Path::line(Point::new(b.x, y), Point::new(b.x + b.width, y)), hair(1.0, lines));
-        }
-        clef(f, Point::new(b.x + sp * 1.5, y_of(32)), sp, theme::text_dim());
+        let bottom = staff_lines(f, b, sp);
         let xs = self.xs(b.x, b.x + b.width, sp * 5.2, sp * 4.4);
         for (i, (n, x)) in self.notes.iter().zip(&xs).enumerate() {
-            let y = y_of(n.step);
+            let y = y_at(bottom, n.step, sp);
             let lit = self.lit == Some(i);
             let c = self.colour(n.midi);
-            // Ledger lines below e4 and above f5.
-            let mut s = 28;
-            while s >= n.step {
-                let ly = y_of(s).round() + 0.5;
-                f.stroke(&Path::line(Point::new(*x - sp * 1.1, ly), Point::new(*x + sp * 1.1, ly)), hair(1.0, lines));
-                s -= 2;
-            }
-            let mut s = 40;
-            while s <= n.step {
-                let ly = y_of(s).round() + 0.5;
-                f.stroke(&Path::line(Point::new(*x - sp * 1.1, ly), Point::new(*x + sp * 1.1, ly)), hair(1.0, lines));
-                s += 2;
-            }
+            ledgers(f, *x, n.step, bottom, sp);
             accidental(f, Point::new(*x - sp * 1.55, y), n.acc, sp, fade(c, 0.9));
             head(f, Point::new(*x, y), sp, c, i == 0 || i + 1 == self.notes.len(), lit);
         }
@@ -226,51 +205,97 @@ impl Sheet {
     }
 
     fn keys(&self, f: &mut Frame, b: Rectangle) {
-        let whites: Vec<u8> = (KEYS_FROM..=KEYS_TO).filter(|p| !is_black(*p)).collect();
-        let kw = (b.width / whites.len() as f32).min(30.0).floor();
-        let kh = b.height;
         let lit = self.lit.and_then(|i| self.notes.get(i)).map(|n| n.midi);
-        let x_of_white = |p: u8| whites.iter().position(|w| *w == p).map_or(0.0, |i| b.x + i as f32 * kw);
-        let line = theme::line_strong();
-        let key = |f: &mut Frame, p: u8, r: Rectangle, black: bool| {
-            let pc = p % 12;
-            let inside = self.pcs[usize::from(pc)];
-            let c = self.colour(p);
-            let shape = Path::rounded_rectangle(r.position(), r.size(), 2.0.into());
-            if black {
-                f.fill(&shape, theme::over(theme::shade(120), theme::background()));
-            }
-            if inside {
-                let a = if pc == self.root % 12 { 0.34 } else { 0.12 };
-                f.fill(&shape, fade(c, if black { a + 0.2 } else { a }));
-                let bar = Path::line(Point::new(r.x + 3.0, r.y + r.height - 3.5), Point::new(r.x + r.width - 3.0, r.y + r.height - 3.5));
-                f.stroke(&bar, hair(if pc == self.root % 12 { 2.0 } else { 1.2 }, c));
-            }
-            if lit == Some(p) {
-                f.fill(&shape, fade(c, 0.75));
-            }
-            f.stroke(&shape, hair(1.0, if inside { fade(c, 0.7) } else { line }));
-            if inside && pc == self.root % 12 {
-                f.fill(&Path::circle(Point::new(r.x + r.width / 2.0, r.y + r.height - 10.0), 2.2), c);
-            }
-        };
-        for &p in &whites {
-            key(f, p, Rectangle::new(Point::new(x_of_white(p) + 0.5, b.y + 0.5), Size::new(kw - 1.0, kh - 1.0)), false);
-        }
-        for p in (KEYS_FROM..=KEYS_TO).filter(|p| is_black(*p)) {
-            let x = x_of_white(p - 1) + kw * 0.68;
-            key(f, p, Rectangle::new(Point::new(x, b.y + 0.5), Size::new(kw * 0.62, kh * 0.6)), true);
-        }
+        keyboard(f, b, (KEYS_FROM, KEYS_TO), &|p| self.pcs[usize::from(p % 12)], self.root, &|p| lit == Some(p));
     }
 }
 
-fn is_black(p: u8) -> bool {
+/// A keyboard from `range.0` to `range.1` (white keys at both ends) in box `b`: the keys
+/// `inside` washed in their note colours with a bar at their foot, the root's (`root`, a pitch
+/// class) stronger with a dot; the keys `lit` filled. Shared by the key and chord panels.
+pub fn keyboard(f: &mut Frame, b: Rectangle, range: (u8, u8), inside: &dyn Fn(u8) -> bool, root: u8, lit: &dyn Fn(u8) -> bool) {
+    let whites: Vec<u8> = (range.0..=range.1).filter(|p| !is_black(*p)).collect();
+    let kw = (b.width / whites.len().max(1) as f32).min(30.0).floor();
+    let kh = b.height;
+    let x_of_white = |p: u8| whites.iter().position(|w| *w == p).map_or(0.0, |i| b.x + i as f32 * kw);
+    let line = theme::line_strong();
+    let key = |f: &mut Frame, p: u8, r: Rectangle, black: bool| {
+        let pc = p % 12;
+        let inside = inside(p);
+        let c = note_colour::of(i32::from(p));
+        let is_root = pc == root % 12;
+        let shape = Path::rounded_rectangle(r.position(), r.size(), 2.0.into());
+        if black {
+            f.fill(&shape, theme::over(theme::shade(120), theme::background()));
+        }
+        if inside {
+            let a = if is_root { 0.34 } else { 0.12 };
+            f.fill(&shape, fade(c, if black { a + 0.2 } else { a }));
+            let bar = Path::line(Point::new(r.x + 3.0, r.y + r.height - 3.5), Point::new(r.x + r.width - 3.0, r.y + r.height - 3.5));
+            f.stroke(&bar, hair(if is_root { 2.0 } else { 1.2 }, c));
+        }
+        if lit(p) {
+            f.fill(&shape, fade(c, 0.75));
+        }
+        f.stroke(&shape, hair(1.0, if inside { fade(c, 0.7) } else { line }));
+        if inside && is_root {
+            f.fill(&Path::circle(Point::new(r.x + r.width / 2.0, r.y + r.height - 10.0), 2.2), c);
+        }
+    };
+    for &p in &whites {
+        key(f, p, Rectangle::new(Point::new(x_of_white(p) + 0.5, b.y + 0.5), Size::new(kw - 1.0, kh - 1.0)), false);
+    }
+    for p in (range.0..=range.1).filter(|p| is_black(*p)) {
+        let x = x_of_white(p - 1) + kw * 0.68;
+        key(f, p, Rectangle::new(Point::new(x, b.y + 0.5), Size::new(kw * 0.62, kh * 0.6)), true);
+    }
+}
+
+/// A five-line staff across box `b` (line spacing `sp`) with its treble clef; the bottom line's
+/// y (e4's).
+pub fn staff_lines(f: &mut Frame, b: Rectangle, sp: f32) -> f32 {
+    let top = b.y + b.height / 2.0 - 2.0 * sp + if b.height > 60.0 { 1.0 } else { -1.0 };
+    let bottom = top + 4.0 * sp;
+    let lines = theme::line_strong();
+    for i in 0..5 {
+        let y = (top + i as f32 * sp).round() + 0.5;
+        f.stroke(&Path::line(Point::new(b.x, y), Point::new(b.x + b.width, y)), hair(1.0, lines));
+    }
+    clef(f, Point::new(b.x + sp * 1.5, y_at(bottom, 32, sp)), sp, theme::text_dim());
+    bottom
+}
+
+/// The y of staff step `step` (middle c is 28; e4, the bottom line, 30).
+pub fn y_at(bottom: f32, step: i32, sp: f32) -> f32 {
+    bottom - (step - 30) as f32 * sp / 2.0
+}
+
+/// The ledger lines a note at `step` needs, centred on `x`: below e4, above f5.
+pub fn ledgers(f: &mut Frame, x: f32, step: i32, bottom: f32, sp: f32) {
+    let lines = theme::line_strong();
+    let mut one = |s: i32| {
+        let ly = y_at(bottom, s, sp).round() + 0.5;
+        f.stroke(&Path::line(Point::new(x - sp * 1.1, ly), Point::new(x + sp * 1.1, ly)), hair(1.0, lines));
+    };
+    let mut s = 28;
+    while s >= step {
+        one(s);
+        s -= 2;
+    }
+    let mut s = 40;
+    while s <= step {
+        one(s);
+        s += 2;
+    }
+}
+
+pub fn is_black(p: u8) -> bool {
     matches!(p % 12, 1 | 3 | 6 | 8 | 10)
 }
 
 /// A whole note's head at `c` (a tilted oval): stroked in its colour, lightly filled; the root's
 /// fuller; the one sounding filled with a halo.
-fn head(f: &mut Frame, c: Point, sp: f32, ink: Color, root: bool, lit: bool) {
+pub fn head(f: &mut Frame, c: Point, sp: f32, ink: Color, root: bool, lit: bool) {
     let oval = Path::new(|b| {
         b.ellipse(Elliptical {
             center: c,
@@ -290,7 +315,7 @@ fn head(f: &mut Frame, c: Point, sp: f32, ink: Color, root: bool, lit: bool) {
 }
 
 /// Sharps (`acc` > 0) or flats (< 0) ending at `at` (right edge, centred on the note's line).
-fn accidental(f: &mut Frame, at: Point, acc: i8, sp: f32, ink: Color) {
+pub fn accidental(f: &mut Frame, at: Point, acc: i8, sp: f32, ink: Color) {
     let n = acc.unsigned_abs();
     for k in 0..n {
         let x = at.x - k as f32 * sp * 1.0;
@@ -326,7 +351,7 @@ fn flat(f: &mut Frame, c: Point, sp: f32, ink: Color) {
 /// A treble clef, its curl around the g line at `g`, `sp` the line spacing: one continuous
 /// stroke, from the curl's centre out round the g, up through the top loop, down past the
 /// staff to a hook with a dot.
-fn clef(f: &mut Frame, g: Point, sp: f32, ink: Color) {
+pub fn clef(f: &mut Frame, g: Point, sp: f32, ink: Color) {
     let p = |x: f32, y: f32| Point::new(g.x + x * sp, g.y + y * sp);
     let path = Path::new(|b| {
         b.move_to(p(0.12, 0.28));

@@ -54,6 +54,8 @@ pub struct Snapshot {
     pub matrix: crate::model::matrix::Matrix,
     /// The song parts (see `sections`).
     pub sections: Vec<crate::model::sections::Section>,
+    /// The chord scratchpad (see `chord_panel`).
+    pub scratchpad: Vec<crate::model::chords::Abs>,
 }
 
 #[derive(Clone, Debug)]
@@ -136,9 +138,10 @@ impl CanvasState {
         tracks: Tracks,
         matrix: crate::model::matrix::Matrix,
         sections: Vec<crate::model::sections::Section>,
+        scratchpad: Vec<crate::model::chords::Abs>,
     ) -> CanvasState {
         let mut history = HashMap::new();
-        history.insert(mark, Snapshot { shapes: shapes.clone(), grid, tracks, matrix, sections });
+        history.insert(mark, Snapshot { shapes: shapes.clone(), grid, tracks, matrix, sections, scratchpad });
         CanvasState { shapes, history, mark, next_mark: mark, ..CanvasState::default() }
     }
 
@@ -690,6 +693,7 @@ impl Tangents {
                 tracks: self.projects.meta.tracks.clone(),
                 matrix: self.projects.meta.matrix.clone(),
                 sections: self.projects.meta.sections.clone(),
+                scratchpad: self.projects.meta.scratchpad.clone(),
             },
         );
         self.canvas.mark = mark;
@@ -719,6 +723,7 @@ impl Tangents {
                 tracks: self.projects.meta.tracks.clone(),
                 matrix: self.projects.meta.matrix.clone(),
                 sections: self.projects.meta.sections.clone(),
+                scratchpad: self.projects.meta.scratchpad.clone(),
             },
         );
         self.canvas.shapes = shapes;
@@ -777,6 +782,7 @@ impl Tangents {
             self.projects.set_tracks(tracks);
             self.projects.set_matrix(snap.matrix);
             self.projects.set_sections(snap.sections);
+            self.projects.set_scratchpad(snap.scratchpad);
             self.projects.set_shapes(&self.canvas.shapes);
         }
         self.canvas.curve = None;

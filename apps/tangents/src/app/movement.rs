@@ -446,6 +446,10 @@ impl Tangents {
         if t.what.selector() {
             // The middle of the option's zone: the chord sounding, the part playing.
             let i = match t.what {
+                What::Chord if self.projects.meta.lane_scratch => {
+                    let pad = &self.projects.meta.scratchpad;
+                    self.sounding_pick().and_then(|p| p.abs.as_ref()).and_then(|a| pad.iter().position(|c| c == a)).map_or(0, |i| i + 1)
+                }
                 What::Chord => self.sounding_pick().map_or(0, |p| p.degree + 1),
                 _ => self.part_playing().and_then(|id| self.projects.meta.sections.iter().position(|s| s.id == id)).map_or(0, |i| i + 1),
             };

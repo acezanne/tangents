@@ -90,7 +90,7 @@ impl Rig {
 }
 
 fn chord(d: usize) -> Sounding {
-    Sounding { pick: Some(Pick { degree: d, kind: Kind::Triad, mode: None }), root: 0, mode: "major".into() }
+    Sounding { pick: Some(Pick { degree: d, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() }
 }
 
 #[test]

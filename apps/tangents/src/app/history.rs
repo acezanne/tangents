@@ -116,6 +116,7 @@ impl Tangents {
             m.tracks = s.tracks.clone();
             m.matrix = s.matrix.clone();
             m.sections = s.sections.clone();
+            m.scratchpad = s.scratchpad.clone();
         }
         m
     }
@@ -318,7 +319,7 @@ impl Tangents {
         if m.version < crate::model::project::VERSION {
             super::parts::repair_long_starts(&self.studio, &mut tracks);
         }
-        self.canvas.keep(mark, Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks, matrix: m.matrix.clone(), sections: m.sections.clone() });
+        self.canvas.keep(mark, Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks, matrix: m.matrix.clone(), sections: m.sections.clone(), scratchpad: m.scratchpad.clone() });
         (serial, missing.into_iter().next())
     }
 

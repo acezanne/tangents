@@ -161,3 +161,24 @@ fn a_labels_root_is_read_from_its_words() {
         }
     }
 }
+
+#[test]
+fn a_labels_words_name_the_chord_fields_chords() {
+    use crate::model::chords::{Abs, Kind, Voicing};
+    let abs = |r: u8, k: Kind, st: &[u8]| Some(Abs { root: r, kind: k, stack: st.to_vec() });
+    assert_eq!(abs_of("c"), abs(0, Kind::Triad, &[0, 4, 7]));
+    assert_eq!(abs_of("am7"), abs(9, Kind::Seventh, &[0, 3, 7, 10]));
+    assert_eq!(abs_of("c/e"), abs(0, Kind::Triad, &[0, 4, 7]), "the bass left out");
+    assert_eq!(abs_of("f#m7b5"), abs(6, Kind::Seventh, &[0, 3, 6, 10]));
+    assert_eq!(abs_of("bbmaj7"), abs(10, Kind::Seventh, &[0, 4, 7, 11]));
+    assert_eq!(abs_of("d5"), abs(2, Kind::Fifth, &[0, 7]));
+    assert_eq!(abs_of("esus4"), abs(4, Kind::Sus4, &[0, 5, 7]));
+    for none in ["e2", "c6", "cadd9", "", "x"] {
+        assert_eq!(abs_of(none), None, "{none}");
+    }
+    assert!(is_note("e2") && is_note("f#3") && !is_note("d5") && !is_note("am7"));
+    // The same chord as the matrix's: V7 of c major is g7.
+    let scale = crate::model::chords::Scale::of(0, "major").unwrap();
+    let v7 = scale.chord(4, Kind::Seventh, Voicing::default()).map(|c| Abs::of(&c));
+    assert_eq!(abs_of("g7"), v7);
+}

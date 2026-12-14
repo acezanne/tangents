@@ -101,7 +101,7 @@ impl Rig {
 }
 
 fn sound(d: Option<usize>, root: u8) -> Sounding {
-    Sounding { pick: d.map(|degree| Pick { degree, kind: Kind::Triad, mode: None }), root, mode: "major".into() }
+    Sounding { pick: d.map(|degree| Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root, mode: "major".into() }
 }
 
 #[test]
@@ -574,4 +574,116 @@ fn a_mixdown_with_lead_ins_plays_what_the_live_player_does() {
         }
         assert_eq!(k, mine.len(), "every change met");
     }
+}
+
+/// A sounding of an absolute chord (a scratchpad's), in c major.
+fn abs_sound(root: u8, minor: bool) -> Sounding {
+    let a = chords::Abs { root, kind: Kind::Triad, stack: vec![0, if minor { 3 } else { 4 }, 7] };
+    Sounding { pick: Some(Pick::of_abs(a)), root: 0, mode: "major".into() }
+}
+
+/// What the lead's C4 and E4 sound at for notes starting at each of `beats`.
+fn heard(r: &Rig, beats: &[f64]) -> Vec<(u8, u8)> {
+    beats.iter().map(|b| (r.c4_at(*b), r.e4_at(*b))).collect()
+}
+
+#[test]
+fn parts_recorded_in_either_lane_mode_play_the_same_in_the_other() {
+    // A take of scratchpad chords (Bb, then Am), the lane in scratchpad mode.
+    let mut r = rig(4);
+    r.a.projects.set_scratchpad(vec![abs_sound(10, false).pick.unwrap().abs.unwrap(), abs_sound(9, true).pick.unwrap().abs.unwrap()]);
+    r.a.projects.set_lane_scratch(true);
+    r.run(3.0);
+    let _ = r.a.update(Message::Chords(ChordMsg::Key(Some(0))));
+    r.run(7.0);
+    let _ = r.a.update(Message::Chords(ChordMsg::Key(Some(1))));
+    r.run(12.05);
+    let steps: Vec<_> = r.take().steps.iter().filter_map(|s| s.sound.pick.as_ref().and_then(|p| p.abs.clone())).collect();
+    assert_eq!(steps.iter().map(|a| a.root).collect::<Vec<_>>(), [10, 9], "recorded as the chords themselves");
+    assert!(r.a.sections_space());
+    let _ = r.a.update(Message::Section(SectionMsg::Keep));
+    let id = r.section(0).id;
+    // Played with the lane in either mode: the same.
+    let beats = [4.5, 8.5, 12.5, 16.5];
+    let play = |r: &mut Rig, scratch: bool| {
+        r.a.projects.set_lane_scratch(scratch);
+        let _ = r.a.update(Message::Section(SectionMsg::Play(id)));
+        r.run(r.beat + 16.0);
+        let out = heard(r, &beats.map(|b| r.beat - 16.0 + b));
+        let _ = r.a.update(Message::Section(SectionMsg::Play(id)));
+        out
+    };
+    let pad = play(&mut r, true);
+    let key = play(&mut r, false);
+    assert_eq!(pad, key);
+    // And a part of the key's chords (I, V) recorded in key mode plays the same in pad mode.
+    let mut r = rig(4);
+    two_bar_take(&mut r);
+    let _ = r.a.update(Message::Section(SectionMsg::Keep));
+    let id = r.section(0).id;
+    let key = play_part(&mut r, id, false, &beats);
+    let pad = play_part(&mut r, id, true, &beats);
+    assert_eq!(key, pad);
+}
+
+/// Part `id` played for a cycle with the lane in scratchpad mode or not: what the lead hears at
+/// `beats` into it.
+fn play_part(r: &mut Rig, id: u64, scratch: bool, beats: &[f64]) -> Vec<(u8, u8)> {
+    r.a.projects.set_lane_scratch(scratch);
+    let _ = r.a.update(Message::Section(SectionMsg::Play(id)));
+    let from = r.beat;
+    r.run(from + 16.0);
+    let at: Vec<f64> = beats.iter().map(|b| from + b).collect();
+    let out = heard(r, &at);
+    let _ = r.a.update(Message::Section(SectionMsg::Play(id)));
+    out
+}
+
+#[test]
+fn a_mixdown_of_a_scratchpad_progression_changes_on_the_samples_the_live_player_does() {
+    let mut r = rig(4);
+    let mut field = r.a.projects.meta.chords.clone();
+    field.timing = Timing::Now;
+    r.a.projects.set_chords(field);
+    r.a.projects.set_lane_scratch(true);
+    // Outside the key and in it: Bb, E, Am, F.
+    let steps = vec![
+        Step { at: 0.0, sound: abs_sound(10, false) },
+        Step { at: 4.0, sound: abs_sound(4, false) },
+        Step { at: 6.0, sound: abs_sound(9, true) },
+        Step { at: 8.0, sound: abs_sound(5, false) },
+    ];
+    let part = Section { id: 9, name: "A".into(), beats: 12.0, steps };
+    r.a.projects.set_sections(vec![part.clone()]);
+    let _ = r.a.update(Message::Section(SectionMsg::Play(9)));
+    assert_eq!(r.a.part_playing(), Some(9));
+    let loops = r.a.mixdown_part().map(|p| p.1).unwrap();
+    let (init, changes) = r.a.part_plan(&part, loops);
+    let lead = r.lead;
+    let mine: Vec<_> = changes.iter().filter(|c| c.track == lead).collect();
+    assert!(mine.len() >= 9, "every change: {}", mine.len());
+    let first = init.iter().find(|m| m.0 == lead).map(|m| m.1).unwrap();
+    assert_ne!(first.strong[60], 60, "Bb moves c");
+    for p in [48u8, 60, 64, 67, 70] {
+        assert_eq!(r.a.chords.maps.map(lead, p, true, Some(F0)), first.strong[usize::from(p)]);
+    }
+    let mut prev = first;
+    let mut k = 0;
+    let end = 3.0 * 16.0;
+    while r.beat < end {
+        let next = (r.beat + 0.05).min(end);
+        let to = F0 + (next * r.spb()).round() as i64;
+        while let Some(c) = mine.get(k).filter(|c| F0 + c.at < to) {
+            for p in [48u8, 60, 62, 64, 65, 67, 68, 70, 71] {
+                let i = usize::from(p);
+                assert_eq!(r.a.chords.maps.map(lead, p, true, Some(F0 + c.at - 1)), prev.strong[i], "before {}", c.at);
+                assert_eq!(r.a.chords.maps.map(lead, p, true, Some(F0 + c.at)), c.maps.strong[i], "on {}", c.at);
+                assert_eq!(r.a.chords.maps.map(lead, p, false, Some(F0 + c.at)), c.maps.weak[i], "on {} (weak)", c.at);
+            }
+            prev = c.maps;
+            k += 1;
+        }
+        r.at(next);
+    }
+    assert_eq!(k, mine.len(), "every change met");
 }

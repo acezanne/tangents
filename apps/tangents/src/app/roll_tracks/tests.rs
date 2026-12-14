@@ -457,3 +457,52 @@ fn shape_notes_in_a_piano_roll_instrument_go_on_opening_and_on_the_next_render()
     let _ = a.update(Message::Undo);
     assert_eq!(a.studio.rendered_notes_of(keys.clip), stray, "an undo brings the step back as it was");
 }
+
+/// C for two beats then Am7 for two in lane `t`.
+fn c_then_am7(a: &mut Tangents, t: TrackId) {
+    let clip = a.studio.roll_tracks().into_iter().find(|i| i.track == t).unwrap().clip;
+    let q = a.studio.ticks_per_beat();
+    let notes: Vec<_> = [(0, &[48u8, 52, 55][..]), (2, &[57, 60, 64, 67][..])]
+        .iter()
+        .flat_map(|(at, ps)| ps.iter().map(move |p| (NoteKey { pitch: *p, start: at * q, length: 2 * q }, 100)))
+        .collect();
+    let r = a.studio.action("notes", |s, k| s.add_hand_notes(k, clip, &notes));
+    a.report(r);
+}
+
+#[test]
+fn the_recognised_chords_are_blocks_and_one_not_kept_offers_its_plus() {
+    use crate::app::chord_panel::PanelMsg;
+    use crate::app::chords::ChordMsg;
+    use crate::model::chords::{Abs, Kind};
+    let (mut a, t) = with_roll();
+    let _ = a.update(Message::SetRoot(0));
+    let _ = a.update(Message::SetMode("major".into()));
+    c_then_am7(&mut a, t);
+    let c = Abs { root: 0, kind: Kind::Triad, stack: vec![0, 4, 7] };
+    let am7 = Abs { root: 9, kind: Kind::Seventh, stack: vec![0, 3, 7, 10] };
+    let _ = a.update(Message::Chords(ChordMsg::Panel(PanelMsg::Add(c.clone()))));
+    let notes = notes_of(&a, t);
+    let strip = a.strip_of(t, &notes, false);
+    let shown: Vec<_> = strip.chords.iter().map(|c| (c.words.as_str(), c.abs.clone(), c.kept)).collect();
+    assert_eq!(shown, vec![("C", Some(c.clone()), true), ("Am7", Some(am7.clone()), false)], "as the lane names them");
+    // One block each, over its stretch, apart and inside the strip.
+    let w = a.view.block(a.studio.total_ticks()).width();
+    let blocks = strip.blocks(w, STRIP_H);
+    assert_eq!(blocks.len(), 2);
+    let (r0, r1) = (blocks[0].1, blocks[1].1);
+    assert!(r0.x + r0.width <= r1.x && r0.y >= 0.0 && r0.y + r0.height <= STRIP_H);
+    assert!((r0.x - a.view.vp.x_of(0)).abs() < 2.0 && (r1.x - a.view.vp.x_of(2 * a.studio.ticks_per_beat())).abs() < 2.0);
+    // The "+" at the right end of the one the scratchpad lacks; none on the one it has.
+    let size = iced::Size::new(w, STRIP_H);
+    let plus = Strip::add_box(r1);
+    assert!(plus.x + plus.width <= r1.x + r1.width + 0.01 && plus.x > r1.x);
+    assert_eq!(strip.addable_at(plus.center(), size).map(|b| b.0), Some(1));
+    assert_eq!(strip.addable_at(Strip::add_box(r0).center(), size), None, "kept: no button");
+    // Pressed: added at the end, one undo step.
+    let _ = a.update(Message::Chords(ChordMsg::Panel(PanelMsg::Add(am7.clone()))));
+    assert_eq!(a.projects.meta.scratchpad, vec![c.clone(), am7.clone()]);
+    assert!(a.strip_of(t, &notes, false).chords.iter().all(|c| c.kept), "now both kept");
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.projects.meta.scratchpad, vec![c]);
+}
