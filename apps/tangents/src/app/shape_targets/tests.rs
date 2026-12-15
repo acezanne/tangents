@@ -2,7 +2,7 @@
 //! plays (live, on the canvas, and in a mixdown) when the matrix moves them.
 
 use super::super::xf_tests::{canvas_app, line, rendered};
-use super::{LIVE_TARGET, SELF_TARGET};
+use super::SELF_TARGET;
 use crate::app::Message;
 use crate::model::matrix::{Source, Target, What};
 use crate::model::notes::NoteKey;
@@ -56,7 +56,7 @@ fn each_shape_offers_its_four_fields_by_id_named_by_where_it_is() {
 }
 
 #[test]
-fn a_shape_cannot_move_itself_and_a_controller_does_not_move_shapes() {
+fn a_shape_cannot_move_itself_and_a_controller_moves_shapes_live() {
     let mut a = canvas_app(vec![line(&[(0.0, 0.0), (8.0, 7.0)])]);
     let id = a.canvas.shapes[0].id;
     a.edit_matrix("self", |m| {
@@ -66,7 +66,8 @@ fn a_shape_cannot_move_itself_and_a_controller_does_not_move_shapes() {
     assert_eq!(a.link_status(&r, &target(id, Field::Dy)), Some(SELF_TARGET));
     assert!(a.canvas.auto.is_empty(), "nothing moves it");
     let live = crate::model::matrix::Row { source: Source::Control { control: crate::controls::Control::Panel { id: 1, axis: 0 } }, ..r };
-    assert_eq!(a.link_status(&live, &target(id, Field::Dy)), Some(LIVE_TARGET));
+    // A controller's link drives (live, see `shape_live`): no refusal.
+    assert_eq!(a.link_status(&live, &target(id, Field::Dy)), None);
 }
 
 #[test]

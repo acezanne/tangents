@@ -337,6 +337,42 @@ fn an_isolated_group_rests() {
 }
 
 #[test]
+fn a_controller_on_a_shape_at_rest_rests() {
+    rests("controller on a shape", |l| {
+        use crate::model::matrix::{PerfKind, Source, Target, What};
+        use crate::model::shapes::{Anchor, Pt, Shape};
+        let a = &mut l.app;
+        let _ = a.update(Message::SetEditor(crate::state::Editor::Canvas));
+        a.edit_shapes("line", vec![Shape::new(0, vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(6.0, 5.0))])]);
+        let id = a.canvas.shapes[0].id;
+        let mut slider = 0;
+        a.edit_matrix("slider", |m| {
+            slider = m.add_perf(PerfKind::Slider);
+            let to = Target { track: 0, what: What::ShapeXf { shape: id, field: crate::model::shape_xf::Field::Dy } };
+            m.add_row(Source::Control { control: crate::controls::Control::Panel { id: slider, axis: 0 } }, vec![to]).unwrap();
+        });
+        let mut perf = a.projects.meta.perf.clone();
+        perf.values.insert(slider, [0.8, 0.0]);
+        a.projects.set_perf(perf);
+        a.set_panel_value(slider, [0.8, 0.0]);
+        let _ = a.update(Message::Tick(Instant::now()));
+        assert!(a.canvas.live.shown.is_some() && a.canvas.preview.is_some(), "the shape moved live");
+    });
+}
+
+#[test]
+fn autorepeat_ghosts_rest() {
+    rests("autorepeat drums", |l| {
+        msg(l, "autorepeat:drums");
+        assert!(l.app.ar.suggest.is_some(), "ghosts showing");
+    });
+    rests("autorepeat canvas", |l| {
+        msg(l, "autorepeat:canvas");
+        assert!(l.app.ar.suggest.is_some(), "ghosts showing");
+    });
+}
+
+#[test]
 fn the_history_timeline_rests() {
     rests("timeline", |l| msg(l, "timeline"));
 }

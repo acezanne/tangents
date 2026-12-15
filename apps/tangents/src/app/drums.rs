@@ -38,6 +38,8 @@ pub struct Paint {
     step: i64,
     on: bool,
     key: String,
+    /// The hits it made (autorepeat suggests their repeats, see `autorepeat`).
+    made: Vec<(usize, i64)>,
 }
 
 impl Tangents {
@@ -70,8 +72,12 @@ impl Tangents {
             DrumInput::CarryOver { .. } | DrumInput::CarryDrop { .. } => {}
             DrumInput::Drag { at } => self.drum_drag(at),
             DrumInput::Release => {
-                if self.paint.take().is_some() {
+                if let Some(p) = self.paint.take() {
                     self.studio.end_gesture();
+                    if p.on {
+                        self.sync();
+                        self.suggest_hits(self.studio.drums, &p.made);
+                    }
                 }
                 self.drum_select_release();
                 self.held_row = None;
@@ -162,7 +168,7 @@ impl Tangents {
         let step = steps.index(t as i64);
         let on = self.studio.drum_hit_in(row, steps.at(step), steps.len(step)).is_none();
         let key = self.studio.gesture("drums");
-        self.paint = Some(Paint { row, step, on, key });
+        self.paint = Some(Paint { row, step, on, key, made: Vec::new() });
         self.drum_cell(step);
         if on {
             // The variation its sound plays (see `drum_variations`).
@@ -360,6 +366,12 @@ impl Tangents {
         }
         let var = self.active_variation(self.studio.drums, row);
         let r = self.studio.set_drum_hit_in(&key, row, steps.at(s), steps.len(s), on, var).map(drop);
+        if r.is_ok()
+            && on
+            && let Some(p) = &mut self.paint
+        {
+            p.made.push((row, steps.at(s)));
+        }
         self.report(r);
     }
 }

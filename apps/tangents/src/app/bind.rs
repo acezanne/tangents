@@ -241,19 +241,32 @@ impl Tangents {
         }
         match (self.io_kind(t), &t.what) {
             // The rows on a shape (or a loop tried on it), at the playhead.
+            // The hand on it, a controller (see `shape_live`), a loop tried, the rows.
             (IoKind::Rendered, What::ShapeXf { shape, field }) => {
                 let v = self.shown_auto().get(shape)?.value(*field, self.head_beats())?;
-                let drive = if self.canvas.preview.is_some() { Drive::Preview } else { Drive::Rows };
+                let drive = if self.matrix.hand.iter().any(|(h, _)| h == t) {
+                    Drive::Hand
+                } else if self.live_on(t) {
+                    Drive::Controller
+                } else if !self.matrix.overlay.is_empty() {
+                    Drive::Preview
+                } else {
+                    Drive::Rows
+                };
                 Some((v, drive))
             }
             // The hand on it, a controller's row, the rows at the playhead.
             _ => {
                 let v = f64::from(self.moved_target(t)?);
                 let held = self.matrix.hand.iter().any(|(h, _)| h == t);
-                let live = self.projects.meta.matrix.rows.iter().any(|r| r.enabled && r.source.control().is_some() && r.targets.iter().any(|l| l.target == *t));
-                Some((v, if held { Drive::Hand } else if live { Drive::Controller } else { Drive::Rows }))
+                Some((v, if held { Drive::Hand } else if self.live_on(t) { Drive::Controller } else { Drive::Rows }))
             }
         }
+    }
+
+    /// Whether an enabled controller row is on `t`.
+    pub(super) fn live_on(&self, t: &Target) -> bool {
+        self.projects.meta.matrix.rows.iter().any(|r| r.enabled && r.source.control().is_some() && r.targets.iter().any(|l| l.target == *t))
     }
 
     /// The binding of a control on `axes` (each with its spec, the targets' values and what

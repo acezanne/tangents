@@ -40,6 +40,40 @@ impl Tangents {
         }
     }
 
+    /// Escape: autorepeat's ghosts showing, they go alone; else what is in hand is dropped, a
+    /// popup closes, or the selection goes.
+    fn escape(&mut self) {
+        if self.ar.suggest.is_some() {
+            self.autorepeat_dismiss();
+            return;
+        }
+        if self.chord_drag_escape() || self.move_escape() || self.ctx_escape() {
+            return;
+        }
+        if self.view.popup.take().is_none() && !self.lane_escape() {
+            match self.view.focus {
+                Focus::Lane => self.view.lane_selection.clear(),
+                Focus::Drums => self.view.drum_sel.clear(),
+                Focus::Notes if self.view.editor == Editor::Canvas => self.canvas_escape(),
+                Focus::Notes | Focus::Roll => self.view.selection.clear(),
+            }
+        }
+    }
+
+    /// Autorepeat's messages: tab (the ghosts filled, else piano roll / canvas), the toggles.
+    fn autorepeat_msg(&mut self, m: &Message) {
+        match m {
+            Message::AutoTab => {
+                if !self.autorepeat_tab() {
+                    self.toggle_editor();
+                }
+            }
+            Message::ToggleRollAutorepeat => self.toggle_roll_autorepeat(),
+            Message::ToggleAutorepeatOff => self.toggle_autorepeat_off(),
+            _ => {}
+        }
+    }
+
     pub(super) fn edit(&mut self, message: Message) -> Task<Message> {
         match message {
             // While a take is on its way, space ends it (the arrangement plays on).
@@ -49,19 +83,7 @@ impl Tangents {
                 }
             }
             Message::Undo | Message::Redo => self.history(matches!(message, Message::Redo)),
-            Message::Escape => {
-                if self.chord_drag_escape() || self.move_escape() || self.ctx_escape() {
-                    return Task::none();
-                }
-                if self.view.popup.take().is_none() && !self.lane_escape() {
-                    match self.view.focus {
-                        Focus::Lane => self.view.lane_selection.clear(),
-                        Focus::Drums => self.view.drum_sel.clear(),
-                        Focus::Notes if self.view.editor == Editor::Canvas => self.canvas_escape(),
-                        Focus::Notes | Focus::Roll => self.view.selection.clear(),
-                    }
-                }
-            }
+            Message::Escape => self.escape(),
             Message::Enter if self.rec_lane_enter() || self.sections_enter() => {}
             Message::Enter if self.view.editor == Editor::Canvas => self.finish_curve(),
             Message::SetEditor(e) => self.set_editor(e),
@@ -70,7 +92,7 @@ impl Tangents {
                     self.group_selection(on);
                 }
             }
-            Message::ToggleEditor => self.toggle_editor(),
+            m @ (Message::AutoTab | Message::ToggleRollAutorepeat | Message::ToggleAutorepeatOff) => self.autorepeat_msg(&m),
             Message::SetCanvasTool(t) => self.set_canvas_tool(t),
             Message::BrushSmooth(v) => self.view.brush_smooth = v.clamp(0.0, 1.0),
             Message::BrushSmoothDone => self.keep_brush_smooth(),

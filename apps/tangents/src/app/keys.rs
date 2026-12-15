@@ -17,6 +17,8 @@
 //! ctrl tab the next channel's inspector, shift ctrl tab the one before (round, in the mixer's
 //! order, the hotspots first).
 //!
+//! Tab: autorepeat's ghosts filled in (see `autorepeat`), else piano roll / canvas.
+//!
 //! The canvas: tab piano roll / canvas · b brush · l line · c curve · w wave (again: its next
 //! kind, shift w the one before) · k knife (b, l, c, w, k open the canvas;
 //! d and v pick brush and select there) · s snap on/off · return finish a curve · escape cancel
@@ -43,7 +45,7 @@ pub struct Nudge {
     pub semitones: i32,
 }
 
-/// Tab: piano roll / canvas. Ctrl tab (never cmd tab: the system's): the next channel's
+/// Tab: autorepeat's ghosts filled in (see `autorepeat`), else piano roll / canvas. Ctrl tab (never cmd tab: the system's): the next channel's
 /// inspector, shift the one before; text fields let it through and it acts there too.
 fn tab_key(m: keyboard::Modifiers, repeat: bool) -> Option<Message> {
     if m.alt() {
@@ -51,7 +53,7 @@ fn tab_key(m: keyboard::Modifiers, repeat: bool) -> Option<Message> {
     } else if m.control() && !m.logo() {
         Some(Message::Mix(super::mixer::MixMsg::CycleTab(!m.shift())))
     } else if !m.command() && !m.control() && !repeat {
-        Some(Message::ToggleEditor)
+        Some(Message::AutoTab)
     } else {
         None
     }
@@ -159,7 +161,7 @@ fn transport(key: &Key, cmd: bool, shift: bool, repeat: bool) -> Option<Message>
 
 /// Whether a focused text field lets the key for `m` through (it does not type or edit with it).
 pub fn passes_text_fields(m: &Message) -> bool {
-    matches!(m, Message::ToggleEditor | Message::Duplicate)
+    matches!(m, Message::AutoTab | Message::Duplicate)
 }
 
 /// `m`, once it is clear that no text field has focus (a widget query, answered at once).
@@ -277,7 +279,7 @@ mod tests {
         assert!(matches!(ch("c", key::Code::KeyC, Modifiers::empty()), Some(Message::SetCanvasTool(crate::state::CanvasTool::Curve))));
         assert!(!matches!(ch("c", key::Code::KeyC, Modifiers::COMMAND), Some(Message::SetCanvasTool(_))), "cmd c is not the curve");
         assert!(matches!(ch("s", Code::KeyS, Modifiers::empty()), Some(Message::ToggleSnap)));
-        assert!(matches!(named(key::Named::Tab, Code::Tab, Modifiers::empty()), Some(Message::ToggleEditor)));
+        assert!(matches!(named(key::Named::Tab, Code::Tab, Modifiers::empty()), Some(Message::AutoTab)));
         assert!(matches!(named(key::Named::Enter, Code::Enter, Modifiers::empty()), Some(Message::Enter)));
         assert!(matches!(ch("d", Code::KeyD, Modifiers::COMMAND), Some(Message::Duplicate)));
         assert!(matches!(shortcut(&press(Key::Named(key::Named::Home), Code::Home, Modifiers::empty())), Some(Message::ToStart)));
@@ -286,7 +288,7 @@ mod tests {
         assert!(matches!(ch("h", Code::KeyH, Modifiers::SHIFT), Some(Message::Mirror(crate::state::Axis::Time))));
         assert!(matches!(ch("v", key::Code::KeyV, Modifiers::SHIFT), Some(Message::Mirror(crate::state::Axis::Pitch))));
         assert!(matches!(ch("v", key::Code::KeyV, Modifiers::empty()), Some(Message::SetTool(Tool::Select))));
-        assert!(super::passes_text_fields(&Message::ToggleEditor) && !super::passes_text_fields(&Message::ToggleSnap));
+        assert!(super::passes_text_fields(&Message::AutoTab) && !super::passes_text_fields(&Message::ToggleSnap));
     }
 
     #[test]

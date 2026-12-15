@@ -260,6 +260,8 @@ impl Tangents {
             .push(self.curve_colour_section())
             .push(space().height(10))
             .push(self.auto_section())
+            .push(space().height(6))
+            .push(self.autorepeat_section())
             .into()
     }
 
@@ -326,6 +328,31 @@ impl Tangents {
                     "move a slider or pad in the inspector: a little scope opens under its row. pick beats (top) or bars \
                      (bottom) of what you did, hear it loop, keep it as a matrix take.",
                 )
+                    .size(theme::CAPTION)
+                    .color(theme::text_faint()),
+            )
+            .into()
+    }
+
+    /// Autorepeat (see `autorepeat`): on the drum grids and the canvas, or off (the piano
+    /// roll has its own toggle beside its bar buttons).
+    fn autorepeat_section(&self) -> Element<'_, Message> {
+        let on = !self.ar.off;
+        let switch = controls::group(
+            [(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then_some(Message::ToggleAutorepeatOff))).collect(),
+        );
+        Column::new()
+            .spacing(4)
+            .push(caption("autorepeat"))
+            .push(
+                row![text("drums, canvas").size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
+                    .spacing(8)
+                    .padding([2, 6])
+                    .align_y(Alignment::Center),
+            )
+            .push(
+                text("draw a hit, a note or a shape: dashed ghosts repeat it to the bar's end. tab fills them, \
+                      tab again fills every bar after. the piano roll's toggle is under its bar buttons.")
                     .size(theme::CAPTION)
                     .color(theme::text_faint()),
             )

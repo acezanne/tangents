@@ -497,7 +497,7 @@ impl Tangents {
                 let factor = (1.0 - dy * 0.004).clamp(0.5, 2.0);
                 self.zoom_rows(t, v, v.1 * factor, at.y);
             }
-            RollInput::Bars(_) => {}
+            RollInput::Bars(_) | RollInput::AutoRepeat => {}
             RollInput::CarryOver { at, window } => self.carry_over(super::carry::Dest::Lane(t.0), at, window),
             RollInput::CarryDrop { at, copy } => self.carry_drop(super::carry::Dest::Lane(t.0), at, copy),
             RollInput::Hover(k) => self.hover_item(super::margin::Owner::Lane(t.0), k.map(super::tips::Item::Note)),
@@ -616,6 +616,7 @@ impl Tangents {
             "computer keyboard: a–l white keys, w e t y u o p black keys, z x octave, c v velocity",
         ));
         r = r.push(self.snap_toggle(t));
+        r = r.push(self.repeat_toggle());
         r = r.push(self.input_chooser(t, false));
         let rec_open = self.roll_rec.open == Some(t);
         let recording = self.rec.lane.as_ref().is_some_and(|l| l.track == t);
@@ -822,6 +823,27 @@ impl Tangents {
         .into()
     }
 
+    /// The header's autorepeat toggle (see `autorepeat`): its LED and "repeat", one for every
+    /// piano roll (a preference, off at first).
+    fn repeat_toggle(&self) -> Element<'_, Message> {
+        let on = self.ar.roll_on;
+        let toggle = button(
+            row![
+                crate::ui::controls::led(on, theme::accent(), true),
+                text("repeat").size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding([2, 4])
+        .style(theme::trigger(false))
+        .on_press(Message::ToggleRollAutorepeat);
+        crate::ui::audio_header::tip(
+            toggle.into(),
+            "autorepeat: a note drawn shows dashed ghosts repeating it to the bar's end; tab fills them, tab again every bar after",
+        )
+    }
+
     /// The header's MIDI input chooser: "all inputs", each port, "none" (`rec`: the recording
     /// helper's, the same choice).
     pub(super) fn input_chooser(&self, t: TrackId, rec: bool) -> Element<'_, Message> {
@@ -897,6 +919,7 @@ impl Tangents {
             None => Vec::new(),
         };
         Lane {
+            repeats: if editing { self.roll_ghosts() } else { Vec::new() },
             // A take on its way shows what is played as it is played, faintly (as it sounds).
             provisional: self.provisional_notes(t),
             ghosts,
@@ -1186,6 +1209,8 @@ impl canvas::Program<Message> for Strip {
 /// A lane's canvas: the piano roll in its lane form, over lists made for the frame.
 struct Lane<'a> {
     notes: Vec<NoteKey>,
+    /// Autorepeat's ghosts (see `autorepeat`).
+    repeats: Vec<NoteKey>,
     ghosts: Vec<NoteKey>,
     provisional: Vec<NoteKey>,
     velocities: Vec<(NoteKey, u8)>,
@@ -1220,6 +1245,7 @@ impl Lane<'_> {
             notes: &self.notes,
             ghosts: &self.ghosts,
             generated: self.provisional.clone(),
+            repeats: self.repeats.clone(),
             color: self.color,
             selection: &self.selection,
             view: self.view,
@@ -1244,6 +1270,7 @@ impl Lane<'_> {
             sound: self.sound,
             ghost_sound: None,
             flags: self.flags.clone(),
+            autorepeat: None,
         }
     }
 }

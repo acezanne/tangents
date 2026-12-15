@@ -142,6 +142,8 @@ pub struct CanvasState {
     /// it is to be rendered again.
     pub preview: Option<super::shape_targets::Preview>,
     pub preview_due: bool,
+    /// Controllers and the hand on shapes (see `shape_live`).
+    pub live: super::shape_live::LiveState,
 }
 
 impl CanvasState {
@@ -305,7 +307,7 @@ pub fn set_detail_velocities(studio: &mut crate::studio::Studio, tracks: &Tracks
 pub fn set_shape_velocities(studio: &mut crate::studio::Studio, shapes: &[Shape], g: Grid, tracks: &Tracks, auto: &shape_xf::Automation) -> Res<()> {
     let insts = studio.instruments();
     let q = soundcraft_time::TICKS_PER_QUARTER as f64;
-    let moving = |s: &Shape| auto.get(&s.id).filter(|m| m.fields[shape_xf::Field::Velocity.index()].is_some());
+    let moving = |s: &Shape| auto.get(&s.id).filter(|m| m.drives(shape_xf::Field::Velocity));
     for s in shapes.iter().filter(|s| s.velocity.is_some_and(|v| v != VELOCITY) || moving(s).is_some()) {
         let Some(inst) = insts.get(s.inst) else { continue };
         let own = s.velocity.unwrap_or(VELOCITY);

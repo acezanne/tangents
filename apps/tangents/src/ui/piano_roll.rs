@@ -65,6 +65,8 @@ pub enum RollInput {
     },
     /// One of the bar buttons right of the grid.
     Bars(BarStep),
+    /// Autorepeat's toggle under them (see `app::autorepeat`).
+    AutoRepeat,
     /// The canvas has a new size.
     Resized(Size),
     /// A piano roll instrument's lane: one of the small controls left of its keys.
@@ -248,6 +250,8 @@ pub struct PianoRoll<'a> {
     pub ghosts: &'a [NoteKey],
     /// The notes a code pattern made, in the pass sounding now: dotted outlines, read only.
     pub generated: Vec<NoteKey>,
+    /// Autorepeat's ghosts (see `app::autorepeat`).
+    pub repeats: Vec<NoteKey>,
     /// The active instrument's colour.
     pub color: Color,
     pub selection: &'a [NoteKey],
@@ -293,6 +297,8 @@ pub struct PianoRoll<'a> {
     /// Where the part's loop begins anew in the arrangement, when it does not at the top
     /// (see `app::parts::loop_flags`): flagged in `color`.
     pub flags: Vec<i64>,
+    /// Autorepeat's toggle under the bar buttons, and whether it is on (None: not shown).
+    pub autorepeat: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -303,6 +309,8 @@ enum Hover {
     Key(u8),
     Ruler,
     Bar(BarStep),
+    /// Autorepeat's toggle, under the bar buttons.
+    Repeat,
     Control(LaneControl),
     More,
 }
@@ -363,6 +371,36 @@ pub fn draw_tail_buttons(f: &mut Frame, bars: i64, size: Size, hot: Option<BarSt
     }
     let Some((step, c)) = buttons.into_iter().find(|(s, _)| hot == Some(*s)) else { return };
     let words = step.refusal(bars).unwrap_or(step.hint());
+    let w = 6.0 * words.chars().count() as f32 + 16.0;
+    let r = Rectangle { x: (c.x - BAR_D / 2.0 - 8.0 - w).max(2.0), y: c.y - 10.0, width: w, height: 20.0 };
+    rounded(f, r, 10.0, fade(theme::background(), 0.94));
+    label(f, words, Point::new(r.x + w / 2.0, c.y), 10.5, theme::text_dim(), Alignment::Center);
+}
+
+/// Autorepeat's toggle: under the bar buttons, a step below the last.
+pub fn repeat_button(size: Size) -> Point {
+    let (_, b) = tail_buttons(size);
+    let (c3, c4) = (b[2].1, b[3].1);
+    Point::new(c4.x, c4.y + (c4.y - c3.y) + 6.0)
+}
+
+/// Autorepeat's toggle: a button as the bar buttons are, its icon a note and its dashed
+/// repeat; lit while on. Hovered, it says what it does beside it.
+fn draw_repeat_button(f: &mut Frame, size: Size, on: bool, hot: bool) {
+    let c = repeat_button(size);
+    let disc = Path::circle(c, BAR_D / 2.0);
+    f.fill(&disc, if hot { theme::surface_3() } else { theme::surface() });
+    f.stroke(&disc, Stroke::default().with_width(1.0).with_color(if on { theme::accent() } else { theme::line_strong() }));
+    let col = if on { theme::text() } else { theme::text_faint() };
+    // A note, and its repeat as a dashed ghost.
+    rounded(f, Rectangle { x: c.x - 6.0, y: c.y - 2.0, width: 5.0, height: 4.0 }, 1.0, col);
+    let ghost = Path::rounded_rectangle(Point::new(c.x + 1.5, c.y - 1.5), Size::new(4.5, 3.0), 1.0.into());
+    let dash = canvas::LineDash { segments: &[1.5, 1.0], offset: 0 };
+    f.stroke(&ghost, Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(col) });
+    if !hot {
+        return;
+    }
+    let words = if on { "autorepeat on: tab fills the ghosts" } else { "autorepeat off: click to suggest repeats" };
     let w = 6.0 * words.chars().count() as f32 + 16.0;
     let r = Rectangle { x: (c.x - BAR_D / 2.0 - 8.0 - w).max(2.0), y: c.y - 10.0, width: w, height: 20.0 };
     rounded(f, r, 10.0, fade(theme::background(), 0.94));
@@ -444,6 +482,9 @@ impl PianoRoll<'_> {
         if let Some(step) = tail_button_at(size, p) {
             return Hover::Bar(step);
         }
+        if self.autorepeat.is_some() && p.distance(repeat_button(size)) <= BAR_D / 2.0 + 1.0 {
+            return Hover::Repeat;
+        }
         if p.x > timeline::right(size.width) {
             return Hover::None;
         }
@@ -524,6 +565,13 @@ impl PianoRoll<'_> {
                 };
                 let look = Look { selected, hovered: false, focused: self.focused, rest: self.rest_alpha() };
                 note(f, r, self.ink_of(n), look, a.min(1.0));
+            }
+            for n in self.repeats.iter().filter(|n| range.contains(&n.pitch)) {
+                let r = self.view.note_rect(n);
+                if r.x > size.width || r.x + r.width < GUTTER {
+                    continue;
+                }
+                crate::ui::autorepeat::ghost_rect(f, r, self.ink_of(n));
             }
             self.draw_timing(f, size, None);
         });
@@ -763,6 +811,9 @@ impl PianoRoll<'_> {
         let hot = if let Hover::Bar(s) = hover { Some(s) } else { None };
         if !self.lane {
             draw_tail_buttons(f, self.bars, size, hot);
+            if let Some(on) = self.autorepeat {
+                draw_repeat_button(f, size, on, hover == Hover::Repeat);
+            }
         }
         for &at in &self.flags {
             timeline::loop_flag(f, &self.time, at, (self.view.top, size.height), size.width, self.color);
@@ -863,6 +914,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                     Hover::Control(c) => return Some(Action::publish(RollInput::Control(c)).and_capture()),
                     _ if self.lane && at.x < STRIP_W => return self.outside(at, size, state.shift),
                     Hover::Bar(s) => return Some(Action::publish(RollInput::Bars(s)).and_capture()),
+                    Hover::Repeat => return Some(Action::publish(RollInput::AutoRepeat).and_capture()),
                     // The tail is outside the arrangement: nothing to press there.
                     _ if at.x > timeline::right(size.width) => return self.outside(at, size, state.shift),
                     _ => {}
@@ -964,6 +1016,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
         let notes_key = hash_of(|h| {
             view_key(h);
             (self.notes, self.ghosts, &self.generated, self.selection, self.muted, self.focused, self.velocities).hash(h);
+            self.repeats.hash(h);
             for m in &self.timing {
                 (m.0, m.1.to_bits(), m.2).hash(h);
             }
@@ -1012,7 +1065,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
         }
         match state.hover {
             Hover::Bar(s) if s.refusal(self.bars).is_some() => mouse::Interaction::NotAllowed,
-            Hover::Bar(_) | Hover::Ruler | Hover::Key(_) | Hover::Control(_) | Hover::More => mouse::Interaction::Pointer,
+            Hover::Bar(_) | Hover::Repeat | Hover::Ruler | Hover::Key(_) | Hover::Control(_) | Hover::More => mouse::Interaction::Pointer,
             Hover::Note(_, Zone::End) => mouse::Interaction::ResizingHorizontally,
             Hover::Note(_, Zone::Body) if state.pressed => mouse::Interaction::Grabbing,
             Hover::Note(_, Zone::Body) => mouse::Interaction::Grab,

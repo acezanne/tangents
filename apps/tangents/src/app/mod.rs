@@ -13,6 +13,7 @@
 pub mod add_hover;
 pub mod agent;
 pub mod autoauto;
+mod autorepeat;
 pub mod bind;
 pub mod audio;
 mod audio_view;
@@ -75,6 +76,7 @@ pub(crate) mod pad_map;
 mod pad_keys;
 pub mod hotspots;
 mod xf_panel;
+mod shape_live;
 mod shape_targets;
 #[cfg(test)]
 mod mid_tests;
@@ -312,7 +314,12 @@ pub enum Message {
     LaneStamp,
     /// Piano roll or canvas (tab toggles).
     SetEditor(Editor),
-    ToggleEditor,
+    /// Tab: autorepeat's ghosts filled in, else piano roll or canvas (see `autorepeat`).
+    AutoTab,
+    /// Autorepeat on the drum grids and the canvas on or off (the settings).
+    ToggleAutorepeatOff,
+    /// The piano rolls' autorepeat toggle (their headers').
+    ToggleRollAutorepeat,
     SetCanvasTool(CanvasTool),
     /// The smoothing new brush strokes get (the brush's slider); `BrushSmoothDone` keeps it.
     BrushSmooth(f32),
@@ -599,6 +606,8 @@ pub struct Tangents {
     aux_hold: aux_solo::AuxHold,
     /// The controllers: their thread, the rows' cells (see `controllers`).
     pub(crate) ctl: controllers::CtlState,
+    /// Autorepeat: the suggestion showing, and its settings (see `autorepeat`).
+    pub(crate) ar: autorepeat::AutoRepeat,
     /// The performance panel's pointer state (see `perf`).
     pub(crate) perf: perf::PerfUi,
     pub(crate) gallery: gallery::Gallery,
@@ -1154,6 +1163,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         // hits selected and copied, four bars, the playhead in bar 3; a paste; a hit dragged
         // over a second drum track (the ghost).
         "paste-setup" => return app.look_paste_setup(),
+        // Autorepeat (see `autorepeat::look_autorepeat`): `autorepeat:<drums|canvas|roll|tab>`.
+        _ if name.starts_with("autorepeat:") => return app.look_autorepeat(&name["autorepeat:".len()..]),
         "paste" => Message::Paste,
         "carry-ghost" => return app.look_carry_ghost(),
         "session-page" => {
@@ -1634,6 +1645,7 @@ impl Tangents {
         let brick_lufs = projects.store.as_ref().is_some_and(|s| s.prefs().brick_lufs);
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
         let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
+        let ar = autorepeat::AutoRepeat::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         player.set_pitch_maps(std::sync::Arc::clone(&chord_state.maps));
         // The MIDI devices, opened once: the instruments play them, the controllers read them
         // through a tap. Tests never open devices, even on a store.
@@ -1766,6 +1778,7 @@ impl Tangents {
             matrix: matrix::MatrixState::default(),
             aux_hold: aux_solo::AuxHold::default(),
             ctl,
+            ar,
             perf: perf::PerfUi::default(),
             gallery: gallery::Gallery::default(),
             movement: movement::MoveUi::default(),
@@ -1832,12 +1845,15 @@ impl Tangents {
         let message = self.auto_unwrap(message);
         let touch = self.auto_before(&message);
         let control = movement::is_control(&message).then(|| message.clone());
+        // What may draw a shape (autorepeat waits for it, see `autorepeat`).
+        let drawing = matches!(message, Message::Canvas(_) | Message::Enter | Message::Chords(_));
         let task = self.dispatch(message);
         if let Some(m) = &control {
             self.movement_after(m);
         }
         self.auto_after(touch);
         self.sync();
+        self.autorepeat_follow(drawing);
         self.timing_follow();
         self.prune_rows();
         self.route_live_input();
@@ -2166,6 +2182,7 @@ impl Tangents {
             ("stretching", self.studio.stretching()),
             ("status", self.status.is_some()),
             ("controllers", self.controls_busy()),
+            ("live shapes", self.canvas.live.pending()),
             ("roll live", self.roll_live_busy()),
             ("history", self.hist.busy()),
             ("session", self.sess.busy()),
@@ -2436,7 +2453,11 @@ impl Tangents {
         let (start, end) = self.studio.loop_range();
         let pos = self.player.position();
         let from = if (start..end).contains(&pos) { pos } else { start };
-        self.player.update_session(self.studio.engine.session_arc());
+        // What sounds: a preview's session while there is one (see `shape_targets`).
+        match &self.canvas.preview {
+            Some(p) => self.player.update_session(std::sync::Arc::clone(&p.session)),
+            None => self.player.update_session(self.studio.engine.session_arc()),
+        }
         self.player.play(from, None, Some(soundcraft_time::Range::new(start, end)));
     }
 
@@ -2486,6 +2507,7 @@ impl Tangents {
         self.move_tick();
         self.auto_tick();
         self.shape_preview_tick();
+        self.live_tick();
         self.poll_editor();
         if self.studio.stretching() {
             self.stretch_tick();

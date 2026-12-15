@@ -150,6 +150,8 @@ pub struct DrumGrid<'a> {
     pub selecting: bool,
     /// The selected hits (the edited track's), and whether the keyboard acts on them.
     pub selected: &'a [(usize, i64)],
+    /// Autorepeat's ghosts (see `app::autorepeat`): (row, tick).
+    pub repeats: Vec<(usize, i64)>,
     pub focused: bool,
     /// A marquee being dragged (corners).
     pub marquee: Option<(Point, Point)>,
@@ -283,6 +285,13 @@ impl DrumGrid<'_> {
                         f.stroke(&path, Stroke::default().with_width(1.0).with_color(theme::text()));
                     }
                 }
+            }
+            for &(row, start) in &self.repeats {
+                let Some(pill) = self.pill(row, start) else { continue };
+                if pill.x > size.width || pill.x + pill.width < GUTTER {
+                    continue;
+                }
+                crate::ui::autorepeat::ghost_rect(f, pill, self.color);
             }
             self.draw_timing(f, size, None);
         });
@@ -630,6 +639,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             let hits_key = key(&|h| {
                 (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused, self.variation, &self.custom)
                     .hash(h);
+                self.repeats.hash(h);
                 for m in &self.timing {
                     (m.0, m.1, m.2.to_bits(), m.3).hash(h);
                 }

@@ -375,13 +375,21 @@ pub fn back_with(shown: &Shape, base: &Shape, now: &Xf, k: f64) -> Shape {
 /// values at its own time: a 48th of a beat, as the matrix samples its signals.
 pub const MOVING_STEP: f64 = 1.0 / 48.0;
 
+/// Per field (in the order of [`Field::ALL`]), its value at `n` even points over one pass of the
+/// arrangement (None: the shape's own value, as set; one point: the same all along).
+pub type Fields = [Option<std::sync::Arc<[f64]>>; 9];
+
 /// A shape's values over the arrangement, as the matrix drives them: per field (in the order of
 /// [`Field::ALL`]), its value at `n` even points over one pass of `beats` (None: the shape's own
 /// value, as set).
+///
+/// `later`: live values (a controller, the hand; see `app::shape_live`) in force from a base
+/// beat on (ascending, each after 0): from each, its fields instead of `fields`, until the next.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Moving {
     pub beats: f64,
-    pub fields: [Option<std::sync::Arc<[f64]>>; 9],
+    pub fields: Fields,
+    pub later: Vec<(f64, Fields)>,
 }
 
 /// The moving transforms, by shape id.
@@ -400,9 +408,24 @@ impl Moving {
         x
     }
 
+    /// The fields in force at base beat `t` (see [`Moving::later`]).
+    fn fields_at(&self, t: f64) -> &Fields {
+        self.later.iter().rev().find(|(from, _)| t >= *from).map_or(&self.fields, |(_, f)| f)
+    }
+
+    /// Every set of fields it has (the first, then the later ones).
+    fn all_fields(&self) -> impl Iterator<Item = &Fields> {
+        std::iter::once(&self.fields).chain(self.later.iter().map(|(_, f)| f))
+    }
+
+    /// Whether field `f` is driven anywhere.
+    pub fn drives(&self, f: Field) -> bool {
+        self.all_fields().any(|x| x[f.index()].is_some())
+    }
+
     /// Field `f`'s value at song beat `t`, if it is driven.
     pub fn value(&self, f: Field, t: f64) -> Option<f64> {
-        let sig = self.fields.get(f.index())?.as_ref()?;
+        let sig = self.fields_at(t).get(f.index())?.as_ref()?;
         if sig.is_empty() || self.beats <= 0.0 {
             return None;
         }
@@ -413,21 +436,26 @@ impl Moving {
 
     /// No transform field driven (the others may be).
     pub fn xf_still(&self) -> bool {
-        Field::ALL.iter().filter(|f| f.is_xf()).all(|f| self.fields[f.index()].is_none())
+        Field::ALL.iter().filter(|f| f.is_xf()).all(|f| !self.drives(*f))
     }
 
     /// Whether a field that changes the shape's notes as drawn is driven: smooth, simplify,
     /// steps or roll (rendered per version, see [`versions`]; the velocity is set per note).
     pub fn reshapes(&self) -> bool {
-        RESHAPING.iter().any(|f| self.fields[f.index()].is_some())
+        RESHAPING.iter().any(|f| self.drives(*f))
     }
 
     /// The reshaping fields' values at song beat `t`, each on its level (see [`level`]): which
     /// version of the shape a note starting there (as drawn) comes from.
+    /// A field driven elsewhere but not at `t` (live values, see [`Moving::later`]) is
+    /// [`OWN`] there: the shape's own value.
     pub fn version_at(&self, t: f64) -> Vec<i64> {
-        RESHAPING.iter().filter_map(|f| self.value(*f, t).map(|v| level(*f, v))).collect()
+        RESHAPING.iter().filter(|f| self.drives(**f)).map(|f| self.value(*f, t).map_or(OWN, |v| level(*f, v))).collect()
     }
 }
+
+/// A version's level for a field at the shape's own value (see [`Moving::version_at`]).
+const OWN: i64 = i64::MIN;
 
 /// The fields that change a shape's notes as drawn.
 const RESHAPING: [Field; 4] = [Field::Smooth, Field::Simplify, Field::Steps, Field::Roll];
@@ -463,19 +491,21 @@ impl Moving {
     /// The versions of `shape` its reshaping fields take over the arrangement: each the shape
     /// with those values (see [`shape_with`]) and its key (see [`Moving::version_at`]).
     pub fn versions(&self, shape: &Shape) -> Vec<(Vec<i64>, Shape)> {
-        let n = RESHAPING.iter().filter_map(|f| self.fields[f.index()].as_ref().map(|s| s.len())).max().unwrap_or(0);
+        let n = self.all_fields().flat_map(|x| RESHAPING.iter().filter_map(|f| x[f.index()].as_ref().map(|s| s.len()))).max().unwrap_or(0);
         let mut keys: Vec<Vec<i64>> = Vec::new();
-        for i in 0..n {
-            let t = (i as f64 + 0.5) / n as f64 * self.beats;
+        // Each point of the pass, and where each later set of fields begins.
+        let times = (0..n).map(|i| (i as f64 + 0.5) / n as f64 * self.beats).chain(self.later.iter().map(|(from, _)| *from));
+        for t in times {
             let k = self.version_at(t);
             if !keys.contains(&k) {
                 keys.push(k);
             }
         }
-        let driven: Vec<Field> = RESHAPING.iter().copied().filter(|f| self.fields[f.index()].is_some()).collect();
+        // A field driven somewhere but not here takes the shape's own value (its level).
+        let driven: Vec<Field> = RESHAPING.iter().copied().filter(|f| self.drives(*f)).collect();
         keys.into_iter()
             .map(|k| {
-                let s = driven.iter().zip(&k).fold(shape.clone(), |s, (f, l)| shape_with(&s, *f, unlevel(*f, *l)));
+                let s = driven.iter().zip(&k).filter(|(_, l)| **l != OWN).fold(shape.clone(), |s, (f, l)| shape_with(&s, *f, unlevel(*f, *l)));
                 (k, s)
             })
             .collect()

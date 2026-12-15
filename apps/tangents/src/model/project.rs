@@ -105,6 +105,12 @@ pub struct Prefs {
     /// The look: light or dark, the backdrop, each mode's colours (see `model::theme`).
     #[serde(default, skip_serializing_if = "crate::model::theme::ThemePrefs::is_default")]
     pub theme: crate::model::theme::ThemePrefs,
+    /// Autorepeat in the piano roll (its toggle; off by default, see `app::autorepeat`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub autorepeat_roll: bool,
+    /// Autorepeat turned off on the drum grids and the canvas (on by default).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub autorepeat_off: bool,
 }
 
 /// The picture of the main output behind the window: the bottom-left button steps through
@@ -207,6 +213,8 @@ impl Default for Prefs {
             rig: crate::model::rig::Rig::default(),
             connected_folded: false,
             theme: crate::model::theme::ThemePrefs::default(),
+            autorepeat_roll: false,
+            autorepeat_off: false,
         }
     }
 }

@@ -146,7 +146,20 @@ impl Tangents {
         let free = super::audio::free_tracks(&self.studio, &self.projects.meta.tracks);
         let part = self.mixdown_part();
         let passes = part.as_ref().map_or(self.export.repeats, |(_, loops, _)| loops.saturating_mul(self.export.repeats));
-        let mut job = self.studio.export_job(path, passes, TAIL_SECS, &free)?;
+        // Controllers on shapes play where they are now, all along (see `shape_live`): rendered
+        // as a dry run, the document untouched.
+        let mut job = match self.live_mixdown_auto() {
+            Some(auto) => {
+                let dry = self.studio.engine.dry_begin();
+                let key = self.studio.gesture("mixdown");
+                let r = self.render_with(&key, &auto);
+                self.studio.end_gesture();
+                let job = r.and_then(|()| self.studio.export_job(path, passes, TAIL_SECS, &free));
+                let _ = self.studio.engine.dry_end(dry);
+                job?
+            }
+            None => self.studio.export_job(path, passes, TAIL_SECS, &free)?,
+        };
         let part_name = part.as_ref().map(|p| p.0.name.clone());
         if let Some((s, _, _)) = &part {
             let (init, changes) = self.part_plan(s, passes);

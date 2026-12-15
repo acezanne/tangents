@@ -356,6 +356,8 @@ impl Tangents {
         PianoRoll {
             notes: &self.notes,
             ghosts: &self.ghosts,
+            repeats: self.roll_ghosts(),
+            autorepeat: Some(self.ar.roll_on),
             generated: self
                 .shown_generated(self.studio.synth)
                 .iter()
@@ -403,6 +405,7 @@ impl Tangents {
         let c = Canvas {
             shapes: self.shown_shapes(),
             ghosts: self.shape_ghosts(),
+            repeats: self.canvas_ghosts(),
             balls: self.ball_paths(),
             selected: &self.view.shape_sel,
             anchor: self.view.anchor_sel,
@@ -710,6 +713,7 @@ impl Tangents {
             caches: self.drum_caches.get(&t),
             selecting: self.drum_selecting(),
             selected: if mine { &self.view.drum_sel } else { &[] },
+            repeats: self.drum_ghosts(t),
             focused: mine && self.view.focus == Focus::Drums,
             marquee: self.drum_marquee().filter(|_| mine),
             lit: if folded { Vec::new() } else { self.lit_hits(t) },
@@ -911,6 +915,8 @@ impl Tangents {
             ("n", "track / note colours"),
             ("key left of 1", "hold: aux returns only"),
             ("↩  esc", "finish / cancel a curve"),
+            ("tab", "fill autorepeat's ghosts, else roll / canvas"),
+            ("⌃tab  ⇧⌃tab", "next / previous channel"),
         ];
         let keys = keys.iter().fold(Column::new().spacing(2), |c, (k, what)| {
             c.push(row![

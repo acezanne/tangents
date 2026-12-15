@@ -93,6 +93,7 @@ impl Tangents {
             RollInput::Release { at } => self.release(at),
             RollInput::Wheel { at, dx, dy, zoom, lines } => self.wheel(at, dx, dy, zoom, lines),
             RollInput::Bars(step) => self.bar_step(step),
+            RollInput::AutoRepeat => self.toggle_roll_autorepeat(),
             RollInput::VelocityPress { at } => self.press_velocity(at),
             RollInput::TimingWheel { note, dx, dy, pixels, grid } => {
                 self.timing_wheel(super::timing::Item::Note(self.studio.synth_clip, note), dx, dy, pixels, grid);
@@ -362,7 +363,12 @@ impl Tangents {
                     self.seek(to.x);
                 }
             }
-            Some(Drag::Paint { .. } | Drag::Velocity { .. }) => self.studio.end_gesture(),
+            Some(Drag::Paint { made, .. }) => {
+                self.studio.end_gesture();
+                self.sync();
+                self.suggest_roll(&made);
+            }
+            Some(Drag::Velocity { .. }) => self.studio.end_gesture(),
             Some(Drag::Notes { resize: false, started: true, at, origs, now, key, .. }) if self.carried_away() => {
                 // Let go over another editor: held for its drop (see `carry`).
                 let what = super::carry::Carried::Notes { track: self.studio.synth, origs, now };

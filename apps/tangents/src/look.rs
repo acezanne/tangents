@@ -32,7 +32,9 @@
 //!   `session-rec` (recording, 1:23 on its third pass, made up), `session-made` (a made-up
 //!   finished session in the project), `sessions` (the toolbar's list), `session-page` (the
 //!   newest session's page), `paste-setup` (the first bar's hits copied, four bars, the
-//!   playhead in bar 3), `paste`, `carry-ghost` (a hit dragged over a second drum track));
+//!   playhead in bar 3), `paste`, `carry-ghost` (a hit dragged over a second drum track),
+//!   `autorepeat:<drums|canvas|roll|tab>` (autorepeat's ghosts after a hi-hat, a line or a
+//!   roll note; tab: filled, the next stage's ghosts));
 //! - `msg=note-colours:<fifths|scriabin|newton|rimsky|castel>`, `msg=note-depth:<0..100>`,
 //!   `msg=colour-by:<track|note>` (also `canvas-colours:`, `arrangement-colours:`: the one
 //!   switch): the look's note colours;

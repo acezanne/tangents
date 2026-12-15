@@ -150,6 +150,8 @@ pub struct Canvas<'a> {
     /// The selected shapes moved or scaled away from their drawing: their drawing, as faint
     /// dashed ghosts.
     pub ghosts: Vec<Shape>,
+    /// Autorepeat's ghosts (see `app::autorepeat`): copies where a tab puts them.
+    pub repeats: Vec<Shape>,
     /// The physics tangents' ball paths to show (thin dashed glows; a ball on each under the
     /// playhead while playing).
     pub balls: Vec<BallPath>,
@@ -483,6 +485,28 @@ impl Canvas<'_> {
         f.stroke(&b.build(), Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(fade(c, 0.55 * self.alpha_shape(s))) });
     }
 
+    /// An autorepeat ghost: the shape's path (a block chord's box), dashed and faintly glowing
+    /// in its colour.
+    fn repeat_outline(&self, f: &mut Frame, s: &Shape) {
+        let c = if s.mod_curve { self.curve_color } else { self.color(s.inst) };
+        if let Some(b) = &s.block {
+            let (a, z) = (self.view.to_screen(Pt::new(b.t0, b.d1)), self.view.to_screen(Pt::new(b.t1, b.d0)));
+            let r = iced::Rectangle { x: a.0.min(z.0), y: a.1.min(z.1), width: (z.0 - a.0).abs(), height: (z.1 - a.1).abs().max(4.0) };
+            crate::ui::autorepeat::ghost_rect(f, r, c);
+            return;
+        }
+        let pts = self.screen(s);
+        if pts.len() < 2 {
+            return;
+        }
+        let mut b = canvas::path::Builder::new();
+        b.move_to(pts[0]);
+        for p in &pts[1..] {
+            b.line_to(*p);
+        }
+        crate::ui::autorepeat::ghost_path(f, &b.build(), c);
+    }
+
     /// A block chord's notes: a glowing row across it for each, in its note's colour (by note)
     /// or the instrument's; `ghost`: as the ghost notes of a chord being dropped (soft capsules).
     fn block_rows(&self, f: &mut Frame, inst: usize, b: &crate::model::block::Block, level: f32, alpha: f32, ghost: bool) {
@@ -713,6 +737,9 @@ impl Canvas<'_> {
             }
             for g in &self.ghosts {
                 self.ghost_outline(f, g);
+            }
+            for g in &self.repeats {
+                self.repeat_outline(f, g);
             }
             for s in self.selected.iter().filter_map(|i| self.shapes.get(*i)) {
                 self.stroke_shape(f, s, 1.7, self.alpha_shape(s) * curve(s.inst).max(0.75), area);
@@ -1221,6 +1248,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             view_key(h);
             hash_shapes(&self.shapes, h);
             hash_shapes(&self.ghosts, h);
+            hash_shapes(&self.repeats, h);
             (self.selected, self.anchor, self.tool == CanvasTool::Select, &self.muted, &self.curves).hash(h);
             (&self.locked, &self.hidden, self.points).hash(h);
             (self.by_note, &self.scales, self.curves_locked, self.curves_hidden, &self.dimmed).hash(h);
