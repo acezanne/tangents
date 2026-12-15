@@ -54,7 +54,9 @@
 //! physics playing, once every other check has passed, the menu asks "physics tangents will
 //! play out differently · turn anyway" (enter turns, esc cancels, nothing changed); turned, the
 //! matrix is built again (the balls' paths solved from the new start) and the status line says
-//! "physics re-solved".
+//! "physics re-solved". A tangent drawn by hand (`Tangent::curve`, see `bend`) has no ball: its
+//! row reads its curve, held from its end round to its start, so it turns with its shape and is
+//! not asked about; a turn that would cut its shape in two (kept twice) is refused.
 //!
 //! One undo step for all of it (session and tangents file: the canvas mark). The playhead goes
 //! to the new start; playing, the transport goes back by `off` with the music (see
@@ -205,6 +207,17 @@ impl Tangents {
         if m.rows.iter().any(|r| r.enabled && !r.targets.is_empty() && matches!(r.source, Source::Shape { .. })) {
             return Err("a canvas shape drives the matrix: its curve would not turn round".into());
         }
+        // A tangent drawn by hand is read as its curve, held from its end round to its start:
+        // it turns with its shape, unless the shape is cut in two at the new start.
+        let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+        let cut = |id: u64| {
+            crate::model::physics::find(&self.canvas.shapes, id).is_some_and(|(i, t)| {
+                t.curve.is_some() && self.canvas.shapes[i].bounds().is_some_and(|b| b.0 < off as f64 / q - 1e-9 && b.1 > off as f64 / q + 1e-9)
+            })
+        };
+        if m.rows.iter().any(|r| r.enabled && !r.targets.is_empty() && matches!(r.source, Source::Tangent { id } if cut(id))) {
+            return Err("a tangent drawn by hand would be cut in two at the new start".into());
+        }
         let eighth = soundcraft_time::TICKS_PER_QUARTER / 2;
         let swung = meta.swing > 1e-9 || meta.tracks.values().any(|s| s.swing.is_some_and(|w| w > 1e-9));
         if swung && off % eighth != 0 {
@@ -227,8 +240,9 @@ impl Tangents {
     pub(super) fn live_physics(&self) -> bool {
         let shapes = &self.canvas.shapes;
         self.projects.meta.matrix.rows.iter().filter(|r| r.enabled && !r.targets.is_empty()).any(|r| {
+            // A tangent drawn by hand has no ball: its curve turns with its shape.
             r.physics().is_some_and(|p| !p.is_default())
-                || matches!(r.source, Source::Tangent { id } if crate::model::physics::find(shapes, id).is_some())
+                || matches!(r.source, Source::Tangent { id } if crate::model::physics::find(shapes, id).is_some_and(|(_, t)| t.curve.is_none()))
         })
     }
 

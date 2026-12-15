@@ -55,6 +55,19 @@ fn family_ground(left: bool, right: bool) -> container::Style {
     }
 }
 
+/// A welcome tile's own ground: the background, opaque, so the wordmark and its glow (in the
+/// layer under the tiles) never show through. `tint`: an unfolded family's faint fill over it, as the family's ground has it.
+fn own_ground(radius: f32, tint: bool) -> impl Fn(&iced::Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(iced::Background::Color(if tint { theme::ink(7) } else { theme::background() })),
+        border: iced::Border { radius: radius.into(), ..iced::Border::default() },
+        ..container::Style::default()
+    }
+}
+
+/// The height of the line of keys at the foot (its padding under it included).
+const FOOT_H: f32 = 46.0;
+
 /// The project standing for family `fam` in `listed` (newest first): its newest version.
 fn cells_first_of(listed: &[Listed], fam: &str) -> Option<String> {
     listed.iter().find_map(|l| match l {
@@ -874,7 +887,11 @@ impl Tangents {
                 let mut line = Row::new().align_y(Alignment::Start);
                 for (j, c) in chunk.iter().enumerate() {
                     let i = r * cols + j;
-                    let cell = container(self.cell_view(i, c, true)).padding(GAP / 2.0);
+                    // Each tile on a ground of its own (the background, and a family's fill
+                    // over it), so the wordmark under the tiles never shows through one.
+                    let tint = fams[i].is_some();
+                    let tile = container(container(self.cell_view(i, c, true)).style(own_ground(tile::RADIUS, tint))).style(own_ground(tile::RADIUS, false));
+                    let cell = container(tile).padding(GAP / 2.0);
                     let line_cell: Element<'_, Message> = match &fams[i] {
                         Some(f) => {
                             let joined =
@@ -911,17 +928,30 @@ impl Tangents {
         if w.back {
             foot = foot.push(crate::ui::controls::action("back  esc", Some(g(GalleryMsg::Close))));
         }
-        // The wordmark and the quote in the upper third, the tiles under them.
-        let page = column![
+        // The wordmark and the quote in the upper third, the tiles under them. Two layers with
+        // the same bands: the wordmark (and its glow) behind, the tiles, the heading and the
+        // keys over it on their own grounds, so a handle dragged among the tiles goes behind
+        // them, and a press on a tile is the tile's (the wordmark takes what is left: see
+        // `ui::wordmark`).
+        let foot = container(foot)
+            .center_x(Length::Fill)
+            .height(FOOT_H)
+            .padding(Padding { bottom: 22.0, ..Padding::ZERO });
+        let logo = column![
             container(self.gallery.mark.view(self.look.prefs.glow, self.view.window_size())).height(Length::FillPortion(1)).padding(Padding { top: theme::TITLEBAR_CLEAR, ..Padding::ZERO }),
+            space().height(Length::FillPortion(2)),
+            space().height(FOOT_H),
+        ];
+        let page = column![
+            space().height(Length::FillPortion(1)),
             container(grid).center_x(Length::Fill).height(Length::FillPortion(2)).padding([8, 40]),
-            container(foot).center_x(Length::Fill).padding(Padding { bottom: 22.0, ..Padding::ZERO }),
+            foot,
         ];
         // No title bar: a press on the background (the wordmark's band but for its handles,
         // around and between the tiles) moves the window, as the toolbar's band does in the
         // editor.
         // Fullscreen and settings over it all, where the editor's toolbar has them.
-        stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), page, self.window_corner()]
+        stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), logo, page, self.window_corner()]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()

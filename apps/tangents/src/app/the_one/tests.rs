@@ -402,3 +402,49 @@ fn another_refusal_is_a_refusal_and_never_a_question() {
     assert!(a.status.take().is_some_and(|s| s.0.contains("pattern")));
     assert_eq!(a.studio.engine.revision, rev);
 }
+
+/// [`with_physics`] with the tangent's curve drawn by hand (see `bend`): `across` keeps its
+/// shape across the cut, else the shape is moved to start after it.
+fn with_curve(across: bool) -> (Tangents, crate::tempdir::TempFile) {
+    let (mut a, wav, id) = with_physics(true);
+    let mut shapes = a.canvas.shapes.clone();
+    let i = shapes.iter().position(|s| s.tangents.iter().any(|t| t.id == id)).unwrap();
+    let c = crate::model::physics::solved_curve(&shapes[i], &shapes[i].tangents[0].settings).unwrap();
+    shapes[i].tangents[0].curve = Some(c);
+    if !across {
+        let (t0, ..) = shapes[i].bounds().unwrap();
+        let at = off(&a) as f64 / Q as f64;
+        shapes[i] = shapes[i].shifted(at - t0 + 0.5, 0.0);
+    }
+    a.edit_shapes("edit tangent", shapes);
+    (a, wav)
+}
+
+#[test]
+fn a_tangent_drawn_by_hand_turns_without_asking_unless_cut_in_two() {
+    let (mut a, _wav) = with_curve(true);
+    assert!(!a.live_physics(), "no ball to solve again");
+    let before = content(&a);
+    let o = off(&a);
+    one(&mut a, o);
+    assert!(a.ctx.menu.is_none(), "not asked");
+    assert!(a.status.as_ref().is_some_and(|s| s.0.contains("cut in two")), "{:?}", a.status);
+    assert_eq!(content(&a), before, "refused: nothing changed");
+}
+
+#[test]
+fn a_tangent_drawn_by_hand_clear_of_the_cut_turns_with_its_shape() {
+    let (mut a, _wav) = with_curve(false);
+    assert!(!a.live_physics());
+    let id = a.canvas.shapes.iter().flat_map(|s| &s.tangents).find(|t| t.curve.is_some()).unwrap().id;
+    let n = crate::model::matrix::points_for(a.arrangement_beats());
+    let before = a.tangent_source(id, n, 0).unwrap();
+    let o = off(&a);
+    one(&mut a, o);
+    assert!(a.ctx.menu.is_none() && a.status.is_none(), "turned without asking: {:?}", a.status);
+    let after = a.tangent_source(id, n, 0).unwrap();
+    // The same signal, turned: what read at `off` reads at 0.
+    let k = (o as f64 / Q as f64 / a.arrangement_beats() * n as f64).round() as usize;
+    let err = (0..n).map(|j| (after[j] - before[(j + k) % n]).abs()).fold(0.0, f32::max);
+    assert!(err < 0.02, "turned with its shape ({err})");
+}

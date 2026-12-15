@@ -415,7 +415,7 @@ fn a_physics_slider_in_the_panel_takes_the_first_press_and_is_one_undo_step() {
     let knob = at(0.0);
     to(&mut look, knob);
     drag(&mut look, knob, at(0.6), |_| {});
-    let t = look.app.canvas.shapes[0].tangents[0];
+    let t = look.app.canvas.shapes[0].tangents[0].clone();
     // The app's lying fader (a bound slider, see `bind`): a drag moves it by as much as the
     // pointer goes (not to where it is let go, as iced's slider did).
     assert!((0.3..=1.0).contains(&t.settings.inertia), "dragged at the first press: {}", t.settings.inertia);

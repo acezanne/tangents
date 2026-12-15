@@ -23,7 +23,15 @@
 //! **Modulation.** A tangent's row reads the ball over the arrangement, normalised as a shape
 //! source is (its extent's 0…1, clipped), the shape's ends held before and after it, looped
 //! with the state carried across the arrangement's wrap ([`tangent_signal`]).
+//!
+//! **Drawn by hand.** A tangent may carry its own curve ([`Tangent::curve`], see `model::bend`):
+//! bezier anchors in its frame, first made from the ball's path fitted ([`solved_curve`]). It
+//! is then what the tangent plays and draws ([`path_points`]) and what its row reads
+//! ([`curve_signal`]: no ball, its last value held round the wrap to its start); the settings
+//! stay as they are and come back into play when the curve is dropped. Without one, the ball's
+//! path is read exactly as solved (never through the fit).
 
+use crate::model::bend::{self, Curve, Space};
 use crate::model::matrix::{Matrix, Row, Source};
 use crate::model::shapes::{Anchor, Pt, Shape};
 use serde::{Deserialize, Serialize};
@@ -92,7 +100,7 @@ impl Settings {
 }
 
 /// A physics tangent on a shape (see the module notes).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tangent {
     pub id: u64,
     #[serde(flatten)]
@@ -100,17 +108,26 @@ pub struct Tangent {
     /// Its ball plays the shape's notes.
     #[serde(default, skip_serializing_if = "is_false")]
     pub notes: bool,
+    /// The user's own curve in place of the ball's path (see `model::bend`), in its frame;
+    /// none: the path solved from the settings. The settings stay as they are under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve: Option<Curve>,
 }
 
 impl Tangent {
     pub fn new(id: u64, notes: bool) -> Tangent {
-        Tangent { id, settings: Settings::default(), notes }
+        Tangent { id, settings: Settings::default(), notes, curve: None }
+    }
+
+    /// Whether it changes anything: its settings off their defaults, or a curve of its own.
+    pub fn changes(&self) -> bool {
+        self.curve.is_some() || !self.settings.is_default()
     }
 }
 
 /// The shape carrying tangent `id`, and the tangent: (shape's place, tangent).
 pub fn find(shapes: &[Shape], id: u64) -> Option<(usize, Tangent)> {
-    shapes.iter().enumerate().find_map(|(i, s)| s.tangents.iter().find(|t| t.id == id).map(|t| (i, *t)))
+    shapes.iter().enumerate().find_map(|(i, s)| s.tangents.iter().find(|t| t.id == id).map(|t| (i, t.clone())))
 }
 
 /// A shape's frame: its time span and its extent (see the module notes).
@@ -146,6 +163,11 @@ impl Frame {
 
     pub fn time(&self, k: usize) -> f64 {
         self.t0 + k as f64 / POINTS_PER_BEAT
+    }
+
+    /// Its time and extent, for a curve kept in it (see `model::bend`).
+    pub fn space(&self) -> Space {
+        Space { t0: self.t0, span: self.t1 - self.t0, lo: self.lo, extent: self.extent }
     }
 }
 
@@ -192,16 +214,58 @@ pub fn ball_points(shape: &Shape, s: &Settings) -> Option<Vec<Pt>> {
     Some(ys.iter().enumerate().map(|(k, y)| Pt::new(f.time(k).min(f.t1), f.degree(f64::from(*y)))).collect())
 }
 
-/// The tangent that plays `shape`'s notes, if it has one that changes anything.
-pub fn notes_tangent(shape: &Shape) -> Option<&Tangent> {
-    shape.tangents.iter().find(|t| t.notes && !t.settings.is_default())
+/// The ball's path fitted with bezier anchors (see `model::bend`), in the shape's frame: the
+/// handles a tangent shows before it is edited, and its curve once it is. None for a shape
+/// without a span.
+pub fn solved_curve(shape: &Shape, s: &Settings) -> Option<Curve> {
+    let p = s.physics();
+    let (f, ys) = ball_with(shape, |_| p)?;
+    let span = f.t1 - f.t0;
+    if span <= 1e-9 {
+        return None;
+    }
+    let ts: Vec<f64> = (0..ys.len()).map(|k| (f.time(k).min(f.t1) - f.t0) / span).collect();
+    let ys: Vec<f64> = ys.iter().map(|y| f64::from(*y)).collect();
+    Some(bend::fit(&ts, &ys))
 }
 
-/// The shape as it plays: with a notes tangent, its points on the ball (a plain polyline; its
-/// other settings kept), else itself.
+/// A tangent's path in canvas space: its own curve if it has one (flattened), else the ball's
+/// path solved from its settings (exactly, not through the fit).
+pub fn path_points(shape: &Shape, t: &Tangent) -> Option<Vec<Pt>> {
+    match &t.curve {
+        Some(c) => Some(bend::flatten(&Frame::of(shape)?.space().on_canvas(c))),
+        None => ball_points(shape, &t.settings),
+    }
+}
+
+/// A tangent's own curve over one pass of an arrangement `beats` long, `n` points, as its row
+/// reads it: its extent's 0…1, clipped; the curve over its shape's span, its last value held
+/// from its end round the wrap to its start (so the signal turns with its shape, see
+/// `app::the_one`).
+pub fn curve_signal(shape: &Shape, c: &[crate::model::shapes::Anchor], beats: f64, n: usize) -> Vec<f32> {
+    let n = n.max(1);
+    let Some(f) = Frame::of(shape) else { return vec![0.5; n] };
+    let span = (f.t1 - f.t0).max(1e-12);
+    let held = c.last().map_or(0.5, |a| a.at.d);
+    (0..n)
+        .map(|k| {
+            let t = beats * k as f64 / n as f64;
+            let v = if t >= f.t0 && t <= f.t1 { bend::value_at(c, (t - f.t0) / span) } else { held };
+            v.clamp(0.0, 1.0) as f32
+        })
+        .collect()
+}
+
+/// The tangent that plays `shape`'s notes, if it has one that changes anything.
+pub fn notes_tangent(shape: &Shape) -> Option<&Tangent> {
+    shape.tangents.iter().find(|t| t.notes && t.changes())
+}
+
+/// The shape as it plays: with a notes tangent, its points on the ball (or on its own curve; a
+/// plain polyline; its other settings kept), else itself.
 pub fn played(shape: &Shape) -> std::borrow::Cow<'_, Shape> {
     let Some(t) = notes_tangent(shape) else { return std::borrow::Cow::Borrowed(shape) };
-    let Some(pts) = ball_points(shape, &t.settings) else { return std::borrow::Cow::Borrowed(shape) };
+    let Some(pts) = path_points(shape, t) else { return std::borrow::Cow::Borrowed(shape) };
     let anchors = pts.into_iter().map(Anchor::corner).collect();
     std::borrow::Cow::Owned(Shape { anchors, wave: None, env: None, tidy: None, ..shape.clone() })
 }
@@ -449,7 +513,7 @@ mod tests {
 
     #[test]
     fn settings_read_and_write_as_the_file_has_them() {
-        let t = Tangent { id: 3, settings: Settings { gravity: -0.5, ..Settings::default() }, notes: true };
+        let t = Tangent { id: 3, settings: Settings { gravity: -0.5, ..Settings::default() }, notes: true, curve: None };
         let text = serde_json::to_string(&t).unwrap();
         assert_eq!(serde_json::from_str::<Tangent>(&text).unwrap(), t);
         let bare: Tangent = serde_json::from_str(r#"{"id":4}"#).unwrap();

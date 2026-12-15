@@ -123,6 +123,9 @@ pub enum Pick {
     Width(usize),
     /// An inner voice of a block chord (shape, voice; see `model::block`): dragged up or down.
     Voice(usize, usize),
+    /// An anchor of the open physics tangent's curve, or one of its handles (see
+    /// `model::bend`).
+    Bend(usize, Option<Side>),
     #[default]
     Empty,
 }
@@ -132,7 +135,7 @@ impl Pick {
     /// are taken wherever they are drawn, over the ruler, the pitch gutter and the bar buttons
     /// too (a shape across the whole arrangement has its box's handles there).
     pub fn is_grip(self) -> bool {
-        matches!(self, Pick::Handle(..) | Pick::Anchor(_) | Pick::Box(_) | Pick::Freq(_) | Pick::Width(_))
+        matches!(self, Pick::Handle(..) | Pick::Anchor(_) | Pick::Box(_) | Pick::Freq(_) | Pick::Width(_) | Pick::Bend(..))
     }
 }
 

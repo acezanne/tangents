@@ -98,6 +98,8 @@ pub enum CanvasDrag {
     },
     /// Select tool: moving, bending or transforming shapes.
     Edit(EditDrag),
+    /// Select tool: an anchor or handle of the open physics tangent's curve (see `bend`).
+    Bend(super::bend::BendDrag),
     /// Select tool: a block chord's inner voice dragged up or down (see `block_voices`).
     Voice(super::block_voices::VoiceDrag),
     /// Select tool: a marquee from `from` to `to`, adding to the shapes in `base`.
@@ -606,6 +608,7 @@ impl Tangents {
                 self.canvas.drag = Some(CanvasDrag::Pull { at: from });
             }
             Some(CanvasDrag::Edit(d)) => self.canvas.drag = Some(CanvasDrag::Edit(self.edit_drag(d, at, mods))),
+            Some(CanvasDrag::Bend(d)) => self.canvas.drag = Some(CanvasDrag::Bend(self.bend_drag(d, at, mods))),
             Some(CanvasDrag::Voice(d)) => self.canvas.drag = Some(CanvasDrag::Voice(self.voice_drag(d, at, mods))),
             Some(CanvasDrag::Marquee { from, base, .. }) => {
                 self.marquee_to(from, at, &base);
@@ -640,6 +643,7 @@ impl Tangents {
                 }
             }
             Some(CanvasDrag::Edit(d)) if d.gesture.is_some() => self.studio.end_gesture(),
+            Some(CanvasDrag::Bend(d)) => self.bend_release(&d),
             Some(CanvasDrag::WaveGrip { gesture: Some(_), .. }) => self.studio.end_gesture(),
             Some(CanvasDrag::Voice(d)) if d.gesture.is_some() => self.studio.end_gesture(),
             _ => {}

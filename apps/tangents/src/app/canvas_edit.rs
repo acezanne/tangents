@@ -103,6 +103,10 @@ impl Tangents {
         let v = self.canvas_view();
         let p = (at.x, at.y);
         let sel = self.view.shape_sel.clone();
+        // The open physics tangent's anchors and handles first (see `bend`).
+        if self.bend_press(at, double) {
+            return;
+        }
         // A subselected point: the whole subselection moves with it.
         if !double && let Some(grab) = self.point_under(at) {
             let mut idx: Vec<usize> = self.points().iter().map(|p| p.0).collect();
@@ -185,7 +189,7 @@ impl Tangents {
                 let all = self.view.shape_sel.clone();
                 self.begin_edit(Grip::Move { grab: i }, &all, at, "move-shape");
             }
-            Pick::Empty | Pick::Voice(..) => {
+            Pick::Empty | Pick::Voice(..) | Pick::Bend(..) => {
                 self.view.group_iso.clear();
                 self.begin_marquee(at, mods.shift);
             }
@@ -394,6 +398,9 @@ impl Tangents {
     /// Delete: the selected anchor if there is one (its shape too if one anchor would be left),
     /// else the selected shapes.
     pub(super) fn delete_selection(&mut self) {
+        if self.bend_delete() {
+            return;
+        }
         let mut all = self.canvas.shapes.clone();
         if let Some((s, a)) = self.sel_anchor() {
             match all[s].without_anchor(a) {

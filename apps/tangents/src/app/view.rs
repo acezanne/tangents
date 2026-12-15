@@ -419,6 +419,7 @@ impl Tangents {
             ghosts: self.shape_ghosts(),
             repeats: self.canvas_ghosts(),
             balls: self.ball_paths(),
+            bend: self.bend_marks(),
             selected: &self.view.shape_sel,
             anchor: self.view.anchor_sel,
             points: &self.view.point_sel,

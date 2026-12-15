@@ -30,6 +30,8 @@ pub struct Mark {
     /// The gradient's phase, seconds.
     pub phase: f32,
     last: Option<Instant>,
+    /// Where the wordmark was last drawn in the window (its canvas' bounds).
+    pub drawn: std::cell::Cell<iced::Rectangle>,
 }
 
 impl Mark {
@@ -60,7 +62,7 @@ impl Mark {
     /// The wordmark with its glow pad; `window`: the window's size (handles may go anywhere in
     /// it; the glow reaches with its height).
     pub fn view(&self, glow: GlowPos, window: iced::Size) -> Element<'_, Message> {
-        let mark: Element<'_, MarkInput> = canvas(Wordmark { bend: &self.bend, phase: self.phase, handles: true, weight: 1.0, glow: crate::ui::glow::at(glow), window })
+        let mark: Element<'_, MarkInput> = canvas(Wordmark { bend: &self.bend, phase: self.phase, handles: true, weight: 1.0, glow: crate::ui::glow::at(glow), window, seen: Some(&self.drawn) })
             .width(Length::Fill)
             .height(Length::Fill)
             .into();

@@ -319,6 +319,15 @@ pub struct Wordmark<'a> {
     /// kept inside it, so it can always be grabbed again), and the glow's reach scales with
     /// its height (see `ui::glow::far_for`).
     pub window: Size,
+    /// Told where the canvas was last drawn (its bounds in the window), if given.
+    pub seen: Option<&'a std::cell::Cell<Rectangle>>,
+}
+
+/// Where handle `i` of `bend` is in the window, for a wordmark drawn at `bounds`.
+#[cfg(test)]
+pub fn handle_in_window(bend: &Bend, i: usize, bounds: Rectangle) -> Point {
+    let p = Wordmark::screen(bounds.size(), handle_at(bend, i));
+    Point::new(bounds.x + p.x, bounds.y + p.y)
 }
 
 #[derive(Default)]
@@ -489,7 +498,8 @@ impl canvas::Program<MarkInput> for Wordmark<'_> {
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.drag.is_some() => {
                 let i = state.drag?;
-                let p = cursor.position_from(bounds.position())?;
+                // Held on over the tiles (a layer above, see `app::gallery`): the drag goes on.
+                let p = cursor.land().position_from(bounds.position())?;
                 // Anywhere in the window (kept inside it, see `room`).
                 let room = self.room(bounds);
                 let p = Point::new(p.x.clamp(room.x, room.x + room.width), p.y.clamp(room.y, room.y + room.height));
@@ -511,6 +521,9 @@ impl canvas::Program<MarkInput> for Wordmark<'_> {
     }
 
     fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        if let Some(c) = self.seen {
+            c.set(bounds);
+        }
         let size = bounds.size();
         let key = (self.phase, *self.bend, theme::generation());
         if state.drawn.get() != Some(key) {
@@ -641,7 +654,7 @@ mod tests {
     #[test]
     fn a_handle_may_go_anywhere_in_the_window_but_not_out_of_it() {
         let bend = Bend::default();
-        let mark = Wordmark { bend: &bend, phase: 0.0, handles: true, weight: 1.0, glow: None, window: Size::new(1200.0, 800.0) };
+        let mark = Wordmark { bend: &bend, phase: 0.0, handles: true, weight: 1.0, glow: None, window: Size::new(1200.0, 800.0), seen: None };
         // The canvas: the window's top third, inset.
         let canvas = Rectangle { x: 100.0, y: 40.0, width: 1000.0, height: 220.0 };
         let room = mark.room(canvas);

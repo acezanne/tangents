@@ -125,6 +125,9 @@ pub struct Face {
     pub current: bool,
 }
 
+/// A tile's corner radius.
+pub const RADIUS: f32 = 10.0;
+
 /// The tile's frame: quiet; lit by hover; the keyboard's highlight an accent edge with a soft
 /// glow; the open project a fine accent line.
 pub fn frame(focused: bool, current: bool) -> impl Fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style {
@@ -148,7 +151,7 @@ pub fn frame(focused: bool, current: bool) -> impl Fn(&Theme, iced::widget::butt
         iced::widget::button::Style {
             background: Some(Background::Color(fill)),
             text_color: theme::text(),
-            border: Border { color: edge, width: if focused { 1.5 } else { 1.0 }, radius: 10.0.into() },
+            border: Border { color: edge, width: if focused { 1.5 } else { 1.0 }, radius: RADIUS.into() },
             shadow: if focused { Shadow { color: fade(theme::accent(), 0.35), offset: Vector::ZERO, blur_radius: 14.0 } } else { Shadow::default() },
             snap: true,
         }

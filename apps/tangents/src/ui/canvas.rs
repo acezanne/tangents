@@ -149,7 +149,28 @@ pub struct BallPath {
     pub pts: Vec<crate::model::shapes::Pt>,
     pub color: Color,
     pub selected: bool,
+    /// Its curve is the user's own (see `model::bend`): a small open ring by its start.
+    pub edited: bool,
 }
+
+/// The open physics tangent's curve as bezier anchors on the canvas (beats, degrees; see
+/// `app::bend`): its anchors as small dots in its colour, the selected one's handles.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BendMarks {
+    pub anchors: Vec<crate::model::shapes::Anchor>,
+    pub color: Color,
+    pub sel: Option<usize>,
+}
+
+/// Where an edited tangent's mark goes: just after its start `p` (screen; inside the grid for a
+/// shape starting at the arrangement's start), on the side the path leaves (`toward`, a point
+/// a little along it) clear of it.
+pub fn badge_spot(p: Point, toward: Point) -> Point {
+    Point::new(p.x + 5.0, if toward.y < p.y { p.y + 9.0 } else { p.y - 9.0 })
+}
+
+/// The mark's radius (and how near a press is on it).
+pub const BADGE_R: f32 = 2.6;
 
 pub struct Canvas<'a> {
     /// The shapes as they show: their offsets and scales applied (see `model::shape_xf`).
@@ -162,6 +183,8 @@ pub struct Canvas<'a> {
     /// The physics tangents' ball paths to show (thin dashed glows; a ball on each under the
     /// playhead while playing).
     pub balls: Vec<BallPath>,
+    /// The open tangent's anchors and handles, while it shows (see [`BendMarks`]).
+    pub bend: Option<BendMarks>,
     /// The selected shapes, and the selected anchor of a lone selected shape.
     pub selected: &'a [usize],
     pub anchor: Option<usize>,
@@ -638,10 +661,16 @@ impl Canvas<'_> {
         Point::new(x, y)
     }
 
-    /// The selection's handle at `p`, if one is drawn there (see [`Pick::is_grip`]).
+    /// The selection's handle at `p`, if one is drawn there (see [`Pick::is_grip`]); the open
+    /// tangent's first.
     fn grip_at(&self, p: Point) -> Option<Pick> {
         if self.tool != CanvasTool::Select || self.selected.is_empty() {
             return None;
+        }
+        if let Some(b) = &self.bend
+            && let Some((i, side)) = crate::model::bend::grip_under(&b.anchors, b.sel, (p.x, p.y), crate::model::canvas::GRIP_TOL, |q| self.view.to_screen(q))
+        {
+            return Some(Pick::Bend(i, side));
         }
         Some(pick_masked(self.view, &self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s))).filter(|g| g.is_grip())
     }
@@ -1049,6 +1078,7 @@ impl Canvas<'_> {
                 self.draw_hot_voice(f, i, k);
             }
             self.draw_balls(f);
+            self.draw_bend(f, state);
             self.draw_played(f);
             self.draw_extension(f, size);
             self.draw_draft(f, state, area);
@@ -1182,6 +1212,14 @@ impl Canvas<'_> {
             f.stroke(&path, Stroke { line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default().with_width(4.0).with_color(fade(b.color, 0.07 * g * lit * a)) });
             let dash = canvas::LineDash { segments: &[5.0, 3.0], offset: 0 };
             f.stroke(&path, Stroke { line_dash: dash, ..Stroke::default().with_width(1.1).with_color(fade(b.color, 0.8 * lit * a)) });
+            // Edited by hand: a small open ring by its start.
+            if b.edited
+                && let Some(p) = pts.first()
+            {
+                let toward = pts[pts.len().min(4) - 1];
+                let ring = Stroke::default().with_width(1.0).with_color(fade(b.color, 0.9 * lit * a));
+                f.stroke(&Path::circle(badge_spot(*p, toward), BADGE_R), ring);
+            }
             if !self.head.playing {
                 continue;
             }
@@ -1199,6 +1237,43 @@ impl Canvas<'_> {
             for (r, al) in [(8.0, 0.1), (4.5, 0.3), (2.2, 1.0)] {
                 f.fill(&Path::circle(p, r), fade(if r < 3.0 { theme::glow_core(b.color) } else { b.color }, al * a));
             }
+        }
+    }
+
+    /// The open tangent's anchors (small dots ringed in its colour: a circle smooth, a square a
+    /// corner, as the shapes' are) and the selected one's handles; brighter where the pointer
+    /// would take hold.
+    fn draw_bend(&self, f: &mut Frame, state: &Pointer) {
+        let Some(b) = self.bend.as_ref().filter(|_| self.tool == CanvasTool::Select) else { return };
+        let hot = match (state.pressed, state.grip, state.hover) {
+            (true, g @ Pick::Bend(..), _) | (false, _, Hover::Grid(g @ Pick::Bend(..))) => Some(g),
+            _ => None,
+        };
+        let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(theme::text(), a));
+        if let Some((i, a)) = b.sel.and_then(|i| b.anchors.get(i).map(|a| (i, *a))) {
+            let p = self.at(a.at);
+            for (side, h) in [(Side::In, a.h_in), (Side::Out, a.h_out)] {
+                let Some(h) = h else { continue };
+                let q = self.at(a.at.add(h));
+                let on = hot == Some(Pick::Bend(i, Some(side)));
+                f.stroke(&Path::line(p, q), line(if on { 0.7 } else { 0.38 }));
+                f.fill(&Path::circle(q, if on { 3.4 } else { 2.6 }), if on { theme::text() } else { fade(theme::text(), 0.8) });
+            }
+        }
+        let (sx, sy) = (f64::from(self.view.vp.px_per_beat), f64::from(self.view.row_h));
+        for (i, a) in b.anchors.iter().enumerate() {
+            let p = self.at(a.at);
+            let on = hot == Some(Pick::Bend(i, None));
+            let chosen = b.sel == Some(i);
+            let r = if on { 3.6 } else { 2.8 };
+            let inner = a.h_in.is_some() && a.h_out.is_some();
+            let mark = if !inner || crate::model::bend::is_smooth(a, sx, sy) {
+                Path::circle(p, r)
+            } else {
+                Path::rectangle(Point::new(p.x - r, p.y - r), Size::new(2.0 * r, 2.0 * r))
+            };
+            f.fill(&mark, if chosen { b.color } else { theme::background() });
+            f.stroke(&mark, Stroke::default().with_width(1.0).with_color(fade(b.color, if on || chosen { 1.0 } else { 0.85 })));
         }
     }
 
@@ -1562,7 +1637,7 @@ fn cursor_for(grip: Pick, pressed: bool, mods: Mods) -> mouse::Interaction {
                 I::ResizingHorizontally
             }
         }
-        Pick::Anchor(_) | Pick::Handle(..) => I::Move,
+        Pick::Anchor(_) | Pick::Handle(..) | Pick::Bend(..) => I::Move,
         Pick::Freq(_) | Pick::Width(_) => I::ResizingHorizontally,
         // A block chord's inner note: up or down.
         Pick::Voice(..) => I::ResizingVertically,

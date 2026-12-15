@@ -8,6 +8,7 @@ pub mod autorepeat;
 pub mod automation;
 pub mod binding;
 pub mod bars;
+pub mod bend;
 pub mod block;
 pub mod canvas;
 pub mod capture;

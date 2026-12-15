@@ -23,6 +23,7 @@ mod audition;
 mod aux_solo;
 mod bars;
 mod basics;
+mod bend;
 mod block_chords;
 mod block_voices;
 mod groups;
@@ -902,6 +903,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         return done;
     }
     if let Some(done) = groups::look_step(app, name) {
+        return done;
+    }
+    // A physics tangent's curve edited by hand (see `bend::look_step`).
+    if let Some(done) = bend::look_step(app, name) {
         return done;
     }
     // Creating a to-do and the ripples (see `todo_pick::look_step`).

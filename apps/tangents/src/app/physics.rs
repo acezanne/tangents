@@ -58,6 +58,10 @@ pub struct PhysState {
     pub picking: Option<u64>,
     /// The controllers' values the physics paths were last solved with (row, value).
     pub baked: Vec<(u64, f32)>,
+    /// The open tangent's selected anchor (its handles show; see `bend`).
+    pub bend_sel: Option<usize>,
+    /// The open tangent's path fitted, last made (see `bend`).
+    pub fits: super::bend::FitCache,
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +78,8 @@ pub enum PhysMsg {
     /// The target icon: pick mode for this tangent.
     Pick(u64),
     Remove(u64),
+    /// A tangent's own curve dropped: its path solved from its settings again (see `bend`).
+    Reset(u64),
     /// A row's physics transformer on or off.
     Row(u64, bool),
 }
@@ -189,6 +195,10 @@ impl Tangents {
     pub(super) fn tangent_source(&self, id: u64, n: usize, depth: u8) -> Option<Vec<f32>> {
         let (i, t) = phys::find(&self.canvas.shapes, id)?;
         let beats = self.arrangement_beats();
+        // Its own curve: read as drawn (no ball, nothing to drive).
+        if let Some(c) = &t.curve {
+            return Some(phys::curve_signal(&self.canvas.shapes[i], c, beats, n));
+        }
         let drive = self.physics_drive(id, t.settings, 1.0, n, depth);
         let base = t.settings.physics();
         Some(phys::tangent_signal(&self.canvas.shapes[i], beats, n, |k| drive.as_ref().map_or(base, |d| d[k])))
@@ -358,12 +368,14 @@ impl Tangents {
         let mut out = Vec::new();
         for (i, s) in self.canvas.shapes.iter().enumerate() {
             let selected = self.view.shape_sel.len() == 1 && self.view.shape_sel[0] == i;
-            if !selected && !playing {
+            if (!selected && !playing) || !s.tangents.iter().any(Tangent::changes) {
                 continue;
             }
-            for (k, t) in s.tangents.iter().enumerate().filter(|(_, t)| !t.settings.is_default()) {
-                if let Some(pts) = phys::ball_points(s, &t.settings) {
-                    out.push(BallPath { shape: i, pts, color: tangent_color(k), selected });
+            // As the shape shows (its offset and scale applied), as it renders.
+            let Some(s) = self.shown_shape(i) else { continue };
+            for (k, t) in s.tangents.iter().enumerate().filter(|(_, t)| t.changes()) {
+                if let Some(pts) = phys::path_points(&s, t) {
+                    out.push(BallPath { shape: i, pts, color: tangent_color(k), selected, edited: t.curve.is_some() });
                 }
             }
         }
@@ -375,11 +387,8 @@ impl Tangents {
     pub(super) fn physics_rows(&self, shape: usize) -> Vec<Element<'_, Message>> {
         let Some(s) = self.canvas.shapes.get(shape).filter(|s| !s.tangents.is_empty()) else { return Vec::new() };
         let msg = |m: PhysMsg| Message::Phys(m);
-        let label = |w: &str, faint: bool| -> Element<'_, Message> {
-            let c = if faint { theme::text_faint() } else { theme::text_dim() };
-            container(text(w.to_string()).size(theme::CAPTION).color(c).wrapping(text::Wrapping::None)).width(LABEL_W).into()
-        };
-        let mut chips = row![label("physics", s.tangents.is_empty())].spacing(4).align_y(Alignment::Center);
+        let open = s.tangents.iter().enumerate().find(|(_, t)| self.phys.open == Some(t.id));
+        let mut chips = row![physics_header(open)].spacing(4).align_y(Alignment::Center);
         let many = s.tangents.len() > 2;
         for (k, t) in s.tangents.iter().enumerate() {
             let open = self.phys.open == Some(t.id);
@@ -463,7 +472,7 @@ impl Tangents {
 
     /// The shapes and the matrix changed together by `f` (tangent ids come from the matrix):
     /// one undo step.
-    fn physics_edit(&mut self, what: &str, f: impl FnOnce(&mut Matrix, &mut Vec<Shape>)) {
+    pub(super) fn physics_edit(&mut self, what: &str, f: impl FnOnce(&mut Matrix, &mut Vec<Shape>)) {
         let (mut m, mut shapes) = (self.projects.meta.matrix.clone(), self.canvas.shapes.clone());
         f(&mut m, &mut shapes);
         if m == self.projects.meta.matrix && shapes == self.canvas.shapes {
@@ -495,7 +504,10 @@ impl Tangents {
                     self.phys.open = made;
                 }
             }
-            PhysMsg::Open(id) => self.phys.open = if self.phys.open == Some(id) { None } else { Some(id) },
+            PhysMsg::Open(id) => {
+                self.phys.open = if self.phys.open == Some(id) { None } else { Some(id) };
+                self.phys.bend_sel = None;
+            }
             PhysMsg::Set(owner, p, v) => self.physics_set(owner, p, v),
             PhysMsg::Done => {
                 if self.phys.drag.take().is_some() {
@@ -537,6 +549,14 @@ impl Tangents {
                 if self.phys.open == Some(id) {
                     self.phys.open = None;
                 }
+            }
+            PhysMsg::Reset(id) => {
+                self.phys.bend_sel = None;
+                self.physics_edit("physics-reset", |_, shapes| {
+                    if let Some(t) = shapes.iter_mut().flat_map(|s| s.tangents.iter_mut()).find(|t| t.id == id) {
+                        t.curve = None;
+                    }
+                });
             }
             PhysMsg::Row(id, on) => self.edit_matrix("matrix-physics", |m| {
                 if let Some(r) = m.row_mut(id) {
@@ -662,7 +682,7 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> bool {
     let [shape] = app.view.shape_sel.as_slice() else { return false };
     let shape = *shape;
     let _ = app.update(Message::Phys(PhysMsg::Add));
-    let Some(t) = app.canvas.shapes.get(shape).and_then(|x| x.tangents.last()).copied() else { return false };
+    let Some(t) = app.canvas.shapes.get(shape).and_then(|x| x.tangents.last()).cloned() else { return false };
     for p in Param::ALL {
         let _ = app.update(Message::Phys(PhysMsg::Set(t.id, p, s.get(p))));
     }
@@ -707,6 +727,27 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> bool {
     }
     app.phys.open = Some(t.id);
     true
+}
+
+/// The physics section's header: "physics"; with the open tangent's curve drawn by hand (see
+/// `bend`), "edited" in its colour, a press resetting it to physics. One button either way (the
+/// tree keeps its shape).
+fn physics_header<'a>(open: Option<(usize, &Tangent)>) -> Element<'a, Message> {
+    let edited = open.filter(|(_, t)| t.curve.is_some());
+    let (word, c) = match edited {
+        Some((k, _)) => ("edited", tangent_color(k)),
+        None => ("physics", theme::text_dim()),
+    };
+    let b = button(text(word).size(theme::CAPTION).color(c).wrapping(text::Wrapping::None))
+        .padding([1, 0])
+        .style(theme::icon_button(false))
+        .on_press_maybe(edited.map(|(_, t)| Message::Phys(PhysMsg::Reset(t.id))));
+    let tip = if edited.is_some() {
+        "curve edited by hand: its settings are kept but move nothing.\nclick: reset to physics"
+    } else {
+        "a ball's path solved from its settings.\nopen a tangent and drag its points on the canvas to draw your own"
+    };
+    container(crate::ui::audio_header::tip(b.into(), tip)).width(LABEL_W).into()
 }
 
 /// A filled dot `d` across.

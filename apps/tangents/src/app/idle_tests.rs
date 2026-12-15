@@ -170,6 +170,19 @@ fn the_question_before_a_turn_with_physics_rests() {
 }
 
 #[test]
+fn a_physics_tangent_edited_by_hand_and_open_rests() {
+    rests("a tangent's curve dragged, its handles showing", |l| {
+        step(l, "size=960x640");
+        let _ = l.app.update(Message::SetEditor(crate::state::Editor::Canvas));
+        assert!(super::physics::look_step(&mut l.app, "physics-shape"));
+        assert!(super::physics::look_step(&mut l.app, "tangent:cutoff:0,0.5,0.2,1"));
+        super::bend::tests::edit(&mut l.app);
+        assert!(l.app.canvas.shapes.iter().any(|s| s.tangents.iter().any(|t| t.curve.is_some())), "edited");
+        assert!(l.app.canvas.drag.is_none());
+    });
+}
+
+#[test]
 fn an_effect_dragged_into_another_order_rests() {
     rests("fx chain: a header dragged and let go", |l| {
         for s in ["size=960x640", "msg=fx-chain", "wheel=780,500,-60", "drag=720,534,720,605"] {

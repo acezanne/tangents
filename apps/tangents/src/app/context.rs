@@ -566,6 +566,10 @@ impl Tangents {
             if s.block.as_ref().is_some_and(|b| b.voices_moved()) {
                 made.push(entry("reset voices", Message::Ctx(CtxMsg::ResetVoices(i))));
             }
+            // A physics tangent drawn by hand: back to its solved path (see `bend`).
+            for (k, t) in s.tangents.iter().enumerate().filter(|(_, t)| t.curve.is_some()) {
+                made.push(entry(&format!("tangent {}: reset to physics", k + 1), wrap(Message::Phys(super::physics::PhysMsg::Reset(t.id)))));
+            }
             if !self.view.shape_sel.is_empty() {
                 made.push(entry(SPLIT_OFF, Message::Ctx(CtxMsg::SplitOff(true))));
             }

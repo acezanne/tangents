@@ -78,7 +78,7 @@ fn a_tangent_picks_a_control_and_its_settings_are_destinations_and_delete_takes_
     let synth = a.studio.synth;
     // Picked through pick mode (the target icon, then the cutoff knob).
     assert!(look_step(&mut a, "tangent:cutoff:0,0.5,0.2,1"));
-    let t = a.canvas.shapes[0].tangents[0];
+    let t = a.canvas.shapes[0].tangents[0].clone();
     assert!(!t.notes);
     let rows: Vec<Row> = a.projects.meta.matrix.rows.iter().filter(|r| r.source == Source::Tangent { id: t.id }).cloned().collect();
     assert_eq!(rows.len(), 1, "one row from the tangent");
