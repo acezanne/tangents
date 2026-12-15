@@ -31,7 +31,7 @@ use crate::ui::popover::{Align, anchored};
 use crate::ui::synth_pads::{self, Which};
 use crate::ui::synth_pane::readout;
 use crate::ui::{controls, theme};
-use iced::widget::{Column, Row, button, column, container, row, scrollable, space, text, text_input};
+use iced::widget::{Column, Row, button, column, container, row, space, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 use soundcraft_dsp::PluginInfo;
 use soundcraft_dsp::plugins::mid::names::{FAMILIES, KIT_FAMILY, PROGRAMS, SOUND_COUNT, SOUNDS, family_of, family_sounds};
@@ -192,10 +192,7 @@ impl Tangents {
         if list.is_empty() {
             sounds = sounds.push(container(text("no sound by that name").size(theme::CAPTION).color(theme::text_faint())).padding([2, 8]));
         }
-        let bar = scrollable::Scrollbar::new().width(3).scroller_width(3).margin(1);
-        let sounds = scrollable(sounds)
-            .direction(scrollable::Direction::Vertical(bar))
-            .style(theme::scroller)
+        let sounds = theme::scroll(sounds)
             .height(ROWS as f32 * ROW_H + 1.0)
             .width(SOUND_W);
         let rule = container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::line()));

@@ -401,12 +401,12 @@ impl Tangents {
         // The app's palette is the one everything draws from (it is, after boot and every
         // change: this only keeps it so).
         crate::ui::theme::install(self.palette);
+        crate::ui::theme::set_scroll_glow(self.scroll_glow());
         let content = if self.mx.window == Some(id) {
             self.matrix_view()
-        } else if self.gallery.welcome.is_some() {
-            self.welcome_view()
         } else {
-            self.view()
+            // The welcome screen or the main one, or both while they slide (see `slide`).
+            self.screens()
         };
         // A graphics error is logged and the frame dropped, not the app (see `gpu_guard`).
         iced::widget::stack![content, crate::ui::gpu_guard::view()].into()
@@ -427,6 +427,7 @@ impl Tangents {
                 Message::Resized(s) => {
                     // The main window's width: where the history timeline's track goes.
                     self.view.window_w = s.width;
+                    self.view.window_h = s.height;
                     Task::none()
                 }
                 Message::Moved(_) => Task::none(),
@@ -448,6 +449,7 @@ impl Tangents {
                 self.mx.place_changed = true;
                 Task::none()
             }
+            Message::Scrolled => self.update(Message::Scrolled),
             // Files dropped here are not taken (tracks come in through the main window).
             _ => Task::none(),
         }

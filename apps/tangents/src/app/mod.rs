@@ -119,6 +119,10 @@ pub mod roll_record;
 pub mod roll_take;
 pub mod roll_tracks;
 mod session_page;
+mod scroll_fade;
+pub(crate) mod project_index;
+pub(crate) mod project_panel;
+pub(crate) mod slide;
 pub mod sections;
 pub mod sessions;
 pub mod unroll;
@@ -378,6 +382,10 @@ pub enum Message {
     /// The timer beside the frames while playing: a tick only when frames have stopped coming
     /// (a hidden window), so upkeep does not run twice a frame.
     Backstop(Instant),
+    /// A scroll wheel or trackpad turn a widget took (the scrollbars show, see `scroll_fade`).
+    Scrolled,
+    /// The project panel (see `project_panel`).
+    Project(project_panel::PanelMsg),
     /// The settings' "open log folder".
     OpenLogFolder,
     /// The credits (see `credits`).
@@ -695,6 +703,12 @@ pub struct Tangents {
     /// The last tick at which the transport played or something was played live (see
     /// `Tangents::lively`).
     lively_at: Option<Instant>,
+    /// When something was last scrolled, while its thumb still shows (see `scroll_fade`).
+    pub(crate) scroll_seen: Option<Instant>,
+    /// The slide between the welcome and main screens, while it runs (see `slide`).
+    pub(crate) slide: Option<slide::Slide>,
+    /// The project panel's own state (see `project_panel`).
+    pub(crate) pp: project_panel::ProjectPanel,
     /// The last save before quitting failed: the next close quits anyway.
     pub(crate) quit_anyway: bool,
     /// The windowed app locks the project it has open (see `lock`); the lock held now.
@@ -739,6 +753,12 @@ pub(crate) fn window_event(e: iced::Event, status: iced::event::Status, id: wind
         iced::Event::Window(window::Event::FileDropped(p)) => Message::Audio(audio::AudioMsg::Dropped(p)),
         iced::Event::Window(window::Event::Moved(p)) => Message::Moved(p),
         iced::Event::Window(window::Event::Resized(s)) => Message::Resized(s),
+        // Esc a field took: a to-do being edited goes back as it was (see `project_panel`).
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape), .. }) => {
+            Message::Project(project_panel::PanelMsg::Escape)
+        }
+        // A turn some widget took: a scrollbar shows (see `scroll_fade`).
+        iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. }) if status == iced::event::Status::Captured => Message::Scrolled,
         // A drag in the chord panel ends wherever the button comes up.
         iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Message::Chords(chords::ChordMsg::Panel(chord_panel::PanelMsg::Release)),
         _ => return None,
@@ -1227,6 +1247,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "session-arm" => return app.look_session(None),
         "session-rec" => return app.look_session(Some((83.0, 3))),
         "session-made" => return app.look_session_made(),
+        "project-panel" => return app.look_project_panel(),
         // Sessions, stage 2: one unrolled (its page), its arrangement, a lane open, zoomed in.
         "session-unrolled" => return app.look_session_unrolled(),
         "arrangement" | "arr-lane" | "arr-zoom-in" => return app.look_arrangement(name),
@@ -1281,6 +1302,20 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             app.gallery.mark.bend(crate::ui::wordmark::Moved { handle: i, to: (at.0 + dx, at.1 + dy) });
             return true;
         }
+        // The welcome ↔ main slide held part way: `slide:<welcome|main>:<0..1>`.
+        sl if sl.starts_with("slide:") => {
+            let mut it = sl["slide:".len()..].split(':');
+            let toward = match it.next() {
+                Some("welcome") => slide::Toward::Welcome,
+                Some("main") => slide::Toward::Main,
+                _ => return false,
+            };
+            let Some(share) = it.next().and_then(|x| x.parse::<f32>().ok()) else { return false };
+            app.freeze_slide(toward, share);
+            return true;
+        }
+        // The toolbar's squiggle: to the welcome screen (sliding).
+        "home" => Message::Gallery(gallery::GalleryMsg::Home),
         "welcome-back" => {
             app.show_welcome(true);
             return true;
@@ -1899,6 +1934,9 @@ impl Tangents {
             rolls_ui: roll_tracks::RollsUi::default(),
             last_tick: None,
             lively_at: None,
+            scroll_seen: None,
+            slide: None,
+            pp: project_panel::ProjectPanel::default(),
             quit_anyway: false,
             locking: false,
             lock: None,
@@ -1935,7 +1973,18 @@ impl Tangents {
         let control = movement::is_control(&message).then(|| message.clone());
         // What may draw a shape (autorepeat waits for it, see `autorepeat`).
         let drawing = matches!(message, Message::Canvas(_) | Message::Enter | Message::Chords(_));
+        // While the screens slide, keys wait (see `slide`).
+        if self.sliding() && matches!(&message, Message::Key(iced::keyboard::Event::KeyPressed { .. })) {
+            return Task::none();
+        }
+        let welcomed = self.gallery.welcome.is_some();
+        // Notes typed in the project panel are written before anything else happens (a
+        // project left or copied keeps them; see `project_panel`).
+        if self.pp.notes_typed.is_some() && !matches!(message, Message::Project(_) | Message::Tick(_) | Message::Backstop(_) | Message::In(..) | Message::Scrolled) {
+            self.notes_flush();
+        }
         let task = self.dispatch(message);
+        self.slide_follow(welcomed);
         if let Some(m) = &control {
             self.movement_after(m);
         }
@@ -2064,14 +2113,9 @@ impl Tangents {
                     let _ = self.computer_key(&event);
                     return Task::none();
                 }
-                // The welcome screen takes every key; the projects dropdown its arrows and enter.
+                // The welcome screen takes every key.
                 if self.gallery.welcome.is_some() {
                     return self.welcome_key(&event);
-                }
-                if self.view.popup == Some(crate::state::Popup::Projects)
-                    && let Some(t) = self.dropdown_key(&event)
-                {
-                    return t;
                 }
                 // The MIDI import dialog takes no shortcuts but escape (a chooser closes, else
                 // it cancels).
@@ -2131,6 +2175,8 @@ impl Tangents {
                     return self.tick(now);
                 }
             }
+            Message::Scrolled => self.scrolled(),
+            Message::Project(m) => return self.project_panel_msg(m),
             Message::CloseRequested => return self.close_requested(),
             Message::AddRollTrack => self.add_roll_track(),
             Message::RollRec(m) => {
@@ -2247,6 +2293,8 @@ impl Tangents {
             ("sections", self.sections_live()),
             ("zoom glide", self.zoom_gliding()),
             ("draw edge scroll", self.wrap_scrolling()),
+            ("scroll fade", self.scroll_fading()),
+            ("slide", self.sliding()),
         ]
         .into_iter()
         .filter_map(|(n, on)| on.then_some(n))
@@ -2283,6 +2331,7 @@ impl Tangents {
             ("key preview", self.preview_live()),
             ("chord panel", self.chord_panel_live()),
             ("autosave", self.projects.pending()),
+            ("project panel", self.project_panel_busy()),
             ("export", self.export.busy()),
             ("device scan", self.devices.scanning()),
             ("extract", self.extract.busy()),
@@ -2615,6 +2664,9 @@ impl Tangents {
             self.lively_at = Some(now);
         }
         self.zoom_tick(now);
+        self.scroll_fade_tick();
+        self.slide_tick();
+        self.project_panel_tick(now);
         self.gallery_poll();
         self.move_tick();
         self.auto_tick();

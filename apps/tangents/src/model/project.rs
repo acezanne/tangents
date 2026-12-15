@@ -385,6 +385,14 @@ pub struct ProjectFile {
     /// the history's states, not carried into a new version.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<crate::model::artifacts::Artifact>,
+    /// The project's own words about itself (see `model::jottings`): tags, notes, to-dos. Not
+    /// in the session, not undo steps; a new version takes them along (the open to-dos only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub todos: Vec<crate::model::jottings::Todo>,
 }
 
 /// A version's origin, recorded in the version alone when it is made (the parent is only read).
@@ -523,6 +531,9 @@ impl ProjectFile {
             lineage: None,
             agent: false,
             artifacts: Vec::new(),
+            tags: Vec::new(),
+            notes: String::new(),
+            todos: Vec::new(),
         }
     }
 
@@ -827,6 +838,10 @@ impl Store {
                         history_bytes: 0,
                         lineage: None,
                         agent: false,
+                        // The project's words are not in its history: the parent's now.
+                        tags: meta.tags.clone(),
+                        notes: meta.notes.clone(),
+                        todos: meta.todos.clone(),
                         ..state.meta
                     };
                     session
@@ -897,8 +912,9 @@ impl Store {
             meta.updated = now;
             meta.history_bytes = 0;
             meta.lineage = None;
-            // The mixdowns are the original's.
+            // The mixdowns are the original's; of its to-dos, the open ones come along.
             meta.artifacts.clear();
+            meta.todos = crate::model::jottings::carried(&meta.todos);
             finish(&staging, &mut meta)?;
             let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
             let path = staging.join(META_FILE);

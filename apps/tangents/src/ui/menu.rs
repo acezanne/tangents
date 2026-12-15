@@ -6,7 +6,7 @@ use crate::model::grid::{GRIDS, Grid};
 use crate::model::scales::{COMMON_COUNT, NOTE_NAMES, mode_names};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
-use iced::widget::{Column, button, column, container, row, scrollable, space, text, text_input};
+use iced::widget::{Column, button, column, container, row, space, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 
 /// Id of the filter field of a filterable list (focused when it opens).
@@ -59,8 +59,7 @@ pub fn grouped<'a>(items: Vec<Item>, dividers: &[usize], width: f32, max_h: f32)
     }
     let lines = dividers.iter().filter(|d| **d > 0 && **d < n).count();
     let rows = n.max(1) as f32 * 24.6 + lines as f32 * 9.0 + 2.0;
-    let bar = scrollable::Scrollbar::new().width(4).scroller_width(4).margin(2);
-    let body = scrollable(col).direction(scrollable::Direction::Vertical(bar)).style(theme::scroller).height(Length::Fixed(rows.min(max_h)));
+    let body = theme::scroll(col).height(Length::Fixed(rows.min(max_h)));
     container(body).width(width).into()
 }
 

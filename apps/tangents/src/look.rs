@@ -29,6 +29,7 @@
 //!   projects dropdown's filter), `move-rec`, `move-draw` (a control's menu entries; right-click
 //!   the control first), `move-recording`, `move-take`, `move-shape` (a take or a stroke, made up), `move-playhead:<0..1>` (shown
 //!   playing there: modulated controls follow their rows), `session-arm` (a session armed),
+//!   `project-panel` (the project panel on made-up projects, tags, notes and to-dos),
 //!   `session-rec` (recording, 1:23 on its third pass, made up), `session-made` (a made-up
 //!   finished session in the project), `sessions` (the toolbar's list), `session-page` (the
 //!   newest session's page), `paste-setup` (the first bar's hits copied, four bars, the
@@ -38,6 +39,8 @@
 //! - `msg=note-colours:<fifths|scriabin|newton|rimsky|castel>`, `msg=note-depth:<0..100>`,
 //!   `msg=colour-by:<track|note>` (also `canvas-colours:`, `arrangement-colours:`: the one
 //!   switch): the look's note colours;
+//! - `msg=slide:<welcome|main>:<0..1>`: the slide between the screens held part way (toward
+//!   the welcome screen: open it first, `msg=welcome-back`);
 //! - `msg=theme:<light|dark>`: the look in that mode (its default colours);
 //! - `msg=inst:<synth|mid|piano|noise|plugin|sampler|off|midi>`: the inspected instrument's switch
 //!   there (`plugin`: its chooser open; `sampler`: the sampler playing as a plug-in; `midi`: midi
@@ -454,9 +457,22 @@ impl Look {
                 break;
             }
         }
+        // The projects' index, read off the UI thread, is in (see `project_panel`).
+        for _ in 0..400 {
+            if !self.app.index_building() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.frame(&[]);
+        }
         // A zoom glide lands (the picture shows where it goes, not a frame on the way).
         if self.app.view.glide.is_some() {
             self.app.finish_glide();
+            self.frame(&[]);
+        }
+        // So does a slide between the screens (unless held part way: `msg=slide:...`).
+        if self.app.slide.is_some_and(|s| s.frozen.is_none()) {
+            self.app.finish_slide();
             self.frame(&[]);
         }
     }

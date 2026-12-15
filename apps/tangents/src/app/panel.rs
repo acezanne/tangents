@@ -39,7 +39,7 @@ use crate::ui::popover::{Align, anchored};
 use crate::ui::synth_pane::readout;
 use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::xy::{self, Xy};
-use iced::widget::{Column, Row, button, column, container, row, scrollable, space, stack, text};
+use iced::widget::{Column, Row, button, column, container, row, space, stack, text};
 use iced::{Alignment, Color, Element, Length, Padding};
 use soundcraft_dsp::plugins::basics::BASICS_INFO;
 use soundcraft_dsp::plugins::chop::CHOP_INFO;
@@ -69,12 +69,14 @@ const TAB_ROW_H: f32 = 16.0;
 const TAB_DROP: f32 = 11.0;
 /// The inspected channel's lines (its dot's drop, the line across): its colour this strong.
 const TAB_LINE: f32 = 0.85;
-/// The inspector's right margin (its scrollbar's room).
 /// How far an option row's words sit inside its button (its horizontal padding).
 const ROW_INSET: f32 = 6.0;
 /// The room a chevron glyph leaves on its right inside its icon box.
 const CHEVRON_MARGIN: f32 = 2.5;
+/// The inspector's right margin: the room its scrollbar's thin thumb floats in.
 const INSPECTOR_RIGHT: f32 = 14.0;
+/// The panel's own margin right of the inspector's scrollable (as the mixer's above).
+const INSPECTOR_EDGE: f32 = theme::PANEL_PAD - 7.0;
 /// How much wider the main output's strip is than a track's (its stereo meter), and the most.
 const MAIN_EXTRA_W: f32 = 10.0;
 const MAIN_MAX_W: f32 = 44.0;
@@ -203,7 +205,7 @@ impl Tangents {
             // The hotspots (see `hotspots`) where the inspector was, scrolling as it does.
             let head = container(self.hotspots_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
             let list = container(self.hotspots_panel()).padding(pad).width(Length::Fill);
-            column![head, scrollable(list).id(super::autoauto::INSPECTOR_SCROLL).style(theme::scroller).height(Length::Fill)].spacing(theme::CARD_GAP)
+            column![head, theme::scroll(list).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)].spacing(theme::CARD_GAP)
         } else {
             let mut inspector = Column::new().spacing(theme::CARD_GAP).padding(pad);
             // A "midi out" track's device and its parameters, first (see `device`).
@@ -224,11 +226,11 @@ impl Tangents {
                 list = list.push(row_edge(r));
             }
             let list = list.push(inspector);
-            column![head, scrollable(list).id(super::autoauto::INSPECTOR_SCROLL).style(theme::scroller).height(Length::Fill)].spacing(theme::CARD_GAP)
+            column![head, theme::scroll(list).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)].spacing(theme::CARD_GAP)
         };
         let bottom = container(body)
             .padding(Padding {
-                right: theme::PANEL_PAD - 7.0,
+                right: INSPECTOR_EDGE,
                 top: theme::PANEL_PAD - 5.0,
                 bottom: theme::PANEL_PAD - 1.0,
                 left: theme::PANEL_PAD - 1.0,
@@ -1705,8 +1707,7 @@ impl Tangents {
                 col = col.push(pick((*name).to_string(), Some((g.track, Some(*n))), here && note == Some(*n)));
             }
         }
-        let bar = scrollable::Scrollbar::new().width(4).scroller_width(4).margin(2);
-        let list = scrollable(col).direction(scrollable::Direction::Vertical(bar)).height(Length::Shrink);
+        let list = theme::scroll(col).height(Length::Shrink);
         menu::panel(container(list).width(200).max_height(340.0))
     }
 

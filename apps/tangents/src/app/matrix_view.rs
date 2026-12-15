@@ -16,7 +16,7 @@ use crate::ui::matrix::{CurveCanvas, RangeBar, Trace};
 use crate::ui::theme::{self, TEXT_SM, fade};
 use crate::ui::xy::{self, Xy};
 use iced::widget::tooltip::Position;
-use iced::widget::{Column, button, column, container, mouse_area, row, scrollable, slider, space, stack, text, text_input};
+use iced::widget::{Column, button, column, container, mouse_area, row, slider, space, stack, text, text_input};
 use iced::{Alignment, Color, Element, Length, Padding};
 
 /// The title strip's height (the traffic lights sit in it on macOS).
@@ -83,8 +83,8 @@ impl Tangents {
     fn rows_view(&self) -> Element<'_, Message> {
         let passes = self.matrix_passes();
         let views = self.matrix_rows(passes);
-        let list = Column::from_iter(views.iter().map(|r| self.row_view(r, passes))).spacing(10).padding(Padding { right: 12.0, ..Padding::ZERO });
-        scrollable(list).style(theme::scroller).height(Length::Fill).into()
+        let list = Column::from_iter(views.iter().map(|r| self.row_view(r, passes))).spacing(10).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO });
+        theme::scroll(list).height(Length::Fill).into()
     }
 
     fn row_view(&self, r: &RowView, passes: f64) -> Element<'_, Message> {
@@ -408,7 +408,7 @@ nudge: pushing moves the value along, let go it stays",
             tracks.push((name, p.track == Some(t), Some(pick(PickMsg::Track(Some(t))))));
         }
         let tracks =
-            scrollable(controls::group(tracks)).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(3).scroller_width(3)));
+            theme::scroll_x(controls::group(tracks));
         let filters = row![search, controls::group(kinds), container(tracks).width(Length::Fill)].spacing(12).align_y(Alignment::Center);
 
         // Sources.
@@ -436,7 +436,7 @@ nudge: pushing moves the value along, let go it stays",
                 if !items.iter().any(|i| matches!(i.pick, SourcePick::Is(Source::Curve { .. } | Source::Shape { .. }))) {
                     col = col.push(container(small("no curves yet, no shapes on the canvas", theme::text_faint())).padding([6, 0]));
                 }
-                scrollable(col).style(theme::scroller).height(Length::Fill).into()
+                theme::scroll(col).height(Length::Fill).into()
             }
             PickFor::Targets(id) => {
                 let label = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map_or_else(String::new, |r| self.source_label(&r.source));
@@ -504,7 +504,7 @@ nudge: pushing moves the value along, let go it stays",
         } else if total > LIST_MAX {
             col = col.push(container(small(format!("{} more: search to narrow", total - LIST_MAX), theme::text_faint())).padding([6, 0]));
         }
-        let targets = scrollable(col).style(theme::scroller).height(Length::Fill);
+        let targets = theme::scroll(col).height(Length::Fill);
 
         let head = |s: &'static str, n: String| row![small(s, theme::text()), small(n, theme::text_dim())].spacing(8);
         // Sources and targets as wide as their content asks; the transformer (one, for now) narrow.

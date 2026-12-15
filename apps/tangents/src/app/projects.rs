@@ -442,6 +442,27 @@ impl Projects {
         self.meta_dirty = true;
     }
 
+    /// Changes the project's own words (tags, to-dos; see `model::jottings`): saved with the
+    /// next autosave, not an undo step.
+    pub fn edit_jottings(&mut self, f: impl FnOnce(&mut ProjectFile)) {
+        let before = (self.meta.tags.clone(), self.meta.todos.clone(), self.meta.notes.clone());
+        f(&mut self.meta);
+        if (&self.meta.tags, &self.meta.todos, &self.meta.notes) != (&before.0, &before.1, &before.2) {
+            self.meta_dirty = true;
+        }
+    }
+
+    /// The notes as typed: kept at once (a save or a new version reads them), written once the
+    /// typing settles (`notes_settled`).
+    pub fn type_notes(&mut self, text: String) {
+        self.meta.notes = text;
+    }
+
+    /// The typed notes are to be written (the typing has settled).
+    pub fn notes_settled(&mut self) {
+        self.meta_dirty = true;
+    }
+
     pub fn rename(&mut self, name: &str) {
         let name = name.trim();
         let name = if name.is_empty() { "untitled" } else { name };

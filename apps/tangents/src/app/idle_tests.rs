@@ -769,3 +769,23 @@ fn an_edge_handle_with_the_pointer_resting_on_it_rests() {
     let m = moving(&mut l, now);
     assert!(m.is_empty(), "a hovered edge handle: still moving at rest: {m:?}");
 }
+
+#[test]
+fn a_scrolled_inspector_rests_once_its_thumb_has_faded() {
+    rests("inspector scrolled", |l| {
+        step(l, "size=960x640");
+        step(l, "wheel=860,460,-3");
+        assert!(l.app.scroll_seen.is_some(), "the inspector took the turn");
+        assert!(l.app.frame_reasons().contains(&"scroll fade"), "the thumb shows and fades");
+    });
+}
+
+#[test]
+fn after_sliding_to_the_welcome_screen_and_back_the_app_rests() {
+    rests("slid to welcome and back", |l| {
+        let _ = l.app.update(Message::Gallery(crate::app::gallery::GalleryMsg::Home));
+        assert!(l.app.sliding(), "a slide to the welcome screen");
+        let _ = l.app.update(Message::Gallery(crate::app::gallery::GalleryMsg::Close));
+        assert!(l.app.sliding() && l.app.gallery.welcome.is_none(), "and back, sliding");
+    });
+}

@@ -9,7 +9,7 @@ use crate::ui::device_bar::{self, Bar, BarInput};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
 use crate::ui::{controls, menu};
-use iced::widget::{Column, button, column, container, row, scrollable, space, text, text_input};
+use iced::widget::{Column, button, column, container, row, space, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 use soundcraft_engine::model::TrackId;
 
@@ -403,8 +403,7 @@ impl Tangents {
                 }
             }
         }
-        let bar = scrollable::Scrollbar::new().width(4).scroller_width(4).margin(2);
-        let list = scrollable(col).direction(scrollable::Direction::Vertical(bar)).style(theme::scroller).height(Length::Fixed(300.0));
+        let list = theme::scroll(col).height(Length::Fixed(300.0));
         let tool =
             |label: &'static str, m: DeviceMsg| button(text(label).size(CAPTION)).padding([2, 6]).style(theme::icon_button(false)).on_press(msg(m));
         let foot = column![

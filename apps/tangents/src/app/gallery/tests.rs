@@ -92,19 +92,6 @@ fn the_stand_in_is_never_saved_and_new_makes_a_real_project() {
 }
 
 #[test]
-fn the_dropdown_filters_as_you_type_and_enter_opens_the_highlight() {
-    let (mut a, _dir) = app_with_projects();
-    let _ = a.update(Message::Toggle(crate::state::Popup::Projects));
-    assert_eq!(a.gallery_cells().len(), 4, "new + three");
-    let _ = a.update(Message::Gallery(GalleryMsg::Filter("tw".into())));
-    let cells = a.gallery_cells();
-    assert_eq!(cells.len(), 2);
-    assert_eq!(a.gallery.focus, 1, "the best match highlighted");
-    let _ = a.update(Message::Gallery(GalleryMsg::Enter));
-    assert_eq!(a.projects.meta.name, "two");
-}
-
-#[test]
 fn a_damaged_project_is_listed_and_not_opened() {
     let (mut a, _dir) = app_with_projects();
     let store = a.projects.store.clone().unwrap();
@@ -177,29 +164,6 @@ fn a_family_shows_once_by_its_newest_version_and_unfolds_in_tree_order() {
     let _ = a.update(Message::Key(press(Key::Character("e".into()))));
     assert_eq!(a.gallery_cells()[a.gallery.focus], Slot::Project(v3.clone()));
     assert_eq!(a.gallery_cells().len(), 4);
-    // Filtering in the dropdown finds every version.
-    a.gallery.welcome = None;
-    let _ = a.update(Message::Gallery(GalleryMsg::Filter("one".into())));
-    assert_eq!(a.gallery_cells().len(), 5);
-}
-
-#[test]
-fn the_dropdown_unfolds_a_family_with_right_and_folds_it_with_left() {
-    let (mut a, _dir) = app_with_projects();
-    let (_, [_, v3, _]) = with_versions(&mut a);
-    let _ = a.update(Message::Toggle(crate::state::Popup::Projects));
-    a.gallery.focus = a.gallery_cells().iter().position(|c| *c == Slot::Project(v3.clone())).unwrap();
-    let n = a.gallery_cells().len();
-    assert!(a.dropdown_key(&press(Key::Named(Named::ArrowRight))).is_some());
-    assert_eq!(a.gallery_cells().len(), n + 3);
-    // Right again does nothing more; left folds.
-    let _ = a.dropdown_key(&press(Key::Named(Named::ArrowRight)));
-    assert_eq!(a.gallery_cells().len(), n + 3);
-    let _ = a.dropdown_key(&press(Key::Named(Named::ArrowLeft)));
-    assert_eq!(a.gallery_cells().len(), n);
-    // On a project with no versions the arrows are not taken.
-    a.gallery.focus = 0;
-    assert!(a.dropdown_key(&press(Key::Named(Named::ArrowRight))).is_none());
 }
 
 #[test]

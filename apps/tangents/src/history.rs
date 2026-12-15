@@ -661,6 +661,10 @@ fn volatile_cleared(meta: &ProjectFile) -> ProjectFile {
         lineage: None,
         agent: false,
         artifacts: Vec::new(),
+        // The project's own words (tags, notes, to-dos) are not part of its music's states.
+        tags: Vec::new(),
+        notes: String::new(),
+        todos: Vec::new(),
         ..meta.clone()
     }
 }

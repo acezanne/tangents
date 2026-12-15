@@ -27,7 +27,7 @@ use crate::ui::controls::{bead, group};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::caption;
 use crate::ui::theme::{self, TEXT_SM};
-use iced::widget::{Column, button, canvas, column, container, mouse_area, row, scrollable, space, text};
+use iced::widget::{Column, button, canvas, column, container, mouse_area, row, space, text};
 use iced::{Alignment, Element, Length, Padding, Task};
 use soundcraft_engine::model::{Track, TrackId};
 use std::collections::HashMap;
@@ -556,8 +556,7 @@ impl Tangents {
                 }
                 (
                     text(title).size(theme::TEXT_MD).into(),
-                    scrollable(container(list).padding(Padding { right: 14.0, ..Padding::ZERO }))
-                        .style(theme::scroller)
+                    theme::scroll(container(list).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO }))
                         .height((others.len().max(1) as f32 * 60.0).min(420.0))
                         .into(),
                     row![caption("its saved state is read; it is not changed"), space().width(Length::Fill), cancel]
@@ -624,7 +623,7 @@ impl Tangents {
         // As tall as its rows, up to a point.
         let rows = offer.tracks.len() as f32 * 40.0 + offer.tracks.iter().filter(|o| o.missing > 0 || !o.left.is_empty()).count() as f32 * 18.0;
         body = body.push(
-            scrollable(container(list).padding(Padding { right: 14.0, ..Padding::ZERO })).style(theme::scroller).height(rows.clamp(40.0, 440.0)),
+            theme::scroll(container(list).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })).height(rows.clamp(40.0, 440.0)),
         );
         let n = picks.iter().filter(|p| p.on).count();
         let label = match n {

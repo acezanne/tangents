@@ -94,6 +94,9 @@ pub struct Fit {
     /// The centre's buttons at their smaller sizes (at the least widths, after the new project
     /// button).
     pub compact: bool,
+    /// The folder glyph in the project's trigger (at the least widths it gives way: the home
+    /// squiggle beside it marks the place).
+    pub folder: bool,
 }
 
 impl Fit {
@@ -138,7 +141,7 @@ const CARET_W: f32 = 9.0 + 6.0;
 pub const MIN_WINDOW_W: f32 = 960.0;
 /// The project name's least room (a few letters; at the least width, recording, the folder on
 /// the rail's centre line leaves no more).
-const NAME_MIN_W: f32 = 30.0;
+const NAME_MIN_W: f32 = 27.0;
 /// Between the side groups, the making group and the transport, at the least.
 const MIN_GAP: f32 = 16.0;
 /// The centre cluster: the gap either side of the play button (its size, and the add, session
@@ -175,20 +178,24 @@ fn text_w(s: &str, ch: f32) -> f32 {
 }
 
 /// The left group's width without the project's name. While a session is armed or recording,
-/// new project, export and the sessions counter step aside for its readout.
-fn left_fixed(recording: bool, new_button: bool) -> f32 {
+/// new project, export and the sessions counter step aside for its readout. `round`: the home
+/// squiggle's size (the round buttons', see [`Centre`]), first in the group.
+fn left_fixed(recording: bool, new_button: bool, round: f32, folder: bool) -> f32 {
     let item = theme::ITEM_GAP / 2.0;
+    let home = round + item - if folder { 0.0 } else { FOLDER_W };
     let new = if new_button { 0.0 } else { item + 30.0 };
     // Trigger (padding, folder, gap, caret, padding), new project, create mixdown, the counter, the
     // gap, undo, redo, the clock.
     let middle = if recording { 0.0 } else { item + 30.0 + item + 30.0 + item + COUNTER_W };
     // While a session is armed or recording the clock steps aside too.
     let clock = if recording { 0.0 } else { item + ROUND_D };
-    TRIGGER_FIXED + middle - new + UNDO_GAP + ROUND_D + item + ROUND_D + clock
+    home + TRIGGER_FIXED + middle - new + UNDO_GAP + ROUND_D + item + ROUND_D + clock
 }
 
 /// The project trigger's width without its name: padding, folder, gap, gap, caret, padding.
 const TRIGGER_FIXED: f32 = theme::PROJECT_PAD_X + theme::FOLDER_BOX + 8.0 + 8.0 + 9.0 + 10.0;
+/// The folder glyph and its gap, in the trigger.
+const FOLDER_W: f32 = theme::FOLDER_BOX + 8.0;
 
 /// The history clock's centre from the window's left edge, at window width `width` (the
 /// toolbar laid out as [`fit`] says, the name at its full estimated width): where the
@@ -200,7 +207,8 @@ pub fn clock_x(width: f32, name: &str, key: &str, mode: &str, grid: &str, record
     let middle = if recording { 0.0 } else { new + item + 30.0 + if sessions { item + COUNTER_W } else { 0.0 } };
     // The room before undo: a space between two items' gaps.
     let gap = item + (UNDO_GAP - theme::ITEM_GAP) + item;
-    theme::TOOLBAR_LEFT + TRIGGER_FIXED + f.name_w + middle + gap + ROUND_D + item + ROUND_D + item + ROUND_D / 2.0
+    let home = f.centre().round + item - if f.folder { 0.0 } else { FOLDER_W };
+    theme::TOOLBAR_LEFT + home + TRIGGER_FIXED + f.name_w + middle + gap + ROUND_D + item + ROUND_D + item + ROUND_D / 2.0
 }
 
 /// The centre's reach left and right of the window's centre: on the left the record button (a
@@ -230,11 +238,7 @@ fn right_w(f: &Fit, key: &str, mode: &str, grid: &str) -> f32 {
 /// name narrows to what is left of the centre cluster; at the least widths the new project button
 /// gives way, then the centre's buttons take their smaller sizes.
 pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording: bool) -> Fit {
-    let room = |c: Centre, new| width / 2.0 - centre_reach(recording, c).0 - MIN_GAP - theme::TOOLBAR_LEFT - left_fixed(recording, new);
-    let compact = room(CENTRE_FULL, recording) < NAME_MIN_W;
-    let centre = if compact { CENTRE_COMPACT } else { CENTRE_FULL };
-    let reach_r = centre_reach(recording, centre).1;
-    let room_r = width / 2.0 - reach_r - MIN_GAP - TOOLBAR_RIGHT;
+    let room = |c: Centre, new, folder| width / 2.0 - centre_reach(recording, c).0 - MIN_GAP - theme::TOOLBAR_LEFT - left_fixed(recording, new, c.round, folder);
     let full = Fit {
         captions: true,
         shuffle_slider: true,
@@ -243,7 +247,8 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
         mode_w: MODE_MAX_W,
         name_w: 0.0,
         new_button: true,
-        compact,
+        compact: false,
+        folder: true,
     };
     let steps = [
         full,
@@ -253,9 +258,18 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
         Fit { captions: false, shuffle_slider: false, shuffle_caption: false, fullscreen: false, ..full },
         Fit { captions: false, shuffle_slider: false, shuffle_caption: false, fullscreen: false, mode_w: MODE_MIN_W, ..full },
     ];
-    let mut f = steps.iter().copied().find(|f| right_w(f, key, mode, grid) <= room_r).unwrap_or(steps[steps.len() - 1]);
-    f.new_button = recording || room(centre, true) >= NAME_MIN_W;
-    let room_l = room(centre, f.new_button);
+    // The right end's step with the centre at `c`'s sizes.
+    let step = |c: Centre| {
+        let room_r = width / 2.0 - centre_reach(recording, c).1 - MIN_GAP - TOOLBAR_RIGHT;
+        steps.iter().position(|f| right_w(f, key, mode, grid) <= room_r).unwrap_or(steps.len() - 1)
+    };
+    // Smaller centre buttons when the name has no room, or when they leave the right end more.
+    let compact = room(CENTRE_FULL, recording, true) < NAME_MIN_W;
+    let centre = if compact { CENTRE_COMPACT } else { CENTRE_FULL };
+    let mut f = Fit { compact, ..steps[step(centre)] };
+    f.new_button = recording || room(centre, true, true) >= NAME_MIN_W;
+    f.folder = room(centre, f.new_button, true) >= NAME_MIN_W;
+    let room_l = room(centre, f.new_button, f.folder);
     f.name_w = text_w(name, CH_MD).min(room_l).max(NAME_MIN_W);
     f
 }
@@ -344,11 +358,17 @@ impl<'a> Toolbar<'a> {
         let open = self.open(Popup::Projects);
         let name = button(
             row![
-                icon(Icon::Folder, theme::FOLDER_BOX, if open { theme::text() } else { theme::text_dim() }),
+                // At the least widths the folder gives way (the same shape: an empty box).
+                if f.folder {
+                    icon(Icon::Folder, theme::FOLDER_BOX, if open { theme::text() } else { theme::text_dim() })
+                } else {
+                    space().width(0).into()
+                },
+                space().width(if f.folder { 8.0 } else { 0.0 }),
                 clipped(text(self.name.to_string()).size(theme::TEXT_MD).color(theme::text_dim()), f.name_w, self.rewind),
+                space().width(8),
                 crate::ui::controls::caret(open)
             ]
-            .spacing(8)
             .align_y(Alignment::Center),
         )
         .padding(Padding { top: 6.0, bottom: 6.0, left: theme::PROJECT_PAD_X, right: 10.0 })
@@ -356,6 +376,12 @@ impl<'a> Toolbar<'a> {
         .style(theme::trigger(open))
         .on_press(Message::Toggle(Popup::Projects));
         let projects = anchored(name, self.projects.take(), Align::Start, Message::Dismiss);
+        // First: the squiggle home to the welcome screen.
+        let home = tipped(
+            crate::ui::squiggle::home(f.centre().round, Message::Gallery(crate::app::gallery::GalleryMsg::Home)),
+            "welcome",
+            iced::widget::tooltip::Position::Bottom,
+        );
         let new =
             tipped(menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false), "new project", iced::widget::tooltip::Position::Bottom);
         let export = anchored(
@@ -383,7 +409,7 @@ impl<'a> Toolbar<'a> {
             history = history.push(clock);
         }
         let history = history.spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
-        let mut r = row![projects].spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
+        let mut r = row![home, projects].spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
         if self.session.is_none() {
             if f.new_button {
                 r = r.push(new);
@@ -677,9 +703,9 @@ mod tests {
                 let right = right_at(w, key, &mode, grid, recording);
                 assert!(w - TOOLBAR_RIGHT - right >= w / 2.0 + r + MIN_GAP - 0.01, "right group into the centre at {w}");
                 assert!(
-                    theme::TOOLBAR_LEFT + left_fixed(recording, f.new_button) + f.name_w <= w / 2.0 - l - MIN_GAP + 0.01,
+                    theme::TOOLBAR_LEFT + left_fixed(recording, f.new_button, f.centre().round, f.folder) + f.name_w <= w / 2.0 - l - MIN_GAP + 0.01,
                     "left group into the centre at {w} (recording {recording}): {f:?} over by {}",
-                    theme::TOOLBAR_LEFT + left_fixed(recording, f.new_button) + f.name_w - (w / 2.0 - l - MIN_GAP)
+                    theme::TOOLBAR_LEFT + left_fixed(recording, f.new_button, f.centre().round, f.folder) + f.name_w - (w / 2.0 - l - MIN_GAP)
                 );
             }
         }
@@ -703,7 +729,8 @@ mod tests {
                     && f.shuffle_slider >= last.shuffle_slider
                     && f.fullscreen >= last.fullscreen
                     && f.mode_w >= last.mode_w
-                    && f.compact <= last.compact
+                    && f.compact <= last.compact,
+                "at {w}: {f:?} after {last:?}"
             );
             last = f;
         }

@@ -58,6 +58,9 @@ pub fn main_strength() -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glow {
     pub reach: f32,
+    /// How far the bloom spreads at the pad's edge (points): at least [`FAR_MIN`], further in a
+    /// tall window (see [`far_for`]).
+    pub far: f32,
     pub inner: Color,
     pub outer: Color,
     pub bands: f32,
@@ -101,6 +104,7 @@ pub fn at(pos: GlowPos) -> Option<Glow> {
     let sum = |f: fn(&Corner) -> f32| CORNERS.iter().zip(w).map(|(c, w)| f(c) * w).sum::<f32>();
     Some(Glow {
         reach: 1.0 - (1.0 - d) * (1.0 - d),
+        far: FAR_MIN,
         inner: mix(CORNERS.map(|c| ink(c.inner)), w),
         outer: mix(CORNERS.map(|c| ink(c.outer)), w),
         bands: sum(|c| c.bands),
@@ -109,10 +113,36 @@ pub fn at(pos: GlowPos) -> Option<Glow> {
     })
 }
 
+/// The bloom's spread near the pad's centre, and at its edge at the least (points).
+pub const NEAR: f32 = 16.0;
+pub const FAR_MIN: f32 = 186.0;
+/// At the pad's edge the bloom reaches down to this share of the window's height (from the
+/// wordmark's lowest stroke), so it covers about two thirds of the screen: its last soft
+/// layers are faint, so the edge sits a little lower than the two thirds it is seen to cover.
+pub const FAR_SHARE: f32 = 0.74;
+
+/// How far the bloom spreads at the pad's edge in a window `window_h` tall whose wordmark's
+/// lowest stroke is at `bottom` (both from the window's top): down to [`FAR_SHARE`] of the
+/// height, never less than [`FAR_MIN`].
+pub fn far_for(window_h: f32, bottom: f32) -> f32 {
+    if window_h <= 0.0 {
+        return FAR_MIN;
+    }
+    (FAR_SHARE * window_h - bottom).max(FAR_MIN)
+}
+
 impl Glow {
-    /// How far the bloom spreads from the strokes (points).
+    /// How far the bloom spreads from the strokes (points): from [`NEAR`] by the centre to
+    /// `far` at the edge, smoothly. Up to [`FAR_MIN`] as it always grew (the reach is eased);
+    /// what a tall window adds beyond comes in late (cubed), so near the centre the glow is
+    /// the small one it was.
     pub fn radius(&self) -> f32 {
-        16.0 + 170.0 * self.reach
+        NEAR + (FAR_MIN - NEAR) * self.reach + (self.far - FAR_MIN).max(0.0) * self.reach.powi(3)
+    }
+
+    /// The glow reaching `far` at the edge.
+    pub fn with_far(self, far: f32) -> Self {
+        Self { far: far.max(FAR_MIN), ..self }
     }
 
     /// Its strength where it is strongest (alpha, along the strokes): gentler on paper.
@@ -377,6 +407,48 @@ mod tests {
         let l = |c: Color| 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
         let (x, y) = (l(a) + 0.05, l(b) + 0.05);
         x.max(y) / x.min(y)
+    }
+
+    #[test]
+    fn at_the_edge_the_bloom_reaches_two_thirds_down_a_window_of_any_height_and_grows_smoothly() {
+        // The wordmark's lowest stroke about a fifth of the way down.
+        for h in [640.0, 900.0, 1400.0] {
+            let bottom = h * 0.2;
+            let far = far_for(h, bottom);
+            assert!(far >= FAR_MIN);
+            assert!(bottom + far >= h * 2.0 / 3.0, "{h}: reaches {} of {h}", bottom + far);
+            let g = at(GlowPos::of(1.0, 1.0)).unwrap().with_far(far);
+            assert!((g.radius() - far).abs() < 1e-3, "the edge: all of it");
+        }
+        // Unknown window: as before.
+        assert_eq!(far_for(0.0, 100.0), FAR_MIN);
+        // Near the centre the small radius of before; between, it grows steadily.
+        let far = far_for(1000.0, 200.0);
+        let r = |d: f32| at(GlowPos::of(d, 0.0)).map_or(0.0, |g| g.with_far(far).radius());
+        assert!(r(0.06) < 40.0, "near the centre: small ({})", r(0.06));
+        let steps: Vec<f32> = (1..=20).map(|i| r(i as f32 / 20.0)).collect();
+        assert!(steps.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.15 * far), "smooth: {steps:?}");
+    }
+
+    #[test]
+    fn on_the_welcome_screen_the_text_over_the_strongest_glow_reads() {
+        // The bloom's brightest (all its layers over the ground): the quote (dim text) and the
+        // section labels (faint) over it.
+        for dark in [true, false] {
+            theme::install(if dark { theme::Palette::DARK } else { theme::Palette::LIGHT });
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let g = at(GlowPos::of(x, y)).unwrap();
+                let a: f32 = layers(&g, g.strength()).iter().map(|l| l.1).sum();
+                let bg = theme::background();
+                let lit = Color::from_rgb(bg.r + (g.inner.r - bg.r) * a, bg.g + (g.inner.g - bg.g) * a, bg.b + (g.inner.b - bg.b) * a);
+                let dim = contrast(theme::text_dim(), lit);
+                let faint = contrast(theme::text_faint(), lit);
+                eprintln!("{} ({x},{y}): dim {dim:.2} faint {faint:.2} (on the ground {:.2} {:.2})", if dark { "dark" } else { "light" }, contrast(theme::text_dim(), bg), contrast(theme::text_faint(), bg));
+                assert!(dim >= 4.5, "the quote reads: {dim:.2}");
+                assert!(faint >= 3.0, "the labels read: {faint:.2}");
+            }
+        }
+        theme::install(theme::Palette::DARK);
     }
 
     #[test]

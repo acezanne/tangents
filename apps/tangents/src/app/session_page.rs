@@ -388,7 +388,7 @@ impl Tangents {
                 list = list.push(b);
             }
         }
-        menu::panel(iced::widget::scrollable(list).style(theme::scroller).height(Length::Shrink))
+        menu::panel(theme::scroll(list).height(Length::Shrink))
     }
 
     /// A tile's sessions line: the count, the newest few by name (each opens its page).

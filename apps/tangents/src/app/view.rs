@@ -27,7 +27,7 @@ use crate::ui::scrollbar::Scrollbar;
 use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::timeline::{Head, Time};
 use crate::ui::toolbar::Toolbar;
-use iced::widget::{Column, button, canvas, column, container, row, scrollable, space, stack, text, text_input};
+use iced::widget::{Column, button, canvas, column, container, row, space, stack, text};
 use iced::{Alignment, Element, Length, Padding};
 use soundcraft_dsp::ParamInfo;
 use soundcraft_engine::model::TrackId;
@@ -194,7 +194,7 @@ impl Tangents {
             grid_text: &self.view.grid_text,
             swing: self.studio.swing(),
             fullscreen: self.fullscreen,
-            projects: (self.view.popup == Some(Popup::Projects)).then(|| self.projects_panel()),
+            projects: (self.view.popup == Some(Popup::Projects)).then(|| self.project_panel()),
             settings: (self.view.popup == Some(Popup::Settings)).then(|| self.settings_panel()),
             export: self.export_open().then(|| self.export_panel()),
             add: (self.view.popup == Some(Popup::Add)).then(|| self.add_menu()),
@@ -670,7 +670,7 @@ impl Tangents {
         if !scrolls {
             return (col.into(), natural);
         }
-        (scrollable(col).id(super::pad_keys::LANES).style(theme::scroller).height(room).into(), room)
+        (theme::scroll(col).id(super::pad_keys::LANES).height(room).into(), room)
     }
 
     fn drum_header(&self, t: TrackId) -> Element<'_, Message> {
@@ -823,26 +823,8 @@ impl Tangents {
         menu::panel(col)
     }
 
-    fn projects_panel(&self) -> Element<'_, Message> {
-        let name = text_input("untitled", &self.name_text)
-            .id(NAME_ID)
-            .on_input(Message::NameInput)
-            .on_submit(Message::NameDone)
-            .size(theme::TEXT_MD)
-            .padding([6, 10])
-            .style(theme::field);
-        let body: Element<'_, Message> =
-            if self.projects.store.is_none() { caption("projects are not saved in this mode") } else { self.dropdown_tiles() };
-        let history = self.history_section();
-        menu::panel(
-            container(column![caption("name"), name, space().height(4), caption("projects"), body, history].spacing(6).padding(6))
-                .width(420)
-                .max_height(640),
-        )
-    }
-
     /// The open project's editing history: its size, and trimming it.
-    fn history_section(&self) -> Element<'_, Message> {
+    pub(super) fn history_section(&self) -> Element<'_, Message> {
         use super::history::HistoryMsg;
         use crate::history::size_text;
         let Some(h) = &self.projects.history else { return space().height(0).into() };
@@ -912,10 +894,7 @@ impl Tangents {
             SettingsTab::LookFeel => self.look_section(),
             SettingsTab::HelpCredits => self.help_tab(),
         };
-        let bar = iced::widget::scrollable::Scrollbar::new().width(4).scroller_width(4);
-        let body = iced::widget::scrollable(container(body).padding(iced::Padding { right: 12.0, ..iced::Padding::new(4.0) }))
-            .style(theme::scroller)
-            .direction(iced::widget::scrollable::Direction::Vertical(bar));
+        let body = theme::scroll(container(body).padding(iced::Padding { right: theme::SCROLL_GUTTER + 4.0, ..iced::Padding::new(4.0) }));
         menu::panel(column![container(self.settings_tabs()).padding([0, 4]), body].spacing(10).width(316))
     }
 

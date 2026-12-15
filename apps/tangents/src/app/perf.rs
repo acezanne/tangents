@@ -21,7 +21,7 @@ use crate::model::matrix::{PerfControl, PerfKind, Source};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::perf::{Surface, SurfaceInput};
 use crate::ui::theme;
-use iced::widget::{Column, Row, container, mouse_area, opaque, pin, row, scrollable, space, text, text_input};
+use iced::widget::{Column, Row, container, mouse_area, opaque, pin, row, space, text, text_input};
 use iced::{Alignment, Element, Length, Padding, Point, Size};
 use std::cell::Cell;
 
@@ -250,8 +250,7 @@ impl Tangents {
         let side = ((inner - 12.0) / 2.0).clamp(90.0, 260.0).min(inner).min(room - HEADER_H - 64.0).max(60.0);
         let cells = self.projects.meta.matrix.perf.iter().map(|c| self.perf_cell(c, side));
         let body = Row::from_iter(cells).spacing(12).wrap().vertical_spacing(10);
-        let body = scrollable(container(body).padding(Padding { left: 12.0, right: 12.0, bottom: 10.0, top: 2.0 }))
-            .style(theme::scroller)
+        let body = theme::scroll(container(body).padding(Padding { left: 12.0, right: 12.0, bottom: 10.0, top: 2.0 }))
             .height(Length::Fill);
         let corner = mouse_area(container(icon(Icon::Expand, 10.0, theme::text_faint())).padding(3))
             .on_press(msg(PerfMsg::Grab(Grab::Resize)))

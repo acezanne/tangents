@@ -56,6 +56,8 @@ pub mod rewind;
 pub mod rolling;
 pub mod scope_lane;
 pub mod scrollbar;
+pub mod shift;
+pub mod squiggle;
 pub mod space;
 pub mod spectrum;
 pub mod sunnnnnnn;

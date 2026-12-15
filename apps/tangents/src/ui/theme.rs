@@ -1071,21 +1071,119 @@ pub fn field(_theme: &Theme, status: text_input::Status) -> text_input::Style {
     }
 }
 
-/// Thin, quiet scrollbars.
-pub fn scroller(_theme: &Theme, status: scrollable::Status) -> scrollable::Style {
-    let hovered = matches!(status, scrollable::Status::Hovered { .. } | scrollable::Status::Dragged { .. });
-    let rail = scrollable::Rail {
+/// A multi-line text box (the project's notes), as a field: quiet until focused.
+pub fn editor(_theme: &Theme, status: iced::widget::text_editor::Status) -> iced::widget::text_editor::Style {
+    let edge = if matches!(status, iced::widget::text_editor::Status::Focused { .. }) { accent() } else { line() };
+    iced::widget::text_editor::Style {
+        background: Background::Color(surface_2()),
+        border: border(edge, 1.0, RADIUS_SM),
+        placeholder: text_faint(),
+        value: text(),
+        selection: fade(accent(), 0.45),
+    }
+}
+
+// ---- scrollbars --------------------------------------------------------------------------------
+
+/// One scrollbar look for every scrollable (iOS-like): no track, a thin rounded thumb floating
+/// over the scrollable's right (or bottom) edge, taking no layout width. It shows while the
+/// pointer is over a scrollable that was just scrolled ([`set_scroll_glow`], fading out), and
+/// whenever the pointer is near its edge or the thumb is held (then thicker).
+///
+/// The rail: the band along the edge that counts as "near" (and takes a press).
+pub const SCROLL_RAIL: f32 = 7.0;
+/// The thumb's thickness when near or held; at rest [`SCROLL_THIN`].
+pub const SCROLL_THUMB: f32 = 5.0;
+pub const SCROLL_THIN: f32 = 3.0;
+/// The rail's inset from the edge.
+pub const SCROLL_MARGIN: f32 = 1.0;
+/// The room a list leaves on its right for the thumb to float over (its words clear of it).
+pub const SCROLL_GUTTER: f32 = 8.0;
+
+thread_local! {
+    /// How visible a just-scrolled scrollable's thumb is (0–1), set by the app before it draws.
+    static SCROLL_GLOW: Cell<f32> = const { Cell::new(0.0) };
+}
+
+/// Sets how visible a just-scrolled thumb is (1 while scrolling, fading to 0 after).
+pub fn set_scroll_glow(a: f32) {
+    SCROLL_GLOW.with(|c| c.set(a.clamp(0.0, 1.0)));
+}
+
+/// So, as last set.
+pub fn scroll_glow() -> f32 {
+    SCROLL_GLOW.with(Cell::get)
+}
+
+/// The shared scrollbar's geometry.
+pub fn scrollbar() -> scrollable::Scrollbar {
+    scrollable::Scrollbar::new().width(SCROLL_RAIL).scroller_width(SCROLL_THUMB).margin(SCROLL_MARGIN)
+}
+
+/// A vertical scrollable in the shared look.
+pub fn scroll<'a, M: 'a>(content: impl Into<iced::Element<'a, M>>) -> scrollable::Scrollable<'a, M> {
+    scrollable(content).direction(scrollable::Direction::Vertical(scrollbar())).style(scroller)
+}
+
+/// A horizontal one.
+pub fn scroll_x<'a, M: 'a>(content: impl Into<iced::Element<'a, M>>) -> scrollable::Scrollable<'a, M> {
+    scrollable(content).direction(scrollable::Direction::Horizontal(scrollbar())).style(scroller)
+}
+
+/// How the thumb shows: hidden, thin at `alpha`, or thick (near or held).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Thumb {
+    Hidden,
+    Thin(f32),
+    Thick,
+}
+
+/// The thumb for a scrollbar: `near` the pointer is over its rail, `held` it is dragged, `over`
+/// the pointer is over the scrollable; `glow` from [`set_scroll_glow`].
+pub fn scroll_thumb(over: bool, near: bool, held: bool, glow: f32) -> Thumb {
+    if held || near {
+        Thumb::Thick
+    } else if over && glow > 0.0 {
+        Thumb::Thin(glow)
+    } else {
+        Thumb::Hidden
+    }
+}
+
+fn rail_for(t: Thumb) -> scrollable::Rail {
+    // The thin thumb is the thick one less a clear border: the same bounds, narrower ink.
+    let (fill, edge) = match t {
+        Thumb::Hidden => (Color::TRANSPARENT, 0.0),
+        Thumb::Thin(a) => (fade(ink(120), a), (SCROLL_THUMB - SCROLL_THIN) / 2.0),
+        Thumb::Thick => (ink(150), 0.0),
+    };
+    scrollable::Rail {
         background: None,
         border: Border::default(),
         scroller: scrollable::Scroller {
-            background: Background::Color(ink(if hovered { 70 } else { 40 })),
-            border: border(Color::TRANSPARENT, 0.0, 3.0),
+            background: Background::Color(fill),
+            border: border(Color::TRANSPARENT, edge, SCROLL_THUMB / 2.0),
         },
+    }
+}
+
+/// The shared scrollbars' style (see [`scroll`]).
+pub fn scroller(_theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    use scrollable::Status as S;
+    let glow = scroll_glow();
+    let (x, y) = match status {
+        S::Active { .. } => (Thumb::Hidden, Thumb::Hidden),
+        S::Hovered { is_horizontal_scrollbar_hovered: h, is_vertical_scrollbar_hovered: v, .. } => {
+            (scroll_thumb(true, h, false, glow), scroll_thumb(true, v, false, glow))
+        }
+        S::Dragged { is_horizontal_scrollbar_dragged: h, is_vertical_scrollbar_dragged: v, .. } => {
+            (scroll_thumb(true, false, h, glow), scroll_thumb(true, false, v, glow))
+        }
     };
     scrollable::Style {
         container: container::Style::default(),
-        vertical_rail: rail,
-        horizontal_rail: rail,
+        vertical_rail: rail_for(y),
+        horizontal_rail: rail_for(x),
         gap: None,
         auto_scroll: scrollable::AutoScroll {
             background: Background::Color(popover_fill()),

@@ -22,7 +22,7 @@ use crate::ui::icons::Icon;
 use crate::ui::menu::caption;
 use crate::ui::theme::{self, CAPTION, TEXT_MD, TEXT_SM};
 use crate::ui::wordmark::{Bend, Wordmark};
-use iced::widget::{Column, button, canvas, column, container, mouse_area, row, scrollable, space, text, tooltip};
+use iced::widget::{Column, button, canvas, column, container, mouse_area, row, space, text, tooltip};
 use iced::{Alignment, Element, Length, Padding};
 
 /// The panel's widest, and the bundled list's name column.
@@ -250,10 +250,7 @@ impl Tangents {
         let close =
             tooltip(close, container(text("close  esc").size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4);
         let top = row![space().width(Length::Fill), close];
-        let bar = scrollable::Scrollbar::new().width(4).scroller_width(4);
-        let body = scrollable(container(self.credits_body()).padding(Padding { right: 14.0, ..Padding::ZERO }))
-            .style(theme::scroller)
-            .direction(scrollable::Direction::Vertical(bar))
+        let body = theme::scroll(container(self.credits_body()).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO }))
             .height(Length::Shrink);
         let panel = container(column![top, body].spacing(0)).padding(theme::PANEL_PAD).width(Length::Fill).max_width(W).style(theme::popover);
         let scrim =
@@ -266,8 +263,8 @@ impl Tangents {
     }
 
     fn credits_body(&self) -> Element<'_, Message> {
-        let logo: Element<'_, crate::ui::wordmark::Moved> =
-            canvas(Wordmark { bend: &REST, phase: self.gallery.mark.phase, handles: false, weight: 0.55, glow: None }).width(LOGO.0).height(LOGO.1).into();
+        let logo: Element<'_, crate::ui::wordmark::MarkInput> =
+            canvas(Wordmark { bend: &REST, phase: self.gallery.mark.phase, handles: false, weight: 0.55, glow: None, window: iced::Size::ZERO }).width(LOGO.0).height(LOGO.1).into();
         let logo = logo.map(|_| Message::Credits(CreditsMsg::Close));
         let mut names = Column::new().spacing(6).align_x(Alignment::Center);
         for (i, l) in NAMES.iter().enumerate() {

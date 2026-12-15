@@ -80,7 +80,7 @@ impl Tangents {
     }
 
     /// A mixdown's marker pressed: its file shown, if it is still there.
-    fn rewind_reveal(&mut self, id: &str) {
+    pub(super) fn rewind_reveal(&mut self, id: &str) {
         let Some(a) = self.projects.meta.artifacts.iter().find(|a| a.id == id) else { return };
         if !a.present() {
             return;

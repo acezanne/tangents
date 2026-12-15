@@ -262,6 +262,8 @@ pub struct View {
     pub room: f32,
     /// The main window's width, as last told (0 before).
     pub window_w: f32,
+    /// And its height.
+    pub window_h: f32,
     pub popup: Option<Popup>,
     /// Centre the piano roll on the notes at the next resize (a new or loaded project).
     pub needs_centre: bool,
@@ -381,6 +383,7 @@ impl Default for View {
             roll_top: crate::model::notes::RULER_H,
             avail_w: 0.0,
             window_w: 0.0,
+            window_h: 0.0,
             thumb_grab: None,
             folded_drums: Vec::new(),
             folded_audio: Vec::new(),
@@ -447,6 +450,11 @@ impl Default for View {
 }
 
 impl View {
+    /// The main window's size, as last told (zero before).
+    pub fn window_size(&self) -> iced::Size {
+        iced::Size::new(self.window_w, self.window_h)
+    }
+
     /// This view at a project's saved zoom (if it has one: then it is not fitted on opening).
     pub fn with_zoom(mut self, z: Option<crate::model::project::Zoom>) -> View {
         if let Some(z) = z {

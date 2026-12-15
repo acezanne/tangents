@@ -332,13 +332,11 @@ impl Tangents {
         if p == Popup::Projects {
             self.name_text = self.projects.meta.name.clone();
             if self.view.popup == Some(Popup::Projects) {
+                self.project_panel_opened();
                 self.gallery.filter.clear();
                 self.gallery.menu = None;
                 self.gallery_refresh();
-                // The open project highlighted (the newest when it is first).
-                let id = self.projects.meta.id.clone();
-                self.gallery.focus = self.gallery_cells().iter().position(|c| *c == super::gallery::Slot::Project(id.clone())).unwrap_or(0);
-                return super::keys::focus_in(super::keys::MAIN_ROOT, super::gallery::FILTER_ID);
+                return Task::none();
             }
         }
         if matches!(self.view.popup, Some(Popup::TuneMode | Popup::MidSound))
@@ -767,6 +765,8 @@ impl Tangents {
             avail_w: self.view.avail_w,
             room: self.view.room,
             pane_w: self.view.pane_w,
+            window_w: self.view.window_w,
+            window_h: self.view.window_h,
             tab_inst: self.view.tab_inst,
             tab: crate::model::mix::Channel::parse(&self.projects.meta.tab, self.studio.active),
             ..crate::state::View::default()

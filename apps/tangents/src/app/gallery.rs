@@ -19,7 +19,7 @@ use crate::ui::menu;
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
 use crate::ui::tile::{self, Face, Thumb};
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::{Column, Row, button, canvas, column, container, mouse_area, row, scrollable, space, stack, text, text_input};
+use iced::widget::{Column, Row, button, canvas, column, container, mouse_area, row, space, stack, text, text_input};
 use iced::{Alignment, Element, Length, Padding, Task};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -28,8 +28,7 @@ use std::sync::{Arc, Mutex};
 pub mod fixtures;
 pub mod mark;
 
-/// The filter field in the dropdown, and the rename field on a tile.
-pub const FILTER_ID: &str = "projects-filter";
+/// The rename field on a tile.
 pub const RENAME_ID: &str = "project-rename";
 /// The welcome screen shows this many recent projects ("all projects…" shows the rest).
 pub const RECENT: usize = 12;
@@ -108,8 +107,6 @@ pub enum GalleryMsg {
     Rename(String),
     RenameInput(String),
     RenameDone,
-    /// Enter in the dropdown's filter: the highlighted cell.
-    Enter,
     /// The welcome screen with every project (from the dropdown).
     All,
     /// Back to the open project (esc, when one was open in this run).
@@ -118,6 +115,11 @@ pub enum GalleryMsg {
     Versions(String),
     /// A wordmark handle dragged (see `mark`).
     Bend(crate::ui::wordmark::Moved),
+    /// The wordmark's shape back to rest (a double click on it).
+    Unbend,
+    /// The toolbar's squiggle: back to the welcome screen, the project kept open behind it
+    /// ("back" returns to it), as the projects' "all projects" did.
+    Home,
     /// The wordmark's gradient moves on (a tick while the welcome screen shows).
     Glow(std::time::Instant),
 }
@@ -432,7 +434,6 @@ impl Tangents {
                 }
             }
             GalleryMsg::RenameDone => self.rename_done(),
-            GalleryMsg::Enter => return self.dropdown_enter(),
             GalleryMsg::All => self.show_welcome_all(),
             GalleryMsg::Close => {
                 if self.gallery.welcome.is_some_and(|w| w.back) {
@@ -444,6 +445,11 @@ impl Tangents {
                 self.toggle_versions(&fam);
             }
             GalleryMsg::Bend(m) => self.gallery.mark.bend(m),
+            GalleryMsg::Unbend => self.gallery.mark.reset(),
+            GalleryMsg::Home => {
+                let back = !self.projects.placeholder;
+                self.show_welcome(back);
+            }
             GalleryMsg::Glow(now) => self.gallery.mark.glow(now),
         }
         Task::none()
@@ -555,42 +561,6 @@ impl Tangents {
             self.gallery_refresh();
             let n = self.gallery_cells().len();
             self.gallery.focus = self.gallery.focus.min(n.saturating_sub(1));
-        }
-    }
-
-    /// A key while the projects dropdown is open (its filter has the typing): up and down move
-    /// the highlight, enter opens it. False: not one of those.
-    pub(super) fn dropdown_key(&mut self, e: &keyboard::Event) -> Option<Task<Message>> {
-        let keyboard::Event::KeyPressed { key, .. } = e else { return None };
-        let n = self.gallery_cells().len();
-        let to = match key {
-            Key::Named(Named::ArrowDown) => (self.gallery.focus + 1).min(n.saturating_sub(1)),
-            Key::Named(Named::ArrowUp) => self.gallery.focus.saturating_sub(1),
-            Key::Named(Named::Enter) => return Some(self.dropdown_enter()),
-            // Right shows a family's versions, left folds them (the filter empty: the arrows
-            // have nothing to move in it).
-            Key::Named(arrow @ (Named::ArrowRight | Named::ArrowLeft)) if self.gallery.filter.is_empty() => {
-                let fam = self.focused_family()?;
-                let open = self.gallery.expanded.contains(&fam);
-                if open == (*arrow == Named::ArrowLeft) {
-                    self.toggle_versions(&fam);
-                }
-                return Some(Task::none());
-            }
-            _ => return None,
-        };
-        self.gallery.focus = to;
-        Some(Task::none())
-    }
-
-    pub(super) fn dropdown_enter(&mut self) -> Task<Message> {
-        match self.gallery_cells().get(self.gallery.focus).cloned() {
-            Some(Slot::New) => {
-                self.gallery_new();
-                Task::none()
-            }
-            Some(Slot::Project(id)) => self.gallery_open(&id),
-            None => Task::none(),
         }
     }
 
@@ -708,6 +678,32 @@ impl Tangents {
             r = r.push(space().width(Length::Fill)).push(chip);
         }
         Some(r.into())
+    }
+
+    /// A project's size on disk, as last measured (see `gallery_refresh`).
+    pub(super) fn disk_size(&self, id: &str) -> Option<u64> {
+        self.gallery.sizes.get(id).copied()
+    }
+
+    /// A project as a tile in the project panel's column, `w` wide (see `project_panel`): the
+    /// welcome screen's tile (its picture, its words) with one line saying why it is there; a
+    /// press opens it. None when it is not listed.
+    pub(super) fn panel_tile(&self, id: &str, why: &str, w: f32) -> Option<Element<'_, Message>> {
+        let l = self.gallery.listed.iter().find(|l| l.id() == id)?;
+        let face = self.face(l);
+        let thumb_w = (w - 18.0).max(40.0);
+        let thumb_h = (thumb_w * tile::THUMB_H / (tile::TILE_W - 18.0)).round().min(tile::THUMB_H);
+        let pic = container(canvas(Thumb { preview: self.gallery.preview(id), dim: face.damaged }).width(thumb_w).height(thumb_h))
+            .style(|_: &iced::Theme| container::Style {
+                background: Some(iced::Background::Color(theme::grid_field())),
+                border: iced::Border { color: theme::ink(14), width: 1.0, radius: 6.0.into() },
+                ..container::Style::default()
+            })
+            .clip(true);
+        let why = text(tile::short(why, 40)).size(CAPTION).color(theme::accent()).wrapping(text::Wrapping::None);
+        let words = tile::words(&face, 30, Some(why.into()));
+        let open = (!face.damaged).then(|| Message::Gallery(GalleryMsg::Open(id.to_string())));
+        Some(button(column![pic, words].spacing(8)).padding(9).width(w).style(tile::frame(false, face.current)).on_press_maybe(open).into())
     }
 
     /// A tile's menu: open, new version, versions, rename, delete (each also by the keyboard).
@@ -898,8 +894,7 @@ impl Tangents {
             let content = n_rows * (TILE_H + GAP) + 40.0;
             let top = ((size.height - content) * 0.4).max(4.0);
             let inner = container(column![heading(first_run, all, total), rows].spacing(16)).width(width);
-            scrollable(container(inner).center_x(Length::Fill).padding(Padding { top, bottom: 24.0, ..Padding::ZERO }))
-                .style(theme::scroller)
+            theme::scroll(container(inner).center_x(Length::Fill).padding(Padding { top, bottom: 24.0, ..Padding::ZERO }))
                 .height(Length::Fill)
                 .into()
         });
@@ -918,7 +913,7 @@ impl Tangents {
         }
         // The wordmark and the quote in the upper third, the tiles under them.
         let page = column![
-            container(self.gallery.mark.view(self.look.prefs.glow)).height(Length::FillPortion(1)).padding(Padding { top: theme::TITLEBAR_CLEAR, ..Padding::ZERO }),
+            container(self.gallery.mark.view(self.look.prefs.glow, self.view.window_size())).height(Length::FillPortion(1)).padding(Padding { top: theme::TITLEBAR_CLEAR, ..Padding::ZERO }),
             container(grid).center_x(Length::Fill).height(Length::FillPortion(2)).padding([8, 40]),
             container(foot).center_x(Length::Fill).padding(Padding { bottom: 22.0, ..Padding::ZERO }),
         ];
@@ -930,41 +925,6 @@ impl Tangents {
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
-    }
-
-    /// The projects in the dropdown: a filter, then the rows (new project first).
-    pub(super) fn dropdown_tiles(&self) -> Element<'_, Message> {
-        let g = |m: GalleryMsg| Message::Gallery(m);
-        let filter = text_input("filter projects", &self.gallery.filter)
-            .id(FILTER_ID)
-            .on_input(|s| Message::Gallery(GalleryMsg::Filter(s)))
-            .on_submit(Message::Gallery(GalleryMsg::Enter))
-            .size(TEXT_SM)
-            .padding([5, 9])
-            .style(theme::field);
-        let cells = self.gallery_cells();
-        let mut list = Column::new().spacing(6);
-        for (i, c) in cells.iter().enumerate() {
-            // A family's other versions, shown: set in under the one standing for it.
-            let member = match c {
-                Slot::Project(id) => self.family_of(id).is_some_and(|f| {
-                    self.gallery.filter.is_empty()
-                        && self.gallery.expanded.contains(&f.id)
-                        && cells_first_of(&self.gallery.listed, &f.id).as_deref() != Some(id.as_str())
-                }),
-                Slot::New => false,
-            };
-            let cell = self.cell_view(i, c, false);
-            list = list.push(if member { container(cell).padding(Padding { left: 16.0, ..Padding::ZERO }).into() } else { cell });
-        }
-        if cells.len() == 1 && !self.gallery.filter.is_empty() {
-            list = list.push(container(text("no project matches").size(CAPTION).color(theme::text_dim())).padding([4, 8]));
-        }
-        let all = button(text(format!("all projects on the welcome screen  {}", self.gallery.listed.len())).size(CAPTION))
-            .padding([3, 8])
-            .style(theme::pill)
-            .on_press(g(GalleryMsg::All));
-        column![filter, scrollable(list).style(theme::scroller).height(Length::Shrink), all].spacing(8).into()
     }
 }
 

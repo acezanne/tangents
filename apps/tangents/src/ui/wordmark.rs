@@ -292,6 +292,19 @@ pub struct Moved {
     pub to: Pt,
 }
 
+/// What the wordmark says: a handle moved, or a double click on the line or a handle (the
+/// shape back to rest).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MarkInput {
+    Moved(Moved),
+    Reset,
+}
+
+/// Two presses within this make a double click.
+const DOUBLE: std::time::Duration = std::time::Duration::from_millis(350);
+/// How near the line a double click counts as on it (canvas pixels).
+const LINE_HIT: f32 = 18.0;
+
 /// The wordmark: the line with `bend`, its gradient at `phase` (seconds). `handles`: its handles
 /// shown and draggable (the welcome screen's); without, a still picture (the credits' small
 /// logo). `weight` scales the tube's strokes and glows (1: the welcome screen's).
@@ -302,12 +315,18 @@ pub struct Wordmark<'a> {
     pub weight: f32,
     /// Its glow onto the background (the welcome screen's glow pad; see `ui::glow`).
     pub glow: Option<crate::ui::glow::Glow>,
+    /// The window's size (zero: unknown). A handle may be dragged anywhere in the window (only
+    /// kept inside it, so it can always be grabbed again), and the glow's reach scales with
+    /// its height (see `ui::glow::far_for`).
+    pub window: Size,
 }
 
 #[derive(Default)]
 pub struct State {
     hover: Option<usize>,
     drag: Option<usize>,
+    /// The last press on the line or a handle (for a double click).
+    pressed: Option<std::time::Instant>,
     line: canvas::Cache,
     bloom: canvas::Cache,
     /// What the cached bloom was drawn for: the glow, the offsets, the theme's generation.
@@ -333,6 +352,34 @@ impl Wordmark<'_> {
     fn design(size: Size, p: Point) -> Pt {
         let (k, o) = fit(size);
         ((p.x - o.0) / k, (p.y - o.1) / k)
+    }
+
+    /// Where a handle may go, in canvas pixels for a canvas at `bounds`: the window (less half a
+    /// bead, so it stays whole and grabbable), or the canvas when the window is not known.
+    fn room(&self, bounds: Rectangle) -> Rectangle {
+        let r = BEAD / 2.0;
+        if self.window.width <= 0.0 || self.window.height <= 0.0 {
+            return Rectangle::new(Point::ORIGIN, bounds.size());
+        }
+        Rectangle {
+            x: r - bounds.x,
+            y: r - bounds.y,
+            width: (self.window.width - 2.0 * r).max(0.0),
+            height: (self.window.height - 2.0 * r).max(0.0),
+        }
+    }
+
+    /// The window as the canvas sees it (what is drawn may reach anywhere in it).
+    fn drawable(&self, bounds: Rectangle) -> Rectangle {
+        if self.window.width <= 0.0 || self.window.height <= 0.0 {
+            return Rectangle::new(Point::ORIGIN, bounds.size());
+        }
+        Rectangle { x: -bounds.x, y: -bounds.y, width: self.window.width.max(bounds.x + bounds.width), height: self.window.height.max(bounds.y + bounds.height) }
+    }
+
+    /// Whether `p` (canvas pixels) is on the line.
+    fn on_line(&self, size: Size, p: Point) -> bool {
+        bent(self.bend).iter().flatten().any(|q| Self::screen(size, *q).distance(p) <= LINE_HIT)
     }
 
     /// The handle under `p` (canvas pixels), the nearest.
@@ -408,10 +455,10 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::from_rgb(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t)
 }
 
-impl canvas::Program<Moved> for Wordmark<'_> {
+impl canvas::Program<MarkInput> for Wordmark<'_> {
     type State = State;
 
-    fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<Moved>> {
+    fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<MarkInput>> {
         if !self.handles {
             return None;
         }
@@ -420,24 +467,40 @@ impl canvas::Program<Moved> for Wordmark<'_> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 // A drag whose release was lost (outside the window) ends here.
                 state.drag = None;
-                // Only a handle takes the press: elsewhere it moves the window (beneath).
-                let i = self.handle_under(size, cursor.position_in(bounds)?)?;
+                // Only a handle (or the line, for a double click) takes the press: elsewhere it
+                // moves the window (beneath). Handles may lie outside the canvas.
+                let p = cursor.position_from(bounds.position()).filter(|_| cursor.position().is_some())?;
+                let handle = self.handle_under(size, p);
+                let on_line = handle.is_none() && cursor.position_in(bounds).is_some() && self.on_line(size, p);
+                if handle.is_none() && !on_line {
+                    state.pressed = None;
+                    return None;
+                }
+                let now = std::time::Instant::now();
+                if state.pressed.is_some_and(|t| now.saturating_duration_since(t) <= DOUBLE) {
+                    state.pressed = None;
+                    return Some(Action::publish(MarkInput::Reset).and_capture());
+                }
+                state.pressed = Some(now);
+                // A single press on the line still moves the window (not taken).
+                let i = handle?;
                 state.drag = Some(i);
                 Some(Action::request_redraw().and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.drag.is_some() => {
                 let i = state.drag?;
                 let p = cursor.position_from(bounds.position())?;
-                // Kept on the canvas.
-                let p = Point::new(p.x.clamp(0.0, size.width), p.y.clamp(0.0, size.height));
-                Some(Action::publish(Moved { handle: i, to: Self::design(size, p) }).and_capture())
+                // Anywhere in the window (kept inside it, see `room`).
+                let room = self.room(bounds);
+                let p = Point::new(p.x.clamp(room.x, room.x + room.width), p.y.clamp(room.y, room.y + room.height));
+                Some(Action::publish(MarkInput::Moved(Moved { handle: i, to: Self::design(size, p) })).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.drag.is_some() => {
                 state.drag = None;
                 Some(Action::request_redraw().and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
-                let hover = cursor.position_in(bounds).and_then(|p| self.handle_under(size, p));
+                let hover = cursor.position_from(bounds.position()).filter(|_| cursor.position().is_some()).and_then(|p| self.handle_under(size, p));
                 (hover != state.hover).then(|| {
                     state.hover = hover;
                     Action::request_redraw()
@@ -454,16 +517,21 @@ impl canvas::Program<Moved> for Wordmark<'_> {
             state.line.clear();
             state.drawn.set(Some(key));
         }
-        let line = state.line.draw(renderer, size, |f| self.draw_line(f, size));
+        // Drawn over the whole window: a handle may have taken the line outside the canvas.
+        let room = self.drawable(bounds);
+        let line = state.line.draw_with_bounds(renderer, room, |f| self.draw_line(f, size));
         // The glow under the line (static: drawn again only when it, the bend or the theme
         // changes). Not clipped to the canvas: it spreads onto the screen round it.
         let bloom = self.glow.map(|g| {
+            let strokes: Vec<Vec<Point>> = bent(self.bend).iter().map(|s| s.iter().map(|p| Self::screen(size, *p)).collect()).collect();
+            // At the pad's edge it reaches about two thirds down the window (see `glow::far_for`).
+            let bottom = bounds.y + strokes.iter().flatten().map(|p| p.y).fold(0.0, f32::max);
+            let g = g.with_far(crate::ui::glow::far_for(self.window.height, bottom));
             let key = Some((g, *self.bend, theme::generation()));
             if *state.bloomed.borrow() != key {
                 state.bloom.clear();
                 *state.bloomed.borrow_mut() = key;
             }
-            let strokes: Vec<Vec<Point>> = bent(self.bend).iter().map(|s| s.iter().map(|p| Self::screen(size, *p)).collect()).collect();
             state.bloom.draw_with_bounds(renderer, crate::ui::glow::reach_of(&strokes, &g), |f| crate::ui::glow::bloom(f, &strokes, &g))
         });
         let mut out: Vec<Geometry> = bloom.into_iter().collect();
@@ -471,7 +539,7 @@ impl canvas::Program<Moved> for Wordmark<'_> {
         if !self.handles {
             return out;
         }
-        let mut f = Frame::new(renderer, size);
+        let mut f = Frame::with_bounds(renderer, room);
         // The handles: the mixer's beads. At rest a ring filled with the ground (the line does
         // not show through); under the pointer or held, lit in the line's ink there, glowing.
         let r = BEAD / 2.0;
@@ -497,7 +565,7 @@ impl canvas::Program<Moved> for Wordmark<'_> {
             mouse::Interaction::default()
         } else if state.drag.is_some() {
             mouse::Interaction::Grabbing
-        } else if cursor.position_in(bounds).and_then(|p| self.handle_under(bounds.size(), p)).is_some() {
+        } else if cursor.position_from(bounds.position()).filter(|_| cursor.position().is_some()).and_then(|p| self.handle_under(bounds.size(), p)).is_some() {
             mouse::Interaction::Grab
         } else {
             mouse::Interaction::default()
@@ -568,6 +636,27 @@ mod tests {
         }
         let (a, b) = (ink(0.0), ink(1.0));
         assert!((a.r - b.r).abs() < 1e-5 && (a.g - b.g).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_handle_may_go_anywhere_in_the_window_but_not_out_of_it() {
+        let bend = Bend::default();
+        let mark = Wordmark { bend: &bend, phase: 0.0, handles: true, weight: 1.0, glow: None, window: Size::new(1200.0, 800.0) };
+        // The canvas: the window's top third, inset.
+        let canvas = Rectangle { x: 100.0, y: 40.0, width: 1000.0, height: 220.0 };
+        let room = mark.room(canvas);
+        // Canvas pixels: the window's corners (less half a bead), far outside the canvas.
+        assert!((room.x - (BEAD / 2.0 - 100.0)).abs() < 1e-3 && (room.y - (BEAD / 2.0 - 40.0)).abs() < 1e-3);
+        assert!((room.x + room.width + canvas.x - (1200.0 - BEAD / 2.0)).abs() < 1e-3);
+        assert!((room.y + room.height + canvas.y - (800.0 - BEAD / 2.0)).abs() < 1e-3, "down to the window's bottom");
+        assert!(room.y + room.height > canvas.height * 2.0, "well below the canvas");
+        // What is drawn may reach the whole window.
+        let d = mark.drawable(canvas);
+        assert_eq!((d.x, d.y), (-100.0, -40.0));
+        assert!(d.width >= 1200.0 && d.height >= 800.0);
+        // The window not known: the canvas, as before.
+        let lost = Wordmark { window: Size::ZERO, ..mark };
+        assert_eq!(lost.room(canvas), Rectangle::new(Point::ORIGIN, canvas.size()));
     }
 
     #[test]

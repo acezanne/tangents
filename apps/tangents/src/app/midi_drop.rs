@@ -54,7 +54,7 @@ use crate::ui::menu::{self, caption, item};
 use crate::ui::midi_overview::{Section, Strip};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, TEXT_SM};
-use iced::widget::{Column, button, canvas, column, container, mouse_area, row, scrollable, space, text};
+use iced::widget::{Column, button, canvas, column, container, mouse_area, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
 use soundcraft_engine::Engine;
 use soundcraft_engine::model::{ClipContent, ClipId, TrackId};
@@ -717,7 +717,7 @@ impl Tangents {
             }
         }
         body = body.push(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line())));
-        body = body.push(scrollable(container(list).padding(Padding { right: 14.0, ..Padding::ZERO })).style(theme::scroller).height(Length::Fill));
+        body = body.push(theme::scroll(container(list).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })).height(Length::Fill));
         for w in d.file.warnings.iter().take(3) {
             body = body.push(caption(format!("the file is damaged: {w}")));
         }

@@ -1,0 +1,233 @@
+//! The slide between the welcome screen and the main screen, as a slideshow moves on: going to
+//! the welcome screen it comes in from the left while the main screen moves off to the right;
+//! opening a project the welcome screen leaves to the left while the main screen comes in from
+//! the right. [`DURATION`], eased out (cubic).
+//!
+//! Both screens are laid out and drawn during the slide, each the window's width, side by side
+//! (`pin`s, so canvases move with their layout). Every way between the two screens slides (the
+//! squiggle, opening or making a project, "back", the look steps): a change of screen seen after
+//! any message starts one. While it runs the frames tick; once it has ended nothing more is
+//! drawn. Input is set aside meanwhile: both screens are inert (no events, no pointer, see
+//! `ui::shift`), and keys are dropped (the audio runs on its own thread and is never held).
+//!
+//! The window's tree keeps one shape (see `tips`): a stack of the main screen's slot and the
+//! welcome screen's, each the screen or nothing; the shift round a screen is transparent to its
+//! widgets' state, so a slide neither starts nor ends with a screen's state lost.
+
+use super::{Message, Tangents};
+use crate::ui::shift::shift;
+use iced::widget::{space, stack};
+use iced::{Element, Length};
+use std::time::{Duration, Instant};
+
+/// How long a slide takes.
+pub const DURATION: Duration = Duration::from_millis(320);
+
+/// Which way a slide goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Toward {
+    /// The welcome screen in from the left, the main screen off to the right.
+    Welcome,
+    /// The welcome screen off to the left, the main screen in from the right.
+    Main,
+}
+
+/// A slide under way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slide {
+    pub toward: Toward,
+    pub start: Instant,
+    /// Held at this share of the way (the look's `msg=slide:<0..1>`): it never ends by itself.
+    pub frozen: Option<f32>,
+}
+
+/// Ease-out cubic.
+pub fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+impl Slide {
+    /// How far along it is at `now`, 0 … 1 (linear).
+    pub fn progress(&self, now: Instant) -> f32 {
+        if let Some(f) = self.frozen {
+            return f.clamp(0.0, 1.0);
+        }
+        now.saturating_duration_since(self.start).as_secs_f32() / DURATION.as_secs_f32()
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        self.frozen.is_none() && self.progress(now) >= 1.0
+    }
+
+    /// The two screens' left edges (main, welcome) in a window `w` wide at `now`.
+    pub fn offsets(&self, now: Instant, w: f32) -> (f32, f32) {
+        let e = ease(self.progress(now));
+        match self.toward {
+            // Main from 0 to +w, welcome from -w to 0.
+            Toward::Welcome => (e * w, (e - 1.0) * w),
+            // Welcome from 0 to -w, main from +w to 0.
+            Toward::Main => ((1.0 - e) * w, -e * w),
+        }
+    }
+}
+
+impl Tangents {
+    /// After a message: if it changed which screen shows, a slide starts (or turns round).
+    pub(super) fn slide_follow(&mut self, was_welcome: bool) {
+        let now_welcome = self.gallery.welcome.is_some();
+        if was_welcome == now_welcome {
+            return;
+        }
+        let toward = if now_welcome { Toward::Welcome } else { Toward::Main };
+        self.slide = Some(Slide { toward, start: Instant::now(), frozen: None });
+    }
+
+    /// The app's clock for the slide: its last tick, or the moment it started.
+    fn slide_now(&self) -> Instant {
+        match (self.slide, self.last_tick) {
+            (Some(s), Some(t)) if t > s.start => t,
+            (Some(s), _) => s.start,
+            _ => Instant::now(),
+        }
+    }
+
+    /// Whether a slide is under way (the frames tick, input waits).
+    pub(crate) fn sliding(&self) -> bool {
+        self.slide.is_some()
+    }
+
+    /// Upkeep: a slide that has run its time ends.
+    pub(super) fn slide_tick(&mut self) {
+        if self.slide.is_some_and(|s| s.done(self.slide_now())) {
+            self.slide = None;
+        }
+    }
+
+    /// Ends a slide now (the look, before its pictures, unless held).
+    pub(crate) fn finish_slide(&mut self) {
+        if self.slide.is_some_and(|s| s.frozen.is_none()) {
+            self.slide = None;
+        }
+    }
+
+    /// The look's `slide:<to>:<share>`: a slide toward `to` held at `share` of the way.
+    pub(crate) fn freeze_slide(&mut self, toward: Toward, share: f32) {
+        self.slide = Some(Slide { toward, start: Instant::now(), frozen: Some(share) });
+    }
+
+    /// The main window's content: the screen that shows, or both while sliding (see the module
+    /// notes), always in the one shape: the main screen's slot under the welcome screen's.
+    pub(super) fn screens(&self) -> Element<'_, Message> {
+        let w = self.view.window_w.max(1.0);
+        let (main_x, welcome_x) = match self.slide {
+            Some(s) => {
+                let (m, wx) = s.offsets(self.slide_now(), w);
+                (Some(m), Some(wx))
+            }
+            None if self.gallery.welcome.is_some() => (None, Some(0.0)),
+            None => (Some(0.0), None),
+        };
+        let inert = self.slide.is_some();
+        let main: Element<'_, Message> = match main_x {
+            Some(x) => shift(self.view(), x, inert).into(),
+            None => space().into(),
+        };
+        let welcome: Element<'_, Message> = match welcome_x {
+            Some(x) => shift(self.welcome_view(), x, inert).into(),
+            None => space().into(),
+        };
+        stack![main, welcome].width(Length::Fill).height(Length::Fill).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::gallery::GalleryMsg;
+
+    #[test]
+    fn the_ease_is_out_cubic_from_rest_to_rest() {
+        assert_eq!(ease(0.0), 0.0);
+        assert_eq!(ease(1.0), 1.0);
+        assert!((ease(0.5) - 0.875).abs() < 1e-6, "quick at first, slow to land");
+        assert!((0..20).all(|i| ease(i as f32 / 20.0) <= ease((i + 1) as f32 / 20.0)));
+    }
+
+    #[test]
+    fn going_to_welcome_it_comes_from_the_left_and_main_leaves_to_the_right() {
+        let t0 = Instant::now();
+        let s = Slide { toward: Toward::Welcome, start: t0, frozen: None };
+        assert_eq!(s.offsets(t0, 1000.0), (0.0, -1000.0));
+        let (m, w) = s.offsets(t0 + DURATION / 2, 1000.0);
+        assert!(m > 500.0 && w > -500.0 && w < 0.0, "half time, more than half way: {m} {w}");
+        assert!((m - w - 1000.0).abs() < 1e-3, "side by side");
+        assert_eq!(s.offsets(t0 + DURATION, 1000.0), (1000.0, 0.0));
+        assert!(!s.done(t0 + DURATION / 2) && s.done(t0 + DURATION));
+    }
+
+    #[test]
+    fn opening_a_project_welcome_leaves_to_the_left_and_main_comes_from_the_right() {
+        let t0 = Instant::now();
+        let s = Slide { toward: Toward::Main, start: t0, frozen: None };
+        assert_eq!(s.offsets(t0, 800.0), (800.0, 0.0));
+        let (m, w) = s.offsets(t0 + DURATION / 2, 800.0);
+        assert!(m < 400.0 && m > 0.0 && w < -400.0 && (m - w - 800.0).abs() < 1e-3);
+        assert_eq!(s.offsets(t0 + DURATION * 2, 800.0), (0.0, -800.0));
+    }
+
+    #[test]
+    fn a_held_slide_stays_put_until_let_go() {
+        let t0 = Instant::now();
+        let s = Slide { toward: Toward::Main, start: t0, frozen: Some(0.5) };
+        assert_eq!(s.offsets(t0 + Duration::from_secs(9), 100.0), s.offsets(t0, 100.0));
+        assert!(!s.done(t0 + Duration::from_secs(9)));
+    }
+
+    #[test]
+    fn the_squiggle_at_the_top_left_goes_to_the_welcome_screen() {
+        let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else { return };
+        for size in ["size=960x640", "size=1440x900"] {
+            l.step(size).unwrap();
+            if l.app.gallery.welcome.is_some() {
+                let _ = l.app.update(Message::Gallery(GalleryMsg::Close));
+                l.step("move=500,500").unwrap();
+            }
+            assert!(l.app.gallery.welcome.is_none());
+            l.step("click=34,46").unwrap();
+            assert!(l.app.gallery.welcome.is_some(), "{size}: the welcome screen");
+        }
+    }
+
+    #[test]
+    fn home_slides_to_welcome_back_slides_to_main_and_then_the_app_rests() {
+        let mut a = Tangents::boot(None);
+        assert!(!a.sliding());
+        let _ = a.update(Message::Gallery(GalleryMsg::Home));
+        assert!(a.gallery.welcome.is_some(), "the welcome screen");
+        let s = a.slide.expect("a slide");
+        assert_eq!(s.toward, Toward::Welcome);
+        assert!(a.frame_reasons().contains(&"slide"));
+        // Keys wait while it runs.
+        let space = iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+            modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+            physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::Space),
+            location: iced::keyboard::Location::Standard,
+            modifiers: iced::keyboard::Modifiers::default(),
+            text: Some(" ".into()),
+            repeat: false,
+        };
+        let _ = a.update(Message::Key(space));
+        assert!(!a.player.is_playing(), "space did nothing mid-slide");
+        let _ = a.update(Message::Tick(s.start + DURATION / 2));
+        assert!(a.sliding());
+        let _ = a.update(Message::Tick(s.start + DURATION + Duration::from_millis(5)));
+        assert!(!a.sliding(), "it ended");
+        assert!(!a.frame_reasons().contains(&"slide"), "and rests");
+        // Back: the other way.
+        let _ = a.update(Message::Gallery(GalleryMsg::Close));
+        assert!(a.gallery.welcome.is_none());
+        assert_eq!(a.slide.map(|s| s.toward), Some(Toward::Main));
+    }
+}

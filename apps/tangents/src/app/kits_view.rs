@@ -7,7 +7,7 @@ use crate::model::drums::ROWS;
 use crate::ui::menu::{self, caption, item};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, TEXT_SM};
-use iced::widget::{Column, Row, button, column, container, mouse_area, row, scrollable, space, text, text_input};
+use iced::widget::{Column, Row, button, column, container, mouse_area, row, space, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 
 const W: f32 = 900.0;
@@ -100,7 +100,7 @@ impl Tangents {
                 list = list.push(line);
             }
         }
-        body = body.push(scrollable(container(list).padding(Padding { right: 14.0, ..Padding::ZERO })).style(theme::scroller).height(Length::Fill));
+        body = body.push(theme::scroll(container(list).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })).height(Length::Fill));
 
         let mut foot = row![].spacing(10).align_y(Alignment::Center);
         if ed.existing {
