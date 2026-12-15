@@ -29,6 +29,7 @@
 //! as a thin dashed glow in the tangent's colour; while playing every shape's do (quieter),
 //! and a small glowing ball rides each path under the playhead.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::matrix::{self, Matrix, Row, Source, Target, What};
 use crate::model::physics::{self as phys, Settings, Tangent};
@@ -392,11 +393,11 @@ impl Tangents {
         let many = s.tangents.len() > 2;
         for (k, t) in s.tangents.iter().enumerate() {
             let open = self.phys.open == Some(t.id);
-            let mut body = row![dot(tangent_color(k), 6.0), text(format!("{}", k + 1)).size(theme::CAPTION).color(theme::text())]
+            let mut body = row![dot(tangent_color(k), 6.0), text(format!("{}", k + 1)).type_size(theme::CAPTION).color(theme::text())]
                 .spacing(3)
                 .align_y(Alignment::Center);
             if !many {
-                body = body.push(text(short(&self.tangent_target_word(t), 7)).size(theme::CAPTION).color(theme::text_dim()));
+                body = body.push(text(short(&self.tangent_target_word(t), 7)).type_size(theme::CAPTION).color(theme::text_dim()));
             }
             chips = chips.push(button(body).padding([1, 5]).style(crate::ui::controls::option_style(open)).on_press(msg(PhysMsg::Open(t.id))));
         }
@@ -418,7 +419,7 @@ impl Tangents {
     pub(super) fn physics_title_plus(&self, shape: usize) -> Option<Element<'_, Message>> {
         // A block chord plays its own notes: no ball.
         self.canvas.shapes.get(shape).filter(|s| s.tangents.is_empty() && s.block.is_none())?;
-        let body = row![text("physics").size(theme::CAPTION).color(theme::text_faint()), icon(Icon::Plus, 10.0, theme::text_faint())]
+        let body = row![text("physics").type_size(theme::CAPTION).color(theme::text_faint()), icon(Icon::Plus, 10.0, theme::text_faint())]
             .spacing(3)
             .align_y(Alignment::Center);
         let b = button(body).padding([0, 2]).style(theme::icon_button(false)).on_press(Message::Phys(PhysMsg::Add));
@@ -451,7 +452,7 @@ impl Tangents {
     fn tangent_target_row(&self, k: usize, t: &Tangent) -> Element<'_, Message> {
         let id = t.id;
         let picking = self.phys.picking == Some(id) && self.ctx.picking.is_some();
-        let notes = button(text("notes").size(theme::CAPTION).color(theme::text()))
+        let notes = button(text("notes").type_size(theme::CAPTION).color(theme::text()))
             .padding([1, 6])
             .style(crate::ui::controls::option_style(t.notes))
             .on_press(Message::Phys(PhysMsg::Notes(id)));
@@ -461,12 +462,12 @@ impl Tangents {
             .on_press(Message::Phys(PhysMsg::Pick(id)));
         let aim = crate::ui::audio_header::tip(aim.into(), "target: click this, then any control the matrix reaches");
         let word = if t.notes { String::new() } else { self.tangent_target_word(t) };
-        let word = container(text(short(&word, 12)).size(theme::CAPTION).color(tangent_color(k)).wrapping(text::Wrapping::None)).width(Length::Fill);
+        let word = container(text(short(&word, 12)).type_size(theme::CAPTION).color(tangent_color(k)).wrapping(text::Wrapping::None)).width(Length::Fill);
         let remove = button(icon(Icon::Reset, 12.0, theme::text_dim()))
             .padding([2, 3])
             .style(theme::icon_button(false))
             .on_press(Message::Phys(PhysMsg::Remove(id)));
-        let name = container(text("target").size(theme::CAPTION).color(theme::text_dim())).width(LABEL_W);
+        let name = container(text("target").type_size(theme::CAPTION).color(theme::text_dim())).width(LABEL_W);
         row![name, notes, aim, word, remove].spacing(4).align_y(Alignment::Center).height(super::tips::ROW_H).into()
     }
 
@@ -738,7 +739,7 @@ fn physics_header<'a>(open: Option<(usize, &Tangent)>) -> Element<'a, Message> {
         Some((k, _)) => ("edited", tangent_color(k)),
         None => ("physics", theme::text_dim()),
     };
-    let b = button(text(word).size(theme::CAPTION).color(c).wrapping(text::Wrapping::None))
+    let b = button(text(word).type_size(theme::CAPTION).color(c).wrapping(text::Wrapping::None))
         .padding([1, 0])
         .style(theme::icon_button(false))
         .on_press_maybe(edited.map(|(_, t)| Message::Phys(PhysMsg::Reset(t.id))));

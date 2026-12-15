@@ -16,6 +16,7 @@
 //! the notes are the track's own; undoing the edit brings the choice back. A new take on the
 //! track lets the kept one go.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::audio::bars_text;
 use crate::model::notes::NoteKey;
@@ -202,7 +203,7 @@ impl Tangents {
         let id = t.0;
         let m = Message::RollTake;
         let label = super::audio_view::label;
-        let note = |s: String| -> Element<'_, Message> { text(s).size(theme::CAPTION).color(theme::text_faint()).into() };
+        let note = |s: String| -> Element<'_, Message> { text(s).type_size(theme::CAPTION).color(theme::text_faint()).into() };
         let mut body = Column::new().spacing(theme::ITEM_GAP + 2.0);
         if !attached {
             body = body.push(note("take edited: its notes are the track's own now. undo the edit to choose again.".into()));
@@ -233,7 +234,7 @@ impl Tangents {
                         (w > k.first_bar).then(|| m(TakeMsg::Step(id, false))),
                         (w < last).then(|| m(TakeMsg::Step(id, true))),
                     );
-                    let length = text(bars_text(k.bars as f64)).size(theme::TEXT_SM).color(theme::text_dim());
+                    let length = text(bars_text(k.bars as f64)).type_size(theme::TEXT_SM).color(theme::text_dim());
                     body = body.push(column![strip, row![label("plays"), length, place].spacing(8).align_y(Alignment::Center)].spacing(6));
                     body = body.push(note(format!("a window of the {} take loops: drag it to choose which part plays.", bars_text(span as f64))));
                 }

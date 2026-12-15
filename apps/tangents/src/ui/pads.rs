@@ -8,6 +8,7 @@
 //! - over each pad its name (a caption), under it its two values: across at the left, up at the
 //!   right ([`cell`]). The pad itself carries only its four axis words.
 
+use crate::ui::theme::Typeset as _;
 use crate::ui::theme;
 use iced::widget::{Row, column, container, row, space, text};
 use iced::{Element, Length};
@@ -19,11 +20,11 @@ pub const PAD_GAP: f32 = 8.0;
 
 /// A pad with its name over it (none: no caption) and its two values (across, up) under it.
 pub fn cell<'a, M: 'a>(name: Option<&str>, pad: Element<'a, M>, values: (String, String)) -> Element<'a, M> {
-    let value = |s: String| text(s).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
+    let value = |s: String| text(s).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
     let under = row![value(values.0), space().width(Length::Fill), value(values.1)].spacing(4);
     let mut col = column![].spacing(3).width(Length::Fill);
     if let Some(n) = name {
-        col = col.push(text(n.to_string()).size(theme::CAPTION).color(theme::text_faint()));
+        col = col.push(text(n.to_string()).type_size(theme::CAPTION).color(theme::text_faint()));
     }
     col.push(container(pad).width(Length::Fill).height(PAD_H)).push(container(under).width(Length::Fill).clip(true)).into()
 }

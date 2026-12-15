@@ -7,6 +7,7 @@
 //! playing applies goes in: shuffle, stretches, the chord field's chord, tracks whose own sound is
 //! off. It renders on a thread of its own, with its progress in the popup and a cancel.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::artifacts::{self, Artifact, ArtifactKind};
 use crate::model::chords::{self, Maps};
@@ -293,10 +294,10 @@ impl Tangents {
         ]
         .spacing(6)
         .align_y(Alignment::Center);
-        let length = text(self.export_length()).size(theme::CAPTION).color(theme::text_faint());
+        let length = text(self.export_length()).type_size(theme::CAPTION).color(theme::text_faint());
         let action: Element<'_, Message> = match &self.export.job {
             Some(j) => row![
-                text(format!("rendering {}%", j.progress.load(Ordering::Relaxed) / 10)).size(theme::CAPTION).color(theme::text_dim()),
+                text(format!("rendering {}%", j.progress.load(Ordering::Relaxed) / 10)).type_size(theme::CAPTION).color(theme::text_dim()),
                 space().width(Length::Fill),
                 crate::ui::controls::action("cancel", Some(msg(ExportMsg::Cancel))),
             ]

@@ -16,6 +16,7 @@
 //! selects them all and fits the canvas to them. Their flags are kept with the instruments', by
 //! a track id no track has ([`CURVES_TRACK`]).
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::mix::Channel;
 use crate::model::shapes::Shape;
@@ -181,8 +182,8 @@ impl Tangents {
                 border: iced::Border { radius: 3.5.into(), ..iced::Border::default() },
                 ..container::Style::default()
             });
-            let name = text(self.channel_name(Channel::Inst(i))).size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
-            let count = text(n.to_string()).size(theme::TEXT_SM).color(theme::text_faint());
+            let name = text(self.channel_name(Channel::Inst(i))).type_size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
+            let count = text(n.to_string()).type_size(theme::TEXT_SM).color(theme::text_faint());
             let line = row![dot, name, count].spacing(6).align_y(Alignment::Center);
             let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
             let hover = self.view.list_hover == Some(i);
@@ -205,7 +206,7 @@ impl Tangents {
                     .padding(0)
                     .style(theme::icon_button(false))
                     .on_press(Message::CanvasFlag(i, f));
-                let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+                let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
                 r = r.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
             }
             // Text on the canvas; only the row under the pointer gets a faint backing, so its
@@ -220,7 +221,7 @@ impl Tangents {
         }
         if insts.len() > MOST {
             col = col.push(
-                container(text(format!("+{} more", insts.len() - MOST)).size(theme::TEXT_SM).color(theme::text_faint()))
+                container(text(format!("+{} more", insts.len() - MOST)).type_size(theme::TEXT_SM).color(theme::text_faint()))
                     .padding(Padding { left: 18.0, ..Padding::ZERO }),
             );
         }
@@ -246,8 +247,8 @@ impl Tangents {
         let c = theme::curve_ink(self.look.prefs.curve_colour);
         let glyph = icon(Icon::ModCurve, 12.0, if hidden { theme::fade(c, 0.4) } else { c });
         let ink = if hidden { theme::text_faint() } else { theme::text_dim() };
-        let name = text("curves").size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
-        let count = text(n.to_string()).size(theme::TEXT_SM).color(theme::text_faint());
+        let name = text("curves").type_size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
+        let count = text(n.to_string()).type_size(theme::TEXT_SM).color(theme::text_faint());
         let line = row![glyph, name, count].spacing(4).align_y(Alignment::Center);
         let pick = button(line).padding([2, 3]).style(theme::icon_button(false)).on_press(Message::CanvasInst(CURVES));
         let mut r = row![pick].spacing(2).align_y(Alignment::Center);
@@ -266,7 +267,7 @@ impl Tangents {
                 .padding(0)
                 .style(theme::icon_button(false))
                 .on_press(Message::CanvasFlag(CURVES, f));
-            let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             r = r.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
         }
         let r = container(r).style(move |_: &iced::Theme| container::Style {
@@ -301,8 +302,8 @@ impl Tangents {
             let open = self.view.groups_open;
             let line = row![
                 icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_faint()),
-                text("groups").size(theme::TEXT_MD).color(theme::text_dim()).wrapping(text::Wrapping::None),
-                text(ids.len().to_string()).size(theme::TEXT_SM).color(theme::text_faint()),
+                text("groups").type_size(theme::TEXT_MD).color(theme::text_dim()).wrapping(text::Wrapping::None),
+                text(ids.len().to_string()).type_size(theme::TEXT_SM).color(theme::text_faint()),
             ]
             .spacing(5)
             .align_y(Alignment::Center);
@@ -335,8 +336,8 @@ impl Tangents {
                 hint = hint.push(icon(Icon::ModCurve, 10.0, theme::curve_ink(self.look.prefs.curve_colour)));
             }
             let ink = if on { theme::text() } else if hidden || muted { theme::text_faint() } else { theme::text_dim() };
-            let name = text(format!("group {g}")).size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
-            let count = text(members.len().to_string()).size(theme::TEXT_SM).color(theme::text_faint());
+            let name = text(format!("group {g}")).type_size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
+            let count = text(members.len().to_string()).type_size(theme::TEXT_SM).color(theme::text_faint());
             let line = row![hint, name, count].spacing(6).align_y(Alignment::Center);
             let i = group_row(g);
             let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
@@ -359,7 +360,7 @@ impl Tangents {
                     .padding(0)
                     .style(theme::icon_button(false))
                     .on_press(Message::CanvasFlag(i, f));
-                let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+                let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
                 r = r.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
             }
             let r = container(r).padding(Padding { left: if folded { 10.0 } else { 0.0 }, ..Padding::ZERO }).style(move |_: &iced::Theme| container::Style {
@@ -370,7 +371,7 @@ impl Tangents {
             out.push(mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i)).into());
         }
         if more > 0 {
-            out.push(container(text(format!("+{more} more")).size(theme::TEXT_SM).color(theme::text_faint())).padding(Padding { left: 28.0, ..Padding::ZERO }).into());
+            out.push(container(text(format!("+{more} more")).type_size(theme::TEXT_SM).color(theme::text_faint())).padding(Padding { left: 28.0, ..Padding::ZERO }).into());
         }
         out
     }

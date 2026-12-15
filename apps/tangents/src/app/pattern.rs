@@ -15,6 +15,7 @@
 //! clip; the player picks the pass (`soundcraft_mix::FreeRun::set_passes`), and the canvas and
 //! drum grid show the one sounding.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::grid::Grid;
 use crate::model::render::ScaleMap;
@@ -319,14 +320,14 @@ impl Tangents {
         let applied = settings::of(&self.projects.meta.tracks, t.0).pattern.unwrap_or_default();
         let edited = ed.text.trim() != applied.trim();
         let open = self.view.pattern_open;
-        let mut head = row![text("code pattern").size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
+        let mut head = row![text("code pattern").type_size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
             .spacing(7)
             .align_y(Alignment::Center);
         if !applied.trim().is_empty() {
             head = head.push(theme::dot(theme::accent(), 5.0));
         }
         if edited {
-            head = head.push(text("edited").size(theme::CAPTION).color(theme::text_faint()));
+            head = head.push(text("edited").type_size(theme::CAPTION).color(theme::text_faint()));
         }
         let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint());
         let head = button(row![head, space().width(Length::Fill), chevron].align_y(Alignment::Center))
@@ -351,7 +352,7 @@ impl Tangents {
             .placeholder(placeholder)
             .on_action(move |a| Message::Pattern(PatternMsg::Edit(id, a)))
             .font(Font::MONOSPACE)
-            .size(TEXT_SM)
+            .type_size(TEXT_SM)
             .line_height(iced::Pixels(LINE_H))
             .padding(PAD)
             .height(lines as f32 * LINE_H + 2.0 * PAD + 2.0)
@@ -363,23 +364,23 @@ impl Tangents {
         let note: Element<'_, Message> = match (&ed.error, error) {
             (Some(e), Some((line, _, col))) => {
                 let at = if ed.text.contains('\n') { format!(" · line {}, column {col}", line + 1) } else { format!(" · column {col}") };
-                text(format!("{}{at}", e.msg)).size(theme::CAPTION).color(theme::error()).into()
+                text(format!("{}{at}", e.msg)).type_size(theme::CAPTION).color(theme::error()).into()
             }
             _ if edited => text(format!("not applied · {} return applies", if cfg!(target_os = "macos") { "⌘" } else { "ctrl" }))
-                .size(theme::CAPTION)
+                .type_size(theme::CAPTION)
                 .color(theme::text_faint())
                 .into(),
             _ if applied.trim().is_empty() => {
-                text("numbers are scale degrees, c3 a note, x the drawn shape").size(theme::CAPTION).color(theme::text_faint()).into()
+                text("numbers are scale degrees, c3 a note, x the drawn shape").type_size(theme::CAPTION).color(theme::text_faint()).into()
             }
             _ => {
                 let n = self.pattern.generated.get(&t).map_or(1, |g| g.1);
                 let what = if n > 1 { format!("applied · {n} passes before it repeats") } else { "applied".to_string() };
-                text(what).size(theme::CAPTION).color(theme::text_faint()).into()
+                text(what).type_size(theme::CAPTION).color(theme::text_faint()).into()
             }
         };
         let can_apply = edited && ed.error.is_none();
-        let apply = button(text("apply").size(theme::CAPTION))
+        let apply = button(text("apply").type_size(theme::CAPTION))
             .padding([3, 10])
             .style(theme::pill)
             .on_press_maybe(can_apply.then_some(Message::Pattern(PatternMsg::Apply(id))));

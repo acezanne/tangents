@@ -1,5 +1,6 @@
 //! The device section of a "midi out" track's inspector, and its device chooser (see `device`).
 
+use crate::ui::theme::Typeset as _;
 use super::device::{DeviceMsg, generic_ref};
 use super::{Message, Tangents};
 use crate::device_data::{self, Device, DeviceRef, Orientation, Param, Via, usage};
@@ -31,7 +32,7 @@ fn msg(m: DeviceMsg) -> Message {
 }
 
 fn small(s: impl Into<String>, color: iced::Color) -> Element<'static, Message> {
-    text(s.into()).size(CAPTION).color(color).into()
+    text(s.into()).type_size(CAPTION).color(color).into()
 }
 
 /// A parameter's usage as one line for its tooltip ("0–63 off; 64–127 on"), shortened when long.
@@ -70,7 +71,7 @@ pub fn value_text(p: &Param, span: device_data::Span, v: u16) -> String {
 
 /// The device data's credit, its link opening midi.guide (the chooser's foot, settings).
 pub fn credit() -> Element<'static, Message> {
-    button(text(device_data::CREDIT).size(CAPTION).color(theme::text_faint()))
+    button(text(device_data::CREDIT).type_size(CAPTION).color(theme::text_faint()))
         .padding(0)
         .style(theme::icon_button(false))
         .on_press(msg(DeviceMsg::Credit))
@@ -93,7 +94,7 @@ impl Tangents {
             Some(d) => d.label(),
         };
         let trigger =
-            button(controls::with_caret(text(said).size(TEXT_SM).color(if m.device.is_some() { theme::text() } else { theme::text_dim() }), open))
+            button(controls::with_caret(text(said).type_size(TEXT_SM).color(if m.device.is_some() { theme::text() } else { theme::text_dim() }), open))
                 .padding([3, 6])
                 .style(theme::trigger(open))
                 .on_press(Message::Toggle(Popup::Device(id)));
@@ -125,11 +126,11 @@ impl Tangents {
         let id = t.0;
         let filter = text_input("filter parameters", &self.gear.param_filter)
             .on_input(|s| msg(DeviceMsg::ParamFilter(s)))
-            .size(TEXT_SM)
+            .type_size(TEXT_SM)
             .padding([4, 8])
             .style(theme::field)
             .width(Length::Fill);
-        let send = button(text("send all").size(CAPTION)).padding([3, 8]).style(theme::pill).on_press(msg(DeviceMsg::SendAll(id)));
+        let send = button(text("send all").type_size(CAPTION)).padding([3, 8]).style(theme::pill).on_press(msg(DeviceMsg::SendAll(id)));
         let on_open = controls::toggle("on open", m.send_on_open, Some(msg(DeviceMsg::SendOnOpen(id))));
         let mut col = Column::new().spacing(4).push(row![filter, send, on_open].spacing(6).align_y(Alignment::Center));
         let words: Vec<String> = self.gear.param_filter.split_whitespace().map(str::to_lowercase).collect();
@@ -162,7 +163,7 @@ impl Tangents {
             let header = button(
                 row![
                     crate::ui::icons::icon(chevron, 10.0, theme::text_faint()),
-                    text(name.to_lowercase()).size(TEXT_SM).color(theme::text_dim()),
+                    text(name.to_lowercase()).type_size(TEXT_SM).color(theme::text_dim()),
                     small(count, theme::text_faint())
                 ]
                 .spacing(6)
@@ -249,7 +250,7 @@ impl Tangents {
         let room = self.view.pane_w - 2.0 * theme::PANEL_PAD - 14.0 - (20.0 + BAR_W + VALUE_W + extras + 24.0);
         let long = name.chars().count() as f32 * CHAR_W > room;
         let name_el =
-            container(text(name).size(TEXT_SM).color(if set.is_some() { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None))
+            container(text(name).type_size(TEXT_SM).color(if set.is_some() { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None))
                 .width(Length::Fill)
                 .clip(true);
         let steps = if p.discrete() { usage::steps(&p.usage) } else { Vec::new() };
@@ -273,7 +274,7 @@ impl Tangents {
         let bar = self.bound_bar(axes, Some(host), bar, move |i| msg(DeviceMsg::Bar(id, k1.clone(), i)));
         let readout = if set.is_some() || driven.is_some() { value_text(p, span, v) } else { "unset".into() };
         let value = container(
-            text(readout).size(CAPTION).color(if driven.is_some() { theme::accent() } else if set.is_some() { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None),
+            text(readout).type_size(CAPTION).color(if driven.is_some() { theme::accent() } else if set.is_some() { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None),
         )
         .width(VALUE_W)
         .clip(true);
@@ -286,7 +287,7 @@ impl Tangents {
             };
             let next = if now == Via::Cc { Via::Nrpn } else { Via::Cc };
             let word = if now == Via::Cc { "cc" } else { "nrpn" };
-            r = r.push(button(text(word).size(CAPTION)).padding([1, 4]).style(theme::icon_button(via.is_some())).on_press(msg(DeviceMsg::Via(
+            r = r.push(button(text(word).type_size(CAPTION)).padding([1, 4]).style(theme::icon_button(via.is_some())).on_press(msg(DeviceMsg::Via(
                 id,
                 key.clone(),
                 Some(next),
@@ -294,7 +295,7 @@ impl Tangents {
         }
         r = r.push(if set.is_some() {
             Element::from(
-                button(text("×").size(CAPTION))
+                button(text("×").type_size(CAPTION))
                     .padding([1, 4])
                     .width(UNSET_W)
                     .style(theme::icon_button(false))
@@ -323,7 +324,7 @@ impl Tangents {
         }
         let r = iced::widget::tooltip(
             r,
-            container(text(tip).size(CAPTION)).padding([4, 8]).max_width(320).style(theme::popover),
+            container(text(tip).type_size(CAPTION)).padding([4, 8]).max_width(320).style(theme::popover),
             iced::widget::tooltip::Position::Bottom,
         )
         .gap(4);
@@ -343,11 +344,11 @@ impl Tangents {
         let field = text_input("type a maker or a device", &self.gear.filter)
             .id(menu::FILTER_ID)
             .on_input(|s| msg(DeviceMsg::Filter(s)))
-            .size(TEXT_SM)
+            .type_size(TEXT_SM)
             .padding([6, 10])
             .style(theme::field);
         let pick = |label: String, to: Option<DeviceRef>, on: bool| {
-            button(text(label).size(TEXT_SM).wrapping(text::Wrapping::None))
+            button(text(label).type_size(TEXT_SM).wrapping(text::Wrapping::None))
                 .padding([3, 10])
                 .width(Length::Fill)
                 .style(theme::menu_item(on))
@@ -405,7 +406,7 @@ impl Tangents {
         }
         let list = theme::scroll(col).height(Length::Fixed(300.0));
         let tool =
-            |label: &'static str, m: DeviceMsg| button(text(label).size(CAPTION)).padding([2, 6]).style(theme::icon_button(false)).on_press(msg(m));
+            |label: &'static str, m: DeviceMsg| button(text(label).type_size(CAPTION)).padding([2, 6]).style(theme::icon_button(false)).on_press(msg(m));
         let foot = column![
             row![
                 tool("new device from template", DeviceMsg::NewDevice),

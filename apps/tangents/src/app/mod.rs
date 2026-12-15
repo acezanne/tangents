@@ -66,6 +66,7 @@ mod kits_view;
 mod knife;
 mod lane;
 pub mod look_feel;
+pub mod look_type;
 mod margin;
 mod margin_play;
 pub mod matrix;
@@ -962,16 +963,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         app.look_msg(look_feel::LookMsg::Marks(m));
         return true;
     }
-    // The look in light or dark mode (its default colours): the light mode's plumbing, before it
-    // has a switch.
-    if let Some(m) = name.strip_prefix("theme:") {
-        let mode = match m {
-            "light" => crate::model::theme::Mode::Light,
-            "dark" => crate::model::theme::Mode::Dark,
-            _ => return false,
-        };
-        app.look_msg(look_feel::LookMsg::Mode(mode));
-        return true;
+    // The look in light or dark mode, the typography trial (see `look_type::look_step`).
+    if let Some(done) = look_type::look_step(app, name) {
+        return done;
     }
     // Made-up matrix rows (each a new curve on the synth's pan), so the toolbar's matrix button
     // shows its connections: `matrix-rows:<n>`, one undo step.
@@ -1801,6 +1795,8 @@ impl Tangents {
         let palette = theme::Palette::from_prefs(&look.prefs);
         theme::install(palette);
         crate::ui::note_colour::install(look.prefs.note_colours);
+        // The typography (the trial fonts loaded once, if they are there: see `ui::fonts`).
+        theme::install_type(look.prefs.typography);
         let custom_colors = crate::ui::palette::customs_from(&projects.store.as_ref().map(|s| s.prefs().custom_colors).unwrap_or_default());
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));

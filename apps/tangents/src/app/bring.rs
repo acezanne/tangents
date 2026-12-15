@@ -16,6 +16,7 @@
 //! canvas mark. Colours, row mutes and "hide unused" come too (not undo steps, as for a
 //! duplicate).
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::bring::{self, Here, Kind, Offer, Offered};
 use crate::model::matrix::{Link, Matrix, Slot, Source, What};
@@ -521,7 +522,7 @@ impl Tangents {
     pub(super) fn bring_dialog(&self) -> Option<Element<'_, Message>> {
         let d = self.bring.dialog.as_ref()?;
         let k = |m: BringMsg| Message::Bring(m);
-        let cancel = button(text("cancel").size(TEXT_SM)).padding([5, 14]).style(theme::pill).on_press(k(BringMsg::Cancel));
+        let cancel = button(text("cancel").type_size(TEXT_SM)).padding([5, 14]).style(theme::pill).on_press(k(BringMsg::Cancel));
         let (top, body, foot): (Element<'_, Message>, Element<'_, Message>, Element<'_, Message>) = match d {
             Dialog::Choose { versions } => {
                 let title = if *versions { "bring tracks from another version" } else { "bring tracks from another project" };
@@ -535,7 +536,7 @@ impl Tangents {
                     let line = row![
                         thumb,
                         column![
-                            text(o.name.clone()).size(TEXT_SM),
+                            text(o.name.clone()).type_size(TEXT_SM),
                             caption(format!(
                                 "{} bars · {} bpm{}",
                                 o.bars,
@@ -555,7 +556,7 @@ impl Tangents {
                     list = list.push(caption("no other project yet"));
                 }
                 (
-                    text(title).size(theme::TEXT_MD).into(),
+                    text(title).type_size(theme::TEXT_MD).into(),
                     theme::scroll(container(list).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO }))
                         .height((others.len().max(1) as f32 * 60.0).min(420.0))
                         .into(),
@@ -565,12 +566,12 @@ impl Tangents {
                 )
             }
             Dialog::Reading { name } => (
-                text(format!("bring tracks from {name}")).size(theme::TEXT_MD).into(),
+                text(format!("bring tracks from {name}")).type_size(theme::TEXT_MD).into(),
                 container(caption("reading…")).center_x(Length::Fill).padding([40, 0]).into(),
                 row![space().width(Length::Fill), cancel].into(),
             ),
             Dialog::Failed { name, why } => (
-                text(format!("bring tracks from {name}")).size(theme::TEXT_MD).into(),
+                text(format!("bring tracks from {name}")).type_size(theme::TEXT_MD).into(),
                 container(caption(format!("it cannot be read: {why}"))).center_x(Length::Fill).padding([40, 0]).into(),
                 row![space().width(Length::Fill), cancel].into(),
             ),
@@ -603,7 +604,7 @@ impl Tangents {
             m.numerator,
             m.denominator
         );
-        let top = row![text(format!("bring tracks from {}", offer.name)).size(theme::TEXT_MD), space().width(Length::Fill), caption(head)]
+        let top = row![text(format!("bring tracks from {}", offer.name)).type_size(theme::TEXT_MD), space().width(Length::Fill), caption(head)]
             .spacing(12)
             .align_y(Alignment::Center);
         let mut body = Column::new().spacing(10);
@@ -631,7 +632,7 @@ impl Tangents {
             1 => "bring 1 track".to_string(),
             n => format!("bring {n} tracks"),
         };
-        let go = button(text(label).size(TEXT_SM)).padding([5, 18]).style(theme::pill_primary);
+        let go = button(text(label).type_size(TEXT_SM)).padding([5, 18]).style(theme::pill_primary);
         let foot = row![
             caption("tempo, key, length and the main and aux effects stay as they are here"),
             space().width(Length::Fill),
@@ -658,7 +659,7 @@ impl Tangents {
             row![
                 bead(p.on, color, false),
                 icon(glyph, 14.0, if p.on { color } else { theme::text_faint() }),
-                container(text(o.name.to_lowercase()).size(TEXT_SM).color(ink)).width(130),
+                container(text(o.name.to_lowercase()).type_size(TEXT_SM).color(ink)).width(130),
                 strip,
             ]
             .spacing(10)

@@ -1,6 +1,7 @@
 //! Popover contents: the frosted panel, lists of choices (with an optional filter field), and
 //! small shared bits (captions, triggers).
 
+use crate::ui::theme::Typeset as _;
 use crate::app::Message;
 use crate::model::grid::{GRIDS, Grid};
 use crate::model::scales::{COMMON_COUNT, NOTE_NAMES, mode_names};
@@ -30,7 +31,7 @@ pub fn panel<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Messag
 
 /// A small dim caption.
 pub fn caption<'a>(s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-    text(s).size(CAPTION).color(theme::text_faint()).into()
+    text(s).type_size(CAPTION).font(theme::heading()).color(theme::text_faint()).into()
 }
 
 /// A list of choices, `width` wide, scrolling past `max_h`; a divider after `divider` items.
@@ -44,7 +45,7 @@ pub fn grouped<'a>(items: Vec<Item>, dividers: &[usize], width: f32, max_h: f32)
     let n = items.len();
     for (i, it) in items.into_iter().enumerate() {
         col = col.push(
-            button(text(it.label).size(TEXT_SM).wrapping(text::Wrapping::None))
+            button(text(it.label).type_size(TEXT_SM).wrapping(text::Wrapping::None))
                 .padding([4, 10])
                 .width(Length::Fill)
                 .style(theme::menu_item(it.selected))
@@ -55,7 +56,7 @@ pub fn grouped<'a>(items: Vec<Item>, dividers: &[usize], width: f32, max_h: f32)
         }
     }
     if n == 0 {
-        col = col.push(container(text("nothing here").size(TEXT_SM).color(theme::text_faint())).padding([8, 10]));
+        col = col.push(container(text("nothing here").type_size(TEXT_SM).color(theme::text_faint())).padding([8, 10]));
     }
     let lines = dividers.iter().filter(|d| **d > 0 && **d < n).count();
     let rows = n.max(1) as f32 * 24.6 + lines as f32 * 9.0 + 2.0;
@@ -65,7 +66,7 @@ pub fn grouped<'a>(items: Vec<Item>, dividers: &[usize], width: f32, max_h: f32)
 
 /// A list with a filter field on top.
 pub fn filtered<'a>(filter: &str, on_filter: fn(String) -> Message, list: Element<'a, Message>) -> Element<'a, Message> {
-    let field = text_input("type to filter", filter).id(FILTER_ID).on_input(on_filter).size(TEXT_SM).padding([6, 10]).style(theme::field);
+    let field = text_input("type to filter", filter).id(FILTER_ID).on_input(on_filter).type_size(TEXT_SM).padding([6, 10]).style(theme::field);
     container(column![field, list].spacing(4)).width(Length::Shrink).max_width(260).into()
 }
 
@@ -109,7 +110,7 @@ pub fn roots_menu<'a>(current: u8, pick: impl Fn(u8) -> Message) -> Element<'a, 
         let mut r = iced::widget::Row::new().spacing(4);
         for &i in chunk {
             r = r.push(
-                button(container(text(NOTE_NAMES[usize::from(i)].to_lowercase()).size(TEXT_SM)).center_x(Length::Fill))
+                button(container(text(NOTE_NAMES[usize::from(i)].to_lowercase()).type_size(TEXT_SM)).center_x(Length::Fill))
                     .width(44)
                     .padding([6, 0])
                     .style(crate::ui::controls::option_style(i == current % 12))
@@ -147,12 +148,12 @@ pub fn grid_menu<'a>(current: Grid, typed: &str, pick: impl Fn(Grid) -> Message)
         .id(GRID_FIELD_ID)
         .on_input(Message::GridText)
         .on_submit(Message::GridTyped)
-        .size(TEXT_SM)
+        .type_size(TEXT_SM)
         .padding([5, 8])
         .width(64)
         .style(theme::field);
-    let typed_row = row![field, text("steps a cycle").size(CAPTION).color(theme::text_faint())].spacing(8).align_y(Alignment::Center);
-    let hint = text("for euclidean rhythms and other experiments").size(CAPTION).color(theme::text_faint()).width(150);
+    let typed_row = row![field, text("steps a cycle").type_size(CAPTION).color(theme::text_faint())].spacing(8).align_y(Alignment::Center);
+    let hint = text("for euclidean rhythms and other experiments").type_size(CAPTION).color(theme::text_faint()).width(150);
     let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::line_strong())).height(1);
     panel(column![list, rule, column![typed_row, hint].spacing(4).padding([2, 4])].spacing(8).width(150))
 }
@@ -163,7 +164,7 @@ pub fn trigger<'a>(cap: Option<&'a str>, value: String, open: bool, on: Message)
     if let Some(c) = cap {
         r = r.push(caption(c));
     }
-    r = r.push(text(value).size(theme::TEXT_MD).font(theme::LIGHT).wrapping(text::Wrapping::None));
+    r = r.push(text(value).type_size(theme::TEXT_MD).font(theme::light()).wrapping(text::Wrapping::None));
     r = r.push(crate::ui::controls::caret(open));
     button(r).padding(Padding::from([6, 8])).height(30).style(theme::trigger(open)).on_press(on).into()
 }

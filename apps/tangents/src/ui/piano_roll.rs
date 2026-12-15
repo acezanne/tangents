@@ -867,7 +867,9 @@ pub fn label(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: 
         content: s.to_string(),
         position: at,
         color,
-        size: Pixels(size),
+        size: Pixels(theme::sz(size)),
+        font: theme::body(),
+        shaping: theme::shaping(),
         align_x: align,
         align_y: Vertical::Center,
         ..Text::default()

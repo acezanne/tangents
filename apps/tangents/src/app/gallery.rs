@@ -9,6 +9,7 @@
 //! filter empty) or its "versions" chip show the others after it in tree order, each tile with
 //! the family's tree drawn small and its own place in it lit.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::family::{self, Family};
 use crate::model::preview::{self, Preview};
@@ -78,7 +79,7 @@ fn cells_first_of(listed: &[Listed], fam: &str) -> Option<String> {
 
 /// A tile's menu button: three dots (a chevron this small reads as something else).
 fn more_button<'a>(on: Option<Message>) -> Element<'a, Message> {
-    iced::widget::button(container(text("•••").size(7).color(theme::text_dim())).center(Length::Fill))
+    iced::widget::button(container(text("•••").type_size(7).color(theme::text_dim())).center(Length::Fill))
         .width(24)
         .height(18)
         .padding(0)
@@ -91,15 +92,15 @@ fn more_button<'a>(on: Option<Message>) -> Element<'a, Message> {
 fn heading<'a>(first_run: bool, all: bool, total: usize) -> Element<'a, Message> {
     if first_run {
         column![
-            text("welcome. tangents keeps your projects here.").size(TEXT_SM + 2.0).color(theme::text()),
-            text("press enter to start the first one.").size(TEXT_SM).color(theme::text_dim())
+            text("welcome. tangents keeps your projects here.").type_size(TEXT_SM + 2.0).font(theme::heading()).color(theme::text()),
+            text("press enter to start the first one.").type_size(TEXT_SM).color(theme::text_dim())
         ]
         .spacing(6)
         .into()
     } else {
         row![
-            text(if all { "all projects" } else { "recent projects" }).size(TEXT_SM).color(theme::text_dim()),
-            text(total.to_string()).size(TEXT_SM).color(theme::text_faint())
+            text(if all { "all projects" } else { "recent projects" }).type_size(TEXT_SM).font(theme::heading()).color(theme::text_dim()),
+            text(total.to_string()).type_size(TEXT_SM).color(theme::text_faint())
         ]
         .spacing(8)
         .into()
@@ -681,13 +682,13 @@ impl Tangents {
             (true, false) => 36,
             (false, _) => 40,
         };
-        r = r.push(text(tile::short(&words, max)).size(CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
+        r = r.push(text(tile::short(&words, max)).type_size(CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
         // The family's chip, on the tile standing for it.
         if let (Some(f), true) = (fam, stands) {
             let open = self.gallery.expanded.contains(&f.id);
             let label = if open { "fold".to_string() } else { format!("{} versions", f.len()) };
             let chip =
-                button(text(label).size(CAPTION)).padding([0, 6]).style(theme::pill).on_press(Message::Gallery(GalleryMsg::Versions(f.id.clone())));
+                button(text(label).type_size(CAPTION)).padding([0, 6]).style(theme::pill).on_press(Message::Gallery(GalleryMsg::Versions(f.id.clone())));
             r = r.push(space().width(Length::Fill)).push(chip);
         }
         Some(r.into())
@@ -713,7 +714,7 @@ impl Tangents {
                 ..container::Style::default()
             })
             .clip(true);
-        let why = text(tile::short(why, 40)).size(CAPTION).color(theme::accent()).wrapping(text::Wrapping::None);
+        let why = text(tile::short(why, 40)).type_size(CAPTION).color(theme::accent()).wrapping(text::Wrapping::None);
         let words = tile::words(&face, 30, Some(why.into()));
         let open = (!face.damaged).then(|| Message::Gallery(GalleryMsg::Open(id.to_string())));
         Some(button(column![pic, words].spacing(8)).padding(9).width(w).style(tile::frame(false, face.current)).on_press_maybe(open).into())
@@ -767,7 +768,7 @@ impl Tangents {
                 .id(RENAME_ID)
                 .on_input(|s| Message::Gallery(GalleryMsg::RenameInput(s)))
                 .on_submit(Message::Gallery(GalleryMsg::RenameDone))
-                .size(TEXT_SM)
+                .type_size(TEXT_SM)
                 .padding([3, 6])
                 .style(theme::field)
                 .into(),
@@ -789,7 +790,7 @@ impl Tangents {
                 .on_press(Message::CopyProject(id.clone()));
             iced::widget::tooltip(
                 b,
-                container(text("new version: a copy that remembers where it came from").size(CAPTION)).padding([4, 8]).style(theme::popover),
+                container(text("new version: a copy that remembers where it came from").type_size(CAPTION)).padding([4, 8]).style(theme::popover),
                 iced::widget::tooltip::Position::Top,
             )
             .gap(4)
@@ -805,7 +806,7 @@ impl Tangents {
         let tip = self.tile_tip(l);
         let open = iced::widget::tooltip(
             open,
-            container(text(tip).size(CAPTION)).padding([5, 9]).style(theme::popover),
+            container(text(tip).type_size(CAPTION)).padding([5, 9]).style(theme::popover),
             if grid { iced::widget::tooltip::Position::Bottom } else { iced::widget::tooltip::Position::Right },
         )
         .gap(6)
@@ -850,8 +851,8 @@ impl Tangents {
         let plus =
             container(icon(Icon::Plus, if grid { 18.0 } else { 14.0 }, if focused { theme::text() } else { theme::text_dim() })).center(Length::Fill);
         let words = column![
-            text("new project").size(TEXT_SM + 1.0).color(theme::text()),
-            text(if grid { "n · an empty one, two bars" } else { "an empty one" }).size(CAPTION).color(theme::text_dim())
+            text("new project").type_size(TEXT_SM + 1.0).color(theme::text()),
+            text(if grid { "n · an empty one, two bars" } else { "an empty one" }).type_size(CAPTION).color(theme::text_dim())
         ]
         .spacing(3);
         let body: Element<'_, Message> = if grid {
@@ -924,7 +925,7 @@ impl Tangents {
         } else {
             "arrows: move · enter: open · n: new · r: rename · ⌫: delete · ⌘d: new version · e: versions"
         };
-        foot = foot.push(text(keys).size(CAPTION).color(theme::text_faint()));
+        foot = foot.push(text(keys).type_size(CAPTION).color(theme::text_faint()));
         if w.back {
             foot = foot.push(crate::ui::controls::action("back  esc", Some(g(GalleryMsg::Close))));
         }

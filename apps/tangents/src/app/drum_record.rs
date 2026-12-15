@@ -27,6 +27,7 @@
 //! passes, same-step rules). There is no input-latency compensation: the hits are where the
 //! audio thread stamped their MIDI, as a piano roll take's notes are.
 
+use crate::ui::theme::Typeset as _;
 use super::roll_record::{RollRecMsg, RollTake};
 use super::{Message, Tangents};
 use crate::model::drum_take::{self as dt, Hit, Struck};
@@ -357,7 +358,7 @@ impl Tangents {
         let note = self.roll_rec.note.as_deref().filter(|_| !self.rec.lane.as_ref().is_some_and(|l| l.track == t));
         let words = note.map_or_else(|| "keys  a s d f g h j k l ; '  · shift accents".to_string(), str::to_string);
         let words =
-            container(text(words).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true);
+            container(text(words).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true);
         let first = row![label("input"), self.input_chooser(t, true), mode, label("timing"), timing, words]
             .spacing(12)
             .align_y(Alignment::Center)

@@ -84,6 +84,9 @@ pub struct ThemePrefs {
     /// `app::chime`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub chime_off: bool,
+    /// The typography trial: typeface, text size, weight, spacing, kerning (see `ui::fonts`).
+    #[serde(default, skip_serializing_if = "crate::model::typography::Typography::is_default")]
+    pub typography: crate::model::typography::Typography,
 }
 
 /// The glow pad's position, across and down from its centre, in thousandths of its half-width
@@ -222,6 +225,7 @@ mod tests {
             glow: GlowPos { x: 600, y: -250 },
             ripples_off: true,
             chime_off: true,
+            typography: crate::model::typography::Typography::default(),
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
         let text = serde_json::to_string(&p).unwrap();

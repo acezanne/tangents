@@ -8,6 +8,7 @@
 //! channel's mute and solo are the group's own (see `crate::multitrack`): a click is one undo
 //! step, heard at once.
 
+use crate::ui::theme::Typeset as _;
 use super::mixer::MixMsg;
 use super::record::RecMsg;
 use super::{Message, Tangents};
@@ -191,7 +192,7 @@ impl Tangents {
                 .padding(0)
                 .style(controls::toggle_style(!c.mute))
                 .on_press(sub(t, SubMsg::Mute(i)));
-            let solo = button(container(text("s").size(theme::CAPTION)).center(Length::Fill))
+            let solo = button(container(text("s").type_size(theme::CAPTION)).center(Length::Fill))
                 .width(STRIP_W)
                 .height(14)
                 .padding(0)
@@ -209,7 +210,7 @@ impl Tangents {
             let value = self.moved_or(&super::bind::knob_press(pan_axes.clone()), 0, self.studio.pan(ch));
             let pan = pan::Pan { value, dim: q, width: STRIP_W };
             let p = self.bound_knob(pan_axes, None, |on| pan::view(pan, on), move |k| Message::Mix(MixMsg::Pan(ch, k)));
-            let name = text(crate::multitrack::label(c)).size(theme::CAPTION).color(if q { theme::text_faint() } else { theme::text_dim() });
+            let name = text(crate::multitrack::label(c)).type_size(theme::CAPTION).color(if q { theme::text_faint() } else { theme::text_dim() });
             let strip = column![on, solo, level, p, name].spacing(3).align_x(Alignment::Center);
             strips = strips.push(container(strip).width(Length::Fill).center_x(Length::Fill));
         }
@@ -217,7 +218,7 @@ impl Tangents {
         let missing = self.stacks.get(&t).is_some_and(|s| s.audio.is_none());
         let mut body = Column::new().spacing(theme::ITEM_GAP).push(rows);
         if missing {
-            body = body.push(text("a channel's file is missing: it is silent.").size(theme::CAPTION).color(theme::text_faint()));
+            body = body.push(text("a channel's file is missing: it is silent.").type_size(theme::CAPTION).color(theme::text_faint()));
         }
         Some(body.width(Length::Fill).into())
     }

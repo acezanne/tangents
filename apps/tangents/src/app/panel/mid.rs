@@ -17,6 +17,7 @@
 //! the matrix, takes and undo treat them as the synth's. A quiet line under the sound when the
 //! bank is missing (where it goes).
 
+use crate::ui::theme::Typeset as _;
 use super::rows::Scope;
 use super::{SYNTH_FADER_H, Tangents, param_fader};
 use crate::app::Message;
@@ -134,7 +135,7 @@ impl Tangents {
         };
         let back = chevron(Icon::ChevronLeft, (sound > 0).then_some(Message::Mid(MidMsg::Step(-1))));
         let on = chevron(Icon::ChevronRight, (sound + 1 < SOUND_COUNT).then_some(Message::Mid(MidMsg::Step(1))));
-        let label = text(sound_label(sound)).size(theme::TEXT_SM).color(theme::text()).wrapping(text::Wrapping::None);
+        let label = text(sound_label(sound)).type_size(theme::TEXT_SM).color(theme::text()).wrapping(text::Wrapping::None);
         let trigger = button(controls::with_caret(container(label).width(Length::Fill).clip(true), open))
             .padding([4, 8])
             .width(Length::Fill)
@@ -145,7 +146,7 @@ impl Tangents {
         let line = row![back, trigger, on].spacing(2).align_y(Alignment::Center).width(Length::Fill);
         let mut col = Column::new().spacing(4).push(line);
         if let crate::gm_bank::Status::Missing(_) = crate::gm_bank::status() {
-            col = col.push(text(crate::gm_bank::WHERE).size(theme::CAPTION).color(theme::text_dim()));
+            col = col.push(text(crate::gm_bank::WHERE).type_size(theme::CAPTION).color(theme::text_dim()));
         }
         col.into()
     }
@@ -159,11 +160,11 @@ impl Tangents {
             .id(FILTER_ID)
             .on_input(|t| Message::Mid(MidMsg::Filter(t)))
             .on_submit(Message::Mid(MidMsg::PickFirst))
-            .size(theme::TEXT_SM)
+            .type_size(theme::TEXT_SM)
             .padding([6, 10])
             .style(theme::field);
         let entry = |label: String, on: bool, m: Message| -> Element<'_, Message> {
-            let b = button(text(label).size(theme::TEXT_SM).wrapping(text::Wrapping::None))
+            let b = button(text(label).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None))
                 .padding([0, 8])
                 .width(Length::Fill)
                 .height(ROW_H)
@@ -190,14 +191,14 @@ impl Tangents {
             sounds = sounds.push(entry(SOUNDS[*i].to_string(), *i == sound, Message::Mid(MidMsg::Pick(*i))));
         }
         if list.is_empty() {
-            sounds = sounds.push(container(text("no sound by that name").size(theme::CAPTION).color(theme::text_faint())).padding([2, 8]));
+            sounds = sounds.push(container(text("no sound by that name").type_size(theme::CAPTION).color(theme::text_faint())).padding([2, 8]));
         }
         let sounds = theme::scroll(sounds)
             .height(ROWS as f32 * ROW_H + 1.0)
             .width(SOUND_W);
         let rule = container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::line()));
         let columns = row![families, rule, sounds].spacing(6).height(ROWS as f32 * ROW_H + 1.0);
-        let hint = text("↑↓ sound   ⇧↑↓ family   return picks").size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
+        let hint = text("↑↓ sound   ⇧↑↓ family   return picks").type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
         menu::panel(column![field, columns, hint].spacing(6).width(FAMILY_W + SOUND_W + 13.0))
     }
 

@@ -16,6 +16,7 @@
 //! undo step. The panel stays while the selection does (escape or a click elsewhere drops it),
 //! hides while the selection is dragged, and takes no press outside its own controls.
 
+use crate::ui::theme::Typeset as _;
 use super::margin::Owner;
 use super::{Message, Tangents};
 use crate::model::notes::{NoteKey, RollView};
@@ -318,7 +319,7 @@ impl Tangents {
             let Some((_, item, _)) = self.tips.hover else { return none() };
             let (Some(at), Some(words)) = (self.rect_of(owner, item), self.tip_words(owner, item)) else { return none() };
             let w = words.chars().count() as f32 * 6.2 + 18.0;
-            let t = container(text(words).size(theme::CAPTION).color(theme::text())).padding([3, 8]).style(theme::popover);
+            let t = container(text(words).type_size(theme::CAPTION).color(theme::text())).padding([3, 8]).style(theme::popover);
             placed(t.into(), spot(at, size, w, TIP_H))
         });
         stack![e, layer].into()
@@ -387,7 +388,7 @@ impl Tangents {
         let mut lines = 1usize;
         let mut extra = 0.0;
         let mut pw = PANEL_W;
-        let title = text(panel_title(&title)).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
+        let title = text(panel_title(&title)).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
         let title = container(title).width(Length::Fill).height(TITLE_H).align_y(Alignment::Center).clip(true);
         // A lone shape with no physics tangents: their quiet "+" in the title line.
         let plus = match (owner, self.view.shape_sel.as_slice()) {
@@ -457,7 +458,7 @@ impl Tangents {
                 } else if shapes.iter().all(|s| s.is_made()) {
                     // One line, as tall as a row (a wave's or a distorted shape's points).
                     lines += 1;
-                    let note = text("points are made: nothing to smooth").size(theme::CAPTION).color(theme::text_faint());
+                    let note = text("points are made: nothing to smooth").type_size(theme::CAPTION).color(theme::text_faint());
                     body = body.push(container(note).height(ROW_H).align_y(Alignment::Center));
                 }
                 for r in self.ink_rows(&shapes) {
@@ -630,7 +631,7 @@ impl Tangents {
                 .map(|b| b.pitches(&self.inst_scale(s.inst)).into_iter().map(|p| crate::model::scales::pitch_name(p).to_lowercase()).collect())
                 .unwrap_or_default();
             let words = if names.is_empty() { "no notes".to_string() } else { names.join(" ") };
-            return text(words).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None).into();
+            return text(words).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None).into();
         };
         let msg = |m: super::chord_panel::PanelMsg| Message::Chords(super::chords::ChordMsg::Panel(m));
         let src = super::chord_panel::Source::Block(i);
@@ -790,10 +791,10 @@ pub(super) fn look_select_kind(app: &mut Tangents, k: &str) -> bool {
 /// One of the panel's rows: its label, its control (a slider, a picker), and its value
 /// (right-aligned in a column of its own; none: the control runs to the edge).
 fn panel_row<'a>(name: &'static str, control: Element<'a, Message>, value: Option<String>) -> Element<'a, Message> {
-    let label = container(text(name).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(LABEL_W);
+    let label = container(text(name).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(LABEL_W);
     let mut r = row![label, container(control).width(Length::Fill).align_y(Alignment::Center)].spacing(COL_GAP).align_y(Alignment::Center);
     if let Some(v) = value {
-        r = r.push(container(text(v).size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None)).align_right(VALUE_W));
+        r = r.push(container(text(v).type_size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None)).align_right(VALUE_W));
     }
     r.height(ROW_H).into()
 }

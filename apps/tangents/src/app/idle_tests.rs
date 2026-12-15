@@ -568,6 +568,12 @@ fn both_themes_rest() {
 }
 
 #[test]
+fn a_typography_change_rests() {
+    rests("typography", |l| msg(l, "type:font=quicksand,size=120,weight=medium,kerning=on"));
+    rests("typography reset", |l| msg(l, "type:reset"));
+}
+
+#[test]
 fn each_effect_after_playback_rests() {
     for fx in ["tg-space", "tg-dub", "tg-chop", "tg-duck", "tg-brick", "tg-tune", "tg-basics", "tg-sunnnnnnn"] {
         rests_driven(fx, |l, d| {

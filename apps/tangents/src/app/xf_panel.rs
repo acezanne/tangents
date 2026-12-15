@@ -11,6 +11,7 @@
 //! - The anchor: nine dots beside the scale sliders, the box's corners, edges' middles and
 //!   centre (the chosen one filled); the scales work about it. A click is one undo step.
 
+use crate::ui::theme::Typeset as _;
 use super::bind::SliderLook;
 use super::tips::{COL_GAP, ROW_H, TipMsg};
 use super::{Message, Tangents};
@@ -59,7 +60,7 @@ impl Tangents {
             return (Vec::new(), 0);
         }
         let chevron = icon(Icon::ChevronDown, 10.0, theme::text_faint());
-        let head = row![chevron, text("transform").size(theme::CAPTION).color(theme::text_dim())].spacing(3).align_y(Alignment::Center);
+        let head = row![chevron, text("transform").type_size(theme::CAPTION).color(theme::text_dim())].spacing(3).align_y(Alignment::Center);
         let head = button(head).padding([0, 2]).style(theme::icon_button(false)).on_press(Message::Tip(TipMsg::XfFold));
         let head: Element<'_, Message> = container(crate::ui::audio_header::tip(head.into(), "fold: offset and scale stay as they are"))
             .height(ROW_H)
@@ -98,9 +99,9 @@ impl Tangents {
             return None;
         }
         let moved = shapes.iter().any(|s| !s.xf.is_neutral());
-        let mut body = row![text("transform").size(theme::CAPTION).color(theme::text_faint())].spacing(3).align_y(Alignment::Center);
+        let mut body = row![text("transform").type_size(theme::CAPTION).color(theme::text_faint())].spacing(3).align_y(Alignment::Center);
         if moved {
-            body = body.push(text("·").size(theme::CAPTION).color(theme::text()));
+            body = body.push(text("·").type_size(theme::CAPTION).color(theme::text()));
         }
         body = body.push(icon(Icon::ChevronRight, 10.0, theme::text_faint()));
         let b = button(body).padding([0, 2]).style(theme::icon_button(false)).on_press(Message::Tip(TipMsg::XfFold));

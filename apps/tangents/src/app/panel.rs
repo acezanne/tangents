@@ -21,6 +21,7 @@
 //! its mute; the chosen pad's tune, decay and pan), an audio track's playback (loop or one-shot,
 //! its loop length or its pitch), or the main output; and under each, its effects.
 
+use crate::ui::theme::Typeset as _;
 use super::Tangents;
 use super::bind::pad_press;
 use super::hotspots::{HotMsg, RowKind};
@@ -375,7 +376,7 @@ impl Tangents {
                 .padding(0)
                 .style(theme::icon_button(false))
                 .on_press(mix(MixMsg::Tab(ch)));
-            let tip = container(text(self.channel_name(ch)).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let tip = container(text(self.channel_name(ch)).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             let dot = iced::widget::tooltip(dot, tip, iced::widget::tooltip::Position::Bottom).gap(4);
             let cell = column![dot, space().height(TAB_DROP)].width(width);
             if !on {
@@ -418,7 +419,7 @@ impl Tangents {
             .padding(0)
             .style(theme::icon_button(false))
             .on_press(Message::Hot(HotMsg::Toggle));
-        let tip = container(text(if on { "hotspots · h: back" } else { "hotspots · h" }).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+        let tip = container(text(if on { "hotspots · h: back" } else { "hotspots · h" }).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
         let b = iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Bottom).gap(4);
         let cell = column![b, space().height(TAB_DROP)].width(FLAME_W);
         // The drop starts under the flame's foot and runs on to the line across.
@@ -460,7 +461,7 @@ impl Tangents {
                 .padding(0)
                 .style(controls::toggle_style(on))
                 .on_press(mix(m));
-            let tip = container(text(format!("{} · {tip}", self.channel_name(ch))).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let tip = container(text(format!("{} · {tip}", self.channel_name(ch))).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Left).gap(4).into()
         };
         let mute = bead(self.studio.muted(t), theme::mute(), MixMsg::Mute(ch), "mute");
@@ -516,7 +517,7 @@ impl Tangents {
         } else {
             "playing · stop"
         };
-        let tip = container(text(format!("{} · {words}", self.channel_name(ch))).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+        let tip = container(text(format!("{} · {words}", self.channel_name(ch))).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
         let play = container(iced::widget::tooltip(play, tip, iced::widget::tooltip::Position::Bottom).gap(4)).width(w).center_x(w);
         column![mute, solo, space().height(PAN_GAP), pan, fader, space().height(4), play].width(w).align_x(Alignment::Center).into()
     }
@@ -530,7 +531,7 @@ impl Tangents {
         let axis = fader::stereo_axis(w);
         let word = move |h: f32, label: &'static str| -> Element<'_, Message> {
             let wire = |width: Length| container(container(space()).width(width).height(1).style(theme::hairline(pan::wire()))).height(h).center_y(h);
-            let name = text(label).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
+            let name = text(label).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
             let fits = 2.0 * axis >= label.len() as f32 * 6.0 + 4.0;
             if fits {
                 row![wire(Length::Fill), space().width(2), name, space().width(2), space().width(Length::Fill)]
@@ -555,7 +556,7 @@ impl Tangents {
         let fader = self.bound_fader(vol_axes, Some(self.strip_host(ch)), f, move |i| mix(MixMsg::Volume(ch, i)));
         // Its name where the tracks have their play/stop.
         let name =
-            container(text("main").size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None)).center_x(w).center_y(PLAY_ROW_H);
+            container(text("main").type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None)).center_x(w).center_y(PLAY_ROW_H);
         column![word(WIRE_ROW_H, "mute"), word(WIRE_ROW_H, "solo"), space().height(PAN_GAP), word(pan::HEIGHT, "pan"), fader, space().height(4), name]
             .width(w)
             .clip(true)
@@ -587,7 +588,7 @@ impl Tangents {
         let mut r = row![controls::toggle("internal", m.internal, Some(Message::Midi(M::Internal(t.0))))].spacing(2).align_y(Alignment::Center);
         r = self.midi_out_into(r, t);
         if !m.internal {
-            r = r.push(space().width(6)).push(text("silent in a bounce").size(theme::CAPTION).color(theme::text_faint()));
+            r = r.push(space().width(6)).push(text("silent in a bounce").type_size(theme::CAPTION).color(theme::text_faint()));
         }
         // Wraps at a narrow pane (a device's name and port can be long).
         Some(r.wrap().vertical_spacing(4).into())
@@ -620,7 +621,7 @@ impl Tangents {
             // The port chooser: the ports enabled in the settings.
             let open = self.view.popup == Some(crate::state::Popup::MidiOutPort(id));
             let trigger = button(controls::with_caret(
-                text(port).size(theme::CAPTION).color(if ok { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None),
+                text(port).type_size(theme::CAPTION).color(if ok { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None),
                 open,
             ))
             .padding([3, 6])
@@ -638,7 +639,7 @@ impl Tangents {
                     for (label, port, name) in named {
                         let on = m.port.as_ref() == Some(&port) && m.rig.as_ref() == Some(&name);
                         col = col.push(
-                            button(text(label).size(theme::TEXT_SM).wrapping(text::Wrapping::None))
+                            button(text(label).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None))
                                 .padding([5, 10])
                                 .width(Length::Fill)
                                 .style(theme::menu_item(on))
@@ -650,7 +651,7 @@ impl Tangents {
                 for p in enabled {
                     let on = m.port.as_ref() == Some(&p) && m.rig.is_none();
                     col = col.push(
-                        button(text(p.to_lowercase()).size(theme::TEXT_SM))
+                        button(text(p.to_lowercase()).type_size(theme::TEXT_SM))
                             .padding([5, 10])
                             .width(Length::Fill)
                             .style(theme::menu_item(on))
@@ -678,7 +679,7 @@ impl Tangents {
         let tip = |e: Element<'static, Message>, s: &'static str| -> Element<'static, Message> {
             iced::widget::tooltip(
                 e,
-                container(text(s).size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                container(text(s).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
                 iced::widget::tooltip::Position::Bottom,
             )
             .gap(4)
@@ -700,20 +701,20 @@ impl Tangents {
             Channel::Main | Channel::Aux(_) => db_text(self.studio.volume(ch)),
             _ => format!("{}  ·  pan {}", db_text(self.studio.volume(ch)), pan_text(self.studio.pan(ch))),
         };
-        let readouts = text(readouts).size(theme::CAPTION).color(theme::text_faint());
+        let readouts = text(readouts).type_size(theme::CAPTION).color(theme::text_faint());
         // The colour's swatch (its chooser) before the name.
         let mut name = row![].spacing(8).align_y(Alignment::Center);
         if let Some(t) = self.studio.channel_track(ch).filter(|_| !matches!(ch, Channel::Aux(_))) {
             name = name.push(self.colour_trigger(t, color));
         }
-        name = name.push(text(self.channel_name(ch)).size(15).font(theme::WORDMARK));
+        name = name.push(text(self.channel_name(ch)).type_size(15).font(theme::name()));
         // Parameters of this track the matrix drives: a small mark, what they are under it.
         let driven = self.studio.channel_track(ch).map(|t| self.matrix_driven(t.0)).unwrap_or_default();
         if !driven.is_empty() {
             let says = format!("the matrix drives {}: they follow it, not their own setting or lane", driven.join(", "));
             name = name.push(iced::widget::tooltip(
-                text("matrix").size(theme::CAPTION).color(theme::accent()),
-                container(text(says).size(theme::CAPTION)).padding([4, 8]).max_width(320).style(theme::popover),
+                text("matrix").type_size(theme::CAPTION).color(theme::accent()),
+                container(text(says).type_size(theme::CAPTION)).padding([4, 8]).max_width(320).style(theme::popover),
                 iced::widget::tooltip::Position::Bottom,
             ));
         }
@@ -742,7 +743,7 @@ impl Tangents {
                 let id = self.studio.instrument(self.track(part));
                 let open = self.view.popup == Some(popup);
                 let trigger = button(controls::with_caret(
-                    text(self.instrument_name(id.as_deref())).size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None),
+                    text(self.instrument_name(id.as_deref())).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None),
                     open,
                 ))
                 .padding([3.0, ROW_INSET])
@@ -782,7 +783,7 @@ impl Tangents {
         let pad = self.bound_pad(axes, Some(self.sends_host(ch)), |on| xy::view(xy, on), move |i| mix(MixMsg::Sends(ch, i)));
         iced::widget::tooltip(
             pad,
-            container(text("sends: across aux 1, up aux 2").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+            container(text("sends: across aux 1, up aux 2").type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
             iced::widget::tooltip::Position::Bottom,
         )
         .gap(4)
@@ -859,7 +860,7 @@ impl Tangents {
             move |i| Message::Choice(p.id, i as f32),
         );
         let short = label.trim_start_matches("osc ");
-        row![container(text(short).size(theme::CAPTION).color(theme::text_dim())).width(10), seg]
+        row![container(text(short).type_size(theme::CAPTION).color(theme::text_dim())).width(10), seg]
             .spacing(6)
             .align_y(Alignment::Center)
             .into()
@@ -870,7 +871,7 @@ impl Tangents {
         let mut col = Column::new().spacing(12);
         if has_editor {
             col = col.push(
-                button(row![icon(Icon::Window, 14.0, theme::text_dim()), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
+                button(row![icon(Icon::Window, 14.0, theme::text_dim()), text("open editor").type_size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
                     .padding([3, 12])
                     .style(theme::pill)
                     .on_press(Message::OpenEditor(part)),
@@ -881,7 +882,7 @@ impl Tangents {
         } else {
             "this plugin has no window here, so it plays with its own sound."
         };
-        col.push(text(note).size(TEXT_SM).color(theme::text_dim())).into()
+        col.push(text(note).type_size(TEXT_SM).color(theme::text_dim())).into()
     }
 
     /// The chosen drum sound's variations, one of a few: none with fewer than two. Long rows
@@ -951,7 +952,7 @@ impl Tangents {
         let open = self.view.popup == Some(Popup::Fx);
         // A chooser: it opens the list of effects to add.
         let add = button(controls::with_caret(
-            row![icon(Icon::Plus, 11.0, theme::text_dim()), text("fx").size(TEXT_SM)].spacing(4).align_y(Alignment::Center),
+            row![icon(Icon::Plus, 11.0, theme::text_dim()), text("fx").type_size(TEXT_SM)].spacing(4).align_y(Alignment::Center),
             open,
         ))
         .padding([3, 8])
@@ -964,7 +965,7 @@ impl Tangents {
         col = col.push(hang(row![caption(title), space().width(Length::Fill), add].align_y(Alignment::Center), 0.0, 8.0));
         let chain = self.studio.effects(ch);
         if chain.is_empty() {
-            col = col.push(text("no effects. add one to shape this channel's sound.").size(theme::CAPTION).color(theme::text_faint()));
+            col = col.push(text("no effects. add one to shape this channel's sound.").type_size(theme::CAPTION).color(theme::text_faint()));
         }
         // Each effect a row (see `rows`): its header (its switch, gamepad, bin, flame and
         // chevron) over its controls while open.
@@ -992,7 +993,7 @@ impl Tangents {
             Some(info) if info.id == BASICS_INFO.id => self.basics(ch, slot),
             Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, slot),
             Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch),
-            None => button(row![icon(Icon::Window, 14.0, theme::text_dim()), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
+            None => button(row![icon(Icon::Window, 14.0, theme::text_dim()), text("open editor").type_size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
                 .padding([3, 12])
                 .style(theme::pill)
                 .on_press(mix(MixMsg::FxEditor(slot)))
@@ -1011,7 +1012,7 @@ impl Tangents {
         let values = pad.values();
         let pad = pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["character", "amount"]), None, |on| crate::ui::brick::view(pad, on), move |i| mix(MixMsg::Brick(slot, i))), values));
         let on = self.brick_lufs;
-        let toggle = button(row![controls::led(on, theme::accent(), true), text("lufs").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+        let toggle = button(row![controls::led(on, theme::accent(), true), text("lufs").type_size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
             .padding([2, 4])
             .style(controls::toggle_style(on))
             .on_press(mix(MixMsg::BrickLufs));
@@ -1020,7 +1021,7 @@ impl Tangents {
             let r = d.reading;
             let lufs = crate::ui::brick::lufs_text;
             let figure = |name: &'static str, v: String| {
-                row![text(name).size(theme::CAPTION).color(theme::text_faint()), text(v).size(TEXT_SM).color(theme::text())]
+                row![text(name).type_size(theme::CAPTION).color(theme::text_faint()), text(v).type_size(TEXT_SM).color(theme::text())]
                     .spacing(4)
                     .align_y(Alignment::Center)
             };
@@ -1032,7 +1033,7 @@ impl Tangents {
                 .push(figure("gr", format!("{:.1} db", r.gain_reduction_db)));
         } else {
             foot = foot.push(space().width(Length::Fill)).push(
-                text(format!("ceiling {:.1} dbtp", soundcraft_dsp::plugins::brick::CEILING_DB)).size(theme::CAPTION).color(theme::text_faint()),
+                text(format!("ceiling {:.1} dbtp", soundcraft_dsp::plugins::brick::CEILING_DB)).type_size(theme::CAPTION).color(theme::text_faint()),
             );
         }
         column![pad, foot].spacing(6).into()
@@ -1052,7 +1053,7 @@ impl Tangents {
         // while it is open).
         let open = self.view.popup == Some(Popup::Space(ch, slot));
         let shown = if missing { format!("{name} (missing)") } else { name };
-        let pick = button(controls::with_caret(text(shown).size(TEXT_SM).color(if missing { theme::text_faint() } else { theme::text() }), open))
+        let pick = button(controls::with_caret(text(shown).type_size(TEXT_SM).color(if missing { theme::text_faint() } else { theme::text() }), open))
             .padding([3, 6])
             .style(theme::trigger(open))
             .on_press(Message::Toggle(Popup::Space(ch, slot)));
@@ -1075,7 +1076,7 @@ impl Tangents {
         });
         let pick = anchored(pick, menu, Align::Start, Message::Dismiss);
         let credits_on = self.spaces.credits;
-        let credits = button(text("credits").size(theme::CAPTION).color(if credits_on { theme::text() } else { theme::text_dim() }))
+        let credits = button(text("credits").type_size(theme::CAPTION).color(if credits_on { theme::text() } else { theme::text_dim() }))
             .padding([2, 4])
             .style(controls::toggle_style(credits_on))
             .on_press(Message::Space(SpaceMsg::Credits));
@@ -1087,12 +1088,12 @@ impl Tangents {
                 .unwrap_or_else(|| vec!["this space is not here: put its file in the spaces folder".into()]);
             let mut c = Column::new().spacing(2);
             for (i, l) in lines.into_iter().enumerate() {
-                c = c.push(text(l).size(theme::CAPTION).color(if i == 0 { theme::text_dim() } else { theme::text_faint() }));
+                c = c.push(text(l).type_size(theme::CAPTION).color(if i == 0 { theme::text_dim() } else { theme::text_faint() }));
             }
             col = col.push(c);
         }
         if let Some(e) = failed {
-            col = col.push(text(e.clone()).size(theme::CAPTION).color(theme::text_faint()));
+            col = col.push(text(e.clone()).type_size(theme::CAPTION).color(theme::text_faint()));
         }
         let (size, decay) = self.pad_at(ch, slot, super::mixer::SPACE_PAD, (0.5, 0.5));
         let automated = super::mixer::SPACE_PAD.iter().any(|id| self.studio.fx_automated(ch, slot, id));
@@ -1126,7 +1127,7 @@ impl Tangents {
             None,
             move |driven, on| {
                 let shown = driven.unwrap_or(mode);
-                let words = text(format!("heads {}", MODES[shown.min(MODES.len() - 1)])).size(TEXT_SM);
+                let words = text(format!("heads {}", MODES[shown.min(MODES.len() - 1)])).type_size(TEXT_SM);
                 let words = if driven.is_some() { words.color(theme::accent()) } else { words };
                 let pick = button(controls::with_caret(words, open)).padding([3, 6]).style(theme::trigger(open)).on_press(Message::Toggle(Popup::DubMode(ch, slot)));
                 let menu = open.then(|| {
@@ -1143,7 +1144,7 @@ impl Tangents {
                 None,
                 own,
                 move |on, mark, press| {
-                    button(row![controls::led(on, theme::accent(), true), text(name).size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+                    button(row![controls::led(on, theme::accent(), true), text(name).type_size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
                         .padding([2, 4])
                         .style(controls::toggle_style_mark(on, mark))
                         .on_press(press)
@@ -1184,12 +1185,12 @@ impl Tangents {
         let open = self.view.popup == Some(Popup::DuckSource(ch, slot));
         let said = self.studio.duck_source_text(v("source"), v("note"));
         let quiet = said == "none" || said == "source gone";
-        let pick = button(controls::with_caret(text(said).size(TEXT_SM).color(if quiet { theme::text_dim() } else { theme::text() }), open))
+        let pick = button(controls::with_caret(text(said).type_size(TEXT_SM).color(if quiet { theme::text_dim() } else { theme::text() }), open))
             .padding([3, 6])
             .style(theme::trigger(open))
             .on_press(Message::Toggle(Popup::DuckSource(ch, slot)));
         let tip =
-            container(text("a muted source still ducks: its hits drive the pump unheard").size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            container(text("a muted source still ducks: its hits drive the pump unheard").type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
         let pick = iced::widget::tooltip(pick, tip, iced::widget::tooltip::Position::Bottom).gap(4);
         let menu = open.then(|| self.duck_sources(ch, slot));
         let pick = anchored(pick, menu, Align::Start, Message::Dismiss);
@@ -1198,7 +1199,7 @@ impl Tangents {
             None,
             sync,
             |on, mark, press| {
-                button(row![controls::led(on, theme::accent(), true), text("sync").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+                button(row![controls::led(on, theme::accent(), true), text("sync").type_size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
                     .padding([2, 4])
                     .style(controls::toggle_style_mark(on, mark))
                     .on_press(press)
@@ -1232,7 +1233,7 @@ impl Tangents {
         let faders = self.faders(&DUCK_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch);
         let mut col = column![head].spacing(6);
         // Why it may not move: a third tg-duck on the channel; a muted source (it still ducks).
-        let note = |s: String| text(s).size(theme::CAPTION).color(theme::text_dim());
+        let note = |s: String| text(s).type_size(theme::CAPTION).color(theme::text_dim());
         if !self.studio.duck_fed(ch, slot) {
             let n = soundcraft_dsp::plugins::duck::FED_PER_CHANNEL;
             let n = ["no", "one", "two", "three", "four"].get(n).copied().unwrap_or("few");
@@ -1242,7 +1243,7 @@ impl Tangents {
         }
         col = col.push(pads).push(faders);
         if v("low") >= 30.0 {
-            col = col.push(text(format!("only below {:.0} hz ducks", v("low"))).size(theme::CAPTION).color(theme::text_faint()));
+            col = col.push(text(format!("only below {:.0} hz ducks", v("low"))).type_size(theme::CAPTION).color(theme::text_faint()));
         }
         col.into()
     }
@@ -1384,7 +1385,7 @@ impl Tangents {
             |on, mark, press| controls::toggle_marked("auto makeup", on, Some(press), mark),
             move |i| super::basics::set(ch, slot, "auto_makeup", i as f32),
         );
-        let amount = text(format!("{makeup:+.1} db")).size(theme::CAPTION).color(if auto { theme::text_faint() } else { theme::text_dim() });
+        let amount = text(format!("{makeup:+.1} db")).type_size(theme::CAPTION).color(if auto { theme::text_faint() } else { theme::text_dim() });
         let types = self.bound_segments(
             self.mix_axes(target, "mod_type", ch),
             None,
@@ -1460,7 +1461,7 @@ impl Tangents {
             f.color = ink;
             f.automated = self.studio.fx_automated(ch, slot, id);
             let fader = self.param_bound(target, id, ch, f);
-            (caption(name), fader, text(value).size(theme::CAPTION).color(theme::text_dim()))
+            (caption(name), fader, text(value).type_size(theme::CAPTION).color(theme::text_dim()))
         };
         // Input, under the volume pad: its value in db, its travel the parameter's own.
         let input_db = {
@@ -1477,11 +1478,11 @@ impl Tangents {
             f.color = ink;
             f.automated = self.studio.fx_automated(ch, slot, "input");
             let fader = self.param_bound(target, "input", ch, f);
-            let tip = container(text("gain before the first tube: push a quiet\nsource into the amp without touching\nmaster. 0 db as the amp always was.").size(theme::CAPTION))
+            let tip = container(text("gain before the first tube: push a quiet\nsource into the amp without touching\nmaster. 0 db as the amp always was.").type_size(theme::CAPTION))
                 .padding([4, 8])
                 .style(theme::popover);
             let name = iced::widget::tooltip(caption("input"), tip, iced::widget::tooltip::Position::Top).gap(4);
-            let value = text(amp_ui::input_text(input_db)).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
+            let value = text(amp_ui::input_text(input_db)).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
             row![name, space().width(Length::Fill), fader, value].spacing(4).align_y(Alignment::Center)
         };
         // Mid, under the tone pad.
@@ -1513,15 +1514,15 @@ impl Tangents {
         // The condition, its own: mint … trash.
         let c = travel("condition");
         let (_, fader, _) = small("condition", "condition", 132.0, String::new());
-        let faint = |s: &'static str| text(s).size(theme::CAPTION).color(theme::text_faint());
+        let faint = |s: &'static str| text(s).type_size(theme::CAPTION).color(theme::text_faint());
         let tip = container(
             text("the amp's age: sag, drifting tubes and tone,\nhum and hiss; past six, dirty pots and\nringing tubes. the same amp every time.")
-                .size(theme::CAPTION),
+                .type_size(theme::CAPTION),
         )
         .padding([4, 8])
         .style(theme::popover);
         let name = iced::widget::tooltip(caption("condition"), tip, iced::widget::tooltip::Position::Top).gap(4);
-        let word = text(amp_ui::condition_word(c)).size(theme::CAPTION).color(theme::text_dim());
+        let word = text(amp_ui::condition_word(c)).type_size(theme::CAPTION).color(theme::text_dim());
         let condition =
             row![name, container(word).width(40), space().width(Length::Fill), faint("mint"), fader, faint("trash")].spacing(6).align_y(Alignment::Center);
         let body = column![top, under, speaker, feedback, container(condition).padding(Padding { top: 6.0, ..Padding::ZERO })].spacing(8);
@@ -1540,9 +1541,9 @@ impl Tangents {
             None => theme::text_faint(),
         };
         let in_tune = shown.is_some_and(|(_, c)| c.abs() <= IN_TUNE);
-        let cents = text(cents).size(theme::CAPTION).color(if in_tune { theme::accent() } else { theme::text_dim() });
+        let cents = text(cents).type_size(theme::CAPTION).color(if in_tune { theme::accent() } else { theme::text_dim() });
         let line = row![
-            container(text(note).size(TEXT_SM).color(colour)).width(34),
+            container(text(note).type_size(TEXT_SM).color(colour)).width(34),
             amp_ui::meter(shown.map(|(_, c)| c)),
             container(cents).width(26).align_x(iced::alignment::Horizontal::Right),
         ]
@@ -1567,9 +1568,9 @@ impl Tangents {
         f.color = if on { self.channel_color(ch) } else { theme::fade(self.channel_color(ch), 0.35) };
         f.automated = self.studio.fx_automated(ch, slot, "feedback_amount");
         let fader = self.param_bound(target, "feedback_amount", ch, f);
-        let words = |s: &'static str| text(s).size(theme::CAPTION);
+        let words = |s: &'static str| text(s).type_size(theme::CAPTION);
         fn tip<'a>(e: Element<'a, Message>, s: &'static str) -> Element<'a, Message> {
-            let t = container(text(s).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let t = container(text(s).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             iced::widget::tooltip(e, t, iced::widget::tooltip::Position::Top).gap(4).into()
         }
         let switch = self.bound_toggle(
@@ -1582,7 +1583,7 @@ impl Tangents {
         let switch = tip(switch, "the speaker's sound coming back through the\nstrings: a held note blooms into feedback.\nthe speaker setting shapes the room.");
         let dim = if on { theme::text_dim() } else { theme::text_faint() };
         let name = tip(words("intensity").color(dim).into(), "how strongly the room couples back:\n1 a little sustain, 11 takes off readily.");
-        let value = container(text(amp_ui::intensity_text(v)).size(theme::CAPTION).color(dim)).width(16).align_x(iced::alignment::Horizontal::Right);
+        let value = container(text(amp_ui::intensity_text(v)).type_size(theme::CAPTION).color(dim)).width(16).align_x(iced::alignment::Horizontal::Right);
         row![switch, space().width(Length::Fill), name, fader, value].spacing(6).align_y(Alignment::Center).into()
     }
 
@@ -1603,7 +1604,7 @@ impl Tangents {
             Ok(()) if on && !self.holds_pad(ch, slot) => "while the gamepad icon is on".into(),
             Ok(()) => "roll: send 1 · pitch: send 2".into(),
         };
-        line = line.push(text(note).size(theme::CAPTION).color(theme::text_faint()));
+        line = line.push(text(note).type_size(theme::CAPTION).color(theme::text_faint()));
         line.into()
     }
 
@@ -1616,7 +1617,7 @@ impl Tangents {
         let key = container(
             row![
                 controls::led(lit, self.channel_color(ch), true),
-                text(SLOT_KEYS[side]).size(TEXT_SM).color(if lit { theme::text() } else { theme::text_dim() })
+                text(SLOT_KEYS[side]).type_size(TEXT_SM).color(if lit { theme::text() } else { theme::text_dim() })
             ]
             .spacing(5)
             .align_y(Alignment::Center),
@@ -1634,12 +1635,12 @@ impl Tangents {
             .interaction(iced::mouse::Interaction::Pointer);
         let name = self.chop_name(ch, slot, side);
         let bundled = self.chop_number(ch, slot, side) == crate::chop_samples::BUNDLED[side].number;
-        let mut line = row![key, text(name).size(TEXT_SM).color(theme::text()).wrapping(iced::widget::text::Wrapping::None)]
+        let mut line = row![key, text(name).type_size(TEXT_SM).color(theme::text()).wrapping(iced::widget::text::Wrapping::None)]
             .spacing(8)
             .align_y(Alignment::Center);
         if !bundled {
             line = line.push(
-                button(text("default").size(theme::CAPTION).color(theme::text_faint()))
+                button(text("default").type_size(theme::CAPTION).color(theme::text_faint()))
                     .padding([1, 4])
                     .style(theme::icon_button(false))
                     .on_press(Message::Chop(ChopMsg::Default(ch, slot, side))),
@@ -1664,7 +1665,7 @@ impl Tangents {
         let line = line
             .push(space().width(Length::Fill))
             .push(trim)
-            .push(text(format!("{v:+.1} db")).size(theme::CAPTION).color(theme::text_dim()).width(46))
+            .push(text(format!("{v:+.1} db")).type_size(theme::CAPTION).color(theme::text_dim()).width(46))
             .push(file);
         iced::widget::mouse_area(line).on_enter(Message::Chop(ChopMsg::Point(Some((ch, slot, side))))).into()
     }
@@ -1687,7 +1688,7 @@ impl Tangents {
     ) -> Element<'_, Message> {
         let (now, note) = (source.round().max(0.0) as u64, crate::ducking::note_of(note));
         let pick = |label: String, to: Option<(soundcraft_engine::model::TrackId, Option<u8>)>, on: bool| {
-            button(text(label).size(TEXT_SM).wrapping(iced::widget::text::Wrapping::None))
+            button(text(label).type_size(TEXT_SM).wrapping(iced::widget::text::Wrapping::None))
                 .padding([3, 10])
                 .width(Length::Fill)
                 .style(theme::menu_item(on))
@@ -1697,12 +1698,12 @@ impl Tangents {
         col = col.push(pick("none".into(), None, now == 0));
         let groups = self.studio.duck_sources(ch);
         if groups.is_empty() {
-            col = col.push(container(text("no track plays notes yet").size(theme::CAPTION).color(theme::text_faint())).padding([4, 10]));
+            col = col.push(container(text("no track plays notes yet").type_size(theme::CAPTION).color(theme::text_faint())).padding([4, 10]));
         }
         for g in groups {
             col = col.push(container(caption(g.name.clone())).padding(Padding { top: 6.0, right: 10.0, bottom: 1.0, left: 10.0 }));
             if g.audio {
-                col = col.push(container(text("extract to notes first").size(theme::CAPTION).color(theme::text_faint())).padding([2, 10]));
+                col = col.push(container(text("extract to notes first").type_size(theme::CAPTION).color(theme::text_faint())).padding([2, 10]));
                 continue;
             }
             let here = now == g.track.0;
@@ -1754,16 +1755,16 @@ impl Tangents {
         let pads = pads::pair(pad(Which::Pitch), pad(Which::Voice));
         // The note heard, and where it goes.
         let r = trace.map(|t| t.reading).unwrap_or_default();
-        let mut heard = row![text(tune_ui::note_text(&r)).size(TEXT_SM).color(if r.input.is_some() { theme::text() } else { theme::text_faint() })]
+        let mut heard = row![text(tune_ui::note_text(&r)).type_size(TEXT_SM).color(if r.input.is_some() { theme::text() } else { theme::text_faint() })]
             .spacing(6)
             .align_y(Alignment::Center);
         if r.input.is_some()
             && let Some(t) = tune_ui::target_text(&r)
         {
-            heard = heard.push(text(format!("→ {t}")).size(TEXT_SM).color(theme::text_dim()));
+            heard = heard.push(text(format!("→ {t}")).type_size(TEXT_SM).color(theme::text_dim()));
         }
         // The key: the project's (faint, "· project"), or its own choosers.
-        let toggle = button(row![controls::led(own, theme::accent(), true), text("override").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+        let toggle = button(row![controls::led(own, theme::accent(), true), text("override").type_size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
             .padding([2, 4])
             .style(controls::toggle_style(own))
             .on_press(mix(MixMsg::TuneKey(slot, TuneKey::Override)));
@@ -1772,7 +1773,7 @@ impl Tangents {
         if own {
             let pop = |p: Popup| self.view.popup == Some(p);
             let root_menu = anchored(
-                button(controls::with_caret(text(note).size(TEXT_SM).color(theme::text()), pop(Popup::TuneRoot)))
+                button(controls::with_caret(text(note).type_size(TEXT_SM).color(theme::text()), pop(Popup::TuneRoot)))
                     .padding([3, 6])
                     .style(theme::trigger(pop(Popup::TuneRoot)))
                     .on_press(Message::Toggle(Popup::TuneRoot)),
@@ -1781,7 +1782,7 @@ impl Tangents {
                 Message::Dismiss,
             );
             let mode_menu = anchored(
-                button(controls::with_caret(text(mode.clone()).size(TEXT_SM).color(theme::text()), pop(Popup::TuneMode)))
+                button(controls::with_caret(text(mode.clone()).type_size(TEXT_SM).color(theme::text()), pop(Popup::TuneMode)))
                     .padding([3, 6])
                     .style(theme::trigger(pop(Popup::TuneMode)))
                     .on_press(Message::Toggle(Popup::TuneMode)),
@@ -1792,8 +1793,8 @@ impl Tangents {
             key = key.push(root_menu).push(mode_menu);
         } else {
             key = key
-                .push(text(format!("{note} {mode}")).size(TEXT_SM).color(theme::text_faint()))
-                .push(text("· project").size(theme::CAPTION).color(theme::text_faint()));
+                .push(text(format!("{note} {mode}")).type_size(TEXT_SM).color(theme::text_faint()))
+                .push(text("· project").type_size(theme::CAPTION).color(theme::text_faint()));
         }
         column![pads, heard, key].spacing(6).into()
     }
@@ -1821,12 +1822,12 @@ impl Tangents {
 
     /// An aux return's words and its effect's chooser.
     fn aux_lead(&self, n: usize) -> Element<'_, Message> {
-        let label = text(format!("aux {}", n + 1)).size(TEXT_SM).color(theme::text_dim());
+        let label = text(format!("aux {}", n + 1)).type_size(TEXT_SM).color(theme::text_dim());
         let open = self.view.popup == Some(Popup::AuxFx(n));
         let name = self.studio.aux_effect(n).map(|id| self.fx_name(&id));
         let quiet = name.is_none();
         let pick = button(controls::with_caret(
-            text(name.unwrap_or_else(|| "choose effect".into())).size(TEXT_SM).color(if quiet { theme::text_dim() } else { theme::text() }),
+            text(name.unwrap_or_else(|| "choose effect".into())).type_size(TEXT_SM).color(if quiet { theme::text_dim() } else { theme::text() }),
             open,
         ))
         .padding([1, 6])
@@ -1849,7 +1850,7 @@ impl Tangents {
             Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, 0),
             Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0), ch),
             None => {
-                text("this plugin is shaped in its own window (open it from a track's chain).").size(theme::CAPTION).color(theme::text_faint()).into()
+                text("this plugin is shaped in its own window (open it from a track's chain).").type_size(theme::CAPTION).color(theme::text_faint()).into()
             }
         }
     }

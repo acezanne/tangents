@@ -16,6 +16,7 @@
 //! hand on the control: it wins over rows on it until let go (the app's rule for any control),
 //! and a take recording the switch records it on at the press and off at the release.
 
+use crate::ui::theme::Typeset as _;
 use super::mixer::MixMsg;
 use super::{Message, Tangents};
 use crate::model::matrix::{Target, What};
@@ -151,11 +152,11 @@ impl Tangents {
         let on = self.aux_solo_sounds();
         let axes = self.aux_solo_target().map(|t| vec![vec![t]]).unwrap_or_default();
         let sw = self.bound_switch(axes, Some(self.aux_solo_host()), Switch { on, driven: self.aux_solo_driven() }, |i| Message::Mix(MixMsg::AuxSolo(i)));
-        let words = text("returns only").size(TEXT_SM).color(if on { theme::text() } else { theme::text_dim() });
+        let words = text("returns only").type_size(TEXT_SM).color(if on { theme::text() } else { theme::text_dim() });
         let says = format!("hear the aux returns alone (the dry signal leaves main) · hold the {HOLD_KEY} · right click: automate");
         tooltip(
             row![sw, words].spacing(6).align_y(Alignment::Center),
-            container(text(says).size(theme::CAPTION)).padding([4, 8]).max_width(300).style(theme::popover),
+            container(text(says).type_size(theme::CAPTION)).padding([4, 8]).max_width(300).style(theme::popover),
             tooltip::Position::Bottom,
         )
         .gap(4)

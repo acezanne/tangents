@@ -15,6 +15,7 @@
 //! Folded, the section is one row of its lights. The lights are counters the senders, the input
 //! connections and the controls thread bump (atomics, nothing allocated there), read each tick.
 
+use crate::ui::theme::Typeset as _;
 use super::device::generic_ref;
 use super::{Message, Tangents};
 use crate::device_data::DeviceRef;
@@ -294,7 +295,7 @@ impl Tangents {
         let caption_row = row![
             crate::ui::icons::icon(chevron, 10.0, theme::text_faint()),
             caption("connected"),
-            row![dot, text(alert.unwrap_or("")).size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None)].spacing(4).align_y(Alignment::Center)
+            row![dot, text(alert.unwrap_or("")).type_size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None)].spacing(4).align_y(Alignment::Center)
         ]
         .spacing(4)
         .align_y(Alignment::Center);
@@ -324,25 +325,25 @@ impl Tangents {
             (if self.rig.warn { format!("{t} · dropouts") } else { t }, if self.rig.warn { theme::error() } else { theme::text_dim() })
         };
         col = col
-            .push(line("audio", quiet_button(text(words).size(CAPTION).color(color).wrapping(text::Wrapping::None).into(), rig(RigMsg::Settings))));
+            .push(line("audio", quiet_button(text(words).type_size(CAPTION).color(color).wrapping(text::Wrapping::None).into(), rig(RigMsg::Settings))));
         // MIDI: each port, its lights and its devices.
         if ports.is_empty() {
-            col = col.push(line("midi", text("no midi devices").size(CAPTION).color(theme::text_faint()).into()));
+            col = col.push(line("midi", text("no midi devices").type_size(CAPTION).color(theme::text_faint()).into()));
         }
         for (i, port) in ports.iter().enumerate() {
             let (lit_in, lit_out) = self.rig.lit.get(&port.name).copied().unwrap_or_default();
             let there = port.input || port.output;
             let name = if there { port.name.to_lowercase() } else { format!("{} · not connected", port.name.to_lowercase()) };
             let lights = row![
-                text("in").size(CAPTION - 1.5).color(theme::text_faint()),
+                text("in").type_size(CAPTION - 1.5).color(theme::text_faint()),
                 controls::led(lit_in, theme::accent(), port.input),
-                text("out").size(CAPTION - 1.5).color(theme::text_faint()),
+                text("out").type_size(CAPTION - 1.5).color(theme::text_faint()),
                 controls::led(lit_out, theme::accent(), port.output)
             ]
             .spacing(3)
             .align_y(Alignment::Center);
             let open = self.view.popup == Some(Popup::RigPort(i));
-            let add = button(text("+ device").size(CAPTION).color(theme::text_dim()))
+            let add = button(text("+ device").type_size(CAPTION).color(theme::text_dim()))
                 .padding([0, 4])
                 .style(theme::icon_button(open))
                 .on_press(rig(RigMsg::OpenAdd(i)));
@@ -351,7 +352,7 @@ impl Tangents {
             let body = row![
                 lights,
                 container(quiet_button(
-                    text(name).size(CAPTION).color(if there { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None).into(),
+                    text(name).type_size(CAPTION).color(if there { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None).into(),
                     rig(RigMsg::Settings)
                 ))
                 .width(Length::Fill)
@@ -367,12 +368,12 @@ impl Tangents {
         }
         // Gamepads.
         if pads.is_empty() {
-            col = col.push(line("gamepad", text("no gamepads").size(CAPTION).color(theme::text_faint()).into()));
+            col = col.push(line("gamepad", text("no gamepads").type_size(CAPTION).color(theme::text_faint()).into()));
         }
         for (i, pad) in pads.iter().enumerate() {
             let body = row![
                 controls::led(self.rig.pad_lit, theme::accent(), true),
-                quiet_button(text(pad.name.to_lowercase()).size(CAPTION).color(theme::text_dim()).into(), rig(RigMsg::Settings))
+                quiet_button(text(pad.name.to_lowercase()).type_size(CAPTION).color(theme::text_dim()).into(), rig(RigMsg::Settings))
             ]
             .spacing(6)
             .align_y(Alignment::Center);
@@ -388,7 +389,7 @@ impl Tangents {
         };
         let body = row![
             controls::led(browser_on, theme::accent(), true),
-            quiet_button(text(words).size(CAPTION).color(theme::text_dim()).into(), rig(RigMsg::Browser))
+            quiet_button(text(words).type_size(CAPTION).color(theme::text_dim()).into(), rig(RigMsg::Browser))
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -405,13 +406,13 @@ impl Tangents {
             Some(e) => text_input("name", &e.2)
                 .on_input(|s| Message::Rig(RigMsg::Typed(s)))
                 .on_submit(rig(RigMsg::Renamed))
-                .size(CAPTION)
+                .type_size(CAPTION)
                 .padding([1, 4])
                 .style(theme::field)
                 .width(Length::Fill)
                 .into(),
             None => container(quiet_button(
-                text(d.name.clone()).size(CAPTION).color(theme::text()).wrapping(text::Wrapping::None).into(),
+                text(d.name.clone()).type_size(CAPTION).color(theme::text()).wrapping(text::Wrapping::None).into(),
                 rig(RigMsg::Edit(p.clone(), n.clone())),
             ))
             .width(Length::Fill)
@@ -425,11 +426,11 @@ impl Tangents {
             Some(rig(RigMsg::Channel(p.clone(), n.clone(), false))),
             Some(rig(RigMsg::Channel(p.clone(), n.clone(), true))),
         );
-        let remove = button(text("×").size(CAPTION).color(theme::text_faint()))
+        let remove = button(text("×").type_size(CAPTION).color(theme::text_faint()))
             .padding([0, 4])
             .style(theme::icon_button(false))
             .on_press(rig(RigMsg::Remove(p, n)));
-        row![space().width(LABEL_W + 12.0), name, text(kind).size(CAPTION - 1.0).color(theme::text_faint()), channel, remove]
+        row![space().width(LABEL_W + 12.0), name, text(kind).type_size(CAPTION - 1.0).color(theme::text_faint()), channel, remove]
             .spacing(4)
             .align_y(Alignment::Center)
             .into()
@@ -438,7 +439,7 @@ impl Tangents {
 
 /// A class's line: its label (or none, under the first), then what it says.
 fn line<'a>(label: &'static str, body: Element<'a, Message>) -> Element<'a, Message> {
-    row![container(text(label).size(CAPTION).color(theme::text_faint())).width(LABEL_W), body].spacing(4).align_y(Alignment::Center).into()
+    row![container(text(label).type_size(CAPTION).color(theme::text_faint())).width(LABEL_W), body].spacing(4).align_y(Alignment::Center).into()
 }
 
 /// The class labels' column.

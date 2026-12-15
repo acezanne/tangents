@@ -6,6 +6,7 @@
 //! [`Viewport::block`](crate::model::viewport::Viewport::block)), centred in the space between
 //! the rail and the pane, floating straight on the background, the shared scrollbar under it.
 
+use crate::ui::theme::Typeset as _;
 use super::lane::LaneParams;
 use super::{Message, Part, Tangents};
 use crate::model::automation::LANE_H;
@@ -113,7 +114,7 @@ impl Tangents {
         }
         // Notes or hits carried over another editor: a ghost at the pointer (see `carry`).
         if let Some((at, words)) = self.carry_ghost() {
-            let ghost = container(text(words).size(theme::CAPTION).color(theme::text())).padding([3, 8]).style(theme::toast);
+            let ghost = container(text(words).type_size(theme::CAPTION).color(theme::text())).padding([3, 8]).style(theme::toast);
             layers = layers.push(iced::widget::pin(ghost).x(at.x + 14.0).y(at.y + 10.0));
         }
         let mut dialog = false;
@@ -148,7 +149,7 @@ impl Tangents {
             layers = layers.push(m);
         }
         if let Some((s, _)) = &self.status {
-            let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
+            let toast = container(text(s.clone()).type_size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
         }
         // Over everything, open panels too: the top layer (ripples, an outline; creating a
@@ -263,7 +264,7 @@ impl Tangents {
                 .padding(0)
                 .style(theme::tool_button(on))
                 .on_press(Message::WaveKind(k));
-            let tip = container(text(k.name()).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let tip = container(text(k.name()).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Right).gap(theme::GAP).into()
         };
         if wide {
@@ -840,7 +841,7 @@ impl Tangents {
         let Some(h) = &self.projects.history else { return space().height(0).into() };
         let (steps, bytes) = h.read(|t| (t.len(), t.bytes));
         let summary =
-            text(format!("{steps} {} · {}", if steps == 1 { "step" } else { "steps" }, size_text(bytes))).size(TEXT_SM).color(theme::text_dim());
+            text(format!("{steps} {} · {}", if steps == 1 { "step" } else { "steps" }, size_text(bytes))).type_size(TEXT_SM).color(theme::text_dim());
         let toggle = crate::ui::controls::action(if self.hist.trim_open { "close" } else { "trim…" }, Some(Message::History(HistoryMsg::ToggleTrim)));
         let mut col = column![
             space().height(4),
@@ -858,9 +859,9 @@ impl Tangents {
                         let what = if armed { format!("trim now? frees {}", size_text(freed.total())) } else { keep.label() };
                         let audio = if freed.audio_files > 0 { format!(" · {} audio files", freed.audio_files) } else { String::new() };
                         let line = column![
-                            text(what).size(TEXT_SM).color(if armed { theme::accent() } else { theme::text() }),
+                            text(what).type_size(TEXT_SM).color(if armed { theme::accent() } else { theme::text() }),
                             text(format!("frees {}{audio} · {} left", size_text(freed.total()), freed.steps_left))
-                                .size(theme::CAPTION)
+                                .type_size(theme::CAPTION)
                                 .color(theme::text_faint())
                         ]
                         .spacing(2);
@@ -888,8 +889,8 @@ impl Tangents {
         column![
             space().height(4),
             caption("log"),
-            text(d.display().to_string()).size(theme::CAPTION).color(theme::text_faint()),
-            button(text("open log folder").size(TEXT_SM)).padding([4, 10]).style(theme::trigger(false)).on_press(Message::OpenLogFolder),
+            text(d.display().to_string()).type_size(theme::CAPTION).color(theme::text_faint()),
+            button(text("open log folder").type_size(TEXT_SM)).padding([4, 10]).style(theme::trigger(false)).on_press(Message::OpenLogFolder),
         ]
         .spacing(6)
         .into()
@@ -935,8 +936,8 @@ impl Tangents {
         ];
         let keys = keys.iter().fold(Column::new().spacing(2), |c, (k, what)| {
             c.push(row![
-                container(text(*k).size(theme::CAPTION).color(theme::text())).width(86),
-                text(*what).size(theme::CAPTION).color(theme::text_dim())
+                container(text(*k).type_size(theme::CAPTION).color(theme::text())).width(86),
+                text(*what).type_size(theme::CAPTION).color(theme::text_dim())
             ])
         });
         column![
@@ -944,14 +945,14 @@ impl Tangents {
             keys,
             space().height(4),
             caption("about"),
-            text("tangents: a playful, minimal sketchbook for electronic music").size(theme::CAPTION).color(theme::text_dim()),
+            text("tangents: a playful, minimal sketchbook for electronic music").type_size(theme::CAPTION).color(theme::text_dim()),
             text(format!("version {} · licence {}", env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_LICENSE").to_lowercase()))
-                .size(theme::CAPTION)
+                .type_size(theme::CAPTION)
                 .color(theme::text_dim()),
             space().height(4),
             caption("credits"),
             row![
-                button(text("credits").size(TEXT_SM)).padding([4, 10]).style(theme::trigger(false)).on_press(Message::Credits(super::credits::CreditsMsg::Open)),
+                button(text("credits").type_size(TEXT_SM)).padding([4, 10]).style(theme::trigger(false)).on_press(Message::Credits(super::credits::CreditsMsg::Open)),
                 caption("who made tangents, and what it carries")
             ]
             .spacing(8)
@@ -985,7 +986,7 @@ impl Tangents {
             // A toggle: its LED lit while the port is enabled.
             let line = row![
                 crate::ui::controls::led(on, theme::accent(), true),
-                text(words).size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
+                text(words).type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
             ]
             .spacing(5)
             .align_y(Alignment::Center);
@@ -1004,10 +1005,10 @@ impl Tangents {
             _ => None,
         };
         if let Some(n) = none {
-            midi = midi.push(text(n).size(theme::CAPTION).color(theme::text_faint()));
+            midi = midi.push(text(n).type_size(theme::CAPTION).color(theme::text_faint()));
         }
-        midi = midi.push(text("outputs the tracks may send to.").size(theme::CAPTION).color(theme::text_faint()));
-        let hint = text("a phone or browser on the same wi-fi").size(theme::CAPTION).color(theme::text_faint());
+        midi = midi.push(text("outputs the tracks may send to.").type_size(theme::CAPTION).color(theme::text_faint()));
+        let hint = text("a phone or browser on the same wi-fi").type_size(theme::CAPTION).color(theme::text_faint());
         let mut remote = column![row![self.phone_button(), hint].spacing(8).align_y(Alignment::Center)].spacing(8);
         if let Some(block) = self.phone_block() {
             remote = remote.push(block);

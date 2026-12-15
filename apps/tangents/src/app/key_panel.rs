@@ -30,6 +30,7 @@
 //! `fold_except` list, emptied when both are closed). A fold or unfold by hand meanwhile is the
 //! user's own and stays afterwards.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::mix::Channel;
 use crate::model::mode_info;
@@ -464,7 +465,7 @@ impl Tangents {
                 continue;
             };
             let on = *name == mode;
-            let b = button(text(*name).size(theme::TEXT_SM).wrapping(text::Wrapping::None))
+            let b = button(text(*name).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None))
                 .padding([0, 8])
                 .width(Length::Fill)
                 .style(move |t, s| {
@@ -500,7 +501,7 @@ impl Tangents {
                 iced::mouse::ScrollDelta::Pixels { y, .. } => -y / MODE_H,
             }))
         });
-        let hint = text("↑↓ scale   ⇧↑↓ root").size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
+        let hint = text("↑↓ scale   ⇧↑↓ root").type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
         column![list, space().height(Length::Fill), hint].width(w).into()
     }
 
@@ -508,7 +509,7 @@ impl Tangents {
         let notes: Vec<Spelled> = spelling::spell(root, mode).unwrap_or_default();
         let tonic = notes.first().map_or_else(|| NOTE_NAMES[usize::from(root % 12)].to_lowercase(), Spelled::name);
         let mut title =
-            row![text(format!("{tonic} {mode}")).size(theme::TEXT_MD).font(theme::LIGHT).color(theme::text()).wrapping(text::Wrapping::None)]
+            row![text(format!("{tonic} {mode}")).type_size(theme::TEXT_MD).font(theme::light()).color(theme::text()).wrapping(text::Wrapping::None)]
                 .spacing(10)
                 .align_y(Alignment::Center);
         // The notes' names in their colours, where there is room for them (always the same
@@ -516,7 +517,7 @@ impl Tangents {
         let names_w = notes.iter().map(|n| n.name().chars().count() as f32 * 6.0 + 7.0).sum::<f32>();
         let room = w - (tonic.len() + mode.len()) as f32 * 7.5 - 200.0 > names_w;
         let row_notes = notes.iter().take(notes.len().saturating_sub(1)).fold(row![].spacing(7), |r, n| {
-            r.push(text(if room { n.name() } else { String::new() }).size(theme::CAPTION).color(crate::ui::note_colour::of(i32::from(n.midi))))
+            r.push(text(if room { n.name() } else { String::new() }).type_size(theme::CAPTION).color(crate::ui::note_colour::of(i32::from(n.midi))))
         });
         title = title.push(row_notes);
         let narrow = w < 220.0;
@@ -526,7 +527,7 @@ impl Tangents {
         let lines = wrap(words, chars, ABOUT_LINES);
         let mut about = Column::new().spacing(1).height(ABOUT_LINES as f32 * ABOUT_LINE_H);
         for l in lines {
-            about = about.push(text(l).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
+            about = about.push(text(l).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
         }
         let lit = self.scale_preview.as_ref().filter(|p| p.key.0 == root && p.key.1 == mode).and_then(Preview::lit);
         let sheet = Sheet {
@@ -553,7 +554,7 @@ impl Tangents {
             theme::text_dim()
         };
         let words = if narrow { "" } else if playing { "stop" } else { "preview" };
-        let label = row![icon(if playing { Icon::Stop } else { Icon::Play }, 10.0, ink), text(words).size(theme::CAPTION).color(ink)]
+        let label = row![icon(if playing { Icon::Stop } else { Icon::Play }, 10.0, ink), text(words).type_size(theme::CAPTION).color(ink)]
         .spacing(6)
         .align_y(Alignment::Center);
         let b = button(label)
@@ -568,13 +569,13 @@ impl Tangents {
         } else {
             "play the scale up on the instrument"
         };
-        tooltip(b, container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
+        tooltip(b, container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
     }
 }
 
 fn close_button<'a>() -> Element<'a, Message> {
     let b = crate::ui::menu::icon_button(Icon::Reset, 11.0, Some(Message::KeyPanel(KeyMsg::Close)), false);
-    tooltip(b, container(text("close  esc").size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
+    tooltip(b, container(text("close  esc").type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
 }
 
 /// The roots' column's width: two blocks and the gap between.
@@ -587,7 +588,7 @@ pub fn roots_w() -> f32 {
 /// edge (a quiet wash under the pointer).
 pub fn root_block<'a>(pc: u8, on: bool) -> button::Button<'a, Message> {
     let c = crate::ui::note_colour::of(i32::from(pc));
-    let name = text(NOTE_NAMES[usize::from(pc)].to_lowercase()).size(theme::TEXT_SM).wrapping(text::Wrapping::None);
+    let name = text(NOTE_NAMES[usize::from(pc)].to_lowercase()).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None);
     let body = super::chords::block_body(name.into(), on, 1.0, Some(c), vec![c]);
     button(body).width(ROOT_W).height(ROOT_H).padding(0).style(move |t, status| {
         if on {

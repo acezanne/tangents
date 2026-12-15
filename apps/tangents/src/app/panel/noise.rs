@@ -14,6 +14,7 @@
 //! Every control is a parameter of the instrument, built as a bound control, so each has the move
 //! menu, pick mode, auto-automate, the matrix and controllers. The key is routing, not sound.
 
+use crate::ui::theme::Typeset as _;
 use super::rows::Scope;
 use super::{Tangents, param_fader};
 use crate::app::bind::{knob_press, pad_press};
@@ -148,7 +149,7 @@ impl Tangents {
             format!("{:.0}%", self.noise_value(info, s, "lift") * 100.0),
         );
         let hold = mouse_area(
-            button(text("hold").size(theme::TEXT_SM).color(theme::text_dim()))
+            button(text("hold").type_size(theme::TEXT_SM).color(theme::text_dim()))
                 .padding([2, 8])
                 .style(theme::trigger(self.view.lift_held))
                 .on_press(Message::NoiseLift(true)),
@@ -192,7 +193,7 @@ impl Tangents {
         let quiet = said == "none" || said == "source gone";
         let ch = s.ch;
         let pick = button(controls::with_caret(
-            text(said).size(theme::TEXT_SM).color(if quiet { theme::text_dim() } else { theme::text() }).wrapping(text::Wrapping::None),
+            text(said).type_size(theme::TEXT_SM).color(if quiet { theme::text_dim() } else { theme::text() }).wrapping(text::Wrapping::None),
             open,
         ))
         .padding([3, 6])

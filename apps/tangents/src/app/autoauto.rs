@@ -36,6 +36,7 @@
 //! is undone); so does any other edit, an undo or a redo. Touching the same control again
 //! after the capture stopped starts a new capture in the same lane.
 
+use crate::ui::theme::Typeset as _;
 use super::hotspots::HotMsg;
 use super::mixer::MixMsg;
 use super::{Message, Tangents};
@@ -826,7 +827,7 @@ impl Tangents {
         let b = |which: Icon, on: bool, m: Message, words: &'static str| -> Element<'a, Message> {
             let c = if on { theme::text() } else { theme::text_faint() };
             let btn = button(container(icon(which, 12.0, c)).center(16)).padding(2).style(theme::icon_button(false)).on_press_maybe(on.then_some(m));
-            let tip = container(text(words).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             tooltip(btn, tip, tooltip::Position::Left).gap(4).into()
         };
         let buttons = column![

@@ -28,6 +28,7 @@
 //! puck (`soundcraft_engine::Engine::variance`): the same every time. A puck moved by hand while
 //! playing, without a lane, is not in it.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::drums::ROWS;
 use crate::model::settings::{self, VARIANCE_DEFAULT, VarianceSetting};
@@ -444,7 +445,7 @@ impl Tangents {
         let v = self.variance_of(t);
         let on = v.is_some_and(|v| v.on);
         let open = self.view.variance_open;
-        let mut head = row![text("variance").size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
+        let mut head = row![text("variance").type_size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
             .spacing(7)
             .align_y(Alignment::Center);
         if on {
@@ -461,23 +462,23 @@ impl Tangents {
         }
         let id = t.0;
         let toggle =
-            button(row![crate::ui::controls::led(on, theme::accent(), true), text("on").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+            button(row![crate::ui::controls::led(on, theme::accent(), true), text("on").type_size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
                 .padding([2, 4])
                 .style(crate::ui::controls::toggle_style(on))
                 .on_press(Message::Variance(VarianceMsg::On(id)));
-        let new = button(text("new").size(theme::CAPTION))
+        let new = button(text("new").type_size(theme::CAPTION))
             .padding([3, 10])
             .style(theme::pill)
             .on_press_maybe(on.then_some(Message::Variance(VarianceMsg::New(id))));
         let lane =
-            button(text("lane").size(theme::CAPTION)).padding([3, 10]).style(theme::pill).on_press(Message::LaneVariance(id, INTENSITY_LANE.into()));
+            button(text("lane").type_size(theme::CAPTION)).padding([3, 10]).style(theme::pill).on_press(Message::LaneVariance(id, INTENSITY_LANE.into()));
         let (px, py) = self.variance_lanes(t);
         let note = match (on, px || py) {
             (false, _) => "off: the hits as written",
             (true, true) => "following its lane",
             (true, false) => "",
         };
-        let top = row![toggle, text(note).size(theme::CAPTION).color(theme::text_faint()), space().width(Length::Fill), lane, new]
+        let top = row![toggle, text(note).type_size(theme::CAPTION).color(theme::text_faint()), space().width(Length::Fill), lane, new]
             .spacing(6)
             .align_y(Alignment::Center);
         let (x, y) = self.variance_at(t);

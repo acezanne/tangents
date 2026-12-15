@@ -17,6 +17,7 @@
 //!
 //! Keys: shift 1…9 choose the basic chord of degrees 1…9, shift ` turns the field off.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::chords::{self, Abs, Kind, LeadIn, Maps, Pick, Role, Rule, Timing, Voicing};
 use crate::model::sections::Label;
@@ -535,20 +536,20 @@ impl Tangents {
         let label_for = |numeral: String, name: String, root: Option<iced::Color>| -> Element<'_, Message> {
             match fit.label {
                 Label::Full => row![
-                    text(numeral).size(theme::TEXT_SM).wrapping(text::Wrapping::None),
-                    text(name).size(9.5).color(root.unwrap_or_else(theme::text_faint)).wrapping(text::Wrapping::None)
+                    text(numeral).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None),
+                    text(name).type_size(9.5).color(root.unwrap_or_else(theme::text_faint)).wrapping(text::Wrapping::None)
                 ]
                 .spacing(3)
                 .align_y(Alignment::End)
                 .into(),
-                Label::Short => text(numeral).size(if fit.chord < 32.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into(),
+                Label::Short => text(numeral).type_size(if fit.chord < 32.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into(),
                 Label::None => space().into(),
             }
         };
         // One chord at a time: off, then the chords, a block each.
         let mut chords_row = Row::new().spacing(fit.gap).align_y(Alignment::Center);
         let off_on = sounding.is_none();
-        let off_label: Element<'_, Message> = if fit.label == Label::None { space().into() } else { text("off").size(theme::CAPTION).into() };
+        let off_label: Element<'_, Message> = if fit.label == Label::None { space().into() } else { text("off").type_size(theme::CAPTION).into() };
         let size = (fit.chord, super::sections::BLOCK_H);
         chords_row = chords_row.push(block(off_label, off_on, 1.0, Some(theme::text_dim()), Vec::new(), size, msg(ChordMsg::Pick(None))));
         if scratch {
@@ -562,7 +563,7 @@ impl Tangents {
                 let label = match a.numeral(&scale) {
                     Some(num) => label_for(num, name, root),
                     None if fit.label == Label::None => space().into(),
-                    None => text(name).size(if fit.chord < 40.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into(),
+                    None => text(name).type_size(if fit.chord < 40.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into(),
                 };
                 chords_row = chords_row.push(block(label, on, if on { glow } else { 1.0 }, root, inks, size, msg(ChordMsg::Abs(a.clone()))));
             }
@@ -575,7 +576,7 @@ impl Tangents {
                 } else {
                     "the scratchpad is empty: open all chords (the chevron) and drag some in"
                 };
-                chords_row = chords_row.push(space().width(6)).push(text(words).size(theme::CAPTION).color(if dragging { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None));
+                chords_row = chords_row.push(space().width(6)).push(text(words).type_size(theme::CAPTION).color(if dragging { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None));
             }
         } else {
             for d in 0..scale.len() {
@@ -601,11 +602,11 @@ impl Tangents {
                 top = top.push(dot(ink)).push(space().width(5));
             }
             top = top
-                .push(text(name).size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None))
+                .push(text(name).type_size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None))
                 .push(space().width(4))
-                .push(text(tones.join(" ")).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None));
+                .push(text(tones.join(" ")).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None));
             if pending && spare > 210.0 {
-                top = top.push(space().width(4)).push(text(format!("next {}", timing_word(field.timing))).size(theme::CAPTION).color(theme::text_faint()));
+                top = top.push(space().width(4)).push(text(format!("next {}", timing_word(field.timing))).type_size(theme::CAPTION).color(theme::text_faint()));
             }
         }
         let chevron = button(
@@ -694,7 +695,7 @@ impl Tangents {
         if own == Role::Follow && self.chord_lowest() == Some(t) {
             r = r
                 .push(space().width(8))
-                .push(text("lowest: plays the root").size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None));
+                .push(text("lowest: plays the root").type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None));
         }
         r.into()
     }

@@ -37,6 +37,7 @@
 //! panel, playing, another project or another preview instrument ends what sounds. While
 //! playing, a click only chooses, as ever.
 
+use crate::ui::theme::Typeset as _;
 use super::chords::{ChordMsg, plain_block, root_ink};
 use super::{Message, Tangents};
 use crate::model::chords::{self, Abs, Kind, LeadIn, Pick, Rule, Timing, Voicing};
@@ -754,7 +755,7 @@ impl Tangents {
         for r in scale.matrix(field.voicing) {
             let mut line = Row::new().spacing(l.gap).align_y(Alignment::Center).height(bh);
             let (words, size) = row_label(r.kind, &r.label, bw);
-            let words = text(words).size(size).color(theme::text_faint()).wrapping(text::Wrapping::None);
+            let words = text(words).type_size(size).color(theme::text_faint()).wrapping(text::Wrapping::None);
             line = line.push(container(words).width(bw).center_x(bw).clip(true));
             for (d, c) in r.cells.iter().enumerate() {
                 let Some(c) = c else {
@@ -789,7 +790,7 @@ impl Tangents {
         let pad = &self.projects.meta.scratchpad;
         let count = if pad.is_empty() { String::new() } else { format!("{}", pad.len()) };
         let head =
-            row![caption("scratchpad"), text(count).size(theme::CAPTION).color(theme::text_faint()), space().width(Length::Fill), close_button()]
+            row![caption("scratchpad"), text(count).type_size(theme::CAPTION).color(theme::text_faint()), space().width(Length::Fill), close_button()]
                 .spacing(6)
                 .align_y(Alignment::Center)
                 .height(PAD_HEAD_H);
@@ -837,7 +838,7 @@ impl Tangents {
             (false, true) => "drag chords here",
             (false, false) => "drag chords here from the matrix",
         };
-        let hint = text(if n == 0 { words } else { "" }).size(theme::CAPTION).color(if dragging { theme::text_dim() } else { theme::text_faint() });
+        let hint = text(if n == 0 { words } else { "" }).type_size(theme::CAPTION).color(if dragging { theme::text_dim() } else { theme::text_faint() });
         let tray = row![blocks, hint].spacing(6).align_y(Alignment::Center);
         let over = dragging && drop_at.is_some();
         let tray_h = lines * (PAD_BLOCK_H + 2.0) + 2.0;
@@ -888,7 +889,7 @@ impl Tangents {
         for k in 0..7 {
             let (s, c) = notes.get(k).map_or((String::new(), theme::text_faint()), |n| (n.name(), crate::ui::note_colour::of(i32::from(n.midi))));
             let gap = if s.is_empty() || k == 0 { 0.0 } else { 6.0 };
-            names = names.push(container(text(s).size(theme::CAPTION).color(c).wrapping(text::Wrapping::None)).padding(Padding { left: gap, ..Padding::ZERO }));
+            names = names.push(container(text(s).type_size(theme::CAPTION).color(c).wrapping(text::Wrapping::None)).padding(Padding { left: gap, ..Padding::ZERO }));
         }
         let what = if self.chords.panel.hover.is_some() {
             ""
@@ -898,10 +899,10 @@ impl Tangents {
             "tonic"
         };
         let title = row![
-            text(symbol).size(theme::TEXT_MD).font(theme::LIGHT).color(theme::text()).wrapping(text::Wrapping::None),
-            text(numeral).size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None),
+            text(symbol).type_size(theme::TEXT_MD).font(theme::light()).color(theme::text()).wrapping(text::Wrapping::None),
+            text(numeral).type_size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None),
             names,
-            text(what).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
+            text(what).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -931,7 +932,7 @@ impl Tangents {
             col = col.push(r);
         }
         col.push(
-            container(text(self.options_note()).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None))
+            container(text(self.options_note()).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None))
                 .height(NOTE_H)
                 .clip(true),
         )
@@ -968,7 +969,7 @@ impl Tangents {
         let borrow_label = field.borrow.clone().unwrap_or_else(|| "own scale".into());
         let borrow = anchored(
             button(controls::with_caret(
-                text(borrow_label).size(theme::CAPTION).color(if field.borrow.is_some() { theme::text() } else { theme::text_dim() }),
+                text(borrow_label).type_size(theme::CAPTION).color(if field.borrow.is_some() { theme::text() } else { theme::text_dim() }),
                 borrowing,
             ))
             .padding([2, 7])
@@ -1148,13 +1149,13 @@ fn cell_label<'a>(c: &chords::Chord, w: f32) -> Element<'a, Message> {
     let tones = || c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>();
     match &c.name {
         Some(n) if est_block(n) * 0.95 <= w - 4.0 => {
-            text(n.clone()).size(if w < 44.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into()
+            text(n.clone()).type_size(if w < 44.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into()
         }
-        Some(n) => text(short_name(n)).size(theme::CAPTION - 0.5).wrapping(text::Wrapping::None).into(),
+        Some(n) => text(short_name(n)).type_size(theme::CAPTION - 0.5).wrapping(text::Wrapping::None).into(),
         None => {
             let t = tones();
             let s = if w >= 50.0 { t.join(" ") } else { t.concat() };
-            text(s).size(theme::CAPTION).wrapping(text::Wrapping::None).into()
+            text(s).type_size(theme::CAPTION).wrapping(text::Wrapping::None).into()
         }
     }
 }
@@ -1193,14 +1194,14 @@ fn abs_label<'a>(a: &Abs, scale: &chords::Scale, w: f32, tint: Option<iced::Colo
     let numeral = a.numeral(scale);
     match numeral {
         Some(num) if est_block(&num) + est_block(&name) * 0.85 + 6.0 <= w - 6.0 => row![
-            text(num).size(theme::TEXT_SM).wrapping(text::Wrapping::None),
-            text(name).size(9.5).color(tint.unwrap_or_else(theme::text_faint)).wrapping(text::Wrapping::None)
+            text(num).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None),
+            text(name).type_size(9.5).color(tint.unwrap_or_else(theme::text_faint)).wrapping(text::Wrapping::None)
         ]
         .spacing(3)
         .align_y(Alignment::End)
         .into(),
-        Some(num) if est_block(&num) <= w - 4.0 => text(num).size(theme::TEXT_SM).wrapping(text::Wrapping::None).into(),
-        _ => text(name).size(if est_block(&a.symbol()) <= w - 4.0 { theme::TEXT_SM } else { theme::CAPTION }).wrapping(text::Wrapping::None).into(),
+        Some(num) if est_block(&num) <= w - 4.0 => text(num).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None).into(),
+        _ => text(name).type_size(if est_block(&a.symbol()) <= w - 4.0 { theme::TEXT_SM } else { theme::CAPTION }).wrapping(text::Wrapping::None).into(),
     }
 }
 
@@ -1219,7 +1220,7 @@ fn drop_line<'a>(on: bool, w: f32) -> Element<'a, Message> {
 
 fn close_button<'a>() -> Element<'a, Message> {
     let b = crate::ui::menu::icon_button(Icon::Reset, 11.0, Some(Message::Chords(ChordMsg::Panel(PanelMsg::Close))), false);
-    tooltip(b, container(text("close  esc").size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
+    tooltip(b, container(text("close  esc").type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
 }
 
 #[cfg(test)]

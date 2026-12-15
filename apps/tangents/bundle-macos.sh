@@ -28,6 +28,13 @@ mkdir -p "$app/Contents/Resources/samples"
 cp -R "$here/assets/samples/chop" "$app/Contents/Resources/samples/chop"
 cp -R "$here/assets/samples/piano" "$app/Contents/Resources/samples/piano"
 cp -R "$here/assets/samples/gm" "$app/Contents/Resources/samples/gm"
+# The typography trial's fonts (Quicksand, SIL OFL 1.1; Clash Display, ITF FFL 2.0), their
+# licences beside them, unmodified, when the checkout has them (git-ignored: see src/ui/fonts.rs);
+# without them the app uses the system font.
+rm -rf "$app/Contents/Resources/fonts"
+if [ -d "$here/assets/fonts-trial" ]; then
+  cp -R "$here/assets/fonts-trial" "$app/Contents/Resources/fonts"
+fi
 # The licence (GPL-3.0-or-later) and its notice, upstream SoundCraft's licences and the
 # attributions of everything bundled (the credits view points here).
 for f in LICENSE NOTICE LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md; do

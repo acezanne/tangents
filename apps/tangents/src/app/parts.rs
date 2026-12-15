@@ -30,6 +30,7 @@
 //! at the beginning). The roll and the audio lane flag where the loop begins when it does not
 //! begin at the top (see `loop_flags`).
 
+use crate::ui::theme::Typeset as _;
 use super::audio_view::label;
 use super::{Message, Tangents};
 use crate::audio_tracks::window_in;
@@ -505,7 +506,7 @@ impl Tangents {
         let (words, paged) = self.part_label(t)?;
         let id = t.0;
         let mut r =
-            row![text(words).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None)].spacing(2).align_y(Alignment::Center);
+            row![text(words).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None)].spacing(2).align_y(Alignment::Center);
         if paged {
             let v = self.part_view(t)?;
             let playing = self.player.is_playing();
@@ -611,8 +612,8 @@ impl Tangents {
                 strip,
                 row![label("snap"), snaps].spacing(8).align_y(Alignment::Center),
                 start,
-                row![text(words).size(theme::CAPTION).color(theme::text_dim()).width(Length::Fill), fit_button].spacing(8).align_y(Alignment::Center),
-                text(note).size(theme::CAPTION).color(theme::text_faint()),
+                row![text(words).type_size(theme::CAPTION).color(theme::text_dim()).width(Length::Fill), fit_button].spacing(8).align_y(Alignment::Center),
+                text(note).type_size(theme::CAPTION).color(theme::text_faint()),
             ]
             .spacing(theme::ITEM_GAP)
             .width(Length::Fill)

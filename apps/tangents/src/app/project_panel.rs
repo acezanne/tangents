@@ -14,6 +14,7 @@
 //! Tags, notes and to-dos are the project's own (see `model::jottings`): not sound, not undo
 //! steps. Every other project's actions are a click away on the welcome screen.
 
+use crate::ui::theme::Typeset as _;
 use super::project_index::{self, Entry, Group, Hit, Related};
 use super::{Message, Tangents};
 use crate::model::jottings;
@@ -378,14 +379,14 @@ impl Tangents {
             .id(super::view::NAME_ID)
             .on_input(Message::NameInput)
             .on_submit(Message::NameDone)
-            .size(TEXT_MD + 3.0)
+            .type_size(TEXT_MD + 3.0)
             .padding([6, 10])
             .style(theme::field);
         // Tags: chips, then the field.
         let mut tags = Row::new().spacing(6).align_y(Alignment::Center);
         for t in &self.projects.meta.tags {
-            let x = button(text("×").size(CAPTION).color(theme::text_faint())).padding([0, 2]).style(theme::icon_button(false)).on_press(p(PanelMsg::TagRemove(t.clone())));
-            let chip = container(row![text(t.clone()).size(CAPTION).color(theme::text_dim()), x].spacing(3).align_y(Alignment::Center))
+            let x = button(text("×").type_size(CAPTION).color(theme::text_faint())).padding([0, 2]).style(theme::icon_button(false)).on_press(p(PanelMsg::TagRemove(t.clone())));
+            let chip = container(row![text(t.clone()).type_size(CAPTION).color(theme::text_dim()), x].spacing(3).align_y(Alignment::Center))
                 .padding(Padding { top: 1.0, bottom: 1.0, left: 8.0, right: 3.0 })
                 .style(chip_style);
             tags = tags.push(chip);
@@ -394,7 +395,7 @@ impl Tangents {
             .id(TAG_ID)
             .on_input(|s| p(PanelMsg::TagInput(s)))
             .on_submit(p(PanelMsg::TagAdd))
-            .size(CAPTION)
+            .type_size(CAPTION)
             .padding([3, 8])
             .width(110)
             .style(theme::field);
@@ -402,7 +403,8 @@ impl Tangents {
         let notes = text_editor(&self.pp.notes)
             .placeholder("notes: what this is, what is next…")
             .on_action(|a| p(PanelMsg::Notes(a)))
-            .size(TEXT_SM)
+            .type_size(TEXT_SM)
+            .font(theme::body())
             .padding([8, 10])
             .height(Length::Fixed(if self.view.window_h > 0.0 && self.view.window_h < 720.0 { 92.0 } else { 120.0 }))
             .style(theme::editor);
@@ -438,13 +440,13 @@ impl Tangents {
                     .id(TODO_EDIT_ID)
                     .on_input(|s| p(PanelMsg::TodoEditInput(s)))
                     .on_submit(p(PanelMsg::TodoEditDone))
-                    .size(TEXT_SM)
+                    .type_size(TEXT_SM)
                     .padding([2, 6])
                     .style(theme::field)
                     .into(),
                 _ => {
                     let ink = if t.done { theme::text_faint() } else { theme::text() };
-                    let line = text(t.text.clone()).size(TEXT_SM).color(ink).wrapping(text::Wrapping::None);
+                    let line = text(t.text.clone()).type_size(TEXT_SM).color(ink).wrapping(text::Wrapping::None);
                     // Done: a hairline through it.
                     let words: Element<'_, Message> = if t.done {
                         iced::widget::stack![line, container(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::text_faint()))).center_y(Length::Fill)]
@@ -455,7 +457,7 @@ impl Tangents {
                     mouse_area(container(words).width(Length::Fill).clip(true)).on_press(p(PanelMsg::TodoEdit(t.id))).interaction(iced::mouse::Interaction::Text).into()
                 }
             };
-            let x = button(text("×").size(TEXT_SM).color(theme::text_faint())).padding([0, 4]).style(theme::icon_button(false)).on_press(p(PanelMsg::TodoDelete(t.id)));
+            let x = button(text("×").type_size(TEXT_SM).color(theme::text_faint())).padding([0, 4]).style(theme::icon_button(false)).on_press(p(PanelMsg::TodoDelete(t.id)));
             let chip = self.todo_chip(t);
             list = list.push(row![check, words, chip, x].spacing(8).align_y(Alignment::Center).height(24));
         }
@@ -463,15 +465,15 @@ impl Tangents {
             .id(TODO_ID)
             .on_input(|s| p(PanelMsg::TodoNewInput(s)))
             .on_submit(p(PanelMsg::TodoAdd))
-            .size(TEXT_SM)
+            .type_size(TEXT_SM)
             .padding([3, 6])
             .style(quiet_field);
-        list.push(row![container(text("+").size(TEXT_SM).color(theme::text_faint())).width(16).center_x(16), add].spacing(8).align_y(Alignment::Center)).into()
+        list.push(row![container(text("+").type_size(TEXT_SM).color(theme::text_faint())).width(16).center_x(16), add].spacing(8).align_y(Alignment::Center)).into()
     }
 
     fn pp_facts(&self, w: f32) -> Element<'_, Message> {
         let m = &self.projects.meta;
-        let quiet = |s: String| -> Element<'_, Message> { text(s).size(CAPTION).color(theme::text_dim()).width(w).into() };
+        let quiet = |s: String| -> Element<'_, Message> { text(s).type_size(CAPTION).color(theme::text_dim()).width(w).into() };
         let mut col = Column::new().spacing(3);
         if let Some(f) = &self.pp.facts {
             col = col.push(quiet(f.music())).push(quiet(f.tracks()));
@@ -515,7 +517,7 @@ impl Tangents {
         let mixdowns: Vec<_> = self.projects.meta.artifacts.iter().rev().filter(|a| a.kind == crate::model::artifacts::ArtifactKind::Mixdown).collect();
         let sessions: Vec<_> = self.sess.listed.iter().rev().collect();
         if mixdowns.is_empty() && sessions.is_empty() {
-            col = col.push(section("mixdowns")).push(text("no mixdowns yet").size(TEXT_SM).color(theme::text_faint()));
+            col = col.push(section("mixdowns")).push(text("no mixdowns yet").type_size(TEXT_SM).color(theme::text_faint()));
         }
         if !mixdowns.is_empty() {
             col = col.push(section("mixdowns"));
@@ -532,8 +534,8 @@ impl Tangents {
                     detail = format!("{detail} · file missing");
                 }
                 let words = column![
-                    text(crate::ui::tile::short(&a.file_name(), 34)).size(TEXT_SM).color(if present { theme::text() } else { theme::text_faint() }),
-                    text(detail).size(CAPTION).color(theme::text_dim()),
+                    text(crate::ui::tile::short(&a.file_name(), 34)).type_size(TEXT_SM).color(if present { theme::text() } else { theme::text_faint() }),
+                    text(detail).type_size(CAPTION).color(theme::text_dim()),
                 ]
                 .spacing(2);
                 let reveal = present.then(|| p(PanelMsg::RevealMixdown(a.id.clone())));
@@ -550,8 +552,8 @@ impl Tangents {
             for m in sessions {
                 let detail = format!("{} · {}", crate::model::project::relative_time(m.created, now), super::session_page::length_text(m));
                 let words = column![
-                    text(crate::ui::tile::short(&m.name, 34)).size(TEXT_SM).color(theme::text()),
-                    text(detail).size(CAPTION).color(theme::text_dim())
+                    text(crate::ui::tile::short(&m.name, 34)).type_size(TEXT_SM).color(theme::text()),
+                    text(detail).type_size(CAPTION).color(theme::text_dim())
                 ]
                 .spacing(2);
                 let b = button(row![icon(Icon::Record, 12.0, theme::fade(theme::rec(), 0.8)), words].spacing(10).align_y(Alignment::Center))
@@ -570,14 +572,14 @@ impl Tangents {
         let search = text_input("search all projects", &self.pp.search)
             .id(SEARCH_ID)
             .on_input(|s| p(PanelMsg::Search(s)))
-            .size(TEXT_SM)
+            .type_size(TEXT_SM)
             .padding([6, 10])
             .style(theme::field);
         let searching = !self.pp.search.trim().is_empty();
         let mut col = Column::new().spacing(10).width(w);
         let tile_w = (w - theme::SCROLL_GUTTER).max(120.0);
         let items = column_items(self.pp.index.as_deref().map(Vec::as_slice), &self.projects.meta.id, &self.pp.search);
-        let quiet = |s: &'static str| text(s).size(TEXT_SM).color(theme::text_faint());
+        let quiet = |s: &'static str| text(s).type_size(TEXT_SM).color(theme::text_faint());
         if self.pp.index.is_none() {
             col = col.push(quiet(if self.projects.store.is_some() { "reading the projects…" } else { "projects are not saved in this mode" }));
         } else if items.is_empty() {
@@ -606,7 +608,7 @@ const COL_GAP: f32 = 28.0;
 /// A section's label over a hairline.
 fn section<'a>(s: &'a str) -> Element<'a, Message> {
     row![
-        text(s).size(CAPTION).color(theme::text_faint()),
+        text(s).type_size(CAPTION).color(theme::text_faint()),
         container(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()))).center_y(14).width(Length::Fill)
     ]
     .spacing(8)

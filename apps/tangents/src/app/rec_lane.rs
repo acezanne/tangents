@@ -24,6 +24,7 @@
 //! the rec button) keeps it as it is; ✕ (esc) takes it back: the track plays as before. Any other
 //! edit meanwhile keeps it and closes the lane; an undo of it throws it away.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::autoauto::{self as aa, Capture, Region, Unwrap};
 use crate::model::notes::NoteKey;
@@ -650,7 +651,7 @@ impl Tangents {
     pub(super) fn rec_words<'a>(&'a self, t: TrackId, note: Option<&str>) -> Element<'a, Message> {
         let busy = self.rec.lane.as_ref().is_some_and(|l| l.track == t);
         let words = if busy { "" } else { note.unwrap_or("") };
-        let words = text(words.to_string()).size(theme::CAPTION).color(theme::text_faint());
+        let words = text(words.to_string()).type_size(theme::CAPTION).color(theme::text_faint());
         container(words.wrapping(text::Wrapping::None)).width(Length::Fill).clip(true).into()
     }
 
@@ -694,7 +695,7 @@ impl Tangents {
         let b = |which: Icon, on: bool, m: Message, words: &'static str| -> Element<'_, Message> {
             let c = if on { theme::text() } else { theme::text_faint() };
             let btn = button(container(icon(which, 12.0, c)).center(16)).padding(2).style(theme::icon_button(false)).on_press_maybe(on.then_some(m));
-            let tip = container(text(words).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             tooltip(btn, tip, tooltip::Position::Left).gap(4).into()
         };
         let what = if l.drums {

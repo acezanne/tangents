@@ -18,3 +18,7 @@ __pycache__/
 /.nightly-input
 /craft-i18n
 /craft-fonts
+
+# The typography trial's fonts (licences forbid hosting them in a repository; see
+# apps/tangents/src/ui/fonts.rs).
+/apps/tangents/assets/fonts-trial/

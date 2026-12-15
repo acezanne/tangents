@@ -1,5 +1,6 @@
 //! The kit editor's panel (see `kits`): over the whole window, a dimmed backdrop around it.
 
+use crate::ui::theme::Typeset as _;
 use super::kits::{EdPopup, KitEditor, KitMsg};
 use super::{Message, Tangents};
 use crate::kits::{MAX_INSTRUMENTS, MAX_VARIATIONS, ROLES};
@@ -20,25 +21,25 @@ fn k(m: KitMsg) -> Message {
 }
 
 fn small<'a>(s: impl Into<String>, on: Message) -> Element<'a, Message> {
-    button(text(s.into()).size(theme::CAPTION)).padding([3, 8]).style(theme::pill).on_press(on).into()
+    button(text(s.into()).type_size(theme::CAPTION)).padding([3, 8]).style(theme::pill).on_press(on).into()
 }
 
 fn field<'a>(placeholder: &'a str, value: &str, w: f32, on: impl Fn(String) -> Message + 'a) -> Element<'a, Message> {
-    text_input(placeholder, value).on_input(on).size(TEXT_SM).padding([4, 8]).width(w).style(theme::field).into()
+    text_input(placeholder, value).on_input(on).type_size(TEXT_SM).padding([4, 8]).width(w).style(theme::field).into()
 }
 
 /// A variation's chip: a click plays it; ‹ moves it earlier; × takes it away.
 fn chip<'a>(i: usize, j: usize, label: &str) -> Element<'a, Message> {
     let name: String = label.chars().take(22).collect();
-    let play = button(row![text(j.to_string()).size(theme::CAPTION).color(theme::text_faint()), text(name).size(theme::CAPTION)].spacing(5))
+    let play = button(row![text(j.to_string()).type_size(theme::CAPTION).color(theme::text_faint()), text(name).type_size(theme::CAPTION)].spacing(5))
         .padding([3, 6])
         .style(theme::trigger(false))
         .on_press(k(KitMsg::Audition(i, j)));
     let mut r = row![play].spacing(0).align_y(Alignment::Center);
     if j > 0 {
-        r = r.push(button(text("‹").size(theme::CAPTION).color(theme::text_dim())).padding([3, 4]).style(theme::trigger(false)).on_press(k(KitMsg::Earlier(i, j))));
+        r = r.push(button(text("‹").type_size(theme::CAPTION).color(theme::text_dim())).padding([3, 4]).style(theme::trigger(false)).on_press(k(KitMsg::Earlier(i, j))));
     }
-    r = r.push(button(text("×").size(theme::CAPTION).color(theme::text_dim())).padding([3, 6]).style(theme::trigger(false)).on_press(k(KitMsg::RemoveVar(i, j))));
+    r = r.push(button(text("×").type_size(theme::CAPTION).color(theme::text_dim())).padding([3, 6]).style(theme::trigger(false)).on_press(k(KitMsg::RemoveVar(i, j))));
     container(r).style(theme::card).into()
 }
 
@@ -80,7 +81,7 @@ impl Tangents {
             list = list.push(caption(format!("not placed yet ({}): assign each to an instrument, or leave it out", ed.tray.len())));
             for (n, s) in ed.tray.iter().enumerate() {
                 let open = ed.popup == Some(EdPopup::Assign(n));
-                let assign = button(crate::ui::controls::with_caret(text("assign to…").size(theme::CAPTION), open))
+                let assign = button(crate::ui::controls::with_caret(text("assign to…").type_size(theme::CAPTION), open))
                     .padding([3, 8])
                     .style(theme::trigger(open))
                     .on_press(k(KitMsg::Popup(Some(EdPopup::Assign(n)))));
@@ -89,7 +90,7 @@ impl Tangents {
                     menu::panel(menu::list(items, None, 240.0, 300.0))
                 });
                 let line = row![
-                    button(text(s.label.chars().take(40).collect::<String>()).size(TEXT_SM)).padding([3, 6]).style(theme::trigger(false)).on_press(k(KitMsg::TrayAudition(n))),
+                    button(text(s.label.chars().take(40).collect::<String>()).type_size(TEXT_SM)).padding([3, 6]).style(theme::trigger(false)).on_press(k(KitMsg::TrayAudition(n))),
                     caption(s.why.clone().unwrap_or_default()),
                     space().width(Length::Fill),
                     anchored(assign, panel, Align::End, k(KitMsg::ClosePopup)),
@@ -110,8 +111,8 @@ impl Tangents {
             "drop sounds, folders or zips on the window: to the instrument marked \"drop here\", else sorted for you. {MAX_VARIATIONS} sounds per instrument at most"
         )));
         foot = foot.push(space().width(Length::Fill));
-        foot = foot.push(button(text("cancel").size(TEXT_SM)).padding([5, 14]).style(theme::pill).on_press(k(KitMsg::Cancel)));
-        foot = foot.push(button(text("save").size(TEXT_SM)).padding([5, 18]).style(theme::pill_primary).on_press(k(KitMsg::Save)));
+        foot = foot.push(button(text("cancel").type_size(TEXT_SM)).padding([5, 14]).style(theme::pill).on_press(k(KitMsg::Cancel)));
+        foot = foot.push(button(text("save").type_size(TEXT_SM)).padding([5, 18]).style(theme::pill_primary).on_press(k(KitMsg::Save)));
 
         let panel = container(column![top, body, foot].spacing(14))
             .padding(theme::PANEL_PAD)
@@ -131,7 +132,7 @@ impl Tangents {
 
     fn instrument_row<'a>(&'a self, ed: &'a KitEditor, i: usize, inst: &'a super::kits::EdInst) -> Element<'a, Message> {
         let open = ed.popup == Some(EdPopup::Role(i));
-        let role = button(crate::ui::controls::with_caret(text(ROLES[inst.row]).size(theme::CAPTION).color(theme::text_dim()), open))
+        let role = button(crate::ui::controls::with_caret(text(ROLES[inst.row]).type_size(theme::CAPTION).color(theme::text_dim()), open))
             .padding([3, 8])
             .width(ROLE_W)
             .style(theme::trigger(open))
@@ -146,7 +147,7 @@ impl Tangents {
             menu::panel(menu::list(items, None, 240.0, 340.0))
         });
         let armed = ed.armed == Some(i);
-        let target = button(text(if armed { "drop here ●" } else { "drop here" }).size(theme::CAPTION).color(if armed { theme::text() } else { theme::text_dim() }))
+        let target = button(text(if armed { "drop here ●" } else { "drop here" }).type_size(theme::CAPTION).color(if armed { theme::text() } else { theme::text_dim() }))
             .padding([3, 8])
             .style(theme::trigger(armed))
             .on_press(k(KitMsg::Arm(i)));

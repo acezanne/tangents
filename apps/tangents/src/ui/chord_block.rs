@@ -53,7 +53,9 @@ pub fn draw(f: &mut Frame, theme_: &Theme, r: Rectangle, b: &Block<'_>) {
             content: w.to_string(),
             position: Point::new(r.x + r.width / 2.0, r.y + (r.height - bar_h - 2.0) / 2.0 + 0.5),
             color: st.text_color,
-            size: Pixels(theme::CAPTION),
+            size: Pixels(theme::sz(theme::CAPTION)),
+            font: theme::body(),
+            shaping: theme::shaping(),
             align_x: iced::widget::text::Alignment::Center,
             align_y: iced::alignment::Vertical::Center,
             ..Text::default()

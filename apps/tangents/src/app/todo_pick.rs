@@ -24,6 +24,7 @@
 //! [`MAX_SETS`] spread at once; off in the settings (look & feel), none. The panel's "show" of a
 //! to-do's capture closes the panel and outlines its region for a moment.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::capture::{self, Pixels, Rect};
 use crate::model::jottings::{self, Region, Todo};
@@ -486,7 +487,7 @@ impl Tangents {
             space().into()
         };
         let hint: Element<'_, Message> = if matches!(self.todo.phase, Some(Phase::Picking | Phase::Finding)) {
-            let words = container(text(HINT).size(TEXT_SM).color(theme::text())).padding([8, 16]).style(theme::popover);
+            let words = container(text(HINT).type_size(TEXT_SM).color(theme::text())).padding([8, 16]).style(theme::popover);
             container(words).center_x(Length::Fill).padding(Padding { top: theme::TOOLBAR_TOP + theme::TOOLBAR_H + 14.0, ..Padding::ZERO }).into()
         } else {
             space().into()
@@ -509,20 +510,20 @@ impl Tangents {
                 let (w, h) = capture::shown(img, self.todo.scale, SHOT_MAX.0, SHOT_MAX.1);
                 crate::ui::shot_view::shot_view(img.clone(), w.max(1.0).round(), h.max(1.0).round())
             }
-            None => container(text("no capture").size(CAPTION).color(theme::text_faint())).center(Length::Fixed(120.0)).height(80).into(),
+            None => container(text("no capture").type_size(CAPTION).color(theme::text_faint())).center(Length::Fixed(120.0)).height(80).into(),
         };
         let field = text_input("what is to do here?", &self.todo.text)
             .id(FIELD_ID)
             .on_input(|s| todo(TodoMsg::Input(s)))
             .on_submit(todo(TodoMsg::Create))
-            .size(TEXT_SM)
+            .type_size(TEXT_SM)
             .padding([6, 10])
             .width(260)
             .style(theme::field);
         let words = column![
-            text("new to-do").size(CAPTION).color(theme::text_faint()),
+            text("new to-do").type_size(CAPTION).color(theme::text_faint()),
             field,
-            text("enter creates · esc cancels").size(CAPTION).color(theme::text_faint()),
+            text("enter creates · esc cancels").type_size(CAPTION).color(theme::text_faint()),
         ]
         .spacing(8);
         let body = row![shot, words].spacing(16).align_y(Alignment::Center);
@@ -549,7 +550,7 @@ impl Tangents {
             let words = t.context.clone().unwrap_or_default();
             let show = t.region.is_some().then(|| todo(TodoMsg::Show(t.id)));
             let foot =
-                row![text(words).size(CAPTION).color(theme::text_faint()), space().width(Length::Fill), crate::ui::controls::action("show", show)]
+                row![text(words).type_size(CAPTION).color(theme::text_faint()), space().width(Length::Fill), crate::ui::controls::action("show", show)]
                     .spacing(8)
                     .align_y(Alignment::Center);
             crate::ui::menu::panel(column![big, foot].spacing(8).width(pw.max(160.0)))
@@ -602,9 +603,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// The menu entry.
 pub fn todo_entry<'a>() -> Element<'a, Message> {
     let words = row![
-        text("create to-do").size(TEXT_SM).color(theme::text()),
+        text("create to-do").type_size(TEXT_SM).color(theme::text()),
         space().width(Length::Fill),
-        text("⇧⌘t").size(CAPTION).color(theme::text_faint())
+        text("⇧⌘t").type_size(CAPTION).color(theme::text_faint())
     ]
     .spacing(12)
     .align_y(Alignment::Center);

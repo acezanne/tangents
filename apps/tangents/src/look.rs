@@ -44,6 +44,9 @@
 //! - `msg=slide:<welcome|main>:<0..1>`: the slide between the screens held part way (toward
 //!   the welcome screen: open it first, `msg=welcome-back`);
 //! - `msg=theme:<light|dark>`: the look in that mode (its default colours);
+//! - `msg=type:font=<system|quicksand|clash-quicksand|clash>,size=<80..140>,
+//!   weight=<light|regular|medium|semibold>,spacing=<-5..15>,kerning=<on|off>` (any of them;
+//!   `msg=type:reset`): the typography trial (see `ui::fonts`);
 //! - `msg=inst:<synth|mid|piano|noise|plugin|sampler|off|midi>`: the inspected instrument's switch
 //!   there (`plugin`: its chooser open; `sampler`: the sampler playing as a plug-in; `midi`: midi
 //!   out on a made-up port); `msg=inst-six` (`inst-six:off`): a made-up sixth position (see

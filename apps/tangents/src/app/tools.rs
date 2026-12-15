@@ -13,6 +13,7 @@
 //! Any tool may have a submenu ([`Tangents::submenu`]); it shows while that tool is the tool.
 //! The switcher is hidden while the history's timeline is open (and on a session's page).
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::state::{Axis, CANVAS_TOOLS, CanvasTool, Editor, TOOLS, Tool, ToolsLayout};
 use crate::ui::icons::{Icon, icon};
@@ -37,7 +38,7 @@ pub(super) enum Dir {
 
 /// A control with its tooltip, on the side away from the switcher.
 pub(super) fn tipped<'a>(e: impl Into<Element<'a, Message>>, tip: String, across: bool) -> Element<'a, Message> {
-    let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+    let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
     let at = if across { Position::Bottom } else { Position::Right };
     iced::widget::tooltip(e, tip, at).gap(theme::GAP).into()
 }
@@ -317,7 +318,7 @@ impl Tangents {
         }
         let kinds = Row::from_iter(WaveKind::ALL.into_iter().map(kind)).spacing(2).align_y(Alignment::Center);
         if dir == (Dir::Across { labels: true }) {
-            row![text("kind").size(theme::CAPTION).color(theme::text_dim()), kinds].spacing(8).align_y(Alignment::Center).into()
+            row![text("kind").type_size(theme::CAPTION).color(theme::text_dim()), kinds].spacing(8).align_y(Alignment::Center).into()
         } else {
             kinds.into()
         }

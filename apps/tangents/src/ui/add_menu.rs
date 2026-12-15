@@ -6,6 +6,7 @@
 //! from the track palettes (the drawn curve, the notes, the struck pad, the wave), read for the
 //! mode's paper. At their limit a row's drawing and name go faint and the line under says why.
 
+use crate::ui::theme::Typeset as _;
 use crate::app::Message;
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Stroke, path::Builder};
@@ -77,10 +78,10 @@ impl Kind {
 pub fn entry<'a>(kind: Kind, press: Option<Message>, why: Option<String>) -> Element<'a, Message> {
     let off = press.is_none();
     let (ink, tint) = if off { (theme::text_faint(), theme::text_faint()) } else { (theme::text_dim(), kind.colour()) };
-    let name = text(kind.name()).size(TEXT_SM).color(if off { theme::text_faint() } else { theme::text() });
+    let name = text(kind.name()).type_size(TEXT_SM).color(if off { theme::text_faint() } else { theme::text() });
     let under: Element<'a, Message> = match why {
-        Some(w) => text(w).size(CAPTION).color(theme::text_faint()).into(),
-        None => text(kind.help()).size(CAPTION).color(if off { theme::text_faint() } else { theme::text_dim() }).into(),
+        Some(w) => text(w).type_size(CAPTION).color(theme::text_faint()).into(),
+        None => text(kind.help()).type_size(CAPTION).color(if off { theme::text_faint() } else { theme::text_dim() }).into(),
     };
     let words = column![name, under].spacing(1);
     let line = row![glyph(kind, GLYPH, ink, tint), words].spacing(12).align_y(Alignment::Center);

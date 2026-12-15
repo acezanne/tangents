@@ -8,6 +8,7 @@
 //! how much of that (and of the nib's angle) shows and plays (see `model::ink`). Both go to new
 //! strokes only, as the shape's own; the shape's panel changes them afterwards.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::ink::NIBS;
 use crate::model::project::Prefs;
@@ -79,7 +80,7 @@ impl Tangents {
         let tip_words = |w: &str, v: f32| format!("{w}  {}", words(v));
         if !across {
             let group = |glyph: Icon, s: Element<'static, Message>, v: f32, name: &str| {
-                let c = column![icon(glyph, 15.0, theme::text_dim()), s, text(short(v)).size(theme::CAPTION - 1.0).color(theme::text_dim())]
+                let c = column![icon(glyph, 15.0, theme::text_dim()), s, text(short(v)).type_size(theme::CAPTION - 1.0).color(theme::text_dim())]
                     .spacing(4)
                     .align_x(Alignment::Center);
                 tipped(c, tip_words(name, v), false)
@@ -122,8 +123,8 @@ impl Tangents {
             .align_y(Alignment::Center)
             .into();
         }
-        let label = |w: &'static str| text(w).size(theme::CAPTION).color(theme::text_dim());
-        let value = |v: f32| container(text(words(v)).size(theme::CAPTION).color(theme::text())).width(30);
+        let label = |w: &'static str| text(w).type_size(theme::CAPTION).color(theme::text_dim());
+        let value = |v: f32| container(text(words(v)).type_size(theme::CAPTION).color(theme::text())).width(30);
         row![label("smooth"), s, value(v), rule(), label("expression"), e, value(x), rule(), label("tip"), tip].spacing(8).align_y(Alignment::Center).into()
     }
 }

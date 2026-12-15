@@ -18,6 +18,7 @@
 //!
 //! Either needs room for one more track; the source track stays as it is and keeps playing.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::audio_tracks::window_in;
 use crate::extract::{self, Place, Snapping, bass, drums, melody};
@@ -288,7 +289,7 @@ impl Tangents {
         let msg = Message::Extract;
         let busy = self.extract.busy();
         let go = |label: &'static str, kind: Kind| {
-            button(container(text(label).size(theme::CAPTION)).center_x(Length::Fill))
+            button(container(text(label).type_size(theme::CAPTION)).center_x(Length::Fill))
                 .padding([2, 10])
                 .width(Length::Fill)
                 .style(theme::pill)
@@ -327,14 +328,14 @@ impl Tangents {
             rule,
             snaps,
             octave,
-            text("scale, octave: melody and bass only").size(theme::CAPTION).color(theme::text_faint())
+            text("scale, octave: melody and bass only").type_size(theme::CAPTION).color(theme::text_faint())
         ]
         .spacing(8);
         if let Some(from) = from {
             col = col.push(from);
         }
         if busy {
-            col = col.push(text("extracting…").size(theme::CAPTION).color(theme::text_dim()));
+            col = col.push(text("extracting…").type_size(theme::CAPTION).color(theme::text_dim()));
         }
         menu::panel(col.padding(6).width(240))
     }

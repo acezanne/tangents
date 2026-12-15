@@ -41,6 +41,7 @@
 //! a double-click resets it; shift is finer; the wheel steps; a press to its release is one undo
 //! step; a right click opens the move menu; pick mode outlines it; tips.
 
+use crate::ui::theme::Typeset as _;
 use super::autoauto::{HostAt, Touch};
 use super::{Message, Tangents};
 use crate::model::binding::{Axis, Binding, Drive, Spec};
@@ -476,14 +477,14 @@ impl Tangents {
         f.set_mark = a.set_mark();
         f.origin = a.spec.norm(a.spec.default).min(a.spec.norm(a.spec.value(0.0)));
         let slider = self.pickable(fader::view(f, msg));
-        let name = text(b.label.clone()).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
+        let name = text(b.label.clone()).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
         let name: Element<'a, Message> = mouse_area(container(name).width(look.label_w)).on_double_click(reset.clone()).into();
         let name = match b.tip {
             Some(t) => crate::ui::audio_header::tip(name, t),
             None => name,
         };
         let colour = if a.driven.is_some() { theme::accent() } else { theme::text() };
-        let value = mouse_area(container(text(a.readout()).size(theme::CAPTION).color(colour).wrapping(text::Wrapping::None)).align_right(look.value_w)).on_double_click(reset);
+        let value = mouse_area(container(text(a.readout()).type_size(theme::CAPTION).color(colour).wrapping(text::Wrapping::None)).align_right(look.value_w)).on_double_click(reset);
         let mut r = row![name];
         if look.lead > 0.0 {
             r = r.push(iced::widget::Space::new().width((look.lead - look.gap).max(0.0)));

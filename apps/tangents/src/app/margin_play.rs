@@ -33,6 +33,7 @@
 //! tick after its time, at rest the idle one. Nothing of this is saved; it all goes with the
 //! project.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::margin_play::{self as mp, Played, Round};
 use crate::model::shapes::Shape;
@@ -413,14 +414,14 @@ impl Tangents {
         };
         let can_on = matches!(c, Some(Choice::Kept(i)) if i + 1 < n || !self.mplay.round.notes.is_empty());
         let small = |s: &'static str, on: bool, m: StripMsg| {
-            let t = text(s).size(theme::CAPTION).color(if on { theme::text() } else { theme::text_faint() });
+            let t = text(s).type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_faint() });
             button(t).padding([0, 5]).style(theme::icon_button(false)).on_press_maybe(on.then_some(Message::Strip(m)))
         };
-        let faint = |s: String| text(s).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
+        let faint = |s: String| text(s).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
         let hint = if self.mplay.held.is_some() { "· let go, then tab keeps" } else { "· tab keeps · esc clears" };
         let body = row![
             small("‹", can_back, StripMsg::Back),
-            text(words).size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None),
+            text(words).type_size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None),
             small("›", can_on, StripMsg::Forward),
             faint(hint.into()),
             small("✕", n > 0, StripMsg::Clear),

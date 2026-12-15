@@ -7,6 +7,7 @@
 //! hands it every shared table the old one had (see `Player::hand_over`); changing the input
 //! reopens the take recorder only. A running take is cancelled and a session record ended first.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::state::Popup;
 use crate::studio::Studio;
@@ -453,14 +454,14 @@ impl Tangents {
         chooser(Field::Buffer, "buffer", c.buffer_size.map_or(DEFAULT.into(), |b| format!("{b} frames")), items);
         let mut col = Column::with_children(rows).spacing(4);
         if d.systems.is_none() {
-            col = col.push(text("looking for audio devices…").size(theme::CAPTION).color(theme::text_faint()));
+            col = col.push(text("looking for audio devices…").type_size(theme::CAPTION).color(theme::text_faint()));
         }
         let lines =
-            self.audio_state_lines().into_iter().fold(Column::new().spacing(2), |l, s| l.push(text(s).size(theme::CAPTION).color(theme::text_dim())));
+            self.audio_state_lines().into_iter().fold(Column::new().spacing(2), |l, s| l.push(text(s).type_size(theme::CAPTION).color(theme::text_dim())));
         col = col.push(space().height(2)).push(lines);
         let opened = (!self.player.silent).then_some(self.player.device_name.as_str());
         for n in fallback_notes(c, d.systems.as_deref(), opened) {
-            col = col.push(text(n).size(theme::CAPTION).color(theme::text_faint()));
+            col = col.push(text(n).type_size(theme::CAPTION).color(theme::text_faint()));
         }
         if *c != AudioConfig::default() {
             col = col.push(crate::ui::controls::action("use system defaults", Some(pick(AudioMsg::Defaults))));

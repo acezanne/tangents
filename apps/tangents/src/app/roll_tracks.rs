@@ -12,6 +12,7 @@
 //! octave 2 (c2 … b2), with three rows to spare above and below. The view is kept per track in
 //! the tangents file, never an undo step.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::harmony;
 use crate::model::notes::{NoteKey, PITCH_MAX, PITCH_MIN};
@@ -360,8 +361,8 @@ impl Tangents {
         (n > 0).then(|| {
             let words = if n == 1 { "1 drawn note".to_string() } else { format!("{n} drawn notes") };
             row![
-                text(words).size(theme::CAPTION).color(theme::text_faint()),
-                button(text("move notes to a piano roll track").size(theme::CAPTION))
+                text(words).type_size(theme::CAPTION).color(theme::text_faint()),
+                button(text("move notes to a piano roll track").type_size(theme::CAPTION))
                     .padding([2, 8])
                     .style(theme::pill)
                     .on_press(Message::MoveHandNotes(inst.track.0)),
@@ -595,7 +596,7 @@ impl Tangents {
             row![
                 icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::text_dim()),
                 theme::dot(crate::ui::theme::track_ink(self.roll_color(t)), 6.0),
-                text(name).size(theme::TEXT_MD).font(theme::WORDMARK).wrapping(text::Wrapping::None)
+                text(name).type_size(theme::TEXT_MD).font(theme::name()).wrapping(text::Wrapping::None)
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -613,7 +614,7 @@ impl Tangents {
         r = r.push(space().width(Length::Fill));
         let keys = self.rolls_ui.keys.on;
         if keys && self.studio.synth == t {
-            r = r.push(text(self.keys_hint()).size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
+            r = r.push(text(self.keys_hint()).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
         }
         r = r.push(crate::ui::audio_header::tip(
             menu::icon_button(Icon::Typing, 14.0, Some(msg(RollMsg::Keys)), keys),
@@ -753,7 +754,7 @@ impl Tangents {
                     .on_press(Message::SetRoot(pc));
                 iced::widget::tooltip(
                     b,
-                    container(text(format!("set key to {name}")).size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                    container(text(format!("set key to {name}")).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
                     iced::widget::tooltip::Position::Top,
                 )
                 .gap(4)
@@ -761,7 +762,7 @@ impl Tangents {
             }
             _ => space().width(14).height(14).into(),
         };
-        let cell = row![text(words).size(theme::CAPTION).color(color).wrapping(text::Wrapping::None).width(Length::Fill), key]
+        let cell = row![text(words).type_size(theme::CAPTION).color(color).wrapping(text::Wrapping::None).width(Length::Fill), key]
             .spacing(2)
             .align_y(Alignment::Center)
             .padding([0.0, 4.0]);
@@ -797,7 +798,7 @@ impl Tangents {
         let toggle = button(
             row![
                 crate::ui::controls::led(on, theme::accent(), true),
-                text("snap").size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
+                text("snap").type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
             ]
             .spacing(5)
             .align_y(Alignment::Center),
@@ -809,7 +810,7 @@ impl Tangents {
         let flats = crate::model::harmony::flat_key(e.root, &e.mode);
         let words = format!("{} {}", crate::model::harmony::pc_name(e.root, flats), e.mode);
         let scale = button(
-            text(words).size(theme::CAPTION).color(if follows { theme::text_faint() } else { theme::text_dim() }).wrapping(text::Wrapping::None),
+            text(words).type_size(theme::CAPTION).color(if follows { theme::text_faint() } else { theme::text_dim() }).wrapping(text::Wrapping::None),
         )
         .padding([2, 4])
         .style(theme::trigger(false))
@@ -834,7 +835,7 @@ impl Tangents {
         let toggle = button(
             row![
                 crate::ui::controls::led(on, theme::accent(), true),
-                text("repeat").size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
+                text("repeat").type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
             ]
             .spacing(5)
             .align_y(Alignment::Center),
@@ -860,7 +861,7 @@ impl Tangents {
             Some(p) => p.to_lowercase(),
         };
         let open = self.view.popup == Some(popup);
-        let trigger = button(crate::ui::controls::with_caret(text(words).size(theme::CAPTION).wrapping(text::Wrapping::None), open))
+        let trigger = button(crate::ui::controls::with_caret(text(words).type_size(theme::CAPTION).wrapping(text::Wrapping::None), open))
             .padding([2, 8])
             .style(theme::trigger(open))
             .on_press(Message::Toggle(popup));
@@ -880,7 +881,7 @@ impl Tangents {
             for (label, v) in entries {
                 let on = v == chosen;
                 col = col.push(
-                    button(text(label).size(theme::TEXT_SM))
+                    button(text(label).type_size(theme::TEXT_SM))
                         .padding([5, 10])
                         .width(Length::Fill)
                         .style(theme::menu_item(on))

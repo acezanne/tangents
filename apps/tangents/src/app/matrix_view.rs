@@ -2,6 +2,7 @@
 //! by; under it the rows as a flow chart, a big "+" when there are none, or the picker in their
 //! place.
 
+use crate::ui::theme::Typeset as _;
 use super::matrix::Kind;
 use super::matrix_window::{
     LinkView, MatrixMsg, PickFor, PickMsg, Picker, RowView, SEARCH_ID, SourcePick, filter_offers, filter_sources, target_tip, tracks_of, tree,
@@ -40,11 +41,11 @@ fn pick(p: PickMsg) -> Message {
 }
 
 fn tip<'a>(e: impl Into<Element<'a, Message>>, s: impl Into<String>, at: Position) -> Element<'a, Message> {
-    iced::widget::tooltip(e, container(text(s.into()).size(theme::CAPTION)).padding([4, 8]).max_width(360).style(theme::popover), at).gap(4).into()
+    iced::widget::tooltip(e, container(text(s.into()).type_size(theme::CAPTION)).padding([4, 8]).max_width(360).style(theme::popover), at).gap(4).into()
 }
 
 fn small(s: impl Into<String>, color: Color) -> iced::widget::Text<'static> {
-    text(s.into()).size(theme::CAPTION).color(color).wrapping(text::Wrapping::None)
+    text(s.into()).type_size(theme::CAPTION).color(color).wrapping(text::Wrapping::None)
 }
 
 /// A connector between the flow chart's stages.
@@ -57,7 +58,7 @@ impl Tangents {
         let strip = mouse_area(space().width(Length::Fill).height(TITLE_H)).on_press(msg(MatrixMsg::Drag));
         let rows = &self.projects.meta.matrix.rows;
         let mut title =
-            row![space().width(LIGHTS_W), text("matrix").size(theme::TEXT_MD).color(theme::text_dim())].spacing(10).align_y(Alignment::Center);
+            row![space().width(LIGHTS_W), text("matrix").type_size(theme::TEXT_MD).color(theme::text_dim())].spacing(10).align_y(Alignment::Center);
         if !rows.is_empty() {
             title = title.push(small(format!("{} / {MAX_ROWS} rows", rows.len()), theme::text_faint()));
         }
@@ -74,7 +75,7 @@ impl Tangents {
         let content = column![title, container(body).padding(Padding { top: 4.0, ..Padding::new(theme::OUTER) }).height(Length::Fill)];
         let mut layers = stack![Backdrop, strip, content];
         if let Some((s, _)) = &self.status {
-            let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
+            let toast = container(text(s.clone()).type_size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
         }
         container(layers).id(super::keys::MATRIX_ROOT).width(Length::Fill).height(Length::Fill).into()
@@ -395,7 +396,7 @@ nudge: pushing moves the value along, let go it stays",
         let search = text_input("search sources and targets", &p.query)
             .id(SEARCH_ID)
             .on_input(|q| pick(PickMsg::Query(q)))
-            .size(theme::TEXT_MD)
+            .type_size(theme::TEXT_MD)
             .width(280)
             .padding([5, 8])
             .style(theme::field);
@@ -465,7 +466,7 @@ nudge: pushing moves the value along, let go it stays",
             let on = p.targets.contains(&o.target);
             let can = on || p.targets.len() < room;
             let b = button(
-                row![led(on, theme::accent(), can), text(o.param.clone()).size(theme::CAPTION).wrapping(text::Wrapping::None)]
+                row![led(on, theme::accent(), can), text(o.param.clone()).type_size(theme::CAPTION).wrapping(text::Wrapping::None)]
                     .spacing(6)
                     .align_y(Alignment::Center),
             )
@@ -544,7 +545,7 @@ const TRANSFORMERS_W: f32 = 180.0;
 fn choice<'a>(label: String, on: bool, ink: Color, press: Message) -> Element<'a, Message> {
     let ink = if on { theme::text() } else { ink };
     button(
-        row![led(on, theme::accent(), true), text(label).size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None)]
+        row![led(on, theme::accent(), true), text(label).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None)]
             .spacing(6)
             .align_y(Alignment::Center),
     )

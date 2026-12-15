@@ -39,6 +39,7 @@
 //! unavailable. tg-chop's sends crank (the right stick's last fifth down, see `app::chop`) lifts
 //! the gyro's sends towards full on top of where the gyro has them.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::controls::{Axis, Control, PadButton, PadInput, PadMotion, Side, StickMode};
 use crate::model::matrix::{Slot, Target, What};
@@ -668,7 +669,7 @@ impl Tangents {
             (false, _, None) => "no gamepad connected: arm it, and the first one connected drives this panel".into(),
             _ => "map the first gamepad to this panel's controls".into(),
         };
-        let tip = container(text(words).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+        let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
         Some(tooltip(b, tip, tooltip::Position::Bottom).gap(4).into())
     }
 }

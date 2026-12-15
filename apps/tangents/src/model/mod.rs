@@ -54,6 +54,7 @@ pub mod shape_xf;
 pub mod shapes;
 pub mod spelling;
 pub mod theme;
+pub mod typography;
 pub mod tidy;
 pub mod timing;
 pub mod transform;

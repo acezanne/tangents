@@ -17,6 +17,7 @@
 //! stale (`TANGENTS_WRITE_CRATES=1` rewrites it); another fails when a crate's licence is not
 //! one tangents may ship under the GPL (the tests' allow-list).
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::ui::icons::Icon;
 use crate::ui::menu::caption;
@@ -248,7 +249,7 @@ impl Tangents {
         let k = |m: CreditsMsg| Message::Credits(m);
         let close = crate::ui::menu::icon_button(Icon::Reset, 11.0, Some(k(CreditsMsg::Close)), false);
         let close =
-            tooltip(close, container(text("close  esc").size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4);
+            tooltip(close, container(text("close  esc").type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4);
         let top = row![space().width(Length::Fill), close];
         let body = theme::scroll(container(self.credits_body()).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO }))
             .height(Length::Shrink);
@@ -269,10 +270,10 @@ impl Tangents {
         let mut names = Column::new().spacing(6).align_x(Alignment::Center);
         for (i, l) in NAMES.iter().enumerate() {
             // The two names brightest; the two addresses under them, quieter.
-            names = names.push(if i < 2 { text(l.words()).size(TEXT_MD).color(theme::text()).into() } else { link(*l) });
+            names = names.push(if i < 2 { text(l.words()).type_size(TEXT_MD).color(theme::text()).into() } else { link(*l) });
         }
         let lineage =
-            LINEAGE.iter().fold(Column::new().spacing(3).align_x(Alignment::Center), |c, l| c.push(text(*l).size(TEXT_SM).color(theme::text_dim())));
+            LINEAGE.iter().fold(Column::new().spacing(3).align_x(Alignment::Center), |c, l| c.push(text(*l).type_size(TEXT_SM).color(theme::text_dim())));
         let licence =
             column![link(LICENCE), caption("its text, the notices and the attributions ship with the app")].spacing(2).align_x(Alignment::Center);
         let head =
@@ -287,7 +288,7 @@ impl Tangents {
         let list = crates(CRATES);
         let on = self.credits.crates;
         let chevron = crate::ui::icons::icon(if on { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint());
-        let head = button(row![chevron, text(format!("{} open source crates", list.len())).size(TEXT_SM)].spacing(6).align_y(Alignment::Center))
+        let head = button(row![chevron, text(format!("{} open source crates", list.len())).type_size(TEXT_SM)].spacing(6).align_y(Alignment::Center))
             .padding([3, 6])
             .style(theme::menu_item(false))
             .on_press(Message::Credits(CreditsMsg::Crates));
@@ -295,8 +296,8 @@ impl Tangents {
         if on {
             for (group, names) in by_licence(&list) {
                 col = col.push(space().height(6));
-                col = col.push(text(format!("{group} · {}", names.len())).size(CAPTION).color(theme::text_dim()));
-                col = col.push(text(names.join(", ")).size(CAPTION).color(theme::text_faint()));
+                col = col.push(text(format!("{group} · {}", names.len())).type_size(CAPTION).color(theme::text_dim()));
+                col = col.push(text(names.join(", ")).type_size(CAPTION).color(theme::text_faint()));
             }
         }
         col.into()
@@ -308,10 +309,10 @@ static REST: Bend = [(0.0, 0.0); 6];
 
 /// A line that opens its address, the address faint beside it.
 fn link<'a>(l: Line) -> Element<'a, Message> {
-    let Line::Link(words, url) = l else { return text(l.words()).size(TEXT_SM).into() };
+    let Line::Link(words, url) = l else { return text(l.words()).type_size(TEXT_SM).into() };
     let shown = url.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").trim_end_matches('/');
     let line =
-        row![text(words).size(TEXT_SM), text(shown.to_lowercase()).size(CAPTION).color(theme::text_faint())].spacing(8).align_y(Alignment::Center);
+        row![text(words).type_size(TEXT_SM), text(shown.to_lowercase()).type_size(CAPTION).color(theme::text_faint())].spacing(8).align_y(Alignment::Center);
     button(line).padding([2, 8]).style(theme::menu_item(false)).on_press(Message::Credits(CreditsMsg::Link(url))).into()
 }
 
@@ -325,14 +326,14 @@ fn bundled_list<'a>() -> Element<'a, Message> {
     let mut list = column![caption("bundled material")].spacing(2);
     for b in &BUNDLED {
         let left = column![
-            text(b.name).size(TEXT_SM),
+            text(b.name).type_size(TEXT_SM),
             text(format!("{} · {}", b.used_by, if b.dir.is_some() { "beside the app" } else { "compiled in" }))
-                .size(CAPTION)
+                .type_size(CAPTION)
                 .color(theme::text_faint())
         ]
         .spacing(1)
         .width(NAME_W);
-        let right = text(format!("{} · {}", b.author, b.licence)).size(CAPTION).color(theme::text_dim()).width(Length::Fill);
+        let right = text(format!("{} · {}", b.author, b.licence)).type_size(CAPTION).color(theme::text_dim()).width(Length::Fill);
         let line = row![left, right].spacing(12).align_y(Alignment::Start);
         let open = b.link.map(|u| Message::Credits(CreditsMsg::Link(u)));
         list = list.push(button(line).padding([4, 8]).width(Length::Fill).style(theme::menu_item(false)).on_press_maybe(open));

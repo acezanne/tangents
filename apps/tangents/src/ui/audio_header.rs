@@ -3,6 +3,7 @@
 //! empty one (from the add menu) has "choose" (the file dialog; a file dropped on the window
 //! goes into it too).
 
+use crate::ui::theme::Typeset as _;
 use crate::app::Message;
 use crate::app::audio::AudioMsg;
 use crate::model::drums::HEADER_H;
@@ -37,12 +38,12 @@ fn msg(m: AudioMsg) -> Message {
 
 /// The tooltip under an icon button.
 pub fn tip<'a>(e: Element<'a, Message>, s: &'static str) -> Element<'a, Message> {
-    tooltip(e, container(text(s).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Top).gap(4).into()
+    tooltip(e, container(text(s).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Top).gap(4).into()
 }
 
 /// "choose": the file dialog, into empty track `t`.
 fn choose_button<'a>(t: u64) -> Element<'a, Message> {
-    let b = button(row![icon(Icon::Folder, 11.0, theme::text_dim()), text("choose").size(theme::CAPTION)].spacing(4).align_y(Alignment::Center))
+    let b = button(row![icon(Icon::Folder, 11.0, theme::text_dim()), text("choose").type_size(theme::CAPTION)].spacing(4).align_y(Alignment::Center))
         .padding([2, 8])
         .style(theme::pill)
         .on_press(msg(AudioMsg::Open(t)));
@@ -56,7 +57,7 @@ impl<'a> Header<'a> {
             row![
                 icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::text_dim()),
                 theme::dot(self.color, 6.0),
-                text(self.name).size(theme::TEXT_MD).font(theme::WORDMARK).wrapping(text::Wrapping::None)
+                text(self.name).type_size(theme::TEXT_MD).font(theme::name()).wrapping(text::Wrapping::None)
             ]
             .spacing(6)
             .align_y(Alignment::Center),

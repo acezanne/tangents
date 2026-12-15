@@ -13,6 +13,7 @@
 //! extras first (see [`fit`]). There is no metre: a bar is a cycle of four beats, and the grid
 //! alone says how it is divided.
 
+use crate::ui::theme::Typeset as _;
 use crate::app::Message;
 use crate::app::add_hover::AddHoverMsg;
 use crate::model::grid::Grid;
@@ -365,7 +366,7 @@ impl<'a> Toolbar<'a> {
                     space().width(0).into()
                 },
                 space().width(if f.folder { 8.0 } else { 0.0 }),
-                clipped(text(self.name.to_string()).size(theme::TEXT_MD).color(theme::text_dim()), f.name_w, self.rewind),
+                clipped(text(self.name.to_string()).type_size(theme::TEXT_MD).color(theme::text_dim()), f.name_w, self.rewind),
                 space().width(8),
                 crate::ui::controls::caret(open)
             ]
@@ -420,7 +421,7 @@ impl<'a> Toolbar<'a> {
                 let counter = button(
                     row![
                         icon(Icon::Record, 11.0, theme::fade(theme::rec(), if open { 1.0 } else { 0.8 })),
-                        text(self.sessions.to_string()).size(TEXT_SM).color(if open { theme::text() } else { theme::text_dim() }),
+                        text(self.sessions.to_string()).type_size(TEXT_SM).color(if open { theme::text() } else { theme::text_dim() }),
                     ]
                     .spacing(5)
                     .align_y(Alignment::Center),
@@ -474,7 +475,7 @@ impl<'a> Toolbar<'a> {
         let toggle = || Message::KeyPanel(crate::app::key_panel::KeyMsg::Toggle);
         let root = menu::trigger(cap("key"), key, self.key_open, toggle());
         let mode_label = row![
-            clipped(text(self.mode.to_string()).size(theme::TEXT_MD).font(theme::LIGHT), f.mode_w, false),
+            clipped(text(self.mode.to_string()).type_size(theme::TEXT_MD).font(theme::light()), f.mode_w, false),
             crate::ui::controls::caret(self.key_open)
         ]
         .spacing(6)
@@ -484,7 +485,7 @@ impl<'a> Toolbar<'a> {
             .id(TEMPO_ID)
             .on_input(Message::TempoInput)
             .on_submit(Message::TempoDone)
-            .size(theme::TEXT_MD)
+            .type_size(theme::TEXT_MD)
             .width(54)
             .padding([5, 8])
             .style(theme::field);
@@ -506,7 +507,7 @@ impl<'a> Toolbar<'a> {
         // The shuffle: a slider with its percentage; narrower windows keep the percentage, which
         // scroll changes by 5 %.
         let swing = self.swing;
-        let value = mouse_area(container(text(format!("{:.0}%", swing * 100.0)).size(TEXT_SM).color(theme::text_dim())).width(32))
+        let value = mouse_area(container(text(format!("{:.0}%", swing * 100.0)).type_size(TEXT_SM).color(theme::text_dim())).width(32))
             .on_scroll(move |d| Message::SetSwing((swing + if scroll_y(d) > 0.0 { 0.05 } else { -0.05 }).clamp(0.0, 1.0)))
             .interaction(mouse::Interaction::ResizingVertically);
         let mut shuffle = row![].spacing(8).align_y(Alignment::Center);
@@ -541,7 +542,7 @@ fn scroll_y(d: mouse::ScrollDelta) -> f32 {
 
 /// `b` with a small tip under (or beside) it.
 fn tipped<'a>(b: Element<'a, Message>, tip: &'a str, at: iced::widget::tooltip::Position) -> Element<'a, Message> {
-    iced::widget::tooltip(b, container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), at).gap(4).into()
+    iced::widget::tooltip(b, container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), at).gap(4).into()
 }
 
 /// "To the start": its glyph on a small round of the tool rail's ground, as big as the record
@@ -594,7 +595,7 @@ fn matrix_button<'a>(open: bool, cables: Vec<hero_buttons::Cable>, d: f32) -> El
         n => format!("modulation matrix: {n} connections"),
     };
     let b = hero_buttons::matrix(open, cables, d, Message::Matrix(crate::app::matrix_window::MatrixMsg::Open));
-    iced::widget::tooltip(b, container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Bottom)
+    iced::widget::tooltip(b, container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Bottom)
         .gap(4)
         .into()
 }
@@ -611,7 +612,7 @@ enum Lamp {
 /// A session's readout beside the record button: a cancel, the time over the bar and pass
 /// ("armed" over what it waits for). Cancel asks once while recording ("discard?").
 fn readout<'a>(r: &crate::app::sessions::Readout) -> Element<'a, Message> {
-    let cancel = button(container(text("×").size(14).color(if r.cancel_armed { theme::error() } else { theme::text_dim() })).center(Length::Fill))
+    let cancel = button(container(text("×").type_size(14).color(if r.cancel_armed { theme::error() } else { theme::text_dim() })).center(Length::Fill))
         .width(CANCEL_D)
         .height(CANCEL_D)
         .padding(0)
@@ -631,8 +632,8 @@ fn readout<'a>(r: &crate::app::sessions::Readout) -> Element<'a, Message> {
         (r.top.clone(), if r.recording { theme::rec() } else { theme::text_dim() })
     };
     let words = iced::widget::column![
-        text(top).size(TEXT_SM).color(ink).wrapping(text::Wrapping::None),
-        text(r.bottom.clone()).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
+        text(top).type_size(TEXT_SM).color(ink).wrapping(text::Wrapping::None),
+        text(r.bottom.clone()).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
     ]
     .spacing(0)
     .width(READOUT_W)

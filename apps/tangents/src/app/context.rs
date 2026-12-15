@@ -19,6 +19,7 @@
 //! the matrix's own targets (`matrix_offers`), so a control the matrix cannot reach is not
 //! taken.
 
+use crate::ui::theme::Typeset as _;
 use super::matrix::Offer;
 use super::matrix_window::MatrixMsg;
 use super::{Message, Tangents};
@@ -429,15 +430,15 @@ impl Tangents {
             if self.player.any_editor_open() {
                 words.push_str(" · plugin windows cannot be picked");
             }
-            text(words).size(TEXT_SM).color(theme::text()).into()
+            text(words).type_size(TEXT_SM).color(theme::text()).into()
         } else {
             let axes = &self.ctx.axes;
-            let mut r = row![text("connect to").size(TEXT_SM).color(theme::text_dim())].spacing(6).align_y(Alignment::Center);
+            let mut r = row![text("connect to").type_size(TEXT_SM).color(theme::text_dim())].spacing(6).align_y(Alignment::Center);
             for ((label, t), axis) in axes.iter().zip(["x", "y"]) {
                 r = r.push(chip(&short(&format!("{axis}: {label}"), NAME_MAX + 3), Message::Ctx(CtxMsg::Connect(shape, vec![t.clone()]))));
             }
             r = r.push(chip("both", Message::Ctx(CtxMsg::Connect(shape, axes.iter().map(|a| a.1.clone()).collect()))));
-            r.push(text("· esc cancels").size(TEXT_SM).color(theme::text_faint())).into()
+            r.push(text("· esc cancels").type_size(TEXT_SM).color(theme::text_faint())).into()
         };
         let hint = container(body).padding([8, 16]).style(theme::popover);
         Some(
@@ -487,7 +488,7 @@ impl Tangents {
     /// "make this the 1" with physics playing: the question (enter turns, esc cancels).
     fn one_ask(&self, off: i64) -> Element<'_, Message> {
         let col = column![
-            container(text("physics tangents will play out differently").size(TEXT_SM).color(theme::text_dim())).padding([4, 8]),
+            container(text("physics tangents will play out differently").type_size(TEXT_SM).color(theme::text_dim())).padding([4, 8]),
             key_entry("turn anyway", "⏎", Some(Message::Ctx(CtxMsg::TheOneAnyway(off)))),
             key_entry("cancel", "esc", Some(Message::Ctx(CtxMsg::Close))),
         ]
@@ -517,7 +518,7 @@ impl Tangents {
                     .padding(0)
                     .style(theme::tool_button(on))
                     .on_press(wrap(Message::SetCanvasTool(*t)));
-            let tip = container(text(*label).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let tip = container(text(*label).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Bottom).gap(theme::GAP).into()
         }))
         .spacing(4);
@@ -601,7 +602,7 @@ impl Tangents {
                 border: iced::Border { radius: 3.5.into(), ..iced::Border::default() },
                 ..container::Style::default()
             });
-            let name = text(short(&self.channel_name(Channel::Inst(k)), NAME_MAX)).size(TEXT_SM).color(theme::text());
+            let name = text(short(&self.channel_name(Channel::Inst(k)), NAME_MAX)).type_size(TEXT_SM).color(theme::text());
             button(row![dot, name].spacing(8).align_y(Alignment::Center))
                 .padding([5, 10])
                 .width(Length::Fill)
@@ -638,7 +639,7 @@ impl Tangents {
         let name = |t: &Target| offers.iter().find(|o: &&Offer| o.target == *t).map_or_else(|| "missing target".to_string(), Offer::label);
         let rows: Vec<_> = self.projects.meta.matrix.rows.iter().filter(|r| r.source == Source::Shape { index: i }).collect();
         if rows.is_empty() {
-            return text("none yet").size(theme::CAPTION).color(theme::text_faint()).into();
+            return text("none yet").type_size(theme::CAPTION).color(theme::text_faint()).into();
         }
         let mut col = Column::new().spacing(1);
         for r in rows {
@@ -648,12 +649,12 @@ impl Tangents {
                 .padding(4)
                 .style(crate::ui::controls::toggle_style(r.enabled))
                 .on_press(wrap(Message::Matrix(MatrixMsg::Enable(r.id))));
-            let line = button(text(short(&label, NAME_MAX)).size(TEXT_SM).color(if r.enabled { theme::text() } else { theme::text_dim() }))
+            let line = button(text(short(&label, NAME_MAX)).type_size(TEXT_SM).color(if r.enabled { theme::text() } else { theme::text_dim() }))
                 .padding([4, 6])
                 .width(Length::Fill)
                 .style(theme::menu_item(false))
                 .on_press(Message::Ctx(CtxMsg::ShowRow(r.id)));
-            let remove = button(text("×").size(TEXT_SM).color(theme::text_dim()))
+            let remove = button(text("×").type_size(TEXT_SM).color(theme::text_dim()))
                 .padding([2, 6])
                 .style(theme::menu_item(false))
                 .on_press(wrap(Message::Matrix(MatrixMsg::Remove(r.id))));
@@ -664,11 +665,11 @@ impl Tangents {
 }
 
 pub(super) fn chip<'a>(label: &str, on: Message) -> Element<'a, Message> {
-    button(text(label.to_string()).size(TEXT_SM).color(theme::text())).padding([3, 8]).style(theme::menu_item(false)).on_press(on).into()
+    button(text(label.to_string()).type_size(TEXT_SM).color(theme::text())).padding([3, 8]).style(theme::menu_item(false)).on_press(on).into()
 }
 
 pub(super) fn entry<'a>(label: &str, on: Message) -> Element<'a, Message> {
-    button(text(label.to_string()).size(TEXT_SM).color(theme::text()))
+    button(text(label.to_string()).type_size(TEXT_SM).color(theme::text()))
         .padding([5, 10])
         .width(Length::Fill)
         .style(theme::menu_item(false))
@@ -681,9 +682,9 @@ pub(super) fn entry<'a>(label: &str, on: Message) -> Element<'a, Message> {
 fn key_entry<'a>(label: &str, keys: &str, press: Option<Message>) -> Element<'a, Message> {
     let ink = if press.is_some() { theme::text() } else { theme::text_faint() };
     let words = row![
-        text(label.to_string()).size(TEXT_SM).color(ink),
+        text(label.to_string()).type_size(TEXT_SM).color(ink),
         space().width(Length::Fill),
-        text(keys.to_string()).size(theme::CAPTION).color(theme::text_faint())
+        text(keys.to_string()).type_size(theme::CAPTION).color(theme::text_faint())
     ]
     .spacing(12)
     .align_y(Alignment::Center);
@@ -696,8 +697,8 @@ fn help_entry<'a>(which: Icon, name: &str, help: &str, press: Option<Message>) -
     let off = press.is_none();
     let (ink, words) = if off { (theme::text_faint(), theme::text_faint()) } else { (theme::text_dim(), theme::text()) };
     let lines = column![
-        text(name.to_string()).size(TEXT_SM).color(words),
-        text(help.to_string()).size(theme::CAPTION).color(if off { theme::text_faint() } else { theme::text_dim() }),
+        text(name.to_string()).type_size(TEXT_SM).color(words),
+        text(help.to_string()).type_size(theme::CAPTION).color(if off { theme::text_faint() } else { theme::text_dim() }),
     ]
     .spacing(1);
     let glyph = container(icon(which, 18.0, ink)).center(26);

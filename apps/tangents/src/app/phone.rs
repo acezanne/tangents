@@ -12,6 +12,7 @@
 //!
 //! An open recording helper is mirrored at the top of every device's page (see `rec`).
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::controls::Control;
 use crate::model::matrix::PerfKind;
@@ -172,7 +173,7 @@ impl Tangents {
     /// The LED and its word, for the panel's header.
     pub(super) fn phone_button(&self) -> Element<'_, Message> {
         let on = self.phone.server.is_some() || self.phone.stand_in.is_some();
-        let word = text("phone").size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() });
+        let word = text("phone").type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() });
         button(row![led(on, theme::SIGNATURE, true), word].spacing(5).align_y(Alignment::Center))
             .padding([3, 6])
             .style(crate::ui::controls::toggle_style(on))
@@ -183,7 +184,7 @@ impl Tangents {
     /// The link while it is on (or why it could not start), for the top of the panel.
     pub(super) fn phone_block(&self) -> Option<Element<'_, Message>> {
         if let Some(e) = &self.phone.error {
-            return Some(text(e.clone()).size(theme::CAPTION).color(theme::text_dim()).into());
+            return Some(text(e.clone()).type_size(theme::CAPTION).color(theme::text_dim()).into());
         }
         let (address, n) = match (&self.phone.server, &self.phone.stand_in) {
             (Some(s), _) => (s.address().to_string(), s.devices()),
@@ -196,10 +197,10 @@ impl Tangents {
             n => format!("{n} devices"),
         };
         let words = column![
-            text(format!("on · {address} · {devices}")).size(theme::CAPTION).wrapping(iced::widget::text::Wrapping::None),
-            text_input("", &self.phone.link).on_input(|t| Message::Phone(PhoneMsg::Link(t))).size(theme::CAPTION).padding([2, 4]).style(theme::field),
+            text(format!("on · {address} · {devices}")).type_size(theme::CAPTION).wrapping(iced::widget::text::Wrapping::None),
+            text_input("", &self.phone.link).on_input(|t| Message::Phone(PhoneMsg::Link(t))).type_size(theme::CAPTION).padding([2, 4]).style(theme::field),
             text(format!("scan on the same network · a new link each time · at most {}", remote::MAX_DEVICES))
-                .size(theme::CAPTION)
+                .type_size(theme::CAPTION)
                 .color(theme::text_dim()),
         ]
         .spacing(4)
@@ -212,7 +213,7 @@ impl Tangents {
                     .interaction(iced::mouse::Interaction::ZoomIn);
                 crate::ui::audio_header::tip(code.into(), if self.phone.big { "smaller" } else { "larger, to scan" })
             }
-            None => text("the link is too long for a code").size(theme::CAPTION).into(),
+            None => text("the link is too long for a code").type_size(theme::CAPTION).into(),
         };
         Some(row![code, words].spacing(12).align_y(Alignment::Center).into())
     }

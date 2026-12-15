@@ -7,6 +7,7 @@
 //! ("c · global"); one the track overrides shows its own value brightly, with a cross that puts
 //! it back to the global one.
 
+use crate::ui::theme::Typeset as _;
 use super::settings::Ov;
 use super::{Message, Tangents};
 use crate::model::scales::NOTE_NAMES;
@@ -37,7 +38,7 @@ fn reset<'a>(on: Message) -> Element<'a, Message> {
         .on_press(on);
     iced::widget::tooltip(
         b,
-        container(text("back to global").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+        container(text("back to global").type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
         iced::widget::tooltip::Position::Left,
     )
     .gap(4)
@@ -47,11 +48,11 @@ fn reset<'a>(on: Message) -> Element<'a, Message> {
 /// A value: bright when the track's own, else the global one faintly.
 fn value<'a>(v: String, own: bool) -> Element<'a, Message> {
     if own {
-        text(v).size(TEXT_SM).color(theme::text()).wrapping(text::Wrapping::None).into()
+        text(v).type_size(TEXT_SM).color(theme::text()).wrapping(text::Wrapping::None).into()
     } else {
         row![
-            text(v).size(TEXT_SM).color(theme::text_faint()).wrapping(text::Wrapping::None),
-            text("· global").size(theme::CAPTION).color(theme::text_faint())
+            text(v).type_size(TEXT_SM).color(theme::text_faint()).wrapping(text::Wrapping::None),
+            text("· global").type_size(theme::CAPTION).color(theme::text_faint())
         ]
         .spacing(5)
         .align_y(Alignment::Center)
@@ -71,7 +72,7 @@ impl Tangents {
         let own = self.settings_of(t);
         let any = own.overrides();
         let open = self.view.overrides_open;
-        let mut head = row![text("override global settings").size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
+        let mut head = row![text("override global settings").type_size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
             .spacing(7)
             .align_y(Alignment::Center);
         if any {
@@ -164,7 +165,7 @@ impl Tangents {
             .on_press(Message::Toggle(Popup::Colour));
         let b = iced::widget::tooltip(
             b,
-            container(text("colour").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+            container(text("colour").type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
             iced::widget::tooltip::Position::Bottom,
         )
         .gap(4);
@@ -211,7 +212,7 @@ impl Tangents {
             .id(HEX_ID)
             .on_input(Message::ColorText)
             .on_submit(Message::ColorTyped(id))
-            .size(TEXT_SM)
+            .type_size(TEXT_SM)
             .padding([5, 8])
             .width(Length::Fill)
             .style(theme::field);

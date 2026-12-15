@@ -16,6 +16,7 @@
 //!
 //! Resting the pointer on a handle asks nothing of the app (its brightness is the widget's own).
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::edge_zoom::{self, Grab, Side};
 use crate::model::notes::RULER_H;
@@ -236,7 +237,7 @@ impl Tangents {
                 _ => 0.0,
             };
             let handle = edge_handle::view(lie, at.is_some(), held(w), lean).map(move |i| Message::Edge(EdgeMsg(w, i)));
-            let tip = container(text(tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             let e = tooltip(handle, tip, place).gap(4);
             pin(e).x(cx - hw / 2.0).y(cy - hh / 2.0).into()
         };

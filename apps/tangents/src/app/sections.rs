@@ -34,6 +34,7 @@
 //! the sample the live player would put it on. A controller or a curve can choose the part too
 //! (the matrix's "part" selector, see `chord_drive`): it never starts the transport.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::autoauto::{self as aa, Capture, Region, Unwrap};
 use crate::model::chords::{self, Timing};
@@ -885,11 +886,11 @@ impl Tangents {
                 .id(NAME_ID)
                 .on_input(|t| Message::Section(SectionMsg::Name(t)))
                 .on_submit(Message::Section(SectionMsg::NameDone))
-                .size(theme::CAPTION)
+                .type_size(theme::CAPTION)
                 .padding([0, 2])
                 .style(theme::field)
                 .into(),
-            None => text(words).size(theme::TEXT_SM).color(if on { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None).into(),
+            None => text(words).type_size(theme::TEXT_SM).color(if on { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None).into(),
         };
         let body = column![container(name).center_x(Length::Fill).height(Length::Fill).center_y(Length::Fill), strip].padding([2, 4]);
         let block: Element<'_, Message> = if renaming.is_some() {
@@ -912,7 +913,7 @@ impl Tangents {
             ))
         });
         let what = format!("part {} · {} · click plays it, right-click renames or deletes", s.name, bars_words(Region { from: 0.0, to: s.beats, unit: 1.0 }, self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64));
-        let tipped = tooltip(block, container(text(what).size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4);
+        let tipped = tooltip(block, container(text(what).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4);
         anchored(tipped, menu, Align::End, Message::Dismiss).into()
     }
 
@@ -1107,7 +1108,7 @@ fn bars_words(r: Region, bar: f64) -> String {
 fn lane_button<'a>(which: Icon, on: bool, m: Message, words: String) -> Element<'a, Message> {
     let c = if on { theme::text() } else { theme::text_faint() };
     let btn = button(container(icon(which, 12.0, c)).center(16)).padding(2).style(theme::icon_button(false)).on_press_maybe(on.then_some(m));
-    let tip = container(text(words).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+    let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
     tooltip(btn, tip, tooltip::Position::Left).gap(4).into()
 }
 

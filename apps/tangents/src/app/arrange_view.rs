@@ -14,6 +14,7 @@
 //! scrubs; the wheel scrolls, with cmd or ctrl it zooms. Play is A/B: the recorded master or the
 //! arrangement (as bounced for the comparison), from the same place.
 
+use crate::ui::theme::Typeset as _;
 use super::sessions::SessMsg;
 use super::{Message, Tangents};
 use crate::model::note_colour::ColourBy;
@@ -528,7 +529,7 @@ impl Tangents {
             let verb = job.verb();
             col = col.push(
                 row![
-                    text(format!("{verb}… {:.0}% · {what}", f * 100.0)).size(TEXT_SM).color(theme::text_dim()),
+                    text(format!("{verb}… {:.0}% · {what}", f * 100.0)).type_size(TEXT_SM).color(theme::text_dim()),
                     crate::ui::controls::action("cancel", a(ArrMsg::Cancel)),
                 ]
                 .spacing(10)
@@ -548,7 +549,7 @@ impl Tangents {
             actions = actions.push(crate::ui::controls::action("unroll into an arrangement", a(ArrMsg::Unroll)));
             if p.meta.edited {
                 actions = actions
-                    .push(text("it was edited while recording: the arrangement follows the project as it began").size(CAPTION).color(theme::error()));
+                    .push(text("it was edited while recording: the arrangement follows the project as it began").type_size(CAPTION).color(theme::error()));
             }
         }
         col = col.push(actions);
@@ -574,12 +575,12 @@ impl Tangents {
         .style(theme::play_button(playing))
         .on_press(a(ArrMsg::Play));
         let ab = |on: bool, label: &'static str| {
-            button(text(label).size(CAPTION)).padding([2, 8]).style(move |t, st| crate::ui::controls::action_style(on)(t, st)).on_press(a(ArrMsg::Ab))
+            button(text(label).type_size(CAPTION)).padding([2, 8]).style(move |t, st| crate::ui::controls::action_style(on)(t, st)).on_press(a(ArrMsg::Ab))
         };
         let head = v.head();
         let rate = f64::from(v.session.rate.max(1));
         let time = text(format!("{} / {}  ·  bar {}", ss::clock(head as f64 / rate), ss::clock(v.session.seconds), ss::bar_beat(head, &v.session)))
-            .size(TEXT_SM)
+            .type_size(TEXT_SM)
             .color(theme::text_dim());
         let zoom = row![
             crate::ui::controls::action("−", Some(a(ArrMsg::Zoom(0.5)))),
@@ -589,7 +590,7 @@ impl Tangents {
         .spacing(4);
         let top = row![
             back,
-            text(format!("{} · arrangement", v.session.name)).size(TEXT_SM).color(theme::text()),
+            text(format!("{} · arrangement", v.session.name)).type_size(TEXT_SM).color(theme::text()),
             space().width(Length::Fill),
             play,
             ab(!v.arranged, "master"),
@@ -621,7 +622,7 @@ impl Tangents {
             let (f, what) = job.progress();
             foot = foot.push(
                 row![
-                    text(format!("{}… {:.0}% · {what}", job.verb(), f * 100.0)).size(CAPTION).color(theme::text_dim()),
+                    text(format!("{}… {:.0}% · {what}", job.verb(), f * 100.0)).type_size(CAPTION).color(theme::text_dim()),
                     crate::ui::controls::action("cancel", Some(a(ArrMsg::Cancel)))
                 ]
                 .spacing(10)
@@ -779,13 +780,13 @@ fn notes_of(m: &ArrangeMeta) -> Element<'_, Message> {
     let mut col = Column::new().spacing(3);
     if let Some(c) = m.comparison_text() {
         let ok = m.comparison.as_ref().is_some_and(|c| c.matches);
-        col = col.push(text(c).size(CAPTION).color(if ok { theme::text_dim() } else { theme::error() }));
+        col = col.push(text(c).type_size(CAPTION).color(if ok { theme::text_dim() } else { theme::error() }));
     }
     if !m.not_carried.is_empty() {
-        col = col.push(text(format!("not carried over: {}", m.not_carried.join(" · "))).size(CAPTION).color(theme::text_faint()));
+        col = col.push(text(format!("not carried over: {}", m.not_carried.join(" · "))).type_size(CAPTION).color(theme::text_faint()));
     }
     for c in &m.caveats {
-        col = col.push(text(c.clone()).size(CAPTION).color(theme::error()));
+        col = col.push(text(c.clone()).type_size(CAPTION).color(theme::error()));
     }
     col.into()
 }

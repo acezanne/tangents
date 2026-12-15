@@ -11,6 +11,7 @@
 //! stopped when the main window closes); without a store (tests, screenshots) no device is
 //! read and the rows are served by hand at each change.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::controls::thread::{Controls, Settings, Status};
 use crate::controls::{Control, Feed, Learn};
@@ -248,7 +249,7 @@ impl Tangents {
         let off = self.ctl.controls.settings().pad_keys_off;
         for p in self.pad_map.shown.iter().chain(&st.pads) {
             let what = format!("{} sticks · {} triggers · {} buttons", p.sticks.len() / 2, p.triggers.len(), p.buttons.len());
-            col = col.push(row![text(p.name.to_lowercase()).size(theme::CAPTION).color(theme::text()), caption(what)].spacing(8));
+            col = col.push(row![text(p.name.to_lowercase()).type_size(theme::CAPTION).color(theme::text()), caption(what)].spacing(8));
             // Its general controls (see `pad_keys`), on unless switched off.
             let on = !off.contains(&crate::controls::pads::canonical(&p.name));
             let words = "d-pad: channels · ✕ mute · △ solo · □ play · ○ record".to_string();
@@ -265,7 +266,7 @@ impl Tangents {
             .on_release(Message::Controls(ControlsMsg::DeadZoneDone))
             .width(Length::Fill)
             .style(theme::thin_slider);
-        let line = row![caption("dead zone"), s, text(format!("{:.0} %", dz * 100.0)).size(theme::CAPTION).color(theme::text_dim())]
+        let line = row![caption("dead zone"), s, text(format!("{:.0} %", dz * 100.0)).type_size(theme::CAPTION).color(theme::text_dim())]
             .spacing(6)
             .align_y(Alignment::Center);
         let col = col.push(line);
@@ -281,14 +282,14 @@ impl Tangents {
 }
 
 fn caption<'a>(s: impl Into<String>) -> Element<'a, Message> {
-    text(s.into()).size(theme::CAPTION).color(theme::text_faint()).into()
+    text(s.into()).type_size(theme::CAPTION).color(theme::text_faint()).into()
 }
 
 /// A toggle line as the settings' lists have them: its LED lit while on.
 fn toggle_line<'a>(words: String, on: bool, press: Message) -> Element<'a, Message> {
     let line = row![
         crate::ui::controls::led(on, theme::accent(), true),
-        text(words).size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
+        text(words).type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
     ]
     .spacing(5)
     .align_y(Alignment::Center);

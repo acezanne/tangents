@@ -5,6 +5,7 @@
 //! track). Its messages act on the edited drum track; the app sends them through
 //! `Message::OnDrums` for this header's track.
 
+use crate::ui::theme::Typeset as _;
 use crate::app::{Message, Part};
 use crate::model::drums::HEADER_H;
 use crate::state::Popup;
@@ -50,7 +51,7 @@ impl<'a> Header<'a> {
             row![
                 icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::text_dim()),
                 theme::dot(self.color, 6.0),
-                text(self.name.clone()).size(theme::TEXT_MD).font(theme::WORDMARK)
+                text(self.name.clone()).type_size(theme::TEXT_MD).font(theme::name())
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -62,7 +63,7 @@ impl<'a> Header<'a> {
         let chevron = crate::app::heights::handle(chevron, self.track);
         let open = self.popup == Some(Popup::DrumInstrument);
         let trigger =
-            button(controls::with_caret(text(self.instrument.clone()).size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None), open))
+            button(controls::with_caret(text(self.instrument.clone()).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None), open))
                 .padding([3, 8])
                 .style(theme::trigger(open))
                 .on_press(Message::Toggle(Popup::DrumInstrument));
@@ -70,7 +71,7 @@ impl<'a> Header<'a> {
         let mut r = row![chevron, pick].spacing(6).align_y(Alignment::Center);
         if self.has_editor {
             r = r.push(
-                button(row![icon(Icon::Window, 12.0, theme::text_dim()), text("editor").size(theme::CAPTION)].spacing(5).align_y(Alignment::Center))
+                button(row![icon(Icon::Window, 12.0, theme::text_dim()), text("editor").type_size(theme::CAPTION)].spacing(5).align_y(Alignment::Center))
                     .padding([3, 10])
                     .style(theme::pill)
                     .on_press(Message::OpenEditor(Part::Drums)),
@@ -83,7 +84,7 @@ impl<'a> Header<'a> {
         if let Some((name, panel)) = self.custom.take() {
             let open = panel.is_some();
             let label = name.unwrap_or_else(|| "choose…".into());
-            let trigger = button(controls::with_caret(text(label).size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None), open))
+            let trigger = button(controls::with_caret(text(label).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None), open))
                 .padding([3, 8])
                 .style(theme::trigger(open))
                 .on_press(Message::Toggle(Popup::CustomKit));
@@ -103,7 +104,7 @@ impl<'a> Header<'a> {
         let tip = |e: Element<'a, Message>, s: &'static str| -> Element<'a, Message> {
             iced::widget::tooltip(
                 e,
-                container(text(s).size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                container(text(s).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
                 iced::widget::tooltip::Position::Top,
             )
             .gap(4)

@@ -15,6 +15,7 @@
 //! renaming and removing a control are undo steps; removing one leaves its rows showing it
 //! gone, and an undo brings it back.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::controls::Control;
 use crate::model::matrix::{PerfControl, PerfKind, Source};
@@ -227,7 +228,7 @@ impl Tangents {
     fn perf_panel(&self, w: f32, h: f32) -> Element<'_, Message> {
         let msg = Message::Perf;
         let title = mouse_area(
-            container(text("performance").size(theme::TEXT_SM).color(theme::text_dim()))
+            container(text("performance").type_size(theme::TEXT_SM).color(theme::text_dim()))
                 .padding(Padding { left: 12.0, ..Padding::ZERO })
                 .width(Length::Fill)
                 .height(HEADER_H)
@@ -282,7 +283,7 @@ impl Tangents {
         let name = text_input("name", &c.name)
             .on_input(move |s| Message::Perf(PerfMsg::Name(id, s)))
             .on_submit(Message::Perf(PerfMsg::NameDone))
-            .size(theme::CAPTION)
+            .type_size(theme::CAPTION)
             .padding([2, 4])
             .width(Length::Fill)
             .style(theme::field);
@@ -292,18 +293,18 @@ impl Tangents {
         let surface = Surface { pad, value: v, color: theme::accent(), route }.view(w, side, move |i| Message::Perf(PerfMsg::Surface(id, i)));
         let readout = if pad { format!("{:.2} · {:.2}", v[0], v[1]) } else { format!("{:.2}", v[0]) };
         let mut col = Column::new().spacing(3).width(if pad { side } else { (w + 40.0).max(90.0) });
-        col = col.push(head).push(surface).push(text(readout).size(theme::CAPTION).color(theme::text_faint()));
+        col = col.push(head).push(surface).push(text(readout).type_size(theme::CAPTION).color(theme::text_faint()));
         let axes: &[(u8, &str)] = if pad { &[(0, "across"), (1, "up")] } else { &[(0, "")] };
         let mut any = false;
         for &(axis, word) in axes {
             for t in self.perf_targets(id, axis) {
                 any = true;
                 let s = if word.is_empty() { format!("→ {t}") } else { format!("{word} → {t}") };
-                col = col.push(text(s).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::WordOrGlyph));
+                col = col.push(text(s).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::WordOrGlyph));
             }
         }
         if !any {
-            col = col.push(text("not connected: pick it in the matrix").size(theme::CAPTION).color(theme::fade(theme::text_faint(), 0.7)));
+            col = col.push(text("not connected: pick it in the matrix").type_size(theme::CAPTION).color(theme::fade(theme::text_faint(), 0.7)));
         }
         col.into()
     }

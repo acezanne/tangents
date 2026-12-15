@@ -41,6 +41,7 @@
 //! of its notes). "replaces" takes the track's shapes and piano-roll notes away first.
 //!
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::midi_file::{self, Fit, MidiFile};
 use crate::midi_shapes;
@@ -651,7 +652,7 @@ impl Tangents {
         if let Some((n, den)) = d.file.meter {
             head.push_str(&format!(" · {n}/{den}"));
         }
-        let top = row![text(format!("import {}", d.name)).size(theme::TEXT_MD), space().width(Length::Fill), caption(head)]
+        let top = row![text(format!("import {}", d.name)).type_size(theme::TEXT_MD), space().width(Length::Fill), caption(head)]
             .spacing(12)
             .align_y(Alignment::Center);
 
@@ -724,11 +725,11 @@ impl Tangents {
 
         let preview = if d.preview { "stop preview" } else { "preview" };
         let foot = row![
-            button(text(preview).size(TEXT_SM)).padding([5, 14]).style(theme::pill).on_press(k(MidiDropMsg::Preview)),
+            button(text(preview).type_size(TEXT_SM)).padding([5, 14]).style(theme::pill).on_press(k(MidiDropMsg::Preview)),
             caption("notes go onto the piano roll as they are, chords and velocities kept"),
             space().width(Length::Fill),
-            button(text("cancel").size(TEXT_SM)).padding([5, 14]).style(theme::pill).on_press(k(MidiDropMsg::Cancel)),
-            button(text("import").size(TEXT_SM)).padding([5, 18]).style(theme::pill_primary).on_press(k(MidiDropMsg::Import)),
+            button(text("cancel").type_size(TEXT_SM)).padding([5, 14]).style(theme::pill).on_press(k(MidiDropMsg::Cancel)),
+            button(text("import").type_size(TEXT_SM)).padding([5, 18]).style(theme::pill_primary).on_press(k(MidiDropMsg::Import)),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -758,7 +759,7 @@ impl Tangents {
             }
         });
         let words = column![
-            text(c.name.clone()).size(TEXT_SM),
+            text(c.name.clone()).type_size(TEXT_SM),
             caption(format!("ch {} · {} {}{range}", c.channel + 1, c.notes.len(), if c.is_drums() { "hits" } else { "notes" }))
         ]
         .spacing(2)
@@ -788,7 +789,7 @@ impl Tangents {
             Target::Track(t) => name_of(t),
         };
         let open = d.menu == Some(i);
-        let trigger = button(crate::ui::controls::with_caret(text(label).size(theme::CAPTION), open))
+        let trigger = button(crate::ui::controls::with_caret(text(label).type_size(theme::CAPTION), open))
             .padding([3, 8])
             .width(150)
             .style(theme::trigger(open))

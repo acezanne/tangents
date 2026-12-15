@@ -10,6 +10,7 @@
 //!
 //! Also the settings panel's tabs, remembered for the run.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::note_colour::{ColourBy, System};
 use crate::model::theme::{Mode, ModeColors, ThemePrefs};
@@ -73,6 +74,8 @@ pub enum LookMsg {
     Ripples(bool),
     /// The completion sound: on or off.
     Chime(bool),
+    /// The typography trial (see `look_type`).
+    Type(super::look_type::TypeMsg),
 }
 
 /// The theme as the prefs keep it, the picker open and its hue, the settings tab shown.
@@ -188,6 +191,7 @@ impl Tangents {
             // Live through the drag, kept when let go; a double click: home (no glow).
             LookMsg::Glow(PadInput::Move(at)) => self.look.prefs.glow = at,
             LookMsg::Glow(PadInput::Release) => self.save_look(),
+            LookMsg::Type(t) => self.type_msg(t),
             LookMsg::Glow(PadInput::Reset) => {
                 self.look.prefs.glow = crate::model::theme::GlowPos::default();
                 self.save_look();
@@ -278,10 +282,12 @@ impl Tangents {
         );
         col = col.push(
             text("colours stay readable: the pickers only give backgrounds that keep text at 7:1 (dim 4.5:1) and accents at 3:1 on the background.")
-                .size(theme::CAPTION)
+                .type_size(theme::CAPTION)
                 .color(theme::text_faint()),
         );
         col.push(space().height(10))
+            .push(self.typography_section())
+            .push(space().height(10))
             .push(self.note_colours_section())
             .push(space().height(10))
             .push(self.timing_section())
@@ -301,14 +307,14 @@ impl Tangents {
     fn ripples_section(&self) -> Element<'_, Message> {
         let line = |label: &'static str, on: bool, msg: fn(bool) -> LookMsg| {
             let switch = controls::group([(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then(|| Message::Look(msg(v))))).collect());
-            row![text(label).size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)].spacing(8).padding([2, 6]).align_y(Alignment::Center)
+            row![text(label).type_size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)].spacing(8).padding([2, 6]).align_y(Alignment::Center)
         };
         Column::new()
             .spacing(4)
             .push(caption("to-do done"))
             .push(line("ripples", !self.look.prefs.ripples_off, LookMsg::Ripples))
             .push(line("sound", !self.look.prefs.chime_off, LookMsg::Chime))
-            .push(text("calm rings across the window and a soft run up the key, on the\nscale preview's instrument.").size(theme::CAPTION).color(theme::text_faint()))
+            .push(text("calm rings across the window and a soft run up the key, on the\nscale preview's instrument.").type_size(theme::CAPTION).color(theme::text_faint()))
             .into()
     }
 
@@ -331,7 +337,7 @@ impl Tangents {
                 ..container::Style::default()
             });
             let b = button(ring).padding(0).style(theme::icon_button(false)).on_press(Message::Look(LookMsg::CurveColour(c)));
-            let tip = container(text(c.name(dark)).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let tip = container(text(c.name(dark)).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             swatches = swatches.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
         }
         Column::new()
@@ -339,16 +345,16 @@ impl Tangents {
             .push(caption("modulation curves"))
             .push(
                 row![
-                    text("colour").size(TEXT_SM).color(theme::text_dim()).width(64),
+                    text("colour").type_size(TEXT_SM).color(theme::text_dim()).width(64),
                     swatches,
-                    text(now.name(dark)).size(TEXT_SM).color(theme::text()),
+                    text(now.name(dark)).type_size(TEXT_SM).color(theme::text()),
                     space().width(Length::Fill)
                 ]
                 .spacing(8)
                 .padding([2, 6])
                 .align_y(Alignment::Center),
             )
-            .push(text("canvas shapes made modulation curves are drawn dotted in it.").size(theme::CAPTION).color(theme::text_faint()))
+            .push(text("canvas shapes made modulation curves are drawn dotted in it.").type_size(theme::CAPTION).color(theme::text_faint()))
             .into()
     }
 
@@ -365,7 +371,7 @@ impl Tangents {
             .spacing(4)
             .push(caption("auto-automate"))
             .push(
-                row![text("lanes").size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
+                row![text("lanes").type_size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
                     .spacing(8)
                     .padding([2, 6])
                     .align_y(Alignment::Center),
@@ -375,7 +381,7 @@ impl Tangents {
                     "move a slider or pad in the inspector: a little scope opens under its row. pick beats (top) or bars \
                      (bottom) of what you did, hear it loop, keep it as a matrix take.",
                 )
-                    .size(theme::CAPTION)
+                    .type_size(theme::CAPTION)
                     .color(theme::text_faint()),
             )
             .into()
@@ -392,7 +398,7 @@ impl Tangents {
             .spacing(4)
             .push(caption("autorepeat"))
             .push(
-                row![text("drums, canvas").size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
+                row![text("drums, canvas").type_size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
                     .spacing(8)
                     .padding([2, 6])
                     .align_y(Alignment::Center),
@@ -400,7 +406,7 @@ impl Tangents {
             .push(
                 text("draw a hit, a note or a shape: dashed ghosts repeat it to the bar's end. tab fills them, \
                       tab again fills every bar after. the piano roll's toggle is under its bar buttons.")
-                    .size(theme::CAPTION)
+                    .type_size(theme::CAPTION)
                     .color(theme::text_faint()),
             )
             .push(self.wrap_draw_row())
@@ -417,14 +423,14 @@ impl Tangents {
             .spacing(4)
             .push(caption("wrap drawing round the arrangement"))
             .push(
-                row![text("canvas").size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
+                row![text("canvas").type_size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
                     .spacing(8)
                     .padding([2, 6])
                     .align_y(Alignment::Center),
             )
             .push(
                 text("draw on past the end: a faint extension follows, and on release\nwhat lies past the end wraps round to the start.")
-                    .size(theme::CAPTION)
+                    .type_size(theme::CAPTION)
                     .color(theme::text_faint()),
             )
             .into()
@@ -435,7 +441,7 @@ impl Tangents {
         use crate::model::timing::Marks;
         let t = self.look.prefs.timing;
         let labelled = |label: &'static str, e: Element<'static, Message>| -> Element<'static, Message> {
-            row![text(label).size(TEXT_SM).color(theme::text_dim()).width(64), e, space().width(Length::Fill)]
+            row![text(label).type_size(TEXT_SM).color(theme::text_dim()).width(64), e, space().width(Length::Fill)]
                 .spacing(8)
                 .padding([2, 6])
                 .align_y(Alignment::Center)
@@ -455,7 +461,7 @@ impl Tangents {
             .push(labelled("scroll", scroll))
             .push(
                 text("alt + scroll over a hit, note, shape or audio: its timing in ms (normal: up or right is later); with shift, it moves by the grid. alt + double-click: back to shuffle and autotouch. solid marks are yours, dashed ones automatic.")
-                    .size(theme::CAPTION)
+                    .type_size(theme::CAPTION)
                     .color(theme::text_faint()),
             )
             .into()
@@ -477,7 +483,7 @@ impl Tangents {
                 }));
             }
             let label = row![
-                text(s.label()).size(TEXT_SM).color(if on { theme::text() } else { theme::text_dim() }).width(64),
+                text(s.label()).type_size(TEXT_SM).color(if on { theme::text() } else { theme::text_dim() }).width(64),
                 strip,
                 space().width(Length::Fill),
             ]
@@ -486,12 +492,12 @@ impl Tangents {
             col = col.push(button(label).padding([4, 6]).width(Length::Fill).style(theme::trigger(on)).on_press(Message::Look(LookMsg::System(s))));
         }
         let depth = row![
-            text("depth").size(TEXT_SM).color(theme::text_dim()).width(64),
+            text("depth").type_size(TEXT_SM).color(theme::text_dim()).width(64),
             iced::widget::slider(0.0..=1.0, n.depth(), |v| Message::Look(LookMsg::Depth(v)))
                 .step(0.01_f32)
                 .on_release(Message::Look(LookMsg::DepthDone))
                 .style(theme::thin_slider),
-            text(format!("{} %", n.depth)).size(theme::CAPTION).color(theme::text_dim()).width(38).align_x(iced::alignment::Horizontal::Right),
+            text(format!("{} %", n.depth)).type_size(theme::CAPTION).color(theme::text_dim()).width(38).align_x(iced::alignment::Horizontal::Right),
         ]
         .spacing(8)
         .padding([2, 6])
@@ -499,7 +505,7 @@ impl Tangents {
         let by = controls::group(
             [ColourBy::Track, ColourBy::Note].into_iter().map(|b| (b.label().to_string(), n.by == b, Some(Message::Look(LookMsg::By(b))))).collect(),
         );
-        let by = row![text("colour by").size(TEXT_SM).color(theme::text_dim()).width(64), by, space().width(Length::Fill)]
+        let by = row![text("colour by").type_size(TEXT_SM).color(theme::text_dim()).width(64), by, space().width(Length::Fill)]
             .spacing(8)
             .padding([2, 6])
             .align_y(Alignment::Center);
@@ -507,7 +513,7 @@ impl Tangents {
             .push(by)
             .push(
                 text("canvas and arrangement: track colours, or each note in its system's colour (n). 100 % depth: the colours as the system defines them; any too dark or too light for the background is moved in lightness just enough to read (3:1).")
-                    .size(theme::CAPTION)
+                    .type_size(theme::CAPTION)
                     .color(theme::text_faint()),
             )
             .into()
@@ -523,16 +529,16 @@ impl Tangents {
         });
         let label = row![
             chip,
-            text(role.label()).size(TEXT_SM).color(theme::text()),
+            text(role.label()).type_size(TEXT_SM).color(theme::text()),
             space().width(Length::Fill),
-            text(hex_of(c)).size(theme::CAPTION).color(if own { theme::text_dim() } else { theme::text_faint() }),
+            text(hex_of(c)).type_size(theme::CAPTION).color(if own { theme::text_dim() } else { theme::text_faint() }),
             controls::caret(open),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
         let trigger = button(label).padding([4, 6]).width(Length::Fill).style(theme::trigger(open)).on_press(Message::Look(LookMsg::Open(role)));
         if own {
-            row![trigger, button(text("reset").size(theme::CAPTION)).padding([3, 8]).style(theme::pill).on_press(Message::Look(LookMsg::Reset(role)))]
+            row![trigger, button(text("reset").type_size(theme::CAPTION)).padding([3, 8]).style(theme::pill).on_press(Message::Look(LookMsg::Reset(role)))]
                 .spacing(6)
                 .align_y(Alignment::Center)
                 .into()
@@ -550,7 +556,7 @@ impl Tangents {
         for c in theme_rules::swatches(self.look.prefs.mode, role) {
             let ok = theme_rules::allows(&role.with(&self.palette, c), role);
             let on = hex_of(c) == hex_of(now);
-            let chip = container(if ok { Element::from(space()) } else { text("╱").size(12).color(theme::text_dim()).center().into() })
+            let chip = container(if ok { Element::from(space()) } else { text("╱").type_size(12).color(theme::text_dim()).center().into() })
                 .width(20)
                 .height(20)
                 .center_x(20)
@@ -563,7 +569,7 @@ impl Tangents {
             let b = button(chip).padding(0).style(theme::trigger(false));
             swatches = swatches.push(if ok { b.on_press(Message::Look(LookMsg::Swatch(role, c))) } else { b });
         }
-        column![picker, swatches, text(rule_of(role)).size(theme::CAPTION).color(theme::text_faint())].spacing(8).padding([4, 2]).into()
+        column![picker, swatches, text(rule_of(role)).type_size(theme::CAPTION).color(theme::text_faint())].spacing(8).padding([4, 2]).into()
     }
 }
 

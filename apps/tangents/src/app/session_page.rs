@@ -7,6 +7,7 @@
 //! Also here: the toolbar's list of the open project's sessions, and the sessions line of a
 //! project's tile.
 
+use crate::ui::theme::Typeset as _;
 use super::sessions::SessMsg;
 use super::{Message, Tangents};
 use crate::model::sessions::{self as ss, SessionMeta};
@@ -286,7 +287,7 @@ impl Tangents {
             .id(NAME_ID)
             .on_input(|t| Message::Sess(SessMsg::NameInput(t)))
             .on_submit(s(SessMsg::NameDone))
-            .size(theme::TEXT_MD + 7.0)
+            .type_size(theme::TEXT_MD + 7.0)
             .padding([4, 6])
             .width(Length::Fixed(360.0))
             .style(theme::field);
@@ -308,8 +309,8 @@ impl Tangents {
             .style(theme::play_button(playing))
             .on_press(s(SessMsg::Listen));
         let rate = f64::from(m.rate.max(1));
-        let time = text(format!("{} / {}", ss::clock(head as f64 / rate), ss::clock(m.seconds))).size(TEXT_SM).color(theme::text_dim());
-        let bar = text(format!("bar {}", ss::bar_beat(head, m))).size(TEXT_SM).color(theme::text_faint());
+        let time = text(format!("{} / {}", ss::clock(head as f64 / rate), ss::clock(m.seconds))).type_size(TEXT_SM).color(theme::text_dim());
+        let bar = text(format!("bar {}", ss::bar_beat(head, m))).type_size(TEXT_SM).color(theme::text_faint());
         let transport = row![play, time, bar].spacing(12).align_y(Alignment::Center);
         let wave =
             canvas::Canvas::new(Wave { peaks: &p.peaks, frames: m.frames, head, bar_frames: m.bar_frames() }).width(Length::Fill).height(WAVE_H);
@@ -319,16 +320,16 @@ impl Tangents {
             ..container::Style::default()
         });
         let mut notes = Column::new().spacing(4);
-        notes = notes.push(text(format!("captured: {}", summary_text(m))).size(CAPTION).color(theme::text_dim()));
+        notes = notes.push(text(format!("captured: {}", summary_text(m))).type_size(CAPTION).color(theme::text_dim()));
         if m.edited {
-            notes = notes.push(text("edited while recording: only the audio is exact").size(CAPTION).color(theme::error()));
+            notes = notes.push(text("edited while recording: only the audio is exact").type_size(CAPTION).color(theme::error()));
         }
         if m.recovered {
-            notes = notes.push(text("recovered after an interruption").size(CAPTION).color(theme::text_dim()));
+            notes = notes.push(text("recovered after an interruption").type_size(CAPTION).color(theme::text_dim()));
         }
         if m.dropped > 0 {
             notes = notes
-                .push(text(format!("{} ms lost to a busy disk", m.dropped * 1000 / u64::from(m.rate.max(1)))).size(CAPTION).color(theme::error()));
+                .push(text(format!("{} ms lost to a busy disk", m.dropped * 1000 / u64::from(m.rate.max(1)))).type_size(CAPTION).color(theme::error()));
         }
         let delete = if p.delete_armed { "delete: sure?" } else { "delete" };
         let actions = row![
@@ -340,7 +341,7 @@ impl Tangents {
         .align_y(Alignment::Center);
         let page = column![
             back,
-            column![name, text(facts).size(TEXT_SM).color(theme::text_dim())].spacing(6),
+            column![name, text(facts).type_size(TEXT_SM).color(theme::text_dim())].spacing(6),
             column![wave, transport].spacing(10),
             notes,
             actions,
@@ -363,15 +364,15 @@ impl Tangents {
         let now = crate::model::project::now();
         for m in self.sess.listed.iter().rev() {
             let line = row![
-                text(crate::ui::tile::short(&m.name, 22)).size(TEXT_SM).color(theme::text()),
+                text(crate::ui::tile::short(&m.name, 22)).type_size(TEXT_SM).color(theme::text()),
                 space().width(Length::Fill),
-                text(length_text(m)).size(CAPTION).color(theme::text_dim()),
+                text(length_text(m)).type_size(CAPTION).color(theme::text_dim()),
             ]
             .spacing(8)
             .align_y(Alignment::Center);
             let unrolled = self.project_dir().is_some_and(|d: PathBuf| super::arrangement::exists(&ss::dir_of(&d).join(&m.id)));
             let when = text(format!("{}{}", crate::model::project::relative_time(m.created, now), if unrolled { " · unrolled" } else { "" }))
-                .size(CAPTION)
+                .type_size(CAPTION)
                 .color(theme::text_faint());
             let b = button(column![line, when].spacing(1))
                 .padding([5, 8])
@@ -379,7 +380,7 @@ impl Tangents {
                 .style(theme::menu_item(false))
                 .on_press(Message::Sess(SessMsg::Open(m.id.clone())));
             if unrolled {
-                let arr = button(text("arrangement").size(CAPTION))
+                let arr = button(text("arrangement").type_size(CAPTION))
                     .padding([0, 6])
                     .style(theme::pill)
                     .on_press(Message::Sess(SessMsg::Arr(super::arrange_view::ArrMsg::OpenOf(m.id.clone()))));
@@ -400,20 +401,20 @@ impl Tangents {
         let n = list.len();
         let mut r = row![
             icon(Icon::Record, 11.0, theme::rec()),
-            text(format!("{n} {}", if n == 1 { "session" } else { "sessions" })).size(CAPTION).color(theme::text_dim())
+            text(format!("{n} {}", if n == 1 { "session" } else { "sessions" })).type_size(CAPTION).color(theme::text_dim())
         ]
         .spacing(4)
         .align_y(Alignment::Center)
         .height(16);
         for m in list.iter().rev().take(TILE_NAMED) {
-            let chip = button(text(crate::ui::tile::short(&m.name, if grid { 11 } else { 16 })).size(CAPTION))
+            let chip = button(text(crate::ui::tile::short(&m.name, if grid { 11 } else { 16 })).type_size(CAPTION))
                 .padding([0, 6])
                 .style(theme::pill)
                 .on_press(Message::Sess(SessMsg::OpenIn(project.to_string(), m.id.clone())));
             r = r.push(chip);
         }
         if n > TILE_NAMED {
-            r = r.push(text(format!("+{}", n - TILE_NAMED)).size(CAPTION).color(theme::text_faint()));
+            r = r.push(text(format!("+{}", n - TILE_NAMED)).type_size(CAPTION).color(theme::text_faint()));
         }
         Some(r.into())
     }

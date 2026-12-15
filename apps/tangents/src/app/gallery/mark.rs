@@ -6,6 +6,7 @@
 //! welcome screen shows (see `Tangents::subscription`), and not at all otherwise; the look tool
 //! never ticks it, so its shots are the same each time (`msg=glow:<s>` sets the phase).
 
+use crate::ui::theme::Typeset as _;
 use super::{GalleryMsg, Message};
 use crate::model::quotes;
 use crate::model::theme::GlowPos;
@@ -68,7 +69,7 @@ impl Mark {
             .into();
         // The glow pad to the wordmark's right, on its middle line (a fixed width either side,
         // so the word stays centred).
-        let tip = container(text("glow · double-click resets").size(CAPTION)).padding([4, 8]).style(theme::popover);
+        let tip = container(text("glow · double-click resets").type_size(CAPTION)).padding([4, 8]).style(theme::popover);
         let pad: Element<'_, Message> = crate::ui::glow_pad::view(glow).map(|i| Message::Look(crate::app::look_feel::LookMsg::Glow(i)));
         let pad = iced::widget::tooltip(pad, tip, iced::widget::tooltip::Position::Bottom).gap(6);
         let side = crate::ui::glow_pad::SIDE + PAD_GAP;
@@ -84,8 +85,8 @@ impl Mark {
         let mark = container(mark).max_width(MAX_W).width(Length::Fill).height(Length::Fill);
         let q = quotes::of_day(crate::model::project::now());
         let quote = row![
-            text(format!("\u{201c}{}\u{201d}", q.text)).size(CAPTION).color(theme::text_dim()),
-            text(format!("\u{2014} {}", q.by)).size(CAPTION).color(theme::text_faint()),
+            text(format!("\u{201c}{}\u{201d}", q.text)).type_size(CAPTION).color(theme::text_dim()),
+            text(format!("\u{2014} {}", q.by)).type_size(CAPTION).color(theme::text_faint()),
         ]
         .spacing(8);
         column![container(mark).center_x(Length::Fill).height(Length::Fill), container(quote).center_x(Length::Fill)]

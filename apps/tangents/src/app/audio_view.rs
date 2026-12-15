@@ -1,6 +1,7 @@
 //! The audio tracks' views: their headers and lanes (above the drum tracks), the inspector's
 //! playback section and summary, and the highlight while a file is dragged over the window.
 
+use crate::ui::theme::Typeset as _;
 use super::audio::AudioMsg;
 use super::settings::Ov;
 use super::{Message, Tangents};
@@ -148,7 +149,7 @@ impl Tangents {
             let mut col = Column::new().padding(iced::Padding { top: 1.5, ..iced::Padding::ZERO });
             for l in labels {
                 col = col.push(
-                    container(text(l).size(9).color(theme::text_faint()))
+                    container(text(l).type_size(9).color(theme::text_faint()))
                         .width(crate::model::viewport::GUTTER - 8.0)
                         .height(band)
                         .align_x(iced::alignment::Horizontal::Right)
@@ -175,7 +176,7 @@ impl Tangents {
         let Some(a) = self.audio_of(t) else { return space().into() };
         let mut r = row![caption(self.audio_what(a))].spacing(8).align_y(Alignment::Center);
         if a.missing {
-            r = r.push(text("file missing").size(theme::CAPTION).color(theme::mute()));
+            r = r.push(text("file missing").type_size(theme::CAPTION).color(theme::mute()));
         }
         r.into()
     }
@@ -254,7 +255,7 @@ impl Tangents {
                 );
                 body = body.push(row![label("pitch"), pitch].spacing(8).align_y(Alignment::Center));
                 if keep {
-                    body = body.push(iced::widget::text(self.transpose_note(t)).size(theme::CAPTION).color(theme::text_faint()));
+                    body = body.push(iced::widget::text(self.transpose_note(t)).type_size(theme::CAPTION).color(theme::text_faint()));
                 } else {
                     body = body.push(note("transposing needs keep pitch."));
                 }
@@ -324,8 +325,8 @@ impl Tangents {
         }
         let ink = theme::audio(self.audio.len());
         let words = column![
-            text("drop audio to add a track").size(theme::TEXT_MD).font(theme::WORDMARK).color(ink),
-            text("loops fit the tempo · longer files play once · midi files become notes").size(theme::CAPTION).color(theme::text_dim())
+            text("drop audio to add a track").type_size(theme::TEXT_MD).font(theme::name()).color(ink),
+            text("loops fit the tempo · longer files play once · midi files become notes").type_size(theme::CAPTION).color(theme::text_dim())
         ]
         .spacing(6)
         .align_x(Alignment::Center);
@@ -389,7 +390,7 @@ impl Tangents {
         gain.meter = Some(self.rec.meter);
         let gain = row![
             fader::view(gain, move |i| Message::Rec(R::Gain(id, i))),
-            container(text(format!("{:+.0} db", rec.gain_db)).size(theme::CAPTION).color(theme::text_dim())).width(38)
+            container(text(format!("{:+.0} db", rec.gain_db)).type_size(theme::CAPTION).color(theme::text_dim())).width(38)
         ]
         .spacing(4)
         .align_y(Alignment::Center);
@@ -427,7 +428,7 @@ impl Tangents {
                 })),
                 container(space()).width(Length::FillPortion(1000u16.saturating_sub(lit).max(1))).height(1.5).style(theme::hairline(theme::line()))
             ];
-            let words = text(format!("{}", i + 1)).size(theme::CAPTION).color(if on { theme::text() } else { theme::text_faint() });
+            let words = text(format!("{}", i + 1)).type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_faint() });
             let body = column![container(words).center_x(Length::Fill), meter].spacing(1).width(Length::Fill);
             r = r.push(button(body).width(20).padding([1, 2]).style(controls::option_style(on)).on_press(Message::Rec(R::Pick(t.0, i))));
         }
@@ -436,11 +437,11 @@ impl Tangents {
 }
 
 pub(super) fn label<'a>(s: &'static str) -> Element<'a, Message> {
-    container(text(s).size(TEXT_SM).color(theme::text_dim())).width(64).into()
+    container(text(s).type_size(TEXT_SM).color(theme::text_dim())).width(64).into()
 }
 
 pub(super) fn note<'a>(s: &'static str) -> Element<'a, Message> {
-    text(s).size(theme::CAPTION).color(theme::text_faint()).into()
+    text(s).type_size(theme::CAPTION).color(theme::text_faint()).into()
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 //! The same row, built for the hotspots panel, sends its controls' messages through
 //! `HotMsg::Via` (its channel's), and folds there on its own.
 
+use crate::ui::theme::Typeset as _;
 use super::{PANE_CHROME, SYNTH_FADER_H, Tangents, hang, param_fader};
 use crate::app::bind::{knob_press, pad_press};
 use crate::app::hotspots::{HotMsg, RowKind, row_key, via};
@@ -46,7 +47,7 @@ pub(in crate::app) struct Scope {
 
 /// A tooltip in the panel's style.
 fn tip<'a>(e: impl Into<Element<'a, Message>>, words: &'static str) -> Element<'a, Message> {
-    let t = container(text(words).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+    let t = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
     tooltip(e, t, tooltip::Position::Bottom).gap(4).into()
 }
 
@@ -86,7 +87,7 @@ pub(in crate::app) fn row_head<'a>(
 
 /// A header's words.
 fn words<'a>(s: String) -> Element<'a, Message> {
-    text(s).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None).into()
+    text(s).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None).into()
 }
 
 impl Tangents {
@@ -140,7 +141,7 @@ impl Tangents {
                 let name = self.fx_name(plugin);
                 // The effect's name is its on/off switch (lit: it plays; hollow: bypassed).
                 let title = button(
-                    row![controls::led(!bypass, theme::accent(), true), text(name).size(TEXT_SM).wrapping(text::Wrapping::None)]
+                    row![controls::led(!bypass, theme::accent(), true), text(name).type_size(TEXT_SM).wrapping(text::Wrapping::None)]
                         .spacing(5)
                         .align_y(Alignment::Center),
                 )
@@ -426,7 +427,7 @@ impl Tangents {
     /// The hotspots panel's head: its name, and the panel's fold.
     pub(super) fn hotspots_head(&self) -> Element<'_, Message> {
         let fold = crate::ui::menu::icon_button(Icon::ChevronRight, 14.0, Some(Message::ToggleSynthPane), false);
-        let name = row![flame(Flame::Fire, 14.0), text("hotspots").size(15).font(theme::WORDMARK)].spacing(8).align_y(Alignment::Center);
+        let name = row![flame(Flame::Fire, 14.0), text("hotspots").type_size(15).font(theme::name())].spacing(8).align_y(Alignment::Center);
         row![name, space().width(Length::Fill), hang(fold, 0.0, super::FOLD_MARGIN)].align_y(Alignment::Center).into()
     }
 
@@ -436,14 +437,14 @@ impl Tangents {
         let groups = self.hot_groups();
         if groups.is_empty() {
             let says = "no hotspots yet. the flame on any control row's header gathers that row here, from every channel: one small controller.";
-            return text(says).size(theme::CAPTION).color(theme::text_dim()).into();
+            return text(says).type_size(theme::CAPTION).color(theme::text_dim()).into();
         }
         let mut col = Column::new().spacing(ROW_GAP + 6.0).width(Length::Fill);
         for (ch, kinds) in groups {
             let chan = self.chan_key(ch);
             let open = !self.projects.meta.hot_folded.contains(&chan);
             let color = self.channel_color(ch);
-            let name = button(row![theme::dot(color, 7.0), text(self.channel_name(ch)).size(TEXT_SM)].spacing(7).align_y(Alignment::Center))
+            let name = button(row![theme::dot(color, 7.0), text(self.channel_name(ch)).type_size(TEXT_SM)].spacing(7).align_y(Alignment::Center))
                 .padding([1, 4])
                 .style(theme::icon_button(false))
                 .on_press(Message::Hot(HotMsg::Jump(ch)));

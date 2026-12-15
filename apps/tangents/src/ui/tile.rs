@@ -2,6 +2,7 @@
 //! name and a line of facts. One component in two densities: a grid tile on the welcome screen
 //! and a row in the projects dropdown.
 
+use crate::ui::theme::Typeset as _;
 use crate::model::preview::Preview;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, fade, ink};
@@ -164,7 +165,7 @@ pub fn counts<'a, M: 'a>(c: [u16; 4], ink: Color) -> Element<'a, M> {
     let mut r = row![].spacing(9).align_y(Alignment::Center);
     for (n, glyph) in c.iter().zip(kinds) {
         if *n > 0 {
-            r = r.push(row![icon(glyph, 13.0, ink), text(n.to_string()).size(CAPTION).color(ink)].spacing(2).align_y(Alignment::Center));
+            r = r.push(row![icon(glyph, 13.0, ink), text(n.to_string()).type_size(CAPTION).color(ink)].spacing(2).align_y(Alignment::Center));
         }
     }
     r.into()
@@ -176,7 +177,7 @@ pub fn made<'a, M: 'a>(n: u16, ink: Color) -> Element<'a, M> {
     if n == 0 {
         return space().width(0).into();
     }
-    row![icon(Icon::Mixdown, 13.0, ink), text(n.to_string()).size(CAPTION).color(ink)].spacing(2).align_y(Alignment::Center).into()
+    row![icon(Icon::Mixdown, 13.0, ink), text(n.to_string()).type_size(CAPTION).color(ink)].spacing(2).align_y(Alignment::Center).into()
 }
 
 /// The name, cut at the end with an ellipsis past `max` characters.
@@ -276,7 +277,7 @@ impl<M> canvas::Program<M> for StackEdge {
 pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, M>>) -> Element<'a, M> {
     let dim = face.damaged;
     let name_ink = if dim { theme::text_dim() } else { theme::text() };
-    let mut name = row![text(short(&face.name, max_name)).size(TEXT_SM + 1.0).color(name_ink).wrapping(text::Wrapping::None)]
+    let mut name = row![text(short(&face.name, max_name)).type_size(TEXT_SM + 1.0).color(name_ink).wrapping(text::Wrapping::None)]
         .spacing(6)
         .align_y(Alignment::Center);
     if face.current {
@@ -286,14 +287,14 @@ pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, 
             ..container::Style::default()
         }));
     }
-    let facts = text(face.facts.clone()).size(CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
+    let facts = text(face.facts.clone()).type_size(CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
     let mut last =
-        row![counts(face.counts, theme::text_dim()), made(face.artifacts, theme::text_dim()), space().width(Length::Fill), text(face.when.clone()).size(CAPTION).color(theme::text_dim())]
+        row![counts(face.counts, theme::text_dim()), made(face.artifacts, theme::text_dim()), space().width(Length::Fill), text(face.when.clone()).type_size(CAPTION).color(theme::text_dim())]
             .spacing(6)
             .align_y(Alignment::Center);
     if let Some(w) = &face.warning {
-        last = row![text(format!("! {w}")).size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None), space().width(Length::Fill)]
-            .push(text(face.when.clone()).size(CAPTION).color(theme::text_dim()))
+        last = row![text(format!("! {w}")).type_size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None), space().width(Length::Fill)]
+            .push(text(face.when.clone()).type_size(CAPTION).color(theme::text_dim()))
             .align_y(Alignment::Center);
     }
     let mut c = column![name, facts, last].spacing(3).width(Length::Fill);

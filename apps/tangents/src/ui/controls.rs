@@ -20,6 +20,7 @@
 //! Shared: everything interactive brightens on hover and shows the pointer; disabled is about a
 //! third as bright, with no hover and no pointer; a focused text field has the accent hairline.
 
+use crate::ui::theme::Typeset as _;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, accent, fade, ink, line_strong, surface, surface_3, text_dim, text_faint};
 use iced::widget::{Row, button, container, row, space, text};
@@ -106,7 +107,7 @@ pub fn toggle_style_mark(on: bool, mark: Mark) -> impl Fn(&Theme, button::Status
 /// [`toggle`] with what drives it marked (see [`Mark`]).
 pub fn toggle_marked<'a, M: Clone + 'a>(label: impl Into<String>, on: bool, press: Option<M>, mark: Mark) -> Element<'a, M> {
     let enabled = press.is_some();
-    let content = row![led(on, accent(), enabled), text(label.into()).size(theme::CAPTION)].spacing(LED_GAP).align_y(Alignment::Center);
+    let content = row![led(on, accent(), enabled), text(label.into()).type_size(theme::CAPTION)].spacing(LED_GAP).align_y(Alignment::Center);
     button(content).padding([3, 6]).style(toggle_style_mark(on, mark)).on_press_maybe(press).into()
 }
 
@@ -118,7 +119,7 @@ pub fn toggle<'a, M: Clone + 'a>(label: impl Into<String>, on: bool, press: Opti
 /// A toggle lit in `color` (a track's own).
 pub fn toggle_in<'a, M: Clone + 'a>(label: impl Into<String>, on: bool, color: Color, press: Option<M>) -> Element<'a, M> {
     let enabled = press.is_some();
-    let content = row![led(on, color, enabled), text(label.into()).size(theme::CAPTION)].spacing(LED_GAP).align_y(Alignment::Center);
+    let content = row![led(on, color, enabled), text(label.into()).type_size(theme::CAPTION)].spacing(LED_GAP).align_y(Alignment::Center);
     button(content).padding([3, 6]).style(toggle_style(on)).on_press_maybe(press).into()
 }
 
@@ -197,7 +198,7 @@ pub fn group_marked<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, 
     let live = options.iter().any(|o| o.2.is_some());
     let mut r = Row::new().align_y(Alignment::Center);
     for (i, (label, on, press)) in options.into_iter().enumerate() {
-        let b = button(text(label).size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad);
+        let b = button(text(label).type_size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad);
         let mark = marks.get(i).copied().unwrap_or_default();
         r = r.push(b.style(option_style_mark(on, live, mark)).on_press_maybe(press));
         if i + 1 < n {
@@ -256,8 +257,8 @@ pub fn group_tipped_marked<'a, M: Clone + 'a>(options: Vec<(String, bool, Option
                 r = r.push(container(space()).width(1).height(10).style(theme::hairline(line_strong())));
             }
             let mark = marks.get(k).copied().unwrap_or_default();
-            let b = button(text(label).size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad).style(option_style_mark(on, live, mark)).on_press_maybe(press);
-            let words = container(text(tip).size(theme::CAPTION)).padding([4, 8]).max_width(280).style(theme::popover);
+            let b = button(text(label).type_size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad).style(option_style_mark(on, live, mark)).on_press_maybe(press);
+            let words = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).max_width(280).style(theme::popover);
             r = r.push(iced::widget::tooltip(b, words, iced::widget::tooltip::Position::Bottom).gap(4));
         }
         col = col.push(container(r).padding(1).style(capsule));
@@ -287,7 +288,7 @@ pub fn action_style(primary: bool) -> impl Fn(&Theme, button::Status) -> button:
 
 /// An action: an outlined pill with `label`; `press` none: disabled.
 pub fn action<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>) -> Element<'a, M> {
-    button(text(label.into()).size(theme::CAPTION).wrapping(text::Wrapping::None))
+    button(text(label.into()).type_size(theme::CAPTION).wrapping(text::Wrapping::None))
         .padding([2, 10])
         .style(action_style(false))
         .on_press_maybe(press)
@@ -296,7 +297,7 @@ pub fn action<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>) -> 
 
 /// A panel's main action, in the accent outline.
 pub fn primary<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>) -> Element<'a, M> {
-    button(text(label.into()).size(theme::CAPTION).wrapping(text::Wrapping::None))
+    button(text(label.into()).type_size(theme::CAPTION).wrapping(text::Wrapping::None))
         .padding([2, 10])
         .style(action_style(true))
         .on_press_maybe(press)
@@ -317,7 +318,7 @@ fn chevron<'a, M: Clone + 'a>(which: Icon, press: Option<M>) -> Element<'a, M> {
 
 /// A stepper: ‹ value › as one unit, the value `w` wide.
 pub fn stepper<'a, M: Clone + 'a>(value: impl Into<String>, w: f32, down: Option<M>, up: Option<M>) -> Element<'a, M> {
-    let v = container(text(value.into()).size(theme::TEXT_SM).wrapping(text::Wrapping::None)).width(w).center_x(w);
+    let v = container(text(value.into()).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None)).width(w).center_x(w);
     row![chevron(Icon::ChevronLeft, down), v, chevron(Icon::ChevronRight, up)].align_y(Alignment::Center).into()
 }
 

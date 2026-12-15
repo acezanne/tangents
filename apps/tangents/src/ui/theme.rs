@@ -19,7 +19,7 @@
 
 use crate::model::theme::{Backdrop, Mode};
 use iced::widget::{button, container, scrollable, slider, text_input};
-use iced::{Background, Border, Color, Font, Radians, Shadow, Theme, Vector, font, gradient, theme};
+use iced::{Background, Border, Color, Font, Radians, Shadow, Theme, Vector, gradient, theme};
 use std::cell::Cell;
 
 // ---- the palette ---------------------------------------------------------------------------
@@ -635,9 +635,129 @@ pub const TEXT_MD: f32 = 13.0;
 pub const TEXT_SM: f32 = 12.0;
 pub const CAPTION: f32 = 10.5;
 
-/// The section titles' and light text's weights.
-pub const WORDMARK: Font = Font { weight: font::Weight::Semibold, ..Font::DEFAULT };
-pub const LIGHT: Font = Font { weight: font::Weight::Light, ..Font::DEFAULT };
+// ---- typography ----------------------------------------------------------------------------
+//
+// The typography trial (see `ui::fonts`): the typeface per role, the base weight, the text size's
+// scale and the shaping, installed like the palette (a thread-local the app sets from its prefs;
+// [`install_type`] moves the generation on, so cached drawings and laid-out text are redone).
+// Every text size goes through [`sz`] (widgets through [`Typeset::type_size`]); layout metrics
+// do not: a larger text may overflow its row, as the trial means to show.
+
+/// The typography in use (the prefs' values, a typeface that is not installed as the system's).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Type {
+    pub face: crate::model::typography::Face,
+    pub weight: crate::model::typography::Weight,
+    pub scale: f32,
+    pub kerning: bool,
+}
+
+impl Type {
+    pub const TODAY: Type =
+        Type { face: crate::model::typography::Face::System, weight: crate::model::typography::Weight::Regular, scale: 1.0, kerning: false };
+
+    /// What `t` draws as when `installed` holds the trial fonts it has.
+    pub fn of(t: crate::model::typography::Typography, installed: super::fonts::Installed) -> Type {
+        let t = t.clamped();
+        let face = if installed.has(t.face) { t.face } else { crate::model::typography::Face::System };
+        Type { face, weight: t.weight, scale: t.scale(), kerning: t.kerning }
+    }
+
+    fn font(&self, role: super::fonts::Role) -> Font {
+        super::fonts::font(self.face, role, self.weight)
+    }
+}
+
+thread_local! {
+    static TYPE: Cell<Type> = const { Cell::new(Type::TODAY) };
+}
+
+/// The typography installed now (today's until one is).
+pub fn typography() -> Type {
+    TYPE.with(Cell::get)
+}
+
+/// Makes `t` (with the trial fonts installed: see `ui::fonts`) the typography everything draws
+/// in; true if it changed (then the generation moves on: cached drawings are redrawn).
+pub fn install_type(t: crate::model::typography::Typography) -> bool {
+    let t = Type::of(t, super::fonts::installed());
+    if typography() == t {
+        return false;
+    }
+    TYPE.with(|c| c.set(t));
+    invalidate();
+    true
+}
+
+/// A text size: `px` at the typography's scale (exactly `px` at 100 %).
+pub fn sz(px: f32) -> f32 {
+    let s = typography().scale;
+    if s == 1.0 { px } else { (px * s).clamp(1.0, 512.0) }
+}
+
+/// Labels' font (and everything's that names no other): the system's by default.
+pub fn body() -> Font {
+    typography().font(super::fonts::Role::Label)
+}
+
+/// Values' and figures' font (light by default).
+pub fn light() -> Font {
+    typography().font(super::fonts::Role::Value)
+}
+
+/// Names' font (tracks, channels: semibold by default, the wordmark's weight).
+pub fn name() -> Font {
+    typography().font(super::fonts::Role::Name)
+}
+
+/// Section captions' and titles' font (the labels' by default).
+pub fn heading() -> Font {
+    typography().font(super::fonts::Role::Heading)
+}
+
+/// How text is shaped: today's (`Auto`: ASCII the basic way, unkerned) or, with kerning on,
+/// fully (the font's own kerning).
+pub fn shaping() -> iced::widget::text::Shaping {
+    if typography().kerning { iced::widget::text::Shaping::Advanced } else { iced::widget::text::Shaping::Auto }
+}
+
+/// A text widget's size at the typography's scale, in its font and shaping: what `.size(px)`
+/// was before the typography trial (a later `.font(..)` still picks another role).
+pub trait Typeset {
+    fn type_size(self, px: impl Into<iced::Pixels>) -> Self;
+}
+
+impl<'a, Th, R> Typeset for iced::widget::Text<'a, Th, R>
+where
+    Th: iced::widget::text::Catalog,
+    R: iced::advanced::text::Renderer<Font = Font>,
+{
+    fn type_size(self, px: impl Into<iced::Pixels>) -> Self {
+        self.size(sz(px.into().0)).font(body()).shaping(shaping())
+    }
+}
+
+impl<'a, M: Clone, Th, R> Typeset for iced::widget::TextInput<'a, M, Th, R>
+where
+    Th: text_input::Catalog,
+    R: iced::advanced::text::Renderer<Font = Font>,
+{
+    fn type_size(self, px: impl Into<iced::Pixels>) -> Self {
+        self.size(sz(px.into().0)).font(body())
+    }
+}
+
+/// A text editor's: the size only (the pattern editor keeps its monospace).
+impl<'a, H, M, Th, R> Typeset for iced::widget::TextEditor<'a, H, M, Th, R>
+where
+    H: iced::advanced::text::Highlighter,
+    Th: iced::widget::text_editor::Catalog,
+    R: iced::advanced::text::Renderer<Font = Font>,
+{
+    fn type_size(self, px: impl Into<iced::Pixels>) -> Self {
+        self.size(sz(px.into().0))
+    }
+}
 
 /// An arbitrary colour at `alpha` (0–255).
 pub const fn rgba(r: u8, g: u8, b: u8, alpha: u8) -> Color {

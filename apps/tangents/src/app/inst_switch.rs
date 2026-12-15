@@ -29,6 +29,7 @@
 //! Both are plain controls, not bound ones (see `bind`): they choose what the track *is* (its
 //! routing, its device), like choosing a kit, and are not automatable.
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::settings::{self, MidiSetting};
 use crate::state::Popup;
@@ -298,7 +299,7 @@ impl Tangents {
         let labels: Vec<&str> = options.iter().map(|o| o.0.as_str()).collect();
         let rows = rows_for(&labels);
         let switch = controls::group_tipped(options, [2.0, PAD_X], &rows);
-        let label = container(text("internal").size(theme::CAPTION).color(theme::text_dim())).padding([3, 0]);
+        let label = container(text("internal").type_size(theme::CAPTION).color(theme::text_dim())).padding([3, 0]);
         let internal = row![label, switch].spacing(8).align_y(Alignment::Start);
         let internal = anchored(internal, open.then(|| self.plug_in_list(t)), Align::Start, Message::Dismiss);
         column![self.midi_out_row(t), container(internal).padding(iced::Padding { left: 6.0, ..iced::Padding::ZERO }), self.inst_line(t, now)]
@@ -310,13 +311,13 @@ impl Tangents {
     /// what "off" means; empty and of no height otherwise.
     fn inst_line(&self, t: TrackId, now: Pos) -> Element<'_, Message> {
         let mut r = Row::new().spacing(6).align_y(Alignment::Center);
-        let words = |s: String| text(s).size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
+        let words = |s: String| text(s).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
         match now {
             Pos::Plugin => {
                 let open = self.view.popup == Some(Popup::PlugIn(t.0));
                 let name = self.instrument_name(self.studio.instrument(t).as_deref());
                 let trigger =
-                    button(controls::with_caret(text(name).size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None), open))
+                    button(controls::with_caret(text(name).type_size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None), open))
                         .padding([3, 6])
                         .style(theme::trigger(open))
                         .on_press(Message::Toggle(Popup::PlugIn(t.0)));

@@ -7,6 +7,7 @@
 //! synth's), the sliders' heads through `knob` (each head its parameter), so lanes, the
 //! matrix, takes and undo treat them as the synth's.
 
+use crate::ui::theme::Typeset as _;
 use super::Tangents;
 use super::rows::Scope;
 use crate::app::Message;
@@ -89,7 +90,7 @@ impl Tangents {
         );
         let mut col = column![range, auto].spacing(theme::ITEM_GAP);
         if let crate::piano_samples::Status::Missing(_) = crate::piano_samples::status() {
-            col = col.push(text(crate::piano_samples::WHERE).size(theme::CAPTION).color(theme::text_dim()));
+            col = col.push(text(crate::piano_samples::WHERE).type_size(theme::CAPTION).color(theme::text_dim()));
         }
         col.into()
     }
@@ -110,7 +111,7 @@ impl Tangents {
         let heads = ids.iter().map(|id| self.inst_axes(s.ch, &[id])).collect();
         let ids: Vec<&'static str> = ids.to_vec();
         let knob = move |head: usize, input: KnobInput| Message::Knob(KnobEvent { id: ids.get(head).or(ids.first()).copied().unwrap_or(AUTOTOUCH), input });
-        let words = |s: String, w: f32| container(text(s).size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(w);
+        let words = |s: String, w: f32| container(text(s).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(w);
         row![words(label.to_string(), LABEL_W), self.bound_range(heads, None, r, knob), container(words(value, VALUE_W)).align_right(VALUE_W)]
             .spacing(6)
             .align_y(Alignment::Center)

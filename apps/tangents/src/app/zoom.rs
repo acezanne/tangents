@@ -13,6 +13,7 @@
 //! editor shown; it leaves the drum and audio tracks' heights as they are (the drum rows keep
 //! the factor the slider last set, `View::drum_v`).
 
+use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::canvas::row_h_for;
 use crate::model::drums::ROW_H;
@@ -335,7 +336,7 @@ impl Tangents {
         let tip = |e: Element<'static, Message>, t: &'static str| -> Element<'static, Message> {
             iced::widget::tooltip(
                 e,
-                container(text(t).size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                container(text(t).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
                 iced::widget::tooltip::Position::Top,
             )
             .gap(4)
@@ -350,7 +351,7 @@ impl Tangents {
             .step(0.001_f32)
             .width(H_SLIDER_W)
             .style(theme::zoom_slider);
-        let fit = button(text("fit").size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(Message::ZoomFit);
+        let fit = button(text("fit").type_size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(Message::ZoomFit);
         // "fit" in the corner, under the vertical slider; the picture's button after the
         // horizontal one.
         let style = self.spectrum.style;
@@ -366,7 +367,7 @@ impl Tangents {
         };
         let switch = iced::widget::tooltip(
             switch,
-            container(text(switch_tip).size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+            container(text(switch_tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
             iced::widget::tooltip::Position::Top,
         )
         .gap(4);
