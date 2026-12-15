@@ -90,6 +90,7 @@ mod xf_tests;
 mod switch_tests;
 #[cfg(test)]
 mod idle_tests;
+pub mod inst_switch;
 mod panel;
 pub mod parts;
 pub mod pattern;
@@ -392,6 +393,8 @@ pub enum Message {
     Phys(physics::PhysMsg),
     /// A track's MIDI out and own sound; the enabled output ports (see `midi`).
     Midi(midi::MidiMsg),
+    /// An instrument track's instrument switch (see `inst_switch`).
+    Inst(inst_switch::InstMsg),
     /// A "midi out" track's device (see `device`).
     Device(device::DeviceMsg),
     /// "connected devices" (see `rig`).
@@ -806,6 +809,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         return done;
     }
     if let Some(done) = groups::look_step(app, name) {
+        return done;
+    }
+    // The instrument switch's positions (see `inst_switch::look_step`).
+    if let Some(done) = inst_switch::look_step(app, name) {
         return done;
     }
     // Shapes' offset and scale (see `xf_panel::look_step`).
@@ -2061,6 +2068,7 @@ impl Tangents {
             }
             Message::Screenshot(s) => return shots::taken(self, &s),
             Message::Midi(m) => self.midi_msg(m),
+            Message::Inst(m) => self.inst_msg(m),
             Message::Device(m) => self.device_msg(m),
             Message::Rig(m) => self.rig_msg(m),
             Message::Chords(m) => self.chord_msg(m),

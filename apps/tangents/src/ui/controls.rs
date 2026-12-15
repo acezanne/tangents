@@ -155,6 +155,58 @@ pub fn group_padded<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, 
     container(r).padding(1).style(capsule).into()
 }
 
+/// A caption character's width, about (for laying out a [`group`] before it is drawn).
+const CAPTION_CHAR_W: f32 = 5.0;
+
+/// The width a [`group_padded`] of `labels` takes, about (its options, the hairlines between,
+/// its frame).
+pub fn group_width(labels: &[&str], pad_x: f32) -> f32 {
+    let options: f32 = labels.iter().map(|l| l.chars().count() as f32 * CAPTION_CHAR_W + 2.0 * pad_x).sum();
+    options + labels.len().saturating_sub(1) as f32 + 2.0
+}
+
+/// How a group of `labels` is laid out in `room` points: the options per capsule, one capsule
+/// under the other. One capsule when they fit; else as few as fit, the options shared out
+/// evenly (six that do not fit in one go three and three), in order.
+pub fn group_rows(labels: &[&str], pad_x: f32, room: f32) -> Vec<usize> {
+    let n = labels.len();
+    for k in 1..=n.max(1) {
+        let per = n.div_ceil(k);
+        let rows: Vec<usize> = (0..k).map(|i| per.min(n.saturating_sub(i * per))).filter(|c| *c > 0).collect();
+        let mut at = 0;
+        let fits = rows.iter().all(|c| {
+            let w = group_width(&labels[at..at + c], pad_x);
+            at += c;
+            w <= room
+        });
+        if fits {
+            return rows;
+        }
+    }
+    vec![1; n]
+}
+
+/// [`group_padded`] with a tip under each option (label, chosen, press, tip), in capsules one
+/// under the other, `rows` options each (see [`group_rows`]).
+pub fn group_tipped<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>, String)>, pad: [f32; 2], rows: &[usize]) -> Element<'a, M> {
+    let live = options.iter().any(|o| o.2.is_some());
+    let mut options = options.into_iter();
+    let mut col = iced::widget::Column::new().spacing(4);
+    for &count in rows {
+        let mut r = Row::new().align_y(Alignment::Center);
+        for (i, (label, on, press, tip)) in options.by_ref().take(count).enumerate() {
+            if i > 0 {
+                r = r.push(container(space()).width(1).height(10).style(theme::hairline(line_strong())));
+            }
+            let b = button(text(label).size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad).style(option_style_in(on, live)).on_press_maybe(press);
+            let words = container(text(tip).size(theme::CAPTION)).padding([4, 8]).max_width(280).style(theme::popover);
+            r = r.push(iced::widget::tooltip(b, words, iced::widget::tooltip::Position::Bottom).gap(4));
+        }
+        col = col.push(container(r).padding(1).style(capsule));
+    }
+    col.into()
+}
+
 /// An action's pill: outlined, brighter on hover, a flash on press; the main one in the accent.
 pub fn action_style(primary: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {

@@ -54,7 +54,15 @@ pub use timing::{NoteTiming, NudgeId};
 
 /// The built-in instrument the synth track starts with.
 pub const SYNTH: &str = "subtractive_synth";
+/// Its name wherever tangents shows it, beside its siblings tg-mid and tg-piano (the engine's
+/// is "Subtractive Synth"; the plugin id above stays, so projects open as they were).
+pub const SYNTH_NAME: &str = "tg-synth";
 pub const SYNTH_TRACK: &str = "synth";
+
+/// A built-in instrument's name as tangents shows it (lowercase; the synth's is [`SYNTH_NAME`]).
+pub fn shown_name(id: &str, name: &str) -> String {
+    if id == SYNTH { SYNTH_NAME.to_string() } else { name.to_lowercase() }
+}
 pub const DRUM_TRACK: &str = "drums";
 /// The most tracks of every kind together (instruments, drum tracks, audio tracks; the main
 /// and the aux returns do not count).
@@ -224,7 +232,10 @@ fn builtin_instruments(e: &mut Engine) -> Vec<Plugin> {
         .into_iter()
         .flatten()
         .filter(|p| p["instrument"].as_bool() == Some(true))
-        .filter_map(|p| Some(Plugin { id: p["id"].as_str()?.to_string(), name: p["name"].as_str()?.to_lowercase() }))
+        .filter_map(|p| {
+            let id = p["id"].as_str()?;
+            Some(Plugin { id: id.to_string(), name: shown_name(id, p["name"].as_str()?) })
+        })
         .collect()
 }
 
@@ -1783,6 +1794,26 @@ impl Studio {
 
     pub fn set_synth_instrument(&mut self, key: &str, plugin: &str) -> Res<()> {
         self.merged(key, "mix.instrument", &json!({"track": self.synth.0, "plugin": plugin})).map(drop)
+    }
+
+    /// Track `t` plays instrument `plugin`: as `back` kept it (a built-in's parameters, a
+    /// plug-in's state), or from its defaults (see `app::inst_switch`).
+    pub fn put_instrument(&mut self, key: &str, t: TrackId, plugin: &str, back: Option<&soundcraft_engine::model::Insert>) -> Res<()> {
+        let back = back.filter(|b| b.plugin == plugin);
+        let mut p = json!({"track": t.0, "plugin": plugin});
+        // A built-in's parameters (those it still has); a plug-in keeps its own in its state.
+        if let (Some(b), Some(info)) = (back, soundcraft_dsp::plugin_info(plugin)) {
+            let params: serde_json::Map<String, Value> =
+                b.params.iter().filter(|(k, v)| info.param(k).is_some() && v.is_finite()).map(|(k, v)| (k.clone(), json!(v))).collect();
+            if !params.is_empty() {
+                p["params"] = Value::Object(params);
+            }
+        }
+        self.merged(key, "mix.instrument", &p)?;
+        if let Some(state) = back.and_then(|b| b.state.clone()) {
+            self.merged(key, "mix.insert_state", &json!({"track": t.0, "slot": "instrument", "state": state}))?;
+        }
+        Ok(())
     }
 
     /// Switches the drum instrument and moves the hits onto its map's notes.

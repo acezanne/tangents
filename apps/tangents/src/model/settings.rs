@@ -193,6 +193,16 @@ pub struct TrackSettings {
     /// the group. An undo step with what it belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<Group>,
+    /// An instrument track's instruments that are not playing now, each kept whole as it was
+    /// left (its parameters; a plug-in's state), by plugin id: the instrument switch puts one
+    /// back as it was (see `app::inst_switch`). The session holds the playing one only. An undo
+    /// step with the switch.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dormant: BTreeMap<String, soundcraft_engine::model::Insert>,
+    /// The plug-in the instrument switch's "plug-in" position plays (its plugin id), once one
+    /// was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plug_in: Option<String>,
 }
 
 /// A multitrack group's channels, in their order (the first on top).
@@ -584,6 +594,8 @@ impl TrackSettings {
             || self.roll_view.is_some()
             || self.midi_in.is_some()
             || self.midi_rec.is_some()
+            || !self.dormant.is_empty()
+            || self.plug_in.is_some()
     }
 
     /// The time stretch this track asks for, if any (within the engine's ranges).

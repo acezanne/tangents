@@ -39,6 +39,10 @@
 //!   `msg=colour-by:<track|note>` (also `canvas-colours:`, `arrangement-colours:`: the one
 //!   switch): the look's note colours;
 //! - `msg=theme:<light|dark>`: the look in that mode (its default colours);
+//! - `msg=inst:<synth|mid|piano|plugin|sampler|off|midi>`: the inspected instrument's switch
+//!   there (`plugin`: its chooser open; `sampler`: the sampler playing as a plug-in; `midi`: midi
+//!   out on a made-up port); `msg=inst-six` (`inst-six:off`): a made-up sixth position (see
+//!   `app::inst_switch`);
 //! - `msg=credits`: the credits (settings → help & credits → credits; see `app::credits`);
 //!   `msg=credits-crates`: so, with the crates' list unfolded (`wheel=` scrolls it);
 //! - `msg=tools:<vertical|horizontal>`: the tool switcher's layout; `msg=tool:<name>`: a canvas

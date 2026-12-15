@@ -554,8 +554,9 @@ impl Tangents {
         matches!(ch, Channel::Inst(_) | Channel::Roll(_) | Channel::Drums | Channel::DrumTrack(_)).then(|| self.studio.channel_track(ch)).flatten()
     }
 
-    /// An instrument or drum track's sound: its own instrument ("internal") and a MIDI device
-    /// ("midi out": its port and channel), each on or off.
+    /// An instrument or drum track's sound. An instrument's: its instrument switch (see
+    /// `inst_switch`). A drum track's: its own instrument ("internal") and a MIDI device ("midi
+    /// out": its port and channel), each on or off.
     fn midi_row(&self) -> Option<Element<'_, Message>> {
         use super::midi::MidiMsg as M;
         let ch = self.tab();
@@ -563,12 +564,36 @@ impl Tangents {
             return None;
         }
         let t = self.studio.channel_track(ch)?;
+        if matches!(ch, Channel::Inst(_) | Channel::Roll(_)) {
+            return Some(self.inst_switch(t));
+        }
+        let m = self.midi_of(t);
+        let mut r = row![controls::toggle("internal", m.internal, Some(Message::Midi(M::Internal(t.0))))].spacing(2).align_y(Alignment::Center);
+        r = self.midi_out_into(r, t);
+        if !m.internal {
+            r = r.push(space().width(6)).push(text("silent in a bounce").size(theme::CAPTION).color(theme::text_faint()));
+        }
+        // Wraps at a narrow pane (a device's name and port can be long).
+        Some(r.wrap().vertical_spacing(4).into())
+    }
+
+    /// A track's "midi out" toggle, and while on its channel and port.
+    pub(super) fn midi_out_row(&self, t: soundcraft_engine::model::TrackId) -> Element<'_, Message> {
+        let r = self.midi_out_into(Row::new().spacing(2).align_y(Alignment::Center), t);
+        r.wrap().vertical_spacing(4).into()
+    }
+
+    /// `r` with track `t`'s "midi out" toggle, and while on its channel and port.
+    fn midi_out_into<'a>(&'a self, r: Row<'a, Message>, t: soundcraft_engine::model::TrackId) -> Row<'a, Message> {
+        use super::midi::MidiMsg as M;
         let id = t.0;
         let m = self.midi_of(t);
         let msg = |x: M| Message::Midi(x);
-        let toggle = |label: &'static str, on: bool, x: M| controls::toggle(label, on, Some(msg(x)));
-        let mut r =
-            row![toggle("internal", m.internal, M::Internal(id)), toggle("midi out", m.out, M::Out(id))].spacing(2).align_y(Alignment::Center);
+        let toggle = crate::ui::audio_header::tip(
+            controls::toggle("midi out", m.out, Some(msg(M::Out(id)))),
+            "midi out: this track's notes also go to a midi port and channel",
+        );
+        let mut r = r.push(toggle);
         if m.out {
             let (port, ok) = match (&m.port, self.rig_destination(t)) {
                 (_, Some(d)) => d,
@@ -622,11 +647,7 @@ impl Tangents {
             let channel = controls::stepper(format!("ch {}", m.channel), 34.0, Some(msg(M::Channel(id, false))), Some(msg(M::Channel(id, true))));
             r = r.push(space().width(6)).push(channel).push(port);
         }
-        if !m.internal {
-            r = r.push(space().width(6)).push(text("silent in a bounce").size(theme::CAPTION).color(theme::text_faint()));
-        }
-        // Wraps at a narrow pane (a device's name and port can be long).
-        Some(r.wrap().vertical_spacing(4).into())
+        r
     }
 
     /// The inspected channel's head. A track's: its xy pad of aux sends (its colour dot is the
@@ -692,6 +713,11 @@ impl Tangents {
         // loop or one-shot), then its level and pan; the sends' pad on the right.
         let what: Element<'_, Message> = match ch {
             Channel::Audio(t) => self.audio_summary(soundcraft_engine::model::TrackId(t)),
+            // An instrument's is its instrument switch, under the head (see `inst_switch`).
+            Channel::Inst(_) | Channel::Roll(_) => {
+                let words = column![line, readouts].spacing(3).width(Length::Fill);
+                return row![words, self.sends_pad(ch, color)].spacing(12).align_y(Alignment::Center).into();
+            }
             _ => {
                 let (popup, part) = match ch {
                     Channel::Drums | Channel::DrumTrack(_) => (Popup::PanelDrumInstrument, Part::Drums),
@@ -755,7 +781,10 @@ impl Tangents {
         }
         // Its sound's rows (see `rows`): the instrument's, the drum sampler's, the playback.
         let s = self.scope(ch, false);
-        let rows = self.inspector_rows(&s, &self.sound_rows(ch));
+        // An instrument switched off shows none of its instrument's (kept as they are).
+        let off = matches!(ch, Channel::Inst(_) | Channel::Roll(_))
+            && self.studio.channel_track(ch).is_some_and(|t| self.inst_pos(t) == super::inst_switch::Pos::Off);
+        let rows = self.inspector_rows(&s, &if off { Vec::new() } else { self.sound_rows(ch) });
         if !matches!(ch, Channel::Inst(_) | Channel::Roll(_)) {
             return rows;
         }

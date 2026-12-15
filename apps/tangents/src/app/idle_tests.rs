@@ -152,6 +152,16 @@ fn a_fresh_project_stopped_rests() {
 }
 
 #[test]
+fn the_instrument_switch_rests_with_its_chooser_open_and_off() {
+    rests("instrument switch: the plug-in chooser open", |l| msg(l, "inst:plugin"));
+    rests("instrument switch: a plug-in's line", |l| msg(l, "inst:sampler"));
+    rests("instrument switch: off, midi out on", |l| {
+        msg(l, "inst:midi");
+        msg(l, "inst:off");
+    });
+}
+
+#[test]
 fn a_project_stopped_at_bar_one_after_playing_rests() {
     rests_driven("stopped at bar 1", |l, d| {
         play_then_pause(l, d, 1.0);
