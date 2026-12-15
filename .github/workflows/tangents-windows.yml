@@ -4,6 +4,11 @@
 # General MIDI bank (GeneralUser GS, unmodified, its licence beside it) in `Resources/` beside
 # it (where the app looks for them: `..\Resources` from the executable).
 #
+# The release exe is a GUI-subsystem program: no console window opens beside the app. Its
+# command-line modes print only when their output is redirected or piped, e.g.
+# `tangents.exe --smoke | more`; errors and panics of the window go to
+# `%APPDATA%\tangents\logs\tangents.log`.
+#
 # Runs only when something is pushed to the `build-windows` branch, so ordinary
 # pushes to `tangents` cost no runner minutes:
 #
@@ -82,10 +87,17 @@ jobs:
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
         run: cargo build --release --locked -p tangents ${{ matrix.features }}
+      # The release exe is a GUI-subsystem program: PowerShell neither waits for it nor captures
+      # its output or exit code when it is run bare, so start it, wait, collect both streams and
+      # fail on a non-zero exit or a missing "ok" line.
       - name: Self-check
         shell: pwsh
         continue-on-error: true
-        run: ./target/release/tangents.exe --smoke
+        run: |
+          $p = Start-Process -FilePath ./target/release/tangents.exe -ArgumentList '--smoke' -NoNewWindow -Wait -PassThru -RedirectStandardOutput smoke.txt -RedirectStandardError smoke-err.txt
+          Get-Content smoke.txt, smoke-err.txt
+          if ($p.ExitCode -ne 0) { Write-Output "::error::tangents --smoke exited with '$($p.ExitCode)'"; exit 1 }
+          if (-not (Select-String -Path smoke.txt -SimpleMatch -Quiet 'tangents --smoke: ok:')) { Write-Output '::error::tangents --smoke printed no ok line'; exit 1 }
       - name: Pack
         shell: pwsh
         run: |

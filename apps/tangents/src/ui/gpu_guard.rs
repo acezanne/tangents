@@ -31,8 +31,8 @@ pub fn take_new() -> u32 {
 /// What to do with one: write it down and count it.
 fn caught(e: &wgpu::Error) {
     ERRORS.fetch_add(1, Ordering::Relaxed);
+    // To stderr too (`applog::line` writes both, never panicking on a missing console).
     crate::applog::line(&format!("graphics error (the frame was dropped): {e}"));
-    eprintln!("tangents: graphics error (the frame was dropped): {e}");
 }
 
 /// The widget: 1×1, draws nothing; it only has its pipeline made.

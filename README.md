@@ -24,7 +24,9 @@ cargo build --release -p tangents
 
 On macOS, `sh apps/tangents/bundle-macos.sh` packs the release build as `tangents.app`. The
 Linux and Windows builds are made by the workflows in `.github/workflows/tangents-*.yml`, which
-also show the system packages Linux needs.
+also show the system packages Linux needs. On Windows, `tangents.exe` opens no console window, so
+its command-line modes print only when their output is redirected or piped, e.g.
+`tangents.exe --smoke | more`; errors go to `%APPDATA%\tangents\logs\tangents.log`.
 
 ## Licence
 

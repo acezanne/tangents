@@ -35,7 +35,9 @@ pub fn dir() -> Option<PathBuf> {
 
 /// One entry: to stderr, and to the file when there is one.
 pub fn line(msg: &str) {
-    eprintln!("tangents: {msg}");
+    // Not `eprintln!`, which panics if the write fails: a Windows release build has no console,
+    // and stderr may be gone or a closed pipe. The file is what counts there.
+    let _ = writeln!(std::io::stderr(), "tangents: {msg}");
     let dir = DIR.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(d) = dir.as_ref() {
         let _ = append(d, &format!("{} {msg}\n", stamp(std::time::SystemTime::now())));

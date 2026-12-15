@@ -19,6 +19,13 @@
 //!   command line for agents, headless and isolated (see `cli`; `tangents --help`);
 //! - `--llm-demo [--list] [intent]`: asks the configured model to map the instrument's parameters
 //!   onto eight macro knobs and prints the mapping (see `llm_demo`; nothing applied).
+//!
+//! On Windows a release build is a GUI-subsystem program (below): no console window opens beside
+//! it, and the modes above print only when their output is redirected or piped
+//! (`tangents.exe --smoke | more`). Rust's standard streams drop writes to a missing console
+//! without an error; what the window has to say goes to the log (`applog`).
+// Release builds on Windows: the GUI subsystem, no console (debug builds keep theirs).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod app;
@@ -112,8 +119,8 @@ fn window(plan: Option<shot::Plan>) -> ExitCode {
     if let Some(r) = &root {
         applog::init(applog::folder(r));
     }
-    let store = root.map(model::project::Store::new);
     applog::install_panic_hook();
+    let store = root.map(model::project::Store::new);
     // A screenshot run fails unless it left a fresh PNG behind.
     let target = plan.as_ref().map(|p| p.path.clone());
     if let Some(path) = &target {
