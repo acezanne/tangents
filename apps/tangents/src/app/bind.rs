@@ -515,6 +515,36 @@ impl Tangents {
         self.pickable(fader::view(f, msg))
     }
 
+    /// Any control that speaks the knob's language (`ui::pan`'s bead) as a bound control on
+    /// `axes`: `draw` makes it with the input mapping it is given; pick mode outlines it. As
+    /// [`Self::bound_fader`], each input carries `apply` of it.
+    pub(super) fn bound_knob<'a>(
+        &'a self,
+        axes: Vec<Vec<Target>>,
+        host: Option<HostAt>,
+        draw: impl FnOnce(KnobOn<'a>) -> Element<'a, Message>,
+        apply: impl Fn(KnobInput) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        let msg = move |input: KnobInput| {
+            Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Knob(input), host: host.clone(), apply: Some(Box::new(apply(input))) }))
+        };
+        self.pickable(draw(Box::new(msg)))
+    }
+
+    /// A device parameter's bar (`ui::device_bar`) as a bound control on `axes`: its inputs as
+    /// a fader's (a press, a move, the let go, a right click: what the move menu, pick mode and
+    /// auto-automate read), each carrying `apply` of the bar's own input (the value it sets: a
+    /// bar sets where it is pressed). Pick mode outlines it.
+    pub(super) fn bound_bar<'a>(
+        &'a self,
+        axes: Vec<Vec<Target>>,
+        host: Option<HostAt>,
+        bar: Element<'a, crate::ui::device_bar::BarInput>,
+        apply: impl Fn(crate::ui::device_bar::BarInput) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        self.pickable(bar.map(move |i| bar_msg(axes.clone(), host.clone(), i, apply(i))))
+    }
+
     /// An xy pad (any of the app's: `ui::xy`, `ui::synth_pads`, the effects' pads) as a bound
     /// control on `axes` (across, then up): `draw` makes the pad with the input mapping it is
     /// given; pick mode outlines it. As [`Self::bound_fader`], each input carries `apply` of it.
@@ -573,6 +603,79 @@ impl Tangents {
 
 /// A bound pad's input mapping, as its builder gives it to the pad drawn.
 pub(super) type PadOn<'a> = Box<dyn Fn(XyInput) -> Message + 'a>;
+
+/// A device bar's input `i` as a bound control's message (see [`Tangents::bound_bar`]), its edit
+/// `apply`.
+pub(crate) fn bar_msg(axes: Vec<Vec<Target>>, host: Option<HostAt>, i: crate::ui::device_bar::BarInput, apply: Message) -> Message {
+    use crate::ui::device_bar::BarInput;
+    let input = match i {
+        BarInput::Begin(_) => KnobInput::Begin,
+        // A move: the bar sets the value itself (`apply`); this says only that it moved.
+        BarInput::Move(_) => KnobInput::Drag { dy: 0.0, fine: false },
+        BarInput::End => KnobInput::End,
+        BarInput::Context(s) => KnobInput::Context(s),
+    };
+    Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Knob(input), host, apply: Some(Box::new(apply)) }))
+}
+
+/// A bound knob-speaking control's input mapping (see [`Tangents::bound_knob`]).
+pub(super) type KnobOn<'a> = Box<dyn Fn(KnobInput) -> Message + 'a>;
+
+impl Tangents {
+    /// Channel `ch`'s level as one axis (none: no track behind it).
+    pub(super) fn volume_axes(&self, ch: Channel) -> Vec<Vec<Target>> {
+        self.studio.channel_track(ch).map(|t| vec![vec![Target { track: t.0, what: What::Volume }]]).unwrap_or_default()
+    }
+
+    /// Channel `ch`'s pan as one axis.
+    pub(super) fn pan_axes(&self, ch: Channel) -> Vec<Vec<Target>> {
+        self.studio.channel_track(ch).map(|t| vec![vec![Target { track: t.0, what: What::Pan }]]).unwrap_or_default()
+    }
+
+    /// Channel `ch`'s sends pad: send a across, send b up.
+    pub(super) fn sends_axes(&self, ch: Channel) -> Vec<Vec<Target>> {
+        self.studio
+            .channel_track(ch)
+            .map(|t| (0..2).map(|n| vec![Target { track: t.0, what: What::Send { n } }]).collect())
+            .unwrap_or_default()
+    }
+
+    /// Channel `ch`'s mixer strip as a host (see `autoauto::RowAt::strip`).
+    pub(super) fn strip_host(&self, ch: Channel) -> HostAt {
+        super::autoauto::RowAt::strip(&self.chan_key(ch), ch)
+    }
+
+    /// The inspector head's sends pad of `ch` as a host (its lane opens under the head).
+    pub(super) fn sends_host(&self, ch: Channel) -> HostAt {
+        super::autoauto::RowAt::place(&format!("sends {}", self.chan_key(ch)), ch)
+    }
+}
+
+/// Channel `ch`'s volume fader on its mixer strip: its input `input` as the strip sends it.
+pub(crate) fn strip_volume(a: &Tangents, ch: Channel, input: KnobInput) -> Message {
+    let apply = Message::Mix(super::mixer::MixMsg::Volume(ch, input));
+    Message::Bound(Box::new(BoundEvent { axes: a.volume_axes(ch), input: BoundInput::Knob(input), host: Some(a.strip_host(ch)), apply: Some(Box::new(apply)) }))
+}
+
+/// Channel `ch`'s pan bead on its mixer strip: its input as the strip sends it.
+pub(crate) fn strip_pan(a: &Tangents, ch: Channel, input: KnobInput) -> Message {
+    let apply = Message::Mix(super::mixer::MixMsg::Pan(ch, input));
+    Message::Bound(Box::new(BoundEvent { axes: a.pan_axes(ch), input: BoundInput::Knob(input), host: Some(a.strip_host(ch)), apply: Some(Box::new(apply)) }))
+}
+
+/// Channel `ch`'s pan popover's slider: its input as the popover sends it (for tests).
+#[cfg(test)]
+pub(crate) fn popover_pan(a: &Tangents, ch: Channel, input: KnobInput) -> Message {
+    let apply = Message::Mix(super::mixer::MixMsg::PanBig(ch, input));
+    Message::Bound(Box::new(BoundEvent { axes: a.pan_axes(ch), input: BoundInput::Knob(input), host: Some(a.strip_host(ch)), apply: Some(Box::new(apply)) }))
+}
+
+/// Channel `ch`'s sends pad in the inspector head: its input as the pad sends it (for tests).
+#[cfg(test)]
+pub(crate) fn sends_pad(a: &Tangents, ch: Channel, input: XyInput) -> Message {
+    let apply = Message::Mix(super::mixer::MixMsg::Sends(ch, input));
+    Message::Bound(Box::new(BoundEvent { axes: a.sends_axes(ch), input: BoundInput::Xy(input), host: Some(a.sends_host(ch)), apply: Some(Box::new(apply)) }))
+}
 
 /// Parameter `id` of the instrument on track `track` as a matrix target.
 pub(super) fn param_target(track: u64, id: &str) -> Target {
@@ -663,5 +766,7 @@ pub(crate) fn selected_axes(a: &Tangents, f: Field) -> Vec<Vec<Target>> {
 
 #[cfg(test)]
 mod census;
+#[cfg(test)]
+mod strip_tests;
 #[cfg(test)]
 mod tests;

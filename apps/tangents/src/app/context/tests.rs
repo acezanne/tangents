@@ -1,4 +1,6 @@
 use super::*;
+use crate::ui::knob::KnobInput;
+use crate::ui::xy::XyInput;
 use crate::app::roll::tests_support::app;
 use crate::model::canvas::KNOB_TOP;
 use crate::model::shapes::{Anchor, Pt};
@@ -216,7 +218,8 @@ fn pick_mode_connects_the_shape_to_the_next_fader_in_one_undo_step() {
     // The volume fader pressed and dragged: connected, not moved.
     let before = volume(&a);
     let fader = |a: &mut Tangents, i| {
-        let _ = a.update(Message::Mix(MixMsg::Volume(ch, i)));
+        let m = crate::app::bind::strip_volume(a, ch, i);
+        let _ = a.update(m);
     };
     fader(&mut a, KnobInput::Begin);
     fader(&mut a, KnobInput::Drag { dy: -40.0, fine: false });
@@ -259,8 +262,10 @@ fn an_xy_pad_asks_for_its_axis_and_escape_or_a_right_click_cancel() {
     // The variance pad of the default drum track: two axes to choose from in the hint.
     let _ = a.update(Message::Ctx(CtxMsg::AddTarget(0)));
     let t = a.studio.base_drums.0;
-    let _ = a.update(Message::Variance(VarianceMsg::Pad(t, XyInput::Begin(None))));
-    let _ = a.update(Message::Variance(VarianceMsg::Pad(t, XyInput::End)));
+    for i in [XyInput::Begin(None), XyInput::End] {
+        let m = crate::app::variance::variance_pad_msg(&a, t, i);
+        let _ = a.update(m);
+    }
     assert_eq!(a.ctx.axes.len(), 2, "{:?}", a.ctx.axes);
     assert!(a.ctx.axes[0].0.contains("predictability") && a.ctx.axes[1].0.contains("intensity"), "{:?}", a.ctx.axes);
     assert!(a.pick_hint().is_some());
@@ -278,10 +283,12 @@ fn every_pickable_control_names_one_of_the_matrixs_own_targets() {
     let ch = Channel::Inst(0);
     let msgs = [
         crate::app::bind::inst_knob(&a, "cutoff", KnobInput::Begin),
-        Message::Mix(MixMsg::Volume(ch, KnobInput::Begin)),
-        Message::Mix(MixMsg::Pan(ch, KnobInput::Begin)),
+        crate::app::bind::strip_volume(&a, ch, KnobInput::Begin),
+        crate::app::bind::strip_pan(&a, ch, KnobInput::Begin),
+        crate::app::bind::popover_pan(&a, ch, KnobInput::Begin),
+        crate::app::bind::sends_pad(&a, ch, XyInput::Begin(None)),
         crate::app::bind::knob_press(a.inst_axes(Channel::Drums, &["bd_decay"])),
-        Message::Variance(VarianceMsg::Pad(a.studio.base_drums.0, XyInput::Begin(None))),
+        crate::app::variance::variance_pad_msg(&a, a.studio.base_drums.0, XyInput::Begin(None)),
     ];
     let drums: Vec<String> = offers.iter().filter(|o| o.target.track == a.studio.drums.0).map(|o| format!("{:?}", o.target.what)).collect();
     for m in &msgs {
@@ -290,7 +297,7 @@ fn every_pickable_control_names_one_of_the_matrixs_own_targets() {
             assert!(offers.iter().any(|o| o.target == t), "{m:?}: {t:?} is not a matrix target; drums: {drums:?}");
         }
     }
-    assert!(a.control_targets(&Message::Mix(MixMsg::Volume(ch, KnobInput::End))).is_none(), "only a first press");
+    assert!(a.control_targets(&Message::Mix(MixMsg::Volume(ch, KnobInput::Begin))).is_none(), "the domain message alone is no control's");
 }
 
 #[test]

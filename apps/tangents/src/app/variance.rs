@@ -482,19 +482,40 @@ impl Tangents {
             .align_y(Alignment::Center);
         let (x, y) = self.variance_at(t);
         // Moved by rows while playing, the puck follows them.
-        let follow = |axis: usize, at: f32| self.moved_by(&Message::Variance(VarianceMsg::Pad(id, XyInput::Begin(None))), axis).unwrap_or(at);
+        let axes = variance_axes(id);
+        let follow = |axis: usize, at: f32| self.moved_by(&super::bind::pad_press(axes.clone()), axis).unwrap_or(at);
         let (x, y) = (follow(0, x), follow(1, y));
-        let route = self.pad_glide(&Message::Variance(VarianceMsg::Pad(id, XyInput::Begin(None))), (x, y));
+        let route = self.pad_glide(&super::bind::pad_press(axes.clone()), (x, y));
         let pad = crate::ui::variance::Pad { predict: x, intensity: y, on, route };
         let values = pad.values();
-        let pad = crate::ui::pads::single(crate::ui::pads::cell(
-            None,
-            self.pickable(crate::ui::variance::view(pad, move |i| Message::Variance(VarianceMsg::Pad(id, i)))),
-            values,
-        ));
+        // A bound pad; its auto-automate lane opens under it (no height at rest).
+        let host = self.variance_host(t);
+        let slot = self.auto_slot(&host);
+        let pad = self.bound_pad(axes, Some(host), |on| crate::ui::variance::view(pad, on), move |i| Message::Variance(VarianceMsg::Pad(id, i)));
+        let pad = crate::ui::pads::single(crate::ui::pads::cell(None, pad, values));
         let body = column![top, pad].spacing(6).padding(Padding { left: 6.0, right: 2.0, top: 2.0, bottom: 2.0 });
-        Some(column![head, body].spacing(2).into())
+        Some(column![head, column![body, slot]].spacing(2).into())
     }
+
+    /// Drum track `t`'s variance pad as a host (its lane opens under the pad).
+    pub(super) fn variance_host(&self, t: TrackId) -> super::autoauto::HostAt {
+        super::autoauto::RowAt::place(&format!("variance t{}", t.0), self.studio.drum_channel(t))
+    }
+}
+
+/// Drum track `id`'s variance pad's axes: predictability across, intensity up.
+pub(super) fn variance_axes(id: u64) -> Vec<Vec<crate::model::matrix::Target>> {
+    use crate::model::matrix::{Target, What};
+    vec![vec![Target { track: id, what: What::Variance { which: 1 } }], vec![Target { track: id, what: What::Variance { which: 0 } }]]
+}
+
+/// Drum track `id`'s variance pad: its input as the pad sends it (for tests).
+#[cfg(test)]
+pub(crate) fn variance_pad_msg(a: &Tangents, id: u64, input: XyInput) -> Message {
+    use super::bind::{BoundEvent, BoundInput};
+    let host = Some(a.variance_host(TrackId(id)));
+    let apply = Some(Box::new(Message::Variance(VarianceMsg::Pad(id, input))));
+    Message::Bound(Box::new(BoundEvent { axes: variance_axes(id), input: BoundInput::Xy(input), host, apply }))
 }
 
 #[cfg(test)]
@@ -515,7 +536,8 @@ mod tests {
     }
 
     fn pad(a: &mut App, t: TrackId, i: XyInput) {
-        let _ = a.update(Message::Variance(VarianceMsg::Pad(t.0, i)));
+        let m = super::variance_pad_msg(a, t.0, i);
+        let _ = a.update(m);
     }
 
     fn setting(a: &App, t: TrackId) -> settings::VarianceSetting {

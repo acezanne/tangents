@@ -142,7 +142,7 @@ impl Tangents {
         if !pinned.is_empty() {
             col = col.push(menu::caption("pinned"));
             for p in pinned {
-                col = col.push(self.device_param_row(t, m, p));
+                col = col.push(self.device_param_row(t, m, p, true));
             }
         }
         let sections = d.sections();
@@ -174,7 +174,7 @@ impl Tangents {
             col = col.push(header);
             if open {
                 for p in shown {
-                    col = col.push(self.device_param_row(t, m, p));
+                    col = col.push(self.device_param_row(t, m, p, false));
                 }
             }
         }
@@ -213,8 +213,10 @@ impl Tangents {
     }
 
     /// One parameter: pin, name, slider (stepped where it names settings), value, and the
-    /// address it goes on (cc or nrpn, where it has both).
-    fn device_param_row(&self, t: TrackId, m: &MidiSetting, p: &Param) -> Element<'_, Message> {
+    /// address it goes on (cc or nrpn, where it has both). Its bar is a bound control (see
+    /// `bind`): its auto-automate lane opens under it (`pinned`: in the pinned list, a slot of
+    /// its own there).
+    fn device_param_row(&self, t: TrackId, m: &MidiSetting, p: &Param, pinned_list: bool) -> Element<'_, Message> {
         let id = t.0;
         let key = p.key();
         let via = m.via.get(&key).copied();
@@ -222,7 +224,10 @@ impl Tangents {
         let dragging = self.gear.dragging.as_ref().filter(|d| d.0 == id && d.1 == key).map(|d| d.2);
         let set = dragging.or_else(|| m.values.get(&key).copied());
         let rest = span.default.unwrap_or(if p.orientation == Orientation::Centered { (span.min + span.max).div_ceil(2) } else { span.min });
-        let v = set.unwrap_or(rest).clamp(span.min, span.max);
+        // Driven by rows (or a loop being tried): where they have it now (shown, and read out).
+        let target = self.device_target(id, &key);
+        let driven = target.as_ref().and_then(|tg| self.moved_target(tg)).map(|x| (x.round().max(0.0) as u16).clamp(span.min, span.max));
+        let v = driven.or(set).unwrap_or(rest).clamp(span.min, span.max);
         let pinned = m.pinned.contains(&key);
         // The pin's light on the inspector's left edge (its button's ground hangs out).
         let pin = container(
@@ -253,14 +258,22 @@ impl Tangents {
         } else {
             f32::from(v - span.min) / f32::from((span.max - span.min).max(1))
         };
-        let shape =
-            Bar { at, set: set.is_some(), steps: if steps.len() >= 2 { steps.len() } else { 0 }, centred: p.orientation == Orientation::Centered };
+        let shape = Bar {
+            at,
+            set: set.is_some() || driven.is_some(),
+            steps: if steps.len() >= 2 { steps.len() } else { 0 },
+            centred: p.orientation == Orientation::Centered,
+        };
         let k1 = key.clone();
         let bar: Element<'_, BarInput> = iced::widget::canvas(shape).width(BAR_W).height(device_bar::HEIGHT).into();
-        let bar = self.pickable(bar.map(move |i| msg(DeviceMsg::Bar(id, k1.clone(), i))));
-        let readout = if set.is_some() { value_text(p, span, v) } else { "unset".into() };
+        let ch = self.channel_of_track(t).unwrap_or(crate::model::mix::Channel::Inst(0));
+        let host = crate::app::autoauto::RowAt::place(&format!("device t{id} {key}{}", if pinned_list { " pinned" } else { "" }), ch);
+        let slot = self.auto_slot(&host);
+        let axes = target.map(|tg| vec![vec![tg]]).unwrap_or_default();
+        let bar = self.bound_bar(axes, Some(host), bar, move |i| msg(DeviceMsg::Bar(id, k1.clone(), i)));
+        let readout = if set.is_some() || driven.is_some() { value_text(p, span, v) } else { "unset".into() };
         let value = container(
-            text(readout).size(CAPTION).color(if set.is_some() { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None),
+            text(readout).size(CAPTION).color(if driven.is_some() { theme::accent() } else if set.is_some() { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None),
         )
         .width(VALUE_W)
         .clip(true);
@@ -308,13 +321,13 @@ impl Tangents {
             tip.push('\n');
             tip.push_str(&u);
         }
-        iced::widget::tooltip(
+        let r = iced::widget::tooltip(
             r,
             container(text(tip).size(CAPTION)).padding([4, 8]).max_width(320).style(theme::popover),
             iced::widget::tooltip::Position::Bottom,
         )
-        .gap(4)
-        .into()
+        .gap(4);
+        column![r, slot].into()
     }
 
     /// The chooser: a filter, none, the generic controllers, recent, the user's, the dataset's by

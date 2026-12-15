@@ -188,6 +188,8 @@ impl Tangents {
         let key = self.studio.gesture("instrument");
         let mut r = Ok(());
         if !same {
+            let old_rows = self.sound_row_keys(t);
+            let old_plugin = current.as_ref().map(|c| c.plugin.clone());
             if let Some(mut ins) = current {
                 for (_, _, data) in self.player.capture_states_of(&[(t, INSTRUMENT_SLOT)]) {
                     ins.set_state_bytes(&data);
@@ -197,6 +199,9 @@ impl Tangents {
             let back = s.dormant.remove(plugin);
             self.player.close_editor(t, INSTRUMENT_SLOT);
             r = self.studio.put_instrument(&key, t, plugin, back.as_ref());
+            if r.is_ok() {
+                self.swap_dormant_rows(&mut s, t, &old_rows, old_plugin, plugin);
+            }
         }
         if r.is_ok() {
             m.internal = true;
@@ -217,6 +222,46 @@ impl Tangents {
             self.apply_matrix();
         }
         r
+    }
+
+    /// Track `t`'s instrument's rows' keys now (see `hotspots::row_key`).
+    fn sound_row_keys(&self, t: TrackId) -> Vec<String> {
+        let Some(ch) = self.channel_of_track(t) else { return Vec::new() };
+        let chan = self.chan_key(ch);
+        self.sound_rows(ch).iter().map(|k| super::hotspots::row_key(&chan, k)).collect()
+    }
+
+    /// The instrument switch moved track `t` from `old` (its rows' keys were `old_rows`) to
+    /// `new`: the hotspots and folds of `old`'s rows that are gone now are kept with it in `s`
+    /// (the track's settings, written with the switch), and `new`'s kept ones come back.
+    fn swap_dormant_rows(&mut self, s: &mut settings::TrackSettings, t: TrackId, old_rows: &[String], old: Option<String>, new: &str) {
+        let new_rows = self.sound_row_keys(t);
+        let gone = |k: &String| old_rows.contains(k) && !new_rows.contains(k);
+        let m = &self.projects.meta;
+        let kept = settings::DormantRows {
+            hot: m.hotspots.iter().filter(|k| gone(k)).cloned().collect(),
+            folded: m.rows_folded.iter().filter(|k| gone(k)).cloned().collect(),
+            hot_folded: m.hot_folded.iter().filter(|k| gone(k)).cloned().collect(),
+        };
+        let back = s.dormant_rows.remove(new).unwrap_or_default();
+        if let Some(old) = old
+            && kept != settings::DormantRows::default()
+        {
+            s.dormant_rows.insert(old, kept);
+        }
+        let ours = |k: &String| new_rows.contains(k);
+        self.projects.edit_rows(|hot, rows, groups| {
+            hot.retain(|k| !gone(k));
+            rows.retain(|k| !gone(k));
+            groups.retain(|k| !gone(k));
+            for k in back.hot.into_iter().filter(ours) {
+                if !hot.contains(&k) {
+                    hot.push(k);
+                }
+            }
+            rows.extend(back.folded.into_iter().filter(ours));
+            groups.extend(back.hot_folded.into_iter().filter(ours));
+        });
     }
 
     /// An instrument track's switch: "midi out" (its port and channel while on), then

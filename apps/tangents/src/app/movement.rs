@@ -48,7 +48,6 @@
 //! lane on it is unchanged (the matrix wins over a lane while it drives the parameter).
 
 use super::context::{entry, hairline, short, wrap};
-use super::device::DeviceMsg;
 use super::hotspots::HotMsg;
 use super::mixer::MixMsg;
 use super::{Message, Tangents};
@@ -57,15 +56,13 @@ use crate::model::matrix::{self, Link, Slot, Source, Target, What};
 use crate::model::movement::{self as mv, Length, Take, Wait};
 use crate::model::shapes::{Pt, Shape};
 use crate::state::{CANVAS_TOOLS, CanvasTool};
-use crate::ui::device_bar::BarInput;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::knob::{KnobInput, Spot};
+use crate::ui::knob::Spot;
 use crate::ui::matrix::{CurveCanvas, CurveInput, Trace, curve_xy};
 use crate::ui::menu;
 use crate::ui::perf::SurfaceInput;
 use crate::ui::switch::SwitchInput;
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
-use crate::ui::xy::XyInput;
 use iced::widget::{Column, button, column, container, opaque, pin, row, space, text};
 use iced::{Alignment, Element, Length as L, Padding, Point, Rectangle, Size, Task};
 use soundcraft_engine::model::TrackId;
@@ -258,37 +255,16 @@ pub enum MoveMsg {
 /// A control's input as its first press (what `control_targets` reads), and whether it is a
 /// right click (with where).
 pub(super) fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
-    let knob = |i: &KnobInput| match i {
-        KnobInput::Context(s) => Some(*s),
-        _ => None,
-    };
-    let xy = |i: &XyInput| match i {
-        XyInput::Context(s) => Some(*s),
-        _ => None,
-    };
-    let b = KnobInput::Begin;
-    let p = XyInput::Begin(None);
     Some(match m {
         Message::Bound(e) => (Message::Bound(Box::new(e.as_press())), e.spot()),
         Message::Hot(HotMsg::Via(ch, inner)) => {
             let (press, spot) = as_press(inner)?;
             (Message::Hot(HotMsg::Via(*ch, Box::new(press))), spot)
         }
-        Message::Mix(MixMsg::Volume(ch, i)) => (Message::Mix(MixMsg::Volume(*ch, b)), knob(i)),
-        Message::Mix(MixMsg::Pan(ch, i)) => (Message::Mix(MixMsg::Pan(*ch, b)), knob(i)),
-        Message::Mix(MixMsg::Sends(ch, i)) => (Message::Mix(MixMsg::Sends(*ch, p)), xy(i)),
-        Message::Variance(super::variance::VarianceMsg::Pad(t, i)) => (Message::Variance(super::variance::VarianceMsg::Pad(*t, p)), xy(i)),
         Message::Mix(MixMsg::AuxSolo(i)) => (
             Message::Mix(MixMsg::AuxSolo(SwitchInput::Press)),
             match i {
                 SwitchInput::Context(s) => Some(*s),
-                _ => None,
-            },
-        ),
-        Message::Device(DeviceMsg::Bar(t, key, i)) => (
-            Message::Device(DeviceMsg::Bar(*t, key.clone(), BarInput::Begin(0.0))),
-            match i {
-                BarInput::Context(s) => Some(*s),
                 _ => None,
             },
         ),
@@ -303,32 +279,13 @@ pub(super) fn is_control(m: &Message) -> bool {
 
 /// Whether `m` is a control's press, release, or something between (None: not a control's).
 fn phase(m: &Message) -> Option<i8> {
-    let knob = |i: &KnobInput| match i {
-        KnobInput::Begin => Some(-1),
-        KnobInput::End => Some(1),
-        _ => Some(0),
-    };
-    let xy = |i: &XyInput| match i {
-        XyInput::Begin(_) => Some(-1),
-        XyInput::End => Some(1),
-        _ => Some(0),
-    };
     match m {
         Message::Bound(e) => e.phase(),
         Message::Hot(HotMsg::Via(_, inner)) => phase(inner),
-        Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i)) => knob(i),
-        Message::Mix(MixMsg::Sends(_, i)) => xy(i),
-        Message::Variance(super::variance::VarianceMsg::Pad(_, i)) => xy(i),
         Message::Mix(MixMsg::AuxSolo(i)) => match i {
             SwitchInput::Press | SwitchInput::Hold(true) => Some(-1),
             SwitchInput::Release | SwitchInput::Hold(false) => Some(1),
             SwitchInput::Context(_) => None,
-        },
-        Message::Device(DeviceMsg::Bar(_, _, i)) => match i {
-            BarInput::Begin(_) => Some(-1),
-            BarInput::End => Some(1),
-            BarInput::Move(_) => Some(0),
-            BarInput::Context(_) => None,
         },
         Message::Perf(super::perf::PerfMsg::Surface(_, i)) => match i {
             SurfaceInput::End => Some(1),

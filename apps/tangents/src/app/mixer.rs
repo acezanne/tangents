@@ -34,9 +34,8 @@ pub enum MixMsg {
     Volume(Channel, KnobInput),
     /// The strip's small pan.
     Pan(Channel, KnobInput),
-    /// The full-size pan in its popover, and its release.
-    PanSet(Channel, f32),
-    PanRelease,
+    /// The full-size pan in its popover: a lying fader (its popover stays open on a release).
+    PanBig(Channel, KnobInput),
     Mute(Channel),
     Solo(Channel),
     /// The strip's play/stop: stop the track, or start it on the next bar line (see
@@ -273,16 +272,7 @@ impl Tangents {
             MixMsg::CycleTab(forward) => self.cycle_stop(forward),
             MixMsg::Volume(ch, input) => self.volume_input(ch, input),
             MixMsg::Pan(ch, input) => self.pan_input(ch, input),
-            MixMsg::PanSet(ch, v) => {
-                let key = match &self.fader {
-                    Some((k, _)) => k.clone(),
-                    None => self.studio.gesture("pan"),
-                };
-                self.fader = Some((key.clone(), v));
-                let r = self.studio.set_pan(&key, ch, v);
-                self.report(r);
-            }
-            MixMsg::PanRelease => self.end_fader(),
+            MixMsg::PanBig(ch, input) => self.pan_big(ch, input),
             MixMsg::AuxSolo(input) => self.aux_solo_msg(input),
             MixMsg::Mute(ch) => {
                 let Some(t) = self.studio.channel_track(ch) else { return };
@@ -629,6 +619,39 @@ impl Tangents {
                 self.report(r);
             }
             KnobInput::Step { .. } => {}
+        }
+    }
+
+    /// The pan popover's lying fader: its travel 0 … 1 is the pan from hard left to hard right;
+    /// a drag is one undo step, the popover stays open (a click elsewhere closes it).
+    fn pan_big(&mut self, ch: Channel, input: KnobInput) {
+        match input {
+            // Taken before it gets here (see `movement`).
+            KnobInput::Context(_) | KnobInput::Lane => {}
+            KnobInput::Begin => {
+                self.end_fader();
+                let key = self.studio.gesture("pan");
+                self.fader = Some((key, self.studio.pan(ch)));
+            }
+            KnobInput::Drag { dy, fine } => {
+                let Some((key, v)) = &mut self.fader else { return };
+                *v = fader::dragged((*v + 1.0) / 2.0, dy, fine) * 2.0 - 1.0;
+                let (key, v) = (key.clone(), *v);
+                let r = self.studio.set_pan(&key, ch, v);
+                self.report(r);
+            }
+            KnobInput::End => self.end_fader(),
+            KnobInput::Reset => {
+                self.end_fader();
+                let r = self.studio.action("pan", |s, k| s.set_pan(k, ch, 0.0));
+                self.report(r);
+            }
+            KnobInput::Step { dir, fine } => {
+                self.end_fader();
+                let v = (self.studio.pan(ch) + f32::from(dir) * if fine { 0.002 } else { 0.02 }).clamp(-1.0, 1.0);
+                let r = self.studio.action("pan", |s, k| s.set_pan(k, ch, v));
+                self.report(r);
+            }
         }
     }
 
@@ -1037,11 +1060,18 @@ mod tests {
         let _ = a.update(Message::Mix(MixMsg::Pan(ch, KnobInput::Lane)));
         assert_eq!(a.view.popup, Some(crate::state::Popup::Pan(ch)), "a click: the full-size pan");
         assert!(!a.studio.engine.can_undo(), "a click changes nothing");
-        for v in [0.1, 0.2, 0.3] {
-            let _ = a.update(Message::Mix(MixMsg::PanSet(ch, v)));
+        // The full-size pan, a lying fader: dragged right by 0.3 in three moves, let go.
+        let big = |a: &mut crate::app::Tangents, i: KnobInput| {
+            let m = crate::app::bind::popover_pan(a, ch, i);
+            let _ = a.update(m);
+        };
+        big(&mut a, KnobInput::Begin);
+        for _ in 0..3 {
+            big(&mut a, KnobInput::Drag { dy: -0.05 * crate::ui::fader::DRAG_RANGE_PX, fine: false });
         }
-        let _ = a.update(Message::Mix(MixMsg::PanRelease));
-        assert!((a.studio.pan(ch) - 0.3).abs() < 1e-6);
+        big(&mut a, KnobInput::End);
+        assert!((a.studio.pan(ch) - 0.3).abs() < 1e-4, "{}", a.studio.pan(ch));
+        assert_eq!(a.view.popup, Some(crate::state::Popup::Pan(ch)), "its popover stays open");
         let _ = a.update(Message::Undo);
         assert_eq!(a.studio.pan(ch), 0.0, "one step");
         drag(&mut a, |i| MixMsg::Pan(ch, i), &[-12.0]);

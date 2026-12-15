@@ -1,4 +1,6 @@
 use super::*;
+use crate::ui::knob::KnobInput;
+use crate::ui::xy::XyInput;
 use crate::ui::knob::KnobEvent;
 use crate::app::hotspots::{RowKind, row_key};
 use crate::app::roll::tests_support::app;

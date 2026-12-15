@@ -47,8 +47,16 @@ fn key(a: &Tangents, t: TrackId, name: &str) -> String {
     a.device_of(t).unwrap().params.iter().find(|p| p.name == name).unwrap().key()
 }
 
+/// Parameter `k`'s bar: its input as the bar sends it (a bound control, see `bind`).
+fn bar_of(a: &Tangents, t: TrackId, k: &str, i: BarInput) -> Message {
+    let axes = a.device_target(t.0, k).map(|tg| vec![vec![tg]]).unwrap_or_default();
+    let host = Some(crate::app::autoauto::RowAt::place(&format!("device t{} {k}", t.0), crate::model::mix::Channel::Inst(0)));
+    crate::app::bind::bar_msg(axes, host, i, Message::Device(DeviceMsg::Bar(t.0, k.to_string(), i)))
+}
+
 fn bar(a: &mut Tangents, t: TrackId, k: &str, i: BarInput) {
-    let _ = a.update(Message::Device(DeviceMsg::Bar(t.0, k.to_string(), i)));
+    let m = bar_of(a, t, k, i);
+    let _ = a.update(m);
 }
 
 #[test]
@@ -163,8 +171,11 @@ fn lanes_and_the_matrix_reach_a_device_parameter_by_its_address() {
     assert!(a.resolve_target(&target).is_ok());
     // A right click on its bar opens the automation menu on it.
     let cutoff = key(&a, t, "Cutoff");
-    let press = Message::Device(DeviceMsg::Bar(t.0, cutoff, BarInput::Begin(0.0)));
+    let press = bar_of(&a, t, &cutoff, BarInput::Begin(0.0));
     assert_eq!(a.control_targets(&press), Some(vec![target.clone()]));
+    let spot = crate::ui::knob::Spot { at: iced::Point::new(10.0, 10.0), bounds: iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(80.0, 16.0)) };
+    bar(&mut a, t, &cutoff, BarInput::Context(spot));
+    assert_eq!(a.movement.menu.as_ref().map(|m| m.targets.clone()), Some(vec![target.clone()]), "its move menu");
     // The lane shows it on its track.
     let _ = a.update(Message::LaneVariance(t.0, "cc:74".into()));
     assert_eq!(a.lane_info().map(|p| p.id), Some("cc:74"));
@@ -210,4 +221,54 @@ fn a_parameters_usage_reads_as_one_line_for_its_tooltip() {
     use crate::device_data::usage;
     assert_eq!(usage_text(&usage::parse("0-63: Off; 64-127: On")).as_deref(), Some("0–63 off; 64–127 on"));
     assert_eq!(usage_text(&[]), None);
+}
+
+/// A device bar is a bound control (see `bind`): moved while playing, auto-automate's lane opens
+/// under it; a picked loop kept is a row on its address; the drag is one undo step; discarded,
+/// its value goes back.
+#[test]
+fn a_device_bar_moved_while_playing_opens_its_lane_and_a_kept_loop_is_a_row_on_it() {
+    use crate::app::autoauto::{AutoMsg, GRACE};
+    use crate::ui::scope_lane::LaneInput;
+    let later = |a: &mut Tangents, secs: f64| {
+        a.auto.skew += std::time::Duration::from_secs_f64(secs);
+        let _ = a.update(Message::Tick(Instant::now()));
+    };
+    let log = Log::default();
+    let (mut a, t) = app(&log, false);
+    let (player, _driver) = soundcraft_playback::Player::driven(a.studio.engine.session_arc());
+    a.player = player;
+    let (s, e) = a.studio.loop_range();
+    a.player.play(s, None, Some(soundcraft_time::Range::new(s, e)));
+    a.studio.reset_history();
+    let cutoff = key(&a, t, "Cutoff");
+    let target = Target { track: t.0, what: What::Param { slot: Slot::Instrument, param: "cc:74".into() } };
+    let gesture = |a: &mut Tangents| {
+        bar(a, t, &cutoff, BarInput::Begin(0.2));
+        later(a, 0.5);
+        bar(a, t, &cutoff, BarInput::Move(0.8));
+        later(a, 0.5);
+        bar(a, t, &cutoff, BarInput::End);
+        later(a, GRACE.as_secs_f64() + 0.05);
+    };
+    gesture(&mut a);
+    let l = a.auto.lane.as_ref().expect("the lane open");
+    assert!(l.row.key.contains(&format!("device t{} {cutoff}", t.0)), "under its bar: {:?}", l.row);
+    assert_eq!(l.targets, vec![target.clone()]);
+    assert_eq!(a.studio.engine.undo_history().len(), 1, "the drag one step");
+    let _ = a.update(Message::Auto(AutoMsg::Lane(LaneInput::Pick { a: 0.0, b: 1.0, bars: false })));
+    later(&mut a, 0.1);
+    let _ = a.update(Message::Auto(AutoMsg::Keep));
+    let rows = &a.projects.meta.matrix.rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].targets[0].target, target);
+    assert!(a.midi_of(t).values.is_empty(), "the hand's value taken back: unset again");
+    // Discarded: back where it was.
+    let _ = a.update(Message::Undo);
+    later(&mut a, 1.0);
+    gesture(&mut a);
+    let _ = a.update(Message::Auto(AutoMsg::Lane(LaneInput::Pick { a: 0.0, b: 1.0, bars: false })));
+    later(&mut a, 0.1);
+    let _ = a.update(Message::Auto(AutoMsg::Discard));
+    assert!(a.midi_of(t).values.is_empty() && a.projects.meta.matrix.rows.is_empty());
 }

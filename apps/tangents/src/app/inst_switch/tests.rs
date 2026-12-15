@@ -489,3 +489,40 @@ fn the_switch_with_a_sixth_position_builds() {
     drop(a.view());
     assert_eq!(super::look_step(&mut a, "inst-six:off"), Some(true));
 }
+
+/// Stage 2's loose end: a dormant instrument's hotspot rows (and folds) are kept with it while
+/// the switch plays another, and come back when it plays that one again; saved with the
+/// project's tangents settings.
+#[test]
+fn a_dormant_instruments_hotspot_rows_survive_the_round_trip() {
+    use crate::app::hotspots::{HotMsg, RowKind, row_key};
+    let mut a = app();
+    let t = a.studio.synth;
+    let ch = a.channel_of_track(t).unwrap();
+    let chan = a.chan_key(ch);
+    let pads = row_key(&chan, &RowKind::SynthPads);
+    let osc = row_key(&chan, &RowKind::Osc);
+    let _ = a.update(Message::Hot(HotMsg::Flame(pads.clone())));
+    let _ = a.update(Message::Hot(HotMsg::Fold(osc.clone())));
+    assert!(a.is_hot(&pads) && a.projects.meta.rows_folded.contains(&osc));
+    // To tg-mid: the synth's rows are gone from the hotspots, kept with it.
+    pick(&mut a, t, Pos::Mid);
+    assert_eq!(instrument(&a, t).as_deref(), Some(MID_ID));
+    assert!(!a.is_hot(&pads) && !a.projects.meta.rows_folded.contains(&osc), "gone while it sleeps");
+    let kept = a.settings_of(t).dormant_rows.get(SYNTH).cloned().expect("kept with the synth");
+    assert_eq!((kept.hot, kept.folded), (vec![pads.clone()], vec![osc.clone()]));
+    // tg-mid's own hotspot, then back to the synth: its rows come back, tg-mid's go to sleep.
+    let mid = row_key(&chan, &RowKind::MidPads);
+    let _ = a.update(Message::Hot(HotMsg::Flame(mid.clone())));
+    pick(&mut a, t, Pos::Synth);
+    assert!(a.is_hot(&pads) && a.projects.meta.rows_folded.contains(&osc), "back with it");
+    assert!(!a.is_hot(&mid));
+    assert!(a.settings_of(t).dormant_rows.get(MID_ID).is_some_and(|r| r.hot == vec![mid.clone()]));
+    assert!(!a.settings_of(t).dormant_rows.contains_key(SYNTH));
+    // And tg-mid's on the way back there.
+    pick(&mut a, t, Pos::Mid);
+    assert!(a.is_hot(&mid) && !a.is_hot(&pads));
+    // Old settings with none read as before.
+    let old: TrackSettings = serde_json::from_str("{}").unwrap();
+    assert!(old.dormant_rows.is_empty());
+}

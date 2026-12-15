@@ -42,10 +42,8 @@ use crate::model::matrix::{Cycle, Source, Target, What};
 use crate::model::mix::Channel;
 use crate::model::movement as mv;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::knob::KnobInput;
 use crate::ui::scope_lane::{self, Lane, LaneInput};
 use crate::ui::theme;
-use crate::ui::xy::XyInput;
 use iced::widget::{button, column, container, row, space, text, tooltip};
 use iced::{Alignment, Element, Length};
 use std::sync::Arc;
@@ -80,10 +78,29 @@ pub type HostAt = RowAt;
 /// The keys of popups as hosts.
 pub const POPUP: &str = "popup · ";
 
+/// The keys of the mixer's strips as hosts (their lane opens under the strips, see
+/// [`Tangents::auto_slot_for`]).
+pub const MIXER: &str = "mixer · ";
+
+/// The keys of the controls outside rows that have a place of their own for their lane (the
+/// inspector head's sends pad, the variance pad): `place · <what>`.
+pub const PLACE: &str = "place · ";
+
 impl RowAt {
     /// Popup `name` as a host, its lane in channel `ch`'s colour.
     pub fn popup(name: &str, ch: Channel) -> RowAt {
         RowAt { key: format!("{POPUP}{name}"), hot: false, ch }
+    }
+
+    /// Channel `ch`'s mixer strip (its channel key `chan`, see `hotspots::chan_key`) as a host:
+    /// its volume, its pan, the pan's popover.
+    pub fn strip(chan: &str, ch: Channel) -> RowAt {
+        RowAt { key: format!("{MIXER}{chan}"), hot: false, ch }
+    }
+
+    /// Place `name` (outside the rows: the inspector head, the variance section) as a host.
+    pub fn place(name: &str, ch: Channel) -> RowAt {
+        RowAt { key: format!("{PLACE}{name}"), hot: false, ch }
     }
 }
 
@@ -166,25 +183,9 @@ pub struct AutoState {
 
 /// `m`'s touch, if it is a slider's or a pad's (through the hotspots panel's `Via` too).
 fn touch_of(m: &Message) -> Option<Touch> {
-    let knob = |i: &KnobInput| match i {
-        KnobInput::Begin => Some(Touch::Press),
-        KnobInput::Drag { .. } => Some(Touch::Move),
-        KnobInput::End => Some(Touch::Release),
-        KnobInput::Step { .. } => Some(Touch::Wheel),
-        _ => None,
-    };
-    let xy = |i: &XyInput| match i {
-        XyInput::Begin(_) => Some(Touch::Press),
-        XyInput::Drag { .. } => Some(Touch::Move),
-        XyInput::End => Some(Touch::Release),
-        _ => None,
-    };
     match m {
         Message::Bound(e) => e.touch(),
         Message::Hot(HotMsg::Via(_, inner)) => touch_of(inner),
-        Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i)) => knob(i),
-        Message::Mix(MixMsg::Sends(_, i)) => xy(i),
-        Message::Variance(super::variance::VarianceMsg::Pad(_, i)) => xy(i),
         _ => None,
     }
 }
@@ -675,6 +676,15 @@ impl Tangents {
         container(inner).width(Length::Fill).height(h).clip(true).into()
     }
 
+    /// One slot for a block of hosts (the hosts `of` accepts: the mixer's strips): the lane of
+    /// whichever of them it is on; always there, as [`Self::auto_slot`].
+    pub(super) fn auto_slot_for(&self, of: impl Fn(&RowAt) -> bool) -> Element<'_, Message> {
+        match self.auto.lane.as_ref().map(|l| &l.row).filter(|r| of(r)) {
+            Some(row) => self.auto_slot(row),
+            None => container(space()).width(Length::Fill).height(0.0).clip(true).into(),
+        }
+    }
+
     fn auto_lane_view<'a>(&'a self, l: &'a AutoLane, open: f32) -> Element<'a, Message> {
         let stopped = !l.capturing() && l.closing.is_none();
         let hint = if l.cap.full {
@@ -718,7 +728,7 @@ impl Tangents {
 }
 
 impl Tangents {
-    /// The look-only instance's steps (see `look`): `auto:<slider|pad|shape>[-hot][:<stage>][:playing]`,
+    /// The look-only instance's steps (see `look`): `auto:<slider|pad|shape|strip|sends>[-hot][:<stage>][:playing]`,
     /// a made-up capture on the synth's mix fader (its oscillators' row) or its filter pad, in
     /// its inspector or (`-hot`) the hotspots panel (gather the row there first), or (`shape`)
     /// on the selected canvas shapes' y offset, in their panel; the stage is
@@ -748,10 +758,18 @@ impl Tangents {
             let ids: Vec<u64> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).map(|s| s.id).collect();
             self.shape_binding(&ids, crate::model::shape_xf::Field::Dy).map(|b| b.targets())
         });
-        let (targets, links, row) = match shape_links {
-            Some(Some(links)) => (links.iter().filter_map(|a| a.first().cloned()).collect(), links, self.shape_panel_host()),
-            Some(None) => return false,
-            None => {
+        // `strip`: the synth's volume on its mixer strip (its lane under the strips); `sends`:
+        // its sends pad (under the inspector's head).
+        let own = match kind {
+            "strip" => Some((self.volume_axes(ch), self.strip_host(ch))),
+            "sends" => Some((self.sends_axes(ch), self.sends_host(ch))),
+            _ => None,
+        };
+        let (targets, links, row) = match (own, shape_links) {
+            (Some((links, row)), _) => (links.iter().filter_map(|a| a.first().cloned()).collect(), links, row),
+            (None, Some(Some(links))) => (links.iter().filter_map(|a| a.first().cloned()).collect(), links, self.shape_panel_host()),
+            (None, Some(None)) => return false,
+            (None, None) => {
                 let Some(targets) = self.control_targets(&press).filter(|t| !t.is_empty()) else { return false };
                 let links = targets.iter().map(|t| vec![t.clone()]).collect();
                 (targets, links, RowAt { key: row_key(&self.chan_key(ch), &row_kind), hot, ch })

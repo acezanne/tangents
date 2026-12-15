@@ -583,9 +583,9 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 (super::bind::inst_knob(app, "cutoff", KnobInput::Begin), super::bind::inst_knob(app, "cutoff", KnobInput::End))
             }
             "volume" => {
-                (Message::Mix(super::mixer::MixMsg::Volume(inst, KnobInput::Begin)), Message::Mix(super::mixer::MixMsg::Volume(inst, KnobInput::End)))
+                (super::bind::strip_volume(app, inst, KnobInput::Begin), super::bind::strip_volume(app, inst, KnobInput::End))
             }
-            "pan" => (Message::Mix(super::mixer::MixMsg::Pan(inst, KnobInput::Begin)), Message::Mix(super::mixer::MixMsg::Pan(inst, KnobInput::End))),
+            "pan" => (super::bind::strip_pan(app, inst, KnobInput::Begin), super::bind::strip_pan(app, inst, KnobInput::End)),
             "aux-solo" => {
                 use crate::ui::switch::SwitchInput;
                 (Message::Mix(super::mixer::MixMsg::AuxSolo(SwitchInput::Press)), Message::Mix(super::mixer::MixMsg::AuxSolo(SwitchInput::Release)))

@@ -772,7 +772,6 @@ impl Tangents {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::app::mixer::MixMsg;
     use crate::controls::MidiWhat;
     use crate::model::mix::Channel;
     use crate::model::project::Store;
@@ -910,12 +909,13 @@ pub(crate) mod tests {
         run_for(&mut a, 60);
         a.ctl.controls.hub.set(cc, 0.2);
         run_for(&mut a, 60);
-        let _ = a.update(Message::Mix(MixMsg::Volume(Channel::Drums, KnobInput::Begin)));
+        let vol = |a: &crate::app::Tangents, i| crate::app::bind::strip_volume(a, Channel::Drums, i);
+        let _ = a.update(vol(&a, KnobInput::Begin));
         for _ in 0..3 {
-            let _ = a.update(Message::Mix(MixMsg::Volume(Channel::Drums, KnobInput::Drag { dy: -8.0, fine: false })));
+            let _ = a.update(vol(&a, KnobInput::Drag { dy: -8.0, fine: false }));
             run_for(&mut a, 30);
         }
-        let _ = a.update(Message::Mix(MixMsg::Volume(Channel::Drums, KnobInput::End)));
+        let _ = a.update(vol(&a, KnobInput::End));
         run_for(&mut a, 60);
         let dir = a.sess.live.as_ref().unwrap().dir.clone();
         let _ = a.update(sess(SessMsg::Toggle));

@@ -2,12 +2,12 @@
 //! of the sources under `src/app` for the raw control widgets (iced's sliders, the app's fader,
 //! xy pad, range slider and effect pads) outside the builders, compared file by file with the
 //! list below, each with its reason. A new raw call site fails the test: make it a bound
-//! control (`bound_hslider`, `bound_fader`, `bound_pad`, `bound_range`), or list it with a
+//! control (`bound_hslider`, `bound_fader`, `bound_pad`, `bound_range`, `bound_knob`), or list it with a
 //! reason. A listed one that is gone fails too: take it off the list. The "stage N" entries
 //! are the migration still to do.
 //!
 //! A call counts as bound when its line calls a builder (`bound_pad(`, `bound_fader(`,
-//! `bound_range(`): the builders take the widget drawn with the input mapping they give.
+//! `bound_range(`, `bound_knob(`): the builders take the widget drawn with the input mapping they give.
 //! `Fader::new` builds a fader's look (a bound fader is given one), so it is not counted;
 //! `fader::view(` is what wires one.
 
@@ -50,17 +50,11 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("look_feel.rs", "slider(", 1, "settings: look & feel (note colours' depth)"),
     ("matrix_view.rs", "slider(", 4, "the matrix window: a row's own gain and slew; stage 3: a row's physics settings (through the tables)"),
     ("matrix_view.rs", "xy::view(", 2, "the matrix window: a row's own transformer (speed, depth)"),
-    ("multitrack.rs", "fader::view(", 1, "stage 3: a multitrack group's channel level (a mixer strip)"),
-    ("multitrack.rs", "pan::view(", 1, "stage 3: a multitrack group's channel pan (a mixer strip)"),
     ("panel.rs", "basics_ui::eq(", 1, "bound inline: each band's handle sends a bound pad's message (tg-basics' graph)"),
-    ("panel.rs", "fader::view(", 3, "stage 3: the mixer strip's volume faders (two); ui: tg-basics' makeup while auto (a press takes over)"),
-    ("panel.rs", "pan::view(", 1, "stage 3: the mixer strip's pan"),
-    ("panel.rs", "slider(", 1, "stage 3: the pan popover"),
-    ("panel.rs", "xy::view(", 1, "stage 3: the sends pad"),
+    ("panel.rs", "fader::view(", 1, "ui: tg-basics' makeup while auto (a press takes over)"),
     ("physics.rs", "slider(", 1, "stage 3: a tangent's physics settings (through the tables)"),
     ("settings_view.rs", "slider(", 1, "settings: a track's swing override"),
     ("tips.rs", "slider(", 2, "stage 5: the selection's velocity and a brush stroke's expression (the tips panel)"),
-    ("variance.rs", "variance::view(", 1, "stage 3: the variance pad"),
     ("zoom.rs", "slider(", 1, "ui only: the horizontal zoom"),
     ("zoom.rs", "vertical_slider(", 1, "ui only: the vertical zoom"),
 ];
@@ -85,7 +79,7 @@ fn scanned(file: &str) -> bool {
 /// The raw calls on a line of code (its comment cut off), each once per occurrence.
 fn calls_on(line: &str) -> Vec<&'static str> {
     let code = line.split("//").next().unwrap_or("");
-    if ["bound_pad(", "bound_fader(", "bound_range(", "bound_hslider("].iter().any(|b| code.contains(b)) {
+    if ["bound_pad(", "bound_fader(", "bound_range(", "bound_hslider(", "bound_knob("].iter().any(|b| code.contains(b)) {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -132,6 +126,7 @@ fn the_scan_tells_raw_calls_from_bound_ones() {
     assert!(calls_on("let r = self.slider(s, \"x\", r, &ids, v);").is_empty());
     assert!(calls_on("fn slider(&self) -> Element<'_, Message> {").is_empty());
     assert!(calls_on("self.bound_pad(axes, None, |on| synth_pads::view(pad, on), apply)").is_empty());
+    assert!(calls_on("self.bound_knob(axes, host, |on| pan::view(p, on), apply)").is_empty());
     assert!(calls_on("// fader::view(f, on) in a comment").is_empty());
     assert_eq!(calls_on("self.pickable(fader::view(f, move |i| m(i)))"), vec!["fader::view("]);
 }

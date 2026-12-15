@@ -246,6 +246,30 @@ fn the_shape_panel_with_a_loop_tried_kept_rests() {
 }
 
 #[test]
+fn a_strip_with_its_lane_faded_rests() {
+    rests("mixer strip, lane faded", |l| {
+        msg(l, "auto:strip:stopped");
+        // Left alone, the lane under the strips fades while the audit waits.
+        assert!(l.app.auto.lane.as_ref().is_some_and(|x| x.row.key.starts_with(crate::app::autoauto::MIXER)));
+    });
+}
+
+#[test]
+fn a_strip_with_a_loop_kept_rests() {
+    rests("mixer strip, loop kept", |l| {
+        msg(l, "auto:strip:loop");
+        let _ = l.app.update(Message::Auto(crate::app::autoauto::AutoMsg::Keep));
+    });
+}
+
+#[test]
+fn the_sends_pad_with_its_lane_faded_rests() {
+    rests("sends pad, lane faded", |l| {
+        msg(l, "auto:sends:stopped");
+    });
+}
+
+#[test]
 fn a_matrix_curve_row_on_a_pad_rests() {
     rests("matrix shapes", |l| msg(l, "matrix-shapes:3"));
 }

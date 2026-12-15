@@ -93,9 +93,10 @@
 //!   its sends' pad by two, or a performance pad by two (the panel open);
 //!   `msg=move-playhead:<0..1>` then shows its dot there, and a `drag=` on the pad followed by
 //!   `wait=<ms>` its hand's trail fading;
-//! - auto-automate (see `app::autoauto`): `msg=auto:<slider|pad>[-hot][:<capturing|stopped|loop>][:playing]`,
+//! - auto-automate (see `app::autoauto`): `msg=auto:<slider|pad|strip|sends>[-hot][:<capturing|stopped|loop>][:playing]`,
 //!   a made-up capture under the synth's oscillators' row (its mix fader) or its pads' row (the
-//!   filter pad), in its inspector or (`-hot`: gather the row with `msg=hotspot:i0:synth.osc` or
+//!   filter pad), under the mixer's strips (`strip`: its volume) or the inspector's head
+//!   (`sends`: its sends pad), in its inspector or (`-hot`: gather the row with `msg=hotspot:i0:synth.osc` or
 //!   `synth.pads` and show the panel with `msg=hotspots` first) the hotspots panel; mid-movement,
 //!   stopped (the hint) or a loop picked and previewed; `playing`: begun at bar 2 (bar numbers);
 //! - a take's lane (see `app::rec_lane`): `msg=rec:<audio|roll>[:<recording|stopped|loop>][:add]`,

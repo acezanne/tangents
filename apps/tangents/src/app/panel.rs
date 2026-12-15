@@ -32,7 +32,6 @@ use crate::ui::controls;
 use crate::ui::fader::{self, Fader};
 use crate::ui::flame::{Flame, flame};
 use crate::ui::icons::{Icon, icon};
-use crate::ui::knob::KnobInput;
 use crate::ui::menu::{self, caption, item};
 use crate::ui::pads;
 use crate::ui::pan::{self, Pan};
@@ -40,7 +39,7 @@ use crate::ui::popover::{Align, anchored};
 use crate::ui::synth_pane::readout;
 use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::xy::{self, Xy};
-use iced::widget::{Column, Row, button, column, container, row, scrollable, slider, space, stack, text};
+use iced::widget::{Column, Row, button, column, container, row, scrollable, space, stack, text};
 use iced::{Alignment, Color, Element, Length, Padding};
 use soundcraft_dsp::plugins::basics::BASICS_INFO;
 use soundcraft_dsp::plugins::chop::CHOP_INFO;
@@ -186,7 +185,9 @@ impl Tangents {
         // One panel. Its upper part, a lighter wash: the connected devices, a hairline, the
         // strips and their tabs (the hotspots' flame at the left), down to the inspected
         // channel's line, which closes it.
-        let top = container(column![self.connected_section(), rule(), column![self.mixer(), self.tabs()].spacing(4)].spacing(theme::CARD_GAP))
+        // A strip's auto-automate lane opens under the strips, over their tabs (no height at rest).
+        let strip_lane = self.auto_slot_for(|r| r.key.starts_with(super::autoauto::MIXER));
+        let top = container(column![self.connected_section(), rule(), column![self.mixer(), column![strip_lane, self.tabs()]].spacing(4)].spacing(theme::CARD_GAP))
             .padding(Padding { top: theme::PANEL_PAD - 7.0, right: theme::PANEL_PAD - 7.0, bottom: 0.0, left: theme::PANEL_PAD - 1.0 })
             .width(Length::Fill)
             .style(theme::mixer_lift);
@@ -210,8 +211,12 @@ impl Tangents {
                 inspector = inspector.push(d);
             }
             let inspector = inspector.push(self.inspector()).push(rule()).push(self.effects());
-            let mut body =
-                column![container(self.inspector_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO })].spacing(theme::CARD_GAP);
+            // The sends pad's auto-automate lane opens under the head (no height at rest).
+            let head = column![
+                container(self.inspector_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO }),
+                container(self.auto_slot(&self.sends_host(self.tab()))).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO })
+            ];
+            let mut body = column![head].spacing(theme::CARD_GAP);
             for r in [self.midi_row(), self.overrides(), self.variance_section(), self.pattern_section()].into_iter().flatten() {
                 body = body.push(row_edge(r));
             }
@@ -455,15 +460,17 @@ impl Tangents {
         let mute = bead(self.studio.muted(t), theme::mute(), MixMsg::Mute(ch), "mute");
         let solo = bead(self.studio.soloed(t), theme::solo(), MixMsg::Solo(ch), "solo");
         // Each control follows its rows while playing (see `moved_or`).
-        let v = self.moved_or(&mix(MixMsg::Pan(ch, KnobInput::Begin)), 0, self.studio.pan(ch));
-        let small = self.pickable(pan::view(Pan { value: v, dim, width: w }, move |i| mix(MixMsg::Pan(ch, i))));
+        // Its volume, its pan and the pan's popover are bound controls hosted by the strip (their
+        // auto-automate lane opens under the strips, see `mixer`).
+        let host = self.strip_host(ch);
+        let pan_axes = self.pan_axes(ch);
+        let v = self.moved_or(&super::bind::knob_press(pan_axes.clone()), 0, self.studio.pan(ch));
+        let small = self.bound_knob(pan_axes.clone(), Some(host.clone()), |on| pan::view(Pan { value: v, dim, width: w }, on), move |i| mix(MixMsg::Pan(ch, i)));
         let open = self.view.popup == Some(Popup::Pan(ch));
         let big = open.then(|| {
-            let s = slider(-1.0..=1.0, v, move |x| mix(MixMsg::PanSet(ch, x)))
-                .step(0.01_f32)
-                .width(150)
-                .on_release(mix(MixMsg::PanRelease))
-                .style(theme::thin_slider);
+            let mut f = Fader::new((v + 1.0) / 2.0, pan_text(v));
+            (f.horizontal, f.width, f.height, f.origin) = (true, 150.0, 16.0, 0.5);
+            let s = self.bound_fader(pan_axes, Some(host.clone()), f, move |i| mix(MixMsg::PanBig(ch, i)));
             menu::panel(
                 column![row![caption(format!("{} · pan", self.channel_name(ch))), space().width(Length::Fill), caption(pan_text(v))], s]
                     .spacing(8)
@@ -471,7 +478,8 @@ impl Tangents {
             )
         });
         let pan: Element<'_, Message> = anchored(small, big, Align::Start, Message::Dismiss).into();
-        let db = self.moved_or(&mix(MixMsg::Volume(ch, KnobInput::Begin)), 0, self.studio.volume(ch));
+        let vol_axes = self.volume_axes(ch);
+        let db = self.moved_or(&super::bind::knob_press(vol_axes.clone()), 0, self.studio.volume(ch));
         let mut f = Fader::new(db_to_pos(db), db_text(db));
         f.color = color;
         f.meter = Some(self.meters.of(Some(t)));
@@ -481,7 +489,7 @@ impl Tangents {
         f.width = w;
         f.height = STRIP_FADER_H;
         f.sturdy = true;
-        let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Volume(ch, i))));
+        let fader = self.bound_fader(vol_axes, Some(host), f, move |i| mix(MixMsg::Volume(ch, i)));
         // Play/stop shows what a press does, as the transport's play does: a square while it
         // plays, a triangle while stopped; armed, the triangle pulses until the bar.
         let glow = if armed { self.pending_pulse() } else { 1.0 };
@@ -528,7 +536,8 @@ impl Tangents {
                 row![wire(Length::Fixed(3.0)), space().width(2), name].height(h).align_y(Alignment::Center).into()
             }
         };
-        let db = self.moved_or(&mix(MixMsg::Volume(ch, KnobInput::Begin)), 0, self.studio.volume(ch));
+        let vol_axes = self.volume_axes(ch);
+        let db = self.moved_or(&super::bind::knob_press(vol_axes.clone()), 0, self.studio.volume(ch));
         let mut f = Fader::new(db_to_pos(db), db_text(db));
         f.color = self.channel_color(ch);
         f.stereo = Some(self.meters.main_lr);
@@ -537,7 +546,7 @@ impl Tangents {
         f.width = w;
         f.height = STRIP_FADER_H;
         f.sturdy = true;
-        let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Volume(ch, i))));
+        let fader = self.bound_fader(vol_axes, Some(self.strip_host(ch)), f, move |i| mix(MixMsg::Volume(ch, i)));
         // Its name where the tracks have their play/stop.
         let name =
             container(text("main").size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None)).center_x(w).center_y(PLAY_ROW_H);
@@ -746,26 +755,25 @@ impl Tangents {
     /// A track's xy pad of aux sends, its colour dot the puck.
     fn sends_pad(&self, ch: Channel, color: Color) -> Element<'_, Message> {
         let (x, y) = self.sends_at(ch);
-        let follow =
-            |axis: usize, at: f32| self.moved_by(&mix(MixMsg::Sends(ch, xy::XyInput::Begin(None))), axis).map_or(at, crate::model::mix::send_pos);
+        let axes = self.sends_axes(ch);
+        let follow = |axis: usize, at: f32| self.moved_by(&pad_press(axes.clone()), axis).map_or(at, crate::model::mix::send_pos);
         let (x, y) = if self.xy.is_some() { (x, y) } else { (follow(0, x), follow(1, y)) };
         let quiet = match ch {
             Channel::Inst(i) => self.quiet().get(i).copied().unwrap_or(false),
             Channel::Audio(t) => self.studio.muted(soundcraft_engine::model::TrackId(t)),
             _ => self.studio.muted(self.studio.drums),
         };
-        let pad = self.pickable(xy::view(
-            Xy {
-                x,
-                y,
-                color,
-                readout: (format!("1 {}", send_text(send_db(x))), format!("2 {}", send_text(send_db(y)))),
-                dim: quiet,
-                lift: true,
-                route: self.pad_glide(&mix(MixMsg::Sends(ch, xy::XyInput::Begin(None))), (x, y)),
-            },
-            move |i| mix(MixMsg::Sends(ch, i)),
-        ));
+        let xy = Xy {
+            x,
+            y,
+            color,
+            readout: (format!("1 {}", send_text(send_db(x))), format!("2 {}", send_text(send_db(y)))),
+            dim: quiet,
+            lift: true,
+            route: self.pad_glide(&pad_press(axes.clone()), (x, y)),
+        };
+        // A bound pad; its auto-automate lane opens under the inspector's head.
+        let pad = self.bound_pad(axes, Some(self.sends_host(ch)), |on| xy::view(xy, on), move |i| mix(MixMsg::Sends(ch, i)));
         iced::widget::tooltip(
             pad,
             container(text("sends: across aux 1, up aux 2").size(theme::CAPTION)).padding([4, 8]).style(theme::popover),

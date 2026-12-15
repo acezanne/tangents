@@ -22,7 +22,6 @@
 use super::matrix::Offer;
 use super::matrix_window::MatrixMsg;
 use super::mixer::MixMsg;
-use super::variance::VarianceMsg;
 use super::{Message, Tangents};
 use crate::model::matrix::{Source, Target, What};
 use crate::model::mix::Channel;
@@ -30,10 +29,8 @@ use crate::model::shapes::{self, Shape};
 use crate::model::wave::WaveKind;
 use crate::state::CANVAS_TOOLS;
 use crate::ui::icons::icon;
-use crate::ui::knob::KnobInput;
 use crate::ui::menu;
 use crate::ui::theme::{self, TEXT_SM};
-use crate::ui::xy::XyInput;
 use iced::widget::{Column, button, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Point, Task};
 
@@ -278,19 +275,7 @@ impl Tangents {
     /// [`Self::control_targets`] of the controls not yet bound (see `bind`): each message names
     /// its channel or its track.
     fn targets_in(&self, m: &Message) -> Option<Vec<Target>> {
-        let track = |ch: Channel| self.studio.channel_track(ch).map(|t| t.0);
         let targets = match m {
-            Message::Mix(MixMsg::Volume(ch, KnobInput::Begin)) => vec![Target { track: track(*ch)?, what: What::Volume }],
-            Message::Mix(MixMsg::Pan(ch, KnobInput::Begin)) => vec![Target { track: track(*ch)?, what: What::Pan }],
-            Message::Mix(MixMsg::Sends(ch, XyInput::Begin(_))) => {
-                let t = track(*ch)?;
-                vec![Target { track: t, what: What::Send { n: 0 } }, Target { track: t, what: What::Send { n: 1 } }]
-            }
-            // The variance pad: predictability across, intensity up.
-            Message::Variance(VarianceMsg::Pad(t, XyInput::Begin(_))) => {
-                vec![Target { track: *t, what: What::Variance { which: 1 } }, Target { track: *t, what: What::Variance { which: 0 } }]
-            }
-            Message::Device(super::device::DeviceMsg::Bar(t, key, crate::ui::device_bar::BarInput::Begin(_))) => vec![self.device_target(*t, key)?],
             Message::Mix(MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Press)) => vec![self.aux_solo_target()?],
             // A physics slider (a tangent's or a row's, see `physics`): its first move.
             Message::Phys(super::physics::PhysMsg::Set(owner, p, _)) => vec![Target { track: 0, what: What::Physics { owner: *owner, param: p.index() } }],
@@ -304,15 +289,9 @@ impl Tangents {
 
     /// Whether `m` is a control's input (`Some(true)` its release).
     fn control_input(m: &Message) -> Option<bool> {
-        let knob = |i: &KnobInput| Some(*i == KnobInput::End);
-        let xy = |i: &XyInput| Some(*i == XyInput::End);
         match m {
             Message::Bound(e) => e.release(),
             Message::Hot(super::hotspots::HotMsg::Via(_, inner)) => Self::control_input(inner),
-            Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i)) => knob(i),
-            Message::Mix(MixMsg::Sends(_, i)) => xy(i),
-            Message::Mix(MixMsg::PanSet(..) | MixMsg::PanRelease) => Some(matches!(m, Message::Mix(MixMsg::PanRelease))),
-            Message::Variance(VarianceMsg::Pad(_, i)) => xy(i),
             Message::Phys(super::physics::PhysMsg::Set(..)) => Some(false),
             // A click, its press and release in one (see [`Self::is_click`]).
             Message::Chords(super::chords::ChordMsg::Pick(_)) | Message::Section(super::sections::SectionMsg::Play(_)) => Some(false),
@@ -321,11 +300,6 @@ impl Tangents {
                 crate::ui::switch::SwitchInput::Press | crate::ui::switch::SwitchInput::Hold(true) => Some(false),
                 crate::ui::switch::SwitchInput::Release | crate::ui::switch::SwitchInput::Hold(false) => Some(true),
                 crate::ui::switch::SwitchInput::Context(_) => None,
-            },
-            Message::Device(super::device::DeviceMsg::Bar(_, _, i)) => match i {
-                crate::ui::device_bar::BarInput::Begin(_) | crate::ui::device_bar::BarInput::Move(_) => Some(false),
-                crate::ui::device_bar::BarInput::End => Some(true),
-                crate::ui::device_bar::BarInput::Context(_) => None,
             },
             _ => None,
         }

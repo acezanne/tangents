@@ -12,7 +12,9 @@
 //! A row is known by its channel's key (`t12`: its track's id; `main`; `aux0`) and its kind
 //! (`synth.pads`, `fx.1.tg-space`: an effect by its slot and plugin), so it keeps across
 //! renames, saves and the effects' order; a row that is gone (its effect or track removed, its
-//! instrument changed) is dropped, from the hotspots and the folds alike. A duplicated track is
+//! instrument changed) is dropped, from the hotspots and the folds alike; the instrument switch
+//! keeps a dormant instrument's with it and puts them back when it plays again (see
+//! `inst_switch`). A duplicated track is
 //! a new track: no hotspots of its own.
 //!
 //! What is gathered and folded is the project's (in its tangents file), a view setting, no undo

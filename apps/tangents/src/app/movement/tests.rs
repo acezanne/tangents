@@ -1,4 +1,6 @@
 use super::*;
+use crate::ui::knob::KnobInput;
+use crate::ui::xy::XyInput;
 use crate::app::roll::tests_support::app;
 use crate::model::matrix::PerfKind;
 use crate::model::mix::Channel;
@@ -14,8 +16,10 @@ fn volume(a: &App) -> Target {
     Target { track: a.studio.channel_track(Channel::Inst(0)).unwrap().0, what: What::Volume }
 }
 
+/// The first instrument's volume fader on its mixer strip (a bound control).
 fn fader(a: &mut App, i: KnobInput) {
-    let _ = a.update(Message::Mix(MixMsg::Volume(Channel::Inst(0), i)));
+    let m = crate::app::bind::strip_volume(a, Channel::Inst(0), i);
+    let _ = a.update(m);
 }
 
 fn mv(a: &mut App, m: MoveMsg) {
@@ -38,7 +42,8 @@ fn a_right_click_opens_the_controls_menu_and_does_not_move_it() {
     assert_eq!(a.studio.volume(Channel::Inst(0)), before);
     assert!(!a.studio.engine.can_undo() || a.studio.engine.undo_history().last().is_none_or(|l| !l.contains("volume")));
     // An xy pad: both axes.
-    let _ = a.update(Message::Mix(MixMsg::Sends(Channel::Inst(0), XyInput::Context(spot()))));
+    let m = crate::app::bind::sends_pad(&a, Channel::Inst(0), XyInput::Context(spot()));
+    let _ = a.update(m);
     assert_eq!(a.movement.menu.as_ref().unwrap().targets.len(), 2);
 }
 
@@ -226,7 +231,7 @@ fn a_recorded_fader_follows_its_take_while_playing() {
     fader(&mut a, KnobInput::End);
     at(&mut a, len * 6 / 10);
     mv(&mut a, MoveMsg::Stop);
-    let press = Message::Mix(MixMsg::Volume(Channel::Inst(0), KnobInput::Begin));
+    let press = crate::app::bind::knob_press(a.volume_axes(Channel::Inst(0)));
     // Stopped: the fader shows where it is set.
     assert_eq!(a.moved_by(&press, 0), None);
     let ticks = a.studio.total_ticks();

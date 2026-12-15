@@ -3,6 +3,8 @@
 //! opens under their row mid-drag; the lane's picks work by pointer.
 
 use super::*;
+use crate::ui::knob::KnobInput;
+use crate::ui::xy::XyInput;
 use crate::ui::knob::KnobEvent;
 use crate::app::hotspots::{RowKind, row_key};
 use crate::look::Look;

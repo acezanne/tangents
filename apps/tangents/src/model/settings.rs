@@ -203,6 +203,23 @@ pub struct TrackSettings {
     /// was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plug_in: Option<String>,
+    /// The dormant instruments' hotspots and folds (their rows' keys, see `app::hotspots`), by
+    /// plugin id: kept while the instrument switch plays another, put back when it plays that
+    /// one again (see `app::inst_switch`). Tangents-only, an undo step with the switch.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dormant_rows: BTreeMap<String, DormantRows>,
+}
+
+/// A dormant instrument's rows as the hotspots kept them (see `TrackSettings::dormant_rows`):
+/// the rows gathered, folded in its inspector, folded in the hotspots panel.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DormantRows {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hot: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folded: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hot_folded: Vec<String>,
 }
 
 /// A multitrack group's channels, in their order (the first on top).
@@ -595,6 +612,7 @@ impl TrackSettings {
             || self.midi_in.is_some()
             || self.midi_rec.is_some()
             || !self.dormant.is_empty()
+            || !self.dormant_rows.is_empty()
             || self.plug_in.is_some()
     }
 

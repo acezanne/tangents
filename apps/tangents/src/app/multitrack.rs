@@ -14,7 +14,7 @@ use super::{Message, Tangents};
 use crate::model::mix::{Channel, db_text, db_to_pos};
 use crate::model::settings::{Chan, Group};
 use crate::ui::controls;
-use crate::ui::fader::{self, Fader};
+use crate::ui::fader::Fader;
 use crate::ui::knob::KnobInput;
 use crate::ui::pan;
 use crate::ui::theme;
@@ -197,13 +197,18 @@ impl Tangents {
                 .padding(0)
                 .style(controls::toggle_style(c.solo))
                 .on_press(sub(t, SubMsg::Solo(i)));
-            let db = self.studio.volume(ch);
+            // Bound controls (see `bind`), hosted by the channels' row (its messages say so):
+            // their auto-automate lane opens under it.
+            let (vol, pan_axes) = (self.volume_axes(ch), self.pan_axes(ch));
+            let db = self.moved_or(&super::bind::knob_press(vol.clone()), 0, self.studio.volume(ch));
             let mut f = Fader::new(db_to_pos(db), db_text(db));
             (f.color, f.width, f.height, f.dim, f.top_readout) = (color, STRIP_W, FADER_H, q, true);
             f.marks = vec![db_to_pos(0.0)];
             f.meter = Some(self.meters.of(Some(TrackId(c.track))));
-            let level = fader::view(f, move |k| Message::Mix(MixMsg::Volume(ch, k)));
-            let p = pan::view(pan::Pan { value: self.studio.pan(ch), dim: q, width: STRIP_W }, move |k| Message::Mix(MixMsg::Pan(ch, k)));
+            let level = self.bound_fader(vol, None, f, move |k| Message::Mix(MixMsg::Volume(ch, k)));
+            let value = self.moved_or(&super::bind::knob_press(pan_axes.clone()), 0, self.studio.pan(ch));
+            let pan = pan::Pan { value, dim: q, width: STRIP_W };
+            let p = self.bound_knob(pan_axes, None, |on| pan::view(pan, on), move |k| Message::Mix(MixMsg::Pan(ch, k)));
             let name = text(crate::multitrack::label(c)).size(theme::CAPTION).color(if q { theme::text_faint() } else { theme::text_dim() });
             let strip = column![on, solo, level, p, name].spacing(3).align_x(Alignment::Center);
             strips = strips.push(container(strip).width(Length::Fill).center_x(Length::Fill));

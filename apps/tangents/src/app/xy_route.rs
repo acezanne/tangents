@@ -367,7 +367,7 @@ impl Tangents {
         }
         let _ = self.update(Message::Mix(super::mixer::MixMsg::Tab(Channel::Inst(0))));
         let press = if what == "sends" {
-            Message::Mix(super::mixer::MixMsg::Sends(Channel::Inst(0), crate::ui::xy::XyInput::Begin(None)))
+            super::bind::pad_press(self.sends_axes(Channel::Inst(0)))
         } else {
             super::bind::pad_press(self.inst_axes(Channel::Inst(0), &crate::ui::synth_pads::Which::Filter.ids()))
         };
