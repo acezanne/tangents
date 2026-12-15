@@ -15,6 +15,7 @@ pub mod cut;
 pub mod drum_select;
 pub mod drum_take;
 pub mod drums;
+pub mod edge_zoom;
 pub mod envelope;
 pub mod family;
 pub mod fretboard;

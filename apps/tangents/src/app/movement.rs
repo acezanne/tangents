@@ -174,6 +174,8 @@ pub struct Rec {
     history: usize,
     trace: Vec<Vec<f32>>,
     pub note: Option<String>,
+    /// When recording began (the "ROLLING" reel's turn, see `ui::rolling`).
+    rolling_since: Option<std::time::Instant>,
 }
 
 impl Rec {
@@ -193,6 +195,7 @@ impl Rec {
             history: 0,
             trace: Vec::new(),
             note: None,
+            rolling_since: None,
         }
     }
 
@@ -650,6 +653,7 @@ impl Tangents {
             let due = r.begin.is_some_and(|b| t >= b);
             if (r.begin.is_none() && moved) || due {
                 r.state = RecState::Recording;
+                r.rolling_since = Some(std::time::Instant::now());
                 r.began = Some(now);
                 // From where it rested, so the first movement starts from there.
                 if r.begin.is_none() {
@@ -1089,6 +1093,7 @@ impl Tangents {
             "move-recording" => {
                 let Some(Panel { targets, stage: Stage::Rec(r), .. }) = &mut self.movement.panel else { return false };
                 r.state = RecState::Recording;
+                r.rolling_since = Some(std::time::Instant::now());
                 r.trace = (0..targets.len()).map(|k| (0..TRACE_N).map(|i| made_up(i as f64 / TRACE_N as f64 * 0.8, k) as f32).collect()).collect();
             }
             "move-take" => {
@@ -1361,7 +1366,10 @@ impl Tangents {
                 crate::ui::controls::primary("stop", Some(m(MoveMsg::Stop)))
             ]
         };
-        col = col.push(text(state).size(CAPTION).color(if r.state == RecState::Recording { theme::text() } else { theme::text_dim() }));
+        // While recording: "ROLLING" and its turning reel before the words (no width otherwise).
+        let rolling = (r.state == RecState::Recording).then(|| crate::ui::rolling::angle(r.rolling_since.map_or(std::time::Duration::ZERO, |t| t.elapsed())));
+        let words = text(state).size(CAPTION).color(if r.state == RecState::Recording { theme::text() } else { theme::text_dim() });
+        col = col.push(row![crate::ui::rolling::view(rolling), words].spacing(if rolling.is_some() { 8 } else { 0 }).align_y(Alignment::Center));
         col = col.push(action.spacing(6).align_y(Alignment::Center));
         let traces_h = match p.targets.len() {
             n if n > FEW => n as f32 * 20.0,

@@ -181,6 +181,80 @@ pub struct AutoState {
     armed: Option<Armed>,
     /// The clock moved on by this much (tests and the look-only instance).
     pub skew: Duration,
+    /// A lane opened in a scrolling panel waits to be scrolled into view (see
+    /// [`Tangents::auto_reveal`]), once the hand has let go (`let_go`) or the capture stopped.
+    reveal: bool,
+    let_go: bool,
+}
+
+/// The inspector's (and the hotspots panel's) scrolling list, and the open lane's slot in it.
+pub const INSPECTOR_SCROLL: &str = "tangents-inspector";
+pub const AUTO_SLOT: &str = "tangents-auto-slot";
+/// Room left under a lane scrolled into view.
+const REVEAL_MARGIN: f32 = 8.0;
+
+/// The scroll offset that brings a lane into view: a list `view_h` high scrolled to `offset`, the
+/// lane's slot `top` from the list's top (unscrolled), the lane `h` high once open. `None`: it is
+/// in view already. Only ever scrolls as far as needed (down to show its bottom, or up to its top).
+pub fn reveal_offset(view_h: f32, offset: f32, top: f32, h: f32) -> Option<f32> {
+    let bottom = top + h + REVEAL_MARGIN;
+    if top < offset {
+        Some((top - REVEAL_MARGIN).max(0.0))
+    } else if bottom > offset + view_h {
+        // Not past its top (a lane taller than the list shows its top).
+        Some((bottom - view_h).min(top - REVEAL_MARGIN).max(0.0))
+    } else {
+        None
+    }
+}
+
+/// Finds the inspector's list and the open lane's slot, then scrolls the list so the lane shows
+/// (see [`reveal_offset`]); nothing if the slot is not in the list.
+struct Reveal {
+    h: f32,
+    list: Option<(iced::Rectangle, iced::Rectangle, iced::Vector)>,
+    slot: Option<iced::Rectangle>,
+}
+
+impl iced::advanced::widget::Operation for Reveal {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::advanced::widget::Id>,
+        bounds: iced::Rectangle,
+        content: iced::Rectangle,
+        translation: iced::Vector,
+        _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if id == Some(&iced::advanced::widget::Id::new(INSPECTOR_SCROLL)) {
+            self.list = Some((bounds, content, translation));
+        }
+    }
+
+    fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle) {
+        if id == Some(&iced::advanced::widget::Id::new(AUTO_SLOT)) {
+            self.slot = Some(bounds);
+        }
+    }
+
+    fn finish(&self) -> iced::advanced::widget::operation::Outcome<()> {
+        use iced::advanced::widget::operation::{Outcome, scrollable};
+        let (Some((list, content, t)), Some(slot)) = (self.list, self.slot) else { return Outcome::None };
+        // Only a slot inside the list (the inspector head's is above it).
+        if slot.y < content.y || slot.y > content.y + content.height {
+            return Outcome::None;
+        }
+        match reveal_offset(list.height, t.y, slot.y - content.y, self.h) {
+            Some(y) => Outcome::Chain(Box::new(scrollable::scroll_to(
+                iced::advanced::widget::Id::new(INSPECTOR_SCROLL),
+                scrollable::AbsoluteOffset { x: None, y: Some(y) },
+            ))),
+            None => Outcome::None,
+        }
+    }
 }
 
 /// `m`'s touch, if it is a slider's or a pad's (through the hotspots panel's `Via` too).
@@ -210,6 +284,12 @@ impl AutoLane {
     pub fn capturing(&self) -> bool {
         matches!(self.stage, Stage::Capturing { .. })
     }
+
+    /// "ROLLING"'s reel angle while capturing (see `ui::rolling`), from the first movement; none
+    /// once the capture stopped.
+    pub fn rolling(&self, now: Instant) -> Option<f32> {
+        (self.capturing() && self.closing.is_none()).then(|| crate::ui::rolling::angle(now.saturating_duration_since(self.t0)))
+    }
 }
 
 impl Tangents {
@@ -230,6 +310,19 @@ impl Tangents {
         self.auto.lane.as_ref().is_some_and(|l| {
             l.capturing() || l.closing.is_some() || l.openness(now) < 1.0 || !l.cap.eased(l.span) || l.preview.is_some()
         })
+    }
+
+    /// The lane just opened in the inspector (or the hotspots panel), scrolled into view once the
+    /// hand has let go of the control (a release, or the capture stopped: never under a pointer
+    /// still dragging a pad): the scroll it needs, as a task; none when nothing waits.
+    pub(super) fn auto_reveal(&mut self) -> Option<iced::Task<Message>> {
+        let lane = self.auto.lane.as_ref()?;
+        if !self.auto.reveal || !(self.auto.let_go || !lane.capturing()) {
+            return None;
+        }
+        self.auto.reveal = false;
+        let op = Reveal { h: scope_lane::HEIGHT + GAP, list: None, slot: None };
+        Some(iced::advanced::widget::operate(op).discard())
     }
 
     /// A message from a row: unwrapped, its row noted for this message only.
@@ -315,6 +408,7 @@ impl Tangents {
         let _ = lane;
         let beat = self.auto_beat(now);
         self.auto_sample(beat);
+        self.auto.let_go |= touch == Touch::Release;
         if matches!(touch, Touch::Release | Touch::Wheel)
             && let Some(AutoLane { stage: Stage::Capturing { held, released }, .. }) = &mut self.auto.lane
         {
@@ -350,6 +444,9 @@ impl Tangents {
         }
         let names = a.targets.iter().map(|t| self.param_short(t)).collect();
         let span = cap.span();
+        // In a scrolling panel, the lane is brought into view once the hand lets go.
+        self.auto.reveal = !a.row.key.starts_with(POPUP) && !a.row.key.starts_with(MIXER) && !a.row.key.starts_with(PLACE);
+        self.auto.let_go = false;
         self.auto.lane = Some(AutoLane {
             row: a.row,
             targets: a.targets,
@@ -687,7 +784,9 @@ impl Tangents {
             Some(l) if h >= 1.0 => self.auto_lane_view(l, open),
             _ => space().into(),
         };
-        container(inner).width(Length::Fill).height(h).clip(true).into()
+        let slot = container(inner).width(Length::Fill).height(h).clip(true);
+        // The open lane's slot is found by its id to scroll it into view (see `auto_reveal`).
+        if lane.is_some() { slot.id(AUTO_SLOT).into() } else { slot.into() }
     }
 
     /// One slot for a block of hosts (the hosts `of` accepts: the mixer's strips): the lane of
@@ -720,6 +819,7 @@ impl Tangents {
             legend,
             alpha: open,
             pick: stopped,
+            rolling: l.rolling(self.auto_now()),
         };
         let scope = scope_lane::view(lane, scope_lane::HEIGHT, |i| Message::Auto(AutoMsg::Lane(i)));
         let keep = stopped && l.region.is_some();

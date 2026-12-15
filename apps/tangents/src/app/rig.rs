@@ -63,6 +63,7 @@ pub struct Port {
 pub struct RigState {
     /// The devices on the interfaces (the prefs').
     pub rig: Rig,
+    /// Folded to one row of lights (the default, see [`folded_by_default`]).
     pub folded: bool,
     /// Each port's in and out lights.
     lights: HashMap<String, (Blink, Blink)>,
@@ -87,13 +88,30 @@ pub fn audio_text(name: &str, rate: u32, buffer: Option<u32>) -> String {
     s
 }
 
+/// "connected" starts folded (the mixer is what the panel is for); a problem still shows in the
+/// folded head (see [`Tangents::rig_alert`]).
+pub fn folded_by_default() -> RigState {
+    RigState { folded: true, ..RigState::default() }
+}
+
 impl Tangents {
+    /// A problem the folded head still says, short: no output, or dropouts just now.
+    pub(super) fn rig_alert(&self) -> Option<&'static str> {
+        if self.player.silent {
+            Some("no output")
+        } else if self.rig.warn {
+            Some("dropouts")
+        } else {
+            None
+        }
+    }
+
     /// Loads the devices on the interfaces and the fold from the prefs (at start).
     pub(super) fn load_rig_prefs(&mut self) {
         if let Some(s) = &self.projects.store {
             let p = s.prefs();
             self.rig.rig = p.rig;
-            self.rig.folded = p.connected_folded;
+            self.rig.folded = p.connected_folded.unwrap_or(true);
         }
     }
 
@@ -101,7 +119,8 @@ impl Tangents {
         let Some(store) = &self.projects.store else { return };
         let mut prefs = store.prefs();
         prefs.rig = self.rig.rig.clone();
-        prefs.connected_folded = self.rig.folded;
+        // The default (folded) is not written: only an unfold by hand is kept as such.
+        prefs.connected_folded = (!self.rig.folded || prefs.connected_folded.is_some()).then_some(self.rig.folded);
         let r = store.write_prefs(&prefs);
         self.report(r);
     }
@@ -264,12 +283,22 @@ impl Tangents {
         let pads = &self.ctl.status.pads;
         let browser_on = self.phone.server.is_some();
         let chevron = if self.rig.folded { crate::ui::icons::Icon::ChevronRight } else { crate::ui::icons::Icon::ChevronDown };
-        let mut head = row![
-            button(row![crate::ui::icons::icon(chevron, 10.0, theme::text_faint()), caption("connected")].spacing(4).align_y(Alignment::Center))
-                .padding(0)
-                .style(theme::icon_button(false))
-                .on_press(rig(RigMsg::Fold))
+        // Folded, a problem still shows beside the caption: a dot and a word in the error tint
+        // (always there, empty when all is well, so the head keeps its shape).
+        let alert = if self.rig.folded { self.rig_alert() } else { None };
+        let dot = container(space()).width(controls::LED).height(controls::LED).style(move |_| iced::widget::container::Style {
+            background: alert.map(|_| iced::Background::Color(theme::error())),
+            border: iced::Border { radius: (controls::LED / 2.0).into(), ..Default::default() },
+            ..Default::default()
+        });
+        let caption_row = row![
+            crate::ui::icons::icon(chevron, 10.0, theme::text_faint()),
+            caption("connected"),
+            row![dot, text(alert.unwrap_or("")).size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None)].spacing(4).align_y(Alignment::Center)
         ]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        let mut head = row![button(caption_row).padding(0).style(theme::icon_button(false)).on_press(rig(RigMsg::Fold))]
         .spacing(8)
         .align_y(Alignment::Center);
         let audio_color = if self.rig.warn { theme::error() } else { theme::accent() };
@@ -424,6 +453,48 @@ fn quiet_button(e: Element<'static, Message>, press: Message) -> Element<'static
 mod tests {
     use super::*;
     use crate::app::midi::MidiMsg;
+
+    #[test]
+    fn connected_starts_folded_keeps_a_fold_by_hand_and_old_prefs_load() {
+        use crate::model::project::{Prefs, Store};
+        let root = crate::tempdir::TempDir::new("rig-fold");
+        let store = || Store::new(root.to_path_buf());
+        let boot = || Tangents::boot(Some(store()));
+        assert!(Tangents::boot(None).rig.folded, "folded with no store");
+        let mut a = boot();
+        assert!(a.rig.folded, "folded when the prefs say nothing");
+        a.rig_msg(RigMsg::Fold);
+        assert!(!a.rig.folded);
+        assert_eq!(store().prefs().connected_folded, Some(false), "an unfold by hand is kept");
+        drop(a);
+        let mut b = boot();
+        assert!(!b.rig.folded, "and the next start has it open");
+        b.rig_msg(RigMsg::Fold);
+        assert_eq!(store().prefs().connected_folded, Some(true));
+        // Old prefs: `true` (folded by hand) stays folded; nothing (never touched, or opened) folds.
+        for (json, folded) in [("{\"connected_folded\": true}", true), ("{}", true), ("{\"connected_folded\": false}", false)] {
+            let p: Prefs = serde_json::from_str(json).unwrap_or_else(|e| panic!("{json}: {e}"));
+            assert_eq!(p.connected_folded.unwrap_or(true), folded, "{json}");
+        }
+        let text = serde_json::to_string(&Prefs::default()).unwrap_or_default();
+        assert!(!text.contains("connected_folded"), "the default is not written: {text}");
+    }
+
+    #[test]
+    fn folded_the_head_still_says_a_silent_output_or_dropouts() {
+        let mut a = Tangents::boot(None);
+        assert!(a.rig.folded);
+        a.player.silent = true;
+        assert_eq!(a.rig_alert(), Some("no output"));
+        a.player.silent = false;
+        a.rig.warn = false;
+        assert_eq!(a.rig_alert(), None, "all well: nothing");
+        a.rig.warn = true;
+        assert_eq!(a.rig_alert(), Some("dropouts"));
+        let _ = a.connected_section();
+        a.rig.folded = false;
+        let _ = a.connected_section();
+    }
 
     #[test]
     fn the_audio_line_says_the_latency_from_the_rate_and_the_buffer() {

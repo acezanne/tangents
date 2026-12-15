@@ -72,6 +72,39 @@ pub struct ThemePrefs {
     /// The canvas's modulation curves' colour (see `Shape::mod_curve`).
     #[serde(default, skip_serializing_if = "CurveColour::is_default")]
     pub curve_colour: CurveColour,
+    /// The wordmark's glow onto the background (the welcome screen's pad; see `ui::glow`):
+    /// the centre (the default) is none.
+    #[serde(default, skip_serializing_if = "GlowPos::is_centre")]
+    pub glow: GlowPos,
+}
+
+/// The glow pad's position, across and down from its centre, in thousandths of its half-width
+/// (-1000 … 1000 each way; whole numbers so the prefs compare exactly).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlowPos {
+    pub x: i16,
+    pub y: i16,
+}
+
+impl GlowPos {
+    /// Within this of the centre is the centre (a drag back to it lands there).
+    pub const SNAP: i16 = 60;
+
+    /// From the pad's -1 … 1 each way (snapped to the centre near it).
+    pub fn of(x: f32, y: f32) -> GlowPos {
+        let q = |v: f32| (v.clamp(-1.0, 1.0) * 1000.0).round() as i16;
+        let p = GlowPos { x: q(x), y: q(y) };
+        if p.x.abs().max(p.y.abs()) <= Self::SNAP { GlowPos::default() } else { p }
+    }
+
+    pub fn is_centre(&self) -> bool {
+        *self == GlowPos::default()
+    }
+
+    /// -1 … 1 each way.
+    pub fn xy(self) -> (f32, f32) {
+        (f32::from(self.x.clamp(-1000, 1000)) / 1000.0, f32::from(self.y.clamp(-1000, 1000)) / 1000.0)
+    }
 }
 
 /// The colour modulation curves are drawn in: the text's ink (white on the dark theme, the warm
@@ -178,12 +211,14 @@ mod tests {
             auto_automate_off: true,
             overdub_once: true,
             curve_colour: CurveColour::Cyan,
+            glow: GlowPos { x: 600, y: -250 },
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
         let text = serde_json::to_string(&p).unwrap();
         assert!(text.contains("\"mode\":\"light\"") && text.contains("\"backdrop\":\"plain\""), "{text}");
         assert!(text.contains("\"note_colours\":{\"system\":\"rimsky\",\"depth\":55"), "{text}");
         assert!(text.contains("\"curve_colour\":\"cyan\""), "{text}");
+        assert!(text.contains("\"glow\":{\"x\":600,\"y\":-250}"), "{text}");
         let back: crate::model::project::Prefs = serde_json::from_str(&text).unwrap();
         assert_eq!(back.theme, t);
         // An older file, with no theme: the defaults.
@@ -192,6 +227,7 @@ mod tests {
         assert_eq!(old.theme.mode, Mode::Dark);
         assert_eq!(old.theme.note_colours, NoteLook::default());
         assert_eq!(old.theme.curve_colour, CurveColour::White, "curves white unless set");
+        assert!(old.theme.glow.is_centre(), "no glow unless set");
     }
 
     #[test]

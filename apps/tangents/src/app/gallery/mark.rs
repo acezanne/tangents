@@ -8,6 +8,7 @@
 
 use super::{GalleryMsg, Message};
 use crate::model::quotes;
+use crate::model::theme::GlowPos;
 use crate::ui::theme::{self, CAPTION};
 use crate::ui::wordmark::{self, Bend, Moved, Wordmark};
 use iced::widget::{canvas, column, container, row, text};
@@ -19,7 +20,9 @@ pub const GLOW_TICK: Duration = Duration::from_millis(80);
 /// The longest step a tick moves the gradient (after a pause it carries on, no jump).
 const MAX_STEP_S: f32 = 0.25;
 /// The wordmark's widest (pixels): large, not a banner.
-const MAX_W: f32 = 760.0;
+const MAX_W: f32 = 760.0 + 2.0 * (crate::ui::glow_pad::SIDE + PAD_GAP);
+/// Between the wordmark's box and the glow pad.
+const PAD_GAP: f32 = 12.0;
 
 #[derive(Default)]
 pub struct Mark {
@@ -49,9 +52,22 @@ impl Mark {
         self.last = None;
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
-        let mark: Element<'_, Moved> = canvas(Wordmark { bend: &self.bend, phase: self.phase, handles: true, weight: 1.0 }).width(Length::Fill).height(Length::Fill).into();
-        let mark = container(mark.map(|m| Message::Gallery(GalleryMsg::Bend(m)))).max_width(MAX_W).width(Length::Fill).height(Length::Fill);
+    pub fn view(&self, glow: GlowPos) -> Element<'_, Message> {
+        let mark: Element<'_, Moved> =
+            canvas(Wordmark { bend: &self.bend, phase: self.phase, handles: true, weight: 1.0, glow: crate::ui::glow::at(glow) }).width(Length::Fill).height(Length::Fill).into();
+        // The glow pad to the wordmark's right, on its middle line (a fixed width either side,
+        // so the word stays centred).
+        let tip = container(text("glow · drag · double-click resets").size(CAPTION)).padding([4, 8]).style(theme::popover);
+        let pad: Element<'_, Message> = crate::ui::glow_pad::view(glow).map(|i| Message::Look(crate::app::look_feel::LookMsg::Glow(i)));
+        let pad = iced::widget::tooltip(pad, tip, iced::widget::tooltip::Position::Bottom).gap(6);
+        let side = crate::ui::glow_pad::SIDE + PAD_GAP;
+        let mark = row![
+            iced::widget::space().width(side),
+            mark.map(|m| Message::Gallery(GalleryMsg::Bend(m))),
+            container(pad).width(side).align_right(side).center_y(Length::Fill),
+        ]
+        .height(Length::Fill);
+        let mark = container(mark).max_width(MAX_W).width(Length::Fill).height(Length::Fill);
         let q = quotes::of_day(crate::model::project::now());
         let quote = row![
             text(format!("\u{201c}{}\u{201d}", q.text)).size(CAPTION).color(theme::text_dim()),

@@ -13,6 +13,7 @@
 pub mod add_hover;
 pub mod agent;
 pub mod autoauto;
+pub mod edge_handles;
 mod autorepeat;
 mod wrap_draw;
 pub mod bind;
@@ -96,6 +97,8 @@ mod xf_tests;
 mod switch_tests;
 #[cfg(test)]
 mod idle_tests;
+#[cfg(test)]
+mod glow_tests;
 pub mod inst_switch;
 mod panel;
 pub mod parts;
@@ -205,6 +208,8 @@ pub enum Message {
     ZoomH(f32),
     ZoomV(f32),
     ZoomFit,
+    /// The arrangement's edge handles (see `edge_handles`).
+    Edge(edge_handles::EdgeMsg),
     /// The playhead to the arrangement's start (playing on if it plays).
     ToStart,
     SetTool(Tool),
@@ -1246,6 +1251,13 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         m if m.starts_with("move-") => return app.look_movement(m),
         // The welcome wordmark: its gradient at a phase (seconds), a handle moved by (dx, dy)
         // design units.
+        // The welcome screen's glow pad at (x, y), each -1 … 1 (0,0: the centre, no glow).
+        g if g.starts_with("glowpad:") => {
+            let v: Vec<f32> = g["glowpad:".len()..].split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            let [x, y] = v[..] else { return false };
+            app.look.prefs.glow = crate::model::theme::GlowPos::of(x, y);
+            return true;
+        }
         g if g.starts_with("glow:") => {
             let Ok(s) = g["glow:".len()..].parse::<f32>() else { return false };
             app.gallery.mark.set_phase(s);
@@ -1355,6 +1367,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             }
             app.rig.rig.add("studio box", None);
             app.use_rig(t, "look port", &name);
+            app.rig.folded = false;
             return true;
         }
         // The project left for a new one and opened again from the store (`install`), as the
@@ -1828,7 +1841,7 @@ impl Tangents {
             parts_told: Vec::new(),
             midi,
             gear: device::DeviceUi::default(),
-            rig: rig::RigState::default(),
+            rig: rig::folded_by_default(),
             chords: chord_state,
             export: export_state,
             devices: devices::DeviceState::new(audio_cfg),
@@ -1934,7 +1947,11 @@ impl Tangents {
         self.carry_settle(false);
         self.key_panel_follow();
         self.chord_panel_follow(std::time::Instant::now());
-        task
+        // A lane just opened low in the inspector: scrolled into view (see `autoauto`).
+        match self.auto_reveal() {
+            Some(reveal) => Task::batch([task, reveal]),
+            None => task,
+        }
     }
 
     fn dispatch(&mut self, mut message: Message) -> Task<Message> {
@@ -2193,6 +2210,7 @@ impl Tangents {
             Message::InRow(_, m) => return self.handle(*m),
             Message::Bound(e) => return self.bound_msg(*e),
             Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
+            Message::Edge(m) => self.edge_msg(m),
             Message::ToStart => self.jump_to_start(),
             Message::NextVisual => self.next_visual(),
             other => return self.edit(other),

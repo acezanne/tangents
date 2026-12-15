@@ -328,3 +328,30 @@ fn a_capture_resumes_within_the_grace_and_starts_again_after() {
     let l = a.auto.lane.as_ref().unwrap();
     assert!(l.capturing() && l.cap.end() < 0.5);
 }
+
+#[test]
+fn rolling_shows_while_capturing_turns_with_time_and_goes_when_it_stops() {
+    let mut a = app();
+    gesture(&mut a);
+    let now = a.auto_now();
+    let l = a.auto.lane.as_ref().expect("open");
+    let at = l.rolling(now).expect("ROLLING while capturing");
+    let later_at = l.rolling(now + crate::ui::rolling::TURN / 4).expect("still");
+    let quarter = (later_at - at).rem_euclid(std::f32::consts::TAU);
+    assert!((quarter - std::f32::consts::FRAC_PI_2).abs() < 1e-3, "a quarter turn a quarter turn's time later: {quarter}");
+    let _ = a.auto_lane_view(a.auto.lane.as_ref().unwrap(), 1.0);
+    stop(&mut a);
+    let l = a.auto.lane.as_ref().unwrap();
+    assert!(l.rolling(a.auto_now()).is_none(), "gone once the capture stopped");
+}
+
+#[test]
+fn a_lane_below_the_lists_view_scrolls_up_into_it_and_one_in_view_does_not() {
+    // A list 200 high, unscrolled: a lane from 150 to 210 needs 18 more (8 of room under it).
+    assert_eq!(reveal_offset(200.0, 0.0, 150.0, 60.0), Some(18.0));
+    assert_eq!(reveal_offset(200.0, 0.0, 40.0, 60.0), None, "in view: left alone");
+    // Above the view: back up to its top.
+    assert_eq!(reveal_offset(200.0, 100.0, 50.0, 60.0), Some(42.0));
+    // Taller than the view: its top shows.
+    assert_eq!(reveal_offset(40.0, 0.0, 100.0, 60.0), Some(92.0));
+}

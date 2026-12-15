@@ -94,6 +94,7 @@ fn an_audio_take_mutes_the_track_records_at_once_and_its_whole_bars_are_kept_in_
     let undo = r.undo_len();
     let start = r.start();
     assert!(r.a.studio.stopped(r.t), "the track's content muted while it records");
+    assert!(r.lane().rolling(std::time::Instant::now()).is_some(), "ROLLING while it records");
     assert!(r.a.rec.take.as_ref().unwrap().stopping.is_none(), "no count-in");
     // The lane draws the take as it comes in, all of it always across.
     r.feed(start + r.bar);
@@ -110,6 +111,7 @@ fn an_audio_take_mutes_the_track_records_at_once_and_its_whole_bars_are_kept_in_
     // Space: the whole bars played (song bars 2 and 3) picked and heard at once.
     assert!(r.a.rec_space());
     r.a.rec_tick();
+    assert!(r.lane().rolling(std::time::Instant::now()).is_none(), "and gone once stopped");
     let reg = r.lane().region.unwrap();
     assert_eq!((reg.from, reg.to, reg.unit), (2.0, 10.0, 4.0));
     assert!(!r.a.studio.stopped(r.t), "heard");

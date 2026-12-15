@@ -219,6 +219,18 @@ fn an_auto_automate_lane_left_alone_fades_and_rests() {
 }
 
 #[test]
+fn an_auto_automate_capture_let_go_stops_rolling_fades_and_rests() {
+    rests("auto-automate captured, let go", |l| {
+        msg(l, "auto:slider:capturing:playing");
+        assert!(l.app.auto.lane.as_ref().is_some_and(|x| x.rolling(Instant::now()).is_some()), "ROLLING while it captures");
+        // The hand lets go: the grace runs out, the reel stops, the lane fades.
+        if let Some(x) = l.app.auto.lane.as_mut() {
+            x.stage = crate::app::autoauto::Stage::Capturing { held: false, released: Some((Instant::now(), x.cap.end())) };
+        }
+    });
+}
+
+#[test]
 fn an_auto_automate_lane_with_the_pointer_resting_on_it_rests() {
     rests("auto-automate hovered", |l| {
         msg(l, "auto:slider:stopped");
@@ -682,3 +694,56 @@ fn idle_frames() {
     }
 }
 
+
+/// The first point (scanning rows of `x0..x1` from `y0` to `y1`, every 2 points) where the
+/// window shows `cursor`.
+fn find_cursor(l: &mut Look, (x0, x1): (f32, f32), (y0, y1): (f32, f32), cursor: iced::mouse::Interaction) -> Option<iced::Point> {
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            let p = iced::Point::new(x, y);
+            l.move_once(p);
+            if l.interaction() == Some(cursor) {
+                return Some(p);
+            }
+            x += 2.0;
+        }
+        y += 6.0;
+    }
+    None
+}
+
+#[test]
+fn the_welcome_screen_with_its_glow_set_and_the_pointer_on_the_pad_moves_only_its_wordmark() {
+    let Some(mut l) = look() else { return };
+    msg(&mut l, "welcome");
+    msg(&mut l, "glowpad:0.8,-0.6");
+    // The look's window: 1440 by 900; the pad right of the wordmark, in its band.
+    let pad = find_cursor(&mut l, (1000.0, 1300.0), (60.0, 260.0), iced::mouse::Interaction::Grab).expect("the glow pad");
+    l.rest_pointer(pad);
+    let now = settle(&mut l, None);
+    let m = moving(&mut l, now);
+    assert_eq!(m, vec!["glow tick: welcome wordmark".to_string()], "nothing new moves: the glow is still (only the wordmark's own tick, as before)");
+}
+
+#[test]
+fn the_main_screen_with_the_glow_set_rests() {
+    rests("main screen with glow", |l| msg(l, "glowpad:-1,1"));
+    rests("main screen with glow, light", |l| {
+        msg(l, "theme:light");
+        msg(l, "glowpad:1,-0.4");
+    });
+}
+
+#[test]
+fn an_edge_handle_with_the_pointer_resting_on_it_rests() {
+    let Some(mut l) = look() else { return };
+    l.settle(&[]);
+    let x = l.app.view.window_w - l.app.view.pane_w;
+    let at = find_cursor(&mut l, (x - 160.0, x), (120.0, 600.0), iced::mouse::Interaction::ResizingHorizontally).expect("the right ‖");
+    l.rest_pointer(at);
+    let now = settle(&mut l, None);
+    let m = moving(&mut l, now);
+    assert!(m.is_empty(), "a hovered edge handle: still moving at rest: {m:?}");
+}

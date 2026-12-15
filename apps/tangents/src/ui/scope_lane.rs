@@ -95,6 +95,9 @@ pub struct Lane<'a> {
     pub alpha: f32,
     /// Picks and handles are taken (the movement has stopped).
     pub pick: bool,
+    /// While capturing: "ROLLING" and its reel at this angle, at the top strip's left (see
+    /// `ui::rolling`).
+    pub rolling: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -272,8 +275,13 @@ impl Lane<'_> {
         let c = self.cap;
         // Only what has been captured so far is ruled (the raster grows with time).
         let ruled = (self.span.0, c.end().max(self.span.0));
+        // While "ROLLING" shows at the strip's left, the ticks keep clear of it.
+        let clear = if self.rolling.is_some() { INSET_X + 2.0 + crate::ui::rolling::W + 4.0 } else { 0.0 };
         for t in aa::ticks(c, c.beat, self.span, aw).into_iter().filter(|t| t.at <= ruled.1 + 1e-9) {
             let x = self.x(t.at, s.width).round() + 0.5;
+            if x < clear {
+                continue;
+            }
             let on_bar = ((t.n as f64 * c.beat) / c.bar - ((t.n as f64 * c.beat) / c.bar).round()).abs() < 1e-6;
             let (len, a) = if on_bar { (4.5, 70) } else { (3.0, 44) };
             f.stroke(&Path::line(Point::new(x, 1.5), Point::new(x, 1.5 + len)), line(1.0, self.a(ink(a))));
@@ -502,6 +510,10 @@ impl Lane<'_> {
     /// The legend (an xy pad: each word with its line's swatch after it) at the top strip's
     /// right, the hint at the bottom strip's right.
     fn words(&self, f: &mut Frame, s: Size) {
+        if let Some(a) = self.rolling {
+            // At the top strip's left (the beat ticks keep clear of it, see `raster`).
+            crate::ui::rolling::draw(f, Point::new(INSET_X + 2.0, STRIP / 2.0 + 2.5), a, self.alpha);
+        }
         let size = theme::CAPTION - 3.0;
         let wide = |w: &str| w.chars().count() as f32 * size * 0.56;
         if let Some((x, y)) = self.legend {

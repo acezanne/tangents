@@ -274,9 +274,10 @@ mod window {
 
     /// Where the first instrument's filter pad is in the hotspots panel.
     fn find_pad(look: &mut Look) -> Option<Point> {
-        // Under the mixer and its tabs (a dot's press, let go, would leave the hotspots).
+        // Under the mixer and its tabs (a dot's press, let go, would leave the hotspots); the
+        // "connected" section above them folded, as by default.
         let x = look.app.view.window_w - look.app.view.pane_w + 70.0;
-        let mut y = 440.0;
+        let mut y = 360.0;
         while y < 880.0 {
             let p = Point::new(x, y);
             let hit = look.press_messages(p).into_iter().map(crate::app::autoauto::unrow).any(|m| {

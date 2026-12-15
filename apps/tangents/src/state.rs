@@ -70,12 +70,12 @@ pub enum CanvasTool {
 /// `w` again on the wave tool cycles its kind, shift-w back.)
 pub const CANVAS_TOOLS: [(CanvasTool, &str, char); 7] = [
     (CanvasTool::Select, "select · move", 'v'),
-    (CanvasTool::Knife, "knife · cut", 'k'),
     (CanvasTool::Brush, "brush", 'b'),
     (CanvasTool::Line, "line", 'l'),
     (CanvasTool::Curve, "curve", 'c'),
     (CanvasTool::Wave, "wave", 'w'),
     (CanvasTool::Block, "block chord", 'r'),
+    (CanvasTool::Knife, "knife · cut", 'k'),
 ];
 
 impl CanvasTool {
@@ -232,6 +232,15 @@ pub struct View {
     /// The drum rows' vertical factor: `v_zoom` as the slider or a gesture last set it ("fit"
     /// changes only `v_zoom`; see `app::zoom`).
     pub drum_v: f32,
+    /// The canvas' own vertical factor, on top of `v_zoom` (its = handle; 1: none; see
+    /// `app::edge_handles`).
+    pub canvas_v: f32,
+    /// An edge handle held (see `app::edge_handles`): what it took at the press.
+    pub edge_drag: Option<crate::app::edge_handles::EdgeDrag>,
+    /// The block's left edge held by an edge handle's drag (an arrangement that fits stays
+    /// there instead of centred), and once let go, the glide back: from where, since when.
+    pub edge_pin: Option<f32>,
+    pub edge_settle: Option<(f32, std::time::Instant)>,
     /// Last known piano roll size (for its vertical scroll).
     pub roll_size: Size,
     /// Where the piano roll's rows begin (see `RollView::top`): under the ruler, or 0 while a
@@ -364,6 +373,10 @@ impl Default for View {
             row_h: crate::app::zoom::ROLL_ROW_H,
             v_zoom: 1.0,
             drum_v: 1.0,
+            canvas_v: 1.0,
+            edge_drag: None,
+            edge_pin: None,
+            edge_settle: None,
             roll_size: Size::ZERO,
             roll_top: crate::model::notes::RULER_H,
             avail_w: 0.0,
@@ -441,6 +454,7 @@ impl View {
             self.vp.px_per_beat = h;
             self.v_zoom = v;
             self.drum_v = crate::app::zoom::clamp(1.0, z.drums.unwrap_or(v)).1;
+            self.canvas_v = crate::app::edge_handles::clamp_canvas_v(z.canvas.unwrap_or(1.0));
             self.row_h = crate::app::zoom::roll_row_h(v);
             self.needs_fit = false;
         }
@@ -450,6 +464,16 @@ impl View {
     /// Where the editor block sits now (see [`Viewport::block`]).
     pub fn block(&self, total_ticks: i64) -> crate::model::viewport::Block {
         let b = self.vp.block(total_ticks, self.avail(), self.centre_shift());
+        // An edge handle holds the block's left edge (see `app::edge_handles`), and once let go
+        // it glides back to its place.
+        let b = match (self.edge_pin, self.edge_settle) {
+            (Some(left), _) => crate::model::edge_zoom::pinned(self.vp, total_ticks, self.avail(), self.centre_shift(), left),
+            (None, Some((from, since))) => {
+                let k = crate::app::edge_handles::settled(since.elapsed());
+                crate::model::viewport::Block { left: (from + (b.left - from) * k).floor(), ..b }
+            }
+            _ => b,
+        };
         // A stroke drawn on past the end: the block keeps its place and grows to the right, as
         // far as the extension or the room goes (see `app::wrap_draw`).
         match self.wrap_ext {

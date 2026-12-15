@@ -400,4 +400,13 @@ mod tests {
             assert!(a.submenu(Dir::Down).is_none(), "{t:?}");
         }
     }
+
+    #[test]
+    fn the_knife_is_the_last_tool_after_the_block_chord_and_keeps_its_key() {
+        let order: Vec<CanvasTool> = CANVAS_TOOLS.iter().map(|t| t.0).collect();
+        assert_eq!(order.last(), Some(&CanvasTool::Knife));
+        assert_eq!(order[order.len() - 2], CanvasTool::Block, "right after the block chord");
+        assert_eq!(CANVAS_TOOLS.iter().find(|t| t.0 == CanvasTool::Knife).map(|t| t.2), Some('k'));
+        assert_eq!(order[0], CanvasTool::Select, "select still first");
+    }
 }

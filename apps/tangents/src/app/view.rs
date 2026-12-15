@@ -102,7 +102,9 @@ impl Tangents {
             ..Padding::ZERO
         });
         // The tool's submenu beside its button in the rail (see `tools`).
-        let mut layers = stack![Backdrop, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, corner, self.submenu_layer()];
+        // The welcome screen's glow, when set, behind the toolbar (nothing drawn otherwise).
+        let glow = crate::ui::glow::layer(crate::ui::glow::at(self.look.prefs.glow));
+        let mut layers = stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, corner, self.submenu_layer()];
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }
@@ -620,7 +622,13 @@ impl Tangents {
                 used += LANE_H;
             }
         }
-        editors.push(self.drum_area(block.unit(), h - used)).into()
+        let (lanes, lanes_h) = self.drum_area(block.unit(), h - used);
+        let editors = editors.push(lanes);
+        // The edge handles over it all: the canvas runs from under the panels and the chord
+        // field to the lanes (see `edge_handles`).
+        let top_h = self.key_panel_h() + self.chords_h() + self.tools_row_h();
+        let canvas_h = (h - top_h - lanes_h).max(0.0);
+        iced::widget::stack![editors, self.edge_layer(block, top_h, canvas_h, lanes_h)].width(block.width()).height(Length::Fill).into()
     }
 
     /// The audio tracks (newest on top), then the drum tracks, top to bottom (the default last),
@@ -628,7 +636,7 @@ impl Tangents {
     /// the area scrolls. While a track's height is dragged (see `heights`) the area keeps the
     /// shape it had when the drag began: a column swapped for a scrollable would make the
     /// headers' widgets start over and drop the drag.
-    fn drum_area(&self, unit: f32, room: f32) -> Element<'_, Message> {
+    fn drum_area(&self, unit: f32, room: f32) -> (Element<'_, Message>, f32) {
         let tracks = self.studio.drum_tracks();
         let (audio, mut natural) = self.audio_rows(unit);
         let (rolls, roll_h) = self.roll_rows(unit);
@@ -654,9 +662,9 @@ impl Tangents {
         let scrolls = self.view.resizing.map_or(natural > room, |r| r.scrolls);
         self.lanes_scroll.set(scrolls);
         if !scrolls {
-            return col.into();
+            return (col.into(), natural);
         }
-        scrollable(col).id(super::pad_keys::LANES).style(theme::scroller).height(room).into()
+        (scrollable(col).id(super::pad_keys::LANES).style(theme::scroller).height(room).into(), room)
     }
 
     fn drum_header(&self, t: TrackId) -> Element<'_, Message> {
@@ -920,7 +928,7 @@ impl Tangents {
             ("click", "keys follow the editor clicked last"),
             ("⌥ drag", "lane points off the grid"),
             ("⌘ + wheel", "zoom"),
-            ("b  l  c", "brush / line / curve"),
+            ("b  l  c  w  r", "brush / line / curve / wave / block chord"),
             ("k", "knife: cut shapes, halve hits and notes"),
             ("s", "snap"),
             ("n", "track / note colours"),

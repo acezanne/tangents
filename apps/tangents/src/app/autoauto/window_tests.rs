@@ -178,3 +178,94 @@ fn in_the_hotspots_panel_too() {
     assert!(l.row.hot && l.row.key == row_key(&chan, &RowKind::Osc) && l.cap.axes == 1);
     assert_eq!(look.app.studio.engine.undo_history().len(), 2);
 }
+
+/// Where the inspector's list is on screen and how far scrolled, and where the open lane's slot
+/// is (unscrolled, as laid out).
+#[derive(Default)]
+struct Where {
+    list: Option<(iced::Rectangle, iced::Rectangle, iced::Vector)>,
+    slot: Option<iced::Rectangle>,
+}
+
+impl iced::advanced::widget::Operation for Where {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::advanced::widget::Id>,
+        bounds: iced::Rectangle,
+        content: iced::Rectangle,
+        t: iced::Vector,
+        _: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if id == Some(&iced::advanced::widget::Id::new(INSPECTOR_SCROLL)) {
+            self.list = Some((bounds, content, t));
+        }
+    }
+    fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle) {
+        if id == Some(&iced::advanced::widget::Id::new(AUTO_SLOT)) {
+            self.slot = Some(bounds);
+        }
+    }
+}
+
+/// The open lane on screen (top, bottom) and the inspector list's visible (top, bottom).
+fn lane_on_screen(look: &mut Look) -> ((f32, f32), (f32, f32)) {
+    let mut w = Where::default();
+    look.operate(&mut w);
+    let (list, _, t) = w.list.expect("the inspector's list");
+    let slot = w.slot.expect("the lane's slot");
+    let top = slot.y - t.y;
+    ((top, top + scope_lane::HEIGHT + GAP), (list.y, list.y + list.height))
+}
+
+/// A fader low in the visible inspector, from the bottom up (an inspector row's knob).
+fn low_fader(look: &mut Look, h: f32) -> Option<Point> {
+    let x0 = look.app.view.window_w - look.app.view.pane_w + 40.0;
+    let x1 = look.app.view.window_w - 30.0;
+    let mut y = h - 24.0;
+    while y > h * 0.5 {
+        let mut x = x0;
+        while x < x1 {
+            let p = Point::new(x, y);
+            let found = look.press_messages(p).iter().any(|m| {
+                in_row(m, false, |m| matches!(crate::app::bind::applied(m), Message::Knob(KnobEvent { input: KnobInput::Begin, .. })))
+            });
+            look.settle(&[RELEASE]);
+            if found {
+                std::thread::sleep(Duration::from_millis(400));
+                return Some(p);
+            }
+            x += 8.0;
+        }
+        y -= 6.0;
+    }
+    None
+}
+
+#[test]
+fn a_fader_low_in_the_inspector_opens_its_lane_where_the_hand_can_reach_it_at_both_sizes() {
+    for (size, h) in [("1440x900", 900.0), ("960x640", 640.0)] {
+        let Some(mut look) = window() else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        look.step(&format!("size={size}")).unwrap();
+        assert_eq!(look.app.inst_pos(look.app.studio.synth), crate::app::inst_switch::Pos::Synth, "tg-synth on the track");
+        let _ = look.app.update(Message::TogglePlay);
+        look.settle(&[]);
+        let p = low_fader(&mut look, h).unwrap_or_else(|| panic!("{size}: a fader low in the inspector"));
+        let v = drag(&mut look, p, (0.0, 30.0), |l| l.app.auto.lane.as_ref().map_or(0.0, |l| l.cap.end() as f32 + 1.0));
+        assert!(look.app.auto.lane.is_some(), "{size}: the lane opened ({v:?})");
+        look.settle(&[]);
+        grace(&mut look);
+        let ((top, bottom), (lt, lb)) = lane_on_screen(&mut look);
+        assert!(top >= lt - 0.5 && bottom <= lb + 0.5, "{size}: the lane {top}..{bottom} in the list's view {lt}..{lb} (fader at {})", p.y);
+        // And the hand reaches it: a press on it picks.
+        let at = Point::new(p.x.max(look.app.view.window_w - look.app.view.pane_w + 60.0), top + 6.0 + scope_lane::HEIGHT * 0.3);
+        let picks = look.press_messages(at).iter().any(|m| matches!(m, Message::Auto(AutoMsg::Lane(LaneInput::Pick { .. }))));
+        look.settle(&[RELEASE]);
+        assert!(picks, "{size}: a press on the lane at {at:?} picks");
+    }
+}

@@ -918,7 +918,7 @@ impl Tangents {
         }
         // The wordmark and the quote in the upper third, the tiles under them.
         let page = column![
-            container(self.gallery.mark.view()).height(Length::FillPortion(1)).padding(Padding { top: theme::TITLEBAR_CLEAR, ..Padding::ZERO }),
+            container(self.gallery.mark.view(self.look.prefs.glow)).height(Length::FillPortion(1)).padding(Padding { top: theme::TITLEBAR_CLEAR, ..Padding::ZERO }),
             container(grid).center_x(Length::Fill).height(Length::FillPortion(2)).padding([8, 40]),
             container(foot).center_x(Length::Fill).padding(Padding { bottom: 22.0, ..Padding::ZERO }),
         ];

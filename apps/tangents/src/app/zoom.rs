@@ -78,7 +78,7 @@ impl Tangents {
 
     /// The canvas' line spacing at the editor's height now.
     pub(super) fn canvas_row_h_now(&self) -> f32 {
-        canvas_row_h(self.view.roll_size.height, self.scale_map().len(), self.view.v_zoom)
+        canvas_row_h(self.view.roll_size.height, self.scale_map().len(), self.view.v_zoom * self.view.canvas_v)
     }
 
     pub(super) fn zoom_msg(&mut self, m: &Message) {
@@ -123,6 +123,7 @@ impl Tangents {
     /// A frame of the glide (from the app's tick): the zoom shown eases on; once there, the
     /// glide ends (and with it the frame ticks) and the zoom is kept.
     pub(super) fn zoom_tick(&mut self, now: Instant) {
+        self.edge_tick();
         let Some(g) = self.view.glide else { return };
         let dt = now.saturating_duration_since(g.last).as_secs_f64();
         let (vp, done) = g.advance(self.view.vp, dt, self.studio.total_ticks(), self.view.avail());
@@ -137,7 +138,7 @@ impl Tangents {
 
     /// Whether a zoom glide is under way (the app ticks every frame while it is).
     pub(super) fn zoom_gliding(&self) -> bool {
-        self.view.glide.is_some()
+        self.view.glide.is_some() || self.view.edge_settle.is_some()
     }
 
     /// The view was scrolled during a glide: the anchor keeps the beat now under it.
@@ -211,7 +212,8 @@ impl Tangents {
     }
 
     pub(super) fn save_zoom(&mut self) {
-        self.projects.set_zoom(Zoom { h: self.view.vp.px_per_beat, v: self.view.v_zoom, drums: Some(self.view.drum_v) });
+        let canvas = (self.view.canvas_v != 1.0).then_some(self.view.canvas_v);
+        self.projects.set_zoom(Zoom { h: self.view.vp.px_per_beat, v: self.view.v_zoom, drums: Some(self.view.drum_v), canvas });
     }
 
     /// The whole arrangement across; up and down the largest factor that shows the pitches in
@@ -228,6 +230,8 @@ impl Tangents {
         }
         let v = self.fitting_v();
         self.view.v_zoom = v;
+        // "Fit" shows it all: the canvas' own factor (its = handle) back to none.
+        self.view.canvas_v = 1.0;
         self.view.row_h = roll_row_h(v);
         // Centred on what is in use once the editor has its new height (see the resize).
         self.view.canvas_centre = true;
@@ -400,7 +404,7 @@ mod tests {
         assert_eq!(a.drum_row_h(), drum_row_h(V_MAX));
         let _ = a.update(Message::ZoomV(0.0));
         assert_eq!(a.view.v_zoom, V_MIN);
-        assert_eq!(a.projects.meta.zoom, Some(crate::model::project::Zoom { h: MIN_PX_PER_BEAT, v: V_MIN, drums: Some(V_MIN) }), "kept in the tangents file");
+        assert_eq!(a.projects.meta.zoom, Some(crate::model::project::Zoom { h: MIN_PX_PER_BEAT, v: V_MIN, drums: Some(V_MIN), canvas: None }), "kept in the tangents file");
         assert!(!a.studio.engine.can_undo(), "not an undo step");
         // The gesture moves the same zoom the slider shows.
         let _ = a.update(Message::Zoom(1.25));
@@ -408,7 +412,7 @@ mod tests {
         // Reopened at that zoom, not fitted.
         let v = crate::state::View::default().with_zoom(a.projects.meta.zoom);
         assert_eq!((v.vp.px_per_beat, v.v_zoom, v.needs_fit), (MIN_PX_PER_BEAT * 1.25, V_MIN, false), "the gesture's zoom is kept too");
-        let wild = crate::state::View::default().with_zoom(Some(crate::model::project::Zoom { h: f32::NAN, v: 99.0, drums: None }));
+        let wild = crate::state::View::default().with_zoom(Some(crate::model::project::Zoom { h: f32::NAN, v: 99.0, drums: None, canvas: None }));
         assert_eq!((wild.vp.px_per_beat, wild.v_zoom), (crate::model::viewport::DEFAULT_PX_PER_BEAT, V_MAX));
     }
 
@@ -437,7 +441,7 @@ mod tests {
             assert_eq!(v.drum_v, at(z, V_MIN, V_MAX));
         }
         // An older file (one factor): the drums follow it.
-        let old = crate::state::View::default().with_zoom(Some(crate::model::project::Zoom { h: 100.0, v: 2.0, drums: None }));
+        let old = crate::state::View::default().with_zoom(Some(crate::model::project::Zoom { h: 100.0, v: 2.0, drums: None, canvas: None }));
         assert_eq!(old.drum_v, 2.0);
     }
 

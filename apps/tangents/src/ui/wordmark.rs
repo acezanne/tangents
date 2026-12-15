@@ -300,6 +300,8 @@ pub struct Wordmark<'a> {
     pub phase: f32,
     pub handles: bool,
     pub weight: f32,
+    /// Its glow onto the background (the welcome screen's glow pad; see `ui::glow`).
+    pub glow: Option<crate::ui::glow::Glow>,
 }
 
 #[derive(Default)]
@@ -307,6 +309,9 @@ pub struct State {
     hover: Option<usize>,
     drag: Option<usize>,
     line: canvas::Cache,
+    bloom: canvas::Cache,
+    /// What the cached bloom was drawn for: the glow, the offsets, the theme's generation.
+    bloomed: std::cell::RefCell<Option<(crate::ui::glow::Glow, Bend, u64)>>,
     /// What the cached line was drawn for: the phase, the offsets, the theme's generation.
     drawn: Cell<Option<(f32, Bend, u64)>>,
 }
@@ -450,8 +455,21 @@ impl canvas::Program<Moved> for Wordmark<'_> {
             state.drawn.set(Some(key));
         }
         let line = state.line.draw(renderer, size, |f| self.draw_line(f, size));
+        // The glow under the line (static: drawn again only when it, the bend or the theme
+        // changes). Not clipped to the canvas: it spreads onto the screen round it.
+        let bloom = self.glow.map(|g| {
+            let key = Some((g, *self.bend, theme::generation()));
+            if *state.bloomed.borrow() != key {
+                state.bloom.clear();
+                *state.bloomed.borrow_mut() = key;
+            }
+            let strokes: Vec<Vec<Point>> = bent(self.bend).iter().map(|s| s.iter().map(|p| Self::screen(size, *p)).collect()).collect();
+            state.bloom.draw_with_bounds(renderer, crate::ui::glow::reach_of(&strokes, &g), |f| crate::ui::glow::bloom(f, &strokes, &g))
+        });
+        let mut out: Vec<Geometry> = bloom.into_iter().collect();
+        out.push(line);
         if !self.handles {
-            return vec![line];
+            return out;
         }
         let mut f = Frame::new(renderer, size);
         // The handles: the mixer's beads. At rest a ring filled with the ground (the line does
@@ -470,7 +488,8 @@ impl canvas::Program<Moved> for Wordmark<'_> {
                 f.stroke(&Path::circle(p, r - BEAD_RING_W / 2.0), ring);
             }
         }
-        vec![line, f.into_geometry()]
+        out.push(f.into_geometry());
+        out
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

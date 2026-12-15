@@ -203,7 +203,7 @@ impl Tangents {
             // The hotspots (see `hotspots`) where the inspector was, scrolling as it does.
             let head = container(self.hotspots_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
             let list = container(self.hotspots_panel()).padding(pad).width(Length::Fill);
-            column![head, scrollable(list).style(theme::scroller).height(Length::Fill)].spacing(theme::CARD_GAP)
+            column![head, scrollable(list).id(super::autoauto::INSPECTOR_SCROLL).style(theme::scroller).height(Length::Fill)].spacing(theme::CARD_GAP)
         } else {
             let mut inspector = Column::new().spacing(theme::CARD_GAP).padding(pad);
             // A "midi out" track's device and its parameters, first (see `device`).
@@ -216,11 +216,15 @@ impl Tangents {
                 container(self.inspector_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO }),
                 container(self.auto_slot(&self.sends_host(self.tab()))).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO })
             ];
-            let mut body = column![head].spacing(theme::CARD_GAP);
+            // Under the head, its option rows and the inspector scroll together: in a short
+            // window the rows alone would leave the inspector a sliver, too small for a control's
+            // auto-automate lane (see `autoauto::reveal_offset`).
+            let mut list = Column::new().spacing(theme::CARD_GAP);
             for r in [self.midi_row(), self.overrides(), self.variance_section(), self.pattern_section()].into_iter().flatten() {
-                body = body.push(row_edge(r));
+                list = list.push(row_edge(r));
             }
-            body.push(scrollable(inspector).style(theme::scroller).height(Length::Fill))
+            let list = list.push(inspector);
+            column![head, scrollable(list).id(super::autoauto::INSPECTOR_SCROLL).style(theme::scroller).height(Length::Fill)].spacing(theme::CARD_GAP)
         };
         let bottom = container(body)
             .padding(Padding {

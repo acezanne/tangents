@@ -292,10 +292,43 @@ impl Look {
         }
         messages.push(Message::Tick(Instant::now()));
         let n = messages.len();
-        for m in messages {
-            let _ = self.app.update(m);
-        }
+        let tasks: Vec<_> = messages.into_iter().map(|m| self.app.update(m)).collect();
+        self.run_widget_tasks(tasks);
         n
+    }
+
+    /// What the tasks ask of the widgets (a scroll, a focus) done on the window as it is now, as
+    /// the window's runtime does; the rest of what tasks do (dialogs, background work) is not run.
+    fn run_widget_tasks(&mut self, tasks: Vec<iced::Task<Message>>) {
+        use iced::advanced::widget::operation::Outcome;
+        let mut ops = Vec::new();
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        for t in tasks {
+            let Some(mut s) = iced_runtime::task::into_stream(t) else { continue };
+            // What is ready now (a widget operation is; what waits on the world is left).
+            for _ in 0..16 {
+                match s.as_mut().poll_next(&mut cx) {
+                    std::task::Poll::Ready(Some(iced_runtime::Action::Widget(op))) => ops.push(op),
+                    std::task::Poll::Ready(Some(_)) => {}
+                    _ => break,
+                }
+            }
+        }
+        if ops.is_empty() {
+            return;
+        }
+        let view = self.app.view_window(self.window);
+        let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
+        for mut op in ops {
+            for _ in 0..8 {
+                ui.operate(&self.renderer, op.as_mut());
+                match op.finish() {
+                    Outcome::Chain(next) => op = next,
+                    _ => break,
+                }
+            }
+        }
+        self.cache = Some(ui.into_cache());
     }
 
     /// Every text the window shows now, overlays (open panels) included, in order.
@@ -316,6 +349,15 @@ impl Look {
         ui.operate(&self.renderer, &mut found);
         self.cache = Some(ui.into_cache());
         found.0
+    }
+
+    /// `op` run over the window's widgets as they are now (to read where things are).
+    #[cfg(test)]
+    pub fn operate(&mut self, op: &mut dyn iced::advanced::widget::Operation) {
+        let view = self.app.view_window(self.window);
+        let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
+        ui.operate(&self.renderer, op);
+        self.cache = Some(ui.into_cache());
     }
 
     /// The messages a press at `at` makes (the app is not given them).
@@ -517,6 +559,15 @@ impl Look {
 
     /// The window as it is now, to a PNG.
     pub fn shot(&mut self, path: &Path) -> Result<(), String> {
+        let (w, h, rgba) = self.pixels();
+        let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("the picture's size does not match its pixels")?;
+        img.save(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("screenshot: {} ({w}x{h} px, scale {})", path.display(), self.scale);
+        Ok(())
+    }
+
+    /// The window as it is now: its size in pixels and its RGBA bytes.
+    pub fn pixels(&mut self) -> (u32, u32, Vec<u8>) {
         let theme = self.app.theme().clone();
         let base = crate::ui::theme::base(&theme);
         let cursor = self.cursor();
@@ -534,10 +585,7 @@ impl Look {
         }
         let (w, h) = ((self.size.width * self.scale).round() as u32, (self.size.height * self.scale).round() as u32);
         let rgba = Headless::screenshot(&mut self.renderer, Size::new(w, h), self.scale, base.background_color);
-        let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("the picture's size does not match its pixels")?;
-        img.save(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        println!("screenshot: {} ({w}x{h} px, scale {})", path.display(), self.scale);
-        Ok(())
+        (w, h, rgba)
     }
 }
 

@@ -99,9 +99,11 @@ pub struct Prefs {
     /// The devices behind this machine's MIDI interfaces, by port (see `model::rig`).
     #[serde(default, skip_serializing_if = "crate::model::rig::Rig::is_empty")]
     pub rig: crate::model::rig::Rig,
-    /// "connected devices" folded to its lights.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub connected_folded: bool,
+    /// "connected devices" folded to its lights: `None` (never touched) is folded; a fold or
+    /// unfold by hand is kept. (Before this was an `Option`, only `true` was ever written, so old
+    /// prefs that say `true` stay folded and those that say nothing get the new default.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_folded: Option<bool>,
     /// The look: light or dark, the backdrop, each mode's colours (see `model::theme`).
     #[serde(default, skip_serializing_if = "crate::model::theme::ThemePrefs::is_default")]
     pub theme: crate::model::theme::ThemePrefs,
@@ -215,7 +217,7 @@ impl Default for Prefs {
             tab_instrument: None,
             recent_devices: Vec::new(),
             rig: crate::model::rig::Rig::default(),
-            connected_folded: false,
+            connected_folded: None,
             theme: crate::model::theme::ThemePrefs::default(),
             autorepeat_roll: false,
             autorepeat_off: false,
@@ -456,6 +458,10 @@ pub struct Zoom {
     /// None in older files: `v`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drums: Option<f32>,
+    /// The canvas' own vertical factor on top of `v` (its = handle, see `app::edge_handles`).
+    /// None in older files and at its default: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<f32>,
 }
 
 fn is_default_field(f: &crate::model::chords::Field) -> bool {

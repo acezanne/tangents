@@ -132,6 +132,11 @@ impl RecLane {
     pub fn capturing(&self) -> bool {
         self.stage == Stage::Capturing
     }
+
+    /// "ROLLING"'s reel angle while the take records (see `ui::rolling`); none after.
+    pub fn rolling(&self, now: Instant) -> Option<f32> {
+        self.capturing().then(|| crate::ui::rolling::angle(now.saturating_duration_since(self.opened)))
+    }
 }
 
 /// A piece's length as words: "2 bars", "6 beats".
@@ -682,6 +687,7 @@ impl Tangents {
             legend: None,
             alpha: 1.0 - (1.0 - open) * (1.0 - open),
             pick: true,
+            rolling: l.rolling(Instant::now()),
         };
         let scope = scope_lane::view(lane, LANE_H, |i| Message::RecLane(RecLaneMsg::Lane(i)));
         let keep = picking && l.region.is_some();

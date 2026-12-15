@@ -67,6 +67,8 @@ pub enum LookMsg {
     AutoAutomate(bool),
     /// The canvas's modulation curves' colour.
     CurveColour(crate::model::theme::CurveColour),
+    /// The welcome screen's glow pad (see `ui::glow`).
+    Glow(crate::ui::glow_pad::PadInput),
 }
 
 /// The theme as the prefs keep it, the picker open and its hue, the settings tab shown.
@@ -94,6 +96,8 @@ fn colors_mut(p: &mut ThemePrefs) -> &mut ModeColors {
         Mode::Light => &mut p.light,
     }
 }
+
+use crate::ui::glow_pad::PadInput;
 
 impl Tangents {
     pub(super) fn look_msg(&mut self, m: LookMsg) {
@@ -161,6 +165,13 @@ impl Tangents {
             }
             LookMsg::CurveColour(c) => {
                 self.look.prefs.curve_colour = c;
+                self.save_look();
+            }
+            // Live through the drag, kept when let go; a double click: home (no glow).
+            LookMsg::Glow(PadInput::Move(at)) => self.look.prefs.glow = at,
+            LookMsg::Glow(PadInput::Release) => self.save_look(),
+            LookMsg::Glow(PadInput::Reset) => {
+                self.look.prefs.glow = crate::model::theme::GlowPos::default();
                 self.save_look();
             }
         }

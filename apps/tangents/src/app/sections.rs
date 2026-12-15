@@ -810,6 +810,7 @@ impl Tangents {
             legend: None,
             alpha: 1.0,
             pick: true,
+            rolling: (t.stage == Stage::Capturing).then(|| crate::ui::rolling::angle(Instant::now().saturating_duration_since(t.opened))),
         };
         let scope = scope_lane::view(lane, LANE_H, |i| Message::Section(SectionMsg::Lane(i)));
         let keep = format!("keep the piece as part {next} (enter)");
