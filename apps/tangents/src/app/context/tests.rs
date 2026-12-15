@@ -93,6 +93,9 @@ fn w_picks_the_wave_tool_then_cycles_its_kind() {
 #[test]
 fn drawing_a_wave_with_the_wheel_setting_its_frequency() {
     let mut a = canvas_app(vec![]);
+    // Across two bars of a one-bar arrangement: held as drawn (wrapping round off, see
+    // `wrap_draw`).
+    a.view.wrap_off = true;
     let _ = a.update(Message::WaveKind(WaveKind::Saw));
     let (p, q) = (at(&a, 0.0, 0.0), at(&a, 8.0, 4.0));
     canvas(&mut a, CanvasInput::Press { at: p, mods: Mods::default(), double: false });

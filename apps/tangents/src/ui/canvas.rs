@@ -232,6 +232,17 @@ pub struct Canvas<'a> {
     pub groups_hidden: Vec<u64>,
     pub groups_locked: Vec<u64>,
     pub groups_quiet: Vec<u64>,
+    /// A stroke drawn on past the arrangement's end (see `app::wrap_draw`): the temporary grid
+    /// extension shows, one arrangement long, with its wrapped part as a dashed ghost at the
+    /// start. None at rest.
+    pub wrap: Option<Wrap>,
+}
+
+/// The temporary grid extension while a stroke is drawn on past the end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wrap {
+    /// The part of the stroke past the end, where it will play: at the start.
+    pub ghost: Option<Shape>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -627,7 +638,7 @@ impl Canvas<'_> {
         if let Some(g) = self.grip_at(p) {
             return Hover::Grid(g);
         }
-        if let Some(step) = tail_button_at(size, p) {
+        if let Some(step) = tail_button_at(size, p).filter(|_| self.wrap.is_none()) {
             return Hover::Bar(step);
         }
         if p.x > timeline::right(size.width) || p.x < GUTTER {
@@ -986,15 +997,20 @@ impl Canvas<'_> {
                 self.stroke_shape(f, s, 1.4, self.alpha_of(s.inst), area);
             }
             self.draw_balls(f);
+            self.draw_extension(f, size);
             self.draw_draft(f, state, area);
         });
+        self.draw_extension_ruler(f, size);
         if let Some((at, words)) = &self.label {
             self.draw_label(f, *at, words, size);
         }
         // The box may stand out past the grid's ends; it stays below the ruler.
         f.with_clip(Rectangle { x: 0.0, y: RULER_H, width: size.width, height: size.height - RULER_H }, |f| self.draw_selection(f, state));
         let hot = if let Hover::Bar(s) = state.hover { Some(s) } else { None };
-        draw_tail_buttons(f, self.bars, size, hot);
+        // Hidden while a stroke goes on into the extension (where they would stand).
+        if self.wrap.is_none() {
+            draw_tail_buttons(f, self.bars, size, hot);
+        }
         self.draw_playhead(f, size);
     }
 
@@ -1108,6 +1124,68 @@ impl Canvas<'_> {
                 f.fill(&Path::circle(p, r), fade(if r < 3.0 { theme::glow_core(b.color) } else { b.color }, al * a));
             }
         }
+    }
+
+    /// The extension's span on screen: from the arrangement's end to one arrangement later (or
+    /// the visible grid's edge), if any of it shows.
+    fn extension_x(&self, size: Size) -> Option<(f32, f32)> {
+        self.wrap.as_ref()?;
+        let vp = &self.time.vp;
+        let a = vp.x_of(self.time.total).max(GUTTER);
+        let b = vp.x_of(2 * self.time.total).min(timeline::right(size.width));
+        (b > a + 0.5).then_some((a, b))
+    }
+
+    /// The temporary grid extension: a fainter field and lines (bars, beats) past the end, and
+    /// the wrapped part of the stroke as a dashed ghost at the start.
+    fn draw_extension(&self, f: &mut Frame, size: Size) {
+        let Some(w) = &self.wrap else { return };
+        if let Some((a, b)) = self.extension_x(size) {
+            let t = &self.time;
+            f.fill_rectangle(Point::new(a, RULER_H), Size::new(b - a, size.height - RULER_H), fade(theme::grid_field(), 0.5));
+            let (beat, bar) = (t.beat.max(1), t.bar.max(1));
+            if t.vp.width_of(beat) >= 5.0 {
+                for i in t.vp.visible_lines(beat, a, b, 2 * t.total) {
+                    let at = i * beat;
+                    if at > t.total && at % bar != 0 {
+                        timeline::hair_v(f, t.vp.x_of(at), RULER_H, size.height, fade(theme::grid_beat(), 0.5));
+                    }
+                }
+            }
+            for i in t.vp.visible_lines(bar, a, b, 2 * t.total) {
+                if i * bar > t.total {
+                    timeline::hair_v(f, t.vp.x_of(i * bar), RULER_H, size.height, fade(theme::grid_bar(), 0.4));
+                }
+            }
+        }
+        if let Some(g) = &w.ghost {
+            self.ghost_outline(f, g);
+        }
+    }
+
+    /// The extension's bar numbers in the ruler, faint: the bars they wrap to (1, 2 …).
+    fn draw_extension_ruler(&self, f: &mut Frame, size: Size) {
+        let Some((a, b)) = self.extension_x(size) else { return };
+        let t = &self.time;
+        let bar = t.bar.max(1);
+        let bar_px = t.vp.width_of(bar).max(0.01);
+        let mut every = 1;
+        while bar_px * every as f32 <= 28.0 && every < 1 << 20 {
+            every *= 2;
+        }
+        f.with_clip(Rectangle { x: a, y: 0.0, width: b - a, height: RULER_H }, |f| {
+            for i in t.vp.visible_lines(bar, a - bar_px, b, 2 * t.total) {
+                let k = i - t.total / bar;
+                if k < 0 || i * bar >= 2 * t.total {
+                    continue;
+                }
+                let x = t.vp.x_of(i * bar);
+                timeline::vline(f, x, RULER_H - 8.0, RULER_H - 1.0, fade(theme::text_faint(), 0.5));
+                if k % every == 0 {
+                    label(f, &(k + 1).to_string(), Point::new(x + 5.0, RULER_H / 2.0), 10.5, theme::text_faint(), Alignment::Left);
+                }
+            }
+        });
     }
 
     /// The shape being drawn, its anchors, and a curve's rubber band to the pointer.

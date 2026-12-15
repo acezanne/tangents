@@ -14,6 +14,7 @@ pub mod add_hover;
 pub mod agent;
 pub mod autoauto;
 mod autorepeat;
+mod wrap_draw;
 pub mod bind;
 pub mod audio;
 mod audio_view;
@@ -320,6 +321,8 @@ pub enum Message {
     AutoTab,
     /// Autorepeat on the drum grids and the canvas on or off (the settings).
     ToggleAutorepeatOff,
+    /// Drawing past the arrangement's end wraps round to its start, or not (the settings).
+    ToggleWrapDraw,
     /// The piano rolls' autorepeat toggle (their headers').
     ToggleRollAutorepeat,
     SetCanvasTool(CanvasTool),
@@ -1173,6 +1176,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "paste-setup" => return app.look_paste_setup(),
         // Autorepeat (see `autorepeat::look_autorepeat`): `autorepeat:<drums|canvas|roll|tab>`.
         _ if name.starts_with("autorepeat:") => return app.look_autorepeat(&name["autorepeat:".len()..]),
+        // Wrap-around drawing (see `wrap_draw::look_wrap`): `wrap:<draw|done>`.
+        _ if name.starts_with("wrap:") => return app.look_wrap(&name["wrap:".len()..]),
         "paste" => Message::Paste,
         "carry-ghost" => return app.look_carry_ghost(),
         "session-page" => {
@@ -1698,6 +1703,7 @@ impl Tangents {
             brush_tip,
             tools_layout: prefs.as_ref().and_then(|p| p.tools_layout).unwrap_or_default(),
             tab_inst: prefs.as_ref().and_then(|p| p.tab_instrument).unwrap_or_default(),
+            wrap_off: prefs.as_ref().is_some_and(|p| p.wrap_draw_off),
             ..View::default()
         }
             .with_zoom(projects.meta.zoom);
@@ -2153,6 +2159,7 @@ impl Tangents {
             ("rec lane", self.rec_lane_live()),
             ("sections", self.sections_live()),
             ("zoom glide", self.zoom_gliding()),
+            ("draw edge scroll", self.wrap_scrolling()),
         ]
         .into_iter()
         .filter_map(|(n, on)| on.then_some(n))
@@ -2372,7 +2379,11 @@ impl Tangents {
     /// Keeps the shared viewport inside the arrangement after a size or length change.
     fn clamp_view(&mut self) {
         if self.view.avail_w > 0.0 {
-            self.view.vp = self.view.vp.clamped(self.studio.total_ticks(), self.view.avail_w);
+            self.view.vp = match self.wrap_max_scroll() {
+                // A stroke drawn on past the end: the view may scroll into the extension.
+                Some(max) => crate::model::viewport::Viewport { scroll_x: self.view.vp.scroll_x.clamp(0.0, max), ..self.view.vp },
+                None => self.view.vp.clamped(self.studio.total_ticks(), self.view.avail_w),
+            };
         }
         let h = self.view.roll_size.height;
         if h > 0.0 {
@@ -2536,6 +2547,7 @@ impl Tangents {
         self.pad_map_tick();
         self.crank_tick();
         self.rewind_tick();
+        self.wrap_tick();
         let hover = self.add_hover_tick(now);
         self.sync();
         self.follow_parts();

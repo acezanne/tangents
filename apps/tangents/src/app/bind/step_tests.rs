@@ -266,6 +266,95 @@ fn a_discarded_wave_lane_puts_the_wave_back() {
     assert!(a.studio.engine.undo_history().is_empty() && a.projects.meta.matrix.rows.is_empty());
 }
 
+// ---- tg-synth's voice switch (poly | mono) -------------------------------------------------
+
+fn output_row(a: &Tangents) -> crate::app::autoauto::RowAt {
+    use crate::app::hotspots::{RowKind, row_key};
+    crate::app::autoauto::RowAt { key: row_key(&a.chan_key(CH), &RowKind::Output), hot: false, ch: CH }
+}
+
+/// The voice switch as the output row sends it: `input` (a pick carries its edit).
+fn voice(a: &Tangents, input: super::BoundInput) -> Message {
+    let axes = a.inst_axes(CH, &["voice"]);
+    let apply = match input {
+        super::BoundInput::Pick(i) => Some(Box::new(Message::Choice("voice", i as f32))),
+        _ => None,
+    };
+    Message::InRow(output_row(a), Box::new(Message::Bound(Box::new(super::BoundEvent { axes, input, host: None, apply }))))
+}
+
+fn voice_now(a: &Tangents) -> f32 {
+    a.studio.param_of(a.studio.synth, "voice").unwrap()
+}
+
+#[test]
+fn the_voice_switch_is_a_stepped_bound_target_its_right_click_the_move_menu() {
+    let mut a = app();
+    a.studio.reset_history();
+    let t = a.inst_target(CH, "voice");
+    assert_eq!(a.target_steps(&t), 1, "two options: one step");
+    assert_eq!(voice_now(&a), 0.0, "poly by default");
+    let m = voice(&a, super::BoundInput::Context(spot()));
+    send(&mut a, m);
+    assert_eq!(a.movement.menu.as_ref().expect("the move menu").targets, vec![t]);
+    assert_eq!(voice_now(&a), 0.0, "a right click switches nothing");
+    a.movement.menu = None;
+    let m = voice(&a, super::BoundInput::Pick(1));
+    send(&mut a, m);
+    assert_eq!(voice_now(&a), 1.0, "mono");
+    assert_eq!(a.studio.engine.undo_history().len(), 1, "one step");
+}
+
+#[test]
+fn the_voice_switched_records_a_stepped_lane_under_the_output_row_and_keeps_one() {
+    let mut a = app();
+    a.studio.reset_history();
+    for i in [1, 0, 1] {
+        let m = voice(&a, super::BoundInput::Pick(i));
+        send(&mut a, m);
+        later(&mut a, 0.3);
+    }
+    later(&mut a, GRACE.as_secs_f64() + 0.05);
+    let l = a.auto.lane.as_ref().expect("the lane open");
+    assert_eq!(l.row, output_row(&a), "under the output row");
+    assert_eq!(l.cap.steps[0], 1, "a switch: one step");
+    assert!(l.cap.points.iter().all(|p| p.1[0] == 0.0 || p.1[0] == 1.0), "whole steps: {:?}", l.cap.points);
+    pick_and(&mut a, true);
+    let rows = &a.projects.meta.matrix.rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].targets[0].target, a.inst_target(CH, "voice"));
+    assert!(kept_values(&a).iter().all(|v| *v == 0.0 || *v == 1.0), "{:?}", kept_values(&a));
+    assert_eq!(voice_now(&a), 0.0, "its own setting as before");
+}
+
+#[test]
+fn pick_mode_connects_a_shape_to_the_voice_switch() {
+    let mut a = crate::app::xf_tests::canvas_app(vec![crate::app::xf_tests::line(&[(0.0, 0.0), (4.0, 2.0)])]);
+    let _ = a.update(Message::Ctx(crate::app::context::CtxMsg::AddTarget(0)));
+    let m = voice(&a, super::BoundInput::Pick(1));
+    send(&mut a, m);
+    assert_eq!(voice_now(&a), 0.0, "picked, not switched");
+    assert_eq!(a.projects.meta.matrix.rows[0].targets[0].target, a.inst_target(CH, "voice"));
+}
+
+#[test]
+fn the_voice_is_saved_and_an_old_project_opens_poly() {
+    use crate::studio::Studio;
+    let mut s = Studio::new().unwrap();
+    let dir = crate::tempdir::TempDir::new("tangents-voice");
+    let path = dir.join("session.scraft");
+    s.save(&path).unwrap();
+    let old = Studio::open(&path).unwrap();
+    let stored = |s: &Studio| s.engine.session().track(s.synth).and_then(|t| t.instrument.as_ref()).map(|i| i.params.contains_key("voice"));
+    assert_eq!(stored(&old), Some(false), "a project from before the switch has none");
+    assert_eq!(old.param("voice"), Some(0.0), "and plays poly");
+    s.action("voice", |s, k| s.set_param(k, "voice", 1.0)).unwrap();
+    s.save(&path).unwrap();
+    let o = Studio::open(&path).unwrap();
+    assert_eq!(o.param("voice"), Some(1.0), "mono reopens mono");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // ---- the effects' toggles and choices ---------------------------------------------------
 
 use crate::app::mixer::MixMsg;

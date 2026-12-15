@@ -1,5 +1,7 @@
 //! Subtractive Synth: 16-voice polyphonic, two PolyBLEP oscillators, resonant state-variable
-//! low-pass (TPT form) with its own ADSR, amp ADSR, optional glide.
+//! low-pass (TPT form) with its own ADSR, amp ADSR, optional glide. A voice switch: poly (the
+//! default) or mono (one voice, last note priority over a stack of held notes, legato: a note
+//! played while another is held moves the pitch, at the glide time, without retriggering).
 
 use crate::osc::{Osc, Waveform};
 use crate::params::{Params, choice, lin, log, param_plumbing};
@@ -87,7 +89,10 @@ fn wave(i: usize) -> Waveform {
     }
 }
 
-static SYNTH_PARAMS: [ParamInfo; 19] = [
+/// The voice switch's choices (appended last: the other parameters keep their places).
+const VOICE_MODES: &[&str] = &["Poly", "Mono"];
+
+static SYNTH_PARAMS: [ParamInfo; 20] = [
     choice("osc1_wave", "Osc 1", WAVES, 0),
     choice("osc2_wave", "Osc 2", WAVES, 0),
     lin("osc2_semitones", "Osc 2 Pitch", -24.0, 24.0, 0.0, Unit::Semitones),
@@ -107,7 +112,11 @@ static SYNTH_PARAMS: [ParamInfo; 19] = [
     lin("glide", "Glide", 0.0, 1000.0, 0.0, Unit::Ms),
     lin("velocity", "Velocity Sens", 0.0, 100.0, 70.0, Unit::Percent),
     lin("level", "Level", -48.0, 6.0, -6.0, Unit::Db),
+    choice("voice", "Voice", VOICE_MODES, 0),
 ];
+
+/// Index of the voice switch in [`SYNTH_PARAMS`].
+const VOICE: usize = 19;
 
 pub static SYNTH_INFO: PluginInfo = PluginInfo {
     id: "subtractive_synth",
@@ -120,6 +129,8 @@ pub static SYNTH_INFO: PluginInfo = PluginInfo {
 };
 
 const VOICES: usize = 16;
+/// How many held notes mono remembers (the oldest is forgotten past this).
+const STACK: usize = 16;
 const SILENT: f32 = 1.0e-5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -281,6 +292,12 @@ pub struct SubtractiveSynth {
     cutoff: Smoother,
     sustain: bool,
     bend: f32,
+    /// Mono (the voice switch): one voice, `mono_voice`, sounds the top of `stack`.
+    mono: bool,
+    mono_voice: usize,
+    /// The notes held in mono, oldest first (no allocation: a fixed array).
+    stack: [u8; STACK],
+    stack_len: usize,
 }
 
 impl Default for SubtractiveSynth {
@@ -310,6 +327,10 @@ impl SubtractiveSynth {
             cutoff: Smoother::new(2000.0),
             sustain: false,
             bend: 1.0,
+            mono: false,
+            mono_voice: 0,
+            stack: [0; STACK],
+            stack_len: 0,
         };
         s.update();
         s
@@ -324,6 +345,116 @@ impl SubtractiveSynth {
         self.glide_coef = if glide < 0.5 { 0.0 } else { crate::util::time_coef(glide / 3.0, sr) };
         self.level.set(db_to_gain(v(18)));
         self.cutoff.set(v(5));
+        let mono = self.p.choice(VOICE) == 1;
+        if mono != self.mono {
+            self.mono = mono;
+            if mono {
+                self.enter_mono();
+            } else {
+                self.stack_len = 0;
+            }
+        }
+    }
+
+    /// Switched to mono: the newest held voice (else the newest sounding) is kept; the held
+    /// notes become the stack (oldest first); every other voice releases.
+    fn enter_mono(&mut self) {
+        let newest = |held: bool| {
+            self.voices.iter().enumerate().filter(|(_, v)| v.active() && (v.held || !held)).max_by_key(|(_, v)| v.age).map(|(i, _)| i)
+        };
+        self.mono_voice = newest(true).or_else(|| newest(false)).unwrap_or(0);
+        let mut held: [(u64, u8); VOICES] = [(u64::MAX, 0); VOICES];
+        for (d, v) in held.iter_mut().zip(&self.voices) {
+            if v.held && v.active() {
+                *d = (v.age, v.note);
+            }
+        }
+        held.sort_unstable_by_key(|h| h.0);
+        self.stack_len = 0;
+        for &(age, note) in &held {
+            if age != u64::MAX {
+                self.push_held(note);
+            }
+        }
+        let keep = self.mono_voice;
+        for (i, v) in self.voices.iter_mut().enumerate() {
+            if i != keep {
+                v.held = false;
+                v.sustained = false;
+                v.amp.gate_off();
+                v.filt.gate_off();
+            }
+        }
+    }
+
+    /// `note` on top of the held stack (moved there if it was held already).
+    fn push_held(&mut self, note: u8) {
+        self.remove_held(note);
+        if self.stack_len == STACK {
+            self.stack.copy_within(1.., 0);
+            self.stack_len -= 1;
+        }
+        if let Some(slot) = self.stack.get_mut(self.stack_len) {
+            *slot = note;
+            self.stack_len += 1;
+        }
+    }
+
+    fn remove_held(&mut self, note: u8) {
+        let len = self.stack_len;
+        if let Some(i) = self.stack.iter().take(len).position(|n| *n == note) {
+            self.stack.copy_within(i + 1..len, i);
+            self.stack_len -= 1;
+        }
+    }
+
+    fn top_held(&self) -> Option<u8> {
+        self.stack_len.checked_sub(1).and_then(|i| self.stack.get(i).copied())
+    }
+
+    /// Mono's note on: legato (another note held) moves the one voice's pitch; else it
+    /// retriggers as a poly voice would.
+    fn mono_start(&mut self, note: u8, vel: u8) {
+        let legato = self.stack_len > 0;
+        self.push_held(note);
+        let Some(v) = self.voices.get_mut(self.mono_voice) else { return };
+        if legato && v.active() && v.held {
+            self.counter += 1;
+            v.note = note;
+            v.target = note_hz(f32::from(note.min(127)));
+            v.age = self.counter;
+            self.last_freq = Some(v.target);
+        } else {
+            self.start_on(self.mono_voice, note, vel);
+        }
+    }
+
+    /// Mono's note off: the note sounding let go returns to the newest note still held, else
+    /// the voice releases.
+    fn mono_stop(&mut self, note: u8) {
+        self.remove_held(note);
+        let top = self.top_held();
+        let sustain = self.sustain;
+        let Some(v) = self.voices.get_mut(self.mono_voice) else { return };
+        if !(v.held && v.note == note) {
+            return;
+        }
+        match top {
+            Some(back) => {
+                v.note = back;
+                v.target = note_hz(f32::from(back.min(127)));
+                self.last_freq = Some(v.target);
+            }
+            None => {
+                v.held = false;
+                if sustain {
+                    v.sustained = true;
+                } else {
+                    v.amp.gate_off();
+                    v.filt.gate_off();
+                }
+            }
+        }
     }
 
     fn start_note(&mut self, note: u8, vel: u8) {
@@ -331,8 +462,10 @@ impl SubtractiveSynth {
             self.stop_note(note);
             return;
         }
-        self.counter += 1;
-        let freq = note_hz(f32::from(note.min(127)));
+        if self.mono {
+            self.mono_start(note, vel);
+            return;
+        }
         // Reuse a voice already playing this note, else a free one, else steal.
         let idx = self
             .voices
@@ -351,6 +484,13 @@ impl SubtractiveSynth {
                     .map(|(i, _)| i)
             })
             .unwrap_or(0);
+        self.start_on(idx, note, vel);
+    }
+
+    /// Voice `idx` starts `note` (its envelopes retriggered).
+    fn start_on(&mut self, idx: usize, note: u8, vel: u8) {
+        self.counter += 1;
+        let freq = note_hz(f32::from(note.min(127)));
         let sens = self.p.v(17) / 100.0;
         let glide = self.glide_coef > 0.0;
         let start = if glide { self.last_freq.unwrap_or(freq) } else { freq };
@@ -376,6 +516,10 @@ impl SubtractiveSynth {
     }
 
     fn stop_note(&mut self, note: u8) {
+        if self.mono {
+            self.mono_stop(note);
+            return;
+        }
         let sustain = self.sustain;
         for v in self.voices.iter_mut().filter(|v| v.held && v.note == note) {
             v.held = false;
@@ -404,6 +548,7 @@ impl SubtractiveSynth {
             EventKind::On(n, v) | EventKind::OnVar(n, v, _) => self.start_note(n, v),
             EventKind::Off(n) => self.stop_note(n),
             EventKind::AllOff => {
+                self.stack_len = 0;
                 for v in &mut self.voices {
                     v.held = false;
                     v.sustained = false;
@@ -473,6 +618,7 @@ impl Plugin for SubtractiveSynth {
             *v = Voice::new(0x1000 + i as u32 * 31);
         }
         self.events.clear();
+        self.stack_len = 0;
         self.last_freq = None;
         self.level.snap();
         self.cutoff.snap();
@@ -595,3 +741,6 @@ mod queue_tests {
         assert!(io[0].iter().all(|x| x.abs() < 1e-4), "the voice was left on");
     }
 }
+
+#[cfg(test)]
+mod voice_tests;

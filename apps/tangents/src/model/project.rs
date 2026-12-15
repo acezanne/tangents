@@ -111,6 +111,10 @@ pub struct Prefs {
     /// Autorepeat turned off on the drum grids and the canvas (on by default).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub autorepeat_off: bool,
+    /// Drawing past the arrangement's end wraps round to its start turned off (on by default,
+    /// see `app::wrap_draw`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrap_draw_off: bool,
 }
 
 /// The picture of the main output behind the window: the bottom-left button steps through
@@ -215,6 +219,7 @@ impl Default for Prefs {
             theme: crate::model::theme::ThemePrefs::default(),
             autorepeat_roll: false,
             autorepeat_off: false,
+            wrap_draw_off: false,
         }
     }
 }

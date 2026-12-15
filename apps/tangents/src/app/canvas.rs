@@ -144,6 +144,8 @@ pub struct CanvasState {
     pub preview_due: bool,
     /// Controllers and the hand on shapes (see `shape_live`).
     pub live: super::shape_live::LiveState,
+    /// The pointer drawing near the arrangement's end (see `wrap_draw`).
+    pub wrap: super::wrap_draw::WrapDraw,
 }
 
 impl CanvasState {
@@ -528,7 +530,8 @@ impl Tangents {
             return;
         }
         let v = self.canvas_view();
-        let pt = v.to_pt(at.x, at.y);
+        let pt = self.wrap_clamp(v.to_pt(at.x, at.y));
+        let at = self.wrap_clamp_at(at);
         match self.view.canvas_tool {
             CanvasTool::Select => self.select_press(at, mods, double),
             CanvasTool::Brush => self.canvas.drag = Some(CanvasDrag::Brush { pts: vec![at], times: vec![0.0], from: std::time::Instant::now() }),
@@ -557,11 +560,18 @@ impl Tangents {
                 self.canvas.drag = Some(CanvasDrag::Block { from: p, to: p });
             }
         }
+        self.wrap_follow(at, mods);
     }
 
-    fn canvas_drag(&mut self, at: Point, mods: Mods) {
+    pub(super) fn canvas_drag(&mut self, at: Point, mods: Mods) {
         let v = self.canvas_view();
-        let pt = v.to_pt(at.x, at.y);
+        // Wrapping round: drawing goes on into the extension, up to its end.
+        let drawing = self.drawing_stroke();
+        let at = if drawing { self.wrap_clamp_at(at) } else { at };
+        let pt = if drawing { self.wrap_clamp(v.to_pt(at.x, at.y)) } else { v.to_pt(at.x, at.y) };
+        if drawing {
+            self.wrap_follow(at, mods);
+        }
         match self.canvas.drag.take() {
             Some(CanvasDrag::Ruler) => {
                 self.seek(at.x);
@@ -628,6 +638,10 @@ impl Tangents {
             Some(CanvasDrag::Edit(d)) if d.gesture.is_some() => self.studio.end_gesture(),
             Some(CanvasDrag::WaveGrip { gesture: Some(_), .. }) => self.studio.end_gesture(),
             _ => {}
+        }
+        // A curve being placed keeps the extension until it is finished.
+        if self.canvas.curve.is_none() {
+            self.wrap_end();
         }
     }
 
@@ -791,12 +805,14 @@ impl Tangents {
         {
             self.add_shape(anchors);
         }
+        self.wrap_end();
     }
 
     /// Escape on the canvas: drops the curve being placed, else the selected anchor, else the
     /// selection.
     pub(super) fn canvas_escape(&mut self) {
         if self.canvas.curve.take().is_some() {
+            self.wrap_end();
             return;
         }
         if !self.view.point_sel.is_empty() {
@@ -815,14 +831,19 @@ impl Tangents {
         self.add(Shape::new(self.studio.active, anchors));
     }
 
-    /// Adds `shape`, selected: one undo step.
+    /// Adds `shape`, selected: one undo step. Drawn on past the end, it wraps round (see
+    /// `wrap_draw`): it and its copy at the start, selected together.
     fn add(&mut self, shape: Shape) {
         let mut all = self.canvas.shapes.clone();
-        all.push(shape.clone());
+        let made = self.wrap_drawn(shape, &all);
+        let n = all.len();
+        all.extend(made.iter().cloned());
         self.edit_shapes("draw-shape", all);
-        self.view.shape_sel = vec![self.canvas.shapes.len() - 1];
+        self.view.shape_sel = (n..self.canvas.shapes.len()).collect();
         self.view.anchor_sel = None;
-        self.audition_shape(&shape);
+        if let Some(first) = made.first() {
+            self.audition_shape(first);
+        }
     }
 
     /// The canvas' shapes become `shapes`: one undo step.
@@ -1244,7 +1265,9 @@ mod tests {
         assert_eq!(rendered(&a)[0].pitch, 50, "d minor");
         let _ = a.update(Message::Undo);
         assert_eq!(rendered(&a)[0].pitch, 48);
-        // A long line, then the arrangement grows and shrinks.
+        // A long line, then the arrangement grows and shrinks (drawn with wrapping round off,
+        // so it stands out past the end; see `wrap_draw`).
+        a.view.wrap_off = true;
         let (p0, p1) = (at(&a, 0.0, 2.0), at(&a, 8.0, 2.0));
         stroke(&mut a, &[p0, p1]);
         assert_eq!(rendered(&a).iter().find(|n| n.pitch == 51).map(|n| n.length), Some(16 * S), "cut at the one bar");

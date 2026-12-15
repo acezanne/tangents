@@ -310,8 +310,42 @@ impl Tangents {
                     env("amp env", ["amp_attack", "amp_decay", "amp_sustain", "amp_release"]),
                 )
             }
-            _ => faders(&[("glide", "glide"), ("velocity", "vel"), ("level", "level")]).into(),
+            _ => {
+                // The voice switch at the left (as the waves over the oscillators), glide,
+                // velocity and level at the right.
+                let own = value("voice").unwrap_or(0.0).round() as usize;
+                let voice = self.voice_switch(s, own);
+                let glide = tip(fader("glide", "glide"), "glide: each note slides\nfrom the pitch before it");
+                halves(
+                    container(voice).height(SYNTH_FADER_H).center_y(SYNTH_FADER_H).into(),
+                    row![glide, faders(&[("velocity", "vel"), ("level", "level")])].into(),
+                )
+            }
         }
+    }
+
+    /// tg-synth's voice switch, "poly | mono", as a bound choice (the move menu, pick mode, a
+    /// stepped lane under its row, controllers, its driven mark); `own` is its own setting.
+    fn voice_switch(&self, s: &Scope, own: usize) -> Element<'_, Message> {
+        const MODES: [&str; 2] = ["poly", "mono"];
+        let seg = self.bound_segments(
+            self.inst_axes(s.ch, &["voice"]),
+            None,
+            move |driven, pick| {
+                let options = MODES.iter().enumerate().map(|(i, m)| (m.to_string(), i == driven.unwrap_or(own), Some(pick(i)))).collect();
+                let marks: Vec<controls::Mark> = (0..MODES.len())
+                    .map(|i| match driven {
+                        Some(d) if d == i => controls::Mark::Driven,
+                        Some(_) if i == own => controls::Mark::Own,
+                        _ => controls::Mark::None,
+                    })
+                    .collect();
+                controls::group_marked(options, [2.0, 8.0], &marks)
+            },
+            move |i| Message::Choice("voice", i as f32),
+        );
+        let words = "poly: chords, a voice a note\nmono: one note at a time; a note\nplayed while one is held slides\nto it with no new attack, and\nletting it go returns to the held one";
+        row![caption("voice"), tip(seg, words)].spacing(6).align_y(Alignment::Center).into()
     }
 
     /// The drum sampler's levels: a level fader per pad under its mute.

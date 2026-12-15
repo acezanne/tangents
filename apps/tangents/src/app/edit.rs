@@ -70,6 +70,7 @@ impl Tangents {
             }
             Message::ToggleRollAutorepeat => self.toggle_roll_autorepeat(),
             Message::ToggleAutorepeatOff => self.toggle_autorepeat_off(),
+            Message::ToggleWrapDraw => self.toggle_wrap_draw(),
             _ => {}
         }
     }
@@ -92,7 +93,7 @@ impl Tangents {
                     self.group_selection(on);
                 }
             }
-            m @ (Message::AutoTab | Message::ToggleRollAutorepeat | Message::ToggleAutorepeatOff) => self.autorepeat_msg(&m),
+            m @ (Message::AutoTab | Message::ToggleRollAutorepeat | Message::ToggleAutorepeatOff | Message::ToggleWrapDraw) => self.autorepeat_msg(&m),
             Message::SetCanvasTool(t) => self.set_canvas_tool(t),
             Message::BrushSmooth(v) => self.view.brush_smooth = v.clamp(0.0, 1.0),
             Message::BrushSmoothDone => self.keep_brush_smooth(),

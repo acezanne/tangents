@@ -16,12 +16,16 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
 /// The wave choices shown above the oscillator knobs.
 pub const WAVES: [(&str, &str); 2] = [("osc1_wave", "osc 1"), ("osc2_wave", "osc 2")];
 
+/// The voice switch (poly or mono), shown with the voice's faders.
+pub const VOICE: (&str, &str) = ("voice", "voice");
+
 /// The group and short knob label of a subtractive-synth parameter.
 pub fn param_label(id: &str) -> Option<(&'static str, &'static str)> {
     GROUPS
         .iter()
         .find_map(|(g, ks)| ks.iter().find(|k| k.0 == id).map(|k| (*g, k.1)))
         .or_else(|| WAVES.iter().find(|w| w.0 == id).map(|w| ("oscillators", w.1)))
+        .or_else(|| (id == VOICE.0).then_some(("voice", VOICE.1)))
 }
 
 /// A value as the knob shows it, lowercase and short.
@@ -39,12 +43,12 @@ pub fn readout(info: &ParamInfo, v: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{GROUPS, WAVES, readout};
+    use super::{GROUPS, VOICE, WAVES, readout};
 
     #[test]
     fn every_synth_parameter_has_a_control_and_short_readouts() {
         let info = soundcraft_dsp::plugin_info(crate::studio::SYNTH).unwrap();
-        let shown: Vec<&str> = GROUPS.iter().flat_map(|g| g.1.iter().map(|k| k.0)).chain(WAVES.iter().map(|w| w.0)).collect();
+        let shown: Vec<&str> = GROUPS.iter().flat_map(|g| g.1.iter().map(|k| k.0)).chain(WAVES.iter().map(|w| w.0)).chain([VOICE.0]).collect();
         for p in info.params {
             assert!(shown.contains(&p.id), "{} has no control", p.id);
         }

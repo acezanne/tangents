@@ -435,6 +435,20 @@ fn autorepeat_ghosts_rest() {
 }
 
 #[test]
+fn wrap_around_drawing_rests_once_let_go() {
+    let Some(mut l) = look() else { return };
+    msg(&mut l, "wrap:draw");
+    assert!(l.app.view.wrap_ext.is_some(), "the extension open while drawing");
+    msg(&mut l, "wrap:done");
+    assert!(l.app.view.wrap_ext.is_none() && l.app.canvas.shapes.len() == 2, "wrapped");
+    let now = settle(&mut l, None);
+    // A shape drawn is auditioned (any shape is): the meters' and spectrum's slow ambient tick
+    // after it is the audition's, as for any stroke, not the extension's.
+    let m: Vec<String> = moving(&mut l, now).into_iter().filter(|w| !w.starts_with("ambient tick")).collect();
+    assert!(m.is_empty(), "wrap drawn and let go: still moving at rest: {m:?}");
+}
+
+#[test]
 fn the_history_timeline_rests() {
     rests("timeline", |l| msg(l, "timeline"));
 }
@@ -612,3 +626,4 @@ fn idle_frames() {
         println!("{what}: before {old:.1} frames/s ({old_ms:.1} ms each), now {fps:.1} frames/s ({ms:.1} ms each)");
     }
 }
+

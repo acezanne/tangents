@@ -356,6 +356,30 @@ impl Tangents {
                     .size(theme::CAPTION)
                     .color(theme::text_faint()),
             )
+            .push(self.wrap_draw_row())
+            .into()
+    }
+
+    /// Wrap drawing round (see `wrap_draw`): on (the default) or off, under autorepeat.
+    fn wrap_draw_row(&self) -> Element<'_, Message> {
+        let on = self.wraps();
+        let switch = controls::group(
+            [(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then_some(Message::ToggleWrapDraw))).collect(),
+        );
+        Column::new()
+            .spacing(4)
+            .push(caption("wrap drawing round the arrangement"))
+            .push(
+                row![text("canvas").size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
+                    .spacing(8)
+                    .padding([2, 6])
+                    .align_y(Alignment::Center),
+            )
+            .push(
+                text("draw on past the end: a faint extension follows, and on release\nwhat lies past the end wraps round to the start.")
+                    .size(theme::CAPTION)
+                    .color(theme::text_faint()),
+            )
             .into()
     }
 

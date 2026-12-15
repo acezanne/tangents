@@ -454,6 +454,7 @@ impl Tangents {
             groups_hidden: self.group_view_flags().1,
             groups_locked: self.group_view_flags().0,
             groups_quiet: self.groups_quiet(),
+            wrap: self.wrap_view(),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(c).width(w).height(Length::Fill).into();

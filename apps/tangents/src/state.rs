@@ -256,6 +256,11 @@ pub struct View {
     pub needs_centre: bool,
     /// At the first layout: the default zoom, less if the arrangement would not fit.
     pub needs_fit: bool,
+    /// Drawing past the arrangement's end wraps round turned off (the prefs; see
+    /// `app::wrap_draw`), and, while a stroke is drawn on past the end, where the temporary
+    /// grid extension ends (ticks; the editor block is wider for it, never saved).
+    pub wrap_off: bool,
+    pub wrap_ext: Option<i64>,
     pub mode_filter: String,
     /// tg-mid's sound picker: its filter, and the family shown (none: the sound's).
     pub mid_filter: String,
@@ -368,6 +373,8 @@ impl Default for View {
             popup: None,
             needs_centre: true,
             needs_fit: true,
+            wrap_off: false,
+            wrap_ext: None,
             mode_filter: String::new(),
             mid_filter: String::new(),
             mid_family: None,
@@ -437,7 +444,16 @@ impl View {
 
     /// Where the editor block sits now (see [`Viewport::block`]).
     pub fn block(&self, total_ticks: i64) -> crate::model::viewport::Block {
-        self.vp.block(total_ticks, self.avail(), self.centre_shift())
+        let b = self.vp.block(total_ticks, self.avail(), self.centre_shift());
+        // A stroke drawn on past the end: the block keeps its place and grows to the right, as
+        // far as the extension or the room goes (see `app::wrap_draw`).
+        match self.wrap_ext {
+            Some(ext) if self.avail_w > 0.0 => {
+                let room = self.avail_w - b.left - crate::model::viewport::GUTTER - crate::model::viewport::TAIL;
+                crate::model::viewport::Block { grid_w: self.vp.width_of(ext).min(room).max(b.grid_w), ..b }
+            }
+            _ => b,
+        }
     }
 
     /// How far right of the middle of the editors' room the window's centre (the play button) is:
