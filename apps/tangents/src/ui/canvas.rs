@@ -36,6 +36,7 @@ use crate::model::transform::{BOX_PAD, BoxHandle, Mods, Rect, box_handles, knob_
 use crate::model::viewport::GUTTER;
 use crate::state::CanvasTool;
 use crate::ui::margin;
+use crate::ui::play_strip::StripInput;
 use crate::ui::piano_roll::{Layer, draw_tail_buttons, label, ruler, tail_button_at};
 use crate::ui::theme::{self, fade, ink};
 use crate::ui::timeline::{self, Head, Time, hair_h, rounded, vline};
@@ -102,6 +103,8 @@ pub enum CanvasInput {
     HeadMenu { window: Point },
     /// The pointer came onto the playhead's handle or left it (for its tooltip).
     HeadTip(bool),
+    /// The play strip in the margin (see `ui::play_strip`).
+    Strip(crate::ui::play_strip::StripInput),
 }
 
 /// A note a code pattern made, in canvas terms (its degree in its instrument's scale, between
@@ -236,6 +239,12 @@ pub struct Canvas<'a> {
     /// extension shows, one arrangement long, with its wrapped part as a dashed ghost at the
     /// start. None at rest.
     pub wrap: Option<Wrap>,
+    /// The play strip in the margin is on (see `ui::play_strip`).
+    pub strip: bool,
+    /// The notes played on it as a ghost (see `app::margin_play`); `played_past`: an earlier
+    /// round's, fainter.
+    pub played: Vec<Shape>,
+    pub played_past: bool,
 }
 
 /// The temporary grid extension while a stroke is drawn on past the end.
@@ -272,6 +281,9 @@ pub struct Pointer {
     tip: Option<usize>,
     /// On the playhead's handle, as last told (its tooltip).
     head_tip: bool,
+    /// A press on the play strip is held; the pointer is on the strip, as last told.
+    strip: bool,
+    strip_hover: bool,
 }
 
 /// How far either side of the playhead a press in the ruler is on its handle (points): wider
@@ -772,6 +784,9 @@ impl Canvas<'_> {
                     label(f, &name, Point::new(GUTTER - 10.0, self.view.y_of(d as f64)), 9.5, theme::text_faint(), Alignment::Right);
                 }
             }
+            if self.strip {
+                crate::ui::play_strip::draw_rest(f, &self.view, &self.scale, self.visible_degrees(size.height));
+            }
         });
         timeline::gutter(f, RULER_H, size.height);
         ruler(f, &self.time, self.bars, size);
@@ -1034,6 +1049,7 @@ impl Canvas<'_> {
                 self.draw_hot_voice(f, i, k);
             }
             self.draw_balls(f);
+            self.draw_played(f);
             self.draw_extension(f, size);
             self.draw_draft(f, state, area);
         });
@@ -1049,6 +1065,29 @@ impl Canvas<'_> {
             draw_tail_buttons(f, self.bars, size, hot);
         }
         self.draw_playhead(f, size);
+    }
+
+    /// The notes played on the strip: autorepeat's ghost look (an earlier round's fainter).
+    fn draw_played(&self, f: &mut Frame) {
+        let a = if self.played_past { 0.5 } else { 1.0 };
+        for s in &self.played {
+            let pts = self.screen(s);
+            if pts.len() < 2 {
+                continue;
+            }
+            crate::ui::autorepeat::ghost_path(f, &polyline(&pts), fade(self.color(s.inst), a));
+        }
+    }
+
+    /// The play strip's line under the pointer, or the one held, lit.
+    fn draw_strip(&self, f: &mut Frame, size: Size, state: &Pointer) {
+        if !self.strip || !(state.strip || (state.strip_hover && !state.pressed)) {
+            return;
+        }
+        let Some(p) = state.at else { return };
+        let d = crate::ui::play_strip::degree_at(&self.view, p.y, size);
+        let gutter = Rectangle { x: 0.0, y: RULER_H, width: GUTTER, height: (size.height - RULER_H).max(0.0) };
+        f.with_clip(gutter, |f| crate::ui::play_strip::draw_lit(f, &self.view, &self.scale, d, state.mods.shift, state.strip));
     }
 
     /// The box, and the anchors and handles again when one is hot (over the cached ones).
@@ -1296,6 +1335,13 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 match self.hover_at(at, size) {
                     Hover::Grid(g) if g.is_grip() => {}
                     Hover::Bar(s) => return Some(Action::publish(CanvasInput::Bars(s)).and_capture()),
+                    // The play strip: a note.
+                    _ if self.strip && crate::ui::play_strip::on(at, size) => {
+                        state.strip = true;
+                        state.at = Some(at);
+                        let d = crate::ui::play_strip::degree_at(&self.view, at.y, size);
+                        return Some(Action::publish(CanvasInput::Strip(StripInput::Press { d, free: state.mods.shift })).and_capture());
+                    }
                     // Right of the grid, and the pitch gutter left of it (only labels): margins.
                     _ if at.x > timeline::right(size.width) || (at.x < GUTTER && at.y >= RULER_H) => {
                         return self.outside(at, size, state.mods);
@@ -1316,6 +1362,16 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 let at = at.filter(|p| p.y >= RULER_H && p.x >= GUTTER && p.x <= timeline::right(size.width))?;
                 let window = cursor.position()?;
                 Some(Action::publish(CanvasInput::Context { at, window }).and_capture())
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.strip => {
+                let p = local?;
+                state.at = Some(p);
+                let d = crate::ui::play_strip::degree_at(&self.view, p.y, size);
+                Some(Action::publish(CanvasInput::Strip(StripInput::Move { d, free: state.mods.shift })).and_capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.strip => {
+                state.strip = false;
+                Some(Action::publish(CanvasInput::Strip(StripInput::Release)).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
@@ -1340,6 +1396,12 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
                 state.at = at;
                 state.hover = at.map_or(Hover::None, |p| self.hover_at(p, size));
+                let grip = matches!(state.hover, Hover::Grid(g) if g.is_grip());
+                let strip = self.strip && !grip && at.is_some_and(|p| crate::ui::play_strip::on(p, size));
+                if strip != state.strip_hover {
+                    state.strip_hover = strip;
+                    return Some(Action::publish(CanvasInput::Strip(StripInput::Hover(strip))));
+                }
                 // The shape under the pointer, for its tooltip: what the hover found (hit-tested
                 // again only where the select tool found a handle or the box).
                 let v = self.view;
@@ -1386,7 +1448,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         };
         let paper_key = hash_of(|h| {
             view_key(h);
-            (&self.scale, self.bars).hash(h);
+            (&self.scale, self.bars, self.strip).hash(h);
         });
         let shapes_key = hash_of(|h| {
             view_key(h);
@@ -1423,12 +1485,19 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         let shapes = self.caches.shapes.draw(renderer, size, shapes_key, |f| self.draw_shapes(f, size));
         let mut over = Frame::new(renderer, size);
         self.draw_over(&mut over, size, state);
+        self.draw_strip(&mut over, size, state);
         vec![paper, notes, under.into_geometry(), shapes, over.into_geometry()]
     }
 
     fn mouse_interaction(&self, state: &Pointer, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        if state.strip {
+            return mouse::Interaction::Pointer;
+        }
         if cursor.position_in(bounds).is_none() && !state.pressed {
             return mouse::Interaction::default();
+        }
+        if state.strip_hover && !state.pressed {
+            return mouse::Interaction::Pointer;
         }
         let grip = if state.pressed {
             state.grip

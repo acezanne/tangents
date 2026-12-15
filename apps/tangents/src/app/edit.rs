@@ -47,6 +47,10 @@ impl Tangents {
             self.autorepeat_dismiss();
             return;
         }
+        // The play strip's round, else its kept ones (see `margin_play`).
+        if self.view.editor == Editor::Canvas && self.strip_escape() {
+            return;
+        }
         if self.chord_drag_escape() || self.move_escape() || self.ctx_escape() {
             return;
         }
@@ -64,7 +68,9 @@ impl Tangents {
     fn autorepeat_msg(&mut self, m: &Message) {
         match m {
             Message::AutoTab => {
-                if !self.autorepeat_tab() {
+                // The play strip's round first (see `margin_play`).
+                let strip = self.view.editor == Editor::Canvas && self.strip_tab();
+                if !strip && !self.autorepeat_tab() {
                     self.toggle_editor();
                 }
             }
@@ -132,6 +138,10 @@ impl Tangents {
             }
             Message::SelectAll if self.view.focus == Focus::Drums => self.view.drum_sel = self.hits.clone(),
             Message::DeleteSelection if self.view.focus == Focus::Drums => self.delete_drum_selection(),
+            // The left and right arrows step the play strip's rounds while the pointer is there.
+            Message::Nudge(n) if n.steps != 0 && n.semitones == 0 && self.view.editor == Editor::Canvas && self.strip_takes_arrows() => {
+                self.strip_step(n.steps.signum());
+            }
             Message::Nudge(n) if self.view.focus == Focus::Drums => self.nudge_drum_selection(n),
             Message::Duplicate if self.view.focus == Focus::Drums => self.duplicate_drum_selection(),
             Message::Duplicate if self.view.focus == Focus::Roll => self.duplicate_notes(),
@@ -719,8 +729,9 @@ impl Tangents {
         self.rec.lane = None;
         self.rec.open = None;
         self.roll_rec = super::roll_record::RollRec::default();
-        // The computer keyboard stays on; its notes end.
+        // The computer keyboard stays on; its notes end. The play strip's rounds go.
         self.release_computer_keys();
+        self.strip_forget();
         let keys = std::mem::take(&mut self.rolls_ui.keys);
         self.rolls_ui = super::roll_tracks::RollsUi::default();
         self.rolls_ui.keys = keys;

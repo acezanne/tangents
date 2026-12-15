@@ -65,6 +65,7 @@ mod knife;
 mod lane;
 pub mod look_feel;
 mod margin;
+mod margin_play;
 pub mod matrix;
 mod matrix_view;
 pub mod matrix_window;
@@ -402,6 +403,8 @@ pub enum Message {
     /// A left press in the editors' margin that nothing took, and its release (see `margin`).
     MarginPress,
     MarginRelease,
+    /// The rounds' tip by the canvas' play strip (see `margin_play`).
+    Strip(margin_play::StripMsg),
     /// The hover tooltip's and selection panel's controls (see `tips`).
     Tip(tips::TipMsg),
     /// Physics tangents and the matrix's physics transformer (see `physics`).
@@ -589,6 +592,8 @@ pub struct Tangents {
     /// The pass of each long part the roll shows (see `parts`).
     part_pages: std::collections::HashMap<TrackId, i64>,
     margin: margin::MarginState,
+    /// Playing in the canvas' margin (see `margin_play`).
+    mplay: margin_play::MarginPlay,
     tips: tips::Tips,
     /// MIDI out: the shared table, the sender, the ports.
     midi: midi::MidiState,
@@ -1232,6 +1237,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "paste-setup" => return app.look_paste_setup(),
         // Autorepeat (see `autorepeat::look_autorepeat`): `autorepeat:<drums|canvas|roll|tab>`.
         _ if name.starts_with("autorepeat:") => return app.look_autorepeat(&name["autorepeat:".len()..]),
+        // The canvas' play strip (see `margin_play::look_strip`): `strip:<play|rounds|kept>`.
+        _ if name.starts_with("strip:") => return app.look_strip(&name["strip:".len()..]),
         // Wrap-around drawing (see `wrap_draw::look_wrap`): `wrap:<draw|done>`.
         _ if name.starts_with("wrap:") => return app.look_wrap(&name["wrap:".len()..]),
         "paste" => Message::Paste,
@@ -1837,6 +1844,7 @@ impl Tangents {
             part_drag: None,
             part_pages: std::collections::HashMap::new(),
             margin: margin::MarginState::default(),
+            mplay: margin_play::MarginPlay::default(),
             tips: tips::Tips::default(),
             parts_told: Vec::new(),
             midi,
@@ -1940,6 +1948,7 @@ impl Tangents {
         self.roll_live_tick();
         self.keys_follow();
         self.drum_rec_follow();
+        self.strip_follow();
         self.history_sync();
         self.keep_lock();
         self.feed_variance();
@@ -2136,10 +2145,12 @@ impl Tangents {
             Message::Part(m) => self.part(m),
             Message::MarginPress => return self.margin_press(),
             Message::MarginRelease => self.margin_release(),
+            Message::Strip(m) => self.strip_msg(m),
             Message::Tip(m) => self.tip_msg(m),
             Message::Phys(m) => self.physics_msg(m),
             Message::KeysRelease => {
                 self.release_computer_keys();
+                self.strip_release();
                 self.release_drum_keys();
                 if let Some(m) = self.aux_hold_lost() {
                     return self.update(m);

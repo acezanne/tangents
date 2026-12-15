@@ -165,21 +165,41 @@ impl Tangents {
         self.suggest_notes_in(Place::Roll(self.studio.synth), made.iter().map(note).collect(), all);
     }
 
+    /// Shapes `ids` were just made at once, not drawn (the play strip's round kept, see
+    /// `margin_play`): their repeats suggested as for a shape drawn.
+    pub(super) fn suggest_made(&mut self, ids: &[u64]) {
+        self.ar.ids = self.canvas.shapes.iter().map(|s| s.id).collect();
+        self.ar.pending = None;
+        if !self.ar.off {
+            self.suggest_shapes(ids);
+        }
+    }
+
     /// A shape finished drawing (shape `id`): its repeats (see `model::autorepeat::shape_plan`).
     fn suggest_shape(&mut self, id: u64) {
-        let Some(src) = self.canvas.shapes.iter().find(|s| s.id == id) else { return };
-        let Some((t0, t1, ..)) = src.bounds() else { return };
+        self.suggest_shapes(&[id]);
+    }
+
+    /// So for shapes `ids` together (their span as one).
+    fn suggest_shapes(&mut self, ids: &[u64]) {
+        let srcs: Vec<&Shape> = ids.iter().filter_map(|id| self.canvas.shapes.iter().find(|s| s.id == *id)).collect();
+        let Some((t0, t1)) = srcs.iter().filter_map(|s| s.bounds()).fold(None, |acc: Option<(f64, f64)>, b| Some(acc.map_or((b.0, b.1), |a| (a.0.min(b.0), a.1.max(b.1))))) else {
+            return;
+        };
         let q = soundcraft_time::TICKS_PER_QUARTER as f64;
         let bar = self.studio.ticks_per_bar() as f64 / q;
         let end = self.studio.total_ticks() as f64 / q;
         let plan = ar::shape_plan(t0, t1, bar, end);
+        let stage1: Vec<(u64, f64)> =
+            plan.stage1.iter().filter(|d| !srcs.iter().all(|s| self.shape_there(s, **d))).flat_map(|d| srcs.iter().map(move |s| (s.id, *d))).collect();
+        let ids: Vec<u64> = srcs.iter().map(|s| s.id).collect();
         let mut s = Suggest {
             place: Place::Canvas,
             stage: 1,
             pattern: Vec::new(),
             ghosts: Vec::new(),
-            shapes: vec![id],
-            shape_ghosts: plan.stage1.iter().filter(|d| !self.shape_there(src, **d)).map(|d| (id, *d)).collect(),
+            shapes: ids.clone(),
+            shape_ghosts: stage1,
             period: 0,
             beats_period: plan.period,
             prev: None,
@@ -190,7 +210,7 @@ impl Tangents {
             s.stage = 2;
         } else if s.shape_ghosts.is_empty() {
             s.stage = 2;
-            s.shape_ghosts = self.shape_stage2(&[id], plan.period);
+            s.shape_ghosts = self.shape_stage2(&ids, plan.period);
         }
         self.ar.suggest = (!s.shape_ghosts.is_empty()).then_some(s);
     }

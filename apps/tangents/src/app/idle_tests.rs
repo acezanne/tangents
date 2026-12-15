@@ -486,6 +486,28 @@ fn autorepeat_ghosts_rest() {
 }
 
 #[test]
+fn the_play_strips_rounds_rest_stopped() {
+    // Kept rounds, one chosen in the tip (the pointer on the strip: it stays).
+    rests("play strip: rounds kept, the tip showing", |l| {
+        msg(l, "strip:rounds");
+        assert!(l.app.strip_tip_shows(), "the tip showing");
+    });
+    // Left alone (the pointer away): the tip goes after its time, nothing ticks for it.
+    rests("play strip: rounds kept, the tip faded", |l| {
+        msg(l, "strip:rounds");
+        let _ = l.app.update(Message::Strip(crate::app::margin_play::StripMsg::TipHover(false)));
+        let _ = l.app.update(Message::Canvas(crate::ui::canvas::CanvasInput::Strip(crate::ui::play_strip::StripInput::Hover(false))));
+    });
+    // A round played, then stopped: its ghost stays, ready to keep.
+    rests("play strip: a round stopped", |l| {
+        msg(l, "strip:play");
+        l.app.shot_play = None;
+        let _ = l.app.update(Message::Canvas(crate::ui::canvas::CanvasInput::Strip(crate::ui::play_strip::StripInput::Release)));
+        assert!(!l.app.strip_ghost().0.is_empty(), "the ghost stays");
+    });
+}
+
+#[test]
 fn wrap_around_drawing_rests_once_let_go() {
     let Some(mut l) = look() else { return };
     msg(&mut l, "wrap:draw");

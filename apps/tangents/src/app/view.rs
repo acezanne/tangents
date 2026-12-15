@@ -404,6 +404,7 @@ impl Tangents {
         let muted = self.quiet();
         let flags = self.inst_flags();
         let shown = |inst: usize| !flags.get(inst).is_some_and(|f| f.1);
+        let (played, played_past) = self.strip_ghost();
         let c = Canvas {
             shapes: self.shown_shapes(),
             ghosts: self.shape_ghosts(),
@@ -457,6 +458,9 @@ impl Tangents {
             groups_locked: self.group_view_flags().0,
             groups_quiet: self.groups_quiet(),
             wrap: self.wrap_view(),
+            strip: true,
+            played,
+            played_past,
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(c).width(w).height(Length::Fill).into();
@@ -628,7 +632,9 @@ impl Tangents {
         // field to the lanes (see `edge_handles`).
         let top_h = self.key_panel_h() + self.chords_h() + self.tools_row_h();
         let canvas_h = (h - top_h - lanes_h).max(0.0);
-        iced::widget::stack![editors, self.edge_layer(block, top_h, canvas_h, lanes_h)].width(block.width()).height(Length::Fill).into()
+        // The play strip's rounds by the canvas (see `margin_play`): always a layer.
+        let rounds: Element<'_, Message> = if canvas { self.strip_tip_layer(top_h) } else { space().width(Length::Fill).height(Length::Fill).into() };
+        iced::widget::stack![editors, self.edge_layer(block, top_h, canvas_h, lanes_h), rounds].width(block.width()).height(Length::Fill).into()
     }
 
     /// The audio tracks (newest on top), then the drum tracks, top to bottom (the default last),

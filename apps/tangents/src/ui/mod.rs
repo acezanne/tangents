@@ -48,6 +48,7 @@ pub mod pan;
 pub mod part_editor;
 pub mod perf;
 pub mod piano_roll;
+pub mod play_strip;
 pub mod popover;
 pub mod qr;
 pub mod range;

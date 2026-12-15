@@ -1,0 +1,219 @@
+//! Playing the canvas' margin (see `app::margin_play`): the arithmetic. The notes played on the
+//! strip in one pass of the arrangement (a *round*), as the playhead stamped them, become the
+//! canvas shapes that render exactly those notes:
+//!
+//! - each note's start and end go to the nearest grid line of its instrument's grid (a note
+//!   is at least a step long, ends at the arrangement's end at the latest, and a later note
+//!   cuts an earlier one short where they would overlap). Shapes carry one timing offset each,
+//!   not one per note, so the played feel is not kept: the notes sit on the grid;
+//! - notes that follow on without a gap (a glide, or a key let go on the step the next one
+//!   starts) are one step line: a horizontal run at each note's degree, joined by upright
+//!   strokes where the pitch changes (the renderer takes the upper end of an upright stroke, so
+//!   each cell plays the note that starts there; see `model::render`). A gap, or the same pitch
+//!   struck again, starts another shape;
+//! - a pitch off the scale (played with shift) sits between the lines, where the canvas draws
+//!   it; the renderer rounds it to the nearest line (halves go up), so it is kept in the scale.
+
+use crate::model::grid::Steps;
+use crate::model::render::{BASE_PITCH, ScaleMap, line_of};
+use crate::model::shapes::{Anchor, Pt, Shape};
+use soundcraft_time::TICKS_PER_QUARTER;
+
+/// How many rounds with notes are kept.
+pub const KEEP: usize = 8;
+/// How hard a strip note is played.
+pub const VELOCITY: u8 = 100;
+
+/// A note played on the strip: its pitch, and its start and end (ticks; no end while held).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Played {
+    pub pitch: u8,
+    pub from: i64,
+    pub to: Option<i64>,
+}
+
+/// One pass of the arrangement's notes, on instrument `inst`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Round {
+    pub inst: usize,
+    pub notes: Vec<Played>,
+}
+
+/// A note as placed on the grid: pitch, start, end (ticks).
+pub type Placed = (u8, i64, i64);
+
+/// The pitch a degree would play were the scale's pitches unbounded.
+fn raw_pitch(scale: &ScaleMap, d: i64) -> i64 {
+    BASE_PITCH + i64::from(scale.root) + 12 * d.div_euclid(scale.len()) + i64::from(scale.interval(d))
+}
+
+/// The pitch the strip plays at degree `d` (fractional: between the lines): the nearest line's,
+/// or (`free`, shift held) the nearest semitone. None off the MIDI range.
+pub fn pitch_at(scale: &ScaleMap, d: f64, free: bool) -> Option<u8> {
+    if !free {
+        return scale.pitch(line_of(d));
+    }
+    let lo = d.floor() as i64;
+    let (a, b) = (raw_pitch(scale, lo) as f64, raw_pitch(scale, lo + 1) as f64);
+    let p = (a + (b - a) * (d - lo as f64)).round() as i64;
+    u8::try_from(p).ok().filter(|p| *p <= 127)
+}
+
+/// The degree that plays `pitch` in `scale`: a line's, or between two lines for a pitch off the
+/// scale (as far between as the semitones are).
+pub fn degree_for(scale: &ScaleMap, pitch: u8) -> f64 {
+    if let Some(d) = scale.degree_of(pitch) {
+        return d as f64;
+    }
+    let p = i64::from(pitch);
+    let start = (p - BASE_PITCH - i64::from(scale.root)).div_euclid(12) * scale.len() - 1;
+    for k in start..start + scale.len() + 2 {
+        let (a, b) = (raw_pitch(scale, k), raw_pitch(scale, k + 1));
+        if a <= p && p < b {
+            return k as f64 + (p - a) as f64 / (b - a) as f64;
+        }
+    }
+    0.0
+}
+
+/// The notes of a round placed on the grid `steps` (see the module notes), in time order; a
+/// note still held ends at `now` (as it is, not on the grid: the ghost grows with the playhead),
+/// a step long at least.
+pub fn placed(notes: &[Played], steps: Steps, total: i64, now: i64) -> Vec<Placed> {
+    let mut sorted: Vec<&Played> = notes.iter().collect();
+    sorted.sort_by_key(|n| n.from);
+    let mut out: Vec<Placed> = Vec::new();
+    for n in sorted {
+        let s = steps.snap(n.from).max(0);
+        if s >= total {
+            continue;
+        }
+        let one = steps.at(steps.index(s) + 1);
+        let e = match n.to {
+            Some(t) => steps.snap(t).max(one),
+            None => now.max(one),
+        }
+        .min(total);
+        // A later note cuts an earlier one short (one starting on the same step replaces it).
+        if let Some(prev) = out.last_mut()
+            && prev.2 > s
+        {
+            prev.2 = s;
+        }
+        out.retain(|p| p.2 > p.1);
+        out.push((n.pitch, s, e));
+    }
+    out
+}
+
+/// The shapes on instrument `inst` that render `notes` (placed, in time order) in `scale`: one
+/// step line per run of notes that follow on without a gap at different pitches.
+pub fn shapes_of(notes: &[Placed], inst: usize, scale: &ScaleMap) -> Vec<Shape> {
+    let q = TICKS_PER_QUARTER as f64;
+    let mut out: Vec<Vec<Anchor>> = Vec::new();
+    let mut prev: Option<Placed> = None;
+    for &(pitch, s, e) in notes {
+        let d = degree_for(scale, pitch);
+        let joined = prev.is_some_and(|p| p.2 == s && p.0 != pitch);
+        let at = |t: i64| Anchor::corner(Pt::new(t as f64 / q, d));
+        match out.last_mut() {
+            Some(run) if joined => run.extend([at(s), at(e)]),
+            _ => out.push(vec![at(s), at(e)]),
+        }
+        prev = Some((pitch, s, e));
+    }
+    out.into_iter().map(|a| Shape::new(inst, a)).collect()
+}
+
+/// The rounds kept after `done` ended: it joins them if it has notes, the oldest going past
+/// [`KEEP`].
+pub fn keep(kept: &mut Vec<Round>, done: Round) {
+    if done.notes.is_empty() {
+        return;
+    }
+    kept.push(done);
+    if kept.len() > KEEP {
+        kept.remove(0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::notes::NoteKey;
+    use crate::model::render::render;
+
+    const Q: i64 = TICKS_PER_QUARTER;
+    /// Sixteenths in 4/4.
+    fn steps() -> Steps {
+        Steps::per_cycle(16)
+    }
+    fn minor() -> ScaleMap {
+        ScaleMap::new(9, "minor")
+    }
+
+    fn note(pitch: u8, from: i64, to: i64) -> Played {
+        Played { pitch, from, to: Some(to) }
+    }
+
+    fn rendered(shapes: &[Shape], total: i64) -> Vec<NoteKey> {
+        render(shapes, &minor(), steps(), total).into_iter().map(|r| r.key).collect()
+    }
+
+    #[test]
+    fn the_strip_plays_the_nearest_line_or_with_shift_the_nearest_semitone() {
+        let s = minor();
+        // a minor: degree 0 is a3 (57), 1 b3, 2 c4.
+        assert_eq!(pitch_at(&s, 0.0, false), Some(57));
+        assert_eq!(pitch_at(&s, 0.4, false), Some(57));
+        assert_eq!(pitch_at(&s, 0.6, false), Some(59));
+        // Between a3 and b3 lies a#3.
+        assert_eq!(pitch_at(&s, 0.5, true), Some(58));
+        assert_eq!(pitch_at(&s, 1.0, true), Some(59));
+        assert_eq!(degree_for(&s, 58), 0.5);
+        assert_eq!(degree_for(&s, 60), 2.0);
+        assert_eq!(degree_for(&s, 45), -7.0);
+        assert!(pitch_at(&s, 200.0, false).is_none(), "off the range");
+    }
+
+    #[test]
+    fn played_notes_go_to_the_grid_a_step_long_at_least_cut_at_the_end_and_by_the_next() {
+        let st = Q / 4;
+        let total = 16 * Q;
+        let notes = [note(57, 10, st * 3 + 20), note(60, st * 3 + 30, st * 3 + 40), note(62, 15 * Q + 5, 17 * Q)];
+        let p = placed(&notes, steps(), total, 0);
+        assert_eq!(p, vec![(57, 0, st * 3), (60, st * 3, st * 4), (62, 15 * Q, total)]);
+        // A held note ends at the playhead.
+        let held = [Played { pitch: 57, from: 0, to: None }];
+        assert_eq!(placed(&held, steps(), total, Q + 7), vec![(57, 0, Q + 7)]);
+        // Two on the same step: the later one.
+        let twice = [note(57, 0, Q), note(59, 5, Q)];
+        assert_eq!(placed(&twice, steps(), total, 0), vec![(59, 0, Q)]);
+    }
+
+    #[test]
+    fn the_shapes_render_exactly_the_notes_played() {
+        let st = Q / 4;
+        let total = 16 * Q;
+        // A glide up and down, a gap, the same pitch twice, one more after a gap.
+        let notes = vec![(57, 0, 2 * st), (60, 2 * st, 3 * st), (62, 3 * st, Q), (57, 2 * Q, 3 * Q), (57, 3 * Q, 4 * Q), (64, 5 * Q, 6 * Q)];
+        let shapes = shapes_of(&notes, 0, &minor());
+        assert_eq!(shapes.len(), 4, "the glide is one line: {shapes:?}");
+        assert_eq!(shapes[0].anchors.len(), 6);
+        let mut want: Vec<NoteKey> = notes.iter().map(|n| NoteKey { pitch: n.0, start: n.1, length: n.2 - n.1 }).collect();
+        want.sort();
+        assert_eq!(rendered(&shapes, total), want);
+    }
+
+    #[test]
+    fn at_most_eight_rounds_with_notes_are_kept() {
+        let mut kept = Vec::new();
+        keep(&mut kept, Round::default());
+        assert!(kept.is_empty(), "an empty round is not kept");
+        for i in 0..10 {
+            keep(&mut kept, Round { inst: i, notes: vec![note(60, 0, Q)] });
+        }
+        assert_eq!(kept.len(), KEEP);
+        assert_eq!(kept[0].inst, 2, "the oldest went");
+    }
+}
