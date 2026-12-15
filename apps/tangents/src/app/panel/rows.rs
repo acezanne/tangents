@@ -6,6 +6,7 @@
 //! `HotMsg::Via` (its channel's), and folds there on its own.
 
 use super::{PANE_CHROME, SYNTH_FADER_H, Tangents, hang, param_fader};
+use crate::app::bind::{knob_press, pad_press};
 use crate::app::hotspots::{HotMsg, RowKind, row_key, via};
 use crate::app::mixer::{MixMsg, Target};
 use crate::app::{Message, Part};
@@ -13,10 +14,9 @@ use crate::model::drums::{DRUM_SAMPLER, ROWS};
 use crate::model::mix::Channel;
 use crate::studio::SYNTH;
 use crate::ui::controls;
-use crate::ui::fader;
 use crate::ui::flame::{Flame, flame};
 use crate::ui::icons::{Icon, icon};
-use crate::ui::knob::{KnobEvent, KnobInput};
+use crate::ui::knob::KnobEvent;
 use crate::ui::menu::caption;
 use crate::ui::pads;
 use crate::ui::synth_pane::{WAVES, readout};
@@ -42,13 +42,6 @@ pub(in crate::app) struct Scope {
     pub track: TrackId,
     pub automated: Vec<String>,
     pub hot: bool,
-}
-
-impl Scope {
-    /// A control's message as its row sends it (through `Via` in the hotspots panel).
-    pub(super) fn press(&self, m: Message) -> Message {
-        if self.hot { via(self.ch, m) } else { m }
-    }
 }
 
 /// A tooltip in the panel's style.
@@ -215,7 +208,7 @@ impl Tangents {
                 None => space().into(),
             },
             RowKind::Plugin => match (s.ch, info) {
-                (Channel::Drums | Channel::DrumTrack(_), Some(info)) => self.generic(info, |p| self.studio.param_of(s.track, p.id), Target::Drums),
+                (Channel::Drums | Channel::DrumTrack(_), Some(info)) => self.generic(info, |p| self.studio.param_of(s.track, p.id), Target::Drums, s.ch),
                 (Channel::Drums | Channel::DrumTrack(_), None) => self.hosted_note_of(s.track, Part::Drums),
                 _ => self.hosted_note_of(s.track, Part::Synth),
             },
@@ -240,7 +233,7 @@ impl Tangents {
             let p = info.param(id)?;
             // An automated parameter shows what sounds at the playhead (it follows playback).
             let v = if automated(id) { self.studio.sounding(s.track, id, head) } else { self.studio.param_of(s.track, id) }.unwrap_or(p.default);
-            Some(self.moved_or(&s.press(Message::Knob(KnobEvent { id: p.id, input: KnobInput::Begin })), 0, v))
+            Some(self.moved_or(&knob_press(self.inst_axes(s.ch, &[p.id])), 0, v))
         };
         let ink = self.channel_color(s.ch);
         let travel = |id: &str| info.param(id).map_or(0.5, |p| p.to_normalized(value(id).unwrap_or(p.default)));
@@ -256,7 +249,7 @@ impl Tangents {
             f.in_lane = in_lane(id);
             f.width = cw;
             f.height = SYNTH_FADER_H;
-            self.pickable(fader::view(f, move |input| Message::Knob(KnobEvent { id, input })))
+            self.bound_fader(self.inst_axes(s.ch, &[id]), None, f, move |input| Message::Knob(KnobEvent { id, input }))
         };
         let faders = |ids: &[(&'static str, &str)]| ids.iter().fold(Row::new(), |r, (id, label)| r.push(fader(id, label)));
         fn halves<'a>(a: Element<'a, Message>, b: Element<'a, Message>) -> Element<'a, Message> {
@@ -265,7 +258,8 @@ impl Tangents {
         match kind {
             RowKind::SynthPads => {
                 let pad = |which: Which| {
-                    let press = s.press(Message::SynthPad(which, crate::ui::xy::XyInput::Begin(None)));
+                    let axes = self.inst_axes(s.ch, &which.ids());
+                    let press = pad_press(axes.clone());
                     let (x, y) = self.synth_pad_in(s.track, &s.automated, which, &press);
                     let auto = which.ids().iter().any(|id| automated(id));
                     let route = self.pad_glide(&press, (x, y));
@@ -282,7 +276,8 @@ impl Tangents {
                     let [a, b] = which.ids();
                     let say = |id: &str| info.param(id).map(|p| readout(p, p.from_normalized(if id == a { x } else { y }))).unwrap_or_default();
                     let values = (say(a), say(b));
-                    pads::cell(Some(which.name()), self.pickable(synth_pads::view(pad, move |i| Message::SynthPad(which, i))), values)
+                    let pad = self.bound_pad(axes, None, |on| synth_pads::view(pad, on), move |i| Message::SynthPad(which, i));
+                    pads::cell(Some(which.name()), pad, values)
                 };
                 pads::pair(pad(Which::Filter), pad(Which::Env))
             }
@@ -331,7 +326,7 @@ impl Tangents {
             let Some(p) = info.param(&format!("{name}_level")) else { continue };
             let muted = mutes.get(row_i).copied().unwrap_or(false);
             let v = self.studio.param_of(s.track, p.id).unwrap_or(p.default);
-            let v = self.moved_or(&s.press(Message::Mix(MixMsg::Param(Target::Drums, p.id, KnobInput::Begin))), 0, v);
+            let v = self.moved_or(&knob_press(self.inst_axes(s.ch, &[p.id])), 0, v);
             let mut f = param_fader(p, v, name);
             f.color = pink;
             f.width = PAD_W;
@@ -344,7 +339,7 @@ impl Tangents {
                 f.meter = Some(crate::model::mix::Meter::hit(travel * g, g));
             }
             let id = p.id;
-            let fader = self.pickable(fader::view(f, move |i| Message::Mix(MixMsg::Param(Target::Drums, id, i))));
+            let fader = self.bound_fader(self.inst_axes(s.ch, &[id]), None, f, move |i| Message::Mix(MixMsg::Param(Target::Drums, id, i)));
             // The pad's toggle: lit while it plays, hollow when muted.
             let dot = button(container(controls::led(!muted, pink, true)).center(Length::Fill))
                 .width(PAD_W)
@@ -368,12 +363,12 @@ impl Tangents {
         for (suffix, label) in [("tune", "tune"), ("decay", "decay"), ("pan", "pan"), ("level", "level")] {
             let Some(p) = info.param(&format!("{pad}_{suffix}")) else { continue };
             let v = self.studio.param_of(s.track, p.id).unwrap_or(p.default);
-            let v = self.moved_or(&s.press(Message::Mix(MixMsg::Param(Target::Drums, p.id, KnobInput::Begin))), 0, v);
+            let v = self.moved_or(&knob_press(self.inst_axes(s.ch, &[p.id])), 0, v);
             let mut f = param_fader(p, v, label);
             f.color = pink;
             let id = p.id;
             sel = sel.push(
-                container(self.pickable(fader::view(f, move |i| Message::Mix(MixMsg::Param(Target::Drums, id, i)))))
+                container(self.bound_fader(self.inst_axes(s.ch, &[id]), None, f, move |i| Message::Mix(MixMsg::Param(Target::Drums, id, i))))
                     .width(Length::FillPortion(1))
                     .center_x(Length::FillPortion(1)),
             );

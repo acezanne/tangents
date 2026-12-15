@@ -1,13 +1,12 @@
 use super::*;
 use crate::app::roll::tests_support::app;
 use crate::ui::synth_pads::Which;
-use crate::ui::xy::XyInput;
 
 type App = Tangents;
 
 /// The synth's filter pad: its press and its two targets (cutoff across, resonance up).
 fn filter(a: &App) -> (Message, Target, Target) {
-    let press = Message::SynthPad(Which::Filter, XyInput::Begin(None));
+    let press = crate::app::bind::pad_press(a.inst_axes(a.tab(), &Which::Filter.ids()));
     let t = a.control_targets(&press).expect("targets");
     (press, t[0].clone(), t[1].clone())
 }

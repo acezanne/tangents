@@ -1770,6 +1770,12 @@ impl Studio {
         self.merged(key, "mix.instrument_param", &json!({"track": self.synth.0, "param": id, "value": value})).map(drop)
     }
 
+    /// A parameter of the instrument on track `t` (any track's: a bound control's write, see
+    /// `app::bind`).
+    pub fn set_param_of(&mut self, key: &str, t: TrackId, id: &str, value: f32) -> Res<()> {
+        self.merged(key, "mix.instrument_param", &json!({"track": t.0, "param": id, "value": value})).map(drop)
+    }
+
     /// A parameter of the drum track's (built-in) instrument, such as its `kit`.
     pub fn set_drum_param(&mut self, key: &str, id: &str, value: f32) -> Res<()> {
         self.set_drum_param_of(key, self.drums, id, value)

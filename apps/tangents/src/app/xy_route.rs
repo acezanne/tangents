@@ -130,11 +130,6 @@ impl Tangents {
         }
     }
 
-    /// [`Self::pad_glide`] for an effect's pad on `ch` (its press read as `ch`'s, wherever shown).
-    pub(super) fn fx_glide(&self, ch: crate::model::mix::Channel, press: Message, now: (f32, f32)) -> Glide {
-        self.pad_glide(&super::hotspots::via(ch, press), now)
-    }
-
     /// [`Self::pad_glide`] for performance pad `id` at `now`.
     pub(super) fn perf_glide(&self, id: u64, now: [f32; 2]) -> Glide {
         let t = |axis: u8| Target { track: 0, what: What::Perf { id, axis } };
@@ -374,7 +369,7 @@ impl Tangents {
         let press = if what == "sends" {
             Message::Mix(super::mixer::MixMsg::Sends(Channel::Inst(0), crate::ui::xy::XyInput::Begin(None)))
         } else {
-            Message::SynthPad(crate::ui::synth_pads::Which::Filter, crate::ui::xy::XyInput::Begin(None))
+            super::bind::pad_press(self.inst_axes(Channel::Inst(0), &crate::ui::synth_pads::Which::Filter.ids()))
         };
         let Some([x, y]) = self.control_targets(&press).and_then(|t| <[Target; 2]>::try_from(t).ok()) else { return false };
         match what {

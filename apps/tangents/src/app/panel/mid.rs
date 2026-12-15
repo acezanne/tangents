@@ -20,11 +20,11 @@
 use super::rows::Scope;
 use super::{SYNTH_FADER_H, Tangents, param_fader};
 use crate::app::Message;
+use crate::app::bind::{knob_press, pad_press};
 use crate::app::hotspots::RowKind;
 use crate::state::Popup;
-use crate::ui::fader;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::knob::{KnobEvent, KnobInput};
+use crate::ui::knob::KnobEvent;
 use crate::ui::menu::{self, FILTER_ID, caption};
 use crate::ui::pads;
 use crate::ui::popover::{Align, anchored};
@@ -116,7 +116,7 @@ impl Tangents {
         let Some(p) = info.param(id) else { return 0.0 };
         let automated = s.automated.iter().any(|a| a == id);
         let v = if automated { self.studio.sounding(s.track, id, self.player.position()) } else { self.studio.param_of(s.track, id) };
-        self.moved_or(&s.press(Message::Knob(KnobEvent { id: p.id, input: KnobInput::Begin })), 0, v.unwrap_or(p.default))
+        self.moved_or(&knob_press(self.inst_axes(s.ch, &[p.id])), 0, v.unwrap_or(p.default))
     }
 
     fn mid_sound(&self, info: &'static PluginInfo, s: &Scope) -> Element<'_, Message> {
@@ -207,13 +207,15 @@ impl Tangents {
     fn mid_pads(&self, info: &'static PluginInfo, s: &Scope) -> Element<'_, Message> {
         let ink = self.channel_color(s.ch);
         let pad = |which: Which| {
-            let press = s.press(Message::SynthPad(which, crate::ui::xy::XyInput::Begin(None)));
+            let axes = self.inst_axes(s.ch, &which.ids());
+            let press = pad_press(axes.clone());
             let (x, y) = self.synth_pad_in(s.track, &s.automated, which, &press);
             let route = self.pad_glide(&press, (x, y));
             let automated = which.ids().iter().any(|id| s.automated.iter().any(|a| a == id));
             let pad = synth_pads::Pad { which, x, y, decay: 0.0, sustain: 0.0, ink, automated, route };
             let values = pad_values(info, which, x, y);
-            pads::cell(Some(which.name()), self.pickable(synth_pads::view(pad, move |i| Message::SynthPad(which, i))), values)
+            let pad = self.bound_pad(axes, None, |on| synth_pads::view(pad, on), move |i| Message::SynthPad(which, i));
+            pads::cell(Some(which.name()), pad, values)
         };
         pads::pair(pad(Which::MidFilter), pad(Which::MidSpace))
     }
@@ -237,7 +239,7 @@ impl Tangents {
             if id == "octave" {
                 f.origin = 0.5;
             }
-            self.pickable(fader::view(f, move |input| Message::Knob(KnobEvent { id, input })))
+            self.bound_fader(self.inst_axes(s.ch, &[id]), None, f, move |input| Message::Knob(KnobEvent { id, input }))
         };
         let faders = |ids: &[(&'static str, &str)]| ids.iter().fold(Row::new(), |r, (id, label)| r.push(fader(id, label)));
         // The shape: the bank's envelope for this sound at middle C, as the controls make it.

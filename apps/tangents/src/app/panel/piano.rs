@@ -10,10 +10,11 @@
 use super::Tangents;
 use super::rows::Scope;
 use crate::app::Message;
+use crate::app::bind::{knob_press, pad_press};
 use crate::app::hotspots::RowKind;
 use crate::ui::knob::{KnobEvent, KnobInput};
 use crate::ui::pads;
-use crate::ui::range::{self, Range, RangeInput};
+use crate::ui::range::Range;
 use crate::ui::synth_pads::{self, Which};
 use crate::ui::synth_pane::readout;
 use crate::ui::theme::{self, TEXT_SM};
@@ -58,12 +59,14 @@ impl Tangents {
         let automated = |ids: &[&str]| ids.iter().any(|id| s.automated.iter().any(|a| a == id));
         if *kind == RowKind::PianoPads {
             let pad = |which: Which| {
-                let press = s.press(Message::SynthPad(which, crate::ui::xy::XyInput::Begin(None)));
+                let axes = self.inst_axes(s.ch, &which.ids());
+                let press = pad_press(axes.clone());
                 let (x, y) = self.synth_pad_in(s.track, &s.automated, which, &press);
                 let route = self.pad_glide(&press, (x, y));
                 let pad = synth_pads::Pad { which, x, y, decay: 0.0, sustain: 0.0, ink, automated: automated(&which.ids()), route };
                 let values = pad_values(info, which, x, y);
-                pads::cell(Some(which.name()), self.pickable(synth_pads::view(pad, move |i| Message::SynthPad(which, i))), values)
+                let pad = self.bound_pad(axes, None, |on| synth_pads::view(pad, on), move |i| Message::SynthPad(which, i));
+                pads::cell(Some(which.name()), pad, values)
             };
             return pads::pair(pad(Which::PianoFilter), pad(Which::PianoDynamics));
         }
@@ -71,12 +74,14 @@ impl Tangents {
         let touch = self.piano_value(info, s, AUTOTOUCH);
         let travel = |id: &str, v: f32| info.param(id).map_or(0.0, |p| p.to_normalized(v));
         let range = self.slider(
+            s,
             "dynamic range",
             Range { heads: vec![travel(RANGE[0], lo), travel(RANGE[1], hi)], ink, automated: automated(&RANGE) },
             &RANGE,
             format!("{:.0}–{:.0}", lo.min(hi), lo.max(hi)),
         );
         let auto = self.slider(
+            s,
             "autotouch",
             Range { heads: vec![travel(AUTOTOUCH, touch)], ink, automated: automated(&[AUTOTOUCH]) },
             &[AUTOTOUCH],
@@ -96,25 +101,17 @@ impl Tangents {
         let automated = s.automated.iter().any(|a| a == id);
         let v = if automated { self.studio.sounding(s.track, id, self.player.position()) } else { self.studio.param_of(s.track, id) };
         let v = v.unwrap_or(p.default);
-        self.moved_or(&s.press(Message::Knob(KnobEvent { id: p.id, input: KnobInput::Begin })), 0, v)
+        self.moved_or(&knob_press(self.inst_axes(s.ch, &[p.id])), 0, v)
     }
 
-    /// A labelled slider whose heads set `ids` (in order), its value at the right.
-    fn slider(&self, label: &str, r: Range, ids: &[&'static str], value: String) -> Element<'_, Message> {
+    /// A labelled slider whose heads set `ids` (in order; each head a bound control on its
+    /// parameter), its value at the right.
+    fn slider(&self, s: &Scope, label: &str, r: Range, ids: &[&'static str], value: String) -> Element<'_, Message> {
+        let heads = ids.iter().map(|id| self.inst_axes(s.ch, &[id])).collect();
         let ids: Vec<&'static str> = ids.to_vec();
-        let knob = move |input: RangeInput| {
-            let id = |h: usize| ids.get(h).or(ids.first()).copied().unwrap_or(AUTOTOUCH);
-            let (head, input) = match input {
-                RangeInput::Begin(h) => (h, KnobInput::Begin),
-                RangeInput::Drag(h, dn) => (h, KnobInput::Drag { dy: -dn * crate::ui::fader::DRAG_RANGE_PX, fine: false }),
-                RangeInput::End(h) => (h, KnobInput::End),
-                RangeInput::Reset(h) => (h, KnobInput::Reset),
-                RangeInput::Context(h, spot) => (h, KnobInput::Context(spot)),
-            };
-            Message::Knob(KnobEvent { id: id(head), input })
-        };
+        let knob = move |head: usize, input: KnobInput| Message::Knob(KnobEvent { id: ids.get(head).or(ids.first()).copied().unwrap_or(AUTOTOUCH), input });
         let words = |s: String, w: f32| container(text(s).size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(w);
-        row![words(label.to_string(), LABEL_W), self.pickable(range::view(r, knob)), container(words(value, VALUE_W)).align_right(VALUE_W)]
+        row![words(label.to_string(), LABEL_W), self.bound_range(heads, None, r, knob), container(words(value, VALUE_W)).align_right(VALUE_W)]
             .spacing(6)
             .align_y(Alignment::Center)
             .width(Length::Fill)

@@ -280,7 +280,7 @@ mod window {
         while y < 880.0 {
             let p = Point::new(x, y);
             let hit = look.press_messages(p).into_iter().map(crate::app::autoauto::unrow).any(|m| {
-                matches!(m, Message::Hot(HotMsg::Via(Channel::Inst(0), ref inner)) if matches!(**inner, Message::SynthPad(Which::Filter, XyInput::Begin(_))))
+                matches!(m, Message::Hot(HotMsg::Via(Channel::Inst(0), ref inner)) if matches!(crate::app::bind::applied(inner), Message::SynthPad(Which::Filter, XyInput::Begin(_))))
             });
             look.settle(&[RELEASE]);
             if hit {

@@ -16,14 +16,22 @@
 //! [`Tangents::write_targets`]) is one match on the target's kind ([`IoKind`]): the engine's
 //! parameters (the studio's setters; the matrix's table drives them), the canvas shapes' values
 //! the app renders into notes (`shape_targets`), the selectors (chord, part), the values baked
-//! into a physics ball, the performance controls. Stage 1a writes the shapes' values; the others
-//! still go through their controls' own messages (`apply`).
+//! into a physics ball, the performance controls. The shapes' values and the engine's
+//! parameters (an instrument's, an effect's; an automated instrument parameter gets its lane's
+//! point at the playhead, as its fader writes it) are written here; the others still go through
+//! their controls' own messages. The inspector's controls keep their own messages (`apply`) for
+//! now: their side effects (a gamepad holding an effect's control, the lane shown on a label
+//! click, tg-piano's range heads that do not cross) live there.
 //!
 //! **The builders** draw the app's own controls (`ui::fader`, `ui::xy`, `ui::switch`) from a
-//! [`Binding`]: [`Tangents::bound_hslider`] (a lying fader in a row: its name, the fader, its
-//! readout) now; to come, in the same shape: `bound_fader` (an upright fader), `bound_pad` (an
-//! xy pad, two axes), `bound_switch` (on/off, stepped), `bound_segments` (a choice in
-//! segments), `bound_stepper` (− value +, [`BoundInput::Step`]). Each gives, by construction:
+//! [`Binding`] or the targets: [`Tangents::bound_hslider`] (a lying fader in a row: its name,
+//! the fader, its readout); [`Tangents::bound_fader`] (any `ui::fader` its caller draws, its
+//! look as it was), [`Tangents::bound_pad`] (any of the app's xy pads, two axes: the pad drawn
+//! with the input mapping it is given), [`Tangents::bound_range`] (a slider of several heads,
+//! each a fader); the inspector's rows are built from them (the census in `bind/census.rs`
+//! lists what is not yet). To come, in the same shape: `bound_switch` (on/off, stepped),
+//! `bound_segments` (a choice in segments), `bound_stepper` (− value +, [`BoundInput::Step`]).
+//! Each gives, by construction:
 //! its readout; the driven value while rows (or a loop being tried) act on it, with its own
 //! setting as a quiet mark drawn in the control's own canvas (the widget tree keeps its shape);
 //! a double-click resets it; shift is finer; the wheel steps; a press to its release is one undo
@@ -32,7 +40,8 @@
 use super::autoauto::{HostAt, Touch};
 use super::{Message, Tangents};
 use crate::model::binding::{Axis, Binding, Drive, Spec};
-use crate::model::matrix::{Target, What};
+use crate::model::matrix::{Slot, Target, What};
+use crate::model::mix::Channel;
 use crate::model::shape_xf::{self, Field};
 use crate::ui::fader::{self, Fader};
 use crate::ui::knob::{KnobInput, Spot};
@@ -48,7 +57,6 @@ pub enum BoundInput {
     /// A slider's or fader's.
     Knob(KnobInput),
     /// An xy pad's.
-    #[allow(dead_code, reason = "stage 2: bound_pad")]
     Xy(XyInput),
     /// A switch's.
     #[allow(dead_code, reason = "stage 2: bound_switch")]
@@ -158,6 +166,9 @@ struct Drag {
 #[derive(Debug, Default)]
 pub struct BindState {
     drag: Option<Drag>,
+    /// The lane point the held control wrote last (while playing, the next replaces the points
+    /// between, as a fader's do: see `edit::knob`).
+    last_point: Option<i64>,
 }
 
 impl BindState {
@@ -288,17 +299,45 @@ impl Tangents {
     pub(super) fn write_targets(&mut self, targets: &[Target], values: &[f64], key: &str, mark: u64) -> crate::studio::Res<()> {
         let mut shapes = self.canvas.shapes.clone();
         for (t, v) in targets.iter().zip(values) {
-            // Stage 1a: the others are still written by their controls' own messages.
-            if let (IoKind::Rendered, What::ShapeXf { shape, field }) = (self.io_kind(t), &t.what)
-                && let Some(s) = shapes.iter_mut().find(|s| s.id == *shape)
-            {
-                *s = shape_xf::shape_with(s, *field, *v);
+            match (self.io_kind(t), &t.what) {
+                (IoKind::Rendered, What::ShapeXf { shape, field }) => {
+                    if let Some(s) = shapes.iter_mut().find(|s| s.id == *shape) {
+                        *s = shape_xf::shape_with(s, *field, *v);
+                    }
+                }
+                (IoKind::Engine, What::Param { slot, param }) => self.write_param(t.track, slot, param, *v as f32, key)?,
+                // The others are still written by their controls' own messages.
+                _ => {}
             }
         }
         if shapes == self.canvas.shapes {
             return Ok(());
         }
         self.commit(key, mark, shapes)
+    }
+
+    /// Parameter `id` (in `slot`) of track `track` set to `v` within gesture `key`: an
+    /// instrument's automated parameter gets a lane point at the playhead instead (replacing,
+    /// while playing, the points since the last one written; during a take it is set, as a
+    /// fader's: see `edit::knob`); otherwise the studio's setters.
+    fn write_param(&mut self, track: u64, slot: &Slot, id: &str, v: f32, key: &str) -> crate::studio::Res<()> {
+        let t = soundcraft_engine::model::TrackId(track);
+        match slot {
+            Slot::Instrument => {
+                if !self.movement.taking() && self.studio.automated(t).iter().any(|a| a == id) {
+                    let at = self.write_at();
+                    let from = if self.player.is_playing() { self.bind.last_point } else { None };
+                    self.studio.write_point_of(key, t, id, at, v, from)?;
+                    self.bind.last_point = Some(at);
+                    return Ok(());
+                }
+                self.studio.set_param_of(key, t, id, v)
+            }
+            Slot::Insert { slot, .. } => {
+                let ch = self.channel_of_track(t).ok_or_else(|| "no such channel".to_string())?;
+                self.studio.set_fx_param(key, ch, usize::from(*slot), id, v)
+            }
+        }
     }
 
     /// A bound control's message (see the module notes).
@@ -366,6 +405,7 @@ impl Tangents {
 
     /// The release: the gesture ends.
     fn bound_end(&mut self) {
+        self.bind.last_point = None;
         if self.bind.drag.take().is_some() {
             self.studio.end_gesture();
         }
@@ -419,6 +459,103 @@ impl Tangents {
         r.push(container(slider).width(Length::Fill).align_y(Alignment::Center)).push(value).spacing(look.gap).align_y(Alignment::Center).height(look.height).into()
     }
 
+    /// Parameter `id` of channel `ch`'s instrument (a drum channel's: its drum track's) as a
+    /// matrix target, read as the hotspots panel reads a channel (see `hotspots::scope_tracks`).
+    pub(super) fn inst_target(&self, ch: Channel, id: &str) -> Target {
+        let (synth, drums) = self.scope_tracks(ch);
+        let track = if matches!(ch, Channel::Drums | Channel::DrumTrack(_)) { drums } else { synth };
+        param_target(track.0, id)
+    }
+
+    /// Parameter `id` of channel `ch`'s effect in `slot` as a matrix target (None: no effect
+    /// there).
+    pub(super) fn fx_target(&self, ch: Channel, slot: usize, id: &str) -> Option<Target> {
+        let track = self.studio.channel_track(ch)?.0;
+        let plugin = self.studio.insert(ch, slot)?.plugin;
+        Some(Target { track, what: What::Param { slot: Slot::Insert { slot: u8::try_from(slot).ok()?, plugin }, param: id.to_string() } })
+    }
+
+    /// The axes of `ch`'s instrument's parameters `ids`, one each.
+    pub(super) fn inst_axes(&self, ch: Channel, ids: &[&str]) -> Vec<Vec<Target>> {
+        ids.iter().map(|id| vec![self.inst_target(ch, id)]).collect()
+    }
+
+    /// The axes of the parameters `ids` of `ch`'s effect in `slot`, one each (none at all when
+    /// the effect is not there: the control has no targets).
+    pub(super) fn fx_axes(&self, ch: Channel, slot: usize, ids: &[&str]) -> Vec<Vec<Target>> {
+        ids.iter().map(|id| self.fx_target(ch, slot, id).map(|t| vec![t])).collect::<Option<Vec<_>>>().unwrap_or_default()
+    }
+
+    /// While the first target of `axes` is driven: where its own setting is (travel), for a
+    /// fader's quiet mark.
+    fn driven_mark(&self, axes: &[Vec<Target>]) -> Option<f32> {
+        let t = axes.first()?.first()?;
+        self.read_shown(t)?;
+        Some(self.spec_of(t)?.norm(self.read_base(t)?))
+    }
+
+    /// An upright fader (or any `ui::fader`) as a bound control on `axes`: `f` as its caller
+    /// draws it (its look, its readout); while driven, its own setting as a quiet mark (unless
+    /// it has one); pick mode outlines it. Its inputs go as [`Message::Bound`] (so it has the
+    /// move menu, pick mode, auto-automate, the hand), each carrying `apply` of it, the edit
+    /// itself (the studio's setters, a lane's points at the playhead: see `edit::knob`).
+    pub(super) fn bound_fader<'a>(
+        &'a self,
+        axes: Vec<Vec<Target>>,
+        host: Option<HostAt>,
+        mut f: Fader,
+        apply: impl Fn(KnobInput) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        if f.set_mark.is_none() {
+            f.set_mark = self.driven_mark(&axes);
+        }
+        let msg = move |input: KnobInput| {
+            Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Knob(input), host: host.clone(), apply: Some(Box::new(apply(input))) }))
+        };
+        self.pickable(fader::view(f, msg))
+    }
+
+    /// An xy pad (any of the app's: `ui::xy`, `ui::synth_pads`, the effects' pads) as a bound
+    /// control on `axes` (across, then up): `draw` makes the pad with the input mapping it is
+    /// given; pick mode outlines it. As [`Self::bound_fader`], each input carries `apply` of it.
+    pub(super) fn bound_pad<'a>(
+        &'a self,
+        axes: Vec<Vec<Target>>,
+        host: Option<HostAt>,
+        draw: impl FnOnce(PadOn<'a>) -> Element<'a, Message>,
+        apply: impl Fn(XyInput) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        let msg = move |input: XyInput| {
+            Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Xy(input), host: host.clone(), apply: Some(Box::new(apply(input))) }))
+        };
+        self.pickable(draw(Box::new(msg)))
+    }
+
+    /// A slider of several heads (`ui::range`, tg-piano's dynamic range) as bound controls: head
+    /// h a fader on `heads[h]` (as [`Self::bound_fader`]), its inputs as a fader's, each carrying
+    /// `apply` of the head and its input. Pick mode outlines it.
+    pub(super) fn bound_range<'a>(
+        &'a self,
+        heads: Vec<Vec<Vec<Target>>>,
+        host: Option<HostAt>,
+        r: crate::ui::range::Range,
+        apply: impl Fn(usize, KnobInput) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        use crate::ui::range::RangeInput;
+        let msg = move |input: RangeInput| {
+            let (head, input) = match input {
+                RangeInput::Begin(h) => (h, KnobInput::Begin),
+                RangeInput::Drag(h, dn) => (h, KnobInput::Drag { dy: -dn * fader::DRAG_RANGE_PX, fine: false }),
+                RangeInput::End(h) => (h, KnobInput::End),
+                RangeInput::Reset(h) => (h, KnobInput::Reset),
+                RangeInput::Context(h, spot) => (h, KnobInput::Context(spot)),
+            };
+            let axes = heads.get(head).or(heads.first()).cloned().unwrap_or_default();
+            Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Knob(input), host: host.clone(), apply: Some(Box::new(apply(head, input))) }))
+        };
+        self.pickable(crate::ui::range::view(r, msg))
+    }
+
     /// The shapes' field `f` as a binding: on the selected shapes that have it (None: none
     /// has), named by the field.
     pub(super) fn shape_binding(&self, shapes: &[u64], f: Field) -> Option<Binding> {
@@ -432,6 +569,35 @@ impl Tangents {
         }
         self.binding(vec![targets], f.label(), None)
     }
+}
+
+/// A bound pad's input mapping, as its builder gives it to the pad drawn.
+pub(super) type PadOn<'a> = Box<dyn Fn(XyInput) -> Message + 'a>;
+
+/// Parameter `id` of the instrument on track `track` as a matrix target.
+pub(super) fn param_target(track: u64, id: &str) -> Target {
+    Target { track, what: What::Param { slot: Slot::Instrument, param: id.to_string() } }
+}
+
+/// `m`'s bound event: its own, or the one the hotspots panel's `Via` carries.
+pub(super) fn bound_in(m: &Message) -> Option<&BoundEvent> {
+    match m {
+        Message::Bound(e) => Some(e),
+        Message::Hot(super::hotspots::HotMsg::Via(_, inner)) => bound_in(inner),
+        _ => None,
+    }
+}
+
+/// A bound fader's press on `axes`, with no edit: what the views read its driven value by
+/// (`movement::moved_or`).
+pub(super) fn knob_press(axes: Vec<Vec<Target>>) -> Message {
+    Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Knob(KnobInput::Begin), host: None, apply: None }))
+}
+
+/// A bound pad's press on `axes` (across, then up), with no edit: what the views read its
+/// driven value and its route by (`movement::moved_or`, `xy_route::pad_glide`).
+pub(super) fn pad_press(axes: Vec<Vec<Target>>) -> Message {
+    Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Xy(XyInput::Begin(None)), host: None, apply: None }))
 }
 
 /// A bound slider on `axes` dragged from where it is through `vals` (its units) and let go, as
@@ -449,6 +615,30 @@ pub(crate) fn drag_through(a: &mut Tangents, axes: &[Vec<Target>], vals: &[f64])
         at = to;
     }
     let _ = a.update(ev(KnobInput::End));
+}
+
+/// The edit a bound control's message carries (`apply`), else the message itself: what the
+/// tests that find a control by its domain message look at (for tests).
+#[cfg(test)]
+pub(crate) fn applied(m: &Message) -> &Message {
+    match m {
+        Message::Bound(e) => e.apply.as_deref().unwrap_or(m),
+        _ => m,
+    }
+}
+
+/// The inspected instrument's fader on parameter `id`: its input `input` as the inspector sends
+/// it (a bound control, its edit the knob's; for tests and the look-only instance).
+pub(crate) fn inst_knob(a: &Tangents, id: &'static str, input: KnobInput) -> Message {
+    let axes = a.inst_axes(a.tab(), &[id]);
+    Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Knob(input), host: None, apply: Some(Box::new(Message::Knob(crate::ui::knob::KnobEvent { id, input }))) }))
+}
+
+/// The inspected instrument's pad `which`: its input as the inspector sends it (for tests).
+#[cfg(test)]
+pub(crate) fn inst_pad(a: &Tangents, which: crate::ui::synth_pads::Which, input: XyInput) -> Message {
+    let axes = a.inst_axes(a.tab(), &which.ids());
+    Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Xy(input), host: None, apply: Some(Box::new(Message::SynthPad(which, input))) }))
 }
 
 /// [`drag_through`] to one value.
@@ -471,5 +661,7 @@ pub(crate) fn selected_axes(a: &Tangents, f: Field) -> Vec<Vec<Target>> {
     a.shape_binding(&ids, f).map(|b| b.targets()).unwrap_or_default()
 }
 
+#[cfg(test)]
+mod census;
 #[cfg(test)]
 mod tests;

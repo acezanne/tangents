@@ -238,3 +238,46 @@ fn new_slots_are_trimmed_to_minus_14_db_and_old_projects_keep_theirs() {
     assert_eq!((again.fx_param(BASS, slot, "left_trim"), again.fx_param(BASS, slot, "right_trim")), (Some(0.0), Some(0.0)));
     assert_eq!(again.fx_param(BASS, slot, "shape"), Some(-0.5), "the axis's id kept: now the phaser");
 }
+
+/// Its pads as the inspector sends them: bound controls on the effect's two parameters each
+/// (see `bind`), their edit the pad's own message.
+fn bound_pad(a: &Tangents, slot: usize, which: Which, input: XyInput) -> Message {
+    use crate::app::bind::{BoundEvent, BoundInput};
+    let axes = a.fx_axes(BASS, slot, &which.ids());
+    let apply = Some(Box::new(Message::Mix(MixMsg::Chop(BASS, slot, which, input))));
+    Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Xy(input), host: None, apply }))
+}
+
+#[test]
+fn its_pads_have_the_move_menu_the_matrix_and_auto_automate_as_every_pad() {
+    use crate::app::autoauto::{GRACE, RowAt};
+    use crate::app::hotspots::{RowKind, row_key};
+    use crate::model::matrix::{Slot, Target, What};
+    let mut a = crate::app::roll::tests_support::app();
+    let slot = add_chop(&mut a);
+    let track = a.studio.channel_track(BASS).unwrap().0;
+    let param = |id: &str| Target { track, what: What::Param { slot: Slot::Insert { slot: slot as u8, plugin: CHOP_INFO.id.into() }, param: id.into() } };
+    // Its parameters, the matrix's own targets: pick mode and the rows reach them.
+    let press = bound_pad(&a, slot, Which::Repeat, XyInput::Begin(None));
+    assert_eq!(a.control_targets(&press), Some(vec![param("repeat"), param("shape")]));
+    let offers = a.matrix_offers();
+    assert!([param("repeat"), param("shape")].iter().all(|t| offers.iter().any(|o| o.target == *t)), "the matrix offers them");
+    // A right click opens its move menu (record a movement, draw a shape) on both.
+    let spot = crate::ui::knob::Spot { at: iced::Point::new(10.0, 10.0), bounds: iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(80.0, 80.0)) };
+    let _ = a.update(bound_pad(&a, slot, Which::Pitch, XyInput::Context(spot)));
+    let menu = a.movement.menu.as_ref().expect("the move menu");
+    assert_eq!(menu.targets, vec![param("shift"), param("pitch")]);
+    let _ = a.update(Message::Move(crate::app::movement::MoveMsg::CloseMenu));
+    // Moved in its row: auto-automate's lane opens under it, both axes.
+    let row = RowAt { key: row_key(&a.chan_key(BASS), &RowKind::Fx(slot, CHOP_INFO.id.into())), hot: false, ch: BASS };
+    let in_row = |a: &Tangents, input| Message::InRow(row.clone(), Box::new(bound_pad(a, slot, Which::Repeat, input)));
+    let _ = a.update(in_row(&a, XyInput::Begin(None)));
+    let _ = a.update(in_row(&a, XyInput::Drag { dx: 0.3, dy: -0.2, fine: false }));
+    let _ = a.update(in_row(&a, XyInput::End));
+    let lane = a.auto.lane.as_ref().expect("its lane opened");
+    assert_eq!((lane.cap.axes, lane.row.clone()), (2, row.clone()));
+    assert_eq!(lane.targets, vec![param("repeat"), param("shape")]);
+    a.auto.skew += GRACE + std::time::Duration::from_millis(50);
+    let _ = a.update(Message::Tick(std::time::Instant::now()));
+    assert!(!a.auto.lane.as_ref().unwrap().capturing());
+}

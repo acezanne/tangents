@@ -277,10 +277,10 @@ fn every_pickable_control_names_one_of_the_matrixs_own_targets() {
     let offers = a.matrix_offers();
     let ch = Channel::Inst(0);
     let msgs = [
-        Message::Knob(KnobEvent { id: "cutoff", input: KnobInput::Begin }),
+        crate::app::bind::inst_knob(&a, "cutoff", KnobInput::Begin),
         Message::Mix(MixMsg::Volume(ch, KnobInput::Begin)),
         Message::Mix(MixMsg::Pan(ch, KnobInput::Begin)),
-        Message::Mix(MixMsg::Param(mixer::Target::Drums, "bd_decay", KnobInput::Begin)),
+        crate::app::bind::knob_press(a.inst_axes(Channel::Drums, &["bd_decay"])),
         Message::Variance(VarianceMsg::Pad(a.studio.base_drums.0, XyInput::Begin(None))),
     ];
     let drums: Vec<String> = offers.iter().filter(|o| o.target.track == a.studio.drums.0).map(|o| format!("{:?}", o.target.what)).collect();

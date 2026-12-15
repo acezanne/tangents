@@ -22,6 +22,7 @@
 //! its loop length or its pitch), or the main output; and under each, its effects.
 
 use super::Tangents;
+use super::bind::pad_press;
 use super::hotspots::{HotMsg, RowKind};
 use super::mixer::{MixMsg, Target, TuneKey};
 use crate::app::{Message, Part};
@@ -872,19 +873,39 @@ impl Tangents {
         Some(r.wrap().vertical_spacing(6).into())
     }
 
+    /// Parameter `id` of `target` (an effect's; the drum sampler's: channel `ch`'s drum track's)
+    /// as a bound control's axes.
+    fn mix_axes(&self, target: Target, id: &str, ch: Channel) -> Vec<Vec<crate::model::matrix::Target>> {
+        match target {
+            Target::Drums => self.inst_axes(ch, &[id]),
+            Target::Fx(fx_ch, slot) => self.fx_axes(fx_ch, slot, &[id]),
+        }
+    }
+
+    /// The press of parameter `id`'s fader of `target` (see [`Self::mix_axes`]): what its
+    /// driven value is read by.
+    fn param_press(&self, target: Target, id: &str, ch: Channel) -> Message {
+        crate::app::bind::knob_press(self.mix_axes(target, id, ch))
+    }
+
+    /// Fader `f` on parameter `id` of `target` (see [`Self::mix_axes`]) as a bound control.
+    fn param_bound(&self, target: Target, id: &'static str, ch: Channel, f: Fader) -> Element<'_, Message> {
+        self.bound_fader(self.mix_axes(target, id, ch), None, f, move |i| mix(MixMsg::Param(target, id, i)))
+    }
+
     /// Every number parameter of a built-in plugin as faders, wrapping.
-    fn generic(&self, info: &'static PluginInfo, value: impl Fn(&ParamInfo) -> Option<f32>, target: Target) -> Element<'_, Message> {
-        self.faders(info, &[], value, target)
+    fn generic(&self, info: &'static PluginInfo, value: impl Fn(&ParamInfo) -> Option<f32>, target: Target, ch: Channel) -> Element<'_, Message> {
+        self.faders(info, &[], value, target, ch)
     }
 
     /// [`Self::generic`] without the parameters `skip` (shown otherwise).
-    fn faders(&self, info: &'static PluginInfo, skip: &[&str], value: impl Fn(&ParamInfo) -> Option<f32>, target: Target) -> Element<'_, Message> {
+    fn faders(&self, info: &'static PluginInfo, skip: &[&str], value: impl Fn(&ParamInfo) -> Option<f32>, target: Target, ch: Channel) -> Element<'_, Message> {
         let mut r = Row::new().spacing(4);
         for p in info.params.iter().filter(|p| p.choices.is_empty() && !skip.contains(&p.id)) {
-            let v = self.moved_or(&mix(MixMsg::Param(target, p.id, KnobInput::Begin)), 0, value(p).unwrap_or(p.default));
+            let v = self.moved_or(&self.param_press(target, p.id, ch), 0, value(p).unwrap_or(p.default));
             let short: String = p.name.to_lowercase().chars().take(9).collect();
             let id = p.id;
-            r = r.push(self.pickable(fader::view(param_fader(p, v, &short), move |i| mix(MixMsg::Param(target, id, i)))));
+            r = r.push(self.param_bound(target, id, ch, param_fader(p, v, &short)));
         }
         r.wrap().vertical_spacing(8).into()
     }
@@ -931,7 +952,7 @@ impl Tangents {
             Some(info) if info.id == CHOP_INFO.id => self.chop(ch, slot),
             Some(info) if info.id == BASICS_INFO.id => self.basics(ch, slot),
             Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, slot),
-            Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)),
+            Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch),
             None => button(row![icon(Icon::Window, 14.0, theme::text_dim()), text("open editor").size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
                 .padding([3, 12])
                 .style(theme::pill)
@@ -946,10 +967,10 @@ impl Tangents {
         let shown = self.studio.channel_track(ch).and_then(|t| self.meters.bricks.get(&t)).filter(|d| d.slot == slot).copied();
         let d = shown.unwrap_or_default();
         let automated = ["amount", "character"].iter().any(|id| self.studio.fx_automated(ch, slot, id));
-        let route = self.fx_glide(ch, mix(MixMsg::Brick(slot, xy::XyInput::Begin(None))), (character, amount));
+        let route = self.pad_glide(&pad_press(self.fx_axes(ch, slot, &["character", "amount"])), (character, amount));
         let pad = crate::ui::brick::Pad { character, amount, ink: self.channel_color(ch), input: d.input, output: d.output, automated, route };
         let values = pad.values();
-        let pad = pads::single(pads::cell(None, self.pickable(crate::ui::brick::view(pad, move |i| mix(MixMsg::Brick(slot, i)))), values));
+        let pad = pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["character", "amount"]), None, |on| crate::ui::brick::view(pad, on), move |i| mix(MixMsg::Brick(slot, i))), values));
         let on = self.brick_lufs;
         let toggle = button(row![controls::led(on, theme::accent(), true), text("lufs").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
             .padding([2, 4])
@@ -1043,12 +1064,12 @@ impl Tangents {
             envelope: loaded.map(|l| (l.envelope.clone(), l.seconds)),
             ink: self.channel_color(ch),
             automated,
-            route: self.fx_glide(ch, mix(MixMsg::Space(ch, slot, xy::XyInput::Begin(None))), (size, decay)),
+            route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &["size", "decay"])), (size, decay)),
         };
         let values = pad.values();
-        col = col.push(pads::single(pads::cell(None, self.pickable(crate::ui::space::view(pad, move |i| mix(MixMsg::Space(ch, slot, i)))), values)));
+        col = col.push(pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["size", "decay"]), None, |on| crate::ui::space::view(pad, on), move |i| mix(MixMsg::Space(ch, slot, i))), values)));
         let skip = ["space", "size", "decay"];
-        col = col.push(self.faders(&SPACE_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot)));
+        col = col.push(self.faders(&SPACE_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch));
         col.into()
     }
 
@@ -1088,12 +1109,12 @@ impl Tangents {
             display,
             ink: self.channel_color(ch),
             automated: DUB_PAD.iter().any(|id| self.studio.fx_automated(ch, slot, id)),
-            route: self.fx_glide(ch, mix(MixMsg::Dub(ch, slot, xy::XyInput::Begin(None))), (rate, intensity)),
+            route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &["rate", "intensity"])), (rate, intensity)),
         };
         let values = pad.values();
-        let pad = pads::single(pads::cell(None, self.pickable(crate::ui::dub::view(pad, move |i| mix(MixMsg::Dub(ch, slot, i)))), values));
+        let pad = pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["rate", "intensity"]), None, |on| crate::ui::dub::view(pad, on), move |i| mix(MixMsg::Dub(ch, slot, i))), values));
         let skip = ["rate", "intensity", "sync", "hold"];
-        let faders = self.faders(&DUB_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot));
+        let faders = self.faders(&DUB_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch);
         column![head, pad, faders].spacing(6).into()
     }
 
@@ -1132,18 +1153,18 @@ impl Tangents {
                 ink: self.channel_color(ch),
                 trace: (which == Which::Duck).then(|| trace.unwrap_or_default()),
                 automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
-                route: self.fx_glide(ch, mix(MixMsg::Duck(ch, slot, which, xy::XyInput::Begin(None))), (x, y)),
+                route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &which.ids())), (x, y)),
             };
             let name = match which {
                 Which::Duck => "duck",
                 Which::Shape => "shape",
             };
             let values = p.values();
-            pads::cell(Some(name), self.pickable(duck_ui::view(p, move |i| mix(MixMsg::Duck(ch, slot, which, i)))), values)
+            pads::cell(Some(name), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| duck_ui::view(p, on), move |i| mix(MixMsg::Duck(ch, slot, which, i))), values)
         };
         let pads = pads::pair(pad(Which::Duck), pad(Which::Shape));
         let skip = ["source", "note", "release", "depth", "sync", "onset", "curve"];
-        let faders = self.faders(&DUCK_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot));
+        let faders = self.faders(&DUCK_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch);
         let mut col = column![head].spacing(6);
         // Why it may not move: a third tg-duck on the channel; a muted source (it still ducks).
         let note = |s: String| text(s).size(theme::CAPTION).color(theme::text_dim());
@@ -1171,7 +1192,7 @@ impl Tangents {
         // The filters as the triggers play them: up closes (at rest open).
         let filter = |id: &'static str, short: &str| {
             let stored = self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
-            let v = self.device_travel(ch, slot, id).unwrap_or_else(|| self.moved_or(&mix(MixMsg::Param(target, id, KnobInput::Begin)), 0, stored));
+            let v = self.device_travel(ch, slot, id).unwrap_or_else(|| self.moved_or(&self.param_press(target, id, ch), 0, stored));
             let hz = if id == "lowpass" { soundcraft_dsp::plugins::chop::lowpass_hz(v) } else { soundcraft_dsp::plugins::chop::highpass_hz(v) };
             let words = if v <= 0.0 { "open".to_string() } else { chop_hz(hz) };
             let mut f = Fader::new(v, words);
@@ -1180,7 +1201,7 @@ impl Tangents {
             f.height = pads::PAD_H + 34.0;
             f.automated = self.studio.fx_automated(ch, slot, id);
             f.color = self.channel_color(ch);
-            self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, id, i))))
+            self.param_bound(target, id, ch, f)
         };
         let pad = |which: Which| {
             let (x, y) = self.pad_at(ch, slot, which.ids(), which.reset());
@@ -1195,7 +1216,7 @@ impl Tangents {
                 route: crate::ui::xy_path::Glide::default(),
             };
             let values = p.values();
-            pads::cell(Some(which.name()), self.pickable(chop_ui::view(p, move |i| mix(MixMsg::Chop(ch, slot, which, i)))), values)
+            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| chop_ui::view(p, on), move |i| mix(MixMsg::Chop(ch, slot, which, i))), values)
         };
         let top =
             row![filter("lowpass", "lp"), container(pads::pair(pad(Which::Pitch), pad(Which::Repeat))).width(Length::Fill), filter("highpass", "hp")]
@@ -1215,7 +1236,7 @@ impl Tangents {
         let ink = self.channel_color(ch);
         let filter = |id: &'static str, short: &str| {
             let stored = self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
-            let v = self.moved_or(&mix(MixMsg::Param(target, id, KnobInput::Begin)), 0, stored);
+            let v = self.moved_or(&self.param_press(target, id, ch), 0, stored);
             let hz = if id == "lowpass" { lowpass_hz(v) } else { highpass_hz(v) };
             let words = if v <= 0.0 { "open".to_string() } else { chop_hz(hz) };
             let mut f = Fader::new(v, words);
@@ -1224,7 +1245,7 @@ impl Tangents {
             f.height = basics_ui::EQ_H + 34.0;
             f.automated = self.studio.fx_automated(ch, slot, id);
             f.color = ink;
-            self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, id, i))))
+            self.param_bound(target, id, ch, f)
         };
         let mut handles = [(0.0, 0.5); BANDS];
         let mut automated = [false; BANDS];
@@ -1240,7 +1261,20 @@ impl Tangents {
             sample_rate: self.studio.engine.session().sample_rate.as_f64() as f32,
             automated,
         };
-        let graph = self.pickable(basics_ui::eq(graph, move |i| mix(MixMsg::BasicsEq(ch, slot, i))));
+        // Each band's handle a bound pad (frequency across, gain up); the rest the graph's own.
+        let bands: Vec<Vec<Vec<crate::model::matrix::Target>>> = BAND_IDS.iter().map(|ids| self.fx_axes(ch, slot, &[ids[2], ids[3]])).collect();
+        let graph = self.pickable(basics_ui::eq(graph, move |i| {
+            let apply = mix(MixMsg::BasicsEq(ch, slot, i));
+            match i {
+                basics_ui::EqInput::Band(n, input) => Message::Bound(Box::new(crate::app::bind::BoundEvent {
+                    axes: bands.get(n).cloned().unwrap_or_default(),
+                    input: crate::app::bind::BoundInput::Xy(input),
+                    host: None,
+                    apply: Some(Box::new(apply)),
+                })),
+                _ => apply,
+            }
+        }));
         let top = row![filter("lowpass", "lp"), container(graph).width(Length::Fill), filter("highpass", "hp")].spacing(4).align_y(Alignment::Start);
         let reading = self.studio.channel_track(ch).and_then(|t| self.meters.basics.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r);
         let v = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or_else(|| BASICS_INFO.param(id).map_or(0.0, |p| p.default));
@@ -1255,10 +1289,10 @@ impl Tangents {
                 gr_db: reading.map_or(0.0, |r| r.gr_db),
                 kind,
                 automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
-                route: self.fx_glide(ch, mix(MixMsg::Basics(ch, slot, which, xy::XyInput::Begin(None))), (x, y)),
+                route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &which.ids())), (x, y)),
             };
             let values = p.values();
-            pads::cell(Some(which.name()), self.pickable(basics_ui::pad(p, move |i| mix(MixMsg::Basics(ch, slot, which, i)))), values)
+            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| basics_ui::pad(p, on), move |i| mix(MixMsg::Basics(ch, slot, which, i))), values)
         };
         let pads = pads::pair(pad(Which::Comp), pad(Which::Mod));
         // The makeup: auto (its value shown, dimmed), or set by its fader.
@@ -1274,9 +1308,10 @@ impl Tangents {
         f.height = 18.0;
         f.dim = auto;
         f.automated = self.studio.fx_automated(ch, slot, "makeup");
-        let fader = fader::view(f, move |i| mix(MixMsg::Param(target, "makeup", i)));
-        // Pressed while auto: it takes over from the auto value (no jump).
-        let fader: Element<'_, Message> = if auto { fader.map(move |_| mix(MixMsg::BasicsOverride(ch, slot, makeup))) } else { self.pickable(fader) };
+        // Pressed while auto: it takes over from the auto value (no jump); not a control of the
+        // parameter then (nothing to automate: the auto value is shown).
+        let fader: Element<'_, Message> =
+            if auto { fader::view(f, move |_| mix(MixMsg::BasicsOverride(ch, slot, makeup))) } else { self.param_bound(target, "makeup", ch, f) };
         let switch = controls::toggle("auto makeup", auto, Some(super::basics::set(ch, slot, "auto_makeup", if auto { 0.0 } else { 1.0 })));
         let amount = text(format!("{makeup:+.1} db")).size(theme::CAPTION).color(if auto { theme::text_faint() } else { theme::text_dim() });
         let mut types = row![].spacing(2).align_y(Alignment::Center);
@@ -1301,7 +1336,7 @@ impl Tangents {
         // A control's travel as it sounds: the gamepad's (held), the rows', the stored value.
         let travel = |id: &'static str| {
             let stored = self.studio.fx_param(ch, slot, id).unwrap_or_else(|| default(id));
-            self.device_travel(ch, slot, id).unwrap_or_else(|| self.moved_or(&mix(MixMsg::Param(target, id, KnobInput::Begin)), 0, stored))
+            self.device_travel(ch, slot, id).unwrap_or_else(|| self.moved_or(&self.param_press(target, id, ch), 0, stored))
         };
         let side = |id: &'static str, short: &str, words: String| {
             let mut f = Fader::new(travel(id), words);
@@ -1310,7 +1345,7 @@ impl Tangents {
             f.height = pads::PAD_H + 34.0;
             f.automated = self.studio.fx_automated(ch, slot, id);
             f.color = ink;
-            self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, id, i))))
+            self.param_bound(target, id, ch, f)
         };
         let pad = |which: Which| {
             let (x, y) = self.pad_at(ch, slot, which.ids(), which.reset());
@@ -1321,10 +1356,10 @@ impl Tangents {
                 mid: travel("mid"),
                 ink,
                 automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
-                route: self.fx_glide(ch, mix(MixMsg::Sunnnnnnn(ch, slot, which, xy::XyInput::Begin(None))), (x, y)),
+                route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &which.ids())), (x, y)),
             };
             let values = p.values();
-            pads::cell(Some(which.name()), self.pickable(amp_ui::view(p, move |i| mix(MixMsg::Sunnnnnnn(ch, slot, which, i)))), values)
+            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| amp_ui::view(p, on), move |i| mix(MixMsg::Sunnnnnnn(ch, slot, which, i))), values)
         };
         let master = travel("master");
         let presence = travel("presence");
@@ -1343,13 +1378,13 @@ impl Tangents {
             f.height = 18.0;
             f.color = ink;
             f.automated = self.studio.fx_automated(ch, slot, id);
-            let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, id, i))));
+            let fader = self.param_bound(target, id, ch, f);
             (caption(name), fader, text(value).size(theme::CAPTION).color(theme::text_dim()))
         };
         // Input, under the volume pad: its value in db, its travel the parameter's own.
         let input_db = {
             let stored = self.studio.fx_param(ch, slot, "input").unwrap_or_else(|| default("input"));
-            self.moved_or(&mix(MixMsg::Param(target, "input", KnobInput::Begin)), 0, stored)
+            self.moved_or(&self.param_press(target, "input", ch), 0, stored)
         };
         let input = {
             let travel = SUNNNNNNN_INFO.param("input").map_or(0.0, |p| p.to_normalized(input_db));
@@ -1360,7 +1395,7 @@ impl Tangents {
             f.height = 18.0;
             f.color = ink;
             f.automated = self.studio.fx_automated(ch, slot, "input");
-            let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, "input", i))));
+            let fader = self.param_bound(target, "input", ch, f);
             let tip = container(text("gain before the first tube: push a quiet\nsource into the amp without touching\nmaster. 0 db as the amp always was.").size(theme::CAPTION))
                 .padding([4, 8])
                 .style(theme::popover);
@@ -1433,14 +1468,14 @@ impl Tangents {
         let on = self.studio.fx_param(ch, slot, "feedback").unwrap_or(0.0) >= 0.5;
         let info = SUNNNNNNN_INFO.param("feedback_amount");
         let stored = self.studio.fx_param(ch, slot, "feedback_amount").or(info.map(|p| p.default)).unwrap_or(5.0);
-        let v = self.moved_or(&mix(MixMsg::Param(target, "feedback_amount", KnobInput::Begin)), 0, stored);
+        let v = self.moved_or(&self.param_press(target, "feedback_amount", ch), 0, stored);
         let mut f = Fader::new(info.map_or(0.4, |p| p.to_normalized(v)), String::new());
         f.horizontal = true;
         f.width = 72.0;
         f.height = 18.0;
         f.color = if on { self.channel_color(ch) } else { theme::fade(self.channel_color(ch), 0.35) };
         f.automated = self.studio.fx_automated(ch, slot, "feedback_amount");
-        let fader = self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, "feedback_amount", i))));
+        let fader = self.param_bound(target, "feedback_amount", ch, f);
         let words = |s: &'static str| text(s).size(theme::CAPTION);
         let tip = |e: Element<'static, Message>, s: &'static str| -> Element<'static, Message> {
             let t = container(words(s)).padding([4, 8]).style(theme::popover);
@@ -1517,14 +1552,14 @@ impl Tangents {
         let target = Target::Fx(ch, slot);
         let info = CHOP_INFO.param(trim_id);
         let stored = self.studio.fx_param(ch, slot, trim_id).unwrap_or(0.0);
-        let v = self.moved_or(&mix(MixMsg::Param(target, trim_id, KnobInput::Begin)), 0, stored);
+        let v = self.moved_or(&self.param_press(target, trim_id, ch), 0, stored);
         let mut f = Fader::new(info.map_or(0.5, |p| p.to_normalized(v)), String::new());
         f.horizontal = true;
         f.origin = info.map_or(0.0, |p| p.to_normalized(0.0));
         f.width = 72.0;
         f.height = 18.0;
         f.automated = self.studio.fx_automated(ch, slot, trim_id);
-        let trim = self.pickable(fader::view(f, move |i| mix(MixMsg::Param(target, trim_id, i))));
+        let trim = self.param_bound(target, trim_id, ch, f);
         let file = button(icon(Icon::Folder, 12.0, theme::text_dim()))
             .padding(4)
             .style(theme::icon_button(false))
@@ -1599,14 +1634,14 @@ impl Tangents {
                 trace: (which == Which::Pitch).then(|| trace.unwrap_or_default()),
                 key: (root, mask),
                 automated,
-                route: self.fx_glide(ch, mix(MixMsg::Tune(slot, which, xy::XyInput::Begin(None))), (x, y)),
+                route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &which.ids())), (x, y)),
             };
             let name = match which {
                 Which::Pitch => "pitch",
                 Which::Voice => "voice",
             };
             let values = p.values();
-            pads::cell(Some(name), self.pickable(tune_ui::view(p, move |i| mix(MixMsg::Tune(slot, which, i)))), values)
+            pads::cell(Some(name), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| tune_ui::view(p, on), move |i| mix(MixMsg::Tune(slot, which, i))), values)
         };
         let pads = pads::pair(pad(Which::Pitch), pad(Which::Voice));
         // The note heard, and where it goes.
@@ -1704,7 +1739,7 @@ impl Tangents {
             Some(info) if info.id == CHOP_INFO.id => self.chop(ch, 0),
             Some(info) if info.id == BASICS_INFO.id => self.basics(ch, 0),
             Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, 0),
-            Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0)),
+            Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0), ch),
             None => {
                 text("this plugin is shaped in its own window (open it from a track's chain).").size(theme::CAPTION).color(theme::text_faint()).into()
             }

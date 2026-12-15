@@ -576,11 +576,11 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> bool {
     let _ = app.update(Message::Phys(PhysMsg::Done));
     let press = |m: &str| -> Option<(Message, Message)> {
         use crate::model::mix::Channel;
-        use crate::ui::knob::{KnobEvent, KnobInput};
+        use crate::ui::knob::KnobInput;
         let inst = Channel::Inst(app.studio.active);
         Some(match m {
             "cutoff" => {
-                (Message::Knob(KnobEvent { id: "cutoff", input: KnobInput::Begin }), Message::Knob(KnobEvent { id: "cutoff", input: KnobInput::End }))
+                (super::bind::inst_knob(app, "cutoff", KnobInput::Begin), super::bind::inst_knob(app, "cutoff", KnobInput::End))
             }
             "volume" => {
                 (Message::Mix(super::mixer::MixMsg::Volume(inst, KnobInput::Begin)), Message::Mix(super::mixer::MixMsg::Volume(inst, KnobInput::End)))

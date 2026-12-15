@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::knob::KnobEvent;
 use crate::app::hotspots::{RowKind, row_key};
 use crate::app::roll::tests_support::app;
 use crate::model::matrix::Slot;
@@ -14,7 +15,7 @@ fn row(a: &App, kind: &RowKind) -> RowAt {
 
 fn fader(a: &mut App, id: &'static str, input: KnobInput) {
     let kind = if id == "osc_mix" { RowKind::Osc } else { RowKind::Output };
-    let m = Message::InRow(row(a, &kind), Box::new(Message::Knob(KnobEvent { id, input })));
+    let m = Message::InRow(row(a, &kind), Box::new(crate::app::bind::inst_knob(a, id, input)));
     let _ = a.update(m);
 }
 
@@ -284,7 +285,7 @@ fn an_xy_pad_captures_both_axes_and_keeps_a_take_each() {
     let mut a = app();
     let r = row(&a, &RowKind::SynthPads);
     let pad = |a: &mut App, i: XyInput| {
-        let m = Message::InRow(r.clone(), Box::new(Message::SynthPad(crate::ui::synth_pads::Which::Filter, i)));
+        let m = Message::InRow(r.clone(), Box::new(crate::app::bind::inst_pad(a, crate::ui::synth_pads::Which::Filter, i)));
         let _ = a.update(m);
     };
     pad(&mut a, XyInput::Begin(None));

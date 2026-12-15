@@ -473,7 +473,8 @@ impl Tangents {
     /// Where the built-in synth's pad `which` is (travel 0..1 each): what sounds at the playhead
     /// where a lane drives a parameter, and what the matrix moves it to while playing.
     pub(super) fn synth_pad_at(&self, which: crate::ui::synth_pads::Which) -> (f32, f32) {
-        let press = Message::SynthPad(which, crate::ui::xy::XyInput::Begin(None));
+        let track = self.studio.synth.0;
+        let press = super::bind::pad_press(which.ids().iter().map(|id| vec![super::bind::param_target(track, id)]).collect());
         self.synth_pad_in(self.studio.synth, &self.automated, which, &press)
     }
 

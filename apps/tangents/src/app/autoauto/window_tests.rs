@@ -3,6 +3,7 @@
 //! opens under their row mid-drag; the lane's picks work by pointer.
 
 use super::*;
+use crate::ui::knob::KnobEvent;
 use crate::app::hotspots::{RowKind, row_key};
 use crate::look::Look;
 use iced::{Event, Point, mouse};
@@ -56,11 +57,11 @@ fn in_row(m: &Message, hot: bool, inner: impl Fn(&Message) -> bool) -> bool {
 }
 
 fn osc_mix(m: &Message) -> bool {
-    matches!(m, Message::Knob(KnobEvent { id: "osc_mix", input: KnobInput::Begin }))
+    matches!(crate::app::bind::applied(m), Message::Knob(KnobEvent { id: "osc_mix", input: KnobInput::Begin }))
 }
 
 fn filter_pad(m: &Message) -> bool {
-    matches!(m, Message::SynthPad(crate::ui::synth_pads::Which::Filter, XyInput::Begin(_)))
+    matches!(crate::app::bind::applied(m), Message::SynthPad(crate::ui::synth_pads::Which::Filter, XyInput::Begin(_)))
 }
 
 /// Pressed at `from`, moved by `by` in six steps (the value after each), let go.

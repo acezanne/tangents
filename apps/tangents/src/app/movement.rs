@@ -59,7 +59,7 @@ use crate::model::shapes::{Pt, Shape};
 use crate::state::{CANVAS_TOOLS, CanvasTool};
 use crate::ui::device_bar::BarInput;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::knob::{KnobEvent, KnobInput, Spot};
+use crate::ui::knob::{KnobInput, Spot};
 use crate::ui::matrix::{CurveCanvas, CurveInput, Trace, curve_xy};
 use crate::ui::menu;
 use crate::ui::perf::SurfaceInput;
@@ -274,23 +274,10 @@ pub(super) fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
             let (press, spot) = as_press(inner)?;
             (Message::Hot(HotMsg::Via(*ch, Box::new(press))), spot)
         }
-        Message::Knob(KnobEvent { id, input }) => (Message::Knob(KnobEvent { id, input: b }), knob(input)),
         Message::Mix(MixMsg::Volume(ch, i)) => (Message::Mix(MixMsg::Volume(*ch, b)), knob(i)),
         Message::Mix(MixMsg::Pan(ch, i)) => (Message::Mix(MixMsg::Pan(*ch, b)), knob(i)),
-        Message::Mix(MixMsg::Param(t, id, i)) => (Message::Mix(MixMsg::Param(*t, id, b)), knob(i)),
         Message::Mix(MixMsg::Sends(ch, i)) => (Message::Mix(MixMsg::Sends(*ch, p)), xy(i)),
-        Message::Mix(MixMsg::Brick(slot, i)) => (Message::Mix(MixMsg::Brick(*slot, p)), xy(i)),
-        Message::Mix(MixMsg::Dub(ch, slot, i)) => (Message::Mix(MixMsg::Dub(*ch, *slot, p)), xy(i)),
-        Message::Mix(MixMsg::Duck(ch, slot, w, i)) => (Message::Mix(MixMsg::Duck(*ch, *slot, *w, p)), xy(i)),
-        Message::Mix(MixMsg::Basics(ch, slot, w, i)) => (Message::Mix(MixMsg::Basics(*ch, *slot, *w, p)), xy(i)),
-        Message::Mix(MixMsg::Sunnnnnnn(ch, slot, w, i)) => (Message::Mix(MixMsg::Sunnnnnnn(*ch, *slot, *w, p)), xy(i)),
-        Message::Mix(MixMsg::BasicsEq(ch, slot, crate::ui::basics::EqInput::Band(n, i))) => {
-            (Message::Mix(MixMsg::BasicsEq(*ch, *slot, crate::ui::basics::EqInput::Band(*n, p))), xy(i))
-        }
-        Message::Mix(MixMsg::Space(ch, slot, i)) => (Message::Mix(MixMsg::Space(*ch, *slot, p)), xy(i)),
-        Message::Mix(MixMsg::Tune(slot, w, i)) => (Message::Mix(MixMsg::Tune(*slot, *w, p)), xy(i)),
         Message::Variance(super::variance::VarianceMsg::Pad(t, i)) => (Message::Variance(super::variance::VarianceMsg::Pad(*t, p)), xy(i)),
-        Message::SynthPad(w, i) => (Message::SynthPad(*w, p), xy(i)),
         Message::Mix(MixMsg::AuxSolo(i)) => (
             Message::Mix(MixMsg::AuxSolo(SwitchInput::Press)),
             match i {
@@ -329,21 +316,9 @@ fn phase(m: &Message) -> Option<i8> {
     match m {
         Message::Bound(e) => e.phase(),
         Message::Hot(HotMsg::Via(_, inner)) => phase(inner),
-        Message::Knob(KnobEvent { input, .. }) => knob(input),
-        Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
-        Message::Mix(
-            MixMsg::Sends(_, i)
-            | MixMsg::Brick(_, i)
-            | MixMsg::Tune(_, _, i)
-            | MixMsg::Space(_, _, i)
-            | MixMsg::Dub(_, _, i)
-            | MixMsg::Duck(_, _, _, i)
-            | MixMsg::Basics(_, _, _, i)
-            | MixMsg::Sunnnnnnn(_, _, _, i)
-            | MixMsg::BasicsEq(_, _, crate::ui::basics::EqInput::Band(_, i)),
-        ) => xy(i),
+        Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i)) => knob(i),
+        Message::Mix(MixMsg::Sends(_, i)) => xy(i),
         Message::Variance(super::variance::VarianceMsg::Pad(_, i)) => xy(i),
-        Message::SynthPad(_, i) => xy(i),
         Message::Mix(MixMsg::AuxSolo(i)) => match i {
             SwitchInput::Press | SwitchInput::Hold(true) => Some(-1),
             SwitchInput::Release | SwitchInput::Hold(false) => Some(1),
@@ -386,7 +361,7 @@ impl Tangents {
         if let Some(spot) = spot {
             match self.control_targets(&press) {
                 Some(t) if !t.is_empty() => {
-                    let links = if let Message::Bound(e) = m { e.axes.clone() } else { single(&t) };
+                    let links = super::bind::bound_in(m).map_or_else(|| single(&t), |e| e.axes.clone());
                     self.open_move_menu(spot, links, t);
                 }
                 _ => self.report(Err("the matrix cannot reach that control".into())),

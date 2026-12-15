@@ -42,7 +42,7 @@ use crate::model::matrix::{Cycle, Source, Target, What};
 use crate::model::mix::Channel;
 use crate::model::movement as mv;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::knob::{KnobEvent, KnobInput};
+use crate::ui::knob::KnobInput;
 use crate::ui::scope_lane::{self, Lane, LaneInput};
 use crate::ui::theme;
 use crate::ui::xy::XyInput;
@@ -182,20 +182,9 @@ fn touch_of(m: &Message) -> Option<Touch> {
     match m {
         Message::Bound(e) => e.touch(),
         Message::Hot(HotMsg::Via(_, inner)) => touch_of(inner),
-        Message::Knob(KnobEvent { input, .. }) => knob(input),
-        Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
-        Message::Mix(
-            MixMsg::Sends(_, i)
-            | MixMsg::Brick(_, i)
-            | MixMsg::Tune(_, _, i)
-            | MixMsg::Space(_, _, i)
-            | MixMsg::Dub(_, _, i)
-            | MixMsg::Duck(_, _, _, i)
-            | MixMsg::Basics(_, _, _, i)
-            | MixMsg::Sunnnnnnn(_, _, _, i)
-            | MixMsg::BasicsEq(_, _, crate::ui::basics::EqInput::Band(_, i)),
-        ) => xy(i),
-        Message::Variance(super::variance::VarianceMsg::Pad(_, i)) | Message::SynthPad(_, i) => xy(i),
+        Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i)) => knob(i),
+        Message::Mix(MixMsg::Sends(_, i)) => xy(i),
+        Message::Variance(super::variance::VarianceMsg::Pad(_, i)) => xy(i),
         _ => None,
     }
 }
@@ -274,9 +263,9 @@ impl Tangents {
         let (press, None) = super::movement::as_press(m)? else { return None };
         let skip = |t: &Target| matches!(t.what, What::AuxSolo | What::Perf { .. } | What::Chord | What::Part);
         // Per axis all it moves: a bound control's axes (see `bind`), else one target each.
-        let links: Vec<Vec<Target>> = match m {
-            Message::Bound(e) => e.axes.clone(),
-            _ => self.control_targets(&press)?.into_iter().map(|t| vec![t]).collect(),
+        let links: Vec<Vec<Target>> = match super::bind::bound_in(m) {
+            Some(e) => e.axes.clone(),
+            None => self.control_targets(&press)?.into_iter().map(|t| vec![t]).collect(),
         };
         let links: Vec<Vec<Target>> = links.into_iter().filter(|a| a.first().is_some_and(|t| !skip(t))).collect();
         let targets: Vec<Target> = links.iter().filter_map(|a| a.first().cloned()).collect();
@@ -750,9 +739,9 @@ impl Tangents {
             let _ = self.update(Message::Mix(MixMsg::Tab(ch)));
         }
         let (row_kind, press) = if pad {
-            (RowKind::SynthPads, Message::SynthPad(crate::ui::synth_pads::Which::Filter, XyInput::Begin(None)))
+            (RowKind::SynthPads, super::bind::pad_press(self.inst_axes(ch, &crate::ui::synth_pads::Which::Filter.ids())))
         } else {
-            (RowKind::Osc, Message::Knob(KnobEvent { id: "osc_mix", input: KnobInput::Begin }))
+            (RowKind::Osc, super::bind::knob_press(self.inst_axes(ch, &["osc_mix"])))
         };
         let press = if hot { via(ch, press) } else { press };
         let shape_links = on_shape.then(|| {

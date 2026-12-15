@@ -323,3 +323,39 @@ fn drag_field_reaches_its_value() {
     drag_field(&mut a, Field::Dx, 1.25);
     assert!(a.canvas.shapes.iter().all(|s| s.xf.dx == 1.25));
 }
+
+/// A bound control on an engine parameter with no message of its own (`apply`: none) writes it
+/// through `write_targets`: an instrument's, an effect's; an automated one gets its lane's point
+/// at the playhead instead; one undo step a gesture.
+#[test]
+fn a_bound_control_on_an_engine_parameter_writes_it_itself() {
+    use crate::app::mixer::MixMsg;
+    use crate::model::mix::Channel;
+    let mut a = crate::app::roll::tests_support::app();
+    let synth = a.studio.synth;
+    a.studio.reset_history();
+    let level = a.inst_axes(a.tab(), &["level"]);
+    let before = a.studio.param_of(synth, "level").unwrap();
+    super::drag_through(&mut a, &level, &[0.2, 0.4]);
+    let now = a.studio.param_of(synth, "level").unwrap();
+    assert!((now - 0.4).abs() < 0.02 && (now - before).abs() > 0.01, "{before} → {now}");
+    assert_eq!(a.studio.engine.undo_history().len(), 1, "one gesture, one step");
+    // An effect's parameter.
+    let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Inst(0))));
+    let _ = a.update(Message::Mix(MixMsg::AddFx(soundcraft_dsp::plugins::space::SPACE_INFO.id.into())));
+    let slot = a.studio.effects(Channel::Inst(0)).iter().find(|f| f.plugin == soundcraft_dsp::plugins::space::SPACE_INFO.id).unwrap().slot;
+    let size = a.fx_axes(Channel::Inst(0), slot, &["size"]);
+    assert_eq!(size.len(), 1);
+    super::drag_to(&mut a, &size, 0.7);
+    assert!((a.studio.fx_param(Channel::Inst(0), slot, "size").unwrap() - 0.7).abs() < 0.02);
+    // An automated parameter: a point at the playhead, the setting itself as it was.
+    let r = a.studio.action("setup", |s, k| s.write_point_of(k, synth, "cutoff", 0, 1000.0, None).map(drop));
+    assert!(r.is_ok());
+    assert!(a.studio.automated(synth).iter().any(|p| p == "cutoff"));
+    let set = a.studio.param_of(synth, "cutoff").unwrap();
+    let cutoff = a.inst_axes(a.tab(), &["cutoff"]);
+    super::drag_to(&mut a, &cutoff, 4000.0);
+    assert_eq!(a.studio.param_of(synth, "cutoff"), Some(set), "its own setting as it was");
+    let sounds = a.studio.sounding(synth, "cutoff", a.write_at()).unwrap();
+    assert!((sounds - 4000.0).abs() < 60.0, "the lane's point: {sounds}");
+}

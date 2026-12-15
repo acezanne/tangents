@@ -21,16 +21,16 @@
 
 use super::matrix::Offer;
 use super::matrix_window::MatrixMsg;
-use super::mixer::{self, MixMsg};
+use super::mixer::MixMsg;
 use super::variance::VarianceMsg;
 use super::{Message, Tangents};
-use crate::model::matrix::{Slot, Source, Target, What};
+use crate::model::matrix::{Source, Target, What};
 use crate::model::mix::Channel;
 use crate::model::shapes::{self, Shape};
 use crate::model::wave::WaveKind;
 use crate::state::CANVAS_TOOLS;
 use crate::ui::icons::icon;
-use crate::ui::knob::{KnobEvent, KnobInput};
+use crate::ui::knob::KnobInput;
 use crate::ui::menu;
 use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::xy::XyInput;
@@ -264,82 +264,27 @@ impl Tangents {
     /// targets: a control the matrix cannot reach gives none. (Shaped for automation recording
     /// to use the same way.)
     pub(super) fn control_targets(&self, m: &Message) -> Option<Vec<Target>> {
-        // A bound control says (see `bind`).
-        if let Message::Bound(e) = m {
+        // A bound control says (see `bind`), in the hotspots panel too.
+        if let Some(e) = super::bind::bound_in(m) {
             return Some(e.targets());
         }
-        // A control in the hotspots panel: its channel's, whichever is inspected.
-        if let Message::Hot(super::hotspots::HotMsg::Via(ch, inner)) = m {
-            let (synth, drums) = self.scope_tracks(*ch);
-            return self.targets_in(inner, synth, drums, *ch);
+        // A control in the hotspots panel: its own message says its channel.
+        if let Message::Hot(super::hotspots::HotMsg::Via(_, inner)) = m {
+            return self.targets_in(inner);
         }
-        self.targets_in(m, self.studio.synth, self.studio.drums, self.tab())
+        self.targets_in(m)
     }
 
-    /// [`Self::control_targets`] with the instrument `synth`, the drum track `drums` and the
-    /// channel `tab` its controls are about.
-    fn targets_in(
-        &self,
-        m: &Message,
-        synth: soundcraft_engine::model::TrackId,
-        drums: soundcraft_engine::model::TrackId,
-        tab: Channel,
-    ) -> Option<Vec<Target>> {
+    /// [`Self::control_targets`] of the controls not yet bound (see `bind`): each message names
+    /// its channel or its track.
+    fn targets_in(&self, m: &Message) -> Option<Vec<Target>> {
         let track = |ch: Channel| self.studio.channel_track(ch).map(|t| t.0);
-        let param = |track: u64, slot: Slot, id: &str| Target { track, what: What::Param { slot, param: id.to_string() } };
-        let insert = |ch: Channel, slot: usize| -> Option<(u64, Slot)> {
-            let plugin = self.studio.insert(ch, slot)?.plugin;
-            Some((track(ch)?, Slot::Insert { slot: u8::try_from(slot).ok()?, plugin }))
-        };
         let targets = match m {
-            Message::Knob(KnobEvent { id, input: KnobInput::Begin }) => vec![param(synth.0, Slot::Instrument, id)],
             Message::Mix(MixMsg::Volume(ch, KnobInput::Begin)) => vec![Target { track: track(*ch)?, what: What::Volume }],
             Message::Mix(MixMsg::Pan(ch, KnobInput::Begin)) => vec![Target { track: track(*ch)?, what: What::Pan }],
-            Message::Mix(MixMsg::Param(mixer::Target::Drums, id, KnobInput::Begin)) => vec![param(drums.0, Slot::Instrument, id)],
-            Message::Mix(MixMsg::Param(mixer::Target::Fx(ch, slot), id, KnobInput::Begin)) => {
-                let (t, s) = insert(*ch, *slot)?;
-                vec![param(t, s, id)]
-            }
             Message::Mix(MixMsg::Sends(ch, XyInput::Begin(_))) => {
                 let t = track(*ch)?;
                 vec![Target { track: t, what: What::Send { n: 0 } }, Target { track: t, what: What::Send { n: 1 } }]
-            }
-            Message::Mix(MixMsg::Brick(slot, XyInput::Begin(_))) => {
-                let (t, s) = insert(tab, *slot)?;
-                vec![param(t, s.clone(), "character"), param(t, s, "amount")]
-            }
-            Message::Mix(MixMsg::Dub(ch, slot, XyInput::Begin(_))) => {
-                let (t, s) = insert(*ch, *slot)?;
-                vec![param(t, s.clone(), "rate"), param(t, s, "intensity")]
-            }
-            Message::Mix(MixMsg::Duck(ch, slot, which, XyInput::Begin(_))) => {
-                let (t, s) = insert(*ch, *slot)?;
-                let [x, y] = which.ids();
-                vec![param(t, s.clone(), x), param(t, s, y)]
-            }
-            Message::Mix(MixMsg::Basics(ch, slot, which, XyInput::Begin(_))) => {
-                let (t, s) = insert(*ch, *slot)?;
-                let [x, y] = which.ids();
-                vec![param(t, s.clone(), x), param(t, s, y)]
-            }
-            Message::Mix(MixMsg::Sunnnnnnn(ch, slot, which, XyInput::Begin(_))) => {
-                let (t, s) = insert(*ch, *slot)?;
-                let [x, y] = which.ids();
-                vec![param(t, s.clone(), x), param(t, s, y)]
-            }
-            Message::Mix(MixMsg::BasicsEq(ch, slot, crate::ui::basics::EqInput::Band(n, XyInput::Begin(_)))) => {
-                let (t, s) = insert(*ch, *slot)?;
-                let ids = soundcraft_dsp::plugins::basics::BAND_IDS[*n];
-                vec![param(t, s.clone(), ids[2]), param(t, s, ids[3])]
-            }
-            Message::Mix(MixMsg::Space(ch, slot, XyInput::Begin(_))) => {
-                let (t, s) = insert(*ch, *slot)?;
-                vec![param(t, s.clone(), "size"), param(t, s, "decay")]
-            }
-            Message::Mix(MixMsg::Tune(slot, which, XyInput::Begin(_))) => {
-                let (t, s) = insert(tab, *slot)?;
-                let [x, y] = which.ids();
-                vec![param(t, s.clone(), x), param(t, s, y)]
             }
             // The variance pad: predictability across, intensity up.
             Message::Variance(VarianceMsg::Pad(t, XyInput::Begin(_))) => {
@@ -347,10 +292,6 @@ impl Tangents {
             }
             Message::Device(super::device::DeviceMsg::Bar(t, key, crate::ui::device_bar::BarInput::Begin(_))) => vec![self.device_target(*t, key)?],
             Message::Mix(MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Press)) => vec![self.aux_solo_target()?],
-            Message::SynthPad(w, XyInput::Begin(_)) => {
-                let [x, y] = w.ids();
-                vec![param(synth.0, Slot::Instrument, x), param(synth.0, Slot::Instrument, y)]
-            }
             // A physics slider (a tangent's or a row's, see `physics`): its first move.
             Message::Phys(super::physics::PhysMsg::Set(owner, p, _)) => vec![Target { track: 0, what: What::Physics { owner: *owner, param: p.index() } }],
             // A chord block or a part block (see `chord_drive`): the selector.
@@ -368,26 +309,14 @@ impl Tangents {
         match m {
             Message::Bound(e) => e.release(),
             Message::Hot(super::hotspots::HotMsg::Via(_, inner)) => Self::control_input(inner),
-            Message::Knob(KnobEvent { input, .. }) => knob(input),
-            Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i) | MixMsg::Param(_, _, i)) => knob(i),
-            Message::Mix(
-                MixMsg::Sends(_, i)
-                | MixMsg::Brick(_, i)
-                | MixMsg::Tune(_, _, i)
-                | MixMsg::Space(_, _, i)
-                | MixMsg::Dub(_, _, i)
-                | MixMsg::Duck(_, _, _, i)
-                | MixMsg::Basics(_, _, _, i)
-                | MixMsg::Sunnnnnnn(_, _, _, i)
-                | MixMsg::BasicsEq(_, _, crate::ui::basics::EqInput::Band(_, i)),
-            ) => xy(i),
+            Message::Mix(MixMsg::Volume(_, i) | MixMsg::Pan(_, i)) => knob(i),
+            Message::Mix(MixMsg::Sends(_, i)) => xy(i),
             Message::Mix(MixMsg::PanSet(..) | MixMsg::PanRelease) => Some(matches!(m, Message::Mix(MixMsg::PanRelease))),
             Message::Variance(VarianceMsg::Pad(_, i)) => xy(i),
             Message::Phys(super::physics::PhysMsg::Set(..)) => Some(false),
             // A click, its press and release in one (see [`Self::is_click`]).
             Message::Chords(super::chords::ChordMsg::Pick(_)) | Message::Section(super::sections::SectionMsg::Play(_)) => Some(false),
             Message::Phys(super::physics::PhysMsg::Done) => Some(true),
-            Message::SynthPad(_, i) => xy(i),
             Message::Mix(MixMsg::AuxSolo(i)) => match i {
                 crate::ui::switch::SwitchInput::Press | crate::ui::switch::SwitchInput::Hold(true) => Some(false),
                 crate::ui::switch::SwitchInput::Release | crate::ui::switch::SwitchInput::Hold(false) => Some(true),
