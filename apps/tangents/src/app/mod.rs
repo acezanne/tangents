@@ -46,6 +46,7 @@ mod device_view;
 pub mod devices;
 mod drum_variations;
 mod drums;
+pub mod drum_record;
 mod dub;
 mod duck;
 mod duplicate;
@@ -1874,6 +1875,7 @@ impl Tangents {
         self.route_live_input();
         self.roll_live_tick();
         self.keys_follow();
+        self.drum_rec_follow();
         self.history_sync();
         self.keep_lock();
         self.feed_variance();
@@ -1980,6 +1982,7 @@ impl Tangents {
                     if let Some(m) = self.aux_hold_key(&event).flatten() {
                         return self.update(m);
                     }
+                    let _ = self.drum_key(&event);
                     let _ = self.computer_key(&event);
                     return Task::none();
                 }
@@ -2032,8 +2035,9 @@ impl Tangents {
                 if let Some(m) = self.aux_hold_key(&event) {
                     return m.map_or_else(Task::none, |m| self.update(m));
                 }
-                // The computer keyboard takes its keys first (see `computer_keys`).
-                if self.computer_key(&event).is_some() {
+                // An armed drum track's home row plays its pads (see `drum_record`), then the
+                // computer keyboard takes its keys (see `computer_keys`).
+                if self.drum_key(&event).is_some() || self.computer_key(&event).is_some() {
                     return Task::none();
                 }
                 return match keys::shortcut(&event) {
@@ -2067,6 +2071,7 @@ impl Tangents {
             Message::Phys(m) => self.physics_msg(m),
             Message::KeysRelease => {
                 self.release_computer_keys();
+                self.release_drum_keys();
                 if let Some(m) = self.aux_hold_lost() {
                     return self.update(m);
                 }

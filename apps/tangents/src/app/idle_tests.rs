@@ -550,6 +550,22 @@ fn a_take_stopped_and_waiting_for_its_pick_rests() {
         msg(l, "rec:roll:stopped");
         l.app.shot_play = None;
     });
+    rests("drum take picking", |l| {
+        msg(l, "rec:drums:stopped");
+        l.app.shot_play = None;
+    });
+    rests("drum take kept", |l| {
+        msg(l, "rec:drums:kept");
+    });
+}
+
+#[test]
+fn a_drum_track_armed_but_stopped_rests() {
+    // The helper open (armed: the home row plays the pads), no take: nothing moves.
+    rests("drums armed", |l| {
+        let t = l.app.studio.drums;
+        l.app.roll_rec.open = Some(t);
+    });
 }
 
 /// Frames a second the window would draw in `l`'s state now, on the machine's clock for `secs`,

@@ -504,6 +504,13 @@ pub struct MidiRec {
     /// Add (overdub): the track's notes keep playing while it records, and the take is merged
     /// into them. Off: they are muted, and the take replaces them.
     pub add: bool,
+    /// A drum track's take replaces its hits (off: adds, the default for drums; see
+    /// `app::drum_record`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub drum_replace: bool,
+    /// A drum track's hits recorded hard on the grid (off: their played timing kept as offsets).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub drum_grid: bool,
 }
 
 /// The grain length a one-shot stretches with unless it has its own, in milliseconds.

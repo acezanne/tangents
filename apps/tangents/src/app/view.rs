@@ -640,6 +640,13 @@ impl Tangents {
             natural += crate::model::drums::HEADER_H + self.track_h(t);
             let head = self.headed(self.drum_header(t), unit);
             col = col.push(head.map(move |m| Message::OnDrums(t.0, Box::new(m))));
+            // The recording helper under the header, as wide as the grid (as a piano roll's).
+            if self.roll_rec.open == Some(t) {
+                natural += super::audio_view::HELPER_H;
+                let (left, w) = super::audio_view::helper_span(unit);
+                let rest = (unit + crate::model::viewport::TAIL - left - w).max(0.0);
+                col = col.push(row![space().width(left), container(self.drum_rec_helper(t)).width(w), space().width(rest)]);
+            }
             col = col.push(self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
         }
         // At least a header and a few rows, so a crowded window still shows some drums.
@@ -685,6 +692,8 @@ impl Tangents {
                 (name, (mine && self.view.popup == Some(Popup::CustomKit)).then(|| self.custom_kit_list(t)))
             }),
             kit_missing: self.missing_kit(t),
+            rec_open: self.roll_rec.open == Some(t),
+            recording: self.rec.lane.as_ref().is_some_and(|l| l.track == t),
         }
         .view()
     }
@@ -727,6 +736,7 @@ impl Tangents {
             margin: self.margin_of(super::margin::Owner::Drums(t.0)),
             timing: if folded { Vec::new() } else { self.hit_marks(t) },
             marks: self.look.prefs.timing.marks,
+            keys: self.drum_armed() == Some(t),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let h = drum_ui::height(folded, n, self.drum_row_h_of(t));

@@ -39,6 +39,9 @@ pub struct Header<'a> {
     pub custom: Option<(Option<String>, Option<Element<'a, Message>>)>,
     /// The custom kit the track names is not in the kits folder.
     pub kit_missing: Option<String>,
+    /// Its recording helper is open; a take is on its way (see `app::drum_record`).
+    pub rec_open: bool,
+    pub recording: bool,
 }
 
 impl<'a> Header<'a> {
@@ -109,6 +112,10 @@ impl<'a> Header<'a> {
         r = r.push(tip(
             menu::icon_button(Icon::Rows, 14.0, Some(Message::ToggleHideUnused), self.hide_unused),
             if self.hide_unused { "show every row" } else { "hide unused rows" },
+        ));
+        r = r.push(tip(
+            menu::icon_button(Icon::Record, 13.0, Some(crate::app::drum_record::toggle(self.track)), self.rec_open || self.recording),
+            "record from the midi inputs and the home row keys: at once; again stops, then keeps the piece picked",
         ));
         r = r.push(menu::icon_button(
             if self.muted { Icon::SpeakerOff } else { Icon::Speaker },

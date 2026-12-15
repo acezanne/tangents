@@ -323,7 +323,17 @@ impl Tangents {
                     self.player.set_loop(Some(soundcraft_time::Range::new(start, end)));
                 }
             }
-            None => super::hand_session(&self.player, &self.studio),
+            // A drum take recording: its earlier passes heard (see `drum_record`).
+            None => match &self.roll_rec.drum.preview {
+                Some(s) => {
+                    self.player.update_session(std::sync::Arc::clone(s));
+                    if self.player.is_playing() {
+                        let (start, end) = self.studio.loop_hold.unwrap_or_else(|| self.studio.loop_range());
+                        self.player.set_loop(Some(soundcraft_time::Range::new(start, end)));
+                    }
+                }
+                None => super::hand_session(&self.player, &self.studio),
+            },
         }
     }
 

@@ -188,7 +188,9 @@ impl Tangents {
 
     pub(super) fn roll_msg(&mut self, t: u64, m: RollMsg) {
         let track = TrackId(t);
-        if !self.studio.is_roll_track(track) {
+        // A drum track's recording helper chooses its input too.
+        let input = matches!(m, RollMsg::Input(_)) && self.is_drum_track(track);
+        if !self.studio.is_roll_track(track) && !input {
             return;
         }
         match m {
@@ -413,11 +415,12 @@ impl Tangents {
     /// edited, else the canvas instrument in front. A piano roll instrument takes the input its
     /// header chooses; a canvas instrument every device.
     pub(super) fn live_track(&self) -> (Option<TrackId>, Option<String>) {
-        let t = self.studio.synth;
+        // A drum track's recording helper open: its pads play (see `drum_record`).
+        let t = self.drum_armed().unwrap_or(self.studio.synth);
         if self.studio.engine.session().track(t).is_none() {
             return (None, None);
         }
-        if !self.studio.is_roll_track(t) {
+        if !self.studio.is_roll_track(t) && !self.is_drum_track(t) {
             return (Some(t), None);
         }
         match self.projects.meta.tracks.get(&t.0.to_string()).and_then(|s| s.midi_in.as_deref()) {
@@ -430,6 +433,7 @@ impl Tangents {
     /// Live MIDI input goes where [`Self::live_track`] says. A track that no longer hears a
     /// device lets go of the notes it held (the engine does, at once).
     pub(super) fn route_live_input(&mut self) {
+        self.route_drum_pads();
         let want = self.live_track();
         if self.rolls_ui.routed.as_ref() == Some(&want) {
             return;

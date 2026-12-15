@@ -746,6 +746,8 @@ impl LiveNotes {
         map: Option<&[u8; 128]>,
     ) {
         let input = Listen::of(t, targets);
+        // A drum track's pads for the devices (tangents fork, see `LiveTargets::set_pads`).
+        let pads = targets.filter(|tg| tg.devices() == Some(Some(t.id)));
         // Keys whose owner was let go meanwhile (a route changed, All Notes Off) hold nothing.
         for i in 0..MAX_REMAPPED {
             let (port, channel, key, pitch) = self.remap.keys[i];
@@ -760,6 +762,17 @@ impl LiveNotes {
             }
             let at = usize::try_from(e.offset).unwrap_or(0).min(frames.saturating_sub(1));
             let (mut d1, d2) = (e.data1 & 0x7F, e.data2 & 0x7F);
+            let mut variation = 0;
+            if let Some(tg) = pads
+                && matches!(e.status & 0xF0, 0x80 | 0x90)
+                && ports.and_then(|p| p.name(e.port)) != Some(tg.port())
+            {
+                match tg.pad(d1) {
+                    Some(Some((note, var))) => (d1, variation) = (note, var),
+                    Some(None) => continue,
+                    None => {}
+                }
+            }
             // Keys at the pitch they sound at (tangents fork): struck once per pitch, ended by
             // the last key that holds it.
             if matches!(e.status & 0xF0, 0x80 | 0x90) {
@@ -779,7 +792,11 @@ impl LiveNotes {
                     o.down.set(d1, true);
                     o.sustained.set(d1, false);
                     self.press_settles_clip_offs(inst, at, d1);
-                    inst.note_on(at, d1, d2);
+                    if variation > 0 {
+                        inst.note_on_variant(at, d1, d2, variation);
+                    } else {
+                        inst.note_on(at, d1, d2);
+                    }
                 }
                 0x80 | 0x90 => {
                     let Some(o) = self.find(e.port, channel).and_then(|i| self.owners.get_mut(i)) else { continue };
@@ -920,6 +937,35 @@ mod tests {
         assert_eq!(step(&s, &[ev(pad, 0x94, 70, 100)]), [(true, 70)]);
         assert_eq!(step(&s, &[]), []);
         assert_eq!(step(&s, &[ev(pad, 0x84, 70, 0)]), [(false, 70)]);
+    }
+
+    #[test]
+    fn a_devices_keys_strike_a_drum_tracks_pads_and_the_apps_port_plays_as_it_is() {
+        let ports = MidiPorts::default();
+        let (app, pads) = (ports.assign("app"), ports.assign("Pads"));
+        let mut s = soundcraft_model::Session::default();
+        let id = s.add_track(soundcraft_model::TrackKind::Instrument, soundcraft_model::ChannelFormat::Stereo, None);
+        let targets = crate::LiveTargets::new("app");
+        targets.set(0, Some(id));
+        targets.set_devices(Some(id), None);
+        let mut map = [None; 128];
+        map[35] = Some((36, 0));
+        map[40] = Some((38, 2));
+        targets.set_pads(Some(&map));
+        let mut live = LiveNotes::default();
+        let mut step = |events: &[LiveMidi]| {
+            let mut log = Log::default();
+            live.play_to(s.track(id).unwrap(), Some(&targets), &mut log, events, Some(&ports), 512, None);
+            log.0
+        };
+        // 35 strikes the kick (36), 40 the snare; 60 has no pad: nothing.
+        assert_eq!(step(&[ev(pads, 0x90, 35, 100), ev(pads, 0x90, 40, 90), ev(pads, 0x90, 60, 90)]), [(true, 36), (true, 38)]);
+        assert_eq!(step(&[ev(pads, 0x80, 35, 0), ev(pads, 0x80, 60, 0)]), [(false, 36)]);
+        // The app's own port is not mapped.
+        assert_eq!(step(&[ev(app, 0x90, 35, 100)]), [(true, 35)]);
+        // Pads off: keys as they are.
+        targets.set_pads(None);
+        assert_eq!(step(&[ev(pads, 0x90, 60, 100)]), [(true, 60)]);
     }
 
     #[test]

@@ -2,7 +2,9 @@
 //! a piano roll note while the roll's toggle is on) or a canvas shape finished shows its
 //! repeats as ghosts (dashed outlines, never played, saved or hit); tab fills them in (one undo
 //! step) and selects the source and the fills, so micro-timing, velocity or a drag act on all.
-//! Stage 1 fills the bar; tab again fills stage 2 (the bar's pattern in every bar after it).
+//! Stage 1 fills the bar; tab again fills stage 2 (the bar's pattern in every bar after it). A
+//! note (or short shape) starting in the second half of its bar suggests at once the same note
+//! in every other bar of the arrangement, before and after it; one tab fills them all.
 //!
 //! **Dismissed** by escape and by anything else that edits, selects, changes the tool, the
 //! editor or the track (and by the source erased: an edit). Moving the playhead, playing,
@@ -128,7 +130,11 @@ impl Tangents {
             prev: single,
             sig: self.sig(),
         };
-        if let Some(series) = ar::series(&made, &existing, prev.as_ref(), &ctx) {
+        // In the second half of its bar: every other bar at once (see the model's notes).
+        if let Some(n) = single.filter(|n| ar::takes_every_bar(n, prev.as_ref(), &ctx)) {
+            s.stage = 2;
+            s.ghosts = ar::every_bar(&n, &all, &ctx).into_iter().map(|g| (g, n)).collect();
+        } else if let Some(series) = ar::series(&made, &existing, prev.as_ref(), &ctx) {
             s.ghosts = ar::stage1(&series, &all, &ctx).into_iter().map(|g| (g, series.from)).collect();
         }
         if s.ghosts.is_empty() {
@@ -179,7 +185,10 @@ impl Tangents {
             prev: None,
             sig: self.sig(),
         };
-        if s.shape_ghosts.is_empty() {
+        if plan.every_bar {
+            // The second-half rule: every other bar at once, nothing after the fill.
+            s.stage = 2;
+        } else if s.shape_ghosts.is_empty() {
             s.stage = 2;
             s.shape_ghosts = self.shape_stage2(&[id], plan.period);
         }
@@ -434,7 +443,8 @@ impl Tangents {
     }
 
     /// Screenshots (see `look_step`): `drums` (a hi-hat on the first off-beat of four bars: its
-    /// ghosts), `canvas` (a line in bar 1 of four), `roll` (the toggle on, a note on the first
+    /// ghosts), `second-half` (a clap on beat 4 of bar 2: every other bar's beat 4), `canvas` (a line
+    /// in bar 1 of four), `roll` (the toggle on, a note on the first
     /// off-beat), `tab` (a tab pressed).
     pub(super) fn look_autorepeat(&mut self, what: &str) -> bool {
         let q = self.studio.ticks_per_beat();
@@ -453,6 +463,17 @@ impl Tangents {
                 self.report(r);
                 self.sync();
                 self.suggest_hits(t, &[(hat, q / 2)]);
+            }
+            "second-half" => {
+                // A clap on beat 4 of bar 2: beat 4 in bars 1, 3 and 4 at once.
+                let t = self.studio.drums;
+                let clap = 3;
+                let at = self.studio.ticks_per_bar() + 3 * q;
+                let gone: Vec<(usize, i64)> = self.studio.drum_hits_of(t).into_iter().filter(|h| h.0 == clap).collect();
+                let r = self.studio.action("look", |s, k| s.delete_drum_hits(k, t, &gone).and_then(|()| s.add_drum_hits(k, t, &[(clap, at, q / 4, 100, 0)])));
+                self.report(r);
+                self.sync();
+                self.suggest_hits(t, &[(clap, at)]);
             }
             "canvas" => {
                 self.set_editor(crate::state::Editor::Canvas);

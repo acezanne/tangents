@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 pub const LANE_H: f32 = 72.0;
 /// The ease of the time axis' rescaling (seconds), and the lane's fade in.
 const EASE: f64 = 0.12;
-const OPEN: Duration = Duration::from_millis(180);
+pub(super) const OPEN: Duration = Duration::from_millis(180);
 /// The repeat switch's width, when it shows.
 const REPEAT_W: f32 = 62.0;
 
@@ -86,6 +86,10 @@ pub struct RecLane {
     /// A piano roll's take (else an audio track's), and whether it is added to the notes.
     pub roll: bool,
     pub add: bool,
+    /// A drum track's take (a MIDI take, `roll` too; see `app::drum_record`): its notes are
+    /// hits on rows, its pick folds onto the grid, and adding or replacing it never mutes the
+    /// track (a preview session plays the take's earlier passes instead).
+    pub drums: bool,
     /// The raster, the picks' room and where the take is (its end), as auto-automate's.
     pub cap: Capture,
     pub stage: Stage,
@@ -109,7 +113,7 @@ pub struct RecLane {
     applied: Option<u64>,
     files: Vec<PathBuf>,
     /// The pick changed since it was placed.
-    dirty: bool,
+    pub(super) dirty: bool,
     /// What ✓ says it kept, and a word about the take (input lost, the recorder's trouble).
     kept: Option<String>,
     pub warning: Option<String>,
@@ -118,7 +122,7 @@ pub struct RecLane {
     pub phone: bool,
     pub span: (f64, f64),
     eased: Instant,
-    opened: Instant,
+    pub(super) opened: Instant,
     pub head: Option<f64>,
     song: Unwrap,
     drag_from: Option<Region>,
@@ -214,11 +218,13 @@ impl Tangents {
         let mut song = Unwrap::new((self.studio.ticks_at(b) - self.studio.ticks_at(a)) as f64 / tpq);
         let _ = song.beats(self.timeline_beat());
         let span = cap.span();
-        let period = if roll { self.roll_period(t).0 } else { 0 };
+        let drums = roll && self.is_drum_track(t);
+        let period = if drums { self.studio.total_ticks().max(1) } else if roll { self.roll_period(t).0 } else { 0 };
         self.rec.lane = Some(RecLane {
             track: t,
             roll,
             add: roll && add,
+            drums,
             cap,
             stage: Stage::Capturing,
             region: None,
@@ -243,7 +249,7 @@ impl Tangents {
             song,
             drag_from: None,
         });
-        if !(roll && add) {
+        if !(roll && add) && !drums {
             self.rec_lane_mute(true);
         }
     }
@@ -273,6 +279,7 @@ impl Tangents {
         }
         l.add = add;
         match l.stage {
+            Stage::Capturing if l.drums => self.drum_preview_due(),
             Stage::Capturing => self.rec_lane_mute(!add),
             Stage::Stopping => {}
             Stage::Picking => {
@@ -396,13 +403,19 @@ impl Tangents {
     }
 
     /// The pick placed on the track (the one placed before taken back): one undo step.
-    fn rec_lane_apply(&mut self) {
+    pub(super) fn rec_lane_apply(&mut self) {
         let Some(l) = &self.rec.lane else { return };
         let (Some(r), Stage::Picking) = (l.region, l.stage) else { return };
-        let roll = l.roll;
+        let (roll, drums) = (l.roll, l.drums);
         self.rec_lane_unapply();
         let before = self.top_serial();
-        let res = if roll { self.place_roll_selection(r) } else { self.place_audio_selection(r) };
+        let res = if drums {
+            self.place_drum_selection(r)
+        } else if roll {
+            self.place_roll_selection(r)
+        } else {
+            self.place_audio_selection(r)
+        };
         let after = self.top_serial();
         let words = self.kept_words(r);
         let Some(l) = &mut self.rec.lane else { return };
@@ -426,7 +439,8 @@ impl Tangents {
             let len = (r.beats() * tpq).round() as i64;
             let early = (rec_take::EARLY * self.studio.ticks_per_bar() as f64).round() as i64;
             let n = rec_take::in_selection(&l.played, s0, len, early).len();
-            format!("kept {n} {}", if n == 1 { "note" } else { "notes" })
+            let (one, many) = if l.drums { ("hit", "hits") } else { ("note", "notes") };
+            format!("kept {n} {}", if n == 1 { one } else { many })
         } else {
             format!("kept {}", length_words(r, l.cap.bar))
         };
@@ -641,7 +655,13 @@ impl Tangents {
         let Some(l) = self.rec.lane.as_ref().filter(|l| l.track == t) else {
             return container(text("")).height(LANE_H).width(Length::Fill).into();
         };
-        let color = theme::track_ink(if l.roll { self.roll_color(t) } else { self.audio_color(t) });
+        let color = theme::track_ink(if l.drums {
+            self.drum_color(t)
+        } else if l.roll {
+            self.roll_color(t)
+        } else {
+            self.audio_color(t)
+        });
         let picking = l.stage == Stage::Picking;
         let hint = match (l.stage, l.region) {
             (Stage::Capturing, _) => Some("recording · space stops · esc throws away".to_string()),
@@ -671,7 +691,9 @@ impl Tangents {
             let tip = container(text(words).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             tooltip(btn, tip, tooltip::Position::Left).gap(4).into()
         };
-        let what = if l.roll { "keep: the piece becomes the track's notes (enter)" } else { "keep: the piece becomes the track's loop (enter)" };
+        let what = if l.drums {
+            "keep: the piece's hits go on the track's grid (enter)"
+        } else if l.roll { "keep: the piece becomes the track's notes (enter)" } else { "keep: the piece becomes the track's loop (enter)" };
         let buttons = iced::widget::column![
             b(Icon::Check, keep, Message::RecLane(RecLaneMsg::Keep), what),
             b(Icon::Reset, true, Message::RecLane(RecLaneMsg::Discard), "throw the take away: the track plays as before (esc)"),
@@ -690,7 +712,8 @@ impl Tangents {
 }
 
 impl Tangents {
-    /// The look-only instance's steps (see `look`): `rec:<audio|roll>[:<stage>][:add]`, a
+    /// The look-only instance's steps (see `look`): `rec:<audio|roll|drums>[:<stage>][:add]`
+    /// (drums: see `drum_record`; its stages also `kept`), a
     /// made-up take on a new audio track or piano roll instrument in a two-bar arrangement, begun
     /// half a bar in; the stage
     /// is `recording` (mid-take, the default), `stopped` (stopped, the whole bars picked and
@@ -698,7 +721,8 @@ impl Tangents {
     /// overdub over a two-bar part of its own (a one-bar loop then shows "repeat").
     pub(super) fn look_rec(&mut self, what: &str) -> bool {
         let mut parts = what.split(':');
-        let roll = parts.next() == Some("roll");
+        let kind = parts.next();
+        let roll = kind == Some("roll");
         let stage = parts.next().unwrap_or("recording");
         let add = parts.next() == Some("add");
         // A two-bar arrangement (so the lane's bar numbers count 1, 2, 1, 2).
@@ -712,6 +736,9 @@ impl Tangents {
         // Begun half a bar into the song; 9.5 beats in, or stopped at 13.
         let origin = bar / 2.0;
         let len = if stage == "recording" { 9.5 } else { 13.0 };
+        if kind == Some("drums") {
+            return self.look_rec_drums(stage, origin, len);
+        }
         let t = if roll {
             let _ = self.update(Message::AddRollTrack);
             let Some(t) = self.studio.roll_tracks().last().map(|i| i.track) else { return false };

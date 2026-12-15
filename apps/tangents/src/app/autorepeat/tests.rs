@@ -100,6 +100,25 @@ fn hits_already_in_the_row_and_a_second_hit_set_the_interval() {
 }
 
 #[test]
+fn a_hit_in_the_second_half_of_its_bar_is_suggested_in_every_other_bar_one_tab_one_step() {
+    let mut a = drums(4);
+    let bar = a.studio.ticks_per_bar();
+    // A clap on beat 4 of bar 2: beat 4 of bars 1, 3 and 4 at once, before it as well.
+    hit(&mut a, 3, bar + 3 * Q);
+    assert_eq!(ghosts(&a), vec![(3, 3 * Q), (3, 2 * bar + 3 * Q), (3, 3 * bar + 3 * Q)]);
+    let _ = a.update(Message::AutoTab);
+    assert_eq!(row_hits(&a, 3), vec![3 * Q, bar + 3 * Q, 2 * bar + 3 * Q, 3 * bar + 3 * Q]);
+    assert_eq!(a.view.drum_sel.len(), 4, "the source and the fills selected");
+    assert!(a.ar.suggest.is_none(), "nothing after: every bar has it");
+    let _ = a.update(Message::Undo);
+    assert_eq!(row_hits(&a, 3), vec![bar + 3 * Q], "one undo step");
+    // Exactly half way (beat 3) counts; one bar: nothing to suggest.
+    let mut b = drums(1);
+    hit(&mut b, 3, 2 * Q);
+    assert!(b.ar.suggest.is_none());
+}
+
+#[test]
 fn escape_an_edit_or_a_tool_dismisses_and_zoom_or_ticks_do_not() {
     let mut a = drums(2);
     hit(&mut a, HAT, 0);

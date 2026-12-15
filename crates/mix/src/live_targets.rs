@@ -11,10 +11,14 @@
 //! then they play on one track, the one the app says, from every device or from one, and the
 //! input routes no longer count for them. Until that is set, the routes decide.
 //!
+//! tangents fork: the devices can play a drum track's pads ([`LiveTargets::set_pads`]): each
+//! key the device sends strikes the pad the app says (a note of the kit and its variation), or
+//! nothing (a muted pad, a key with no pad). The app's own port is never mapped.
+//!
 //! Lock-free: the app writes slots, the audio thread reads them each block.
 
 use soundcraft_model::{MidiInput, Track, TrackId};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
 /// Tracks one port addresses: one per channel.
 pub const LIVE_TARGETS: usize = 16;
@@ -45,7 +49,14 @@ pub struct LiveTargets {
     devices: AtomicU64,
     /// The device they come from ([`name_hash`]; [`ANY`]: every one).
     device: AtomicU64,
+    /// tangents fork: the pads the devices' keys strike ([`PAD`] | variation << 7 | note; 0:
+    /// none), while `pads_on`.
+    pads: [AtomicU16; 128],
+    pads_on: AtomicBool,
 }
+
+/// A key that strikes a pad.
+const PAD: u16 = 0x8000;
 
 impl LiveTargets {
     pub fn new(port: &str) -> LiveTargets {
@@ -54,6 +65,8 @@ impl LiveTargets {
             slots: std::array::from_fn(|_| AtomicU64::new(FREE)),
             devices: AtomicU64::new(ROUTES),
             device: AtomicU64::new(ANY),
+            pads: std::array::from_fn(|_| AtomicU16::new(0)),
+            pads_on: AtomicBool::new(false),
         }
     }
 
@@ -83,6 +96,31 @@ impl LiveTargets {
         }
         let want = self.device.load(Ordering::Relaxed);
         Some(to == track.0 && (want == ANY || device.is_some_and(|d| name_hash(d) == want)))
+    }
+
+    /// tangents fork: the devices' keys strike pads (for the track they play on): key `k`
+    /// strikes `pads[k]`, a note and its variation, or nothing (None). `None`: keys play as
+    /// they are.
+    pub fn set_pads(&self, pads: Option<&[Option<(u8, u8)>; 128]>) {
+        match pads {
+            Some(p) => {
+                for (slot, v) in self.pads.iter().zip(p.iter()) {
+                    slot.store(v.map_or(0, |(note, var)| PAD | (u16::from(var & 0x7F) << 7) | u16::from(note & 0x7F)), Ordering::Relaxed);
+                }
+                self.pads_on.store(true, Ordering::Release);
+            }
+            None => self.pads_on.store(false, Ordering::Release),
+        }
+    }
+
+    /// The pad a device's key `key` strikes: None while keys play as they are; Some(None): no
+    /// pad (not played); else the note and its variation.
+    pub fn pad(&self, key: u8) -> Option<Option<(u8, u8)>> {
+        if !self.pads_on.load(Ordering::Acquire) {
+            return None;
+        }
+        let v = self.pads.get(usize::from(key & 0x7F))?.load(Ordering::Relaxed);
+        Some((v & PAD != 0).then_some(((v & 0x7F) as u8, ((v >> 7) & 0x7F) as u8)))
     }
 
     pub fn port(&self) -> &str {
@@ -134,6 +172,19 @@ impl<'a> Listen<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_devices_keys_strike_the_pads_the_app_says() {
+        let targets = LiveTargets::new("app");
+        assert_eq!(targets.pad(36), None, "as they are, at first");
+        let mut pads = [None; 128];
+        pads[35] = Some((36, 0));
+        pads[38] = Some((38, 5));
+        targets.set_pads(Some(&pads));
+        assert_eq!((targets.pad(35), targets.pad(38), targets.pad(60)), (Some(Some((36, 0))), Some(Some((38, 5))), Some(None)));
+        targets.set_pads(None);
+        assert_eq!(targets.pad(35), None);
+    }
     use soundcraft_model::Route;
 
     #[test]

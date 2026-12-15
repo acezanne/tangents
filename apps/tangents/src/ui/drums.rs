@@ -166,6 +166,9 @@ pub struct DrumGrid<'a> {
     /// offset (ms), manual; and which marks show.
     pub timing: Vec<(usize, i64, f32, bool)>,
     pub marks: crate::model::timing::Marks,
+    /// The computer keyboard plays the pads (the track's recording helper is open): each row's
+    /// key letter shows faintly by its name (see `model::drum_take`).
+    pub keys: bool,
 }
 
 /// The hits' grid in a canvas `size` big: right of the row names, to the end of the arrangement.
@@ -331,6 +334,19 @@ impl DrumGrid<'_> {
                 // "no sound yet": a short dash before the LED.
                 f.fill_rectangle(Point::new(DASH_X, (y + self.row_h / 2.0).round()), Size::new(8.0, 1.0), ink(80));
             }
+        }
+    }
+
+    /// The key letters by the row names, while the computer keyboard plays the pads: faint, in
+    /// the speaker's place (a row whose speaker shows shows that instead).
+    fn draw_keys(&self, f: &mut Frame, hover: Option<Hover>) {
+        if !self.keys || self.row_h < 11.0 {
+            return;
+        }
+        let speaker = self.sounding.or(hover.map(|h| h.0));
+        for &row in self.rows.iter().filter(|r| Some(**r) != speaker) {
+            let (Some(y), Some(k)) = (self.top(row), crate::model::drum_take::row_key(row)) else { continue };
+            label(f, &k.to_string(), Point::new(GUTTER - AUDITION_W / 2.0, y + self.row_h / 2.0 + 0.5), 10.5, theme::text_faint(), Alignment::Center);
         }
     }
 
@@ -650,6 +666,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
         let mut live = Frame::new(renderer, size);
         if !self.collapsed {
             self.draw_lit(&mut live, size);
+            self.draw_keys(&mut live, hover);
             self.draw_audition(&mut live, hover);
             if let Some(m) = self.marquee {
                 self.draw_marquee(&mut live, m);

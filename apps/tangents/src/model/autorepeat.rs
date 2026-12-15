@@ -6,6 +6,13 @@
 //! pattern (the source and what stage 1 filled) repeated in every following bar to the part's
 //! end. When stage 1 has nothing to suggest (the interval is a bar or more), stage 2 comes first.
 //!
+//! **A note in the second half of its bar** (its start at least half the bar's length into it,
+//! whatever the metre): no stage 1; the suggestion is at once the same note at the same place in
+//! every OTHER bar of the arrangement, bars before it as well as after it ([`every_bar`]); one
+//! tab fills them all. A second note drawn in its lane before tab still sets the interval (the
+//! pair rule below wins, whichever half). Notes in the first half keep the rules below, and their
+//! stage 2 still goes on from their own bar only.
+//!
 //! **The interval, from the musical context** (notes, in ticks):
 //! - by default one beat (a quarter note), the note's offset in its beat kept: a hi-hat on the
 //!   first off-beat suggests the other three off-beats, a kick on beat 1 beats 2, 3 and 4 (a
@@ -108,6 +115,32 @@ pub fn series(src: &[Note], existing: &[Note], prev: Option<&Note>, ctx: &Ctx) -
     (every < ctx.bar).then_some(Series { from: n, every })
 }
 
+/// Whether a note starting at `start` is in the second half of its bar (exactly half way counts).
+pub fn second_half(start: i64, ctx: &Ctx) -> bool {
+    2 * (start - ctx.bar_start(start)) >= ctx.bar.max(1)
+}
+
+/// Whether a single new note `n` takes the second-half rule (see the module notes): it is in
+/// the second half and no earlier new note in its lane (`prev`) sets an interval.
+pub fn takes_every_bar(n: &Note, prev: Option<&Note>, ctx: &Ctx) -> bool {
+    let pair = prev.is_some_and(|p| p.lane == n.lane && p.start != n.start);
+    !pair && second_half(n.start, ctx)
+}
+
+/// The second-half rule: `n` at the same place in every other bar of the arrangement, before
+/// and after its own, none where a note is (nothing in a one-bar arrangement).
+pub fn every_bar(n: &Note, existing: &[Note], ctx: &Ctx) -> Vec<Note> {
+    let bar = ctx.bar.max(1);
+    let own = ctx.bar_start(n.start);
+    let bars = (ctx.end + bar - 1).div_euclid(bar);
+    (0..bars)
+        .map(|b| b * bar - own)
+        .filter(|d| *d != 0)
+        .map(|d| n.shifted(d))
+        .filter(|c| c.start >= 0 && c.start < ctx.end && !occupied(existing, c, ctx.tol))
+        .collect()
+}
+
 /// Stage 1: the series' repeats to the end of its bar (and the part), none where a note is.
 pub fn stage1(s: &Series, existing: &[Note], ctx: &Ctx) -> Vec<Note> {
     let end = (ctx.bar_start(s.from.start) + ctx.bar).min(ctx.end);
@@ -158,6 +191,9 @@ pub fn stage2_shifts(from: f64, period: f64, end: f64) -> Vec<f64> {
 pub struct ShapePlan {
     pub stage1: Vec<f64>,
     pub period: f64,
+    /// The second-half rule (a short shape starting in the second half of its bar): `stage1`
+    /// holds its shifts to every other bar, before and after, and nothing follows a fill.
+    pub every_bar: bool,
 }
 
 /// The plan for a shape from `t0` to `t1` (beats) in bars of `bar` beats, a canvas `end` beats
@@ -165,13 +201,19 @@ pub struct ShapePlan {
 pub fn shape_plan(t0: f64, t1: f64, bar: f64, end: f64) -> ShapePlan {
     let len = (t1 - t0).max(0.0);
     if len <= bar / 2.0 + 1e-9 {
+        let own = (t0 / bar + 1e-9).floor() * bar;
+        if t0 - own >= bar / 2.0 - 1e-9 {
+            let bars = (end / bar - 1e-9).ceil().max(0.0) as i64;
+            let stage1 = (0..bars).map(|b| b as f64 * bar - own).filter(|d| d.abs() > 1e-9 && t0 + d < end - 1e-9 && t0 + d >= -1e-9).collect();
+            return ShapePlan { stage1, period: bar, every_bar: true };
+        }
         let every = pow2_at_least(len, 1.0).max(1.0);
         let bar_end = ((t0 / bar + 1e-9).floor() + 1.0) * bar;
         let stage1 = (1..).map(|k| f64::from(k) * every).take_while(|s| t0 + s < bar_end.min(end) - 1e-9).collect();
-        return ShapePlan { stage1, period: bar };
+        return ShapePlan { stage1, period: bar, every_bar: false };
     }
     let bars = (len / bar - 1e-9).ceil().max(1.0);
-    ShapePlan { stage1: Vec::new(), period: bars * bar }
+    ShapePlan { stage1: Vec::new(), period: bars * bar, every_bar: false }
 }
 
 #[cfg(test)]

@@ -140,3 +140,61 @@ fn shapes_repeat_by_whole_bars_and_short_ones_as_notes() {
     // Exactly a bar long.
     assert_eq!(shape_plan(0.0, 4.0, 4.0, 16.0).period, 4.0);
 }
+
+#[test]
+fn a_note_in_the_second_half_of_its_bar_is_suggested_in_every_other_bar() {
+    let c = ctx(4);
+    // A clap on beat 4 of bar 2: beat 4 of bars 1, 3 and 4, before and after it.
+    let clap = n(3, 7.0);
+    assert!(second_half(clap.start, &c) && takes_every_bar(&clap, None, &c));
+    assert_eq!(starts(&every_bar(&clap, &[clap], &c)), [3.0, 11.0, 15.0]);
+    // Exactly half way counts as the second half; a hair before does not.
+    assert!(second_half(n(0, 2.0).start, &c) && second_half(n(0, 6.0).start, &c));
+    assert!(!second_half(n(0, 2.0).start - 1, &c));
+    assert_eq!(starts(&every_bar(&n(0, 6.0), &[], &c)), [2.0, 10.0, 14.0]);
+    // A hi-hat on the first off-beat is in the first half: the other three off-beats, as before.
+    let hat = n(2, 0.5);
+    assert!(!takes_every_bar(&hat, None, &c));
+    assert_eq!(starts(&stage1(&series(&[hat], &[], None, &c).unwrap(), &[hat], &c)), [1.5, 2.5, 3.5]);
+    // Occupied places get no ghost; a one-bar arrangement has nothing to suggest.
+    assert_eq!(starts(&every_bar(&clap, &[clap, n(3, 11.0)], &c)), [3.0, 15.0]);
+    assert!(every_bar(&n(3, 3.0), &[], &ctx(1)).is_empty());
+    // A second new note in the lane before tab: the pair's interval wins, whichever half.
+    let first = n(3, 2.5);
+    let second = n(3, 3.0);
+    assert!(!takes_every_bar(&second, Some(&first), &c));
+    assert_eq!(series(&[second], &[first], Some(&first), &c).unwrap().every, Q / 2);
+    // Another lane's earlier note sets nothing.
+    assert!(takes_every_bar(&second, Some(&n(1, 2.5)), &c));
+}
+
+#[test]
+fn the_second_half_rule_on_triplet_grids_and_odd_metres() {
+    // A triplet in the second half (beat 3 and a third): the same triplet in every other bar.
+    let c = ctx(3);
+    let t = Note { lane: 2, start: 2 * Q + Q / 3, len: Q / 3 };
+    assert!(takes_every_bar(&t, None, &c));
+    assert_eq!(every_bar(&t, &[], &c).iter().map(|n| n.start).collect::<Vec<_>>(), [6 * Q + Q / 3, 10 * Q + Q / 3]);
+    // 7/8 (a bar of 3.5 quarters): half the bar is 1.75 quarters.
+    let c = Ctx { beat: Q, bar: 7 * Q / 2, end: 7 * Q, tol: 10 };
+    assert!(!second_half(3 * Q / 2, &c), "1.5 quarters in: the first half");
+    assert!(second_half(7 * Q / 4, &c) && second_half(2 * Q, &c));
+    assert_eq!(every_bar(&Note { lane: 0, start: 7 * Q / 2 + 2 * Q, len: 10 }, &[], &c).iter().map(|n| n.start).collect::<Vec<_>>(), [2 * Q]);
+    // 3/4: half is a beat and a half.
+    let c = Ctx { beat: Q, bar: 3 * Q, end: 9 * Q, tol: 10 };
+    assert!(!second_half(Q, &c) && second_half(3 * Q / 2, &c));
+}
+
+#[test]
+fn a_short_shape_in_the_second_half_goes_to_every_other_bar() {
+    // A beat-long stab on beat 3 of bar 2 in four bars: bars 1, 3, 4.
+    let p = shape_plan(6.0, 7.0, 4.0, 16.0);
+    assert!(p.every_bar);
+    assert_eq!(p.stage1, [-4.0, 4.0, 8.0]);
+    // On beat 2: as a note, by beats in its bar.
+    let p = shape_plan(5.0, 6.0, 4.0, 16.0);
+    assert!(!p.every_bar);
+    assert_eq!(p.stage1, [1.0, 2.0]);
+    // A long shape keeps its whole-bar rule.
+    assert!(!shape_plan(2.0, 5.0, 4.0, 16.0).every_bar);
+}

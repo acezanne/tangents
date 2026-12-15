@@ -13,6 +13,7 @@ pub mod canvas;
 pub mod chords;
 pub mod cut;
 pub mod drum_select;
+pub mod drum_take;
 pub mod drums;
 pub mod envelope;
 pub mod family;

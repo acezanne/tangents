@@ -47,6 +47,8 @@ pub enum RollRecMsg {
     Toggle(u64),
     /// Add (true) or replace.
     Add(u64, bool),
+    /// A drum track's timing: hard on the grid (true) or as played (see `app::drum_record`).
+    Grid(u64, bool),
 }
 
 /// A take recording.
@@ -54,12 +56,12 @@ pub struct RollTake {
     pub track: TrackId,
     /// The timeline's sample where it began, and the loop's length (samples): the events' count
     /// goes on by that much each time the loop goes round.
-    start: i64,
-    wrap: i64,
+    pub(super) start: i64,
+    pub(super) wrap: i64,
     /// The events of the pass so far.
-    events: Vec<RecordedMidi>,
+    pub(super) events: Vec<RecordedMidi>,
     /// Events the audio thread could not hand over.
-    uncollected: u64,
+    pub(super) uncollected: u64,
     /// Stopped: the pass's number, and when the wait for the audio thread gives up.
     stopping: Option<(u64, Instant)>,
     /// What it was planned against (the bar, the arrangement): a change calls it off.
@@ -78,6 +80,8 @@ pub struct RollRec {
     /// player's).
     pub test_events: Option<Vec<RecordedMidi>>,
     pub test_position: Option<i64>,
+    /// A drum track's side (see `app::drum_record`).
+    pub drum: super::drum_record::DrumRec,
 }
 
 impl Tangents {
@@ -100,9 +104,17 @@ impl Tangents {
     pub(super) fn roll_record(&mut self, m: RollRecMsg) {
         match m {
             RollRecMsg::Toggle(t) => self.rec_button(TrackId(t), true),
+            RollRecMsg::Add(t, add) if self.is_drum_track(TrackId(t)) => {
+                self.set_midi_rec(TrackId(t), |r| r.drum_replace = !add);
+                self.rec_lane_add(TrackId(t), add);
+            }
             RollRecMsg::Add(t, add) => {
                 self.set_midi_rec(TrackId(t), |r| r.add = add);
                 self.rec_lane_add(TrackId(t), add);
+            }
+            RollRecMsg::Grid(t, grid) => {
+                self.set_midi_rec(TrackId(t), |r| r.drum_grid = grid);
+                self.drum_timing_changed(TrackId(t));
             }
         }
     }
@@ -136,7 +148,12 @@ impl Tangents {
         if self.audition.feed().pass_owed() {
             return Err("the last take is still being written down: try again".into());
         }
-        self.edit_roll(t);
+        let drums = self.is_drum_track(t);
+        if drums {
+            self.focus_drums(t);
+        } else {
+            self.edit_roll(t);
+        }
         if !self.player.is_playing() && self.rec.fake_clock.is_none() {
             self.toggle_play();
         }
@@ -152,8 +169,11 @@ impl Tangents {
         self.roll_rec.take = Some(RollTake { track: t, start, wrap: b - a, events: Vec::new(), uncollected: 0, stopping: None, plan: self.roll_plan() });
         self.roll_rec.note = None;
         let origin = self.studio.ticks_at(start) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
-        let add = self.midi_rec_of(t).add;
+        let add = if drums { !self.midi_rec_of(t).drum_replace } else { self.midi_rec_of(t).add };
         self.rec_lane_begin(t, true, origin, add);
+        if drums {
+            self.drum_take_began();
+        }
         Ok(())
     }
 
@@ -185,7 +205,7 @@ impl Tangents {
 
     /// The take's events (picked and sustained) as played notes on a straight count of samples,
     /// a key still down lasting until timeline sample `now` (on the same count).
-    fn take_played(&self, take: &RollTake, events: &[RecordedMidi], now: i64) -> (Vec<rec_take::Played>, usize) {
+    pub(super) fn take_played(&self, take: &RollTake, events: &[RecordedMidi], now: i64) -> (Vec<rec_take::Played>, usize) {
         let t = take.track;
         let app = self.audition.port();
         let channel = self.studio.audition_channel(t).saturating_sub(1);
@@ -229,6 +249,10 @@ impl Tangents {
             return;
         }
         let beat = self.rec_lane_beat();
+        if self.roll_rec.take.as_ref().is_some_and(|t| self.is_drum_track(t.track)) {
+            self.drum_capture_tick(beat);
+            return;
+        }
         let Some(take) = &self.roll_rec.take else { return };
         let spb = self.samples_per_beat().max(1.0);
         let now = take.start + (beat * spb).round() as i64;
@@ -254,6 +278,10 @@ impl Tangents {
         if !confirmed {
             // The audio thread never said (no device running): the next pass need not wait.
             feed.forgive_passes();
+        }
+        if self.is_drum_track(take.track) {
+            self.finish_drum_capture(&take, confirmed);
+            return;
         }
         let t = take.track;
         let spb = self.samples_per_beat().max(1.0);
