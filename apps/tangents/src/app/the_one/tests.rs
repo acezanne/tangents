@@ -297,3 +297,108 @@ fn the_handle_tells_of_its_menu() {
     let _ = a.update(Message::Canvas(CanvasInput::HeadTip(false)));
     assert!(a.tips.hover.is_none());
 }
+
+/// [`filled`] with a tangent on the shape across the cut, read by a row: switched on with a
+/// target (`live`), or switched off; and a row whose physics transformer has no targets.
+fn with_physics(live: bool) -> (Tangents, crate::tempdir::TempFile, u64) {
+    let (mut a, wav) = filled();
+    // The rows first, then the shape's tangent as an edit (marked with the matrix: undoable).
+    let mut m = a.projects.meta.matrix.clone();
+    let id = m.next_id();
+    let row = m.add_row(Source::Tangent { id }, vec![Target { track: a.studio.drums.0, what: What::Volume }]).unwrap();
+    m.row_mut(row).unwrap().enabled = live;
+    let idle = m.add_row(Source::Curve { id: m.curves[0].id }, Vec::new()).unwrap();
+    let p = crate::model::physics::Settings { gravity: 0.8, ..Default::default() };
+    m.row_mut(idle).unwrap().set_physics(Some(p));
+    a.projects.set_matrix(m);
+    let mut shapes = a.canvas.shapes.clone();
+    let mut t = crate::model::physics::Tangent::new(id, false);
+    t.settings.gravity = 0.6;
+    shapes[1].tangents.push(t);
+    a.edit_shapes("tangent", shapes);
+    a.sync();
+    a.apply_matrix();
+    assert!(a.status.is_none(), "{:?}", a.status);
+    (a, wav, id)
+}
+
+/// The time-based content but physics: shapes without their tangents, rows not on tangents.
+fn but_physics(a: &Tangents) -> Content {
+    let mut c = content(a);
+    c.shapes.iter_mut().for_each(|s| {
+        s.tangents.clear();
+        s.id = 0;
+    });
+    c.matrix.rows.retain(|r| !matches!(r.source, Source::Tangent { .. }) && !r.targets.is_empty());
+    c.matrix = crate::model::matrix::Matrix { rows: c.matrix.rows, curves: c.matrix.curves, ..Default::default() };
+    c
+}
+
+#[test]
+fn physics_that_does_not_play_turns_without_asking() {
+    let (mut a, _wav, _) = with_physics(false);
+    assert!(!a.live_physics());
+    let o = off(&a);
+    one(&mut a, o);
+    assert!(a.ctx.menu.is_none() && a.status.is_none(), "{:?}", a.status);
+    assert_eq!(a.player.position(), 0, "turned");
+    assert_eq!(a.canvas.shapes.iter().filter(|s| !s.tangents.is_empty()).count(), 2, "the shape kept twice, its tangent too");
+}
+
+#[test]
+fn physics_that_plays_is_asked_about_and_cancel_changes_nothing() {
+    let (mut a, _wav, id) = with_physics(true);
+    assert!(a.live_physics());
+    let before = content(&a);
+    let rev = a.studio.engine.revision;
+    let o = off(&a);
+    one(&mut a, o);
+    assert!(matches!(a.ctx.menu.as_ref().map(|m| &m.kind), Some(MenuKind::OneAsk { off }) if *off == o), "asked");
+    assert!(a.status.is_none());
+    let _ = a.update(Message::Escape);
+    assert!(a.ctx.menu.is_none());
+    assert_eq!(a.studio.engine.revision, rev, "cancelled: no undo step");
+    assert_eq!(content(&a), before, "cancelled: nothing changed");
+    let n = crate::model::matrix::points_for(a.arrangement_beats());
+    let path = a.tangent_source(id, n, 0).unwrap();
+    // Asked again and turned: one undo step, the paths solved from the new start.
+    one(&mut a, o);
+    let _ = a.update(Message::Ctx(crate::app::context::CtxMsg::TheOneAnyway(o)));
+    assert!(a.ctx.menu.is_none());
+    assert_eq!(a.status.as_ref().map(|s| s.0.as_str()), Some("physics re-solved"));
+    assert_eq!(a.player.position(), 0);
+    let copies: Vec<u64> = a.canvas.shapes.iter().flat_map(|s| s.tangents.iter().map(|t| t.id)).collect();
+    assert_eq!(copies.len(), 2);
+    assert_ne!(copies[0], copies[1], "the copy's tangent has an id of its own");
+    assert!(copies.iter().all(|t| a.projects.meta.matrix.rows.iter().any(|r| r.source == Source::Tangent { id: *t })), "and a row");
+    let _ = a.update(Message::Undo);
+    assert_eq!(content(&a), before, "one undo step");
+    assert_eq!(a.tangent_source(id, n, 0).unwrap(), path, "the ball's path as before");
+}
+
+#[test]
+fn a_turn_with_physics_turns_the_rest_as_a_turn_without() {
+    let (mut plain, _w1) = filled();
+    let o = off(&plain);
+    one(&mut plain, o);
+    let (mut a, _w2, _) = with_physics(true);
+    one(&mut a, o);
+    let _ = a.update(Message::Ctx(crate::app::context::CtxMsg::TheOneAnyway(o)));
+    assert_eq!(but_physics(&a), but_physics(&plain));
+}
+
+#[test]
+fn another_refusal_is_a_refusal_and_never_a_question() {
+    let (mut a, _wav, _) = with_physics(true);
+    let rev = a.studio.engine.revision;
+    let mut t = a.projects.meta.tracks.clone();
+    let mut s = crate::model::settings::of(&t, a.studio.synth.0);
+    s.pattern = Some("note(\"0 2\")".into());
+    crate::model::settings::put(&mut t, a.studio.synth.0, s);
+    a.projects.set_tracks(t);
+    let o = off(&a);
+    one(&mut a, o);
+    assert!(a.ctx.menu.is_none(), "not asked");
+    assert!(a.status.take().is_some_and(|s| s.0.contains("pattern")));
+    assert_eq!(a.studio.engine.revision, rev);
+}

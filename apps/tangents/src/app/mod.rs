@@ -51,6 +51,7 @@ pub mod drum_record;
 mod dub;
 mod duck;
 mod duplicate;
+mod fx_order;
 mod edit;
 pub mod export;
 pub mod extract;
@@ -583,6 +584,8 @@ pub struct Tangents {
     shot_hover: Option<(usize, crate::model::drums::GutterZone)>,
     /// Plugins whose state changed in their editor and is still to be stored (see `poll_editor`).
     pending_states: Vec<(TrackId, usize)>,
+    /// The session as last seen by `fx_order` (to tell chains put in another order).
+    fx_seen: Option<std::sync::Arc<soundcraft_engine::model::Session>>,
     roll_caches: piano_roll::Caches,
     /// Each drum track's grid layers, and its hits (the edited one's are also `hits`).
     drum_caches: std::collections::HashMap<TrackId, drum_ui::Caches>,
@@ -1156,6 +1159,22 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             app.view.shape_sel = vec![app.canvas.shapes.len() - 1];
             return true;
         }
+        // Three rising lines on the first instrument, the last two selected (the select tool
+        // on): to split off to a new track (see `duplicate`); `split-off` does so.
+        "split" => {
+            let _ = app.dispatch(Message::SetEditor(crate::state::Editor::Canvas));
+            let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
+            let (v, h) = (app.canvas_view(), app.view.roll_size.height);
+            let d = |y: f32| v.to_pt(0.0, h * y).d.round();
+            let line = |t: f64, a: f32, b: f32| {
+                use crate::model::shapes::{Anchor, Pt, Shape};
+                Shape::new(0, vec![Anchor::corner(Pt::new(t, d(a))), Anchor::corner(Pt::new(t + 3.0, d(b)))])
+            };
+            app.edit_shapes("look", vec![line(0.0, 0.7, 0.5), line(4.0, 0.6, 0.3), line(8.0, 0.5, 0.2)]);
+            app.view.shape_sel = vec![1, 2];
+            return true;
+        }
+        "split-off" => Message::Ctx(context::CtxMsg::SplitOff(true)),
         // The last shape selected (its panel), the select tool on.
         "select-last" => {
             let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
@@ -1442,6 +1461,16 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             for _ in 0..2 {
                 let _ = app.update(Message::Mix(mixer::MixMsg::AddFx("tg-duck".into())));
             }
+            return true;
+        }
+        // A chain of three on the synth (saturator, eq 1-band, phaser), all folded: to drag
+        // into another order (see `fx_order`).
+        "fx-chain" => {
+            let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Inst(0))));
+            for id in ["saturator", "eq_1band", "phaser"] {
+                let _ = app.update(Message::Mix(mixer::MixMsg::AddFx(id.into())));
+            }
+            app.view.fx_open = None;
             return true;
         }
         // The synth's effects with tg-chop on; busy: its pads off centre, a 1/16 repeat
@@ -1873,6 +1902,7 @@ impl Tangents {
             shot_hover: None,
             shot_play: None,
             pending_states: Vec::new(),
+            fx_seen: None,
             roll_caches: piano_roll::Caches::default(),
             drum_caches: std::collections::HashMap::new(),
             all_hits: std::collections::HashMap::new(),
@@ -2165,8 +2195,17 @@ impl Tangents {
                 }
                 // The context menu and pick mode take no shortcuts but escape.
                 if self.ctx.menu.is_some() || self.ctx.picking.is_some() {
-                    if matches!(keys::shortcut(&event), Some(Message::Escape)) {
-                        self.ctx_escape();
+                    match keys::shortcut(&event) {
+                        Some(Message::Escape) => {
+                            self.ctx_escape();
+                        }
+                        // The question before a turn with physics (see `the_one`): enter turns.
+                        Some(Message::Enter) => {
+                            if let Some(context::CtxMenu { kind: context::MenuKind::OneAsk { off }, .. }) = self.ctx.menu {
+                                return self.update(Message::Ctx(context::CtxMsg::TheOneAnyway(off)));
+                            }
+                        }
+                        _ => {}
                     }
                     return Task::none();
                 }
@@ -2524,6 +2563,8 @@ impl Tangents {
         self.read_patterns();
         self.view.selection = notes::resolve(&self.view.selection, &self.notes);
         self.refresh_lane();
+        // Effects put in another order: the player's instances and the view follow them.
+        self.follow_moved_inserts();
         self.hand_shown_session();
         self.stretch_tick();
         if self.tempo_key.is_none() {

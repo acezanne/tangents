@@ -135,6 +135,9 @@ pub type EditorEdit = (TrackId, usize, String, f32);
 enum Cmd {
     /// A new snapshot plus the third-party instances it needs (created on the UI thread).
     Session(Arc<Session>, Vec<PreparedInstance>),
+    /// tangents fork: a session whose tracks' inserts were put in another order, with where each
+    /// track's old slots went (see [`Player::move_inserts`]): the instances move before it plays.
+    SessionMoved(Arc<Session>, Vec<PreparedInstance>, Vec<(TrackId, Vec<usize>)>),
     /// Where the callback sends the snapshots it replaces (freeing one takes thousands of frees).
     OldSessions(SyncSender<Arc<Session>>),
     Input(Arc<record::InputRing>),
@@ -594,14 +597,25 @@ impl Player {
     /// Sends a new session snapshot to the audio thread, with freshly created (state-restored,
     /// prepared) instances of any third-party plugin it newly needs. Call on the UI thread.
     pub fn update_session(&self, s: Arc<Session>) {
-        let (instances, gone) = {
+        let (instances, gone, moves) = {
             let mut side = self.side();
-            (side.prepare(&s), side.gone_tracks(&s))
+            let moves = std::mem::take(&mut side.moves);
+            (side.prepare(&s), side.gone_tracks(&s), moves)
         };
-        let _ = self.tx.send(Cmd::Session(s, instances));
+        let _ = self.tx.send(if moves.is_empty() { Cmd::Session(s, instances) } else { Cmd::SessionMoved(s, instances, moves) });
         if !gone.is_empty() {
             let _ = self.tx.send(Cmd::Forget(gone));
         }
+    }
+
+    /// tangents fork: track `track`'s inserts are put in another order (`to[old slot]`: its new
+    /// slot) in the session sent next. Each instance moves with its insert, so it keeps its
+    /// state, and a hosted plugin keeps its instance and its window (open or not). Call on the
+    /// UI thread, before [`Player::update_session`] with that session.
+    pub fn move_inserts(&self, track: TrackId, to: &[usize]) {
+        let mut side = self.side();
+        side.move_slots(track, to);
+        side.moves.push((track, to.to_vec()));
     }
 
     /// tangents fork: the next session sent is another document (a project opened in the

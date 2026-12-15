@@ -10,6 +10,17 @@
 //! The copy is the inspected track, and what it plays is selected, ready to be cleared: a drum
 //! track's hits on its grid, an instrument's shapes on the canvas and hand-placed notes in the
 //! piano roll. No plugin window opens.
+//!
+//! **Split off to a new track** (the canvas' and the piano roll's right-click menu, with a
+//! selection): the same duplicate, holding only the selection, which leaves the original track
+//! ([`Split`]). The copy is everything the duplicate is (instrument and its settings, effects,
+//! strip, sends, colour, automation lanes, name) but what it plays: the selected canvas shapes
+//! (moved, not copied: they keep their ids, so their transforms' automation and their group
+//! paths go with them, and a group split between the tracks stays one group across them), or
+//! the selected hand-drawn notes (with velocity and timing). Its own code pattern and kept take
+//! stay with the original. A selection on several instruments is refused (one at a time), as is
+//! a split while a take records or a song part plays. One undo step; the copy is active with
+//! what moved selected.
 
 use super::Tangents;
 use crate::model::mix::Channel;
@@ -17,6 +28,35 @@ use crate::model::settings;
 use crate::model::shapes::Shape;
 use crate::state::Focus;
 use soundcraft_engine::model::TrackId;
+
+/// What a split off copy holds (see the module notes).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Split {
+    /// These canvas shapes (places in the list), all instrument `i`'s.
+    Shapes(Vec<usize>),
+    /// These notes of the track (as the roll shows them).
+    Notes(Vec<crate::model::notes::NoteKey>),
+}
+
+/// The canvas shapes with a new instrument right after `i` (the later instruments move up one)
+/// holding the shapes at `sel` (instrument `i`'s), and where they are.
+pub fn with_split_shapes(shapes: &[Shape], i: usize, sel: &[usize]) -> (Vec<Shape>, Vec<usize>) {
+    let out = shapes
+        .iter()
+        .enumerate()
+        .map(|(k, s)| {
+            let mut s = s.clone();
+            if s.inst > i || (s.inst == i && sel.contains(&k)) {
+                s.inst += 1;
+            }
+            s
+        })
+        .collect();
+    let mut at: Vec<usize> = sel.iter().copied().filter(|k| shapes.get(*k).is_some_and(|s| s.inst == i)).collect();
+    at.sort_unstable();
+    at.dedup();
+    (out, at)
+}
 
 /// The canvas shapes with instrument `i`'s copied to a new instrument right after it (the later
 /// instruments move up one), and where the copies are.
@@ -54,6 +94,40 @@ impl Tangents {
     /// Duplicates track `t` (see the module notes) and returns the copy; at the tracks' limit
     /// it says so and adds nothing.
     pub(super) fn duplicate_track(&mut self, t: TrackId) -> Option<TrackId> {
+        self.duplicate_split(t, None)
+    }
+
+    /// The selection split off to a new track (see the module notes): the canvas' selected
+    /// shapes (`shapes`), else the piano roll's selected notes. A refusal says why.
+    pub(super) fn split_off(&mut self, shapes: bool) {
+        let why = |s: &mut Self, w: &str| s.status = Some((format!("can't: {w}"), std::time::Instant::now()));
+        if self.roll_rec.take.is_some() || self.rec.take.is_some() || self.rec.lane.is_some() || self.sections.take.is_some() {
+            return why(self, "a take is recording: keep it or throw it away first");
+        }
+        if self.sections.play.is_some() && self.sec_playing() {
+            return why(self, "a song part is playing: stop it first");
+        }
+        if shapes {
+            let sel = self.view.shape_sel.clone();
+            let insts: Vec<usize> = sel.iter().filter_map(|k| self.canvas.shapes.get(*k)).map(|s| s.inst).collect();
+            let Some(&i) = insts.first() else { return };
+            if insts.iter().any(|x| *x != i) {
+                return why(self, "the shapes are on more than one instrument: split one at a time");
+            }
+            let Some(t) = self.studio.instruments().get(i).map(|x| x.track) else { return };
+            self.duplicate_split(t, Some(Split::Shapes(sel)));
+        } else {
+            let sel = crate::model::notes::resolve(&self.view.selection, &self.notes);
+            if sel.is_empty() {
+                return;
+            }
+            self.duplicate_split(self.studio.synth, Some(Split::Notes(sel)));
+        }
+    }
+
+    /// [`Tangents::duplicate_track`], the copy holding only `split` if given (see the module
+    /// notes).
+    fn duplicate_split(&mut self, t: TrackId, split: Option<Split>) -> Option<TrackId> {
         self.view.popup = None;
         if let Err(e) = self.studio.room_for_a_track() {
             self.report(Err(format!("no room for a copy: {e}")));
@@ -76,7 +150,7 @@ impl Tangents {
         let r = self.studio.duplicate_track(&key, t, states).and_then(|copy| {
             // A group's channels come along, in its copy (see `crate::multitrack`).
             let chans = self.studio.duplicate_channels(&key, t, copy)?;
-            self.copy_settings(t, copy);
+            self.copy_settings(t, copy, split.is_some());
             if let Some(mut g) = self.multi_of(t) {
                 for (c, n) in g.chans.iter_mut().zip(&chans) {
                     c.track = n.0;
@@ -87,13 +161,33 @@ impl Tangents {
                 self.projects.set_tracks(all);
             }
             let mark = self.new_mark();
-            match inst {
-                Some(i) => {
+            let clip = |s: &crate::studio::Studio, t: TrackId| s.engine.session().track(t).and_then(|x| x.clips().first().map(|c| c.id)).ok_or("no clip");
+            match (&split, inst) {
+                (None, Some(i)) => {
                     let (all, at) = with_copied_shapes(&shapes, i);
                     picked = at;
                     self.commit(&key, mark, all)?;
                 }
-                None => self.mark_settings(&key, mark)?,
+                (None, None) => self.mark_settings(&key, mark)?,
+                (Some(Split::Shapes(sel)), Some(i)) => {
+                    // The copy plays the moved shapes only (rendered again by the commit).
+                    self.studio.keep_only(&key, clip(&self.studio, copy)?, &[])?;
+                    let (all, at) = with_split_shapes(&shapes, i, sel);
+                    picked = at;
+                    self.commit(&key, mark, all)?;
+                }
+                (Some(Split::Shapes(_)), None) => return Err("not a canvas instrument".into()),
+                (Some(Split::Notes(shown)), _) => {
+                    let (from, to) = (clip(&self.studio, t)?, clip(&self.studio, copy)?);
+                    let stored = self.studio.stored_keys(from, shown)?;
+                    self.studio.delete_hand_notes(&key, from, &stored)?;
+                    self.studio.keep_only(&key, to, &stored)?;
+                    match inst {
+                        // The canvas instrument's shapes stay; the later instruments' move up.
+                        Some(i) => self.commit(&key, mark, with_split_shapes(&shapes, i, &[]).0)?,
+                        None => self.mark_settings(&key, mark)?,
+                    }
+                }
             }
             Ok(copy)
         });
@@ -140,11 +234,15 @@ impl Tangents {
     }
 
     /// Within the duplicate's gesture: the copy gets `src`'s own settings and its colour, if it
-    /// was given one (else the copy has a default of its own).
-    fn copy_settings(&mut self, src: TrackId, copy: TrackId) {
+    /// was given one (else the copy has a default of its own). A `split` copy plays only what
+    /// moved: the code pattern and a kept take stay with the original.
+    fn copy_settings(&mut self, src: TrackId, copy: TrackId, split: bool) {
         let mut all = self.projects.meta.tracks.clone();
         // A copy is a new track: not the source across versions.
-        let own = settings::TrackSettings { lineage: None, ..settings::of(&all, src.0) };
+        let mut own = settings::TrackSettings { lineage: None, ..settings::of(&all, src.0) };
+        if split {
+            (own.pattern, own.take) = (None, None);
+        }
         settings::put(&mut all, copy.0, own);
         self.projects.set_tracks(all);
         if let Some(hex) = self.projects.meta.colors.get(&src.0.to_string()).cloned() {
@@ -205,6 +303,8 @@ mod tests {
     use crate::model::shapes::{Anchor, Pt, Shape};
     use crate::state::Focus;
     use soundcraft_engine::model::TrackId;
+
+    mod split;
 
     fn shape(inst: usize, d: f64) -> Shape {
         Shape {

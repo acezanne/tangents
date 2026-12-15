@@ -403,6 +403,47 @@ impl MixEngine {
         self.synced = (usize::MAX, usize::MAX, usize::MAX);
     }
 
+    /// tangents fork: track `track`'s inserts were put in another order (`to[old slot]`: its new
+    /// slot; see the engine's `mix.insert_order`). The instances move with them, so each effect
+    /// keeps its state (a reverb's tail, a delay's echoes, a compressor's envelope) rather than
+    /// being made anew at its new slot. Call before the session in that order is rendered. It does
+    /// not allocate (unless hosted instances wait to be adopted for the track): fit for the audio
+    /// thread.
+    pub fn move_inserts(&mut self, track: TrackId, to: &[usize]) {
+        let Some(strip) = self.strips.get_mut(&track) else { return };
+        let n = to.len();
+        // A permutation of the strip's slots, or nothing moves.
+        let mut seen = 0u64;
+        for &k in to {
+            if k >= n || n > strip.plugins.len() || n > 64 || seen & (1 << k) != 0 {
+                return;
+            }
+            seen |= 1 << k;
+        }
+        // Follow each cycle of the permutation, swapping into place.
+        let mut done = 0u64;
+        for start in 0..n {
+            let mut cur = start;
+            while done & (1 << cur) == 0 {
+                done |= 1 << cur;
+                let next = to.get(cur).copied().unwrap_or(start);
+                if next == start {
+                    break;
+                }
+                strip.plugins.swap(start, next);
+                cur = next;
+            }
+        }
+        duck::moved(&mut strip.ducks, to);
+        let waiting: Vec<(TrackId, usize)> = self.adopt.keys().filter(|(t, s)| *t == track && *s < n).copied().collect();
+        let mut held: Vec<(usize, PreparedInstance)> = waiting.into_iter().filter_map(|k| self.adopt.remove(&k).map(|p| (k.1, p))).collect();
+        for (s, mut p) in held.drain(..) {
+            let k = to.get(s).copied().unwrap_or(s);
+            p.slot = k;
+            self.adopt.insert((track, k), p);
+        }
+    }
+
     /// Instances taken out of service since the last call (drop them off the audio thread).
     /// Does not allocate.
     pub fn take_retired(&mut self) -> Vec<Box<dyn Plugin>> {

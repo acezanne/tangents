@@ -11,7 +11,9 @@
 //!
 //! - `size=1440x900`, `scale=2`: the window's size in points, and its scale (1 or 2);
 //! - `move=x,y` (the pointer there: hover), `click=x,y`, `rclick=x,y`, `drag=x,y,x2,y2`
-//!   (or on through more points: `drag=x,y,x2,y2,x3,y3...`), `wheel=x,y,dy` (lines), in points;
+//!   (or on through more points: `drag=x,y,x2,y2,x3,y3...`), `hold=` (a drag that keeps the
+//!   button down: caught under way) and `release=` (lets it go), `wheel=x,y,dy` (lines), in
+//!   points;
 //! - `key=space`, `key=cmd+z`, `key=a`; `type=some text` (into the focused field);
 //! - `window=matrix` (opens the matrix window and looks at it) or `window=main`;
 //! - `msg=<name>`: a few app actions (`perf`, `perf-pad`, `perf-slider`, `phone`, `settings`,
@@ -20,7 +22,7 @@
 //!   `dub-mode`, `ink` (brush strokes with expression: speed and a flat nib), `select-last` (the
 //!   last canvas shape selected, its panel), `select-kind:<line|curve|wave|brush>` (the first
 //!   shape of that kind selected; a wave drawn first where there is none), `select-all`, `roll-chords` (a piano roll instrument with notes, a chord chosen, its override section open: its chord role), `pad-hits` (the drums inspected, shown playing just after bar 2's second beat: the pads' hit marks), `aux-solo` (main's aux solo switched on; `tab:main` shows its switch), `duck`, `duck-pick` (tg-duck on the synth, its trace made up; its chooser), `duck-more`
-//!   (two more tg-ducks on the synth), `chop`, `chop-busy` (tg-chop on the synth; busy: its pads
+//!   (two more tg-ducks on the synth), `fx-chain` (saturator, eq 1-band and phaser on the synth, folded), `chop`, `chop-busy` (tg-chop on the synth; busy: its pads
 //!   off centre, a repeat playing (made up), its left slot held), `chop-gate`, `chop-sends` (so,
 //!   the right pad up in the gate, down in the phaser's last fifth), `chop-pad-armed`, `chop-pad`, `piano`, `piano-busy` (tg-piano on the synth, its panel; busy: its pads and sliders moved), `mid`, `mid-busy`, `mid-pick` (tg-mid on the synth, its panel; busy: strings, its pads and envelope moved; pick: its sound picker open on the fingered bass), `basics`, `basics-busy` (the synth's tg-basics; busy: bands, filters, compressing, a chorus), `noise`, `noise-busy`, `noise-held`, `noise-pick` (tg-noise on the synth, its panel; busy: dark, hollow, rainy, lifted; held: a made-up DualSense holds it, sticks and triggers moved; pick: its pump key chooser open), `sunnnnnnn`, `sunnnnnnn-busy` (tg-sunnnnnnn on main, its panel open; busy: pushed hard, scooped, the 2×15 ribbon, well worn, the input +12 db, the room feedback on at 8), `sunnnnnnn-tuner`, `sunnnnnnn-tuned` (its tuner open on a made-up e2 4 cents sharp; an a2 in tune) (its gamepad icon armed with no pad; held by a made-up DualSense, gyro on), `rig` ("connected devices" with named devices), `visual:<spectrum|waveform|drift|off>` (the picture behind the window in that style, on a test signal), `reopen` (the project opened again from the store, as from the welcome screen), `device`, `device-pick`, `device-drums` (the synth on a
 //!   midi out device with its parameters, its chooser; the drums on the TR-8S's notes),
@@ -549,8 +551,9 @@ impl Look {
                     self.settle(&[Event::Mouse(mouse::Event::ButtonReleased(b))]);
                 }
             }
-            "drag" => {
-                // Through every point given (two or more), eight moves a leg.
+            "drag" | "hold" => {
+                // Through every point given (two or more), eight moves a leg; `hold` keeps the
+                // button down at the end (a drag caught under way; `release` lets go).
                 let p = Self::at(v)?;
                 if p.len() < 4 || p.len() % 2 != 0 {
                     return Err("drag=x,y,x2,y2[,x3,y3...]".into());
@@ -565,8 +568,11 @@ impl Look {
                         self.settle(&[mouse_at(self.cursor)]);
                     }
                 }
-                self.settle(&[Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))]);
+                if what == "drag" {
+                    self.settle(&[Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))]);
+                }
             }
+            "release" => self.settle(&[Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))]),
             "wheel" => {
                 let p = Self::at(v)?;
                 let [x, y, dy] = p[..] else { return Err("wheel=x,y,dy".into()) };

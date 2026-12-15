@@ -1095,6 +1095,35 @@ impl Studio {
         self.merged(key, "midi.note_delete", &json!({"clip": clip.0, "indices": indices})).map(drop)
     }
 
+    /// Takes every note of `clip` away but its hand-drawn `keep` (as stored, each as a
+    /// multiset): a track split off keeps only what was picked (see `app::duplicate`).
+    pub fn keep_only(&mut self, key: &str, clip: ClipId, keep: &[NoteKey]) -> Res<()> {
+        let mut pool = keep.to_vec();
+        let indices: Vec<usize> = self
+            .raw(clip)
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| match pool.iter().position(|k| r.layer == Layer::Hand && *k == r.key) {
+                Some(p) => {
+                    pool.swap_remove(p);
+                    false
+                }
+                None => true,
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if indices.is_empty() {
+            return Ok(());
+        }
+        self.merged(key, "midi.note_delete", &json!({"clip": clip.0, "indices": indices})).map(drop)
+    }
+
+    /// The notes of `clip` as stored behind `shown` (as the roll shows them: a part's repeats
+    /// of one note are that note, once).
+    pub fn stored_keys(&self, clip: ClipId, shown: &[NoteKey]) -> Res<Vec<NoteKey>> {
+        self.backs(clip, shown)
+    }
+
     /// Takes every hand-layer note of `clip` away (the rendered and generated layers stay).
     pub fn clear_hand_notes(&mut self, key: &str, clip: ClipId) -> Res<()> {
         let indices: Vec<usize> = self.raw(clip).iter().enumerate().filter(|(_, r)| r.layer == Layer::Hand).map(|(i, _)| i).collect();

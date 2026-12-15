@@ -20,7 +20,7 @@ use crate::model::notes::{NoteKey, RULER_H, initial_range};
 use crate::model::project::Visual;
 use crate::model::project::Zoom;
 use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, MIN_PX_PER_BEAT, Viewport, grid_room};
-use crate::model::zoom_glide::{Glide, beat_at, limit, wheel_ln};
+use crate::model::zoom_glide::{DIRECT_PX, Glide, TAUS, TAUS_PX, beat_at, limit, wheel_ln};
 use crate::state::Editor;
 use crate::ui::icons::Icon;
 use crate::ui::menu;
@@ -91,9 +91,10 @@ impl Tangents {
     }
 
     /// The zoom wheel (cmd/ctrl + scroll) at `x` (the editor block's coordinates): `dy` as the
-    /// editors give it. A mouse's notches move the target and the zoom glides there (see
-    /// `model::zoom_glide`); a trackpad's pixels zoom at once, one to one (a glide under way
-    /// keeps what it had left). The time under the pointer stays there either way; the anchor
+    /// editors give it. A mouse's notches, and precise scrolling in steps of more than
+    /// `DIRECT_PX` points (a smooth-scrolling wheel's bursts), move the target and the zoom
+    /// glides there (see `model::zoom_glide`); a trackpad's small steps zoom at once, one to one
+    /// (a glide under way keeps what it had left). The time under the pointer stays there either way; the anchor
     /// is taken again when the pointer has moved since the last notch.
     pub(super) fn zoom_wheel(&mut self, x: f32, dy: f32, lines: bool) {
         let (total, avail) = (self.studio.total_ticks(), self.view.avail());
@@ -106,11 +107,17 @@ impl Tangents {
             None => Glide::new(vp, vp.px_per_beat, x, Instant::now()),
         };
         g.target = limit(f64::from(g.target) * ln.exp());
-        if lines {
+        // A notch, or precise scrolling in a step big enough to show (a smooth-scrolling
+        // wheel's bursts): the zoom glides to the target.
+        if lines || dy.abs() > DIRECT_PX {
+            g.taus = if lines { TAUS } else { TAUS_PX };
             self.view.glide = Some(g);
             return;
         }
+        // A trackpad's small steps: at once (a glide under way keeps what it had left, its
+        // aim moved alike).
         let shown = limit(f64::from(vp.px_per_beat) * ln.exp());
+        g.aim = limit(f64::from(g.aim) * ln.exp());
         self.view.vp = g.at(shown, total, avail);
         if self.view.glide.is_some() && shown != g.target {
             self.view.glide = Some(g);
@@ -126,13 +133,13 @@ impl Tangents {
         self.edge_tick();
         let Some(g) = self.view.glide else { return };
         let dt = now.saturating_duration_since(g.last).as_secs_f64();
-        let (vp, done) = g.advance(self.view.vp, dt, self.studio.total_ticks(), self.view.avail());
+        let (vp, aim, done) = g.advance(self.view.vp, dt, self.studio.total_ticks(), self.view.avail());
         self.view.vp = vp;
         if done {
             self.view.glide = None;
             self.save_zoom();
         } else {
-            self.view.glide = Some(Glide { last: now, ..g });
+            self.view.glide = Some(Glide { last: now, aim, ..g });
         }
     }
 
@@ -515,6 +522,45 @@ mod tests {
         }
         let one = crate::model::zoom_glide::wheel_ln(-5.0 * crate::model::zoom_glide::LINE_PX, false);
         assert!((a.view.vp.px_per_beat / before - one.exp() as f32).abs() < 1e-3);
+    }
+
+    /// A smooth-scrolling wheel (a Logitech MX's): pixel bursts of 40 points every 50 ms glide,
+    /// the time under the pointer stays there, and the glide ends (the frames stop) on the zoom
+    /// the bursts at once would make.
+    #[test]
+    fn a_smooth_wheels_bursts_glide_keep_the_pointers_time_and_end() {
+        let mut a = app();
+        a.view.avail_w = 1200.0;
+        a.studio.action("bars", |s, k| s.set_bars(k, 64)).unwrap();
+        let _ = a.update(Message::ZoomH(0.3));
+        // The pointer a little way in (the scroll room is there: at the arrangement's end the
+        // beat slides, as any zoom's does).
+        let before = a.view.vp.px_per_beat;
+        let x = crate::model::viewport::GUTTER + 40.0;
+        let (mut at, mut anchor) = (std::time::Instant::now(), (0.0, 0.0));
+        let mut n = 0;
+        for burst in 0..6 {
+            notch(&mut a, x, 40.0 / crate::model::zoom_glide::LINE_PX, false);
+            if burst == 0 {
+                assert_eq!(a.view.vp.px_per_beat, before, "a burst does not jump: it glides");
+                let g = a.view.glide.unwrap();
+                (at, anchor) = (g.last, (g.x, g.beat));
+            }
+            for _ in 0..3 {
+                at += std::time::Duration::from_micros(16_667);
+                let _ = a.update(Message::Tick(at));
+            }
+        }
+        while a.zoom_gliding() {
+            n += 1;
+            assert!(n < 40, "it arrives");
+            at += std::time::Duration::from_micros(16_667);
+            let _ = a.update(Message::Tick(at));
+            let px = (anchor.1 * f64::from(a.view.vp.px_per_beat) - f64::from(a.view.vp.scroll_x)) as f32 + crate::model::viewport::GUTTER;
+            assert!((px - anchor.0).abs() < 0.1, "the beat stays under the pointer: {px} vs {}", anchor.0);
+        }
+        let once = crate::model::zoom_glide::wheel_ln(-240.0, false).exp() as f32;
+        assert!((a.view.vp.px_per_beat / before - once).abs() < 1e-3, "where the bursts at once would be");
     }
 
     #[test]

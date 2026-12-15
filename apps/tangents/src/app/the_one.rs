@@ -35,12 +35,26 @@
 //! a turn the same music meets other bars' dice: which variation plays where is decided anew.
 //!
 //! What cannot be turned so it sounds the same is refused before anything changes, with a
-//! "can't: …" in the status line: a song part playing or a chord take recording, a code pattern (it counts its bars from the start), physics
-//! tangents (a ball's path is solved from the start), a canvas shape as a matrix source (its
-//! curve holds its ends), a curve read at two speeds, a loop that does not divide the
-//! arrangement, an audio loop that starts late, a one-shot across the cut or kept playing
-//! across wraps, an imported note across the cut, a shape that would render otherwise (one
-//! standing out past the ends, or off its grid), the 1 off an 8th with shuffle on.
+//! "can't: …" in the status line: a song part playing or a chord take recording, a code
+//! pattern (it counts its bars from the start), a canvas shape as a matrix source (its curve
+//! holds its ends), a curve read at two speeds, a loop that does not divide the arrangement, an
+//! audio loop that starts late, a one-shot across the cut or kept playing across wraps, an
+//! imported note across the cut, a shape that would render otherwise (one standing out past the
+//! ends, or off its grid), the 1 off an 8th with shuffle on.
+//!
+//! **Physics** is asked about, not refused. A ball's path is solved over the arrangement from
+//! its start, so physics that plays may play out differently from the new start. *Playing*
+//! physics ([`Tangents::live_physics`]) is a matrix row switched on with targets that reads a
+//! tangent, or has a physics transformer that changes anything; a tangent with no such row, a
+//! row switched off or with no targets, does not count. A tangent's ball on its shape's notes
+//! does not count either: it starts at its shape's start every pass and moves with the shape,
+//! and what it plays is checked with the rest of the rendered notes. Tangents hold settings and
+//! ids only, no times (their frame is their shape's own span), so there is nothing of theirs to
+//! turn; a shape kept twice gets the copy's tangents new ids and rows (`physics::keep`). With
+//! physics playing, once every other check has passed, the menu asks "physics tangents will
+//! play out differently · turn anyway" (enter turns, esc cancels, nothing changed); turned, the
+//! matrix is built again (the balls' paths solved from the new start) and the status line says
+//! "physics re-solved".
 //!
 //! One undo step for all of it (session and tangents file: the canvas mark). The playhead goes
 //! to the new start; playing, the transport goes back by `off` with the music (see
@@ -85,8 +99,16 @@ impl Tangents {
         (off != 0).then_some(off)
     }
 
-    /// "make this the 1" at `off` ticks (see the module notes): one undo step, or a refusal.
+    /// "make this the 1" at `off` ticks (see the module notes): one undo step, or a refusal (or
+    /// the question about physics, see [`Tangents::turn_the_one`]).
+    #[cfg(test)]
     pub(super) fn make_the_one(&mut self, off: i64) {
+        self.turn_the_one(off, false, iced::Point::ORIGIN);
+    }
+
+    /// [`Tangents::make_the_one`]; with physics playing and not yet `sure`, the question
+    /// instead (a menu at `at`).
+    pub(super) fn turn_the_one(&mut self, off: i64, sure: bool, at: iced::Point) {
         let plan = match self.one_plan(off) {
             Ok(p) => p,
             Err(why) => {
@@ -94,6 +116,11 @@ impl Tangents {
                 return;
             }
         };
+        let physics = self.live_physics();
+        if physics && !sure {
+            self.ctx.menu = Some(super::context::CtxMenu { at, kind: super::context::MenuKind::OneAsk { off } });
+            return;
+        }
         let key = self.studio.gesture("make-the-1");
         let r = self.turn_in(&key, plan);
         self.studio.end_gesture();
@@ -104,6 +131,13 @@ impl Tangents {
         self.view.selection.clear();
         self.view.drum_sel.clear();
         self.sync();
+        if physics {
+            // The balls' paths solved again from the new start, shown and heard alike.
+            self.apply_matrix();
+            if self.status.is_none() {
+                self.status = Some(("physics re-solved".into(), std::time::Instant::now()));
+            }
+        }
         if self.player.is_playing() {
             // The session just handed over; the transport follows the music back.
             self.player.shift(self.studio.samples_at(off));
@@ -168,11 +202,6 @@ impl Tangents {
             return Err("a code pattern counts its bars from the start".into());
         }
         let m = &meta.matrix;
-        if self.canvas.shapes.iter().any(|s| !s.tangents.is_empty())
-            || m.rows.iter().any(|r| r.physics.is_some() || matches!(r.source, Source::Tangent { .. }))
-        {
-            return Err("physics tangents are solved from the start".into());
-        }
         if m.rows.iter().any(|r| r.enabled && !r.targets.is_empty() && matches!(r.source, Source::Shape { .. })) {
             return Err("a canvas shape drives the matrix: its curve would not turn round".into());
         }
@@ -191,6 +220,16 @@ impl Tangents {
             }
         }
         Ok(())
+    }
+
+    /// Whether physics plays (see the module notes): a row switched on with targets that reads a
+    /// tangent there is, or has a physics transformer that changes anything.
+    pub(super) fn live_physics(&self) -> bool {
+        let shapes = &self.canvas.shapes;
+        self.projects.meta.matrix.rows.iter().filter(|r| r.enabled && !r.targets.is_empty()).any(|r| {
+            r.physics().is_some_and(|p| !p.is_default())
+                || matches!(r.source, Source::Tangent { id } if crate::model::physics::find(shapes, id).is_some())
+        })
     }
 
     /// The track settings turned: a piano roll take kept whole lets go (its notes, turned, are

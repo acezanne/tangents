@@ -162,6 +162,28 @@ fn the_instrument_switch_rests_with_its_chooser_open_and_off() {
 }
 
 #[test]
+fn the_question_before_a_turn_with_physics_rests() {
+    rests("make this the 1: physics, turn anyway?", |l| {
+        step(l, "size=960x640");
+        l.app.ctx.menu = Some(super::context::CtxMenu { at: iced::Point::new(300.0, 120.0), kind: super::context::MenuKind::OneAsk { off: 480 } });
+    });
+}
+
+#[test]
+fn an_effect_dragged_into_another_order_rests() {
+    rests("fx chain: a header dragged and let go", |l| {
+        for s in ["size=960x640", "msg=fx-chain", "wheel=780,500,-60", "drag=720,534,720,605"] {
+            step(l, s);
+        }
+    });
+    rests("fx chain: a drag cancelled", |l| {
+        for s in ["size=960x640", "msg=fx-chain", "wheel=780,500,-60", "hold=633,534,633,600", "key=escape", "release"] {
+            step(l, s);
+        }
+    });
+}
+
+#[test]
 fn a_project_stopped_at_bar_one_after_playing_rests() {
     rests_driven("stopped at bar 1", |l, d| {
         play_then_pause(l, d, 1.0);

@@ -717,6 +717,8 @@ impl Tangents {
         // plugins (a new project's drum track always does), and an instance kept would go on
         // with what it was last sent that the next one does not store (the kit before).
         self.player.anew();
+        // Another document: its chains are not this one's in another order.
+        self.fx_seen = None;
         self.pending_states.clear();
         self.studio = studio;
         self.projects = projects;

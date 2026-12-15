@@ -3273,3 +3273,41 @@ fn the_matrix_drives_the_aux_solo_over_its_setting() {
     assert!(close(&aux_solo_render(&full, row(1.0, false), 512, n), &aux_solo_render(&wet, None, 512, n)));
     assert!(close(&aux_solo_render(&full, row(0.0, true), 512, n), &aux_solo_render(&full, None, 512, n)));
 }
+
+/// The address of the instance in insert `slot` of `t` (to tell instances apart).
+fn instance_at(eng: &MixEngine, t: TrackId, slot: usize) -> Option<usize> {
+    let p = eng.strips.get(&t)?.plugins.get(slot)?.as_ref()?;
+    Some(std::ptr::from_ref(p.plugin.as_ref()).cast::<()>() as usize)
+}
+
+#[test]
+fn moved_inserts_keep_their_instances_and_a_reorder_without_the_move_makes_new_ones() {
+    let mut s = synth_session(-6.0);
+    let t = s.tracks[0].id;
+    let mixer = &mut s.track_mut(t).unwrap().mixer;
+    mixer.inserts[0] = Some(Insert::new("saturator"));
+    mixer.inserts[2] = Some(Insert::new("room_reverb"));
+    let mut eng = MixEngine::new(48_000.0, 512);
+    render_block(&mut eng, &s, 0);
+    let (sat, rev) = (instance_at(&eng, t, 0), instance_at(&eng, t, 2));
+    assert!(sat.is_some() && rev.is_some());
+    let mut moved = s.clone();
+    moved.track_mut(t).unwrap().mixer.inserts.swap(0, 2);
+    // Where each old slot went: 0 → 2, 2 → 0.
+    let mut to: Vec<usize> = (0..INSERT_SLOTS_FOR_TESTS).collect();
+    to.swap(0, 2);
+    eng.move_inserts(t, &to);
+    render_block(&mut eng, &moved, 512);
+    assert_eq!((instance_at(&eng, t, 0), instance_at(&eng, t, 2)), (rev, sat), "the same instances, moved");
+    // The same order change told nothing: both are made anew.
+    render_block(&mut eng, &s, 1024);
+    let fresh = (instance_at(&eng, t, 0), instance_at(&eng, t, 2));
+    assert!(fresh.0 != sat && fresh.0 != rev && fresh.1 != sat && fresh.1 != rev, "made anew");
+    // Not a permutation: nothing moves.
+    eng.move_inserts(t, &[0, 0, 1]);
+    eng.move_inserts(t, &[5, 1, 0]);
+    render_block(&mut eng, &s, 1536);
+    assert_eq!((instance_at(&eng, t, 0), instance_at(&eng, t, 2)), fresh);
+}
+
+const INSERT_SLOTS_FOR_TESTS: usize = soundcraft_model::INSERT_SLOTS;

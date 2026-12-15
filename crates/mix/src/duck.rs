@@ -107,6 +107,16 @@ fn is_duck(slot: Option<&Option<PluginSlot>>) -> bool {
 }
 
 /// Frees the feeds whose insert is no longer a tg-duck (call before the inserts run).
+/// The strip's inserts were put in another order (`to`: where each old slot went): each feed
+/// follows its tg-duck.
+pub(crate) fn moved(feeds: &mut [Feed; FEEDS], to: &[usize]) {
+    for f in feeds.iter_mut() {
+        if let Some(&k) = to.get(f.slot) {
+            f.slot = k;
+        }
+    }
+}
+
 pub(crate) fn release(feeds: &mut [Feed; FEEDS], plugins: &[Option<PluginSlot>]) {
     for f in feeds.iter_mut() {
         if f.slot != usize::MAX && !is_duck(plugins.get(f.slot)) {

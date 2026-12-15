@@ -969,8 +969,13 @@ impl Tangents {
         // Each effect a row (see `rows`): its header (its switch, gamepad, bin, flame and
         // chevron) over its controls while open.
         let s = self.scope(ch, false);
+        let slots: Vec<usize> = chain.iter().map(|fx| fx.slot).collect();
         let rows: Vec<RowKind> = chain.into_iter().map(|fx| RowKind::Fx(fx.slot, fx.plugin)).collect();
-        col.push(container(self.inspector_rows(&s, &rows)).padding(Padding { top: 4.0, ..Padding::ZERO })).into()
+        // Their headers drag them into another order (see `fx_order`).
+        let rows = crate::ui::fx_chain::chain(self.inspector_rows(&s, &rows), move |from, to| mix(MixMsg::MoveFx(ch, from, to)), move |k, at| {
+            Message::Ctx(super::context::CtxMsg::FxMenu(ch, slots.get(k).copied().unwrap_or(usize::MAX), at))
+        });
+        col.push(container(rows).padding(Padding { top: 4.0, ..Padding::ZERO })).into()
     }
 
     /// An effect's controls: a tg- effect's own panel, a built-in's faders, or a scanned

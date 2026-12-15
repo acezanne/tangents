@@ -65,6 +65,10 @@ pub enum MenuKind {
     Head { ticks: i64 },
     /// A right click nothing else took: only "create to-do" (see `todo_pick`).
     Todo,
+    /// An effect's header: move it up or down its chain (see `fx_order`).
+    Fx { ch: Channel, slot: usize },
+    /// "make this the 1" at `off` with physics playing: turn anyway? (see `the_one`).
+    OneAsk { off: i64 },
 }
 
 #[derive(Clone, Debug)]
@@ -93,7 +97,17 @@ pub enum CtxMsg {
     Ungroup,
     /// "make this the 1" at this place (ticks; see `the_one`).
     TheOne(i64),
+    /// "make this the 1" at `off` with physics playing, asked and answered (see `the_one`).
+    TheOneAnyway(i64),
+    /// The selection split off to a new track: the canvas' shapes (true), or the piano roll's
+    /// notes (see `duplicate`).
+    SplitOff(bool),
+    /// A right click on the header of `ch`'s effect in `slot`, at this place in the window.
+    FxMenu(Channel, usize, Point),
 }
+
+/// The selection menus' entry that splits it off to a new track.
+pub const SPLIT_OFF: &str = "split off to a new track";
 
 pub(super) fn wrap(m: Message) -> Message {
     Message::Ctx(CtxMsg::Do(Box::new(m)))
@@ -160,8 +174,22 @@ impl Tangents {
                 self.remove_from_group();
             }
             CtxMsg::TheOne(off) => {
+                let at = self.ctx.menu.take().map_or(Point::ORIGIN, |m| m.at);
+                self.turn_the_one(off, false, at);
+            }
+            CtxMsg::SplitOff(shapes) => {
                 self.ctx.menu = None;
-                self.make_the_one(off);
+                self.split_off(shapes);
+            }
+            CtxMsg::TheOneAnyway(off) => {
+                self.ctx.menu = None;
+                self.turn_the_one(off, true, Point::ORIGIN);
+            }
+            CtxMsg::FxMenu(ch, slot, at) => {
+                if self.ctx.picking.is_none() {
+                    self.view.popup = None;
+                    self.ctx.menu = Some(CtxMenu { at, kind: MenuKind::Fx { ch, slot } });
+                }
             }
         }
         Task::none()
@@ -380,6 +408,8 @@ impl Tangents {
             MenuKind::Arrange { shape } => self.arrange_menu(*shape),
             MenuKind::Head { ticks } => self.head_menu(*ticks),
             MenuKind::Todo => self.todo_menu(),
+            MenuKind::Fx { ch, slot } => self.fx_menu(*ch, *slot),
+            MenuKind::OneAsk { off } => self.one_ask(*off),
         };
         let anchor =
             crate::ui::popover::anchored(space().width(1).height(1), Some(panel), crate::ui::popover::Align::Start, Message::Ctx(CtxMsg::Close));
@@ -454,6 +484,28 @@ impl Tangents {
         self.with_todo(container(col).width(MENU_W + 80.0))
     }
 
+    /// "make this the 1" with physics playing: the question (enter turns, esc cancels).
+    fn one_ask(&self, off: i64) -> Element<'_, Message> {
+        let col = column![
+            container(text("physics tangents will play out differently").size(TEXT_SM).color(theme::text_dim())).padding([4, 8]),
+            key_entry("turn anyway", "⏎", Some(Message::Ctx(CtxMsg::TheOneAnyway(off)))),
+            key_entry("cancel", "esc", Some(Message::Ctx(CtxMsg::Close))),
+        ]
+        .spacing(1)
+        .width(Length::Fill);
+        self.with_todo(container(col).width(MENU_W + 80.0))
+    }
+
+    /// An effect header's menu: "move up", "move down" (each where it can go), "create to-do".
+    fn fx_menu(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        let chain = self.studio.effects(ch);
+        let at = chain.iter().position(|f| f.slot == slot);
+        let up = at.is_some_and(|a| a > 0).then(|| wrap(Message::Mix(super::mixer::MixMsg::NudgeFx(ch, slot, true))));
+        let down = at.is_some_and(|a| a + 1 < chain.len()).then(|| wrap(Message::Mix(super::mixer::MixMsg::NudgeFx(ch, slot, false))));
+        let col = column![key_entry("move up", "⌥↑", up), key_entry("move down", "⌥↓", down)].spacing(1).width(Length::Fill);
+        self.with_todo(container(col).width(MENU_W))
+    }
+
     fn arrange_menu(&self, shape: Option<usize>) -> Element<'_, Message> {
         let canvas = self.view.editor == crate::state::Editor::Canvas;
         let tools = iced::widget::Row::from_iter(CANVAS_TOOLS.iter().map(|(t, label, _)| {
@@ -514,11 +566,19 @@ impl Tangents {
             if s.block.as_ref().is_some_and(|b| b.voices_moved()) {
                 made.push(entry("reset voices", Message::Ctx(CtxMsg::ResetVoices(i))));
             }
+            if !self.view.shape_sel.is_empty() {
+                made.push(entry(SPLIT_OFF, Message::Ctx(CtxMsg::SplitOff(true))));
+            }
             if !made.is_empty() {
                 col = col.push(hairline());
                 col = col.push(menu::caption("shape"));
                 col = col.push(Column::from_vec(made).spacing(1).width(Length::Fill));
             }
+        } else if (!canvas || self.view.focus == crate::state::Focus::Roll) && !self.view.selection.is_empty() {
+            // The piano roll's selected notes.
+            col = col.push(hairline());
+            col = col.push(menu::caption("notes"));
+            col = col.push(entry(SPLIT_OFF, Message::Ctx(CtxMsg::SplitOff(false))));
         }
         self.with_todo(container(col).width(MENU_W))
     }
@@ -610,6 +670,20 @@ pub(super) fn entry<'a>(label: &str, on: Message) -> Element<'a, Message> {
         .style(theme::menu_item(false))
         .on_press(on)
         .into()
+}
+
+/// A menu row with its shortcut on the right (as "create to-do" shows its own); faint while it
+/// cannot be chosen (`press` none).
+fn key_entry<'a>(label: &str, keys: &str, press: Option<Message>) -> Element<'a, Message> {
+    let ink = if press.is_some() { theme::text() } else { theme::text_faint() };
+    let words = row![
+        text(label.to_string()).size(TEXT_SM).color(ink),
+        space().width(Length::Fill),
+        text(keys.to_string()).size(theme::CAPTION).color(theme::text_faint())
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    button(words).padding([5, 10]).width(Length::Fill).style(theme::menu_item(false)).on_press_maybe(press).into()
 }
 
 /// A menu row in the add menu's manner: an icon, the name, a line under it on what it does

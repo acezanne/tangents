@@ -2459,3 +2459,25 @@ fn a_shift_moves_the_playhead_and_the_free_clock_back_in_the_loop() {
     assert_eq!(shared.position.load(Ordering::Relaxed), (pos - 20_000).rem_euclid(96_000) + 512);
     assert_eq!(shared.free_position.load(Ordering::Relaxed), free - 20_000 + 512);
 }
+
+#[test]
+fn moved_slots_keep_their_editors_states_and_shadows() {
+    let mut side = Side::new(48_000.0, channel().1);
+    let (a, b) = (TrackId(1), TrackId(2));
+    side.states.insert((a, 0), Box::new(|| Some(b"a0".to_vec())));
+    side.states.insert((a, 2), Box::new(|| Some(b"a2".to_vec())));
+    side.states.insert((b, 0), Box::new(|| Some(b"b0".to_vec())));
+    side.editors.insert((a, 0), Box::new(Dirty(true)));
+    side.shadow.insert((a, 0), ("clap:x".into(), 2, true));
+    side.refused.insert((a, 2));
+    side.known.insert((a, 0), 7);
+    // Slots 0 and 2 of `a` change places; `b` stays.
+    side.move_slots(a, &[2, 1, 0]);
+    assert!(side.editors.contains_key(&(a, 2)) && !side.editors.contains_key(&(a, 0)), "the window follows its plugin");
+    assert_eq!(side.shadow.get(&(a, 2)).map(|x| x.0.as_str()), Some("clap:x"));
+    assert!(side.refused.contains(&(a, 0)));
+    assert_eq!(side.known.get(&(a, 2)), Some(&7));
+    let mut got = side.capture_states_of(&[(a, 0), (a, 2), (b, 0)]);
+    got.sort();
+    assert_eq!(got, vec![(a, 2, b"a0".to_vec()), (b, 0, b"b0".to_vec())]);
+}

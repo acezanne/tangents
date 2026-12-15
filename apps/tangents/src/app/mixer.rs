@@ -54,6 +54,11 @@ pub enum MixMsg {
     Variation(usize, u8),
     AddFx(String),
     RemoveFx(usize),
+    /// `ch`'s effect at chain place `from` to place `to` (a drag of its header, alt ↑ / ↓; see
+    /// `fx_order`).
+    MoveFx(Channel, usize, usize),
+    /// `ch`'s effect in `slot` one place up (true) or down (its header's menu).
+    NudgeFx(Channel, usize, bool),
     Bypass(usize),
     /// Show or hide an effect's parameters.
     Expand(usize),
@@ -341,6 +346,8 @@ impl Tangents {
                     Err(e) => self.report(Err(e)),
                 }
             }
+            MixMsg::MoveFx(ch, from, to) => self.move_fx(ch, from, to),
+            MixMsg::NudgeFx(ch, slot, up) => self.nudge_fx(ch, slot, up),
             MixMsg::RemoveFx(slot) => {
                 let ch = self.tab();
                 self.remove_effect(ch, slot);

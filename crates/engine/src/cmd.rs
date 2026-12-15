@@ -22,6 +22,7 @@ mod event_more;
 mod file;
 mod health;
 mod instrument;
+mod insert_order;
 // tangents fork: automation lanes on instrument parameters.
 mod instrument_lanes;
 mod midi;
@@ -172,6 +173,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(zoom_toggle::specs());
         v.extend(strip_silence::specs());
         v.extend(room_tone::specs());
+        v.extend(insert_order::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v

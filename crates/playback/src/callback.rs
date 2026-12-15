@@ -293,6 +293,16 @@ impl AudioState {
     fn drain(&mut self) {
         let mut changed = false;
         while let Ok(c) = self.rx.try_recv() {
+            // tangents fork: inserts put in another order move their instances first.
+            let c = match c {
+                Cmd::SessionMoved(s, instances, moves) => {
+                    for (t, to) in &moves {
+                        self.mix.move_inserts(*t, to);
+                    }
+                    Cmd::Session(s, instances)
+                }
+                c => c,
+            };
             match c {
                 Cmd::Input(r) => self.input = Some(r),
                 Cmd::NoteMutes(m) => self.mix.note_mutes = Some(m),
@@ -322,6 +332,8 @@ impl AudioState {
                     self.midi_flag_seen = [i64::MIN; 64];
                 }
                 Cmd::Anew => self.anew = true,
+                // Made a plain session above.
+                Cmd::SessionMoved(..) => {}
                 Cmd::Forget(gone) => {
                     self.unsent.forget(&gone);
                     if self.forget_shared.is_empty() {
@@ -1225,6 +1237,8 @@ pub(crate) struct Side {
     old_sessions: Option<Receiver<Arc<Session>>>,
     /// The tracks of the session last sent, to tell the audio thread which ones went.
     tracks: HashSet<TrackId>,
+    /// Insert moves for the session sent next (tangents fork, see `Player::move_inserts`).
+    pub(crate) moves: Vec<(TrackId, Vec<usize>)>,
 }
 
 impl Side {
@@ -1239,7 +1253,18 @@ impl Side {
             garbage,
             old_sessions: None,
             tracks: HashSet::new(),
+            moves: Vec::new(),
         }
+    }
+
+    /// Track `t`'s slots moved (`to[old]`: new): what is kept per live instance follows it.
+    pub(crate) fn move_slots(&mut self, t: TrackId, to: &[usize]) {
+        let at = |k: &(TrackId, usize)| if k.0 == t { to.get(k.1).map_or(*k, |n| (t, *n)) } else { *k };
+        self.shadow = std::mem::take(&mut self.shadow).into_iter().map(|(k, v)| (at(&k), v)).collect();
+        self.editors = std::mem::take(&mut self.editors).into_iter().map(|(k, v)| (at(&k), v)).collect();
+        self.states = std::mem::take(&mut self.states).into_iter().map(|(k, v)| (at(&k), v)).collect();
+        self.refused = std::mem::take(&mut self.refused).into_iter().map(|k| at(&k)).collect();
+        self.known = std::mem::take(&mut self.known).into_iter().map(|(k, v)| (at(&k), v)).collect();
     }
 
     /// Note `s`'s tracks; the ones the previous session had and `s` doesn't.

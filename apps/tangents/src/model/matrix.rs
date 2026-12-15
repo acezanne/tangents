@@ -539,6 +539,26 @@ impl Matrix {
         self.drop_targets(|t| t.track == track && matches!(&t.what, What::Param { slot: Slot::Insert { slot: s, .. }, .. } if *s == slot));
     }
 
+    /// Track `track`'s effects were put in another order (`to[old slot]`: its new slot; see
+    /// `model::fx_order`): the targets on them follow, so each still moves the same effect.
+    /// Whether anything moved.
+    pub fn follow_inserts(&mut self, track: u64, to: &[usize]) -> bool {
+        let mut moved = false;
+        for link in self.rows.iter_mut().flat_map(|r| r.targets.iter_mut()) {
+            if link.target.track != track {
+                continue;
+            }
+            if let What::Param { slot: Slot::Insert { slot, .. }, .. } = &mut link.target.what
+                && let Some(new) = to.get(usize::from(*slot)).and_then(|n| u8::try_from(*n).ok())
+                && new != *slot
+            {
+                *slot = new;
+                moved = true;
+            }
+        }
+        moved
+    }
+
     /// Takes away the targets on the physics settings of `owner` (a tangent or a row gone), and
     /// rows left with none.
     pub fn drop_physics(&mut self, owner: u64) {
