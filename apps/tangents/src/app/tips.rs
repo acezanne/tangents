@@ -66,6 +66,8 @@ pub enum Item {
     /// A drum hit: row, start.
     Hit(usize, i64),
     Shape(usize),
+    /// The canvas playhead's handle (its tip says what a right click on it does).
+    Head,
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +230,10 @@ impl Tangents {
                 let (x0, x1) = (self.view.vp.x_of(start), self.view.vp.x_of(start + len));
                 Some(Rectangle::new(Point::new(x0, y), Size::new((x1 - x0).max(4.0), row_h)))
             }
+            Item::Head => {
+                let x = self.view.vp.x_of(self.head_ticks());
+                Some(Rectangle::new(Point::new(x - 4.0, 0.0), Size::new(8.0, crate::model::notes::RULER_H)))
+            }
             Item::Shape(i) => {
                 // Where it shows (its offset and scale applied, see `model::shape_xf`).
                 let (t0, t1, d0, d1) = self.shown_shape(i)?.bounds()?;
@@ -265,6 +271,7 @@ impl Tangents {
                 let var = if names.len() > 1 { names.get(usize::from(h.4)).map(|n| format!(" · {n}")).unwrap_or_default() } else { String::new() };
                 Some(format!("{sound}{var} · {} · vel {}", when(start, bar), h.3))
             }
+            Item::Head => Some("playhead · drag to move · right-click: make this the 1".into()),
             Item::Shape(i) => {
                 let s = self.canvas.shapes.get(i)?;
                 let (t0, t1, ..) = self.shown_shape(i)?.bounds()?;
@@ -323,6 +330,7 @@ impl Tangents {
                 Item::Note(k) => self.view.selection.contains(&k),
                 Item::Hit(r, s) => self.view.drum_sel.contains(&(r, s)),
                 Item::Shape(i) => self.view.shape_sel.contains(&i),
+                Item::Head => false,
             }
     }
 

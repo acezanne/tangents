@@ -443,6 +443,7 @@ impl AudioState {
                     self.tail = 0;
                     self.mix.reset();
                 }
+                Cmd::Shift(by) => self.shift(by),
                 Cmd::Locate(at) => {
                     self.tail = 0;
                     self.midi_stopped = None;
@@ -484,6 +485,34 @@ impl AudioState {
         let free = map(self.free_pos);
         self.mix.free_shift = self.mix.free_shift.saturating_add(self.free_pos.saturating_sub(free));
         self.free_pos = free;
+        if let Some((at, ns)) = self.shared.heard.get() {
+            self.shared.heard.note(map(at), ns);
+        }
+        if let Some(stops) = &self.mix.stops {
+            let free_run = self.mix.free_run.as_deref();
+            stops.retime(map, |t| free_run.is_some_and(|f| f.locked(t).is_none() && f.mode(t).is_some()));
+        }
+        self.shared.position.store(self.pos, Ordering::Relaxed);
+        self.shared.free_position.store(self.free_pos, Ordering::Relaxed);
+    }
+
+    /// tangents fork: the music moved `by` samples earlier on the timeline (see
+    /// [`super::Player::shift`]): the playhead (wrapped into the loop) and the free clock go
+    /// back with it, the landed origins of started tracks too; keep-playing one-shots run on on
+    /// their own clock. Not a seek: held notes and ringing effects go on.
+    fn shift(&mut self, by: Samples) {
+        if !self.playing || by == 0 {
+            return;
+        }
+        let pos = match self.looped {
+            Some(r) if r.end > r.start => r.start + (self.pos - by - r.start).rem_euclid(r.end - r.start),
+            _ => self.pos - by,
+        };
+        self.mix.moved(self.pos, pos);
+        self.pos = pos;
+        let map = |at: Samples| at - by;
+        self.mix.free_shift = self.mix.free_shift.saturating_add(by);
+        self.free_pos = map(self.free_pos);
         if let Some((at, ns)) = self.shared.heard.get() {
             self.shared.heard.note(map(at), ns);
         }

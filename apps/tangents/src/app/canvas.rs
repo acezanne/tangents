@@ -423,6 +423,16 @@ impl Tangents {
                 self.margin_candidate(super::margin::Owner::Canvas, dist, super::Message::Canvas(CanvasInput::Marquee { at, mods }))
             }
             CanvasInput::Hover(i) => self.hover_item(super::margin::Owner::Canvas, i.map(super::tips::Item::Shape)),
+            CanvasInput::HeadTip(on) => {
+                let head = self.tips.hover.is_some_and(|h| h.1 == super::tips::Item::Head);
+                if on || head {
+                    self.hover_item(super::margin::Owner::Canvas, on.then_some(super::tips::Item::Head));
+                }
+            }
+            CanvasInput::HeadMenu { window } => {
+                let ticks = self.head_ticks();
+                self.open_head_menu(window, ticks);
+            }
             CanvasInput::Marquee { at, mods } => {
                 // Begun in the margin (see `margin`): on empty space, whatever is at `at`.
                 self.view.popup = None;

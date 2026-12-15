@@ -98,6 +98,10 @@ pub enum CanvasInput {
     },
     /// The shape under the pointer changed (for its tooltip).
     Hover(Option<usize>),
+    /// A right press on the playhead's handle in the ruler, at this place in the window.
+    HeadMenu { window: Point },
+    /// The pointer came onto the playhead's handle or left it (for its tooltip).
+    HeadTip(bool),
 }
 
 /// A note a code pattern made, in canvas terms (its degree in its instrument's scale, between
@@ -235,6 +239,8 @@ enum Hover {
     #[default]
     None,
     Ruler,
+    /// On the playhead's handle in the ruler (see [`HEAD_HIT`]).
+    Head,
     Bar(BarStep),
     /// On the grid; what the select tool would take hold of there.
     Grid(Pick),
@@ -253,7 +259,13 @@ pub struct Pointer {
     last_press: Option<(Instant, Point)>,
     /// The shape under the pointer, as last told (its tooltip).
     tip: Option<usize>,
+    /// On the playhead's handle, as last told (its tooltip).
+    head_tip: bool,
 }
+
+/// How far either side of the playhead a press in the ruler is on its handle (points): wider
+/// than the small triangle, so it is easy to hit.
+pub const HEAD_HIT: f32 = 7.0;
 
 fn hash_of(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
     let mut h = DefaultHasher::new();
@@ -622,7 +634,7 @@ impl Canvas<'_> {
             return Hover::None;
         }
         if p.y < RULER_H {
-            return Hover::Ruler;
+            return if self.on_head(p, size) { Hover::Head } else { Hover::Ruler };
         }
         let v = self.view;
         if self.tool == CanvasTool::Select {
@@ -1128,6 +1140,14 @@ impl Canvas<'_> {
         }
     }
 
+    /// Whether `p` (in the ruler) is on the playhead's handle: within [`HEAD_HIT`] of it, where
+    /// it is drawn.
+    fn on_head(&self, p: Point, size: Size) -> bool {
+        let x = self.time.vp.x_of(self.head.ticks);
+        let shown = x >= GUTTER - 0.5 && x <= timeline::right(size.width) + 0.5 && self.head.ticks <= self.time.total;
+        shown && p.y < RULER_H && (p.x - x).abs() <= HEAD_HIT
+    }
+
     /// The playhead: a faint line; the shapes' glow shows where it is.
     fn draw_playhead(&self, f: &mut Frame, size: Size) {
         let x = self.time.vp.x_of(self.head.ticks);
@@ -1174,6 +1194,9 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 state.grip = if let Hover::Grid(p) = self.hover_at(at, size) { p } else { Pick::Empty };
                 Some(Action::publish(CanvasInput::Press { at, mods: state.mods, double }).and_capture())
             }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if !state.pressed && at.is_some_and(|p| self.on_head(p, size)) => {
+                Some(Action::publish(CanvasInput::HeadMenu { window: cursor.position()? }).and_capture())
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if !state.pressed => {
                 let at = at.filter(|p| p.y >= RULER_H && p.x >= GUTTER && p.x <= timeline::right(size.width))?;
                 let window = cursor.position()?;
@@ -1207,9 +1230,15 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 let v = self.view;
                 let tip = match state.hover {
                     Hover::Grid(Pick::Shape(i)) => Some(i),
-                    Hover::Grid(Pick::Empty) | Hover::None | Hover::Ruler | Hover::Bar(_) => None,
+                    Hover::Grid(Pick::Empty) | Hover::None | Hover::Ruler | Hover::Head | Hover::Bar(_) => None,
                     Hover::Grid(_) => at.and_then(|p| shapes::hit_test_where(&self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s))),
                 };
+                let head = state.hover == Hover::Head;
+                if head != state.head_tip {
+                    state.head_tip = head;
+                    state.tip = tip;
+                    return Some(Action::publish(CanvasInput::HeadTip(head)));
+                }
                 if tip != state.tip {
                     state.tip = tip;
                     return Some(Action::publish(CanvasInput::Hover(tip)));
@@ -1295,7 +1324,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         };
         match state.hover {
             Hover::Bar(s) if s.refusal(self.bars).is_some() => mouse::Interaction::NotAllowed,
-            Hover::Bar(_) | Hover::Ruler => mouse::Interaction::Pointer,
+            Hover::Bar(_) | Hover::Ruler | Hover::Head => mouse::Interaction::Pointer,
             // The drawing tools (the brush too): the system's crosshair, which follows the pointer
             // at once (a glyph drawn in the canvas lagged a frame or more behind it).
             Hover::Grid(_) if self.tool != CanvasTool::Select => mouse::Interaction::Crosshair,

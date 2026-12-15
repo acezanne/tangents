@@ -27,7 +27,7 @@ use crate::model::mix::Channel;
 use crate::model::shapes::{self, Shape};
 use crate::model::wave::WaveKind;
 use crate::state::CANVAS_TOOLS;
-use crate::ui::icons::icon;
+use crate::ui::icons::{Icon, icon};
 use crate::ui::menu;
 use crate::ui::theme::{self, TEXT_SM};
 use iced::widget::{Column, button, column, container, row, space, text};
@@ -60,6 +60,9 @@ pub struct CtxMenu {
 pub enum MenuKind {
     /// The arrangement's menu; on a canvas shape (by index), its sections too.
     Arrange { shape: Option<usize> },
+    /// The canvas playhead handle's menu (see `the_one`), the playhead's place when it opened
+    /// (ticks).
+    Head { ticks: i64 },
 }
 
 #[derive(Clone, Debug)]
@@ -84,6 +87,8 @@ pub enum CtxMsg {
     Layer(Option<usize>),
     /// The selected shapes out of their group (see `groups`).
     Ungroup,
+    /// "make this the 1" at this place (ticks; see `the_one`).
+    TheOne(i64),
 }
 
 pub(super) fn wrap(m: Message) -> Message {
@@ -145,6 +150,10 @@ impl Tangents {
             CtxMsg::Ungroup => {
                 self.ctx.menu = None;
                 self.remove_from_group();
+            }
+            CtxMsg::TheOne(off) => {
+                self.ctx.menu = None;
+                self.make_the_one(off);
             }
         }
         Task::none()
@@ -357,8 +366,10 @@ impl Tangents {
     /// The menu as a layer over the window, at its place.
     pub(super) fn context_layer(&self) -> Option<Element<'_, Message>> {
         let menu = self.ctx.menu.as_ref()?;
-        let MenuKind::Arrange { shape } = &menu.kind;
-        let panel = self.arrange_menu(*shape);
+        let panel = match &menu.kind {
+            MenuKind::Arrange { shape } => self.arrange_menu(*shape),
+            MenuKind::Head { ticks } => self.head_menu(*ticks),
+        };
         let anchor =
             crate::ui::popover::anchored(space().width(1).height(1), Some(panel), crate::ui::popover::Align::Start, Message::Ctx(CtxMsg::Close));
         let layer =
@@ -394,6 +405,42 @@ impl Tangents {
                 .padding(iced::Padding { top: theme::TOOLBAR_TOP + theme::TOOLBAR_H + 14.0, ..iced::Padding::ZERO })
                 .into(),
         )
+    }
+
+    /// A right click on the canvas playhead's handle at `window`, the playhead at `ticks`.
+    pub(super) fn open_head_menu(&mut self, window: Point, ticks: i64) {
+        if self.ctx.picking.is_some() {
+            self.open_context(window, None);
+            return;
+        }
+        self.view.popup = None;
+        self.ctx.menu = Some(CtxMenu { at: window, kind: MenuKind::Head { ticks } });
+    }
+
+    /// The playhead handle's menu: "make this the 1" (the playhead on the grid), "set the 1 to
+    /// the nearest bar" (where that is somewhere else), and "go to the start".
+    fn head_menu(&self, ticks: i64) -> Element<'_, Message> {
+        let grid = self.one_at(ticks, false);
+        let bar = self.one_at(ticks, true);
+        let mut col = Column::new().spacing(2).width(Length::Fill);
+        col = col.push(help_entry(
+            Icon::Redo,
+            "make this the 1",
+            "the arrangement starts here; everything before wraps to the end",
+            grid.map(|o| Message::Ctx(CtxMsg::TheOne(o))),
+        ));
+        if bar != grid {
+            col = col.push(help_entry(
+                Icon::Magnet,
+                "set the 1 to the nearest bar",
+                "the bar line nearest the playhead becomes the start",
+                bar.map(|o| Message::Ctx(CtxMsg::TheOne(o))),
+            ));
+        }
+        col = col.push(hairline());
+        let start = (ticks > 0 && self.can_jump()).then(|| wrap(Message::ToStart));
+        col = col.push(help_entry(Icon::ToStart, "go to the start", "the playhead back to the 1", start));
+        menu::panel(container(col).width(MENU_W + 80.0))
     }
 
     fn arrange_menu(&self, shape: Option<usize>) -> Element<'_, Message> {
@@ -549,6 +596,21 @@ pub(super) fn entry<'a>(label: &str, on: Message) -> Element<'a, Message> {
         .style(theme::menu_item(false))
         .on_press(on)
         .into()
+}
+
+/// A menu row in the add menu's manner: an icon, the name, a line under it on what it does
+/// (all faint while it cannot be chosen: `press` none).
+fn help_entry<'a>(which: Icon, name: &str, help: &str, press: Option<Message>) -> Element<'a, Message> {
+    let off = press.is_none();
+    let (ink, words) = if off { (theme::text_faint(), theme::text_faint()) } else { (theme::text_dim(), theme::text()) };
+    let lines = column![
+        text(name.to_string()).size(TEXT_SM).color(words),
+        text(help.to_string()).size(theme::CAPTION).color(if off { theme::text_faint() } else { theme::text_dim() }),
+    ]
+    .spacing(1);
+    let glyph = container(icon(which, 18.0, ink)).center(26);
+    let line = row![glyph, lines].spacing(10).align_y(Alignment::Center);
+    button(line).padding([5, 8]).width(Length::Fill).style(theme::menu_item(false)).on_press_maybe(press).into()
 }
 
 pub(super) fn hairline<'a>() -> Element<'a, Message> {

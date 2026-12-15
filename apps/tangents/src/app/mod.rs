@@ -78,6 +78,7 @@ pub mod hotspots;
 mod xf_panel;
 mod shape_live;
 mod shape_targets;
+mod the_one;
 #[cfg(test)]
 mod mid_tests;
 #[cfg(test)]

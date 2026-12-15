@@ -49,6 +49,7 @@ use soundcraft_mix::{NoteMutes, Swing};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod rotate;
 mod timing;
 pub use timing::{NoteTiming, NudgeId};
 

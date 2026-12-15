@@ -1,0 +1,318 @@
+//! "make this the 1": the arrangement turned round so the playhead's place becomes its start
+//! (bar 1's downbeat), from the playhead handle's right-click menu (see `context`).
+//!
+//! The arrangement is a loop; what was drawn or recorded sometimes turns out to start in the
+//! wrong place. Turning it by `off` ticks (the playhead snapped to the grid, or to the nearest
+//! bar) moves everything on the timeline together, each within its own loop, so that playing
+//! from the new start sounds as playing from the old place did, round and round:
+//!
+//! - **canvas shapes** (instruments' shapes, modulation curves, groups, block chords): each
+//!   moved whole; one across the cut is kept twice, once each side (itself and a copy at the
+//!   end, each standing out past the arrangement's start or end where it is silent; see
+//!   `model::rotate::turned_shapes`), so every shape stays editable as drawn. A note held across
+//!   the cut is two notes, one each side (nothing reaches past the arrangement's end);
+//! - **hand-drawn notes and drum hits** of every instrument and drum track, with velocity,
+//!   variation and manual timing (`Studio::turn_notes`); a note across the cut is split, a hit
+//!   cut at the end;
+//! - **automation lanes** of every track (`Studio::turn_lanes`), to the sample;
+//! - **piano roll parts and audio loops**: their start (see `parts`), so no notes or audio
+//!   move; a piano roll take kept whole lets go (its notes are the track's own, turned);
+//! - **audio one-shots**: their start;
+//! - **the matrix**: a curve is turned by where its rows read it (its speed), an auto-automate
+//!   loop by its own phase (`matrix::Cycle::at`); rows on shapes' transforms go with the shapes
+//!   (a copy gets copies of them);
+//! - **imported notes' details** (`settings::Detail`), with their notes.
+//!
+//! Untouched, as they are not on the timeline: the chord field, the song parts (they loop on
+//! their own from when they are chosen), the scratchpad, tempo, metre and key (set at the
+//! start only), the performance panel, drum variance's settings (its dice fall step by step on
+//! the free clock, so which variation plays where is decided anew).
+//!
+//! What cannot be turned so it sounds the same is refused before anything changes, with a
+//! "can't: …" in the status line: a code pattern (it counts its bars from the start), physics
+//! tangents (a ball's path is solved from the start), a canvas shape as a matrix source (its
+//! curve holds its ends), a curve read at two speeds, a loop that does not divide the
+//! arrangement, an audio loop that starts late, a one-shot across the cut or kept playing
+//! across wraps, an imported note across the cut, a shape that would render otherwise (one
+//! standing out past the ends, or off its grid), the 1 off an 8th with shuffle on.
+//!
+//! One undo step for all of it (session and tangents file: the canvas mark). The playhead goes
+//! to the new start; playing, the transport goes back by `off` with the music (see
+//! `Player::shift`), so what is heard goes on.
+
+use super::Tangents;
+use crate::model::matrix::{self, Matrix, Source};
+use crate::model::notes::NoteKey;
+use crate::model::rotate;
+use crate::model::settings::{self, Detail, Details};
+use crate::model::shapes::Shape;
+use soundcraft_engine::model::TrackId;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+type Res<T> = Result<T, String>;
+
+/// What the turn will set, worked out (and checked) before anything changes.
+struct Plan {
+    off: i64,
+    shapes: Vec<Shape>,
+    matrix: Matrix,
+    tracks: settings::Tracks,
+    /// Piano roll parts and audio loops: (track, new start).
+    starts: Vec<(TrackId, i64)>,
+    /// Audio one-shots: (track, new start in bars).
+    shots: Vec<(TrackId, f64)>,
+}
+
+impl Tangents {
+    /// Where "make this the 1" would put the start for the playhead at `head` (ticks): the
+    /// playhead on the grid, or (`bar`) on the nearest bar line; none at the start.
+    pub(super) fn one_at(&self, head: i64, bar: bool) -> Option<i64> {
+        let len = self.studio.total_ticks().max(1);
+        let at = if bar {
+            let b = self.studio.ticks_per_bar().max(1);
+            (head as f64 / b as f64).round() as i64 * b
+        } else {
+            self.steps().snap(head)
+        };
+        let off = at.rem_euclid(len);
+        (off != 0).then_some(off)
+    }
+
+    /// "make this the 1" at `off` ticks (see the module notes): one undo step, or a refusal.
+    pub(super) fn make_the_one(&mut self, off: i64) {
+        let plan = match self.one_plan(off) {
+            Ok(p) => p,
+            Err(why) => {
+                self.status = Some((format!("can't: {why}"), std::time::Instant::now()));
+                return;
+            }
+        };
+        let key = self.studio.gesture("make-the-1");
+        let r = self.turn_in(&key, plan);
+        self.studio.end_gesture();
+        self.report(r);
+        self.view.shape_sel.clear();
+        self.view.anchor_sel = None;
+        self.view.point_sel.clear();
+        self.view.selection.clear();
+        self.view.drum_sel.clear();
+        self.sync();
+        if self.player.is_playing() {
+            // The session just handed over; the transport follows the music back.
+            self.player.shift(self.studio.samples_at(off));
+        } else {
+            self.player.locate(self.studio.loop_range().0);
+        }
+    }
+
+    /// Within gesture `key`: everything turned as `plan` says.
+    fn turn_in(&mut self, key: &str, plan: Plan) -> Res<()> {
+        let off = plan.off;
+        self.studio.turn_notes(key, off)?;
+        self.studio.turn_lanes(key, off)?;
+        self.projects.set_tracks(plan.tracks);
+        self.apply_parts();
+        let mark = self.new_mark();
+        for (t, start) in plan.starts {
+            self.set_start(key, mark, t, start)?;
+        }
+        for (t, bars) in plan.shots {
+            self.studio.change_audio(key, t, |l| l.start = bars)?;
+        }
+        self.projects.set_matrix(plan.matrix);
+        self.commit(key, mark, plan.shapes)
+    }
+
+    /// The turn by `off` worked out, or why it cannot be.
+    fn one_plan(&self, off: i64) -> Res<Plan> {
+        let len = self.studio.total_ticks();
+        if off <= 0 || off >= len {
+            return Err("the 1 is there already".into());
+        }
+        self.one_refusal(off)?;
+        let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+        let (off_b, len_b) = (off as f64 / q, len as f64 / q);
+        let span = |s: &Shape| {
+            let a = s.bounds()?;
+            let b = crate::model::shape_xf::applied(s, 1.0).bounds().unwrap_or(a);
+            Some((a.0.min(b.0), a.1.max(b.1)))
+        };
+        let shapes = rotate::turned_shapes(&self.canvas.shapes, off_b, len_b, span);
+        let tracks = self.turned_tracks(off, len)?;
+        self.same_notes(&shapes, &tracks, off, len)?;
+        let matrix = self.turned_matrix(off_b, len_b)?;
+        let (starts, shots) = self.turned_audio(off, len)?;
+        Ok(Plan { off, shapes, matrix, tracks, starts, shots })
+    }
+
+    /// Why the arrangement cannot be turned by `off` (see the module notes), if so.
+    fn one_refusal(&self, off: i64) -> Res<()> {
+        let meta = &self.projects.meta;
+        if meta.tracks.values().any(|s| s.pattern.is_some()) {
+            return Err("a code pattern counts its bars from the start".into());
+        }
+        let m = &meta.matrix;
+        if self.canvas.shapes.iter().any(|s| !s.tangents.is_empty())
+            || m.rows.iter().any(|r| r.physics.is_some() || matches!(r.source, Source::Tangent { .. }))
+        {
+            return Err("physics tangents are solved from the start".into());
+        }
+        if m.rows.iter().any(|r| r.enabled && !r.targets.is_empty() && matches!(r.source, Source::Shape { .. })) {
+            return Err("a canvas shape drives the matrix: its curve would not turn round".into());
+        }
+        let eighth = soundcraft_time::TICKS_PER_QUARTER / 2;
+        let swung = meta.swing > 1e-9 || meta.tracks.values().any(|s| s.swing.is_some_and(|w| w > 1e-9));
+        if swung && off % eighth != 0 {
+            return Err("with shuffle on, the 1 goes on an 8th".into());
+        }
+        if self.studio.engine.session().key_signatures.iter().any(|k| k.0 > 0) {
+            return Err("a key change past the start would move".into());
+        }
+        let len = self.studio.total_ticks();
+        for p in self.studio.parts.values() {
+            if p.window <= len && len % p.window.max(1) != 0 {
+                return Err("a piano roll part's loop does not divide the arrangement".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// The track settings turned: a piano roll take kept whole lets go (its notes, turned, are
+    /// the track's own); imported notes' details move with their notes.
+    fn turned_tracks(&self, off: i64, len: i64) -> Res<settings::Tracks> {
+        let mut tracks = self.projects.meta.tracks.clone();
+        for s in tracks.values_mut() {
+            s.take = None;
+            if let Some(d) = &s.detail {
+                let mut out = Vec::with_capacity(d.0.len());
+                for x in d.0.iter() {
+                    let (mut at, mut key) = (x.at(), x.key());
+                    let to = rotate::turned(at.start, off, len);
+                    if to + at.length > len || key.start - at.start + to < 0 || key.start - at.start + to + key.length > len {
+                        return Err("an imported note crosses the new 1".into());
+                    }
+                    key.start += to - at.start;
+                    at.start = to;
+                    out.push(Detail::new(at, key, x.velocity()));
+                }
+                s.detail = Some(Details(Arc::new(out)));
+            }
+        }
+        Ok(tracks)
+    }
+
+    /// Checks the turned shapes render the old notes turned (a held note across the cut in two).
+    fn same_notes(&self, shapes: &[Shape], tracks: &settings::Tracks, off: i64, len: i64) -> Res<()> {
+        let key = |n: &NoteKey, inst: usize| (inst, n.start, n.pitch, n.length);
+        let mut want: Vec<(usize, i64, u8, i64)> =
+            super::canvas::render_for(&self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks)
+                .iter()
+                .flat_map(|r| {
+                    rotate::turned_note(r.key.start, r.key.length, off, len, true)
+                        .into_iter()
+                        .map(move |(s, l)| key(&NoteKey { pitch: r.key.pitch, start: s, length: l }, r.inst))
+                })
+                .collect();
+        let mut got: Vec<(usize, i64, u8, i64)> =
+            super::canvas::render_for(&self.studio, shapes, self.view.grid, tracks).iter().map(|r| key(&r.key, r.inst)).collect();
+        want.sort_unstable();
+        want.dedup();
+        got.sort_unstable();
+        got.dedup();
+        if want != got {
+            return Err("a shape would play otherwise there (it stands out past the ends, or off its grid)".into());
+        }
+        Ok(())
+    }
+
+    /// The matrix turned: each curve by where its rows read it, each auto-automate loop by its
+    /// phase (`off` and the arrangement `len` in beats).
+    fn turned_matrix(&self, off: f64, len: f64) -> Res<Matrix> {
+        let mut m = self.projects.meta.matrix.clone();
+        // Each curve's turn (a part of its cycle): none read by a loop only.
+        let mut phase: BTreeMap<u64, Option<f64>> = BTreeMap::new();
+        for r in &m.rows {
+            let Source::Curve { id } = r.source else { continue };
+            let p = match r.cycle {
+                Some(_) => None,
+                None => Some((off * matrix::speed_ratio(r.standard().speed) / len).rem_euclid(1.0)),
+            };
+            let same = |a: Option<f64>, b: Option<f64>| match (a, b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => (a - b).abs() < 1e-9 || (a - b).abs() > 1.0 - 1e-9,
+                (Some(x), None) | (None, Some(x)) => x.abs() < 1e-9 || x > 1.0 - 1e-9,
+            };
+            match phase.get(&id) {
+                Some(q) if !same(*q, p) => return Err("a curve is read at two speeds".into()),
+                Some(_) => {}
+                None => {
+                    phase.insert(id, p);
+                }
+            }
+        }
+        for c in &mut m.curves {
+            // A curve no row reads turns with the arrangement, as it is drawn across it.
+            let p = phase.get(&c.id).copied().unwrap_or(Some((off / len).rem_euclid(1.0)));
+            let Some(p) = p else { continue };
+            let turned = rotate::turned_curve(&c.strokes, p);
+            let n = matrix::points_for(len);
+            let (a, b) = (matrix::curve_signal(&c.strokes, n), matrix::curve_signal(&turned, n));
+            let k = (p * n as f64).round() as usize;
+            let err: f32 = (0..n).map(|i| (b[i] - a[(i + k) % n]).abs()).sum::<f32>() / n as f32;
+            if err > 0.01 {
+                return Err(format!("the curve \"{}\" would not turn round cleanly", c.name));
+            }
+            c.strokes = turned;
+        }
+        for r in &mut m.rows {
+            if let Some(c) = r.cycle.as_mut() {
+                c.at = (c.at - off).rem_euclid(c.beats.max(1e-9));
+            }
+        }
+        Ok(m)
+    }
+
+    /// Piano roll parts' and audio loops' new starts, and one-shots' new places (bars).
+    fn turned_audio(&self, off: i64, len: i64) -> Res<(Vec<(TrackId, i64)>, Vec<(TrackId, f64)>)> {
+        let mut starts = Vec::new();
+        for t in self.studio.parts.keys() {
+            if let Some((start, w)) = self.start_of(*t) {
+                starts.push((*t, (start + off).rem_euclid(w.max(1))));
+            }
+        }
+        let mut shots = Vec::new();
+        let tpb = self.studio.ticks_per_bar().max(1);
+        for a in self.studio.audio_tracks().into_iter().filter(|a| a.source.is_some()) {
+            let s = self.settings_of(a.track);
+            match a.layout.mode {
+                crate::model::audio::Mode::Loop => {
+                    let Some((start, w)) = self.start_of(a.track) else { continue };
+                    if w <= len && len % w != 0 {
+                        return Err("an audio loop does not divide the arrangement".into());
+                    }
+                    if a.layout.phase.is_none() && a.clips.first().is_some_and(|c| c.0 > 0) {
+                        return Err("an audio loop starts after the arrangement's start".into());
+                    }
+                    starts.push((a.track, (start + off).rem_euclid(w.max(1))));
+                }
+                crate::model::audio::Mode::OneShot => {
+                    if s.keep.is_some() {
+                        return Err("a one-shot keeps playing across the wraps".into());
+                    }
+                    let Some(&(at, ticks)) = a.clips.first() else { continue };
+                    let end = (at + ticks).min(len);
+                    let fits = (at >= off && at + ticks <= len) || end <= off;
+                    if !fits {
+                        return Err("an audio one-shot plays across the new 1".into());
+                    }
+                    shots.push((a.track, rotate::turned(at, off, len) as f64 / tpb as f64));
+                }
+            }
+        }
+        Ok((starts, shots))
+    }
+}
+
+#[cfg(test)]
+mod tests;

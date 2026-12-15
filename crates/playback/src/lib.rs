@@ -178,6 +178,9 @@ enum Cmd {
     },
     Stop,
     Locate(Samples),
+    /// tangents fork: the same music now `by` samples earlier on the timeline (see
+    /// [`Player::shift`]).
+    Shift(Samples),
     /// tangents fork: every sound stops, effect tails too (see [`Player::silence`]).
     Silence,
     /// tangents fork: new loop bounds for a looping transport (the arrangement got longer or
@@ -955,6 +958,15 @@ impl Player {
         self.shared.heard.hold();
         self.shared.free_position.store(at, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::Locate(at));
+    }
+
+    /// tangents fork: the document's music moved `by` samples earlier on the timeline (the
+    /// arrangement turned round so a place in it is its start). Playing, the playhead and the
+    /// free clock go back with it (the playhead wrapped into the loop), so what is heard goes on
+    /// as it was: not a seek, held notes and ringing effects go on. Send it right after the
+    /// session it belongs to. Stopped, the playhead is placed where the caller wants it instead.
+    pub fn shift(&self, by: Samples) {
+        let _ = self.tx.send(Cmd::Shift(by));
     }
 
     pub fn set_speed(&self, speed: f32) {

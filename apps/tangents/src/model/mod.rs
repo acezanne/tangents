@@ -35,6 +35,7 @@ pub mod project;
 pub mod quotes;
 pub mod rec_take;
 pub mod render;
+pub mod rotate;
 pub mod rig;
 pub mod scales;
 pub mod sections;

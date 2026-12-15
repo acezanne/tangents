@@ -2430,3 +2430,32 @@ fn starting_again_carries_the_tail_on_uncut() {
     assert!(before.abs() > 1e-5 && out[0].abs() > 1e-5, "still ringing across the start: {before} then {}", out[0]);
     assert!((out[0] - before).abs() < 0.05, "no step: {before} then {}", out[0]);
 }
+
+/// tangents fork: a shift moves the playhead back with the music, wrapped into the loop, and
+/// the free clock with it; stopped, it does nothing.
+#[test]
+fn a_shift_moves_the_playhead_and_the_free_clock_back_in_the_loop() {
+    let s = soundcraft_model::Session::default();
+    let shared = Arc::new(Shared {
+        position: AtomicI64::new(0),
+        free_position: AtomicI64::new(0),
+        heard: crate::clock::Heard::default(),
+        playing: AtomicBool::new(false),
+        speed: AtomicU32::new(1000),
+        meters: Mutex::new(MeterSnapshot::default()),
+        scope: Arc::new(crate::scope::Scope::new()),
+    });
+    let (tx, rx) = channel();
+    let mut st = AudioState::new(rx, Arc::clone(&shared), Arc::new(s), 48_000.0, channel().0);
+    tx.send(Cmd::Shift(1000)).unwrap();
+    let mut out = vec![0.0f32; 2 * 512];
+    st.fill(&mut out, 2);
+    assert_eq!(shared.position.load(Ordering::Relaxed), 0, "stopped: nothing");
+    tx.send(Cmd::Play { from: 10_000, end: None, looped: Some(Range { start: 0, end: 96_000 }) }).unwrap();
+    st.fill(&mut out, 2);
+    let (pos, free) = (shared.position.load(Ordering::Relaxed), shared.free_position.load(Ordering::Relaxed));
+    tx.send(Cmd::Shift(20_000)).unwrap();
+    st.fill(&mut out, 2);
+    assert_eq!(shared.position.load(Ordering::Relaxed), (pos - 20_000).rem_euclid(96_000) + 512);
+    assert_eq!(shared.free_position.load(Ordering::Relaxed), free - 20_000 + 512);
+}
