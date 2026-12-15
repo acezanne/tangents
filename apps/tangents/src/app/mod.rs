@@ -122,6 +122,8 @@ mod session_page;
 mod scroll_fade;
 pub(crate) mod project_index;
 pub(crate) mod project_panel;
+pub(crate) mod todo_pick;
+pub(crate) mod chime;
 pub(crate) mod slide;
 pub mod sections;
 pub mod sessions;
@@ -386,6 +388,8 @@ pub enum Message {
     Scrolled,
     /// The project panel (see `project_panel`).
     Project(project_panel::PanelMsg),
+    /// "Create to-do" with a capture, and the ripples (see `todo_pick`).
+    Todo(todo_pick::TodoMsg),
     /// The settings' "open log folder".
     OpenLogFolder,
     /// The credits (see `credits`).
@@ -709,6 +713,7 @@ pub struct Tangents {
     pub(crate) slide: Option<slide::Slide>,
     /// The project panel's own state (see `project_panel`).
     pub(crate) pp: project_panel::ProjectPanel,
+    pub(crate) todo: todo_pick::TodoPick,
     /// The last save before quitting failed: the next close quits anyway.
     pub(crate) quit_anyway: bool,
     /// The windowed app locks the project it has open (see `lock`); the lock held now.
@@ -894,6 +899,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         return done;
     }
     if let Some(done) = groups::look_step(app, name) {
+        return done;
+    }
+    // Creating a to-do and the ripples (see `todo_pick::look_step`).
+    if let Some(done) = todo_pick::look_step(app, name) {
         return done;
     }
     // The instrument switch's positions (see `inst_switch::look_step`).
@@ -1937,6 +1946,7 @@ impl Tangents {
             scroll_seen: None,
             slide: None,
             pp: project_panel::ProjectPanel::default(),
+            todo: todo_pick::TodoPick::default(),
             quit_anyway: false,
             locking: false,
             lock: None,
@@ -2146,6 +2156,13 @@ impl Tangents {
                     }
                     return Task::none();
                 }
+                // Creating a to-do takes every key (the window's top layer has them; esc cancels).
+                if self.todo.phase.is_some() {
+                    if matches!(keys::shortcut(&event), Some(Message::Escape)) {
+                        return self.todo_msg(todo_pick::TodoMsg::Cancel);
+                    }
+                    return Task::none();
+                }
                 // The context menu and pick mode take no shortcuts but escape.
                 if self.ctx.menu.is_some() || self.ctx.picking.is_some() {
                     if matches!(keys::shortcut(&event), Some(Message::Escape)) {
@@ -2177,6 +2194,7 @@ impl Tangents {
             }
             Message::Scrolled => self.scrolled(),
             Message::Project(m) => return self.project_panel_msg(m),
+            Message::Todo(m) => return self.todo_msg(m),
             Message::CloseRequested => return self.close_requested(),
             Message::AddRollTrack => self.add_roll_track(),
             Message::RollRec(m) => {
@@ -2297,6 +2315,7 @@ impl Tangents {
             ("slide", self.sliding()),
         ]
         .into_iter()
+        .chain(self.todo_frames())
         .filter_map(|(n, on)| on.then_some(n))
         .collect()
     }
@@ -2395,7 +2414,9 @@ impl Tangents {
             self.report(Err(format!("could not save: {e}. close again to quit without saving")));
             return Task::none();
         }
-        // What MIDI out left sounding ends; the controllers let go of their devices.
+        // What MIDI out left sounding ends (a completion sound's notes too); the controllers let
+        // go of their devices.
+        self.chime_stop();
         self.midi.sender = None;
         self.ctl.controls.stop();
         self.phone_stop();
@@ -2738,6 +2759,7 @@ impl Tangents {
         let export = self.export_tick();
         tasks.push(export);
         tasks.push(shots::tick(self, now));
+        tasks.push(self.todo_tick(now));
         Task::batch(tasks)
     }
 }

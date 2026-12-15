@@ -10,6 +10,7 @@ pub mod binding;
 pub mod bars;
 pub mod block;
 pub mod canvas;
+pub mod capture;
 pub mod chords;
 pub mod cut;
 pub mod drum_select;

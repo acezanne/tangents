@@ -69,6 +69,10 @@ pub enum LookMsg {
     CurveColour(crate::model::theme::CurveColour),
     /// The welcome screen's glow pad (see `ui::glow`).
     Glow(crate::ui::glow_pad::PadInput),
+    /// The ripples of a to-do marked done on or off (see `todo_pick`).
+    Ripples(bool),
+    /// The completion sound: on or off.
+    Chime(bool),
 }
 
 /// The theme as the prefs keep it, the picker open and its hue, the settings tab shown.
@@ -161,6 +165,20 @@ impl Tangents {
                     self.auto_close_now();
                 }
                 self.movement.menu = None;
+                self.save_look();
+            }
+            LookMsg::Ripples(on) => {
+                self.look.prefs.ripples_off = !on;
+                if !on {
+                    self.todo.sets.clear();
+                }
+                self.save_look();
+            }
+            LookMsg::Chime(on) => {
+                self.look.prefs.chime_off = !on;
+                if !on {
+                    self.chime_stop();
+                }
                 self.save_look();
             }
             LookMsg::CurveColour(c) => {
@@ -273,6 +291,24 @@ impl Tangents {
             .push(self.auto_section())
             .push(space().height(6))
             .push(self.autorepeat_section())
+            .push(space().height(6))
+            .push(self.ripples_section())
+            .into()
+    }
+
+    /// A to-do marked done: its ripples (see `todo_pick`) and its sound (see `chime`), each on
+    /// (the default) or off.
+    fn ripples_section(&self) -> Element<'_, Message> {
+        let line = |label: &'static str, on: bool, msg: fn(bool) -> LookMsg| {
+            let switch = controls::group([(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then(|| Message::Look(msg(v))))).collect());
+            row![text(label).size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)].spacing(8).padding([2, 6]).align_y(Alignment::Center)
+        };
+        Column::new()
+            .spacing(4)
+            .push(caption("to-do done"))
+            .push(line("ripples", !self.look.prefs.ripples_off, LookMsg::Ripples))
+            .push(line("sound", !self.look.prefs.chime_off, LookMsg::Chime))
+            .push(text("calm rings across the window and a soft run up the key, on the\nscale preview's instrument.").size(theme::CAPTION).color(theme::text_faint()))
             .into()
     }
 

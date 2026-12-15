@@ -904,10 +904,10 @@ impl Tangents {
         };
         let open = self.view.popup == Some(Popup::PartMenu(id));
         let menu = open.then(|| {
-            menu::panel(menu::list(
+            self.with_todo(menu::list(
                 vec![menu::item("rename", Message::Section(SectionMsg::Rename(id)), false), menu::item("delete", Message::Section(SectionMsg::Delete(id)), false)],
                 None,
-                96.0,
+                150.0,
                 120.0,
             ))
         });

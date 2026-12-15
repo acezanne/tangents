@@ -867,7 +867,7 @@ impl Tangents {
                 items.push(menu::item("move right", msg(PanelMsg::Shift(i, 1)), false));
             }
             items.push(menu::item("remove", msg(PanelMsg::Remove(i)), false));
-            menu::panel(menu::list(items, None, 96.0, 120.0))
+            self.with_todo(menu::list(items, None, 150.0, 120.0))
         });
         anchored(b, menu, Align::Start, Message::Dismiss).into()
     }

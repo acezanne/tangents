@@ -76,6 +76,14 @@ pub struct ThemePrefs {
     /// the centre (the default) is none.
     #[serde(default, skip_serializing_if = "GlowPos::is_centre")]
     pub glow: GlowPos,
+    /// The ripples of a to-do marked done switched off (they are on unless switched off; see
+    /// `app::todo_pick`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ripples_off: bool,
+    /// The completion sound of a to-do marked done switched off (on unless switched off; see
+    /// `app::chime`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub chime_off: bool,
 }
 
 /// The glow pad's position, across and down from its centre, in thousandths of its half-width
@@ -212,6 +220,8 @@ mod tests {
             overdub_once: true,
             curve_colour: CurveColour::Cyan,
             glow: GlowPos { x: 600, y: -250 },
+            ripples_off: true,
+            chime_off: true,
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
         let text = serde_json::to_string(&p).unwrap();

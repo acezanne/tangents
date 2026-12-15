@@ -1188,7 +1188,7 @@ impl Tangents {
         let auto = self.auto_on();
         let word = if auto { "auto-automate: on" } else { "auto-automate: off" };
         col = col.push(entry(word, Message::Look(super::look_feel::LookMsg::AutoAutomate(!auto))));
-        menu::panel(container(col).width(MENU_W))
+        self.with_todo(container(col).width(MENU_W))
     }
 
     /// The rows on `targets` (an LED, the source, ×) and a lane on them; or "nothing yet".

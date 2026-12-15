@@ -705,8 +705,10 @@ impl Tangents {
         studio.share_live_targets(self.studio.live_targets());
         studio.share_grains(self.studio.grains_arc());
         studio.share_stops(self.studio.stops_arc());
-        // A scale preview's note ends (the panel closes with the view below).
+        // A scale preview's note ends (the panel closes with the view below), and a completion
+        // sound's.
         self.preview_stop();
+        self.chime_stop();
         self.player.stop();
         // The project left leaves no effect tails ringing into the next one.
         self.player.silence();

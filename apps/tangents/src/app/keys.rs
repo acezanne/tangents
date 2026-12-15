@@ -11,6 +11,8 @@
 //!
 //! h the hotspots (the panel's flame tab), again: back to the channel inspected before.
 //!
+//! shift cmd t creates a to-do: pick what it is about, then name it (see `todo_pick`).
+//!
 //! The key left of 1 (and the key left of Z on ISO keyboards), held: main's aux returns alone
 //! while held (see `aux_solo`; it takes its press and release before these shortcuts).
 //!
@@ -132,6 +134,8 @@ fn cmd_letter(c: char, shift: bool) -> Option<Message> {
     match c {
         'a' => Some(Message::SelectAll),
         'g' => Some(Message::Group(!shift)),
+        // Shift cmd t: create a to-do (see `todo_pick`).
+        't' if shift => Some(Message::Todo(super::todo_pick::TodoMsg::Start)),
         _ if shift => None,
         _ => edit_letter(c),
     }

@@ -915,6 +915,8 @@ impl Store {
             // The mixdowns are the original's; of its to-dos, the open ones come along.
             meta.artifacts.clear();
             meta.todos = crate::model::jottings::carried(&meta.todos);
+            // Their captures came along with the folder: the done ones' stay behind.
+            prune_shots(&staging, &meta.todos);
             finish(&staging, &mut meta)?;
             let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
             let path = staging.join(META_FILE);
@@ -991,6 +993,21 @@ fn copy_tree(from: &Path, to: &Path, top: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The to-dos' capture folder in project folder `dir` keeps only the files `todos` name (see
+/// `jottings`); emptied, it goes.
+fn prune_shots(dir: &Path, todos: &[crate::model::jottings::Todo]) {
+    let shots = dir.join(crate::model::jottings::SHOTS_DIR);
+    let Ok(entries) = std::fs::read_dir(&shots) else { return };
+    let keep: Vec<String> = todos.iter().filter_map(|t| t.shot.clone()).collect();
+    for e in entries.filter_map(Result::ok) {
+        let rel = format!("{}/{}", crate::model::jottings::SHOTS_DIR, e.file_name().to_string_lossy());
+        if !keep.contains(&rel) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let _ = std::fs::remove_dir(&shots);
 }
 
 /// The folder in a project where its session exports go (not copied with it).

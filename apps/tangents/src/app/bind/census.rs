@@ -73,7 +73,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("extract.rs", "controls::toggle(", 1, "settings: an extraction's options"),
     ("inst_switch.rs", "group_tipped(", 1, "routing: the instrument switch (owner decision)"),
     ("kits_view.rs", "controls::group(", 1, "settings: the kit editor's sorted sets (owner decision: kit choice)"),
-    ("look_feel.rs", "controls::group(", 8, "settings: look & feel (and wrap drawing round)"),
+    ("look_feel.rs", "controls::group(", 9, "settings: look & feel (and wrap drawing round, a to-do done: ripples, sound)"),
     ("matrix_view.rs", "controls::group(", 3, "the matrix window: a stick's mode, the picker's filters (ui only)"),
     ("matrix_view.rs", "controls::toggle(", 2, "the matrix window: a row's own tangent and rate shaping (not a target)"),
     ("movement.rs", "controls::group(", 4, "ui only: the move menu's own options (wait, length, detail, modes)"),

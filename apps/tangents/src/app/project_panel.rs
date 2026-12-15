@@ -155,6 +155,8 @@ impl Tangents {
         }
         self.pp.facts = Some(self.read_facts());
         self.index_build();
+        // The to-dos' captures, to show as chips (see `todo_pick`).
+        self.todo_load_thumbs();
     }
 
     fn read_facts(&self) -> Facts {
@@ -248,6 +250,11 @@ impl Tangents {
             PanelMsg::TodoToggle(id) => {
                 let done = self.projects.meta.todos.iter().find(|t| t.id == id).is_some_and(|t| !t.done);
                 self.projects.edit_jottings(|m| jottings::set_done(&mut m.todos, id, done));
+                // Done (not undone): ripples (see `todo_pick`).
+                if done {
+                    self.todo_done_ripples();
+                }
+                self.todo.spot = None;
             }
             PanelMsg::TodoEdit(id) => {
                 self.todo_commit();
@@ -267,7 +274,9 @@ impl Tangents {
                 if self.pp.editing.as_ref().is_some_and(|(e, _)| *e == id) {
                     self.pp.editing = None;
                 }
+                let before = self.projects.meta.todos.clone();
                 self.projects.edit_jottings(|m| m.todos.retain(|t| t.id != id));
+                self.todo_files_gone(&before);
             }
             PanelMsg::Search(s) => self.pp.search = s,
             PanelMsg::RevealMixdown(id) => self.rewind_reveal(&id),
@@ -286,7 +295,10 @@ impl Tangents {
     /// The to-do being edited kept as typed (emptied: deleted).
     fn todo_commit(&mut self) {
         if let Some((id, text)) = self.pp.editing.take() {
+            let before = self.projects.meta.todos.clone();
             self.projects.edit_jottings(|m| jottings::edit_todo(&mut m.todos, id, &text));
+            // Emptied, it went: its capture goes too.
+            self.todo_files_gone(&before);
         }
     }
 
@@ -419,6 +431,8 @@ impl Tangents {
                 .padding(0)
                 .style(check_style(t.done))
                 .on_press(p(PanelMsg::TodoToggle(t.id)));
+            // Where it is pressed: the ripples start there (see `todo_pick`).
+            let check = crate::ui::guard::spot(check, |at| Message::Todo(super::todo_pick::TodoMsg::Spot(at)));
             let words: Element<'_, Message> = match &self.pp.editing {
                 Some((id, s)) if *id == t.id => text_input("", s)
                     .id(TODO_EDIT_ID)
@@ -442,7 +456,8 @@ impl Tangents {
                 }
             };
             let x = button(text("×").size(TEXT_SM).color(theme::text_faint())).padding([0, 4]).style(theme::icon_button(false)).on_press(p(PanelMsg::TodoDelete(t.id)));
-            list = list.push(row![check, words, x].spacing(8).align_y(Alignment::Center).height(24));
+            let chip = self.todo_chip(t);
+            list = list.push(row![check, words, chip, x].spacing(8).align_y(Alignment::Center).height(24));
         }
         let add = text_input("add a to-do", &self.pp.todo_text)
             .id(TODO_ID)

@@ -151,8 +151,17 @@ impl Tangents {
             let toast = container(text(s.clone()).size(TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
         }
+        // Over everything, open panels too: the top layer (ripples, an outline; creating a
+        // to-do: its veil, hint and popup), which also guards the window's input while a to-do
+        // is picked or named; and a right click nothing took: "create to-do" (see `todo_pick`).
+        let (top, live) = self.todo_top();
+        let guarded = crate::ui::guard::guard(layers, top, |e| Message::Todo(super::todo_pick::TodoMsg::Pick(e)))
+            .mode(self.todo_mode())
+            .live(live)
+            .root(super::keys::MAIN_ROOT)
+            .on_right(self.todo_offered().then_some(|p| Message::Todo(super::todo_pick::TodoMsg::Menu(p))));
         // The root has an id so focus operations can keep to this window (see `keys`).
-        container(layers).id(super::keys::MAIN_ROOT).width(Length::Fill).height(Length::Fill).into()
+        container(guarded).id(super::keys::MAIN_ROOT).width(Length::Fill).height(Length::Fill).into()
     }
 
     /// The name of a plugin id, as the lists show it.
@@ -765,7 +774,7 @@ impl Tangents {
                     .enumerate()
                     .map(|(v, name)| item(format!("{v}  {name}"), Message::Kits(super::kits::KitMsg::SetVariation(v as u8)), v == m.current as usize))
                     .collect();
-                let panel = menu::panel(
+                let panel = self.with_todo(
                     column![
                         caption(if m.hits.len() > 1 { format!("variation of {} hits", m.hits.len()) } else { "variation".into() }),
                         menu::list(items, None, 220.0, 300.0)
@@ -921,6 +930,7 @@ impl Tangents {
             ("↩  esc", "finish / cancel a curve"),
             ("tab", "fill autorepeat's ghosts, else roll / canvas"),
             ("⌃tab  ⇧⌃tab", "next / previous channel"),
+            ("⇧⌘t", "create a to-do (drag or click)"),
         ];
         let keys = keys.iter().fold(Column::new().spacing(2), |c, (k, what)| {
             c.push(row![

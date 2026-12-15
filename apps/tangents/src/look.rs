@@ -145,6 +145,10 @@
 //!   through pick mode: `cutoff`, `volume`, `pan`, `aux-solo`), `msg=physics-open:<n>` (the
 //!   selected shape's nth tangent open in its popup; 0: none), `msg=row-physics:<g>,<i>,<f>,<a>`
 //!   (the first matrix row given a physics transformer);
+//! - creating a to-do (see `app::todo_pick`): `msg=todo-start` (the window captured, pick mode;
+//!   then `drag=` or `click=` picks, `type=` names it, `key=enter` creates it),
+//!   `msg=todo-ripple:<x>,<y>[:grand]` (a set of ripples from there), `msg=todo-freeze:<s>`
+//!   (every set held at that age);
 //! - `wait=<ms>`: time passing (a tooltip's delay), then frames;
 //! - `shot=<file.png>`: a picture now (the last one is `<out.png>`).
 //!
@@ -301,22 +305,63 @@ impl Look {
     }
 
     /// What the tasks ask of the widgets (a scroll, a focus) done on the window as it is now, as
-    /// the window's runtime does; the rest of what tasks do (dialogs, background work) is not run.
+    /// the window's runtime does, and a capture of the window (`window::screenshot`: the
+    /// offscreen picture, as the window's renderer would give it); creating a to-do's answers
+    /// go to the app. The rest of what tasks do (dialogs, background work) is not heard.
     fn run_widget_tasks(&mut self, tasks: Vec<iced::Task<Message>>) {
-        use iced::advanced::widget::operation::Outcome;
-        let mut ops = Vec::new();
+        let mut streams: Vec<_> = tasks.into_iter().filter_map(iced_runtime::task::into_stream).collect();
+        for _ in 0..4 {
+            if streams.is_empty() {
+                return;
+            }
+            let (ops, outputs) = self.poll_streams(&mut streams);
+            self.run_ops(ops);
+            // A finished operation's answer (and a capture's) is ready now.
+            let (more_ops, more) = self.poll_streams(&mut streams);
+            self.run_ops(more_ops);
+            let mut next = Vec::new();
+            for m in outputs.into_iter().chain(more) {
+                let t = self.app.update(m);
+                next.extend(iced_runtime::task::into_stream(t));
+            }
+            streams.retain(|_| false);
+            streams.extend(next);
+        }
+    }
+
+    /// What `streams` have ready now: widget operations to run, outputs for the app; a capture
+    /// of the window is answered at once.
+    fn poll_streams(
+        &mut self,
+        streams: &mut [iced_runtime::futures::BoxStream<iced_runtime::Action<Message>>],
+    ) -> (Vec<Box<dyn iced::advanced::widget::Operation>>, Vec<Message>) {
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        for t in tasks {
-            let Some(mut s) = iced_runtime::task::into_stream(t) else { continue };
-            // What is ready now (a widget operation is; what waits on the world is left).
+        let (mut ops, mut outputs) = (Vec::new(), Vec::new());
+        for s in streams.iter_mut() {
+            // What is ready now (a widget operation is; what waits on the world is left). A
+            // channel's answer may take a second look to come out of it.
+            let mut waits = 0;
             for _ in 0..16 {
                 match s.as_mut().poll_next(&mut cx) {
+                    std::task::Poll::Pending if waits < 2 => waits += 1,
                     std::task::Poll::Ready(Some(iced_runtime::Action::Widget(op))) => ops.push(op),
+                    // Only creating a to-do's answers (the element found, the capture): what
+                    // other tasks output stays unheard here, as it always was.
+                    std::task::Poll::Ready(Some(iced_runtime::Action::Output(m @ Message::Todo(_)))) => outputs.push(m),
+                    std::task::Poll::Ready(Some(iced_runtime::Action::Window(iced_runtime::window::Action::Screenshot(_, channel)))) => {
+                        let (w, h, rgba) = self.pixels();
+                        let _ = channel.send(window::Screenshot::new(rgba, Size::new(w, h), self.scale));
+                    }
                     std::task::Poll::Ready(Some(_)) => {}
                     _ => break,
                 }
             }
         }
+        (ops, outputs)
+    }
+
+    fn run_ops(&mut self, ops: Vec<Box<dyn iced::advanced::widget::Operation>>) {
+        use iced::advanced::widget::operation::Outcome;
         if ops.is_empty() {
             return;
         }

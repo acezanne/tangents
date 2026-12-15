@@ -789,3 +789,46 @@ fn after_sliding_to_the_welcome_screen_and_back_the_app_rests() {
         assert!(l.app.sliding() && l.app.gallery.welcome.is_none(), "and back, sliding");
     });
 }
+
+#[test]
+fn ripples_and_a_todos_outline_rest_once_they_have_spread_and_faded() {
+    rests("ripples: a grand set", |l| msg(l, "todo-ripple:300,200:grand"));
+    rests("ripples: four sets", |l| {
+        for x in [100, 300, 500, 700] {
+            msg(l, &format!("todo-ripple:{x},200"));
+        }
+    });
+    rests("a to-do's region outlined", |l| {
+        let _ = l.app.update(Message::Todo(crate::app::todo_pick::TodoMsg::Start));
+        let _ = l.app.update(Message::Todo(crate::app::todo_pick::TodoMsg::Cancel));
+        l.app.projects.edit_jottings(|m| {
+            crate::model::jottings::add_todo(&mut m.todos, "here", 1);
+            m.todos[0].region = Some(crate::model::jottings::Region::of((100.0, 100.0, 200.0, 120.0), 1440.0, 900.0));
+        });
+        let id = l.app.projects.meta.todos[0].id;
+        let _ = l.app.update(Message::Todo(crate::app::todo_pick::TodoMsg::Show(id)));
+        assert!(l.app.frame_reasons().contains(&"to-do outline"));
+    });
+}
+
+#[test]
+fn pick_mode_waiting_for_a_drag_rests() {
+    rests("creating a to-do: picking", |l| {
+        msg(l, "todo-start");
+        assert!(matches!(l.app.todo.phase, Some(crate::app::todo_pick::Phase::Picking)));
+    });
+}
+
+#[test]
+fn a_completion_sound_rests_once_its_run_is_played_and_its_notes_end() {
+    rests_driven("completion sound", |l, d| {
+        msg(l, "todo-chime");
+        assert!(l.app.chime_live());
+        sound(l, d, 0.3);
+    });
+    rests_driven("completion sound: two runs, the grand one", |l, d| {
+        msg(l, "todo-chime");
+        msg(l, "todo-chime:grand");
+        sound(l, d, 0.3);
+    });
+}

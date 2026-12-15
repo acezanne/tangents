@@ -63,6 +63,8 @@ pub enum MenuKind {
     /// The canvas playhead handle's menu (see `the_one`), the playhead's place when it opened
     /// (ticks).
     Head { ticks: i64 },
+    /// A right click nothing else took: only "create to-do" (see `todo_pick`).
+    Todo,
 }
 
 #[derive(Clone, Debug)]
@@ -377,6 +379,7 @@ impl Tangents {
         let panel = match &menu.kind {
             MenuKind::Arrange { shape } => self.arrange_menu(*shape),
             MenuKind::Head { ticks } => self.head_menu(*ticks),
+            MenuKind::Todo => self.todo_menu(),
         };
         let anchor =
             crate::ui::popover::anchored(space().width(1).height(1), Some(panel), crate::ui::popover::Align::Start, Message::Ctx(CtxMsg::Close));
@@ -448,7 +451,7 @@ impl Tangents {
         col = col.push(hairline());
         let start = (ticks > 0 && self.can_jump()).then(|| wrap(Message::ToStart));
         col = col.push(help_entry(Icon::ToStart, "go to the start", "the playhead back to the 1", start));
-        menu::panel(container(col).width(MENU_W + 80.0))
+        self.with_todo(container(col).width(MENU_W + 80.0))
     }
 
     fn arrange_menu(&self, shape: Option<usize>) -> Element<'_, Message> {
@@ -517,7 +520,7 @@ impl Tangents {
                 col = col.push(Column::from_vec(made).spacing(1).width(Length::Fill));
             }
         }
-        menu::panel(container(col).width(MENU_W))
+        self.with_todo(container(col).width(MENU_W))
     }
 
     /// The menu's layer entries for shape `s` (and the selection with it): a note shape moves
