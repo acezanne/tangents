@@ -26,6 +26,8 @@
 //! of the triggers' sample times, so a bounce ducks as the live transport does whatever the
 //! block size. The process allocates nothing; denormals are flushed.
 
+pub(crate) mod env;
+
 use crate::biquad::{Biquad, FilterType};
 use crate::params::{Params, lin, param_plumbing, toggle};
 use crate::util::{flush, frames_in, ms_to_samples, sane_channels, sane_sr};
@@ -46,8 +48,6 @@ pub const RELEASE_MIN_MS: f32 = 20.0;
 pub const RELEASE_MAX_MS: f32 = 1000.0;
 /// The deepest reduction short of silence, dB.
 pub const MAX_DEPTH_DB: f32 = 48.0;
-/// Triggers kept waiting at once.
-const PENDING: usize = 64;
 /// The display: blocks remembered.
 pub const RING: usize = 32;
 
@@ -155,14 +155,6 @@ impl Default for DuckReading {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Phase {
-    Idle,
-    Ramp { from: f32, to: f32, at: u32, len: u32 },
-    Hold { level: f32, left: u32 },
-    Release { from: f32, at: u32, len: u32 },
-}
-
 pub struct Duck {
     p: Params,
     sr: f32,
@@ -170,11 +162,7 @@ pub struct Duck {
     tempo: f64,
     /// The sample clock (start of the next block).
     clock: i64,
-    /// Waiting triggers: when they fire, how long the ramp, their peak; sorted by time.
-    pending: [(i64, u32, f32); PENDING],
-    n_pending: usize,
-    phase: Phase,
-    r: f32,
+    env: env::KeyEnv,
     lows: [Biquad; 2],
     low_on: bool,
     reading: DuckReading,
@@ -194,10 +182,7 @@ impl Duck {
             ch: 2,
             tempo: 120.0,
             clock: 0,
-            pending: [(0, 0, 0.0); PENDING],
-            n_pending: 0,
-            phase: Phase::Idle,
-            r: 0.0,
+            env: env::KeyEnv::new(),
             lows: [Biquad::default(), Biquad::default()],
             low_on: false,
             reading: DuckReading::default(),
@@ -224,44 +209,6 @@ impl Duck {
         ms_to_samples(self.p.v(7), self.sr) as u32
     }
 
-    fn fire(&mut self, len: u32, peak: f32) {
-        let to = peak.max(self.r);
-        self.phase = Phase::Ramp { from: self.r, to, at: 0, len: len.max(1) };
-        self.reading.hits += 1;
-    }
-
-    /// One sample of the envelope.
-    fn step(&mut self) -> f32 {
-        self.phase = match self.phase {
-            Phase::Idle => Phase::Idle,
-            Phase::Ramp { from, to, at, len } => {
-                let u = (at + 1) as f32 / len as f32;
-                self.r = from + (to - from) * u.min(1.0);
-                if at + 1 >= len {
-                    let hold = self.hold_samples();
-                    if hold > 0 { Phase::Hold { level: to, left: hold } } else { Phase::Release { from: to, at: 0, len: self.release_samples() } }
-                } else {
-                    Phase::Ramp { from, to, at: at + 1, len }
-                }
-            }
-            Phase::Hold { level, left } => {
-                self.r = level;
-                if left <= 1 { Phase::Release { from: level, at: 0, len: self.release_samples() } } else { Phase::Hold { level, left: left - 1 } }
-            }
-            Phase::Release { from, at, len } => {
-                let u = 1.0 - (at + 1) as f32 / len as f32;
-                self.r = flush(from * curve(u, self.p.v(6)));
-                if at + 1 >= len {
-                    self.r = 0.0;
-                    Phase::Idle
-                } else {
-                    Phase::Release { from, at: at + 1, len }
-                }
-            }
-        };
-        self.r
-    }
-
     /// The reading for the display.
     pub fn reading(&self) -> DuckReading {
         self.reading
@@ -279,9 +226,7 @@ impl Plugin for Duck {
     }
 
     fn reset(&mut self) {
-        self.n_pending = 0;
-        self.phase = Phase::Idle;
-        self.r = 0.0;
+        self.env.reset();
         self.lows.iter_mut().for_each(Biquad::reset);
         self.reading.now_db = 0.0;
     }
@@ -297,35 +242,11 @@ impl Plugin for Duck {
         if velocity == 0 || (want >= 0.0 && want.round() as i32 != i32::from(note)) {
             return;
         }
-        let onset = onset_ms(self.p.v(5));
-        let early = ms_to_samples((-onset).max(0.0), self.sr) as i64;
-        let shortest = (ms_to_samples(MIN_RAMP_MS, self.sr) as u32).max(1);
-        let hit = self.clock.saturating_add(offset as i64);
-        // Anticipated: the ramp starts that much before the hit (never before now) and ends on
-        // it; else it starts on the hit and lasts the attack.
-        let at = (hit - early).max(self.clock);
-        let ramp = if early > 0 {
-            u32::try_from(hit - at).unwrap_or(0).max(shortest)
-        } else {
-            (ms_to_samples(onset.max(0.0), self.sr) as u32).max(shortest)
-        };
-        let k = self.p.v(8) / 100.0;
-        let peak = 1.0 - k * (1.0 - f32::from(velocity.min(127)) / 127.0);
-        if self.n_pending >= PENDING {
-            return;
-        }
-        // Kept in time order (a handful at most).
-        let mut i = self.n_pending;
-        while i > 0 && self.pending[i - 1].0 > at {
-            self.pending[i] = self.pending[i - 1];
-            i -= 1;
-        }
-        self.pending[i] = (at, ramp, peak);
-        self.n_pending += 1;
+        self.env.trigger(self.clock, offset, velocity, self.sr, self.p.v(5), self.p.v(8) / 100.0);
     }
 
     fn all_notes_off(&mut self) {
-        self.n_pending = 0;
+        self.env.clear_pending();
     }
 
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
@@ -336,13 +257,9 @@ impl Plugin for Duck {
         let mut deepest = 0.0f32;
         for n in 0..frames {
             let now = self.clock.saturating_add(n as i64);
-            while self.n_pending > 0 && self.pending[0].0 <= now {
-                let (_, len, peak) = self.pending[0];
-                self.pending.copy_within(1..self.n_pending, 0);
-                self.n_pending -= 1;
-                self.fire(len, peak);
-            }
-            let r = self.step();
+            let (hold, release) = (self.hold_samples(), self.release_samples());
+            let r = self.env.step(now, || hold, || release, self.p.v(6));
+            self.reading.hits = self.env.hits;
             let g = 1.0 - mix * (1.0 - gain(r, depth));
             deepest = deepest.max(r);
             if g >= 1.0 {
@@ -376,7 +293,7 @@ impl Plugin for Duck {
         let at = (self.reading.blocks % RING as u64) as usize;
         self.reading.ring[at] = db(deepest);
         self.reading.frames[at] = frames as u32;
-        self.reading.now_db = db(self.r);
+        self.reading.now_db = db(self.env.r);
     }
 
     fn gain_reduction_db(&self) -> f32 {

@@ -106,7 +106,7 @@ impl Tangents {
 
     /// A labelled slider whose heads set `ids` (in order; each head a bound control on its
     /// parameter), its value at the right.
-    fn slider(&self, s: &Scope, label: &str, r: Range, ids: &[&'static str], value: String) -> Element<'_, Message> {
+    pub(super) fn slider(&self, s: &Scope, label: &str, r: Range, ids: &[&'static str], value: String) -> Element<'_, Message> {
         let heads = ids.iter().map(|id| self.inst_axes(s.ch, &[id])).collect();
         let ids: Vec<&'static str> = ids.to_vec();
         let knob = move |head: usize, input: KnobInput| Message::Knob(KnobEvent { id: ids.get(head).or(ids.first()).copied().unwrap_or(AUTOTOUCH), input });

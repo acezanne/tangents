@@ -109,6 +109,8 @@ pub enum MixMsg {
     /// tg-duck's source chosen ("ducked by"): a track and its note (none: every note), or
     /// nothing. One undo step.
     DuckSource(Channel, usize, Option<(TrackId, Option<u8>)>),
+    /// tg-noise's pump key: its channel and the source (none: nothing).
+    NoiseKey(Channel, Option<(TrackId, Option<u8>)>),
 }
 
 /// tg-brick's pad: across character, up amount.
@@ -426,6 +428,11 @@ impl Tangents {
             MixMsg::DuckSource(ch, slot, source) => {
                 self.view.popup = None;
                 let r = self.studio.action("tg-duck", |s, k| s.set_duck_source(k, ch, slot, source));
+                self.report(r);
+            }
+            MixMsg::NoiseKey(ch, source) => {
+                self.view.popup = None;
+                let r = self.studio.action("tg-noise key", |s, k| s.set_noise_key(k, ch, source));
                 self.report(r);
             }
             MixMsg::TuneKey(slot, change) => self.tune_key(slot, change),

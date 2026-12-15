@@ -495,12 +495,31 @@ impl Tangents {
         (at(0, x), at(1, y))
     }
 
+    /// Where tg-noise's stick pad `which` is on `ch` (travel 0 … 1 each): the gamepad's sticks
+    /// when it holds the pad, else the parameters as they sound (moved by the matrix or the hand).
+    pub(super) fn noise_pad(&self, ch: crate::model::mix::Channel, which: crate::ui::synth_pads::Which) -> (f32, f32) {
+        if let Some(at) = self.device_at(ch, super::pad_map::INST_SLOT, which.ids()) {
+            return at;
+        }
+        let Some(track) = self.studio.channel_track(ch) else { return (0.5, 0.5) };
+        let press = super::bind::pad_press(self.inst_axes(ch, &which.ids()));
+        self.synth_pad_in(track, &[], which, &press)
+    }
+
     /// The built-in synth's pad `which` moved: both its parameters at once, one undo step a
     /// gesture; a parameter a lane drives gets points written, as its fader writes them.
     pub(super) fn synth_pad(&mut self, which: crate::ui::synth_pads::Which, input: crate::ui::xy::XyInput) {
         use crate::ui::xy::{self, XyInput};
         let Some(info) = self.synth_info() else { return };
         let ids = which.ids();
+        // A gamepad holding tg-noise drives its pads: the mouse moves the sticks' values.
+        if matches!(which, crate::ui::synth_pads::Which::NoiseColour | crate::ui::synth_pads::Which::NoiseGrain)
+            && let Some(ch) = self.channel_of_track(self.studio.synth)
+            && self.device_pad(ch, super::pad_map::INST_SLOT, ids, (0.5, 0.5), input)
+        {
+            self.crank_tick();
+            return;
+        }
         let set = |app: &mut Tangents, key: &str, (x, y): (f32, f32)| {
             let playing = app.player.is_playing();
             let at = app.write_at();
@@ -558,6 +577,12 @@ impl Tangents {
             return;
         }
         let Some(info) = self.synth_info().and_then(|p| p.param(id)) else { return };
+        // A gamepad holding tg-noise drives its triggers and lift: the mouse moves their values.
+        if let Some(ch) = self.channel_of_track(self.studio.synth)
+            && self.device_knob(ch, super::pad_map::INST_SLOT, id, input)
+        {
+            return;
+        }
         // During a take the knob sets its parameter (the take records it), lane or not.
         let writes = self.automated.iter().any(|a| a == id) && !self.movement.taking();
         if writes {

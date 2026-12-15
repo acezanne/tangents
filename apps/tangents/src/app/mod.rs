@@ -85,6 +85,8 @@ mod the_one;
 #[cfg(test)]
 mod mid_tests;
 #[cfg(test)]
+mod noise_tests;
+#[cfg(test)]
 mod piano_tests;
 #[cfg(test)]
 mod seam_tests;
@@ -296,6 +298,8 @@ pub enum Message {
     Knob(KnobEvent),
     /// One of the built-in synth's two pads (filter, filter envelope; see `ui::synth_pads`).
     SynthPad(crate::ui::synth_pads::Which, crate::ui::xy::XyInput),
+    /// tg-noise's lift button held (true) or let go.
+    NoiseLift(bool),
     /// The panel's mixer and inspector.
     Mix(mixer::MixMsg),
     /// A choice parameter (wave shape) set to an index.
@@ -519,6 +523,8 @@ pub struct Tangents {
     pad_written: Option<i64>,
     /// A springing pad's drag (see `pad_input_on`): the undo history's length when it began.
     pad_spring: Option<usize>,
+    /// tg-noise's lift button held with the mouse: its gesture and the value to put back.
+    lift_hold: Option<(String, f32)>,
     /// tg-brick shows its loudness readout (app-wide, in `prefs.json`).
     brick_lufs: bool,
     /// The arrangement's context menu and the modulation pick mode.
@@ -797,6 +803,49 @@ fn look_cut(app: &mut Tangents) {
     app.knife_cut(iced::Point::new(x, y0), iced::Point::new(x, y1));
     let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
     app.view.shape_sel = vec![i + 1];
+}
+
+/// The look steps for tg-noise (see `look_step`): the instrument chosen, busy, held by a pad, or
+/// with its key chooser open.
+fn look_noise(app: &mut Tangents, name: &str) -> bool {
+    use crate::controls::{Axis, Control, PadInput, Side, StickMode};
+    use crate::model::mix::Channel;
+    let _ = app.update(Message::Mix(mixer::MixMsg::Tab(Channel::Inst(0))));
+    let t = app.studio.synth;
+    let _ = app.update(Message::Inst(inst_switch::InstMsg::Pick(t.0, inst_switch::Pos::Noise)));
+    if name == "noise-busy" {
+        let r = app.studio.action("look", |s, k| {
+            for (id, v) in [("level", 0.7), ("color", 0.22), ("focus", 0.16), ("grain", 0.82), ("drop", 0.7), ("pump", 0.45), ("lift", 0.3), ("gate", 1.0), ("width", 0.8)] {
+                s.set_param(k, id, v)?;
+            }
+            Ok(())
+        });
+        app.report(r);
+    }
+    if name == "noise-held" {
+        let ch = Channel::Inst(0);
+        let pad = pad_map::made_up_pad();
+        let hub = &app.ctl.controls.hub;
+        for (input, v) in [
+            (PadInput::Stick { side: Side::Left, axis: Axis::X, mode: StickMode::Position }, 0.2),
+            (PadInput::Stick { side: Side::Left, axis: Axis::Y, mode: StickMode::Position }, 0.75),
+            (PadInput::Stick { side: Side::Right, axis: Axis::X, mode: StickMode::Position }, 0.92),
+            (PadInput::Stick { side: Side::Right, axis: Axis::Y, mode: StickMode::Position }, 0.3),
+            (PadInput::Trigger { side: Side::Left }, 0.4),
+            (PadInput::Trigger { side: Side::Right }, 0.8),
+        ] {
+            hub.set(Control::Pad { pad: Some(pad.name.clone()), input }, v);
+        }
+        app.pad_map.shown = Some(pad);
+        if !app.pad_device(ch, pad_map::INST_SLOT).is_some_and(|d| d.armed) {
+            let _ = app.update(Message::PadMap(pad_map::PadMapMsg::Toggle(ch, pad_map::INST_SLOT)));
+        }
+        app.ctl.controls.step(0.0, None);
+    }
+    if name == "noise-pick" {
+        let _ = app.update(Message::Toggle(crate::state::Popup::NoiseKey(Channel::Inst(0))));
+    }
+    true
 }
 
 pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
@@ -1510,6 +1559,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             app.ctl.controls.step(0.0, None);
             return true;
         }
+        "noise" | "noise-busy" | "noise-held" | "noise-pick" => return look_noise(app, name),
         "duck" | "duck-pick" => {
             let ch = Channel::Inst(0);
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
@@ -1737,6 +1787,7 @@ impl Tangents {
             pad_drag_on: None,
             pad_written: None,
             pad_spring: None,
+            lift_hold: None,
             brick_lufs,
             ctx: context::CtxState::default(),
             phys: physics::PhysState::default(),
@@ -1945,6 +1996,7 @@ impl Tangents {
             Message::Scroll(input) => self.scroll_input(input),
             Message::Knob(k) => self.knob(k),
             Message::SynthPad(w, i) => self.synth_pad(w, i),
+            Message::NoiseLift(on) => self.noise_lift(on),
             Message::Mix(m) => self.mix(m),
             // A drum header's handle is no edit: no focus.
             Message::OnDrums(_, m) if matches!(*m, Message::TrackHeight(..)) => return self.dispatch(*m),

@@ -124,7 +124,9 @@ fn a_fader_drags_on_while_the_lane_opens_and_the_lane_picks_by_pointer() {
     assert_eq!(r.unit, 1.0);
     assert!(!look.app.matrix.preview.is_empty(), "it loops at once");
     // A drag along its lower half picks bars.
-    let low = Point::new(lane.x, lane.y + scope_lane::HEIGHT * 0.7);
+    // (Clear of the picked loop's start handle, which sits at the lane's left edge where the
+    // first pick was made and takes presses over most of the lane's height there.)
+    let low = Point::new(lane.x + 60.0, lane.y + scope_lane::HEIGHT * 0.8);
     look.step(&format!("drag={},{},{},{}", low.x, low.y, low.x + 30.0, low.y)).unwrap();
     assert_eq!(look.app.auto.lane.as_ref().unwrap().region.unwrap().unit, 4.0);
     // The fader drags again at the first press: a new capture.

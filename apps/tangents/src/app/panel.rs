@@ -1662,13 +1662,25 @@ impl Tangents {
     /// tracks listed, not offered.
     fn duck_sources(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
         let v = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
-        let (now, note) = (v("source").round().max(0.0) as u64, crate::ducking::note_of(v("note")));
+        self.source_menu(ch, v("source"), v("note"), move |to| mix(MixMsg::DuckSource(ch, slot, to)))
+    }
+
+    /// The chooser of a note-triggered duck's source (tg-duck's, tg-noise's pump): `source` and
+    /// `note` as set, each pick's message from `msg`.
+    pub(super) fn source_menu(
+        &self,
+        ch: Channel,
+        source: f32,
+        note: f32,
+        msg: impl Fn(Option<(soundcraft_engine::model::TrackId, Option<u8>)>) -> Message + 'static,
+    ) -> Element<'_, Message> {
+        let (now, note) = (source.round().max(0.0) as u64, crate::ducking::note_of(note));
         let pick = |label: String, to: Option<(soundcraft_engine::model::TrackId, Option<u8>)>, on: bool| {
             button(text(label).size(TEXT_SM).wrapping(iced::widget::text::Wrapping::None))
                 .padding([3, 10])
                 .width(Length::Fill)
                 .style(theme::menu_item(on))
-                .on_press(mix(MixMsg::DuckSource(ch, slot, to)))
+                .on_press(msg(to))
         };
         let mut col = Column::new().spacing(1).width(Length::Fill);
         col = col.push(pick("none".into(), None, now == 0));
@@ -1896,6 +1908,7 @@ fn tab_dot<'a>(color: Color, on: bool, quiet: bool) -> Element<'a, Message> {
 }
 
 pub(in crate::app) mod mid;
+pub(in crate::app) mod noise;
 mod piano;
 mod rows;
 

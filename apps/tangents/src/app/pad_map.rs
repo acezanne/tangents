@@ -112,9 +112,44 @@ pub static SUNNNNNNN: Layout = Layout {
     relative: true,
 };
 
+/// tg-noise (an instrument, so its device's slot is [`INST_SLOT`]): its panel's row as the pad's
+/// (slider, pad, pad, slider). ABSOLUTE, not relative like the amp's: a stick at its centre is
+/// the pad's centre, which is smooth pink, and a trigger let go is 0, which is the level's and
+/// the pump's default, so the pad needs no panel value to play around. The right trigger the
+/// level, the left the pump's depth; the left stick colour across and focus up, the right grain
+/// across and drop up; the right bumper the main aux solo while held (the matrix's own target,
+/// [`AUX_SOLO`]), the left bumper the lift while held (its own glide makes the sweep). The sticks'
+/// last tenth in any direction cranks the track's sends (see `app::chop`: left 1st, right 2nd).
+pub static NOISE: Layout = Layout {
+    plugin: "tg-noise",
+    bindings: &[
+        Binding { input: PadInput::Trigger { side: Side::Right }, param: "level" },
+        Binding { input: PadInput::Trigger { side: Side::Left }, param: "pump" },
+        Binding { input: stick(Side::Left, Axis::X), param: "color" },
+        Binding { input: stick(Side::Left, Axis::Y), param: "focus" },
+        Binding { input: stick(Side::Right, Axis::X), param: "grain" },
+        Binding { input: stick(Side::Right, Axis::Y), param: "drop" },
+        Binding { input: PadInput::Button { button: PadButton::RightShoulder }, param: AUX_SOLO },
+        Binding { input: PadInput::Button { button: PadButton::LeftShoulder }, param: "lift" },
+    ],
+    gyro: false,
+    held: "held by tg-noise",
+    relative: false,
+};
+
+/// A binding's parameter that is main's aux solo instead (a switch of the matrix's).
+pub const AUX_SOLO: &str = "@aux_solo";
+/// The slot of an instrument's device (an insert's is its number).
+pub const INST_SLOT: usize = 255;
+
 /// The layout a device declares, if any.
 pub fn layout(plugin: &str) -> Option<&'static Layout> {
-    [&CHOP, &SUNNNNNNN].into_iter().find(|l| l.plugin == plugin)
+    [&CHOP, &SUNNNNNNN, &NOISE].into_iter().find(|l| l.plugin == plugin)
+}
+
+/// The matrix slot of a device at `slot` holding `plugin`.
+fn slot_of(slot: u8, plugin: &str) -> Slot {
+    if usize::from(slot) == INST_SLOT { Slot::Instrument } else { Slot::Insert { slot, plugin: plugin.to_string() } }
 }
 
 /// The live rows' ids (out of the matrix's way): a binding's is this plus its index; the gyro's
@@ -203,9 +238,22 @@ impl Tangents {
 
     /// The device in insert `slot` of `ch`, as (track, slot, plugin), when it has a layout.
     fn device_key(&self, ch: Channel, slot: usize) -> Option<(u64, u8, String)> {
-        let plugin = self.studio.insert(ch, slot)?.plugin;
+        let plugin = self.plugin_at(ch, slot)?;
         layout(&plugin)?;
         Some((self.studio.channel_track(ch)?.0, u8::try_from(slot).ok()?, plugin))
+    }
+
+    /// The plugin in insert `slot` of `ch`, or ([`INST_SLOT`]) its instrument.
+    fn plugin_at(&self, ch: Channel, slot: usize) -> Option<String> {
+        if slot == INST_SLOT { self.studio.instrument(self.studio.channel_track(ch)?) } else { Some(self.studio.insert(ch, slot)?.plugin) }
+    }
+
+    /// The target of binding `b` of the mapping `h`: its parameter, or main's aux solo.
+    fn binding_target(&self, h: &Holder, b: &Binding) -> Option<Target> {
+        if b.param == AUX_SOLO {
+            return self.aux_solo_target();
+        }
+        Some(Target { track: h.track, what: What::Param { slot: slot_of(h.slot, h.layout), param: b.param.to_string() } })
     }
 
     /// The kept state of the device in insert `slot` of `ch`.
@@ -319,7 +367,11 @@ impl Tangents {
         let d = self.projects.meta.pad_devices.iter().find(|d| d.armed)?;
         let s = self.studio.engine.session();
         let t = s.track(soundcraft_engine::model::TrackId(d.track))?;
-        t.mixer.inserts.get(usize::from(d.slot)).and_then(Option::as_ref).filter(|i| i.plugin == d.plugin)?;
+        if usize::from(d.slot) == INST_SLOT {
+            t.instrument.as_ref().filter(|i| i.plugin == d.plugin)?;
+        } else {
+            t.mixer.inserts.get(usize::from(d.slot)).and_then(Option::as_ref).filter(|i| i.plugin == d.plugin)?;
+        }
         layout(&d.plugin)?;
         Some(d)
     }
@@ -352,17 +404,16 @@ impl Tangents {
         let Some(h) = self.pad_holder() else { return Vec::new() };
         let Some(l) = layout(h.layout) else { return Vec::new() };
         let pad = Some(h.pad.clone());
-        let slot = Slot::Insert { slot: h.slot, plugin: h.layout.to_string() };
         let yields = self.device_yields();
         let mut out: Vec<(u64, Control, f32, f32, Target)> = l
             .bindings
             .iter()
             .enumerate()
             .filter(|(i, _)| !yields.get(*i).copied().unwrap_or(false))
-            .map(|(i, b)| {
-                let t = Target { track: h.track, what: What::Param { slot: slot.clone(), param: b.param.to_string() } };
+            .filter_map(|(i, b)| {
+                let t = self.binding_target(&h, b)?;
                 let offset = if l.relative { self.relative_offset(&h, b.param, b.input) } else { 0.0 };
-                (ROW_BASE + i as u64, Control::Pad { pad: pad.clone(), input: b.input }, 0.0, offset, t)
+                Some((ROW_BASE + i as u64, Control::Pad { pad: pad.clone(), input: b.input }, 0.0, offset, t))
             })
             .collect();
         if h.gyro {
@@ -382,14 +433,13 @@ impl Tangents {
         let Some(h) = self.pad_holder() else { return Vec::new() };
         let Some(l) = layout(h.layout) else { return Vec::new() };
         let taking = self.movement.taking();
-        let slot = Slot::Insert { slot: h.slot, plugin: h.layout.to_string() };
         l.bindings
             .iter()
             .map(|b| {
                 let c = Control::Pad { pad: Some(h.pad.clone()), input: b.input };
                 let rest = self.ctl.controls.hub.latest(&c).is_none_or(|v| (v - c.rest()).abs() < 0.02);
-                let t = Target { track: h.track, what: What::Param { slot: slot.clone(), param: b.param.to_string() } };
-                let rows = self.projects.meta.matrix.rows.iter().any(|r| r.enabled && r.targets.iter().any(|x| x.target == t));
+                let t = self.binding_target(&h, b);
+                let rows = t.is_some_and(|t| self.projects.meta.matrix.rows.iter().any(|r| r.enabled && r.targets.iter().any(|x| x.target == t)));
                 !taking && rest && rows
             })
             .collect()
@@ -596,7 +646,7 @@ impl Tangents {
         use crate::ui::icons::{Icon, icon};
         use crate::ui::theme;
         use iced::widget::{button, container, text, tooltip};
-        let plugin = self.studio.insert(ch, slot)?.plugin;
+        let plugin = self.plugin_at(ch, slot)?;
         layout(&plugin)?;
         let armed = self.pad_device(ch, slot).is_some_and(|d| d.armed);
         let held = self.holds_pad(ch, slot);

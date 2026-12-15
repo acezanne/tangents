@@ -46,6 +46,9 @@ pub enum Which {
     /// tg-mid's.
     MidFilter,
     MidSpace,
+    /// tg-noise's (the gamepad's two sticks): colour across and focus up; grain across and drop up.
+    NoiseColour,
+    NoiseGrain,
 }
 
 impl Which {
@@ -54,6 +57,8 @@ impl Which {
         match self {
             Which::Filter | Which::PianoFilter | Which::MidFilter => ["cutoff", "resonance"],
             Which::MidSpace => ["chorus", "reverb"],
+            Which::NoiseColour => ["color", "focus"],
+            Which::NoiseGrain => ["grain", "drop"],
             Which::Env => ["filter_env_amount", "filter_attack"],
             Which::PianoDynamics => ["gate", "compress"],
         }
@@ -63,6 +68,8 @@ impl Which {
         match self {
             Which::Filter | Which::PianoFilter | Which::MidFilter => "filter",
             Which::MidSpace => "space",
+            Which::NoiseColour => "colour · focus",
+            Which::NoiseGrain => "grain · drop",
             Which::Env => "filter env",
             Which::PianoDynamics => "dynamics",
         }
@@ -196,6 +203,83 @@ impl Pad {
         f.stroke(&curve(0.0), Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
     }
 
+    /// tg-noise's colour and focus: the spectrum over its ten octaves (40 Hz to 20 kHz across, a
+    /// span of dB up), tilted as the colour is (pink the diagonal of the dashed line), with the
+    /// focus: a peak as narrow as it is far up, a wide dip as it is far down, at the colour's
+    /// band. Drawn from the two values alone.
+    fn tilt(&self, f: &mut Frame, fl: Rectangle) {
+        use soundcraft_dsp::plugins::noise::{band_hz, slope_of};
+        let (lo, hi) = (-30.0f32, 30.0f32);
+        let at = |db: f32| fl.y + fl.height * (hi - db.clamp(lo, hi)) / (hi - lo);
+        let zero = at(0.0);
+        f.stroke(
+            &Path::line(Point::new(fl.x, zero), Point::new(fl.x + fl.width, zero)),
+            Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(26)) },
+        );
+        let slope = slope_of(self.x);
+        let t = (self.y - 0.5) * 2.0;
+        let centre = band_hz(self.x).log2();
+        let path = Path::new(|b| {
+            let steps = 96;
+            for i in 0..=steps {
+                let u = i as f32 / steps as f32;
+                let hz_oct = (40f32.log2() + 9.0 * u) - 1000f32.log2();
+                let mut db = slope * hz_oct;
+                let d = (40f32.log2() + 9.0 * u - centre).abs();
+                if t > 0.0 {
+                    let q = 0.7 * (60.0f32 / 0.7).powf(t.powf(0.8));
+                    let w = (1.0 / q).max(0.02) * 2.0;
+                    db += 24.0 * t * (-(d / w).powi(2)).exp();
+                } else {
+                    db -= 24.0 * -t * (-(d / 0.9).powi(2)).exp();
+                }
+                let p = Point::new(fl.x + fl.width * u, at(db * 0.8));
+                if i == 0 { b.move_to(p) } else { b.line_to(p) }
+            }
+        });
+        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+    }
+
+    /// tg-noise's grain and drop: right of the middle, drops as a sparse field (as many as the
+    /// grain makes, as large as the drop, fewer and bigger toward the right); left, a slow swell
+    /// (a soft wave, slower and deeper as the drop is up). The same field every time for the
+    /// same values: nothing moves.
+    fn rain(&self, f: &mut Frame, fl: Rectangle) {
+        let g = (self.x - 0.5) * 2.0;
+        let size = (self.y - 0.5) * 2.0;
+        let mid = fl.y + fl.height / 2.0;
+        if g <= 0.0 {
+            let depth = -g * (0.35 + 0.55 * (size + 1.0) * 0.5);
+            let period = 1.8 * 4.9f32.powf((size + 1.0) * 0.5);
+            let path = Path::new(|b| {
+                for i in 0..=96 {
+                    let u = i as f32 / 96.0;
+                    let w = 1.0 - depth * 0.5 * (1.0 + (std::f32::consts::TAU * u * 10.0 / period).sin());
+                    let p = Point::new(fl.x + fl.width * u, mid - fl.height * 0.4 * w);
+                    if i == 0 { b.move_to(p) } else { b.line_to(p) }
+                }
+            });
+            f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+            return;
+        }
+        // Up to ninety drops, from a seeded hash (placed the same each time).
+        let n = (90.0 * (1.0 - g).powf(1.6)).round().max(1.0) as usize;
+        let r = 1.5 + 4.5 * (size + 1.0) * 0.5;
+        let mut h = 0x9E37_79B9u32;
+        let mut next = || {
+            h ^= h << 13;
+            h ^= h >> 17;
+            h ^= h << 5;
+            (h >> 8) as f32 / 16_777_216.0
+        };
+        for _ in 0..n {
+            let (u, v, k) = (next(), next(), next());
+            let c = Point::new(fl.x + fl.width * u, fl.y + fl.height * v);
+            let rr = r * (0.5 + k);
+            f.stroke(&Path::circle(c, rr), Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.35 + 0.4 * k)));
+        }
+    }
+
     /// The envelope over the cutoff: from the middle line up (or down) by the amount, the attack
     /// as wide as it is slow, then the decay to the sustain and a held stretch.
     fn envelope(&self, f: &mut Frame, fl: Rectangle) {
@@ -235,12 +319,16 @@ impl canvas::Program<XyInput> for Pad {
         match self.which {
             Which::Filter | Which::PianoFilter | Which::MidFilter => self.response(&mut f, fl),
             Which::MidSpace => self.space(&mut f, fl),
+            Which::NoiseColour => self.tilt(&mut f, fl),
+            Which::NoiseGrain => self.rain(&mut f, fl),
             Which::Env => self.envelope(&mut f, fl),
             Which::PianoDynamics => self.transfer(&mut f, fl),
         }
         let words = match self.which {
             Which::Filter | Which::PianoFilter | Which::MidFilter => ["ringing", "flat", "dark", "bright"],
             Which::MidSpace => ["hall", "dry", "plain", "wide"],
+            Which::NoiseColour => ["whistle", "hollow", "dark", "bright"],
+            Which::NoiseGrain => ["heavy", "drizzle", "swell", "rain"],
             Which::Env => ["slow", "fast", "closes", "opens"],
             Which::PianoDynamics => ["squeezed", "open", "no gate", "gated"],
         };

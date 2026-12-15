@@ -466,11 +466,14 @@ fn the_dormant_instruments_are_saved_and_opened_with_the_project() {
 
 #[test]
 fn five_positions_fit_on_one_line_and_more_share_two() {
-    let five: Vec<&str> = POSITIONS.iter().map(|p| p.1).collect();
-    assert_eq!(rows_for(&five), vec![5], "the five in one capsule");
-    let mut six = five.clone();
-    six.insert(4, "tg-sampler");
-    assert_eq!(rows_for(&six), vec![3, 3], "a sixth: three and three");
+    // The positions without tg-noise: five in one capsule; with it, six: three and three.
+    let six: Vec<&str> = POSITIONS.iter().map(|p| p.1).collect();
+    assert_eq!(six.len(), 6);
+    let mut five = six.clone();
+    five.retain(|l| *l != "tg-noise");
+    assert_eq!(rows_for(&five), vec![5], "five in one capsule");
+    assert_eq!(rows_for(&six), vec![3, 3], "six: three and three, tg-noise after tg-piano");
+    assert_eq!(&six[..4], ["tg-synth", "tg-mid", "tg-piano", "tg-noise"]);
     let mut seven = six.clone();
     seven.push("tg-strings");
     assert_eq!(rows_for(&seven).iter().sum::<usize>(), 7);

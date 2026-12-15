@@ -646,6 +646,43 @@ fn smoke_mid() -> Res<String> {
     Ok(format!("tg-mid: {plain:.1} lufs on the grand, {dark:.1} lufs filtered at 200 hz"))
 }
 
+/// tg-noise on the demo's synth: silent at level 0 (the drums alone), sounding at 0.8, the same
+/// way twice, and ducked by the main drums' bass drum (its default key) at pump 1.
+fn smoke_noise() -> Res<String> {
+    use soundcraft_dsp::plugins::noise::NOISE_ID;
+    // Its own output at the default level 0: exactly silent.
+    let mut n = soundcraft_dsp::plugins::noise::Noise::new();
+    soundcraft_dsp::Plugin::prepare(&mut n, 48_000.0, 512, 2);
+    let mut io = vec![vec![0.0f32; 512]; 2];
+    for _ in 0..8 {
+        soundcraft_dsp::Plugin::process(&mut n, &mut io, 512);
+    }
+    check("tg-noise at level 0 is silent on its own", io.iter().flatten().all(|v| *v == 0.0))?;
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    s.action("instrument", |s, k| s.set_synth_instrument(k, NOISE_ID))?;
+    check("tg-noise is keyed by the main drums' bass drum", s.param("source") == Some(s.base_drums.0 as f32))?;
+    let (a, b) = s.loop_range();
+    let range = soundcraft_time::Range::new(a, b);
+    let measure = |s: &Studio| {
+        let x = soundcraft_mix::render_range(s.engine.session(), range, 1024);
+        let rate = s.engine.session().sample_rate.as_f64() as f32;
+        let mut m = soundcraft_dsp::meter::LoudnessMeter::new(rate, x.len());
+        m.process(&x, x.first().map_or(0, Vec::len));
+        (m.integrated_lufs(), x)
+    };
+    let (silent, x_off) = measure(&s);
+    s.action("p", |s, k| s.set_param(k, "level", 0.8))?;
+    let (loud, x0) = measure(&s);
+    let (_, again) = measure(&s);
+    check(&format!("tg-noise sounds ({silent:.1} -> {loud:.1} lufs)"), loud > silent + 0.5)?;
+    check("tg-noise renders the same twice", x0 == again && x0 != x_off)?;
+    s.action("p", |s, k| s.set_param(k, "pump", 1.0))?;
+    let (pumped, _) = measure(&s);
+    check(&format!("tg-noise's pump ducks on the kick ({loud:.1} -> {pumped:.1} lufs)"), pumped < loud - 0.3)?;
+    Ok(format!("tg-noise: silent alone at level 0; demo main {silent:.1} lufs with it at level 0 (the other tracks), {loud:.1} at level 0.8, {pumped:.1} with pump 1 on the bass drum"))
+}
+
 /// tg-space: a file space (a temporary one, two taps) brought in as the app does gives back an
 /// impulse at once as its taps; the generated hall rings for seconds; on main of the demo at
 /// its default mix the bounce is finite and about as loud.
@@ -1935,6 +1972,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_piano().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mid().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_noise().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_space().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_dub().map(|b| format!("{a}; {b}")))

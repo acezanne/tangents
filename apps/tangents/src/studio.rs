@@ -1800,7 +1800,21 @@ impl Studio {
     }
 
     pub fn set_synth_instrument(&mut self, key: &str, plugin: &str) -> Res<()> {
-        self.merged(key, "mix.instrument", &json!({"track": self.synth.0, "plugin": plugin})).map(drop)
+        self.put_instrument(key, self.synth, plugin, None)
+    }
+
+    /// A new tg-noise's own settings: its seed (the track, so each track's noise is its own and
+    /// a bounce repeats), and its pump's key: the main drum track's bass drum (none on the main
+    /// drum track itself).
+    fn noise_defaults(&self, t: TrackId) -> serde_json::Map<String, Value> {
+        let mut m = serde_json::Map::new();
+        m.insert("seed".into(), json!((t.0 % 65_536) as f32));
+        let d = self.base_drums;
+        if d != t && self.engine.session().track(d).is_some() {
+            m.insert("source".into(), json!(d.0 as f32));
+            m.insert("note".into(), json!(f32::from(self.drum_map_of(d).note(0))));
+        }
+        m
     }
 
     /// Track `t` plays instrument `plugin`: as `back` kept it (a built-in's parameters, a
@@ -1815,6 +1829,9 @@ impl Studio {
             if !params.is_empty() {
                 p["params"] = Value::Object(params);
             }
+        }
+        if back.is_none() && plugin == soundcraft_dsp::plugins::noise::NOISE_ID {
+            p["params"] = Value::Object(self.noise_defaults(t));
         }
         self.merged(key, "mix.instrument", &p)?;
         if let Some(state) = back.and_then(|b| b.state.clone()) {

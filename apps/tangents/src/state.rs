@@ -171,6 +171,8 @@ pub enum Popup {
     DubMode(crate::model::mix::Channel, usize),
     /// tg-duck's "ducked by" chooser (its channel and insert slot).
     DuckSource(crate::model::mix::Channel, usize),
+    /// tg-noise's pump key chooser (its channel).
+    NoiseKey(crate::model::mix::Channel),
     /// tg-space's space chooser (its channel and insert slot).
     Space(crate::model::mix::Channel, usize),
     /// An audio track's "notes from audio" popup (by track id).
@@ -270,6 +272,8 @@ pub struct View {
     /// points (by position in samples), the filter of its parameter list.
     pub lane_open: bool,
     pub lane_param: String,
+    /// tg-noise's lift button is held with the mouse.
+    pub lift_held: bool,
     pub lane_selection: Vec<i64>,
     pub lane_filter: String,
     /// The lane's wave stamp is on: a drag stamps the wave tool's kind as points.
@@ -381,6 +385,7 @@ impl Default for View {
             grid: Grid::default(),
             lane_open: true,
             lane_param: String::from("cutoff"),
+            lift_held: false,
             lane_selection: Vec::new(),
             lane_stamp: false,
             lane_filter: String::new(),

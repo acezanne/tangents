@@ -103,6 +103,17 @@ impl Studio {
         self.set_fx_param(key, ch, slot, "note", note)
     }
 
+    /// In gesture `key`: the tg-noise on `ch` is keyed by `source` (track and note; none: nothing).
+    pub fn set_noise_key(&mut self, key: &str, ch: Channel, source: Option<(TrackId, Option<u8>)>) -> Res<()> {
+        let own = self.channel_track(ch).ok_or("no track")?;
+        if source.is_some_and(|(t, _)| t == own) {
+            return Err("a track cannot key itself".into());
+        }
+        let (id, note) = source.map_or((0.0, -1.0), |(t, n)| (t.0 as f32, n.map_or(-1.0, f32::from)));
+        self.set_param_of(key, own, "source", id)?;
+        self.set_param_of(key, own, "note", note)
+    }
+
     /// In gesture `key`: a new tg-duck in `slot` of `ch` listens to the default source.
     pub fn set_duck_defaults(&mut self, key: &str, ch: Channel, slot: usize) -> Res<()> {
         if self.insert(ch, slot).is_some_and(|i| i.plugin == DUCK_INFO.id) {

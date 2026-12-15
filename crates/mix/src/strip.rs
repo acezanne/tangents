@@ -99,6 +99,8 @@ pub(crate) struct Strip {
     pub(crate) device: super::device_out::Sent,
     /// tg-duck inserts' shadows of their sources (tangents fork, see `duck`).
     pub(crate) ducks: [super::duck::Feed; super::duck::FEEDS],
+    /// The instrument's shadow of its key source (tg-noise, see `duck::feed_key`).
+    pub(crate) key_feed: [super::duck::Feed; super::duck::FEEDS],
     /// A drum variation (tangents fork, see `variance`): whether it played last block, its
     /// note-offs to come, and room for a bar's written hits (both allocated once, here).
     pub(crate) var_on: bool,
@@ -227,6 +229,7 @@ impl Strip {
             carry: Vec::with_capacity(128),
             wrapped: false,
             ducks: [super::duck::Feed::new(), super::duck::Feed::new()],
+            key_feed: [super::duck::Feed::new(), super::duck::Feed::new()],
             device: super::device_out::Sent::new(),
             var_on: false,
             var_offs: Vec::with_capacity(super::variance::OFFS),
@@ -574,6 +577,8 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             apply_params(inst, ins, t, INSTRUMENT_SLOT, pos, live.mods.track(t.id).slot(INSTRUMENT_SLOT));
         }
         inst.plugin.set_transport(transport);
+        // An instrument keyed by another track's hits (tg-noise's pump) hears of them first.
+        super::duck::feed_key(s, t, INSTRUMENT_SLOT, inst, &mut strip.key_feed, live, blk);
         // Every event the instrument gets in this block, also to the track's MIDI out when it
         // sends (tangents fork, see `midi_out`).
         let out = super::midi_out::OutBlock::of(live.midi_out, t.id, live.out_ns, live.sample_rate);

@@ -168,6 +168,11 @@ impl Tangents {
                 let bin = glyph(icon(Icon::Trash, HEAD_GLYPH, theme::text_faint()), Message::Mix(MixMsg::ClearAux(*n)));
                 (self.aux_lead(*n), vec![bin])
             }
+            RowKind::NoiseDeck => {
+                // The gamepad icon: the panel holds the pad (see `pad_map`).
+                let extras = self.pad_icon(s.ch, crate::app::pad_map::INST_SLOT).into_iter().collect();
+                (words(kind.words().to_string()), extras)
+            }
             RowKind::DrumPad => {
                 let pad = ROWS.get(self.view.pad).copied().unwrap_or("bd");
                 let info = soundcraft_dsp::plugin_info(DRUM_SAMPLER);
@@ -205,6 +210,10 @@ impl Tangents {
             },
             RowKind::MidSound | RowKind::MidPads | RowKind::MidShape => match info {
                 Some(info) => self.mid_row(info, s, kind),
+                None => space().into(),
+            },
+            RowKind::NoiseDeck | RowKind::NoiseUnder => match info {
+                Some(info) => self.noise_row(info, s, kind),
                 None => space().into(),
             },
             RowKind::Plugin => match (s.ch, info) {

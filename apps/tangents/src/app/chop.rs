@@ -3,6 +3,11 @@
 //! interface's thread (see `crate::chop_samples`), and the sends crank. The panel is drawn in
 //! `panel`.
 //!
+//! **tg-noise** cranks the same way, each send by its own stick: its sticks' last tenth in any
+//! direction (a deflection past 0.9, as a pad on the screen dragged to its outer tenth, or a
+//! stick of the gamepad) lifts the track's first send (the left stick's pad) or second (the
+//! right's) from its set level towards full, linearly from 0.9 to 1.
+//!
 //! **The sends crank.** The right pad's last fifth down (the phaser full) cranks the track's two
 //! aux sends from their set levels up to full (0 dB) at the bottom ([`sends_crank`]). The sends
 //! are the track's, so the app does it, not the effect: at each tick (and as a pad on the screen
@@ -25,7 +30,9 @@ use crate::model::matrix::{Slot, Target, What};
 use crate::model::mix::Channel;
 use crate::ui::chop::Which;
 use iced::Task;
+use crate::ui::synth_pads::Which as Which2;
 use soundcraft_dsp::plugins::chop::{CHOP_INFO, sends_crank};
+use soundcraft_dsp::plugins::noise::NOISE_ID;
 use soundcraft_mix::{ModConnection, ModLink};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -42,6 +49,13 @@ pub const CRANK_BASE: u64 = 3 << 61;
 /// The sends crank's row for send `n` of `track`.
 pub fn crank_row(track: u64, n: u8) -> u64 {
     CRANK_BASE | (((track << 1) | u64::from(n & 1)) & ((1 << 61) - 1))
+}
+
+/// How far a stick at (`x`, `y`) (a pad's travel, the middle at rest) is into its last tenth: 0 up
+/// to a deflection of 0.9, then linearly to 1 at the rim (tg-noise's sends, see the module notes).
+pub fn noise_edge(x: f32, y: f32) -> f32 {
+    let m = ((2.0 * x - 1.0).powi(2) + (2.0 * y - 1.0).powi(2)).sqrt();
+    ((m - 0.9) / 0.1).clamp(0.0, 1.0)
 }
 
 /// A track's sends crank (see the module notes).
@@ -148,17 +162,25 @@ impl Tangents {
             .collect()
     }
 
-    /// How far each track's tg-chops crank its sends now (the deepest of them; bypassed ones
-    /// not), and every track cranked before.
-    fn crank_wanted(&self) -> HashMap<u64, f32> {
-        let mut want: HashMap<u64, f32> = self.chop.crank.keys().map(|t| (*t, 0.0)).collect();
+    /// How far each track's tg-chops and tg-noises crank each of its two sends now (the deepest
+    /// of them; bypassed ones not), and every track cranked before. tg-noise's: its left stick
+    /// the first send, its right the second (see [`noise_edge`]).
+    fn crank_wanted(&self) -> HashMap<u64, [f32; 2]> {
+        let mut want: HashMap<u64, [f32; 2]> = self.chop.crank.keys().map(|t| (*t, [0.0; 2])).collect();
         for ch in self.every_channel() {
             let Some(track) = self.studio.channel_track(ch) else { continue };
             for fx in self.studio.effects(ch).into_iter().filter(|f| f.plugin == CHOP_INFO.id && !f.bypass) {
                 let (_, y) = self.pad_at(ch, fx.slot, Which::Repeat.ids(), Which::Repeat.reset());
                 let c = sends_crank(crate::ui::chop::value("shape", y));
-                let w = want.entry(track.0).or_insert(0.0);
-                *w = w.max(c);
+                let w = want.entry(track.0).or_default();
+                *w = w.map(|v| v.max(c));
+            }
+            if self.studio.instrument(track).as_deref() == Some(NOISE_ID) && self.midi_of(track).internal {
+                let w = want.entry(track.0).or_default();
+                for (n, which) in [Which2::NoiseColour, Which2::NoiseGrain].into_iter().enumerate() {
+                    let (x, y) = self.noise_pad(ch, which);
+                    w[n] = w[n].max(noise_edge(x, y));
+                }
             }
         }
         want
@@ -171,30 +193,26 @@ impl Tangents {
         let gyro = self.pad_holder().filter(|h| h.gyro).map(|h| h.track);
         let mut changed = false;
         for (track, c) in want {
-            let own = c > 0.0 && gyro != Some(track);
-            let engaged = self.chop.crank.get(&track).is_some_and(|k| !k.sends.is_empty());
-            if own && !engaged {
-                let sends: Vec<(u8, f32)> = (0..2u8)
-                    .filter(|n| self.has_send(track, usize::from(*n)))
-                    .map(|n| (n, self.target_travel(&Target { track, what: What::Send { n } }).unwrap_or(0.0)))
-                    .collect();
-                for (n, _) in &sends {
-                    self.ctl.cells.insert(crank_row(track, *n), soundcraft_mix::live_cell(c));
-                }
-                changed |= !sends.is_empty();
-                self.chop.crank.entry(track).or_default().sends = sends;
-            } else if !own && engaged {
-                let k = self.chop.crank.entry(track).or_default();
-                for (n, _) in k.sends.drain(..) {
+            for n in 0..2u8 {
+                let cn = c[usize::from(n)];
+                let own = cn > 0.0 && gyro != Some(track) && self.has_send(track, usize::from(n));
+                let engaged = self.chop.crank.get(&track).is_some_and(|k| k.sends.iter().any(|(m, _)| *m == n));
+                if own && !engaged {
+                    let base = self.target_travel(&Target { track, what: What::Send { n } }).unwrap_or(0.0);
+                    self.ctl.cells.insert(crank_row(track, n), soundcraft_mix::live_cell(cn));
+                    self.chop.crank.entry(track).or_default().sends.push((n, base));
+                    changed = true;
+                } else if !own && engaged {
+                    self.chop.crank.entry(track).or_default().sends.retain(|(m, _)| *m != n);
                     self.ctl.cells.remove(&crank_row(track, n));
+                    changed = true;
                 }
-                changed = true;
             }
             let k = self.chop.crank.entry(track).or_default();
-            k.lift.store(c.to_bits(), Ordering::Relaxed);
+            k.lift.store(c[0].max(c[1]).to_bits(), Ordering::Relaxed);
             for (n, _) in &k.sends {
                 if let Some(cell) = self.ctl.cells.get(&crank_row(track, *n)) {
-                    cell.store(c.to_bits(), Ordering::Relaxed);
+                    cell.store(c[usize::from(*n)].to_bits(), Ordering::Relaxed);
                 }
             }
         }

@@ -1,7 +1,7 @@
 //! The instrument switch at the top of an instrument track's inspector (a canvas or a piano roll
 //! instrument): first "midi out", on or off by itself (the track's notes to a MIDI port and
 //! channel, see `midi`); under it "internal", what the track sounds with itself, one of
-//! tg-synth · tg-mid · tg-piano · plug-in · off.
+//! tg-synth · tg-mid · tg-piano · tg-noise · plug-in · off.
 //!
 //! - **plug-in** plays a hosted instrument (VST3, CLAP, Audio Units: whatever the engine
 //!   hosts; the other built-in instruments that have no place of their own, such as the
@@ -40,7 +40,7 @@ use crate::ui::popover::{Align, anchored};
 use crate::ui::theme;
 use iced::widget::{Row, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
-use soundcraft_dsp::plugins::{mid::MID_ID, piano::PIANO_ID};
+use soundcraft_dsp::plugins::{mid::MID_ID, noise::NOISE_ID, piano::PIANO_ID};
 use soundcraft_engine::model::TrackId;
 use soundcraft_mix::INSTRUMENT_SLOT;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,15 +51,17 @@ pub enum Pos {
     Synth,
     Mid,
     Piano,
+    Noise,
     Plugin,
     Off,
 }
 
 /// The switch's positions in order: label, tip.
-pub const POSITIONS: [(Pos, &str, &str); 5] = [
+pub const POSITIONS: [(Pos, &str, &str); 6] = [
     (Pos::Synth, crate::studio::SYNTH_NAME, "tg-synth: two oscillators through a filter, the classic subtractive synth"),
     (Pos::Mid, "tg-mid", "tg-mid: the general midi sounds, a pick of 128"),
     (Pos::Piano, "tg-piano", "tg-piano: a sampled grand piano"),
+    (Pos::Noise, "tg-noise", "tg-noise: colours of noise, rain and wind, played from a gamepad's sticks and triggers"),
     (Pos::Plugin, "plug-in", "plug-in: a hosted instrument (vst3, clap, audio units), shaped in its own window"),
     (Pos::Off, "off", "off: no sound of its own, here or in a bounce. its notes still go to midi out"),
 ];
@@ -81,6 +83,7 @@ impl Pos {
             Pos::Synth => Some(SYNTH),
             Pos::Mid => Some(MID_ID),
             Pos::Piano => Some(PIANO_ID),
+            Pos::Noise => Some(NOISE_ID),
             Pos::Plugin | Pos::Off => None,
         }
     }
@@ -93,6 +96,7 @@ impl Pos {
             Some(SYNTH) => Pos::Synth,
             Some(MID_ID) => Pos::Mid,
             Some(PIANO_ID) => Pos::Piano,
+            Some(NOISE_ID) => Pos::Noise,
             Some(_) => Pos::Plugin,
         }
     }
@@ -100,7 +104,7 @@ impl Pos {
 
 /// Whether `plugin` is one the "plug-in" position plays (not one with a place of its own).
 pub fn is_plug_in(plugin: &str) -> bool {
-    !matches!(Pos::of(Some(plugin), true), Pos::Synth | Pos::Mid | Pos::Piano)
+    !matches!(Pos::of(Some(plugin), true), Pos::Synth | Pos::Mid | Pos::Piano | Pos::Noise)
 }
 
 /// The switch's options per capsule for these labels (see `controls::group_rows`).
@@ -203,6 +207,17 @@ impl Tangents {
                 self.swap_dormant_rows(&mut s, t, &old_rows, old_plugin, plugin);
             }
         }
+        // A tg-noise cranks the track's two sends from its sticks' edges: made (at off) if missing,
+        // in this step (as tg-chop's are).
+        if r.is_ok()
+            && plugin == NOISE_ID
+            && let Some(ch) = self.channel_of_track(t)
+        {
+            let missing: Vec<usize> = (0..2).filter(|n| !self.has_send(t.0, *n)).collect();
+            for n in missing {
+                r = r.and_then(|()| self.studio.set_send(&key, ch, n, crate::model::mix::send_db(0.0)));
+            }
+        }
         if r.is_ok() {
             m.internal = true;
             s.midi = (m != MidiSetting::default()).then_some(m);
@@ -278,7 +293,7 @@ impl Tangents {
             .map(|(p, label, tip)| ((*label).to_string(), *p == shown, Some(Message::Inst(InstMsg::Pick(id, *p))), (*tip).to_string()))
             .collect();
         if SIXTH.load(Ordering::Relaxed) {
-            options.insert(4, ("tg-sampler".into(), false, None, "a made-up sixth position".into()));
+            options.insert(5, ("tg-sampler".into(), false, None, "a made-up sixth position".into()));
         }
         let labels: Vec<&str> = options.iter().map(|o| o.0.as_str()).collect();
         let rows = rows_for(&labels);
@@ -355,7 +370,7 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
     Some(true)
 }
 
-/// `msg=inst:<synth|mid|piano|plugin|off|midi>`: the inspected instrument's switch there
+/// `msg=inst:<synth|mid|piano|noise|plugin|off|midi>`: the inspected instrument's switch there
 /// (`plugin`: its chooser open; `midi`: midi out on, on a made-up port).
 fn look_pos(app: &mut Tangents, name: &str) -> Option<bool> {
     let what = name.strip_prefix("inst:")?;
@@ -371,6 +386,7 @@ fn look_pos(app: &mut Tangents, name: &str) -> Option<bool> {
             crate::piano_samples::ensure(true);
             Pos::Piano
         }
+        "noise" => Pos::Noise,
         "plugin" => Pos::Plugin,
         // A plug-in playing (the built-in sampler stands in: the look hosts no plug-ins).
         "sampler" => {

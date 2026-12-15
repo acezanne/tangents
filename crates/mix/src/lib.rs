@@ -1259,6 +1259,9 @@ mod stops_tests;
 mod duck_tests;
 
 #[cfg(test)]
+mod noise_key_tests;
+
+#[cfg(test)]
 mod wrap_tests;
 
 #[cfg(test)]

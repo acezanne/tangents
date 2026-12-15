@@ -71,6 +71,9 @@ impl Feed {
 struct Fwd<'a> {
     inner: &'a mut dyn Plugin,
     shift: usize,
+    /// The insert is an instrument keyed by the source (tg-noise): hits go to `key_on`, never to
+    /// `note_on` (its own played notes).
+    key: bool,
 }
 
 impl Plugin for Fwd<'_> {
@@ -87,7 +90,12 @@ impl Plugin for Fwd<'_> {
     }
     fn process(&mut self, _io: &mut [Vec<f32>], _frames: usize) {}
     fn note_on(&mut self, offset: usize, note: u8, velocity: u8) {
-        self.inner.note_on(offset.saturating_add(self.shift), note, velocity);
+        let at = offset.saturating_add(self.shift);
+        if self.key {
+            self.inner.key_on(at, note, velocity);
+        } else {
+            self.inner.note_on(at, note, velocity);
+        }
     }
     fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, _variant: u8) {
         self.note_on(offset, note, velocity);
@@ -107,6 +115,16 @@ pub(crate) fn release(feeds: &mut [Feed; FEEDS], plugins: &[Option<PluginSlot>])
     }
 }
 
+/// Feeds the track's instrument, one that wants a key (tg-noise: `source` and `note` as
+/// tg-duck's), the hits of its source: as `feed_one`, but through `key_on`, so they can never be
+/// taken for the instrument's own notes. Call after its parameters are set and before it
+/// processes; `slot` is the instrument's, `i` its slot number.
+pub(crate) fn feed_key(s: &Session, t: &Track, i: usize, slot: &mut PluginSlot, feeds: &mut [Feed; FEEDS], live: &LiveInput<'_>, blk: Block) {
+    if slot.plugin.wants_key() {
+        feed(s, t, (i, 0, true), slot, feeds, live, blk);
+    }
+}
+
 /// Feeds tg-duck insert `i` of track `t`, the `rank`th of the strip's that run (from 0), the
 /// triggers of the block `blk` (call after its parameters are set and before it processes).
 /// From the [`FEEDS`]th on, nothing.
@@ -121,6 +139,11 @@ pub(crate) fn feed_one(
     live: &LiveInput<'_>,
     blk: Block,
 ) {
+    feed(s, t, (i, rank, false), slot, feeds, live, blk);
+}
+
+fn feed(s: &Session, t: &Track, (i, rank, key): (usize, usize, bool), slot: &mut PluginSlot, feeds: &mut [Feed; FEEDS], live: &LiveInput<'_>, blk: Block) {
+    let reset = |p: &mut dyn Plugin| if key { p.key_reset() } else { p.all_notes_off() };
     let Some(f) = feeds.get_mut(rank) else { return };
     if f.slot != i {
         // Another insert now (inserts moved, one went or came): start afresh.
@@ -134,13 +157,13 @@ pub(crate) fn feed_one(
     if id != f.source {
         f.source = id;
         f.restart();
-        slot.plugin.all_notes_off();
+        reset(slot.plugin.as_mut());
     }
     let Some(src) = src else { return };
     if live.monitor_only {
         f.next = None;
     } else {
-        shadow(s, src, slot.plugin.as_mut(), f, live, blk);
+        shadow(s, src, slot.plugin.as_mut(), f, live, blk, key);
     }
     // Live input the source plays: when it arrives.
     if midi_thru(src) {
@@ -148,7 +171,11 @@ pub(crate) fn feed_one(
         for e in live.midi {
             if e.status & 0xF0 == 0x90 && e.data2 & 0x7F > 0 && input.accepts(live.ports.and_then(|p| p.name(e.port)), e.channel()) {
                 let at = usize::try_from(e.offset).unwrap_or(0).min(blk.frames.saturating_sub(1));
-                slot.plugin.note_on(at, e.data1 & 0x7F, e.data2 & 0x7F);
+                if key {
+                    slot.plugin.key_on(at, e.data1 & 0x7F, e.data2 & 0x7F);
+                } else {
+                    slot.plugin.note_on(at, e.data1 & 0x7F, e.data2 & 0x7F);
+                }
             }
         }
     }
@@ -192,26 +219,30 @@ fn window(next: Option<Samples>, blk: Block, ahead: Samples, looped: Option<(Sam
     (out, k)
 }
 
-fn shadow(s: &Session, src: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &LiveInput<'_>, blk: Block) {
+fn shadow(s: &Session, src: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &LiveInput<'_>, blk: Block, key: bool) {
     let ahead = (f64::from(LOOKAHEAD_MS) * s.sample_rate.as_f64() / 1000.0).round() as i64;
     let looped = live.looped.filter(|(a, b)| b > a && blk.pos >= *a && blk.pos < *b);
     let (pieces, n) = window(f.next, blk, ahead, looped);
     if n == 0 || pieces[0].2 == 0 {
         // A start or a jump: what the insert was told no longer holds.
         f.restart();
-        plugin.all_notes_off();
+        if key {
+            plugin.key_reset();
+        } else {
+            plugin.all_notes_off();
+        }
     }
     for &(at, len, d) in pieces.iter().take(n) {
         if len == 0 {
             continue;
         }
-        piece(s, src, plugin, f, live, at, len, d);
+        piece(s, src, plugin, f, live, (at, len, d), key);
         f.next = Some(at.saturating_add(len as i64));
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &LiveInput<'_>, pos: Samples, frames: usize, d: Samples) {
+fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &LiveInput<'_>, (pos, frames, d): (Samples, usize, Samples), key: bool) {
     // The source's gate, without its side effects: a stopped or armed track strikes nothing.
     // (An armed track's first hits on the bar it comes in on are not anticipated.)
     let running = live.free_clock.is_some();
@@ -232,7 +263,7 @@ fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &L
         let k = k - origin.map_or(0, |(_, ahead)| super::free_run::pass_at(ahead, 0, len));
         (k.rem_euclid(i64::from(n.max(1))), ticks)
     });
-    let mut fwd = Fwd { inner: plugin, shift: usize::try_from(d).unwrap_or(0) };
+    let mut fwd = Fwd { inner: plugin, shift: usize::try_from(d).unwrap_or(0), key };
     let var = live.variance.and_then(|v| v.get(t.id));
     let mut state = super::variance::State { held: &mut f.held, sounding: &mut f.sounding, offs: &mut f.offs, src: &mut f.src };
     super::variance::switch(&mut state, (&mut f.var_on, var.is_some()), false, &f.live, &mut fwd);

@@ -355,6 +355,17 @@ fn a_mid_on_a_track_rests() {
 }
 
 #[test]
+fn a_noise_on_a_track_rests_at_level_0_and_sounding() {
+    rests("tg-noise at rest, level 0", |l| msg(l, "noise"));
+    // (Held by a pad with a trigger down, the noise sounds with the transport stopped: its meters
+    // and spectrum animate then, as for any sound, so that state is not a rest.)
+    rests_driven("tg-noise sounding", |l, d| {
+        msg(l, "noise-busy");
+        play_then_pause(l, d, 1.0);
+    });
+}
+
+#[test]
 fn an_audio_track_with_a_kept_take_rests() {
     rests("audio take kept", |l| {
         msg(l, "rec:audio:stopped");

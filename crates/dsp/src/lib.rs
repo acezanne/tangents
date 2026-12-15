@@ -277,6 +277,18 @@ pub trait Plugin: Send {
     fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, _variant: u8) {
         self.note_on(offset, note, velocity);
     }
+    /// A hit of the instrument's *key* track at a sample offset within the next block (some
+    /// arrive early, up to tg-duck's lookahead): what tg-noise ducks on. Never one of the
+    /// instrument's own notes (those are [`Plugin::note_on`]); every other plugin ignores it.
+    fn key_on(&mut self, _offset: usize, _note: u8, _velocity: u8) {}
+    /// Whether the instrument wants a key feed (its `source` and `note` parameters name the
+    /// track and pitch, as tg-duck's do): the host then hands it that track's hits as
+    /// [`Plugin::key_on`].
+    fn wants_key(&self) -> bool {
+        false
+    }
+    /// The key's schedule jumped or its source changed: the hits told and not yet struck are void.
+    fn key_reset(&mut self) {}
     fn note_off(&mut self, _offset: usize, _note: u8) {}
     /// Instruments: any other MIDI 1.0 channel message (control change, pitch bend, pressure,
     /// program change) at a sample offset within the next block.
