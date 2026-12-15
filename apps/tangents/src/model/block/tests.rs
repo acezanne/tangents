@@ -159,3 +159,84 @@ fn blocks_round_trip_and_older_shapes_have_none() {
     let old: crate::model::shapes::Shape = serde_json::from_str(r#"{"inst":0,"anchors":[{"at":{"t":0.0,"d":0.0}}]}"#).unwrap();
     assert!(old.block.is_none() && !old.mod_curve);
 }
+
+#[test]
+fn an_inner_voice_dragged_moves_alone_on_the_lines_or_free_and_stays_between_its_neighbours() {
+    let s = c_major();
+    let b = block(0.0, 7.0);
+    assert_eq!(b.pitches(&s), vec![48, 52, 57, 60]);
+    // The lower inner voice (e) up to f: only it moves.
+    let f = b.voice_dragged(&s, 1, 3.2, false).unwrap();
+    assert_eq!(f.pitches(&s), vec![48, 53, 57, 60]);
+    assert_eq!((f.d0, f.d1, f.steps), (b.d0, b.d1, b.steps), "the box stays");
+    // Free: the nearest semitone (g# between g and a); on the lines: the nearest line.
+    assert_eq!(b.voice_dragged(&s, 1, 4.5, true).unwrap().pitches(&s), vec![48, 56, 57, 60]);
+    // Held a line (or a semitone) from its neighbours: never onto or past them.
+    assert_eq!(b.voice_dragged(&s, 1, 10.0, false).unwrap().pitches(&s), vec![48, 55, 57, 60]);
+    assert_eq!(b.voice_dragged(&s, 1, -3.0, false).unwrap().pitches(&s), vec![48, 50, 57, 60]);
+    assert_eq!(b.voice_dragged(&s, 2, 10.0, true).unwrap().pitches(&s), vec![48, 52, 59, 60]);
+    // The bottom and the top are not inner voices.
+    assert!(b.voice_dragged(&s, 0, 2.0, false).is_none() && b.voice_dragged(&s, 3, 2.0, false).is_none());
+    // Its row is picked by its voice; the bottom's and top's rows are the box's edges.
+    let rows = f.voice_rows(&s, 0.25);
+    assert_eq!(rows.iter().map(|(k, r)| (*k, r.pitch)).collect::<Vec<_>>(), vec![(1, 53), (2, 57)]);
+}
+
+#[test]
+fn a_moved_voice_keeps_its_place_in_the_box_stretched_moved_or_given_other_steps() {
+    let s = c_major();
+    let b = block(0.0, 7.0).voice_dragged(&s, 1, 3.0, false).unwrap();
+    assert!(b.voices_moved());
+    // Twice as tall: three sevenths up is degree 6 (b); the even voice at two thirds.
+    let tall = b.mapped(&Affine::scale_about(1.0, 2.0, 0.0, 0.0));
+    assert_eq!(tall.pitches(&s), vec![48, 59, 64, 72]);
+    // Up an octave: an octave up.
+    assert_eq!(b.shifted(0.0, 7.0).pitches(&s), vec![60, 65, 69, 72]);
+    // Mirrored in pitch: the moved voice is now the upper one, as far from the top.
+    let m = b.mapped(&Affine::scale_about(1.0, -1.0, 0.0, 3.5));
+    assert_eq!(m.voice(2).map(|v| (v.at * 7.0).round()), Some(4.0));
+    assert_eq!(m.pitches(&s), vec![48, 52, 55, 60]);
+    // Three steps: it goes to the nearest (the middle one, at a half); the others even.
+    let three = b.with_steps(3);
+    assert_eq!((three.voice(1), three.voice(2).is_some(), three.voice(3)), (None, true, None));
+    assert_eq!(three.pitches(&s), vec![48, 52, 53, 57, 60]);
+    // One step: it is that one; none: gone.
+    assert_eq!(b.with_steps(1).pitches(&s), vec![48, 53, 60]);
+    assert!(b.with_steps(0).voices.is_empty());
+    // Two voices wanting one step: the nearer keeps it.
+    let both = b.voice_dragged(&s, 2, 5.0, false).unwrap();
+    assert_eq!(both.with_steps(1).pitches(&s), vec![48, 53, 60]);
+    // The same steps: the same voices.
+    assert_eq!(b.with_steps(2), b);
+}
+
+#[test]
+fn voices_reset_and_an_untouched_block_is_as_it_was() {
+    let s = c_major();
+    let b = block(0.0, 7.0);
+    let moved = b.voice_dragged(&s, 2, 4.0, false).unwrap();
+    assert_eq!(moved.with_voice(2, None), b, "back to even: the block as it was");
+    assert_eq!(moved.voices_reset(), b);
+    let text = serde_json::to_string(&b).unwrap();
+    assert!(!text.contains("voices"), "{text}");
+    let text = serde_json::to_string(&moved).unwrap();
+    assert_eq!(serde_json::from_str::<Block>(&text).unwrap(), moved);
+    // A block saved before voices: none moved, the same notes.
+    let old: Block = serde_json::from_str(r#"{"t0":0.0,"t1":4.0,"d0":0.0,"d1":7.0}"#).unwrap();
+    assert_eq!(old, b);
+    assert_eq!(old.notes(&s, sixteenths(), 64 * Q), b.notes(&s, sixteenths(), 64 * Q));
+}
+
+#[test]
+fn a_held_chords_inner_tones_are_its_voices() {
+    let s = c_major();
+    let b = Block::of_chord(0.0, 4.0, &[50, 53, 57, 60], &s);
+    assert_eq!(b.inner(), 2);
+    // f down to e: the d minor seventh's third lowered, the others its own.
+    let e = b.voice_dragged(&s, 1, 2.0, false).unwrap();
+    assert_eq!(e.pitches(&s), vec![50, 52, 57, 60]);
+    assert!(e.chord.is_some(), "still the held chord");
+    // Up an octave: the chord's tones and the moved voice with it.
+    assert_eq!(e.shifted(0.0, 7.0).pitches(&s), vec![62, 64, 69, 72]);
+    assert_eq!(e.voices_reset().pitches(&s), vec![50, 53, 57, 60]);
+}

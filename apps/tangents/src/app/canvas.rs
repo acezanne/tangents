@@ -98,6 +98,8 @@ pub enum CanvasDrag {
     },
     /// Select tool: moving, bending or transforming shapes.
     Edit(EditDrag),
+    /// Select tool: a block chord's inner voice dragged up or down (see `block_voices`).
+    Voice(super::block_voices::VoiceDrag),
     /// Select tool: a marquee from `from` to `to`, adding to the shapes in `base`.
     Marquee {
         from: Point,
@@ -603,6 +605,7 @@ impl Tangents {
                 self.canvas.drag = Some(CanvasDrag::Pull { at: from });
             }
             Some(CanvasDrag::Edit(d)) => self.canvas.drag = Some(CanvasDrag::Edit(self.edit_drag(d, at, mods))),
+            Some(CanvasDrag::Voice(d)) => self.canvas.drag = Some(CanvasDrag::Voice(self.voice_drag(d, at, mods))),
             Some(CanvasDrag::Marquee { from, base, .. }) => {
                 self.marquee_to(from, at, &base);
                 self.canvas.drag = Some(CanvasDrag::Marquee { from, to: at, base });
@@ -637,6 +640,7 @@ impl Tangents {
             }
             Some(CanvasDrag::Edit(d)) if d.gesture.is_some() => self.studio.end_gesture(),
             Some(CanvasDrag::WaveGrip { gesture: Some(_), .. }) => self.studio.end_gesture(),
+            Some(CanvasDrag::Voice(d)) if d.gesture.is_some() => self.studio.end_gesture(),
             _ => {}
         }
         // A curve being placed keeps the extension until it is finished.
@@ -756,6 +760,7 @@ impl Tangents {
                 let w = self.canvas.shapes.get(*i)?.wave?;
                 Some((*at, if *width { format!("width {:.0} %", w.width * 100.0) } else { wave::freq_label(&w, bar) }))
             }
+            Some(CanvasDrag::Voice(d)) => self.voice_label(d),
             _ => None,
         }
     }

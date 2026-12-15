@@ -687,3 +687,29 @@ fn a_mixdown_of_a_scratchpad_progression_changes_on_the_samples_the_live_player_
     }
     assert_eq!(k, mine.len(), "every change met");
 }
+
+#[test]
+fn make_this_the_1_is_refused_while_a_part_plays_or_a_take_records_and_parts_stay_as_they_are() {
+    let mut r = rig(2);
+    two_bar_take(&mut r);
+    // A take recording (its pick waiting): refused.
+    let notes = r.a.studio.notes();
+    r.a.make_the_one(960 * 4);
+    assert!(r.a.status.as_ref().is_some_and(|s| s.0.starts_with("can't: a chord take")), "{:?}", r.a.status);
+    assert_eq!(r.a.studio.notes(), notes, "nothing turned");
+    // Kept, it plays as part A against the song's beats: refused.
+    assert!(r.a.sections_enter());
+    assert!(r.a.part_playing().is_some());
+    r.a.status = None;
+    r.a.make_the_one(960 * 4);
+    assert!(r.a.status.as_ref().is_some_and(|s| s.0.starts_with("can't: a song part")), "{:?}", r.a.status);
+    assert_eq!(r.a.studio.notes(), notes, "nothing turned");
+    // Stopped: the arrangement turns; the parts (no place in it) are as they were.
+    let parts = r.a.projects.meta.sections.clone();
+    let _ = r.a.update(Message::Section(SectionMsg::Cancel));
+    r.a.status = None;
+    r.a.make_the_one(960 * 4);
+    assert!(r.a.status.is_none(), "{:?}", r.a.status);
+    assert_ne!(r.a.studio.notes(), notes, "turned");
+    assert_eq!(r.a.projects.meta.sections, parts);
+}

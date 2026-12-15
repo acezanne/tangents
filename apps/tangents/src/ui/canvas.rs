@@ -303,6 +303,7 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
         if let Some(b) = &s.block {
             (b.steps, b.skew.to_bits(), b.roll.to_bits()).hash(h);
             b.chord.as_ref().map(|c| (&c.pitches, c.at.to_bits())).hash(h);
+            b.voices.iter().map(|v| v.map(|v| (v.at.to_bits(), v.free))).for_each(|v| v.hash(h));
         }
     }
 }
@@ -649,9 +650,38 @@ impl Canvas<'_> {
         }
         let v = self.view;
         if self.tool == CanvasTool::Select {
+            // A block chord's inner note: its voice is dragged up or down.
+            if let Some((i, k)) = self.voice_at(p) {
+                return Hover::Grid(Pick::Voice(i, k));
+            }
             return Hover::Grid(pick_masked(v, &self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s)));
         }
         Hover::Grid(shapes::hit_test_where(&self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s)).map_or(Pick::Empty, Pick::Shape))
+    }
+
+    /// The block chord's inner voice under `p` (see `model::canvas::voice_under`).
+    fn voice_at(&self, p: Point) -> Option<(usize, usize)> {
+        crate::model::canvas::voice_under(self.view, &self.shapes, &self.scales, &self.scale, self.time.steps.beats(), (p.x, p.y), |s| self.usable(s))
+    }
+
+    /// The inner voice the pointer is on or drags: its row brighter, a soft band behind it.
+    fn draw_hot_voice(&self, f: &mut Frame, i: usize, k: usize) {
+        let Some((s, b)) = self.shapes.get(i).and_then(|s| Some((s, s.block.as_deref()?))) else { return };
+        let scale = self.scales.get(s.inst).unwrap_or(&self.scale);
+        let Some((_, r)) = b.voice_rows(scale, self.time.steps.beats()).into_iter().find(|(v, _)| *v == k) else { return };
+        let (x0, x1, y) = (self.view.x_of(r.from), self.view.x_of(r.to), self.view.y_of(r.degree));
+        let c = self.color_at(s.inst, r.degree);
+        let h = (self.view.row_h * 0.8).clamp(4.0, 12.0);
+        rounded(f, Rectangle { x: x0, y: y - h / 2.0, width: (x1 - x0).max(1.0), height: h }, h / 2.0, fade(c, 0.16));
+        let inset = 3.0_f32.min((x1 - x0) / 4.0);
+        glow(f, &[Point::new(x0 + inset, y), Point::new(x1 - inset, y)], &|a| Style::Solid(fade(c, a)), 1.8, self.alpha_of(s.inst));
+        // Up and down: two small chevrons over and under its middle.
+        let (mx, gap, w) = ((x0 + x1) / 2.0, h / 2.0 + 3.0, 3.5);
+        let ink = Stroke::default().with_width(1.2).with_color(fade(theme::text(), 0.8)).with_line_cap(LineCap::Round);
+        for dir in [-1.0_f32, 1.0] {
+            let tip = y + dir * (gap + w);
+            f.stroke(&polyline(&[Point::new(mx - w, tip - dir * w), Point::new(mx, tip), Point::new(mx + w, tip - dir * w)]), ink);
+        }
     }
 
     /// A press it does not take: a margin marquee's candidate while the select tool is on.
@@ -996,6 +1026,13 @@ impl Canvas<'_> {
             {
                 self.stroke_shape(f, s, 1.4, self.alpha_of(s.inst), area);
             }
+            let voice = match (state.pressed, state.grip, state.hover) {
+                (true, Pick::Voice(i, k), _) | (false, _, Hover::Grid(Pick::Voice(i, k))) => Some((i, k)),
+                _ => None,
+            };
+            if let Some((i, k)) = voice.filter(|_| self.tool == CanvasTool::Select) {
+                self.draw_hot_voice(f, i, k);
+            }
             self.draw_balls(f);
             self.draw_extension(f, size);
             self.draw_draft(f, state, area);
@@ -1307,7 +1344,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 // again only where the select tool found a handle or the box).
                 let v = self.view;
                 let tip = match state.hover {
-                    Hover::Grid(Pick::Shape(i)) => Some(i),
+                    Hover::Grid(Pick::Shape(i) | Pick::Voice(i, _)) => Some(i),
                     Hover::Grid(Pick::Empty) | Hover::None | Hover::Ruler | Hover::Head | Hover::Bar(_) => None,
                     Hover::Grid(_) => at.and_then(|p| shapes::hit_test_where(&self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s))),
                 };
@@ -1458,6 +1495,8 @@ fn cursor_for(grip: Pick, pressed: bool, mods: Mods) -> mouse::Interaction {
         }
         Pick::Anchor(_) | Pick::Handle(..) => I::Move,
         Pick::Freq(_) | Pick::Width(_) => I::ResizingHorizontally,
+        // A block chord's inner note: up or down.
+        Pick::Voice(..) => I::ResizingVertically,
         Pick::Shape(_) if pressed => I::Grabbing,
         Pick::Shape(_) => I::Grab,
         Pick::Empty => I::default(),

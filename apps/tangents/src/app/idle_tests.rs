@@ -423,6 +423,34 @@ fn a_controller_on_a_shape_at_rest_rests() {
 }
 
 #[test]
+fn a_block_chord_with_the_pointer_on_an_inner_note_rests() {
+    rests("hovered block voice", |l| {
+        let _ = l.app.update(Message::SetEditor(crate::state::Editor::Canvas));
+        let _ = l.app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
+        let b = crate::model::block::Block::new(crate::model::shapes::Pt::new(0.0, 0.0), crate::model::shapes::Pt::new(4.0, 7.0));
+        let scale = l.app.inst_scale(0);
+        let moved = b.voice_dragged(&scale, 1, 3.0, false).unwrap_or(b);
+        l.app.edit_shapes("setup", vec![crate::model::shapes::Shape::of_block(0, moved.clone())]);
+        let row = moved.voice_rows(&scale, l.app.steps().beats()).first().map(|r| r.1);
+        if let Some(r) = row {
+            // The canvas's place in the window: found by a press on its empty grid.
+            let probe = Point::new(700.0, 300.0);
+            let at = l.press_messages(probe).into_iter().find_map(|m| match m {
+                Message::Canvas(crate::ui::canvas::CanvasInput::Press { at, .. }) => Some(at),
+                _ => None,
+            });
+            l.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+            if let Some(at) = at {
+                let (x, y) = l.app.canvas_view().to_screen(crate::model::shapes::Pt::new(2.0, r.degree));
+                let p = Point::new(x + probe.x - at.x, y + probe.y - at.y);
+                l.rest_pointer(p);
+                step(l, &format!("move={},{}", p.x, p.y));
+            }
+        }
+    });
+}
+
+#[test]
 fn autorepeat_ghosts_rest() {
     rests("autorepeat drums", |l| {
         msg(l, "autorepeat:drums");

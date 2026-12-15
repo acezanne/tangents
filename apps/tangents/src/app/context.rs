@@ -82,6 +82,8 @@ pub enum CtxMsg {
     Variation(usize),
     Plain(usize),
     Reset(usize),
+    /// A block chord's inner voices evenly spaced again (see `block_voices`).
+    ResetVoices(usize),
     /// The selected shapes onto instrument `inst` as notes (a modulation curve among them
     /// plays notes again), or (`None`) made modulation curves (see `Shape::mod_curve`).
     Layer(Option<usize>),
@@ -142,6 +144,10 @@ impl Tangents {
             CtxMsg::Reset(i) => {
                 self.ctx.menu = None;
                 self.edit_one("shape-reset", i, |s| s.env.is_some().then(|| s.reset()));
+            }
+            CtxMsg::ResetVoices(i) => {
+                self.ctx.menu = None;
+                self.voice_reset(i, None);
             }
             CtxMsg::Layer(to) => {
                 self.ctx.menu = None;
@@ -217,6 +223,8 @@ impl Tangents {
         let v = self.canvas_view();
         let usable = self.editable_mask();
         let hit = shapes::hit_test_where(&self.shown_shapes(), (at.x, at.y), crate::model::canvas::HIT_TOL, move |q| v.to_screen(q), |s| usable(s));
+        // A block chord's inner note is the block's too.
+        let hit = hit.or_else(|| (self.view.canvas_tool == crate::state::CanvasTool::Select).then(|| self.voice_under(at)).flatten().map(|(i, _)| i));
         if self.ctx.picking.is_none()
             && let Some(i) = hit
             && !self.view.shape_sel.contains(&i)
@@ -499,6 +507,9 @@ impl Tangents {
             }
             if s.is_made() && s.block.is_none() {
                 made.push(entry("make plain shape", Message::Ctx(CtxMsg::Plain(i))));
+            }
+            if s.block.as_ref().is_some_and(|b| b.voices_moved()) {
+                made.push(entry("reset voices", Message::Ctx(CtxMsg::ResetVoices(i))));
             }
             if !made.is_empty() {
                 col = col.push(hairline());

@@ -114,7 +114,17 @@ impl Tangents {
         let usable = self.editable_mask();
         // Picked as they show (their offsets and scales applied, see `model::shape_xf`).
         let shown = self.shown_shapes().into_owned();
-        match pick_masked(v, &shown, &sel, self.view.anchor_sel, p, |s| usable(s)) {
+        let picked = pick_masked(v, &shown, &sel, self.view.anchor_sel, p, |s| usable(s));
+        // A block chord's inner note (the selection's handles first): its voice (see
+        // `block_voices`). Not inside a group being edited from outside it.
+        if !picked.is_grip()
+            && let Some((i, k)) = self.voice_under(at)
+            && (self.view.group_iso.is_empty() || self.canvas.shapes[i].group.starts_with(&self.view.group_iso))
+        {
+            self.voice_press(i, k, at, double);
+            return;
+        }
+        match picked {
             Pick::Handle(anchor, side) => {
                 let shape = sel[0];
                 self.begin_edit(Grip::Handle { anchor, side }, &[shape], at, "bend");
@@ -175,7 +185,7 @@ impl Tangents {
                 let all = self.view.shape_sel.clone();
                 self.begin_edit(Grip::Move { grab: i }, &all, at, "move-shape");
             }
-            Pick::Empty => {
+            Pick::Empty | Pick::Voice(..) => {
                 self.view.group_iso.clear();
                 self.begin_marquee(at, mods.shift);
             }

@@ -435,3 +435,36 @@ fn a_full_width_shapes_panel_goes_under_or_over_it_clear_of_its_box() {
     let (top, bottom) = (r.y0.min(r.y1) - reach, r.y0.max(r.y1) + reach);
     assert!(f64::from(p.y) >= bottom || f64::from(p.y) < top, "off the box and its knob: {p:?} {top} {bottom}");
 }
+
+#[test]
+fn a_block_chords_inner_notes_show_the_up_down_cursor_and_its_edges_the_hand() {
+    let b = crate::model::block::Block::new(Pt::new(0.0, 0.0), Pt::new(4.0, 7.0));
+    let Some((mut look, off)) = window(vec![Shape::of_block(0, b.clone())]) else { return };
+    let rows = b.voice_rows(&look.app.inst_scale(0), look.app.steps().beats());
+    assert_eq!(rows.len(), 2, "two inner notes");
+    for (_, r) in &rows {
+        let p = win(&look, off, 2.0, r.degree);
+        to(&mut look, p);
+        assert_eq!(look.interaction(), Some(mouse::Interaction::ResizingVertically), "inner note at {}", r.degree);
+    }
+    // The bottom and top are the box's edges: the block, taken whole.
+    for d in [0.0, 7.0] {
+        let p = win(&look, off, 2.0, d);
+        to(&mut look, p);
+        assert_eq!(look.interaction(), Some(mouse::Interaction::Grab), "edge at {d}");
+    }
+    // Inside, off the notes: nothing.
+    let p = win(&look, off, 2.0, (rows[0].1.degree + rows[1].1.degree) / 2.0);
+    to(&mut look, p);
+    assert_eq!(look.interaction(), Some(mouse::Interaction::default()));
+    // Pressed and dragged through the window: the voice moves (one undo step).
+    let p = win(&look, off, 2.0, rows[0].1.degree);
+    let q = win(&look, off, 2.0, rows[0].1.degree + 1.0);
+    to(&mut look, p);
+    look.settle(&[PRESS]);
+    to(&mut look, Point::new(p.x, p.y - 4.0));
+    to(&mut look, q);
+    assert_eq!(look.interaction(), Some(mouse::Interaction::ResizingVertically), "while dragging too");
+    look.settle(&[RELEASE]);
+    assert!(look.app.canvas.shapes[0].block.as_deref().unwrap().voices_moved());
+}

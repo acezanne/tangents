@@ -121,6 +121,8 @@ pub enum Pick {
     /// The lone selected wave's frequency handle, its pulse width handle.
     Freq(usize),
     Width(usize),
+    /// An inner voice of a block chord (shape, voice; see `model::block`): dragged up or down.
+    Voice(usize, usize),
     #[default]
     Empty,
 }
@@ -193,6 +195,41 @@ pub fn pick_with(
         return Pick::Box(h);
     }
     shapes::hit_test(shapes, p, HIT_TOL, to).map_or(Pick::Empty, Pick::Shape)
+}
+
+/// The inner voice of a block chord under `p` (shape, voice), the nearest of those under it:
+/// the voice's own row, short of the box's left and right edges (those move the block). Each
+/// instrument's shapes in its scale (`scales`, else `fallback`); the roll on grid steps of `step`
+/// beats.
+#[allow(clippy::too_many_arguments)]
+pub fn voice_under(
+    v: CanvasView,
+    shapes: &[Shape],
+    scales: &[crate::model::render::ScaleMap],
+    fallback: &crate::model::render::ScaleMap,
+    step: f64,
+    p: (f32, f32),
+    usable: impl Fn(&Shape) -> bool,
+) -> Option<(usize, usize)> {
+    let row_h = (v.y_of(0.0) - v.y_of(1.0)).abs();
+    let tol = (row_h * 0.45).clamp(2.0, HIT_TOL);
+    let mut best: Option<(f32, usize, usize)> = None;
+    for (i, s) in shapes.iter().enumerate().rev() {
+        let Some(b) = s.block.as_deref().filter(|_| usable(s)) else { continue };
+        let scale = scales.get(s.inst).unwrap_or(fallback);
+        for (k, r) in b.voice_rows(scale, step) {
+            let (x0, x1, y) = (v.x_of(r.from), v.x_of(r.to), v.y_of(r.degree));
+            let inset = HIT_TOL.min((x1 - x0) / 4.0);
+            let dy = (p.1 - y).abs();
+            if dy <= tol && p.0 >= x0 + inset && p.0 <= x1 - inset && best.is_none_or(|b| dy < b.0) {
+                best = Some((dy, i, k));
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    best.map(|(_, i, k)| (i, k))
 }
 
 /// The line spacing: about three octaves of the scale in the visible height (only roots, fifths

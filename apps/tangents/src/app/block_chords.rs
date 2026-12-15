@@ -130,7 +130,7 @@ impl Tangents {
 /// and popup), `chord-ghost:<degree>` (the matrix's triad on that degree dragged over the
 /// middle of the canvas), `shape-menu:<i>` (shape `i`'s right-click menu), `make-curve:<i>`
 /// (shape `i` made a modulation curve, mapped to the synth's pan), and
-/// `curve-colour:<name>`. None: not one of these.
+/// `curve-colour:<name>`, `block-voice:…` and `voice-at:…` (below). None: not one of these.
 pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
     use crate::state::{CanvasTool, Editor};
     if name == "blocks" {
@@ -160,6 +160,28 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         let _ = app.update(super::Message::SetCanvasTool(CanvasTool::Select));
         app.view.shape_sel = vec![k];
         app.view.anchor_sel = None;
+        return Some(true);
+    }
+    // `block-voice:<n>,<k>,<degree>[,free]`: block `n`'s inner voice `k` dragged to that degree
+    // (see `block_voices`); `voice-at:<n>,<k>`: where its row is on the canvas (printed).
+    if let Some(args) = name.strip_prefix("block-voice:").or_else(|| name.strip_prefix("voice-at:")) {
+        let parts: Vec<&str> = args.split(',').collect();
+        let (Some(n), Some(k)) = (parts.first().and_then(|x| x.parse::<usize>().ok()), parts.get(1).and_then(|x| x.parse::<usize>().ok())) else { return Some(false) };
+        let Some(i) = app.canvas.shapes.iter().enumerate().filter(|(_, s)| s.block.is_some()).nth(n).map(|(i, _)| i) else { return Some(false) };
+        let s = app.canvas.shapes[i].clone();
+        let b = s.block.as_deref()?.clone();
+        let scale = app.inst_scale(s.inst);
+        if name.starts_with("voice-at:") {
+            let (_, r) = b.voice_rows(&scale, app.steps().beats()).into_iter().find(|(v, _)| *v == k)?;
+            let (x, y) = app.canvas_view().to_screen(Pt::new((r.from + r.to) / 2.0, r.degree));
+            println!("voice-at {n},{k}: canvas {x:.1},{y:.1}, degree {:.2}, pitch {}", r.degree, r.pitch);
+            return Some(true);
+        }
+        let Some(d) = parts.get(2).and_then(|x| x.parse::<f64>().ok()) else { return Some(false) };
+        let Some(moved) = b.voice_dragged(&scale, k, d, parts.get(3) == Some(&"free")) else { return Some(false) };
+        let mut all = app.canvas.shapes.clone();
+        all[i] = s.with_block(moved);
+        app.edit_shapes("look", all);
         return Some(true);
     }
     if let Some(d) = name.strip_prefix("chord-ghost:") {

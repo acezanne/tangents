@@ -23,6 +23,7 @@ mod aux_solo;
 mod bars;
 mod basics;
 mod block_chords;
+mod block_voices;
 mod groups;
 mod brick;
 mod brush;

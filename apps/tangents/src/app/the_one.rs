@@ -23,13 +23,19 @@
 //!   (a copy gets copies of them);
 //! - **imported notes' details** (`settings::Detail`), with their notes.
 //!
-//! Untouched, as they are not on the timeline: the chord field, the song parts (they loop on
-//! their own from when they are chosen), the scratchpad, tempo, metre and key (set at the
-//! start only), the performance panel, drum variance's settings (its dice fall step by step on
-//! the free clock, so which variation plays where is decided anew).
+//! Untouched, as they are not on the timeline: the chord field (a choice, no places in time),
+//! the song parts (each a progression in beats of its own cycle, with no place in the
+//! arrangement: `model::sections::Section`), the scratchpad (chords, no times), the lane-scratch
+//! switch, tempo, metre and key (set at the start only), the performance panel, drum variance's
+//! settings. A part *playing* does have a place: its cycle is anchored to the transport's beats
+//! counted straight on (`model::sections::Run::anchor`), as a chord take's recording is; the
+//! turn moves the transport under it, so it is refused while a part plays or a take records
+//! (stopped, a part played again starts on the new bar lines). Drum variance draws its dice
+//! per bar of the timeline and pass of the free clock (`soundcraft_mix`'s `variance`), so after
+//! a turn the same music meets other bars' dice: which variation plays where is decided anew.
 //!
 //! What cannot be turned so it sounds the same is refused before anything changes, with a
-//! "can't: …" in the status line: a code pattern (it counts its bars from the start), physics
+//! "can't: …" in the status line: a song part playing or a chord take recording, a code pattern (it counts its bars from the start), physics
 //! tangents (a ball's path is solved from the start), a canvas shape as a matrix source (its
 //! curve holds its ends), a curve read at two speeds, a loop that does not divide the
 //! arrangement, an audio loop that starts late, a one-shot across the cut or kept playing
@@ -149,6 +155,15 @@ impl Tangents {
     /// Why the arrangement cannot be turned by `off` (see the module notes), if so.
     fn one_refusal(&self, off: i64) -> Res<()> {
         let meta = &self.projects.meta;
+        // A song part plays against the transport's beats counted straight on (and a chord take
+        // records on them): turned under it while it plays, it would go on out of step with
+        // the music. Stopped, a part starts again on the new bar lines when played.
+        if self.sections.take.is_some() {
+            return Err("a chord take is recording: keep it or throw it away first".into());
+        }
+        if self.sections.play.is_some() && self.sec_playing() {
+            return Err("a song part is playing: stop it first".into());
+        }
         if meta.tracks.values().any(|s| s.pattern.is_some()) {
             return Err("a code pattern counts its bars from the start".into());
         }

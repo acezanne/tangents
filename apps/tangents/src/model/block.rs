@@ -18,12 +18,16 @@
 //! **Roll** is a strum on top of that: each note after the first starts `roll` grid steps later
 //! than the one before (the lowest first; negative: from the highest down), its end where it was.
 //!
+//! **Voices**: an inner note (not the bottom or the top) dragged up or down keeps its own place
+//! (see [`Voice`] and the `voices` module): where it is between the bottom and the top, so it
+//! keeps its place in the box when the box is moved or stretched, on the nearest line again.
+//!
 //! The block's notes are worked out here, pure: its left and right edges are put on the grid as
 //! every shape's notes are; the lean and the roll are not (an arpeggio between the lines).
 
 use crate::model::grid::Steps;
 use crate::model::notes::NoteKey;
-use crate::model::render::{ScaleMap, line_of};
+use crate::model::render::ScaleMap;
 use crate::model::shapes::{Anchor, Pt};
 use crate::model::transform::Affine;
 use serde::{Deserialize, Serialize};
@@ -65,6 +69,23 @@ pub struct Block {
     pub roll: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chord: Option<Held>,
+    /// The inner voices' own places, the lowest inner voice first (none: evenly spaced, or the
+    /// held chord's tone). See [`Voice`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voices: Vec<Option<Voice>>,
+}
+
+/// An inner voice moved by hand: where it is between the block's bottom (0) and top (1), and
+/// whether it is off the scale's lines (`free`: on the nearest semitone instead).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Voice {
+    pub at: f64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub free: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 fn steps_default() -> u8 {
@@ -105,7 +126,7 @@ pub fn degree_at(scale: &ScaleMap, p: u8) -> f64 {
 impl Block {
     /// A block from corner `a` to corner `b` (any two opposite ones).
     pub fn new(a: Pt, b: Pt) -> Block {
-        Block { t0: a.t.min(b.t), t1: a.t.max(b.t), d0: a.d.min(b.d), d1: a.d.max(b.d), steps: STEPS_DEFAULT, skew: 0.0, roll: 0.0, chord: None }
+        Block { t0: a.t.min(b.t), t1: a.t.max(b.t), d0: a.d.min(b.d), d1: a.d.max(b.d), steps: STEPS_DEFAULT, skew: 0.0, roll: 0.0, chord: None, voices: Vec::new() }
     }
 
     /// A block holding `pitches` (any order) from `t0` to `t1`, its box from the lowest to the
@@ -117,7 +138,7 @@ impl Block {
         let lo = p.first().map_or(0.0, |x| degree_at(scale, *x));
         let hi = p.last().map_or(lo, |x| degree_at(scale, *x));
         let steps = u8::try_from(p.len().saturating_sub(2)).unwrap_or(STEPS_MAX).min(STEPS_MAX);
-        Block { t0, t1, d0: lo, d1: hi, steps, skew: 0.0, roll: 0.0, chord: Some(Held { pitches: p, at: lo }) }
+        Block { t0, t1, d0: lo, d1: hi, steps, skew: 0.0, roll: 0.0, chord: Some(Held { pitches: p, at: lo }), voices: Vec::new() }
     }
 
     /// How far after the leading edge's earliest point row `y` starts (beats, never negative).
@@ -137,22 +158,10 @@ impl Block {
         [c[0], c[1], c[2], c[3], c[0]].into_iter().map(Anchor::corner).collect()
     }
 
-    /// Its pitches, low to high, in `scale` (see the module notes).
+    /// Its pitches, low to high, in `scale` (see the module notes): its voices' (see
+    /// [`Block::voice_pitches`]), each once.
     pub fn pitches(&self, scale: &ScaleMap) -> Vec<u8> {
-        let mut out: Vec<u8> = match &self.chord {
-            Some(h) => {
-                let at = |d: f64| scale.pitch(line_of(d)).map(i32::from);
-                let shift = match (at(self.d0), at(h.at)) {
-                    (Some(a), Some(b)) => a - b,
-                    _ => 0,
-                };
-                h.pitches.iter().filter_map(|p| u8::try_from(i32::from(*p) + shift).ok()).filter(|p| *p <= 127).collect()
-            }
-            None => {
-                let n = u32::from(self.steps.min(STEPS_MAX)) + 1;
-                (0..=n).filter_map(|k| scale.pitch(line_of(self.d0 + (self.d1 - self.d0) * f64::from(k) / f64::from(n)))).collect()
-            }
-        };
+        let mut out: Vec<u8> = self.voice_pitches(scale).into_iter().flatten().collect();
         out.sort_unstable();
         out.dedup();
         out
@@ -218,9 +227,12 @@ impl Block {
         Block { t0: self.t0 + dt, t1: self.t1 + dt, d0: self.d0 + dd, d1: self.d1 + dd, ..self.clone() }
     }
 
-    /// With `n` steps (an ordinary block again, if it held a chord).
+    /// With `n` steps (an ordinary block again, if it held a chord). Moved voices go to the
+    /// nearest of the new steps (see [`voices::regrouped`]).
     pub fn with_steps(&self, n: u8) -> Block {
-        Block { steps: n.min(STEPS_MAX), chord: None, ..self.clone() }
+        let n = n.min(STEPS_MAX);
+        let voices = if usize::from(n) == self.inner() { self.voices.clone() } else { voices::regrouped(&self.voices, usize::from(n)) };
+        Block { steps: n, chord: None, voices, ..self.clone() }
     }
 
     /// Through the canvas map `m`: stretched, mirrored and slid (a horizontal skew leans it); a
@@ -250,7 +262,9 @@ impl Block {
             (Some(h), false) => (u8::try_from(h.pitches.len().saturating_sub(2)).unwrap_or(STEPS_MAX).min(STEPS_MAX), None),
             (None, _) => (self.steps, None),
         };
-        Block { t0, t1: t0 + width, d0: nd0, d1: nd1, skew, steps, chord, ..self.clone() }
+        // Mirrored in pitch: the voices' order turns over with the box.
+        let voices = if m.d < 0.0 { self.voices_mirrored() } else { self.voices.clone() };
+        Block { t0, t1: t0 + width, d0: nd0, d1: nd1, skew, steps, chord, voices, ..self.clone() }
     }
 
     /// Its turn on a screen of `aspect` (points per degree over points per beat), in degrees:
@@ -269,6 +283,9 @@ impl Block {
         Block { skew: a.to_radians().tan() * aspect.max(0.0), ..self.clone() }
     }
 }
+
+mod voices;
+pub use voices::regrouped;
 
 #[cfg(test)]
 mod tests;
