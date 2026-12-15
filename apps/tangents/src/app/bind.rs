@@ -29,9 +29,13 @@
 //! look as it was), [`Tangents::bound_pad`] (any of the app's xy pads, two axes: the pad drawn
 //! with the input mapping it is given), [`Tangents::bound_range`] (a slider of several heads,
 //! each a fader); the inspector's rows are built from them (the census in `bind/census.rs`
-//! lists what is not yet). To come, in the same shape: `bound_switch` (on/off, stepped),
-//! `bound_segments` (a choice in segments), `bound_stepper` (− value +, [`BoundInput::Step`]).
-//! Each gives, by construction:
+//! lists what is not yet). The stepped ones: [`Tangents::bound_switch`] (`ui::switch`, on/off),
+//! [`Tangents::bound_segments`] (a choice: segments, a group, a chooser's menu; a click is a
+//! [`BoundInput::Pick`], a right click anywhere on it the move menu), [`Tangents::bound_toggle`]
+//! (an LED toggle: a choice of two); driven, the option it sounds as is lit in the accent and
+//! its own setting marked quietly (`controls::Mark`). Auto-automate keeps them in whole steps
+//! (see `model::autoauto`). A stepper (`bound_stepper`, [`BoundInput::Step`]) comes with the
+//! first sound parameter that has one. Each gives, by construction:
 //! its readout; the driven value while rows (or a loop being tried) act on it, with its own
 //! setting as a quiet mark drawn in the control's own canvas (the widget tree keeps its shape);
 //! a double-click resets it; shift is finer; the wheel steps; a press to its release is one undo
@@ -59,14 +63,14 @@ pub enum BoundInput {
     /// An xy pad's.
     Xy(XyInput),
     /// A switch's.
-    #[allow(dead_code, reason = "stage 2: bound_switch")]
     Switch(SwitchInput),
     /// A stepper's − or +.
     #[allow(dead_code, reason = "stage 2: bound_stepper")]
     Step(i8),
     /// A choice picked (segments).
-    #[allow(dead_code, reason = "stage 2: bound_segments")]
     Pick(usize),
+    /// A right click on a control with no input of its own for it (segments, a stepper).
+    Context(Spot),
 }
 
 /// A bound control's message (see the module notes).
@@ -93,7 +97,10 @@ impl BoundEvent {
         match self.input {
             BoundInput::Knob(KnobInput::Begin) | BoundInput::Xy(XyInput::Begin(_)) => Some(-1),
             BoundInput::Knob(KnobInput::End) | BoundInput::Xy(XyInput::End) => Some(1),
-            BoundInput::Knob(KnobInput::Context(_)) | BoundInput::Xy(XyInput::Context(_)) | BoundInput::Switch(SwitchInput::Context(_)) => None,
+            BoundInput::Knob(KnobInput::Context(_))
+            | BoundInput::Xy(XyInput::Context(_))
+            | BoundInput::Switch(SwitchInput::Context(_))
+            | BoundInput::Context(_) => None,
             BoundInput::Switch(SwitchInput::Press | SwitchInput::Hold(true)) => Some(-1),
             BoundInput::Switch(SwitchInput::Release | SwitchInput::Hold(false)) => Some(1),
             _ => Some(0),
@@ -112,7 +119,10 @@ impl BoundEvent {
             BoundInput::Knob(KnobInput::Begin) | BoundInput::Xy(XyInput::Begin(_)) => Some(Touch::Press),
             BoundInput::Knob(KnobInput::Drag { .. }) | BoundInput::Xy(XyInput::Drag { .. }) => Some(Touch::Move),
             BoundInput::Knob(KnobInput::End) | BoundInput::Xy(XyInput::End) => Some(Touch::Release),
-            BoundInput::Knob(KnobInput::Step { .. }) | BoundInput::Step(_) => Some(Touch::Wheel),
+            BoundInput::Knob(KnobInput::Step { .. }) | BoundInput::Step(_) | BoundInput::Pick(_) => Some(Touch::Wheel),
+            // A switch: its press switches it, held to its release (a stepped capture).
+            BoundInput::Switch(SwitchInput::Press | SwitchInput::Hold(true)) => Some(Touch::Press),
+            BoundInput::Switch(SwitchInput::Release | SwitchInput::Hold(false)) => Some(Touch::Release),
             _ => None,
         }
     }
@@ -120,9 +130,17 @@ impl BoundEvent {
     /// Where its right click was (the move menu opens there).
     pub fn spot(&self) -> Option<Spot> {
         match self.input {
-            BoundInput::Knob(KnobInput::Context(s)) | BoundInput::Xy(XyInput::Context(s)) | BoundInput::Switch(SwitchInput::Context(s)) => Some(s),
+            BoundInput::Knob(KnobInput::Context(s))
+            | BoundInput::Xy(XyInput::Context(s))
+            | BoundInput::Switch(SwitchInput::Context(s))
+            | BoundInput::Context(s) => Some(s),
             _ => None,
         }
+    }
+
+    /// Whether it is a click, a change with no release to wait for (a choice picked, a step).
+    pub fn click(&self) -> bool {
+        matches!(self.input, BoundInput::Pick(_) | BoundInput::Step(_))
     }
 
     /// The same control's press (what the tables' targets are read from).
@@ -215,11 +233,13 @@ impl Tangents {
                 };
                 super::matrix::find_param(&plugin, param).map(Spec::of_param)
             }
-            What::Volume | What::Send { .. } | What::Pan | What::Velocity { .. } | What::Variance { .. } => {
+            What::Physics { param, .. } => soundcraft_mix::physics::Param::from_index(*param).map(Spec::of_physics),
+            What::Volume | What::Send { .. } | What::Pan | What::Velocity { .. } | What::Variance { .. } | What::AuxSolo => {
                 let range = self.resolve_target(t).ok()?.range;
                 let (default, decimals, unit) = match t.what {
                     What::Volume | What::Send { .. } => (0.0, 1, "db"),
                     What::Pan => (0.0, 2, ""),
+                    What::AuxSolo => (0.0, 0, ""),
                     _ => (1.0, 2, ""),
                 };
                 Some(Spec::of_range(range, default, decimals, unit))
@@ -265,6 +285,11 @@ impl Tangents {
                     Drive::Rows
                 };
                 Some((v, drive))
+            }
+            // A physics setting: the rows on it at the playhead (see `physics`).
+            (IoKind::Baked, What::Physics { owner, param }) => {
+                let v = self.physics_shown(*owner, *param)?;
+                Some((f64::from(v), if self.live_on(t) { Drive::Controller } else { Drive::Rows }))
             }
             // The hand on it, a controller's row, the rows at the playhead.
             _ => {
@@ -346,6 +371,13 @@ impl Tangents {
             return self.handle(*apply);
         }
         let BoundInput::Knob(input) = e.input else { return Task::none() };
+        // A physics setting: baked into its ball's path (see `physics`).
+        if let Some(What::Physics { owner, param }) = e.axes.first().and_then(|a| a.first()).map(|t| &t.what)
+            && let Some(p) = soundcraft_mix::physics::Param::from_index(*param)
+        {
+            self.physics_knob(*owner, p, input);
+            return Task::none();
+        }
         match input {
             KnobInput::Begin => self.bound_begin(&e.axes),
             KnobInput::Drag { dy, fine } => {
@@ -586,6 +618,78 @@ impl Tangents {
         self.pickable(crate::ui::range::view(r, msg))
     }
 
+    /// An on/off switch (`ui::switch`) as a bound control on `axes`: `sw` as its caller draws it
+    /// (driven too while anything drives its first target); pick mode outlines it. Its inputs go
+    /// as [`Message::Bound`] ([`BoundInput::Switch`]: the move menu, pick mode, the hand, a
+    /// stepped auto-automate capture under `host`), each carrying `apply` of it, the edit.
+    pub(super) fn bound_switch<'a>(
+        &'a self,
+        axes: Vec<Vec<Target>>,
+        host: Option<HostAt>,
+        mut sw: crate::ui::switch::Switch,
+        apply: impl Fn(SwitchInput) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        use crate::ui::switch;
+        sw.driven |= axes.first().and_then(|a| a.first()).is_some_and(|t| self.read_shown(t).is_some());
+        let c: Element<'a, SwitchInput> = iced::widget::canvas(sw).width(switch::WIDTH).height(switch::HEIGHT).into();
+        self.pickable(c.map(move |i| switch_msg(axes.clone(), host.clone(), i, apply(i))))
+    }
+
+    /// While the first target of `axes` is driven: the whole step it is on (0 …: a choice's
+    /// option), for a stepped control to show.
+    pub(super) fn driven_step(&self, axes: &[Vec<Target>]) -> Option<usize> {
+        let t = axes.first()?.first()?;
+        let spec = self.spec_of(t)?;
+        let (v, _) = self.read_shown(t)?;
+        let k = (v - spec.value(0.0)).round();
+        (k >= 0.0).then_some(k as usize)
+    }
+
+    /// A choice in segments (the waves' icons, a `controls::group`) as a bound control on
+    /// `axes`: `draw` makes it, given the option it sounds as while driven (None: not driven;
+    /// it lights that one and marks its own setting quietly, see `controls::Mark`) and the
+    /// message of picking option i. A pick goes as [`Message::Bound`] ([`BoundInput::Pick`]:
+    /// pick mode, a stepped auto-automate capture under `host`), carrying `apply` of it, the
+    /// edit; a right click on it opens the move menu. Pick mode outlines it.
+    pub(super) fn bound_segments<'a>(
+        &'a self,
+        axes: Vec<Vec<Target>>,
+        host: Option<HostAt>,
+        draw: impl FnOnce(Option<usize>, SegOn<'a>) -> Element<'a, Message>,
+        apply: impl Fn(usize) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        let driven = self.driven_step(&axes);
+        let (axes2, host2) = (axes.clone(), host.clone());
+        let pick = move |i: usize| Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Pick(i), host: host.clone(), apply: Some(Box::new(apply(i))) }));
+        let body = draw(driven, Box::new(pick));
+        self.pickable(context_menu(body, axes2, host2))
+    }
+
+    /// An on/off toggle that is clicked (`controls::toggle`, an LED button) as a bound control
+    /// on `axes`: a choice of two (see [`Self::bound_segments`]). `draw` makes it, given whether
+    /// it is on as it sounds, its mark (driven: `controls::Mark::Driven`) and the message of its
+    /// click (its own setting switched); `own` is its own setting; `apply` the edit of option 0
+    /// (off) or 1 (on).
+    pub(super) fn bound_toggle<'a>(
+        &'a self,
+        axes: Vec<Vec<Target>>,
+        host: Option<HostAt>,
+        own: bool,
+        draw: impl FnOnce(bool, crate::ui::controls::Mark, Message) -> Element<'a, Message>,
+        apply: impl Fn(usize) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        use crate::ui::controls::Mark;
+        self.bound_segments(
+            axes,
+            host,
+            move |driven, pick| {
+                let on = driven.map_or(own, |k| k >= 1);
+                draw(on, if driven.is_some() { Mark::Driven } else { Mark::None }, pick(usize::from(!own)))
+            },
+            apply,
+        )
+    }
+
     /// The shapes' field `f` as a binding: on the selected shapes that have it (None: none
     /// has), named by the field.
     pub(super) fn shape_binding(&self, shapes: &[u64], f: Field) -> Option<Binding> {
@@ -616,6 +720,31 @@ pub(crate) fn bar_msg(axes: Vec<Vec<Target>>, host: Option<HostAt>, i: crate::ui
         BarInput::Context(s) => KnobInput::Context(s),
     };
     Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Knob(input), host, apply: Some(Box::new(apply)) }))
+}
+
+/// A switch's input `i` as a bound control's message (see [`Tangents::bound_switch`]), its edit
+/// `apply`.
+pub(crate) fn switch_msg(axes: Vec<Vec<Target>>, host: Option<HostAt>, i: SwitchInput, apply: Message) -> Message {
+    Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Switch(i), host, apply: Some(Box::new(apply)) }))
+}
+
+/// Main's aux solo switch: its input `i` (the hold key's too, with no host: a key is not
+/// auto-automated) as a bound control's message.
+pub(crate) fn aux_switch(a: &Tangents, i: SwitchInput, host: Option<HostAt>) -> Message {
+    let axes = a.aux_solo_target().map(|t| vec![vec![t]]).unwrap_or_default();
+    switch_msg(axes, host, i, Message::Mix(super::mixer::MixMsg::AuxSolo(i)))
+}
+
+/// A bound choice's pick mapping (see [`Tangents::bound_segments`]).
+pub(super) type SegOn<'a> = Box<dyn Fn(usize) -> Message + 'a>;
+
+/// `body` with a right click on it as a bound control's on `axes` (the move menu opens there).
+fn context_menu<'a>(body: Element<'a, Message>, axes: Vec<Vec<Target>>, host: Option<HostAt>) -> Element<'a, Message> {
+    crate::ui::context_area::context_area(body, move |at| {
+        let spot = Spot { at, bounds: iced::Rectangle::new(at, iced::Size::new(1.0, 1.0)) };
+        Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Context(spot), host: host.clone(), apply: None }))
+    })
+    .into()
 }
 
 /// A bound knob-speaking control's input mapping (see [`Tangents::bound_knob`]).
@@ -768,5 +897,7 @@ pub(crate) fn selected_axes(a: &Tangents, f: Field) -> Vec<Vec<Target>> {
 mod census;
 #[cfg(test)]
 mod strip_tests;
+#[cfg(test)]
+mod step_tests;
 #[cfg(test)]
 mod tests;

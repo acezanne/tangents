@@ -91,6 +91,25 @@ pub fn toggle_style(on: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
     }
 }
 
+/// [`toggle_style`] with what drives it marked (see [`Mark`]): driven, its label in the accent.
+pub fn toggle_style_mark(on: bool, mark: Mark) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let base = toggle_style(on);
+    move |t, status| {
+        let mut s = base(t, status);
+        if mark == Mark::Driven && status != button::Status::Disabled {
+            s.text_color = accent();
+        }
+        s
+    }
+}
+
+/// [`toggle`] with what drives it marked (see [`Mark`]).
+pub fn toggle_marked<'a, M: Clone + 'a>(label: impl Into<String>, on: bool, press: Option<M>, mark: Mark) -> Element<'a, M> {
+    let enabled = press.is_some();
+    let content = row![led(on, accent(), enabled), text(label.into()).size(theme::CAPTION)].spacing(LED_GAP).align_y(Alignment::Center);
+    button(content).padding([3, 6]).style(toggle_style_mark(on, mark)).on_press_maybe(press).into()
+}
+
 /// A toggle lit in the accent: an LED and its label; `press` none: disabled.
 pub fn toggle<'a, M: Clone + 'a>(label: impl Into<String>, on: bool, press: Option<M>) -> Element<'a, M> {
     toggle_in(label, on, accent(), press)
@@ -135,6 +154,33 @@ pub fn option_style_in(on: bool, live: bool) -> impl Fn(&Theme, button::Status) 
     }
 }
 
+/// How a bound choice's option shows what drives it (see `app::bind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mark {
+    /// As usual.
+    #[default]
+    None,
+    /// The option as it sounds while something drives it (rows, a loop tried, a controller):
+    /// lit, its label in the accent.
+    Driven,
+    /// Its own setting under them: a faint accent hairline.
+    Own,
+}
+
+/// [`option_style_in`] with what drives it marked (see [`Mark`]).
+pub fn option_style_mark(on: bool, live: bool, mark: Mark) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let base = option_style_in(on, live);
+    move |t, status| {
+        let mut s = base(t, status);
+        match mark {
+            Mark::None => {}
+            Mark::Driven => s.text_color = accent(),
+            Mark::Own => s.border = edge(fade(accent(), 0.45), 1.0, 999.0),
+        }
+        s
+    }
+}
+
 /// One of a few: `options` (label, chosen, press) in one hairline capsule, hairlines between.
 pub fn group<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>) -> Element<'a, M> {
     group_padded(options, [2.0, 9.0])
@@ -142,12 +188,18 @@ pub fn group<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>) -> Elem
 
 /// [`group`] with its options' own padding (vertical, horizontal).
 pub fn group_padded<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, pad: [f32; 2]) -> Element<'a, M> {
+    group_marked(options, pad, &[])
+}
+
+/// [`group_padded`] with each option's [`Mark`] (`marks[i]`, none past its end).
+pub fn group_marked<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, pad: [f32; 2], marks: &[Mark]) -> Element<'a, M> {
     let n = options.len();
     let live = options.iter().any(|o| o.2.is_some());
     let mut r = Row::new().align_y(Alignment::Center);
     for (i, (label, on, press)) in options.into_iter().enumerate() {
         let b = button(text(label).size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad);
-        r = r.push(b.style(option_style_in(on, live)).on_press_maybe(press));
+        let mark = marks.get(i).copied().unwrap_or_default();
+        r = r.push(b.style(option_style_mark(on, live, mark)).on_press_maybe(press));
         if i + 1 < n {
             r = r.push(container(space()).width(1).height(10).style(theme::hairline(line_strong())));
         }
@@ -189,16 +241,22 @@ pub fn group_rows(labels: &[&str], pad_x: f32, room: f32) -> Vec<usize> {
 /// [`group_padded`] with a tip under each option (label, chosen, press, tip), in capsules one
 /// under the other, `rows` options each (see [`group_rows`]).
 pub fn group_tipped<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>, String)>, pad: [f32; 2], rows: &[usize]) -> Element<'a, M> {
+    group_tipped_marked(options, pad, rows, &[])
+}
+
+/// [`group_tipped`] with each option's [`Mark`] (`marks[i]`, none past its end).
+pub fn group_tipped_marked<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>, String)>, pad: [f32; 2], rows: &[usize], marks: &[Mark]) -> Element<'a, M> {
     let live = options.iter().any(|o| o.2.is_some());
-    let mut options = options.into_iter();
+    let mut options = options.into_iter().enumerate();
     let mut col = iced::widget::Column::new().spacing(4);
     for &count in rows {
         let mut r = Row::new().align_y(Alignment::Center);
-        for (i, (label, on, press, tip)) in options.by_ref().take(count).enumerate() {
+        for (i, (k, (label, on, press, tip))) in options.by_ref().take(count).enumerate() {
             if i > 0 {
                 r = r.push(container(space()).width(1).height(10).style(theme::hairline(line_strong())));
             }
-            let b = button(text(label).size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad).style(option_style_in(on, live)).on_press_maybe(press);
+            let mark = marks.get(k).copied().unwrap_or_default();
+            let b = button(text(label).size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad).style(option_style_mark(on, live, mark)).on_press_maybe(press);
             let words = container(text(tip).size(theme::CAPTION)).padding([4, 8]).max_width(280).style(theme::popover);
             r = r.push(iced::widget::tooltip(b, words, iced::widget::tooltip::Position::Bottom).gap(4));
         }

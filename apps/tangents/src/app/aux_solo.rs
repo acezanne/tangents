@@ -20,10 +20,10 @@ use super::mixer::MixMsg;
 use super::{Message, Tangents};
 use crate::model::matrix::{Target, What};
 use crate::model::settings;
-use crate::ui::switch::{self, Switch, SwitchInput};
+use crate::ui::switch::{Switch, SwitchInput};
 use crate::ui::theme::{self, TEXT_SM};
 use iced::keyboard::{self, key::Code, key::Physical};
-use iced::widget::{canvas, container, row, text, tooltip};
+use iced::widget::{container, row, text, tooltip};
 use iced::{Alignment, Element};
 
 /// The hold keys, by their place on the keyboard.
@@ -118,7 +118,8 @@ impl Tangents {
     /// The hold key's press or release as the switch's message (None: not the hold key, or its
     /// repeat, or with a modifier). Its repeats are taken (`Some(None)`) and do nothing.
     pub(super) fn aux_hold_key(&mut self, event: &keyboard::Event) -> Option<Option<Message>> {
-        let hold = |on| Some(Some(Message::Mix(MixMsg::AuxSolo(SwitchInput::Hold(on)))));
+        let axes: Vec<Vec<Target>> = self.aux_solo_target().map(|t| vec![vec![t]]).unwrap_or_default();
+        let hold = |on| Some(Some(super::bind::switch_msg(axes.clone(), None, SwitchInput::Hold(on), Message::Mix(MixMsg::AuxSolo(SwitchInput::Hold(on))))));
         match event {
             keyboard::Event::KeyPressed { physical_key: Physical::Code(code), modifiers, repeat, .. } if HOLD_KEYS.contains(code) => {
                 if !modifiers.is_empty() {
@@ -137,15 +138,19 @@ impl Tangents {
 
     /// The window lost focus: the key lets go.
     pub(super) fn aux_hold_lost(&self) -> Option<Message> {
-        self.aux_hold.on.then_some(Message::Mix(MixMsg::AuxSolo(SwitchInput::Hold(false))))
+        self.aux_hold.on.then(|| super::bind::aux_switch(self, SwitchInput::Hold(false), None))
+    }
+
+    /// The switch as a host (its auto-automate lane opens under the "aux sends" heading).
+    pub(super) fn aux_solo_host(&self) -> super::autoauto::HostAt {
+        super::autoauto::RowAt::place("aux solo", crate::model::mix::Channel::Main)
     }
 
     /// The switch and its words, for the "aux sends" heading.
     pub(super) fn aux_solo_switch(&self) -> Element<'_, Message> {
         let on = self.aux_solo_sounds();
-        let sw = canvas(Switch { on, driven: self.aux_solo_driven() }).width(switch::WIDTH).height(switch::HEIGHT);
-        let sw: Element<'_, SwitchInput> = sw.into();
-        let sw = self.pickable(sw.map(|i| Message::Mix(MixMsg::AuxSolo(i))));
+        let axes = self.aux_solo_target().map(|t| vec![vec![t]]).unwrap_or_default();
+        let sw = self.bound_switch(axes, Some(self.aux_solo_host()), Switch { on, driven: self.aux_solo_driven() }, |i| Message::Mix(MixMsg::AuxSolo(i)));
         let words = text("returns only").size(TEXT_SM).color(if on { theme::text() } else { theme::text_dim() });
         let says = format!("hear the aux returns alone (the dry signal leaves main) · hold the {HOLD_KEY} · right click: automate");
         tooltip(

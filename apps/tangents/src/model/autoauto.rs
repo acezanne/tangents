@@ -25,6 +25,11 @@
 //! cycle starting where the song is at the region's start plus whole cycles. In the matrix it is
 //! a curve (x 0…1 across one cycle) on a row whose cycle is the region's length (see
 //! `model::matrix::Cycle`).
+//!
+//! **Stepped axes** ([`Capture::steps`]): a choice, a switch, a stepper is kept in whole steps
+//! (travel `i / n` of `n` steps): each value pushed is snapped to its step, with hysteresis
+//! ([`snap_step`]) so a hand or a controller resting near a boundary does not flutter; between
+//! points it holds (stairs, no gliding), on the lane and in the loop a keep makes.
 
 /// A capture stops growing at this many bars.
 pub const CAP_BARS: f64 = 64.0;
@@ -80,12 +85,27 @@ pub struct Capture {
     pub beat: f64,
     /// The cap was reached: it stopped growing.
     pub full: bool,
+    /// Per axis: 0 (continuous) or its number of steps `n` (values at travel `i / n`).
+    pub steps: [u32; 2],
 }
 
 impl Capture {
     pub fn new(axes: usize, rest: [f32; 2], origin: f64, playing: bool, song: f64, bar: f64, beat: f64) -> Capture {
         let axes = axes.clamp(1, 2);
-        Capture { axes, points: Vec::new(), rest, origin, playing, song: song.max(1e-9), bar: bar.max(1e-6), beat: beat.max(1e-6), full: false }
+        Capture { axes, points: Vec::new(), rest, origin, playing, song: song.max(1e-9), bar: bar.max(1e-6), beat: beat.max(1e-6), full: false, steps: [0; 2] }
+    }
+
+    /// The same, axis `axis` kept in `n` whole steps (0: continuous); its rest snapped.
+    pub fn stepped(mut self, axis: usize, n: u32) -> Capture {
+        let k = axis.min(1);
+        self.steps[k] = n;
+        self.rest[k] = snap_step(self.rest[k], n, None);
+        self
+    }
+
+    /// Whether axis `axis` is kept in whole steps.
+    pub fn is_stepped(&self, axis: usize) -> bool {
+        self.steps[axis.min(1)] > 0
     }
 
     /// The values `v` at beat `at` (forward only: earlier is ignored, the same beat replaces).
@@ -98,7 +118,12 @@ impl Capture {
             self.full = true;
             return false;
         }
-        let v = v.map(|x| x.clamp(0.0, 1.0));
+        let mut v = v.map(|x| x.clamp(0.0, 1.0));
+        // A stepped axis: its whole step, held near a boundary (against the last one kept).
+        for k in 0..2 {
+            let held = self.points.last().map_or(self.rest[k], |p| p.1[k]);
+            v[k] = snap_step(v[k], self.steps[k], Some(held));
+        }
         match self.points.last_mut() {
             Some(last) if (at - last.0).abs() < 1e-9 => last.1 = v,
             Some(last) if at < last.0 => {}
@@ -131,14 +156,15 @@ impl Capture {
         (shown.0 - a).abs() < 0.01 && (shown.1 - b).abs() < 0.01
     }
 
-    /// Axis `axis` at beat `at`: linear between points, holding the rest before the first and
-    /// the last after the end.
+    /// Axis `axis` at beat `at`: linear between points (a stepped axis holds: stairs), holding
+    /// the rest before the first and the last after the end.
     pub fn value_at(&self, axis: usize, at: f64) -> f32 {
         let k = axis.min(1);
         let i = self.points.partition_point(|p| p.0 <= at);
         match (i.checked_sub(1).and_then(|j| self.points.get(j)), self.points.get(i)) {
             (None, _) => self.rest[k],
             (Some(a), None) => a.1[k],
+            (Some(a), Some(_)) if self.is_stepped(k) => a.1[k],
             (Some(a), Some(b)) => {
                 let f = if b.0 - a.0 <= 1e-12 { 1.0 } else { ((at - a.0) / (b.0 - a.0)) as f32 };
                 a.1[k] + (b.1[k] - a.1[k]) * f
@@ -274,18 +300,59 @@ pub struct Loop {
     pub curves: Vec<Vec<(f64, f32)>>,
 }
 
-/// Region `r` of capture `c` as a loop: each trace's points inside it, its ends interpolated.
+/// Region `r` of capture `c` as a loop: each trace's points inside it, its ends interpolated (a
+/// stepped axis: stairs, each step held up to [`STAIR`] before the next).
 pub fn as_loop(c: &Capture, r: Region) -> Loop {
     let len = r.beats().max(1e-9);
     let curves = (0..c.axes)
         .map(|k| {
             let mut pts = vec![(0.0, c.value_at(k, r.from))];
-            pts.extend(c.points.iter().filter(|p| p.0 > r.from && p.0 < r.to).map(|p| ((p.0 - r.from) / len, p.1[k])));
-            pts.push((1.0, c.value_at(k, r.to)));
+            for p in c.points.iter().filter(|p| p.0 > r.from && p.0 < r.to) {
+                let x = (p.0 - r.from) / len;
+                let held = pts.last().map_or(p.1[k], |l: &(f64, f32)| l.1);
+                if c.is_stepped(k) {
+                    if (held - p.1[k]).abs() < 1e-6 {
+                        continue;
+                    }
+                    let lx = pts.last().map_or(0.0, |l| l.0);
+                    pts.push(((x - STAIR).max(lx), held));
+                }
+                pts.push((x, p.1[k]));
+            }
+            let end = c.value_at(k, r.to);
+            if c.is_stepped(k) {
+                let held = pts.last().map_or(end, |l| l.1);
+                pts.push((1.0, held));
+            } else {
+                pts.push((1.0, end));
+            }
             pts
         })
         .collect();
     Loop { beats: len, at: (c.origin + r.from).rem_euclid(len), curves }
+}
+
+/// A stair's riser in a loop's curve (a share of the cycle): the step before is held to here.
+pub const STAIR: f64 = 1e-4;
+
+/// Travel `v` (0 … 1) snapped to the nearest of `n` whole steps (travel `i / n`; 0: as it is).
+/// `held`: the step it is on, kept while `v` stays within its zone widened by the matrix's
+/// selector hysteresis (see `matrix::HYSTERESIS`).
+pub fn snap_step(v: f32, n: u32, held: Option<f32>) -> f32 {
+    if n == 0 {
+        return v;
+    }
+    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let n = n as f32;
+    let w = 1.0 / n;
+    if let Some(h) = held {
+        let c = (h.clamp(0.0, 1.0) * n).round() / n;
+        let pad = (w * crate::model::matrix::HYSTERESIS).min(crate::model::matrix::HYSTERESIS_MAX);
+        if (v - c).abs() <= w / 2.0 + pad {
+            return c;
+        }
+    }
+    (v * n).round() / n
 }
 
 /// Region `r` of capture `c` played as a loop: axis `axis` at `beats` into it (any number: it

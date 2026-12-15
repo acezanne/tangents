@@ -36,7 +36,7 @@ use crate::model::shapes::Shape;
 use crate::ui::canvas::BallPath;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme;
-use iced::widget::{button, container, row, slider, text};
+use iced::widget::{button, container, row, text};
 use iced::{Alignment, Color, Element, Length};
 use soundcraft_mix::physics::{Param, Physics};
 
@@ -49,6 +49,11 @@ pub struct PhysState {
     pub open: Option<u64>,
     /// A slider's drag on a tangent: its gesture and the canvas mark it commits under.
     drag: Option<(String, u64)>,
+    /// A bound slider held (see `bind`): its setting and where it is (travel).
+    knob: Option<(u64, Param, f32)>,
+    /// When the paths were last solved again for a loop tried on a setting (see
+    /// [`Tangents::physics_tick`]).
+    pub(super) rebaked: Option<std::time::Instant>,
     /// Pick mode is picking a target for this tangent.
     pub picking: Option<u64>,
     /// The controllers' values the physics paths were last solved with (row, value).
@@ -72,6 +77,9 @@ pub enum PhysMsg {
     /// A row's physics transformer on or off.
     Row(u64, bool),
 }
+
+/// A loop tried on a physics setting is solved again at most this often.
+pub const REBAKE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Tangent `k`'s colour (its place on its shape).
 pub fn tangent_color(k: usize) -> Color {
@@ -135,16 +143,33 @@ impl Tangents {
                 drivers.push(Driver { signal, live, ratio: self.row_ratio(r), depth: st.depth, gain: st.gain, param, lo: l.min, hi: l.max });
             }
         }
-        if drivers.is_empty() {
+        // A loop tried on a setting (auto-automate, see `autoauto`): it sets it, over the rows.
+        let mut tried = [None; 4];
+        for (t, cell) in &self.matrix.preview {
+            if let What::Physics { owner: o, param } = t.what
+                && o == owner
+                && let Some(slot) = tried.get_mut(usize::from(param))
+            {
+                *slot = Some(soundcraft_mix::live_value(cell));
+            }
+        }
+        if drivers.is_empty() && tried.iter().all(Option::is_none) {
             return None;
         }
+        let base = Param::ALL.iter().fold(base, |s, &q| match tried[usize::from(q.index())] {
+            Some(t) => {
+                let (lo, hi) = q.range();
+                s.with(q, lo + t.clamp(0.0, 1.0) * (hi - lo))
+            }
+            None => s,
+        });
         let base = base.physics();
         Some(
             (0..n)
                 .map(|k| {
                     let p = passes * k as f64 / n.max(1) as f64;
                     let mut set = [f32::NAN; 4];
-                    for d in &drivers {
+                    for d in drivers.iter().filter(|d| tried[usize::from(d.param.index())].is_none()) {
                         let v = d.signal.as_ref().map_or(d.live, |s| soundcraft_mix::sample_signal(s, p * d.ratio));
                         let x = d.lo + soundcraft_mix::mod_shape(v, d.depth, d.gain) * (d.hi - d.lo);
                         let slot = &mut set[usize::from(d.param.index())];
@@ -196,17 +221,89 @@ impl Tangents {
 
     /// Each tick: a controller on a physics setting that moved (by more than a 128th) has the
     /// paths solved again.
+    /// A loop tried on a setting (auto-automate) is solved again as it moves, at most every
+    /// [`REBAKE`] (so it is heard, without solving every frame).
     pub(super) fn physics_tick(&mut self) {
-        let now = self.physics_live();
+        let mut now = self.physics_live();
+        let tried: Vec<(u64, f32)> = self
+            .matrix
+            .preview
+            .iter()
+            .enumerate()
+            .filter(|(_, (t, _))| matches!(t.what, What::Physics { .. }))
+            .map(|(k, (_, c))| (u64::MAX - k as u64, soundcraft_mix::live_value(c)))
+            .collect();
+        let trying = !tried.is_empty();
+        now.extend(tried);
         if now.is_empty() && self.phys.baked.is_empty() {
             return;
         }
         let moved =
             now.len() != self.phys.baked.len() || now.iter().zip(&self.phys.baked).any(|(a, b)| a.0 != b.0 || (a.1 - b.1).abs() > 1.0 / 128.0);
-        if moved {
+        let soon = trying && self.phys.rebaked.is_some_and(|t| t.elapsed() < REBAKE);
+        if moved && !soon {
             self.phys.baked = now;
+            self.phys.rebaked = trying.then(std::time::Instant::now);
             self.apply_matrix();
         }
+    }
+
+    /// While rows drive setting `param` of `owner`: its value at the playhead (None: none
+    /// does).
+    pub(super) fn physics_shown(&self, owner: u64, param: u8) -> Option<f32> {
+        let p = Param::from_index(param)?;
+        let on = |r: &Row| r.enabled && r.targets.iter().any(|l| l.target.what == (What::Physics { owner, param }));
+        if !self.projects.meta.matrix.rows.iter().any(on) {
+            return None;
+        }
+        const N: usize = 64;
+        let base = self.physics_settings(owner)?;
+        let drive = self.physics_drive(owner, base, 1.0, N, 0)?;
+        let at = (self.song_beat() / self.arrangement_beats().max(1e-9)).rem_euclid(1.0);
+        let k = ((at * N as f64) as usize).min(N - 1);
+        Some(drive.get(k)?.get(p))
+    }
+
+    /// A bound slider on setting `p` of `owner` (see `bind`): a press to its release one
+    /// gesture (a tangent's) or one live edit (a row's); a double-click resets it, the wheel
+    /// steps it.
+    pub(super) fn physics_knob(&mut self, owner: u64, p: Param, input: crate::ui::knob::KnobInput) {
+        use crate::ui::knob::KnobInput;
+        let spec = crate::model::binding::Spec::of_physics(p);
+        let travel = self.physics_travel(owner, p.index()).unwrap_or(0.5);
+        let set = |a: &mut Self, at: f32| a.physics_set(owner, p, spec.value(at) as f32);
+        match input {
+            KnobInput::Begin => {
+                self.physics_msg(PhysMsg::Done);
+                self.phys.knob = Some((owner, p, travel));
+            }
+            KnobInput::Drag { dy, fine } => {
+                let from = self.phys.knob.filter(|k| k.0 == owner && k.1 == p).map_or(travel, |k| k.2);
+                let at = crate::ui::fader::dragged(from, dy, fine);
+                self.phys.knob = Some((owner, p, at));
+                set(self, at);
+            }
+            KnobInput::End => {
+                self.phys.knob = None;
+                self.physics_msg(PhysMsg::Done);
+            }
+            KnobInput::Reset => {
+                self.phys.knob = None;
+                self.physics_set(owner, p, p.default_value());
+                self.physics_msg(PhysMsg::Done);
+            }
+            KnobInput::Step { dir, fine } => {
+                self.phys.knob = None;
+                set(self, crate::ui::knob::step_of(travel, dir, fine));
+                self.physics_msg(PhysMsg::Done);
+            }
+            KnobInput::Lane | KnobInput::Context(_) => {}
+        }
+    }
+
+    /// Setting `p` of `owner` as a bound slider's axes.
+    pub(super) fn physics_axes(owner: u64, p: Param) -> Vec<Vec<Target>> {
+        vec![vec![Target { track: 0, what: What::Physics { owner, param: p.index() } }]]
     }
 
     /// The physics targets the matrix offers: each setting of every tangent not on notes and of
@@ -301,7 +398,7 @@ impl Tangents {
         let mut out: Vec<Element<'_, Message>> = vec![container(chips).height(super::tips::ROW_H).align_y(Alignment::Center).into()];
         let Some((k, t)) = s.tangents.iter().enumerate().find(|(_, t)| self.phys.open == Some(t.id)) else { return out };
         for p in Param::ALL {
-            out.push(self.physics_slider(t.id, &t.settings, p));
+            out.push(self.physics_slider(t.id, p));
         }
         out.push(self.tangent_target_row(k, t));
         out
@@ -320,21 +417,17 @@ impl Tangents {
     }
 
     /// One setting's slider row (for a tangent or a row: `owner`).
-    pub(super) fn physics_slider(&self, owner: u64, s: &Settings, p: Param) -> Element<'_, Message> {
-        let (lo, hi) = p.range();
-        let v = s.get(p);
-        let sl = slider(lo..=hi, v, move |x| Message::Phys(PhysMsg::Set(owner, p, if p == Param::Gravity { phys::detented(x) } else { x })))
-            .step(0.01_f32)
-            .on_release(Message::Phys(PhysMsg::Done))
-            .width(Length::Fill)
-            .style(theme::thin_slider);
-        let faint = phys::inert(s, p).is_some();
-        let c = if faint { theme::text_faint() } else { theme::text_dim() };
-        let name = container(text(p.name()).size(theme::CAPTION).color(c).wrapping(text::Wrapping::None)).width(LABEL_W);
-        let value = container(text(phys::value_text(p, v)).size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None))
-            .align_right(super::tips::VALUE_W);
-        let body = self.pickable(container(sl).width(Length::Fill).align_y(Alignment::Center).into());
-        row![name, body, value].spacing(super::tips::COL_GAP).align_y(Alignment::Center).height(super::tips::ROW_H).into()
+    /// A bound slider (see `bind`): the app's lying fader, its readout, the driven value while
+    /// rows (or a loop tried) move it; its lane under the shape's panel.
+    pub(super) fn physics_slider(&self, owner: u64, p: Param) -> Element<'_, Message> {
+        use super::tips::{COL_GAP, ROW_H, VALUE_W};
+        let look = super::bind::SliderLook { label_w: LABEL_W, lead: 0.0, value_w: VALUE_W, height: ROW_H, gap: COL_GAP };
+        // Where it does nothing now, its tip says why (always a tip: the tree keeps its shape).
+        let tip = Some(self.physics_settings(owner).and_then(|s| phys::inert(&s, p)).unwrap_or(phys::about(p)));
+        match self.binding(Self::physics_axes(owner, p), p.name(), tip) {
+            Some(b) => self.bound_hslider(&b, Some(self.shape_panel_host()), look),
+            None => iced::widget::Space::new().height(ROW_H).into(),
+        }
     }
 
     /// A tangent's target: in a word ("notes", "cutoff", "—").
@@ -588,7 +681,8 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> bool {
             "pan" => (super::bind::strip_pan(app, inst, KnobInput::Begin), super::bind::strip_pan(app, inst, KnobInput::End)),
             "aux-solo" => {
                 use crate::ui::switch::SwitchInput;
-                (Message::Mix(super::mixer::MixMsg::AuxSolo(SwitchInput::Press)), Message::Mix(super::mixer::MixMsg::AuxSolo(SwitchInput::Release)))
+                let host = Some(app.aux_solo_host());
+                (super::bind::aux_switch(app, SwitchInput::Press, host.clone()), super::bind::aux_switch(app, SwitchInput::Release, host))
             }
             _ => return None,
         })

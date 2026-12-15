@@ -49,7 +49,6 @@
 
 use super::context::{entry, hairline, short, wrap};
 use super::hotspots::HotMsg;
-use super::mixer::MixMsg;
 use super::{Message, Tangents};
 use crate::controls::Control;
 use crate::model::matrix::{self, Link, Slot, Source, Target, What};
@@ -61,7 +60,6 @@ use crate::ui::knob::Spot;
 use crate::ui::matrix::{CurveCanvas, CurveInput, Trace, curve_xy};
 use crate::ui::menu;
 use crate::ui::perf::SurfaceInput;
-use crate::ui::switch::SwitchInput;
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
 use iced::widget::{Column, button, column, container, opaque, pin, row, space, text};
 use iced::{Alignment, Element, Length as L, Padding, Point, Rectangle, Size, Task};
@@ -261,13 +259,6 @@ pub(super) fn as_press(m: &Message) -> Option<(Message, Option<Spot>)> {
             let (press, spot) = as_press(inner)?;
             (Message::Hot(HotMsg::Via(*ch, Box::new(press))), spot)
         }
-        Message::Mix(MixMsg::AuxSolo(i)) => (
-            Message::Mix(MixMsg::AuxSolo(SwitchInput::Press)),
-            match i {
-                SwitchInput::Context(s) => Some(*s),
-                _ => None,
-            },
-        ),
         _ => return None,
     })
 }
@@ -282,11 +273,6 @@ fn phase(m: &Message) -> Option<i8> {
     match m {
         Message::Bound(e) => e.phase(),
         Message::Hot(HotMsg::Via(_, inner)) => phase(inner),
-        Message::Mix(MixMsg::AuxSolo(i)) => match i {
-            SwitchInput::Press | SwitchInput::Hold(true) => Some(-1),
-            SwitchInput::Release | SwitchInput::Hold(false) => Some(1),
-            SwitchInput::Context(_) => None,
-        },
         Message::Perf(super::perf::PerfMsg::Surface(_, i)) => match i {
             SurfaceInput::End => Some(1),
             SurfaceInput::Context(_) => None,

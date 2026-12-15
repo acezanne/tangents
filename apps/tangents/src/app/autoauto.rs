@@ -7,8 +7,10 @@
 //! **Which controls.** The sliders, faders and xy pads of the inspector's rows (and of the same
 //! rows in the hotspots panel) that the matrix can reach (see `context::control_targets`): the
 //! synth's pads and faders, the drum sampler's levels and the chosen pad's, the effects' pads
-//! and sliders, and so on; moved by the pointer (a press and drag, or the wheel). Not switches
-//! or buttons (aux solo, mutes), not the canvas' or the look's sliders, not a gamepad's, a
+//! and sliders, and so on; moved by the pointer (a press and drag, or the wheel); the stepped
+//! ones too (aux solo's switch, tg-synth's waves, the effects' toggles and choices: kept in whole
+//! steps, see `model::autoauto`). Not mutes, the chord or part blocks (a chord take records
+//! those, see `sections`), not the canvas' or the look's sliders, not a gamepad's, a
 //! controller's or the phone's movement. A row's controls send their messages wrapped in
 //! [`Message::InRow`](super::Message::InRow), so the lane knows which row to open under.
 //!
@@ -262,7 +264,7 @@ impl Tangents {
         }
         let touch = touch_of(m)?;
         let (press, None) = super::movement::as_press(m)? else { return None };
-        let skip = |t: &Target| matches!(t.what, What::AuxSolo | What::Perf { .. } | What::Chord | What::Part);
+        let skip = |t: &Target| matches!(t.what, What::Perf { .. } | What::Chord | What::Part);
         // Per axis all it moves: a bound control's axes (see `bind`), else one target each.
         let links: Vec<Vec<Target>> = match super::bind::bound_in(m) {
             Some(e) => e.axes.clone(),
@@ -341,7 +343,11 @@ impl Tangents {
         for (k, r) in a.rest.iter().take(2).enumerate() {
             rest[k] = *r;
         }
-        let cap = Capture::new(a.targets.len(), rest, origin, playing, song, bar, beat);
+        let mut cap = Capture::new(a.targets.len(), rest, origin, playing, song, bar, beat);
+        // A choice, a switch, a stepper: kept in whole steps (see `model::autoauto`).
+        for (k, t) in a.targets.iter().take(2).enumerate() {
+            cap = cap.stepped(k, self.target_steps(t));
+        }
         let names = a.targets.iter().map(|t| self.param_short(t)).collect();
         let span = cap.span();
         self.auto.lane = Some(AutoLane {
@@ -368,8 +374,16 @@ impl Tangents {
         self.auto_sample(0.0);
     }
 
+    /// `t`'s number of whole steps as the matrix moves it (0: continuous).
+    pub(super) fn target_steps(&self, t: &Target) -> u32 {
+        match self.resolve_target(t).map(|r| r.range) {
+            Ok(soundcraft_mix::ModRange::Steps { min, max }) => (max - min).abs().round() as u32,
+            _ => 0,
+        }
+    }
+
     /// The song's position now, beats from the arrangement's start (within its loop).
-    fn song_beat(&self) -> f64 {
+    pub(super) fn song_beat(&self) -> f64 {
         self.studio.ticks_at(self.player.position()) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64
     }
 
@@ -728,7 +742,7 @@ impl Tangents {
 }
 
 impl Tangents {
-    /// The look-only instance's steps (see `look`): `auto:<slider|pad|shape|strip|sends>[-hot][:<stage>][:playing]`,
+    /// The look-only instance's steps (see `look`): `auto:<slider|pad|shape|strip|sends|wave|aux>[-hot][:<stage>][:playing]`,
     /// a made-up capture on the synth's mix fader (its oscillators' row) or its filter pad, in
     /// its inspector or (`-hot`) the hotspots panel (gather the row there first), or (`shape`)
     /// on the selected canvas shapes' y offset, in their panel; the stage is
@@ -745,7 +759,14 @@ impl Tangents {
         let ch = Channel::Inst(0);
         // `shape`: the selected canvas shapes' y offset, its lane in their panel.
         let on_shape = kind == "shape";
-        if !hot && !on_shape {
+        // `aux`: main's aux solo switch (a stepped lane under its heading; main made first).
+        if kind == "aux" {
+            if self.studio.main_track().is_none() {
+                let r = self.studio.action("main", |s, k| s.track_for_edit(k, Channel::Main).map(drop));
+                self.report(r);
+            }
+            let _ = self.update(Message::Mix(MixMsg::Tab(Channel::Main)));
+        } else if !hot && !on_shape {
             let _ = self.update(Message::Mix(MixMsg::Tab(ch)));
         }
         let (row_kind, press) = if pad {
@@ -763,6 +784,9 @@ impl Tangents {
         let own = match kind {
             "strip" => Some((self.volume_axes(ch), self.strip_host(ch))),
             "sends" => Some((self.sends_axes(ch), self.sends_host(ch))),
+            // `wave`: oscillator 1's wave (stepped, under the oscillators' row).
+            "wave" => Some((self.inst_axes(ch, &["osc1_wave"]), RowAt { key: row_key(&self.chan_key(ch), &RowKind::Osc), hot: false, ch })),
+            "aux" => Some((self.aux_solo_target().map(|t| vec![vec![t]]).unwrap_or_default(), self.aux_solo_host())),
             _ => None,
         };
         let (targets, links, row) = match (own, shape_links) {
@@ -797,6 +821,9 @@ impl Tangents {
             *r = shape(k, 0.0);
         }
         let mut cap = Capture::new(targets.len(), rest, origin, playing, song, bar, beat);
+        for (k, t) in targets.iter().take(2).enumerate() {
+            cap = cap.stepped(k, self.target_steps(t));
+        }
         let n = (len * 24.0) as usize;
         for i in 0..=n {
             let t = len * i as f64 / n as f64;

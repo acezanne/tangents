@@ -226,21 +226,12 @@ impl Tangents {
             return tip(container(b).center_y(TRACE_H), "physics: a ball follows the source (inertia, friction, gravity, attraction)", Position::Bottom);
         };
         let mut col = column![].spacing(1).width(150);
+        // Each setting a bound slider (see `bind`): the move menu, pick mode, its driven value.
+        let look = super::bind::SliderLook { label_w: 48.0, lead: 0.0, value_w: 32.0, height: 15.0, gap: 4.0 };
         for p in soundcraft_mix::physics::Param::ALL {
-            let (lo, hi) = p.range();
-            let v = s.get(p);
-            let sl = slider(lo..=hi, v, move |x| {
-                let x = if p == soundcraft_mix::physics::Param::Gravity { crate::model::physics::detented(x) } else { x };
-                Message::Phys(super::physics::PhysMsg::Set(id, p, x))
-            })
-            .step(0.01_f32)
-            .on_release(Message::Phys(super::physics::PhysMsg::Done))
-            .width(62)
-            .style(theme::thin_slider);
-            let faint = crate::model::physics::inert(&s, p).is_some();
-            let name = container(small(p.name().to_string(), if faint { theme::text_faint() } else { theme::text_dim() })).width(48);
-            let value = small(crate::model::physics::value_text(p, v), theme::text_dim());
-            col = col.push(row![name, self.pickable(sl.into()), value].spacing(4).align_y(Alignment::Center));
+            if let Some(b) = self.binding(Self::physics_axes(id, p), p.name(), Some(crate::model::physics::inert(&s, p).unwrap_or(crate::model::physics::about(p)))) {
+                col = col.push(self.bound_hslider(&b, None, look));
+            }
         }
         let off = button(icon(Icon::Reset, 10.0, theme::text_faint())).padding(2).style(theme::icon_button(false)).on_press(Message::Phys(super::physics::PhysMsg::Row(id, false)));
         let head = row![icon(Icon::Physics, 12.0, theme::text_dim()), small("physics".to_string(), theme::text_dim()), space().width(Length::Fill), tip(off, "take the physics away", Position::Top)]

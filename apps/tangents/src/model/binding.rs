@@ -29,6 +29,9 @@ pub enum Scale {
     /// A matrix range (the mixer's faders, pans and sends), its readout with `decimals` and
     /// `unit` ("db", "%").
     Range { range: ModRange, decimals: u8, unit: &'static str },
+    /// A physics setting (a tangent's or a row's transformer's): its range, gravity's centre
+    /// detent, its readout as the popup words it ("↑50%", "off").
+    Physics(soundcraft_mix::physics::Param),
 }
 
 /// An axis' travel, taper, steps, readout and default (see the module notes).
@@ -58,12 +61,21 @@ impl Spec {
         Spec { scale: Scale::Range { range, decimals, unit }, default, relative: false }
     }
 
+    /// A physics setting.
+    pub fn of_physics(p: soundcraft_mix::physics::Param) -> Spec {
+        Spec { scale: Scale::Physics(p), default: f64::from(p.default_value()), relative: false }
+    }
+
     /// Value `v` (its units) as travel, 0 … 1.
     pub fn norm(&self, v: f64) -> f32 {
         let n = match self.scale {
             Scale::Field(f) => f.norm(v) as f32,
             Scale::Param(p) => p.to_normalized(v as f32),
             Scale::Range { range, .. } => range.travel(v as f32),
+            Scale::Physics(p) => {
+                let (lo, hi) = p.range();
+                (v as f32 - lo) / (hi - lo)
+            }
         };
         if n.is_finite() { n.clamp(0.0, 1.0) } else { 0.0 }
     }
@@ -75,6 +87,11 @@ impl Spec {
             Scale::Field(f) => snapped(f, f.value(f64::from(u))),
             Scale::Param(p) => f64::from(p.clamp(p.from_normalized(u))),
             Scale::Range { range, .. } => f64::from(range.value(u)),
+            Scale::Physics(p) => {
+                let (lo, hi) = p.range();
+                let v = lo + u * (hi - lo);
+                f64::from(if p == soundcraft_mix::physics::Param::Gravity { crate::model::physics::detented(v) } else { v })
+            }
         }
     }
 
@@ -84,6 +101,7 @@ impl Spec {
             Scale::Field(f) => f.stepped(),
             Scale::Param(p) => matches!(p.unit, soundcraft_dsp::Unit::Choice | soundcraft_dsp::Unit::Toggle),
             Scale::Range { range, .. } => matches!(range, ModRange::Steps { .. }),
+            Scale::Physics(_) => false,
         }
     }
 
@@ -96,6 +114,7 @@ impl Spec {
                 let n = format!("{v:.prec$}", prec = usize::from(decimals));
                 if unit.is_empty() { n } else { format!("{n} {unit}") }
             }
+            Scale::Physics(p) => crate::model::physics::value_text(p, v as f32),
         }
     }
 

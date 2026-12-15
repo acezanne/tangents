@@ -21,7 +21,6 @@
 
 use super::matrix::Offer;
 use super::matrix_window::MatrixMsg;
-use super::mixer::MixMsg;
 use super::{Message, Tangents};
 use crate::model::matrix::{Source, Target, What};
 use crate::model::mix::Channel;
@@ -276,9 +275,6 @@ impl Tangents {
     /// its channel or its track.
     fn targets_in(&self, m: &Message) -> Option<Vec<Target>> {
         let targets = match m {
-            Message::Mix(MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Press)) => vec![self.aux_solo_target()?],
-            // A physics slider (a tangent's or a row's, see `physics`): its first move.
-            Message::Phys(super::physics::PhysMsg::Set(owner, p, _)) => vec![Target { track: 0, what: What::Physics { owner: *owner, param: p.index() } }],
             // A chord block or a part block (see `chord_drive`): the selector.
             Message::Chords(super::chords::ChordMsg::Pick(_)) => vec![Target { track: 0, what: What::Chord }],
             Message::Section(super::sections::SectionMsg::Play(_)) => vec![Target { track: 0, what: What::Part }],
@@ -292,15 +288,8 @@ impl Tangents {
         match m {
             Message::Bound(e) => e.release(),
             Message::Hot(super::hotspots::HotMsg::Via(_, inner)) => Self::control_input(inner),
-            Message::Phys(super::physics::PhysMsg::Set(..)) => Some(false),
             // A click, its press and release in one (see [`Self::is_click`]).
             Message::Chords(super::chords::ChordMsg::Pick(_)) | Message::Section(super::sections::SectionMsg::Play(_)) => Some(false),
-            Message::Phys(super::physics::PhysMsg::Done) => Some(true),
-            Message::Mix(MixMsg::AuxSolo(i)) => match i {
-                crate::ui::switch::SwitchInput::Press | crate::ui::switch::SwitchInput::Hold(true) => Some(false),
-                crate::ui::switch::SwitchInput::Release | crate::ui::switch::SwitchInput::Hold(false) => Some(true),
-                crate::ui::switch::SwitchInput::Context(_) => None,
-            },
             _ => None,
         }
     }
@@ -313,7 +302,8 @@ impl Tangents {
 
     /// Whether `m` is a control that is clicked rather than held (a chord or a part block).
     fn is_click(m: &Message) -> bool {
-        matches!(m, Message::Chords(super::chords::ChordMsg::Pick(_)) | Message::Section(super::sections::SectionMsg::Play(_)))
+        super::bind::bound_in(m).is_some_and(super::bind::BoundEvent::click)
+            || matches!(m, Message::Chords(super::chords::ChordMsg::Pick(_)) | Message::Section(super::sections::SectionMsg::Play(_)))
     }
 
     /// In pick mode: takes `m` if it is a control's, and connects on its first press (an xy

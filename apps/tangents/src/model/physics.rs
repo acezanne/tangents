@@ -315,6 +315,16 @@ pub fn detented(v: f32) -> f32 {
     if v.abs() < GRAVITY_DETENT { 0.0 } else { v }
 }
 
+/// What a setting does, in a few words (its slider's tip).
+pub fn about(p: Param) -> &'static str {
+    match p {
+        Param::Gravity => "pulls the ball down (or up)",
+        Param::Inertia => "the ball's weight: it swings past the curve",
+        Param::Friction => "how soon its swinging dies down",
+        Param::Attraction => "how strongly the curve holds the ball",
+    }
+}
+
 /// What a setting does where it does nothing now (a word for its tooltip), else None.
 pub fn inert(s: &Settings, p: Param) -> Option<&'static str> {
     let s = s.physics();

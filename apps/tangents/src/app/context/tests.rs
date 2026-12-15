@@ -1,6 +1,7 @@
 use super::*;
 use crate::ui::knob::KnobInput;
 use crate::ui::xy::XyInput;
+use crate::app::mixer::MixMsg;
 use crate::app::roll::tests_support::app;
 use crate::model::canvas::KNOB_TOP;
 use crate::model::shapes::{Anchor, Pt};

@@ -811,29 +811,49 @@ impl Tangents {
 
     fn waves(&self, p: &'static ParamInfo, label: &'static str, track: soundcraft_engine::model::TrackId) -> Element<'_, Message> {
         let current = self.studio.param_of(track, p.id).unwrap_or(p.default).round() as usize;
-        let mut seg = Row::new().align_y(Alignment::Center);
-        for (i, name) in p.choices.iter().enumerate() {
-            if i > 0 {
-                seg = seg.push(container(space()).width(1).height(10).style(theme::hairline(theme::line_strong())));
-            }
-            let shape = match name.to_lowercase().as_str() {
-                "square" => Icon::Square,
-                "sine" => Icon::Sine,
-                "triangle" => Icon::Triangle,
-                _ => Icon::Saw,
-            };
-            let on = i == current;
-            seg = seg.push(
-                button(container(icon(shape, 13.0, if on { theme::text() } else { theme::text_dim() })).center(Length::Fill))
-                    .width(26)
-                    .height(20)
-                    .padding(0)
-                    .style(controls::option_style(on))
-                    .on_press(Message::Choice(p.id, i as f32)),
-            );
-        }
+        // A bound choice (see `bind`): its row is its host (`Message::InRow`).
+        let axes = vec![vec![super::bind::param_target(track.0, p.id)]];
+        let seg = self.bound_segments(
+            axes,
+            None,
+            move |driven, pick| {
+                let mut seg = Row::new().align_y(Alignment::Center);
+                for (i, name) in p.choices.iter().enumerate() {
+                    if i > 0 {
+                        seg = seg.push(container(space()).width(1).height(10).style(theme::hairline(theme::line_strong())));
+                    }
+                    let shape = match name.to_lowercase().as_str() {
+                        "square" => Icon::Square,
+                        "sine" => Icon::Sine,
+                        "triangle" => Icon::Triangle,
+                        _ => Icon::Saw,
+                    };
+                    let on = i == driven.unwrap_or(current);
+                    let mark = match driven {
+                        Some(_) if on => controls::Mark::Driven,
+                        Some(_) if i == current => controls::Mark::Own,
+                        _ => controls::Mark::None,
+                    };
+                    let ink = match mark {
+                        controls::Mark::Driven => theme::accent(),
+                        _ if on => theme::text(),
+                        _ => theme::text_dim(),
+                    };
+                    seg = seg.push(
+                        button(container(icon(shape, 13.0, ink)).center(Length::Fill))
+                            .width(26)
+                            .height(20)
+                            .padding(0)
+                            .style(controls::option_style_mark(on, true, mark))
+                            .on_press(pick(i)),
+                    );
+                }
+                container(seg).padding(1).style(controls::capsule).into()
+            },
+            move |i| Message::Choice(p.id, i as f32),
+        );
         let short = label.trim_start_matches("osc ");
-        row![container(text(short).size(theme::CAPTION).color(theme::text_dim())).width(10), container(seg).padding(1).style(controls::capsule)]
+        row![container(text(short).size(theme::CAPTION).color(theme::text_dim())).width(10), seg]
             .spacing(6)
             .align_y(Alignment::Center)
             .into()
@@ -1089,20 +1109,37 @@ impl Tangents {
         let mode = (v("mode").round().max(0.0) as usize).min(MODES.len() - 1);
         let (sync, hold) = (v("sync") >= 0.5, v("hold") >= 0.5);
         let open = self.view.popup == Some(Popup::DubMode(ch, slot));
-        let pick = button(controls::with_caret(text(format!("heads {}", MODES[mode])).size(TEXT_SM), open))
-            .padding([3, 6])
-            .style(theme::trigger(open))
-            .on_press(Message::Toggle(Popup::DubMode(ch, slot)));
-        let menu = open.then(|| {
-            let items = MODES.iter().enumerate().map(|(i, m)| item(*m, mix(MixMsg::DubSet(ch, slot, "mode", i as f32)), i == mode)).collect();
-            menu::panel(menu::grouped(items, &[7], 160.0, 320.0))
-        });
-        let pick = anchored(pick, menu, Align::Start, Message::Dismiss);
-        let switch = |name: &'static str, id: &'static str, on: bool| {
-            button(row![controls::led(on, theme::accent(), true), text(name).size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
-                .padding([2, 4])
-                .style(controls::toggle_style(on))
-                .on_press(mix(MixMsg::DubSet(ch, slot, id, if on { 0.0 } else { 1.0 })))
+        // The mode: a bound choice (see `bind`), its menu's items its options.
+        let pick = self.bound_segments(
+            self.mix_axes(Target::Fx(ch, slot), "mode", ch),
+            None,
+            move |driven, on| {
+                let shown = driven.unwrap_or(mode);
+                let words = text(format!("heads {}", MODES[shown.min(MODES.len() - 1)])).size(TEXT_SM);
+                let words = if driven.is_some() { words.color(theme::accent()) } else { words };
+                let pick = button(controls::with_caret(words, open)).padding([3, 6]).style(theme::trigger(open)).on_press(Message::Toggle(Popup::DubMode(ch, slot)));
+                let menu = open.then(|| {
+                    let items = MODES.iter().enumerate().map(|(i, m)| item(*m, on(i), i == mode)).collect();
+                    menu::panel(menu::grouped(items, &[7], 160.0, 320.0))
+                });
+                anchored(pick, menu, Align::Start, Message::Dismiss).into()
+            },
+            move |i| mix(MixMsg::DubSet(ch, slot, "mode", i as f32)),
+        );
+        let switch = |name: &'static str, id: &'static str, own: bool| {
+            self.bound_toggle(
+                self.mix_axes(Target::Fx(ch, slot), id, ch),
+                None,
+                own,
+                move |on, mark, press| {
+                    button(row![controls::led(on, theme::accent(), true), text(name).size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+                        .padding([2, 4])
+                        .style(controls::toggle_style_mark(on, mark))
+                        .on_press(press)
+                        .into()
+                },
+                move |i| mix(MixMsg::DubSet(ch, slot, id, i as f32)),
+            )
         };
         let head =
             row![pick, space().width(Length::Fill), switch("sync", "sync", sync), switch("hold", "hold", hold)].spacing(6).align_y(Alignment::Center);
@@ -1145,10 +1182,19 @@ impl Tangents {
         let pick = iced::widget::tooltip(pick, tip, iced::widget::tooltip::Position::Bottom).gap(4);
         let menu = open.then(|| self.duck_sources(ch, slot));
         let pick = anchored(pick, menu, Align::Start, Message::Dismiss);
-        let switch = button(row![controls::led(sync, theme::accent(), true), text("sync").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
-            .padding([2, 4])
-            .style(controls::toggle_style(sync))
-            .on_press(mix(MixMsg::DuckSet(ch, slot, "sync", if sync { 0.0 } else { 1.0 })));
+        let switch = self.bound_toggle(
+            self.mix_axes(Target::Fx(ch, slot), "sync", ch),
+            None,
+            sync,
+            |on, mark, press| {
+                button(row![controls::led(on, theme::accent(), true), text("sync").size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+                    .padding([2, 4])
+                    .style(controls::toggle_style_mark(on, mark))
+                    .on_press(press)
+                    .into()
+            },
+            move |i| mix(MixMsg::DuckSet(ch, slot, "sync", i as f32)),
+        );
         let head = row![caption("ducked by"), pick, space().width(Length::Fill), switch].spacing(6).align_y(Alignment::Center);
         let trace = self.studio.channel_track(ch).and_then(|t| self.meters.ducks.get(&t)).filter(|d| d.slot == slot).copied();
         let pad = |which: Which| {
@@ -1320,12 +1366,28 @@ impl Tangents {
         // parameter then (nothing to automate: the auto value is shown).
         let fader: Element<'_, Message> =
             if auto { fader::view(f, move |_| mix(MixMsg::BasicsOverride(ch, slot, makeup))) } else { self.param_bound(target, "makeup", ch, f) };
-        let switch = controls::toggle("auto makeup", auto, Some(super::basics::set(ch, slot, "auto_makeup", if auto { 0.0 } else { 1.0 })));
+        let switch = self.bound_toggle(
+            self.mix_axes(target, "auto_makeup", ch),
+            None,
+            auto,
+            |on, mark, press| controls::toggle_marked("auto makeup", on, Some(press), mark),
+            move |i| super::basics::set(ch, slot, "auto_makeup", i as f32),
+        );
         let amount = text(format!("{makeup:+.1} db")).size(theme::CAPTION).color(if auto { theme::text_faint() } else { theme::text_dim() });
-        let mut types = row![].spacing(2).align_y(Alignment::Center);
-        for (k, name) in MODS.iter().enumerate() {
-            types = types.push(controls::toggle(*name, k == kind, Some(super::basics::set(ch, slot, "mod_type", k as f32))));
-        }
+        let types = self.bound_segments(
+            self.mix_axes(target, "mod_type", ch),
+            None,
+            move |driven, pick| {
+                let mut types = row![].spacing(2).align_y(Alignment::Center);
+                for (k, name) in MODS.iter().enumerate() {
+                    let on = k == driven.unwrap_or(kind);
+                    let mark = if driven.is_some() && on { controls::Mark::Driven } else { controls::Mark::None };
+                    types = types.push(controls::toggle_marked(*name, on, Some(pick(k)), mark));
+                }
+                types.into()
+            },
+            move |k| super::basics::set(ch, slot, "mod_type", k as f32),
+        );
         let makeup = row![switch, space().width(Length::Fill), fader, amount.width(48)].spacing(6).align_y(Alignment::Center);
         let types = row![space().width(Length::Fill), types].align_y(Alignment::Center);
         column![top, pads, makeup, types].spacing(6).into()
@@ -1423,8 +1485,18 @@ impl Tangents {
         .spacing(4);
         // The speaker and mic.
         let cab = (self.studio.fx_param(ch, slot, "cab").unwrap_or(0.0).round().max(0.0) as usize).min(CABS.len() - 1);
-        let cabs = CABS.iter().enumerate().map(|(k, name)| ((*name).to_string(), k == cab, Some(mix(MixMsg::SunnnnnnnSet(ch, slot, "cab", k as f32))))).collect();
-        let speaker = row![caption("speaker"), space().width(Length::Fill), controls::group_padded(cabs, [2.0, 7.0])].spacing(6).align_y(Alignment::Center);
+        let cabs = self.bound_segments(
+            self.mix_axes(Target::Fx(ch, slot), "cab", ch),
+            None,
+            move |driven, pick| {
+                let shown = driven.unwrap_or(cab);
+                let marks: Vec<controls::Mark> = (0..CABS.len()).map(|k| seg_mark(driven, cab, k)).collect();
+                let cabs = CABS.iter().enumerate().map(|(k, name)| ((*name).to_string(), k == shown, Some(pick(k)))).collect();
+                controls::group_marked(cabs, [2.0, 7.0], &marks)
+            },
+            move |k| mix(MixMsg::SunnnnnnnSet(ch, slot, "cab", k as f32)),
+        );
+        let speaker = row![caption("speaker"), space().width(Length::Fill), cabs].spacing(6).align_y(Alignment::Center);
         let feedback = self.sunnnnnnn_feedback(ch, slot);
         let tuner = self.sunnnnnnn_tuner(ch, slot);
         // The condition, its own: mint … trash.
@@ -1485,11 +1557,17 @@ impl Tangents {
         f.automated = self.studio.fx_automated(ch, slot, "feedback_amount");
         let fader = self.param_bound(target, "feedback_amount", ch, f);
         let words = |s: &'static str| text(s).size(theme::CAPTION);
-        let tip = |e: Element<'static, Message>, s: &'static str| -> Element<'static, Message> {
-            let t = container(words(s)).padding([4, 8]).style(theme::popover);
+        fn tip<'a>(e: Element<'a, Message>, s: &'static str) -> Element<'a, Message> {
+            let t = container(text(s).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
             iced::widget::tooltip(e, t, iced::widget::tooltip::Position::Top).gap(4).into()
-        };
-        let switch = controls::toggle("room feedback", on, Some(mix(MixMsg::SunnnnnnnSet(ch, slot, "feedback", if on { 0.0 } else { 1.0 }))));
+        }
+        let switch = self.bound_toggle(
+            self.mix_axes(target, "feedback", ch),
+            None,
+            on,
+            |on, mark, press| controls::toggle_marked("room feedback", on, Some(press), mark),
+            move |i| mix(MixMsg::SunnnnnnnSet(ch, slot, "feedback", i as f32)),
+        );
         let switch = tip(switch, "the speaker's sound coming back through the\nstrings: a held note blooms into feedback.\nthe speaker setting shapes the room.");
         let dim = if on { theme::text_dim() } else { theme::text_faint() };
         let name = tip(words("intensity").color(dim).into(), "how strongly the room couples back:\n1 a little sustain, 11 takes off readily.");
@@ -1704,11 +1782,11 @@ impl Tangents {
     fn auxes(&self) -> Element<'_, Message> {
         let mut col = Column::new().spacing(10);
         // The aux solo's switch by the heading (see `aux_solo`).
-        col = col.push(
-            row![caption("aux sends"), self.aux_solo_switch(), space().width(Length::Fill), caption("fed by each track's xy pad")]
-                .spacing(10)
-                .align_y(Alignment::Center),
-        );
+        // Its auto-automate lane under the heading (no height at rest).
+        let heading = row![caption("aux sends"), self.aux_solo_switch(), space().width(Length::Fill), caption("fed by each track's xy pad")]
+            .spacing(10)
+            .align_y(Alignment::Center);
+        col = col.push(column![heading, self.auto_slot(&self.aux_solo_host())]);
         let s = self.scope(Channel::Main, false);
         for n in 0..crate::mixer::AUX.len() {
             col = col.push(match self.studio.aux_effect(n) {
@@ -1821,6 +1899,16 @@ pub(in crate::app) mod mid;
 mod piano;
 mod rows;
 
+/// Option `k` of a bound choice's [`controls::Mark`]: lit as it sounds while driven, its own
+/// setting `own` marked quietly under that.
+fn seg_mark(driven: Option<usize>, own: usize, k: usize) -> controls::Mark {
+    match driven {
+        Some(d) if d == k => controls::Mark::Driven,
+        Some(_) if k == own => controls::Mark::Own,
+        _ => controls::Mark::None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{MIN_CENTRAL_W, PANE_CHROME, SEPARATOR_W, STRIP_MIN_W, STRIP_W, main_width, pane_width, strip_height, strip_width};
@@ -1858,3 +1946,4 @@ mod tests {
         assert!(strip_height() <= 200.0, "{}", strip_height());
     }
 }
+

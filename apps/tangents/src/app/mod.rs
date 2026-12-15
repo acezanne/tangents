@@ -1876,7 +1876,7 @@ impl Tangents {
         task
     }
 
-    fn dispatch(&mut self, message: Message) -> Task<Message> {
+    fn dispatch(&mut self, mut message: Message) -> Task<Message> {
         // A session's page takes escape and play.
         if self.page_takes(&message) {
             return Task::none();
@@ -1898,11 +1898,16 @@ impl Tangents {
             return task;
         }
         // The aux solo's automation menu wants main's track: made first if need be.
-        if matches!(message, Message::Mix(mixer::MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Context(_))))
-            && self.studio.main_track().is_none()
-        {
+        let aux_menu = |m: &Message| {
+            matches!(bind::bound_in(m).and_then(|e| e.apply.as_deref()), Some(Message::Mix(mixer::MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Context(_)))))
+        };
+        if aux_menu(&message) && self.studio.main_track().is_none() {
             let r = self.studio.action("main", |s, k| s.track_for_edit(k, crate::model::mix::Channel::Main).map(drop));
             self.report(r);
+            // Its target now that main has a track.
+            if let Message::Bound(e) = &mut message {
+                e.axes = self.aux_solo_target().map(|t| vec![vec![t]]).unwrap_or_default();
+            }
         }
         // A control's right click (its automation menu), and the hand on a modulated control.
         if let Some(task) = self.movement_takes(&message) {

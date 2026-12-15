@@ -416,7 +416,9 @@ fn a_physics_slider_in_the_panel_takes_the_first_press_and_is_one_undo_step() {
     to(&mut look, knob);
     drag(&mut look, knob, at(0.6), |_| {});
     let t = look.app.canvas.shapes[0].tangents[0];
-    assert!((0.5..=0.7).contains(&t.settings.inertia), "dragged at the first press: {}", t.settings.inertia);
+    // The app's lying fader (a bound slider, see `bind`): a drag moves it by as much as the
+    // pointer goes (not to where it is let go, as iced's slider did).
+    assert!((0.3..=1.0).contains(&t.settings.inertia), "dragged at the first press: {}", t.settings.inertia);
     assert_eq!(look.app.view.shape_sel, vec![0], "still selected");
     let _ = look.app.update(Message::Undo);
     assert!(look.app.canvas.shapes[0].tangents[0].settings.inertia.abs() < 1e-6, "one undo step");

@@ -4,10 +4,14 @@
 //! list below, each with its reason. A new raw call site fails the test: make it a bound
 //! control (`bound_hslider`, `bound_fader`, `bound_pad`, `bound_range`, `bound_knob`), or list it with a
 //! reason. A listed one that is gone fails too: take it off the list. The "stage N" entries
-//! are the migration still to do.
+//! are the migration still to do; "owner decision" ones wait for the owner (see stage 4's
+//! report), "routing", "settings" and "ui only" ones stay as they are.
 //!
 //! A call counts as bound when its line calls a builder (`bound_pad(`, `bound_fader(`,
-//! `bound_range(`, `bound_knob(`): the builders take the widget drawn with the input mapping they give.
+//! `bound_range(`, `bound_knob(`, `bound_switch(`, `bound_segments(`, `bound_toggle(`): the
+//! builders take the widget drawn with the input mapping they give. The stepped controls drawn
+//! inside a builder's closure use the marked variants (`controls::toggle_marked`,
+//! `group_marked`), so a raw `controls::toggle(` or `group(` is always one not bound.
 //! `Fader::new` builds a fader's look (a bound fader is given one), so it is not counted;
 //! `fader::view(` is what wires one.
 
@@ -34,10 +38,55 @@ const CALLS: &[&str] = &[
     "tune_ui::view(",
     "variance::view(",
     "pan::view(",
+    // The stepped controls (stage 4): toggles, choices in segments, steppers, switches.
+    "controls::toggle(",
+    "toggle_in(",
+    "controls::group(",
+    "group_padded(",
+    "group_tipped(",
+    "controls::stepper(",
+    "switch::view(",
 ];
 
 /// Each raw call site allowed: the file (under `src/app`), the call, how many, and why.
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
+    ("arrange_view.rs", "controls::group(", 1, "ui only: the notes coloured by track or by note (the look)"),
+    ("audio_view.rs", "controls::group(", 2, "owner decision: an audio track's loop or one-shot; settings: the recording helper's mono or stereo"),
+    ("audio_view.rs", "group_padded(", 1, "owner decision: an audio loop's bars"),
+    ("audio_view.rs", "controls::stepper(", 4, "owner decision: an audio loop's bars and pitch (twice); settings: the recording helper's input"),
+    (
+        "audio_view.rs",
+        "toggle_in(",
+        6,
+        "owner decision: an audio track's crossfade, keep pitch, follow key and chords, keep playing and repeat; settings: the recording helper's monitor and multi",
+    ),
+    ("chord_panel.rs", "controls::toggle(", 2, "stage 5: chord options (pin lowest to root); ui only: play on hover"),
+    ("chord_panel.rs", "group_padded(", 4, "stage 5: chord options (inversion, voicing, borrow, role)"),
+    ("chords.rs", "controls::group(", 1, "stage 5: chord options (role)"),
+    ("chords.rs", "controls::stepper(", 1, "stage 5: chord options (the custom lead-in)"),
+    ("chords.rs", "controls::toggle(", 1, "stage 5: chord options (held notes)"),
+    ("chords.rs", "group_padded(", 1, "stage 5: chord options (lead-in)"),
+    ("device_view.rs", "controls::toggle(", 3, "routing: a midi device's send on open, drum notes, nrpn null"),
+    ("export.rs", "controls::stepper(", 1, "settings: the export's repeats"),
+    ("extract.rs", "controls::group(", 2, "settings: an extraction's octave and source"),
+    ("extract.rs", "controls::toggle(", 1, "settings: an extraction's options"),
+    ("inst_switch.rs", "group_tipped(", 1, "routing: the instrument switch (owner decision)"),
+    ("kits_view.rs", "controls::group(", 1, "settings: the kit editor's sorted sets (owner decision: kit choice)"),
+    ("look_feel.rs", "controls::group(", 7, "settings: look & feel"),
+    ("matrix_view.rs", "controls::group(", 3, "the matrix window: a stick's mode, the picker's filters (ui only)"),
+    ("matrix_view.rs", "controls::toggle(", 2, "the matrix window: a row's own tangent and rate shaping (not a target)"),
+    ("movement.rs", "controls::group(", 4, "ui only: the move menu's own options (wait, length, detail, modes)"),
+    ("panel.rs", "controls::group(", 1, "owner decision: a drum row's variation"),
+    ("panel.rs", "controls::stepper(", 1, "routing: midi out's channel"),
+    ("panel.rs", "controls::toggle(", 4, "routing: internal and midi out; a gamepad's mapping: spring and gyro → sends"),
+    ("parts.rs", "controls::group(", 1, "owner decision: a part's snap"),
+    ("parts.rs", "controls::stepper(", 1, "owner decision: a part's start"),
+    ("rec_lane.rs", "toggle_in(", 1, "ui only: a take lane's repeat (its pick's playback)"),
+    ("rig.rs", "controls::stepper(", 1, "settings: a device's midi channel"),
+    ("roll_record.rs", "controls::group(", 1, "ui only: a recording's replace or add"),
+    ("roll_take.rs", "controls::group(", 1, "owner decision: a piano roll take's loop or play through"),
+    ("roll_take.rs", "controls::stepper(", 1, "owner decision: a piano roll take's window"),
+    ("tips.rs", "controls::group(", 1, "owner decision: drum variation (the tips panel)"),
     (
         "audio_view.rs",
         "fader::view(",
@@ -48,11 +97,10 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("brush.rs", "vertical_slider(", 1, "tool default: the brush's size and pressure"),
     ("controllers.rs", "slider(", 1, "settings: a controller's dead zone"),
     ("look_feel.rs", "slider(", 1, "settings: look & feel (note colours' depth)"),
-    ("matrix_view.rs", "slider(", 4, "the matrix window: a row's own gain and slew; stage 3: a row's physics settings (through the tables)"),
+    ("matrix_view.rs", "slider(", 3, "the matrix window: a row's own gain and slew (the row's own shaping, not a target)"),
     ("matrix_view.rs", "xy::view(", 2, "the matrix window: a row's own transformer (speed, depth)"),
     ("panel.rs", "basics_ui::eq(", 1, "bound inline: each band's handle sends a bound pad's message (tg-basics' graph)"),
     ("panel.rs", "fader::view(", 1, "ui: tg-basics' makeup while auto (a press takes over)"),
-    ("physics.rs", "slider(", 1, "stage 3: a tangent's physics settings (through the tables)"),
     ("settings_view.rs", "slider(", 1, "settings: a track's swing override"),
     ("tips.rs", "slider(", 2, "stage 5: the selection's velocity and a brush stroke's expression (the tips panel)"),
     ("zoom.rs", "slider(", 1, "ui only: the horizontal zoom"),
@@ -79,7 +127,10 @@ fn scanned(file: &str) -> bool {
 /// The raw calls on a line of code (its comment cut off), each once per occurrence.
 fn calls_on(line: &str) -> Vec<&'static str> {
     let code = line.split("//").next().unwrap_or("");
-    if ["bound_pad(", "bound_fader(", "bound_range(", "bound_hslider(", "bound_knob("].iter().any(|b| code.contains(b)) {
+    if ["bound_pad(", "bound_fader(", "bound_range(", "bound_hslider(", "bound_knob(", "bound_switch(", "bound_segments(", "bound_toggle("]
+        .iter()
+        .any(|b| code.contains(b))
+    {
         return Vec::new();
     }
     let mut out = Vec::new();

@@ -149,3 +149,51 @@ fn a_region_loops_in_phase_with_the_song() {
     let l = as_loop(&c, Region { from: 2.0, to: 5.0, unit: 1.0 });
     assert_eq!((l.beats, l.at), (3.0, 1.0));
 }
+
+#[test]
+fn a_stepped_value_snaps_to_whole_steps_with_hysteresis() {
+    // Four steps: 0, 0.25, 0.5, 0.75, 1.
+    assert_eq!(snap_step(0.3, 4, None), 0.25);
+    assert_eq!(snap_step(0.4, 4, None), 0.5);
+    assert_eq!(snap_step(0.62, 0, None), 0.62, "continuous: as it is");
+    // On 0.25, a value just past the boundary (0.375) stays; well past it moves.
+    assert_eq!(snap_step(0.39, 4, Some(0.25)), 0.25, "near the boundary: held");
+    assert_eq!(snap_step(0.43, 4, Some(0.25)), 0.5, "past the hysteresis: the next step");
+    // A switch (one step): resting near the middle does not flutter.
+    assert_eq!(snap_step(0.52, 1, Some(0.0)), 0.0);
+    assert_eq!(snap_step(0.48, 1, Some(1.0)), 1.0);
+    assert_eq!(snap_step(0.6, 1, Some(0.0)), 1.0);
+    assert_eq!(snap_step(f32::NAN, 4, None), 0.0);
+}
+
+#[test]
+fn a_stepped_capture_keeps_whole_steps_and_holds_between_them() {
+    let mut c = Capture::new(1, [0.3, 0.0], 0.0, false, 32.0, 4.0, 1.0).stepped(0, 2);
+    assert_eq!(c.rest[0], 0.5, "its rest snapped");
+    assert!(c.is_stepped(0) && !c.is_stepped(1));
+    c.push(0.0, [0.5, 0.0]);
+    c.push(1.0, [0.74, 0.0]);
+    c.push(2.0, [1.0, 0.0]);
+    c.push(3.0, [0.1, 0.0]);
+    let vals: Vec<f32> = c.points.iter().map(|p| p.1[0]).collect();
+    assert_eq!(vals, vec![0.5, 0.5, 1.0, 0.0], "whole steps; 0.74 near the boundary held at 0.5");
+    assert_eq!(c.value_at(0, 1.9), 0.5, "stairs: no gliding between steps");
+    assert_eq!(c.value_at(0, 2.5), 1.0);
+    // Its loop: each step held up to the next, the risers upright.
+    let l = as_loop(&c, Region { from: 0.0, to: 4.0, unit: 1.0 });
+    let pts = &l.curves[0];
+    assert_eq!(pts.first(), Some(&(0.0, 0.5)));
+    assert_eq!(pts.last(), Some(&(1.0, 0.0)));
+    for w in pts.windows(2) {
+        assert!(w[1].0 >= w[0].0, "forward");
+        assert!(w[0].1 == w[1].1 || w[1].0 - w[0].0 <= STAIR + 1e-12, "flat, or a riser: {w:?}");
+    }
+    for p in pts {
+        assert!([0.0, 0.5, 1.0].contains(&p.1), "whole steps only: {p:?}");
+    }
+    // Played as a loop: whole steps all the way.
+    for i in 0..40 {
+        let v = loop_value(&c, Region { from: 0.0, to: 4.0, unit: 1.0 }, 0, f64::from(i) * 0.1);
+        assert!([0.0, 0.5, 1.0].contains(&v));
+    }
+}

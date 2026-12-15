@@ -255,6 +255,34 @@ fn a_strip_with_its_lane_faded_rests() {
 }
 
 #[test]
+fn a_stepped_lane_under_the_waves_faded_rests() {
+    rests("waves, stepped lane faded", |l| {
+        msg(l, "auto:wave:stopped");
+        assert!(l.app.auto.lane.as_ref().is_some_and(|x| x.cap.steps[0] == 3), "a stepped lane");
+    });
+}
+
+#[test]
+fn a_stepped_loop_kept_on_the_waves_rests() {
+    rests("waves, stepped loop kept", |l| {
+        msg(l, "auto:wave:loop");
+        let _ = l.app.update(Message::Auto(crate::app::autoauto::AutoMsg::Keep));
+    });
+}
+
+#[test]
+fn the_aux_solo_switchs_stepped_lane_faded_and_kept_rests() {
+    rests("aux solo, stepped lane faded", |l| {
+        msg(l, "auto:aux:stopped");
+        assert!(l.app.auto.lane.as_ref().is_some_and(|x| x.cap.steps[0] == 1), "a stepped lane");
+    });
+    rests("aux solo, stepped loop kept", |l| {
+        msg(l, "auto:aux:loop");
+        let _ = l.app.update(Message::Auto(crate::app::autoauto::AutoMsg::Keep));
+    });
+}
+
+#[test]
 fn a_strip_with_a_loop_kept_rests() {
     rests("mixer strip, loop kept", |l| {
         msg(l, "auto:strip:loop");

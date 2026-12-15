@@ -50,3 +50,18 @@ fn a_drag_sets_every_target_or_moves_them_together() {
     let to = v.moved_to(&v.base, v.spec.norm(64.0), v.spec.norm(74.0));
     assert_eq!(to, vec![74.0, 110.0, 127.0]);
 }
+
+#[test]
+fn a_physics_setting_reads_in_its_range_with_gravitys_detent() {
+    use soundcraft_mix::physics::Param;
+    let g = Spec::of_physics(Param::Gravity);
+    assert_eq!((g.norm(0.0), g.norm(-1.0), g.norm(1.0)), (0.5, 0.0, 1.0));
+    assert_eq!(g.value(0.51), 0.0, "near the centre: off (the detent)");
+    assert!((g.value(0.75) - 0.5).abs() < 1e-6);
+    assert_eq!(g.text(0.5), "↑50%");
+    assert_eq!(g.text(0.0), "off");
+    assert!(!g.stepped());
+    let f = Spec::of_physics(Param::Friction);
+    assert_eq!((f.norm(0.25), f.text(0.25)), (0.25, "25%".to_string()));
+    assert_eq!(f.default, f64::from(Param::Friction.default_value()));
+}
