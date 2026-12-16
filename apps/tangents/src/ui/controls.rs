@@ -192,17 +192,27 @@ pub fn group_padded<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, 
     group_marked(options, pad, &[])
 }
 
+/// [`group`] with its options' text at `size` (the settings', which keep a larger floor:
+/// see `app::settings_panel`), its padding grown to match.
+pub fn group_sm<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, size: f32) -> Element<'a, M> {
+    group_sized(options, [3.0, 10.0], &[], size)
+}
+
 /// [`group_padded`] with each option's [`Mark`] (`marks[i]`, none past its end).
 pub fn group_marked<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, pad: [f32; 2], marks: &[Mark]) -> Element<'a, M> {
+    group_sized(options, pad, marks, theme::CAPTION)
+}
+
+fn group_sized<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, pad: [f32; 2], marks: &[Mark], size: f32) -> Element<'a, M> {
     let n = options.len();
     let live = options.iter().any(|o| o.2.is_some());
     let mut r = Row::new().align_y(Alignment::Center);
     for (i, (label, on, press)) in options.into_iter().enumerate() {
-        let b = button(text(label).type_size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad);
+        let b = button(text(label).type_size(size).wrapping(text::Wrapping::None)).padding(pad);
         let mark = marks.get(i).copied().unwrap_or_default();
         r = r.push(b.style(option_style_mark(on, live, mark)).on_press_maybe(press));
         if i + 1 < n {
-            r = r.push(container(space()).width(1).height(10).style(theme::hairline(line_strong())));
+            r = r.push(container(space()).width(1).height(if size > theme::CAPTION { 12.0 } else { 10.0 }).style(theme::hairline(line_strong())));
         }
     }
     container(r).padding(1).style(capsule).into()
@@ -290,6 +300,15 @@ pub fn action_style(primary: bool) -> impl Fn(&Theme, button::Status) -> button:
 pub fn action<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>) -> Element<'a, M> {
     button(text(label.into()).type_size(theme::CAPTION).wrapping(text::Wrapping::None))
         .padding([2, 10])
+        .style(action_style(false))
+        .on_press_maybe(press)
+        .into()
+}
+
+/// [`action`] with its text at `size` (the settings': see `app::settings_panel`).
+pub fn action_sm<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>, size: f32) -> Element<'a, M> {
+    button(text(label.into()).type_size(size).wrapping(text::Wrapping::None))
+        .padding([3, 12])
         .style(action_style(false))
         .on_press_maybe(press)
         .into()

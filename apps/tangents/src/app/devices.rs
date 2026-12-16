@@ -401,6 +401,8 @@ fn short(s: &str, n: usize) -> String {
 
 const DEFAULT: &str = "system default";
 
+use super::settings_panel as sp;
+
 impl Tangents {
     /// The settings popup's audio section: a chooser each for the system (when there is more
     /// than one), output, input, rate and buffer; then what runs now, and quiet notes.
@@ -413,9 +415,9 @@ impl Tangents {
         let mut rows: Vec<Element<'_, Message>> = Vec::new();
         let mut chooser = |field: Field, cap: &'static str, value: String, items: Vec<menu::Item>| {
             let open = d.open == Some(field);
-            rows.push(menu::trigger(Some(cap), value, open, pick(AudioMsg::Open(field))));
+            rows.push(sp::chooser(cap, value, open, pick(AudioMsg::Open(field))));
             if open {
-                rows.push(menu::list(items, Some(1), 280.0, 200.0));
+                rows.push(sp::under_control(menu::list(items, Some(1), 240.0, 200.0)));
             }
         };
         let named = |want: &Option<String>, list: &[DeviceInfo], m: fn(Option<String>) -> AudioMsg| {
@@ -452,19 +454,26 @@ impl Tangents {
             items.push(menu::item(format!("{b} frames · {:.1} ms", latency_ms(b, rate)), pick(AudioMsg::Buffer(Some(b))), c.buffer_size == Some(b)));
         }
         chooser(Field::Buffer, "buffer", c.buffer_size.map_or(DEFAULT.into(), |b| format!("{b} frames")), items);
-        let mut col = Column::with_children(rows).spacing(4);
+        let mut col = Column::with_children(rows).spacing(sp::ROW_GAP);
         if d.systems.is_none() {
-            col = col.push(text("looking for audio devices…").type_size(theme::CAPTION).color(theme::text_faint()));
+            col = col.push(sp::note("looking for audio devices…"));
         }
-        let lines =
-            self.audio_state_lines().into_iter().fold(Column::new().spacing(2), |l, s| l.push(text(s).type_size(theme::CAPTION).color(theme::text_dim())));
+        // What runs now, on the grid: "out" and "in" in the label column, their details under.
+        let mut lines = Column::new().spacing(2);
+        for s in self.audio_state_lines() {
+            let (cap, rest) = match s.split_once("  ") {
+                Some((cap, rest)) if !cap.trim().is_empty() => (cap.trim().to_string(), rest.trim().to_string()),
+                _ => (String::new(), s.trim().to_string()),
+            };
+            lines = lines.push(sp::readout(cap, text(rest).type_size(sp::SMALL).color(theme::text_dim())));
+        }
         col = col.push(space().height(2)).push(lines);
         let opened = (!self.player.silent).then_some(self.player.device_name.as_str());
         for n in fallback_notes(c, d.systems.as_deref(), opened) {
-            col = col.push(text(n).type_size(theme::CAPTION).color(theme::text_faint()));
+            col = col.push(sp::note(n));
         }
         if *c != AudioConfig::default() {
-            col = col.push(crate::ui::controls::action("use system defaults", Some(pick(AudioMsg::Defaults))));
+            col = col.push(sp::inset(crate::ui::controls::action_sm("use system defaults", Some(pick(AudioMsg::Defaults)), sp::SMALL)));
         }
         col.into()
     }

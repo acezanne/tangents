@@ -78,7 +78,16 @@ fn draw(f: &mut Frame, size: Size, hot: bool, pressed: bool) {
     if hot {
         f.fill(&Path::circle(c, d / 2.0 - 0.5), if pressed { theme::surface_2() } else { theme::surface() });
     }
-    let pts = points(d);
+    tube(f, &points(d), if hot { 1.4 } else { 1.0 });
+}
+
+/// The neon tube along `pts`: soft halos under a bright core, cyan into violet along it, its
+/// ends a little brighter; `glow` scales the halos (1: at rest). The home button's squiggle, and
+/// the settings' header beside its word.
+pub fn tube(f: &mut Frame, pts: &[Point], glow: f32) {
+    if pts.len() < 2 {
+        return;
+    }
     let dark = theme::is_dark();
     let style = |w: f32, col: Color| Stroke { width: w, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default().with_color(col) };
     // In short runs, each its own ink: the halos first, then the core over them all.
@@ -101,7 +110,6 @@ fn draw(f: &mut Frame, size: Size, hot: bool, pressed: bool) {
             )
         })
         .collect();
-    let glow = if hot { 1.4 } else { 1.0 };
     let halos: &[(f32, f32)] = if dark { &[(7.0, 0.06), (4.0, 0.12), (2.4, 0.26)] } else { &[(5.0, 0.07), (3.0, 0.14)] };
     for (w, a) in halos {
         for (p, col) in &runs {

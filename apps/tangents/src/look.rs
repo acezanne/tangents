@@ -44,6 +44,9 @@
 //! - `msg=slide:<welcome|main>:<0..1>`: the slide between the screens held part way (toward
 //!   the welcome screen: open it first, `msg=welcome-back`);
 //! - `msg=theme:<light|dark>`: the look in that mode (its default colours);
+//! - `msg=settings-tab:<audio|look|help>`: the settings' tab; `msg=settings-tldr:<id>` a long
+//!   explanation there unfolded (`colours`, `note-colours`, `autorepeat`, `auto-automate`,
+//!   `timing`); `msg=settings-type`: the typography group unfolded;
 //! - `msg=type:font=<system|quicksand|clash-quicksand|clash>,size=<80..140>,
 //!   weight=<light|regular|medium|semibold>,spacing=<-5..15>,kerning=<on|off>` (any of them;
 //!   `msg=type:reset`): the typography trial (see `ui::fonts`);

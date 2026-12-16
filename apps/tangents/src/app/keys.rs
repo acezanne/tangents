@@ -13,6 +13,8 @@
 //!
 //! shift cmd t creates a to-do: pick what it is about, then name it (see `todo_pick`).
 //!
+//! cmd , (ctrl , off macOS: `command()` is ctrl there) opens the settings, again closes them.
+//!
 //! The key left of 1 (and the key left of Z on ISO keyboards), held: main's aux returns alone
 //! while held (see `aux_solo`; it takes its press and release before these shortcuts).
 //!
@@ -69,7 +71,7 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         let (steps, beats, semitones) = if shift { (0, steps, semitones * 12) } else { (steps, 0, semitones) };
         Some(Message::Nudge(Nudge { steps, beats, semitones }))
     };
-    if let Some(m) = transport(key, cmd, shift, *repeat) {
+    if let Some(m) = transport(key, cmd, shift, *repeat).or_else(|| settings_key(key, physical_key, cmd && !shift && !*repeat)) {
         return Some(m);
     }
     match key.as_ref() {
@@ -150,6 +152,13 @@ fn edit_letter(c: char) -> Option<Message> {
         'v' => Some(Message::Paste),
         _ => None,
     }
+}
+
+/// Cmd , (ctrl , off macOS; `cmd`: with it, no shift, not a repeat): the settings, opened or
+/// closed again.
+fn settings_key(key: &Key, physical: &Physical, cmd: bool) -> Option<Message> {
+    let comma = matches!(key.as_ref(), Key::Character(",")) || matches!(physical, Physical::Code(Code::Comma));
+    (cmd && comma).then_some(Message::Toggle(crate::state::Popup::Settings))
 }
 
 /// Play and pause (space), and the playhead to the start (home, or cmd ←).

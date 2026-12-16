@@ -5,13 +5,13 @@
 //! paddings and widths stay as they are, so a larger size shows where the layout breaks.
 
 use super::look_feel::LookMsg;
+use super::settings_panel as sp;
 use super::{Message, Tangents};
 use crate::model::typography::{Face, SIZE_MAX, SIZE_MIN, Typography, Weight};
 use crate::ui::controls;
-use crate::ui::menu::caption;
-use crate::ui::theme::{self, CAPTION, TEXT_MD, TEXT_SM, Typeset as _};
-use iced::widget::{Column, column, container, row, space, text};
-use iced::{Alignment, Element, Length};
+use crate::ui::theme::{self, TEXT_MD, TEXT_SM, Typeset as _};
+use iced::widget::{Column, column, container, text};
+use iced::{Element, Length};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeMsg {
@@ -44,22 +44,22 @@ impl Tangents {
         self.save_look();
     }
 
-    /// The typography group.
+    /// The typography group: folded by default (its heading a disclosure); open, the face, size,
+    /// weight, spacing and kerning on the settings' grid, a reset and the specimen.
     pub(super) fn typography_section(&self) -> Element<'_, Message> {
+        let open = self.look.type_open;
+        let fold = sp::disclosure("typography", open, Message::Look(LookMsg::TypeFold));
+        if !open {
+            return column![fold].into();
+        }
         let t = self.look.prefs.typography;
         let installed = crate::ui::fonts::installed();
         let msg = |m: TypeMsg| Message::Look(LookMsg::Type(m));
-        let labelled = |label: &'static str, e: Element<'static, Message>| -> Element<'static, Message> {
-            row![text(label).type_size(TEXT_SM).color(theme::text_dim()).width(64), e, space().width(Length::Fill)]
-                .spacing(8)
-                .padding([2, 6])
-                .align_y(Alignment::Center)
-                .into()
-        };
         // Two capsules, one under the other: the four do not fit the dialog's width in one.
         let face_group = |faces: [Face; 2]| {
-            controls::group(
+            controls::group_sm(
                 faces.into_iter().map(|f| (f.label().to_string(), t.face == f, (installed.has(f) && t.face != f).then(|| msg(TypeMsg::Face(f))))).collect(),
+                sp::SMALL,
             )
         };
         let [a, b, c, d] = Face::ALL;
@@ -71,29 +71,28 @@ impl Tangents {
             (t.size > SIZE_MIN).then(|| msg(TypeMsg::Size(false))),
             (t.size < SIZE_MAX).then(|| msg(TypeMsg::Size(true))),
         );
-        let weights = controls::group(
+        let weights = controls::group_sm(
             Weight::ALL.into_iter().map(|w| (w.label().to_string(), t.weight == w, (t.weight != w).then(|| msg(TypeMsg::Weight(w))))).collect(),
+            sp::SMALL,
         );
         let spacing = controls::stepper(format!("{} %", t.spacing), 48.0, None, None);
-        let kerning = controls::group(
+        let kerning = controls::group_sm(
             [(false, "off"), (true, "on")].into_iter().map(|(v, w)| (w.to_string(), t.kerning == v, (t.kerning != v).then(|| msg(TypeMsg::Kerning(v))))).collect(),
+            sp::SMALL,
         );
-        let reset = row![controls::action("reset typography", (!t.is_default()).then(|| msg(TypeMsg::Reset))), space().width(Length::Fill)];
-        let note = |s: &'static str| text(s).type_size(CAPTION).color(theme::text_faint());
-        Column::new()
-            .spacing(4)
-            .push(caption("typography"))
-            .push(labelled("font", faces))
-            .push(note(if missing { "quicksand, clash display: not installed (assets/fonts-trial)." } else { "clash + quicksand: names and headings in clash display." }))
-            .push(labelled("size", size))
-            .push(labelled("weight", weights))
-            .push(labelled("spacing", spacing))
-            .push(note(NO_SPACING))
-            .push(labelled("kerning", kerning))
-            .push(note("on: the fonts' own kerning (full text shaping). off: today's, unkerned."))
-            .push(reset)
-            .push(specimen())
-            .into()
+        let rows = Column::new()
+            .spacing(sp::ROW_GAP)
+            .push(sp::setting("font", faces))
+            .push(sp::note(if missing { "quicksand, clash display: not installed (assets/fonts-trial)." } else { "clash + quicksand: names and headings in clash display." }))
+            .push(sp::setting("size", size))
+            .push(sp::setting("weight", weights))
+            .push(sp::setting("spacing", spacing))
+            .push(sp::note(NO_SPACING))
+            .push(sp::setting("kerning", kerning))
+            .push(sp::note("on: the fonts' own kerning (full text shaping). off: today's, unkerned."))
+            .push(sp::inset(controls::action_sm("reset typography", (!t.is_default()).then(|| msg(TypeMsg::Reset)), sp::SMALL)))
+            .push(sp::inset(specimen()));
+        column![fold, rows].spacing(sp::ROW_GAP + 4.0).into()
     }
 }
 

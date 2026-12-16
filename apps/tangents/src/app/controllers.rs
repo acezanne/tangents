@@ -12,12 +12,13 @@
 //! read and the rows are served by hand at each change.
 
 use crate::ui::theme::Typeset as _;
+use super::settings_panel as sp;
 use super::{Message, Tangents};
 use crate::controls::thread::{Controls, Settings, Status};
 use crate::controls::{Control, Feed, Learn};
 use crate::model::matrix::Source;
 use crate::ui::theme;
-use iced::widget::{Column, button, row, slider, text};
+use iced::widget::{Column, row, slider, text};
 use iced::{Alignment, Element, Length};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -221,7 +222,7 @@ impl Tangents {
     pub(super) fn midi_inputs_section(&self) -> Element<'_, Message> {
         let st = &self.ctl.status;
         let off = self.ctl.controls.settings().midi_off;
-        let mut col = Column::new().spacing(2);
+        let mut col = Column::new().spacing(sp::ROW_GAP);
         let mut listed = st.midi_ports.clone();
         for p in &off {
             if !listed.contains(p) {
@@ -232,33 +233,41 @@ impl Tangents {
             let there = st.midi_ports.contains(&p);
             let on = !off.contains(&p);
             let words = if there { p.to_lowercase() } else { format!("{} · not connected", p.to_lowercase()) };
-            col = col.push(toggle_line(words, on, Message::Controls(ControlsMsg::MidiIn(p))));
+            col = col.push(sp::toggle_line(words, on, Message::Controls(ControlsMsg::MidiIn(p))));
         }
         if let Some(e) = &st.midi_error {
-            col = col.push(caption(e.to_lowercase()));
+            col = col.push(sp::note(e.to_lowercase()));
         } else if st.midi_ports.is_empty() {
-            col = col.push(caption(if self.ctl.controls.running() { "no midi inputs found" } else { "midi inputs are not read in this mode" }));
+            col = col.push(sp::note(if self.ctl.controls.running() { "no midi inputs found" } else { "midi inputs are not read in this mode" }));
         }
-        col.push(caption("inputs the instruments and the matrix's controllers listen to.")).into()
+        col.push(sp::note("inputs the instruments and the matrix's controllers listen to.")).into()
     }
 
-    /// The settings' gamepads: the ones connected, and the sticks' dead zone.
+    /// The settings' gamepads: the ones connected (each with its general controls one step in),
+    /// the sticks' dead zone, and (macOS) the system's game controller support.
     pub(super) fn gamepads_section(&self) -> Element<'_, Message> {
         let st = &self.ctl.status;
-        let mut col = Column::new().spacing(2);
+        let mut col = Column::new().spacing(sp::ROW_GAP);
         let off = self.ctl.controls.settings().pad_keys_off;
         for p in self.pad_map.shown.iter().chain(&st.pads) {
             let what = format!("{} sticks · {} triggers · {} buttons", p.sticks.len() / 2, p.triggers.len(), p.buttons.len());
-            col = col.push(row![text(p.name.to_lowercase()).type_size(theme::CAPTION).color(theme::text()), caption(what)].spacing(8));
+            col = col.push(sp::inset(
+                row![
+                    text(p.name.to_lowercase()).type_size(sp::BODY).color(theme::text()),
+                    text(what).type_size(sp::SMALL).color(theme::text_faint())
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            ));
             // Its general controls (see `pad_keys`), on unless switched off.
             let on = !off.contains(&crate::controls::pads::canonical(&p.name));
             let words = "d-pad: channels · ✕ mute · △ solo · □ play · ○ record".to_string();
-            col = col.push(toggle_line(words, on, Message::Controls(ControlsMsg::PadKeys(p.name.clone()))));
+            col = col.push(sp::sub_toggle_line(words, on, Message::Controls(ControlsMsg::PadKeys(p.name.clone()))));
         }
         if let Some(e) = &st.pad_error {
-            col = col.push(caption(e.to_lowercase()));
+            col = col.push(sp::note(e.to_lowercase()));
         } else if st.pads.is_empty() && self.pad_map.shown.is_none() {
-            col = col.push(caption(if self.ctl.controls.running() { "no gamepad connected" } else { "gamepads are not read in this mode" }));
+            col = col.push(sp::note(if self.ctl.controls.running() { "no gamepad connected" } else { "gamepads are not read in this mode" }));
         }
         let dz = self.ctl.controls.settings().dead_zone;
         let s = slider(0.0..=0.3, dz, |v| Message::Controls(ControlsMsg::DeadZone(v)))
@@ -266,14 +275,11 @@ impl Tangents {
             .on_release(Message::Controls(ControlsMsg::DeadZoneDone))
             .width(Length::Fill)
             .style(theme::thin_slider);
-        let line = row![caption("dead zone"), s, text(format!("{:.0} %", dz * 100.0)).type_size(theme::CAPTION).color(theme::text_dim())]
-            .spacing(6)
-            .align_y(Alignment::Center);
-        let col = col.push(line);
+        let col = col.push(sp::setting_valued("dead zone", s, format!("{:.0} %", dz * 100.0)));
         if cfg!(target_os = "macos") {
             let on = self.ctl.controls.settings().apple_pads;
-            col.push(toggle_line("apple game controller support".into(), on, Message::Controls(ControlsMsg::ApplePads)))
-                .push(caption("off: gamepads are read over usb and bluetooth directly (gilrs) — for a pad apple's support misreads."))
+            col.push(sp::toggle_line("apple game controller support", on, Message::Controls(ControlsMsg::ApplePads)))
+                .push(sp::note("off: gamepads are read over usb and bluetooth directly (gilrs) — for a pad apple's support misreads."))
                 .into()
         } else {
             col.into()
@@ -281,17 +287,3 @@ impl Tangents {
     }
 }
 
-fn caption<'a>(s: impl Into<String>) -> Element<'a, Message> {
-    text(s.into()).type_size(theme::CAPTION).color(theme::text_faint()).into()
-}
-
-/// A toggle line as the settings' lists have them: its LED lit while on.
-fn toggle_line<'a>(words: String, on: bool, press: Message) -> Element<'a, Message> {
-    let line = row![
-        crate::ui::controls::led(on, theme::accent(), true),
-        text(words).type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
-    ]
-    .spacing(5)
-    .align_y(Alignment::Center);
-    button(line).padding([3, 6]).width(Length::Fill).style(crate::ui::controls::toggle_style(on)).on_press(press).into()
-}

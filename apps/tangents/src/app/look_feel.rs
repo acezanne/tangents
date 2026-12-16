@@ -11,13 +11,13 @@
 //! Also the settings panel's tabs, remembered for the run.
 
 use crate::ui::theme::Typeset as _;
+use super::settings_panel as sp;
 use super::{Message, Tangents};
 use crate::model::note_colour::{ColourBy, System};
 use crate::model::theme::{Mode, ModeColors, ThemePrefs};
 use crate::ui::color_picker::{self, PickerInput};
 use crate::ui::controls;
-use crate::ui::menu::caption;
-use crate::ui::theme::{self, Palette, TEXT_SM};
+use crate::ui::theme::{self, Palette};
 use crate::ui::theme_rules::{self, Role};
 use iced::widget::{Column, button, column, container, row, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length};
@@ -39,6 +39,16 @@ impl SettingsTab {
             SettingsTab::AudioMidi => "audio & midi",
             SettingsTab::LookFeel => "look & feel",
             SettingsTab::HelpCredits => "help & credits",
+        }
+    }
+
+    /// The tab's small line icon, before its label.
+    pub fn icon(self) -> crate::ui::icons::Icon {
+        use crate::ui::icons::Icon;
+        match self {
+            SettingsTab::AudioMidi => Icon::Wave,
+            SettingsTab::LookFeel => Icon::Eye,
+            SettingsTab::HelpCredits => Icon::Help,
         }
     }
 }
@@ -76,15 +86,24 @@ pub enum LookMsg {
     Chime(bool),
     /// The typography trial (see `look_type`).
     Type(super::look_type::TypeMsg),
+    /// A long explanation's tldr; expanded to its full text, or folded back (see
+    /// `settings_panel::tldr`).
+    Note(&'static str),
+    /// The typography group unfolded, or folded again.
+    TypeFold,
 }
 
-/// The theme as the prefs keep it, the picker open and its hue, the settings tab shown.
+/// The theme as the prefs keep it, the picker open and its hue, the settings tab shown; the
+/// long explanations expanded and whether the typography group is unfolded (all for the run:
+/// every explanation starts as its tldr;, the typography folded).
 #[derive(Debug, Clone, Default)]
 pub struct LookState {
     pub prefs: ThemePrefs,
     pub open: Option<Role>,
     pub hue: f32,
     pub tab: SettingsTab,
+    pub notes: Vec<&'static str>,
+    pub type_open: bool,
 }
 
 /// The kept string for `role`.
@@ -192,6 +211,14 @@ impl Tangents {
             LookMsg::Glow(PadInput::Move(at)) => self.look.prefs.glow = at,
             LookMsg::Glow(PadInput::Release) => self.save_look(),
             LookMsg::Type(t) => self.type_msg(t),
+            LookMsg::Note(id) => {
+                if let Some(i) = self.look.notes.iter().position(|n| *n == id) {
+                    self.look.notes.remove(i);
+                } else {
+                    self.look.notes.push(id);
+                }
+            }
+            LookMsg::TypeFold => self.look.type_open = !self.look.type_open,
             LookMsg::Glow(PadInput::Reset) => {
                 self.look.prefs.glow = crate::model::theme::GlowPos::default();
                 self.save_look();
@@ -244,22 +271,33 @@ impl Tangents {
         }
     }
 
-    /// The tabs over the settings panel.
-    pub(super) fn settings_tabs(&self) -> Element<'_, Message> {
-        controls::group(SettingsTab::ALL.iter().map(|t| (t.label().to_string(), self.look.tab == *t, Some(Message::Look(LookMsg::Tab(*t))))).collect())
+    /// The look & feel tab: mode and colours, note colours, drawing, automation, timing, a to-do
+    /// done, and (folded) the typography trial.
+    pub(super) fn look_section(&self) -> Element<'_, Message> {
+        sp::groups(vec![
+            self.colours_group(),
+            self.note_colours_section(),
+            self.drawing_group(),
+            self.automation_group(),
+            self.timing_section(),
+            self.ripples_section(),
+            self.typography_section(),
+        ])
     }
 
-    /// The look & feel tab.
-    pub(super) fn look_section(&self) -> Element<'_, Message> {
+    /// Light or dark, and the mode's four colours (each with its picker), a reset.
+    fn colours_group(&self) -> Element<'_, Message> {
         let mode = self.look.prefs.mode;
-        let switch = controls::group(
+        let switch = controls::group_sm(
             [(Mode::Dark, "dark"), (Mode::Light, "light")]
                 .into_iter()
                 .map(|(m, word)| (word.to_string(), mode == m, Some(Message::Look(LookMsg::Mode(m)))))
                 .collect(),
+            sp::SMALL,
         );
-        let mut col = Column::new().spacing(6).push(caption("mode")).push(switch).push(space().height(6)).push(caption(format!("{} colours", word(mode))));
+        let mut rows = vec![sp::setting("mode", switch)];
         let kept = self.look.prefs.colors(mode).clone();
+        let mut list = Column::new().spacing(2);
         for role in Role::ALL {
             let own = match role {
                 Role::Background => kept.background.is_some(),
@@ -267,60 +305,64 @@ impl Tangents {
                 Role::Secondary => kept.secondary.is_some(),
                 Role::Accent => kept.accent.is_some(),
             };
-            col = col.push(self.color_row(role, own));
+            list = list.push(self.color_row(role, own));
             if self.look.open == Some(role) {
-                col = col.push(self.picker_block(role));
+                list = list.push(sp::indented(self.picker_block(role)));
             }
         }
+        rows.push(list.into());
         let any = !kept.is_default();
-        col = col.push(space().height(4)).push(
-            row![
-                controls::action(format!("reset all {} colours", word(mode)), any.then_some(Message::Look(LookMsg::ResetAll))),
-                space().width(Length::Fill),
-            ]
-            .align_y(Alignment::Center),
-        );
-        col = col.push(
-            text("colours stay readable: the pickers only give backgrounds that keep text at 7:1 (dim 4.5:1) and accents at 3:1 on the background.")
-                .type_size(theme::CAPTION)
-                .color(theme::text_faint()),
-        );
-        col.push(space().height(10))
-            .push(self.typography_section())
-            .push(space().height(10))
-            .push(self.note_colours_section())
-            .push(space().height(10))
-            .push(self.timing_section())
-            .push(space().height(10))
-            .push(self.curve_colour_section())
-            .push(space().height(10))
-            .push(self.auto_section())
-            .push(space().height(6))
-            .push(self.autorepeat_section())
-            .push(space().height(6))
-            .push(self.ripples_section())
-            .into()
+        rows.push(sp::inset(controls::action_sm(format!("reset all {} colours", word(mode)), any.then_some(Message::Look(LookMsg::ResetAll)), sp::SMALL)));
+        rows.push(self.tldr(
+            "colours",
+            "whatever you pick, text stays easy to read: colours that would not are left out.",
+            "colours stay readable: the pickers only give backgrounds that keep text at 7:1 (dim 4.5:1) and accents at 3:1 on the background.",
+        ));
+        sp::group("theme", rows)
     }
 
-    /// A to-do marked done: its ripples (see `todo_pick`) and its sound (see `chime`), each on
-    /// (the default) or off.
-    fn ripples_section(&self) -> Element<'_, Message> {
-        let line = |label: &'static str, on: bool, msg: fn(bool) -> LookMsg| {
-            let switch = controls::group([(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then(|| Message::Look(msg(v))))).collect());
-            row![text(label).type_size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)].spacing(8).padding([2, 6]).align_y(Alignment::Center)
-        };
-        Column::new()
-            .spacing(4)
-            .push(caption("to-do done"))
-            .push(line("ripples", !self.look.prefs.ripples_off, LookMsg::Ripples))
-            .push(line("sound", !self.look.prefs.chime_off, LookMsg::Chime))
-            .push(text("calm rings across the window and a soft run up the key, on the\nscale preview's instrument.").type_size(theme::CAPTION).color(theme::text_faint()))
-            .into()
+    /// Drawing: autorepeat (see `autorepeat`) on the drum grids and the canvas, or off (the
+    /// piano roll has its own toggle beside its bar buttons); and wrapping drawing round (see
+    /// `wrap_draw`), on (the default) or off.
+    fn drawing_group(&self) -> Element<'_, Message> {
+        let on = !self.ar.off;
+        let autorepeat = controls::group_sm(
+            [(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then_some(Message::ToggleAutorepeatOff))).collect(),
+            sp::SMALL,
+        );
+        let wraps = self.wraps();
+        let wrap = controls::group_sm(
+            [(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), wraps == v, (wraps != v).then_some(Message::ToggleWrapDraw))).collect(),
+            sp::SMALL,
+        );
+        sp::group(
+            "drawing",
+            vec![
+                sp::setting("autorepeat", autorepeat),
+                self.tldr(
+                    "autorepeat",
+                    "on the drum grids and the canvas, what you draw repeats as dashed ghosts; tab fills them.",
+                    "draw a hit, a note or a shape: dashed ghosts repeat it to the bar's end. tab fills them, \
+                     tab again fills every bar after. the piano roll's toggle is under its bar buttons.",
+                ),
+                sp::setting("wrap round", wrap),
+                sp::note("draw on past the end: a faint extension follows, and on release\nwhat lies past the end wraps round to the start."),
+            ],
+        )
     }
 
-    /// The canvas's modulation curves' colour: a swatch each (the one in use ringed), its name.
-    fn curve_colour_section(&self) -> Element<'_, Message> {
+    /// Automation: auto-automate on or off, and the canvas's modulation curves' colour (a swatch
+    /// each, the one in use ringed, its name).
+    fn automation_group(&self) -> Element<'_, Message> {
         use crate::model::theme::CurveColour;
+        let on = self.auto_on();
+        let auto = controls::group_sm(
+            [(true, "on"), (false, "off")]
+                .into_iter()
+                .map(|(v, w)| (w.to_string(), on == v, Some(Message::Look(LookMsg::AutoAutomate(v)))))
+                .collect(),
+            sp::SMALL,
+        );
         let now = self.look.prefs.curve_colour;
         let dark = theme::is_dark();
         let mut swatches = row![].spacing(4).align_y(Alignment::Center);
@@ -337,140 +379,75 @@ impl Tangents {
                 ..container::Style::default()
             });
             let b = button(ring).padding(0).style(theme::icon_button(false)).on_press(Message::Look(LookMsg::CurveColour(c)));
-            let tip = container(text(c.name(dark)).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            let tip = container(text(c.name(dark)).type_size(sp::SMALL)).padding([4, 8]).style(theme::popover);
             swatches = swatches.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
         }
-        Column::new()
-            .spacing(4)
-            .push(caption("modulation curves"))
-            .push(
-                row![
-                    text("colour").type_size(TEXT_SM).color(theme::text_dim()).width(64),
-                    swatches,
-                    text(now.name(dark)).type_size(TEXT_SM).color(theme::text()),
-                    space().width(Length::Fill)
-                ]
-                .spacing(8)
-                .padding([2, 6])
-                .align_y(Alignment::Center),
-            )
-            .push(text("canvas shapes made modulation curves are drawn dotted in it.").type_size(theme::CAPTION).color(theme::text_faint()))
-            .into()
-    }
-
-    /// Auto-automate: on or off.
-    fn auto_section(&self) -> Element<'_, Message> {
-        let on = self.auto_on();
-        let switch = controls::group(
-            [(true, "on"), (false, "off")]
-                .into_iter()
-                .map(|(v, w)| (w.to_string(), on == v, Some(Message::Look(LookMsg::AutoAutomate(v)))))
-                .collect(),
-        );
-        Column::new()
-            .spacing(4)
-            .push(caption("auto-automate"))
-            .push(
-                row![text("lanes").type_size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
-                    .spacing(8)
-                    .padding([2, 6])
-                    .align_y(Alignment::Center),
-            )
-            .push(
-                text(
+        sp::group(
+            "automation",
+            vec![
+                sp::setting("auto-automate", auto),
+                self.tldr(
+                    "auto-automate",
+                    "move a slider or pad in the inspector: a small scope catches it to loop and keep.",
                     "move a slider or pad in the inspector: a little scope opens under its row. pick beats (top) or bars \
                      (bottom) of what you did, hear it loop, keep it as a matrix take.",
-                )
-                    .type_size(theme::CAPTION)
-                    .color(theme::text_faint()),
-            )
-            .into()
+                ),
+                sp::setting_valued("curve colour", swatches, now.name(dark)),
+                sp::note("canvas shapes made modulation curves are drawn dotted in it."),
+            ],
+        )
     }
 
-    /// Autorepeat (see `autorepeat`): on the drum grids and the canvas, or off (the piano
-    /// roll has its own toggle beside its bar buttons).
-    fn autorepeat_section(&self) -> Element<'_, Message> {
-        let on = !self.ar.off;
-        let switch = controls::group(
-            [(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then_some(Message::ToggleAutorepeatOff))).collect(),
-        );
-        Column::new()
-            .spacing(4)
-            .push(caption("autorepeat"))
-            .push(
-                row![text("drums, canvas").type_size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
-                    .spacing(8)
-                    .padding([2, 6])
-                    .align_y(Alignment::Center),
-            )
-            .push(
-                text("draw a hit, a note or a shape: dashed ghosts repeat it to the bar's end. tab fills them, \
-                      tab again fills every bar after. the piano roll's toggle is under its bar buttons.")
-                    .type_size(theme::CAPTION)
-                    .color(theme::text_faint()),
-            )
-            .push(self.wrap_draw_row())
-            .into()
-    }
-
-    /// Wrap drawing round (see `wrap_draw`): on (the default) or off, under autorepeat.
-    fn wrap_draw_row(&self) -> Element<'_, Message> {
-        let on = self.wraps();
-        let switch = controls::group(
-            [(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then_some(Message::ToggleWrapDraw))).collect(),
-        );
-        Column::new()
-            .spacing(4)
-            .push(caption("wrap drawing round the arrangement"))
-            .push(
-                row![text("canvas").type_size(TEXT_SM).color(theme::text_dim()).width(64), switch, space().width(Length::Fill)]
-                    .spacing(8)
-                    .padding([2, 6])
-                    .align_y(Alignment::Center),
-            )
-            .push(
-                text("draw on past the end: a faint extension follows, and on release\nwhat lies past the end wraps round to the start.")
-                    .type_size(theme::CAPTION)
-                    .color(theme::text_faint()),
-            )
-            .into()
+    /// A to-do marked done: its ripples (see `todo_pick`) and its sound (see `chime`), each on
+    /// (the default) or off.
+    fn ripples_section(&self) -> Element<'_, Message> {
+        let line = |label: &'static str, on: bool, msg: fn(bool) -> LookMsg| {
+            let switch = controls::group_sm(
+                [(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then(|| Message::Look(msg(v))))).collect(),
+                sp::SMALL,
+            );
+            sp::setting(label, switch)
+        };
+        sp::group(
+            "to-do done",
+            vec![
+                line("ripples", !self.look.prefs.ripples_off, LookMsg::Ripples),
+                line("sound", !self.look.prefs.chime_off, LookMsg::Chime),
+                sp::note("calm rings across the window and a soft run up the key, on the\nscale preview's instrument."),
+            ],
+        )
     }
 
     /// Micro-timing: which marks show, and which way alt + scroll moves an offset.
     fn timing_section(&self) -> Element<'_, Message> {
         use crate::model::timing::Marks;
         let t = self.look.prefs.timing;
-        let labelled = |label: &'static str, e: Element<'static, Message>| -> Element<'static, Message> {
-            row![text(label).type_size(TEXT_SM).color(theme::text_dim()).width(64), e, space().width(Length::Fill)]
-                .spacing(8)
-                .padding([2, 6])
-                .align_y(Alignment::Center)
-                .into()
-        };
-        let marks = controls::group(Marks::ALL.into_iter().map(|m| (m.label().to_string(), t.marks == m, Some(Message::Look(LookMsg::Marks(m))))).collect());
-        let scroll = controls::group(
+        let marks = controls::group_sm(Marks::ALL.into_iter().map(|m| (m.label().to_string(), t.marks == m, Some(Message::Look(LookMsg::Marks(m))))).collect(), sp::SMALL);
+        let scroll = controls::group_sm(
             [(false, "normal"), (true, "flipped")]
                 .into_iter()
                 .map(|(f, w)| (w.to_string(), t.flipped == f, Some(Message::Look(LookMsg::TimingFlipped(f)))))
                 .collect(),
+            sp::SMALL,
         );
-        Column::new()
-            .spacing(4)
-            .push(caption("timing"))
-            .push(labelled("marks", marks))
-            .push(labelled("scroll", scroll))
-            .push(
-                text("alt + scroll over a hit, note, shape or audio: its timing in ms (normal: up or right is later); with shift, it moves by the grid. alt + double-click: back to shuffle and autotouch. solid marks are yours, dashed ones automatic.")
-                    .type_size(theme::CAPTION)
-                    .color(theme::text_faint()),
-            )
-            .into()
+        sp::group(
+            "timing",
+            vec![
+                sp::setting("marks", marks),
+                sp::setting("scroll", scroll),
+                self.tldr(
+                    "timing",
+                    "alt + scroll nudges a hit, note, shape or audio by milliseconds; add shift for the grid.",
+                    "alt + scroll over a hit, note, shape or audio: its timing in ms (normal: up or right is later); with shift, it moves by the grid. alt + double-click: back to shuffle and autotouch. solid marks are yours, dashed ones automatic.",
+                ),
+            ],
+        )
     }
 
     /// The note colours: the systems with their colours, the depth, track or note.
     fn note_colours_section(&self) -> Element<'_, Message> {
         let n = self.look.prefs.note_colours;
-        let mut col = Column::new().spacing(4).push(caption("note colours"));
+        let mut list = Column::new().spacing(2);
         for s in System::ALL {
             let on = n.system == s;
             let mut strip = row![].spacing(2).align_y(Alignment::Center);
@@ -483,40 +460,35 @@ impl Tangents {
                 }));
             }
             let label = row![
-                text(s.label()).type_size(TEXT_SM).color(if on { theme::text() } else { theme::text_dim() }).width(64),
+                text(s.label()).type_size(sp::BODY).color(if on { theme::text() } else { theme::text_dim() }).width(sp::LABEL_W),
                 strip,
                 space().width(Length::Fill),
             ]
-            .spacing(6)
+            .spacing(sp::COL_GAP)
             .align_y(Alignment::Center);
-            col = col.push(button(label).padding([4, 6]).width(Length::Fill).style(theme::trigger(on)).on_press(Message::Look(LookMsg::System(s))));
+            list = list.push(button(label).padding([4.0, sp::INSET]).width(Length::Fill).style(theme::trigger(on)).on_press(Message::Look(LookMsg::System(s))));
         }
-        let depth = row![
-            text("depth").type_size(TEXT_SM).color(theme::text_dim()).width(64),
-            iced::widget::slider(0.0..=1.0, n.depth(), |v| Message::Look(LookMsg::Depth(v)))
-                .step(0.01_f32)
-                .on_release(Message::Look(LookMsg::DepthDone))
-                .style(theme::thin_slider),
-            text(format!("{} %", n.depth)).type_size(theme::CAPTION).color(theme::text_dim()).width(38).align_x(iced::alignment::Horizontal::Right),
-        ]
-        .spacing(8)
-        .padding([2, 6])
-        .align_y(Alignment::Center);
-        let by = controls::group(
+        let depth = iced::widget::slider(0.0..=1.0, n.depth(), |v| Message::Look(LookMsg::Depth(v)))
+            .step(0.01_f32)
+            .on_release(Message::Look(LookMsg::DepthDone))
+            .style(theme::thin_slider);
+        let by = controls::group_sm(
             [ColourBy::Track, ColourBy::Note].into_iter().map(|b| (b.label().to_string(), n.by == b, Some(Message::Look(LookMsg::By(b))))).collect(),
+            sp::SMALL,
         );
-        let by = row![text("colour by").type_size(TEXT_SM).color(theme::text_dim()).width(64), by, space().width(Length::Fill)]
-            .spacing(8)
-            .padding([2, 6])
-            .align_y(Alignment::Center);
-        col.push(depth)
-            .push(by)
-            .push(
-                text("canvas and arrangement: track colours, or each note in its system's colour (n). 100 % depth: the colours as the system defines them; any too dark or too light for the background is moved in lightness just enough to read (3:1).")
-                    .type_size(theme::CAPTION)
-                    .color(theme::text_faint()),
-            )
-            .into()
+        sp::group(
+            "note colours",
+            vec![
+                list.into(),
+                sp::setting_valued("depth", depth, format!("{} %", n.depth)),
+                sp::setting("colour by", by),
+                self.tldr(
+                    "note-colours",
+                    "colour notes by track or by pitch (key n); depth sets how strongly the system shows.",
+                    "canvas and arrangement: track colours, or each note in its system's colour (n). 100 % depth: the colours as the system defines them; any too dark or too light for the background is moved in lightness just enough to read (3:1).",
+                ),
+            ],
+        )
     }
 
     fn color_row(&self, role: Role, own: bool) -> Element<'_, Message> {
@@ -529,19 +501,16 @@ impl Tangents {
         });
         let label = row![
             chip,
-            text(role.label()).type_size(TEXT_SM).color(theme::text()),
+            text(role.label()).type_size(sp::BODY).color(theme::text()),
             space().width(Length::Fill),
-            text(hex_of(c)).type_size(theme::CAPTION).color(if own { theme::text_dim() } else { theme::text_faint() }),
+            text(hex_of(c)).type_size(sp::SMALL).font(theme::light()).color(if own { theme::text_dim() } else { theme::text_faint() }),
             controls::caret(open),
         ]
-        .spacing(8)
+        .spacing(sp::COL_GAP)
         .align_y(Alignment::Center);
-        let trigger = button(label).padding([4, 6]).width(Length::Fill).style(theme::trigger(open)).on_press(Message::Look(LookMsg::Open(role)));
+        let trigger = button(label).padding([5.0, sp::INSET]).width(Length::Fill).style(theme::trigger(open)).on_press(Message::Look(LookMsg::Open(role)));
         if own {
-            row![trigger, button(text("reset").type_size(theme::CAPTION)).padding([3, 8]).style(theme::pill).on_press(Message::Look(LookMsg::Reset(role)))]
-                .spacing(6)
-                .align_y(Alignment::Center)
-                .into()
+            row![trigger, controls::action_sm("reset", Some(Message::Look(LookMsg::Reset(role))), sp::SMALL)].spacing(6).align_y(Alignment::Center).into()
         } else {
             trigger.into()
         }
@@ -569,7 +538,7 @@ impl Tangents {
             let b = button(chip).padding(0).style(theme::trigger(false));
             swatches = swatches.push(if ok { b.on_press(Message::Look(LookMsg::Swatch(role, c))) } else { b });
         }
-        column![picker, swatches, text(rule_of(role)).type_size(theme::CAPTION).color(theme::text_faint())].spacing(8).padding([4, 2]).into()
+        column![picker, swatches, text(rule_of(role)).type_size(sp::SMALL).color(theme::text_faint())].spacing(8).padding([6, 0]).into()
     }
 }
 

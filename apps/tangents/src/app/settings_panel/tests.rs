@@ -1,0 +1,192 @@
+//! The settings panel: ⌘ , opens and closes it; every long explanation starts as its tldr; and
+//! unfolds on a click; the typography starts folded; no text in it is under the floor; its rows
+//! share one label column and sub-options sit one indent step in.
+
+use super::{INDENT, SMALL, TLDRS};
+use crate::app::look_feel::{LookMsg, SettingsTab};
+use crate::app::{Message, Tangents};
+use crate::look::Look;
+use crate::state::Popup;
+use crate::ui::theme;
+use crate::ui::theme_rules::Role;
+use iced::Rectangle;
+use iced::keyboard::{self, Key, Location, Modifiers, key};
+
+fn look(m: LookMsg) -> Message {
+    Message::Look(m)
+}
+
+fn comma(m: Modifiers) -> Message {
+    let k = Key::Character(",".into());
+    Message::Key(keyboard::Event::KeyPressed {
+        key: k.clone(),
+        modified_key: k,
+        physical_key: key::Physical::Code(key::Code::Comma),
+        location: Location::Standard,
+        modifiers: m,
+        text: None,
+        repeat: false,
+    })
+}
+
+/// Every text the window shows, with its bounds, in order.
+fn texts(l: &mut Look) -> Vec<(String, Rectangle)> {
+    struct Texts(Vec<(String, Rectangle)>);
+    impl iced::advanced::widget::Operation for Texts {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+        fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: Rectangle, text: &str) {
+            self.0.push((text.to_string(), bounds));
+        }
+    }
+    let mut found = Texts(Vec::new());
+    l.operate(&mut found);
+    found.0
+}
+
+/// The panel's texts: those from its first tab's label on (the panel is an overlay, laid out
+/// after the window under it).
+fn panel(l: &mut Look) -> Vec<(String, Rectangle)> {
+    let all = texts(l);
+    let at = all.iter().position(|(t, _)| t == SettingsTab::AudioMidi.label()).unwrap_or_else(|| panic!("the tabs in {all:?}"));
+    all[at..].to_vec()
+}
+
+fn find(all: &[(String, Rectangle)], s: &str) -> Rectangle {
+    all.iter().find(|(t, _)| t == s).map(|(_, b)| *b).unwrap_or_else(|| panic!("{s} in {:?}", all.iter().map(|t| &t.0).collect::<Vec<_>>()))
+}
+
+fn open(tab: SettingsTab) -> Option<Look> {
+    let Ok(mut l) = Look::new(Tangents::boot(None)) else {
+        eprintln!("no GPU: skipped");
+        return None;
+    };
+    let _ = l.app.update(Message::Toggle(Popup::Settings));
+    let _ = l.app.update(look(LookMsg::Tab(tab)));
+    l.settle(&[]);
+    Some(l)
+}
+
+#[test]
+fn cmd_comma_opens_the_settings_and_closes_them_again() {
+    let mut a = crate::app::roll::tests_support::app();
+    assert!(a.view.popup.is_none());
+    let _ = a.update(comma(Modifiers::COMMAND));
+    assert_eq!(a.view.popup, Some(Popup::Settings));
+    let _ = a.update(comma(Modifiers::COMMAND));
+    assert!(a.view.popup.is_none(), "again: closed");
+    // Shift or no modifier: nothing.
+    let _ = a.update(comma(Modifiers::COMMAND | Modifiers::SHIFT));
+    let _ = a.update(comma(Modifiers::empty()));
+    assert!(a.view.popup.is_none());
+    // Escape closes it as before.
+    let _ = a.update(comma(Modifiers::COMMAND));
+    let _ = a.update(Message::Escape);
+    assert!(a.view.popup.is_none());
+}
+
+#[test]
+fn every_long_explanation_starts_as_its_tldr_and_unfolds_on_a_click() {
+    let Some(mut l) = open(SettingsTab::LookFeel) else { return };
+    let all = panel(&mut l);
+    let labels = all.iter().filter(|(t, _)| t == "tldr;").count();
+    assert_eq!(labels, TLDRS.len(), "one tldr; for each long text");
+    let full = "colours stay readable: the pickers only give backgrounds that keep text at 7:1 (dim 4.5:1) and accents at 3:1 on the background.";
+    assert!(!all.iter().any(|(t, _)| t == full), "folded: the summary only");
+    // The label sits at the left, on the summary's first row.
+    let summary = "whatever you pick, text stays easy to read: colours that would not are left out.";
+    let (mark, words) = (find(&all, "tldr;"), find(&all, summary));
+    assert!(mark.x < words.x && (mark.y - words.y).abs() <= 2.0, "{mark:?} {words:?}");
+    assert!(words.height <= 2.0 * theme::sz(super::BODY) * 1.3 + 1.0, "two rows at most: {words:?}");
+    // A click on it: the full text under the summary.
+    let c = words.center();
+    l.step(&format!("click={},{}", c.x, c.y)).unwrap();
+    assert_eq!(l.app.look.notes, vec!["colours"], "a click unfolds it");
+    l.settle(&[]);
+    let all = panel(&mut l);
+    let below = find(&all, full);
+    assert!(below.y > find(&all, summary).y && find(&all, "tldr;").y < below.y);
+    // Again: folded.
+    let _ = l.app.update(look(LookMsg::Note("colours")));
+    l.settle(&[]);
+    assert!(!panel(&mut l).iter().any(|(t, _)| t == full));
+    // Every other one unfolds and folds too.
+    for id in TLDRS {
+        let before = panel(&mut l).len();
+        let _ = l.app.update(look(LookMsg::Note(id)));
+        l.settle(&[]);
+        assert_eq!(panel(&mut l).len(), before + 1, "{id}: its full text");
+        let _ = l.app.update(look(LookMsg::Note(id)));
+    }
+}
+
+#[test]
+fn the_typography_starts_folded() {
+    let Some(mut l) = open(SettingsTab::LookFeel) else { return };
+    let all = panel(&mut l);
+    assert!(all.iter().any(|(t, _)| t == "typography"));
+    assert!(!all.iter().any(|(t, _)| t == "kerning" || t == "reset typography"), "folded");
+    // (A tall window: the group is the tab's last.)
+    l.step("size=1440x2400").unwrap();
+    let all = panel(&mut l);
+    let c = find(&all, "typography").center();
+    l.step(&format!("click={},{}", c.x, c.y)).unwrap();
+    assert!(l.app.look.type_open, "a click unfolds it");
+    l.settle(&[]);
+    let all = panel(&mut l);
+    assert!(all.iter().any(|(t, _)| t == "kerning") && all.iter().any(|(t, _)| t == "reset typography"), "unfolded");
+}
+
+#[test]
+fn no_text_in_the_panel_is_under_the_floor() {
+    let Some(mut l) = open(SettingsTab::AudioMidi) else { return };
+    l.app.phone_start(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    let _ = l.app.update(look(LookMsg::TypeFold));
+    for id in TLDRS {
+        let _ = l.app.update(look(LookMsg::Note(id)));
+    }
+    let _ = l.app.update(look(LookMsg::Open(Role::Accent)));
+    // A text's line is 1.3 of its size: under the floor's, it is smaller than the floor.
+    let least = theme::sz(SMALL) * 1.3 - 0.5;
+    for tab in SettingsTab::ALL {
+        let _ = l.app.update(look(LookMsg::Tab(tab)));
+        if tab == SettingsTab::LookFeel {
+            let _ = l.app.update(look(LookMsg::Open(Role::Accent)));
+        }
+        l.settle(&[]);
+        let all = panel(&mut l);
+        assert!(all.len() > 10, "{tab:?}: {all:?}");
+        let small: Vec<_> = all.iter().filter(|(_, b)| b.height < least).collect();
+        assert!(small.is_empty(), "{tab:?}: under {SMALL} pt: {small:?}");
+    }
+}
+
+#[test]
+fn the_rows_share_one_label_column_and_sub_options_sit_one_step_in() {
+    let Some(mut l) = open(SettingsTab::LookFeel) else { return };
+    let _ = l.app.update(look(LookMsg::TypeFold));
+    let _ = l.app.update(look(LookMsg::Open(Role::Background)));
+    l.settle(&[]);
+    let all = panel(&mut l);
+    let labels =
+        ["mode", "depth", "colour by", "autorepeat", "wrap round", "auto-automate", "marks", "scroll", "ripples", "sound", "font", "kerning"];
+    let x = find(&all, "mode").x;
+    for s in labels {
+        assert!((find(&all, s).x - x).abs() < 0.5, "{s} on the label column: {} vs {x}", find(&all, s).x);
+    }
+    // The group headings, the notes and the tldr; labels start on the same line too.
+    for s in ["theme", "note colours", "drawing", "timing", "tldr;", "canvas shapes made modulation curves are drawn dotted in it."] {
+        assert!((find(&all, s).x - x).abs() < 0.5, "{s}: {} vs {x}", find(&all, s).x);
+    }
+    // The open picker sits one step in.
+    let rule = find(&all, "hatched: text would not read on it");
+    assert!((rule.x - (x + INDENT)).abs() < 0.5, "one indent: {} vs {}", rule.x, x + INDENT);
+    // On the audio tab: the remote's choosers and readouts on the same column.
+    let _ = l.app.update(look(LookMsg::Tab(SettingsTab::AudioMidi)));
+    l.settle(&[]);
+    let all = panel(&mut l);
+    for s in ["output", "input", "rate", "buffer", "dead zone", "remote", "out"] {
+        assert!((find(&all, s).x - x).abs() < 0.5, "{s}: {} vs {x}", find(&all, s).x);
+    }
+}

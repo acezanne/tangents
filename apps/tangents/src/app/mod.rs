@@ -143,6 +143,7 @@ pub mod unroll;
 pub mod arrangement;
 mod arrange_view;
 mod settings;
+pub mod settings_panel;
 mod settings_view;
 mod shots;
 mod space;
@@ -909,6 +910,32 @@ fn look_noise(app: &mut Tangents, name: &str) -> bool {
     true
 }
 
+/// The settings' look steps: `settings-tab:<audio|look|help>`, `settings-tldr:<id>` (a long
+/// explanation unfolded: see `settings_panel::tldr`), `settings-type` (the typography group
+/// unfolded). `None` if `name` is none of them; false if it does not read.
+fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
+    if let Some(t) = name.strip_prefix("settings-tab:") {
+        let t = match t {
+            "audio" => look_feel::SettingsTab::AudioMidi,
+            "look" => look_feel::SettingsTab::LookFeel,
+            "help" => look_feel::SettingsTab::HelpCredits,
+            _ => return Some(false),
+        };
+        app.look_msg(look_feel::LookMsg::Tab(t));
+        return Some(true);
+    }
+    if let Some(id) = name.strip_prefix("settings-tldr:") {
+        let Some(id) = settings_panel::TLDRS.iter().copied().find(|t| *t == id) else { return Some(false) };
+        app.look_msg(look_feel::LookMsg::Note(id));
+        return Some(true);
+    }
+    if name == "settings-type" {
+        app.look_msg(look_feel::LookMsg::TypeFold);
+        return Some(true);
+    }
+    None
+}
+
 pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     use crate::controls::{Axis, Control, PadInput, Side, StickMode};
     use crate::model::mix::Channel;
@@ -1034,16 +1061,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         });
         return true;
     }
-    // A settings tab shown, a look & feel picker opened, a colour of the mode shown set.
-    if let Some(t) = name.strip_prefix("settings-tab:") {
-        let t = match t {
-            "audio" => look_feel::SettingsTab::AudioMidi,
-            "look" => look_feel::SettingsTab::LookFeel,
-            "help" => look_feel::SettingsTab::HelpCredits,
-            _ => return false,
-        };
-        app.look_msg(look_feel::LookMsg::Tab(t));
-        return true;
+    // The settings: a tab, a long explanation unfolded, the typography unfolded.
+    if let Some(ok) = settings_step(app, name) {
+        return ok;
     }
     // The note colours: a system, a depth (percent), track or note colours (the canvas and the
     // arrangement share the switch; `canvas-colours:` and `arrangement-colours:` are the same).
