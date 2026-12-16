@@ -1364,7 +1364,8 @@ impl Tangents {
             self.projects.set_tracks(tracks);
             let mut all = self.canvas.shapes.clone();
             let n = shaped.shapes.len();
-            all.extend(shaped.shapes);
+            let map = crate::model::render::ScaleMap::new(shaped.scale.0, &shaped.scale.1);
+            all.extend(self.shapes_from_notes(shaped.shapes, &map, shaped.grid.steps_in(bar)));
             let mark = self.new_mark();
             self.commit(&key, mark, all)?;
             Ok((shaped.notes.len(), n))

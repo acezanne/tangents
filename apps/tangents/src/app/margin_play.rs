@@ -277,7 +277,8 @@ impl Tangents {
         let Some(inst) = self.studio.instruments().get(r.inst).map(|i| i.track) else { return Vec::new() };
         let steps = self.grid_of(inst).steps_in(self.studio.ticks_per_bar());
         let placed = mp::placed(&r.notes, steps, self.studio.total_ticks(), now);
-        mp::shapes_of(&placed, r.inst, &self.inst_scale(r.inst))
+        let scale = self.inst_scale(r.inst);
+        self.shapes_from_notes(mp::shapes_of(&placed, r.inst, &scale), &scale, steps)
     }
 
     /// The ghost for the canvas, and whether it is an earlier round's.

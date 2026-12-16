@@ -409,3 +409,18 @@ mod window {
         assert!(strip_press(&m).is_none(), "the box's handle: {m:?}");
     }
 }
+
+#[test]
+fn the_strip_keeps_curves_or_steps_as_set_the_same_notes() {
+    let kept = |steps: bool| {
+        let mut a = canvas_app();
+        let _ = a.update(Message::Look(crate::app::look_feel::LookMsg::ShapesAsCurves(!steps)));
+        phrase(&mut a);
+        let _ = a.update(Message::AutoTab);
+        assert_eq!(rendered(&a), played());
+        a.canvas.shapes.clone()
+    };
+    let (curve, stairs) = (kept(false), kept(true));
+    assert!(curve[0].anchors.iter().any(|x| x.has_handles()) && curve[0].anchors.len() <= stairs[0].anchors.len(), "the glide a curve");
+    assert!(stairs[0].anchors.iter().all(|x| !x.has_handles()) && stairs[0].stairs.is_some(), "steps");
+}

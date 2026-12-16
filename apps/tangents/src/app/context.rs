@@ -6,7 +6,7 @@
 //! its modulation (the matrix rows it drives: a line opens the matrix window on that row, its
 //! LED bypasses it, × removes it; "add modulation target") and what can be done to a made shape
 //! (a new variation of a random or perlin wave, "reset shape" for a distorted one, "make plain
-//! shape"). A drum hit with variations keeps its own variation menu instead; escape, a click
+//! shape", steps on or off: see `stairs`). A drum hit with variations keeps its own variation menu instead; escape, a click
 //! away or choosing closes it.
 //!
 //! "Add modulation target" starts *pick mode*: the next press on a fader, slider, knob or xy pad
@@ -89,6 +89,8 @@ pub enum CtxMsg {
     Variation(usize),
     Plain(usize),
     Reset(usize),
+    /// Canvas shape `i` into steps (true) or back (see `stairs`).
+    Steps(usize, bool),
     /// A block chord's inner voices evenly spaced again (see `block_voices`).
     ResetVoices(usize),
     /// The selected shapes onto instrument `inst` as notes (a modulation curve among them
@@ -157,6 +159,10 @@ impl Tangents {
             CtxMsg::Plain(i) => {
                 self.ctx.menu = None;
                 self.edit_one("shape-plain", i, |s| s.is_made().then(|| s.plain()));
+            }
+            CtxMsg::Steps(i, on) => {
+                self.ctx.menu = None;
+                self.set_steps(&[i], on);
             }
             CtxMsg::Reset(i) => {
                 self.ctx.menu = None;
@@ -566,6 +572,10 @@ impl Tangents {
             }
             if s.is_made() && s.block.is_none() {
                 made.push(entry("make plain shape", Message::Ctx(CtxMsg::Plain(i))));
+            }
+            if super::stairs::steppable(s) {
+                let on = s.stairs.is_some();
+                made.push(entry(if on { "steps off: back to the curve" } else { "steps: as the notes play now" }, Message::Ctx(CtxMsg::Steps(i, !on))));
             }
             if s.block.as_ref().is_some_and(|b| b.voices_moved()) {
                 made.push(entry("reset voices", Message::Ctx(CtxMsg::ResetVoices(i))));

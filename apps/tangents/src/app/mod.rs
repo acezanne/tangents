@@ -15,6 +15,7 @@ pub mod agent;
 pub mod autoauto;
 pub mod edge_handles;
 mod autorepeat;
+mod stairs;
 mod wrap_draw;
 pub mod bind;
 pub mod audio;

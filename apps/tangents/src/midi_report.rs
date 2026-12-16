@@ -103,7 +103,7 @@ fn report(path: &std::path::Path, import: bool, bounce: bool) -> Res<String> {
 fn import_shapes(s: &mut Studio, plan: &midi_drop::Plan, kit: &str) -> Res<midi_drop::Imported> {
     let tracks = crate::model::settings::Tracks::new();
     let grid = crate::model::grid::Grid::default();
-    let now = midi_drop::CanvasNow { shapes: &[], tracks: &tracks, grid };
+    let now = midi_drop::CanvasNow { shapes: &[], tracks: &tracks, grid, curves: true };
     s.action("midi-import", |s, k| {
         let im = midi_drop::apply(s, k, plan, kit, &now)?;
         midi_drop::render_into(s, k, &im, grid)?;

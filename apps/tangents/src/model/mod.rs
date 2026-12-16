@@ -20,6 +20,7 @@ pub mod drums;
 pub mod edge_zoom;
 pub mod envelope;
 pub mod family;
+pub mod fit_curve;
 pub mod fretboard;
 pub mod fx_order;
 pub mod grid;

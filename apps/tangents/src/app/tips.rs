@@ -11,7 +11,7 @@
 //! only where there is no room there below it, see [`shape_spot`]): a velocity slider for all of it, moving every velocity by the same
 //! amount, so their differences stay (mixed values show as their range); for drum hits all on
 //! one sound with several variations, the variations to pick; for shapes, the velocity of the
-//! notes they render and "smooth" and "simplify" (see `model::tidy`); for brush strokes their
+//! notes they render, "smooth" and "simplify" (see `model::tidy`) and, in the title line, "steps" (see `stairs`); for brush strokes their
 //! "expression" and tip (see `model::ink`). Each slider drag is one
 //! undo step. The panel stays while the selection does (escape or a click elsewhere drops it),
 //! hides while the selection is dragged, and takes no press outside its own controls.
@@ -86,6 +86,8 @@ pub enum TipMsg {
     /// controls: see `bind`.)
     XfAnchor(u8),
     XfFold,
+    /// The selected shapes into steps or back (see `stairs`).
+    Steps(bool),
 }
 
 /// The tooltip's item and since when; a panel slider's drag: its gesture, the canvas mark, the
@@ -397,11 +399,13 @@ impl Tangents {
         };
         // The transform section folded: its quiet "transform" in the title line (see `xf_panel`).
         let chip = if owner == Owner::Canvas { self.xf_title_chip() } else { None };
-        let title: Element<'_, Message> = match (chip, plus) {
-            (None, None) => title.into(),
-            (chip, plus) => {
+        // Steps on or off (see `stairs`), quiet in the title line too.
+        let steps = if owner == Owner::Canvas { self.steps_chip() } else { None };
+        let title: Element<'_, Message> = match (chip, plus, steps) {
+            (None, None, None) => title.into(),
+            (chip, plus, steps) => {
                 let mut r = row![title].spacing(6).height(TITLE_H).align_y(Alignment::Center);
-                for e in [chip, plus].into_iter().flatten() {
+                for e in [steps, chip, plus].into_iter().flatten() {
                     r = r.push(e);
                 }
                 r.into()
@@ -563,6 +567,10 @@ impl Tangents {
                 self.report(r);
             }
             TipMsg::Expression(v) => self.set_expression(owner, v),
+            TipMsg::Steps(on) => {
+                let sel = self.view.shape_sel.clone();
+                self.set_steps(&sel, on);
+            }
             TipMsg::XfAnchor(a) => self.xf_anchor(a),
             TipMsg::XfFold => self.xf_fold(),
             TipMsg::Nib(n) => {

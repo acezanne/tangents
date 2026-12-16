@@ -84,6 +84,10 @@ pub struct ThemePrefs {
     /// `app::chime`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub chime_off: bool,
+    /// Shapes made from notes (MIDI and audio extract, the canvas margin) stay steps instead of
+    /// becoming curves (see `model::fit_curve`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shapes_as_steps: bool,
     /// The typography trial: typeface, text size, weight, spacing, kerning (see `ui::fonts`).
     #[serde(default, skip_serializing_if = "crate::model::typography::Typography::is_default")]
     pub typography: crate::model::typography::Typography,
@@ -225,6 +229,7 @@ mod tests {
             glow: GlowPos { x: 600, y: -250 },
             ripples_off: true,
             chime_off: true,
+            shapes_as_steps: true,
             typography: crate::model::typography::Typography::default(),
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };

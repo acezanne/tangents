@@ -193,6 +193,8 @@ pub struct CanvasNow<'a> {
     pub shapes: &'a [Shape],
     pub tracks: &'a Tracks,
     pub grid: Grid,
+    /// Its shapes as curves, not steps (see `model::fit_curve`).
+    pub curves: bool,
 }
 
 /// Carries `plan` out on `s` in gesture `key`: the arrangement, the tracks, the drum hits; the
@@ -321,7 +323,8 @@ pub fn apply(s: &mut Studio, key: &str, plan: &Plan, kit: &str, now: &CanvasNow)
             words += &format!(", {} not played", shaped.lost + shaped.doubled);
         }
         out.said.push(format!("{words} → {name}"));
-        out.shapes.extend(shaped.shapes);
+        let map = crate::model::render::ScaleMap::new(shaped.scale.0, &shaped.scale.1);
+        out.shapes.extend(crate::model::fit_curve::from_notes(shaped.shapes, now.curves, &map, shaped.grid.steps_in(bar), total));
         out.shaped.push((clip, shaped.notes));
     }
     Ok(out)
@@ -449,7 +452,7 @@ impl Tangents {
         let kit = self.kit();
         let key = self.studio.gesture("midi-import");
         let r = (|| -> Res<Vec<String>> {
-            let now = CanvasNow { shapes: &self.canvas.shapes, tracks: &self.projects.meta.tracks, grid: self.view.grid };
+            let now = CanvasNow { shapes: &self.canvas.shapes, tracks: &self.projects.meta.tracks, grid: self.view.grid, curves: !self.look.prefs.shapes_as_steps };
             let im = apply(&mut self.studio, &key, plan, kit, &now)?;
             self.projects.set_tracks(im.tracks.clone());
             let mark = self.new_mark();
@@ -575,7 +578,7 @@ impl Tangents {
         let mut s = Studio::from_engine(Engine::new(self.studio.engine.session().clone()))?;
         s.basics_on_new = self.studio.basics_on_new;
         let key = s.gesture("midi-preview");
-        let now = CanvasNow { shapes: &self.canvas.shapes, tracks: &self.projects.meta.tracks, grid: self.view.grid };
+        let now = CanvasNow { shapes: &self.canvas.shapes, tracks: &self.projects.meta.tracks, grid: self.view.grid, curves: !self.look.prefs.shapes_as_steps };
         let r = apply(&mut s, &key, &plan, self.kit(), &now).and_then(|im| render_into(&mut s, &key, &im, self.view.grid));
         s.end_gesture();
         r?;

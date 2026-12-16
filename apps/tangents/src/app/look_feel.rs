@@ -84,6 +84,8 @@ pub enum LookMsg {
     Ripples(bool),
     /// The completion sound: on or off.
     Chime(bool),
+    /// Shapes from notes as curves (true) or steps (see `model::fit_curve`).
+    ShapesAsCurves(bool),
     /// The typography trial (see `look_type`).
     Type(super::look_type::TypeMsg),
     /// A long explanation's tldr; expanded to its full text, or folded back (see
@@ -194,6 +196,10 @@ impl Tangents {
                 if !on {
                     self.todo.sets.clear();
                 }
+                self.save_look();
+            }
+            LookMsg::ShapesAsCurves(on) => {
+                self.look.prefs.shapes_as_steps = !on;
                 self.save_look();
             }
             LookMsg::Chime(on) => {
@@ -323,7 +329,8 @@ impl Tangents {
 
     /// Drawing: autorepeat (see `autorepeat`) on the drum grids and the canvas, or off (the
     /// piano roll has its own toggle beside its bar buttons); and wrapping drawing round (see
-    /// `wrap_draw`), on (the default) or off.
+    /// `wrap_draw`), on (the default) or off; shapes from notes as curves (the default) or steps
+    /// (see `stairs`).
     fn drawing_group(&self) -> Element<'_, Message> {
         let on = !self.ar.off;
         let autorepeat = controls::group_sm(
@@ -333,6 +340,14 @@ impl Tangents {
         let wraps = self.wraps();
         let wrap = controls::group_sm(
             [(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), wraps == v, (wraps != v).then_some(Message::ToggleWrapDraw))).collect(),
+            sp::SMALL,
+        );
+        let curves = !self.look.prefs.shapes_as_steps;
+        let from_notes = controls::group_sm(
+            [(true, "curve"), (false, "steps")]
+                .into_iter()
+                .map(|(v, w)| (w.to_string(), curves == v, (curves != v).then_some(Message::Look(LookMsg::ShapesAsCurves(v)))))
+                .collect(),
             sp::SMALL,
         );
         sp::group(
@@ -347,6 +362,8 @@ impl Tangents {
                 ),
                 sp::setting("wrap round", wrap),
                 sp::note("draw on past the end: a faint extension follows, and on release\nwhat lies past the end wraps round to the start."),
+                sp::setting("shapes from notes", from_notes),
+                sp::note("midi and audio extract and the canvas margin: a smooth curve with\nthe fewest points that plays the same notes, or steps."),
             ],
         )
     }

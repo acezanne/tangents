@@ -243,7 +243,7 @@ impl Tangents {
             // A bass line's notes as found (a shape per run of touching notes); a melody's
             // phrases bridge short rests.
             let join = if is_bass { 0 } else { steps.nominal() / 2 };
-            let new = extract::shapes_of(&notes, &scale, join, inst);
+            let new = self.shapes_from_notes(extract::shapes_of(&notes, &scale, join, inst), &scale, steps);
             let n = new.len();
             all.extend(new);
             let mark = self.new_mark();
@@ -490,6 +490,33 @@ mod tests {
         a.studio.undo().unwrap();
         a.sync();
         assert_eq!((a.studio.instruments().len(), a.canvas.shapes.len(), a.studio.track_count()), (instruments, shapes, tracks));
+    }
+
+    #[test]
+    fn an_extracted_melody_is_curves_or_steps_as_set_the_same_notes() {
+        let go = |steps: bool| {
+            let mut a = app();
+            let _ = a.update(Message::Look(crate::app::look_feel::LookMsg::ShapesAsCurves(!steps)));
+            let rate = a.studio.engine.session().sample_rate.hz();
+            let secs = a.studio.bar_seconds();
+            let q = secs / 4.0;
+            let x = synth(
+                &[(0.0, q * 0.95, 60.0, 0.5), (q, q * 0.95, 63.0, 0.5), (2.0 * q, q * 0.95, 67.0, 0.5), (3.0 * q, q * 0.95, 72.0, 0.5)],
+                secs,
+                rate,
+                true,
+            );
+            let t = audio(&mut a, "tune.wav", &x);
+            let shapes = a.canvas.shapes.len();
+            run(&mut a, t, Kind::Melody);
+            let mut got: Vec<_> = a.canvas.rendered.iter().map(|r| (r.key.start, r.key.pitch)).collect();
+            got.sort_unstable();
+            (a.canvas.shapes[shapes..].to_vec(), got)
+        };
+        let ((curve, heard), (stairs, heard_too)) = (go(false), go(true));
+        assert_eq!(heard, heard_too, "the same notes");
+        assert!(curve.iter().any(|s| s.anchors.iter().any(|x| x.has_handles())), "{curve:?}");
+        assert!(stairs.iter().all(|s| s.anchors.iter().all(|x| !x.has_handles())), "{stairs:?}");
     }
 
     #[test]

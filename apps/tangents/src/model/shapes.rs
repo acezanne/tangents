@@ -142,6 +142,9 @@ pub struct Shape {
     /// it is drawn and rendered, never baked into it.
     #[serde(default, skip_serializing_if = "crate::model::shape_xf::Xf::is_default")]
     pub xf: crate::model::shape_xf::Xf,
+    /// Forced into steps, and the shape it was (see `model::fit_curve`): steps off brings it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stairs: Option<Box<crate::model::fit_curve::Stairs>>,
 }
 
 impl PartialEq for Shape {
@@ -159,6 +162,7 @@ impl PartialEq for Shape {
             && self.mod_curve == o.mod_curve
             && self.group == o.group
             && self.xf == o.xf
+            && self.stairs == o.stairs
     }
 }
 
@@ -228,7 +232,7 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 impl Shape {
     /// A plain shape through `anchors`.
     pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
-        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, xf: Default::default() }
+        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, xf: Default::default(), stairs: None }
     }
 
     /// A block chord shape (see `model::block`).
