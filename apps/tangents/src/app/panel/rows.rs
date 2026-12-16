@@ -287,7 +287,7 @@ impl Tangents {
                     let say = |id: &str| info.param(id).map(|p| readout(p, p.from_normalized(if id == a { x } else { y }))).unwrap_or_default();
                     let values = (say(a), say(b));
                     let pad = self.bound_pad(axes, None, |on| synth_pads::view(pad, on), move |i| Message::SynthPad(which, i));
-                    pads::cell(Some(which.name()), pad, values)
+                    pads::cell(Some(which.name()), pad, values, self.pad_side(false))
                 };
                 pads::pair(pad(Which::Filter), pad(Which::Env))
             }
@@ -366,6 +366,10 @@ impl Tangents {
         // Each pad's hit mark: its track lit up to its level as it sounds (see `pad_glow`).
         let glow = self.pad_glow(s.track, ROWS.len());
         let mut r = Row::new().spacing(0);
+        // Under the levels a dot per pad, as the mixer's tabs: the chosen pad's lit in the accent,
+        // its line dropping to the line across, and its panel (the next row) under that.
+        let mut tabs = Row::new().spacing(0);
+        let chosen = theme::accent();
         for (row_i, name) in ROWS.iter().enumerate() {
             let Some(p) = info.param(&format!("{name}_level")) else { continue };
             let muted = mutes.get(row_i).copied().unwrap_or(false);
@@ -394,8 +398,12 @@ impl Tangents {
             // Each pad an equal share of the width, its fader centred in it: the pads span the
             // inspector at any width. 14 pads at their 18 points fit the narrowest inspector.
             r = r.push(container(column![dot, fader].align_x(Alignment::Center)).width(Length::Fill).center_x(Length::Fill));
+            let on = self.view.pad == row_i;
+            let tab = super::tab_dot(if on { chosen } else { pink }, on, muted);
+            let tab = super::tab_button(tab, Length::Fill, Message::Mix(MixMsg::PickPad(row_i)), (*name).to_string());
+            tabs = tabs.push(container(super::tab_cell(tab, Length::Fill, on, chosen)).width(Length::Fill));
         }
-        r.width(Length::Fill).into()
+        column![r.width(Length::Fill), tabs.width(Length::Fill), super::tab_rule(chosen)].width(Length::Fill).into()
     }
 
     /// The chosen drum pad's tune, decay, pan and level, under its variations' switch.
@@ -424,11 +432,10 @@ impl Tangents {
         }
     }
 
-    /// The hotspots panel's head: its name, and the panel's fold.
+    /// The hotspots panel's head: its name.
     pub(super) fn hotspots_head(&self) -> Element<'_, Message> {
-        let fold = crate::ui::menu::icon_button(Icon::ChevronRight, 14.0, Some(Message::ToggleSynthPane), false);
         let name = row![flame(Flame::Fire, 14.0), text("hotspots").type_size(15).font(theme::name())].spacing(8).align_y(Alignment::Center);
-        row![name, space().width(Length::Fill), hang(fold, 0.0, super::FOLD_MARGIN)].align_y(Alignment::Center).into()
+        row![name, space().width(Length::Fill)].align_y(Alignment::Center).into()
     }
 
     /// The hotspots panel: each channel with any, in the mixer's order (its dot, its name, which

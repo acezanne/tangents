@@ -30,13 +30,13 @@ use crate::ui::popover::{Align, anchored};
 use crate::ui::range::Range;
 use crate::ui::synth_pads::{self, Which};
 use crate::ui::theme;
-use iced::widget::{button, column, container, mouse_area, row, space, text};
-use iced::{Alignment, Element, Length};
+use iced::widget::{button, column, mouse_area, row, space, text};
+use iced::{Alignment, Element};
 use soundcraft_dsp::PluginInfo;
 use soundcraft_dsp::plugins::noise::{GATES, slope_of};
 
 /// The sliders' width.
-const SLIDER_W: f32 = 30.0;
+const SLIDER_W: f32 = pads::SIDE_W;
 
 /// A colour's name: pink and its neighbours by their slopes, else the slope.
 pub(crate) fn colour_word(x: f32) -> String {
@@ -104,6 +104,7 @@ impl Tangents {
 
     fn noise_deck(&self, info: &'static PluginInfo, s: &Scope) -> Element<'_, Message> {
         let ink = self.channel_color(s.ch);
+        let side = self.pad_side(true);
         let lever = |id: &'static str, label: &str| -> Element<'_, Message> {
             let Some(p) = info.param(id) else { return space().width(SLIDER_W).into() };
             let v = self.noise_value(info, s, id);
@@ -111,7 +112,7 @@ impl Tangents {
             f.automated = s.automated.iter().any(|a| a == id);
             f.in_lane = s.track == self.studio.synth && self.view.lane_param == id;
             f.width = SLIDER_W;
-            f.height = pads::PAD_H;
+            pads::fit_beside(&mut f, side);
             f.readout = format!("{:.0}", v * 100.0);
             self.bound_fader(self.inst_axes(s.ch, &[id]), None, f, move |input| Message::Knob(KnobEvent { id, input }))
         };
@@ -123,18 +124,9 @@ impl Tangents {
             let automated = which.ids().iter().any(|id| s.automated.iter().any(|a| a == id));
             let pad = synth_pads::Pad { which, x, y, decay: 0.0, sustain: 0.0, ink, automated, route };
             let pad = self.bound_pad(axes, None, |on| synth_pads::view(pad, on), move |i| Message::SynthPad(which, i));
-            pads::cell(Some(which.name()), pad, pad_values(which, x, y))
+            pads::cell(Some(which.name()), pad, pad_values(which, x, y), side)
         };
-        row![
-            lever("pump", "pump"),
-            container(pad(Which::NoiseColour)).width(Length::FillPortion(1)),
-            container(pad(Which::NoiseGrain)).width(Length::FillPortion(1)),
-            lever("level", "level")
-        ]
-        .spacing(pads::PAD_GAP)
-        .align_y(Alignment::End)
-        .width(Length::Fill)
-        .into()
+        pads::flanked(pads::inner(self.view.pane_w), side, lever("pump", "pump"), pad(Which::NoiseColour), pad(Which::NoiseGrain), lever("level", "level"))
     }
 
     fn noise_under(&self, info: &'static PluginInfo, s: &Scope) -> Element<'_, Message> {

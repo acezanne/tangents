@@ -1,0 +1,491 @@
+//! The inspector's chrome through the window's real widgets (the offscreen `look` harness): the
+//! window's right margin folds the panel (and, folded, shows it again) and leaves the inspector's
+//! scrollbar alone; the head has no fold chevron and no level/pan line, its action strip starts
+//! with the colour; the head sits at the same place for every kind of channel.
+
+use super::mixer::MixMsg;
+use super::{Message, Tangents};
+use crate::look::Look;
+use crate::model::mix::Channel;
+use iced::advanced::widget::{Id, Operation};
+use iced::{Event, Point, Rectangle, Vector, mouse};
+
+const RELEASE: Event = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+
+fn window(size: &str) -> Option<Look> {
+    let mut look = Look::new(Tangents::boot(None)).ok()?;
+    look.step(&format!("size={size}")).ok()?;
+    let _ = look.app.update(Message::Mix(MixMsg::Tab(Channel::Inst(0))));
+    look.settle(&[]);
+    Some(look)
+}
+
+fn tab(look: &mut Look, ch: Channel) {
+    let _ = look.app.update(Message::Mix(MixMsg::Tab(ch)));
+    look.settle(&[]);
+}
+
+/// The texts with where they are, and the inspector's scrollable (bounds, offset).
+#[derive(Default)]
+struct Where {
+    texts: Vec<(String, Rectangle)>,
+    list: Option<(Rectangle, Vector)>,
+}
+
+impl Operation for Where {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.texts.push((text.to_string(), bounds));
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        _content: Rectangle,
+        t: Vector,
+        _: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if id == Some(&Id::new(super::autoauto::INSPECTOR_SCROLL)) {
+            self.list = Some((bounds, t));
+        }
+    }
+}
+
+/// What the window shows, the texts only the panel's.
+fn where_(look: &mut Look) -> Where {
+    let mut w = Where::default();
+    look.operate(&mut w);
+    let left = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w;
+    w.texts.retain(|(_, r)| r.x >= left);
+    w
+}
+
+fn toggles(look: &mut Look, at: Point) -> bool {
+    let m = look.press_messages(at);
+    look.settle(&[RELEASE]);
+    m.iter().any(|m| matches!(m, Message::ToggleSynthPane))
+}
+
+#[test]
+fn the_margin_right_of_the_panel_folds_it_and_shows_it_again_and_spares_the_scrollbar() {
+    for (size, w, h) in [("1440x900", 1440.0, 900.0), ("960x640", 960.0, 640.0)] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        assert!(look.app.view.synth_open);
+        // Across the whole margin, the window's last pixel column included, top to bottom.
+        for x in [w - crate::ui::theme::OUTER + 1.0, w - 9.0, w - 0.5] {
+            for y in [120.0, h / 2.0, h - 40.0] {
+                assert!(toggles(&mut look, Point::new(x, y)), "{size}: a press at {x},{y} folds the panel");
+            }
+        }
+        // The pointer shows it is a button there.
+        look.step(&format!("move={},{}", w - 9.0, h / 2.0)).unwrap();
+        assert_eq!(look.interaction(), Some(mouse::Interaction::Pointer), "{size}");
+        // The inspector's scrollbar is the panel's, not the margin's: a drag on its rail scrolls.
+        let (list, t0) = where_(&mut look).list.expect("the inspector's list");
+        let rail = Point::new(list.x + list.width - 2.0, list.y + 12.0);
+        assert!(rail.x < w - crate::ui::theme::OUTER, "{size}: the rail inside the panel");
+        assert!(!toggles(&mut look, rail), "{size}: a press on the rail does not fold");
+        look.step(&format!("drag={},{},{},{}", rail.x, rail.y, rail.x, rail.y + 120.0)).unwrap();
+        let (_, t1) = where_(&mut look).list.expect("the inspector's list");
+        assert!(t1.y > t0.y + 10.0, "{size}: the rail's drag scrolled the inspector ({t0:?} → {t1:?})");
+        // Folded: the margin, now beside the panel's folded edge, shows it again; so does the edge.
+        let _ = look.app.update(Message::ToggleSynthPane);
+        look.settle(&[]);
+        assert!(!look.app.view.synth_open);
+        for x in [w - 0.5, w - 9.0, w - crate::ui::theme::OUTER - crate::ui::theme::PANE_HANDLE_W / 2.0] {
+            assert!(toggles(&mut look, Point::new(x, h / 2.0)), "{size}: folded, a press at {x} shows the panel");
+        }
+        look.step(&format!("click={},{}", w - 9.0, h / 2.0)).unwrap();
+        assert!(look.app.view.synth_open, "{size}: a click shows it again");
+    }
+}
+
+#[test]
+fn the_head_has_no_chevron_nor_level_line_and_its_strip_starts_with_the_colour() {
+    let Some(mut look) = window("1440x900") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let w = where_(&mut look);
+    assert!(!w.texts.iter().any(|(t, _)| t.contains(" db") && t.contains("pan ")), "no level and pan line");
+    let (name_text, name) = w.texts.iter().find(|(t, _)| *t == look.app.channel_name(Channel::Inst(0))).cloned().expect("the name");
+    // The strip: the colour first (flush with the name's left edge), then duplicate. Buttons
+    // act when let go: clicked, what they did is read off the app.
+    let click = |look: &mut Look, p: Point| {
+        look.step(&format!("click={},{}", p.x, p.y)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    };
+    let mut y = name.y + name.height;
+    while y < name.y + 50.0 && look.app.view.popup != Some(crate::state::Popup::Colour) {
+        click(&mut look, Point::new(name.x + 6.0, y));
+        y += 2.0;
+    }
+    assert_eq!(look.app.view.popup, Some(crate::state::Popup::Colour), "{name_text}: the colour first, under the name");
+    look.app.view.popup = None;
+    let y = y + 1.0;
+    let n = look.app.studio.instruments().len();
+    let mut x = name.x + 6.0 + 9.0;
+    while x < name.x + 60.0 && look.app.studio.instruments().len() == n {
+        click(&mut look, Point::new(x, y));
+        look.app.view.popup = None;
+        x += 3.0;
+    }
+    assert_eq!(look.app.studio.instruments().len(), n + 1, "then duplicate");
+    // No fold chevron in the head: nothing across its line folds the panel.
+    let pane_x = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w;
+    let mut x = pane_x + 10.0;
+    while x < look.app.view.window_w - crate::ui::theme::OUTER - 2.0 {
+        for y in [name.center_y(), y] {
+            assert!(!toggles(&mut look, Point::new(x, y)), "no fold in the head at {x},{y}");
+        }
+        x += 6.0;
+    }
+}
+
+#[test]
+fn the_head_sits_at_the_same_place_for_every_kind_of_channel() {
+    for size in ["1440x900", "960x640"] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        look.app.add_audio_track();
+        look.app.add_roll_track();
+        look.settle(&[]);
+        let audio = look.app.studio.audio_channels()[0];
+        let roll = look.app.studio.roll_channels()[0];
+        let mut seen: Vec<(Channel, f32, f32, f32)> = Vec::new();
+        for ch in [Channel::Inst(0), Channel::Drums, audio, roll, Channel::Main, Channel::Aux(0)] {
+            tab(&mut look, ch);
+            let name = look.app.channel_name(ch);
+            let w = where_(&mut look);
+            let (list, _) = w.list.expect("the inspector's list");
+            // The head's name: the lowest such text above the list (the mixer's labels are higher).
+            let (_, at) = w
+                .texts
+                .iter()
+                .filter(|(t, r)| *t == name && r.y + r.height <= list.y)
+                .max_by(|a, b| a.1.y.total_cmp(&b.1.y))
+                .cloned()
+                .unwrap_or_else(|| panic!("{size}: {name}"));
+            seen.push((ch, at.x, at.y + at.height, list.y));
+        }
+        let (_, x0, base0, list0) = seen[0];
+        for (ch, x, base, list) in &seen {
+            assert!((x - x0).abs() < 0.5 && (base - base0).abs() < 0.5, "{size}: {ch:?}'s name at {x},{base}, the synth's at {x0},{base0}");
+            assert!((list - list0).abs() < 0.5, "{size}: {ch:?}'s first row at {list}, the synth's at {list0}");
+        }
+    }
+}
+
+#[test]
+fn a_drum_pads_dot_chooses_it_and_its_line_drops_from_the_chosen_dot_only() {
+    for (size, h) in [("1440x900", 900.0), ("960x640", 640.0)] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        tab(&mut look, Channel::Drums);
+        assert_eq!(look.app.view.pad, 0);
+        // The pads' columns share the inspector's width (see `rows::drum_levels`).
+        let left = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w + crate::ui::theme::PANEL_PAD;
+        let inner = look.app.view.pane_w - 40.0;
+        let col = |i: usize| left + (i as f32 + 0.5) * inner / crate::model::drums::ROWS.len() as f32;
+        let hh = crate::model::drums::ROWS.iter().position(|r| *r == "hh").unwrap();
+        let mutes = look.app.studio.row_mutes_of(look.app.studio.drums);
+        // The pads in view (a short window scrolls the inspector to them: the wheel on its rail).
+        let (list, _) = where_(&mut look).list.expect("the inspector's list");
+        if h < 800.0 {
+            look.step(&format!("wheel={},{},-4", list.x + list.width - 2.0, list.y + 40.0)).unwrap();
+        }
+        // From the panel's foot up: the first click that chooses hh is its dot.
+        let mut y = h - 30.0;
+        while y > 200.0 && look.app.view.pad != hh {
+            look.step(&format!("click={},{y}", col(hh))).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            y -= 3.0;
+        }
+        assert_eq!(look.app.view.pad, hh, "{size}: hh's dot chooses it");
+        assert_eq!(look.app.studio.row_mutes_of(look.app.studio.drums), mutes, "{size}: no mute on the way");
+        let dot_y = y + 3.0;
+        // Its panel follows: its header names it.
+        let w = where_(&mut look);
+        assert!(w.texts.iter().any(|(t, _)| t.starts_with("hh · ")), "{size}: hh's panel");
+        // The line drops under hh's dot, not under its neighbour's.
+        look.step("move=5,5").unwrap();
+        let (pw, _, px) = look.pixels();
+        let k = pw as f32 / look.app.view.window_w;
+        let at = |x: f32, y: f32| {
+            let i = (((y * k).round() as u32 * pw + (x * k).round() as u32) * 4) as usize;
+            [px[i] as i32, px[i + 1] as i32, px[i + 2] as i32]
+        };
+        let lit = |x: f32| {
+            (0..7).map(|k| dot_y + 9.0 + k as f32).any(|y| {
+                let (a, b) = (at(x, y), at(x + 4.0, y));
+                (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs() > 60
+            })
+        };
+        assert!(lit(col(hh).floor()) || lit(col(hh).floor() + 1.0) || lit(col(hh).floor() - 1.0), "{size}: a line under hh's dot");
+        assert!(!lit(col(hh - 1).floor()) && !lit(col(hh - 1).floor() + 1.0), "{size}: none under its neighbour's");
+    }
+}
+
+#[test]
+fn a_long_list_folds_to_one_row_keeping_the_chosen_one_and_a_short_one_never_folds() {
+    use super::panel::{Fold, variation_fold};
+    let labels: Vec<String> = (1..=24).map(|i| format!("v{i:02}")).collect();
+    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let room = 320.0 - 40.0 - 20.0;
+    let Fold::Shut(shown) = variation_fold(&refs, 0, room, false) else { panic!("folded") };
+    assert!(shown.len() > 3 && shown.len() < 24 && shown == (0..shown.len()).collect::<Vec<_>>(), "{shown:?}");
+    assert!(crate::ui::controls::group_width(&shown.iter().map(|&v| refs[v]).collect::<Vec<_>>(), 9.0) <= room, "one row");
+    // The chosen one past the fold takes the last place.
+    let Fold::Shut(far) = variation_fold(&refs, 20, room, false) else { panic!() };
+    assert_eq!(far.last(), Some(&20));
+    assert_eq!(far.len(), shown.len());
+    assert_eq!(&far[..far.len() - 1], &shown[..shown.len() - 1]);
+    // Unfolded: all of them, in rows that each fit.
+    let Fold::Open(rows) = variation_fold(&refs, 20, room, true) else { panic!() };
+    assert_eq!(rows.iter().sum::<usize>(), 24);
+    assert!(rows.len() > 1);
+    // A list that fits is one row, unfolded or not, with no chevron.
+    assert_eq!(variation_fold(&refs[..3], 2, room, false), Fold::All(vec![3]));
+    assert_eq!(variation_fold(&refs[..3], 2, room, true), Fold::All(vec![3]));
+}
+
+/// A window on a custom kit whose kick has 24 variations ("v01"...), the drums inspected.
+fn window_with_variations(size: &str) -> Option<(Look, crate::tempdir::TempDir)> {
+    use crate::kits::{Kit, Source, Store};
+    let dir = crate::tempdir::TempDir::new("tangents-inspector-variations");
+    let store = Store::new(&dir);
+    let mut kit = Kit::new(Store::new_id(), store.free_number(), "many");
+    kit.instruments[0].samples = (1..=24).map(|i| format!("v{i:02}.wav")).collect();
+    let tone = std::sync::Arc::new(crate::kits::tests::tone_wav(80.0, 1200));
+    store.save(&kit, &[(0..24).map(|_| Source::Bytes(tone.clone())).collect()]).ok()?;
+    let mut a = Tangents::boot(None);
+    a.kits = super::kits::KitsState::new(Some(&dir));
+    a.kits.sync = true;
+    let _ = a.update(Message::Kits(super::kits::KitMsg::Use(kit.id.clone())));
+    a.use_kits(true);
+    let mut look = Look::new(a).ok()?;
+    look.step(&format!("size={size}")).ok()?;
+    tab(&mut look, Channel::Drums);
+    look.app.view.pad = 0;
+    look.settle(&[]);
+    Some((look, dir))
+}
+
+/// The variations' labels shown, where.
+fn shown(look: &mut Look) -> Vec<(String, Rectangle)> {
+    where_(look).texts.into_iter().filter(|(t, _)| t.len() == 3 && t.starts_with('v') && t[1..].parse::<u32>().is_ok()).collect()
+}
+
+#[test]
+fn the_variations_row_is_one_row_high_its_chevron_unfolds_it_and_the_chosen_one_shows() {
+    for size in ["1440x900", "960x640"] {
+        let Some((mut look, _dir)) = window_with_variations(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        assert_eq!(look.app.variation_labels(look.app.studio.drums, 0).len(), 24, "{size}");
+        let folded = shown(&mut look);
+        assert!(folded.len() > 3 && folded.len() < 24, "{size}: {folded:?}");
+        let y0 = folded[0].1.y;
+        assert!(folded.iter().all(|(_, r)| (r.y - y0).abs() < 0.5), "{size}: one row high");
+        // The chosen one past the fold is shown.
+        let _ = look.app.update(super::drum_variations::choose(0, 20));
+        look.settle(&[]);
+        assert!(shown(&mut look).iter().any(|(t, _)| t == "v21"), "{size}: the chosen one in the row");
+        // The chevron at the row's end unfolds it all; again folds it.
+        let key = format!("{}.variations", look.app.chan_key(Channel::Drums));
+        let _ = look.app.update(Message::Mix(MixMsg::ToggleList(key.clone())));
+        look.settle(&[]);
+        let open = shown(&mut look);
+        assert_eq!(open.len(), 24, "{size}: all of them");
+        assert!(open.iter().any(|(_, r)| r.y > y0 + 10.0), "{size}: wrapping");
+        let _ = look.app.update(Message::Mix(MixMsg::ToggleList(key)));
+        look.settle(&[]);
+        assert!(shown(&mut look).len() < 24, "{size}: folded again");
+        // The chevron is where the row ends: a click there unfolds (the row scrolled into view).
+        let (list, _) = where_(&mut look).list.expect("the inspector's list");
+        let (_, last) = shown(&mut look).into_iter().max_by(|a, b| a.1.x.total_cmp(&b.1.x)).unwrap();
+        // (Laid out unscrolled: on screen, less the list's offset.)
+        let on_screen = |look: &mut Look| last.center_y() - where_(look).list.expect("the inspector's list").1.y;
+        let mut turns = 0;
+        while on_screen(&mut look) > list.y + list.height - 12.0 && turns < 40 {
+            look.step(&format!("wheel={},{},-1", list.x + list.width - 2.0, list.y + 40.0)).unwrap();
+            turns += 1;
+        }
+        // A scrollable just scrolled lets its content's presses be for a moment.
+        look.step("wait=400").unwrap();
+        let y = on_screen(&mut look);
+        assert!(y > list.y && y < list.y + list.height, "{size}: in view at {y}");
+        let x_end = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w + crate::ui::theme::PANEL_PAD + look.app.view.pane_w
+            - 40.0
+            - 10.0;
+        assert!(x_end > last.x + last.width, "{size}: the chevron after the options");
+        look.step(&format!("click={x_end},{y}")).unwrap();
+        assert_eq!(shown(&mut look).len(), 24, "{size}: the chevron's click unfolds");
+    }
+}
+
+/// A flanked row's (slider · pad · pad · slider) pads, named `a` and `b`, measured: their
+/// sides across and down, the row's content edges, and the pads' values lines' middles.
+fn flanked_row(look: &mut Look, a: &str, b: &str) -> Option<(f32, f32, f32, f32)> {
+    let w = where_(look);
+    let find = |name: &str| w.texts.iter().find(|(t, _)| t == name).map(|(_, r)| *r);
+    let (ra, rb) = (find(a)?, find(b)?);
+    // The values line under pad `a`: the lowest texts starting at its left edge, under it.
+    let under = w.texts.iter().filter(|(_, r)| (r.x - ra.x).abs() < 0.5 && r.y > ra.y + 20.0).map(|(_, r)| r.y).fold(f32::MAX, f32::min);
+    let across = rb.x - ra.x - crate::ui::pads::PAD_GAP;
+    // Each line is `CAPTION_H` tall, the pad `CELL_GAP` under the name's and over the values'.
+    let down = under - ra.y - crate::ui::pads::CAPTION_H - 2.0 * crate::ui::pads::CELL_GAP;
+    Some((across, down, ra.x, rb.x + across))
+}
+
+#[test]
+fn every_slider_pad_pad_slider_row_has_square_pads_spanning_the_inspector() {
+    for (size, panel_w) in [("1440x900", 1440.0), ("960x640", 960.0)] {
+        for (step, a, b) in [
+            ("noise", "colour · focus", "grain · drop"),
+            ("chop", "pitch · move", "repeat · shape"),
+            ("sunnnnnnn", "volume", "tone"),
+            ("basics", "compress", "modulate"),
+        ] {
+            let Some(mut look) = window(size) else {
+                eprintln!("no GPU: skipped");
+                return;
+            };
+            assert!(super::look_step(&mut look.app, step), "{step}");
+            look.settle(&[]);
+            let Some((across, down, left, right)) = flanked_row(&mut look, a, b) else {
+                let texts: Vec<String> = where_(&mut look).texts.into_iter().map(|(t, _)| t).collect();
+                panic!("{size} {step}: its pads, among {texts:?}");
+            };
+            let side = look.app.pad_side(true);
+            assert!((across - side).abs() <= 0.5 && (down - side).abs() <= 0.5, "{size} {step}: {across} × {down}, not {side} square");
+            // Slider column, gap, pads, gap, slider column: the row spans the content.
+            let inner = crate::ui::pads::inner(look.app.view.pane_w);
+            let content = panel_w - crate::ui::theme::OUTER - look.app.view.pane_w + crate::ui::theme::PANEL_PAD;
+            let column = crate::ui::pads::side_column(inner, side);
+            assert!((left - (content + column + crate::ui::pads::PAD_GAP)).abs() <= 1.0, "{size} {step}: the first pad at {left}");
+            assert!((right + crate::ui::pads::PAD_GAP + column - (content + inner)).abs() <= 1.0, "{size} {step}: the last pad ends at {right}");
+            if step == "basics" {
+                // The graph over them as tall as a pad: its name's line, the graph, its values'
+                // line, the rows' gap, then the pads' names.
+                let w = where_(&mut look);
+                let at = |name: &str| w.texts.iter().find(|(t, _)| t == name).map(|(_, r)| *r).expect(name);
+                let (eq, comp) = (at("eq"), at(a));
+                // (The sliders' labels reach a little under the values' line: the row that much taller.)
+                let labels = (crate::ui::fader::LABEL_H / 2.0 + 1.0 - crate::ui::pads::CAPTION_H / 2.0).max(0.0);
+                let lines = 2.0 * crate::ui::pads::CAPTION_H + 2.0 * crate::ui::pads::CELL_GAP + 8.0 + labels;
+                assert!((comp.y - eq.y - lines - side).abs() <= 0.5, "{size}: the graph {} tall, not {side}", comp.y - eq.y - lines);
+                assert!((eq.x - left).abs() <= 0.5, "{size}: the graph starts where the pads do");
+            }
+        }
+    }
+}
+
+/// Every text in the window, the open context menu's with them (laid out, not scrolled).
+fn menu_texts(look: &mut Look) -> Vec<(String, Rectangle)> {
+    let mut w = Where::default();
+    look.operate(&mut w);
+    w.texts
+}
+
+#[test]
+fn context_menus_are_as_wide_as_their_content_and_stay_in_the_window() {
+    use super::context::{CtxMenu, MenuKind};
+    let mut widths: Vec<Vec<f32>> = Vec::new();
+    for (size, ww, wh) in [("1440x900", 1440.0, 900.0), ("960x640", 960.0, 640.0)] {
+        // The demo's shapes on the canvas, the last one selected (its menu is the longest).
+        let mut app = Tangents::boot(None);
+        super::shots::stage(&mut app, &crate::shot::Plan { path: std::path::PathBuf::new(), scene: crate::shot::Scene::CanvasShapes });
+        let Ok(mut look) = Look::new(app) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        look.step(&format!("size={size}")).unwrap();
+        assert!(super::look_step(&mut look.app, "select-last"));
+        let last = look.app.canvas.shapes.len().checked_sub(1);
+        assert!(last.is_some(), "shapes on the canvas");
+        let kinds = [
+            MenuKind::Arrange { shape: None },
+            MenuKind::Arrange { shape: last },
+            MenuKind::Head { ticks: 0 },
+            MenuKind::Todo,
+            MenuKind::Fx { ch: Channel::Inst(0), slot: 0 },
+        ];
+        let mut row = Vec::new();
+        for kind in kinds {
+            for at in [
+                Point::new(30.0, 90.0),
+                Point::new(ww - 30.0, 90.0),
+                Point::new(30.0, wh - 30.0),
+                Point::new(ww - 30.0, wh - 30.0),
+                Point::new(ww / 2.0, wh / 2.0),
+            ] {
+                look.app.ctx.menu = Some(CtxMenu { at, kind: kind.clone() });
+                look.settle(&[]);
+                let texts = menu_texts(&mut look);
+                let todo =
+                    texts.iter().find(|(t, _)| t == "create to-do").map(|(_, r)| *r).unwrap_or_else(|| panic!("{size} {kind:?}: create to-do"));
+                let keys = texts.iter().find(|(t, _)| t == "⇧⌘t").map(|(_, r)| *r).expect("its keys");
+                // The entry spans the menu's content: its words to its keys, and its padding.
+                let width = keys.x + keys.width - todo.x + 20.0;
+                assert!(width < 360.0, "{size} {kind:?} at {at:?}: the menu {width} wide");
+                assert!(todo.x >= 0.0 && keys.x + keys.width <= ww, "{size} {kind:?} at {at:?}: inside the window across");
+                if at == Point::new(ww / 2.0, wh / 2.0) {
+                    row.push(width);
+                }
+                // Every entry reachable: scrolled to its foot, "create to-do" is inside the window.
+                look.step(&format!("wheel={},{},-30", todo.x + 4.0, (todo.y).min(wh - 40.0).max(40.0))).unwrap();
+                look.step("wait=400").unwrap();
+                let shown = shown_bounds(&mut look, "create to-do");
+                assert!(shown.y >= 0.0 && shown.y + shown.height <= wh, "{size} {kind:?} at {at:?}: create to-do at {shown:?}");
+            }
+        }
+        widths.push(row);
+    }
+    assert_eq!(widths[0], widths[1], "the same menus as wide at 1440 and 960");
+}
+
+/// Where text `t` is drawn now (its scrollables' offsets taken off).
+fn shown_bounds(look: &mut Look, t: &str) -> Rectangle {
+    #[derive(Default)]
+    struct Find {
+        want: String,
+        offset: Vec<f32>,
+        found: Option<Rectangle>,
+    }
+    impl Operation for Find {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn scrollable(
+            &mut self,
+            _id: Option<&Id>,
+            _bounds: Rectangle,
+            _content: Rectangle,
+            t: Vector,
+            _: &mut dyn iced::advanced::widget::operation::Scrollable,
+        ) {
+            self.offset.push(t.y);
+        }
+        fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
+            if text == self.want {
+                self.found = Some(bounds);
+            }
+        }
+    }
+    let mut f = Find { want: t.to_string(), ..Find::default() };
+    look.operate(&mut f);
+    let r = f.found.expect("the text");
+    // The menu's own scrollable is the last one met (the overlay comes last).
+    Rectangle { y: r.y - f.offset.last().copied().unwrap_or(0.0), ..r }
+}

@@ -90,9 +90,9 @@ pub struct Pad {
     pub route: crate::ui::xy_path::Glide,
 }
 
-/// A pad across what it is given, [`crate::ui::pads::PAD_H`] tall.
+/// A pad filling what it is given (a square, see `pads::cell`).
 pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(crate::ui::pads::PAD_H).into();
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(iced::Length::Fill).into();
     e.map(on)
 }
 

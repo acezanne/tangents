@@ -67,7 +67,7 @@
 
 mod cab;
 pub mod howl;
-mod os;
+pub(crate) mod os;
 pub mod pitch;
 pub mod stack;
 mod wear;

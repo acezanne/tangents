@@ -13,7 +13,6 @@ use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 use soundcraft_dsp::plugins::space::ir::Shape;
 
-pub const HEIGHT: f32 = crate::ui::pads::PAD_H;
 /// The level range drawn (dB under the loudest).
 const RANGE_DB: f32 = 60.0;
 
@@ -31,7 +30,7 @@ pub struct Pad {
 }
 
 pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(HEIGHT).into();
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(Length::Fill).into();
     e.map(on)
 }
 

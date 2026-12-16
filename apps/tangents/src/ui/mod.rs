@@ -49,6 +49,7 @@ pub mod midi_overview;
 pub mod pads;
 pub mod palette;
 pub mod pan;
+pub mod pane_edge;
 pub mod part_editor;
 pub mod perf;
 pub mod piano_roll;

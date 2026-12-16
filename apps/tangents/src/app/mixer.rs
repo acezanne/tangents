@@ -50,6 +50,10 @@ pub enum MixMsg {
     AuxSolo(crate::ui::switch::SwitchInput),
     /// A drum pad's mute (its row's).
     PadMute(usize),
+    /// A one-row list in the inspector unfolded or folded again (its key).
+    ToggleList(String),
+    /// A drum pad chosen (its dot under the pads' levels): its panel shows.
+    PickPad(usize),
     /// A drum sound's variation chosen in its panel (sound row, variation).
     Variation(usize, u8),
     AddFx(String),
@@ -308,6 +312,12 @@ impl Tangents {
             MixMsg::DuplicateTrack(ch) => self.duplicate_channel(ch),
             MixMsg::Param(target, id, input) => self.param_input(target, id, input),
             MixMsg::Variation(row, v) => self.choose_variation(row, v),
+            MixMsg::PickPad(row) => self.view.pad = row,
+            MixMsg::ToggleList(key) => {
+                if !self.view.lists_open.remove(&key) {
+                    self.view.lists_open.insert(key);
+                }
+            }
             MixMsg::PadMute(row) => {
                 self.studio.toggle_row_mute(row);
                 self.projects.note_row_mutes(&self.studio);

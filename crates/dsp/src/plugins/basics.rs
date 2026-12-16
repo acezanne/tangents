@@ -1,5 +1,5 @@
 //! tg-basics: a channel strip. In order: highpass → equalizer → lowpass → compressor →
-//! modulation. Zero latency; realtime-safe (the delay lines are made in `prepare`); at its
+//! saturation → modulation. Zero latency; realtime-safe (the delay lines are made in `prepare`); at its
 //! defaults every section is skipped, so the output is the input bit for bit, and an idle
 //! instance costs next to nothing.
 //!
@@ -22,6 +22,9 @@
 //! when the room shrinks (a transient the compressor lets through). It never takes the gain
 //! below the compressor's own: no limiter. Off, `makeup` (0 … 24 dB) is added as set.
 //!
+//! **Saturation** (`saturation`, 0 off … 1, appended last): warmth to grit to heavy
+//! distortion, its loudness kept (see `sat`). 4× oversampled with no latency; at 0 skipped.
+//!
 //! **Modulation**: `mod_type` (phaser, flanger, chorus), `mod_rate` (travel 0 … 1: 0.05 … 8 Hz,
 //! log), `mod_depth` (0 dry … 1: deepest, half wet). The right channel's sweep runs a quarter
 //! cycle behind the left's (quadrature). A change of type crossfades the old into the new over
@@ -31,6 +34,8 @@ use crate::biquad::{Biquad, Coeffs, FilterType};
 use crate::params::{Params, choice, lin, log, param_plumbing, toggle};
 use crate::util::{DelayLine, Smoother, flush, frames_in, ms_to_samples, sane_channels, sane_sr, time_coef};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
+
+mod sat;
 
 /// Bands the equalizer has (the host keeps [`MIN_BANDS`] … this many on).
 pub const BANDS: usize = 5;
@@ -80,8 +85,10 @@ const MAKEUP: usize = CHARACTER + 3;
 const MOD_TYPE: usize = CHARACTER + 4;
 const MOD_RATE: usize = CHARACTER + 5;
 const MOD_DEPTH: usize = CHARACTER + 6;
+/// Appended last: an old project (without it) keeps every other index, and is at 0 (off).
+const SATURATION: usize = MOD_DEPTH + 1;
 
-static BASICS_PARAMS: [ParamInfo; 34] = [
+static BASICS_PARAMS: [ParamInfo; 35] = [
     lin("highpass", "Highpass", 0.0, 1.0, 0.0, Unit::None),
     lin("lowpass", "Lowpass", 0.0, 1.0, 0.0, Unit::None),
     toggle("b1_on", "Band 1", true),
@@ -116,6 +123,7 @@ static BASICS_PARAMS: [ParamInfo; 34] = [
     choice("mod_type", "Modulation", MODS, 2),
     lin("mod_rate", "Rate", 0.0, 1.0, 0.45, Unit::None),
     lin("mod_depth", "Depth", 0.0, 1.0, 0.0, Unit::None),
+    lin("saturation", "Saturation", 0.0, 1.0, 0.0, Unit::None),
 ];
 
 pub static BASICS_INFO: PluginInfo = PluginInfo {
@@ -290,6 +298,7 @@ impl ModState {
 
 pub struct Basics {
     p: Params,
+    sat: sat::Saturation,
     sr: f32,
     ch: usize,
     hp: [Biquad; 2],
@@ -336,6 +345,7 @@ impl Basics {
     pub fn new() -> Basics {
         let mut b = Basics {
             p: Params::new(&BASICS_PARAMS),
+            sat: sat::Saturation::default(),
             sr: 48_000.0,
             ch: 2,
             hp: [Biquad::default(); 2],
@@ -439,6 +449,7 @@ impl Basics {
             self.kind = kind;
         }
         self.depth.set(self.p.v(MOD_DEPTH));
+        self.sat.set(self.p.v(SATURATION));
     }
 
     /// The compressor's gain for a block's sample of linked peak `peak`.
@@ -527,6 +538,7 @@ impl Plugin for Basics {
         self.fade_step = 1.0 / ms_to_samples(FADE_MS, self.sr).max(1.0);
         self.switch_len = ms_to_samples(SWITCH_MS, self.sr).max(1.0) as u32;
         self.depth.set_time(20.0, self.sr);
+        self.sat.prepare(self.sr);
         self.update();
         self.reset();
     }
@@ -546,6 +558,7 @@ impl Plugin for Basics {
         self.old = None;
         self.phase = 0.0;
         self.depth.snap();
+        self.sat.reset();
         self.reading = BasicsReading { gr_db: 0.0, makeup_db: if self.auto { 0.0 } else { self.makeup } };
     }
 
@@ -606,6 +619,8 @@ impl Plugin for Basics {
                 (true, false) => self.makeup,
             },
         };
+        // Saturation (skipped at 0: the signal untouched).
+        self.sat.process(io, frames, ch);
         // Modulation.
         if self.depth.value() <= 0.0 && !self.depth.settling() {
             self.old = None;

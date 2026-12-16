@@ -493,7 +493,7 @@ impl Tangents {
         let host = self.variance_host(t);
         let slot = self.auto_slot(&host);
         let pad = self.bound_pad(axes, Some(host), |on| crate::ui::variance::view(pad, on), move |i| Message::Variance(VarianceMsg::Pad(id, i)));
-        let pad = crate::ui::pads::single(crate::ui::pads::cell(None, pad, values));
+        let pad = crate::ui::pads::single(crate::ui::pads::cell(None, pad, values, self.pad_side(false)));
         let body = column![top, pad].spacing(6).padding(Padding { left: 6.0, right: 2.0, top: 2.0, bottom: 2.0 });
         Some(column![head, column![body, slot]].spacing(2).into())
     }

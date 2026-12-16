@@ -24,8 +24,6 @@ use soundcraft_dsp::plugins::basics::{
 };
 use std::time::{Duration, Instant};
 
-/// The graph's height.
-pub const EQ_H: f32 = 128.0;
 const RING_R: f32 = 5.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 /// How far out of the graph a dragged band is removed.
@@ -101,7 +99,7 @@ pub struct Pad {
 }
 
 pub fn pad<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(iced::Length::Fill).height(crate::ui::pads::PAD_H).into();
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(iced::Length::Fill).height(iced::Length::Fill).into();
     e.map(on)
 }
 
@@ -231,7 +229,7 @@ pub struct EqState {
 }
 
 pub fn eq<'a, M: 'a>(eq: Eq, on: impl Fn(EqInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, EqInput> = canvas::Canvas::new(eq).width(iced::Length::Fill).height(EQ_H).into();
+    let e: Element<'a, EqInput> = canvas::Canvas::new(eq).width(iced::Length::Fill).height(iced::Length::Fill).into();
     e.map(on)
 }
 

@@ -171,19 +171,19 @@ fn hang<'a>(e: impl Into<Element<'a, Message>>, left: f32, right: f32) -> Elemen
     container(e).padding(Padding { left: -left, right: -right, ..Padding::ZERO }).into()
 }
 
-/// The fold chevron's glyph: this far inside its icon button's right edge.
-const FOLD_MARGIN: f32 = 11.0;
+/// The inspector's head (see `inspector_head`): its name's line, its action strip (an icon
+/// button's height) and the room between them; as tall as the sends' pad.
+const HEAD_NAME_H: f32 = 20.0;
+const HEAD_STRIP_H: f32 = 27.0;
+const HEAD_LINE_GAP: f32 = 4.0;
+const HEAD_ACTION_GAP: f32 = 2.0;
+pub(super) const HEAD_H: f32 = xy::HEIGHT;
 
 impl Tangents {
     pub(super) fn panel(&self) -> Element<'_, Message> {
         if !self.view.synth_open {
-            let handle = button(container(icon(Icon::ChevronLeft, 14.0, theme::text_dim())).center(Length::Fill))
-                .width(theme::PANE_HANDLE_W)
-                .height(Length::Fill)
-                .padding(0)
-                .style(theme::icon_button(false))
-                .on_press(Message::ToggleSynthPane);
-            return container(handle).width(theme::PANE_HANDLE_W).height(Length::Fill).style(theme::panel).into();
+            // Folded: its ground's edge, which (with the margin beside it) shows it again.
+            return container(space()).width(theme::PANE_HANDLE_W).height(Length::Fill).style(theme::panel).into();
         }
         // One panel. Its upper part, a lighter wash: the connected devices, a hairline, the
         // strips and their tabs (the hotspots' flame at the left), down to the inspected
@@ -227,7 +227,7 @@ impl Tangents {
             // window the rows alone would leave the inspector a sliver, too small for a control's
             // auto-automate lane (see `autoauto::reveal_offset`).
             let mut list = Column::new().spacing(theme::CARD_GAP);
-            for r in [self.midi_row(), self.overrides(), self.variance_section(), self.pattern_section()].into_iter().flatten() {
+            for r in [self.audio_row(), self.midi_row(), self.overrides(), self.variance_section(), self.pattern_section()].into_iter().flatten() {
                 list = list.push(row_edge(r));
             }
             let list = list.push(inspector);
@@ -243,6 +243,27 @@ impl Tangents {
             .width(Length::Fill)
             .height(Length::Fill);
         container(column![top, self.tab_line(), bottom]).padding(1).width(self.view.pane_w).height(Length::Fill).style(theme::panel).into()
+    }
+
+    /// The panel and the window's margin right of it: the margin (and, folded, the panel's
+    /// ground left of it) is the panel's fold, its chevron in the margin's middle (see
+    /// `ui::pane_edge`).
+    pub(super) fn pane_with_edge(&self) -> Element<'_, Message> {
+        let folded = !self.view.synth_open;
+        let lead = if folded { theme::PANE_HANDLE_W } else { 0.0 };
+        let edge = crate::ui::pane_edge::view(folded, lead, theme::OUTER, Message::ToggleSynthPane);
+        let says = if folded { "show the panel" } else { "fold the panel" };
+        let edge = iced::widget::tooltip(edge, container(text(says).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Left).gap(4);
+        if folded {
+            return stack![row![self.panel(), space().width(theme::OUTER)], edge].into();
+        }
+        row![self.panel(), edge].height(Length::Fill).into()
+    }
+
+    /// A pad's side in the inspector: a pair's, or (`flanked`) a slider · pad · pad · slider
+    /// row's (see `pads`).
+    pub(in crate::app) fn pad_side(&self, flanked: bool) -> f32 {
+        pads::side(pads::inner(self.view.pane_w), flanked)
     }
 
     // ---- mixer ----------------------------------------------------------------------------
@@ -371,38 +392,23 @@ impl Tangents {
         let w = strip_width(n + n_others + 1, self.view.pane_w);
         let sel = self.tab();
         let hot = self.view.hotspots;
-        let cell = |ch: Channel, quiet: bool, width: f32, at: f32| -> Element<'_, Message> {
+        let cell = |ch: Channel, quiet: bool, width: f32| -> Element<'_, Message> {
             let color = self.channel_color(ch);
             let on = sel == ch && !hot;
-            let dot = button(container(tab_dot(color, on, quiet)).center(Length::Fill))
-                .width(width)
-                .height(TAB_ROW_H)
-                .padding(0)
-                .style(theme::icon_button(false))
-                .on_press(mix(MixMsg::Tab(ch)));
-            let tip = container(text(self.channel_name(ch)).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-            let dot = iced::widget::tooltip(dot, tip, iced::widget::tooltip::Position::Bottom).gap(4);
-            let cell = column![dot, space().height(TAB_DROP)].width(width);
-            if !on {
-                return cell.into();
-            }
-            // The drop starts under the dot's centre (the dot drawn over it) and runs on to the
-            // line across, with no gap at either end.
-            let drop = container(space()).width(1).height(TAB_ROW_H / 2.0 + TAB_DROP).style(theme::hairline(theme::fade(color, TAB_LINE)));
-            let under = column![space().height(TAB_ROW_H / 2.0), row![space().width(at - 0.5), drop]];
-            stack![under, cell].width(width).into()
+            let dot = tab_button(tab_dot(color, on, quiet), Length::Fixed(width), mix(MixMsg::Tab(ch)), self.channel_name(ch));
+            tab_cell(dot, Length::Fixed(width), on, color)
         };
         let mut r = Row::new().spacing(0);
         for i in 0..n {
-            r = r.push(cell(Channel::Inst(i), quiet.get(i).copied().unwrap_or(false), w, w / 2.0));
+            r = r.push(cell(Channel::Inst(i), quiet.get(i).copied().unwrap_or(false), w));
         }
         r = r.push(space().width(SEPARATOR_W));
         for ch in others {
             let q = self.studio.channel_track(ch).is_some_and(|t| self.studio.muted(t) || (self.any_solo() && !self.studio.soloed(t)));
-            r = r.push(cell(ch, q, w, w / 2.0));
+            r = r.push(cell(ch, q, w));
         }
         let mw = main_width(w);
-        r = r.push(cell(Channel::Main, false, mw, mw / 2.0));
+        r = r.push(cell(Channel::Main, false, mw));
         // The flame at the panel's left edge, over the dots' row; where the strips crowd it,
         // it hangs into the margin, clear of the first dot.
         let strips = (n + n_others) as f32 * w + SEPARATOR_W + mw;
@@ -425,12 +431,9 @@ impl Tangents {
             .on_press(Message::Hot(HotMsg::Toggle));
         let tip = container(text(if on { "hotspots · h: back" } else { "hotspots · h" }).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
         let b = iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Bottom).gap(4);
-        let cell = column![b, space().height(TAB_DROP)].width(FLAME_W);
-        // The drop starts under the flame's foot and runs on to the line across.
-        let color = theme::fade(crate::ui::flame::outer(), if on { TAB_LINE } else { 0.0 });
-        let drop = container(space()).width(1).height(TAB_ROW_H / 2.0 + TAB_DROP).style(theme::hairline(color));
-        let under = column![space().height(TAB_ROW_H / 2.0), row![space().width(FLAME_W / 2.0 - 0.5), drop]];
-        stack![under, cell].width(FLAME_W).into()
+        // The drop runs from under the flame's foot on to the line across (unlit: drawn clear).
+        let color = theme::fade(crate::ui::flame::outer(), if on { 1.0 } else { 0.0 });
+        tab_cell(b.into(), Length::Fixed(FLAME_W), true, color)
     }
 
     /// The inspected channel's line across the panel, edge to edge: where the light upper part
@@ -442,7 +445,7 @@ impl Tangents {
             Channel::Aux(_) => theme::main_channel(),
             _ => self.channel_color(sel),
         };
-        container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::fade(color, TAB_LINE))).into()
+        tab_rule(color)
     }
 
     fn any_solo(&self) -> bool {
@@ -575,11 +578,9 @@ impl Tangents {
         matches!(ch, Channel::Inst(_) | Channel::Roll(_) | Channel::Drums | Channel::DrumTrack(_)).then(|| self.studio.channel_track(ch)).flatten()
     }
 
-    /// An instrument or drum track's sound. An instrument's: its instrument switch (see
-    /// `inst_switch`). A drum track's: its own instrument ("internal") and a MIDI device ("midi
-    /// out": its port and channel), each on or off.
+    /// An instrument or drum track's sound: its instrument switch (see `inst_switch`), a drum
+    /// track's drum switch (see `drum_switch`).
     fn midi_row(&self) -> Option<Element<'_, Message>> {
-        use super::midi::MidiMsg as M;
         let ch = self.tab();
         if !matches!(ch, Channel::Inst(_) | Channel::Roll(_) | Channel::Drums | Channel::DrumTrack(_)) {
             return None;
@@ -588,14 +589,8 @@ impl Tangents {
         if matches!(ch, Channel::Inst(_) | Channel::Roll(_)) {
             return Some(self.inst_switch(t));
         }
-        let m = self.midi_of(t);
-        let mut r = row![controls::toggle("internal", m.internal, Some(Message::Midi(M::Internal(t.0))))].spacing(2).align_y(Alignment::Center);
-        r = self.midi_out_into(r, t);
-        if !m.internal {
-            r = r.push(space().width(6)).push(text("silent in a bounce").type_size(theme::CAPTION).color(theme::text_faint()));
-        }
-        // Wraps at a narrow pane (a device's name and port can be long).
-        Some(r.wrap().vertical_spacing(4).into())
+        // A drum track's is its drum switch (see `drum_switch`).
+        Some(self.drum_switch(t))
     }
 
     /// A track's "midi out" toggle, and while on its channel and port.
@@ -671,47 +666,14 @@ impl Tangents {
         r
     }
 
-    /// The inspected channel's head. A track's: its xy pad of aux sends (its colour dot is the
-    /// puck), then its name over its instrument chooser. The main output's: its name. And the
-    /// fold arrow.
-    fn inspector_head(&self) -> Element<'_, Message> {
+    /// The inspected channel's head, one layout for every kind of channel (so switching tabs
+    /// moves nothing): its name on the first line, its action strip under it (see
+    /// [`Self::action_strip`]), and at the right a track's xy pad of aux sends (its colour dot the
+    /// puck; main and the auxes: its room kept empty). Always [`HEAD_H`] tall.
+    pub(super) fn inspector_head(&self) -> Element<'_, Message> {
         let ch = self.tab();
         let color = self.channel_color(ch);
-        let fold = menu::icon_button(Icon::ChevronRight, 14.0, Some(Message::ToggleSynthPane), false);
-        // The track's duplicate and delete, as its own header has them (one undo step each);
-        // main and the auxes are neither, the default drums and the last instrument stay.
-        let tip = |e: Element<'static, Message>, s: &'static str| -> Element<'static, Message> {
-            iced::widget::tooltip(
-                e,
-                container(text(s).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
-                iced::widget::tooltip::Position::Bottom,
-            )
-            .gap(4)
-            .into()
-        };
-        let mut head = row![].spacing(2).align_y(Alignment::Center);
-        if !matches!(ch, Channel::Main | Channel::Aux(_)) {
-            head = head.push(tip(menu::icon_button(Icon::Duplicate, 13.0, Some(mix(MixMsg::DuplicateTrack(ch))), false), "duplicate track"));
-        }
-        if self.removable(ch) {
-            head = head.push(tip(
-                menu::icon_button(Icon::Trash, 13.0, Some(mix(MixMsg::RemoveTrack(ch))), false),
-                "delete this track (undo brings it back)",
-            ));
-        }
-        // The track's buttons end its name's line: duplicate, delete, the panel's fold.
-        let buttons = head.push(fold);
-        let readouts = match ch {
-            Channel::Main | Channel::Aux(_) => db_text(self.studio.volume(ch)),
-            _ => format!("{}  ·  pan {}", db_text(self.studio.volume(ch)), pan_text(self.studio.pan(ch))),
-        };
-        let readouts = text(readouts).type_size(theme::CAPTION).color(theme::text_faint());
-        // The colour's swatch (its chooser) before the name.
-        let mut name = row![].spacing(8).align_y(Alignment::Center);
-        if let Some(t) = self.studio.channel_track(ch).filter(|_| !matches!(ch, Channel::Aux(_))) {
-            name = name.push(self.colour_trigger(t, color));
-        }
-        name = name.push(text(self.channel_name(ch)).type_size(15).font(theme::name()));
+        let mut name = row![text(self.channel_name(ch)).type_size(15).font(theme::name()).wrapping(text::Wrapping::None)].spacing(8).align_y(Alignment::Center);
         // Parameters of this track the matrix drives: a small mark, what they are under it.
         let driven = self.studio.channel_track(ch).map(|t| self.matrix_driven(t.0)).unwrap_or_default();
         if !driven.is_empty() {
@@ -722,45 +684,54 @@ impl Tangents {
                 iced::widget::tooltip::Position::Bottom,
             ));
         }
-        // Main and the auxes: no sends, no instrument; one line.
-        if matches!(ch, Channel::Main | Channel::Aux(_)) {
-            return row![theme::dot(color, 7.0), name, readouts, space().width(Length::Fill), hang(buttons, 0.0, FOLD_MARGIN)]
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .into();
-        }
-        let line = row![name, space().width(Length::Fill), buttons].align_y(Alignment::Center);
-        // Under the name what it plays (its instrument's chooser) or is (an audio track's
-        // loop or one-shot), then its level and pan; the sends' pad on the right.
-        let what: Element<'_, Message> = match ch {
-            Channel::Audio(t) => self.audio_summary(soundcraft_engine::model::TrackId(t)),
-            // An instrument's is its instrument switch, under the head (see `inst_switch`).
-            Channel::Inst(_) | Channel::Roll(_) => {
-                let words = column![line, readouts].spacing(3).width(Length::Fill);
-                return row![words, self.sends_pad(ch, color)].spacing(12).align_y(Alignment::Center).into();
-            }
-            _ => {
-                let (popup, part) = match ch {
-                    Channel::Drums | Channel::DrumTrack(_) => (Popup::PanelDrumInstrument, Part::Drums),
-                    _ => (Popup::SynthInstrument, Part::Synth),
-                };
-                let id = self.studio.instrument(self.track(part));
-                let open = self.view.popup == Some(popup);
-                let trigger = button(controls::with_caret(
-                    text(self.instrument_name(id.as_deref())).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None),
-                    open,
-                ))
-                .padding([3.0, ROW_INSET])
-                .style(theme::trigger(open))
-                .on_press(Message::Toggle(popup));
-                // Its words on the name's edge (the trigger's ground hangs out to the left).
-                container(anchored(trigger, open.then(|| self.instrument_list(part)), Align::Start, Message::Dismiss))
-                    .padding(Padding { left: -ROW_INSET, ..Padding::ZERO })
-                    .into()
-            }
+        let name = container(name).height(HEAD_NAME_H).align_y(Alignment::Center).clip(true);
+        let strip = container(self.action_strip(ch, color)).height(HEAD_STRIP_H).align_y(Alignment::Center);
+        let words = column![name, strip].spacing(HEAD_LINE_GAP).width(Length::Fill);
+        let pad: Element<'_, Message> = if matches!(ch, Channel::Main | Channel::Aux(_)) {
+            space().width(xy::WIDTH).height(xy::HEIGHT).into()
+        } else {
+            self.sends_pad(ch, color)
         };
-        let words = column![line, what, readouts].spacing(3).width(Length::Fill);
-        row![words, self.sends_pad(ch, color)].spacing(12).align_y(Alignment::Center).into()
+        row![words, pad].spacing(12).align_y(Alignment::Start).height(HEAD_H).into()
+    }
+
+    /// The inspected track's actions, in a row of small icons under its name: its colour (the
+    /// picker), duplicate, delete (one undo step each). Main has its colour only; the auxes
+    /// none; the default drums and the last instrument cannot go. The first glyph's edge on the
+    /// name's (the buttons' grounds hang into the margin).
+    fn action_strip(&self, ch: Channel, color: Color) -> Element<'_, Message> {
+        let tip = |e: Element<'static, Message>, s: &'static str| -> Element<'static, Message> {
+            iced::widget::tooltip(
+                e,
+                container(text(s).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+                iced::widget::tooltip::Position::Bottom,
+            )
+            .gap(4)
+            .into()
+        };
+        let mut r = row![].spacing(HEAD_ACTION_GAP).align_y(Alignment::Center);
+        if let Some(t) = self.studio.channel_track(ch).filter(|_| !matches!(ch, Channel::Aux(_))) {
+            // Its own tip ("colour"), in a cell as wide as an icon button's.
+            r = r.push(container(self.colour_trigger(t, color)).width(HEAD_STRIP_H).height(HEAD_STRIP_H).center(HEAD_STRIP_H));
+        }
+        if !matches!(ch, Channel::Main | Channel::Aux(_)) {
+            r = r.push(tip(menu::icon_button(Icon::Duplicate, 13.0, Some(mix(MixMsg::DuplicateTrack(ch))), false), "duplicate track"));
+        }
+        if self.removable(ch) {
+            r = r.push(tip(
+                menu::icon_button(Icon::Trash, 13.0, Some(mix(MixMsg::RemoveTrack(ch))), false),
+                "delete this track (undo brings it back)",
+            ));
+        }
+        hang(r, (HEAD_STRIP_H - 13.0) / 2.0, 0.0)
+    }
+
+    /// An audio track's line at the top of its inspector: what it is (a loop, a one-shot).
+    fn audio_row(&self) -> Option<Element<'_, Message>> {
+        match self.tab() {
+            Channel::Audio(t) => Some(self.audio_summary(soundcraft_engine::model::TrackId(t))),
+            _ => None,
+        }
     }
 
     /// A track's xy pad of aux sends, its colour dot the puck.
@@ -889,27 +860,45 @@ impl Tangents {
         col.push(text(note).type_size(TEXT_SM).color(theme::text_dim())).into()
     }
 
-    /// The chosen drum sound's variations, one of a few: none with fewer than two. Long rows
-    /// come in groups of eight that wrap to the inspector's width.
+    /// The chosen drum sound's variations, one of a few: none with fewer than two. One row high
+    /// (see [`variation_fold`]): the ones that fit, the chosen one always among them, and a
+    /// chevron at the row's end that unfolds the whole list in place (wrapping) and folds it.
     pub(super) fn variation_switch_of(&self, t: soundcraft_engine::model::TrackId, row: usize) -> Option<Element<'_, Message>> {
         let labels = self.variation_labels(t, row);
         if labels.len() < 2 {
             return None;
         }
         let active = usize::from(self.active_variation(t, row));
-        let mut r = Row::new().spacing(6);
-        for (g, chunk) in labels.chunks(8).enumerate() {
-            let opts = chunk
-                .iter()
-                .enumerate()
-                .map(|(j, l)| {
-                    let v = g * 8 + j;
-                    (l.clone(), v == active, Some(super::drum_variations::choose(row, u8::try_from(v).unwrap_or(0))))
-                })
-                .collect();
-            r = r.push(controls::group(opts));
+        let key = format!("{}.variations", self.chan_key(self.tab()));
+        let open = self.view.lists_open.contains(&key);
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let fold = variation_fold(&refs, active, self.view.pane_w - INSPECTOR_CHROME - LIST_CHEVRON_W, open);
+        let option = |v: usize| (labels[v].clone(), v == active, Some(super::drum_variations::choose(row, u8::try_from(v).unwrap_or(0))));
+        let list: Element<'_, Message> = match &fold {
+            Fold::All(rows) | Fold::Open(rows) => {
+                let mut col = Column::new().spacing(6);
+                let mut at = 0;
+                for &n in rows {
+                    col = col.push(controls::group((at..at + n).map(option).collect()));
+                    at += n;
+                }
+                col.into()
+            }
+            Fold::Shut(shown) => controls::group(shown.iter().map(|&v| option(v)).collect()),
+        };
+        let mut r = row![container(list).width(Length::Fill)].align_y(Alignment::Start);
+        if !matches!(fold, Fold::All(_)) {
+            let words = if open { "fewer" } else { "all of them" };
+            let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_dim());
+            let b = button(container(chevron).center(Length::Fill))
+                .width(LIST_CHEVRON_W)
+                .height(LIST_ROW_H)
+                .padding(0)
+                .style(theme::icon_button(false))
+                .on_press(mix(MixMsg::ToggleList(key)));
+            r = r.push(crate::ui::audio_header::tip(b.into(), words));
         }
-        Some(r.wrap().vertical_spacing(6).into())
+        Some(r.width(Length::Fill).into())
     }
 
     /// Parameter `id` of `target` (an effect's; the drum sampler's: channel `ch`'s drum track's)
@@ -1014,7 +1003,7 @@ impl Tangents {
         let route = self.pad_glide(&pad_press(self.fx_axes(ch, slot, &["character", "amount"])), (character, amount));
         let pad = crate::ui::brick::Pad { character, amount, ink: self.channel_color(ch), input: d.input, output: d.output, automated, route };
         let values = pad.values();
-        let pad = pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["character", "amount"]), None, |on| crate::ui::brick::view(pad, on), move |i| mix(MixMsg::Brick(slot, i))), values));
+        let pad = pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["character", "amount"]), None, |on| crate::ui::brick::view(pad, on), move |i| mix(MixMsg::Brick(slot, i))), values, self.pad_side(false)));
         let on = self.brick_lufs;
         let toggle = button(row![controls::led(on, theme::accent(), true), text("lufs").type_size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
             .padding([2, 4])
@@ -1111,7 +1100,7 @@ impl Tangents {
             route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &["size", "decay"])), (size, decay)),
         };
         let values = pad.values();
-        col = col.push(pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["size", "decay"]), None, |on| crate::ui::space::view(pad, on), move |i| mix(MixMsg::Space(ch, slot, i))), values)));
+        col = col.push(pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["size", "decay"]), None, |on| crate::ui::space::view(pad, on), move |i| mix(MixMsg::Space(ch, slot, i))), values, self.pad_side(false))));
         let skip = ["space", "size", "decay"];
         col = col.push(self.faders(&SPACE_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch));
         col.into()
@@ -1173,7 +1162,7 @@ impl Tangents {
             route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &["rate", "intensity"])), (rate, intensity)),
         };
         let values = pad.values();
-        let pad = pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["rate", "intensity"]), None, |on| crate::ui::dub::view(pad, on), move |i| mix(MixMsg::Dub(ch, slot, i))), values));
+        let pad = pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["rate", "intensity"]), None, |on| crate::ui::dub::view(pad, on), move |i| mix(MixMsg::Dub(ch, slot, i))), values, self.pad_side(false)));
         let skip = ["rate", "intensity", "sync", "hold"];
         let faders = self.faders(&DUB_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch);
         column![head, pad, faders].spacing(6).into()
@@ -1230,7 +1219,7 @@ impl Tangents {
                 Which::Shape => "shape",
             };
             let values = p.values();
-            pads::cell(Some(name), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| duck_ui::view(p, on), move |i| mix(MixMsg::Duck(ch, slot, which, i))), values)
+            pads::cell(Some(name), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| duck_ui::view(p, on), move |i| mix(MixMsg::Duck(ch, slot, which, i))), values, self.pad_side(false))
         };
         let pads = pads::pair(pad(Which::Duck), pad(Which::Shape));
         let skip = ["source", "note", "release", "depth", "sync", "onset", "curve"];
@@ -1256,6 +1245,7 @@ impl Tangents {
     /// shape" for the right), the highpass fader; under them the two sample slots, the gyro and
     /// spring switches.
     fn chop(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        let side = self.pad_side(true);
         use crate::ui::chop::{self as chop_ui, Which};
         let target = Target::Fx(ch, slot);
         let reading = self.studio.channel_track(ch).and_then(|t| self.meters.chops.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r);
@@ -1268,7 +1258,7 @@ impl Tangents {
             let mut f = Fader::new(v, words);
             f.label = Some(short.to_string());
             f.width = CHOP_FADER_W;
-            f.height = pads::PAD_H + 34.0;
+            pads::fit_beside(&mut f, side);
             f.automated = self.studio.fx_automated(ch, slot, id);
             f.color = self.channel_color(ch);
             self.param_bound(target, id, ch, f)
@@ -1286,12 +1276,9 @@ impl Tangents {
                 route: crate::ui::xy_path::Glide::default(),
             };
             let values = p.values();
-            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| chop_ui::view(p, on), move |i| mix(MixMsg::Chop(ch, slot, which, i))), values)
+            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| chop_ui::view(p, on), move |i| mix(MixMsg::Chop(ch, slot, which, i))), values, side)
         };
-        let top =
-            row![filter("lowpass", "lp"), container(pads::pair(pad(Which::Pitch), pad(Which::Repeat))).width(Length::Fill), filter("highpass", "hp")]
-                .spacing(4)
-                .align_y(Alignment::Start);
+        let top = pads::flanked(pads::inner(self.view.pane_w), side, filter("lowpass", "lp"), pad(Which::Pitch), pad(Which::Repeat), filter("highpass", "hp"));
         let sounding = reading.map_or([false; 2], |r| r.sounding);
         let slots = column![self.chop_slot(ch, slot, 0, sounding[0]), self.chop_slot(ch, slot, 1, sounding[1])].spacing(4);
         column![top, slots, self.gyro_switch(ch, slot)].spacing(8).into()
@@ -1304,6 +1291,8 @@ impl Tangents {
         use soundcraft_dsp::plugins::basics::{BAND_IDS, BANDS, MODS, highpass_hz, lowpass_hz};
         let target = Target::Fx(ch, slot);
         let ink = self.channel_color(ch);
+        let side = self.pad_side(true);
+        let inner = pads::inner(self.view.pane_w);
         let filter = |id: &'static str, short: &str| {
             let stored = self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
             let v = self.moved_or(&self.param_press(target, id, ch), 0, stored);
@@ -1312,7 +1301,7 @@ impl Tangents {
             let mut f = Fader::new(v, words);
             f.label = Some(short.to_string());
             f.width = CHOP_FADER_W;
-            f.height = basics_ui::EQ_H + 34.0;
+            pads::fit_beside(&mut f, side);
             f.automated = self.studio.fx_automated(ch, slot, id);
             f.color = ink;
             self.param_bound(target, id, ch, f)
@@ -1345,7 +1334,8 @@ impl Tangents {
                 _ => apply,
             }
         }));
-        let top = row![filter("lowpass", "lp"), container(graph).width(Length::Fill), filter("highpass", "hp")].spacing(4).align_y(Alignment::Start);
+        // The graph as tall as a pad and as wide as two, the filters' sliders beside it.
+        let top = pads::flanked_one(inner, side, filter("lowpass", "lp"), pads::wide(Some("eq"), graph, (String::new(), String::new()), side), filter("highpass", "hp"));
         let reading = self.studio.channel_track(ch).and_then(|t| self.meters.basics.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r);
         let v = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or_else(|| BASICS_INFO.param(id).map_or(0.0, |p| p.default));
         let kind = (v("mod_type").round().max(0.0) as usize).min(MODS.len() - 1);
@@ -1362,9 +1352,8 @@ impl Tangents {
                 route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &which.ids())), (x, y)),
             };
             let values = p.values();
-            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| basics_ui::pad(p, on), move |i| mix(MixMsg::Basics(ch, slot, which, i))), values)
+            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| basics_ui::pad(p, on), move |i| mix(MixMsg::Basics(ch, slot, which, i))), values, side)
         };
-        let pads = pads::pair(pad(Which::Comp), pad(Which::Mod));
         // The makeup: auto (its value shown, dimmed), or set by its fader.
         let auto = v("auto_makeup") >= 0.5;
         let (cx, cy) = self.pad_at(ch, slot, Which::Comp.ids(), Which::Comp.reset());
@@ -1372,10 +1361,11 @@ impl Tangents {
         let most = soundcraft_dsp::plugins::basics::auto_makeup(cx, cy);
         let makeup = if auto { reading.map_or(most, |r| r.makeup_db).min(24.0) } else { v("makeup") };
         let info = BASICS_INFO.param("makeup");
-        let mut f = Fader::new(info.map_or(0.0, |p| p.to_normalized(makeup)), String::new());
-        f.horizontal = true;
-        f.width = 72.0;
-        f.height = 18.0;
+        let mut f = Fader::new(info.map_or(0.0, |p| p.to_normalized(makeup)), format!("{makeup:+.1} db"));
+        f.label = Some("mkup".into());
+        f.width = CHOP_FADER_W;
+        pads::fit_beside(&mut f, side);
+        f.color = ink;
         f.dim = auto;
         f.automated = self.studio.fx_automated(ch, slot, "makeup");
         // Pressed while auto: it takes over from the auto value (no jump); not a control of the
@@ -1404,9 +1394,20 @@ impl Tangents {
             },
             move |k| super::basics::set(ch, slot, "mod_type", k as f32),
         );
-        let makeup = row![switch, space().width(Length::Fill), fader, amount.width(48)].spacing(6).align_y(Alignment::Center);
+        // Saturation: warmth to grit to heavy, its loudness kept (off at 0).
+        let sat = self.moved_or(&self.param_press(target, "saturation", ch), 0, v("saturation"));
+        let mut s = Fader::new(sat, if sat <= 0.0 { "off".to_string() } else { format!("{:.0}%", sat * 100.0) });
+        s.label = Some("sat".into());
+        s.width = CHOP_FADER_W;
+        pads::fit_beside(&mut s, side);
+        s.automated = self.studio.fx_automated(ch, slot, "saturation");
+        s.color = ink;
+        let saturation = self.param_bound(target, "saturation", ch, s);
+        let middle = pads::flanked(inner, side, fader, pad(Which::Comp), pad(Which::Mod), saturation);
+        // Quiet rows under them: the makeup's switch and amount; the modulation's kind.
+        let makeup = row![switch, amount].spacing(6).align_y(Alignment::Center);
         let types = row![space().width(Length::Fill), types].align_y(Alignment::Center);
-        column![top, pads, makeup, types].spacing(6).into()
+        column![top, middle, column![makeup, types].spacing(4)].spacing(8).into()
     }
 
     /// tg-sunnnnnnn: the gamepad's row as the pad has it (the master fader, the "volume" pad,
@@ -1424,11 +1425,12 @@ impl Tangents {
             let stored = self.studio.fx_param(ch, slot, id).unwrap_or_else(|| default(id));
             self.device_travel(ch, slot, id).unwrap_or_else(|| self.moved_or(&self.param_press(target, id, ch), 0, stored))
         };
-        let side = |id: &'static str, short: &str, words: String| {
+        let side = self.pad_side(true);
+        let lever = |id: &'static str, short: &str, words: String| {
             let mut f = Fader::new(travel(id), words);
             f.label = Some(short.to_string());
             f.width = CHOP_FADER_W;
-            f.height = pads::PAD_H + 34.0;
+            pads::fit_beside(&mut f, side);
             f.automated = self.studio.fx_automated(ch, slot, id);
             f.color = ink;
             self.param_bound(target, id, ch, f)
@@ -1445,17 +1447,18 @@ impl Tangents {
                 route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &which.ids())), (x, y)),
             };
             let values = p.values();
-            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| amp_ui::view(p, on), move |i| mix(MixMsg::Sunnnnnnn(ch, slot, which, i))), values)
+            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| amp_ui::view(p, on), move |i| mix(MixMsg::Sunnnnnnn(ch, slot, which, i))), values, side)
         };
         let master = travel("master");
         let presence = travel("presence");
-        let top = row![
-            side("master", "mstr", amp_ui::master_text(master)),
-            container(pads::pair(pad(Which::Volume), pad(Which::Tone))).width(Length::Fill),
-            side("presence", "pres", amp_ui::dial(presence)),
-        ]
-        .spacing(4)
-        .align_y(Alignment::Start);
+        let top = pads::flanked(
+            pads::inner(self.view.pane_w),
+            side,
+            lever("master", "mstr", amp_ui::master_text(master)),
+            pad(Which::Volume),
+            pad(Which::Tone),
+            lever("presence", "pres", amp_ui::dial(presence)),
+        );
         // A small lying fader: its name, the fader, its value.
         let small = |id: &'static str, name: &'static str, w: f32, value: String| {
             let mut f = Fader::new(travel(id), String::new());
@@ -1754,7 +1757,7 @@ impl Tangents {
                 Which::Voice => "voice",
             };
             let values = p.values();
-            pads::cell(Some(name), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| tune_ui::view(p, on), move |i| mix(MixMsg::Tune(slot, which, i))), values)
+            pads::cell(Some(name), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| tune_ui::view(p, on), move |i| mix(MixMsg::Tune(slot, which, i))), values, self.pad_side(false))
         };
         let pads = pads::pair(pad(Which::Pitch), pad(Which::Voice));
         // The note heard, and where it goes.
@@ -1904,7 +1907,33 @@ fn play_stop_style(armed: bool) -> impl Fn(&iced::Theme, button::Status) -> butt
 
 /// A channel's tab: a dot in its colour (a ring while not inspected and quiet), glowing when
 /// inspected.
-fn tab_dot<'a>(color: Color, on: bool, quiet: bool) -> Element<'a, Message> {
+/// A tab's dot as its button, `width` wide and a tab row tall, its tooltip `name`.
+pub(super) fn tab_button<'a>(dot: Element<'a, Message>, width: Length, on_press: Message, name: String) -> Element<'a, Message> {
+    let b = button(container(dot).center(Length::Fill)).width(width).height(TAB_ROW_H).padding(0).style(theme::icon_button(false)).on_press(on_press);
+    let tip = container(text(name).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+    iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Bottom).gap(4).into()
+}
+
+/// A tab's cell, `width` wide: its `dot` (a tab row tall, see [`tab_button`]) over the drop's
+/// room. The chosen one (`on`): a line in `color` drops from under the dot's centre (the dot
+/// drawn over it) to the cell's foot, where the line across ([`tab_rule`]) runs, with no gap at
+/// either end. The mixer's tabs and the drum pads' share it.
+pub(super) fn tab_cell<'a>(dot: Element<'a, Message>, width: Length, on: bool, color: Color) -> Element<'a, Message> {
+    let cell = column![dot, space().height(TAB_DROP)].width(width);
+    if !on {
+        return cell.into();
+    }
+    let drop = container(space()).width(1).height(TAB_ROW_H / 2.0 + TAB_DROP).style(theme::hairline(theme::fade(color, TAB_LINE)));
+    let under = column![space().height(TAB_ROW_H / 2.0), container(drop).width(Length::Fill).center_x(Length::Fill)];
+    stack![under, cell].width(width).into()
+}
+
+/// The chosen tab's line across, under the tabs' cells (see [`tab_cell`]).
+pub(super) fn tab_rule<'a>(color: Color) -> Element<'a, Message> {
+    container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::fade(color, TAB_LINE))).into()
+}
+
+pub(super) fn tab_dot<'a>(color: Color, on: bool, quiet: bool) -> Element<'a, Message> {
     let c = if quiet && !on { theme::fade(color, 0.45) } else { color };
     container(space())
         .width(TAB_DOT)
@@ -1926,6 +1955,46 @@ pub(in crate::app) mod mid;
 pub(in crate::app) mod noise;
 mod piano;
 mod rows;
+
+/// The inspector's row width less its content's: the panel's margins, the scroll room.
+const INSPECTOR_CHROME: f32 = 40.0;
+/// A one-row list's chevron (see `variation_switch_of`).
+const LIST_CHEVRON_W: f32 = 20.0;
+/// A [`controls::group`]'s height, about: one capsule row.
+const LIST_ROW_H: f32 = 20.0;
+/// The padding of a [`controls::group`]'s option (its words' inset).
+const GROUP_PAD_X: f32 = 9.0;
+
+/// How a one-row list shows: all of it fits one row (no chevron); folded, the options shown
+/// (the chosen one always among them); unfolded, its rows (options per capsule).
+#[derive(Debug, PartialEq)]
+pub(super) enum Fold {
+    All(Vec<usize>),
+    Shut(Vec<usize>),
+    Open(Vec<usize>),
+}
+
+/// `labels` in `room` points, option `active` chosen, unfolded or not (`open`). Folded: the
+/// first ones that fit; when the chosen one is past them, it takes the last place (so it is
+/// always shown, in its own order after the others).
+pub(super) fn variation_fold(labels: &[&str], active: usize, room: f32, open: bool) -> Fold {
+    let n = labels.len();
+    if controls::group_width(labels, GROUP_PAD_X) <= room {
+        return Fold::All(vec![n]);
+    }
+    if open {
+        return Fold::Open(controls::group_rows(labels, GROUP_PAD_X, room));
+    }
+    let fits = |shown: &[usize]| controls::group_width(&shown.iter().map(|&v| labels[v]).collect::<Vec<_>>(), GROUP_PAD_X) <= room;
+    let mut k = (1..=n).take_while(|&k| fits(&(0..k).collect::<Vec<_>>())).last().unwrap_or(1);
+    loop {
+        let shown: Vec<usize> = if active < k { (0..k).collect() } else { (0..k - 1).chain([active]).collect() };
+        if k == 1 || fits(&shown) {
+            return Fold::Shut(shown);
+        }
+        k -= 1;
+    }
+}
 
 /// Option `k` of a bound choice's [`controls::Mark`]: lit as it sounds while driven, its own
 /// setting `own` marked quietly under that.

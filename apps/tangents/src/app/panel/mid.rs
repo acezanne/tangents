@@ -213,7 +213,7 @@ impl Tangents {
             let pad = synth_pads::Pad { which, x, y, decay: 0.0, sustain: 0.0, ink, automated, route };
             let values = pad_values(info, which, x, y);
             let pad = self.bound_pad(axes, None, |on| synth_pads::view(pad, on), move |i| Message::SynthPad(which, i));
-            pads::cell(Some(which.name()), pad, values)
+            pads::cell(Some(which.name()), pad, values, self.pad_side(false))
         };
         pads::pair(pad(Which::MidFilter), pad(Which::MidSpace))
     }

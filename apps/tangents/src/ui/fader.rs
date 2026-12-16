@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 /// Points of drag for the whole travel (shift: ten times as many).
 pub const DRAG_RANGE_PX: f32 = 160.0;
 /// Room under the track for the label.
-const LABEL_H: f32 = 16.0;
+pub const LABEL_H: f32 = 16.0;
 /// Room above the track for a readout.
 const TOP_H: f32 = 12.0;
 /// Space above and below the track (the thumb's radius and a little); lying down, left and
@@ -78,6 +78,9 @@ pub struct Fader {
     pub fill: bool,
     pub width: f32,
     pub height: f32,
+    /// Between the track's foot and the label's room (default [`PAD`]; a pad row's side slider
+    /// sets its label on the pads' readout line, see `pads::slider`).
+    pub label_gap: f32,
 }
 
 impl Fader {
@@ -102,13 +105,25 @@ impl Fader {
             fill: false,
             width: 44.0,
             height: 96.0,
+            label_gap: PAD,
         }
     }
 
-    fn track(&self) -> (f32, f32) {
-        let bottom = self.height - PAD - if self.label.is_some() { LABEL_H } else { 0.0 };
+    /// The track's top and foot, down from the fader's top.
+    pub fn track(&self) -> (f32, f32) {
+        let bottom = self.height - if self.label.is_some() { self.label_gap + LABEL_H } else { PAD };
         let top = PAD + if self.top_readout { TOP_H } else { 0.0 };
         (top, bottom.max(top + 1.0))
+    }
+
+    /// Under the track's foot, the room before the label (none: before the fader's foot).
+    fn below(&self) -> f32 {
+        if self.label.is_some() { self.label_gap } else { PAD }
+    }
+
+    /// The label's middle, down from the fader's top.
+    pub fn label_mid(&self) -> f32 {
+        self.track().1 + self.below() + LABEL_H / 2.0 - 1.0
     }
 }
 
@@ -135,7 +150,7 @@ impl canvas::Program<KnobInput> for Fader {
     fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<KnobInput>> {
         let publish = |input| Some(Action::publish(input).and_capture());
         let (_, bottom) = self.track();
-        let body = Rectangle { height: bottom + PAD, ..bounds };
+        let body = Rectangle { height: bottom + self.below(), ..bounds };
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.shift = m.shift();
@@ -148,7 +163,7 @@ impl canvas::Program<KnobInput> for Fader {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 if self.label.is_some()
-                    && cursor.is_over(Rectangle { y: bounds.y + bottom + PAD, height: bounds.height - bottom - PAD, ..bounds }) =>
+                    && cursor.is_over(Rectangle { y: bounds.y + bottom + self.below(), height: bounds.height - bottom - self.below(), ..bounds }) =>
             {
                 publish(KnobInput::Lane)
             }
@@ -283,7 +298,7 @@ impl canvas::Program<KnobInput> for Fader {
                 theme::text_dim()
             };
             let shown = if hot { self.readout.as_str() } else { text.as_str() };
-            label(&mut f, shown, Point::new(self.width / 2.0, bottom + PAD + LABEL_H / 2.0 - 1.0), theme::CAPTION, color, Alignment::Center);
+            label(&mut f, shown, Point::new(self.width / 2.0, self.label_mid()), theme::CAPTION, color, Alignment::Center);
         }
         vec![f.into_geometry()]
     }
@@ -297,7 +312,7 @@ impl canvas::Program<KnobInput> for Fader {
         }
         let (_, bottom) = self.track();
         match cursor.position_in(bounds) {
-            Some(p) if p.y > bottom + PAD && self.label.is_some() => mouse::Interaction::Pointer,
+            Some(p) if p.y > bottom + self.below() && self.label.is_some() => mouse::Interaction::Pointer,
             Some(_) => mouse::Interaction::ResizingVertically,
             None => mouse::Interaction::default(),
         }

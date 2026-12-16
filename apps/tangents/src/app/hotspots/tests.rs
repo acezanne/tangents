@@ -287,7 +287,8 @@ mod window {
             if hit {
                 // The probe's press is no first click of a double-click.
                 std::thread::sleep(std::time::Duration::from_millis(400));
-                return Some(Point::new(x, y + 8.0));
+                // Well inside the pad (it is `pads::PAD_H` tall), so either drag has room.
+                return Some(Point::new(x, y + 40.0));
             }
             y += 12.0;
         }

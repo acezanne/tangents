@@ -85,8 +85,9 @@ impl Tangents {
                 // tools laid across (see `tools`), the rail's room stays empty (the zoom corner
                 // is under it, and the editors keep their place).
                 let side = if self.hist.rewind.is_some() { self.rewind_view() } else { self.rail() };
-                let main = row![side, editors, self.panel()].spacing(theme::GAP).height(Length::Fill);
-                container(main).padding(Padding { top: 0.0, ..Padding::new(theme::OUTER) }).into()
+                let main = row![side, editors, self.pane_with_edge()].spacing(theme::GAP).height(Length::Fill);
+                // The window's right margin is the panel's fold (see `pane_with_edge`).
+                container(main).padding(Padding { top: 0.0, right: 0.0, ..Padding::new(theme::OUTER) }).into()
             }
         };
         let content = column![toolbar, main].spacing(theme::GAP).padding(Padding { top: theme::TOOLBAR_TOP, ..Padding::ZERO });
@@ -799,7 +800,7 @@ impl Tangents {
     }
 
     /// The custom kit chooser: "create/edit…", then the user's kits.
-    fn custom_kit_list(&self, t: TrackId) -> Element<'_, Message> {
+    pub(super) fn custom_kit_list(&self, t: TrackId) -> Element<'_, Message> {
         use super::kits::KitMsg;
         let current = self.kit_ref(t).map(|r| r.id);
         let mut items = vec![item("create/edit…", Message::Kits(KitMsg::Edit), false)];

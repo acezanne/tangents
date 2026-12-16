@@ -817,6 +817,51 @@ fn smoke_dub() -> Res<String> {
     Ok(format!("tg-dub: repeats at {:.0} ms, sings bounded at full intensity ({peak:.2} peak)", head_ms(0.5)))
 }
 
+/// tg-basics' saturation: a 220 Hz sine at -18 dBFS rms passes bit for bit at 0, gains
+/// harmonics as it turns up, and comes out about as loud (within 1.5 db).
+fn smoke_saturation() -> Res<String> {
+    let run = |sat: f32| -> Res<(Vec<f32>, Vec<f32>)> {
+        let mut fx = soundcraft_dsp::create("tg-basics").ok_or("no tg-basics")?;
+        fx.set_param("saturation", sat);
+        fx.prepare(48_000.0, 512, 2);
+        let (mut input, mut out) = (Vec::new(), Vec::new());
+        for b in 0..94 {
+            let mut io = vec![vec![0.0f32; 512]; 2];
+            for c in &mut io {
+                for (i, v) in c.iter_mut().enumerate() {
+                    *v = 0.177 * (std::f32::consts::TAU * 220.0 * (b * 512 + i) as f32 / 48_000.0).sin();
+                }
+            }
+            input.extend_from_slice(&io[0]);
+            fx.process(&mut io, 512);
+            out.extend_from_slice(&io[0]);
+        }
+        Ok((input, out))
+    };
+    let rms = |y: &[f32]| (y.iter().map(|v| v * v).sum::<f32>() / y.len() as f32).sqrt();
+    let rough = |y: &[f32]| {
+        let s = &y[y.len() - 24_000..];
+        let line = |hz: f32| {
+            let (mut c, mut q) = (0.0f32, 0.0f32);
+            for (i, v) in s.iter().enumerate() {
+                let w = std::f32::consts::TAU * hz * i as f32 / 48_000.0;
+                c += v * w.cos();
+                q += v * w.sin();
+            }
+            (c * c + q * q).sqrt()
+        };
+        (2..10).map(|k| line(220.0 * k as f32).powi(2)).sum::<f32>().sqrt() / line(220.0).max(1e-12)
+    };
+    let (x, off) = run(0.0)?;
+    check("tg-basics' saturation at 0 is bit for bit", x == off)?;
+    let (_, warm) = run(0.3)?;
+    let (_, heavy) = run(1.0)?;
+    let (w, h) = (rough(&warm), rough(&heavy));
+    let level = 20.0 * (rms(&heavy[24_000..]) / rms(&x[24_000..])).log10();
+    check(&format!("tg-basics' saturation: {:.1}% thd at 0.3, {:.0}% at full, {level:+.1} db", w * 100.0, h * 100.0), w > 0.001 && h > 4.0 * w && level.abs() <= 1.5)?;
+    Ok(format!("tg-basics saturation: transparent at 0, {:.1}% thd at 0.3, {:.0}% at full, level {level:+.1} db", w * 100.0, h * 100.0))
+}
+
 /// tg-sunnnnnnn: a 220 Hz sine through the amp (speaker off) stays near clean with the normal
 /// volume low and squares up with both channels full; the input gain pushes it; at trash, a silent input is silent again
 /// soon after a note; on main of the demo, with a speaker, it stays finite.
@@ -1977,6 +2022,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_space().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_dub().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_sunnnnnnn().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_saturation().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_duck().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_history().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_variance().map(|b| format!("{a}; {b}")))

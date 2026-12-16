@@ -412,8 +412,11 @@ impl Tangents {
             MenuKind::Fx { ch, slot } => self.fx_menu(*ch, *slot),
             MenuKind::OneAsk { off } => self.one_ask(*off),
         };
+        // Never taller than the window: an over-tall menu scrolls (the thin scrollbar).
+        let room = (self.view.window_h - 2.0 * theme::OUTER).max(120.0);
+        let panel = container(theme::scroll(panel).height(Length::Shrink)).max_height(room);
         let anchor =
-            crate::ui::popover::anchored(space().width(1).height(1), Some(panel), crate::ui::popover::Align::Start, Message::Ctx(CtxMsg::Close));
+            crate::ui::popover::anchored(space().width(1).height(1), Some(panel.into()), crate::ui::popover::Align::Start, Message::Ctx(CtxMsg::Close));
         let layer =
             iced::widget::Stack::new().width(Length::Fill).height(Length::Fill).push(iced::widget::pin(anchor).x(menu.at.x).y(menu.at.y - 6.0));
         Some(layer.into())

@@ -157,6 +157,8 @@ pub fn place(anchor: Rectangle, size: Size, window: Size, align: Align) -> Point
     };
     let below = anchor.y + anchor.height + GAP;
     let y = if below + size.height > window.height - MARGIN && anchor.y - GAP - size.height >= MARGIN { anchor.y - GAP - size.height } else { below };
+    // Fitting neither under nor over the trigger: as low as it can be and still end in the window.
+    let y = y.min(window.height - size.height - MARGIN);
     Point::new(x.clamp(MARGIN, (window.width - size.width - MARGIN).max(MARGIN)), y.max(MARGIN))
 }
 

@@ -16,7 +16,6 @@ use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 use soundcraft_dsp::DubReading;
 use soundcraft_dsp::plugins::dub::{CELLS_PER_HEAD, DIVISIONS, MAX_FEEDBACK, TAPE_CELLS, division, head_ms};
 
-pub const HEIGHT: f32 = crate::ui::pads::PAD_H;
 const FRAME_S: f32 = 1.0 / 30.0;
 
 /// The tape as shown: the latest reading of a track's first tg-dub.
@@ -94,7 +93,7 @@ impl Pad {
 }
 
 pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(HEIGHT).into();
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(Length::Fill).into();
     e.map(on)
 }
 

@@ -563,7 +563,10 @@ impl Tangents {
         if !self.todo_offered() {
             return crate::ui::menu::panel(body);
         }
-        crate::ui::menu::panel(column![body.into(), super::context::hairline(), todo_entry(), space().width(MENU_MIN_W).height(0)].spacing(4))
+        // Shrink across, set after the pushes: the hairline and the entry (both filling) then take
+        // the body's width, not the window's (a column takes a filling child's fill otherwise).
+        let col = column![body.into(), super::context::hairline(), todo_entry(), space().width(MENU_MIN_W).height(0)].spacing(4).width(Length::Shrink);
+        crate::ui::menu::panel(col)
     }
 
     /// The menu with only "create to-do" (a right click nothing else took).

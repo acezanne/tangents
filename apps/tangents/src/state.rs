@@ -148,6 +148,8 @@ pub enum Popup {
     AuxFx(usize),
     /// The drum instrument chooser in the panel's drums tab (the drum editor's header has its own).
     PanelDrumInstrument,
+    /// The custom kit chooser in the panel's drum switch (the drum editor's header has its own).
+    PanelCustomKit,
     /// The inspected track's own key, scale and grid menus (override section).
     OvRoot,
     OvMode,
@@ -256,6 +258,9 @@ pub struct View {
     /// The folded audio tracks (track ids).
     pub folded_audio: Vec<u64>,
     pub synth_open: bool,
+    /// The inspector's one-row lists unfolded (a drum sound's variations: see
+    /// `panel::variation_switch_of`), by key. UI state, not saved.
+    pub lists_open: std::collections::BTreeSet<String>,
     /// The panel's width while open: wider with more mixer strips (see `app::panel`).
     pub pane_w: f32,
     /// What the editors and the panel share (known from the first layout on; 0 before).
@@ -388,6 +393,7 @@ impl Default for View {
             folded_drums: Vec::new(),
             folded_audio: Vec::new(),
             synth_open: true,
+            lists_open: std::collections::BTreeSet::new(),
             pane_w: crate::ui::theme::PANE_W,
             room: 0.0,
             popup: None,

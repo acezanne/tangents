@@ -10,7 +10,6 @@ use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 
-pub const HEIGHT: f32 = crate::ui::pads::PAD_H;
 
 pub struct Pad {
     pub predict: f32,
@@ -29,7 +28,7 @@ impl Pad {
 }
 
 pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(HEIGHT).into();
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(Length::Fill).into();
     e.map(on)
 }
 

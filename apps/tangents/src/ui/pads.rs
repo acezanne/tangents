@@ -1,53 +1,140 @@
-//! How the inspector lays out its xy pads (the tg- effects', the built-in synth's), so no panel
-//! drifts from the others:
+//! How the inspector lays out its xy pads (the tg- instruments' and effects', the built-in
+//! synth's), so no panel drifts from the others. One builder for every row:
 //!
-//! - every pad is [`PAD_H`] tall and as wide as it is given;
-//! - two pads of one panel sit side by side, each half the panel's width, [`PAD_GAP`] between
-//!   them, never stacked ([`pair`]);
-//! - a panel with one pad gives it the panel's whole width ([`single`]), as tall as the others;
+//! - every pad is **square**, its side what its row gives it ([`side`]): two pads side by side
+//!   share the row ([`pair`]), [`PAD_GAP`] between them, never stacked; a row with a slider
+//!   either side ([`flanked`]: slider · pad · pad · slider) gives them what the sliders' columns
+//!   leave; no pad grows past [`MAX_SIDE`]. A panel with one pad gives it a pair's side, centred
+//!   ([`single`]);
 //! - over each pad its name (a caption), under it its two values: across at the left, up at the
-//!   right ([`cell`]). The pad itself carries only its four axis words.
+//!   right ([`cell`]). The pad itself carries only its four axis words;
+//! - a flanked row's sliders ([`fit_beside`]): each centred in its column, its track running exactly
+//!   from the pad's top edge to its bottom edge, its label on the pads' values line.
+//!
+//! The row spans the inspector's content edge to edge (see [`inner`]).
 
+use crate::ui::fader::{self, Fader};
 use crate::ui::theme::Typeset as _;
 use crate::ui::theme;
 use iced::widget::{Row, column, container, row, space, text};
 use iced::{Element, Length};
 
-/// Every inspector pad's height.
-pub const PAD_H: f32 = 128.0;
-/// Between the two pads of a pair.
+/// Between the pads of a row, and between a flanked row's columns.
 pub const PAD_GAP: f32 = 8.0;
+/// A pad's name and values lines (a caption's line, rounded up), and the room between them and
+/// the pad.
+pub const CAPTION_H: f32 = 14.0;
+pub const CELL_GAP: f32 = 3.0;
+/// A flanked row's slider column at its least.
+pub const SIDE_W: f32 = 26.0;
+/// The most a pad's side grows to (in a wide panel).
+pub const MAX_SIDE: f32 = 160.0;
+/// The inspector's content is the panel's width less this (its margins and scroll room).
+pub const INSPECTOR_CHROME: f32 = 40.0;
 
-/// A pad with its name over it (none: no caption) and its two values (across, up) under it.
-pub fn cell<'a, M: 'a>(name: Option<&str>, pad: Element<'a, M>, values: (String, String)) -> Element<'a, M> {
+/// The inspector's content width in a panel `pane_w` wide.
+pub fn inner(pane_w: f32) -> f32 {
+    pane_w - INSPECTOR_CHROME
+}
+
+/// A pad's side in a row `inner` wide: a pair's, or (`flanked`) a slider · pad · pad · slider
+/// row's.
+pub fn side(inner: f32, flanked: bool) -> f32 {
+    let room = if flanked { inner - 2.0 * SIDE_W - 2.0 * PAD_GAP } else { inner };
+    ((room - PAD_GAP) / 2.0).floor().clamp(40.0, MAX_SIDE)
+}
+
+/// A flanked row's slider columns' width (each), its pads `side` wide.
+pub fn side_column(inner: f32, side: f32) -> f32 {
+    ((inner - 2.0 * side - 3.0 * PAD_GAP) / 2.0).max(SIDE_W)
+}
+
+/// A caption line, its words in its middle.
+fn line<'a, M: 'a>(e: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    container(e).height(CAPTION_H).center_y(CAPTION_H).into()
+}
+
+/// A pad `side` square with its name over it (none: no caption) and its two values (across, up)
+/// under it.
+pub fn cell<'a, M: 'a>(name: Option<&str>, pad: Element<'a, M>, values: (String, String), side: f32) -> Element<'a, M> {
+    framed(name, pad, values, side, side)
+}
+
+/// A graph as wide as two pads `side` square and their gap, and as tall as one, with its name
+/// and values lines (as [`cell`]): a flanked row's middle (see [`flanked_one`]).
+pub fn wide<'a, M: 'a>(name: Option<&str>, graph: Element<'a, M>, values: (String, String), side: f32) -> Element<'a, M> {
+    framed(name, graph, values, 2.0 * side + PAD_GAP, side)
+}
+
+fn framed<'a, M: 'a>(name: Option<&str>, pad: Element<'a, M>, values: (String, String), side: f32, tall: f32) -> Element<'a, M> {
     let value = |s: String| text(s).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
     let under = row![value(values.0), space().width(Length::Fill), value(values.1)].spacing(4);
-    let mut col = column![].spacing(3).width(Length::Fill);
+    let mut col = column![].spacing(CELL_GAP).width(side);
     if let Some(n) = name {
-        col = col.push(text(n.to_string()).type_size(theme::CAPTION).color(theme::text_faint()));
+        col = col.push(line(text(n.to_string()).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None)));
     }
-    col.push(container(pad).width(Length::Fill).height(PAD_H)).push(container(under).width(Length::Fill).clip(true)).into()
+    col.push(container(pad).width(side).height(tall)).push(container(line(under)).width(Length::Fill).clip(true)).into()
 }
 
-/// Two pads (see [`cell`]) side by side, each half the width.
+/// Two pads (see [`cell`]) side by side, spanning the row.
 pub fn pair<'a, M: 'a>(a: Element<'a, M>, b: Element<'a, M>) -> Element<'a, M> {
-    Row::new()
-        .push(container(a).width(Length::FillPortion(1)))
-        .push(container(b).width(Length::FillPortion(1)))
-        .spacing(PAD_GAP)
-        .width(Length::Fill)
-        .into()
+    let r = Row::new().push(a).push(b).spacing(PAD_GAP);
+    container(r).width(Length::Fill).center_x(Length::Fill).into()
 }
 
-/// One pad (see [`cell`]) across the panel's width.
+/// One pad (see [`cell`]), centred in the row.
 pub fn single<'a, M: 'a>(a: Element<'a, M>) -> Element<'a, M> {
-    container(a).width(Length::Fill).into()
+    container(a).width(Length::Fill).center_x(Length::Fill).into()
 }
 
-/// The two halves of a pair `inner` wide.
+/// A row `inner` wide: `left` (a slider, see [`fit_beside`]), two pads `side` square (see
+/// [`cell`], named), `right` (a slider): each slider centred in its column, the columns and the
+/// pads [`PAD_GAP`] apart.
+pub fn flanked<'a, M: 'a>(inner: f32, side: f32, left: Element<'a, M>, a: Element<'a, M>, b: Element<'a, M>, right: Element<'a, M>) -> Element<'a, M> {
+    let w = side_column(inner, side);
+    // The fader's track starts `fader::PAD` under its top: its top that far over the pad's.
+    let column = |e: Element<'a, M>| -> Element<'a, M> {
+        column![space().height(CAPTION_H + CELL_GAP - fader::PAD), container(e).width(w).center_x(w)].width(w).into()
+    };
+    row![column(left), a, b, column(right)].spacing(PAD_GAP).width(Length::Fill).into()
+}
+
+/// [`flanked`] with one graph (see [`wide`]) in the pads' place.
+pub fn flanked_one<'a, M: 'a>(inner: f32, side: f32, left: Element<'a, M>, mid: Element<'a, M>, right: Element<'a, M>) -> Element<'a, M> {
+    let w = side_column(inner, side);
+    let column = |e: Element<'a, M>| -> Element<'a, M> {
+        column![space().height(CAPTION_H + CELL_GAP - fader::PAD), container(e).width(w).center_x(w)].width(w).into()
+    };
+    row![column(left), mid, column(right)].spacing(PAD_GAP).width(Length::Fill).into()
+}
+
+/// `f` as a flanked row's slider beside pads `side` square: its track as tall as a pad, its
+/// label's middle on the values line's.
+pub fn fit_beside(f: &mut Fader, side: f32) {
+    f.label_gap = label_gap();
+    f.height = fader::PAD + side + f.label_gap + fader::LABEL_H;
+}
+
+/// A side slider's room between its track and label: its label's middle where the values line's
+/// is (that line [`CELL_GAP`] under the pad, [`CAPTION_H`] tall).
+fn label_gap() -> f32 {
+    CELL_GAP + CAPTION_H / 2.0 - (fader::LABEL_H / 2.0 - 1.0)
+}
+
+/// Where a flanked row's parts are, down from the row's top, for pads `side` square (what
+/// [`flanked`], [`cell`] and [`fit_beside`] lay out): the pad's top and foot, the values line's
+/// middle, a slider's track top and foot and its label's middle.
 #[cfg(test)]
-pub fn half(inner: f32) -> f32 {
-    ((inner - PAD_GAP) / 2.0).max(1.0)
+pub fn geometry(side: f32) -> [f32; 6] {
+    let pad_top = CAPTION_H + CELL_GAP;
+    let pad_foot = pad_top + side;
+    let values = pad_foot + CELL_GAP + CAPTION_H / 2.0;
+    let mut f = Fader::new(0.5, String::new());
+    f.label = Some("x".into());
+    fit_beside(&mut f, side);
+    let at = CAPTION_H + CELL_GAP - fader::PAD;
+    let (top, foot) = f.track();
+    [pad_top, pad_foot, values, at + top, at + foot, at + f.label_mid()]
 }
 
 #[cfg(test)]
@@ -55,12 +142,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_pair_halves_the_panel_at_every_width() {
-        // The narrowest inspector (the panel at its least, less its margins) to a wide one.
-        for inner in [260.0, 284.0, 400.0, 560.0] {
-            let w = half(inner);
-            assert!((2.0 * w + PAD_GAP - inner).abs() < 0.01);
-            assert!(w >= 120.0, "{inner}: {w}");
+    fn pads_are_square_and_their_rows_span_the_inspector_at_every_width() {
+        // The narrowest inspector (the panel at its least) to a wide one.
+        for pane in [320.0, 344.0, 440.0, 600.0, 900.0] {
+            let inner = inner(pane);
+            let p = side(inner, false);
+            assert!(p <= MAX_SIDE && (p == MAX_SIDE || (2.0 * p + PAD_GAP - inner).abs() <= 1.0), "{pane}: a pair spans it: {p}");
+            let f = side(inner, true);
+            let w = side_column(inner, f);
+            assert!(w >= SIDE_W, "{pane}");
+            assert!((2.0 * w + 2.0 * f + 3.0 * PAD_GAP - inner).abs() <= 1.0, "{pane}: a flanked row spans it ({w} · {f})");
+        }
+        assert_eq!(side(280.0, true), 102.0, "the narrowest flanked pads");
+        assert_eq!(side(280.0, false), 136.0, "the narrowest pair");
+    }
+
+    #[test]
+    fn a_side_sliders_track_spans_the_pad_and_its_label_sits_on_the_values_line() {
+        for s in [102.0, 136.0, 160.0] {
+            let [pad_top, pad_foot, values, top, foot, label] = geometry(s);
+            assert!((pad_foot - pad_top - s).abs() < 0.01);
+            assert!((top - pad_top).abs() <= 0.5 && (foot - pad_foot).abs() <= 0.5, "{s}: the track {top}..{foot}, the pad {pad_top}..{pad_foot}");
+            assert!((label - values).abs() <= 0.5, "{s}: the label at {label}, the values at {values}");
         }
     }
 }

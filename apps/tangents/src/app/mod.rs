@@ -103,10 +103,13 @@ mod switch_tests;
 #[cfg(test)]
 mod idle_tests;
 #[cfg(test)]
+mod inspector_tests;
+#[cfg(test)]
 mod glow_tests;
 #[cfg(test)]
 mod object_tests;
 pub mod inst_switch;
+pub mod drum_switch;
 mod panel;
 pub mod parts;
 pub mod pattern;
@@ -303,6 +306,8 @@ pub enum Message {
     ToggleHideUnused,
     /// The drum instrument's `kit` choice.
     DrumKit(f32),
+    /// The drum switch in a drum track's inspector (see `drum_switch`).
+    DrumSwitch(drum_switch::DrumSwitchMsg),
     /// Custom drum kits: the chooser, the kit editor, a hit's variation (see `kits`).
     Kits(kits::KitMsg),
     /// tg-space's chooser, custom spaces and credits (see `space`).
@@ -1616,6 +1621,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                         ("comp_amount", 0.55),
                         ("mod_depth", 0.4),
                         ("mod_rate", 0.3),
+                        ("saturation", 0.35),
                     ] {
                         s.set_fx_param(k, ch, slot, id, v)?;
                     }
@@ -2282,6 +2288,7 @@ impl Tangents {
             Message::Screenshot(s) => return shots::taken(self, &s),
             Message::Midi(m) => self.midi_msg(m),
             Message::Inst(m) => self.inst_msg(m),
+            Message::DrumSwitch(m) => self.drum_switch_msg(m),
             Message::Device(m) => self.device_msg(m),
             Message::Rig(m) => self.rig_msg(m),
             Message::Chords(m) => self.chord_msg(m),

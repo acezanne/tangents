@@ -417,7 +417,7 @@ impl Tangents {
         self.sections_key();
     }
 
-    fn set_instrument(&mut self, part: Part, plugin: &str) {
+    pub(super) fn set_instrument(&mut self, part: Part, plugin: &str) {
         self.view.popup = None;
         let t = self.track(part);
         if self.studio.instrument(t).as_deref() == Some(plugin) {

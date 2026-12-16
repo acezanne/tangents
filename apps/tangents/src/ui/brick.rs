@@ -22,7 +22,9 @@ use soundcraft_dsp::BrickReading;
 use soundcraft_dsp::plugins::brick::BANDS;
 use std::time::{Duration, Instant};
 
-pub const HEIGHT: f32 = crate::ui::pads::PAD_H;
+/// The height its travel tests lay it out at.
+#[cfg(test)]
+const HEIGHT: f32 = 128.0;
 /// Rows of bricks, 3 dB each, the top one ending at 0 dBFS.
 pub const ROWS: usize = 14;
 const STEP_DB: f32 = 3.0;
@@ -125,7 +127,7 @@ pub struct State {
 }
 
 pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, M> {
-    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(HEIGHT).into();
+    let e: Element<'a, XyInput> = canvas::Canvas::new(pad).width(Length::Fill).height(Length::Fill).into();
     e.map(on)
 }
 
