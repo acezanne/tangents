@@ -32,6 +32,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+/// The notice beside the held-back unroll buttons.
+const SOON: &str = "coming in v0.9";
 const HEAD_W: f32 = 150.0;
 const RULER_H: f32 = 22.0;
 const ROW_H: f32 = 40.0;
@@ -39,7 +41,8 @@ const LANE_H: f32 = 76.0;
 
 #[derive(Debug, Clone)]
 pub enum ArrMsg {
-    /// Unroll (again: the first press asks).
+    /// Unroll (again: the first press asks). Held back until v0.9: no button sends it yet.
+    #[allow(dead_code)]
     Unroll,
     Cancel,
     /// The arrangement of the open page's session, or of session `.0`.
@@ -540,13 +543,13 @@ impl Tangents {
         let mut actions = row![].spacing(10).align_y(Alignment::Center);
         if p.arrangement.is_some() {
             actions = actions.push(crate::ui::controls::action("open arrangement", a(ArrMsg::Open)));
-            actions = actions.push(crate::ui::controls::action(
-                if p.unroll_armed { "unroll again: replaces it — sure?" } else { "unroll again" },
-                a(ArrMsg::Unroll),
-            ));
+            // Unrolling is held back until v0.9: the button shows, disabled, with a notice.
+            actions = actions.push(crate::ui::controls::action("unroll again", None));
+            actions = actions.push(text(SOON).type_size(TEXT_SM).color(theme::text_faint()));
             actions = actions.push(crate::ui::controls::action("export zip…", a(ArrMsg::Export(true))));
         } else {
-            actions = actions.push(crate::ui::controls::action("unroll into an arrangement", a(ArrMsg::Unroll)));
+            actions = actions.push(crate::ui::controls::action("unroll into an arrangement", None));
+            actions = actions.push(text(SOON).type_size(TEXT_SM).color(theme::text_faint()));
             if p.meta.edited {
                 actions = actions
                     .push(text("it was edited while recording: the arrangement follows the project as it began").type_size(CAPTION).color(theme::error()));
