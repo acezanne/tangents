@@ -1,7 +1,7 @@
 //! The performance panel's playing surfaces: an xy pad (across and up) and a slider (up), at any
 //! size. A press puts the value where it is, a drag follows the pointer, a double-click puts it
-//! back in the middle. Drawn as the other pads are: a thin outline, a faint graticule, the puck
-//! (or the slider's level) in the control's colour.
+//! back in the middle. Drawn as the other pads are: a thin outline, a faint fixed cross in the
+//! pads' helper ink, the puck (see `puck`; or the slider's level) in the control's colour.
 
 use crate::ui::theme::ink;
 use crate::ui::xy_path::{Glide, Layer};
@@ -10,7 +10,8 @@ use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 use std::time::{Duration, Instant};
 
 const INSET: f32 = 8.0;
-const PUCK_R: f32 = 6.0;
+/// How near the puck the pointer shows its ring and the hand.
+const HIT_R: f32 = 10.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,6 +37,8 @@ pub struct Surface {
 #[derive(Default)]
 pub struct State {
     pressed: bool,
+    /// The pointer on the puck (a pad's): its ring shows.
+    on_puck: bool,
     last_press: Option<Instant>,
     /// The route's drawings and the hand's trail (see `xy_path`).
     layer: Layer,
@@ -59,6 +62,19 @@ pub fn value_at(pad: bool, p: Point, size: Size) -> [f32; 2] {
     let x = ((p.x - f.x) / f.width).clamp(0.0, 1.0);
     let y = (1.0 - (p.y - f.y) / f.height).clamp(0.0, 1.0);
     if pad { [x, y] } else { [y, y] }
+}
+
+impl Surface {
+    /// A pad's puck in a surface `size` big.
+    fn puck(&self, size: Size) -> Point {
+        let f = field(size);
+        Point::new(f.x + self.value[0].clamp(0.0, 1.0) * f.width, f.y + (1.0 - self.value[1].clamp(0.0, 1.0)) * f.height)
+    }
+
+    /// The pointer on a pad's puck.
+    fn on_puck(&self, bounds: Rectangle, cursor: mouse::Cursor) -> bool {
+        self.pad && crate::ui::puck::over(cursor, bounds, self.puck(bounds.size()), HIT_R)
+    }
 }
 
 impl canvas::Program<SurfaceInput> for Surface {
@@ -98,8 +114,17 @@ impl canvas::Program<SurfaceInput> for Surface {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
+                state.on_puck = self.on_puck(bounds, cursor);
                 state.layer.end();
                 publish(SurfaceInput::End)
+            }
+            // Over the puck or off it: its ring.
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                let on = self.on_puck(bounds, cursor);
+                (on != state.on_puck).then(|| {
+                    state.on_puck = on;
+                    Action::request_redraw()
+                })
             }
             _ => None,
         }
@@ -120,24 +145,22 @@ impl canvas::Program<SurfaceInput> for Surface {
             &Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(size.width - 1.0, size.height - 1.0), 6.0.into()),
             Stroke::default().with_width(1.0).with_color(ink(if hot { 102 } else { 56 })),
         );
-        let faint = Stroke { line_dash: LineDash { segments: &[2.0, 4.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(31)) };
+        let faint = Stroke {
+            line_dash: LineDash { segments: &[2.0, 4.0], offset: 0 },
+            ..Stroke::default().with_width(1.0).with_color(crate::ui::theme::pad_helper_at(0.35))
+        };
         let (cx, cy) = (f.x + f.width / 2.0, f.y + f.height / 2.0);
         frame.stroke(&Path::line(Point::new(f.x, cy), Point::new(f.x + f.width, cy)), faint);
         let y_of = |v: f32| f.y + (1.0 - v.clamp(0.0, 1.0)) * f.height;
         if self.pad {
             frame.stroke(&Path::line(Point::new(cx, f.y), Point::new(cx, f.y + f.height)), faint);
-            let puck = Point::new(f.x + self.value[0].clamp(0.0, 1.0) * f.width, y_of(self.value[1]));
-            // Its crosshair to the edges, quietly.
-            let line = Stroke::default().with_width(1.0).with_color(Color { a: 0.35, ..self.color });
-            frame.stroke(&Path::line(Point::new(f.x, puck.y), Point::new(f.x + f.width, puck.y)), line);
-            frame.stroke(&Path::line(Point::new(puck.x, f.y), Point::new(puck.x, f.y + f.height)), line);
+            let puck = self.puck(size);
             // The automation's route (cached), the trail, the puck, and the automation's dot on it.
             let mut out = vec![frame.into_geometry()];
             out.extend(state.layer.route(renderer, size, f, &self.route, self.color));
             let mut top = Frame::new(renderer, size);
             state.layer.marks(&mut top, f, &self.route, self.color, (self.value[0], self.value[1]));
-            top.fill(&Path::circle(puck, PUCK_R + 4.0), Color { a: 0.18, ..self.color });
-            top.fill(&Path::circle(puck, PUCK_R), self.color);
+            crate::ui::puck::draw(&mut top, puck, self.color, 1.0, crate::ui::puck::Ring::of(state.pressed, self.on_puck(bounds, cursor)));
             crate::ui::xy_path::dot(&mut top, f, &self.route, self.color);
             out.push(top.into_geometry());
             return out;
@@ -152,7 +175,11 @@ impl canvas::Program<SurfaceInput> for Surface {
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        if state.pressed || cursor.is_over(bounds) { mouse::Interaction::Crosshair } else { mouse::Interaction::default() }
+        // The drag's cursor here is the crosshair (a press anywhere sets the value), as before.
+        if state.pressed {
+            return mouse::Interaction::Crosshair;
+        }
+        crate::ui::puck::interaction(false, self.on_puck(bounds, cursor), cursor.is_over(bounds), mouse::Interaction::Crosshair)
     }
 }
 

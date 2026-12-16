@@ -1,5 +1,6 @@
-//! tg-chop's two pads, side by side, in tg-brick's family: the same plate, puck, crosshair and
-//! mouse ([`crate::ui::brick::interact`]). Like the sticks, a pad springs back to its centre (at
+//! tg-chop's two pads, side by side, in tg-brick's family: the same plate, puck and mouse
+//! ([`crate::ui::brick::interact`]); its grid and words in the pads' helper ink, the repeat
+//! playing (live) in the track's colour. Like the sticks, a pad springs back to its centre (at
 //! rest) when let go; with the panel's "spring" switch off it is sticky: the puck stays where
 //! it is left, and a double-click puts it back in the centre. A gamepad's sticks move the
 //! pucks too.
@@ -227,10 +228,10 @@ impl Pad {
 fn axes(f: &mut Frame, size: Size, fl: Rectangle, [top, bottom, left, right]: [&str; 4]) {
     let t = theme::CAPTION - 2.0;
     let mid = fl.y + fl.height / 2.0 - 7.0;
-    label(f, top, Point::new(size.width / 2.0, fl.y / 2.0), t, theme::text_faint(), Alignment::Center);
-    label(f, bottom, Point::new(size.width / 2.0, size.height - (size.height - fl.y - fl.height) / 2.0), t, theme::text_faint(), Alignment::Center);
-    label(f, left, Point::new(fl.x + 2.0, mid), t, theme::text_faint(), Alignment::Left);
-    label(f, right, Point::new(fl.x + fl.width - 2.0, mid), t, theme::text_faint(), Alignment::Right);
+    label(f, top, Point::new(size.width / 2.0, fl.y / 2.0), t, theme::pad_helper(), Alignment::Center);
+    label(f, bottom, Point::new(size.width / 2.0, size.height - (size.height - fl.y - fl.height) / 2.0), t, theme::pad_helper(), Alignment::Center);
+    label(f, left, Point::new(fl.x + 2.0, mid), t, theme::pad_helper(), Alignment::Left);
+    label(f, right, Point::new(fl.x + fl.width - 2.0, mid), t, theme::pad_helper(), Alignment::Right);
 }
 
 impl canvas::Program<XyInput> for Pad {
@@ -240,7 +241,7 @@ impl canvas::Program<XyInput> for Pad {
         interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
         let fl = field(size);
@@ -251,11 +252,11 @@ impl canvas::Program<XyInput> for Pad {
             Which::Repeat => ["gate ↑", "↓ phaser", "← ½ steps", "triplets →"],
         };
         axes(&mut f, size, fl, words);
-        finish(f, renderer, fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
+        finish(f, renderer, cursor.position_in(bounds), fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        pointer(state, bounds, cursor)
+        pointer(state, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 }
 

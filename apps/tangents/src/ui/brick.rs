@@ -11,6 +11,7 @@
 //! no text in a cache layer, and nothing at all while the effect is folded (no canvas).
 
 use crate::ui::piano_roll::label;
+use crate::ui::puck;
 use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use crate::ui::xy_path::{self, Glide, Layer};
@@ -35,6 +36,8 @@ const BOTTOM: f32 = 15.0;
 const SIDE: f32 = 6.0;
 const GAP: f32 = 2.0;
 pub(crate) const PUCK_R: f32 = 7.0;
+/// How near the puck a press picks it up (and the pointer shows its ring and the hand).
+pub(crate) const HIT_R: f32 = PUCK_R + 4.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 /// The display's release (dB per second) and its frame interval.
 const RELEASE_DB_S: f32 = 30.0;
@@ -119,6 +122,8 @@ impl Display {
 pub struct State {
     pressed: bool,
     hovered: bool,
+    /// The pointer on the puck (within its hit radius): its ring shows.
+    on_puck: bool,
     last: Point,
     last_press: Option<Instant>,
     shift: bool,
@@ -193,7 +198,7 @@ pub(crate) fn interact(state: &mut State, event: &Event, bounds: Rectangle, curs
             state.last_press = Some(now);
             state.pressed = true;
             state.last = p;
-            let on_puck = p.distance(puck) <= PUCK_R + 4.0;
+            let on_puck = p.distance(puck) <= HIT_R;
             let at = travel_at(bounds.size(), if on_puck { puck } else { p });
             state.layer.begin(at);
             publish(XyInput::Begin((!on_puck).then_some(at)))
@@ -212,13 +217,16 @@ pub(crate) fn interact(state: &mut State, event: &Event, bounds: Rectangle, curs
         }
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
             state.pressed = false;
+            state.on_puck = puck::over(cursor, bounds, puck, HIT_R);
             state.layer.end();
             publish(XyInput::End)
         }
         Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
             let hovered = cursor.is_over(bounds);
-            (hovered != state.hovered).then(|| {
+            let on_puck = puck::over(cursor, bounds, puck, HIT_R);
+            (hovered != state.hovered || on_puck != state.on_puck).then(|| {
                 state.hovered = hovered;
+                state.on_puck = on_puck;
                 Action::request_redraw()
             })
         }
@@ -231,6 +239,13 @@ impl State {
     pub(crate) fn hot(&self) -> bool {
         self.hovered || self.pressed
     }
+
+    /// The puck's ring: held, or the pointer (`at`, in the pad) on the puck at `p`. Read off the
+    /// pointer as it is drawn (a scroll under a still pointer moves the puck away from it); the
+    /// state's own note of it only asks for the redraw as the pointer comes and goes.
+    pub(crate) fn ring(&self, at: Option<Point>, p: Point) -> puck::Ring {
+        puck::Ring::of(self.pressed, at.is_some_and(|c| c.distance(p) <= HIT_R))
+    }
 }
 
 /// The pad's card: a rounded glass plate on the secondary background (see `theme::pad_face`).
@@ -242,42 +257,34 @@ pub(crate) fn draw_plate(f: &mut Frame, size: Size, hot: bool) {
     f.stroke(&outline, Stroke::default().with_width(1.0).with_color(ink(if hot { 66 } else { 44 })));
 }
 
-/// The crosshair through the puck at `p`, to the field's edges (a dark line under a light one,
-/// readable over anything behind).
-pub(crate) fn draw_cross(f: &mut Frame, fl: Rectangle, p: Point, state: &State) {
+/// tg-brick's level line: one horizontal line through the puck at `p`, across the field (a dark
+/// line under a light one, readable over lit bricks). The other pads draw none.
+pub(crate) fn draw_level_line(f: &mut Frame, fl: Rectangle, p: Point, state: &State) {
     let under = Stroke::default().with_width(3.0).with_color(theme::fade(theme::background(), 0.7));
     let over = Stroke::default().with_width(1.0).with_color(ink(if state.hot() { 150 } else { 110 }));
-    for line in
-        [Path::line(Point::new(p.x, fl.y), Point::new(p.x, fl.y + fl.height)), Path::line(Point::new(fl.x, p.y), Point::new(fl.x + fl.width, p.y))]
-    {
-        f.stroke(&line, under);
-        f.stroke(&line, over);
-    }
+    let line = Path::line(Point::new(fl.x, p.y), Point::new(fl.x + fl.width, p.y));
+    f.stroke(&line, under);
+    f.stroke(&line, over);
 }
 
-/// The puck at `p`: the main fader's glass cap, round, on a dark disc (a white ring while held,
-/// an accent dot while a lane drives it).
-pub(crate) fn draw_cap(f: &mut Frame, p: Point, state: &State, automated: bool) {
-    let hot = state.hot();
-    f.fill(&Path::circle(p, PUCK_R + 2.0), theme::fade(theme::background(), 0.75));
-    let cap = Path::circle(p, PUCK_R);
-    f.fill(&cap, theme::fade(theme::text(), if hot { 0.16 } else { 0.11 }));
-    f.stroke(&cap, Stroke::default().with_width(1.0).with_color(theme::fade(theme::text(), if hot { 0.8 } else { 0.58 })));
-    if state.pressed {
-        f.stroke(&Path::circle(p, PUCK_R + 1.5), Stroke::default().with_width(1.0).with_color(theme::text()));
-    }
+/// The puck at `p` (see `puck`): the glowing dot in `ink`, its ring under the pointer or held;
+/// an accent mark in its middle while a lane drives it.
+pub(crate) fn draw_puck(f: &mut Frame, p: Point, ring: puck::Ring, automated: bool, ink: Color) {
+    puck::draw(f, p, ink, 1.0, ring);
     if automated {
         f.fill(&Path::circle(p, 1.5), theme::accent());
     }
 }
 
 /// A tg- pad's drawing finished from its ground `f` (the plate and what is behind the puck,
-/// drawn): the crosshair on it, then the automation's route (cached, see `xy_path`), then the
-/// hand's trail, the puck at `p`, and the automation's dot on top.
+/// drawn): the automation's route (cached, see `xy_path`), then the hand's trail, the puck at
+/// `p` in `ink` (the track's colour; its ring with the pointer `at` on it), and the automation's
+/// dot on top.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish(
-    mut f: Frame,
+    f: Frame,
     renderer: &Renderer,
+    at: Option<Point>,
     fl: Rectangle,
     p: Point,
     state: &State,
@@ -286,39 +293,34 @@ pub(crate) fn finish(
     ink: Color,
 ) -> Vec<Geometry> {
     let size = f.size();
-    draw_cross(&mut f, fl, p, state);
     let mut out = vec![f.into_geometry()];
     out.extend(state.layer.route(renderer, size, fl, route, ink));
     let mut top = Frame::new(renderer, size);
     state.layer.marks(&mut top, fl, route, ink, xy_path::travel(fl, p));
-    draw_cap(&mut top, p, state, automated);
+    draw_puck(&mut top, p, state.ring(at, p), automated, ink);
     xy_path::dot(&mut top, fl, route, ink);
     out.push(top.into_geometry());
     out
 }
 
-/// The four axis words (top, bottom, left and right along the bottom edge). The values go under
-/// the pad (see `pads::cell`).
+/// The four axis words (top, bottom, left and right along the bottom edge), in the pads' helper
+/// ink. The values go under the pad (see `pads::cell`).
 pub(crate) fn draw_axes(f: &mut Frame, size: Size, words: [&str; 4]) {
     let size_t = theme::CAPTION - 1.0;
     let (top_y, bottom_y) = (TOP / 2.0, size.height - BOTTOM / 2.0);
     let mid_x = size.width / 2.0;
     let [top, bottom, left, right] = words;
-    label(f, top, Point::new(mid_x, top_y), size_t, theme::text_faint(), Alignment::Center);
-    label(f, bottom, Point::new(mid_x, bottom_y), size_t, theme::text_faint(), Alignment::Center);
-    label(f, left, Point::new(SIDE + 2.0, bottom_y), size_t, theme::text_faint(), Alignment::Left);
-    label(f, right, Point::new(size.width - SIDE - 2.0, bottom_y), size_t, theme::text_faint(), Alignment::Right);
+    let c = theme::pad_helper();
+    label(f, top, Point::new(mid_x, top_y), size_t, c, Alignment::Center);
+    label(f, bottom, Point::new(mid_x, bottom_y), size_t, c, Alignment::Center);
+    label(f, left, Point::new(SIDE + 2.0, bottom_y), size_t, c, Alignment::Left);
+    label(f, right, Point::new(size.width - SIDE - 2.0, bottom_y), size_t, c, Alignment::Right);
 }
 
-/// The pads' pointer: a grabbing hand while held, a crosshair over them.
-pub(crate) fn pointer(state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-    if state.pressed {
-        mouse::Interaction::Grabbing
-    } else if cursor.is_over(bounds) {
-        mouse::Interaction::Crosshair
-    } else {
-        mouse::Interaction::default()
-    }
+/// The pads' pointer: the drag's (a grabbing hand) while held, the hand on the puck at `puck`,
+/// a crosshair over the rest of the pad.
+pub(crate) fn pointer(state: &State, bounds: Rectangle, cursor: mouse::Cursor, puck: Point) -> mouse::Interaction {
+    puck::interaction(state.pressed, puck::over(cursor, bounds, puck, HIT_R), cursor.is_over(bounds), mouse::Interaction::Crosshair)
 }
 
 impl canvas::Program<XyInput> for Pad {
@@ -328,7 +330,7 @@ impl canvas::Program<XyInput> for Pad {
         interact(state, event, bounds, cursor, self.puck(bounds.size()))
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
         let hot = state.hot();
@@ -356,13 +358,14 @@ impl canvas::Program<XyInput> for Pad {
             }
         }
         draw_axes(&mut f, size, ["bricked", "open", "clean", "hard"]);
-        // The crosshair (a dark line under a light one, readable over lit bricks), the route
-        // and the puck.
-        finish(f, renderer, fl, self.puck(size), state, self.automated, &self.route, self.ink)
+        // Its level line (the one pad that keeps a line through the puck), the route and the
+        // puck.
+        draw_level_line(&mut f, fl, self.puck(size), state);
+        finish(f, renderer, cursor.position_in(bounds), fl, self.puck(size), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        pointer(state, bounds, cursor)
+        pointer(state, bounds, cursor, self.puck(bounds.size()))
     }
 }
 
@@ -382,6 +385,65 @@ mod tests {
         assert_eq!(travel_at(size, Point::new(300.0, 0.0)), (1.0, 1.0));
         let (x, y) = travel_at(size, Point::new(150.0, TOP + (HEIGHT - TOP - BOTTOM) / 2.0));
         assert!((x - 0.5).abs() < 1e-6 && (y - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn over_the_puck_its_ring_shows_and_the_hand_elsewhere_the_crosshair_held_the_drag() {
+        let bounds = Rectangle::new(Point::new(100.0, 50.0), Size::new(200.0, HEIGHT));
+        let puck = puck_at(bounds.size(), (0.5, 0.5));
+        let mut state = State::default();
+        let moved = |p: Point| Event::Mouse(mouse::Event::CursorMoved { position: p });
+        let at = |p: Point| mouse::Cursor::Available(Point::new(bounds.x + p.x, bounds.y + p.y));
+        // On the pad, away from the puck: no ring, the crosshair.
+        let away = Point::new(puck.x + 40.0, puck.y);
+        assert!(interact(&mut state, &moved(away), bounds, at(away), puck).is_some(), "hovered: a redraw");
+        assert_eq!(state.ring(Some(away), puck), puck::Ring::None);
+        assert_eq!(pointer(&state, bounds, at(away), puck), mouse::Interaction::Crosshair);
+        // On the dot (inside its hit radius): its ring, the hand; the move asks for one redraw.
+        let on = Point::new(puck.x + HIT_R - 1.0, puck.y);
+        assert!(interact(&mut state, &moved(on), bounds, at(on), puck).is_some(), "onto the puck: a redraw");
+        assert!(interact(&mut state, &moved(on), bounds, at(on), puck).is_none(), "resting there: nothing more");
+        assert_eq!(state.ring(Some(on), puck), puck::Ring::Hover);
+        assert_eq!(pointer(&state, bounds, at(on), puck), mouse::Interaction::Pointer);
+        // Held: the ring stays, the drag's cursor.
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        assert!(interact(&mut state, &press, bounds, at(on), puck).is_some());
+        assert_eq!(state.ring(Some(on), puck), puck::Ring::Held);
+        assert_eq!(pointer(&state, bounds, at(on), puck), mouse::Interaction::Grabbing);
+        // Off the pad: nothing.
+        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let _ = interact(&mut state, &release, bounds, mouse::Cursor::Unavailable, puck);
+        assert_eq!(state.ring(None, puck), puck::Ring::None);
+        assert_eq!(pointer(&state, bounds, mouse::Cursor::Unavailable, puck), mouse::Interaction::default());
+    }
+
+    #[test]
+    fn only_tg_brick_draws_a_line_through_its_puck() {
+        // Every pad of the family, and the sends' and performance pads: what each draws.
+        let pads = [
+            ("brick", include_str!("brick.rs")),
+            ("basics", include_str!("basics.rs")),
+            ("chop", include_str!("chop.rs")),
+            ("dub", include_str!("dub.rs")),
+            ("duck", include_str!("duck.rs")),
+            ("space", include_str!("space.rs")),
+            ("synth_pads", include_str!("synth_pads.rs")),
+            ("tune", include_str!("tune.rs")),
+            ("sunnnnnnn", include_str!("sunnnnnnn.rs")),
+            ("variance", include_str!("variance.rs")),
+            ("xy", include_str!("xy.rs")),
+            ("perf", include_str!("perf.rs")),
+        ];
+        for (name, src) in pads {
+            // Its code: no comments, no tests.
+            let body = src.split("mod tests {").next().unwrap_or(src);
+            let code: String = body.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+            let draws_line = code.contains("draw_level_line(&mut f");
+            assert_eq!(draws_line, name == "brick", "{name}: a line through the puck");
+            assert!(!code.contains("draw_cross") && !code.contains("draw_cap"), "{name}: the old crosshair handle");
+            // Each puck is the shared one.
+            assert!(code.contains("puck::draw(") || code.contains("finish(f, renderer"), "{name}: the shared puck");
+        }
     }
 
     #[test]

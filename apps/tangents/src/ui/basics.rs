@@ -1,5 +1,6 @@
 //! tg-basics' panel parts: the equalizer's graph, and the compressor's and modulation's pads
-//! (in tg-brick's family: the same plate, puck, crosshair and mouse).
+//! (in tg-brick's family: the same plate, puck and mouse; their curves and words in the pads'
+//! helper ink, the compressor's live reduction in the track's).
 //!
 //! **The graph**: the response of the filters and the bands over 20 Hz … 20 kHz (log) and ±18
 //! dB, a line in the track's ink over a faint octave grid. Each band on is a ring:
@@ -125,7 +126,7 @@ impl Pad {
                 if i == 0 { b.move_to(at(l, o)) } else { b.line_to(at(l, o)) }
             }
         });
-        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.6)));
+        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::pad_helper()));
         if self.gr_db > 0.05 {
             let h = fl.height * (self.gr_db / 24.0).min(1.0);
             let x = fl.x + fl.width - 3.0;
@@ -139,7 +140,7 @@ impl Pad {
         let cycles = 1.0 + 3.0 * self.x;
         let mid = fl.y + fl.height / 2.0;
         let amp = fl.height * 0.42 * self.y;
-        for (c, alpha) in [(0.0f32, 0.7), (0.25, 0.35)] {
+        for (c, alpha) in [(0.0f32, 1.0), (0.25, 0.5)] {
             let path = Path::new(|b| {
                 let steps = 96;
                 for i in 0..=steps {
@@ -148,10 +149,10 @@ impl Pad {
                     if i == 0 { b.move_to(p) } else { b.line_to(p) }
                 }
             });
-            f.stroke(&path, Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, alpha)));
+            f.stroke(&path, Stroke::default().with_width(1.0).with_color(theme::pad_helper_at(alpha)));
         }
         let name = MODS.get(self.kind).copied().unwrap_or("");
-        label(f, name, Point::new(fl.x + 2.0, fl.y + 1.0), theme::CAPTION - 2.0, theme::text_faint(), Alignment::Left);
+        label(f, name, Point::new(fl.x + 2.0, fl.y + 1.0), theme::CAPTION - 2.0, theme::pad_helper(), Alignment::Left);
     }
 }
 
@@ -162,7 +163,7 @@ impl canvas::Program<XyInput> for Pad {
         interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
         let fl = field(size);
@@ -176,11 +177,11 @@ impl canvas::Program<XyInput> for Pad {
             Which::Mod => ["deep", "dry", "slow", "fast"],
         };
         draw_axes(&mut f, size, words);
-        finish(f, renderer, fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
+        finish(f, renderer, cursor.position_in(bounds), fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        pointer(state, bounds, cursor)
+        pointer(state, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 }
 

@@ -113,6 +113,71 @@ fn the_margin_right_of_the_panel_folds_it_and_shows_it_again_and_spares_the_scro
 }
 
 #[test]
+fn the_inspectors_scrollbar_runs_at_the_panels_edge_clear_of_the_controls() {
+    use crate::ui::theme::{OUTER, SCROLL_MARGIN, SCROLL_RAIL, SCROLL_THUMB};
+    for (size, w) in [("1440x900", 1440.0), ("960x640", 960.0)] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let (list, _) = where_(&mut look).list.expect("the inspector's list");
+        // The panel's right edge, inside its 1-point border.
+        let inside = w - OUTER - 1.0;
+        let right = list.x + list.width;
+        // The thick thumb: centred in the rail's room at the scrollable's right edge.
+        let room = SCROLL_RAIL + 2.0 * SCROLL_MARGIN;
+        let (thumb_l, thumb_r) = (right - room / 2.0 - SCROLL_THUMB / 2.0, right - room / 2.0 + SCROLL_THUMB / 2.0);
+        let inset = inside - thumb_r;
+        assert!((3.0..=4.0).contains(&inset), "{size}: the thumb {inset} inside the border");
+        assert!((inset - super::panel::RAIL_INSET).abs() < 0.01, "{size}");
+        // The content keeps its right edge (the panel's own padding and the inspector's margin,
+        // as before: 23 points) and the thumb is clear of it.
+        let content_r = right - super::panel::INSPECTOR_RIGHT;
+        assert!((inside - content_r - 23.0).abs() < 0.01, "{size}: the content's right edge {content_r}");
+        assert!(thumb_l - content_r >= 10.0, "{size}: the thumb {thumb_l} clear of the controls {content_r}");
+        // And nothing of the panel's words runs under it.
+        let w_ = where_(&mut look);
+        let under = w_.texts.iter().filter(|(_, r)| r.y >= list.y && r.y + r.height <= list.y + list.height).find(|(_, r)| r.x + r.width > thumb_l);
+        assert!(under.is_none(), "{size}: {under:?} under the scrollbar");
+    }
+}
+
+#[test]
+fn a_wheel_in_the_margin_right_of_the_panel_scrolls_the_inspector_and_a_click_there_still_folds() {
+    let (w, h) = (1440.0, 900.0);
+    let Some(mut look) = window("1440x900") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let x = w - crate::ui::theme::OUTER / 2.0;
+    let (_, t0) = where_(&mut look).list.expect("the inspector's list");
+    look.step(&format!("wheel={x},{},-2", h / 2.0)).unwrap();
+    let (_, t1) = where_(&mut look).list.expect("the inspector's list");
+    // As far as the same turn over the panel goes: 60 points a line.
+    assert!((t1.y - t0.y - 120.0).abs() < 0.5, "two lines down from the margin: {t0:?} → {t1:?}");
+    assert!(look.app.view.synth_open, "the turn did not fold the panel");
+    assert!(look.app.scroll_seen.is_some() && look.app.scroll_from_margin, "the thumb shows its fade");
+    look.step(&format!("wheel={x},{},1", h / 2.0)).unwrap();
+    let (_, t2) = where_(&mut look).list.expect("the inspector's list");
+    assert!((t1.y - t2.y - 60.0).abs() < 0.5, "a line back up: {t1:?} → {t2:?}");
+    // The same turn over the panel scrolls as far.
+    let (list, _) = where_(&mut look).list.expect("the inspector's list");
+    look.step(&format!("wheel={},{},-1", list.x + 40.0, list.y + 40.0)).unwrap();
+    let (_, t3) = where_(&mut look).list.expect("the inspector's list");
+    assert!((t3.y - t2.y - 60.0).abs() < 0.5, "a line over the panel: {t2:?} → {t3:?}");
+    // A click there still folds; folded, a turn there does nothing (and does not show it).
+    assert!(toggles(&mut look, Point::new(x, h / 2.0)), "a press in the margin folds the panel");
+    let _ = look.app.update(Message::ToggleSynthPane);
+    look.settle(&[]);
+    assert!(!look.app.view.synth_open);
+    let before = look.app.scroll_from_margin;
+    let _ = look.app.update(Message::MarginWheel(mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 }));
+    look.step(&format!("wheel={x},{},-1", h / 2.0)).unwrap();
+    assert!(!look.app.view.synth_open, "folded, the wheel leaves it folded");
+    assert_eq!(look.app.scroll_from_margin, before, "folded, the wheel does nothing");
+}
+
+#[test]
 fn the_head_has_no_chevron_nor_level_line_and_its_strip_starts_with_the_colour() {
     let Some(mut look) = window("1440x900") else {
         eprintln!("no GPU: skipped");

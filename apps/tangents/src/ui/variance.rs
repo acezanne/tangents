@@ -1,14 +1,14 @@
-//! A drum track's variance pad, in the tg- pads' family (the same plate, puck, crosshair and
-//! mouse, [`crate::ui::brick::interact`]): up intensity ("plain" to "busy"), across
-//! predictability ("ruled" to "random"). Behind the puck, quietly, the bands of intensity: a
-//! faint line where fills begin (0.3) and where the anchors may go (0.8). Drawn uncached, and
-//! not at all while the section is folded.
+//! A drum track's variance pad, in the tg- pads' family (the same plate, puck and mouse,
+//! [`crate::ui::brick::interact`]): up intensity ("plain" to "busy"), across predictability
+//! ("ruled" to "random"). Behind the puck, quietly in the pads' helper ink, the bands of
+//! intensity: a faint line where fills begin (0.3) and where the anchors may go (0.8). Drawn
+//! uncached, and not at all while the section is folded.
 
 use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
-use crate::ui::theme::ink;
+use crate::ui::theme;
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
-use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
+use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 
 
 pub struct Pad {
@@ -16,6 +16,8 @@ pub struct Pad {
     pub intensity: f32,
     /// Variance is on (off: the pad still moves, faintly).
     pub on: bool,
+    /// The drum track's colour (the puck's).
+    pub ink: Color,
     /// Its automation's route, dot and the hand's trail (see `xy_path`), in the accent.
     pub route: crate::ui::xy_path::Glide,
 }
@@ -39,31 +41,31 @@ impl canvas::Program<XyInput> for Pad {
         interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.predict, self.intensity)))
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
         let hot = state.hot();
         let fl = field(size);
         draw_plate(&mut f, size, hot);
         // The bands: fills from 0.3, anchors may go from 0.8.
-        for (y, a) in [(0.3, 16), (0.8, 22)] {
+        for (y, a) in [(0.3, 0.2), (0.8, 0.26)] {
             let at = fl.y + (1.0 - y) * fl.height;
             let dash =
-                Stroke { line_dash: canvas::LineDash { segments: &[2.0, 4.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(a)) };
+                Stroke { line_dash: canvas::LineDash { segments: &[2.0, 4.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(theme::pad_helper_at(a)) };
             f.stroke(&Path::line(Point::new(fl.x, at), Point::new(fl.x + fl.width, at)), dash);
         }
         draw_axes(&mut f, size, ["busy", "plain", "ruled", "random"]);
         let p = puck_at(size, (self.predict, self.intensity));
         if self.on || hot {
-            finish(f, renderer, fl, p, state, false, &self.route, crate::ui::theme::accent())
+            finish(f, renderer, cursor.position_in(bounds), fl, p, state, false, &self.route, self.ink)
         } else {
-            // Off: the puck's place, faintly.
-            f.stroke(&Path::circle(p, crate::ui::brick::PUCK_R), Stroke::default().with_width(1.0).with_color(ink(60)));
+            // Off: the puck's place, a fainter dot of the same kind.
+            crate::ui::puck::draw(&mut f, p, self.ink, 0.35, crate::ui::puck::Ring::None);
             vec![f.into_geometry()]
         }
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        pointer(state, bounds, cursor)
+        pointer(state, bounds, cursor, puck_at(bounds.size(), (self.predict, self.intensity)))
     }
 }

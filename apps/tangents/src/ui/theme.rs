@@ -255,6 +255,20 @@ pub fn pad_face(hot: bool) -> [Color; 2] {
     [secondary_bg(), ink(if hot { 8 } else { 3 })]
 }
 
+/// The pads' helper ink: one subdued grey for everything a pad draws that is not its puck (its
+/// curves, slopes, waves and grids, its axis and corner words, the sends pad's "aux"). Quiet,
+/// yet its words read at 3:1 on the pad's face in both modes (see the test).
+pub fn pad_helper() -> Color {
+    ink(if is_dark() { PAD_HELPER.0 } else { PAD_HELPER.1 })
+}
+/// The helper ink's alpha (dark, light).
+pub const PAD_HELPER: (u8, u8) = (92, 132);
+
+/// The helper ink at `k` of its strength: the pads' fainter guides and fills.
+pub fn pad_helper_at(k: f32) -> Color {
+    fade(pad_helper(), k)
+}
+
 /// The grid's own field, where the arrangement is: a faint lift off the background.
 pub fn grid_field() -> Color {
     by_mode(rgba(130, 140, 255, 7), rgba(60, 60, 120, 10))
@@ -1240,6 +1254,14 @@ pub const SCROLL_GUTTER: f32 = 8.0;
 thread_local! {
     /// How visible a just-scrolled scrollable's thumb is (0–1), set by the app before it draws.
     static SCROLL_GLOW: Cell<f32> = const { Cell::new(0.0) };
+    /// The last scroll came from the margin right of the panel (see [`inspector_scroller`]).
+    static SCROLL_PINNED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Sets whether the inspector's thumb shows its fade though the pointer is not over it (the
+/// last turn came from the margin right of the panel).
+pub fn set_scroll_pinned(on: bool) {
+    SCROLL_PINNED.with(|c| c.set(on));
 }
 
 /// Sets how visible a just-scrolled thumb is (1 while scrolling, fading to 0 after).
@@ -1304,6 +1326,16 @@ fn rail_for(t: Thumb) -> scrollable::Rail {
     }
 }
 
+/// The inspector's scrollbar: the shared one, its thumb also showing (thin, fading) after a turn
+/// in the margin right of the panel, the pointer not over it.
+pub fn inspector_scroller(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let mut s = scroller(theme, status);
+    if matches!(status, scrollable::Status::Active { .. }) && SCROLL_PINNED.with(Cell::get) {
+        s.vertical_rail = rail_for(scroll_thumb(true, false, false, scroll_glow()));
+    }
+    s
+}
+
 /// The shared scrollbars' style (see [`scroll`]).
 pub fn scroller(_theme: &Theme, status: scrollable::Status) -> scrollable::Style {
     use scrollable::Status as S;
@@ -1356,6 +1388,24 @@ mod tests {
             assert_eq!(after[0], secondary_bg(), "the panels' sides are its wash");
             assert_eq!(after[3], secondary_bg(), "the pads' face too");
             assert_eq!(after[1], secondary_ground(), "the strip its opaque ground");
+        }
+        install(Palette::DARK);
+    }
+
+    #[test]
+    fn the_pads_helper_words_read_at_three_to_one_on_the_pads_face_in_both_modes() {
+        use super::*;
+        for base in [Palette::DARK, Palette::LIGHT] {
+            install(base);
+            // The pad's face as it shows: the panel over the window's ground, then the face.
+            let mut ground = over(panel_fill(), background());
+            for c in pad_face(false) {
+                ground = over(c, ground);
+            }
+            let r = contrast(over(pad_helper(), ground), ground);
+            assert!((3.0..4.0).contains(&r), "{:?}: the helper words at {r}", base.mode);
+            // Quieter than the captions it replaces on the pads.
+            assert!(pad_helper().a < text_faint().a, "{:?}", base.mode);
         }
         install(Palette::DARK);
     }

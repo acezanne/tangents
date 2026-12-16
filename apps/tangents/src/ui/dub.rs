@@ -1,4 +1,4 @@
-//! tg-dub's pad, in tg-brick's family (the same plate, puck, crosshair and mouse): across
+//! tg-dub's pad, in tg-brick's family (the same plate, puck and mouse): across
 //! `rate` (left "slow", right "fast"; in sync the note value), up `intensity` (bottom "once",
 //! top "endless"; past the threshold the loop sings on its own, and the top of the pad says so).
 //!
@@ -6,7 +6,8 @@
 //! heads (thin marks, bright where the mode plays them), and what is on it shows as a row of
 //! level ticks moving right at the tape's speed, each echo leaving a head as the tape takes it
 //! by. When the mode has the spring, a small coil in the corner shivers with its level. Fed 30
-//! times a second; drawn only while something moves.
+//! times a second; drawn only while something moves. All of it in the pads' helper ink but what
+//! is on the tape (live: the track's colour, quietly).
 
 use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
 use crate::ui::theme::{self, ink};
@@ -107,7 +108,7 @@ impl Pad {
         // The record head, then the three playback heads.
         let mark = |f: &mut Frame, cell: f32, on: bool| {
             let x = x_of(cell).round() + 0.5;
-            let c = if on { theme::fade(self.ink, 0.85) } else { ink(22) };
+            let c = if on { theme::pad_helper() } else { theme::pad_helper_at(0.3) };
             f.stroke(&Path::line(Point::new(x, fl.y + 4.0), Point::new(x, fl.y + fl.height - 4.0)), Stroke::default().with_width(1.0).with_color(c));
         };
         mark(f, 0.0, true);
@@ -140,7 +141,7 @@ impl Pad {
                     b.line_to(Point::new(x0 + w * t, y0 + amp * (t * std::f32::consts::TAU * 5.0).sin()));
                 }
             });
-            f.stroke(&coil, Stroke::default().with_width(1.0).with_color(ink(if level > 0.01 { 120 } else { 40 })));
+            f.stroke(&coil, Stroke::default().with_width(1.0).with_color(theme::pad_helper_at(if level > 0.01 { 1.0 } else { 0.45 })));
         }
     }
 }
@@ -152,7 +153,7 @@ impl canvas::Program<XyInput> for Pad {
         interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.rate, self.intensity)))
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
         let hot = state.hot();
@@ -162,15 +163,15 @@ impl canvas::Program<XyInput> for Pad {
         let y = (fl.y + fl.height * (1.0 - 1.0 / MAX_FEEDBACK)).round() + 0.5;
         f.stroke(
             &Path::line(Point::new(fl.x, y), Point::new(fl.x + fl.width, y)),
-            Stroke::default().with_width(1.0).with_color(theme::fade(theme::SIGNATURE, if sings(self.intensity) { 0.55 } else { 0.22 })),
+            Stroke::default().with_width(1.0).with_color(theme::pad_helper_at(if sings(self.intensity) { 1.0 } else { 0.45 })),
         );
         self.tape(&mut f, fl);
         draw_axes(&mut f, size, ["endless", "once", "slow", "fast"]);
-        finish(f, renderer, fl, puck_at(size, (self.rate, self.intensity)), state, self.automated, &self.route, self.ink)
+        finish(f, renderer, cursor.position_in(bounds), fl, puck_at(size, (self.rate, self.intensity)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        pointer(state, bounds, cursor)
+        pointer(state, bounds, cursor, puck_at(bounds.size(), (self.rate, self.intensity)))
     }
 }
 

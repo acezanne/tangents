@@ -1,6 +1,6 @@
-//! tg-sunnnnnnn's two pads, side by side, in tg-brick's family: the same plate, puck, crosshair
-//! and mouse ([`crate::ui::brick::interact`]); the gamepad's sticks move them when the panel is
-//! armed (see `app::pad_map`).
+//! tg-sunnnnnnn's two pads, side by side, in tg-brick's family: the same plate, puck and mouse
+//! ([`crate::ui::brick::interact`]); the gamepad's sticks move them when the panel is armed (see
+//! `app::pad_map`). Their curves and words in the pads' helper ink.
 //!
 //! "volume" (the left stick): across the normal channel's volume (left "clean", right "roar"),
 //! up the brite channel's (bottom "warm", top "glass"). Behind its puck, the output stage's
@@ -207,7 +207,7 @@ impl Pad {
         (format!("{a} {}", dial(self.x)), format!("{b} {}", dial(self.y)))
     }
 
-    /// `points` as a thin glowing line, broken round the puck.
+    /// `points` as a thin line in the helper ink (a faint halo under it), broken round the puck.
     fn glow(&self, f: &mut Frame, points: &[Point], puck: Point) {
         let line = Path::new(|b| {
             let mut pen = false;
@@ -222,8 +222,8 @@ impl Pad {
                 }
             }
         });
-        f.stroke(&line, Stroke::default().with_width(3.5).with_color(theme::fade(self.ink, 0.14)));
-        f.stroke(&line, Stroke::default().with_width(1.1).with_color(theme::fade(self.ink, 0.75)));
+        f.stroke(&line, Stroke::default().with_width(3.5).with_color(theme::pad_helper_at(0.16)));
+        f.stroke(&line, Stroke::default().with_width(1.1).with_color(theme::pad_helper()));
     }
 
     /// The volume pad's ground: the transfer curve over a dashed diagonal.
@@ -262,7 +262,7 @@ impl Pad {
         for hz in [100.0f64, 1000.0] {
             let x = (fl.x + fl.width * ((hz / lo).ln() / (hi / lo).ln()) as f32).round() + 0.5;
             let y = fl.y + fl.height;
-            f.stroke(&Path::line(Point::new(x, y - 3.0), Point::new(x, y)), Stroke::default().with_width(1.0).with_color(ink(50)));
+            f.stroke(&Path::line(Point::new(x, y - 3.0), Point::new(x, y)), Stroke::default().with_width(1.0).with_color(theme::pad_helper_at(0.6)));
         }
         self.glow(f, &points, puck);
     }
@@ -275,7 +275,7 @@ impl canvas::Program<XyInput> for Pad {
         interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
         let fl = field(size);
@@ -292,11 +292,11 @@ impl canvas::Program<XyInput> for Pad {
             }
         };
         draw_axes(&mut f, size, words);
-        finish(f, renderer, fl, puck, state, self.automated, &self.route, self.ink)
+        finish(f, renderer, cursor.position_in(bounds), fl, puck, state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        pointer(state, bounds, cursor)
+        pointer(state, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 }
 

@@ -402,6 +402,7 @@ impl Tangents {
         // change: this only keeps it so).
         crate::ui::theme::install(self.palette);
         crate::ui::theme::set_scroll_glow(self.scroll_glow());
+        crate::ui::theme::set_scroll_pinned(self.scroll_from_margin && self.scroll_fading());
         let content = if self.mx.window == Some(id) {
             self.matrix_view()
         } else {

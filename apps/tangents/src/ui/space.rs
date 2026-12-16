@@ -1,10 +1,10 @@
-//! tg-space's pad, in tg-brick's family (the same plate, puck, crosshair and mouse): across
+//! tg-space's pad, in tg-brick's family (the same plate, puck and mouse): across
 //! `size` (left "small", right "large"), up `decay` (bottom "shorter", top "longer").
 //!
 //! Behind the puck, the space itself: its response's level over time (a 60 dB range, the
 //! loudest at the top), as the reshaping makes it: stretched by the size, tilted by the decay,
 //! cut at the length. The time axis spans twice the response as loaded (its largest size), so
-//! the shape grows to the right as the puck does.
+//! the shape grows to the right as the puck does. In the pads' helper ink.
 
 use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
 use crate::ui::theme::{self, ink};
@@ -76,7 +76,7 @@ impl canvas::Program<XyInput> for Pad {
         interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.size, self.decay)))
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
         let hot = state.hot();
@@ -106,20 +106,20 @@ impl canvas::Program<XyInput> for Pad {
                     b.line_to(Point::new(last.x, bottom));
                     b.close();
                 });
-                f.fill(&area, theme::fade(self.ink, 0.16));
+                f.fill(&area, theme::pad_helper_at(0.3));
                 let line = Path::new(|b| {
                     b.move_to(*first);
                     pts.iter().skip(1).for_each(|p| b.line_to(*p));
                 });
-                f.stroke(&line, Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.8)));
+                f.stroke(&line, Stroke::default().with_width(1.0).with_color(theme::pad_helper()));
             }
         }
         draw_axes(&mut f, size, ["longer", "shorter", "small", "large"]);
-        finish(f, renderer, fl, puck_at(size, (self.size, self.decay)), state, self.automated, &self.route, self.ink)
+        finish(f, renderer, cursor.position_in(bounds), fl, puck_at(size, (self.size, self.decay)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        pointer(state, bounds, cursor)
+        pointer(state, bounds, cursor, puck_at(bounds.size(), (self.size, self.decay)))
     }
 }
 

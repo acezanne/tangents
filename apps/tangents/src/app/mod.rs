@@ -400,6 +400,9 @@ pub enum Message {
     Backstop(Instant),
     /// A scroll wheel or trackpad turn a widget took (the scrollbars show, see `scroll_fade`).
     Scrolled,
+    /// A wheel or trackpad turn in the window's margin right of the panel: the inspector scrolls
+    /// by it (see `scroll_fade`).
+    MarginWheel(iced::mouse::ScrollDelta),
     /// The project panel (see `project_panel`).
     Project(project_panel::PanelMsg),
     /// "Create to-do" with a capture, and the ripples (see `todo_pick`).
@@ -729,6 +732,9 @@ pub struct Tangents {
     lively_at: Option<Instant>,
     /// When something was last scrolled, while its thumb still shows (see `scroll_fade`).
     pub(crate) scroll_seen: Option<Instant>,
+    /// The last scroll came from the margin right of the panel: the inspector's thumb shows
+    /// though the pointer is not over it (until the fade ends).
+    pub(crate) scroll_from_margin: bool,
     /// The slide between the welcome and main screens, while it runs (see `slide`).
     pub(crate) slide: Option<slide::Slide>,
     /// The project panel's own state (see `project_panel`).
@@ -2021,6 +2027,7 @@ impl Tangents {
             last_tick: None,
             lively_at: None,
             scroll_seen: None,
+            scroll_from_margin: false,
             slide: None,
             pp: project_panel::ProjectPanel::default(),
             todo: todo_pick::TodoPick::default(),
@@ -2279,6 +2286,7 @@ impl Tangents {
                 }
             }
             Message::Scrolled => self.scrolled(),
+            Message::MarginWheel(d) => return self.margin_wheel(d),
             Message::Project(m) => return self.project_panel_msg(m),
             Message::Todo(m) => return self.todo_msg(m),
             Message::CloseRequested => return self.close_requested(),

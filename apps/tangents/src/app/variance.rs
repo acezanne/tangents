@@ -475,7 +475,7 @@ impl Tangents {
         let follow = |axis: usize, at: f32| self.moved_by(&super::bind::pad_press(axes.clone()), axis).unwrap_or(at);
         let (x, y) = (follow(0, x), follow(1, y));
         let route = self.pad_glide(&super::bind::pad_press(axes.clone()), (x, y));
-        let pad = crate::ui::variance::Pad { predict: x, intensity: y, on, route };
+        let pad = crate::ui::variance::Pad { predict: x, intensity: y, on, ink: theme::track_ink(self.drum_color(t)), route };
         let values = pad.values();
         // A bound pad; its auto-automate lane opens under it (no height at rest).
         let host = self.variance_host(t);

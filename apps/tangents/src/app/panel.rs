@@ -74,10 +74,17 @@ const TAB_LINE: f32 = 0.85;
 pub(super) const ROW_INSET: f32 = 6.0;
 /// The room a chevron glyph leaves on its right inside its icon box.
 pub(super) const CHEVRON_MARGIN: f32 = 2.5;
-/// The inspector's right margin: the room its scrollbar's thin thumb floats in.
-pub(super) const INSPECTOR_RIGHT: f32 = 14.0;
-/// The panel's own margin right of the inspector's scrollable (as the mixer's above).
-pub(super) const INSPECTOR_EDGE: f32 = theme::PANEL_PAD - 7.0;
+/// The inspector's right margin inside its scrollable: the room its scrollbar floats in, out at
+/// the panel's edge, clear of the controls (the content's right edge is the panel's padding,
+/// [`INSPECTOR_EDGE`] + this, as the mixer's above).
+pub(super) const INSPECTOR_RIGHT: f32 = 22.0;
+/// The panel's own margin right of the inspector's scrollable: next to none, so the scrollbar's
+/// thumb runs `RAIL_INSET` inside the panel's rounded edge (its ends inside the corners: the
+/// scrollable stops a panel padding above the foot, where the corner's curve begins).
+pub(super) const INSPECTOR_EDGE: f32 = 1.0;
+/// How far the scrollbar's (thick) thumb's right edge sits inside the panel's 1-point border.
+#[cfg(test)]
+pub(super) const RAIL_INSET: f32 = INSPECTOR_EDGE + (theme::SCROLL_RAIL + 2.0 * theme::SCROLL_MARGIN - theme::SCROLL_THUMB) / 2.0;
 /// How much wider the main output's strip is than a track's (its stereo meter), and the most.
 const MAIN_EXTRA_W: f32 = 10.0;
 const MAIN_MAX_W: f32 = 44.0;
@@ -211,7 +218,7 @@ impl Tangents {
             // The hotspots (see `hotspots`) where the inspector was, scrolling as it does.
             let head = container(self.hotspots_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
             let list = container(self.hotspots_panel()).padding(pad).width(Length::Fill);
-            column![head, theme::scroll(list).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)].spacing(theme::CARD_GAP)
+            column![head, theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)].spacing(theme::CARD_GAP)
         } else {
             let mut inspector = Column::new().spacing(theme::CARD_GAP).padding(pad);
             // A "midi out" track's device and its parameters, first (see `device`).
@@ -236,7 +243,7 @@ impl Tangents {
                 list = list.push(row_edge(r));
             }
             let list = list.push(inspector);
-            column![head, theme::scroll(list).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)].spacing(theme::CARD_GAP)
+            column![head, theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)].spacing(theme::CARD_GAP)
         };
         let bottom = container(body)
             .padding(Padding {
@@ -256,7 +263,8 @@ impl Tangents {
     pub(super) fn pane_with_edge(&self) -> Element<'_, Message> {
         let folded = !self.view.synth_open;
         let lead = if folded { theme::PANE_HANDLE_W } else { 0.0 };
-        let edge = crate::ui::pane_edge::view(folded, lead, theme::OUTER, Message::ToggleSynthPane);
+        let wheel = (!folded).then_some(Message::MarginWheel as fn(iced::mouse::ScrollDelta) -> Message);
+        let edge = crate::ui::pane_edge::view(folded, lead, theme::OUTER, Message::ToggleSynthPane, wheel);
         let says = if folded { "show the panel" } else { "fold the panel" };
         let edge = iced::widget::tooltip(edge, container(text(says).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Left).gap(4);
         if folded {

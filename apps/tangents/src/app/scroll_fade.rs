@@ -51,7 +51,33 @@ impl Tangents {
     pub(super) fn scroll_fade_tick(&mut self) {
         if self.scroll_seen.is_some() && !self.scroll_fading() {
             self.scroll_seen = None;
+            self.scroll_from_margin = false;
         }
+    }
+
+    /// A wheel or trackpad turn in the window's margin right of the panel: the inspector
+    /// scrolls by it, as fast as under the pointer (iced's 60 points a line), and its thumb
+    /// shows and fades. Folded, nothing.
+    pub(super) fn margin_wheel(&mut self, d: iced::mouse::ScrollDelta) -> iced::Task<super::Message> {
+        if !self.view.synth_open {
+            return iced::Task::none();
+        }
+        let dy = margin_scroll(d);
+        if dy == 0.0 {
+            return iced::Task::none();
+        }
+        self.scrolled();
+        self.scroll_from_margin = true;
+        let by = iced::widget::operation::AbsoluteOffset { x: 0.0, y: dy };
+        iced::widget::operation::scroll_by(iced::advanced::widget::Id::new(super::autoauto::INSPECTOR_SCROLL), by)
+    }
+}
+
+/// How far down a turn `d` scrolls (as a scrollable under the pointer does: 60 points a line).
+pub fn margin_scroll(d: iced::mouse::ScrollDelta) -> f32 {
+    match d {
+        iced::mouse::ScrollDelta::Lines { y, .. } => -y * 60.0,
+        iced::mouse::ScrollDelta::Pixels { y, .. } => -y,
     }
 }
 

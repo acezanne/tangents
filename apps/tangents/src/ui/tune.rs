@@ -1,5 +1,6 @@
 //! tg-tune's two pads, side by side (stacked when the inspector is narrow), in tg-brick's family:
-//! the same plate, puck, crosshair and mouse ([`crate::ui::brick::interact`]).
+//! the same plate, puck and mouse ([`crate::ui::brick::interact`]). Its scale and words in the
+//! pads' helper ink; the live trace keeps its colours (what comes out, what was pulled).
 //!
 //! "pitch": across `speed` (left "slow", right "instant"), up `strength` (bottom "loose", top
 //! "locked"). Behind its puck, the last three seconds of pitch scroll by over the scale's tones
@@ -183,7 +184,7 @@ impl Pad {
             );
             if is_root && row_h >= 7.0 {
                 let name = crate::model::scales::pitch_name(k.clamp(0, 127) as u8);
-                label(f, &name, Point::new(fl.x + 3.0, y - 5.0), theme::CAPTION - 2.0, theme::text_faint(), Alignment::Left);
+                label(f, &name, Point::new(fl.x + 3.0, y - 5.0), theme::CAPTION - 2.0, theme::pad_helper(), Alignment::Left);
             }
         }
         let dx = fl.width / (TRACE - 1) as f32;
@@ -242,7 +243,7 @@ impl canvas::Program<XyInput> for Pad {
         interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
         let hot = state.hot();
@@ -261,11 +262,11 @@ impl canvas::Program<XyInput> for Pad {
             Which::Voice => ["glitch", "clean", "natural", "synthetic"],
         };
         draw_axes(&mut f, size, words);
-        finish(f, renderer, fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
+        finish(f, renderer, cursor.position_in(bounds), fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        pointer(state, bounds, cursor)
+        pointer(state, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 }
 

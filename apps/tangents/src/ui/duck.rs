@@ -1,5 +1,6 @@
 //! tg-duck's two pads, side by side (stacked when the inspector is narrow), in tg-brick's family:
-//! the same plate, puck, crosshair and mouse ([`crate::ui::brick::interact`]).
+//! the same plate, puck and mouse ([`crate::ui::brick::interact`]). Its envelope and words in
+//! the pads' helper ink; the live gain reduction keeps the track's ink.
 //!
 //! "duck": across `release` (left "short", right "long"; in sync the note value), up `depth`
 //! (bottom "none", top "full": silence). Behind its puck, the last four seconds of gain
@@ -236,7 +237,7 @@ impl Pad {
                 if i == 0 { b.move_to(p) } else { b.line_to(p) }
             }
         });
-        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::pad_helper()));
     }
 }
 
@@ -247,7 +248,7 @@ impl canvas::Program<XyInput> for Pad {
         interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
         let hot = state.hot();
@@ -266,11 +267,11 @@ impl canvas::Program<XyInput> for Pad {
             Which::Shape => ["pump", "snap", "early", "soft"],
         };
         draw_axes(&mut f, size, words);
-        finish(f, renderer, fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
+        finish(f, renderer, cursor.position_in(bounds), fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        pointer(state, bounds, cursor)
+        pointer(state, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 }
 

@@ -2,6 +2,7 @@
 //! panel away (or, folded, shows it again); a small chevron in its middle points the way the
 //! panel will go, faint at rest and brighter under the pointer, over a very faint tint. Its hover
 //! is its own state (a redraw, no message), so resting the pointer on it asks nothing of the app.
+//! A wheel or trackpad turn in it (the panel open) is passed on (the inspector scrolls by it).
 
 use crate::ui::theme;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, Path, Stroke};
@@ -16,6 +17,7 @@ struct Edge<M> {
     /// The chevron's centre this far from the area's right edge (the margin's middle).
     from_right: f32,
     on_press: M,
+    on_wheel: Option<fn(mouse::ScrollDelta) -> M>,
 }
 
 #[derive(Default)]
@@ -24,9 +26,10 @@ pub struct State {
 }
 
 /// The margin `w` wide (the chevron in its middle) as the fold's hit area, full height; `lead`
-/// more on its left (the folded panel's ground, under it) takes presses too.
-pub fn view<'a, M: Clone + 'a>(folded: bool, lead: f32, w: f32, on_press: M) -> Element<'a, M> {
-    canvas::Canvas::new(Edge { folded, from_right: w / 2.0, on_press }).width(Length::Fixed(lead + w)).height(Length::Fill).into()
+/// more on its left (the folded panel's ground, under it) takes presses too; a turn of the wheel
+/// over it, `on_wheel` (none: it passes by).
+pub fn view<'a, M: Clone + 'a>(folded: bool, lead: f32, w: f32, on_press: M, on_wheel: Option<fn(mouse::ScrollDelta) -> M>) -> Element<'a, M> {
+    canvas::Canvas::new(Edge { folded, from_right: w / 2.0, on_press, on_wheel }).width(Length::Fixed(lead + w)).height(Length::Fill).into()
 }
 
 impl<M: Clone> canvas::Program<M> for Edge<M> {
@@ -37,6 +40,11 @@ impl<M: Clone> canvas::Program<M> for Edge<M> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 cursor.position_over(bounds)?;
                 Some(Action::publish(self.on_press.clone()).and_capture())
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let f = self.on_wheel?;
+                cursor.position_over(bounds)?;
+                Some(Action::publish(f(*delta)).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 let hover = cursor.is_over(bounds);

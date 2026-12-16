@@ -1,5 +1,6 @@
 //! The built-in synth's two pads (see `pads` for their place), in the tg- pads' family (the
-//! same plate, puck, crosshair and mouse, [`crate::ui::brick::interact`]):
+//! same plate, puck and mouse, [`crate::ui::brick::interact`]; what is behind the puck in the
+//! pads' helper ink, the puck in the track's colour):
 //!
 //! - "filter": across the cutoff (on its own log taper, as its fader was), up the resonance.
 //!   Behind the puck, the filter's response: low-pass, a peak at the cutoff as high as the
@@ -125,7 +126,7 @@ impl Pad {
                 if i == 0 { b.move_to(p) } else { b.line_to(p) }
             }
         });
-        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::pad_helper()));
     }
 
     /// The dynamics' transfer curve: input -72 … 0 dBFS across, output up (the dashed diagonal:
@@ -168,7 +169,7 @@ impl Pad {
                 }
             }
         });
-        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::pad_helper()));
     }
 
     /// A note's sound over time (left to right, level up from the floor): the strike, then its
@@ -197,10 +198,10 @@ impl Pad {
         let x = self.x.clamp(0.0, 1.0);
         if x > 0.0 {
             for side in [-1.0, 1.0] {
-                f.stroke(&curve(side * 0.22 * x), Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.2 + 0.3 * x)));
+                f.stroke(&curve(side * 0.22 * x), Stroke::default().with_width(1.0).with_color(theme::pad_helper_at(0.3 + 0.4 * x)));
             }
         }
-        f.stroke(&curve(0.0), Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+        f.stroke(&curve(0.0), Stroke::default().with_width(1.25).with_color(theme::pad_helper()));
     }
 
     /// tg-noise's colour and focus: the spectrum over its ten octaves (40 Hz to 20 kHz across, a
@@ -237,7 +238,7 @@ impl Pad {
                 if i == 0 { b.move_to(p) } else { b.line_to(p) }
             }
         });
-        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::pad_helper()));
     }
 
     /// tg-noise's grain and drop: right of the middle, drops as a sparse field (as many as the
@@ -259,7 +260,7 @@ impl Pad {
                     if i == 0 { b.move_to(p) } else { b.line_to(p) }
                 }
             });
-            f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+            f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::pad_helper()));
             return;
         }
         // Up to ninety drops, from a seeded hash (placed the same each time).
@@ -276,7 +277,7 @@ impl Pad {
             let (u, v, k) = (next(), next(), next());
             let c = Point::new(fl.x + fl.width * u, fl.y + fl.height * v);
             let rr = r * (0.5 + k);
-            f.stroke(&Path::circle(c, rr), Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.35 + 0.4 * k)));
+            f.stroke(&Path::circle(c, rr), Stroke::default().with_width(1.0).with_color(theme::pad_helper_at(0.45 + 0.55 * k)));
         }
     }
 
@@ -300,7 +301,7 @@ impl Pad {
             b.quadratic_curve_to(Point::new(x0 + a + d * 0.2, level), Point::new(x0 + a + d, level));
             b.line_to(Point::new(fl.x + fl.width, level));
         });
-        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::fade(self.ink, 0.75)));
+        f.stroke(&path, Stroke::default().with_width(1.25).with_color(theme::pad_helper()));
     }
 }
 
@@ -311,7 +312,7 @@ impl canvas::Program<XyInput> for Pad {
         interact(state, event, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let size = bounds.size();
         let mut f = Frame::new(renderer, size);
         let fl = field(size);
@@ -333,11 +334,11 @@ impl canvas::Program<XyInput> for Pad {
             Which::PianoDynamics => ["squeezed", "open", "no gate", "gated"],
         };
         draw_axes(&mut f, size, words);
-        finish(f, renderer, fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
+        finish(f, renderer, cursor.position_in(bounds), fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        pointer(state, bounds, cursor)
+        pointer(state, bounds, cursor, puck_at(bounds.size(), (self.x, self.y)))
     }
 }
 

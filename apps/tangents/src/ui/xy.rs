@@ -1,13 +1,15 @@
 //! A small xy pad for a track's two aux sends: across is the send to aux 1, up the send to aux 2,
-//! the bottom-left corner is both off. The track's colour dot is the puck.
+//! the bottom-left corner is both off. The track's colour dot is the puck (see `puck`: every pad's).
 //!
-//! A thin outline, a faint crosshair and edge ticks (an oscilloscope's graticule, Vectrex-like).
-//! Press on the pad to put the puck there (on the puck itself: pick it up where it is), drag to
-//! move it (shift: ten times finer), double-click to send nothing. While hovered or dragged the
-//! two levels show quietly at the top.
+//! A thin outline, a faint fixed cross through the middle and edge ticks (an oscilloscope's
+//! graticule, Vectrex-like), in the pads' helper ink; no lines follow the puck. Press on the pad
+//! to put the puck there (on the puck itself: pick it up where it is), drag to move it (shift:
+//! ten times finer), double-click to send nothing. While hovered or dragged the two levels show
+//! quietly at the top.
 
 use crate::ui::knob::FINE;
 use crate::ui::piano_roll::label;
+use crate::ui::puck;
 use crate::ui::theme::{self, ink};
 use crate::ui::xy_path::{Glide, Layer};
 use iced::keyboard;
@@ -21,7 +23,8 @@ pub const WIDTH: f32 = 52.0;
 pub const HEIGHT: f32 = 52.0;
 /// Inset of the field from the outline (the puck's room).
 const INSET: f32 = 7.0;
-const PUCK_R: f32 = 4.0;
+/// How near the puck a press picks it up (and the pointer shows its ring and the hand).
+const HIT_R: f32 = puck::DOT_R + 4.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,6 +64,8 @@ pub struct Xy {
 pub struct State {
     pressed: bool,
     hovered: bool,
+    /// The pointer on the puck: its ring shows.
+    on_puck: bool,
     last: Point,
     last_press: Option<Instant>,
     shift: bool,
@@ -124,7 +129,7 @@ impl canvas::Program<XyInput> for Xy {
                 state.last_press = Some(now);
                 state.pressed = true;
                 state.last = p;
-                let on_puck = p.distance(self.puck()) <= PUCK_R + 4.0;
+                let on_puck = p.distance(self.puck()) <= HIT_R;
                 state.layer.begin(if on_puck { (self.x, self.y) } else { travel_at(p) });
                 publish(XyInput::Begin((!on_puck).then(|| travel_at(p))))
             }
@@ -142,13 +147,16 @@ impl canvas::Program<XyInput> for Xy {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
+                state.on_puck = puck::over(cursor, bounds, self.puck(), HIT_R);
                 state.layer.end();
                 publish(XyInput::End)
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
                 let hovered = cursor.is_over(bounds);
-                (hovered != state.hovered).then(|| {
+                let on_puck = puck::over(cursor, bounds, self.puck(), HIT_R);
+                (hovered != state.hovered || on_puck != state.on_puck).then(|| {
                     state.hovered = hovered;
+                    state.on_puck = on_puck;
                     Action::request_redraw()
                 })
             }
@@ -156,7 +164,7 @@ impl canvas::Program<XyInput> for Xy {
         }
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
         let hot = state.hovered || state.pressed;
         let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
@@ -172,36 +180,29 @@ impl canvas::Program<XyInput> for Xy {
         f.stroke(&outline, line(1.0, ink(if hot { 66 } else { 44 } + edge)));
         // Its word, faint in the middle, under the graticule, the lines and the puck.
         if let Some(w) = self.watermark {
-            label(&mut f, w, Point::new(WIDTH / 2.0, HEIGHT / 2.0), theme::CAPTION - 1.5, ink(if theme::is_dark() { 58 } else { 72 }), Alignment::Center);
+            label(&mut f, w, Point::new(WIDTH / 2.0, HEIGHT / 2.0), theme::CAPTION - 1.5, theme::pad_helper(), Alignment::Center);
         }
         let (cx, cy) = ((fl.x + fl.width / 2.0).round() + 0.5, (fl.y + fl.height / 2.0).round() + 0.5);
-        let dash = Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..line(1.0, ink(26)) };
+        let dash = Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..line(1.0, theme::pad_helper_at(0.3)) };
         f.stroke(&Path::line(Point::new(cx, fl.y), Point::new(cx, fl.y + fl.height)), dash);
         f.stroke(&Path::line(Point::new(fl.x, cy), Point::new(fl.x + fl.width, cy)), dash);
         for i in 1..4 {
             let t = i as f32 / 4.0;
             let x = (fl.x + t * fl.width).round() + 0.5;
             let y = (fl.y + t * fl.height).round() + 0.5;
-            f.stroke(&Path::line(Point::new(x, HEIGHT - 1.0), Point::new(x, HEIGHT - 3.5)), line(1.0, ink(46)));
-            f.stroke(&Path::line(Point::new(1.0, y), Point::new(3.5, y)), line(1.0, ink(46)));
+            f.stroke(&Path::line(Point::new(x, HEIGHT - 1.0), Point::new(x, HEIGHT - 3.5)), line(1.0, theme::pad_helper_at(0.5)));
+            f.stroke(&Path::line(Point::new(1.0, y), Point::new(3.5, y)), line(1.0, theme::pad_helper_at(0.5)));
         }
-        // Lines from the axes to the puck while it sends anything.
         let p = self.puck();
         let a = if self.dim { 0.45 } else { 1.0 };
-        if self.x > 0.0 || self.y > 0.0 {
-            let c = theme::fade(self.color, 0.35 * a);
-            f.stroke(&Path::line(Point::new(p.x, fl.y + fl.height), p), line(1.0, c));
-            f.stroke(&Path::line(Point::new(fl.x, p.y), p), line(1.0, c));
-        }
         // The automation's route (cached), then the trail, then the puck (the track's dot, with
-        // a little glow), and the automation's dot on it.
+        // a little glow; its ring under the pointer or held), and the automation's dot on it.
         let size = f.size();
         let mut out = vec![f.into_geometry()];
         out.extend(state.layer.route(renderer, size, fl, &self.route, self.color));
         let mut f = Frame::new(renderer, size);
         state.layer.marks(&mut f, fl, &self.route, self.color, (self.x, self.y));
-        f.fill(&Path::circle(p, PUCK_R + 3.0), theme::fade(self.color, 0.18 * a));
-        f.fill(&Path::circle(p, if state.pressed { PUCK_R + 0.75 } else { PUCK_R }), theme::fade(self.color, a));
+        puck::draw(&mut f, p, self.color, a, puck::Ring::of(state.pressed, puck::over(cursor, bounds, p, HIT_R)));
         crate::ui::xy_path::dot(&mut f, fl, &self.route, self.color);
         if hot {
             let (one, two) = &self.readout;
@@ -214,13 +215,7 @@ impl canvas::Program<XyInput> for Xy {
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        if state.pressed {
-            mouse::Interaction::Grabbing
-        } else if cursor.is_over(bounds) {
-            mouse::Interaction::Crosshair
-        } else {
-            mouse::Interaction::default()
-        }
+        puck::interaction(state.pressed, puck::over(cursor, bounds, self.puck(), HIT_R), cursor.is_over(bounds), mouse::Interaction::Crosshair)
     }
 }
 
