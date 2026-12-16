@@ -1006,8 +1006,7 @@ impl Canvas<'_> {
                 let c = if self.by_note { crate::ui::note_colour::of(i32::from(n.pitch)) } else { self.color(n.inst) };
                 if self.waves {
                     let head_x = self.time.vp.x_of(self.head.ticks);
-                    let sigma = (self.view.x_of(0.0) - self.view.x_of(f64::from(crate::ui::note_wave::GLOW_SIGMA_BEATS))).abs();
-                    crate::ui::note_wave::lit(f, &self.wave_of(n), c, n.level, head_x, sigma.max(2.0));
+                    crate::ui::note_wave::lit(f, &self.wave_of(n), c, n.level, head_x);
                 } else {
                     timeline::lit_note(f, r, r.height / 2.0, c, n.level);
                 }

@@ -1,7 +1,7 @@
 //! The canvas' notes as fake waveforms: each note a symmetric envelope silhouette on its pitch
 //! line (a quick attack to full height, a slight decay to a sustain, a gentle release to
 //! nothing) with a fine sine-like zigzag inside; a thin bent line joins a note held into the
-//! next; and while playing a soft glow rides the playhead through the sounding notes.
+//! next; and while playing the playhead glows as a line through the sounding notes.
 //! The shapes are pure (`outline`, `height_at`, `legato`); the drawing is a few paths a note.
 
 use crate::ui::canvas::Sounding;
@@ -23,8 +23,6 @@ const TEXTURE_MIN_W: f32 = 6.0;
 /// The zigzag's step (points) and its most points a note.
 const TEXTURE_STEP: f32 = 3.5;
 const TEXTURE_MAX: usize = 240;
-/// The glow's reach: a Gaussian this wide (beats) round the playhead.
-pub const GLOW_SIGMA_BEATS: f32 = 0.25;
 
 /// The envelope's breakpoints for a note `beats` long, as (position 0..1, height 0..1): zero at
 /// both ends, the peak after the attack, the sustain, the release back to zero.
@@ -141,34 +139,35 @@ pub fn rest(f: &mut Frame, w: &Wave, fill: Color, edge: Color, clip: (f32, f32))
     }
 }
 
-/// A sounding note, lit (`level` 0..1): a halo, a brighter body, and the playhead's glow: slices
-/// of the envelope brightening with a Gaussian of the distance from `head_x` (points;
-/// `sigma` points wide).
-pub fn lit(f: &mut Frame, w: &Wave, color: Color, level: f32, head_x: f32, sigma: f32) {
-    let l = level.min(1.0);
-    let g = theme::glow();
-    let body = silhouette(w);
-    let halo = Wave { half: w.half + 2.0, ..*w };
-    f.fill(&silhouette(&halo), fade(color, 0.12 * l * g.max(0.5)));
-    f.fill(&body, fade(theme::flash(color, 0.2), 0.45 * l));
-    let (lo, hi) = ((head_x - 3.0 * sigma).max(w.x0), (head_x + 3.0 * sigma).min(w.x1));
-    if hi > lo {
-        let slices = (((hi - lo) / 2.0).ceil() as usize).clamp(1, 60);
-        let sw = (hi - lo) / slices as f32;
-        let width = (w.x1 - w.x0).max(2.0);
-        for k in 0..slices {
-            let x = lo + (k as f32 + 0.5) * sw;
-            let gauss = (-0.5 * ((x - head_x) / sigma).powi(2)).exp();
-            let h = height_at(w.beats, (x - w.x0) / width) * (w.half + 1.5);
-            if h > 0.2 {
-                let r = iced::Rectangle { x: x - sw / 2.0, y: w.y - h, width: sw + 0.3, height: 2.0 * h };
-                f.fill_rectangle(r.position(), r.size(), fade(theme::flash(color, 0.5), 0.85 * gauss * l));
-            }
-        }
+/// The envelope's half-height (points) at `x` on a note drawn as `w`; zero outside it.
+pub fn half_at(w: &Wave, x: f32) -> f32 {
+    let width = (w.x1 - w.x0).max(2.0);
+    if x < w.x0 || x > w.x0 + width {
+        return 0.0;
     }
-    f.stroke(&body, Stroke::default().with_width(1.0).with_color(fade(theme::text(), 0.5 * l)));
+    height_at(w.beats, (x - w.x0) / width) * w.half
+}
+
+/// A sounding note, lit (`level` 0..1): a fuller body and edge in the note's own `color` (no
+/// white mixed in), and the playhead as a glowing vertical line at `head_x` clipped to the
+/// envelope (no halo round the note): layered strokes in the colour round a bright core, as the glow where the playhead
+/// crosses a shape's path.
+pub fn lit(f: &mut Frame, w: &Wave, color: Color, level: f32, head_x: f32) {
+    let l = level.min(1.0);
+    let body = silhouette(w);
+    f.fill(&body, fade(color, 0.6 * l));
+    f.stroke(&body, Stroke::default().with_width(1.3).with_color(fade(color, l)));
     if let Some(t) = texture(w, w.x0, w.x1) {
-        f.stroke(&t, Stroke::default().with_width(0.8).with_color(fade(theme::text(), 0.6 * l)));
+        f.stroke(&t, Stroke::default().with_width(0.8).with_color(fade(theme::glow_core(color), 0.55 * l)));
+    }
+    let h = half_at(w, head_x);
+    if h > 0.5 {
+        let line = Path::line(Point::new(head_x, w.y - h), Point::new(head_x, w.y + h));
+        for (width, a) in [(9.0, 0.08), (5.0, 0.22), (2.4, 0.95)] {
+            let ink = if width < 3.0 { theme::glow_core(color) } else { color };
+            let stroke = Stroke { line_cap: iced::widget::canvas::LineCap::Butt, ..Stroke::default().with_width(width).with_color(fade(ink, a * l)) };
+            f.stroke(&line, stroke);
+        }
     }
 }
 
@@ -214,6 +213,16 @@ mod tests {
             assert_eq!(height_at(beats, 1.0), 0.0);
         }
         assert!(breakpoints(8.0)[1].0 * 8.0 <= ATTACK_MAX + 1e-5, "a long note's attack stays quick");
+    }
+
+    #[test]
+    fn the_playhead_line_is_as_tall_as_the_envelope_at_its_x_and_nothing_outside() {
+        let w = Wave { x0: 100.0, x1: 180.0, y: 50.0, half: 10.0, beats: 1.0 };
+        assert!((half_at(&w, 140.0) - SUSTAIN * 10.0).abs() < 1e-4, "sustain at the middle");
+        assert!((half_at(&w, 100.0 + breakpoints(1.0)[1].0 * 80.0) - 10.0).abs() < 1e-3, "peak after the attack");
+        assert_eq!(half_at(&w, 99.0), 0.0);
+        assert_eq!(half_at(&w, 181.0), 0.0);
+        assert!(half_at(&w, 179.5) < 1.0, "the release tapers");
     }
 
     #[test]
