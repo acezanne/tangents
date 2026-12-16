@@ -33,6 +33,12 @@ pub const LANE_H: f32 = 190.0;
 /// The strip over a lane: what is played live (over the keys) and what the notes spell (over
 /// the grid).
 pub const STRIP_H: f32 = 20.0;
+/// A header's width besides its scale's words and what may come and go (estimated, a little
+/// generous): name, the keys' button, snap, repeat, the input, record, extract, mute, remove,
+/// paddings; a part's badge; a caption's letter.
+const SNAP_ROW_REST: f32 = 380.0;
+const PART_BADGE_W: f32 = 60.0;
+const CAPTION_CH: f32 = 4.4;
 /// How long the live display keeps what was played after the keys went up.
 pub const LINGER: std::time::Duration = std::time::Duration::from_millis(1200);
 /// The rows a default view shows: an octave and its top note, three to spare on each side.
@@ -569,7 +575,7 @@ impl Tangents {
             let t = inst.track;
             let folded = self.rolls_ui.folded.contains(&t.0);
             natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { self.roll_body_h(t) + STRIP_H };
-            out.push(self.headed(self.roll_header(t, folded), unit));
+            out.push(self.headed(self.roll_header(t, folded, unit), unit));
             // The recording helper under the header, as wide as the lane (as an audio track's).
             if self.roll_rec.open == Some(t) {
                 natural += super::audio_view::HELPER_H;
@@ -588,7 +594,8 @@ impl Tangents {
         (out, natural)
     }
 
-    fn roll_header(&self, t: TrackId, folded: bool) -> Element<'_, Message> {
+    /// `width`: the header's (the scale's words give way in a narrow one, see `snap_toggle`).
+    fn roll_header(&self, t: TrackId, folded: bool, width: f32) -> Element<'_, Message> {
         let id = t.0;
         let msg = move |m: RollMsg| Message::OnRoll(id, m);
         let name = self.studio.engine.session().track(t).map_or_else(|| "keys".into(), |x| x.name.to_lowercase());
@@ -608,19 +615,24 @@ impl Tangents {
         let muted = self.studio.muted(t);
         let mut r = row![chevron].spacing(8).align_y(Alignment::Center);
         // What of a part the roll shows (see `parts`).
-        if let Some(b) = self.part_badge(t) {
+        let badge = self.part_badge(t);
+        let badged = badge.is_some();
+        if let Some(b) = badge {
             r = r.push(b);
         }
         r = r.push(space().width(Length::Fill));
         let keys = self.rolls_ui.keys.on;
-        if keys && self.studio.synth == t {
-            r = r.push(text(self.keys_hint()).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
+        let hint = (keys && self.studio.synth == t).then(|| self.keys_hint());
+        // What the rest of the row takes (estimated), so the scale's words leave it its room.
+        let taken = SNAP_ROW_REST + if badged { PART_BADGE_W } else { 0.0 } + hint.as_ref().map_or(0.0, |h| h.chars().count() as f32 * CAPTION_CH + 8.0);
+        if let Some(h) = hint {
+            r = r.push(text(h).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
         }
         r = r.push(crate::ui::audio_header::tip(
             menu::icon_button(Icon::Typing, 14.0, Some(msg(RollMsg::Keys)), keys),
             "computer keyboard: a–l white keys, w e t y u o p black keys, z x octave, c v velocity",
         ));
-        r = r.push(self.snap_toggle(t));
+        r = r.push(self.snap_toggle(t, ((width - taken) / CAPTION_CH).floor().max(8.0) as usize));
         r = r.push(self.repeat_toggle());
         r = r.push(self.input_chooser(t, false));
         let rec_open = self.roll_rec.open == Some(t);
@@ -790,7 +802,8 @@ impl Tangents {
 
     /// The header's snap to scale: its LED and "snap", then the scale it snaps to, which opens
     /// the inspector's key and scale (faint while it follows the project's).
-    fn snap_toggle(&self, t: TrackId) -> Element<'_, Message> {
+    /// The scale's words are cut short with "…" past `most` letters (a narrow header).
+    fn snap_toggle(&self, t: TrackId, most: usize) -> Element<'_, Message> {
         let id = t.0;
         let own = self.settings_of(t);
         let on = own.snap;
@@ -808,7 +821,7 @@ impl Tangents {
         .on_press(Message::OnRoll(id, RollMsg::Snap));
         let follows = own.root.is_none() && own.mode.is_none();
         let flats = crate::model::harmony::flat_key(e.root, &e.mode);
-        let words = format!("{} {}", crate::model::harmony::pc_name(e.root, flats), e.mode);
+        let words = crate::ui::toolbar::cut_to(&format!("{} {}", crate::model::harmony::pc_name(e.root, flats), e.mode), most);
         let scale = button(
             text(words).type_size(theme::CAPTION).color(if follows { theme::text_faint() } else { theme::text_dim() }).wrapping(text::Wrapping::None),
         )

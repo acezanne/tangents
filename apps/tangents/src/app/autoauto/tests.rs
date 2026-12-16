@@ -330,19 +330,14 @@ fn a_capture_resumes_within_the_grace_and_starts_again_after() {
 }
 
 #[test]
-fn rolling_shows_while_capturing_turns_with_time_and_goes_when_it_stops() {
+fn the_lane_records_without_a_rolling_indicator() {
     let mut a = app();
     gesture(&mut a);
-    let now = a.auto_now();
     let l = a.auto.lane.as_ref().expect("open");
-    let at = l.rolling(now).expect("ROLLING while capturing");
-    let later_at = l.rolling(now + crate::ui::rolling::TURN / 4).expect("still");
-    let quarter = (later_at - at).rem_euclid(std::f32::consts::TAU);
-    assert!((quarter - std::f32::consts::FRAC_PI_2).abs() < 1e-3, "a quarter turn a quarter turn's time later: {quarter}");
+    assert!(l.capturing(), "it records");
     let _ = a.auto_lane_view(a.auto.lane.as_ref().unwrap(), 1.0);
     stop(&mut a);
-    let l = a.auto.lane.as_ref().unwrap();
-    assert!(l.rolling(a.auto_now()).is_none(), "gone once the capture stopped");
+    let _ = a.auto_lane_view(a.auto.lane.as_ref().unwrap(), 1.0);
 }
 
 #[test]

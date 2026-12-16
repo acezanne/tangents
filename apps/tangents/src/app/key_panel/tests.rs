@@ -63,7 +63,7 @@ fn the_arrows_step_the_mode_and_shift_the_root_while_the_panel_is_open() {
     let _ = a.update(Message::SetMode(last.into()));
     let _ = a.update(Message::KeyPanel(KeyMsg::StepMode(1)));
     assert_eq!(a.studio.key().1, last);
-    assert!(a.view.key_list_top + MODES_SHOWN > names.len() - 1 && a.view.key_list_top < names.len());
+    assert!(a.view.key_list_top + a.modes_shown() > names.len() - 1 && a.view.key_list_top < names.len());
     // Escape closes it; choosing a value does not.
     let _ = a.update(Message::KeyPanel(KeyMsg::Mode(2)));
     let _ = a.update(Message::KeyPanel(KeyMsg::Root(5)));

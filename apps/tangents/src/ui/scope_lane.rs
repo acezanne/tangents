@@ -96,7 +96,7 @@ pub struct Lane<'a> {
     /// Picks and handles are taken (the movement has stopped).
     pub pick: bool,
     /// While capturing: "ROLLING" and its reel at this angle, at the top strip's left (see
-    /// `ui::rolling`).
+    /// `ui::rolling`; the recording lanes' takes, never the auto-automate lane).
     pub rolling: Option<f32>,
 }
 

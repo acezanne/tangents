@@ -47,7 +47,7 @@ fn the_info_shows_the_chord_hovered_else_chosen_else_the_tonic() {
 }
 
 #[test]
-fn a_click_previews_on_the_scale_previews_instrument_only_when_stopped_and_writes_nothing() {
+fn a_click_previews_on_the_scale_previews_instrument_stopped_or_playing_and_writes_nothing() {
     let mut a = panel();
     let (rev, notes, sections) = (a.studio.engine.revision, a.studio.notes(), a.projects.meta.sections.clone());
     let undo = a.studio.engine.undo_history().len();
@@ -71,13 +71,22 @@ fn a_click_previews_on_the_scale_previews_instrument_only_when_stopped_and_write
     assert_eq!(held(&a), vec![57, 60, 64, 67], "Am7 alone");
     a.chord_preview_stop();
     assert!(held(&a).is_empty());
-    // Playing: a click sounds nothing of its own, and what sounded stops.
+    // Playback starting under a preview ends it.
     click(&mut a, Source::Cell(3, Kind::Triad));
     a.toggle_play();
     a.chord_panel_follow(Instant::now());
     assert!(held(&a).is_empty(), "stopped by the transport");
+    // Playing: a click sounds too, over the arrangement, and writes nothing.
+    let (rev, undo) = (a.studio.engine.revision, a.studio.engine.undo_history().len());
     click(&mut a, Source::Cell(1, Kind::Triad));
-    assert!(a.chords.panel.sound.is_none() && held(&a).is_empty());
+    assert!(a.player.is_playing(), "the transport rolls on");
+    assert_eq!(held(&a), vec![50, 53, 57], "Dm while playing");
+    a.chord_panel_follow(Instant::now());
+    assert_eq!(held(&a), vec![50, 53, 57], "the transport rolling does not end it");
+    assert_eq!((a.studio.engine.revision, a.studio.notes(), a.studio.engine.undo_history().len()), (rev, notes, undo), "nothing written");
+    let until = a.chords.panel.sound.as_ref().expect("sounding").until;
+    a.chord_panel_follow(until + Duration::from_millis(1));
+    assert!(a.chords.panel.sound.is_none() && held(&a).is_empty(), "it ends after its beat");
     assert_eq!(a.projects.meta.chords.pick.as_ref().map(|p| p.degree), Some(1), "still chosen");
     a.player.stop();
     // No instrument to play on: no preview.
@@ -85,7 +94,7 @@ fn a_click_previews_on_the_scale_previews_instrument_only_when_stopped_and_write
 }
 
 #[test]
-fn play_on_hover_waits_its_dwell_and_only_when_switched_on_and_stopped() {
+fn play_on_hover_waits_its_dwell_and_only_when_switched_on_stopped_or_playing() {
     let mut a = panel();
     let t0 = Instant::now();
     send(&mut a, PanelMsg::Hover(triad(5, false)));
@@ -106,13 +115,83 @@ fn play_on_hover_waits_its_dwell_and_only_when_switched_on_and_stopped() {
     assert_eq!(held(&a), vec![50, 53, 57], "Dm after the dwell");
     assert!(a.chords.panel.dwell.is_none(), "once");
     assert_eq!(a.projects.meta.chords.pick, None, "hovering chooses nothing");
-    // Playing: nothing.
+    // Playing: it sounds too, chooses nothing and is no undo step; leaving it lets it ring out
+    // its beat as stopped.
     a.chord_preview_stop();
     a.toggle_play();
+    let (rev, undo) = (a.studio.engine.revision, a.studio.engine.undo_history().len());
     send(&mut a, PanelMsg::HoverOut(triad(2, true)));
     send(&mut a, PanelMsg::Hover(triad(7, false)));
-    a.chord_panel_follow(Instant::now() + DWELL * 2);
+    let at = a.chords.panel.dwell.expect("waiting");
+    a.chord_panel_follow(at + DWELL / 2);
+    assert!(a.chords.panel.sound.is_none(), "not yet");
+    a.chord_panel_follow(at + DWELL);
+    assert!(a.player.is_playing());
+    assert_eq!(held(&a), vec![55, 59, 62], "G while playing");
+    assert_eq!(a.projects.meta.chords.pick, None, "hovering chooses nothing");
+    assert_eq!((a.studio.engine.revision, a.studio.engine.undo_history().len()), (rev, undo));
+    send(&mut a, PanelMsg::HoverOut(triad(7, false)));
+    assert!(a.chords.panel.hover.is_none() && a.chords.panel.dwell.is_none());
+    let until = a.chords.panel.sound.as_ref().expect("sounding").until;
+    a.chord_panel_follow(until + Duration::from_millis(1));
+    assert!(held(&a).is_empty());
+    // A hover after leaving waits its own dwell again.
+    send(&mut a, PanelMsg::Hover(triad(4, true)));
     assert!(a.chords.panel.sound.is_none());
+    a.player.stop();
+}
+
+#[test]
+fn the_scratchpad_and_the_lane_preview_while_playing_too() {
+    let mut a = panel();
+    send(&mut a, PanelMsg::Add(triad(9, true)));
+    assert_eq!(a.projects.meta.scratchpad, vec![triad(9, true)]);
+    a.toggle_play();
+    let (rev, undo) = (a.studio.engine.revision, a.studio.engine.undo_history().len());
+    // The scratchpad: a click, and play on hover.
+    click(&mut a, Source::Scratch(0));
+    assert_eq!(held(&a), vec![57, 60, 64], "Am from the scratchpad");
+    a.chord_preview_stop();
+    a.chords.panel.hover_play = true;
+    send(&mut a, PanelMsg::Hover(triad(9, true)));
+    let at = a.chords.panel.dwell.expect("waiting");
+    a.chord_panel_follow(at + DWELL);
+    assert_eq!(held(&a), vec![57, 60, 64], "Am hovered in the scratchpad");
+    send(&mut a, PanelMsg::HoverOut(triad(9, true)));
+    a.chord_preview_stop();
+    // The lane (its own messages, not the panel's): the panel closed or open alike.
+    a.chords.open = false;
+    let _ = a.update(Message::Chords(ChordMsg::Pick(Some((3, Kind::Triad)))));
+    assert!(a.player.is_playing());
+    assert_eq!(held(&a), vec![53, 57, 60], "F from the lane");
+    assert_eq!(a.studio.engine.revision, rev, "nothing written");
+    assert_eq!(a.studio.engine.undo_history().len(), undo, "no undo step");
+    a.chord_preview_stop();
+    a.player.stop();
+}
+
+#[test]
+fn nothing_previews_while_a_take_records_it_would_be_captured() {
+    let mut a = panel();
+    let _ = a.update(Message::AddRollTrack);
+    let t = a.studio.roll_tracks().last().unwrap().track;
+    a.roll_rec.test_position = Some(0);
+    a.chords.panel.hover_play = true;
+    // A preview sounding when the take begins ends.
+    click(&mut a, Source::Cell(0, Kind::Triad));
+    assert!(!held(&a).is_empty());
+    let _ = a.update(Message::RollRec(crate::app::roll_record::RollRecMsg::Toggle(t.0)));
+    assert!(a.roll_rec.take.is_some(), "{:?}", a.roll_rec.note);
+    assert!(a.preview_recorded());
+    a.chord_panel_follow(Instant::now());
+    assert!(held(&a).is_empty(), "ended by the take");
+    // Clicks and hovers in the panel and on the lane sound nothing.
+    click(&mut a, Source::Cell(4, Kind::Triad));
+    send(&mut a, PanelMsg::Hover(triad(2, true)));
+    let at = a.chords.panel.dwell.expect("waiting");
+    a.chord_panel_follow(at + DWELL);
+    let _ = a.update(Message::Chords(ChordMsg::Pick(Some((3, Kind::Triad)))));
+    assert!(a.chords.panel.sound.is_none() && held(&a).is_empty());
     a.player.stop();
 }
 
@@ -283,8 +362,8 @@ fn the_panels_span_the_grid_exactly() {
         assert!((g.l.left + g.l.right + EDGE - block.grid_w).abs() < 0.01, "{what}: {:?}", g.l);
         // The key panel's info and its left side within it.
         a.view.key_panel = true;
-        let (info_w, h) = a.key_geo(block.grid_w);
-        assert!(info_w > 0.0 && info_w < block.grid_w && h > 0.0, "{what}");
+        let g = a.key_geo(block.grid_w);
+        assert!(g.info_w > 0.0 && g.info_w < block.grid_w && g.h > 0.0, "{what}");
         a.view.key_panel = false;
     }
 }

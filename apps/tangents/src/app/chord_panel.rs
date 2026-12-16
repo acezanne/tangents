@@ -28,14 +28,16 @@
 //! recording it, the matrix targets; the chord lane can show them instead of the key's (its
 //! toggle in the canvas margin, see `chords`), and a chord can be dropped on the lane then too.
 //!
-//! **Preview.** With the transport stopped, a chord clicked (in the matrix, the scratchpad or
-//! the lane) also sounds, on the key panel's preview instrument (the inspected instrument, else
+//! **Preview.** A chord clicked (in the matrix, the scratchpad or the lane) also sounds, stopped
+//! or playing, on the key panel's preview instrument (the inspected instrument, else
 //! the first one; see `key_panel::preview_target`), through the same audition path, voiced as
 //! the chord engine plays it (its tones, the inversion's in the bass) for a beat; another click
 //! cuts it off. "play on hover" (an app-wide switch among the options, off by default) sounds a
-//! chord the pointer rests on for [`DWELL`]. Nothing is written into the project; closing the
-//! panel, playing, another project or another preview instrument ends what sounds. While
-//! playing, a click only chooses, as ever.
+//! chord the pointer rests on for [`DWELL`]. Nothing is written into the project. Playing, the
+//! preview sounds over the arrangement as a key played live does (the same live input of the
+//! instrument, see `audition`); it is silent while a take or a session records, which would
+//! capture it (as the to-do chime is). Closing the panel, playback starting under a preview,
+//! another project or another preview instrument ends what sounds.
 
 use crate::ui::theme::Typeset as _;
 use super::chords::{ChordMsg, plain_block, root_ink};
@@ -76,7 +78,7 @@ const OPT_INSET: f32 = 6.0;
 /// The least room the canvas keeps under an open panel before it goes compact, and what the
 /// drum tracks under it take at least (folded).
 pub const CANVAS_KEEP: f32 = 100.0;
-const DRUMS_LEAST: f32 = 56.0;
+pub(super) const DRUMS_LEAST: f32 = 56.0;
 /// An options line's height (compact), the gap between groups on it; the notes' line under them.
 const OPTION_H: f32 = 25.0;
 const OPTION_H_COMPACT: f32 = 22.0;
@@ -148,6 +150,8 @@ pub struct Sounding {
     pub pitches: Vec<u8>,
     until: Instant,
     project: String,
+    /// Begun while playing (playback starting later ends a preview begun stopped).
+    rolling: bool,
 }
 
 /// The panel's passing state (none of it in the project).
@@ -542,10 +546,10 @@ impl Tangents {
 
     // ---- the preview -------------------------------------------------------------------------
 
-    /// Sounds `a` as a preview (stopped only), ending one sounding.
+    /// Sounds `a` as a preview (stopped or playing; not while recording), ending one sounding.
     pub(super) fn chord_preview(&mut self, a: &Abs) {
         self.chord_preview_stop();
-        if self.player.is_playing() {
+        if self.preview_recorded() {
             return;
         }
         let Some(track) = self.preview_track() else { return };
@@ -557,7 +561,14 @@ impl Tangents {
             self.audition.play(channel, *p, VELOCITY, beat);
         }
         let project = self.projects.meta.id.clone();
-        self.chords.panel.sound = Some(Sounding { track, channel, pitches, until: Instant::now() + beat, project });
+        let rolling = self.player.is_playing();
+        self.chords.panel.sound = Some(Sounding { track, channel, pitches, until: Instant::now() + beat, project, rolling });
+    }
+
+    /// Whether a preview would be captured: a take records the instrument's live input (the
+    /// previews' port among it), a session the master mix.
+    pub(super) fn preview_recorded(&self) -> bool {
+        self.roll_rec.take.is_some() || self.sess.live.as_ref().is_some_and(|l| l.recording())
     }
 
     /// Ends a preview's notes.
@@ -569,13 +580,15 @@ impl Tangents {
         }
     }
 
-    /// After every message: what sounds ends when playing starts, the project or the preview
-    /// instrument changes; "play on hover" sounds a chord rested on; a pulse runs out; a press
+    /// After every message: what sounds ends when playing starts under it, recording starts, the
+    /// project or the preview instrument changes; "play on hover" sounds a chord rested on; a pulse runs out; a press
     /// is forgotten once the panel closes.
     pub(super) fn chord_panel_follow(&mut self, now: Instant) {
         if let Some(s) = &self.chords.panel.sound {
             let ended = now >= s.until;
-            let moved = self.player.is_playing() || s.project != self.projects.meta.id || self.preview_track() != Some(s.track);
+            let started = self.player.is_playing() && !s.rolling;
+            let moved = started || s.project != self.projects.meta.id || self.preview_track() != Some(s.track);
+            let moved = moved || self.preview_recorded();
             if moved || ended {
                 self.chord_preview_stop();
             }
@@ -596,10 +609,9 @@ impl Tangents {
         let due = self.chords.panel.dwell.filter(|at| now.duration_since(*at) >= DWELL);
         if due.is_some() {
             self.chords.panel.dwell = None;
-            let busy = self.chords.panel.press.is_some() || self.player.is_playing();
             if self.chords.panel.hover_play
                 && self.chords.open
-                && !busy
+                && self.chords.panel.press.is_none()
                 && let Some(a) = self.chords.panel.hover.clone()
             {
                 self.chord_preview(&a);
@@ -1020,7 +1032,7 @@ impl Tangents {
         );
         let (lead, held) = self.lead_groups(pad);
         let hover = controls::toggle("play on hover", self.chords.panel.hover_play, Some(Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay))));
-        let hover = crate::ui::audio_header::tip(hover, "play on hover: with the transport stopped, a chord sounds when the pointer rests on it");
+        let hover = crate::ui::audio_header::tip(hover, "play on hover: a chord sounds when the pointer rests on it, stopped or playing");
         vec![inversion, borrow_row.into(), voicing, rule, pin, timing, lead, held, hover]
     }
 }

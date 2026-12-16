@@ -521,10 +521,29 @@ impl Canvas<'_> {
         if s.mod_curve {
             return curve_dots(f, &self.screen(s), self.curve_color, level, alpha);
         }
-        self.stroke_path(f, s, level, alpha, clip);
-        if let Some(b) = &s.block {
-            self.block_rows(f, s.inst, b, level, alpha, false);
+        let Some(b) = &s.block else {
+            return self.stroke_path(f, s, level, alpha, clip);
+        };
+        self.block_container(f, s, level, alpha);
+        self.block_rows(f, s.inst, b, level, alpha, false);
+    }
+
+    /// A block chord's container (its box, skewed or turned as the shape is): only its notes are
+    /// in colour, the box a fine dotted line in the selection box's quiet grey (see
+    /// [`box_marks`]), a little fainter and thinner so a selection still reads as one; a touch
+    /// brighter under the pointer, selected or under the playhead (`level` over 1). The dots are
+    /// in screen points, the same at every zoom.
+    fn block_container(&self, f: &mut Frame, s: &Shape, level: f32, alpha: f32) {
+        let pts = self.screen(s);
+        let Some(first) = pts.first() else { return };
+        let mut b = canvas::path::Builder::new();
+        b.move_to(*first);
+        for p in &pts[1..] {
+            b.line_to(*p);
         }
+        let a = if level > 1.2 { 0.34 } else { 0.22 };
+        let dots = canvas::LineDash { segments: &[1.0, 3.0], offset: 0 };
+        f.stroke(&b.build(), Stroke { line_dash: dots, ..Stroke::default().with_width(1.0).with_color(fade(theme::text(), a * alpha)) });
     }
 
     /// A transformed shape's drawing (see `model::shape_xf`): a thin dashed line, faint, in its
@@ -633,10 +652,12 @@ impl Canvas<'_> {
     }
 
     /// By note: a small bead of the instrument's colour where shape `s` starts (whose it is).
+    /// A block chord's in the container's grey (only its notes are in colour).
     fn start_bead(&self, f: &mut Frame, s: &Shape, alpha: f32) {
         let Some(p) = s.flatten().first().map(|p| self.at(*p)) else { return };
+        let c = if s.block.is_some() { fade(theme::text(), 0.4) } else { self.color(s.inst) };
         f.fill(&Path::circle(p, 3.4), fade(theme::background(), 0.85 * alpha));
-        f.fill(&Path::circle(p, 2.3), fade(self.color(s.inst), alpha));
+        f.fill(&Path::circle(p, 2.3), fade(c, alpha));
     }
 
     /// The colour of instrument `inst` at degree `d`: its own, or by note.

@@ -1,8 +1,10 @@
 //! The key panel: the project's root and mode chosen in one large panel over the editors, as
 //! wide as the canvas's grid (from the bar-1 line to its right edge), pushing the chord row and
 //! the canvas down while it is open (the toolbar's key and scale both open and close it). On the
-//! left the twelve roots as blocks (the chord blocks' shape, a little less tall: the chosen one
-//! washed in its note colour, the others just their colour line), then the mode list; on the
+//! left the twelve roots as blocks in one column, c at the top (the chord blocks' shape, a little
+//! less tall: the chosen one washed in its note colour, the others just their colour line; the
+//! panel as tall as the column, its blocks less tall in a short window), then the mode list (as
+//! many rows as the panel's height holds); on the
 //! right, on the secondary background, what the scale is: its name, a word on its character, its
 //! notes on a staff and as tablature (guitar, bass, ukulele or banjo, see `model::spelling`; the
 //! switch stacked beside it), a keyboard with its keys lit, and a preview that plays it up on the
@@ -39,19 +41,24 @@ use crate::model::spelling::{self, Spelled, TabInstrument};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::key_panel::{self as draw, Sheet, SheetInput};
 use crate::ui::theme;
-use iced::widget::{Column, Row, button, column, container, mouse_area, row, space, text, tooltip};
+use iced::widget::{Column, button, column, container, mouse_area, row, space, text, tooltip};
 use iced::{Alignment, Element, Length, Padding, Task};
 use soundcraft_engine::model::TrackId;
 use std::time::{Duration, Instant};
 
 /// The room under the panel before the chord row.
 const BELOW: f32 = 10.0;
-/// The roots' blocks (two columns of six; a little less tall than the chord blocks) and the gap
-/// between them; the modes' rows.
+/// The roots' blocks (one column of twelve; a little less tall than the chord blocks) and the gap
+/// between them, full and compact (when the canvas would keep less than
+/// `chord_panel::CANVAS_KEEP` under the full panel); the modes' rows.
 pub const ROOT_W: f32 = 30.0;
 pub const ROOT_H: f32 = 24.0;
 const ROOT_GAP: f32 = 3.0;
+const ROOT_H_COMPACT: f32 = 21.0;
+const ROOT_GAP_COMPACT: f32 = 2.0;
 const MODE_H: f32 = 20.0;
+/// Under the mode list: the room and the keys' hint.
+const HINT_H: f32 = 6.0 + 14.0;
 /// The modes' column, wide and narrow (under [`MODES_WIDE_FROM`] points of panel).
 const MODES_W: f32 = 172.0;
 const MODES_W_NARROW: f32 = 112.0;
@@ -64,7 +71,8 @@ const ABOUT_LINES: usize = 3;
 const ABOUT_LINE_H: f32 = 14.0;
 /// The title line's height.
 const TITLE_H: f32 = 24.0;
-/// Rows of the mode list in view.
+/// Rows of the mode list in view at the least (the panel's height may hold more, see
+/// [`KeyGeo::shown`]).
 pub const MODES_SHOWN: usize = 10;
 const PAD: f32 = 12.0;
 /// The preview: a note every `STEP`, each sounding `NOTE`, the octave at the top `LAST`.
@@ -88,6 +96,23 @@ pub enum KeyMsg {
     Scroll(f32),
     Preview,
     Tab(TabInstrument),
+}
+
+/// The panel's measures at a width (see [`Tangents::key_geo`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeyGeo {
+    pub info_w: f32,
+    /// The panel's height (without the room under it).
+    pub h: f32,
+    /// The mode list's rows in view.
+    pub shown: usize,
+    /// The roots' blocks less tall (a short window).
+    pub compact: bool,
+}
+
+/// The roots' column's height: twelve blocks and the gaps between.
+pub fn roots_h(compact: bool) -> f32 {
+    if compact { 12.0 * ROOT_H_COMPACT + 11.0 * ROOT_GAP_COMPACT } else { 12.0 * ROOT_H + 11.0 * ROOT_GAP }
 }
 
 /// A preview playing.
@@ -219,6 +244,7 @@ impl Tangents {
     pub(super) fn key_msg(&mut self, m: KeyMsg) -> Task<Message> {
         let names = scales::mode_names();
         let (root, mode) = self.studio.key();
+        let shown = self.modes_shown();
         match m {
             KeyMsg::Toggle => {
                 if self.view.key_panel {
@@ -229,7 +255,7 @@ impl Tangents {
                     self.view.key_list_top = names
                         .iter()
                         .position(|m| *m == mode)
-                        .map_or(0, |sel| keep_in_view(sel.saturating_sub(MODES_SHOWN / 2 - 1), sel, MODES_SHOWN, names.len()));
+                        .map_or(0, |sel| keep_in_view(sel.saturating_sub(shown / 2 - 1), sel, shown, names.len()));
                 }
             }
             KeyMsg::Close => self.close_key_panel(),
@@ -246,7 +272,7 @@ impl Tangents {
             KeyMsg::StepMode(by) => {
                 let to = step_mode(&names, &mode, by);
                 if let Some(sel) = names.iter().position(|m| *m == to) {
-                    self.view.key_list_top = keep_in_view(self.view.key_list_top, sel, MODES_SHOWN, names.len());
+                    self.view.key_list_top = keep_in_view(self.view.key_list_top, sel, shown, names.len());
                 }
                 if to != mode {
                     return self.dispatch(Message::SetMode(to.to_string()));
@@ -257,7 +283,7 @@ impl Tangents {
                 let f = self.view.key_list_frac + rows;
                 let whole = f.trunc();
                 self.view.key_list_frac = f - whole;
-                let most = names.len().saturating_sub(MODES_SHOWN) as i64;
+                let most = names.len().saturating_sub(shown) as i64;
                 self.view.key_list_top = (self.view.key_list_top as i64 + whole as i64).clamp(0, most) as usize;
             }
             KeyMsg::Preview => {
@@ -325,7 +351,7 @@ impl Tangents {
         if self.view.key_panel && self.view.key_seen.as_ref() != Some(&key) {
             let names = scales::mode_names();
             if let Some(sel) = names.iter().position(|m| *m == key.1) {
-                self.view.key_list_top = keep_in_view(self.view.key_list_top, sel, MODES_SHOWN, names.len());
+                self.view.key_list_top = keep_in_view(self.view.key_list_top, sel, self.modes_shown(), names.len());
             }
             self.view.key_seen = Some(key.clone());
         }
@@ -404,12 +430,30 @@ impl Tangents {
 
     /// The panel's height in the editors' column (none while closed).
     pub(super) fn key_panel_h(&self) -> f32 {
-        if self.view.key_panel { self.key_geo(self.chord_room()).1 + BELOW } else { 0.0 }
+        if self.view.key_panel { self.key_geo(self.chord_room()).h + BELOW } else { 0.0 }
     }
 
-    /// The panel's measures at `width`: the info's width and the panel's height (the left side's
-    /// or the info's, whichever is taller).
-    pub(super) fn key_geo(&self, width: f32) -> (f32, f32) {
+    /// The mode list's rows in view as the panel is laid out now.
+    pub(super) fn modes_shown(&self) -> usize {
+        self.key_geo(self.chord_room()).shown
+    }
+
+    /// The panel's measures at `width`: compact when the canvas would keep less than
+    /// `chord_panel::CANVAS_KEEP` under the full panel (as the chord panel goes compact).
+    pub(super) fn key_geo(&self, width: f32) -> KeyGeo {
+        let full = self.key_geo_at(width, false);
+        let editors = self.editors_h.get();
+        if editors <= 0.0 {
+            return full;
+        }
+        let rest = super::chords::ROW_H + self.take_lane_h() + self.tools_row_h() + super::chord_panel::DRUMS_LEAST;
+        if editors - rest - full.h - BELOW < super::chord_panel::CANVAS_KEEP { self.key_geo_at(width, true) } else { full }
+    }
+
+    /// The panel's measures at `width`, `compact` or not: the info's width; the panel's height
+    /// (the roots' column's or the info's, whichever is taller); the mode list's rows (as many
+    /// as that height holds, never fewer than [`MODES_SHOWN`]).
+    fn key_geo_at(&self, width: f32, compact: bool) -> KeyGeo {
         let (root, mode) = self.studio.key();
         let mode_w = if width >= MODES_WIDE_FROM { MODES_W } else { MODES_W_NARROW };
         let left = PAD + roots_w() + PAD + 1.0 + PAD + mode_w + PAD;
@@ -417,8 +461,9 @@ impl Tangents {
         let notes = spelling::spell(root, &mode).unwrap_or_default();
         let span = (notes.first().map_or(60, |n| n.midi), notes.last().map_or(72, |n| n.midi));
         let info_h = TITLE_H + 4.0 + ABOUT_LINES as f32 * ABOUT_LINE_H + 4.0 + draw::boxes(info_w, span).size.height;
-        let left_h = MODES_SHOWN as f32 * MODE_H + 6.0 + 14.0;
-        (info_w, left_h.max(info_h) + 2.0 * PAD + 2.0 * EDGE)
+        let content_h = roots_h(compact).max(info_h).max(MODES_SHOWN as f32 * MODE_H + HINT_H);
+        let shown = (((content_h - HINT_H) / MODE_H).floor() as usize).max(MODES_SHOWN);
+        KeyGeo { info_w, h: content_h + 2.0 * PAD + 2.0 * EDGE, shown, compact }
     }
 
     /// The panel, `width` wide (the canvas's grid); while closed an empty slot (the column keeps
@@ -430,36 +475,35 @@ impl Tangents {
         let (root, mode) = self.studio.key();
         let names = scales::mode_names();
         let mode_w = if width >= MODES_WIDE_FROM { MODES_W } else { MODES_W_NARROW };
-        let (info_w, h) = self.key_geo(width);
-        let left = row![self.roots_column(root), vrule(), self.modes_column(&names, &mode, mode_w)].spacing(PAD).padding(PAD).height(Length::Fill);
-        let right = container(self.info(root, &mode, info_w)).padding([PAD, SIDE_PAD]).width(Length::Fill).height(Length::Fill).style(theme::secondary_side);
+        let g = self.key_geo(width);
+        let left = row![self.roots_column(root, g.compact), vrule(), self.modes_column(&names, &mode, mode_w, g.shown)].spacing(PAD).padding(PAD).height(Length::Fill);
+        let right = container(self.info(root, &mode, g.info_w)).padding([PAD, SIDE_PAD]).width(Length::Fill).height(Length::Fill).style(theme::secondary_side);
         let panel = container(row![left, right].height(Length::Fill))
             .padding(Padding { top: EDGE, bottom: EDGE, left: 0.0, right: EDGE })
             .width(width)
-            .height(h)
+            .height(g.h)
             .style(theme::panel);
         container(panel).padding(Padding { bottom: BELOW, ..Padding::ZERO }).into()
     }
 
-    /// The twelve roots as blocks, two to a row (c c♯, d d♯ …): the chosen one washed in its
-    /// note colour, the others just their name over their colour line.
-    fn roots_column(&self, root: u8) -> Element<'_, Message> {
-        let mut col = Column::new().spacing(ROOT_GAP).width(roots_w());
-        for pair in 0..6u8 {
-            let mut line = Row::new().spacing(ROOT_GAP);
-            for pc in [pair * 2, pair * 2 + 1] {
-                let on = pc == root % 12;
-                line = line.push(root_block(pc, on).on_press(Message::KeyPanel(KeyMsg::Root(pc))));
-            }
-            col = col.push(line);
+    /// The twelve roots as blocks in one column (c, c♯, d … b, top to bottom; `compact` less
+    /// tall): the chosen one washed in its note colour, the others just their name over their
+    /// colour line.
+    fn roots_column(&self, root: u8, compact: bool) -> Element<'_, Message> {
+        let (h, gap) = if compact { (ROOT_H_COMPACT, ROOT_GAP_COMPACT) } else { (ROOT_H, ROOT_GAP) };
+        let mut col = Column::new().spacing(gap).width(roots_w());
+        for pc in 0..12u8 {
+            let on = pc == root % 12;
+            col = col.push(root_block(pc, on).height(h).on_press(Message::KeyPanel(KeyMsg::Root(pc))));
         }
         col.into()
     }
 
-    fn modes_column(&self, names: &[&'static str], mode: &str, w: f32) -> Element<'_, Message> {
-        let top = self.view.key_list_top.min(names.len().saturating_sub(MODES_SHOWN));
+    /// The mode list, `shown` rows in view.
+    fn modes_column(&self, names: &[&'static str], mode: &str, w: f32, shown: usize) -> Element<'_, Message> {
+        let top = self.view.key_list_top.min(names.len().saturating_sub(shown));
         let mut col = Column::new().width(Length::Fill);
-        for i in top..top + MODES_SHOWN {
+        for i in top..top + shown {
             let Some(name) = names.get(i) else {
                 col = col.push(space().height(MODE_H));
                 continue;
@@ -484,8 +528,8 @@ impl Tangents {
         }
         // Where the window is in the list: a thin track with its thumb.
         let n = names.len().max(1) as f32;
-        let track_h = MODES_SHOWN as f32 * MODE_H;
-        let (y, h) = (track_h * top as f32 / n, (track_h * MODES_SHOWN as f32 / n).max(12.0));
+        let track_h = shown as f32 * MODE_H;
+        let (y, h) = (track_h * top as f32 / n, (track_h * shown as f32 / n).max(12.0));
         let thumb = column![
             space().height(y),
             container(space()).width(2).height(h).style(|_| container::Style {
@@ -578,9 +622,9 @@ fn close_button<'a>() -> Element<'a, Message> {
     tooltip(b, container(text("close  esc").type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
 }
 
-/// The roots' column's width: two blocks and the gap between.
+/// The roots' column's width: one block.
 pub fn roots_w() -> f32 {
-    2.0 * ROOT_W + ROOT_GAP
+    ROOT_W
 }
 
 /// Root `pc`'s block: its name over its colour line, as a chord block a little less tall; `on`

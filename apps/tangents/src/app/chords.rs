@@ -112,10 +112,11 @@ impl Tangents {
     }
 
     /// A chord clicked (`panel`: in the chord panel's matrix or scratchpad, else on the lane).
-    /// With the transport stopped it sounds as a short preview on the scale preview's
-    /// instrument (see `chord_panel::chord_preview`), unless choosing it started the transport
-    /// (a take, from the lane); the panel's clicks never start one while stopped (browsing
-    /// chords there is listening, not recording), playing they are recorded as the lane's are.
+    /// Stopped or playing it sounds as a short preview on the scale preview's instrument (see
+    /// `chord_panel::chord_preview`, silent while recording), unless choosing it started the
+    /// transport (a take, from the lane); the panel's clicks never start one while stopped
+    /// (browsing chords there is listening, not recording), playing they are recorded as the
+    /// lane's are.
     pub(super) fn chord_click(&mut self, m: ChordMsg, panel: bool) {
         let heard = match &m {
             ChordMsg::Pick(Some((d, k))) => self.cell_abs(*d, *k),
@@ -124,9 +125,10 @@ impl Tangents {
         };
         let stopped = !self.player.is_playing();
         self.chord_choose(m, !(panel && stopped));
+        // Choosing it started the transport (a take, from the lane): no preview over its start.
+        let began = stopped && self.player.is_playing();
         if let Some(a) = heard
-            && stopped
-            && !self.player.is_playing()
+            && !began
         {
             self.chord_preview(&a);
         }

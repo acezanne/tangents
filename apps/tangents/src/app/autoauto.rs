@@ -285,12 +285,6 @@ impl AutoLane {
     pub fn capturing(&self) -> bool {
         matches!(self.stage, Stage::Capturing { .. })
     }
-
-    /// "ROLLING"'s reel angle while capturing (see `ui::rolling`), from the first movement; none
-    /// once the capture stopped.
-    pub fn rolling(&self, now: Instant) -> Option<f32> {
-        (self.capturing() && self.closing.is_none()).then(|| crate::ui::rolling::angle(now.saturating_duration_since(self.t0)))
-    }
 }
 
 impl Tangents {
@@ -820,7 +814,8 @@ impl Tangents {
             legend,
             alpha: open,
             pick: stopped,
-            rolling: l.rolling(self.auto_now()),
+            // No "ROLLING" here: the growing trace in the record colour says it records.
+            rolling: None,
         };
         let scope = scope_lane::view(lane, scope_lane::HEIGHT, |i| Message::Auto(AutoMsg::Lane(i)));
         let keep = stopped && l.region.is_some();

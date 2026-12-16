@@ -254,11 +254,11 @@ fn an_auto_automate_lane_left_alone_fades_and_rests() {
 }
 
 #[test]
-fn an_auto_automate_capture_let_go_stops_rolling_fades_and_rests() {
+fn an_auto_automate_capture_let_go_fades_and_rests() {
     rests("auto-automate captured, let go", |l| {
         msg(l, "auto:slider:capturing:playing");
-        assert!(l.app.auto.lane.as_ref().is_some_and(|x| x.rolling(Instant::now()).is_some()), "ROLLING while it captures");
-        // The hand lets go: the grace runs out, the reel stops, the lane fades.
+        assert!(l.app.auto.lane.as_ref().is_some_and(|x| x.capturing()), "it captures");
+        // The hand lets go: the grace runs out, the lane fades.
         if let Some(x) = l.app.auto.lane.as_mut() {
             x.stage = crate::app::autoauto::Stage::Capturing { held: false, released: Some((Instant::now(), x.cap.end())) };
         }
