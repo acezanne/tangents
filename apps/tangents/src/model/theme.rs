@@ -45,6 +45,23 @@ impl ModeColors {
     }
 }
 
+/// Whether the canvas' notes are drawn as waves (the default) or bars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct NotesAsWaves(pub bool);
+
+impl Default for NotesAsWaves {
+    fn default() -> Self {
+        NotesAsWaves(true)
+    }
+}
+
+impl NotesAsWaves {
+    fn is_default(&self) -> bool {
+        self.0
+    }
+}
+
 /// The theme in the prefs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemePrefs {
@@ -88,6 +105,10 @@ pub struct ThemePrefs {
     /// becoming curves (see `model::fit_curve`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub shapes_as_steps: bool,
+    /// The canvas draws its notes as fake waveforms (their envelopes; on unless switched off) or
+    /// as plain bars (see `ui::note_wave`).
+    #[serde(default, skip_serializing_if = "NotesAsWaves::is_default")]
+    pub notes_as_waves: NotesAsWaves,
     /// The typography trial: typeface, text size, weight, spacing, kerning (see `ui::fonts`).
     #[serde(default, skip_serializing_if = "crate::model::typography::Typography::is_default")]
     pub typography: crate::model::typography::Typography,
@@ -230,6 +251,7 @@ mod tests {
             ripples_off: true,
             chime_off: true,
             shapes_as_steps: true,
+            notes_as_waves: NotesAsWaves(false),
             typography: crate::model::typography::Typography::default(),
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
@@ -247,6 +269,8 @@ mod tests {
         assert_eq!(old.theme.note_colours, NoteLook::default());
         assert_eq!(old.theme.curve_colour, CurveColour::White, "curves white unless set");
         assert!(old.theme.glow.is_centre(), "no glow unless set");
+        assert!(old.theme.notes_as_waves.0, "waves unless switched to bars");
+        assert!(text.contains("\"notes_as_waves\":false"), "{text}");
     }
 
     #[test]

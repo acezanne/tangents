@@ -77,7 +77,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("kits_view.rs", "controls::group(", 1, "settings: the kit editor's sorted sets (owner decision: kit choice)"),
     ("look_type.rs", "controls::group_sm(", 3, "ui only: the typography trial (typeface, in two capsules; weight; kerning)"),
     ("look_type.rs", "controls::stepper(", 2, "ui only: the typography trial (text size; letter spacing, shown disabled)"),
-    ("look_feel.rs", "controls::group_sm(", 9, "settings: look & feel (mode; drawing: autorepeat, wrap round, shapes from notes; auto-automate; timing; note colours by; a to-do done: ripples, sound)"),
+    ("look_feel.rs", "controls::group_sm(", 10, "settings: look & feel (mode; drawing: autorepeat, wrap round, shapes from notes, notes as bars or waves; auto-automate; timing; note colours by; a to-do done: ripples, sound)"),
     ("matrix_view.rs", "controls::group(", 3, "the matrix window: a stick's mode, the picker's filters (ui only)"),
     ("matrix_view.rs", "controls::toggle(", 2, "the matrix window: a row's own tangent and rate shaping (not a target)"),
     ("movement.rs", "controls::group(", 4, "ui only: the move menu's own options (wait, length, detail, modes)"),

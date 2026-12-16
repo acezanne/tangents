@@ -86,6 +86,8 @@ pub enum LookMsg {
     Chime(bool),
     /// Shapes from notes as curves (true) or steps (see `model::fit_curve`).
     ShapesAsCurves(bool),
+    /// The canvas' notes as waves (true) or bars.
+    NotesAsWaves(bool),
     /// The typography trial (see `look_type`).
     Type(super::look_type::TypeMsg),
     /// A long explanation's tldr; expanded to its full text, or folded back (see
@@ -200,6 +202,10 @@ impl Tangents {
             }
             LookMsg::ShapesAsCurves(on) => {
                 self.look.prefs.shapes_as_steps = !on;
+                self.save_look();
+            }
+            LookMsg::NotesAsWaves(on) => {
+                self.look.prefs.notes_as_waves = crate::model::theme::NotesAsWaves(on);
                 self.save_look();
             }
             LookMsg::Chime(on) => {
@@ -350,6 +356,14 @@ impl Tangents {
                 .collect(),
             sp::SMALL,
         );
+        let waves = self.look.prefs.notes_as_waves.0;
+        let notes = controls::group_sm(
+            [(false, "bars"), (true, "waves")]
+                .into_iter()
+                .map(|(v, w)| (w.to_string(), waves == v, (waves != v).then_some(Message::Look(LookMsg::NotesAsWaves(v)))))
+                .collect(),
+            sp::SMALL,
+        );
         sp::group(
             "drawing",
             vec![
@@ -364,6 +378,14 @@ impl Tangents {
                 sp::note("draw on past the end: a faint extension follows, and on release\nwhat lies past the end wraps round to the start."),
                 sp::setting("shapes from notes", from_notes),
                 sp::note("midi and audio extract and the canvas margin: a smooth curve with\nthe fewest points that plays the same notes, or steps."),
+                sp::setting("notes", notes),
+                self.tldr(
+                    "notes",
+                    "the canvas draws its notes as little waveforms (their envelope), or as plain bars.",
+                    "waves: each note a symmetric envelope (quick attack, a decay to a sustain, a gentle release), \
+                     notes held into the next joined by a thin bent line, and a glow round the playhead while it \
+                     plays. bars: the plain rounded bars.",
+                ),
             ],
         )
     }

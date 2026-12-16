@@ -362,7 +362,7 @@ impl Tangents {
 }
 
 /// Every long explanation's id (see [`tldr`]), in the order the tabs show them.
-pub const TLDRS: [&str; 5] = ["colours", "note-colours", "autorepeat", "auto-automate", "timing"];
+pub const TLDRS: [&str; 6] = ["colours", "note-colours", "autorepeat", "notes", "auto-automate", "timing"];
 
 /// The settings' shortcut as the keys list writes it.
 const SETTINGS_KEY: &str = if cfg!(target_os = "macos") { "⌘ ," } else { "⌃ ," };

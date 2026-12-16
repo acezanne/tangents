@@ -224,6 +224,8 @@ pub struct Canvas<'a> {
     pub colors: Vec<Color>,
     /// Colour by note (else by instrument), and per instrument its scale (its degrees' pitches).
     pub by_note: bool,
+    /// Notes drawn as fake waveforms (see `ui::note_wave`), else bars.
+    pub waves: bool,
     pub scales: Vec<ScaleMap>,
     pub active: usize,
     pub tool: CanvasTool,
@@ -1002,9 +1004,27 @@ impl Canvas<'_> {
                     continue;
                 }
                 let c = if self.by_note { crate::ui::note_colour::of(i32::from(n.pitch)) } else { self.color(n.inst) };
-                timeline::lit_note(f, r, r.height / 2.0, c, n.level);
+                if self.waves {
+                    let head_x = self.time.vp.x_of(self.head.ticks);
+                    let sigma = (self.view.x_of(0.0) - self.view.x_of(f64::from(crate::ui::note_wave::GLOW_SIGMA_BEATS))).abs();
+                    crate::ui::note_wave::lit(f, &self.wave_of(n), c, n.level, head_x, sigma.max(2.0));
+                } else {
+                    timeline::lit_note(f, r, r.height / 2.0, c, n.level);
+                }
             }
         });
+    }
+
+    /// A note as a fake waveform on its line (see `ui::note_wave`).
+    fn wave_of(&self, n: &Sounding) -> crate::ui::note_wave::Wave {
+        let h = (self.view.row_h * 0.72).clamp(6.0, 14.0);
+        crate::ui::note_wave::Wave {
+            x0: self.view.x_of(n.from) + 0.5,
+            x1: (self.view.x_of(n.to) - 0.5).max(self.view.x_of(n.from) + 3.0),
+            y: self.view.y_of(n.degree),
+            half: h * 0.75,
+            beats: (n.to - n.from) as f32,
+        }
     }
 
     /// A note's pill on its line.
@@ -1053,6 +1073,10 @@ impl Canvas<'_> {
                     let (a, (c, e)) = (self.alpha_of(n.inst), t[usize::from(crate::model::note_colour::pitch_class(i32::from(n.pitch)))]);
                     (fill, edge) = (fade(c, a), fade(e, a));
                 }
+                if self.waves {
+                    crate::ui::note_wave::rest(f, &self.wave_of(n), fill, edge, (GUTTER, size.width));
+                    continue;
+                }
                 let radius = r.height / 2.0;
                 rounded(f, r, radius, fill);
                 let e = Path::rounded_rectangle(
@@ -1061,6 +1085,17 @@ impl Canvas<'_> {
                     (radius - 0.5).max(0.0).into(),
                 );
                 f.stroke(&e, Stroke::default().with_width(1.0).with_color(edge));
+            }
+            if self.waves {
+                for (a, b) in crate::ui::note_wave::legato(&self.notes) {
+                    let (na, nb) = (&self.notes[a], &self.notes[b]);
+                    let Some((_, edge)) = inks.get(na.inst).copied() else { continue };
+                    let (p0, p1) = (Point::new(self.view.x_of(na.to) - 0.5, self.view.y_of(na.degree)), Point::new(self.view.x_of(nb.from) + 0.5, self.view.y_of(nb.degree)));
+                    if p0.x > size.width || p0.x < GUTTER {
+                        continue;
+                    }
+                    crate::ui::note_wave::join(f, p0, p1, fade(edge, 0.75));
+                }
             }
             // The capsules' automatic timing marks (see `ui::timing`).
             let steps = self.time.steps;
@@ -1565,7 +1600,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             for n in &self.notes {
                 (n.inst, n.from.to_bits(), n.to.to_bits(), n.degree.to_bits(), n.pitch).hash(h);
             }
-            (&self.muted, self.active, self.by_note).hash(h);
+            (&self.muted, self.active, self.by_note, self.waves).hash(h);
             for c in &self.colors {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }
