@@ -237,7 +237,8 @@ fn keys_name_the_slot_they_followed() {
 }
 
 /// Through the real widgets (a headless window; skipped where there is no GPU): the drag of a
-/// header moves it, a click on its name only switches it.
+/// header moves it, a click on its name only switches it. (Scrolled to the inspector's end: the
+/// rows sit above the "object" section, see `object`.)
 #[test]
 fn a_header_dragged_moves_its_effect_and_a_click_does_not() {
     let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else { return };
@@ -247,23 +248,23 @@ fn a_header_dragged_moves_its_effect_and_a_click_does_not() {
     let names = |l: &crate::look::Look| -> Vec<String> { l.app.studio.effects(CH).into_iter().map(|f| f.plugin).skip_while(|p| p == "tg-basics").collect() };
     assert_eq!(names(&l), ["saturator", "eq_1band", "phaser"]);
     // A click on the saturator's name: bypassed, not moved.
-    l.step("click=680,534").unwrap();
+    l.step("click=680,486").unwrap();
     assert_eq!(names(&l), ["saturator", "eq_1band", "phaser"]);
     let sat = l.app.studio.effects(CH).into_iter().find(|f| f.plugin == "saturator").unwrap();
     assert!(sat.bypass, "the click switched it");
     // Its header dragged below the phaser.
-    l.step("drag=720,534,720,605").unwrap();
+    l.step("drag=720,486,720,557").unwrap();
     assert_eq!(names(&l), ["eq_1band", "phaser", "saturator"]);
     // From the grip at once; escape cancels a drag.
-    l.step("hold=633,534,633,600").unwrap();
+    l.step("hold=633,486,633,552").unwrap();
     l.step("key=escape").unwrap();
     l.step("release").unwrap();
     assert_eq!(names(&l), ["eq_1band", "phaser", "saturator"]);
     // A right click on a header: its menu.
-    l.step("rclick=720,564").unwrap();
+    l.step("rclick=720,516").unwrap();
     let menu = l.app.ctx.menu.as_ref().map(|m| format!("{:?}", m.kind));
     assert_eq!(menu.as_deref(), Some("Fx { ch: Inst(0), slot: 1 }"), "the phaser's menu (slot 1 after the move)");
     let at = l.app.ctx.menu.as_ref().unwrap().at;
-    assert_eq!((at.x, at.y), (720.0, 564.0), "where the click was in the window (not in the scrolled content)");
+    assert_eq!((at.x, at.y), (720.0, 516.0), "where the click was in the window (not in the scrolled content)");
 }
 

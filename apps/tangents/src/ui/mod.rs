@@ -42,6 +42,7 @@ pub mod margin;
 pub mod matrix;
 pub mod menu;
 pub mod nib;
+pub mod object3d;
 pub mod note_colour;
 pub mod oklch;
 pub mod midi_overview;

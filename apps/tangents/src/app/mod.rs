@@ -35,6 +35,7 @@ pub mod canvas_list;
 mod carry;
 mod canvas_edit;
 pub mod credits;
+mod object;
 mod chop;
 pub mod chords;
 mod chord_drive;
@@ -103,6 +104,8 @@ mod switch_tests;
 mod idle_tests;
 #[cfg(test)]
 mod glow_tests;
+#[cfg(test)]
+mod object_tests;
 pub mod inst_switch;
 mod panel;
 pub mod parts;
@@ -397,6 +400,8 @@ pub enum Message {
     OpenLogFolder,
     /// The credits (see `credits`).
     Credits(credits::CreditsMsg),
+    /// The 3D object experiment (see `object`).
+    Object(object::ObjMsg),
     /// A press on the title strip: move the window.
     DragWindow,
     /// The picture behind the window: the next style, or off (kept app-wide).
@@ -640,6 +645,8 @@ pub struct Tangents {
     pub(crate) bring: bring::BringState,
     /// The credits dialog (see `credits`).
     pub(crate) credits: credits::CreditsState,
+    /// The 3D object experiment (see `object`).
+    pub(crate) object: object::ObjectState,
     /// The phone link (see `phone`).
     pub(crate) phone: phone::PhoneState,
     /// The global modulation matrix's table (see `matrix`).
@@ -1275,6 +1282,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "session-rec" => return app.look_session(Some((83.0, 3))),
         "session-made" => return app.look_session_made(),
         "project-panel" => return app.look_project_panel(),
+        // The 3D object experiment (see `object::look_object`).
+        "object-section" | "object" => return app.look_object(name),
+        _ if name.starts_with("object:") => return app.look_object(name),
         // Sessions, stage 2: one unrolled (its page), its arrangement, a lane open, zoomed in.
         "session-unrolled" => return app.look_session_unrolled(),
         "arrangement" | "arr-lane" | "arr-zoom-in" => return app.look_arrangement(name),
@@ -1937,6 +1947,7 @@ impl Tangents {
             midi_drop: midi_drop::MidiDropState::default(),
             bring: bring::BringState::default(),
             credits: credits::CreditsState::default(),
+            object: object::ObjectState::default(),
             phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
             aux_hold: aux_solo::AuxHold::default(),
@@ -2281,6 +2292,7 @@ impl Tangents {
             Message::MidiFile(m) => self.midi_drop_msg(m),
             Message::Bring(m) => return self.bring_msg(m),
             Message::Credits(m) => self.credits_msg(m),
+            Message::Object(m) => self.object_msg(m),
             Message::Phone(m) => self.phone_msg(m),
             Message::Look(m) => self.look_msg(m),
             Message::History(m) => self.history_msg(m),

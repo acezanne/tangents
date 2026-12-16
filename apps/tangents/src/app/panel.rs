@@ -213,7 +213,11 @@ impl Tangents {
             if let Some(d) = self.inspected_track().and_then(|t| self.device_section(t)) {
                 inspector = inspector.push(d);
             }
-            let inspector = inspector.push(self.inspector()).push(rule()).push(self.effects());
+            let mut inspector = inspector.push(self.inspector()).push(rule()).push(self.effects());
+            // The 3D object experiment, last (see `object`).
+            if let Some(o) = self.object_section() {
+                inspector = inspector.push(rule()).push(o);
+            }
             // The sends pad's auto-automate lane opens under the head (no height at rest).
             let head = column![
                 container(self.inspector_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO }),

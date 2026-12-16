@@ -54,6 +54,10 @@ impl Tangents {
         if self.chord_drag_escape() || self.move_escape() || self.ctx_escape() {
             return;
         }
+        // The floating 3D object (a popup open over it closes first).
+        if self.view.popup.is_none() && self.object_escape() {
+            return;
+        }
         if self.view.popup.take().is_none() && !self.lane_escape() {
             match self.view.focus {
                 Focus::Lane => self.view.lane_selection.clear(),

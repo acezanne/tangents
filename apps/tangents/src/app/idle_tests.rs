@@ -561,6 +561,20 @@ fn the_history_timeline_rests() {
     rests("timeline", |l| msg(l, "timeline"));
 }
 
+/// The 3D object floating still; and after a flick, once its spin has coasted out.
+#[test]
+fn the_floating_object_rests() {
+    rests("object out", |l| msg(l, "object"));
+    rests("object spun", |l| {
+        msg(l, "object");
+        step(l, "drag=620,470,700,474,780,478");
+    });
+    rests("object zoomed", |l| {
+        msg(l, "object:glass");
+        step(l, "wheel=720,470,-3");
+    });
+}
+
 #[test]
 fn both_themes_rest() {
     rests("light", |l| msg(l, "theme:light"));
