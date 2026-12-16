@@ -9,7 +9,7 @@ mod tests {
     use crate::app::{Message, Tangents};
     use crate::model::mix::{Channel, DB_OFF};
     use crate::model::project::{ProjectFile, Store};
-    use crate::studio::{NEW_DUB_RATE, NEW_SPACE, Studio};
+    use crate::studio::{NEW_DUB_RATE, NEW_SPACE, NEW_SYNTH_SOUND, Studio};
     use soundcraft_dsp::plugins::{brick::BRICK_INFO, dub::DUB_INFO, space::SPACE_INFO};
 
     fn plugins(s: &Studio, ch: Channel) -> Vec<String> {
@@ -36,7 +36,7 @@ mod tests {
         assert_eq!((p(Channel::Aux(0), "mix"), p(Channel::Aux(1), "mix")), (100.0, 100.0), "fully wet");
         assert_eq!((p(Channel::Aux(1), "sync"), p(Channel::Aux(1), "rate")), (1.0, NEW_DUB_RATE));
         assert_eq!(soundcraft_dsp::plugins::dub::DIVISIONS[soundcraft_dsp::plugins::dub::division(NEW_DUB_RATE)].1, "1/8.");
-        assert_eq!((p(Channel::Main, "amount"), p(Channel::Main, "character")), (0.0, 0.5), "stored, at its default");
+        assert_eq!((p(Channel::Main, "amount"), p(Channel::Main, "character")), (0.25, 0.5), "stored at the pad spot: centre across, a quarter up");
         assert!(!muted(&s, s.aux_track(0)) && !muted(&s, s.aux_track(1)), "the returns play");
         assert_eq!((s.volume(Channel::Aux(0)), s.volume(Channel::Aux(1)), s.volume(Channel::Main)), (0.0, 0.0, 0.0));
         for ch in [Channel::Inst(0), Channel::Drums] {
@@ -79,6 +79,12 @@ mod tests {
     #[test]
     fn a_new_project_sounds_as_one_with_no_effects() {
         let (mut plain, mut mixed) = (Studio::new().unwrap(), Studio::new_project().unwrap());
+        // The effects alone: the plain one has the owner's sound too, and brick is let go to 0
+        // (its pad spot, a quarter up, drives the mix a little on purpose).
+        plain
+            .action("sound", |s, k| NEW_SYNTH_SOUND.iter().try_for_each(|(id, v)| s.set_param(k, id, *v)))
+            .unwrap();
+        mixed.action("open", |s, k| s.set_fx_param(k, Channel::Main, 0, "amount", 0.0)).unwrap();
         // Its default pattern (a bar of kicks) and a chord on the synth, in both.
         for s in [&mut plain, &mut mixed] {
             let clip = s.synth_clip.0;

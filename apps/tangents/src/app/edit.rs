@@ -779,7 +779,8 @@ impl Tangents {
             tab: crate::model::mix::Channel::parse(&self.projects.meta.tab, self.studio.active),
             ..crate::state::View::default()
         }
-        .with_zoom(self.projects.meta.zoom);
+        .with_zoom(self.projects.meta.zoom)
+        .with_home(self.projects.fresh);
         (self.drag, self.paint, self.knob, self.tempo_key, self.delete_armed) = (None, None, None, None, None);
         self.lane_drag = None;
         self.refresh_lane();
@@ -831,7 +832,9 @@ impl Tangents {
         // Its shuffle (see `Studio::new_project`), kept in the tangents file.
         meta.swing = f64::from(studio.swing());
         let rev = studio.engine.revision;
-        self.install(studio, Projects::new(store, meta, rev));
+        let mut fresh = Projects::new(store, meta, rev);
+        fresh.fresh = true;
+        self.install(studio, fresh);
     }
 
     pub(super) fn open_project(&mut self, id: &str) {

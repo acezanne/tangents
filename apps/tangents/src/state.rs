@@ -297,6 +297,9 @@ pub struct View {
     pub needs_centre: bool,
     /// At the first layout: the default zoom, less if the arrangement would not fit.
     pub needs_fit: bool,
+    /// A new project's first layout is still to come: its zoom (see `NEW_PX_PER_BEAT`) and the
+    /// canvas scrolled to c1..c2 (see `app::canvas::home_canvas`).
+    pub new_home: bool,
     /// Drawing past the arrangement's end wraps round turned off (the prefs; see
     /// `app::wrap_draw`), and, while a stroke is drawn on past the end, where the temporary
     /// grid extension ends (ticks; the editor block is wider for it, never saved).
@@ -421,6 +424,7 @@ impl Default for View {
             popup: None,
             needs_centre: true,
             needs_fit: true,
+            new_home: false,
             wrap_off: false,
             wrap_ext: None,
             mode_filter: String::new(),
@@ -493,6 +497,13 @@ impl View {
             self.row_h = crate::app::zoom::roll_row_h(v);
             self.needs_fit = false;
         }
+        self
+    }
+
+    /// A new project's view: its opening zoom and the canvas' home (see `new_home`).
+    pub fn with_home(mut self, fresh: bool) -> View {
+        self.new_home = fresh;
+        self.canvas_centre &= !fresh;
         self
     }
 

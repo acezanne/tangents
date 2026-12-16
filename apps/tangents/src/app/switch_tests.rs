@@ -125,6 +125,9 @@ fn opening_a_project_plays_its_kit_not_the_one_before() {
 fn undoing_a_new_projects_first_kit_choice_plays_the_first_kit_again() {
     let (mut a, mut driver, _dir, _kits, _) = app();
     let _ = a.update(Message::NewProject);
+    // A new project's brick drives the mix a little (its pad spot); a player that has played
+    // before does not restart its limiter exactly as a fresh one does, so it is let go here.
+    a.studio.action("brick open", |s, k| s.set_fx_param(k, crate::model::mix::Channel::Main, 0, "amount", 0.0)).unwrap();
     let _ = a.update(Message::DrumKit(1.0));
     let _ = play(&mut a, &mut driver);
     let _ = a.update(Message::Undo);

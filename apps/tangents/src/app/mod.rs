@@ -1924,7 +1924,8 @@ impl Tangents {
             wrap_off: prefs.as_ref().is_some_and(|p| p.wrap_draw_off),
             ..View::default()
         }
-            .with_zoom(projects.meta.zoom);
+            .with_zoom(projects.meta.zoom)
+            .with_home(projects.fresh);
         let canvas = canvas::CanvasState::new(&projects.meta, studio.canvas_mark(), projects.grid());
         let mut app = Tangents {
             last_rev: studio.engine.revision,
@@ -2674,7 +2675,8 @@ impl Tangents {
     fn fit_if_needed(&mut self) {
         if self.view.needs_fit && self.view.avail_w > 0.0 {
             self.view.glide = None;
-            self.view.vp = self.view.vp.fitting(self.studio.total_ticks(), self.studio.ticks_per_beat(), self.view.avail_w);
+            let top = if self.view.new_home { crate::model::viewport::NEW_PX_PER_BEAT } else { crate::model::viewport::DEFAULT_PX_PER_BEAT };
+            self.view.vp = self.view.vp.fitting_to(self.studio.total_ticks(), self.studio.ticks_per_beat(), self.view.avail_w, top);
             self.view.needs_fit = false;
         }
     }

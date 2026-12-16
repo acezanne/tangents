@@ -17,6 +17,9 @@ pub const AUTOSAVE_AFTER: Duration = Duration::from_millis(1500);
 
 pub struct Projects {
     pub store: Option<Store>,
+    /// Made by "new project" (not opened): its first view opens at the new-project defaults (see
+    /// `state::View::with_home`).
+    pub fresh: bool,
     pub meta: ProjectFile,
     /// The engine revision last written, and when a later one was first seen.
     saved_rev: u64,
@@ -35,7 +38,7 @@ pub struct Projects {
 impl Projects {
     pub fn new(store: Option<Store>, meta: ProjectFile, rev: u64) -> Projects {
         let history = store.as_ref().map(|s| crate::history::History::open(&s.dir(&meta.id)));
-        Projects { store, meta, saved_rev: rev, changed_at: None, meta_dirty: false, copying: false, history, placeholder: false }
+        Projects { store, fresh: false, meta, saved_rev: rev, changed_at: None, meta_dirty: false, copying: false, history, placeholder: false }
     }
 
     /// The welcome screen's stand-in: a new project that is not saved (see `placeholder`).
@@ -80,6 +83,7 @@ impl Projects {
         meta.swing = f64::from(studio.swing());
         let rev = studio.engine.revision;
         let mut p = Projects::new(store, meta, rev);
+        p.fresh = p.store.is_some();
         p.meta_dirty = p.store.is_some();
         (studio, p, note)
     }

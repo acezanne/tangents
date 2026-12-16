@@ -495,6 +495,8 @@ mod tests {
     fn app(root: &std::path::Path) -> Tangents {
         let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
         let mut a = Tangents::with(studio, projects);
+        // These tests click at the plain default view, not a new project's home.
+        (a.view.new_home, a.view.canvas_centre) = (false, true);
         let _ = a.update(Message::SetEditor(crate::state::Editor::Canvas));
         let _ = a.update(Message::Canvas(CanvasInput::Resized(iced::Size::new(1000.0, 600.0))));
         let _ = a.update(Message::AddInstrument);
@@ -508,6 +510,36 @@ mod tests {
         let p = iced::Point::new(x, y);
         let _ = a.update(Message::Canvas(CanvasInput::Press { at: p, mods: Mods::default(), double: false }));
         let _ = a.update(Message::Canvas(CanvasInput::Release { at: p }));
+    }
+
+    #[test]
+    fn a_new_projects_canvas_opens_zoomed_in_on_c1_to_c2_with_padding() {
+        use crate::model::notes::RULER_H;
+        let root = crate::tempdir::TempDir::new("canvas-home");
+        let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+        assert!(projects.fresh);
+        let mut a = Tangents::with(studio, projects);
+        let _ = a.update(Message::SetEditor(crate::state::Editor::Canvas));
+        let _ = a.update(Message::Scroll(crate::ui::scrollbar::ScrollInput::Resized(iced::Size::new(1400.0, 40.0))));
+        let _ = a.update(Message::Canvas(CanvasInput::Resized(iced::Size::new(1400.0, 700.0))));
+        assert_eq!(a.view.vp.px_per_beat, crate::model::viewport::NEW_PX_PER_BEAT, "1.5 times the old 128");
+        let cv = a.canvas_view();
+        let scale = a.scale_map();
+        let (lo, hi) = (crate::extract::degree_of(&scale, 24), crate::extract::degree_of(&scale, 36));
+        let (y_hi, y_lo) = (cv.y_of(hi), cv.y_of(lo));
+        let h = 700.0;
+        assert!(y_hi > RULER_H + 0.05 * (h - RULER_H), "padding above c2: {y_hi}");
+        assert!(y_lo < h - 0.05 * (h - RULER_H), "padding below c1: {y_lo}");
+        assert!((y_lo - y_hi) > 0.6 * (h - RULER_H), "the octave fills the canvas: {}", y_lo - y_hi);
+        // An opened project keeps the plain defaults.
+        let (studio, projects) = Projects::load(&Store::new(root.to_path_buf()), &a.projects.meta.id).map(|(s, m)| (s, Projects::new(None, m, 0))).unwrap_or_else(|_| {
+            let (s, p, _) = Projects::boot(None);
+            (s, p)
+        });
+        let mut b = Tangents::with(studio, projects);
+        let _ = b.update(Message::Canvas(CanvasInput::Resized(iced::Size::new(1400.0, 700.0))));
+        assert_eq!(b.view.vp.px_per_beat, crate::model::viewport::DEFAULT_PX_PER_BEAT);
+        assert_eq!(b.view.canvas_v, 1.0);
     }
 
     #[test]

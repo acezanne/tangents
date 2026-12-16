@@ -297,7 +297,10 @@ fn the_curve_is_saved_and_reopened_and_an_old_file_loads() {
     use crate::model::project::Store;
     let root = crate::tempdir::TempDir::new("bend-save");
     let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
-    let (mut a, id) = swing_on(Tangents::with(studio, projects));
+    let mut a = Tangents::with(studio, projects);
+    // The test clicks at the plain default view, not a new project's home.
+    (a.view.new_home, a.view.canvas_centre) = (false, true);
+    let (mut a, id) = swing_on(a);
     edit(&mut a);
     let c = tangent(&a, id).curve.expect("edited");
     let sig = signal(&a, id);

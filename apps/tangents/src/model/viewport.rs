@@ -20,6 +20,8 @@ pub const MIN_PX_PER_BEAT: f32 = 40.0;
 pub const MAX_PX_PER_BEAT: f32 = 640.0;
 /// The opening zoom: a 4/4 bar is 512 points, comfortably wide without filling the window.
 pub const DEFAULT_PX_PER_BEAT: f32 = 128.0;
+/// A new project's opening zoom: 1.5 times [`DEFAULT_PX_PER_BEAT`] (a 4/4 bar is 768 points).
+pub const NEW_PX_PER_BEAT: f32 = 192.0;
 /// The scrollbar thumb's shortest length.
 pub const MIN_THUMB: f32 = 28.0;
 
@@ -128,10 +130,16 @@ impl Viewport {
     /// The default zoom, less if needed for the whole arrangement to fit in `avail` (with a
     /// little air); scrolled to the start. Run when a project opens: it never zooms in past the
     /// default to fill the width.
+    #[cfg(test)]
     pub fn fitting(self, total_ticks: i64, ticks_per_beat: i64, avail: f32) -> Viewport {
+        self.fitting_to(total_ticks, ticks_per_beat, avail, DEFAULT_PX_PER_BEAT)
+    }
+
+    /// [`Viewport::fitting`] with `top` as the opening zoom.
+    pub fn fitting_to(self, total_ticks: i64, ticks_per_beat: i64, avail: f32, top: f32) -> Viewport {
         let beats = total_ticks as f32 / ticks_per_beat.max(1) as f32;
         let room = grid_room(avail) - 8.0;
-        let ppb = if beats > 0.0 { (room / beats).min(DEFAULT_PX_PER_BEAT) } else { self.px_per_beat };
+        let ppb = if beats > 0.0 { (room / beats).min(top) } else { self.px_per_beat };
         Viewport { px_per_beat: ppb.clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT), scroll_x: 0.0 }
     }
 

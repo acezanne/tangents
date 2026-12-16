@@ -152,6 +152,12 @@ pub struct CanvasState {
     pub wrap: super::wrap_draw::WrapDraw,
 }
 
+/// A new project's canvas shows c1 to c2 (MIDI 24 and 36), with this share of the visible height
+/// as padding above and below.
+pub const HOME_LO: u8 = 24;
+pub const HOME_HI: u8 = 36;
+const HOME_PAD: f32 = 0.1;
+
 impl CanvasState {
     /// The canvas of a project just opened (`meta`): its shapes, under the session's mark.
     pub fn new(meta: &crate::model::project::ProjectFile, mark: u64, grid: Grid) -> CanvasState {
@@ -481,13 +487,37 @@ impl Tangents {
             CanvasInput::Resized(size) => {
                 self.view.roll_size = size;
                 self.fit_if_needed();
+                if self.view.new_home && size.height > RULER_H {
+                    self.home_canvas(size.height);
+                }
                 self.view.canvas_row_h = self.canvas_row_h_now();
+                if self.view.new_home && size.height > RULER_H {
+                    self.scroll_to_home(size.height);
+                }
                 if self.view.canvas_centre && size.height > RULER_H {
                     self.centre_canvas();
                 }
                 self.clamp_view();
             }
         }
+    }
+
+    /// A new project's canvas: its own vertical factor so that the octave c1..c2 (padded by
+    /// `HOME_PAD` of the visible height above and below) fills the canvas.
+    fn home_canvas(&mut self, h: f32) {
+        let vis = (h - RULER_H).max(1.0);
+        let want = vis * (1.0 - 2.0 * HOME_PAD) / self.scale_map().len().max(1) as f32;
+        let base = crate::model::canvas::row_h_for(h, self.scale_map().len()) * self.view.v_zoom;
+        self.view.canvas_v = crate::app::edge_handles::clamp_canvas_v(want / base);
+    }
+
+    /// Scrolls the canvas to c1..c2 (MIDI 24..36) with its padding, once (see `home_canvas`).
+    fn scroll_to_home(&mut self, h: f32) {
+        let scale = self.scale_map();
+        let (lo, hi) = (crate::extract::degree_of(&scale, HOME_LO), crate::extract::degree_of(&scale, HOME_HI));
+        self.view.canvas_scroll_y = self.canvas_view().centred_on(lo, hi, h);
+        self.view.new_home = false;
+        self.view.canvas_centre = false;
     }
 
     /// Centres the canvas on the shapes (or the root octave).

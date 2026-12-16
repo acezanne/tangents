@@ -248,6 +248,21 @@ pub const NEW_DUB_RATE: f32 = 3.0 / 7.0;
 /// A new project's key (root pitch class, scale) and shuffle (see [`Studio::new_project`]).
 pub const NEW_KEY: (u8, &str) = (9, "minor");
 pub const NEW_SHUFFLE: f32 = 0.07;
+/// A new project's tg-brick on main: the pad at its horizontal centre (`character` 0.5) and 25 %
+/// up from its bottom (`amount` 0.25; see `ui::brick`, up is amount, across is character).
+pub const NEW_BRICK: (f32, f32) = (0.5, 0.25);
+/// The owner's chosen starting sound, 16 Dec 2026: the synth's parameters in a new project that
+/// differ from tg-synth's own defaults (amp_attack 5, amp_release 300, cutoff 2000,
+/// filter_attack 5, filter_env_amount 30, osc1_wave 0, resonance 20).
+pub const NEW_SYNTH_SOUND: [(&str, f32); 7] = [
+    ("amp_attack", 1.659_830_5),
+    ("amp_release", 6.279_469_5),
+    ("cutoff", 860.886_54),
+    ("filter_attack", 202.749_94),
+    ("filter_env_amount", -35.263_32),
+    ("osc1_wave", 1.0),
+    ("resonance", 73.004_89),
+];
 
 impl Studio {
     /// A new project: 120 bpm in 4/4, C minor, one bar, the subtractive synth (empty) and the
@@ -299,6 +314,11 @@ impl Studio {
             s.set_fx_param(k, Channel::Aux(1), 0, "rate", NEW_DUB_RATE)?;
             let slot = s.add_effect(k, Channel::Main, soundcraft_dsp::plugins::brick::BRICK_INFO.id)?;
             s.store_defaults(k, Channel::Main, slot)?;
+            s.set_fx_param(k, Channel::Main, slot, "character", NEW_BRICK.0)?;
+            s.set_fx_param(k, Channel::Main, slot, "amount", NEW_BRICK.1)?;
+            for (id, v) in NEW_SYNTH_SOUND {
+                s.set_param(k, id, v)?;
+            }
             // A channel strip on every track.
             for t in [s.synth, s.drums] {
                 s.add_basics(k, t)?;
@@ -2283,6 +2303,22 @@ mod tests {
     use crate::model::notes::NoteKey;
 
     const Q: i64 = 960;
+
+    #[test]
+    fn a_new_project_starts_with_the_owners_sound_and_the_brick_at_the_pad_spot() {
+        use crate::model::mix::Channel;
+        use super::{NEW_BRICK, NEW_SYNTH_SOUND};
+        let s = Studio::new_project().unwrap();
+        for (id, v) in NEW_SYNTH_SOUND {
+            assert_eq!(s.param(id), Some(v), "{id}");
+        }
+        // Parameters not in the table keep tg-synth's own defaults.
+        assert_eq!(s.param("amp_decay"), Some(200.0));
+        assert_eq!(s.param("level"), Some(-6.0));
+        assert_eq!(s.fx_param(Channel::Main, 0, "character"), Some(NEW_BRICK.0));
+        assert_eq!(s.fx_param(Channel::Main, 0, "amount"), Some(0.25));
+        assert_eq!(NEW_BRICK.0, 0.5);
+    }
 
     #[test]
     fn a_new_project_is_one_bar_of_kicks_at_120_in_4_4() {
