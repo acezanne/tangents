@@ -52,6 +52,9 @@ pub struct Xy {
     pub lift: bool,
     /// Its automation's route, dot and the hand's trail (see `xy_path`).
     pub route: Glide,
+    /// A word drawn faintly in its middle, under the graticule's marks and the puck (the
+    /// inspector's sends pad: "aux"). Drawn only: it takes no input and no room.
+    pub watermark: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -167,6 +170,10 @@ impl canvas::Program<XyInput> for Xy {
         }
         let edge = if self.lift { 18 } else { 0 };
         f.stroke(&outline, line(1.0, ink(if hot { 66 } else { 44 } + edge)));
+        // Its word, faint in the middle, under the graticule, the lines and the puck.
+        if let Some(w) = self.watermark {
+            label(&mut f, w, Point::new(WIDTH / 2.0, HEIGHT / 2.0), theme::CAPTION - 1.5, ink(if theme::is_dark() { 58 } else { 72 }), Alignment::Center);
+        }
         let (cx, cy) = ((fl.x + fl.width / 2.0).round() + 0.5, (fl.y + fl.height / 2.0).round() + 0.5);
         let dash = Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..line(1.0, ink(26)) };
         f.stroke(&Path::line(Point::new(cx, fl.y), Point::new(cx, fl.y + fl.height)), dash);

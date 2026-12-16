@@ -75,9 +75,9 @@ pub(super) const ROW_INSET: f32 = 6.0;
 /// The room a chevron glyph leaves on its right inside its icon box.
 pub(super) const CHEVRON_MARGIN: f32 = 2.5;
 /// The inspector's right margin: the room its scrollbar's thin thumb floats in.
-const INSPECTOR_RIGHT: f32 = 14.0;
+pub(super) const INSPECTOR_RIGHT: f32 = 14.0;
 /// The panel's own margin right of the inspector's scrollable (as the mixer's above).
-const INSPECTOR_EDGE: f32 = theme::PANEL_PAD - 7.0;
+pub(super) const INSPECTOR_EDGE: f32 = theme::PANEL_PAD - 7.0;
 /// How much wider the main output's strip is than a track's (its stereo meter), and the most.
 const MAIN_EXTRA_W: f32 = 10.0;
 const MAIN_MAX_W: f32 = 44.0;
@@ -178,6 +178,11 @@ const HEAD_STRIP_H: f32 = 27.0;
 const HEAD_LINE_GAP: f32 = 4.0;
 const HEAD_ACTION_GAP: f32 = 2.0;
 pub(super) const HEAD_H: f32 = xy::HEIGHT;
+/// The room under the "midi out" row (channel, port) while it shows.
+const MIDI_DETAIL_GAP: f32 = 8.0;
+/// The "midi out" toggle's words sit this far inside its ground (its padding): pulled out by as
+/// much, they end on the words' column's right edge, beside the sends pad.
+const TOGGLE_INSET: f32 = 6.0;
 
 impl Tangents {
     pub(super) fn panel(&self) -> Element<'_, Message> {
@@ -227,7 +232,7 @@ impl Tangents {
             // window the rows alone would leave the inspector a sliver, too small for a control's
             // auto-automate lane (see `autoauto::reveal_offset`).
             let mut list = Column::new().spacing(theme::CARD_GAP);
-            for r in [self.audio_row(), self.midi_row(), self.overrides(), self.variance_section(), self.pattern_section()].into_iter().flatten() {
+            for r in [self.audio_row(), self.track_head()].into_iter().flatten() {
                 list = list.push(row_edge(r));
             }
             let list = list.push(inspector);
@@ -578,92 +583,84 @@ impl Tangents {
         matches!(ch, Channel::Inst(_) | Channel::Roll(_) | Channel::Drums | Channel::DrumTrack(_)).then(|| self.studio.channel_track(ch)).flatten()
     }
 
-    /// An instrument or drum track's sound: its instrument switch (see `inst_switch`), a drum
-    /// track's drum switch (see `drum_switch`).
-    fn midi_row(&self) -> Option<Element<'_, Message>> {
-        let ch = self.tab();
-        if !matches!(ch, Channel::Inst(_) | Channel::Roll(_) | Channel::Drums | Channel::DrumTrack(_)) {
-            return None;
-        }
-        let t = self.studio.channel_track(ch)?;
-        if matches!(ch, Channel::Inst(_) | Channel::Roll(_)) {
-            return Some(self.inst_switch(t));
-        }
-        // A drum track's is its drum switch (see `drum_switch`).
-        Some(self.drum_switch(t))
+    /// A track's "midi out" toggle (on the head's icon strip, at its right: see
+    /// [`Self::action_strip`]).
+    pub(super) fn midi_out_toggle(&self, t: soundcraft_engine::model::TrackId) -> Element<'_, Message> {
+        use super::midi::MidiMsg as M;
+        let on = self.midi_of(t).out;
+        crate::ui::audio_header::tip(
+            controls::toggle("midi out", on, Some(Message::Midi(M::Out(t.0)))),
+            "midi out: this track's notes also go to a midi port and channel",
+        )
     }
 
-    /// A track's "midi out" toggle, and while on its channel and port.
-    pub(super) fn midi_out_row(&self, t: soundcraft_engine::model::TrackId) -> Element<'_, Message> {
-        let r = self.midi_out_into(Row::new().spacing(2).align_y(Alignment::Center), t);
-        r.wrap().vertical_spacing(4).into()
-    }
-
-    /// `r` with track `t`'s "midi out" toggle, and while on its channel and port.
-    fn midi_out_into<'a>(&'a self, r: Row<'a, Message>, t: soundcraft_engine::model::TrackId) -> Row<'a, Message> {
+    /// Track `t`'s "midi out" channel and port, in a row under the head while midi out is on;
+    /// while off the row is there, empty and of no height (the tree keeps its shape).
+    pub(super) fn midi_out_detail(&self, t: soundcraft_engine::model::TrackId) -> Element<'_, Message> {
         use super::midi::MidiMsg as M;
         let id = t.0;
         let m = self.midi_of(t);
         let msg = |x: M| Message::Midi(x);
-        let toggle = crate::ui::audio_header::tip(
-            controls::toggle("midi out", m.out, Some(msg(M::Out(id)))),
-            "midi out: this track's notes also go to a midi port and channel",
-        );
-        let mut r = r.push(toggle);
+        let mut r = Row::new().spacing(2).align_y(Alignment::Center);
         if m.out {
-            let (port, ok) = match (&m.port, self.rig_destination(t)) {
-                (_, Some(d)) => d,
-                (Some(p), None) if self.port_available(p) => (p.to_lowercase(), true),
-                (Some(p), None) => (format!("{} · unavailable", p.to_lowercase()), false),
-                (None, None) => ("no port: enable one in settings".into(), false),
-            };
-            // The port chooser: the ports enabled in the settings.
-            let open = self.view.popup == Some(crate::state::Popup::MidiOutPort(id));
-            let trigger = button(controls::with_caret(
-                text(port).type_size(theme::CAPTION).color(if ok { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None),
-                open,
-            ))
-            .padding([3, 6])
-            .style(theme::trigger(open))
-            .on_press(Message::Toggle(crate::state::Popup::MidiOutPort(id)));
-            let list = open.then(|| {
-                let mut col = iced::widget::Column::new().spacing(1).width(Length::Fixed(260.0));
-                let enabled = self.midi.enabled();
-                if enabled.is_empty() {
-                    col = col.push(menu::caption("no port: enable one in settings"));
-                }
-                // The devices on the interfaces first: port, channel and parameters at once.
-                let named = self.rig_destinations();
-                if !named.is_empty() {
-                    for (label, port, name) in named {
-                        let on = m.port.as_ref() == Some(&port) && m.rig.as_ref() == Some(&name);
-                        col = col.push(
-                            button(text(label).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None))
-                                .padding([5, 10])
-                                .width(Length::Fill)
-                                .style(theme::menu_item(on))
-                                .on_press(Message::Rig(super::rig::RigMsg::Use(id, port, name))),
-                        );
-                    }
-                    col = col.push(menu::caption("ports"));
-                }
-                for p in enabled {
-                    let on = m.port.as_ref() == Some(&p) && m.rig.is_none();
+        let (port, ok) = match (&m.port, self.rig_destination(t)) {
+            (_, Some(d)) => d,
+            (Some(p), None) if self.port_available(p) => (p.to_lowercase(), true),
+            (Some(p), None) => (format!("{} · unavailable", p.to_lowercase()), false),
+            (None, None) => ("no port: enable one in settings".into(), false),
+        };
+        // The port chooser: the ports enabled in the settings.
+        let open = self.view.popup == Some(crate::state::Popup::MidiOutPort(id));
+        let trigger = button(controls::with_caret(
+            text(port).type_size(theme::CAPTION).color(if ok { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None),
+            open,
+        ))
+        .padding([3, 6])
+        .style(theme::trigger(open))
+        .on_press(Message::Toggle(crate::state::Popup::MidiOutPort(id)));
+        let list = open.then(|| {
+            let mut col = iced::widget::Column::new().spacing(1).width(Length::Fixed(260.0));
+            let enabled = self.midi.enabled();
+            if enabled.is_empty() {
+                col = col.push(menu::caption("no port: enable one in settings"));
+            }
+            // The devices on the interfaces first: port, channel and parameters at once.
+            let named = self.rig_destinations();
+            if !named.is_empty() {
+                for (label, port, name) in named {
+                    let on = m.port.as_ref() == Some(&port) && m.rig.as_ref() == Some(&name);
                     col = col.push(
-                        button(text(p.to_lowercase()).type_size(theme::TEXT_SM))
+                        button(text(label).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None))
                             .padding([5, 10])
                             .width(Length::Fill)
                             .style(theme::menu_item(on))
-                            .on_press(msg(M::Port(id, p))),
+                            .on_press(Message::Rig(super::rig::RigMsg::Use(id, port, name))),
                     );
                 }
-                menu::panel(container(col))
-            });
-            let port = crate::ui::popover::anchored(trigger, list, crate::ui::popover::Align::Start, Message::Dismiss);
-            let channel = controls::stepper(format!("ch {}", m.channel), 34.0, Some(msg(M::Channel(id, false))), Some(msg(M::Channel(id, true))));
-            r = r.push(space().width(6)).push(channel).push(port);
+                col = col.push(menu::caption("ports"));
+            }
+            for p in enabled {
+                let on = m.port.as_ref() == Some(&p) && m.rig.is_none();
+                col = col.push(
+                    button(text(p.to_lowercase()).type_size(theme::TEXT_SM))
+                        .padding([5, 10])
+                        .width(Length::Fill)
+                        .style(theme::menu_item(on))
+                        .on_press(msg(M::Port(id, p))),
+                );
+            }
+            menu::panel(container(col))
+        });
+        let port = crate::ui::popover::anchored(trigger, list, crate::ui::popover::Align::Start, Message::Dismiss);
+        let channel = controls::stepper(format!("ch {}", m.channel), 34.0, Some(msg(M::Channel(id, false))), Some(msg(M::Channel(id, true))));
+            r = r.push(crate::ui::audio_header::tip(channel, "the midi channel its notes go out on")).push(port);
         }
-        r
+        let shown = m.out;
+        container(r)
+            .padding(iced::Padding { left: 6.0, bottom: if shown { MIDI_DETAIL_GAP } else { 0.0 }, ..iced::Padding::ZERO })
+            .height(if shown { Length::Shrink } else { Length::Fixed(0.0) })
+            .clip(!shown)
+            .into()
     }
 
     /// The inspected channel's head, one layout for every kind of channel (so switching tabs
@@ -723,7 +720,11 @@ impl Tangents {
                 "delete this track (undo brings it back)",
             ));
         }
-        hang(r, (HEAD_STRIP_H - 13.0) / 2.0, 0.0)
+        // A track's "midi out" toggle at the strip's right end, beside the sends pad; its
+        // channel and port show under the head while it is on (see `head_switch`).
+        let Some(t) = self.inspected_track() else { return hang(r, (HEAD_STRIP_H - 13.0) / 2.0, 0.0) };
+        let r = r.push(space().width(Length::Fill)).push(self.midi_out_toggle(t)).width(Length::Fill);
+        hang(r, (HEAD_STRIP_H - 13.0) / 2.0, TOGGLE_INSET)
     }
 
     /// An audio track's line at the top of its inspector: what it is (a loop, a one-shot).
@@ -753,6 +754,7 @@ impl Tangents {
             dim: quiet,
             lift: true,
             route: self.pad_glide(&pad_press(axes.clone()), (x, y)),
+            watermark: Some("aux"),
         };
         // A bound pad; its auto-automate lane opens under the inspector's head.
         let pad = self.bound_pad(axes, Some(self.sends_host(ch)), |on| xy::view(xy, on), move |i| mix(MixMsg::Sends(ch, i)));

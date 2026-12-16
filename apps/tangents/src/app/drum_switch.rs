@@ -1,7 +1,10 @@
-//! The drum switch at the top of a drum track's inspector, laid out as the instrument switch is
-//! (see `inst_switch`): first "midi out", then "internal" and what the track sounds with itself,
-//! one of the drum sampler's kits (tg-808 · tg-909 · tg-707 · tg-606 · custom), plug-in or off.
+//! The drum switch of a drum track's inspector, laid out as the instrument switch is (see
+//! `inst_switch`): "sound" and its source, internal · plug-in · off; under it, while internal,
+//! "kit" and the drum sampler's kits (tg-808 · tg-909 · tg-707 · tg-606 · custom). ("midi out" is
+//! on the head's icon strip, see `head_switch`.)
 //!
+//! - **internal** plays the built-in drum sampler on the kit it has (from another instrument it
+//!   puts the sampler back, as the header's instrument dropdown did).
 //! - **a kit** plays the built-in drum sampler on that kit: the same choice as the kit group in
 //!   the drum editor's header (`Message::DrumKit`); from another instrument it puts the sampler
 //!   back first (as the header's instrument dropdown did).
@@ -23,7 +26,7 @@ use crate::ui::menu;
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme;
 use crate::ui::theme::Typeset as _;
-use iced::widget::{Row, button, column, container, row, text};
+use iced::widget::{Row, button, column, container, text};
 use iced::{Alignment, Element, Length};
 use soundcraft_dsp::plugins::drum_sampler::CUSTOM_KIT;
 use soundcraft_engine::model::TrackId;
@@ -43,6 +46,8 @@ pub enum DrumSwitchMsg {
     Pick(DrumPos),
     /// A drum instrument chosen from the plug-in chooser (its plugin id).
     Plugin(String),
+    /// "internal": the drum sampler (its own sound on), on the kit it has.
+    Internal,
 }
 
 /// The switch's horizontal padding per option, as the instrument switch's.
@@ -72,6 +77,17 @@ impl Tangents {
         let t = self.studio.drums;
         match m {
             DrumSwitchMsg::Pick(pos) => self.drum_pick(t, pos),
+            DrumSwitchMsg::Internal => {
+                if matches!(self.drum_pos(t), DrumPos::Kit(_)) {
+                    return;
+                }
+                if !self.midi_of(t).internal {
+                    self.midi_msg(super::midi::MidiMsg::Internal(t.0));
+                }
+                if self.studio.instrument(t).as_deref() != Some(DRUM_SAMPLER) {
+                    self.set_instrument(Part::Drums, DRUM_SAMPLER);
+                }
+            }
             DrumSwitchMsg::Plugin(id) => {
                 self.view.popup = None;
                 if !self.midi_of(t).internal {
@@ -108,15 +124,42 @@ impl Tangents {
         }
     }
 
-    /// A drum track's switch: "midi out" (its port and channel while on), then "internal" and
-    /// its positions, then a line under it: the custom kit's chooser, the plug-in playing (its
-    /// chooser, its window), or what "off" means. Always the same rows.
+    /// A drum track's sound, as an instrument track's (see `inst_switch`): "sound" and its
+    /// source, internal · plug-in · off; under it, while internal, "kit" and the sampler's kits;
+    /// then a line: the custom kit's chooser, the plug-in playing (its chooser, its window), or
+    /// what "off" means. Always the same rows (an unused one empty and of no height).
     pub(super) fn drum_switch(&self, t: TrackId) -> Element<'_, Message> {
         let open = self.view.popup == Some(Popup::PanelDrumInstrument);
         let now = self.drum_pos(t);
         let shown = if open { DrumPos::Plugin } else { now };
         let on = |m: DrumSwitchMsg| Message::OnDrums(t.0, Box::new(Message::DrumSwitch(m)));
-        let mut options: Vec<(String, bool, Option<Message>, String)> = kit_labels()
+        let source = vec![
+            (
+                "internal".to_string(),
+                matches!(shown, DrumPos::Kit(_)),
+                Some(on(DrumSwitchMsg::Internal)),
+                "internal: the built-in drum sampler, on one of its kits".to_string(),
+            ),
+            (
+                "plug-in".into(),
+                shown == DrumPos::Plugin,
+                Some(on(DrumSwitchMsg::Pick(DrumPos::Plugin))),
+                "plug-in: another drum instrument, the built-in drum synth or a hosted one".into(),
+            ),
+            (
+                "off".into(),
+                shown == DrumPos::Off,
+                Some(on(DrumSwitchMsg::Pick(DrumPos::Off))),
+                "off: no sound of its own, here or in a bounce. its notes still go to midi out".into(),
+            ),
+        ];
+        let labels: Vec<&str> = source.iter().map(|o| o.0.as_str()).collect();
+        let rows = super::inst_switch::rows_for(&labels);
+        let switch = controls::group_tipped(source, [2.0, PAD_X], &rows);
+        let source = super::inst_switch::labelled("sound", switch);
+        let source = anchored(source, open.then(|| self.drum_plugin_list(t)), Align::Start, Message::Dismiss);
+        // The kits, while the sampler plays (first of the drum sampler's panels).
+        let kits: Vec<(String, bool, Option<Message>, String)> = kit_labels()
             .into_iter()
             .enumerate()
             .map(|(i, l)| {
@@ -125,30 +168,15 @@ impl Tangents {
                 } else {
                     format!("{l}: the drum sampler on its {l} kit")
                 };
-                (l, shown == DrumPos::Kit(i), Some(on(DrumSwitchMsg::Pick(DrumPos::Kit(i)))), tip)
+                (l, now == DrumPos::Kit(i), Some(on(DrumSwitchMsg::Pick(DrumPos::Kit(i)))), tip)
             })
             .collect();
-        options.push((
-            "plug-in".into(),
-            shown == DrumPos::Plugin,
-            Some(on(DrumSwitchMsg::Pick(DrumPos::Plugin))),
-            "plug-in: another drum instrument, the built-in drum synth or a hosted one".into(),
-        ));
-        options.push((
-            "off".into(),
-            shown == DrumPos::Off,
-            Some(on(DrumSwitchMsg::Pick(DrumPos::Off))),
-            "off: no sound of its own, here or in a bounce. its notes still go to midi out".into(),
-        ));
-        let labels: Vec<&str> = options.iter().map(|o| o.0.as_str()).collect();
+        let labels: Vec<&str> = kits.iter().map(|o| o.0.as_str()).collect();
         let rows = super::inst_switch::rows_for(&labels);
-        let switch = controls::group_tipped(options, [2.0, PAD_X], &rows);
-        let label = container(text("internal").type_size(theme::CAPTION).color(theme::text_dim())).padding([3, 0]);
-        let internal = row![label, switch].spacing(8).align_y(Alignment::Start);
-        let internal = anchored(internal, open.then(|| self.drum_plugin_list(t)), Align::Start, Message::Dismiss);
-        column![self.midi_out_row(t), container(internal).padding(iced::Padding { left: 6.0, ..iced::Padding::ZERO }), self.drum_line(t, now)]
-            .spacing(6)
-            .into()
+        let kit = super::inst_switch::labelled("kit", controls::group_tipped(kits, [2.0, PAD_X], &rows));
+        let sampler = matches!(now, DrumPos::Kit(_));
+        let kit = container(kit).height(if sampler { Length::Shrink } else { Length::Fixed(0.0) }).clip(!sampler);
+        column![source, kit, self.drum_line(t, now)].spacing(6).into()
     }
 
     /// The line under the switch: the custom kit's chooser, the plug-in playing, or what "off"

@@ -198,6 +198,29 @@ pub enum Popup {
 }
 
 /// Which editor the keyboard's edits (delete, arrows, select all) act on.
+/// A panel of the track head's three-way switch (see `app::head_switch`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadPanel {
+    /// "overrides": the track's own key, scale, grid, shuffle (and chord part).
+    Overrides,
+    /// "variance": a drum track's variance.
+    Variance,
+    /// "code pattern": the track's pattern editor.
+    Pattern,
+}
+
+impl View {
+    /// Opens `p` under the head's switch, or folds it when it is the one open.
+    pub fn toggle_head(&mut self, p: HeadPanel) {
+        self.head_open = if self.head_open == Some(p) { None } else { Some(p) };
+    }
+
+    /// Whether `p` is the panel open under the head's switch.
+    pub fn head_is(&self, p: HeadPanel) -> bool {
+        self.head_open == Some(p)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Focus {
     #[default]
@@ -346,13 +369,10 @@ pub struct View {
     pub fx_filter: String,
     /// The aux return whose effect's parameters show (main tab).
     pub aux_open: Option<usize>,
-    /// The panel's override section is open; the grid menu's number field; the colour picker's
-    /// hex field.
-    pub overrides_open: bool,
-    /// The panel's code pattern section is open.
-    pub pattern_open: bool,
-    /// The inspector's variance section is open (drum tracks).
-    pub variance_open: bool,
+    /// The track head's panel open under its three-way switch (overrides · variance · code
+    /// pattern; see `app::head_switch`): one at a time, none folded. The view's, not saved.
+    pub head_open: Option<HeadPanel>,
+    /// The grid menu's number field; the colour picker's hex field.
     pub grid_text: String,
     pub color_text: String,
     /// The look tool only: draw the toolbar as if the window's own controls (macOS, windowed)
@@ -442,9 +462,7 @@ impl Default for View {
             basics_send: Vec::new(),
             fx_filter: String::new(),
             aux_open: None,
-            overrides_open: false,
-            pattern_open: false,
-            variance_open: false,
+            head_open: None,
             grid_text: String::new(),
             color_text: String::new(),
             look_lights: false,

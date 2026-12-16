@@ -106,7 +106,8 @@ fn a_fader_drags_on_while_the_lane_opens_and_the_lane_picks_by_pointer() {
     let _ = look.app.update(Message::Hot(HotMsg::Fold(key)));
     look.app.studio.reset_history();
     look.settle(&[]);
-    let p = find(&mut look, 600.0, |m| in_row(m, false, osc_mix)).expect("the mix fader");
+    let from = row_top(&mut look, "oscillators");
+    let p = find(&mut look, from, |m| in_row(m, false, osc_mix)).expect("the mix fader");
     let v = drag(&mut look, p, (0.0, 40.0), |l| param(l, "osc_mix"));
     kept_going(&v, false);
     let l = look.app.auto.lane.as_ref().expect("the lane opened");
@@ -185,11 +186,15 @@ fn in_the_hotspots_panel_too() {
 struct Where {
     list: Option<(iced::Rectangle, iced::Rectangle, iced::Vector)>,
     slot: Option<iced::Rectangle>,
+    texts: Vec<(String, iced::Rectangle)>,
 }
 
 impl iced::advanced::widget::Operation for Where {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
         operate(self);
+    }
+    fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle, text: &str) {
+        self.texts.push((text.to_string(), bounds));
     }
     fn scrollable(
         &mut self,
@@ -208,6 +213,16 @@ impl iced::advanced::widget::Operation for Where {
             self.slot = Some(bounds);
         }
     }
+}
+
+/// The top of the inspector's row header `title` on screen, scrolled as the list is (where the
+/// probes for its controls start, so they follow the rows above it: the track head's).
+fn row_top(look: &mut Look, title: &str) -> f32 {
+    let mut w = Where::default();
+    look.operate(&mut w);
+    let scrolled = w.list.map_or(0.0, |(_, _, t)| t.y);
+    let found = w.texts.iter().filter(|(t, _)| t == title).max_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    found.map(|(_, r)| r.y - scrolled).unwrap_or_else(|| panic!("the {title} row among {:?}", w.texts.iter().map(|t| &t.0).collect::<Vec<_>>()))
 }
 
 /// The open lane on screen (top, bottom) and the inspector list's visible (top, bottom).
@@ -255,7 +270,20 @@ fn a_fader_low_in_the_inspector_opens_its_lane_where_the_hand_can_reach_it_at_bo
         assert_eq!(look.app.inst_pos(look.app.studio.synth), crate::app::inst_switch::Pos::Synth, "tg-synth on the track");
         let _ = look.app.update(Message::TogglePlay);
         look.settle(&[]);
-        let p = low_fader(&mut look, h).unwrap_or_else(|| panic!("{size}: a fader low in the inspector"));
+        // A fader low in the inspector: the list scrolled (a line at a time) until the
+        // oscillators' row is in the window's upper part, so faders fill its lower half (in a short
+        // window the synth's pads would) and the probes, from the foot up, meet one first.
+        for _ in 0..12 {
+            if row_top(&mut look, "oscillators") < h * 0.6 {
+                break;
+            }
+            let mut w = Where::default();
+            look.operate(&mut w);
+            let (list, _, _) = w.list.expect("the inspector's list");
+            look.step(&format!("wheel={},{},-1", list.x + list.width - 2.0, list.y + 40.0)).unwrap();
+        }
+        let p = low_fader(&mut look, h);
+        let p = p.unwrap_or_else(|| panic!("{size}: a fader low in the inspector"));
         let v = drag(&mut look, p, (0.0, 30.0), |l| l.app.auto.lane.as_ref().map_or(0.0, |l| l.cap.end() as f32 + 1.0));
         assert!(look.app.auto.lane.is_some(), "{size}: the lane opened ({v:?})");
         look.settle(&[]);
@@ -269,3 +297,4 @@ fn a_fader_low_in_the_inspector_opens_its_lane_where_the_hand_can_reach_it_at_bo
         assert!(picks, "{size}: a press on the lane at {at:?} picks");
     }
 }
+

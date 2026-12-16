@@ -27,6 +27,7 @@ mod bend;
 mod block_chords;
 mod block_voices;
 mod groups;
+mod head_switch;
 mod brick;
 mod brush;
 pub mod bring;
@@ -265,8 +266,8 @@ pub enum Message {
     /// for the global grid or the inspected track's, whichever menu is open).
     GridText(String),
     GridTyped,
-    /// The panel's "override global settings" section: open or fold it; change one of a track's
-    /// overrides (by track id).
+    /// The track head's "overrides" panel (see `head_switch`): open it (another one open closes)
+    /// or fold it; change one of a track's overrides (by track id).
     ToggleOverrides,
     Override(u64, settings::Ov),
     /// A track's colour (by track id): a picked one, or its default again; the hex field's text
@@ -1250,7 +1251,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             app.report(res);
             app.sync();
             let _ = app.update(Message::Chords(chords::ChordMsg::Pick(Some((4, crate::model::chords::Kind::Triad)))));
-            app.view.overrides_open = true;
+            app.view.head_open = Some(crate::state::HeadPanel::Overrides);
             app.view.shape_sel.clear();
             return true;
         }
@@ -1263,9 +1264,27 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         // The inspector on the drums, on main.
         "tab:drums" => Message::Mix(mixer::MixMsg::Tab(Channel::Drums)),
         "tab:main" => Message::Mix(mixer::MixMsg::Tab(Channel::Main)),
-        // The drums inspected, their variance section unfolded.
+        // The inspected track's head: one of its switch's panels open (see `head_switch`).
+        "head:overrides" | "head:variance" | "head:pattern" => {
+            app.view.head_open = Some(match name {
+                "head:overrides" => crate::state::HeadPanel::Overrides,
+                "head:variance" => crate::state::HeadPanel::Variance,
+                _ => crate::state::HeadPanel::Pattern,
+            });
+            return true;
+        }
+        // The drums inspected, midi out on, on a made-up port (never opened).
+        "midi-out:drums" => {
+            let t = app.studio.drums;
+            app.midi_step(t, "look", |m| {
+                m.out = true;
+                m.port = Some("look port".into());
+            });
+            Message::Mix(mixer::MixMsg::Tab(Channel::Drums))
+        }
+        // The drums inspected, their variance panel open.
         "variance-open" => {
-            app.view.variance_open = true;
+            app.view.head_open = Some(crate::state::HeadPanel::Variance);
             Message::Mix(mixer::MixMsg::Tab(Channel::Drums))
         }
         // Main's aux solo switched on (see `aux_solo`).

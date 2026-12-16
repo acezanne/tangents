@@ -256,7 +256,7 @@ impl Tangents {
     /// The messages of this module.
     pub(super) fn settings_message(&mut self, m: Message) {
         match m {
-            Message::ToggleOverrides => self.view.overrides_open = !self.view.overrides_open,
+            Message::ToggleOverrides => self.view.toggle_head(crate::state::HeadPanel::Overrides),
             Message::Override(t, ov) => self.set_override(TrackId(t), ov),
             Message::SetColor(t, c) => self.set_color(TrackId(t), c),
             Message::ColorText(s) => self.view.color_text = s,

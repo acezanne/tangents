@@ -226,7 +226,7 @@ impl Tangents {
             RollMsg::Snap => self.toggle_roll_snap(track),
             RollMsg::Scale => {
                 self.edit_roll(track);
-                self.view.overrides_open = true;
+                self.view.head_open = Some(crate::state::HeadPanel::Overrides);
             }
             RollMsg::Keys => {
                 self.edit_roll(TrackId(t));

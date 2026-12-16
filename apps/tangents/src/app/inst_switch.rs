@@ -1,7 +1,7 @@
 //! The instrument switch at the top of an instrument track's inspector (a canvas or a piano roll
-//! instrument): first "midi out", on or off by itself (the track's notes to a MIDI port and
-//! channel, see `midi`); under it "internal", what the track sounds with itself, one of
-//! tg-synth · tg-mid · tg-piano · tg-noise · plug-in · off.
+//! instrument): "sound", what the track sounds with itself, one of tg-synth · tg-mid · tg-piano ·
+//! tg-noise · plug-in · off. ("midi out", on or off by itself, the track's notes to a MIDI port
+//! and channel (see `midi`), is on the head's icon strip: see `head_switch`.)
 //!
 //! - **plug-in** plays a hosted instrument (VST3, CLAP, Audio Units: whatever the engine
 //!   hosts; the other built-in instruments that have no place of their own, such as the
@@ -106,6 +106,16 @@ impl Pos {
 /// Whether `plugin` is one the "plug-in" position plays (not one with a place of its own).
 pub fn is_plug_in(plugin: &str) -> bool {
     !matches!(Pos::of(Some(plugin), true), Pos::Synth | Pos::Mid | Pos::Piano | Pos::Noise)
+}
+
+/// The width of a switch's label ("sound", "kit"), so the switches line up.
+const LABEL_W: f32 = 38.0;
+
+/// A switch of the track's sound behind its label ("sound", "kit"): the drums' and the
+/// instruments' laid out alike, inset as the option rows' words are.
+pub(super) fn labelled<'a>(label: &'a str, switch: Element<'a, Message>) -> Element<'a, Message> {
+    let label = container(text(label).type_size(theme::CAPTION).color(theme::text_dim())).padding([3, 0]).width(LABEL_W);
+    container(row![label, switch].spacing(8).align_y(Alignment::Start)).padding(iced::Padding { left: 6.0, ..iced::Padding::ZERO }).into()
 }
 
 /// The switch's options per capsule for these labels (see `controls::group_rows`).
@@ -280,8 +290,7 @@ impl Tangents {
         });
     }
 
-    /// An instrument track's switch: "midi out" (its port and channel while on), then
-    /// "internal" and its positions, then a line under it: the plug-in playing (its chooser, its
+    /// An instrument track's switch: "sound" and its positions, then a line under it: the plug-in playing (its chooser, its
     /// window), or what "off" means. Always the same rows.
     pub(super) fn inst_switch(&self, t: TrackId) -> Element<'_, Message> {
         let id = t.0;
@@ -299,12 +308,9 @@ impl Tangents {
         let labels: Vec<&str> = options.iter().map(|o| o.0.as_str()).collect();
         let rows = rows_for(&labels);
         let switch = controls::group_tipped(options, [2.0, PAD_X], &rows);
-        let label = container(text("internal").type_size(theme::CAPTION).color(theme::text_dim())).padding([3, 0]);
-        let internal = row![label, switch].spacing(8).align_y(Alignment::Start);
+        let internal = labelled("sound", switch);
         let internal = anchored(internal, open.then(|| self.plug_in_list(t)), Align::Start, Message::Dismiss);
-        column![self.midi_out_row(t), container(internal).padding(iced::Padding { left: 6.0, ..iced::Padding::ZERO }), self.inst_line(t, now)]
-            .spacing(6)
-            .into()
+        column![internal, self.inst_line(t, now)].spacing(6).into()
     }
 
     /// The line under the switch: the plug-in playing (its name the chooser, its window), or

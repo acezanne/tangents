@@ -174,7 +174,7 @@ fn cycles(app: &mut Tangents, scene: Scene) -> bool {
         Scene::CyclesOverride => {
             let t = app.studio.synth;
             let _ = app.dispatch(Message::Override(t.0, Ov::Root(Some(2))));
-            app.view.overrides_open = true;
+            app.view.head_open = Some(crate::state::HeadPanel::Overrides);
         }
         Scene::CyclesGridMenu => {
             app.view.popup = Some(Popup::Grid);

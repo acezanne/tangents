@@ -51,6 +51,9 @@
 //!   there (`plugin`: its chooser open; `sampler`: the sampler playing as a plug-in; `midi`: midi
 //!   out on a made-up port); `msg=inst-six` (`inst-six:off`): a made-up sixth position (see
 //!   `app::inst_switch`);
+//! - `msg=head:<overrides|variance|pattern>`: the inspected track's head with that panel of its
+//!   three-way switch open (see `app::head_switch`); `msg=midi-out:drums`: the drums inspected,
+//!   midi out on, on a made-up port;
 //! - `msg=credits`: the credits (settings → help & credits → credits; see `app::credits`);
 //!   `msg=credits-crates`: so, with the crates' list unfolded (`wheel=` scrolls it);
 //! - `msg=tools:<vertical|horizontal>`: the tool switcher's layout; `msg=tool:<name>`: a canvas

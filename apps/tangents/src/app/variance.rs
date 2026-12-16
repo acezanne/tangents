@@ -2,8 +2,8 @@
 //! the audio thread): the inspector's "variance" section, the player's table, what the drum grid
 //! shows, the variance lanes and what a bounce plays.
 //!
-//! **The section** sits under the overrides, above "code pattern", folded by default; its header
-//! shows a dot while variance is on. Open: an LED to turn it on, "lane" to draw the intensity
+//! **The panel** is the middle one of the track head's three-way switch (see `head_switch`),
+//! folded by default; its segment's LED is lit while variance is on. Open: an LED to turn it on, "lane" to draw the intensity
 //! in the automation lane, "new" for another variation at the same settings (a new seed), and
 //! the pad: up intensity ("plain" to "busy"), across predictability ("ruled" to "random").
 //! Turning it on or off, "new" and a pad gesture are one undo step each; the settings (on, where
@@ -33,7 +33,6 @@ use super::{Message, Tangents};
 use crate::model::drums::ROWS;
 use crate::model::settings::{self, VARIANCE_DEFAULT, VarianceSetting};
 use crate::studio::VARIANCE_LANE;
-use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::xy::{self, XyInput};
 use iced::widget::{button, column, container, row, space, text};
@@ -323,7 +322,7 @@ impl Tangents {
 
     pub(super) fn variance_msg(&mut self, m: VarianceMsg) {
         match m {
-            VarianceMsg::Fold => self.view.variance_open = !self.view.variance_open,
+            VarianceMsg::Fold => self.view.toggle_head(crate::state::HeadPanel::Variance),
             VarianceMsg::On(id) => {
                 let t = TrackId(id);
                 let next = match self.variance_of(t) {
@@ -436,30 +435,19 @@ impl Tangents {
         }
     }
 
-    /// The inspected drum track's variance section.
-    pub(super) fn variance_section(&self) -> Option<Element<'_, Message>> {
+    /// Whether drum track `t`'s variance is on (the "variance" segment's LED).
+    pub(super) fn variance_on(&self, t: TrackId) -> bool {
+        self.variance_of(t).is_some_and(|v| v.on)
+    }
+
+    /// The inspected drum track's "variance" panel, shown under the head's three-way switch
+    /// (see `head_switch`).
+    pub(super) fn variance_body(&self) -> Option<Element<'_, Message>> {
         let (t, drums) = self.override_track()?;
         if !drums {
             return None;
         }
-        let v = self.variance_of(t);
-        let on = v.is_some_and(|v| v.on);
-        let open = self.view.variance_open;
-        let mut head = row![text("variance").type_size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
-            .spacing(7)
-            .align_y(Alignment::Center);
-        if on {
-            head = head.push(theme::dot(theme::accent(), 5.0));
-        }
-        let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint());
-        let head = button(row![head, space().width(Length::Fill), chevron].align_y(Alignment::Center))
-            .padding([4, 6])
-            .width(Length::Fill)
-            .style(theme::trigger(false))
-            .on_press(Message::Variance(VarianceMsg::Fold));
-        if !open {
-            return Some(head.into());
-        }
+        let on = self.variance_on(t);
         let id = t.0;
         let toggle =
             button(row![crate::ui::controls::led(on, theme::accent(), true), text("on").type_size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
@@ -500,7 +488,7 @@ impl Tangents {
         let pad = container(pad).padding(Padding { left: inset, right: inset + chevron, ..Padding::ZERO });
         let top = container(top).padding(Padding { left: 6.0, right: 2.0, top: 2.0, bottom: 0.0 });
         let body = column![top, pad].spacing(6).padding(Padding { bottom: 2.0, ..Padding::ZERO });
-        Some(column![head, column![body, slot]].spacing(2).into())
+        Some(column![body, slot].into())
     }
 
     /// Drum track `t`'s variance pad as a host (its lane opens under the pad).

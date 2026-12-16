@@ -25,10 +25,9 @@ use crate::pattern::notes::{self, Gen, Kind, Target};
 use crate::pattern::{self, Compiled};
 use crate::studio::{Res, Studio, VELOCITY};
 use crate::ui::code::{self, PatternHighlighter};
-use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, TEXT_SM};
 use iced::widget::text_editor::{self, Binding, KeyPress};
-use iced::widget::{button, column, container, row, space, text};
+use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Font, Length, Padding};
 use soundcraft_engine::model::{ClipId, TrackId};
 use std::collections::HashMap;
@@ -238,7 +237,7 @@ impl Tangents {
 
     pub(super) fn pattern_msg(&mut self, m: PatternMsg) {
         match m {
-            PatternMsg::Toggle => self.view.pattern_open = !self.view.pattern_open,
+            PatternMsg::Toggle => self.view.toggle_head(crate::state::HeadPanel::Pattern),
             PatternMsg::Edit(id, action) => {
                 let t = TrackId(id);
                 let drums = self.studio.is_drum_track(t);
@@ -313,31 +312,23 @@ impl Tangents {
         Ok(Some(c.map_or(1, |c| notes::passes(c.pattern.period(), self.studio.bars()))))
     }
 
-    /// The inspected track's pattern section (instrument and drum tracks only).
-    pub(super) fn pattern_section(&self) -> Option<Element<'_, Message>> {
+    /// Whether track `t` can have a code pattern: a canvas instrument or a drum track.
+    pub(super) fn pattern_fits(&self, t: TrackId) -> bool {
+        self.studio.is_drum_track(t) || self.studio.instruments().iter().any(|i| i.track == t)
+    }
+
+    /// Whether track `t` has a code pattern applied (the "code pattern" segment's LED).
+    pub(super) fn pattern_applied(&self, t: TrackId) -> bool {
+        settings::of(&self.projects.meta.tracks, t.0).pattern.is_some_and(|p| !p.trim().is_empty())
+    }
+
+    /// The inspected track's "code pattern" panel (instrument and drum tracks only), shown under
+    /// the head's three-way switch (see `head_switch`).
+    pub(super) fn pattern_body(&self) -> Option<Element<'_, Message>> {
         let (t, drums) = self.override_track()?;
         let ed = self.pattern.editors.get(&t)?;
         let applied = settings::of(&self.projects.meta.tracks, t.0).pattern.unwrap_or_default();
         let edited = ed.text.trim() != applied.trim();
-        let open = self.view.pattern_open;
-        let mut head = row![text("code pattern").type_size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
-            .spacing(7)
-            .align_y(Alignment::Center);
-        if !applied.trim().is_empty() {
-            head = head.push(theme::dot(theme::accent(), 5.0));
-        }
-        if edited {
-            head = head.push(text("edited").type_size(theme::CAPTION).color(theme::text_faint()));
-        }
-        let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint());
-        let head = button(row![head, space().width(Length::Fill), chevron].align_y(Alignment::Center))
-            .padding([4, 6])
-            .width(Length::Fill)
-            .style(theme::trigger(false))
-            .on_press(Message::Pattern(PatternMsg::Toggle));
-        if !open {
-            return Some(head.into());
-        }
         let id = t.0;
         let lines = ed.content.line_count().clamp(MIN_LINES, MAX_LINES);
         let error = ed.error.as_ref().map(|e| {
@@ -386,7 +377,7 @@ impl Tangents {
             .on_press_maybe(can_apply.then_some(Message::Pattern(PatternMsg::Apply(id))));
         let foot = row![container(note).width(Length::Fill), apply].spacing(8).align_y(Alignment::Center);
         let body = column![editor, foot].spacing(6).padding(Padding { left: 6.0, right: 2.0, top: 2.0, bottom: 2.0 });
-        Some(column![head, body].spacing(2).into())
+        Some(body.into())
     }
 }
 

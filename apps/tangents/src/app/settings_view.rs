@@ -1,11 +1,12 @@
-//! The inspector's track settings: the "override global settings" section under the header, and
-//! the colour picker the header's small swatch opens.
+//! The inspector's track settings: the "overrides" panel (short for "override global
+//! settings") under the head's three-way switch (see `head_switch`), and the colour picker the
+//! header's small swatch opens.
 //!
-//! The section is folded by default to one quiet row (a small accent dot on it says some
-//! setting is overridden). Open, it lists the track's key, scale, grid and shuffle (a drum track
-//! only grid and shuffle): a setting that follows the project shows the project's value faintly
-//! ("c · global"); one the track overrides shows its own value brightly, with a cross that puts
-//! it back to the global one.
+//! The switch's "overrides" segment lights its LED while some setting is overridden. Open, the
+//! panel lists the track's key, scale, grid and shuffle (a drum track only grid and shuffle): a
+//! setting that follows the project shows the project's value faintly ("c · global"); one the
+//! track overrides shows its own value brightly, with a cross that puts it back to the global
+//! one.
 
 use crate::ui::theme::Typeset as _;
 use super::settings::Ov;
@@ -66,29 +67,11 @@ fn setting_row<'a>(label: &'a str, body: Element<'a, Message>, own: bool, on_res
 }
 
 impl Tangents {
-    /// The override section of the inspected track (none for main and the aux returns).
-    pub(super) fn overrides(&self) -> Option<Element<'_, Message>> {
+    /// The "overrides" panel of the inspected track (none for main and the aux returns),
+    /// shown under the head's three-way switch (see `head_switch`).
+    pub(super) fn overrides_body(&self) -> Option<Element<'_, Message>> {
         let (t, drums) = self.override_track()?;
         let own = self.settings_of(t);
-        let any = own.overrides();
-        let open = self.view.overrides_open;
-        let mut head = row![text("override global settings").type_size(theme::CAPTION).color(if open { theme::text_dim() } else { theme::text_faint() })]
-            .spacing(7)
-            .align_y(Alignment::Center);
-        if any {
-            head = head.push(theme::dot(theme::accent(), 5.0));
-        }
-        let head = button(
-            row![head, space().width(Length::Fill), icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint())]
-                .align_y(Alignment::Center),
-        )
-        .padding([4, 6])
-        .width(Length::Fill)
-        .style(theme::trigger(false))
-        .on_press(Message::ToggleOverrides);
-        if !open {
-            return Some(head.into());
-        }
         let e = self.effective(t);
         let id = t.0;
         let pop = |p: Popup| self.view.popup == Some(p);
@@ -142,7 +125,7 @@ impl Tangents {
             let back = Message::Chords(super::chords::ChordMsg::Role(id, self.default_chord_role(t)));
             rows = rows.push(setting_row("chords", self.chord_role_row(t), role.is_some(), back));
         }
-        Some(column![head, rows].spacing(2).into())
+        Some(rows.into())
     }
 
     /// The colour trigger of the inspector's header: a small ringed swatch (the colour dot itself

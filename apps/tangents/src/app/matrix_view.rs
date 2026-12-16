@@ -184,7 +184,7 @@ impl Tangents {
         let (x, y) = r.st.puck();
         let depth = format!("{:+.2}", r.st.depth);
         let pad = xy::view(
-            Xy { x, y, color: theme::accent(), readout: (r.speed.to_string(), depth), dim: !r.enabled, lift: false, route: Default::default() },
+            Xy { x, y, color: theme::accent(), readout: (r.speed.to_string(), depth), dim: !r.enabled, lift: false, route: Default::default(), watermark: None },
             move |i| msg(MatrixMsg::Pad(id, i)),
         );
         let pad = tip(
@@ -249,7 +249,7 @@ impl Tangents {
         let (_, y) = r.st.puck();
         let depth = format!("{:+.2}", r.st.depth);
         let pad = xy::view(
-            Xy { x: 0.5, y, color: theme::accent(), readout: ("no speed".into(), depth), dim: !r.enabled, lift: false, route: Default::default() },
+            Xy { x: 0.5, y, color: theme::accent(), readout: ("no speed".into(), depth), dim: !r.enabled, lift: false, route: Default::default(), watermark: None },
             move |i| msg(MatrixMsg::Pad(id, i)),
         );
         let pad = tip(

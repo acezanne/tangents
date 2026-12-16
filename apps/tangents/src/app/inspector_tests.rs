@@ -208,7 +208,7 @@ fn a_drum_pads_dot_chooses_it_and_its_line_drops_from_the_chosen_dot_only() {
         // The pads in view (a short window scrolls the inspector to them: the wheel on its rail).
         let (list, _) = where_(&mut look).list.expect("the inspector's list");
         if h < 800.0 {
-            look.step(&format!("wheel={},{},-4", list.x + list.width - 2.0, list.y + 40.0)).unwrap();
+            look.step(&format!("wheel={},{},-2", list.x + list.width - 2.0, list.y + 40.0)).unwrap();
         }
         // From the panel's foot up: the first click that chooses hh is its dot.
         let mut y = h - 30.0;
@@ -410,7 +410,7 @@ fn a_pad_alone_in_its_row_spans_the_inspectors_content_one_pad_side_tall() {
             };
             if step == "variance" {
                 tab(&mut look, Channel::Drums);
-                look.app.view.variance_open = true;
+                look.app.view.head_open = Some(crate::state::HeadPanel::Variance);
             } else {
                 assert!(super::look_step(&mut look.app, step), "{step}");
             }
@@ -526,4 +526,162 @@ fn shown_bounds(look: &mut Look, t: &str) -> Rectangle {
     let r = f.found.expect("the text");
     // The menu's own scrollable is the last one met (the overlay comes last).
     Rectangle { y: r.y - f.offset.last().copied().unwrap_or(0.0), ..r }
+}
+
+/// The lowest text `t` in the panel above `below` (y), or the first one anywhere.
+fn text_at(w: &Where, t: &str) -> Option<Rectangle> {
+    w.texts.iter().filter(|(s, _)| s == t).map(|(_, r)| *r).max_by(|a, b| a.y.total_cmp(&b.y))
+}
+
+/// The sends pad's left edge in the window (its column's: main's and the auxes' kept empty).
+fn sends_pad_left(look: &Look) -> f32 {
+    let v = &look.app.view;
+    let right = v.window_w - crate::ui::theme::OUTER - 1.0 - super::panel::INSPECTOR_EDGE - super::panel::INSPECTOR_RIGHT;
+    right - crate::ui::xy::WIDTH
+}
+
+#[test]
+fn the_track_head_comes_in_one_order_at_the_same_places_for_drums_and_instruments() {
+    for size in ["1440x900", "960x640"] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let mut seen: Vec<(Channel, [f32; 4])> = Vec::new();
+        for ch in [Channel::Inst(0), Channel::Drums] {
+            tab(&mut look, ch);
+            let w = where_(&mut look);
+            let (list, _) = w.list.expect("the inspector's list");
+            let name = look.app.channel_name(ch);
+            let name = w.texts.iter().filter(|(t, r)| *t == name && r.y + r.height <= list.y).map(|(_, r)| *r).max_by(|a, b| a.y.total_cmp(&b.y));
+            let name = name.unwrap_or_else(|| panic!("{size} {ch:?}: the name"));
+            let at = |t: &str| text_at(&w, t).unwrap_or_else(|| panic!("{size} {ch:?}: {t}"));
+            let (midi, over, var, code, sound) = (at("midi out"), at("overrides"), at("variance"), at("code pattern"), at("sound"));
+            // 1 the name; 2 its strip with midi out; 3 the three-way switch; 4 the sound.
+            assert!(name.y + name.height <= midi.y, "{size} {ch:?}: midi out under the name");
+            assert!(midi.y + midi.height <= over.y, "{size} {ch:?}: the switch under the strip");
+            assert!((over.y - var.y).abs() < 0.5 && (var.y - code.y).abs() < 0.5, "{size} {ch:?}: one switch, one line");
+            assert!(over.x < var.x && var.x < code.x, "{size} {ch:?}: overrides · variance · code pattern");
+            assert!(over.y + over.height <= sound.y, "{size} {ch:?}: the sound under the switch");
+            // Midi out right-aligned: its words end on the words' column's right edge, left of the
+            // sends pad's column (12 apart), clear of it.
+            let pad = sends_pad_left(&look);
+            let end = midi.x + midi.width;
+            assert!(end <= pad - 11.0 && end >= pad - 13.5, "{size} {ch:?}: midi out ends at {end}, the pad starts at {pad}");
+            assert!(text_at(&w, "aux").is_none(), "{size}: the pad's word is drawn, not a text widget");
+            if ch == Channel::Drums {
+                // 5 the instrument's panels: the kit first, then the pads.
+                let kit = at("kit");
+                assert!(sound.y + sound.height <= kit.y, "{size}: the kit under the sound");
+                let pads = w.texts.iter().filter(|(t, _)| t.starts_with("pads")).map(|(_, r)| *r).min_by(|a, b| a.y.total_cmp(&b.y));
+                let pads = pads.unwrap_or_else(|| panic!("{size}: the pads' row"));
+                assert!(kit.y + kit.height <= pads.y, "{size}: the pads under the kit");
+            } else {
+                assert!(text_at(&w, "kit").is_none(), "{size}: no kit on an instrument");
+            }
+            seen.push((ch, [name.y, midi.y, over.y, sound.y]));
+        }
+        let (_, a) = seen[0];
+        let (_, b) = seen[1];
+        for (i, (y0, y1)) in a.iter().zip(b).enumerate() {
+            assert!((y0 - y1).abs() < 0.5, "{size}: row {} at {y0} on the synth, {y1} on the drums", i + 1);
+        }
+    }
+}
+
+#[test]
+fn midi_out_on_shows_its_channel_and_port_under_the_strip_and_off_takes_them_away() {
+    for size in ["1440x900", "960x640"] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        for ch in [Channel::Inst(0), Channel::Drums] {
+            tab(&mut look, ch);
+            let w = where_(&mut look);
+            let over = text_at(&w, "overrides").expect("the switch");
+            assert!(!w.texts.iter().any(|(t, _)| t.starts_with("ch ")), "{size} {ch:?}: off, no channel row");
+            let midi = text_at(&w, "midi out").expect("midi out");
+            look.step(&format!("click={},{}", midi.center_x(), midi.center_y())).unwrap();
+            let t = look.app.studio.channel_track(ch).expect("its track");
+            assert!(look.app.midi_of(t).out, "{size} {ch:?}: the toggle turns it on");
+            let w = where_(&mut look);
+            let chan = w.texts.iter().find(|(s, _)| s.starts_with("ch ")).map(|(_, r)| *r).unwrap_or_else(|| panic!("{size} {ch:?}: the channel"));
+            let over2 = text_at(&w, "overrides").expect("the switch");
+            assert!(chan.y > midi.y + midi.height && chan.y + chan.height <= over2.y, "{size} {ch:?}: the channel between the strip and the switch");
+            assert!(over2.y > over.y + 10.0, "{size} {ch:?}: the switch moves down for it");
+            let midi2 = text_at(&w, "midi out").expect("midi out");
+            assert!((midi2.y - midi.y).abs() < 0.5 && (midi2.x - midi.x).abs() < 1.0, "{size} {ch:?}: the toggle stays put");
+            look.step(&format!("click={},{}", midi.center_x(), midi.center_y())).unwrap();
+            assert!(!look.app.midi_of(t).out, "{size} {ch:?}: and off");
+            let w = where_(&mut look);
+            assert!(!w.texts.iter().any(|(t, _)| t.starts_with("ch ")), "{size} {ch:?}: off again, no channel row");
+            assert!((text_at(&w, "overrides").expect("the switch").y - over.y).abs() < 0.5, "{size} {ch:?}: the switch back");
+        }
+    }
+}
+
+#[test]
+fn the_three_way_switch_opens_folds_and_switches_its_panels_and_lights_what_is_active() {
+    use crate::state::HeadPanel;
+    let Some(mut look) = window("960x640") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    tab(&mut look, Channel::Drums);
+    let t = look.app.studio.drums;
+    let click = |look: &mut Look, label: &str| {
+        let w = where_(look);
+        let r = text_at(&w, label).unwrap_or_else(|| panic!("{label}"));
+        look.step(&format!("click={},{}", r.center_x(), r.center_y())).unwrap();
+    };
+    // What each panel shows of its own.
+    let shows = |look: &mut Look, what: &str| where_(look).texts.iter().any(|(t, _)| t == what);
+    let (over, var, code) = ("shuffle", "lane", "apply");
+    assert_eq!(look.app.view.head_open, None, "all folded at first");
+    assert!(!shows(&mut look, over) && !shows(&mut look, var) && !shows(&mut look, code));
+    let sound = text_at(&where_(&mut look), "sound").expect("sound").y;
+    click(&mut look, "variance");
+    assert_eq!(look.app.view.head_open, Some(HeadPanel::Variance));
+    assert!(shows(&mut look, var) && !shows(&mut look, over) && !shows(&mut look, code), "variance's panel alone");
+    let w = where_(&mut look);
+    let (seg, lane, snd) = (text_at(&w, "variance").unwrap(), text_at(&w, var).unwrap(), text_at(&w, "sound").unwrap());
+    assert!(lane.y > seg.y + seg.height && lane.y < snd.y, "its panel right under the switch, above the sound");
+    assert!(snd.y > sound + 40.0, "the sound moves down for it");
+    click(&mut look, "overrides");
+    assert_eq!(look.app.view.head_open, Some(HeadPanel::Overrides), "another segment switches");
+    assert!(shows(&mut look, over) && !shows(&mut look, var), "overrides' panel alone");
+    click(&mut look, "code pattern");
+    assert_eq!(look.app.view.head_open, Some(HeadPanel::Pattern));
+    assert!(shows(&mut look, code) && !shows(&mut look, over));
+    click(&mut look, "code pattern");
+    assert_eq!(look.app.view.head_open, None, "the same segment again folds it");
+    assert!(!shows(&mut look, code));
+    assert!((text_at(&where_(&mut look), "sound").unwrap().y - sound).abs() < 0.5, "back where it was");
+    // The LEDs: each segment lit by what is active on the track.
+    let lit = |look: &Tangents| look.head_segments().expect("a track").map(|s| s.active);
+    assert_eq!(lit(&look.app), [false, false, false]);
+    // Midi out is kept in the track's settings but is no override: no LED.
+    let _ = look.app.update(Message::Midi(super::midi::MidiMsg::Out(t.0)));
+    assert_eq!(lit(&look.app), [false, false, false], "midi out on lights nothing");
+    let _ = look.app.update(Message::Midi(super::midi::MidiMsg::Out(t.0)));
+    let _ = look.app.update(Message::Override(t.0, super::settings::Ov::Swing(Some(0.3))));
+    assert_eq!(lit(&look.app), [true, false, false], "a setting overridden");
+    let _ = look.app.update(Message::Variance(super::variance::VarianceMsg::On(t.0)));
+    assert_eq!(lit(&look.app), [true, true, false], "variance on");
+    super::pattern::tests::apply(&mut look.app, t.0, "bd*4");
+    assert_eq!(lit(&look.app), [true, true, true], "a pattern applied");
+    // On an instrument variance is there, dim and disabled (drum tracks only).
+    tab(&mut look, Channel::Inst(0));
+    let segs = look.app.head_segments().expect("a track");
+    assert_eq!(segs.map(|s| s.fits), [true, false, true]);
+    let before = look.app.view.head_open;
+    click(&mut look, "variance");
+    assert_eq!(look.app.view.head_open, before, "a disabled segment does nothing");
+    // A piano roll instrument has no code pattern.
+    look.app.add_roll_track();
+    look.settle(&[]);
+    let roll = look.app.studio.roll_channels()[0];
+    tab(&mut look, roll);
+    assert_eq!(look.app.head_segments().expect("a track").map(|s| s.fits), [true, false, false]);
 }
