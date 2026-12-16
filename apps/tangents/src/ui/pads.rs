@@ -108,6 +108,18 @@ pub fn flanked<'a, M: 'a>(inner: f32, side: f32, left: Element<'a, M>, a: Elemen
     row![column(left), a, b, column(right)].spacing(PAD_GAP).width(Length::Fill).into()
 }
 
+/// The id of a pad's footer (see [`footed`]: what the window's geometry tests measure).
+pub const FOOT_ID: &str = "pads.foot";
+/// The room between a pad's values line and its footer.
+pub const FOOT_GAP: f32 = 8.0;
+
+/// A pad's cell (see [`cell`]) `side` wide with `foot` under it, in the pad's column: the pad's
+/// own options (in a [`flanked`] row each pad may have its own; the row is as tall as the taller
+/// of them, the side sliders unmoved).
+pub fn footed<'a, M: 'a>(cell: Element<'a, M>, foot: Element<'a, M>, side: f32) -> Element<'a, M> {
+    column![cell, container(foot).width(side).id(iced::advanced::widget::Id::new(FOOT_ID))].spacing(FOOT_GAP).width(side).into()
+}
+
 /// [`flanked`] with one graph (see [`wide`]) in the pads' place.
 pub fn flanked_one<'a, M: 'a>(inner: f32, side: f32, left: Element<'a, M>, mid: Element<'a, M>, right: Element<'a, M>) -> Element<'a, M> {
     let w = side_column(inner, side);

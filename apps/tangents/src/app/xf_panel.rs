@@ -71,7 +71,7 @@ impl Tangents {
         let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
         let host = self.shape_panel_host();
         let line = |f: Field, lead: f32| -> Element<'_, Message> {
-            let look = SliderLook { label_w: super::tips::LABEL_W, lead, value_w: XF_VALUE_W, height: ROW_H, gap: COL_GAP };
+            let look = SliderLook { label_w: super::tips::LABEL_W, lead, value_w: XF_VALUE_W, height: ROW_H, gap: COL_GAP, cut: false };
             match self.shape_binding(&ids, f) {
                 Some(b) => self.bound_hslider(&b, Some(host.clone()), look),
                 None => iced::widget::Space::new().height(ROW_H).into(),

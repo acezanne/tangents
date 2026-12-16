@@ -228,7 +228,7 @@ impl Tangents {
         };
         let mut col = column![].spacing(1).width(150);
         // Each setting a bound slider (see `bind`): the move menu, pick mode, its driven value.
-        let look = super::bind::SliderLook { label_w: 48.0, lead: 0.0, value_w: 32.0, height: 15.0, gap: 4.0 };
+        let look = super::bind::SliderLook { label_w: 48.0, lead: 0.0, value_w: 32.0, height: 15.0, gap: 4.0, cut: false };
         for p in soundcraft_mix::physics::Param::ALL {
             if let Some(b) = self.binding(Self::physics_axes(id, p), p.name(), Some(crate::model::physics::inert(&s, p).unwrap_or(crate::model::physics::about(p)))) {
                 col = col.push(self.bound_hslider(&b, None, look));

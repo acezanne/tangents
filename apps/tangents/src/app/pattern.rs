@@ -28,7 +28,7 @@ use crate::ui::code::{self, PatternHighlighter};
 use crate::ui::theme::{self, TEXT_SM};
 use iced::widget::text_editor::{self, Binding, KeyPress};
 use iced::widget::{button, column, container, row, text};
-use iced::{Alignment, Element, Font, Length, Padding};
+use iced::{Alignment, Element, Font, Length};
 use soundcraft_engine::model::{ClipId, TrackId};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -376,7 +376,8 @@ impl Tangents {
             .style(theme::pill)
             .on_press_maybe(can_apply.then_some(Message::Pattern(PatternMsg::Apply(id))));
         let foot = row![container(note).width(Length::Fill), apply].spacing(8).align_y(Alignment::Center);
-        let body = column![editor, foot].spacing(6).padding(Padding { left: 6.0, right: 2.0, top: 2.0, bottom: 2.0 });
+        // (On its well's ground, padded there: see `head_switch`.)
+        let body = column![editor, foot].spacing(6);
         Some(body.into())
     }
 }

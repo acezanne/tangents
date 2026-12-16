@@ -277,6 +277,16 @@ impl Tangents {
 
     // ---- view -----------------------------------------------------------------------------
 
+    /// What the head's count says: the connected things the section lists, each once: the
+    /// audio output while it plays (not the silent clock), each midi port with an input or an
+    /// output there (a port kept but gone is not), each gamepad, each device on the browser link.
+    pub(super) fn rig_count(&self, ports: &[Port]) -> usize {
+        let audio = usize::from(!self.player.silent);
+        let midi = ports.iter().filter(|p| p.input || p.output).count();
+        let browser = self.phone.server.as_ref().map_or(0, |s| s.devices());
+        audio + midi + self.ctl.status.pads.len() + browser
+    }
+
     /// The section at the top of the mixer's panel.
     pub(super) fn connected_section(&self) -> Element<'_, Message> {
         let rig = |m: RigMsg| Message::Rig(m);
@@ -294,8 +304,11 @@ impl Tangents {
         });
         let caption_row = row![
             crate::ui::icons::icon(chevron, 10.0, theme::text_faint()),
-            caption("connected"),
-            row![dot, text(alert.unwrap_or("")).type_size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None)].spacing(4).align_y(Alignment::Center)
+            caption("connected gear"),
+            text(format!("({})", self.rig_count(&ports))).type_size(CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
+            row![dot, container(text(alert.unwrap_or("")).type_size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None)).clip(true)]
+                .spacing(4)
+                .align_y(Alignment::Center)
         ]
         .spacing(4)
         .align_y(Alignment::Center);
@@ -495,6 +508,21 @@ mod tests {
         let _ = a.connected_section();
         a.rig.folded = false;
         let _ = a.connected_section();
+    }
+
+    #[test]
+    fn the_heads_count_is_what_is_connected() {
+        let mut a = Tangents::boot(None);
+        a.player.silent = true;
+        let ports = a.rig_ports();
+        let midi = ports.iter().filter(|p| p.input || p.output).count();
+        let base = midi + a.ctl.status.pads.len();
+        assert_eq!(a.rig_count(&ports), base, "no output: the silent clock is not counted");
+        a.player.silent = false;
+        assert_eq!(a.rig_count(&ports), base + 1, "the audio output playing counts");
+        // A port kept but gone counts nothing.
+        let gone = vec![Port { name: "gone".into(), input: false, output: false }];
+        assert_eq!(a.rig_count(&gone), 1 + a.ctl.status.pads.len());
     }
 
     #[test]

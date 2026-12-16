@@ -7,6 +7,8 @@
 //!   C, a kit's snare) while the transport is stopped. While the picker is open ↑/↓ step the
 //!   sound (through the matches while filtering), shift ↑/↓ the family, return picks the first
 //!   match, escape closes it.
+//!   Under it "patch", a lying slider through the same sounds in the list's order, one step a
+//!   sound, its readout the sound's number and name.
 //! - **pads**: "filter" (cutoff across, resonance up; fully open, the sound as the bank makes it)
 //!   and "space" (chorus across, reverb up).
 //! - **envelope · output**: the envelope's shape (the bank's for this sound at middle C, as the
@@ -46,6 +48,8 @@ const ROWS: usize = 17;
 /// The envelope faders' ids, and the output's.
 const ENV: [&str; 4] = ["attack", "decay", "sustain", "release"];
 const OUTPUT: [(&str, &str); 4] = [("octave", "oct"), ("fine", "fine"), ("velocity", "vel"), ("level", "level")];
+/// The patch slider's tip.
+const PATCH_TIP: &str = "patch: every sound in the list's order, one step each (the families, then the kits)";
 /// The key a sound is heard on when picked (a kit: its snare, else its first drum).
 const HEAR_KEY: u8 = 60;
 const HEAR_DRUM: u8 = 38;
@@ -145,6 +149,13 @@ impl Tangents {
         let trigger: Element<'_, Message> = anchored(trigger, picker, Align::Start, Message::Dismiss).into();
         let line = row![back, trigger, on].spacing(2).align_y(Alignment::Center).width(Length::Fill);
         let mut col = Column::new().spacing(4).push(line);
+        // Under it the patch as a lying slider: through every sound in the list's order (the
+        // families', then the kits), one step a sound; a bound control of the same parameter.
+        if let Some(b) = self.binding(self.inst_axes(s.ch, &["sound"]), "patch", Some(PATCH_TIP)) {
+            let value_w = (pads::inner(self.view.pane_w) * 0.45).floor();
+            let look = crate::app::bind::SliderLook { label_w: 34.0, lead: 0.0, value_w, height: 22.0, gap: 6.0, cut: true };
+            col = col.push(self.bound_hslider(&b, None, look));
+        }
         if let crate::gm_bank::Status::Missing(_) = crate::gm_bank::status() {
             col = col.push(text(crate::gm_bank::WHERE).type_size(theme::CAPTION).color(theme::text_dim()));
         }

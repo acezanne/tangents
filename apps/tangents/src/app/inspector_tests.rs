@@ -32,6 +32,12 @@ struct Where {
     list: Option<(Rectangle, Vector)>,
     /// The pads alone in their rows (see `pads::alone`).
     alone: Vec<Rectangle>,
+    /// The track head's switch, its segments, its open panel's well (see `head_switch`).
+    switch: Vec<Rectangle>,
+    segments: Vec<Rectangle>,
+    wells: Vec<Rectangle>,
+    /// The pads' footers (see `pads::footed`).
+    feet: Vec<Rectangle>,
 }
 
 impl Operation for Where {
@@ -44,6 +50,15 @@ impl Operation for Where {
     fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
         if id == Some(&Id::new(crate::ui::pads::ALONE_ID)) {
             self.alone.push(bounds);
+        }
+        if id == Some(&Id::new(crate::ui::pads::FOOT_ID)) {
+            self.feet.push(bounds);
+        }
+        use super::head_switch::{SEGMENT_ID, SWITCH_ID, WELL_ID};
+        for (want, into) in [(SWITCH_ID, &mut self.switch), (SEGMENT_ID, &mut self.segments), (WELL_ID, &mut self.wells)] {
+            if id == Some(&Id::new(want)) {
+                into.push(bounds);
+            }
         }
     }
     fn scrollable(
@@ -460,6 +475,22 @@ fn every_slider_pad_pad_slider_row_has_square_pads_spanning_the_inspector() {
                 let lines = 2.0 * crate::ui::pads::CAPTION_H + 2.0 * crate::ui::pads::CELL_GAP + 8.0 + labels;
                 assert!((comp.y - eq.y - lines - side).abs() <= 0.5, "{size}: the graph {} tall, not {side}", comp.y - eq.y - lines);
                 assert!((eq.x - left).abs() <= 0.5, "{size}: the graph starts where the pads do");
+                // Under each pad its own options, in its column: the makeup's under compress, the
+                // modulation's kinds under modulate, every word inside the pad's width.
+                let feet = &w.feet;
+                assert_eq!(feet.len(), 2, "{size}: a footer under each pad");
+                let pad_b = left + side + crate::ui::pads::PAD_GAP;
+                for (foot, x, words) in [(feet[0], left, &["auto makeup", "+0.0 db"][..]), (feet[1], pad_b, &["phaser", "flanger", "chorus"][..])] {
+                    assert!((foot.x - x).abs() <= 1.0 && (foot.width - side).abs() <= 1.0, "{size}: the footer {foot:?}, its pad at {x}, {side} wide");
+                    let values = comp.y + crate::ui::pads::CAPTION_H + side;
+                    assert!(foot.y > values, "{size}: the footer under the values line");
+                    for word in words {
+                        let r = at(word);
+                        assert!(r.x >= foot.x - 0.5 && r.x + r.width <= foot.x + side + 0.5, "{size}: {word} {r:?} inside its pad's column {foot:?}");
+                        assert!(r.y >= foot.y - 0.5, "{size}: {word} in the footer");
+                    }
+                }
+                assert!((feet[0].y - feet[1].y).abs() <= 0.5, "{size}: both footers start on one line");
             }
         }
     }
@@ -467,6 +498,7 @@ fn every_slider_pad_pad_slider_row_has_square_pads_spanning_the_inspector() {
 
 #[test]
 fn a_pad_alone_in_its_row_spans_the_inspectors_content_one_pad_side_tall() {
+    // (The variance pad, in the head's padded well: that well's inner width.)
     for (size, panel_w) in [("1440x900", 1440.0), ("960x640", 960.0)] {
         for step in ["brick", "space", "dub", "variance"] {
             let Some(mut look) = window(size) else {
@@ -483,8 +515,14 @@ fn a_pad_alone_in_its_row_spans_the_inspectors_content_one_pad_side_tall() {
             let alone = where_(&mut look).alone;
             assert!(!alone.is_empty(), "{size} {step}: a pad alone in its row");
             let side = look.app.pad_side(false);
-            let inner = crate::ui::pads::inner(look.app.view.pane_w);
-            let content = panel_w - crate::ui::theme::OUTER - look.app.view.pane_w + crate::ui::theme::PANEL_PAD;
+            let mut inner = crate::ui::pads::inner(look.app.view.pane_w);
+            let mut content = panel_w - crate::ui::theme::OUTER - look.app.view.pane_w + crate::ui::theme::PANEL_PAD;
+            if step == "variance" {
+                // In the head's well (see `head_switch`): the well spans the content, the pad its
+                // inner width.
+                let pad = crate::ui::theme::WELL_PAD;
+                (inner, content) = (inner - 2.0 * pad, content + pad);
+            }
             for r in alone {
                 assert!((r.width - inner).abs() <= 1.0, "{size} {step}: {} wide, not the content's {inner}", r.width);
                 assert!((r.height - side).abs() <= 0.5, "{size} {step}: {} tall, not a pad's side {side}", r.height);
@@ -634,6 +672,14 @@ fn the_track_head_comes_in_one_order_at_the_same_places_for_drums_and_instrument
             let end = midi.x + midi.width;
             assert!(end <= pad - 11.0 && end >= pad - 13.5, "{size} {ch:?}: midi out ends at {end}, the pad starts at {pad}");
             assert!(text_at(&w, "aux").is_none(), "{size}: the pad's word is drawn, not a text widget");
+            // Mute and solo on the name's line, centred on it, side by side, their words ending
+            // where midi out's do.
+            let (mute, solo) = (at("mute"), at("solo"));
+            assert!(mute.x + mute.width < solo.x, "{size} {ch:?}: mute, then solo");
+            assert!((solo.x + solo.width - end).abs() <= 1.0, "{size} {ch:?}: solo ends at {}, midi out at {end}", solo.x + solo.width);
+            for r in [mute, solo] {
+                assert!((r.center_y() - name.center_y()).abs() <= 1.0, "{size} {ch:?}: {r:?} centred on the name's line {name:?}");
+            }
             if ch == Channel::Drums {
                 // 5 the instrument's panels: the kit first, then the pads.
                 let kit = at("kit");
@@ -749,4 +795,100 @@ fn the_three_way_switch_opens_folds_and_switches_its_panels_and_lights_what_is_a
     let roll = look.app.studio.roll_channels()[0];
     tab(&mut look, roll);
     assert_eq!(look.app.head_segments().expect("a track").map(|s| s.fits), [true, false, false]);
+}
+
+#[test]
+fn the_head_switch_and_its_open_panels_well_span_the_content_and_its_segments_share_it() {
+    use super::head_switch::LABELS;
+    use crate::state::HeadPanel;
+    for size in ["1440x900", "960x640"] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        look.app.add_roll_track();
+        look.settle(&[]);
+        let roll = look.app.studio.roll_channels()[0];
+        for ch in [Channel::Inst(0), Channel::Drums, roll] {
+            tab(&mut look, ch);
+            look.app.view.head_open = None;
+            look.settle(&[]);
+            let v = &look.app.view;
+            let left = v.window_w - crate::ui::theme::OUTER - v.pane_w + crate::ui::theme::PANEL_PAD;
+            let right = left + crate::ui::pads::inner(v.pane_w);
+            let spans = |r: Rectangle| (r.x - left).abs() <= 1.0 && (r.x + r.width - right).abs() <= 1.0;
+            let w = where_(&mut look);
+            let [switch] = w.switch[..] else { panic!("{size} {ch:?}: one switch, not {:?}", w.switch) };
+            assert!(spans(switch), "{size} {ch:?}: the switch {}..{}, the content {left}..{right}", switch.x, switch.x + switch.width);
+            assert!(w.wells.is_empty(), "{size} {ch:?}: closed, no well");
+            assert_eq!(w.segments.len(), 3, "{size} {ch:?}: three segments");
+            for s in &w.segments {
+                assert!((s.width - w.segments[0].width).abs() <= 1.0, "{size} {ch:?}: segments {:?} as wide", w.segments);
+            }
+            // Each word whole inside its segment (none clipped at the narrow inspector).
+            for ((_, label), s) in LABELS.iter().zip(&w.segments) {
+                let t = text_at(&w, label).unwrap_or_else(|| panic!("{size} {ch:?}: {label}"));
+                assert!(t.x >= s.x && t.x + t.width <= s.x + s.width, "{size} {ch:?}: {label} {t:?} inside {s:?}");
+            }
+            // Each panel the track has, open: its well spans the same edges, just under the switch.
+            let fits = look.app.head_segments().expect("a track").map(|s| s.fits);
+            for (p, fit) in [HeadPanel::Overrides, HeadPanel::Variance, HeadPanel::Pattern].into_iter().zip(fits) {
+                if !fit {
+                    continue;
+                }
+                look.app.view.head_open = Some(p);
+                look.settle(&[]);
+                let w = where_(&mut look);
+                let [well] = w.wells[..] else { panic!("{size} {ch:?} {p:?}: one well, not {:?}", w.wells) };
+                assert!(spans(well), "{size} {ch:?} {p:?}: the well {}..{}, the content {left}..{right}", well.x, well.x + well.width);
+                let gap = well.y - (w.switch[0].y + w.switch[0].height);
+                assert!((0.0..=8.0).contains(&gap), "{size} {ch:?} {p:?}: the well {gap} under the switch");
+            }
+            look.app.view.head_open = None;
+        }
+    }
+}
+
+#[test]
+fn the_heads_mute_and_solo_are_the_mixers_and_a_long_name_gives_way_to_them() {
+    let Some(mut look) = window("960x640") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let mut line = 0.0;
+    for ch in [Channel::Inst(0), Channel::Drums] {
+        tab(&mut look, ch);
+        let t = look.app.studio.channel_track(ch).expect("its track");
+        line = text_at(&where_(&mut look), "mute").expect("mute").y;
+        let click = |look: &mut Look, word: &str| {
+            let r = text_at(&where_(look), word).unwrap_or_else(|| panic!("{ch:?}: {word}"));
+            look.step(&format!("click={},{}", r.center_x(), r.center_y())).unwrap();
+        };
+        let steps = look.app.studio.engine.undo_history().len();
+        click(&mut look, "mute");
+        assert!(look.app.studio.muted(t), "{ch:?}: the head's mute mutes the track");
+        assert_eq!(look.app.studio.engine.undo_history().len(), steps + 1, "{ch:?}: one undo step, as the mixer's");
+        let _ = look.app.update(Message::Mix(MixMsg::Mute(ch)));
+        assert!(!look.app.studio.muted(t), "{ch:?}: the mixer's mute is the same state");
+        click(&mut look, "solo");
+        assert!(look.app.studio.soloed(t), "{ch:?}: the head's solo solos it");
+        click(&mut look, "solo");
+        assert!(!look.app.studio.soloed(t), "{ch:?}: and again unsolos");
+    }
+    // Main has neither: its name's line is whole (the mixer's own words "mute" and "solo" above).
+    tab(&mut look, Channel::Main);
+    let w = where_(&mut look);
+    let on_line = w.texts.iter().any(|(t, r)| (t == "mute" || t == "solo") && (r.y - line).abs() < 4.0);
+    assert!(!on_line, "main: no mute nor solo in its head");
+    // A long name is cut short with "…", clear of them.
+    tab(&mut look, Channel::Inst(0));
+    let t = look.app.studio.channel_track(Channel::Inst(0)).expect("its track");
+    let long = "a very long instrument name that goes on and on";
+    look.app.studio.rename_track("rename", t, long).unwrap();
+    look.settle(&[]);
+    let w = where_(&mut look);
+    let mute = text_at(&w, "mute").expect("mute");
+    let (shown, r) = w.texts.iter().find(|(s, _)| s.ends_with('…') && long.starts_with(s.trim_end_matches('…'))).cloned().expect("the name cut short");
+    assert!(shown.chars().count() > 8, "{shown}: still most of it");
+    assert!(r.x + r.width < mute.x - 4.0, "the name {r:?} clear of mute {mute:?}");
 }

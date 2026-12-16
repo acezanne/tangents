@@ -159,6 +159,28 @@ fn changing_the_sound_mid_note_neither_clicks_nor_hangs() {
 }
 
 #[test]
+fn a_fast_sweep_of_the_sound_while_notes_sound_stays_finite_and_hangs_nothing() {
+    // Every sound in turn, one a block (as a lane or the patch slider sweeps it), notes held
+    // and struck over it; then let go: everything ends.
+    let mut m = mid(&[]);
+    let mut events = vec![(0, Ev::On(48, 100)), (0, Ev::On(60, 100))];
+    for n in 0..SOUND_COUNT {
+        let at = n * 64;
+        events.push((at, Ev::Param("sound", n as f32)));
+        if n % 8 == 0 {
+            events.push((at + 1, Ev::On(64 + (n / 8 % 12) as u8, 90)));
+            events.push((at + 300, Ev::Off(64 + (n / 8 % 12) as u8)));
+        }
+    }
+    let end = SOUND_COUNT * 64 + 400;
+    events.push((end, Ev::Off(48)));
+    events.push((end, Ev::Off(60)));
+    let x = render_in(&mut m, &events, end + secs(6.0), &[64]);
+    assert!(x[0].iter().chain(&x[1]).all(|v| v.is_finite() && v.abs() < 16.0));
+    assert!(peak(&x[0][end + secs(5.5)..]) == 0.0 && m.voices_on() == 0, "every note ends");
+}
+
+#[test]
 fn the_filter_pad_darkens_and_fully_open_passes_the_bank_sound_exactly() {
     let note = [(0, Ev::On(57, 110))];
     let open = render(&mut mid(&[("sound", 1.0)]), &note, secs(0.4));

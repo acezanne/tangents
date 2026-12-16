@@ -431,7 +431,7 @@ impl Tangents {
     /// rows (or a loop tried) move it; its lane under the shape's panel.
     pub(super) fn physics_slider(&self, owner: u64, p: Param) -> Element<'_, Message> {
         use super::tips::{COL_GAP, ROW_H, VALUE_W};
-        let look = super::bind::SliderLook { label_w: LABEL_W, lead: 0.0, value_w: VALUE_W, height: ROW_H, gap: COL_GAP };
+        let look = super::bind::SliderLook { label_w: LABEL_W, lead: 0.0, value_w: VALUE_W, height: ROW_H, gap: COL_GAP, cut: false };
         // Where it does nothing now, its tip says why (always a tip: the tree keeps its shape).
         let tip = Some(self.physics_settings(owner).and_then(|s| phys::inert(&s, p)).unwrap_or(phys::about(p)));
         match self.binding(Self::physics_axes(owner, p), p.name(), tip) {

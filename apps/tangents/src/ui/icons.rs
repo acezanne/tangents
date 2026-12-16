@@ -22,8 +22,6 @@ pub enum Icon {
     ChevronLeft,
     Speaker,
     SpeakerOff,
-    /// The canvas list's mute toggle: the speaker's body alone (lit in the mute colour when on).
-    Mute,
     /// A small plain speaker with one wave: "play this sound" (the drum rows' audition).
     Audition,
     Window,
@@ -106,11 +104,14 @@ pub enum Icon {
     Knife,
     /// Locked: a padlock.
     Lock,
+    /// Unlocked: the padlock, its shackle swung open (the canvas list's lock while off).
+    LockOpen,
+    /// A diagonal stroke alone, to lay over another glyph in a colour of its own (the canvas
+    /// list's hidden eye: struck through in the accent).
+    Strike,
     /// Shown: an eye; hidden: the eye struck through.
     Eye,
     EyeOff,
-    /// Solo: headphones.
-    Solo,
     /// A target to pick (physics tangents): a ring with four ticks and a dot in it.
     Target,
     /// Tangential physics: an arc and a small ball leaving it along its tangent.
@@ -133,11 +134,23 @@ pub enum Icon {
 struct Glyph {
     icon: Icon,
     color: Color,
+    /// The stroke's width (points).
+    weight: f32,
+}
+
+/// The icons' stroke, and the thin one (see [`icon_thin`]).
+const WEIGHT: f32 = 1.5;
+const THIN: f32 = 1.0;
+
+/// An icon `size` pixels square drawn in a thin (1 point) stroke: the canvas list's minimal
+/// glyphs.
+pub fn icon_thin<'a, M: 'a>(which: Icon, size: f32, color: Color) -> Element<'a, M> {
+    canvas::Canvas::new(Glyph { icon: which, color, weight: THIN }).width(size).height(size).into()
 }
 
 /// An icon `size` pixels square.
 pub fn icon<'a, M: 'a>(which: Icon, size: f32, color: Color) -> Element<'a, M> {
-    canvas::Canvas::new(Glyph { icon: which, color }).width(size).height(size).into()
+    canvas::Canvas::new(Glyph { icon: which, color, weight: WEIGHT }).width(size).height(size).into()
 }
 
 fn p(x: f32, y: f32) -> Point {
@@ -311,10 +324,6 @@ fn shape(icon: Icon) -> (Path, bool) {
                 poly(b, &[(16.0, 9.5), (21.0, 14.5)]);
                 poly(b, &[(21.0, 9.5), (16.0, 14.5)]);
             }
-        }
-        Icon::Mute => {
-            poly(b, &[(7.0, 9.5), (10.5, 9.5), (15.5, 5.5), (15.5, 18.5), (10.5, 14.5), (7.0, 14.5)]);
-            b.close();
         }
         Icon::Audition => {
             poly(b, &[(5.0, 10.0), (8.0, 10.0), (11.5, 7.0), (11.5, 17.0), (8.0, 14.0), (5.0, 14.0)]);
@@ -555,6 +564,13 @@ fn shape(icon: Icon) -> (Path, bool) {
             arc(b, (12.0, 8.0), 3.5, 180.0, 360.0);
             poly(b, &[(15.5, 8.0), (15.5, 11.5)]);
         }
+        Icon::LockOpen => {
+            b.rounded_rectangle(p(5.5, 11.5), Size::new(13.0, 9.0), 1.5.into());
+            poly(b, &[(8.5, 11.5), (8.5, 6.5)]);
+            arc(b, (12.0, 6.5), 3.5, 180.0, 360.0);
+            poly(b, &[(15.5, 6.5), (15.5, 8.0)]);
+        }
+        Icon::Strike => poly(b, &[(5.0, 19.0), (19.0, 5.0)]),
         Icon::Eye | Icon::EyeOff => {
             b.move_to(p(3.0, 12.0));
             b.bezier_curve_to(p(7.0, 6.0), p(17.0, 6.0), p(21.0, 12.0));
@@ -564,11 +580,6 @@ fn shape(icon: Icon) -> (Path, bool) {
             if icon == Icon::EyeOff {
                 poly(b, &[(5.0, 19.0), (19.0, 5.0)]);
             }
-        }
-        Icon::Solo => {
-            arc(b, (12.0, 13.0), 7.0, 180.0, 360.0);
-            b.rounded_rectangle(p(4.0, 13.0), Size::new(3.0, 6.0), 1.0.into());
-            b.rounded_rectangle(p(17.0, 13.0), Size::new(3.0, 6.0), 1.0.into());
         }
         Icon::Mixdown => {
             b.circle(p(12.0, 12.0), 8.5);
@@ -609,6 +620,11 @@ fn shape(icon: Icon) -> (Path, bool) {
 /// Draws `which` `size` pixels square into a canvas frame, centred on `at` (for canvases that
 /// show icons themselves, such as the drum gutter).
 pub fn draw(f: &mut Frame, which: Icon, at: Point, size: f32, color: Color) {
+    draw_weighted(f, which, at, size, color, WEIGHT);
+}
+
+/// [`draw`] with a stroke `weight` points wide.
+fn draw_weighted(f: &mut Frame, which: Icon, at: Point, size: f32, color: Color, weight: f32) {
     f.with_save(|f| {
         let scale = size / 24.0;
         f.translate(Vector::new(at.x - size / 2.0, at.y - size / 2.0));
@@ -617,7 +633,7 @@ pub fn draw(f: &mut Frame, which: Icon, at: Point, size: f32, color: Color) {
         if fill {
             f.fill(&path, color);
         } else {
-            let stroke = Stroke { width: 1.5 / scale.max(0.1), line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
+            let stroke = Stroke { width: weight / scale.max(0.1), line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
             f.stroke(&path, stroke.with_color(color));
         }
     });
@@ -629,7 +645,7 @@ impl<M> canvas::Program<M> for Glyph {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
         let size = bounds.width.min(bounds.height);
-        draw(&mut f, self.icon, Point::new(bounds.width / 2.0, bounds.height / 2.0), size, self.color);
+        draw_weighted(&mut f, self.icon, Point::new(bounds.width / 2.0, bounds.height / 2.0), size, self.color, self.weight);
         vec![f.into_geometry()]
     }
 }

@@ -19,7 +19,7 @@ use crate::ui::palette::{self, COLUMNS, PALETTE, SIGNATURES};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, TEXT_SM};
 use iced::widget::{Column, Row, button, column, container, mouse_area, row, slider, space, text, text_input};
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
+use iced::{Alignment, Background, Border, Color, Element, Length};
 use soundcraft_engine::model::TrackId;
 
 /// The width of a setting's label column.
@@ -75,7 +75,8 @@ impl Tangents {
         let e = self.effective(t);
         let id = t.0;
         let pop = |p: Popup| self.view.popup == Some(p);
-        let mut rows = Column::new().spacing(0).padding(Padding { left: 6.0, right: 2.0, ..Padding::ZERO });
+        // (On its well's ground, padded there: see `head_switch`.)
+        let mut rows = Column::new().spacing(0);
         if !drums {
             let root = anchored(
                 button(crate::ui::controls::with_caret(

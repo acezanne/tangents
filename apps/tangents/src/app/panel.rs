@@ -178,6 +178,13 @@ fn hang<'a>(e: impl Into<Element<'a, Message>>, left: f32, right: f32) -> Elemen
     container(e).padding(Padding { left: -left, right: -right, ..Padding::ZERO }).into()
 }
 
+/// A pad's footer of toggles (see `pads::footed`): `items` in a row wrapped onto more lines
+/// where the pad is narrow, the toggles' LEDs on the pad's edges (their grounds hang out by
+/// their inset).
+fn pad_foot<'a>(items: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    hang(Row::with_children(items).spacing(2).align_y(Alignment::Center).wrap().vertical_spacing(2), TOGGLE_INSET, TOGGLE_INSET)
+}
+
 /// The inspector's head (see `inspector_head`): its name's line, its action strip (an icon
 /// button's height) and the room between them; as tall as the sends' pad.
 const HEAD_NAME_H: f32 = 20.0;
@@ -190,6 +197,10 @@ const MIDI_DETAIL_GAP: f32 = 8.0;
 /// The "midi out" toggle's words sit this far inside its ground (its padding): pulled out by as
 /// much, they end on the words' column's right edge, beside the sends pad.
 const TOGGLE_INSET: f32 = 6.0;
+/// Mute and solo on the name's line, about as wide as they show (see `Tangents::mute_solo`),
+/// and the name's letters (15 pt, a little generous): what a long name is cut short to.
+const MUTE_SOLO_W: f32 = 96.0;
+const HEAD_NAME_CH: f32 = 8.5;
 
 impl Tangents {
     pub(super) fn panel(&self) -> Element<'_, Message> {
@@ -678,7 +689,13 @@ impl Tangents {
     pub(super) fn inspector_head(&self) -> Element<'_, Message> {
         let ch = self.tab();
         let color = self.channel_color(ch);
-        let mut name = row![text(self.channel_name(ch)).type_size(15).font(theme::name()).wrapping(text::Wrapping::None)].spacing(8).align_y(Alignment::Center);
+        // A track's mute and solo at the name line's right end, over "midi out" (see
+        // [`Self::mute_solo`]); a long name gives way to them, cut short with "…".
+        let toggles = self.mute_solo(ch);
+        let words_w = pads::inner(self.view.pane_w) - xy::WIDTH - 12.0;
+        let room = words_w - if toggles.is_some() { MUTE_SOLO_W + 8.0 } else { 0.0 };
+        let shown = crate::ui::toolbar::cut_to(&self.channel_name(ch), (room / HEAD_NAME_CH).floor().max(1.0) as usize);
+        let mut name = row![text(shown).type_size(15).font(theme::name()).wrapping(text::Wrapping::None)].spacing(8).align_y(Alignment::Center);
         // Parameters of this track the matrix drives: a small mark, what they are under it.
         let driven = self.studio.channel_track(ch).map(|t| self.matrix_driven(t.0)).unwrap_or_default();
         if !driven.is_empty() {
@@ -689,7 +706,11 @@ impl Tangents {
                 iced::widget::tooltip::Position::Bottom,
             ));
         }
-        let name = container(name).height(HEAD_NAME_H).align_y(Alignment::Center).clip(true);
+        let name = container(name).width(Length::Fill).height(HEAD_NAME_H).align_y(Alignment::Center).clip(true);
+        let name: Element<'_, Message> = match toggles {
+            Some(t) => row![name, t].spacing(8).height(HEAD_NAME_H).align_y(Alignment::Center).into(),
+            None => name.into(),
+        };
         let strip = container(self.action_strip(ch, color)).height(HEAD_STRIP_H).align_y(Alignment::Center);
         let words = column![name, strip].spacing(HEAD_LINE_GAP).width(Length::Fill);
         let pad: Element<'_, Message> = if matches!(ch, Channel::Main | Channel::Aux(_)) {
@@ -698,6 +719,26 @@ impl Tangents {
             self.sends_pad(ch, color)
         };
         row![words, pad].spacing(12).align_y(Alignment::Start).height(HEAD_H).into()
+    }
+
+    /// Channel `ch`'s mute and solo as toggles (an LED in the mixer's mute and solo colours and
+    /// a word, as "midi out" under them, their words ending on its right edge): the mixer strip's
+    /// own (the same messages: the same state, undo and solo logic). None where the mixer has no
+    /// mute or solo for the channel (main, the auxes): the name line has its whole width.
+    fn mute_solo(&self, ch: Channel) -> Option<Element<'_, Message>> {
+        if matches!(ch, Channel::Main | Channel::Aux(_)) {
+            return None;
+        }
+        let t = self.studio.channel_track(ch)?;
+        let mute = crate::ui::audio_header::tip(
+            controls::toggle_in("mute", self.studio.muted(t), theme::mute(), Some(mix(MixMsg::Mute(ch)))),
+            "mute: this track silent (as its mute in the mixer)",
+        );
+        let solo = crate::ui::audio_header::tip(
+            controls::toggle_in("solo", self.studio.soloed(t), theme::solo(), Some(mix(MixMsg::Solo(ch)))),
+            "solo: only the soloed tracks heard (as its solo in the mixer)",
+        );
+        Some(hang(row![mute, solo].spacing(HEAD_ACTION_GAP).align_y(Alignment::Center), 0.0, TOGGLE_INSET))
     }
 
     /// The inspected track's actions, in a row of small icons under its name: its colour (the
@@ -1405,13 +1446,14 @@ impl Tangents {
             self.mix_axes(target, id("mod_type"), ch),
             None,
             move |driven, pick| {
+                // (Wrapped onto more lines where the modulate pad is narrow.)
                 let mut types = row![].spacing(2).align_y(Alignment::Center);
                 for (k, name) in MODS.iter().enumerate() {
                     let on = k == driven.unwrap_or(kind);
                     let mark = if driven.is_some() && on { controls::Mark::Driven } else { controls::Mark::None };
                     types = types.push(controls::toggle_marked(*name, on, Some(pick(k)), mark));
                 }
-                types.into()
+                types.wrap().vertical_spacing(2).into()
             },
             move |k| super::basics::set(ch, slot, path.id("mod_type"), k as f32),
         );
@@ -1424,16 +1466,18 @@ impl Tangents {
         s.automated = self.studio.fx_automated(ch, slot, id("saturation"));
         s.color = ink;
         let saturation = self.param_bound(target, id("saturation"), ch, s);
-        let middle = pads::flanked(inner, side, fader, pad(Which::Comp), pad(Which::Mod), saturation);
-        // Quiet rows under them: the makeup's switch and amount; the modulation's kind; on the
-        // send side, its tap and level.
-        let makeup = row![switch, amount].spacing(6).align_y(Alignment::Center);
-        let types = row![space().width(Length::Fill), types].align_y(Alignment::Center);
-        let mut quiet = column![makeup, types].spacing(4);
+        // Under each pad its own options, in its column (wrapped onto more lines where the pad is
+        // narrow): the compressor's makeup switch and amount; the modulation's kind. The toggles'
+        // LEDs on the pad's left edge (their grounds hang out by their inset).
+        let comp = pads::footed(pad(Which::Comp), pad_foot(vec![switch, container(amount).padding([0.0, TOGGLE_INSET]).into()]), side);
+        let modulate = pads::footed(pad(Which::Mod), pad_foot(vec![types]), side);
+        let middle = pads::flanked(inner, side, fader, comp, modulate, saturation);
+        // On the send side, under them: its tap and level.
+        let mut col = column![top, middle].spacing(8);
         if path == Path::Send {
-            quiet = quiet.push(self.basics_tap(ch, slot));
+            col = col.push(self.basics_tap(ch, slot));
         }
-        column![top, middle, quiet].spacing(8).into()
+        col.into()
     }
 
     /// tg-basics' send side's tap (`pre · post`, a bound choice) and, before the fader, its
@@ -1455,7 +1499,7 @@ impl Tangents {
         // The level: shown before the fader only; its room kept (the row keeps its shape).
         let level: Element<'_, Message> = match self.binding(self.mix_axes(target, "send.level", ch), "level", Some("the sends' feed before the fader: it scales both sends")) {
             Some(b) if pre => {
-                let look = crate::app::bind::SliderLook { label_w: 30.0, lead: 0.0, value_w: 52.0, height: 22.0, gap: 6.0 };
+                let look = crate::app::bind::SliderLook { label_w: 30.0, lead: 0.0, value_w: 52.0, height: 22.0, gap: 6.0, cut: false };
                 self.bound_hslider(&b, None, look)
             }
             _ => space().into(),

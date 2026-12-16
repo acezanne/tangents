@@ -6,10 +6,15 @@
 //! Neither the click nor the fit is an undo step.
 //!
 //! The list is text on the canvas, no panel behind it: only the row under the pointer gets a
-//! faint backing (and the active one its name's pill). Each row has four small toggles, shown
-//! while the pointer is on the row (and always while on): lock (its shapes cannot be selected, moved, cut or erased; drawn receded), hide (its
-//! shapes and note marks are not drawn nor picked; it still sounds), both view settings kept
-//! per instrument in the tangents file; and mute and solo, the mixer's own (an undo step each).
+//! faint backing (and the active one its name's pill). Each row starts with a minimal grid of
+//! fixed columns, always shown, so they line up down the list: the colour dot (a click as on the
+//! name), mute and solo (rings in the mixer's mute and solo colours, a filled dot while on: the
+//! mixer's own, an undo step each), the eye (hide: its shapes and note marks are not drawn nor
+//! picked, it still sounds; hidden, the eye struck through in the accent) and the lock (its
+//! shapes cannot be selected, moved, cut or erased, drawn receded; locked, the shackle closed
+//! and the padlock in the accent), both view settings kept per instrument in the tangents
+//! file; then the name and the number of shapes. A row without one of them (the curves have no
+//! mute or solo) leaves its column empty.
 //!
 //! Under them, while there are any, the modulation curves (see `Shape::mod_curve`): a row of
 //! their own, "curves", with lock and hide (they play nothing, so no mute or solo); a click
@@ -23,7 +28,7 @@ use crate::model::shapes::Shape;
 use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, MIN_PX_PER_BEAT, Viewport, grid_room};
 use crate::state::CanvasTool;
 use crate::ui::theme;
-use crate::ui::icons::{Icon, icon};
+use crate::ui::icons::{Icon, icon, icon_thin};
 use iced::widget::{Column, button, container, mouse_area, row, text};
 use iced::{Alignment, Element, Length, Padding};
 
@@ -59,6 +64,9 @@ const GROUPS_SHOWN: usize = 3;
 const TOGGLE: f32 = 20.0;
 const GLYPH: f32 = 15.0;
 
+/// A mute or solo column's ring: its colour's, faint, while off; a filled dot, lit, while on.
+const RING: f32 = 9.0;
+
 /// One of a row's toggles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
@@ -66,6 +74,54 @@ pub enum Flag {
     Hide,
     Mute,
     Solo,
+}
+
+/// The id of a grid column's cell (what the window's geometry test measures).
+pub const CELL_ID: &str = "canvas-list.cell";
+
+/// A row's grid (see the module notes): `lead` (the dot's column), mute, solo, eye and lock
+/// (`toggles`: each (flag, on, tip); None leaves its column empty), then `pick` (the name).
+fn grid<'a>(i: usize, lead: Element<'a, Message>, toggles: [Option<(Flag, bool, &'static str)>; 4], pick: Element<'a, Message>) -> iced::widget::Row<'a, Message> {
+    let column = |e: Element<'a, Message>| container(e).width(TOGGLE).id(iced::advanced::widget::Id::new(CELL_ID));
+    let mut r = row![column(lead)].spacing(0).align_y(Alignment::Center);
+    for t in toggles {
+        r = r.push(column(match t {
+            Some((f, on, tip)) => cell(glyph(f, on), Message::CanvasFlag(i, f), tip),
+            None => iced::widget::space().width(TOGGLE).height(TOGGLE).into(),
+        }));
+    }
+    r.push(iced::widget::space().width(2)).push(pick)
+}
+
+/// A grid cell: `g` in the middle of a [`TOGGLE`] square button (the hit), its tip over it.
+fn cell<'a>(g: Element<'a, Message>, m: Message, tip: &'static str) -> Element<'a, Message> {
+    let b = button(container(g).center(Length::Fill)).width(TOGGLE).height(TOGGLE).padding(0).style(theme::icon_button(false)).on_press(m);
+    let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+    iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4).into()
+}
+
+/// Toggle `f`'s glyph, `on` or off (see the module notes).
+fn glyph<'a>(f: Flag, on: bool) -> Element<'a, Message> {
+    match f {
+        Flag::Mute | Flag::Solo => {
+            let c = if f == Flag::Mute { theme::mute() } else { theme::solo() };
+            container(iced::widget::space().width(RING).height(RING))
+                .style(move |_: &iced::Theme| container::Style {
+                    background: on.then_some(iced::Background::Color(c)),
+                    border: iced::Border { color: if on { c } else { theme::fade(c, 0.6) }, width: 1.0, radius: (RING / 2.0).into() },
+                    shadow: if on { iced::Shadow { color: theme::fade(c, 0.6), offset: iced::Vector::ZERO, blur_radius: 5.0 } } else { iced::Shadow::default() },
+                    ..container::Style::default()
+                })
+                .into()
+        }
+        Flag::Hide => {
+            // (The strike always there, unseen while shown: the tree keeps its shape.)
+            let strike = if on { theme::accent() } else { iced::Color::TRANSPARENT };
+            iced::widget::stack![icon_thin(Icon::Eye, GLYPH, theme::text_faint()), icon_thin(Icon::Strike, GLYPH, strike)].into()
+        }
+        Flag::Lock if on => icon_thin(Icon::Lock, GLYPH, theme::accent()),
+        Flag::Lock => icon_thin(Icon::LockOpen, GLYPH, theme::text_faint()),
+    }
 }
 
 impl Tangents {
@@ -141,8 +197,8 @@ impl Tangents {
         }
     }
 
-    /// The list, for the canvas's lower left corner (None: no instruments). A row's toggles
-    /// (lock, hide, mute, solo) show while the pointer is on it; one that is on shows always.
+    /// The list, for the canvas's lower left corner (None: no instruments). Each row's grid
+    /// (dot, mute, solo, eye, lock) shows always, in fixed columns (see the module notes).
     /// About where the list is in a canvas `size` big (its rows with their toggles), so a
     /// selection's panel can keep off it (see `tips`).
     pub(super) fn canvas_list_reach(&self, size: iced::Size) -> Option<iced::Rectangle> {
@@ -184,31 +240,18 @@ impl Tangents {
             });
             let name = text(self.channel_name(Channel::Inst(i))).type_size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
             let count = text(n.to_string()).type_size(theme::TEXT_SM).color(theme::text_faint());
-            let line = row![dot, name, count].spacing(6).align_y(Alignment::Center);
+            let line = row![name, count].spacing(6).align_y(Alignment::Center);
             let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
             let hover = self.view.list_hover == Some(i);
             let (muted, soloed) = (self.studio.muted(inst.track), self.studio.soloed(inst.track));
+            let lead = cell(dot.into(), Message::CanvasInst(i), "its shapes selected, the canvas fitted to them");
             let toggles = [
-                (Flag::Lock, locked, Icon::Lock, theme::text(), if locked { "unlock shapes" } else { "lock shapes" }),
-                (Flag::Hide, hidden, if hidden { Icon::EyeOff } else { Icon::Eye }, theme::text(), if hidden { "show shapes" } else { "hide shapes" }),
-                (Flag::Mute, muted, Icon::Mute, theme::mute(), "mute"),
-                (Flag::Solo, soloed, Icon::Solo, theme::solo(), "solo"),
+                Some((Flag::Mute, muted, "mute")),
+                Some((Flag::Solo, soloed, "solo")),
+                Some((Flag::Hide, hidden, if hidden { "show shapes" } else { "hide shapes" })),
+                Some((Flag::Lock, locked, if locked { "unlock shapes" } else { "lock shapes" })),
             ];
-            let mut r = row![pick].spacing(2).align_y(Alignment::Center);
-            for (f, lit, glyph, lit_ink, tip) in toggles {
-                if !(hover || lit) {
-                    r = r.push(iced::widget::space().width(TOGGLE).height(TOGGLE));
-                    continue;
-                }
-                let b = button(container(icon(glyph, GLYPH, if lit { lit_ink } else { theme::text_faint() })).center(Length::Fill))
-                    .width(TOGGLE)
-                    .height(TOGGLE)
-                    .padding(0)
-                    .style(theme::icon_button(false))
-                    .on_press(Message::CanvasFlag(i, f));
-                let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-                r = r.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
-            }
+            let r = grid(i, lead, toggles, pick.into());
             // Text on the canvas; only the row under the pointer gets a faint backing, so its
             // toggles read over the shapes (the active one has its own, the name's pill).
             let r = container(r).style(move |_: &iced::Theme| container::Style {
@@ -249,27 +292,17 @@ impl Tangents {
         let ink = if hidden { theme::text_faint() } else { theme::text_dim() };
         let name = text("curves").type_size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
         let count = text(n.to_string()).type_size(theme::TEXT_SM).color(theme::text_faint());
-        let line = row![glyph, name, count].spacing(4).align_y(Alignment::Center);
-        let pick = button(line).padding([2, 3]).style(theme::icon_button(false)).on_press(Message::CanvasInst(CURVES));
-        let mut r = row![pick].spacing(2).align_y(Alignment::Center);
+        let line = row![name, count].spacing(6).align_y(Alignment::Center);
+        let pick = button(line).padding([2, 5]).style(theme::icon_button(false)).on_press(Message::CanvasInst(CURVES));
+        // Their wave in the dot's column; they play nothing: no mute nor solo.
+        let lead = cell(glyph, Message::CanvasInst(CURVES), "the curves selected, the canvas fitted to them");
         let toggles = [
-            (Flag::Lock, locked, Icon::Lock, if locked { "unlock curves" } else { "lock curves" }),
-            (Flag::Hide, hidden, if hidden { Icon::EyeOff } else { Icon::Eye }, if hidden { "show curves" } else { "hide curves" }),
+            None,
+            None,
+            Some((Flag::Hide, hidden, if hidden { "show curves" } else { "hide curves" })),
+            Some((Flag::Lock, locked, if locked { "unlock curves" } else { "lock curves" })),
         ];
-        for (f, lit, glyph, tip) in toggles {
-            if !(hover || lit) {
-                r = r.push(iced::widget::space().width(TOGGLE).height(TOGGLE));
-                continue;
-            }
-            let b = button(container(icon(glyph, GLYPH, if lit { theme::text() } else { theme::text_faint() })).center(Length::Fill))
-                .width(TOGGLE)
-                .height(TOGGLE)
-                .padding(0)
-                .style(theme::icon_button(false))
-                .on_press(Message::CanvasFlag(CURVES, f));
-            let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-            r = r.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
-        }
+        let r = grid(CURVES, lead, toggles, pick.into());
         let r = container(r).style(move |_: &iced::Theme| container::Style {
             background: hover.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
             border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
@@ -342,27 +375,15 @@ impl Tangents {
             let i = group_row(g);
             let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
             let hover = self.view.list_hover == Some(i);
+            // Its instruments' dots stay by its name (several: no one colour for the column).
+            let lead = iced::widget::space().width(TOGGLE).height(TOGGLE).into();
             let toggles = [
-                (Flag::Lock, locked, Icon::Lock, theme::text(), if locked { "unlock group" } else { "lock group" }),
-                (Flag::Hide, hidden, if hidden { Icon::EyeOff } else { Icon::Eye }, theme::text(), if hidden { "show group" } else { "hide group" }),
-                (Flag::Mute, muted, Icon::Mute, theme::mute(), "mute group"),
-                (Flag::Solo, soloed, Icon::Solo, theme::solo(), "solo group"),
+                Some((Flag::Mute, muted, "mute group")),
+                Some((Flag::Solo, soloed, "solo group")),
+                Some((Flag::Hide, hidden, if hidden { "show group" } else { "hide group" })),
+                Some((Flag::Lock, locked, if locked { "unlock group" } else { "lock group" })),
             ];
-            let mut r = row![pick].spacing(2).align_y(Alignment::Center);
-            for (f, lit, glyph, lit_ink, tip) in toggles {
-                if !(hover || lit) {
-                    r = r.push(iced::widget::space().width(TOGGLE).height(TOGGLE));
-                    continue;
-                }
-                let b = button(container(icon(glyph, GLYPH, if lit { lit_ink } else { theme::text_faint() })).center(Length::Fill))
-                    .width(TOGGLE)
-                    .height(TOGGLE)
-                    .padding(0)
-                    .style(theme::icon_button(false))
-                    .on_press(Message::CanvasFlag(i, f));
-                let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-                r = r.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
-            }
+            let r = grid(i, lead, toggles, pick.into());
             let r = container(r).padding(Padding { left: if folded { 10.0 } else { 0.0 }, ..Padding::ZERO }).style(move |_: &iced::Theme| container::Style {
                 background: hover.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
                 border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
@@ -537,5 +558,49 @@ mod tests {
         let _ = a.update(Message::CanvasFlag(0, Flag::Solo));
         assert!(a.studio.soloed(a.studio.instruments()[0].track));
         assert_eq!(a.quiet(), vec![false, true]);
+    }
+
+    #[test]
+    fn every_rows_grid_lines_up_in_five_columns_always_shown() {
+        use iced::advanced::widget::{Id, Operation};
+        #[derive(Default)]
+        struct Cells(Vec<iced::Rectangle>);
+        impl Operation for Cells {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
+                if id == Some(&Id::new(CELL_ID)) {
+                    self.0.push(bounds);
+                }
+            }
+        }
+        for size in ["1440x900", "960x640"] {
+            let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+                eprintln!("no GPU: skipped");
+                return;
+            };
+            look.step(&format!("size={size}")).unwrap();
+            // Two instruments, a group and a curve; nothing hovered.
+            assert!(crate::app::look_step(&mut look.app, "group-demo"));
+            look.app.view.list_hover = None;
+            look.settle(&[]);
+            let mut c = Cells::default();
+            look.operate(&mut c);
+            let mut rows: Vec<Vec<iced::Rectangle>> = Vec::new();
+            for r in c.0 {
+                match rows.iter_mut().find(|row| (row[0].y - r.y).abs() < 0.5) {
+                    Some(row) => row.push(r),
+                    None => rows.push(vec![r]),
+                }
+            }
+            assert!(rows.len() >= 4, "{size}: the instruments', the group's and the curves' rows: {}", rows.len());
+            for row in &rows {
+                assert_eq!(row.len(), 5, "{size}: five columns in every row");
+                for (k, (a, b)) in row.iter().zip(&rows[0]).enumerate() {
+                    assert!((a.x - b.x).abs() <= 0.5 && (a.width - TOGGLE).abs() <= 0.5, "{size}: column {k} at {} in one row, {} in the first", a.x, b.x);
+                }
+            }
+        }
     }
 }

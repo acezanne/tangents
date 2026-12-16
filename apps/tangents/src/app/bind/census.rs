@@ -83,6 +83,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("panel.rs", "controls::group(", 2, "owner decision: a drum row's variation (folded to one row, and unfolded)"),
     ("panel.rs", "controls::stepper(", 1, "routing: midi out's channel"),
     ("panel.rs", "controls::toggle(", 3, "routing: midi out; a gamepad's mapping: spring and gyro → sends"),
+    ("panel.rs", "toggle_in(", 2, "owner decision: the head's mute and solo, the mixer strip's own (not matrix targets there either: the strip's beads are plain buttons)"),
     ("parts.rs", "controls::group(", 1, "owner decision: a part's snap"),
     ("parts.rs", "controls::stepper(", 1, "owner decision: a part's start"),
     ("rec_lane.rs", "toggle_in(", 1, "ui only: a take lane's repeat (its pick's playback)"),

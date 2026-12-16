@@ -609,7 +609,7 @@ impl Tangents {
     /// when none has it.
     fn shape_row(&self, ids: &[u64], f: Field) -> Option<Element<'_, Message>> {
         let b = self.shape_binding(ids, f)?;
-        let look = super::bind::SliderLook { label_w: LABEL_W, lead: 0.0, value_w: VALUE_W, height: ROW_H, gap: COL_GAP };
+        let look = super::bind::SliderLook { label_w: LABEL_W, lead: 0.0, value_w: VALUE_W, height: ROW_H, gap: COL_GAP, cut: false };
         Some(self.bound_hslider(&b, Some(self.shape_panel_host()), look))
     }
 

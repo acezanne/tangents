@@ -34,6 +34,11 @@ pub enum Scale {
     Physics(soundcraft_mix::physics::Param),
 }
 
+/// Whether `p` is tg-mid's `sound` (its readout numbered).
+fn is_mid_sound(p: &'static ParamInfo) -> bool {
+    soundcraft_dsp::plugins::mid::MID_INFO.param("sound").is_some_and(|s| std::ptr::eq(s, p))
+}
+
 /// An axis' travel, taper, steps, readout and default (see the module notes).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spec {
@@ -109,6 +114,8 @@ impl Spec {
     pub fn text(&self, v: f64) -> String {
         match self.scale {
             Scale::Field(f) => f.text(v),
+            // tg-mid's sound: its number in the list (from 1) and its name.
+            Scale::Param(p) if is_mid_sound(p) => format!("{} · {}", v.round().max(0.0) as i64 + 1, p.format(v as f32).to_lowercase()),
             Scale::Param(p) => p.format(v as f32).to_lowercase(),
             Scale::Range { decimals, unit, .. } => {
                 let n = format!("{v:.prec$}", prec = usize::from(decimals));

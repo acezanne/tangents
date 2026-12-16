@@ -24,12 +24,30 @@ use crate::ui::controls::{self, Mark};
 use crate::ui::theme;
 use crate::ui::theme::Typeset as _;
 use iced::widget::{Row, button, column, container, row, space, text};
+use iced::advanced::widget::Id;
 use iced::{Alignment, Element, Length, Padding};
 
-/// The room between the switch and the panel it opens.
-const PANEL_GAP: f32 = 8.0;
+/// The room between the switch and the panel it opens: a small gap, the panel's corners round
+/// as the capsule's ends (a square-topped panel under a capsule's round ends would not join).
+const PANEL_GAP: f32 = 6.0;
 /// A segment's padding (vertical, horizontal), as the sound switches' options.
 const SEG_PAD: [f32; 2] = [2.0, 7.0];
+/// The head's rows hang past the inspector's content by an option row's inset at the left and
+/// by its inset and a chevron's margin at the right (see `panel::row_edge`): the switch and the
+/// panels are brought back to the content's edges.
+const TO_CONTENT: Padding = Padding {
+    top: 0.0,
+    bottom: 0.0,
+    left: super::panel::ROW_INSET,
+    right: super::panel::ROW_INSET + super::panel::CHEVRON_MARGIN,
+};
+/// How far `panel::row_edge` pulls the inspector's rows up (into the list's clip).
+const ROW_LIFT: f32 = 4.0;
+/// The ids of the switch's capsule, of each of its segments and of the open panel's well (what
+/// the window's geometry tests measure).
+pub const SWITCH_ID: &str = "head.switch";
+pub const SEGMENT_ID: &str = "head.segment";
+pub const WELL_ID: &str = "head.well";
 /// The room between a segment's LED and its word.
 const LED_GAP: f32 = 5.0;
 
@@ -70,10 +88,15 @@ fn tip(p: HeadPanel, fits: bool, drums: bool) -> &'static str {
     }
 }
 
-/// A panel's slot: `body` while its segment is open, else empty and of no height.
+/// A panel's slot: `body` while its segment is open, on the secondary background (a padded
+/// well, as the drum pad's, see `theme::secondary_well`) the content's width, just under the
+/// switch; else empty and of no height.
 fn slot<'a>(s: &Segment, body: Option<Element<'a, Message>>) -> Element<'a, Message> {
     match body.filter(|_| s.open) {
-        Some(b) => container(b).padding(Padding { top: PANEL_GAP, ..Padding::ZERO }).width(Length::Fill).into(),
+        Some(b) => {
+            let well = container(b).padding(theme::WELL_PAD).width(Length::Fill).style(theme::secondary_well(false)).id(Id::new(WELL_ID));
+            container(well).padding(Padding { top: PANEL_GAP, ..TO_CONTENT }).width(Length::Fill).into()
+        }
         None => container(space()).height(0).width(Length::Fill).into(),
     }
 }
@@ -99,9 +122,10 @@ impl Tangents {
         s.grid.is_some() || s.swing.is_some() || (!drums && (s.root.is_some() || s.mode.is_some() || s.chord_role.is_some()))
     }
 
-    /// The three-way switch: one capsule, an LED and a word per segment.
+    /// The three-way switch: one capsule the content's width, its three segments sharing it
+    /// equally, an LED and a word in each one's middle.
     fn head_switch(&self, segments: [Segment; 3], drums: bool) -> Element<'_, Message> {
-        let mut r = Row::new().align_y(Alignment::Center);
+        let mut r = Row::new().align_y(Alignment::Center).width(Length::Fill);
         for (i, (s, (_, label))) in segments.iter().zip(LABELS).enumerate() {
             if i > 0 {
                 r = r.push(container(space()).width(1).height(10).style(theme::hairline(theme::line_strong())));
@@ -109,13 +133,16 @@ impl Tangents {
             let words = row![controls::led(s.active, theme::accent(), s.fits), text(label).type_size(theme::CAPTION).wrapping(text::Wrapping::None)]
                 .spacing(LED_GAP)
                 .align_y(Alignment::Center);
-            let b = button(words)
+            let b = button(container(words).center_x(Length::Fill))
+                .width(Length::Fill)
                 .padding(SEG_PAD)
                 .style(controls::option_style_mark(s.open, true, Mark::None))
                 .on_press_maybe(s.fits.then(|| press(s.panel)));
-            r = r.push(crate::ui::audio_header::tip(b.into(), tip(s.panel, s.fits, drums)));
+            let seg = crate::ui::audio_header::tip(b.into(), tip(s.panel, s.fits, drums));
+            r = r.push(container(seg).width(Length::Fill).id(Id::new(SEGMENT_ID)));
         }
-        container(container(r).padding(1).style(controls::capsule)).padding(Padding { left: 6.0, ..Padding::ZERO }).into()
+        let capsule = container(r).padding(1).width(Length::Fill).style(controls::capsule).id(Id::new(SWITCH_ID));
+        container(capsule).padding(TO_CONTENT).width(Length::Fill).into()
     }
 
     /// The panels under the switch: each in a slot of its own, the open one shown, the others
@@ -135,7 +162,10 @@ impl Tangents {
         let drums = matches!(ch, Channel::Drums | Channel::DrumTrack(_));
         let segments = self.head_segments()?;
         let sound = if drums { self.drum_switch(t) } else { self.inst_switch(t) };
-        let top = column![self.midi_out_detail(t), self.head_switch(segments, drums), self.head_panels(segments)];
+        // (Given back the room the inspector's rows are pulled up by, `panel::row_edge`: the
+        // first of them, the switch's capsule or the midi out row, whole under the list's top.)
+        let top = column![self.midi_out_detail(t), self.head_switch(segments, drums), self.head_panels(segments)]
+            .padding(Padding { top: ROW_LIFT, ..Padding::ZERO });
         Some(column![top, sound].spacing(theme::CARD_GAP).into())
     }
 }

@@ -191,3 +191,69 @@ fn the_key_panels_preview_plays_on_it() {
     assert_eq!(a.audition.held().pitches(|pt, _| pt == port).len(), 1, "its root sounds on tg-mid");
     a.preview_stop();
 }
+
+#[test]
+fn the_patch_slider_steps_through_the_sounds_with_the_list_one_undo_step_a_drag() {
+    use crate::app::bind::{BoundEvent, BoundInput};
+    use crate::ui::knob::KnobInput;
+    use soundcraft_dsp::plugins::mid::names::SOUNDS;
+    let mut a = app();
+    let ch = crate::model::mix::Channel::Inst(0);
+    let axes = a.inst_axes(ch, &["sound"]);
+    let knob = |a: &mut Tangents, input: KnobInput| {
+        let _ = a.update(Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Knob(input), host: None, apply: None })));
+    };
+    let steps = a.studio.engine.undo_history().len();
+    knob(&mut a, KnobInput::Begin);
+    for _ in 0..4 {
+        knob(&mut a, KnobInput::Drag { dy: -crate::ui::fader::DRAG_RANGE_PX / 8.0, fine: false });
+    }
+    knob(&mut a, KnobInput::End);
+    let sound = a.studio.param("sound").expect("the sound");
+    assert!(sound > 0.0 && sound.fract() == 0.0 && (sound as usize) < SOUND_COUNT, "a whole sound: {sound}");
+    assert_eq!(a.studio.engine.undo_history().len(), steps + 1, "one undo step for the drag");
+    // The list shows it; the slider's readout is its number and name.
+    let n = sound as usize;
+    assert!(crate::app::panel::mid::sound_label(n).ends_with(SOUNDS[n]));
+    let b = a.binding(axes.clone(), "patch", None).expect("a binding");
+    assert_eq!(b.axes[0].readout(), format!("{} · {}", n + 1, SOUNDS[n].to_lowercase()));
+    // Picked in the list, the slider follows (the one parameter).
+    let _ = a.update(Message::Mid(MidMsg::Pick(PROGRAMS)));
+    let b = a.binding(axes.clone(), "patch", None).expect("a binding");
+    assert_eq!(b.axes[0].readout(), format!("{} · {}", PROGRAMS + 1, SOUNDS[PROGRAMS].to_lowercase()));
+    let _ = a.update(Message::Undo);
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.studio.param("sound"), Some(0.0), "undone: the first sound again");
+    // The slider is in the panel (both themes build).
+    let _ = a.update(Message::Mix(crate::app::mixer::MixMsg::Tab(ch)));
+    let _ = a.view();
+}
+
+#[test]
+fn a_lane_on_the_patch_is_heard_and_without_one_the_bounce_is_as_before() {
+    if !bank_here() {
+        eprintln!("skipped: the general midi bank is not in this checkout");
+        return;
+    }
+    let mut a = app();
+    let q = a.studio.ticks_per_beat();
+    a.studio
+        .action("notes", |s, k| {
+            for p in [48u8, 60, 64] {
+                s.add_note(k, &NoteKey { pitch: p, start: 0, length: 2 * q })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let plain = bounce(&mut a);
+    // A lane holding the first sound: as the stored one, exactly.
+    a.studio.add_point("lane", "sound", 0, 0.0).unwrap();
+    assert_eq!(bounce(&mut a), plain, "a lane on the stored sound changes nothing");
+    // The lane on another sound (a kit's place): heard.
+    assert_eq!(a.studio.lane_points(a.studio.synth, "sound").len(), 1, "its point");
+    let _ = a.update(Message::Undo);
+    assert!(a.studio.lane_points(a.studio.synth, "sound").is_empty(), "undone");
+    a.studio.add_point("lane", "sound", 0, 80.0).unwrap();
+    assert!(a.studio.automated(a.studio.synth).iter().any(|p| p == "sound"), "the patch automated");
+    assert_ne!(bounce(&mut a), plain, "the lane's patch is what plays");
+}

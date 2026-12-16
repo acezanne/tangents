@@ -199,7 +199,8 @@ impl BindState {
 
 /// How a lying slider sits in its row (see [`Tangents::bound_hslider`]): its name's width, room
 /// between the name and the slider (for something drawn there, as the anchor picker is), the
-/// readout's width, the row's height.
+/// readout's width, the row's height; whether a readout longer than its width is cut short with
+/// "…" (`cut`: a name, as tg-mid's patch; else it shows whole).
 #[derive(Clone, Copy, Debug)]
 pub struct SliderLook {
     pub label_w: f32,
@@ -207,7 +208,11 @@ pub struct SliderLook {
     pub value_w: f32,
     pub height: f32,
     pub gap: f32,
+    pub cut: bool,
 }
+
+/// A caption's letters, a little generous (what a cut readout is cut to).
+const CAPTION_CH: f32 = 6.0;
 
 impl Tangents {
     /// How `t` is read and written.
@@ -484,7 +489,8 @@ impl Tangents {
             None => name,
         };
         let colour = if a.driven.is_some() { theme::accent() } else { theme::text() };
-        let value = mouse_area(container(text(a.readout()).type_size(theme::CAPTION).color(colour).wrapping(text::Wrapping::None)).align_right(look.value_w)).on_double_click(reset);
+        let readout = if look.cut { crate::ui::toolbar::cut_to(&a.readout(), (look.value_w / CAPTION_CH).floor() as usize) } else { a.readout() };
+        let value = mouse_area(container(text(readout).type_size(theme::CAPTION).color(colour).wrapping(text::Wrapping::None)).align_right(look.value_w)).on_double_click(reset);
         let mut r = row![name];
         if look.lead > 0.0 {
             r = r.push(iced::widget::Space::new().width((look.lead - look.gap).max(0.0)));
