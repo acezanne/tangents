@@ -56,16 +56,6 @@ fn family_ground(left: bool, right: bool) -> container::Style {
     }
 }
 
-/// A welcome tile's own ground: the background, opaque, so the wordmark and its glow (in the
-/// layer under the tiles) never show through. `tint`: an unfolded family's faint fill over it, as the family's ground has it.
-fn own_ground(radius: f32, tint: bool) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(iced::Background::Color(if tint { theme::ink(7) } else { theme::background() })),
-        border: iced::Border { radius: radius.into(), ..iced::Border::default() },
-        ..container::Style::default()
-    }
-}
-
 /// The height of the line of keys at the foot (its padding under it included).
 const FOOT_H: f32 = 46.0;
 
@@ -800,8 +790,9 @@ impl Tangents {
         let open = button(body)
             .padding(if grid { Padding::new(9.0) } else { Padding::new(6.0) })
             .width(if grid { Length::Fixed(tile::TILE_W) } else { Length::Fill })
-            .style(tile::frame(focused, face.current))
+            .style(tile::skin(grid, focused, face.current))
             .on_press(g(GalleryMsg::Open(id.clone())));
+        let open: Element<'_, Message> = if grid { stack![open, tile::glint()].into() } else { open.into() };
         let open = mouse_area(open).on_right_press(g(GalleryMsg::Menu(Some(id.clone())))).on_enter(g(GalleryMsg::Focus(i)));
         let tip = self.tile_tip(l);
         let open = iced::widget::tooltip(
@@ -863,7 +854,7 @@ impl Tangents {
         let b = button(body)
             .padding(if grid { 9 } else { 6 })
             .width(if grid { Length::Fixed(tile::TILE_W) } else { Length::Fill })
-            .style(tile::frame(focused, false))
+            .style(tile::skin(grid, focused, false))
             .on_press(g(GalleryMsg::New));
         mouse_area(b).on_enter(g(GalleryMsg::Focus(0))).into()
     }
@@ -888,11 +879,9 @@ impl Tangents {
                 let mut line = Row::new().align_y(Alignment::Start);
                 for (j, c) in chunk.iter().enumerate() {
                     let i = r * cols + j;
-                    // Each tile on a ground of its own (the background, and a family's fill
-                    // over it), so the wordmark under the tiles never shows through one.
-                    let tint = fams[i].is_some();
-                    let tile = container(container(self.cell_view(i, c, true)).style(own_ground(tile::RADIUS, tint))).style(own_ground(tile::RADIUS, false));
-                    let cell = container(tile).padding(GAP / 2.0);
+                    // Each tile is dark tinted glass (see `tile::glass`): the wordmark and its
+                    // glow show through it, dimmed.
+                    let cell = container(self.cell_view(i, c, true)).padding(GAP / 2.0);
                     let line_cell: Element<'_, Message> = match &fams[i] {
                         Some(f) => {
                             let joined =
@@ -952,7 +941,14 @@ impl Tangents {
         // around and between the tiles) moves the window, as the toolbar's band does in the
         // editor.
         // Fullscreen and settings over it all, where the editor's toolbar has them.
-        stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), logo, page, self.window_corner()]
+        // The version, quiet in the bottom right corner (faint, at the settings' floor size).
+        let version = container(text(crate::version::version_string()).type_size(TEXT_SM).color(theme::text_faint()))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_right(Length::Fill)
+            .align_bottom(Length::Fill)
+            .padding(Padding { right: 16.0, bottom: 12.0, ..Padding::ZERO });
+        stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), logo, page, version, self.window_corner()]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()

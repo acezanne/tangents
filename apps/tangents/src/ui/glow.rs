@@ -122,14 +122,18 @@ pub const FAR_MIN: f32 = 186.0;
 pub const FAR_SHARE: f32 = 0.74;
 
 /// How far the bloom spreads at the pad's edge in a window `window_h` tall whose wordmark's
-/// lowest stroke is at `bottom` (both from the window's top): down to [`FAR_SHARE`] of the
-/// height, never less than [`FAR_MIN`].
+/// lowest stroke is at `bottom` (both from the window's top): [`FAR_REACH`] times the way down
+/// to [`FAR_SHARE`] of the height (never less than [`FAR_REACH`] times [`FAR_MIN`]).
 pub fn far_for(window_h: f32, bottom: f32) -> f32 {
     if window_h <= 0.0 {
         return FAR_MIN;
     }
-    (FAR_SHARE * window_h - bottom).max(FAR_MIN)
+    FAR_REACH * (FAR_SHARE * window_h - bottom).max(FAR_MIN)
 }
+
+/// How far past the old edge the pad's maximum reaches: twice as far as it once did, so it runs
+/// well past the window's edges; the pad's midpoint lands about where the maximum used to.
+pub const FAR_REACH: f32 = 2.0;
 
 impl Glow {
     /// How far the bloom spreads from the strokes (points): from [`NEAR`] by the centre to
@@ -417,6 +421,7 @@ mod tests {
             let far = far_for(h, bottom);
             assert!(far >= FAR_MIN);
             assert!(bottom + far >= h * 2.0 / 3.0, "{h}: reaches {} of {h}", bottom + far);
+            assert!((far - FAR_REACH * (FAR_SHARE * h - bottom).max(FAR_MIN)).abs() < 1e-3, "twice the old reach");
             let g = at(GlowPos::of(1.0, 1.0)).unwrap().with_far(far);
             assert!((g.radius() - far).abs() < 1e-3, "the edge: all of it");
         }
@@ -427,6 +432,9 @@ mod tests {
         let r = |d: f32| at(GlowPos::of(d, 0.0)).map_or(0.0, |g| g.with_far(far).radius());
         assert!(r(0.06) < 40.0, "near the centre: small ({})", r(0.06));
         let steps: Vec<f32> = (1..=20).map(|i| r(i as f32 / 20.0)).collect();
+        // The midpoint lands near where the maximum used to (this window's old far: 540).
+        let old_far = FAR_SHARE * 1000.0 - 200.0;
+        assert!((r(0.5) / old_far - 1.0).abs() < 0.15, "midpoint {} vs old max {old_far}", r(0.5));
         assert!(steps.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.15 * far), "smooth: {steps:?}");
     }
 

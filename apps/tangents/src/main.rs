@@ -72,6 +72,7 @@ mod studio;
 mod tempdir;
 mod track_stops;
 mod ui;
+mod version;
 
 use std::process::ExitCode;
 

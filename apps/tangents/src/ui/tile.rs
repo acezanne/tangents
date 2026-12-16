@@ -159,6 +159,77 @@ pub fn frame(focused: bool, current: bool) -> impl Fn(&Theme, iced::widget::butt
     }
 }
 
+/// How much of the backdrop the welcome tiles' glass hides at its top and bottom (0 … 1): the
+/// glow and the wordmark behind show through the rest, dimmed. At 0.78 and more the primary
+/// text keeps 4.5 : 1 even over pure white behind (see the tests).
+pub const GLASS_TOP: f32 = 0.78;
+pub const GLASS_BOTTOM: f32 = 0.86;
+
+/// The glass of a welcome tile at its top and bottom edge: the ground tinted dark (in the dark
+/// theme; a pale wash on paper), a little lighter at the top, partly transparent. `lit`: how
+/// much brighter (hover, the keyboard's highlight, a press).
+pub fn glass_fill(lit: f32) -> (Color, Color) {
+    let bg = theme::background();
+    let (top, bottom) = if theme::is_dark() { (0.07, 0.0) } else { (0.55, 0.30) };
+    let lift = |k: f32, a: f32| Color { a, ..theme::mix(bg, Color::WHITE, (k + lit).min(1.0)) };
+    (lift(top, GLASS_TOP), lift(bottom, GLASS_BOTTOM))
+}
+
+/// The tile's frame as the welcome screen draws it ([`glass`]) or the dropdown ([`frame`]).
+pub fn skin(grid: bool, focused: bool, current: bool) -> impl Fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    let (a, b) = (glass(focused, current), frame(focused, current));
+    move |t, s| if grid { a(t, s) } else { b(t, s) }
+}
+
+/// A welcome tile: dark tinted glass. A faux one (nothing can be blurred behind it): a partly
+/// transparent tint over the glow and the wordmark, a vertical gradient lighter at the top, a
+/// hairline edge (its brighter top is [`glint`]) and a soft drop shadow. Hover lights it.
+pub fn glass(focused: bool, current: bool) -> impl Fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    use iced::widget::button::Status;
+    move |_, status| {
+        let hot = matches!(status, Status::Hovered | Status::Pressed);
+        let lit = match status {
+            Status::Pressed => 0.16,
+            _ if hot || focused => 0.07,
+            _ => 0.0,
+        };
+        let (top, bottom) = glass_fill(lit);
+        let gradient = iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2)).add_stop(0.0, top).add_stop(1.0, bottom);
+        let edge = if focused {
+            theme::accent()
+        } else if current {
+            fade(theme::accent(), 0.45)
+        } else if hot {
+            ink(60)
+        } else {
+            ink(16)
+        };
+        let shade = if focused { fade(theme::accent(), 0.35) } else { Color::from_rgba(0.0, 0.0, 0.0, if theme::is_dark() { 0.38 } else { 0.14 }) };
+        iced::widget::button::Style {
+            background: Some(Background::Gradient(iced::Gradient::Linear(gradient))),
+            text_color: theme::text(),
+            border: Border { color: edge, width: if focused { 1.5 } else { 1.0 }, radius: RADIUS.into() },
+            shadow: Shadow { color: shade, offset: if focused { Vector::ZERO } else { Vector::new(0.0, 5.0) }, blur_radius: if focused { 14.0 } else { 16.0 } },
+            snap: true,
+        }
+    }
+}
+
+/// The bright line along a glass tile's top, just inside its border: it fades out towards the
+/// corners, so the sides and the bottom keep the plain hairline. Laid over the tile.
+pub fn glint<'a, M: 'a>() -> Element<'a, M> {
+    let strength = if theme::is_dark() { 0.42 } else { 0.95 };
+    let line = iced::gradient::Linear::new(iced::Radians(0.0))
+        .add_stop(0.0, fade(Color::WHITE, 0.0))
+        .add_stop(0.5, fade(Color::WHITE, strength))
+        .add_stop(1.0, fade(Color::WHITE, 0.0));
+    let line = container(space()).width(Length::Fill).height(1).style(move |_: &Theme| container::Style {
+        background: Some(Background::Gradient(iced::Gradient::Linear(line))),
+        ..container::Style::default()
+    });
+    container(line).width(Length::Fill).padding(iced::Padding { top: 1.0, left: RADIUS, right: RADIUS, bottom: 0.0 }).into()
+}
+
 /// The track counts as glyph and number pairs (kinds with none left out).
 pub fn counts<'a, M: 'a>(c: [u16; 4], ink: Color) -> Element<'a, M> {
     let kinds = [Icon::Canvas, Icon::Keys, Icon::Pads, Icon::Wave];
@@ -302,4 +373,45 @@ pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, 
         c = c.push(e);
     }
     c.into()
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::*;
+
+    /// `over` seen through `glass` (a colour with alpha) onto `behind`.
+    fn through(glass: Color, behind: Color) -> Color {
+        theme::mix(behind, Color { a: 1.0, ..glass }, glass.a)
+    }
+
+    #[test]
+    fn the_text_reads_on_the_glass_over_the_brightest_backdrop_in_both_themes() {
+        for dark in [true, false] {
+            theme::install(if dark { theme::Palette::DARK } else { theme::Palette::LIGHT });
+            // The worst a tile can sit over: for the light ink, pure white behind (a wordmark
+            // stroke); for the dark ink, pure black. Hover lights the glass a little more.
+            let behind = if dark { Color::WHITE } else { Color::BLACK };
+            for lit in [0.0, 0.07, 0.16] {
+                let (top, bottom) = glass_fill(lit);
+                for g in [top, bottom] {
+                    let seen = through(g, behind);
+                    let c = theme::contrast(theme::text(), seen);
+                    eprintln!("{} lit {lit}: primary {c:.2} dim {:.2}", if dark { "dark" } else { "light" }, theme::contrast(through(theme::text_dim(), seen), seen));
+                    assert!(c >= 4.5, "primary text over the glass: {c:.2}");
+                }
+            }
+        }
+        theme::install(theme::Palette::DARK);
+    }
+
+    #[test]
+    fn the_glass_is_lighter_at_the_top_and_partly_transparent() {
+        for dark in [true, false] {
+            theme::install(if dark { theme::Palette::DARK } else { theme::Palette::LIGHT });
+            let (top, bottom) = glass_fill(0.0);
+            assert!(top.a < 1.0 && bottom.a < 1.0 && top.a < bottom.a);
+            assert!(top.r + top.g + top.b > bottom.r + bottom.g + bottom.b);
+        }
+        theme::install(theme::Palette::DARK);
+    }
 }

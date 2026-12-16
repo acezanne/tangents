@@ -301,7 +301,7 @@ impl Tangents {
         .align_y(Alignment::Center);
         let about = vec![
             inset(text("tangents: a playful, minimal sketchbook for electronic music").type_size(BODY).color(theme::text_dim())),
-            note(format!("version {} · licence {}", env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_LICENSE").to_lowercase())),
+            note(format!("version {} · licence {}", crate::version::version_string(), env!("CARGO_PKG_LICENSE").to_lowercase())),
             container(inset(credits)).padding(Padding { top: 4.0, ..Padding::ZERO }).into(),
         ];
         let mut all = vec![group("keys", vec![keys.into()]), group("about", about)];

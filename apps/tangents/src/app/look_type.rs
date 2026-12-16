@@ -96,7 +96,7 @@ impl Tangents {
     }
 }
 
-/// The look steps of the look: `theme:<light|dark>` (the look in that mode, its default
+/// The look steps of the look: `glow:<x>,<y>` (the welcome glow pad), `theme:<light|dark>` (the look in that mode, its default
 /// colours), and the typography: `type:font=quicksand,size=120,weight=medium,spacing=4,kerning=on`
 /// (any of them, the others as they are) or `type:reset`. `None` if `name` is neither; false
 /// if it does not read.
@@ -108,6 +108,13 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
             _ => return Some(false),
         };
         app.look_msg(LookMsg::Mode(mode));
+        return Some(true);
+    }
+    if let Some(v) = name.strip_prefix("glow:") {
+        // `glow:<x>,<y>`: the welcome glow pad at that place (-1 … 1 each way).
+        let at = v.split_once(',').and_then(|(x, y)| Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?)));
+        let Some((x, y)) = at else { return Some(false) };
+        app.look_msg(LookMsg::Glow(crate::ui::glow_pad::PadInput::Move(crate::model::theme::GlowPos::of(x, y))));
         return Some(true);
     }
     let v = name.strip_prefix("type:")?;
