@@ -27,7 +27,7 @@ mod util;
 
 pub use offline::FadeShape;
 pub use osc::Waveform;
-pub use plugins::basics::BasicsReading;
+pub use plugins::basics::{BasicsReading, SendPath};
 pub use plugins::brick::BrickReading;
 pub use plugins::chop::ChopReading;
 pub use plugins::dub::DubReading;
@@ -259,6 +259,15 @@ pub trait Plugin: Send {
     fn basics_reading(&self) -> Option<BasicsReading> {
         None
     }
+    /// tg-basics' send path (tangents fork; none for every other plugin): its tap, level and
+    /// whether its send instance has anything to do. Read by the mixer each block, after the
+    /// insert's parameters were applied.
+    fn send_path(&self) -> Option<SendPath> {
+        None
+    }
+    /// tg-basics' send instance on a copy of the channel's signal that feeds its sends (tangents
+    /// fork; nothing for every other plugin). Zero latency, as the channel instance.
+    fn process_send(&mut self, _io: &mut [Vec<f32>], _frames: usize) {}
     /// tg-sunnnnnnn's tuner (none for every other plugin, and none while it does not track),
     /// read like [`Plugin::brick_reading`].
     fn amp_reading(&self) -> Option<AmpReading> {

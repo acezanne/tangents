@@ -280,3 +280,112 @@ fn auto_makeup_gives_back_what_a_quieter_signal_lost_up_to_its_own_peak() {
     assert!(peak(&out[0]) <= peak(&l) * 1.0001);
     eprintln!("drums: rms {:.1} -> {:.1} dB, makeup {:.1} dB", db(rms(&l[96_000..])), db(rms(&out[0][96_000..])), b.reading().makeup_db);
 }
+
+/// Runs `x` (both channels) through the send instance in 512-frame blocks.
+fn run_send(b: &mut Basics, l: &[f32], r: &[f32]) -> [Vec<f32>; 2] {
+    let mut out = [Vec::new(), Vec::new()];
+    for (a, c) in l.chunks(512).zip(r.chunks(512)) {
+        let mut io = vec![a.to_vec(), c.to_vec()];
+        if b.send_path().is_some_and(|p| p.run) {
+            b.process_send(&mut io, a.len());
+        }
+        out[0].extend_from_slice(&io[0]);
+        out[1].extend_from_slice(&io[1]);
+    }
+    out
+}
+
+#[test]
+fn every_parameter_has_its_send_twin_and_the_path_has_three_of_its_own() {
+    assert_eq!(BASICS_INFO.params.len(), 2 * CORE + 3);
+    for p in BASICS_INFO.params.iter().take(CORE) {
+        let s = send_id(p.id).unwrap();
+        assert_eq!(s, format!("{SEND_PREFIX}{}", p.id));
+        assert_eq!(channel_id(s), Some(p.id));
+        let twin = BASICS_INFO.param(s).unwrap();
+        assert_eq!((twin.min, twin.max, twin.default, twin.choices), (p.min, p.max, p.default, p.choices));
+        assert_eq!(twin.name, format!("Send {}", p.name));
+    }
+    for id in ["send.pre", "send.level", "send.bypass"] {
+        assert!(BASICS_INFO.param(id).is_some() && channel_id(id).is_none(), "{id}");
+    }
+    assert_eq!(send_id("send.pre"), None);
+}
+
+#[test]
+fn the_send_instance_leaves_the_channel_alone_and_sounds_as_a_channel_instance_would() {
+    let x = noise(48_000, 7);
+    let y = noise(48_000, 8);
+    let plain = run(&mut made(), &x, &y);
+    let mut b = made();
+    let mut twin = made();
+    for (id, v) in [("lowpass", 0.7), ("b2_gain", 9.0), ("comp_amount", 0.6), ("saturation", 0.5), ("mod_depth", 0.8)] {
+        assert!(b.set_param(send_id(id).unwrap(), v));
+        twin.set_param(id, v);
+    }
+    assert!(b.send_path().unwrap().run);
+    // The channel instance is untouched, bit for bit.
+    assert_eq!(run(&mut b, &x, &y), plain);
+    // The send instance does to the feed what a channel instance so set does to its signal.
+    let mut b = made();
+    for (id, v) in [("lowpass", 0.7), ("b2_gain", 9.0), ("comp_amount", 0.6), ("saturation", 0.5), ("mod_depth", 0.8)] {
+        b.set_param(send_id(id).unwrap(), v);
+    }
+    assert_eq!(run_send(&mut b, &x, &y), run(&mut twin, &x, &y));
+    assert!(b.send_path().unwrap().reading.gr_db > 0.0);
+    assert_eq!(b.latency(), 0, "no latency, the send instance's included");
+}
+
+#[test]
+fn at_its_defaults_the_send_instance_has_nothing_to_do_and_comes_in_and_goes_without_a_click() {
+    let mut b = made();
+    let p = b.send_path().unwrap();
+    assert_eq!(p, SendPath { pre: false, gain: 1.0, run: false, reading: BasicsReading::default() });
+    let x = sine(300.0, 0.5, 48_000);
+    assert_eq!(run_send(&mut b, &x, &x), [x.clone(), x.clone()], "untouched");
+    // In: the lowpass fades in; out again: it fades out, then is idle.
+    b.set_param("send.lowpass", 0.9);
+    let out = run_send(&mut b, &x, &x);
+    let jump = out[0].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    assert!(jump < 0.05, "no click coming in: {jump}");
+    b.set_param("send.lowpass", 0.0);
+    let out = run_send(&mut b, &x, &x);
+    let jump = out[0].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    assert!(jump < 0.05, "no click going: {jump}");
+    assert!(!b.send_path().unwrap().run, "settled at its defaults: idle");
+    // Its bypass crossfades.
+    b.set_param("send.lowpass", 0.9);
+    let _ = run_send(&mut b, &x, &x);
+    b.set_param("send.bypass", 1.0);
+    let out = run_send(&mut b, &x, &x);
+    let jump = out[0].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    assert!(jump < 0.05, "no click on bypass: {jump}");
+    assert!(!b.send_path().unwrap().run, "bypassed");
+    assert_eq!(&out[0][24_000..], &x[24_000..], "bypassed: the feed as it came");
+}
+
+#[test]
+fn the_send_paths_tap_and_level() {
+    let mut b = made();
+    b.set_param("send.pre", 1.0);
+    b.set_param("send.level", -6.0);
+    let p = b.send_path().unwrap();
+    assert!(p.pre && !p.run);
+    assert!((p.gain - db_amp(-6.0)).abs() < 1e-6);
+    b.set_param("send.level", SEND_LEVEL_OFF);
+    assert_eq!(b.send_path().unwrap().gain, 0.0, "at the bottom: off");
+    b.set_param("send.level", 40.0);
+    assert!((b.send_path().unwrap().gain - db_amp(SEND_LEVEL_MAX)).abs() < 1e-5, "clamped");
+}
+
+#[test]
+fn every_setting_at_its_most_adds_no_latency() {
+    let mut b = made();
+    for p in BASICS_INFO.params {
+        b.set_param(p.id, p.max);
+    }
+    let x = noise(4096, 9);
+    let _ = run(&mut b, &x, &x);
+    let _ = run_send(&mut b, &x, &x);
+    assert_eq!(b.latency(), 0);
+}

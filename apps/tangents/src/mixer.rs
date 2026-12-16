@@ -248,8 +248,24 @@ impl Studio {
         self.clear_slot_lanes(key, t, slot)
     }
 
+    /// Within gesture `key`: the send side of `ch`'s tg-basics in `slot` back to its defaults
+    /// (its parameters, its tap and level, its bypass), its lanes emptied (see `app::basics`).
+    pub fn reset_basics_send(&mut self, key: &str, ch: Channel, slot: usize) -> Res<()> {
+        let t = self.track_for_edit(key, ch)?;
+        let info = &soundcraft_dsp::plugins::basics::BASICS_INFO;
+        for p in info.params.iter().filter(|p| p.id.starts_with(soundcraft_dsp::plugins::basics::SEND_PREFIX)) {
+            self.set_track_fx_param(key, t, slot, p.id, p.default)?;
+        }
+        self.clear_slot_lanes_where(key, t, slot, |p| p.starts_with(soundcraft_dsp::plugins::basics::SEND_PREFIX))
+    }
+
     /// Within gesture `key`: empties every automation lane of insert `slot` of track `t`.
     fn clear_slot_lanes(&mut self, key: &str, t: TrackId, slot: usize) -> Res<()> {
+        self.clear_slot_lanes_where(key, t, slot, |_| true)
+    }
+
+    /// [`Self::clear_slot_lanes`] of the parameters `which` says.
+    fn clear_slot_lanes_where(&mut self, key: &str, t: TrackId, slot: usize, which: impl Fn(&str) -> bool) -> Res<()> {
         let Ok(s8) = u8::try_from(slot) else { return Ok(()) };
         let params: Vec<String> = self
             .engine
@@ -260,7 +276,7 @@ impl Studio {
                     .iter()
                     .filter(|l| !l.points.is_empty())
                     .filter_map(|l| match &l.param {
-                        soundcraft_engine::model::AutoParam::Plugin { slot, param } if *slot == s8 => Some(param.clone()),
+                        soundcraft_engine::model::AutoParam::Plugin { slot, param } if *slot == s8 && which(param) => Some(param.clone()),
                         _ => None,
                     })
                     .collect()
@@ -351,6 +367,13 @@ impl Studio {
     /// of the same pass while playing, the points between are replaced).
     pub fn write_fx_point(&mut self, key: &str, (ch, slot): (Channel, usize), id: &str, at: i64, value: f32, from: Option<i64>) -> Res<()> {
         let t = self.track_for_edit(key, ch)?;
+        // The engine plays lanes on the parameters an insert stores: one an older project does
+        // not store yet (tg-basics' send side, a parameter added since) is stored first.
+        if let Some(stored) = self.fx_param(ch, slot, id)
+            && self.insert(ch, slot).is_some_and(|i| !i.params.contains_key(id))
+        {
+            self.set_track_fx_param(key, t, slot, id, stored)?;
+        }
         let mut p = json!({"track": t.0, "param": format!("plugin:{slot}:{id}"), "at": at.max(0), "value": value});
         if let Some(from) = from.filter(|f| *f < at) {
             p["from"] = json!(from);

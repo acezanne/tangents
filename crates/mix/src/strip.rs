@@ -57,8 +57,14 @@ impl PluginSlot {
 
 pub(crate) struct Strip {
     pub(crate) buf: Vec<Vec<f32>>,
-    /// Pre-fader copy for pre-fader sends.
+    /// Pre-fader copy for pre-fader sends; while tg-basics' send path feeds the sends (tangents
+    /// fork, see `send_fx`), their feed whichever its tap.
     pub(crate) pre: Vec<Vec<f32>>,
+    /// The send path feeds the sends from `pre` this block (tangents fork, see `send_fx`), the
+    /// level it last applied there (NaN: none yet) and its send instance's compressor.
+    pub(crate) send_fed: bool,
+    pub(crate) send_gain: f32,
+    pub(crate) send_reading: Option<soundcraft_dsp::BasicsReading>,
     pub(crate) scratch: Vec<f32>,
     pub(crate) plugins: Vec<Option<PluginSlot>>,
     pub(crate) instrument: Option<PluginSlot>,
@@ -206,6 +212,9 @@ impl Strip {
         Strip {
             buf: Vec::new(),
             pre: Vec::new(),
+            send_fed: false,
+            send_gain: f32::NAN,
+            send_reading: None,
             scratch: Vec::new(),
             plugins: Vec::new(),
             instrument: None,
@@ -927,7 +936,9 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
     run_inserts(s, t, strip, blk, &transport, input_age, live);
     let soloed_out = solo_muted(s, t, any_solo);
     strip.muted = t.mixer.mute || soloed_out;
-    if t.mixer.sends.iter().flatten().any(|x| x.pre_fader) {
+    // tg-basics' send path (tangents fork, see `send_fx`): its tap and level.
+    let path = super::send_fx::path(t, strip, pos, live.mods.track(t.id));
+    if t.mixer.sends.iter().flatten().any(|x| x.pre_fader) || super::send_fx::taps_pre(path) {
         strip.pre.resize_with(strip.buf.len(), Vec::new);
         for (d, src) in strip.pre.iter_mut().zip(strip.buf.iter()) {
             d.clear();
@@ -936,6 +947,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
     }
     apply_fader(s, t, strip, blk, live.mods);
     gate_mute_automation(t, strip, blk);
+    super::send_fx::feed(strip, path, frames);
 }
 
 /// Silences a block the plugin filled with NaN or infinity and takes the plugin out until the

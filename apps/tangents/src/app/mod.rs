@@ -1595,7 +1595,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         }
         // The synth's tg-basics (added if the project has none); busy: bands moved, a fifth
         // added, the filters in, compressing (its reduction made up), a chorus.
-        "basics" | "basics-busy" => {
+        // The send side: busy, before the fader at -6 db (shown, the channel side's dot lit; or
+        // the channel side shown, the send side's dot lit).
+        "basics" | "basics-busy" | "basics-send" | "basics-send-dot" => {
             let ch = Channel::Inst(0);
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
             if !app.studio.effects(ch).iter().any(|f| f.plugin == "tg-basics") {
@@ -1634,6 +1636,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                     app.meters.frozen = true;
                 }
             }
+            app.look_basics_send(ch, slot, name);
             return true;
         }
         // tg-chop's gamepad icon: armed with no pad (dim); held by a made-up DualSense, its

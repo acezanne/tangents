@@ -1286,44 +1286,51 @@ impl Tangents {
 
     /// tg-basics: the lowpass fader, the equalizer's graph, the highpass fader; under them the
     /// compressor's and the modulation's pads; under those the makeup and the modulation's type.
+    /// The side its header shows (see `basics::Path`): the same controls on the channel's own
+    /// instance or on the send path's, which adds a row for its tap and level, and is drawn in
+    /// the auxes' colour.
     fn basics(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use super::basics::Path;
         use crate::ui::basics::{self as basics_ui, Which};
         use soundcraft_dsp::plugins::basics::{BAND_IDS, BANDS, MODS, highpass_hz, lowpass_hz};
+        let path = self.basics_path(ch, slot);
+        let id = move |x: &'static str| path.id(x);
         let target = Target::Fx(ch, slot);
-        let ink = self.channel_color(ch);
+        let ink = if path == Path::Send { self.channel_color(Channel::Aux(0)) } else { self.channel_color(ch) };
         let side = self.pad_side(true);
         let inner = pads::inner(self.view.pane_w);
-        let filter = |id: &'static str, short: &str| {
-            let stored = self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
-            let v = self.moved_or(&self.param_press(target, id, ch), 0, stored);
-            let hz = if id == "lowpass" { lowpass_hz(v) } else { highpass_hz(v) };
+        let filter = |own: &'static str, short: &str| {
+            let pid = id(own);
+            let stored = self.studio.fx_param(ch, slot, pid).unwrap_or(0.0);
+            let v = self.moved_or(&self.param_press(target, pid, ch), 0, stored);
+            let hz = if own == "lowpass" { lowpass_hz(v) } else { highpass_hz(v) };
             let words = if v <= 0.0 { "open".to_string() } else { chop_hz(hz) };
             let mut f = Fader::new(v, words);
             f.label = Some(short.to_string());
             f.width = CHOP_FADER_W;
             pads::fit_beside(&mut f, side);
-            f.automated = self.studio.fx_automated(ch, slot, id);
+            f.automated = self.studio.fx_automated(ch, slot, pid);
             f.color = ink;
-            self.param_bound(target, id, ch, f)
+            self.param_bound(target, pid, ch, f)
         };
         let mut handles = [(0.0, 0.5); BANDS];
         let mut automated = [false; BANDS];
         for (n, ids) in BAND_IDS.iter().enumerate() {
             let reset = (BASICS_INFO.param(ids[2]).map_or(0.5, |p| p.default), 0.5);
-            handles[n] = self.pad_at(ch, slot, [ids[2], ids[3]], reset);
-            automated[n] = ids.iter().any(|id| self.studio.fx_automated(ch, slot, id));
+            handles[n] = self.pad_at(ch, slot, [id(ids[2]), id(ids[3])], reset);
+            automated[n] = ids.iter().any(|own| self.studio.fx_automated(ch, slot, id(own)));
         }
         let graph = basics_ui::Eq {
-            values: self.basics_values(ch, slot),
+            values: self.basics_values(ch, slot, path),
             handles,
             ink,
             sample_rate: self.studio.engine.session().sample_rate.as_f64() as f32,
             automated,
         };
         // Each band's handle a bound pad (frequency across, gain up); the rest the graph's own.
-        let bands: Vec<Vec<Vec<crate::model::matrix::Target>>> = BAND_IDS.iter().map(|ids| self.fx_axes(ch, slot, &[ids[2], ids[3]])).collect();
+        let bands: Vec<Vec<Vec<crate::model::matrix::Target>>> = BAND_IDS.iter().map(|ids| self.fx_axes(ch, slot, &[id(ids[2]), id(ids[3])])).collect();
         let graph = self.pickable(basics_ui::eq(graph, move |i| {
-            let apply = mix(MixMsg::BasicsEq(ch, slot, i));
+            let apply = mix(MixMsg::BasicsEq(ch, slot, path, i));
             match i {
                 basics_ui::EqInput::Band(n, input) => Message::Bound(Box::new(crate::app::bind::BoundEvent {
                     axes: bands.get(n).cloned().unwrap_or_default(),
@@ -1336,11 +1343,15 @@ impl Tangents {
         }));
         // The graph as tall as a pad and as wide as two, the filters' sliders beside it.
         let top = pads::flanked_one(inner, side, filter("lowpass", "lp"), pads::wide(Some("eq"), graph, (String::new(), String::new()), side), filter("highpass", "hp"));
-        let reading = self.studio.channel_track(ch).and_then(|t| self.meters.basics.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r);
-        let v = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or_else(|| BASICS_INFO.param(id).map_or(0.0, |p| p.default));
+        let reading = match path {
+            Path::Channel => self.studio.channel_track(ch).and_then(|t| self.meters.basics.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r),
+            Path::Send => self.studio.channel_track(ch).and_then(|t| self.meters.basics_send.get(&t)).copied(),
+        };
+        let v = |own: &'static str| self.studio.fx_param(ch, slot, id(own)).unwrap_or_else(|| BASICS_INFO.param(own).map_or(0.0, |p| p.default));
         let kind = (v("mod_type").round().max(0.0) as usize).min(MODS.len() - 1);
         let pad = |which: Which| {
-            let (x, y) = self.pad_at(ch, slot, which.ids(), which.reset());
+            let ids = path.ids(which.ids());
+            let (x, y) = self.pad_at(ch, slot, ids, which.reset());
             let p = basics_ui::Pad {
                 which,
                 x,
@@ -1348,15 +1359,15 @@ impl Tangents {
                 ink,
                 gr_db: reading.map_or(0.0, |r| r.gr_db),
                 kind,
-                automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
-                route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &which.ids())), (x, y)),
+                automated: ids.iter().any(|pid| self.studio.fx_automated(ch, slot, pid)),
+                route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &ids)), (x, y)),
             };
             let values = p.values();
-            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| basics_ui::pad(p, on), move |i| mix(MixMsg::Basics(ch, slot, which, i))), values, side)
+            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &ids), None, |on| basics_ui::pad(p, on), move |i| mix(MixMsg::Basics(ch, slot, path, which, i))), values, side)
         };
         // The makeup: auto (its value shown, dimmed), or set by its fader.
         let auto = v("auto_makeup") >= 0.5;
-        let (cx, cy) = self.pad_at(ch, slot, Which::Comp.ids(), Which::Comp.reset());
+        let (cx, cy) = self.pad_at(ch, slot, path.ids(Which::Comp.ids()), Which::Comp.reset());
         // Auto: what it gives now (playing), else the most it would.
         let most = soundcraft_dsp::plugins::basics::auto_makeup(cx, cy);
         let makeup = if auto { reading.map_or(most, |r| r.makeup_db).min(24.0) } else { v("makeup") };
@@ -1367,21 +1378,21 @@ impl Tangents {
         pads::fit_beside(&mut f, side);
         f.color = ink;
         f.dim = auto;
-        f.automated = self.studio.fx_automated(ch, slot, "makeup");
+        f.automated = self.studio.fx_automated(ch, slot, id("makeup"));
         // Pressed while auto: it takes over from the auto value (no jump); not a control of the
         // parameter then (nothing to automate: the auto value is shown).
         let fader: Element<'_, Message> =
-            if auto { fader::view(f, move |_| mix(MixMsg::BasicsOverride(ch, slot, makeup))) } else { self.param_bound(target, "makeup", ch, f) };
+            if auto { fader::view(f, move |_| mix(MixMsg::BasicsOverride(ch, slot, path, makeup))) } else { self.param_bound(target, id("makeup"), ch, f) };
         let switch = self.bound_toggle(
-            self.mix_axes(target, "auto_makeup", ch),
+            self.mix_axes(target, id("auto_makeup"), ch),
             None,
             auto,
             |on, mark, press| controls::toggle_marked("auto makeup", on, Some(press), mark),
-            move |i| super::basics::set(ch, slot, "auto_makeup", i as f32),
+            move |i| super::basics::set(ch, slot, path.id("auto_makeup"), i as f32),
         );
         let amount = text(format!("{makeup:+.1} db")).type_size(theme::CAPTION).color(if auto { theme::text_faint() } else { theme::text_dim() });
         let types = self.bound_segments(
-            self.mix_axes(target, "mod_type", ch),
+            self.mix_axes(target, id("mod_type"), ch),
             None,
             move |driven, pick| {
                 let mut types = row![].spacing(2).align_y(Alignment::Center);
@@ -1392,22 +1403,54 @@ impl Tangents {
                 }
                 types.into()
             },
-            move |k| super::basics::set(ch, slot, "mod_type", k as f32),
+            move |k| super::basics::set(ch, slot, path.id("mod_type"), k as f32),
         );
         // Saturation: warmth to grit to heavy, its loudness kept (off at 0).
-        let sat = self.moved_or(&self.param_press(target, "saturation", ch), 0, v("saturation"));
+        let sat = self.moved_or(&self.param_press(target, id("saturation"), ch), 0, v("saturation"));
         let mut s = Fader::new(sat, if sat <= 0.0 { "off".to_string() } else { format!("{:.0}%", sat * 100.0) });
         s.label = Some("sat".into());
         s.width = CHOP_FADER_W;
         pads::fit_beside(&mut s, side);
-        s.automated = self.studio.fx_automated(ch, slot, "saturation");
+        s.automated = self.studio.fx_automated(ch, slot, id("saturation"));
         s.color = ink;
-        let saturation = self.param_bound(target, "saturation", ch, s);
+        let saturation = self.param_bound(target, id("saturation"), ch, s);
         let middle = pads::flanked(inner, side, fader, pad(Which::Comp), pad(Which::Mod), saturation);
-        // Quiet rows under them: the makeup's switch and amount; the modulation's kind.
+        // Quiet rows under them: the makeup's switch and amount; the modulation's kind; on the
+        // send side, its tap and level.
         let makeup = row![switch, amount].spacing(6).align_y(Alignment::Center);
         let types = row![space().width(Length::Fill), types].align_y(Alignment::Center);
-        column![top, middle, column![makeup, types].spacing(4)].spacing(8).into()
+        let mut quiet = column![makeup, types].spacing(4);
+        if path == Path::Send {
+            quiet = quiet.push(self.basics_tap(ch, slot));
+        }
+        column![top, middle, quiet].spacing(8).into()
+    }
+
+    /// tg-basics' send side's tap (`pre · post`, a bound choice) and, before the fader, its
+    /// level (a bound slider): one quiet row's left part.
+    fn basics_tap(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        let target = Target::Fx(ch, slot);
+        let pre = self.studio.fx_param(ch, slot, "send.pre").unwrap_or(0.0) >= 0.5;
+        let tap = self.bound_segments(
+            self.mix_axes(target, "send.pre", ch),
+            None,
+            move |driven, pick| {
+                let shown = driven.map_or(pre, |k| k >= 1);
+                let marks = [driven.is_some() && !shown, driven.is_some() && shown].map(|d| if d { controls::Mark::Driven } else { controls::Mark::None });
+                let tap = controls::group_marked(vec![("pre".into(), shown, Some(pick(1))), ("post".into(), !shown, Some(pick(0)))], [1.0, 7.0], &marks);
+                crate::ui::audio_header::tip(tap, "where the sends are fed from: before the channel fader (at the level beside), or after it")
+            },
+            move |k| super::basics::set(ch, slot, "send.pre", k as f32),
+        );
+        // The level: shown before the fader only; its room kept (the row keeps its shape).
+        let level: Element<'_, Message> = match self.binding(self.mix_axes(target, "send.level", ch), "level", Some("the sends' feed before the fader: it scales both sends")) {
+            Some(b) if pre => {
+                let look = crate::app::bind::SliderLook { label_w: 30.0, lead: 0.0, value_w: 52.0, height: 22.0, gap: 6.0 };
+                self.bound_hslider(&b, None, look)
+            }
+            _ => space().into(),
+        };
+        row![tap, container(level).width(Length::Fill)].spacing(8).align_y(Alignment::Center).into()
     }
 
     /// tg-sunnnnnnn: the gamepad's row as the pad has it (the master fader, the "volume" pad,

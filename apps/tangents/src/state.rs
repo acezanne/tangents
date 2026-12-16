@@ -341,6 +341,8 @@ pub struct View {
     pub fx_open: Option<usize>,
     /// The tg-sunnnnnnn panels whose tuner row is open (channel, slot): the view's, not saved.
     pub tuners: Vec<(crate::model::mix::Channel, usize)>,
+    /// The tg-basics shown on their send side (see `app::basics::Path`), by channel and slot.
+    pub basics_send: Vec<(crate::model::mix::Channel, usize)>,
     pub fx_filter: String,
     /// The aux return whose effect's parameters show (main tab).
     pub aux_open: Option<usize>,
@@ -437,6 +439,7 @@ impl Default for View {
             pad: 0,
             fx_open: None,
             tuners: Vec::new(),
+            basics_send: Vec::new(),
             fx_filter: String::new(),
             aux_open: None,
             overrides_open: false,

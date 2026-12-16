@@ -862,6 +862,78 @@ fn smoke_saturation() -> Res<String> {
     Ok(format!("tg-basics saturation: transparent at 0, {:.1}% thd at 0.3, {:.0}% at full, level {level:+.1} db", w * 100.0, h * 100.0))
 }
 
+/// tg-basics on the send path: a second of stereo noise to main with a tg-basics, sent to an
+/// aux's bus. The send side's eq (a lowpass) darkens what the aux hears and leaves main bit for
+/// bit as it was; after the fader the send follows it, before it the send does not.
+fn smoke_send_fx() -> Res<String> {
+    use soundcraft_engine::model::{ChannelFormat, Clip, Insert, Route, SendSlot, Session, SourceAudio, SourceId, TrackKind};
+    use std::sync::Arc;
+    const N: usize = 48_000;
+    let noise = |seed: u32| {
+        let mut x = seed;
+        (0..N)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                0.5 * ((x as f32 / u32::MAX as f32) * 2.0 - 1.0)
+            })
+            .collect::<Vec<f32>>()
+    };
+    let session = |params: &[(&str, f32)], fader: f32| {
+        let mut s = Session::default();
+        let t = s.add_track(TrackKind::Audio, ChannelFormat::Stereo, None);
+        s.pool.insert(SourceId(900), Arc::new(SourceAudio::new(craft_audio::AudioBuffer { sample_rate: 48_000, channels: vec![noise(1), noise(2)] })));
+        let id = s.new_clip_id();
+        let bus = s.add_bus("a", ChannelFormat::Stereo);
+        let aux = s.add_track(TrackKind::Aux, ChannelFormat::Stereo, Some("a"));
+        if let Some(a) = s.track_mut(aux) {
+            a.mixer.input = Route::Bus(bus);
+            a.mixer.output = Route::None;
+        }
+        if let Some(tr) = s.track_mut(t) {
+            if let Some(pl) = tr.playlist_mut() {
+                pl.clips.push(Clip::audio(id, "noise", SourceId(900), 0, 0, N as i64));
+            }
+            let mut ins = Insert::new("tg-basics");
+            ins.params.extend(params.iter().map(|(k, v)| ((*k).to_string(), *v)));
+            tr.mixer.inserts[0] = Some(ins);
+            let mut snd = SendSlot::new(Route::Bus(bus));
+            snd.level_db = 0.0;
+            tr.mixer.sends[0] = Some(snd);
+            tr.mixer.volume_db = fader;
+        }
+        (s, bus)
+    };
+    let range = soundcraft_time::Range::new(0, N as i64);
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt();
+    let db = |x: f32| 20.0 * x.max(1e-9).log10();
+    let bright = |x: &[f32]| {
+        let d: Vec<f32> = x.windows(2).map(|w| w[1] - w[0]).collect();
+        rms(&d) / rms(x).max(1e-9)
+    };
+    let (plain, bus) = session(&[], 0.0);
+    let (dark, _) = session(&[("send.lowpass", 0.8)], 0.0);
+    let (main_a, main_b) = (soundcraft_mix::render_range(&plain, range, 512), soundcraft_mix::render_range(&dark, range, 512));
+    check("tg-basics on the send: main bit for bit", main_a == main_b)?;
+    let (aux_a, aux_b) = (soundcraft_mix::render_bus(&plain, bus, range, 512), soundcraft_mix::render_bus(&dark, bus, range, 512));
+    let (a, b) = (bright(&aux_a[0][4800..]), bright(&aux_b[0][4800..]));
+    check(&format!("tg-basics on the send: the aux darker ({a:.2} -> {b:.2})"), b < 0.5 * a)?;
+    let level = |params: &[(&str, f32)], fader: f32| {
+        let (s, bus) = session(params, fader);
+        db(rms(&soundcraft_mix::render_bus(&s, bus, range, 512)[0][4800..]))
+    };
+    let post = level(&[("send.lowpass", 0.8)], 0.0) - level(&[("send.lowpass", 0.8)], -12.0);
+    let pre = level(&[("send.lowpass", 0.8), ("send.pre", 1.0)], 0.0) - level(&[("send.lowpass", 0.8), ("send.pre", 1.0)], -12.0);
+    check(&format!("tg-basics on the send: post follows the fader ({post:.1} db), pre does not ({pre:.1} db)"), (post - 12.0).abs() < 0.1 && pre.abs() < 0.01)?;
+    Ok(format!(
+        "tg-basics on the send: main unchanged ({:.1} dBFS both), aux input brightness {a:.2} -> {b:.2} with the send eq, a -12 db fader: post {:+.1} db, pre {:+.1} db",
+        db(rms(&main_a[0])),
+        -post,
+        -pre
+    ))
+}
+
 /// tg-sunnnnnnn: a 220 Hz sine through the amp (speaker off) stays near clean with the normal
 /// volume low and squares up with both channels full; the input gain pushes it; at trash, a silent input is silent again
 /// soon after a note; on main of the demo, with a speaker, it stays finite.
@@ -2023,6 +2095,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_dub().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_sunnnnnnn().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_saturation().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_send_fx().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_duck().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_history().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_variance().map(|b| format!("{a}; {b}")))

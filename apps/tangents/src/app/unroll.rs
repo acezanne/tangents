@@ -595,6 +595,17 @@ pub fn unroll(a: &Tangents, meta: &SessionMeta, events: &[Event]) -> (Session, A
         if !t.automation.is_empty() {
             t.mixer.automation_mode = AutomationMode::Read;
         }
+        // The engine plays lanes on the parameters an insert stores: one an older project does
+        // not store (tg-basics' send side, a parameter added since) is stored at its default.
+        for lane in &t.automation {
+            if let AutoParam::Plugin { slot, param } = &lane.param
+                && let Some(Some(ins)) = t.mixer.inserts.get_mut(usize::from(*slot))
+                && !ins.params.contains_key(param)
+                && let Some(p) = soundcraft_dsp::plugin_info(&ins.plugin).and_then(|i| i.param(param))
+            {
+                ins.params.insert(param.clone(), p.default);
+            }
+        }
     }
     let st = &a.studio;
     for t in &l.s.tracks {

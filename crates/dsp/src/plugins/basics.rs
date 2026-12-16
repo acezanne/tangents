@@ -31,7 +31,7 @@
 //! [`SWITCH_MS`].
 
 use crate::biquad::{Biquad, Coeffs, FilterType};
-use crate::params::{Params, choice, lin, log, param_plumbing, toggle};
+use crate::params::{Params, choice, lin, log, toggle};
 use crate::util::{DelayLine, Smoother, flush, frames_in, ms_to_samples, sane_channels, sane_sr, time_coef};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
 
@@ -87,8 +87,49 @@ const MOD_RATE: usize = CHARACTER + 5;
 const MOD_DEPTH: usize = CHARACTER + 6;
 /// Appended last: an old project (without it) keeps every other index, and is at 0 (off).
 const SATURATION: usize = MOD_DEPTH + 1;
+/// How many parameters one instance has (the channel's; the send instance has as many).
+pub const CORE: usize = SATURATION + 1;
+/// The send instance's parameters: the channel's, their ids under this prefix.
+pub const SEND_PREFIX: &str = "send.";
+/// The send path's level (`send.level`, dB): at the bottom it is off (silent).
+pub const SEND_LEVEL_OFF: f32 = -60.0;
+pub const SEND_LEVEL_MAX: f32 = 6.0;
+const SEND0: usize = CORE;
+const SEND_PRE: usize = 2 * CORE;
+const SEND_LEVEL: usize = SEND_PRE + 1;
+const SEND_BYPASS: usize = SEND_PRE + 2;
 
-static BASICS_PARAMS: [ParamInfo; 35] = [
+/// The send instance's id of the channel instance's parameter `id` (None: not one of its
+/// parameters).
+pub fn send_id(id: &str) -> Option<&'static str> {
+    let k = BASICS_PARAMS.iter().take(CORE).position(|p| p.id == id)?;
+    BASICS_PARAMS.get(SEND0 + k).map(|p| p.id)
+}
+
+/// The channel instance's id of the send instance's parameter `id` (None: not one of the send
+/// instance's own parameters: `send.pre`, `send.level` and `send.bypass` are the path's).
+pub fn channel_id(id: &str) -> Option<&'static str> {
+    let k = BASICS_PARAMS.iter().skip(SEND0).take(CORE).position(|p| p.id == id)?;
+    BASICS_PARAMS.get(k).map(|p| p.id)
+}
+
+/// The parameters: the channel instance's ([`CORE`] of them), then the send instance's (the same,
+/// each id prefixed [`SEND_PREFIX`], its name "Send …"), then the send path's own: its
+/// tap before the channel fader (`send.pre`), its level there (`send.level`) and its bypass
+/// (`send.bypass`). See [`SendPath`].
+macro_rules! basics_table {
+    ($($ctor:ident($id:literal, $name:literal $(, $arg:expr)*)),* $(,)?) => {
+        static BASICS_PARAMS: [ParamInfo; 2 * CORE + 3] = [
+            $($ctor($id, $name $(, $arg)*),)*
+            $($ctor(concat!("send.", $id), concat!("Send ", $name) $(, $arg)*),)*
+            toggle("send.pre", "Send pre fader", false),
+            lin("send.level", "Send level", SEND_LEVEL_OFF, SEND_LEVEL_MAX, 0.0, Unit::Db),
+            toggle("send.bypass", "Send bypass", false),
+        ];
+    };
+}
+
+basics_table! {
     lin("highpass", "Highpass", 0.0, 1.0, 0.0, Unit::None),
     lin("lowpass", "Lowpass", 0.0, 1.0, 0.0, Unit::None),
     toggle("b1_on", "Band 1", true),
@@ -124,7 +165,7 @@ static BASICS_PARAMS: [ParamInfo; 35] = [
     lin("mod_rate", "Rate", 0.0, 1.0, 0.45, Unit::None),
     lin("mod_depth", "Depth", 0.0, 1.0, 0.0, Unit::None),
     lin("saturation", "Saturation", 0.0, 1.0, 0.0, Unit::None),
-];
+}
 
 pub static BASICS_INFO: PluginInfo = PluginInfo {
     id: "tg-basics",
@@ -296,8 +337,29 @@ impl ModState {
     }
 }
 
+/// tg-basics' second instance, on the send path (tangents fork): what the mixer reads before it
+/// taps a channel's sends (see [`crate::Plugin::send_path`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SendPath {
+    /// The sends are fed from before the channel fader (else after it).
+    pub pre: bool,
+    /// The feed's level before the sends (linear; used before the fader only).
+    pub gain: f32,
+    /// The send instance has something to do (not at its defaults, or settling; not bypassed,
+    /// or fading out): [`crate::Plugin::process_send`] changes the feed. Otherwise it would leave
+    /// it bit for bit as it is, and is not called.
+    pub run: bool,
+    /// The send instance's compressor.
+    pub reading: BasicsReading,
+}
+
 pub struct Basics {
     p: Params,
+    /// The send path's instance (tangents fork), set from the `send.` parameters; its own has
+    /// none. Its bypass' crossfade, and the dry feed kept for it.
+    send: Option<Box<Basics>>,
+    send_on: Fade,
+    dry: Vec<Vec<f32>>,
     sat: sat::Saturation,
     sr: f32,
     ch: usize,
@@ -343,8 +405,18 @@ impl Default for Basics {
 
 impl Basics {
     pub fn new() -> Basics {
+        let mut b = Basics::bare();
+        b.send = Some(Box::new(Basics::bare()));
+        b
+    }
+
+    /// An instance without a send instance of its own (the send instance itself).
+    fn bare() -> Basics {
         let mut b = Basics {
             p: Params::new(&BASICS_PARAMS),
+            send: None,
+            send_on: Fade { mix: 1.0, on: true },
+            dry: Vec::new(),
             sat: sat::Saturation::default(),
             sr: 48_000.0,
             ch: 2,
@@ -384,6 +456,27 @@ impl Basics {
 
     pub fn reading(&self) -> BasicsReading {
         self.reading
+    }
+
+    /// At its defaults and settled: `process` would leave the signal as it is, bit for bit (every
+    /// section skipped).
+    pub fn neutral(&self) -> bool {
+        !self.hp_fade.running()
+            && !self.lp_fade.running()
+            && self.eq_fade.iter().all(|f| !f.running())
+            && !self.comp_on
+            && self.sat.off()
+            && self.depth.value() <= 0.0
+            && !self.depth.settling()
+    }
+
+    /// The send path's own parameters changed: its bypass. While the send instance is idle there
+    /// is nothing to fade.
+    fn send_update(&mut self) {
+        self.send_on.on = !self.p.on(SEND_BYPASS);
+        if self.send.as_ref().is_none_or(|s| s.neutral()) {
+            self.send_on.mix = if self.send_on.on { 1.0 } else { 0.0 };
+        }
     }
 
     fn update(&mut self) {
@@ -526,9 +619,37 @@ pub(crate) fn phaser(ap: &mut [f32; 4], fb: &mut f32, x: f32, hz: f32, feedback:
 }
 
 impl Plugin for Basics {
-    param_plumbing!(BASICS_INFO);
+    fn info(&self) -> &'static PluginInfo {
+        &BASICS_INFO
+    }
 
-    fn prepare(&mut self, sample_rate: f32, _max_block: usize, channels: usize) {
+    /// A channel instance's parameter updates it; a send instance's (`send.`) goes on to the send
+    /// instance as its own; the send path's are kept here.
+    fn set_param(&mut self, id: &str, value: f32) -> bool {
+        let Some(i) = self.p.set(id, value) else { return false };
+        if i < SEND0 {
+            self.update();
+        } else if i < SEND_PRE {
+            let v = self.p.v(i);
+            if let (Some(s), Some(own)) = (self.send.as_deref_mut(), BASICS_PARAMS.get(i - SEND0)) {
+                s.set_param(own.id, v);
+            }
+            self.send_update();
+        } else {
+            self.send_update();
+        }
+        true
+    }
+
+    fn param(&self, id: &str) -> Option<f32> {
+        self.p.get(id)
+    }
+
+    fn prepare(&mut self, sample_rate: f32, max_block: usize, channels: usize) {
+        if let Some(s) = self.send.as_deref_mut() {
+            s.prepare(sample_rate, max_block, channels);
+            self.dry = vec![vec![0.0; max_block.max(1)]; 2];
+        }
         self.sr = sane_sr(sample_rate);
         self.ch = sane_channels(channels);
         let max = ms_to_samples(30.0, self.sr) as usize + 8;
@@ -544,6 +665,10 @@ impl Plugin for Basics {
     }
 
     fn reset(&mut self) {
+        if let Some(s) = self.send.as_deref_mut() {
+            s.reset();
+        }
+        self.send_on.mix = if self.send_on.on { 1.0 } else { 0.0 };
         self.hp.iter_mut().chain(self.lp.iter_mut()).for_each(Biquad::reset);
         self.eq.iter_mut().flatten().for_each(Biquad::reset);
         self.hp_fade.mix = if self.hp_fade.on { 1.0 } else { 0.0 };
@@ -661,6 +786,42 @@ impl Plugin for Basics {
 
     fn basics_reading(&self) -> Option<BasicsReading> {
         Some(self.reading)
+    }
+
+    fn send_path(&self) -> Option<SendPath> {
+        let s = self.send.as_deref()?;
+        let level = self.p.v(SEND_LEVEL);
+        let run = self.send_on.running() && !s.neutral();
+        Some(SendPath {
+            pre: self.p.on(SEND_PRE),
+            gain: if level <= SEND_LEVEL_OFF { 0.0 } else { 10f32.powf(level / 20.0) },
+            run,
+            reading: if run { s.reading } else { BasicsReading::default() },
+        })
+    }
+
+    fn process_send(&mut self, io: &mut [Vec<f32>], frames: usize) {
+        let Some(s) = self.send.as_deref_mut() else { return };
+        if !self.send_on.running() || s.neutral() {
+            return;
+        }
+        let ch = self.ch.min(io.len()).min(2);
+        let frames = frames_in(io, frames, ch).min(self.dry.first().map_or(0, Vec::len));
+        if self.send_on.on && self.send_on.mix >= 1.0 {
+            s.process(io, frames);
+            return;
+        }
+        // Its bypass switched: the dry feed and the send instance's crossfade.
+        for (d, x) in self.dry.iter_mut().zip(io.iter()).take(ch) {
+            d[..frames].copy_from_slice(&x[..frames]);
+        }
+        s.process(io, frames);
+        for n in 0..frames {
+            let m = self.send_on.next(self.fade_step);
+            for (buf, d) in io.iter_mut().zip(self.dry.iter()).take(ch) {
+                buf[n] = d[n] + (buf[n] - d[n]) * m;
+            }
+        }
     }
 }
 

@@ -7,6 +7,7 @@
 
 use crate::ui::theme::Typeset as _;
 use super::{PANE_CHROME, SYNTH_FADER_H, Tangents, hang, param_fader};
+use crate::app::basics::Path;
 use crate::app::bind::{knob_press, pad_press};
 use crate::app::hotspots::{HotMsg, RowKind, row_key, via};
 use crate::app::mixer::{MixMsg, Target};
@@ -27,6 +28,8 @@ use iced::{Alignment, Element, Length, Padding};
 use soundcraft_dsp::PluginInfo;
 use soundcraft_engine::model::TrackId;
 
+/// tg-basics' side switch's dot (see [`Tangents::basics_sides`]).
+const DOT: f32 = 4.0;
 /// Between a row's header and its controls, and between rows.
 const HEAD_GAP: f32 = 6.0;
 const ROW_GAP: f32 = 12.0;
@@ -137,18 +140,29 @@ impl Tangents {
         match kind {
             RowKind::Fx(slot, plugin) => {
                 let slot = *slot;
-                let bypass = self.studio.insert(s.ch, slot).is_some_and(|i| i.bypass);
-                let name = self.fx_name(plugin);
+                // tg-basics' send side (see `basics::Path`): its switch, bypass and bin act on
+                // the side shown.
+                let sends = self.basics_sends(s.ch, slot);
+                let send = sends && self.basics_path(s.ch, slot) == Path::Send;
+                let bypass = if send {
+                    self.studio.fx_param(s.ch, slot, "send.bypass").unwrap_or(0.0) >= 0.5
+                } else {
+                    self.studio.insert(s.ch, slot).is_some_and(|i| i.bypass)
+                };
+                let name = if send { format!("{} · send", self.fx_name(plugin)) } else { self.fx_name(plugin) };
+                let press = if send { Message::Mix(MixMsg::BasicsSet(s.ch, slot, "send.bypass", if bypass { 0.0 } else { 1.0 })) } else { Message::Mix(MixMsg::Bypass(slot)) };
+                let lit = if send { self.channel_color(Channel::Aux(0)) } else { theme::accent() };
                 // The effect's name is its on/off switch (lit: it plays; hollow: bypassed).
                 let title = button(
-                    row![controls::led(!bypass, theme::accent(), true), text(name).type_size(TEXT_SM).wrapping(text::Wrapping::None)]
-                        .spacing(5)
-                        .align_y(Alignment::Center),
+                    row![controls::led(!bypass, lit, true), text(name).type_size(TEXT_SM).wrapping(text::Wrapping::None)].spacing(5).align_y(Alignment::Center),
                 )
                 .padding([1, 4])
                 .style(controls::toggle_style(!bypass))
-                .on_press(Message::Mix(MixMsg::Bypass(slot)));
+                .on_press(press);
                 let mut extras = Vec::new();
+                if sends {
+                    extras.push(self.basics_sides(s.ch, slot));
+                }
                 // tg-sunnnnnnn's tuner: its row opens under the header.
                 if plugin == soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO.id {
                     let open = self.view.tuners.contains(&(s.ch, slot));
@@ -162,7 +176,10 @@ impl Tangents {
                 if let Some(pad) = self.pad_icon(s.ch, slot) {
                     extras.push(pad);
                 }
-                extras.push(glyph(icon(Icon::Trash, HEAD_GLYPH, theme::text_faint()), Message::Mix(MixMsg::RemoveFx(slot))));
+                // On the send side the bin takes that side back to its defaults (the insert, and
+                // the channel's side, stay).
+                let bin = glyph(icon(Icon::Trash, HEAD_GLYPH, theme::text_faint()), Message::Mix(if send { MixMsg::BasicsResetSend(s.ch, slot) } else { MixMsg::RemoveFx(slot) }));
+                extras.push(if send { tip(bin, "send side back to its defaults") } else { bin });
                 (hang(title, 4.0, 0.0), extras)
             }
             RowKind::Aux(n) => {
@@ -187,6 +204,32 @@ impl Tangents {
             }
             k => (words(k.words().to_string()), Vec::new()),
         }
+    }
+
+    /// tg-basics' `channel · send` switch: which side its controls show and edit (see
+    /// `basics::Path`). A dot after the side not shown while that side does something (the
+    /// send's in the auxes' colour); its room is always kept.
+    fn basics_sides(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        let shown = self.basics_path(ch, slot);
+        let side = |p: Path, label: &'static str| -> Element<'_, Message> {
+            let on = shown == p;
+            let busy = !on && self.basics_active(ch, slot, p);
+            let colour = if p == Path::Send { self.channel_color(Channel::Aux(0)) } else { self.channel_color(ch) };
+            let dot = container(space()).width(DOT).height(DOT).style(move |_| container::Style {
+                background: busy.then_some(iced::Background::Color(colour)),
+                border: iced::Border { radius: (DOT / 2.0).into(), ..iced::Border::default() },
+                ..container::Style::default()
+            });
+            let words = text(label).type_size(theme::CAPTION).wrapping(text::Wrapping::None);
+            button(row![words, dot].spacing(3).align_y(Alignment::Center))
+                .padding([0, 5])
+                .style(controls::option_style(on))
+                .on_press(Message::Mix(MixMsg::BasicsPath(ch, slot, p)))
+                .into()
+        };
+        let line = container(space()).width(1).height(9).style(theme::hairline(theme::line_strong()));
+        let sides = container(row![side(Path::Channel, "channel"), line, side(Path::Send, "send")].align_y(Alignment::Center)).padding(1).style(controls::capsule);
+        tip(sides, "channel: the channel's own sound · send: only what it sends to the auxes")
     }
 
     /// An effect's name: a built-in's, or the scanned plugin's.

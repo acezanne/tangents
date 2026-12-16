@@ -154,7 +154,7 @@ fn bands_are_added_up_to_five_removed_down_to_three_dragged_in_one_step_and_kept
     let mut a = app_in(&store);
     let ch = Channel::Inst(0);
     let eq = |a: &mut App, i| {
-        let _ = a.update(Message::Mix(MixMsg::BasicsEq(ch, 0, i)));
+        let _ = a.update(Message::Mix(MixMsg::BasicsEq(ch, 0, super::Path::Channel, i)));
     };
     let on = |a: &App| (0..BANDS).filter(|n| a.studio.fx_param(ch, 0, BAND_IDS[*n][0]) == Some(1.0)).count();
     assert_eq!(on(&a), 4);
@@ -211,8 +211,8 @@ fn an_eq_bands_gain_automates_and_the_pads_move_the_compressor_and_modulation() 
     a.studio.undo().unwrap();
     // The compressor pad: a press at the top right compresses hard.
     let _ = a.update(Message::Mix(MixMsg::Tab(ch)));
-    let _ = a.update(Message::Mix(MixMsg::Basics(ch, 0, Which::Comp, XyInput::Begin(Some((1.0, 1.0))))));
-    let _ = a.update(Message::Mix(MixMsg::Basics(ch, 0, Which::Comp, XyInput::End)));
+    let _ = a.update(Message::Mix(MixMsg::Basics(ch, 0, super::Path::Channel, Which::Comp, XyInput::Begin(Some((1.0, 1.0))))));
+    let _ = a.update(Message::Mix(MixMsg::Basics(ch, 0, super::Path::Channel, Which::Comp, XyInput::End)));
     assert_eq!((a.studio.fx_param(ch, 0, "comp_character"), a.studio.fx_param(ch, 0, "comp_amount")), (Some(1.0), Some(1.0)));
     let squashed = bounce(&mut a);
     let energy = |b: &[Vec<f32>]| b[0].iter().map(|v| v * v).sum::<f32>();
@@ -220,11 +220,11 @@ fn an_eq_bands_gain_automates_and_the_pads_move_the_compressor_and_modulation() 
     assert!(energy(&squashed) < energy(&plain) * 0.8, "squashed: {} vs {}", energy(&squashed), energy(&plain));
     // Taking the makeup over: auto off at the auto value, one step.
     let auto = 12.5;
-    let _ = a.update(Message::Mix(MixMsg::BasicsOverride(ch, 0, auto)));
+    let _ = a.update(Message::Mix(MixMsg::BasicsOverride(ch, 0, super::Path::Channel, auto)));
     assert_eq!((a.studio.fx_param(ch, 0, "auto_makeup"), a.studio.fx_param(ch, 0, "makeup")), (Some(0.0), Some(auto)));
     // The modulation's type and depth.
     let _ = a.update(set(ch, 0, "mod_type", 1.0));
-    let _ = a.update(Message::Mix(MixMsg::Basics(ch, 0, Which::Mod, XyInput::Begin(Some((0.5, 0.6))))));
-    let _ = a.update(Message::Mix(MixMsg::Basics(ch, 0, Which::Mod, XyInput::End)));
+    let _ = a.update(Message::Mix(MixMsg::Basics(ch, 0, super::Path::Channel, Which::Mod, XyInput::Begin(Some((0.5, 0.6))))));
+    let _ = a.update(Message::Mix(MixMsg::Basics(ch, 0, super::Path::Channel, Which::Mod, XyInput::End)));
     assert_eq!((a.studio.fx_param(ch, 0, "mod_type"), a.studio.fx_param(ch, 0, "mod_depth")), (Some(1.0), Some(0.6)));
 }

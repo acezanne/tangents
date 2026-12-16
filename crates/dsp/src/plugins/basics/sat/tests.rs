@@ -133,7 +133,8 @@ fn at_zero_it_is_bit_transparent_and_an_old_project_sounds_as_it_did() {
     let mut new = made(0.0);
     set(&mut new);
     assert!(run(&mut old, &l, &r) == run(&mut new, &l, &r), "identical");
-    assert_eq!(BASICS_INFO.params.last().map(|p| p.id), Some("saturation"), "appended last: no index moves");
+    // The channel instance's last (the send instance's parameters come after its own).
+    assert_eq!(BASICS_INFO.params.get(super::super::CORE - 1).map(|p| p.id), Some("saturation"), "appended last: no index moves");
     assert_eq!(BASICS_INFO.param("saturation").map(|p| p.default), Some(0.0));
     // Moved and back to 0: transparent again once it has glided out.
     let mut b = made(0.7);

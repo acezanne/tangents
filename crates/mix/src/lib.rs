@@ -102,6 +102,8 @@ mod offline;
 mod pan;
 mod routing;
 mod send_automation;
+// tangents fork: tg-basics on the send path.
+mod send_fx;
 mod stops;
 mod strip;
 mod threads;
@@ -922,7 +924,7 @@ impl MixEngine {
             st.align.set(lmax_t.saturating_sub(st.latency), ch);
             st.align.process(&mut st.buf, frames);
             st.send_post_age = st.send_post_age.delayed(st.align.len);
-            if t.mixer.sends.iter().flatten().any(|x| x.pre_fader) {
+            if t.mixer.sends.iter().flatten().any(|x| x.pre_fader) || st.send_fed {
                 st.align_pre.set(lmax_t.saturating_sub(st.latency), ch);
                 st.align_pre.process(&mut st.pre, frames);
                 st.send_pre_age = st.send_pre_age.delayed(st.align_pre.len);
@@ -1173,6 +1175,7 @@ impl MixEngine {
         m.duck = strip.duck;
         m.chop = strip.chop;
         m.basics = strip.basics;
+        m.basics_send = strip.send_reading;
         m.amp = strip.amp;
         let src_fmt = strip_format(t, strip.buf.len());
         let law = self.pan_law;
@@ -1181,8 +1184,10 @@ impl MixEngine {
             if strip.muted {
                 continue;
             }
-            let src = if snd.pre_fader { &strip.pre } else { &strip.buf };
-            let age = if snd.pre_fader { strip.send_pre_age } else { strip.send_post_age };
+            // tg-basics' send path feeds every send from `pre`, whichever its tap (see `send_fx`).
+            let pre = snd.pre_fader || strip.send_fed;
+            let src = if pre { &strip.pre } else { &strip.buf };
+            let age = if pre { strip.send_pre_age } else { strip.send_post_age };
             let clock = age.clock(pos);
             let Route::Bus(b) = &snd.target else { continue };
             let Some(dst) = self.busses.get_mut(b) else { continue };
@@ -1307,6 +1312,9 @@ mod wrap_tests;
 
 #[cfg(test)]
 mod touch_tests;
+
+#[cfg(test)]
+mod send_fx_tests;
 
 /// The matrix as evaluated for the piece being rendered, from the engine's fields (so it can be
 /// read while other fields are borrowed).

@@ -24,6 +24,8 @@ pub struct StripMeter {
     pub chop: Option<(usize, soundcraft_dsp::ChopReading)>,
     /// The first tg-basics insert's compressor, with its slot (tangents fork). Latest wins.
     pub basics: Option<(usize, soundcraft_dsp::BasicsReading)>,
+    /// That tg-basics' send instance's compressor, while it runs (tangents fork, see `send_fx`).
+    pub basics_send: Option<soundcraft_dsp::BasicsReading>,
     /// The first tracking tg-sunnnnnnn insert's tuner, with its slot (tangents fork). Latest wins.
     pub amp: Option<(usize, soundcraft_dsp::AmpReading)>,
 }
@@ -41,6 +43,7 @@ impl StripMeter {
         self.duck = o.duck;
         self.chop = o.chop;
         self.basics = o.basics;
+        self.basics_send = o.basics_send;
         self.amp = o.amp;
     }
 
@@ -68,6 +71,7 @@ impl StripMeter {
         self.duck = o.duck;
         self.chop = o.chop;
         self.basics = o.basics;
+        self.basics_send = o.basics_send;
         self.amp = o.amp;
     }
 

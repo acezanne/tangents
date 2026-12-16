@@ -100,14 +100,19 @@ pub enum MixMsg {
     DuckSet(Channel, usize, &'static str, f32),
     /// One of tg-basics' pads in insert `slot` of a channel: "compress" (across character, up
     /// amount) or "modulate" (across rate, up depth).
-    Basics(Channel, usize, crate::ui::basics::Which, XyInput),
+    /// The side the pad is on (see `basics::Path`), as for each of tg-basics' messages.
+    Basics(Channel, usize, super::basics::Path, crate::ui::basics::Which, XyInput),
     /// tg-basics' graph.
-    BasicsEq(Channel, usize, crate::ui::basics::EqInput),
+    BasicsEq(Channel, usize, super::basics::Path, crate::ui::basics::EqInput),
     /// One of tg-basics' switches (auto makeup, the modulation's type) or its makeup: one undo
     /// step.
     BasicsSet(Channel, usize, &'static str, f32),
     /// tg-basics' makeup taken over from auto at this value (dB): one undo step.
-    BasicsOverride(Channel, usize, f32),
+    BasicsOverride(Channel, usize, super::basics::Path, f32),
+    /// The side of a tg-basics its panel shows (`channel · send`): the view's.
+    BasicsPath(Channel, usize, super::basics::Path),
+    /// A tg-basics' send side back to its defaults (its bin): one undo step.
+    BasicsResetSend(Channel, usize),
     /// One of tg-sunnnnnnn's pads in insert `slot` of a channel: the channels (across normal,
     /// up brite) or the tone (across bass, up treble).
     Sunnnnnnn(Channel, usize, crate::ui::sunnnnnnn::Which, XyInput),
@@ -157,6 +162,8 @@ pub struct Meters {
     pub chops: HashMap<TrackId, (usize, soundcraft_dsp::ChopReading)>,
     /// The tg-basics compressors, by track (the first tg-basics of each): its slot and reading.
     pub basics: HashMap<TrackId, (usize, soundcraft_dsp::BasicsReading)>,
+    /// Their send instances' compressors, by track, while they run (see `basics::Path`).
+    pub basics_send: HashMap<TrackId, soundcraft_dsp::BasicsReading>,
     /// The tg-sunnnnnnn tuners, by track (the first tracking tg-sunnnnnnn of each).
     pub amps: HashMap<TrackId, crate::ui::sunnnnnnn::Tuner>,
     snap: MeterSnapshot,
@@ -209,6 +216,14 @@ impl Meters {
                     }
                     None => {
                         self.basics.remove(id);
+                    }
+                }
+                match m.basics_send {
+                    Some(b) => {
+                        self.basics_send.insert(*id, b);
+                    }
+                    None => {
+                        self.basics_send.remove(id);
                     }
                 }
                 match m.chop {
@@ -266,7 +281,8 @@ impl Meters {
                 || self.dubs.values().any(crate::ui::dub::Display::live)
                 || self.ducks.values().any(crate::ui::duck::Trace::live)
                 || self.chops.values().any(|(_, r)| r.repeat.is_some() || r.sounding.iter().any(|s| *s))
-                || self.basics.values().any(|(_, r)| r.gr_db > 0.05))
+                || self.basics.values().any(|(_, r)| r.gr_db > 0.05)
+                || self.basics_send.values().any(|r| r.gr_db > 0.05))
     }
 }
 
@@ -409,16 +425,22 @@ impl Tangents {
                     self.crank_tick();
                 }
             }
-            MixMsg::Basics(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
-            MixMsg::BasicsEq(ch, slot, input) => self.basics_eq(ch, slot, input),
-            MixMsg::BasicsOverride(ch, slot, db) => {
-                if self.studio.fx_param(ch, slot, "auto_makeup").unwrap_or(1.0) >= 0.5 {
+            MixMsg::Basics(ch, slot, path, which, input) => self.pad_input_on(ch, slot, path.ids(which.ids()), which.reset(), input),
+            MixMsg::BasicsEq(ch, slot, path, input) => self.basics_eq(ch, slot, path, input),
+            MixMsg::BasicsOverride(ch, slot, path, db) => {
+                if self.studio.fx_param(ch, slot, path.id("auto_makeup")).unwrap_or(1.0) >= 0.5 {
                     let r = self.studio.action("tg-basics", |s, k| {
-                        s.set_fx_param(k, ch, slot, "makeup", db)?;
-                        s.set_fx_param(k, ch, slot, "auto_makeup", 0.0)
+                        s.set_fx_param(k, ch, slot, path.id("makeup"), db)?;
+                        s.set_fx_param(k, ch, slot, path.id("auto_makeup"), 0.0)
                     });
                     self.report(r);
                 }
+            }
+            MixMsg::BasicsPath(ch, slot, path) => self.show_basics_path(ch, slot, path),
+            MixMsg::BasicsResetSend(ch, slot) => {
+                let r = self.studio.action("tg-basics send", |s, k| s.reset_basics_send(k, ch, slot));
+                self.report(r);
+                self.show_basics_path(ch, slot, super::basics::Path::Channel);
             }
             MixMsg::Sunnnnnnn(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
             MixMsg::SunnnnnnnSet(ch, slot, id, v) => {
