@@ -109,7 +109,7 @@ impl Studio {
 
     /// Sets `ch`'s send to aux `n` (making the aux and the send if need be), post-fader.
     pub fn set_send(&mut self, key: &str, ch: Channel, n: usize, db: f32) -> Res<()> {
-        if !matches!(ch, Channel::Inst(_) | Channel::Drums | Channel::DrumTrack(_) | Channel::Audio(_)) {
+        if !matches!(ch, Channel::Inst(_) | Channel::Drums | Channel::DrumTrack(_) | Channel::Audio(_) | Channel::Roll(_)) {
             return Err("only a track sends to an aux".into());
         }
         self.aux_for_edit(key, n)?;

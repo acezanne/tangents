@@ -1171,6 +1171,60 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_of_track_keeps_what_its_head_pad_sets_and_reopens_with_it() {
+        use crate::app::projects::Projects;
+        use crate::model::project::Store;
+        use crate::model::mix::send_db;
+        use crate::ui::xy::XyInput;
+        for kind in ["inst", "roll", "drums", "audio"] {
+            let root = crate::tempdir::TempDir::new("tangents-head-sends");
+            let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+            let mut a = crate::app::Tangents::with(studio, projects);
+            let ch = match kind {
+                "inst" => Channel::Inst(0),
+                "roll" => {
+                    let _ = a.update(Message::AddRollTrack);
+                    a.studio.roll_channels()[0]
+                }
+                "drums" => {
+                    let _ = a.update(Message::AddDrumTrack);
+                    a.studio.drum_channels()[0]
+                }
+                _ => {
+                    let _ = a.update(Message::AddAudio);
+                    a.studio.audio_channels()[0]
+                }
+            };
+            let _ = a.update(Message::Mix(MixMsg::Tab(ch)));
+            let pad = |a: &mut crate::app::Tangents, i| {
+                let m = crate::app::bind::sends_pad(a, ch, i);
+                let _ = a.update(m);
+            };
+            pad(&mut a, XyInput::Begin(Some((0.5, 0.25))));
+            pad(&mut a, XyInput::Drag { dx: 0.25, dy: -0.25, fine: false });
+            pad(&mut a, XyInput::End);
+            let want = (send_db(0.75), send_db(0.5));
+            let got = |a: &crate::app::Tangents| (a.studio.send(ch, 0), a.studio.send(ch, 1));
+            assert_eq!(got(&a), want, "{kind}: the drop point's sends");
+            assert!(want.0 > -144.0 && want.1 > -144.0, "{kind}: not off");
+            assert_eq!(a.sends_at(ch), (0.75, 0.5), "{kind}: the puck stays");
+            a.projects.save(&mut a.studio).unwrap();
+            let (again, p2, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+            let b = crate::app::Tangents::with(again, p2);
+            let ch2 = match kind {
+                "inst" => Channel::Inst(0),
+                "roll" => b.studio.roll_channels()[0],
+                "drums" => b.studio.drum_channels()[0],
+                _ => b.studio.audio_channels()[0],
+            };
+            assert_eq!((b.studio.send(ch2, 0), b.studio.send(ch2, 1)), want, "{kind}: reopened");
+            let _ = a.update(Message::Undo);
+            assert_eq!(got(&a), (-144.0, -144.0), "{kind}: one undo step takes both back");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
     fn drum_pads_and_effects_take_their_parameters() {
         let mut a = app();
         let id = crate::model::drums::ROWS[1];
