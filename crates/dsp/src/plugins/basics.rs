@@ -55,7 +55,7 @@ pub const MODS: &[&str] = &["phaser", "flanger", "chorus"];
 /// A type change's crossfade, ms.
 pub const SWITCH_MS: f32 = 30.0;
 /// A section's fade when it comes in or goes (a click otherwise), ms.
-const FADE_MS: f32 = 5.0;
+pub(crate) const FADE_MS: f32 = 5.0;
 /// The deepest threshold, dBFS.
 pub const MAX_THRESHOLD: f32 = 36.0;
 /// Where auto makeup puts a full-scale input, dBFS.
@@ -302,20 +302,21 @@ pub struct BasicsReading {
 }
 
 /// A section's way in and out: the share of its own output (0 dry … 1 its own), ramped.
+/// (Also the drum sampler's per-pad filters'.)
 #[derive(Clone, Copy, Debug, Default)]
-struct Fade {
-    mix: f32,
-    on: bool,
+pub(crate) struct Fade {
+    pub(crate) mix: f32,
+    pub(crate) on: bool,
 }
 
 impl Fade {
     /// Whether to run at all.
-    fn running(&self) -> bool {
+    pub(crate) fn running(&self) -> bool {
         self.on || self.mix > 0.0
     }
 
     #[inline]
-    fn next(&mut self, step: f32) -> f32 {
+    pub(crate) fn next(&mut self, step: f32) -> f32 {
         self.mix = if self.on { (self.mix + step).min(1.0) } else { (self.mix - step).max(0.0) };
         self.mix
     }

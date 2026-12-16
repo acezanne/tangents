@@ -30,6 +30,8 @@ fn tab(look: &mut Look, ch: Channel) {
 struct Where {
     texts: Vec<(String, Rectangle)>,
     list: Option<(Rectangle, Vector)>,
+    /// The pads alone in their rows (see `pads::alone`).
+    alone: Vec<Rectangle>,
 }
 
 impl Operation for Where {
@@ -38,6 +40,11 @@ impl Operation for Where {
     }
     fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
         self.texts.push((text.to_string(), bounds));
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if id == Some(&Id::new(crate::ui::pads::ALONE_ID)) {
+            self.alone.push(bounds);
+        }
     }
     fn scrollable(
         &mut self,
@@ -325,9 +332,11 @@ fn the_variations_row_is_one_row_high_its_chevron_unfolds_it_and_the_chosen_one_
         look.step("wait=400").unwrap();
         let y = on_screen(&mut look);
         assert!(y > list.y && y < list.y + list.height, "{size}: in view at {y}");
+        // (The sound's panel padded inside the inspector: its row that much narrower.)
         let x_end = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w + crate::ui::theme::PANEL_PAD + look.app.view.pane_w
             - 40.0
-            - 10.0;
+            - 10.0
+            - crate::ui::theme::WELL_PAD;
         assert!(x_end > last.x + last.width, "{size}: the chevron after the options");
         look.step(&format!("click={x_end},{y}")).unwrap();
         assert_eq!(shown(&mut look).len(), 24, "{size}: the chevron's click unfolds");
@@ -386,6 +395,35 @@ fn every_slider_pad_pad_slider_row_has_square_pads_spanning_the_inspector() {
                 let lines = 2.0 * crate::ui::pads::CAPTION_H + 2.0 * crate::ui::pads::CELL_GAP + 8.0 + labels;
                 assert!((comp.y - eq.y - lines - side).abs() <= 0.5, "{size}: the graph {} tall, not {side}", comp.y - eq.y - lines);
                 assert!((eq.x - left).abs() <= 0.5, "{size}: the graph starts where the pads do");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pad_alone_in_its_row_spans_the_inspectors_content_one_pad_side_tall() {
+    for (size, panel_w) in [("1440x900", 1440.0), ("960x640", 960.0)] {
+        for step in ["brick", "space", "dub", "variance"] {
+            let Some(mut look) = window(size) else {
+                eprintln!("no GPU: skipped");
+                return;
+            };
+            if step == "variance" {
+                tab(&mut look, Channel::Drums);
+                look.app.view.variance_open = true;
+            } else {
+                assert!(super::look_step(&mut look.app, step), "{step}");
+            }
+            look.settle(&[]);
+            let alone = where_(&mut look).alone;
+            assert!(!alone.is_empty(), "{size} {step}: a pad alone in its row");
+            let side = look.app.pad_side(false);
+            let inner = crate::ui::pads::inner(look.app.view.pane_w);
+            let content = panel_w - crate::ui::theme::OUTER - look.app.view.pane_w + crate::ui::theme::PANEL_PAD;
+            for r in alone {
+                assert!((r.width - inner).abs() <= 1.0, "{size} {step}: {} wide, not the content's {inner}", r.width);
+                assert!((r.height - side).abs() <= 0.5, "{size} {step}: {} tall, not a pad's side {side}", r.height);
+                assert!((r.x - content).abs() <= 1.0, "{size} {step}: its left edge at {}, the content's at {content}", r.x);
             }
         }
     }

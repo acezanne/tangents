@@ -71,9 +71,9 @@ const TAB_DROP: f32 = 11.0;
 /// The inspected channel's lines (its dot's drop, the line across): its colour this strong.
 const TAB_LINE: f32 = 0.85;
 /// How far an option row's words sit inside its button (its horizontal padding).
-const ROW_INSET: f32 = 6.0;
+pub(super) const ROW_INSET: f32 = 6.0;
 /// The room a chevron glyph leaves on its right inside its icon box.
-const CHEVRON_MARGIN: f32 = 2.5;
+pub(super) const CHEVRON_MARGIN: f32 = 2.5;
 /// The inspector's right margin: the room its scrollbar's thin thumb floats in.
 const INSPECTOR_RIGHT: f32 = 14.0;
 /// The panel's own margin right of the inspector's scrollable (as the mixer's above).
@@ -153,7 +153,7 @@ fn param_fader(p: &ParamInfo, v: f32, label: &str) -> Fader {
 }
 
 /// tg-chop's filter faders' width.
-const CHOP_FADER_W: f32 = 26.0;
+pub(super) const CHOP_FADER_W: f32 = 26.0;
 
 /// A filter's corner: "150 hz", "1.2 khz".
 fn chop_hz(hz: f32) -> String {
@@ -1003,7 +1003,7 @@ impl Tangents {
         let route = self.pad_glide(&pad_press(self.fx_axes(ch, slot, &["character", "amount"])), (character, amount));
         let pad = crate::ui::brick::Pad { character, amount, ink: self.channel_color(ch), input: d.input, output: d.output, automated, route };
         let values = pad.values();
-        let pad = pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["character", "amount"]), None, |on| crate::ui::brick::view(pad, on), move |i| mix(MixMsg::Brick(slot, i))), values, self.pad_side(false)));
+        let pad = pads::alone(None, self.bound_pad(self.fx_axes(ch, slot, &["character", "amount"]), None, |on| crate::ui::brick::view(pad, on), move |i| mix(MixMsg::Brick(slot, i))), values, self.pad_side(false));
         let on = self.brick_lufs;
         let toggle = button(row![controls::led(on, theme::accent(), true), text("lufs").type_size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
             .padding([2, 4])
@@ -1100,7 +1100,7 @@ impl Tangents {
             route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &["size", "decay"])), (size, decay)),
         };
         let values = pad.values();
-        col = col.push(pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["size", "decay"]), None, |on| crate::ui::space::view(pad, on), move |i| mix(MixMsg::Space(ch, slot, i))), values, self.pad_side(false))));
+        col = col.push(pads::alone(None, self.bound_pad(self.fx_axes(ch, slot, &["size", "decay"]), None, |on| crate::ui::space::view(pad, on), move |i| mix(MixMsg::Space(ch, slot, i))), values, self.pad_side(false)));
         let skip = ["space", "size", "decay"];
         col = col.push(self.faders(&SPACE_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch));
         col.into()
@@ -1162,7 +1162,7 @@ impl Tangents {
             route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &["rate", "intensity"])), (rate, intensity)),
         };
         let values = pad.values();
-        let pad = pads::single(pads::cell(None, self.bound_pad(self.fx_axes(ch, slot, &["rate", "intensity"]), None, |on| crate::ui::dub::view(pad, on), move |i| mix(MixMsg::Dub(ch, slot, i))), values, self.pad_side(false)));
+        let pad = pads::alone(None, self.bound_pad(self.fx_axes(ch, slot, &["rate", "intensity"]), None, |on| crate::ui::dub::view(pad, on), move |i| mix(MixMsg::Dub(ch, slot, i))), values, self.pad_side(false));
         let skip = ["rate", "intensity", "sync", "hold"];
         let faders = self.faders(&DUB_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch);
         column![head, pad, faders].spacing(6).into()

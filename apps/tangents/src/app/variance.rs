@@ -36,7 +36,7 @@ use crate::studio::VARIANCE_LANE;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, TEXT_SM};
 use crate::ui::xy::{self, XyInput};
-use iced::widget::{button, column, row, space, text};
+use iced::widget::{button, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
 use soundcraft_dsp::{ParamInfo, Taper, Unit};
 use soundcraft_engine::model::TrackId;
@@ -493,8 +493,13 @@ impl Tangents {
         let host = self.variance_host(t);
         let slot = self.auto_slot(&host);
         let pad = self.bound_pad(axes, Some(host), |on| crate::ui::variance::view(pad, on), move |i| Message::Variance(VarianceMsg::Pad(id, i)));
-        let pad = crate::ui::pads::single(crate::ui::pads::cell(None, pad, values, self.pad_side(false)));
-        let body = column![top, pad].spacing(6).padding(Padding { left: 6.0, right: 2.0, top: 2.0, bottom: 2.0 });
+        // The pad alone in its row: the inspector's content wide (see `pads::alone`); the option
+        // rows hang past the content by their words' inset, so it is brought back to the edges.
+        let pad = crate::ui::pads::alone(None, pad, values, self.pad_side(false));
+        let (inset, chevron) = (super::panel::ROW_INSET, super::panel::CHEVRON_MARGIN);
+        let pad = container(pad).padding(Padding { left: inset, right: inset + chevron, ..Padding::ZERO });
+        let top = container(top).padding(Padding { left: 6.0, right: 2.0, top: 2.0, bottom: 0.0 });
+        let body = column![top, pad].spacing(6).padding(Padding { bottom: 2.0, ..Padding::ZERO });
         Some(column![head, column![body, slot]].spacing(2).into())
     }
 

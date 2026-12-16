@@ -41,6 +41,18 @@ fn smoke_steps() -> Res<String> {
     check("a drum hit goes in", s.drum_hits().len() == before + 1)?;
     s.action("hit", |s, k| s.set_drum_hit(k, 5, 240, 240, false).map(drop))?;
     check("and out", s.drum_hits().len() == before)?;
+    // A drum pad's highpass thins the drums; undone, they play bit for bit as before.
+    let range = {
+        let (start, end) = s.loop_range();
+        soundcraft_time::Range::new(start, end)
+    };
+    let energy = |s: &Studio| -> f64 { soundcraft_mix::render_range(s.engine.session(), range, 1024).iter().flatten().map(|v| f64::from(*v).powi(2)).sum() };
+    let open = energy(&s);
+    s.action("hp", |s, k| s.set_drum_param(k, "bd_hp", 1.0))?;
+    let thin = energy(&s);
+    s.undo()?;
+    let again = energy(&s);
+    check(&format!("a kick's highpass thins the mix ({:.1} dB), undone the same", 10.0 * (thin / open.max(1e-12)).log10()), thin < open && again == open)?;
     // Tempo, meter, bars.
     s.action("tempo", |s, k| s.set_tempo(k, 132.0))?;
     s.action("meter", |s, k| s.set_meter(k, 7, 8))?;

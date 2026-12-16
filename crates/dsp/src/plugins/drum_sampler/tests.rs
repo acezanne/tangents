@@ -440,3 +440,5 @@ fn a_hit_never_misses_its_kit_while_another_thread_publishes() {
     assert!(rounds > 10, "the other thread published meanwhile ({rounds} rounds)");
     publish_custom_kit(number, None);
 }
+
+mod shape;

@@ -102,8 +102,50 @@ impl Tangents {
     }
 
     /// Rows `kinds` of `s`, one under the other.
+    /// The drum pads' levels and the chosen pad's panel go as one: the pads' line across closes
+    /// the panel's top (see [`Tangents::drum_pad_well`]).
     pub(super) fn inspector_rows(&self, s: &Scope, kinds: &[RowKind]) -> Element<'_, Message> {
-        kinds.iter().fold(Column::new().spacing(ROW_GAP), |c, k| c.push(self.row(s, k))).width(Length::Fill).into()
+        let mut c = Column::new().spacing(ROW_GAP);
+        let mut i = 0;
+        while let Some(k) = kinds.get(i) {
+            let next = kinds.get(i + 1);
+            if matches!(k, RowKind::DrumLevels) && matches!(next, Some(RowKind::DrumPad)) {
+                let lidded = self.row_open(s, k);
+                c = c.push(column![self.row(s, k), self.drum_pad_well(s, lidded)]);
+                i += 2;
+            } else {
+                c = c.push(if matches!(k, RowKind::DrumPad) { self.drum_pad_well(s, false) } else { self.row(s, k) });
+                i += 1;
+            }
+        }
+        c.width(Length::Fill).into()
+    }
+
+    /// The chosen drum pad's row on the secondary background, a padded panel; `lidded`: the
+    /// pads' line across just over it closes its top (square corners there).
+    fn drum_pad_well(&self, s: &Scope, lidded: bool) -> Element<'_, Message> {
+        container(self.row(s, &RowKind::DrumPad))
+            .padding(Padding { top: 8.0, bottom: theme::WELL_PAD, left: theme::WELL_PAD, right: theme::WELL_PAD })
+            .width(Length::Fill)
+            .style(theme::secondary_well(lidded))
+            .into()
+    }
+
+    /// Whether row `kind` of `s` is open (its controls shown).
+    fn row_open(&self, s: &Scope, kind: &RowKind) -> bool {
+        self.row_fold(s, kind).0
+    }
+
+    /// Row `kind` of `s`: whether it is open, and the message that folds it.
+    fn row_fold(&self, s: &Scope, kind: &RowKind) -> (bool, Message) {
+        let key = row_key(&self.chan_key(s.ch), kind);
+        let meta = &self.projects.meta;
+        match kind {
+            _ if s.hot => (!meta.hot_folded.contains(&key), Message::Hot(HotMsg::HotFold(key))),
+            RowKind::Fx(slot, _) => (self.default_open(s.ch, *slot).unwrap_or(self.view.fx_open == Some(*slot)), Message::Mix(MixMsg::Expand(*slot))),
+            RowKind::Aux(n) => (self.view.aux_open == Some(*n), Message::Mix(MixMsg::ExpandAux(*n))),
+            _ => (!meta.rows_folded.contains(&key), Message::Hot(HotMsg::Fold(key))),
+        }
     }
 
     /// A row: its header and, open, its controls.
@@ -111,13 +153,7 @@ impl Tangents {
         let key = row_key(&self.chan_key(s.ch), kind);
         let key_at = key.clone();
         let hot = self.is_hot(&key);
-        let meta = &self.projects.meta;
-        let (open, fold) = match kind {
-            _ if s.hot => (!meta.hot_folded.contains(&key), Message::Hot(HotMsg::HotFold(key.clone()))),
-            RowKind::Fx(slot, _) => (self.default_open(s.ch, *slot).unwrap_or(self.view.fx_open == Some(*slot)), Message::Mix(MixMsg::Expand(*slot))),
-            RowKind::Aux(n) => (self.view.aux_open == Some(*n), Message::Mix(MixMsg::ExpandAux(*n))),
-            _ => (!meta.rows_folded.contains(&key), Message::Hot(HotMsg::Fold(key.clone()))),
-        };
+        let (open, fold) = self.row_fold(s, kind);
         let (ch, hot_row) = (s.ch, s.hot);
         let wrap = move |e: Element<'a, Message>| -> Element<'a, Message> { if hot_row { e.map(move |m| via(ch, m)) } else { e } };
         let (lead, extras) = self.row_lead(s, kind);
@@ -449,25 +485,34 @@ impl Tangents {
         column![r.width(Length::Fill), tabs.width(Length::Fill), super::tab_rule(chosen)].width(Length::Fill).into()
     }
 
-    /// The chosen drum pad's tune, decay, pan and level, under its variations' switch.
+    /// The chosen drum pad's controls, under its variations' switch: as tg-basics' row round its
+    /// equalizer, its lowpass at the left and its highpass at the right (sliders as tall as the
+    /// others), between them its tune, attack, decay, pan and level.
     fn drum_pad(&self, s: &Scope) -> Element<'_, Message> {
         let Some(info) = soundcraft_dsp::plugin_info(DRUM_SAMPLER) else { return space().into() };
         let pink = theme::track_ink(self.drum_color(s.track));
         let pad = ROWS.get(self.view.pad).copied().unwrap_or("bd");
-        let mut sel = Row::new();
-        for (suffix, label) in [("tune", "tune"), ("decay", "decay"), ("pan", "pan"), ("level", "level")] {
-            let Some(p) = info.param(&format!("{pad}_{suffix}")) else { continue };
+        let fader = |suffix: &str, label: &str, w: Length| -> Element<'_, Message> {
+            let Some(p) = info.param(&format!("{pad}_{suffix}")) else { return space().width(w).into() };
             let v = self.studio.param_of(s.track, p.id).unwrap_or(p.default);
             let v = self.moved_or(&knob_press(self.inst_axes(s.ch, &[p.id])), 0, v);
             let mut f = param_fader(p, v, label);
             f.color = pink;
+            if matches!(suffix, "hp" | "lp") {
+                f.width = super::CHOP_FADER_W;
+            }
             let id = p.id;
-            sel = sel.push(
-                container(self.bound_fader(self.inst_axes(s.ch, &[id]), None, f, move |i| Message::Mix(MixMsg::Param(Target::Drums, id, i))))
-                    .width(Length::FillPortion(1))
-                    .center_x(Length::FillPortion(1)),
-            );
+            container(self.bound_fader(self.inst_axes(s.ch, &[id]), None, f, move |i| Message::Mix(MixMsg::Param(Target::Drums, id, i))))
+                .width(w)
+                .center_x(w)
+                .into()
+        };
+        // The filters set a little apart from the sound's own controls, as tg-basics' flank its graph.
+        let mut sel = Row::new().push(fader("lp", "lp", Length::Shrink)).push(space().width(pads::PAD_GAP));
+        for (suffix, label) in [("tune", "tune"), ("attack", "attack"), ("decay", "decay"), ("pan", "pan"), ("level", "level")] {
+            sel = sel.push(fader(suffix, label, Length::FillPortion(1)));
         }
+        let sel = sel.push(space().width(pads::PAD_GAP)).push(fader("hp", "hp", Length::Shrink)).width(Length::Fill);
         // Its variations, when it has more than one: a switch on top (see `drum_variations`).
         match self.variation_switch_of(s.track, self.view.pad) {
             Some(switch) => column![switch, sel].spacing(10).into(),

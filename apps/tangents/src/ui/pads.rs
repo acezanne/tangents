@@ -1,11 +1,12 @@
 //! How the inspector lays out its xy pads (the tg- instruments' and effects', the built-in
 //! synth's), so no panel drifts from the others. One builder for every row:
 //!
-//! - every pad is **square**, its side what its row gives it ([`side`]): two pads side by side
-//!   share the row ([`pair`]), [`PAD_GAP`] between them, never stacked; a row with a slider
-//!   either side ([`flanked`]: slider · pad · pad · slider) gives them what the sliders' columns
-//!   leave; no pad grows past [`MAX_SIDE`]. A panel with one pad gives it a pair's side, centred
-//!   ([`single`]);
+//! - every pad sharing its row is **square**, its side what its row gives it ([`side`]): two
+//!   pads side by side share the row ([`pair`]), [`PAD_GAP`] between them, never stacked; a row
+//!   with a slider either side ([`flanked`]: slider · pad · pad · slider) gives them what the sliders' columns
+//!   leave; no pad grows past [`MAX_SIDE`]. A pad alone in its row ([`alone`]: tg-brick's,
+//!   tg-space's, tg-dub's, a drum track's variance) is as wide as the row and one pad side
+//!   tall: a wide rectangle, its drawing laid out for the box it is given;
 //! - over each pad its name (a caption), under it its two values: across at the left, up at the
 //!   right ([`cell`]). The pad itself carries only its four axis words;
 //! - a flanked row's sliders ([`fit_beside`]): each centred in its column, its track running exactly
@@ -66,25 +67,33 @@ pub fn wide<'a, M: 'a>(name: Option<&str>, graph: Element<'a, M>, values: (Strin
     framed(name, graph, values, 2.0 * side + PAD_GAP, side)
 }
 
-fn framed<'a, M: 'a>(name: Option<&str>, pad: Element<'a, M>, values: (String, String), side: f32, tall: f32) -> Element<'a, M> {
+/// A pad alone in its row: as wide as the row (its content edge to edge), as tall as a pad
+/// `side` square, with its name and values lines (as [`cell`]).
+pub fn alone<'a, M: 'a>(name: Option<&str>, pad: Element<'a, M>, values: (String, String), side: f32) -> Element<'a, M> {
+    framed(name, pad, values, Length::Fill, side)
+}
+
+/// The id of an [`alone`] pad's box (what the window's geometry tests measure).
+pub const ALONE_ID: &str = "pads.alone";
+
+fn framed<'a, M: 'a>(name: Option<&str>, pad: Element<'a, M>, values: (String, String), side: impl Into<Length> + Copy, tall: f32) -> Element<'a, M> {
     let value = |s: String| text(s).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
     let under = row![value(values.0), space().width(Length::Fill), value(values.1)].spacing(4);
     let mut col = column![].spacing(CELL_GAP).width(side);
     if let Some(n) = name {
         col = col.push(line(text(n.to_string()).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None)));
     }
-    col.push(container(pad).width(side).height(tall)).push(container(line(under)).width(Length::Fill).clip(true)).into()
+    let mut boxed = container(pad).width(side).height(tall);
+    if side.into() == Length::Fill {
+        boxed = boxed.id(iced::advanced::widget::Id::new(ALONE_ID));
+    }
+    col.push(boxed).push(container(line(under)).width(Length::Fill).clip(true)).into()
 }
 
 /// Two pads (see [`cell`]) side by side, spanning the row.
 pub fn pair<'a, M: 'a>(a: Element<'a, M>, b: Element<'a, M>) -> Element<'a, M> {
     let r = Row::new().push(a).push(b).spacing(PAD_GAP);
     container(r).width(Length::Fill).center_x(Length::Fill).into()
-}
-
-/// One pad (see [`cell`]), centred in the row.
-pub fn single<'a, M: 'a>(a: Element<'a, M>) -> Element<'a, M> {
-    container(a).width(Length::Fill).center_x(Length::Fill).into()
 }
 
 /// A row `inner` wide: `left` (a slider, see [`fit_beside`]), two pads `side` square (see

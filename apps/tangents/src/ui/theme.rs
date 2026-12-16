@@ -1163,6 +1163,23 @@ pub fn secondary_card(_theme: &Theme) -> container::Style {
     container::Style { background: Some(Background::Color(secondary_ground())), border: border(line_strong(), 1.0, RADIUS), ..container::Style::default() }
 }
 
+/// A nested panel's ([`secondary_well`]) padding at its sides.
+pub const WELL_PAD: f32 = 10.0;
+
+/// A nested panel on the secondary background (see [`secondary_bg`]; the drum track's chosen
+/// sound's panel): its corners as a card's, the top ones square when a line across closes it
+/// there (`lidded`: the pads' line, as the inspected channel's line closes [`mixer_lift`]).
+pub fn secondary_well(lidded: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| {
+        let (top, foot) = (if lidded { 0.0 } else { RADIUS }, RADIUS);
+        container::Style {
+            background: Some(Background::Color(secondary_bg())),
+            border: Border { radius: iced::border::Radius { top_left: top, top_right: top, bottom_right: foot, bottom_left: foot }, ..Border::default() },
+            ..container::Style::default()
+        }
+    }
+}
+
 /// A card lit in the accent (a matrix row just made or asked for).
 pub fn card_lit(_theme: &Theme) -> container::Style {
     container::Style { background: Some(Background::Color(ink(9))), border: border(fade(accent(), 0.7), 1.0, RADIUS), ..container::Style::default() }

@@ -89,6 +89,8 @@ mod shape_live;
 mod shape_targets;
 mod the_one;
 #[cfg(test)]
+mod drum_shape_tests;
+#[cfg(test)]
 mod mid_tests;
 #[cfg(test)]
 mod noise_tests;
@@ -1261,6 +1263,11 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         // The inspector on the drums, on main.
         "tab:drums" => Message::Mix(mixer::MixMsg::Tab(Channel::Drums)),
         "tab:main" => Message::Mix(mixer::MixMsg::Tab(Channel::Main)),
+        // The drums inspected, their variance section unfolded.
+        "variance-open" => {
+            app.view.variance_open = true;
+            Message::Mix(mixer::MixMsg::Tab(Channel::Drums))
+        }
         // Main's aux solo switched on (see `aux_solo`).
         "aux-solo" => Message::Mix(mixer::MixMsg::AuxSolo(crate::ui::switch::SwitchInput::Press)),
         // The synth's drawn notes moved to a piano roll track of their own.

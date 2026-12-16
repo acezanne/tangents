@@ -18,12 +18,18 @@
 //! how an editor auditions a sample not yet saved in any kit.
 //! Per pad: level, tune (resampled with the Sampler's cubic interpolation, which also converts the
 //! kits' 48 kHz to the host rate), decay (an exponential fade that shortens the tail; 100% plays
-//! the full hit) and pan (stereo outputs; mono and surround outputs get the unpanned sum).
+//! the full hit) and pan (stereo outputs; mono and surround outputs get the unpanned sum); and,
+//! appended after `custom` (so the parameters before keep their indices), attack, highpass and
+//! lowpass (see `shape.rs`): a hit's samples, times its attack and decay, summed with the pad's
+//! other hits, through its highpass then its lowpass, then its level and pan. All three at 0
+//! (their defaults) leave the output bit for bit as before them.
 
 mod custom;
 mod kits;
+mod shape;
 
 pub use custom::{CustomKit, is_published as custom_kit_published, publish as publish_custom_kit};
+pub use shape::{ATTACK_MAX_MS, attack_ms};
 
 use super::sampler::hermite;
 use super::synth::{Event, EventKind, EventQueue, MAX_EVENTS};
@@ -86,6 +92,14 @@ const P_LEVEL: usize = 0;
 const P_TUNE: usize = 1;
 const P_DECAY: usize = 2;
 const P_PAN: usize = 3;
+/// Index of pad `pad`'s attack; its highpass and lowpass follow (all after `custom`).
+const fn shape_param(pad: usize) -> usize {
+    CUSTOM + 1 + pad * PER_SHAPE
+}
+const PER_SHAPE: usize = 3;
+const S_ATTACK: usize = 0;
+const S_HP: usize = 1;
+const S_LP: usize = 2;
 
 macro_rules! drum_params {
     ($($id:literal $name:literal),*) => {
@@ -99,11 +113,16 @@ macro_rules! drum_params {
                 lin(concat!($id, "_pan"), concat!($name, " Pan"), -100.0, 100.0, 0.0, Unit::Percent),
             )*
             lin("custom", "Custom Kit", 0.0, MAX_CUSTOM_KIT as f32, 0.0, Unit::None),
+            $(
+                lin(concat!($id, "_attack"), concat!($name, " Attack"), 0.0, 1.0, 0.0, Unit::None),
+                lin(concat!($id, "_hp"), concat!($name, " Highpass"), 0.0, 1.0, 0.0, Unit::None),
+                lin(concat!($id, "_lp"), concat!($name, " Lowpass"), 0.0, 1.0, 0.0, Unit::None),
+            )*
         ]
     };
 }
 
-static DRUM_SAMPLER_PARAMS: [ParamInfo; 3 + PAD_COUNT * PER_PAD] = drum_params!(
+static DRUM_SAMPLER_PARAMS: [ParamInfo; 3 + PAD_COUNT * (PER_PAD + PER_SHAPE)] = drum_params!(
     "bd" "Bass Drum", "sd" "Snare", "rim" "Rim Shot", "cp" "Clap", "lt" "Low Tom", "mt" "Mid Tom",
     "ht" "High Tom", "hh" "Closed Hat", "oh" "Open Hat", "rd" "Ride", "cr" "Crash",
     "tb" "Tambourine", "sh" "Shaker", "cb" "Cowbell"
@@ -162,11 +181,15 @@ struct Voice {
     /// Retrigger/choke fade: 1 until fading, then down by `fade_step` a frame.
     fade: f32,
     fade_step: f32,
+    /// The attack: where it is (0 … 1, 1 done) and its step a frame (0: none).
+    rise: f32,
+    rise_step: f32,
     age: u64,
 }
 
 impl Voice {
-    const IDLE: Self = Self { src: Src::Idle, pad: 0, vel: 0.0, pos: 0.0, step: 1.0, env: 1.0, env_coef: 1.0, fade: 1.0, fade_step: 0.0, age: 0 };
+    const IDLE: Self =
+        Self { src: Src::Idle, pad: 0, vel: 0.0, pos: 0.0, step: 1.0, env: 1.0, env_coef: 1.0, fade: 1.0, fade_step: 0.0, rise: 1.0, rise_step: 0.0, age: 0 };
 
     fn active(&self) -> bool {
         !matches!(self.src, Src::Idle)
@@ -191,6 +214,9 @@ pub struct DrumSampler {
     /// Per-pad left and right gains (level and pan; equal when the output is not stereo).
     left: [Smoother; PAD_COUNT],
     right: [Smoother; PAD_COUNT],
+    /// Per pad: its highpass and lowpass (see `shape.rs`), and whether any of them sounds.
+    filters: [shape::PadFilter; PAD_COUNT],
+    filtering: bool,
     tail: usize,
     /// The custom kit as last looked up, and for which number and registry generation.
     custom: Option<Arc<CustomKit>>,
@@ -221,6 +247,8 @@ impl DrumSampler {
             level: Smoother::new(1.0),
             left: [Smoother::new(1.0); PAD_COUNT],
             right: [Smoother::new(1.0); PAD_COUNT],
+            filters: [shape::PadFilter::default(); PAD_COUNT],
+            filtering: false,
             tail: 0,
             custom: None,
             custom_key: (u32::MAX, 0),
@@ -263,6 +291,11 @@ impl DrumSampler {
         self.p.v(pad_param(pad) + which)
     }
 
+    /// Pad `pad`'s attack, highpass or lowpass travel.
+    fn sv(&self, pad: usize, which: usize) -> f32 {
+        self.p.v(shape_param(pad) + which)
+    }
+
     /// Playback step through `hit` for `pad` at the host rate.
     fn step(&self, hit: &Hit, pad: usize) -> f64 {
         self.step_at(hit.rate, pad)
@@ -285,6 +318,10 @@ impl DrumSampler {
                 sl.set(g * l);
                 sr.set(g * r);
             }
+            let (hp, lp) = (self.sv(pad, S_HP), self.sv(pad, S_LP));
+            if let Some(f) = self.filters.get_mut(pad) {
+                f.set(hp, lp);
+            }
             for kit in self.kits.iter() {
                 if let Some(hit) = kit.get(pad) {
                     tail = tail.max(hit.data.len() as f64 / self.step(hit, pad));
@@ -297,6 +334,7 @@ impl DrumSampler {
             }
         }
         self.tail = tail.min(1.0e9) as usize;
+        self.filtering = self.filters.iter().any(shape::PadFilter::running);
     }
 
     fn snap(&mut self) {
@@ -336,6 +374,7 @@ impl DrumSampler {
             }
         }
         let step = self.step_at(rate, pad);
+        let rise_step = shape::attack_step(self.sv(pad, S_ATTACK), self.sr);
         // Decay d (0.01..=1): the hit falls 60 dB over d / (1 - d) of its length; 1 = no envelope.
         let d = f64::from(self.pv(pad, P_DECAY) / 100.0).clamp(0.01, 1.0);
         let env_coef = if d >= 1.0 {
@@ -362,6 +401,8 @@ impl DrumSampler {
                 env_coef,
                 fade: 1.0,
                 fade_step: 0.0,
+                rise: if rise_step > 0.0 { 0.0 } else { 1.0 },
+                rise_step,
                 age: self.counter,
             };
         }
@@ -390,20 +431,43 @@ impl DrumSampler {
             *g = (l.next(), r.next());
         }
         let (mut out_l, mut out_r) = (0.0, 0.0);
+        // The pads whose filters sound: their hits summed, filtered after the voices.
+        let mut sums = [0.0f32; PAD_COUNT];
+        let filtering = self.filtering;
         for v in &mut self.voices {
             if !v.active() {
                 continue;
             }
             let data = v.src.data();
-            let (x, len) = (hermite(data, v.pos) * v.vel * v.env * v.fade, data.len());
-            let (gl, gr) = pads.get(v.pad).copied().unwrap_or_default();
-            out_l += x * gl;
-            out_r += x * gr;
+            let (mut x, len) = (hermite(data, v.pos) * v.vel * v.env * v.fade, data.len());
+            if v.rise < 1.0 {
+                x *= shape::attack_gain(v.rise);
+                v.rise = (v.rise + v.rise_step).min(1.0);
+            }
+            if filtering
+                && self.filters.get(v.pad).is_some_and(shape::PadFilter::running)
+                && let Some(s) = sums.get_mut(v.pad)
+            {
+                *s += x;
+            } else {
+                let (gl, gr) = pads.get(v.pad).copied().unwrap_or_default();
+                out_l += x * gl;
+                out_r += x * gr;
+            }
             v.pos += v.step;
             v.env *= v.env_coef;
             v.fade -= v.fade_step;
             if v.pos >= len as f64 || v.fade <= 0.0 || v.env < ENV_OFF {
                 *v = Voice::IDLE;
+            }
+        }
+        if filtering {
+            for ((f, x), (gl, gr)) in self.filters.iter_mut().zip(sums).zip(pads) {
+                if f.running() {
+                    let y = f.process(x);
+                    out_l += y * gl;
+                    out_r += y * gr;
+                }
             }
         }
         (out_l, out_r)
@@ -420,6 +484,8 @@ impl Plugin for DrumSampler {
         for s in self.left.iter_mut().chain(self.right.iter_mut()) {
             s.set_time(10.0, self.sr);
         }
+        let sr = self.sr;
+        self.filters.iter_mut().for_each(|f| f.prepare(sr));
         self.update();
         self.reset();
     }
@@ -428,6 +494,8 @@ impl Plugin for DrumSampler {
         self.voices = [Voice::IDLE; VOICES];
         self.events.clear();
         self.snap();
+        self.filters.iter_mut().for_each(shape::PadFilter::reset);
+        self.filtering = self.filters.iter().any(shape::PadFilter::running);
     }
 
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
@@ -442,6 +510,8 @@ impl Plugin for DrumSampler {
             sorted.len().min(MAX_EVENTS)
         };
         self.events.clear();
+        // A filter faded out since: skipped again.
+        self.filtering = self.filtering && self.filters.iter().any(shape::PadFilter::running);
         let stereo = ch == 2;
         let mut next = 0;
         for n in 0..frames {

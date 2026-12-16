@@ -30,7 +30,19 @@ pub fn param_label(id: &str) -> Option<(&'static str, &'static str)> {
 
 /// A value as the knob shows it, lowercase and short.
 pub fn readout(info: &ParamInfo, v: f32) -> String {
+    use soundcraft_dsp::plugins::basics::{highpass_hz, lowpass_hz};
+    let hz = |hz: f32| if hz >= 1000.0 { format!("{:.1} khz", hz / 1000.0) } else { format!("{hz:.0} hz") };
     match info.unit {
+        // The drum sampler's pads' attack, highpass and lowpass (travels, 0 off).
+        Unit::None if info.id.ends_with("_attack") => {
+            let ms = soundcraft_dsp::plugins::drum_sampler::attack_ms(v);
+            if ms <= 0.0 { "0 ms".into() } else if ms < 10.0 { format!("{ms:.1} ms") } else { format!("{ms:.0} ms") }
+        }
+        Unit::None if info.id.ends_with("_hp") || info.id.ends_with("_lp") => match v {
+            v if v <= 0.0 => "open".into(),
+            v if info.id.ends_with("_hp") => hz(highpass_hz(v)),
+            v => hz(lowpass_hz(v)),
+        },
         Unit::Ms if v >= 1000.0 => format!("{:.2} s", v / 1000.0),
         Unit::Ms if v >= 100.0 => format!("{v:.0} ms"),
         Unit::Hz if v < 1000.0 => format!("{v:.0} hz"),
