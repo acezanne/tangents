@@ -100,7 +100,7 @@ impl RowKind {
             RowKind::Plugin => "sound",
             RowKind::DrumLevels => "pads · level, on above",
             RowKind::DrumPad => "pad",
-            RowKind::Channels => "channels · level and pan, on and solo above",
+            RowKind::Channels => "channels · on, solo and pan above the level",
             RowKind::Playback => "playback",
             RowKind::Fx(..) => "effect",
             RowKind::Aux(_) => "aux",

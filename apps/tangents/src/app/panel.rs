@@ -501,21 +501,7 @@ impl Tangents {
         // Its volume, its pan and the pan's popover are bound controls hosted by the strip (their
         // auto-automate lane opens under the strips, see `mixer`).
         let host = self.strip_host(ch);
-        let pan_axes = self.pan_axes(ch);
-        let v = self.moved_or(&super::bind::knob_press(pan_axes.clone()), 0, self.studio.pan(ch));
-        let small = self.bound_knob(pan_axes.clone(), Some(host.clone()), |on| pan::view(Pan { value: v, dim, width: w }, on), move |i| mix(MixMsg::Pan(ch, i)));
-        let open = self.view.popup == Some(Popup::Pan(ch));
-        let big = open.then(|| {
-            let mut f = Fader::new((v + 1.0) / 2.0, pan_text(v));
-            (f.horizontal, f.width, f.height, f.origin) = (true, 150.0, 16.0, 0.5);
-            let s = self.bound_fader(pan_axes, Some(host.clone()), f, move |i| mix(MixMsg::PanBig(ch, i)));
-            menu::panel(
-                column![row![caption(format!("{} · pan", self.channel_name(ch))), space().width(Length::Fill), caption(pan_text(v))], s]
-                    .spacing(8)
-                    .width(150),
-            )
-        });
-        let pan: Element<'_, Message> = anchored(small, big, Align::Start, Message::Dismiss).into();
+        let pan = self.strip_pan(ch, self.channel_name(ch), dim, w, Some(host.clone()));
         let vol_axes = self.volume_axes(ch);
         let db = self.moved_or(&super::bind::knob_press(vol_axes.clone()), 0, self.studio.volume(ch));
         let mut f = Fader::new(db_to_pos(db), db_text(db));
@@ -551,6 +537,23 @@ impl Tangents {
         let tip = container(text(format!("{} · {words}", self.channel_name(ch))).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
         let play = container(iced::widget::tooltip(play, tip, iced::widget::tooltip::Position::Bottom).gap(4)).width(w).center_x(w);
         column![mute, solo, space().height(PAN_GAP), pan, fader, space().height(4), play].width(w).align_x(Alignment::Center).into()
+    }
+
+    /// A strip's pan (a bound control, hosted by `host`): the small bead on the pan wire, `w`
+    /// wide; a click opens the full-size pan in a popover under it, named after `name`. Drag
+    /// sideways, double-click to centre. The mixer's strips and a group's submixer share it.
+    pub(super) fn strip_pan(&self, ch: Channel, name: String, dim: bool, w: f32, host: Option<super::autoauto::HostAt>) -> Element<'_, Message> {
+        let pan_axes = self.pan_axes(ch);
+        let v = self.moved_or(&super::bind::knob_press(pan_axes.clone()), 0, self.studio.pan(ch));
+        let small = self.bound_knob(pan_axes.clone(), host.clone(), |on| pan::view(Pan { value: v, dim, width: w }, on), move |i| mix(MixMsg::Pan(ch, i)));
+        let open = self.view.popup == Some(Popup::Pan(ch));
+        let big = open.then(|| {
+            let mut f = Fader::new((v + 1.0) / 2.0, pan_text(v));
+            (f.horizontal, f.width, f.height, f.origin) = (true, 150.0, 16.0, 0.5);
+            let s = self.bound_fader(pan_axes, host, f, move |i| mix(MixMsg::PanBig(ch, i)));
+            menu::panel(column![row![caption(format!("{name} · pan")), space().width(Length::Fill), caption(pan_text(v))], s].spacing(8).width(150))
+        });
+        anchored(small, big, Align::Start, Message::Dismiss).into()
     }
 
     /// The main output's strip: the wires end in their words above it, a stereo meter-fader,

@@ -81,12 +81,13 @@ pub struct RigState {
 }
 
 /// The audio line: device, rate, buffer and latency ("macbook speakers · 48 khz · 256 · 5.3 ms").
-pub fn audio_text(name: &str, rate: u32, buffer: Option<u32>) -> String {
-    let mut s = format!("{} · {}", name.to_lowercase(), super::devices::khz(rate));
-    if let Some(b) = buffer {
-        s.push_str(&format!(" · {b} · {:.1} ms", super::devices::latency_ms(b, rate)));
-    }
-    s
+pub fn audio_text(name: &str, rate: u32, session_rate: u32, buffer: Option<u32>) -> [String; 3] {
+    let head = format!("{} · {}", name.to_lowercase(), super::devices::khz(rate));
+    // What `devices::rate_text` adds after the rate when the mix converts.
+    let rated = super::devices::rate_text(rate, session_rate);
+    let converting = rated.strip_prefix(super::devices::khz(rate).as_str()).unwrap_or_default().to_string();
+    let tail = buffer.map_or(String::new(), |b| format!(" · {b} · {:.1} ms", super::devices::latency_ms(b, rate)));
+    [head, converting, tail]
 }
 
 /// "connected" starts folded (the mixer is what the panel is for); a problem still shows in the
@@ -331,14 +332,20 @@ impl Tangents {
         let mut col = Column::new().spacing(3).push(head);
         // Audio.
         let p = &self.player;
-        let (words, color) = if p.silent {
-            ("no output: silent clock".to_string(), theme::error())
+        // The device, its rate (and, faint, "converting from …" when the mix converts), buffer.
+        let ([head, converting, tail], color) = if p.silent {
+            (["no output: silent clock".to_string(), String::new(), String::new()], theme::error())
         } else {
-            let t = audio_text(&p.device_name, p.device_rate, p.device_buffer_running.or(p.device_buffer));
-            (if self.rig.warn { format!("{t} · dropouts") } else { t }, if self.rig.warn { theme::error() } else { theme::text_dim() })
+            let [head, converting, tail] = audio_text(&p.device_name, p.device_rate, self.studio.engine.session().sample_rate.hz(), p.device_buffer_running.or(p.device_buffer));
+            let tail = if self.rig.warn { format!("{tail} · dropouts") } else { tail };
+            ([head, converting, tail], if self.rig.warn { theme::error() } else { theme::text_dim() })
         };
-        col = col
-            .push(line("audio", quiet_button(text(words).type_size(CAPTION).color(color).wrapping(text::Wrapping::None).into(), rig(RigMsg::Settings))));
+        let words = row![
+            text(head).type_size(CAPTION).color(color).wrapping(text::Wrapping::None),
+            text(converting).type_size(CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
+            text(tail).type_size(CAPTION).color(color).wrapping(text::Wrapping::None)
+        ];
+        col = col.push(line("audio", quiet_button(words.into(), rig(RigMsg::Settings))));
         // MIDI: each port, its lights and its devices.
         if ports.is_empty() {
             col = col.push(line("midi", text("no midi devices").type_size(CAPTION).color(theme::text_faint()).into()));
@@ -527,9 +534,14 @@ mod tests {
 
     #[test]
     fn the_audio_line_says_the_latency_from_the_rate_and_the_buffer() {
-        assert_eq!(audio_text("MacBook Speakers", 48_000, Some(256)), "macbook speakers · 48 khz · 256 · 5.3 ms");
-        assert_eq!(audio_text("Interface", 44_100, Some(64)), "interface · 44.1 khz · 64 · 1.5 ms");
-        assert_eq!(audio_text("Interface", 96_000, None), "interface · 96 khz");
+        let said = |t: [String; 3]| t.concat();
+        assert_eq!(said(audio_text("MacBook Speakers", 48_000, 48_000, Some(256))), "macbook speakers · 48 khz · 256 · 5.3 ms");
+        assert_eq!(said(audio_text("Interface", 44_100, 44_100, Some(64))), "interface · 44.1 khz · 64 · 1.5 ms");
+        assert_eq!(said(audio_text("Interface", 96_000, 96_000, None)), "interface · 96 khz");
+        // The mix converts: said after the rate, in its own (faint) words.
+        let t = audio_text("MacBook Speakers", 44_100, 48_000, Some(256));
+        assert_eq!(t[1], " · converting from 48");
+        assert_eq!(said(t), "macbook speakers · 44.1 khz · converting from 48 · 256 · 5.8 ms");
     }
 
     #[test]

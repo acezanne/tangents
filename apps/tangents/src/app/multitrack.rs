@@ -17,9 +17,8 @@ use crate::model::settings::{Chan, Group};
 use crate::ui::controls;
 use crate::ui::fader::Fader;
 use crate::ui::knob::KnobInput;
-use crate::ui::pan;
 use crate::ui::theme;
-use iced::widget::{Column, Row, button, column, container, text};
+use iced::widget::{Column, Row, button, column, container, space, text};
 use iced::{Alignment, Element, Length};
 use soundcraft_engine::model::{SourceAudio, SourceId, TrackId};
 use std::sync::Arc;
@@ -40,6 +39,8 @@ pub struct Stack {
 
 /// A submixer strip's width, and its fader's height.
 const STRIP_W: f32 = 30.0;
+/// The room between the solo and the pan (the pan wire apart from the buttons).
+const PAN_GAP: f32 = 4.0;
 const FADER_H: f32 = 78.0;
 /// The most strips side by side in the inspector; more wrap onto another row.
 const STRIPS_PER_ROW: usize = 8;
@@ -172,8 +173,9 @@ impl Tangents {
         self.report(r);
     }
 
-    /// The inspector's submixer of a group: per channel its mute (lit while it plays) and solo
-    /// above, its level (with its meter) and pan, its input's number under them.
+    /// The inspector's submixer of a group: per channel its mute (lit while it plays), solo and
+    /// pan above (the mixer strip's order), its level (with its meter), its input's number under
+    /// them.
     pub(super) fn submixer(&self, t: TrackId) -> Option<Element<'_, Message>> {
         let g = self.multi_of(t)?;
         let color = theme::track_ink(self.audio_color(t));
@@ -200,18 +202,20 @@ impl Tangents {
                 .on_press(sub(t, SubMsg::Solo(i)));
             // Bound controls (see `bind`), hosted by the channels' row (its messages say so):
             // their auto-automate lane opens under it.
-            let (vol, pan_axes) = (self.volume_axes(ch), self.pan_axes(ch));
+            let vol = self.volume_axes(ch);
             let db = self.moved_or(&super::bind::knob_press(vol.clone()), 0, self.studio.volume(ch));
             let mut f = Fader::new(db_to_pos(db), db_text(db));
             (f.color, f.width, f.height, f.dim, f.top_readout) = (color, STRIP_W, FADER_H, q, true);
             f.marks = vec![db_to_pos(0.0)];
             f.meter = Some(self.meters.of(Some(TrackId(c.track))));
             let level = self.bound_fader(vol, None, f, move |k| Message::Mix(MixMsg::Volume(ch, k)));
-            let value = self.moved_or(&super::bind::knob_press(pan_axes.clone()), 0, self.studio.pan(ch));
-            let pan = pan::Pan { value, dim: q, width: STRIP_W };
-            let p = self.bound_knob(pan_axes, None, |on| pan::view(pan, on), move |k| Message::Mix(MixMsg::Pan(ch, k)));
-            let name = text(crate::multitrack::label(c)).type_size(theme::CAPTION).color(if q { theme::text_faint() } else { theme::text_dim() });
-            let strip = column![on, solo, level, p, name].spacing(3).align_x(Alignment::Center);
+            // The pan above the level, as on the mixer's strips: the same bead on its wire, the
+            // full-size pan in a popover on a click, double-click to centre.
+            let label = crate::multitrack::label(c);
+            let p = self.strip_pan(ch, format!("{} · {label}", self.channel_name(Channel::Audio(t.0))), q, STRIP_W, None);
+            let p = iced::widget::tooltip(p, container(text(format!("{label} · pan: drag, double-click to centre")).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Top).gap(4);
+            let name = text(label).type_size(theme::CAPTION).color(if q { theme::text_faint() } else { theme::text_dim() });
+            let strip = column![on, solo, space().height(PAN_GAP), p, level, name].spacing(3).align_x(Alignment::Center);
             strips = strips.push(container(strip).width(Length::Fill).center_x(Length::Fill));
         }
         rows = rows.push(strips.width(Length::Fill));

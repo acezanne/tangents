@@ -218,6 +218,62 @@ fn the_submixer_is_the_channels_strips_live_undoable_no_new_files() {
     assert!(max_diff(&r.bounce().0, &base.0) < 1e-4, "as it was");
 }
 
+/// Each channel's pan (the submixer's pan row): the channel's own engine strip's pan, a bound
+/// control on it (offered in the matrix), live in the bounce for that channel only, centre
+/// exactly as before, one undo step a gesture, kept by a save and a reopen, carried by a copy.
+#[test]
+fn a_channels_pan_is_its_own_bound_undoable_kept_and_copied() {
+    use crate::model::matrix::{Target, What};
+    let root = TempDir::new("tangents-multi-pan");
+    let mut r = rig(&root);
+    let _ = r.group_take();
+    let ch = r.chans();
+    let first = Channel::Audio(ch[0].0);
+    let base = r.bounce();
+    let offers = r.a.matrix_offers();
+    for m in &ch {
+        assert_eq!(r.a.pan_axes(Channel::Audio(m.0)), vec![vec![Target { track: m.0, what: What::Pan }]], "the pan bead's target");
+        assert!(offers.iter().any(|o| o.target.track == m.0 && o.target.what == What::Pan), "offered in the matrix");
+    }
+    // What the other channels make alone.
+    r.sub(SubMsg::Mute(0));
+    let others = r.bounce();
+    let _ = r.a.update(Message::Undo);
+    // The first channel hard left: the right side is the others' alone, the left has it all.
+    r.mix(MixMsg::Pan(first, KnobInput::Begin));
+    r.mix(MixMsg::Pan(first, KnobInput::Drag { dy: 400.0, fine: false }));
+    r.mix(MixMsg::Pan(first, KnobInput::End));
+    assert_eq!(r.a.studio.pan(first), -1.0);
+    assert!(ch[1..].iter().all(|m| r.a.studio.pan(Channel::Audio(m.0)) == 0.0), "the others stay centred");
+    let left = r.bounce();
+    assert!(max_diff(&left.1, &others.1) < 1e-5, "the right: the others only");
+    assert!(rms(&left.0) > rms(&others.0) + 0.05, "{} {}", rms(&left.0), rms(&others.0));
+    // A double-click centres it: exactly as before.
+    r.mix(MixMsg::Pan(first, KnobInput::Reset));
+    let centred = r.bounce();
+    assert!(max_diff(&centred.0, &base.0) == 0.0 && max_diff(&centred.1, &base.1) == 0.0, "bit-identical");
+    // Each one undo step.
+    let _ = r.a.update(Message::Undo);
+    assert_eq!(r.a.studio.pan(first), -1.0);
+    // Kept by a save and a reopen.
+    r.a.projects.save(&mut r.a.studio).unwrap();
+    let (again, p2, _) = Projects::boot(Some(Store::new(r.root.clone())));
+    let mut b = Tangents::with(again, p2);
+    b.read_audio_tracks();
+    assert_eq!(b.studio.pan(first), -1.0);
+    let wav = r.root.join("b.wav");
+    b.studio.bounce(&wav).unwrap();
+    let (got, _) = recording::read_wav(&wav).unwrap();
+    assert!(max_diff(&got[1], &left.1) < 1e-4, "it plays as it did");
+    // A copy of the group carries each channel's pan.
+    let copy = r.a.duplicate_track(r.t).expect("a copy");
+    let theirs: Vec<f32> = r.a.multi_of(copy).unwrap().chans.iter().map(|c| r.a.studio.pan(Channel::Audio(c.track))).collect();
+    assert_eq!(theirs, vec![-1.0, 0.0, 0.0]);
+    let _ = r.a.update(Message::Undo);
+    let _ = r.a.update(Message::Undo);
+    assert_eq!(r.a.studio.pan(first), 0.0, "the drag undone too");
+}
+
 #[test]
 fn a_channels_solo_is_the_groups_own_and_the_groups_solo_is_its_sum() {
     let root = TempDir::new("tangents-multi-solo");

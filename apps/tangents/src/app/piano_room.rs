@@ -177,9 +177,13 @@ impl RoomState {
     }
 }
 
-/// The player of the room's piano: the output device the app uses (tests run it by hand, the
-/// modes without devices have none).
-fn open_player(cfg: &soundcraft_playback::AudioConfig) -> impl FnOnce(Arc<soundcraft_engine::model::Session>) -> (soundcraft_playback::Player, Option<soundcraft_playback::Driver>) + '_ {
+/// The player of the room's piano: the output device the app uses, at the rate the app's output
+/// runs at (`main_rate`; `None`: none open), so the two never ask the device for different rates
+/// (tests run it by hand, the modes without devices have none).
+fn open_player(
+    cfg: &soundcraft_playback::AudioConfig,
+    main_rate: Option<u32>,
+) -> impl FnOnce(Arc<soundcraft_engine::model::Session>) -> (soundcraft_playback::Player, Option<soundcraft_playback::Driver>) + '_ {
     move |session| {
         if cfg!(test) {
             let (p, d) = soundcraft_playback::Player::driven(session);
@@ -188,7 +192,8 @@ fn open_player(cfg: &soundcraft_playback::AudioConfig) -> impl FnOnce(Arc<soundc
         if crate::isolation::offline() {
             (soundcraft_playback::Player::detached(session), None)
         } else {
-            (soundcraft_playback::Player::with_config(session, cfg), None)
+            let cfg = soundcraft_playback::AudioConfig { sample_rate: main_rate, ..cfg.clone() };
+            (soundcraft_playback::Player::with_rule(session, &cfg, soundcraft_playback::devices::RateRule::AsIs), None)
         }
     }
 }
@@ -224,7 +229,7 @@ impl Tangents {
         self.room.preset = (self.room.preset.0 + 1, Preset::Home);
         if self.room.sound.is_none() {
             crate::piano_samples::ensure(false);
-            let mut s = RoomSound::new(open_player(&self.devices.cfg));
+            let mut s = RoomSound::new(open_player(&self.devices.cfg, (!self.player.silent).then_some(self.player.device_rate)));
             if let Some(s) = s.as_mut().filter(|_| crate::piano_hd::available()) {
                 // The room plays the high-resolution samples when they are there.
                 s.set_param(soundcraft_dsp::plugins::piano::HD_PARAM, 1.0);

@@ -1850,8 +1850,10 @@ impl Tangents {
 
     pub fn with(mut studio: Studio, projects: Projects) -> Tangents {
         // The audio devices chosen on this machine (missing ones fall back to the defaults).
-        let audio_cfg = projects.store.as_ref().map(|s| s.prefs().audio).unwrap_or_default();
-        let player = devices::open_player(&studio, &audio_cfg);
+        let (audio_cfg, rate_as_is) = projects.store.as_ref().map(|s| s.prefs()).map(|p| (p.audio, p.device_rate_as_is)).unwrap_or_default();
+        let player = devices::open_player(&studio, &audio_cfg, rate_as_is);
+        // The project's rate the output was opened for (see `devices::rate_due`).
+        let asked_rate = (!rate_as_is).then(|| studio.engine.session().sample_rate.hz());
         // The drum row mutes: one shared pitch filter for the app's life (see `Studio`).
         player.set_note_mutes(studio.note_mutes());
         // The shuffle: one shared amount too.
@@ -2023,7 +2025,7 @@ impl Tangents {
             rig: rig::folded_by_default(),
             chords: chord_state,
             export: export_state,
-            devices: devices::DeviceState::new(audio_cfg),
+            devices: devices::DeviceState::new(audio_cfg, rate_as_is, asked_rate),
             extract: extract::ExtractState::default(),
             pattern: pattern::PatternState::default(),
             kits: kits_state,

@@ -13,6 +13,9 @@ pub(crate) struct Fault {
     failed: AtomicBool,
     /// The device went away or the stream was invalidated: only a reconnect can restore audio.
     pub(crate) gone: AtomicBool,
+    /// tangents fork: the stream was invalidated (Core Audio: the device's rate was changed
+    /// under it); the UI reopens the output (see `Player::take_invalidated`).
+    pub(crate) invalidated: AtomicBool,
     /// Blocks so far, to tell a device that stopped asking for audio.
     pub(crate) beats: std::sync::atomic::AtomicU64,
     /// The UI has been told.
@@ -75,6 +78,9 @@ impl Fault {
     /// as gone; a transient xrun is counted and the stream keeps playing.
     pub(crate) fn note_stream_error(&self, e: &cpal::Error) {
         if devices::stream_lost(e) {
+            if e.kind() == cpal::ErrorKind::StreamInvalidated {
+                self.invalidated.store(true, Ordering::Relaxed);
+            }
             self.gone.store(true, Ordering::Relaxed);
         } else if e.kind() == cpal::ErrorKind::Xrun {
             self.xruns.fetch_add(1, Ordering::Relaxed);

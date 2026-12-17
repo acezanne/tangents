@@ -315,6 +315,35 @@ fn underruns_and_late_callbacks_are_counted_until_taken() {
     assert_eq!(f.health().callbacks, 1);
     f.note_stream_error(&error(cpal::ErrorKind::DeviceNotAvailable));
     assert!(f.gone.load(Ordering::Relaxed));
+    assert!(!f.invalidated.load(Ordering::Relaxed), "a device gone is not a stream invalidated");
+}
+
+/// tangents fork: an invalidated stream (Core Audio: the device's rate changed under it) is
+/// marked for the UI to reopen the output; nothing else marks it.
+#[test]
+fn an_invalidated_stream_is_marked_for_a_reopen() {
+    let f = Fault::default();
+    let error = |kind| cpal::Error::with_message(kind, "test");
+    for kind in [cpal::ErrorKind::Xrun, cpal::ErrorKind::DeviceChanged, cpal::ErrorKind::DeviceNotAvailable] {
+        f.note_stream_error(&error(kind));
+    }
+    assert!(!f.invalidated.load(Ordering::Relaxed));
+    f.note_stream_error(&error(cpal::ErrorKind::StreamInvalidated));
+    assert!(f.invalidated.load(Ordering::Relaxed));
+    let session = Arc::new(soundcraft_model::Session::default());
+    let p = Player::detached(session);
+    assert!(!p.take_invalidated(), "a silent clock is never invalidated");
+}
+
+/// tangents fork: the output's ways to open, as `open_device` orders them: at the rate asked for
+/// (chosen buffer, then the default buffer), then at the device's current rate.
+#[test]
+fn the_output_falls_back_to_the_current_rate_when_the_switch_fails() {
+    let configs = [range(2, 44_100, 48_000, cpal::SampleFormat::F32)];
+    let rate = crate::devices::choose_rate(crate::devices::RateRule::Follow(48_000), None, 44_100, true, |r| pick_output_config(&configs, &[r], 2).is_some());
+    assert_eq!(rate, 48_000);
+    let rate = crate::devices::choose_rate(crate::devices::RateRule::Follow(96_000), None, 44_100, true, |r| pick_output_config(&configs, &[r], 2).is_some());
+    assert_eq!(rate, 44_100, "96k is not offered: the device stays at 44.1k and the mix converts");
 }
 
 #[test]

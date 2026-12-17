@@ -313,7 +313,15 @@ impl Player {
     /// Open the output device `cfg` chooses (system, device, rate, buffer size), falling back to the
     /// defaults for whatever is unavailable. Never fails: without a device it runs a silent clock.
     pub fn with_config(session: Arc<Session>, cfg: &AudioConfig) -> Player {
-        let p = Player::open(Arc::clone(&session), cfg);
+        let rule = devices::RateRule::Chosen(session.sample_rate.hz());
+        Player::with_rule(session, cfg, rule)
+    }
+
+    /// tangents fork: [`Player::with_config`] at the rate `rule` picks (see
+    /// [`devices::choose_rate`]); the mix resamples when the device runs at another rate than the
+    /// session's.
+    pub fn with_rule(session: Arc<Session>, cfg: &AudioConfig, rule: devices::RateRule) -> Player {
+        let p = Player::open(Arc::clone(&session), cfg, rule);
         p.side().return_old_sessions(&p.tx);
         // Hand the initial session's third-party plugins over.
         p.update_session(session);
@@ -407,6 +415,12 @@ impl Player {
         self.fault.trouble(stalled)
     }
 
+    /// tangents fork: whether the output stream was invalidated since the last asking (Core
+    /// Audio reports so when the device's rate changes under it): only a new player plays on.
+    pub fn take_invalidated(&self) -> bool {
+        self.fault.invalidated.swap(false, Ordering::Relaxed)
+    }
+
     /// How the realtime path has kept up since the output opened or the last
     /// [`Player::take_health`]: callbacks, device-reported underruns, late callbacks and the
     /// worst callback load.
@@ -427,7 +441,7 @@ impl Player {
     /// Open the output device for `session`, trying the requested buffer size before the device default, then build
     /// the shared player state. If no configuration starts or the device cannot open, fall back to a silent clock at
     /// the session rate.
-    fn open(session: Arc<Session>, cfg: &AudioConfig) -> Player {
+    fn open(session: Arc<Session>, cfg: &AudioConfig, rule: devices::RateRule) -> Player {
         clock::start();
         let shared = Arc::new(Shared {
             position: AtomicI64::new(0),
@@ -446,16 +460,13 @@ impl Player {
             side.gone_tracks(&session);
             Mutex::new(side)
         };
-        match open_device(want, want_ch, cfg) {
-            Ok((device, config, format, name, buffer_range)) => {
-                // The chosen buffer size first; if the device refuses it, its default.
-                let mut attempts = vec![config];
-                if config.buffer_size != cpal::BufferSize::Default {
-                    attempts.push(cpal::StreamConfig { buffer_size: cpal::BufferSize::Default, ..config });
-                }
+        match open_device(want, want_ch, cfg, rule) {
+            Ok((device, name, attempts)) => {
+                // Best first: the chosen buffer, then the device's default; then the same at the
+                // device's current rate, should it refuse the rate asked for.
                 let opened = first_started(
                     attempts,
-                    |config: &cpal::StreamConfig| -> Result<Opened, cpal::Error> {
+                    |&(config, format, _): &stream::Attempt| -> Result<Opened, cpal::Error> {
                         let rate = config.sample_rate;
                         let channels = usize::from(config.channels);
                         let (tx, rx) = channel();
@@ -463,16 +474,16 @@ impl Player {
                         let state = AudioState::new(rx, Arc::clone(&shared), Arc::clone(&session), f64::from(rate), gtx);
                         let fault = Arc::new(Fault::default());
                         let stream = match format {
-                            cpal::SampleFormat::I32 => build_output::<i32>(&device, *config, state, channels, &fault, &shared),
-                            cpal::SampleFormat::I16 => build_output::<i16>(&device, *config, state, channels, &fault, &shared),
-                            _ => build_output::<f32>(&device, *config, state, channels, &fault, &shared),
+                            cpal::SampleFormat::I32 => build_output::<i32>(&device, config, state, channels, &fault, &shared),
+                            cpal::SampleFormat::I16 => build_output::<i16>(&device, config, state, channels, &fault, &shared),
+                            _ => build_output::<f32>(&device, config, state, channels, &fault, &shared),
                         }?;
                         Ok(Opened { stream, tx, grx, fault })
                     },
                     |opened| start_stream(&opened.stream),
                 );
                 match opened {
-                    Some((config, Opened { stream, tx, grx, fault })) => {
+                    Some(((config, format, buffer_range), Opened { stream, tx, grx, fault })) => {
                         let rate = config.sample_rate;
                         let channels = usize::from(config.channels);
                         let buffer = match config.buffer_size {

@@ -6,6 +6,19 @@
 //! output side (system, output, rate, buffer) opens a new player in place of the old one and
 //! hands it every shared table the old one had (see `Player::hand_over`); changing the input
 //! reopens the take recorder only. A running take is cancelled and a session record ended first.
+//!
+//! **The device's rate** follows the open project by default ("device rate: follow project"):
+//! each time the output opens (start, another device, a project at another rate, a settings
+//! change) the device is asked for the project's rate where the audio system can set its clock
+//! and the device offers the rate; else it runs at its current rate and the mix converts (see
+//! `soundcraft_playback::devices::choose_rate`). The input asks for the output's rate when it is
+//! the same device, else follows the rule by itself; the piano room's player asks for the rate
+//! the main output runs at. One request per opening: a project's rate is asked for once (see
+//! [`rate_due`]); a rate changed under the running output (another app) reopens it once
+//! following the rule, and a second change soon after is left as it is (see
+//! [`Tangents::rate_tick`]). Nothing is reopened while a take or a session record runs: it waits
+//! for it to end. "leave as is" never asks for the project's rate (the "rate" chooser works as
+//! before: a rate chosen there is asked for, else the device's current rate).
 
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
@@ -14,7 +27,7 @@ use crate::studio::Studio;
 use crate::ui::{menu, theme};
 use iced::widget::{Column, space, text};
 use iced::{Element, Task};
-use soundcraft_playback::devices::{AudioSystem, DeviceInfo};
+use soundcraft_playback::devices::{AudioSystem, DeviceInfo, RateRule};
 use soundcraft_playback::record::Recorder;
 use soundcraft_playback::{AudioConfig, Player};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -42,6 +55,8 @@ pub enum AudioMsg {
     Input(Option<String>),
     Rate(Option<u32>),
     Buffer(Option<u32>),
+    /// The device's rate follows the project (true) or is left as it is.
+    FollowRate(bool),
     /// Back to the system defaults everywhere.
     Defaults,
 }
@@ -52,6 +67,15 @@ type Scan = Arc<Mutex<Option<Vec<AudioSystem>>>>;
 pub struct DeviceState {
     /// The choice (stored in the prefs).
     pub cfg: AudioConfig,
+    /// "device rate: leave as is" (stored in the prefs; off: follow the project).
+    pub rate_as_is: bool,
+    /// The project rate the output was last opened for while following the project.
+    pub asked: Option<u32>,
+    /// The output's rate was changed under it while a take or session record ran: reopened
+    /// when it ends.
+    pub external: bool,
+    /// When the output was last reopened after its rate was changed under it.
+    pub external_at: Option<Instant>,
     /// The systems and devices last listed (`None` until a listing is in).
     pub systems: Option<Vec<AudioSystem>>,
     /// The chooser whose list is open.
@@ -61,8 +85,8 @@ pub struct DeviceState {
 }
 
 impl DeviceState {
-    pub fn new(cfg: AudioConfig) -> DeviceState {
-        DeviceState { cfg, systems: None, open: None, scan: None, scanned: None }
+    pub fn new(cfg: AudioConfig, rate_as_is: bool, asked: Option<u32>) -> DeviceState {
+        DeviceState { cfg, rate_as_is, asked, external: false, external_at: None, systems: None, open: None, scan: None, scanned: None }
     }
 
     /// A listing is on its way.
@@ -71,8 +95,46 @@ impl DeviceState {
     }
 }
 
+/// The rule the output opens by: the project's rate, or the device left as it is.
+pub fn rate_rule(rate_as_is: bool, session_rate: u32) -> RateRule {
+    if rate_as_is { RateRule::AsIs } else { RateRule::Follow(session_rate) }
+}
+
+/// Whether the output should open again for the project's rate: following the project, a device
+/// open, running at another rate than the project's, and not opened for this project rate yet
+/// (one request each: a device that would not take it is not asked again and again).
+pub fn rate_due(rate_as_is: bool, silent: bool, device_rate: u32, session_rate: u32, asked: Option<u32>) -> bool {
+    !rate_as_is && !silent && device_rate != session_rate && asked != Some(session_rate)
+}
+
+/// A rate changed under the running output this soon after the last such reopen is left as it
+/// is: another app wants the device at its rate, and the two would take turns.
+pub const EXTERNAL_CALM: Duration = Duration::from_secs(30);
+
+/// The rule for a reopen after the output's rate was changed under it: as chosen, unless that
+/// happened within [`EXTERNAL_CALM`] of the last such reopen (then the device is left as it is).
+pub fn external_rule(rule: RateRule, last: Option<Instant>, now: Instant) -> RateRule {
+    if last.is_some_and(|t| now.duration_since(t) < EXTERNAL_CALM) { RateRule::AsIs } else { rule }
+}
+
+/// "48 khz" when the device runs at the project's rate, "44.1 khz · converting from 48" when
+/// the mix converts.
+pub fn rate_text(running: u32, session_rate: u32) -> String {
+    if running == session_rate || session_rate == 0 {
+        khz(running)
+    } else {
+        format!("{} · converting from {}", khz(running), khz(session_rate).trim_end_matches(" khz"))
+    }
+}
+
 /// Opens the player on `cfg` (never a device in tests: the silent clock).
-pub(super) fn open_player(studio: &Studio, cfg: &AudioConfig) -> Player {
+pub(super) fn open_player(studio: &Studio, cfg: &AudioConfig, rate_as_is: bool) -> Player {
+    let rule = rate_rule(rate_as_is, studio.engine.session().sample_rate.hz());
+    open_player_by(studio, cfg, rule)
+}
+
+/// Opens the player on `cfg` by `rule` (never a device in tests: the silent clock).
+fn open_player_by(studio: &Studio, cfg: &AudioConfig, rule: RateRule) -> Player {
     let session = studio.engine.session_arc();
     #[cfg(test)]
     if DRIVE_NEXT.with(|d| d.borrow().is_some()) {
@@ -80,7 +142,7 @@ pub(super) fn open_player(studio: &Studio, cfg: &AudioConfig) -> Player {
         DRIVE_NEXT.with(|d| *d.borrow_mut() = Some(Some(driver)));
         return player;
     }
-    if crate::isolation::offline() { Player::detached(session) } else { Player::with_config(session, cfg) }
+    if crate::isolation::offline() { Player::detached(session) } else { Player::with_rule(session, cfg, rule) }
 }
 
 #[cfg(test)]
@@ -99,9 +161,10 @@ pub(crate) fn driven<T>(make: impl FnOnce() -> T) -> (T, soundcraft_playback::Dr
     (made, driver)
 }
 
-/// Opens the take recorder on `cfg`'s system and input device (never a device in tests: a
-/// detached recorder named after the chosen input).
-fn open_recorder(cfg: &AudioConfig, rate: u32) -> Result<Recorder, String> {
+/// Opens the take recorder on `cfg`'s system and input device by `rule`, at the rate `output`
+/// runs at when it is the same device (never a device in tests: a detached recorder named after
+/// the chosen input).
+fn open_recorder(cfg: &AudioConfig, rate: u32, rule: RateRule, output: Option<(&str, u32)>) -> Result<Recorder, String> {
     if crate::isolation::offline() {
         let mut r = Recorder::detached(rate, 2);
         if let Some(name) = &cfg.input {
@@ -109,7 +172,7 @@ fn open_recorder(cfg: &AudioConfig, rate: u32) -> Result<Recorder, String> {
         }
         return Ok(r);
     }
-    Recorder::open_with(cfg)
+    Recorder::open_ruled(cfg, rule, output)
 }
 
 /// Whether `cfg`'s audio system holds one driver per process (ASIO in cpal 0.18), so the open
@@ -160,6 +223,8 @@ pub fn choose(cfg: &AudioConfig, msg: &AudioMsg, systems: &[AudioSystem]) -> Aud
         AudioMsg::Input(i) => c.input.clone_from(i),
         AudioMsg::Rate(r) => c.sample_rate = *r,
         AudioMsg::Buffer(b) => c.buffer_size = *b,
+        // Not part of the device choice (see `Tangents::devices_msg`).
+        AudioMsg::FollowRate(_) => return c,
     }
     if matches!(msg, AudioMsg::System(_) | AudioMsg::Output(_))
         && let Some(d) = device_of(&c, systems, true)
@@ -217,8 +282,27 @@ impl Tangents {
             return Task::none();
         }
         self.devices.open = None;
+        if let AudioMsg::FollowRate(follow) = m {
+            return self.set_rate_as_is(!follow);
+        }
         let cfg = choose(&self.devices.cfg, &m, self.devices.systems.as_deref().unwrap_or(&[]));
         self.apply_audio(cfg)
+    }
+
+    /// "device rate": leave the device's rate as it is, or follow the project; kept in the
+    /// prefs, and the output (and input, if open) opens again by it.
+    fn set_rate_as_is(&mut self, as_is: bool) -> Task<Message> {
+        if self.devices.rate_as_is == as_is {
+            return Task::none();
+        }
+        self.devices.rate_as_is = as_is;
+        if let Some(store) = &self.projects.store {
+            let mut prefs = store.prefs();
+            prefs.device_rate_as_is = as_is;
+            let r = store.write_prefs(&prefs);
+            self.report(r);
+        }
+        self.reopen_audio(true, true)
     }
 
     /// Uses `cfg` from now on and keeps it in the prefs: reopens the output (and the input, if
@@ -253,7 +337,7 @@ impl Tangents {
             self.end_session(Some("the audio device changed"), false);
         }
         if output {
-            self.reopen_output();
+            self.reopen_output(None);
         }
         if (output || input) && self.rec.recorder.is_some() {
             self.rec.recorder = None;
@@ -266,7 +350,7 @@ impl Tangents {
 
     /// A new player on the current choice in place of the old one, with every table, feed and
     /// the click the old one had, and its plugins' latest states.
-    fn reopen_output(&mut self) {
+    fn reopen_output(&mut self, rule: Option<RateRule>) {
         let (at, playing) = (self.player.position(), self.player.is_playing());
         if playing {
             self.player.stop();
@@ -279,7 +363,12 @@ impl Tangents {
             let stand_in = Player::detached(self.studio.engine.session_arc());
             drop(std::mem::replace(&mut self.player, stand_in));
         }
-        let player = open_player(&self.studio, &self.devices.cfg);
+        let session_rate = self.studio.engine.session().sample_rate.hz();
+        let rule = rule.unwrap_or_else(|| rate_rule(self.devices.rate_as_is, session_rate));
+        if matches!(rule, RateRule::Follow(_)) {
+            self.devices.asked = Some(session_rate);
+        }
+        let player = open_player_by(&self.studio, &self.devices.cfg, rule);
         player.hand_over(&handed);
         self.player = player;
         self.spectrum.set_scope(self.player.scope());
@@ -292,12 +381,15 @@ impl Tangents {
     /// Opens the take recorder on the chosen input (once; it stays open until the choice
     /// changes).
     pub(super) fn open_recorder(&mut self) -> Result<Recorder, String> {
-        open_recorder(&self.devices.cfg, self.studio.engine.session().sample_rate.hz())
+        let rate = self.studio.engine.session().sample_rate.hz();
+        let output = (!self.player.silent).then_some((self.player.device_name.as_str(), self.player.device_rate));
+        open_recorder(&self.devices.cfg, rate, rate_rule(self.devices.rate_as_is, rate), output)
     }
 
     /// Upkeep: list the devices while the settings popup is open, and go back to a chosen
     /// device that was missing once it is there again (while nothing would be cut short).
     pub(super) fn devices_tick(&mut self) {
+        self.rate_tick(Instant::now());
         if let Some(scan) = &self.devices.scan {
             let done = scan.lock().unwrap_or_else(PoisonError::into_inner).take();
             if let Some(list) = done {
@@ -316,6 +408,40 @@ impl Tangents {
         let due = self.devices.scanned.is_none_or(|s| s.elapsed() >= RESCAN && !one_driver_per_process(&self.devices.cfg));
         if due && self.devices.scan.is_none() {
             self.scan_devices();
+        }
+    }
+
+    /// Upkeep: the device's rate. A rate changed under the running output reopens it once by
+    /// the rule (a second change within [`EXTERNAL_CALM`] leaves the device as it is); a project
+    /// at another rate reopens it by the rule once (see [`rate_due`]). Never while a take or a
+    /// session record runs: the reopen waits for it to end.
+    pub(super) fn rate_tick(&mut self, now: Instant) {
+        if self.player.take_invalidated() {
+            self.devices.external = true;
+        }
+        if self.rec.take.is_some() || self.sess.live.as_ref().is_some_and(super::sessions::Live::recording) {
+            return;
+        }
+        let session_rate = self.studio.engine.session().sample_rate.hz();
+        if std::mem::take(&mut self.devices.external) {
+            let rule = external_rule(rate_rule(self.devices.rate_as_is, session_rate), self.devices.external_at, now);
+            self.devices.external_at = Some(now);
+            log::info!("the audio device's rate changed under the output: reopening ({rule:?})");
+            self.reopen_audio_by(rule);
+        } else if rate_due(self.devices.rate_as_is, self.player.silent, self.player.device_rate, session_rate, self.devices.asked) {
+            let _ = self.reopen_audio(true, true);
+        }
+    }
+
+    /// [`Tangents::reopen_audio`] of the output and input, the output by `rule`.
+    fn reopen_audio_by(&mut self, rule: RateRule) {
+        self.end_session(Some("the audio device changed"), false);
+        self.reopen_output(Some(rule));
+        if self.rec.recorder.is_some() {
+            self.rec.recorder = None;
+            if self.rec.open.is_some() {
+                self.open_input();
+            }
         }
     }
 
@@ -365,7 +491,8 @@ impl Tangents {
             lines.push("out  none (silent clock)".to_string());
         } else {
             lines.push(format!("out  {}", p.device_name.to_lowercase()));
-            let mut d = vec![khz(p.device_rate)];
+            let session_rate = self.studio.engine.session().sample_rate.hz();
+            let mut d = vec![rate_text(p.device_rate, session_rate)];
             match p.device_buffer_running.or(p.device_buffer) {
                 Some(b) => d.push(format!("{b} frames · {:.1} ms", latency_ms(b, p.device_rate))),
                 None => d.push("default buffer".into()),
@@ -378,7 +505,7 @@ impl Tangents {
         match &self.rec.recorder {
             Some(r) => {
                 lines.push(format!("in  {}", r.device_name.to_lowercase()));
-                let mut d = vec![format!("{} ch", r.channels), khz(r.sample_rate)];
+                let mut d = vec![format!("{} ch", r.channels), rate_text(r.sample_rate, self.studio.engine.session().sample_rate.hz())];
                 if let Some(b) = r.device_buffer {
                     d.push(format!("{b} frames · {:.1} ms", latency_ms(b, r.sample_rate)));
                 }
@@ -401,6 +528,9 @@ fn short(s: &str, n: usize) -> String {
 
 const DEFAULT: &str = "system default";
 
+/// The note under "device rate".
+pub const RATE_NOTE: &str = "follow project sets the device to the project's rate where it can:\nthat changes the device's rate for every app using it.";
+
 use super::settings_panel as sp;
 
 impl Tangents {
@@ -413,7 +543,7 @@ impl Tangents {
         let sys = system_of(c, systems);
         let pick = |m: AudioMsg| Message::Devices(m);
         let mut rows: Vec<Element<'_, Message>> = Vec::new();
-        let mut chooser = |field: Field, cap: &'static str, value: String, items: Vec<menu::Item>| {
+        let chooser = |rows: &mut Vec<Element<'_, Message>>, field: Field, cap: &'static str, value: String, items: Vec<menu::Item>| {
             let open = d.open == Some(field);
             rows.push(sp::chooser(cap, value, open, pick(AudioMsg::Open(field))));
             if open {
@@ -438,22 +568,40 @@ impl Tangents {
                 let on = c.system.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(&s.name));
                 items.push(menu::item(s.name.to_lowercase(), pick(AudioMsg::System(Some(s.name.clone()))), on));
             }
-            chooser(Field::System, "system", c.system.as_deref().map_or(DEFAULT.into(), str::to_lowercase), items);
+            chooser(&mut rows, Field::System, "system", c.system.as_deref().map_or(DEFAULT.into(), str::to_lowercase), items);
         }
         let (outs, ins) = sys.map_or((&[][..], &[][..]), |s| (s.outputs.as_slice(), s.inputs.as_slice()));
-        chooser(Field::Output, "output", c.output.as_deref().map_or(DEFAULT.into(), |n| short(n, 24)), named(&c.output, outs, AudioMsg::Output));
-        chooser(Field::Input, "input", c.input.as_deref().map_or(DEFAULT.into(), |n| short(n, 24)), named(&c.input, ins, AudioMsg::Input));
-        let mut items = vec![menu::item(DEFAULT, pick(AudioMsg::Rate(None)), c.sample_rate.is_none())];
-        for r in rates(c, systems) {
-            items.push(menu::item(khz(r), pick(AudioMsg::Rate(Some(r))), c.sample_rate == Some(r)));
+        chooser(&mut rows, Field::Output, "output", c.output.as_deref().map_or(DEFAULT.into(), |n| short(n, 24)), named(&c.output, outs, AudioMsg::Output));
+        chooser(&mut rows, Field::Input, "input", c.input.as_deref().map_or(DEFAULT.into(), |n| short(n, 24)), named(&c.input, ins, AudioMsg::Input));
+        // The device's rate: follow the project, or leave it as it is (then the rate chooser
+        // works: a rate chosen there, else the device's current one).
+        let follow = !d.rate_as_is;
+        let switch = crate::ui::controls::group_sm(
+            [(true, "follow project"), (false, "leave as is")]
+                .into_iter()
+                .map(|(v, w)| (w.to_string(), follow == v, (follow != v).then_some(pick(AudioMsg::FollowRate(v)))))
+                .collect(),
+            sp::SMALL,
+        );
+        rows.push(sp::setting("device rate", switch));
+        rows.push(sp::note(RATE_NOTE));
+        let session_rate = self.studio.engine.session().sample_rate.hz();
+        if follow {
+            // The project's rate, dim: set by the project, not here.
+            rows.push(sp::chooser_maybe("rate", khz(session_rate), false, None));
+        } else {
+            let mut items = vec![menu::item(DEFAULT, pick(AudioMsg::Rate(None)), c.sample_rate.is_none())];
+            for r in rates(c, systems) {
+                items.push(menu::item(khz(r), pick(AudioMsg::Rate(Some(r))), c.sample_rate == Some(r)));
+            }
+            chooser(&mut rows, Field::Rate, "rate", c.sample_rate.map_or(DEFAULT.into(), khz), items);
         }
-        chooser(Field::Rate, "rate", c.sample_rate.map_or(DEFAULT.into(), khz), items);
-        let rate = c.sample_rate.unwrap_or(self.player.device_rate);
+        let rate = if follow { self.player.device_rate } else { c.sample_rate.unwrap_or(self.player.device_rate) };
         let mut items = vec![menu::item(DEFAULT, pick(AudioMsg::Buffer(None)), c.buffer_size.is_none())];
         for b in buffers(c, systems) {
             items.push(menu::item(format!("{b} frames · {:.1} ms", latency_ms(b, rate)), pick(AudioMsg::Buffer(Some(b))), c.buffer_size == Some(b)));
         }
-        chooser(Field::Buffer, "buffer", c.buffer_size.map_or(DEFAULT.into(), |b| format!("{b} frames")), items);
+        chooser(&mut rows, Field::Buffer, "buffer", c.buffer_size.map_or(DEFAULT.into(), |b| format!("{b} frames")), items);
         let mut col = Column::with_children(rows).spacing(sp::ROW_GAP);
         if d.systems.is_none() {
             col = col.push(sp::note("looking for audio devices…"));
@@ -661,6 +809,83 @@ mod tests {
         let before = a.devices.systems.replace(systems());
         a.use_returned_devices(before.as_deref());
         assert!(Arc::ptr_eq(&now, &a.player.scope()));
+    }
+
+    /// The running rate as the settings and the connected gear say it.
+    #[test]
+    fn the_running_rate_says_when_the_mix_converts() {
+        assert_eq!(rate_text(48_000, 48_000), "48 khz");
+        assert_eq!(rate_text(44_100, 48_000), "44.1 khz · converting from 48");
+        assert_eq!(rate_text(96_000, 44_100), "96 khz · converting from 44.1");
+    }
+
+    /// The output opens again for a project's rate once per project rate, only while following
+    /// it, a device is open and the device runs at another rate.
+    #[test]
+    fn a_project_at_another_rate_is_asked_for_once() {
+        assert!(rate_due(false, false, 44_100, 48_000, None));
+        assert!(rate_due(false, false, 44_100, 48_000, Some(44_100)), "a project at another rate than the one asked for");
+        assert!(!rate_due(false, false, 44_100, 48_000, Some(48_000)), "asked once: the device would not take it");
+        assert!(!rate_due(false, false, 48_000, 48_000, None), "already there");
+        assert!(!rate_due(true, false, 44_100, 48_000, None), "left as is");
+        assert!(!rate_due(false, true, 44_100, 48_000, None), "no device: the silent clock");
+        assert_eq!(rate_rule(false, 48_000), RateRule::Follow(48_000));
+        assert_eq!(rate_rule(true, 48_000), RateRule::AsIs);
+    }
+
+    /// A rate changed under the output reopens it by the rule; again soon after, the device is
+    /// left as it is (another app wants it at its rate: no taking turns).
+    #[test]
+    fn a_rate_changed_under_the_output_is_followed_once_not_fought() {
+        let now = Instant::now();
+        let follow = RateRule::Follow(48_000);
+        assert_eq!(external_rule(follow, None, now), follow);
+        assert_eq!(external_rule(follow, Some(now), now + Duration::from_secs(5)), RateRule::AsIs);
+        assert_eq!(external_rule(follow, Some(now), now + EXTERNAL_CALM + Duration::from_secs(1)), follow);
+    }
+
+    /// "device rate" defaults to following the project, round-trips through the prefs, and an
+    /// older file without it follows the project.
+    #[test]
+    fn the_device_rate_switch_round_trips_through_the_prefs() {
+        assert!(!crate::model::project::Prefs::default().device_rate_as_is);
+        let p = crate::model::project::Prefs { device_rate_as_is: true, ..crate::model::project::Prefs::default() };
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(text.contains("device_rate_as_is"));
+        let back: crate::model::project::Prefs = serde_json::from_str(&text).unwrap();
+        assert!(back.device_rate_as_is);
+        assert!(!serde_json::to_string(&crate::model::project::Prefs::default()).unwrap().contains("device_rate"), "the default is left out");
+        let old: crate::model::project::Prefs = serde_json::from_str(r#"{"spectrum": true}"#).unwrap();
+        assert!(!old.device_rate_as_is);
+    }
+
+    /// The switch in the settings: kept in the prefs, the output opened again, the device
+    /// choice untouched; the same choice again changes nothing.
+    #[test]
+    fn the_switch_reopens_the_output_and_is_kept() {
+        let (mut a, _dir) = crate::app::sessions::tests::stored_app();
+        assert!(!a.devices.rate_as_is);
+        let opened = Arc::clone(&a.player.scope());
+        let _ = a.update(Message::Devices(AudioMsg::FollowRate(false)));
+        assert!(a.devices.rate_as_is);
+        assert!(a.projects.store.as_ref().is_some_and(|s| s.prefs().device_rate_as_is));
+        assert!(!Arc::ptr_eq(&opened, &a.player.scope()), "reopened");
+        assert_eq!(a.devices.cfg, AudioConfig::default());
+        let now = Arc::clone(&a.player.scope());
+        let _ = a.update(Message::Devices(AudioMsg::FollowRate(false)));
+        assert!(Arc::ptr_eq(&now, &a.player.scope()));
+        let _ = a.update(Message::Devices(AudioMsg::FollowRate(true)));
+        assert!(!a.devices.rate_as_is);
+        assert!(a.projects.store.as_ref().is_some_and(|s| !s.prefs().device_rate_as_is));
+    }
+
+    /// A silent clock (no device: tests, `--smoke`) is never reopened for the project's rate.
+    #[test]
+    fn a_silent_output_is_never_reopened_for_the_rate() {
+        let mut a = app();
+        let opened = Arc::clone(&a.player.scope());
+        a.rate_tick(Instant::now());
+        assert!(Arc::ptr_eq(&opened, &a.player.scope()));
     }
 
     #[test]

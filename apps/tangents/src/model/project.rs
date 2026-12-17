@@ -54,6 +54,10 @@ pub struct Prefs {
     /// The audio devices (per machine; each `None` is the system default).
     #[serde(default, skip_serializing_if = "is_default_audio")]
     pub audio: soundcraft_playback::AudioConfig,
+    /// The audio device's rate is left as it is (off: the default, the device is asked for the
+    /// open project's rate where it can run at it; see `app::devices`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device_rate_as_is: bool,
     /// The colour picker's custom colours ("#rrggbb"), by slot; `None` is an empty slot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_colors: Vec<Option<String>>,
@@ -214,6 +218,7 @@ impl Default for Prefs {
             export_dir: None,
             session_trim: true,
             audio: soundcraft_playback::AudioConfig::default(),
+            device_rate_as_is: false,
             custom_colors: Vec::new(),
             brick_lufs: false,
             piano_room: None,

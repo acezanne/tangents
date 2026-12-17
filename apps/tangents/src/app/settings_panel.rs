@@ -169,10 +169,15 @@ pub fn sub_toggle_line<'a>(words: impl Into<String>, on: bool, press: Message) -
 /// A chooser's row: `cap` in the label column, its value and caret as the control (the list
 /// opens under it, see [`under_control`]).
 pub fn chooser<'a>(cap: &'a str, v: String, open: bool, on: Message) -> Element<'a, Message> {
+    chooser_maybe(cap, v, open, Some(on))
+}
+
+/// [`chooser`] that does not open while `on` is `None` (dim: the value is set elsewhere).
+pub fn chooser_maybe<'a>(cap: &'a str, v: String, open: bool, on: Option<Message>) -> Element<'a, Message> {
     let content = row![text(v).type_size(BODY).font(theme::light()).wrapping(text::Wrapping::None), crate::ui::controls::caret(open)]
         .spacing(6)
         .align_y(Alignment::Center);
-    setting(cap, button(content).padding([5.0, CHOOSER_PAD_X]).style(theme::trigger(open)).on_press(on))
+    setting(cap, button(content).padding([5.0, CHOOSER_PAD_X]).style(theme::trigger(open)).on_press_maybe(on))
 }
 
 /// The quiet press of a text block: no ground at rest, a faint one under the pointer.

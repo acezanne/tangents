@@ -148,6 +148,55 @@ pub(crate) fn supported_format_config(
     best.and_then(|(_, c)| c.try_with_sample_rate(sample_rate))
 }
 
+/// tangents fork: how a stream picks the rate it asks the device for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RateRule {
+    /// soundcraft's: the chosen rate, else this one (the session's), whichever the device offers
+    /// first; else the device's current rate.
+    Chosen(u32),
+    /// Follow a rate (the project's): ask the device for it where the audio system can set the
+    /// device's clock and the device offers it; else the device's current rate. The chosen rate
+    /// plays no part.
+    Follow(u32),
+    /// Leave the device as it is: the chosen rate when there is one and the device offers it,
+    /// else the device's current rate.
+    AsIs,
+}
+
+/// tangents fork: the rate a stream asks the device for under `rule`. `chosen` is the rate
+/// picked in the settings, `current` the rate the device runs at now (its default
+/// configuration's), `switchable` whether the audio system can set the device's clock (see
+/// [`switches_device_rate`]), `offers` whether the device opens at a rate in a usable format.
+/// Pure: the caller resamples whenever the answer differs from the session's rate.
+pub fn choose_rate(rule: RateRule, chosen: Option<u32>, current: u32, switchable: bool, offers: impl Fn(u32) -> bool) -> u32 {
+    match rule {
+        RateRule::Chosen(session) => chosen.into_iter().chain(Some(session)).find(|r| offers(*r)).unwrap_or(current),
+        RateRule::Follow(want) if want == current || (switchable && offers(want)) => want,
+        RateRule::Follow(_) => current,
+        RateRule::AsIs => chosen.filter(|r| offers(*r)).unwrap_or(current),
+    }
+}
+
+/// tangents fork: whether asking a device of `host` (a cpal host name) for a rate sets the
+/// device's clock. Shared-mode WASAPI runs every device at the Windows mixer's rate and only
+/// converts a stream opened at another (cpal opens output with `AUTOCONVERTPCM`, so every common
+/// rate is "supported"); Core Audio sets the device's nominal rate, ASIO the driver's rate, ALSA
+/// the hardware's (a plug-in device such as `default` converts instead), and JACK offers only
+/// its server's rate.
+pub fn switches_device_rate(host: &str) -> bool {
+    !host.eq_ignore_ascii_case("WASAPI")
+}
+
+/// tangents fork: the rule for the input stream when the output follows `rule`. An input on the
+/// output's own device (one interface, one clock) asks for the rate the output runs at, so the
+/// two never ask the device for different rates; another device follows the rule by itself.
+pub fn input_rule(rule: RateRule, input_name: &str, output: Option<(&str, u32)>) -> RateRule {
+    match (rule, output) {
+        (RateRule::Follow(_), Some((name, rate))) if name == input_name => RateRule::Follow(rate),
+        _ => rule,
+    }
+}
+
 /// The chosen audio system, else the default one.
 pub(crate) fn host(cfg: &AudioConfig) -> cpal::Host {
     cfg.system
@@ -365,6 +414,44 @@ mod tests {
         ] {
             assert!(!stream_lost(&error(kind)), "{kind:?} must not stop the stream");
         }
+    }
+
+    /// Following the project: its rate when the device offers it (the device's clock switches),
+    /// else the device's current rate (the mix converts); left as is: the chosen rate, else the
+    /// current one, never the project's; soundcraft's rule: the chosen, else the session's.
+    #[test]
+    fn the_device_rate_follows_the_project_where_it_can() {
+        let offers = |list: &'static [u32]| move |r: u32| list.contains(&r);
+        // The project at 48k, the device at 44.1k now.
+        assert_eq!(choose_rate(RateRule::Follow(48_000), None, 44_100, true, offers(&[44_100, 48_000, 96_000])), 48_000, "switched");
+        assert_eq!(choose_rate(RateRule::Follow(48_000), None, 44_100, true, offers(&[44_100])), 44_100, "not offered: converting");
+        assert_eq!(choose_rate(RateRule::Follow(48_000), Some(96_000), 44_100, true, offers(&[44_100, 48_000, 96_000])), 48_000, "the chosen rate plays no part");
+        // Shared-mode WASAPI "offers" every rate but cannot set the device's clock.
+        assert_eq!(choose_rate(RateRule::Follow(48_000), None, 44_100, false, offers(&[44_100, 48_000])), 44_100);
+        assert_eq!(choose_rate(RateRule::Follow(48_000), None, 48_000, false, offers(&[48_000])), 48_000, "already there");
+        // Left as is.
+        assert_eq!(choose_rate(RateRule::AsIs, None, 44_100, true, offers(&[44_100, 48_000])), 44_100, "the device's current rate");
+        assert_eq!(choose_rate(RateRule::AsIs, Some(96_000), 44_100, true, offers(&[44_100, 96_000])), 96_000, "the chosen rate, as before");
+        assert_eq!(choose_rate(RateRule::AsIs, Some(96_000), 44_100, true, offers(&[44_100])), 44_100, "a chosen rate not offered");
+        // soundcraft's rule, unchanged.
+        assert_eq!(choose_rate(RateRule::Chosen(48_000), None, 44_100, true, offers(&[44_100, 48_000])), 48_000);
+        assert_eq!(choose_rate(RateRule::Chosen(48_000), Some(96_000), 44_100, true, offers(&[44_100, 48_000, 96_000])), 96_000);
+        assert_eq!(choose_rate(RateRule::Chosen(48_000), Some(96_000), 44_100, true, offers(&[44_100])), 44_100);
+        assert!(!switches_device_rate("WASAPI") && !switches_device_rate("wasapi"));
+        for host in ["CoreAudio", "ASIO", "ALSA", "JACK"] {
+            assert!(switches_device_rate(host), "{host}");
+        }
+    }
+
+    /// An input on the output's device asks for the rate the output runs at (one clock, one
+    /// request); another device follows the project by itself; a device left as is stays so.
+    #[test]
+    fn an_input_on_the_output_device_asks_for_the_output_rate() {
+        let follow = RateRule::Follow(48_000);
+        assert_eq!(input_rule(follow, "Interface", Some(("Interface", 44_100))), RateRule::Follow(44_100));
+        assert_eq!(input_rule(follow, "Mic", Some(("Speakers", 44_100))), follow);
+        assert_eq!(input_rule(follow, "Mic", None), follow);
+        assert_eq!(input_rule(RateRule::AsIs, "Interface", Some(("Interface", 44_100))), RateRule::AsIs);
     }
 
     #[test]

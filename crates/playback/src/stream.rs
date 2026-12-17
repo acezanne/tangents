@@ -103,50 +103,67 @@ where
     )
 }
 
-/// Open the output device `cfg` chooses (else the default) at the chosen rate (else the session
-/// rate) if possible, in the best sample format it offers (f32, else 32- or 16-bit integers),
-/// with as many channels as it offers up to `want_ch` (at least stereo when available), and the
-/// chosen buffer size when the device allows it.
-pub(crate) fn open_device(
-    want_rate: u32,
-    want_ch: u16,
-    cfg: &AudioConfig,
-) -> Result<(cpal::Device, cpal::StreamConfig, cpal::SampleFormat, String, Option<(u32, u32)>), String> {
+/// One way to open the output: a configuration, its sample format and the buffer range the
+/// driver reports for it.
+pub(crate) type Attempt = (cpal::StreamConfig, cpal::SampleFormat, Option<(u32, u32)>);
+
+/// The output device `cfg` chooses (else the default), its name, and the ways to open it, best
+/// first: at the rate `rule` picks (see [`devices::choose_rate`]) in the best sample format it
+/// offers (f32, else 32- or 16-bit integers), with as many channels as it offers up to `want_ch`
+/// (at least stereo when available), and the chosen buffer size when the device allows it, then
+/// at its default buffer; then, should the device refuse that rate (tangents fork: a request to
+/// switch the device's clock can fail), the same at the device's current rate (the mix resamples).
+pub(crate) fn open_device(want_rate: u32, want_ch: u16, cfg: &AudioConfig, rule: devices::RateRule) -> Result<(cpal::Device, String, Vec<Attempt>), String> {
     use cpal::traits::DeviceTrait;
     let host = devices::host(cfg);
+    let switchable = devices::switches_device_rate(host.id().name());
     let device = devices::device(&host, cfg.output.as_deref(), true).ok_or_else(|| "no output device".to_string())?;
     let name = devices::device_name(&device).unwrap_or_else(|| "Audio device".into());
-    // Prefer a config at the chosen (else session) rate; else the device default (we resample).
     let want_ch = want_ch.max(2);
-    let rates: Vec<u32> = cfg.sample_rate.into_iter().chain(Some(want_rate)).collect();
     let configs: Vec<cpal::SupportedStreamConfigRange> = device.supported_output_configs().map(|configs| configs.collect()).unwrap_or_default();
-    let (config, format, range) = match pick_output_config(&configs, &rates, want_ch) {
-        Some((mut c, buffers, format)) => {
-            c.buffer_size = devices::buffer_size(cfg.buffer_size, &buffers);
-            (c, format, devices::buffer_range(&buffers))
+    let default = device.default_output_config().map_err(|e| e.to_string());
+    let current = default.as_ref().map_or(want_rate, cpal::SupportedStreamConfig::sample_rate);
+    let rate = devices::choose_rate(rule, cfg.sample_rate, current, switchable, |r| pick_output_config(&configs, &[r], want_ch).is_some());
+    let with_buffers = |c: cpal::StreamConfig, format: cpal::SampleFormat, buffers: &cpal::SupportedBufferSize| {
+        let fixed = cpal::StreamConfig { buffer_size: devices::buffer_size(cfg.buffer_size, buffers), ..c };
+        let range = devices::buffer_range(buffers);
+        let mut v = vec![(fixed, format, range)];
+        if fixed.buffer_size != cpal::BufferSize::Default {
+            v.push((cpal::StreamConfig { buffer_size: cpal::BufferSize::Default, ..c }, format, range));
         }
-        None => {
-            let d = device.default_output_config().map_err(|e| e.to_string())?;
-            let format = d.sample_format();
-            // cpal 0.18's default can name a format these callbacks do not decode (I24, F64);
-            // open the same rate and channels in a format they do, rather than lose output.
-            let c = if devices::format_rank(format).is_some() {
-                d
-            } else {
-                // Same rate and channels first; else any usable channel count at the default
-                // rate; else the session rate (the mix resamples and folds channels). A device
-                // whose only decoded format is wider or at another rate would otherwise open no
-                // stream at all.
-                devices::supported_format_config(&configs, d.sample_rate(), d.channels())
-                    .or_else(|| devices::supported_format_config(&configs, want_rate, want_ch))
-                    .ok_or_else(|| format!("unsupported device sample format {format:?}"))?
-            };
-            let mut stream_config = c.config();
-            stream_config.buffer_size = devices::buffer_size(cfg.buffer_size, c.buffer_size());
-            (stream_config, c.sample_format(), devices::buffer_range(c.buffer_size()))
-        }
+        v
     };
-    Ok((device, config, format, name, range))
+    let mut attempts = Vec::new();
+    if let Some((c, buffers, format)) = pick_output_config(&configs, &[rate], want_ch) {
+        attempts.extend(with_buffers(c, format, &buffers));
+    }
+    if attempts.is_empty() || rate != current {
+        match default {
+            Ok(d) => {
+                let format = d.sample_format();
+                // cpal 0.18's default can name a format these callbacks do not decode (I24, F64);
+                // open the same rate and channels in a format they do, rather than lose output.
+                let c = if devices::format_rank(format).is_some() {
+                    Some(d)
+                } else {
+                    // Same rate and channels first; else any usable channel count at the default
+                    // rate; else the session rate (the mix resamples and folds channels). A device
+                    // whose only decoded format is wider or at another rate would otherwise open no
+                    // stream at all.
+                    devices::supported_format_config(&configs, d.sample_rate(), d.channels())
+                        .or_else(|| devices::supported_format_config(&configs, want_rate, want_ch))
+                };
+                match c {
+                    Some(c) => attempts.extend(with_buffers(c.config(), c.sample_format(), c.buffer_size())),
+                    None if attempts.is_empty() => return Err(format!("unsupported device sample format {format:?}")),
+                    None => {}
+                }
+            }
+            Err(e) if attempts.is_empty() => return Err(e),
+            Err(_) => {}
+        }
+    }
+    Ok((device, name, attempts))
 }
 
 /// Pick the output configuration for the first requested rate the device offers (the configured

@@ -68,6 +68,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("chords.rs", "controls::toggle(", 1, "stage 5: chord options (held notes)"),
     ("chords.rs", "group_padded(", 1, "stage 5: chord options (lead-in)"),
     ("device_view.rs", "controls::toggle(", 3, "routing: a midi device's send on open, drum notes, nrpn null"),
+    ("devices.rs", "controls::group_sm(", 1, "settings: the audio device's rate (follow project · leave as is)"),
     ("drum_record.rs", "controls::group(", 2, "recording setting: a drum take's add or replace, and its timing played or grid"),
     ("drum_switch.rs", "group_tipped(", 2, "routing: the drum switch (internal · plug-in · off) and its kits, as the instrument switch (the kits the drum header's kit group, plain there too)"),
     ("export.rs", "controls::stepper(", 1, "settings: the export's repeats"),
