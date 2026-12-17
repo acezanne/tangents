@@ -147,16 +147,16 @@ fn fs_line(i: LOut) -> @location(0) vec4<f32> {
     // Past the ends the distance grows from the cap (the quad reaches past each end).
     let past = max(max(-i.at.y, i.at.y - i.len), 0.0);
     let dist = length(vec2<f32>(across, past));
-    let core_w = 0.65 * px;
-    let core = 1.0 - smoothstep(core_w - 0.6, core_w + 0.6, dist);
-    let sigma = 2.6 * px;
+    let core_w = 0.45 * px;
+    let core = 1.0 - smoothstep(core_w - 0.55, core_w + 0.55, dist);
+    let sigma = 2.1 * px;
     let halo = exp(-(dist * dist) / (sigma * sigma));
     let st = i.strength;
     let warm = candle_light(i.world);
     if (u.ink.w > 0.5) {
         // Dark: added light, the ink warmed near the candles.
         let ink = u.ink.rgb * (0.8 + 0.25 * u.look.y) + warm * 0.9;
-        let c = ink * (core * 0.95 + halo * 0.32) * st;
+        let c = ink * (core * 0.9 + halo * 0.24) * st;
         return vec4<f32>(encode(min(c, vec3<f32>(1.0))), 0.0);
     }
     // Light: dark ink over the room, a faint glow round it.

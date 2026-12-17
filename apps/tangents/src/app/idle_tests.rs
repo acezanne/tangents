@@ -8,7 +8,7 @@
 //! clock, past every fade and timeout the app documents), then asks:
 //!
 //! - nothing wants every frame (`Tangents::frame_reasons`) or the quick tick
-//!   (`Tangents::busy_reasons`), nor the welcome wordmark's glow;
+//!   (`Tangents::busy_reasons`), nor the welcome wordmark's glow, nor the piano room's flames;
 //! - the window's widgets, given a redraw (as a window gives them after each frame it draws),
 //!   ask for no other and send no message.
 //!
@@ -100,8 +100,11 @@ fn moving(l: &mut Look, now: Instant) -> Vec<String> {
     let mut out: Vec<String> = l.app.frame_reasons().into_iter().map(|r| format!("frames: {r}")).collect();
     out.extend(l.app.busy_reasons().into_iter().map(|r| format!("quick tick: {r}")));
     out.extend(l.app.ambient_reasons().into_iter().map(|r| format!("ambient tick: {r}")));
-    if l.app.gallery.welcome.is_some() {
+    if l.app.gallery.welcome.is_some() && !l.app.room.open {
         out.push("glow tick: welcome wordmark".into());
+    }
+    if l.app.room.open {
+        out.push("flame tick: piano room".into());
     }
     let (wanted, sent) = l.after_redraw(now + STEP);
     if let Some(w) = wanted {
@@ -832,6 +835,31 @@ fn a_scrolled_inspector_rests_once_its_thumb_has_faded() {
         step(l, "wheel=860,460,-3");
         assert!(l.app.scroll_seen.is_some(), "the inspector took the turn");
         assert!(l.app.frame_reasons().contains(&"scroll fade"), "the thumb shows and fades");
+    });
+}
+
+#[test]
+fn the_piano_room_moves_only_its_flames_once_the_keys_are_up_and_the_notes_have_floated_off() {
+    use crate::app::piano_room::RoomMsg;
+    let Some(mut l) = look() else { return };
+    let _ = l.app.update(Message::Room(RoomMsg::Enter));
+    l.app.finish_slide();
+    let _ = l.app.update(Message::Room(RoomMsg::Pointer(crate::ui::room3d::Input::Down(60, 90))));
+    let t = Instant::now();
+    let _ = l.app.update(Message::Tick(t));
+    assert!(l.app.frame_reasons().contains(&"piano room"), "every frame while the key goes down");
+    let _ = l.app.update(Message::Room(RoomMsg::Pointer(crate::ui::room3d::Input::Up(60))));
+    let _ = l.app.update(Message::Tick(t + Duration::from_millis(300)));
+    // The note floats off the screen (60 pt a second across the window).
+    let _ = l.app.update(Message::Tick(t + Duration::from_secs(40)));
+    let now = settle(&mut l, None);
+    let m = moving(&mut l, now);
+    let r = &l.app.room;
+    assert_eq!(m, vec!["flame tick: piano room".to_string()], "only the flames' own tick ({} bars, keys down: {:?})", r.roll.bars.len(), r.sound.as_ref().map(|s| s.held()));
+    // Back out: nothing at all.
+    rests("left the piano room", |l| {
+        let _ = l.app.update(Message::Room(RoomMsg::Enter));
+        let _ = l.app.update(Message::Room(RoomMsg::Leave));
     });
 }
 

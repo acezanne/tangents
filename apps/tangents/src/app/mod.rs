@@ -420,6 +420,8 @@ pub enum Message {
     Object(object::ObjMsg),
     /// The piano room (see `piano_room`).
     Room(piano_room::RoomMsg),
+    /// tg-piano's hd samples switch (its panel).
+    PianoHd(crate::ui::switch::SwitchInput),
     /// A press on the title strip: move the window.
     DragWindow,
     /// The picture behind the window: the next style, or off (kept app-wide).
@@ -1902,9 +1904,13 @@ impl Tangents {
         let controls_tap = crate::controls::midi_in::tap(std::sync::Arc::clone(&ctl.controls.hub), std::sync::Arc::clone(audition.feed().ports()));
         let held = std::sync::Arc::clone(audition.held());
         let waker = wake.waker();
+        // The piano room's piano hears them too while it is there (see `piano_room::sound`).
+        let room_link = std::sync::Arc::new(piano_room::sound::RoomLink::default());
+        let room_tap = std::sync::Arc::clone(&room_link);
         audition.feed().set_tap(Some(std::sync::Arc::new(move |port: u8, bytes: &[u8]| {
             held.hear(port, bytes);
             controls_tap(port, bytes);
+            room_tap.hear(port, bytes);
             waker.ping();
         })));
         let spectrum =
@@ -2022,7 +2028,7 @@ impl Tangents {
             bring: bring::BringState::default(),
             credits: credits::CreditsState::default(),
             object: object::ObjectState::default(),
-            room: piano_room::RoomState::new(prefs.as_ref()),
+            room: piano_room::RoomState::new(prefs.as_ref(), room_link),
             phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
             aux_hold: aux_solo::AuxHold::default(),
@@ -2377,6 +2383,7 @@ impl Tangents {
             Message::Credits(m) => self.credits_msg(m),
             Message::Object(m) => self.object_msg(m),
             Message::Room(m) => return self.room_msg(m),
+            Message::PianoHd(i) => self.piano_hd_msg(i),
             Message::Phone(m) => self.phone_msg(m),
             Message::Look(m) => self.look_msg(m),
             Message::History(m) => self.history_msg(m),
@@ -2641,6 +2648,8 @@ impl Tangents {
         self.apply_midi();
         // The lowest track may be another now, a scale or role may have changed.
         self.apply_chords(false);
+        // A tg-piano with its hd samples on: they load (once, off this thread).
+        self.want_piano_hd();
         // An undo may bring another matrix back; a track, effect or shape may have come or gone.
         self.apply_matrix();
         self.canvas.rendered = self.studio.rendered();

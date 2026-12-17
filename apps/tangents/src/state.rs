@@ -131,6 +131,8 @@ impl ToolsLayout {
 /// The popovers; at most one is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {
+    /// The piano room's MIDI input chooser.
+    RoomInput,
     Projects,
     Settings,
     Grid,

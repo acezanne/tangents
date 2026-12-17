@@ -80,7 +80,7 @@ pub fn load(dir: &Path) -> Result<PianoBank, String> {
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
         let (_, buf) = craft_audio::decode(&bytes, ext.as_deref()).map_err(|e| format!("{}: {e}", z.file))?;
         let data = buf.channels.into_iter().next().ok_or_else(|| format!("{}: no audio", z.file))?;
-        Ok(Zone { hard: z.layer.eq_ignore_ascii_case("h"), lo: z.lo, hi: z.hi, key: z.key, rate: buf.sample_rate as f32, data })
+        Ok(Zone { hard: z.layer.eq_ignore_ascii_case("h"), lo: z.lo, hi: z.hi, key: z.key, rate: buf.sample_rate as f32, data, sustain_loop: None })
     };
     // A few threads, each a share of the files.
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 6));

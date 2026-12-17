@@ -28,6 +28,10 @@ mkdir -p "$app/Contents/Resources/samples"
 cp -R "$here/assets/samples/chop" "$app/Contents/Resources/samples/chop"
 cp -R "$here/assets/samples/piano" "$app/Contents/Resources/samples/piano"
 cp -R "$here/assets/samples/gm" "$app/Contents/Resources/samples/gm"
+# tg-piano's high-resolution samples (FLAC, CC0; large and not in git), when they are there.
+if [ -d "$here/assets/samples/piano-hd" ]; then
+  cp -R "$here/assets/samples/piano-hd" "$app/Contents/Resources/samples/piano-hd"
+fi
 # The typography trial's fonts (Quicksand, SIL OFL 1.1; Clash Display, ITF FFL 2.0), their
 # licences beside them, unmodified, when the checkout has them (git-ignored: see src/ui/fonts.rs);
 # without them the app uses the system font.

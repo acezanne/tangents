@@ -88,11 +88,36 @@ impl Tangents {
             &[AUTOTOUCH],
             autotouch_text(touch),
         );
-        let mut col = column![range, auto].spacing(theme::ITEM_GAP);
+        let mut col = column![range, auto, self.piano_hd_row(s)].spacing(theme::ITEM_GAP);
         if let crate::piano_samples::Status::Missing(_) = crate::piano_samples::status() {
             col = col.push(text(crate::piano_samples::WHERE).type_size(theme::CAPTION).color(theme::text_dim()));
         }
         col.into()
+    }
+
+    /// The hd samples' switch: a bound control (automated, a note plays the samples it is
+    /// struck with), disabled with a tip when they are not installed.
+    fn piano_hd_row(&self, s: &Scope) -> Element<'_, Message> {
+        use crate::ui::switch::Switch;
+        let words = |w: &str, c| container(text(w.to_string()).type_size(TEXT_SM).color(c).wrapping(text::Wrapping::None)).width(LABEL_W);
+        if !crate::piano_hd::available() {
+            let off: Element<'_, Message> = row![words("hd samples", theme::fade(theme::text_dim(), crate::ui::controls::DISABLED))].into();
+            return crate::ui::audio_header::tip(off, crate::piano_hd::MISSING);
+        }
+        let id = soundcraft_dsp::plugins::piano::HD_PARAM;
+        let automated = s.automated.iter().any(|a| a == id);
+        let v = if automated { self.studio.sounding(s.track, id, self.player.position()) } else { self.studio.param_of(s.track, id) };
+        let on = v.unwrap_or(0.0) >= 0.5;
+        let sw = self.bound_switch(self.inst_axes(s.ch, &[id]), None, Switch { on, driven: automated }, Message::PianoHd);
+        let state = match crate::piano_hd::status() {
+            crate::piano_hd::Status::Loading if on => "loading",
+            _ if on => "high resolution",
+            _ => "standard",
+        };
+        row![words("hd samples", theme::text_dim()), sw, iced::widget::space().width(Length::Fill), text(state).type_size(theme::CAPTION).color(theme::text_faint())]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
     }
 
     /// A parameter's value as shown: what sounds at the playhead where a lane drives it, what the

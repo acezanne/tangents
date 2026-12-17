@@ -2050,7 +2050,7 @@ pub(super) fn tab_dot<'a>(color: Color, on: bool, quiet: bool) -> Element<'a, Me
 
 pub(in crate::app) mod mid;
 pub(in crate::app) mod noise;
-mod piano;
+pub(in crate::app) mod piano;
 mod rows;
 
 /// The inspector's row width less its content's: the panel's margins, the scroll room.

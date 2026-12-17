@@ -30,11 +30,18 @@
 //! it and changes the written notes' velocities and timing before they arrive (see
 //! `soundcraft_mix::touch`). The plugin only keeps the value, so it automates like the rest.
 //!
+//! **HD** (`hd`, a toggle): a note struck while it is on plays the high-resolution bank (the
+//! host publishes it as [`bank::HD`] when it is installed and loaded), else the standard one.
+//! Each note keeps the bank it was struck on, so switching (or automating it) never clicks:
+//! what rings rings on. Its samples are full length, the lowest ones with a loop that plays on
+//! while the note sounds ([`bank::Zone::sustain_loop`]). Without the HD bank published, `hd`
+//! plays the standard one.
+//!
 //! Without a bank (the samples missing) every note is silent; nothing fails.
 
 pub mod bank;
 
-use crate::params::{Params, lin, log, param_plumbing};
+use crate::params::{Params, lin, log, param_plumbing, toggle};
 use crate::plugins::synth::{Event, EventKind, EventQueue, MAX_EVENTS, Svf};
 use crate::util::{Smoother, flush, frames_in, sane_channels, sane_sr, time_coef};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
@@ -45,6 +52,8 @@ use std::sync::Arc;
 pub const PIANO_ID: &str = "tg-piano";
 /// The parameter the host's scheduling reads (percent, 0 … 200).
 pub const AUTOTOUCH: &str = "autotouch";
+/// The high-resolution samples' switch.
+pub const HD_PARAM: &str = "hd";
 /// Notes sounding at once (faders-out not counted).
 pub const POLY: usize = 48;
 /// Voice slots, faders-out included.
@@ -80,7 +89,7 @@ const ATTACK: f32 = 24.0;
 /// A level a fading voice ends at.
 const END: f32 = 1.0e-3;
 
-static PIANO_PARAMS: [ParamInfo; 7] = [
+static PIANO_PARAMS: [ParamInfo; 8] = [
     lin("range_lo", "Range Low", 0.0, 127.0, 0.0, Unit::None),
     lin("range_hi", "Range High", 0.0, 127.0, 127.0, Unit::None),
     lin(AUTOTOUCH, "Autotouch", 0.0, 200.0, 100.0, Unit::Percent),
@@ -88,6 +97,7 @@ static PIANO_PARAMS: [ParamInfo; 7] = [
     lin("resonance", "Resonance", 0.0, 100.0, 0.0, Unit::Percent),
     lin("compress", "Compress", 0.0, 100.0, 0.0, Unit::Percent),
     lin("gate", "Gate", 0.0, 100.0, 0.0, Unit::Percent),
+    toggle(HD_PARAM, "HD", false),
 ];
 
 const LO: usize = 0;
@@ -96,6 +106,7 @@ const CUTOFF: usize = 3;
 const RES: usize = 4;
 const COMP: usize = 5;
 const GATE: usize = 6;
+const HD: usize = 7;
 
 pub static PIANO_INFO: PluginInfo = PluginInfo {
     id: PIANO_ID,
@@ -193,6 +204,8 @@ struct Voice {
     ramp: f32,
     held: bool,
     sustained: bool,
+    /// The bank it plays ([`bank::STANDARD`] or [`bank::HD`]).
+    set: usize,
     /// Taken by a newer note: no longer counted among the [`POLY`].
     stolen: bool,
     age: u64,
@@ -211,6 +224,7 @@ impl Voice {
             ramp: 0.0,
             held: false,
             sustained: false,
+            set: bank::STANDARD,
             stolen: false,
             age: 0,
             let_go: 0,
@@ -353,7 +367,8 @@ pub struct Piano {
     sr: f32,
     ch: usize,
     source: Source,
-    bank: Option<Arc<PianoBank>>,
+    /// The standard bank and the high-resolution one.
+    banks: [Option<Arc<PianoBank>>; 2],
     voices: [Voice; SLOTS],
     events: EventQueue,
     counter: u64,
@@ -379,7 +394,7 @@ impl Piano {
             sr: 48_000.0,
             ch: 0,
             source: Source::Published,
-            bank: None,
+            banks: [None, None],
             voices: [Voice::off(); SLOTS],
             events: EventQueue::new(),
             counter: 0,
@@ -396,7 +411,12 @@ impl Piano {
 
     /// A piano playing `bank` whatever is published (none: silent).
     pub fn with_bank(bank: Option<Arc<PianoBank>>) -> Piano {
-        Piano { source: Source::Given, bank, ..Piano::new() }
+        Piano::with_banks(bank, None)
+    }
+
+    /// A piano playing `standard` and, with `hd` on, `hd`, whatever is published.
+    pub fn with_banks(standard: Option<Arc<PianoBank>>, hd: Option<Arc<PianoBank>>) -> Piano {
+        Piano { source: Source::Given, banks: [standard, hd], ..Piano::new() }
     }
 
     /// Notes sounding now (faders-out counted).
@@ -468,7 +488,8 @@ impl Piano {
                 }
             }
         }
-        let Some(bank) = self.bank.clone() else { return };
+        let set = if self.p.v(HD) >= 0.5 && self.banks[bank::HD].is_some() { bank::HD } else { bank::STANDARD };
+        let Some(bank) = self.banks[set].clone() else { return };
         let v = ranged(f32::from(vel), self.p.v(LO), self.p.v(HI));
         let level = touch_gain(v) * bank.gain * LEVEL;
         if level <= 1.0e-6 {
@@ -492,7 +513,7 @@ impl Piano {
         self.counter += 1;
         let counter = self.counter;
         if let Some(v) = self.voices.get_mut(i) {
-            *v = Voice { on: true, note, strikes, env: 1.0, fade: Fade::None, ramp: 0.0, held: true, age: counter, ..Voice::off() };
+            *v = Voice { on: true, note, strikes, env: 1.0, fade: Fade::None, ramp: 0.0, held: true, set, age: counter, ..Voice::off() };
         }
     }
 
@@ -545,25 +566,30 @@ impl Piano {
         }
     }
 
-    /// The new bank, when the published one changed (what sounds stops: its zones are gone).
+    /// The new banks, when a published one changed (what sounds on it stops: its zones are
+    /// gone; the other bank's notes ring on).
     fn follow_bank(&mut self) {
         if !matches!(self.source, Source::Published) {
             return;
         }
-        let Some(now) = bank::lookup() else { return };
-        let same = match (&now, &self.bank) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
-            self.voices = [Voice::off(); SLOTS];
-            self.bank = now;
+        for set in [bank::STANDARD, bank::HD] {
+            let Some(now) = bank::lookup_set(set) else { continue };
+            let same = match (&now, &self.banks[set]) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                for v in self.voices.iter_mut().filter(|v| v.set == set) {
+                    *v = Voice::off();
+                }
+                self.banks[set] = now;
+            }
         }
     }
 
     #[inline]
-    fn render_sample(&mut self, bank: &PianoBank) -> f32 {
+    fn render_sample(&mut self, banks: &[Option<Arc<PianoBank>>; 2]) -> f32 {
         let bend = f64::from(self.bend);
         let fade_len = (TAIL_FADE_S * self.sr).max(1.0);
         let mut out = 0.0;
@@ -571,6 +597,10 @@ impl Piano {
             if !v.on {
                 continue;
             }
+            let Some(bank) = banks.get(v.set).and_then(Option::as_deref) else {
+                *v = Voice::off();
+                continue;
+            };
             let mut sum = 0.0;
             let mut ringing = false;
             for s in &mut v.strikes {
@@ -582,13 +612,21 @@ impl Piano {
                     continue;
                 };
                 let len = z.data.len() as f64;
-                if s.pos >= len - 1.0 {
-                    s.gain = 0.0;
-                    continue;
-                }
-                // The sample's last stretch fades (in output samples, as it plays).
-                let left = ((len - 1.0 - s.pos) / s.step.max(1.0e-9)) as f32;
-                let tail = (left / fade_len).min(1.0);
+                // A looped sample plays on from its loop's start (it never reaches its end).
+                let tail = if let Some((a, b)) = z.sustain_loop {
+                    if s.pos >= b as f64 {
+                        s.pos -= (b - a) as f64;
+                    }
+                    1.0
+                } else {
+                    if s.pos >= len - 1.0 {
+                        s.gain = 0.0;
+                        continue;
+                    }
+                    // The sample's last stretch fades (in output samples, as it plays).
+                    let left = ((len - 1.0 - s.pos) / s.step.max(1.0e-9)) as f32;
+                    (left / fade_len).min(1.0)
+                };
                 sum += hermite(&z.data, s.pos) * s.gain * tail;
                 s.pos += s.step * bend;
                 ringing = true;
@@ -647,7 +685,8 @@ impl Plugin for Piano {
             sorted.len().min(MAX_EVENTS)
         };
         self.events.clear();
-        let bank = self.bank.clone();
+        let banks = self.banks.clone();
+        let any = banks.iter().any(Option::is_some);
         let k = 2.0 - 1.95 * (self.p.v(RES) / 100.0);
         let sr = self.sr;
         let mut next = 0;
@@ -660,7 +699,7 @@ impl Plugin for Piano {
                 self.apply(kind);
                 next += 1;
             }
-            let dry = bank.as_deref().map_or(0.0, |b| self.render_sample(b));
+            let dry = if any { self.render_sample(&banks) } else { 0.0 };
             let g = (std::f32::consts::PI * filter_hz(self.cutoff.next(), sr) / sr).tan();
             let y = self.dynamics.next(self.svf.lowpass(dry, g, k));
             for b in io.iter_mut().take(ch) {

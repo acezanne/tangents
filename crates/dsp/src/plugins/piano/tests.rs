@@ -17,7 +17,7 @@ fn zone(key: u8, lo: u8, hi: u8, hard: bool, seconds: f32) -> Zone {
             tone * (-t * 0.7).exp()
         })
         .collect();
-    Zone { hard, lo, hi, key, rate, data }
+    Zone { hard, lo, hi, key, rate, data, sustain_loop: None }
 }
 
 fn test_bank() -> Arc<PianoBank> {
@@ -218,4 +218,49 @@ fn a_note_off_releases_without_a_click_and_the_pedal_holds() {
     q.note_off(0, 60);
     let held = render(&mut q, &[], 48_000);
     assert!(rms(&held[40_000..]) > 1e-3, "the pedal holds it");
+}
+
+/// A bank of one zone at `key`, both layers, `gain_db` loud; looped from `lp` when given.
+fn one_zone_bank(key: u8, seconds: f32, gain_db: f32, lp: Option<(usize, usize)>) -> Arc<PianoBank> {
+    let zones = [false, true].map(|hard| Zone { sustain_loop: lp, ..zone(key, 0, 127, hard, seconds) });
+    Arc::new(PianoBank::new(zones.to_vec(), 81, gain_db).unwrap())
+}
+
+#[test]
+fn hd_plays_the_other_bank_from_the_next_strike_and_what_rings_rings_on() {
+    // The HD bank 12 dB louder, so which one plays shows in the level.
+    let mut p = Piano::with_banks(Some(one_zone_bank(60, 2.0, 0.0, None)), Some(one_zone_bank(60, 2.0, 12.0, None)));
+    p.prepare(SR, 512, 2);
+    let std = rms(&render(&mut p, &[(0, 60, 100)], 4800));
+    p.set_param(HD_PARAM, 1.0);
+    // Switched while the first note rings: no jump in it.
+    let after = render(&mut p, &[], 512);
+    let jump = after.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    assert!(jump < 0.05, "no click when switching: {jump}");
+    let mut q = Piano::with_banks(Some(one_zone_bank(60, 2.0, 0.0, None)), Some(one_zone_bank(60, 2.0, 12.0, None)));
+    q.prepare(SR, 512, 2);
+    q.set_param(HD_PARAM, 1.0);
+    let hd = rms(&render(&mut q, &[(0, 60, 100)], 4800));
+    assert!((20.0 * (hd / std).log10() - 12.0).abs() < 0.5, "hd strikes play the hd bank: {std} → {hd}");
+    // On, without an hd bank: the standard one.
+    let mut r = Piano::with_banks(Some(one_zone_bank(60, 2.0, 0.0, None)), None);
+    r.prepare(SR, 512, 2);
+    r.set_param(HD_PARAM, 1.0);
+    assert!((rms(&render(&mut r, &[(0, 60, 100)], 4800)) - std).abs() < 1e-4);
+}
+
+#[test]
+fn a_looped_sample_plays_on_while_held() {
+    // Half a second of samples, looped over its middle: still sounding after three seconds.
+    let rate = 44_100.0;
+    let lp = Some(((0.2 * rate) as usize, (0.4 * rate) as usize));
+    let mut p = Piano::with_banks(Some(one_zone_bank(60, 0.5, 0.0, lp)), None);
+    p.prepare(SR, 512, 2);
+    let x = render(&mut p, &[(0, 60, 100)], (3.0 * SR) as usize);
+    let late = &x[x.len() - 4800..];
+    assert!(rms(late) > 1e-3, "rings on through its loop: {}", rms(late));
+    let mut q = Piano::with_banks(Some(one_zone_bank(60, 0.5, 0.0, None)), None);
+    q.prepare(SR, 512, 2);
+    let y = render(&mut q, &[(0, 60, 100)], (3.0 * SR) as usize);
+    assert_eq!(rms(&y[y.len() - 4800..]), 0.0, "unlooped it ends with its sample");
 }

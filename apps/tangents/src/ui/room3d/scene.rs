@@ -42,12 +42,12 @@ impl Kind {
     /// The line's strength (its glow's and core's).
     pub fn strength(self) -> f32 {
         match self {
-            Kind::Edge => 0.62,
-            Kind::Rail => 0.24,
-            Kind::Plank => 0.2,
-            Kind::Nail => 0.16,
-            Kind::Opening => 0.42,
-            Kind::Piano => 0.85,
+            Kind::Edge => 0.42,
+            Kind::Rail => 0.16,
+            Kind::Plank => 0.09,
+            Kind::Nail => 0.07,
+            Kind::Opening => 0.28,
+            Kind::Piano => 0.55,
         }
     }
 }

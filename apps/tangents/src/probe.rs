@@ -664,6 +664,46 @@ fn smoke_live_rate() -> Res<String> {
     Ok(format!("live at 44.1 kHz: tg-piano within {worst:.0e} of its mixdown"))
 }
 
+/// The piano room's own piano (a hidden studio of its own, see `app::piano_room::sound`): a key
+/// struck sounds; with the hd samples installed they load, and a key struck with hd on plays
+/// them (their size and load time said).
+fn smoke_room() -> Res<String> {
+    use crate::app::piano_room::sound::RoomSound;
+    use soundcraft_dsp::plugins::piano::HD_PARAM;
+    crate::piano_samples::ensure(true);
+    let peak_of = |hd: bool| -> Res<f32> {
+        let mut r = RoomSound::new(|s| {
+            let (p, d) = Player::driven(s);
+            (p, Some(d))
+        })
+        .ok_or_else(|| "the room's piano could not be made".to_string())?;
+        r.set_param(HD_PARAM, if hd { 1.0 } else { 0.0 });
+        let mut d = r.driver.take().ok_or_else(|| "no driver".to_string())?;
+        let _ = d.render(512);
+        r.down(60, 100);
+        let mut peak = 0.0f32;
+        for _ in 0..40 {
+            peak = d.render(512).iter().fold(peak, |m, x| m.max(x.abs()));
+        }
+        r.up(60);
+        Ok(peak)
+    };
+    let std = peak_of(false)?;
+    check(&format!("the piano room's piano sounds offline (peak {std:.3})"), std > 0.01)?;
+    if crate::piano_hd::installed().is_none() {
+        return Ok(format!("piano room: its piano sounds (peak {std:.2}); hd samples not installed"));
+    }
+    let t = std::time::Instant::now();
+    crate::piano_hd::ensure(true);
+    let secs = t.elapsed().as_secs_f32();
+    let crate::piano_hd::Status::Ready(bytes) = crate::piano_hd::status() else {
+        return Err(format!("the hd samples did not load: {:?}", crate::piano_hd::status()));
+    };
+    let hd = peak_of(true)?;
+    check(&format!("a key struck with hd on sounds (peak {hd:.3})"), hd > 0.01)?;
+    Ok(format!("piano room: its piano sounds (peak {std:.2}, hd {hd:.2}); hd samples {} MB in memory, loaded in {secs:.1} s", bytes / 1_000_000))
+}
+
 /// tg-mid on the demo's synth: its bank loads, it sounds, its filter pad closed darkens it
 /// (quieter), the same way twice.
 fn smoke_mid() -> Res<String> {
@@ -2136,6 +2176,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_piano().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_live_rate().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_room().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mid().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_noise().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))

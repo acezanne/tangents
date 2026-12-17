@@ -23,6 +23,9 @@ pub struct Zone {
     /// Its sample rate, Hz.
     pub rate: f32,
     pub data: Vec<f32>,
+    /// A loop that plays on while the note sounds (start, end: frames; the end is where it
+    /// jumps back), the high-resolution bank's bass. None: it plays once and ends.
+    pub sustain_loop: Option<(usize, usize)>,
 }
 
 /// The whole bank: its zones in two layers, the velocity where the hard layer takes over and
@@ -55,6 +58,8 @@ impl PianoBank {
             if z.lo > z.hi {
                 std::mem::swap(&mut z.lo, &mut z.hi);
             }
+            // A loop must lie in the audio and be long enough to play (else none).
+            z.sustain_loop = z.sustain_loop.filter(|&(a, b)| a + 2 <= b && b + 2 < z.data.len());
         }
         let mut map = [[NONE; 128]; 2];
         for (layer, keys) in map.iter_mut().enumerate() {
@@ -105,17 +110,29 @@ struct Registry {
     retired: Vec<Arc<PianoBank>>,
 }
 
-static REGISTRY: Mutex<Registry> = Mutex::new(Registry { bank: None, retired: Vec::new() });
-static COPIES: [RwLock<Option<Arc<PianoBank>>>; 2] = [RwLock::new(None), RwLock::new(None)];
+/// The banks there are: the standard one, and the high-resolution one (played when a piano's
+/// `hd` is on and it is published).
+pub const STANDARD: usize = 0;
+pub const HD: usize = 1;
+
+static REGISTRY: [Mutex<Registry>; 2] =
+    [Mutex::new(Registry { bank: None, retired: Vec::new() }), Mutex::new(Registry { bank: None, retired: Vec::new() })];
+static COPIES: [[RwLock<Option<Arc<PianoBank>>>; 2]; 2] = [[RwLock::new(None), RwLock::new(None)], [RwLock::new(None), RwLock::new(None)]];
 
 /// Makes `bank` the bank every tg-piano plays (none: withdraws it, they fall silent). Not for
 /// the audio thread.
 pub fn publish(bank: Option<Arc<PianoBank>>) {
-    let mut r = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
+    publish_set(STANDARD, bank);
+}
+
+/// [`publish`] for set `set` ([`STANDARD`] or [`HD`]).
+pub fn publish_set(set: usize, bank: Option<Arc<PianoBank>>) {
+    let (Some(reg), Some(copies)) = (REGISTRY.get(set), COPIES.get(set)) else { return };
+    let mut r = reg.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(old) = std::mem::replace(&mut r.bank, bank) {
         r.retired.push(old);
     }
-    for copy in &COPIES {
+    for copy in copies {
         let fresh = r.bank.clone();
         let old = std::mem::replace(&mut *copy.write().unwrap_or_else(PoisonError::into_inner), fresh);
         drop(old);
@@ -125,13 +142,18 @@ pub fn publish(bank: Option<Arc<PianoBank>>) {
 
 /// Whether a bank is published.
 pub fn is_published() -> bool {
-    REGISTRY.lock().unwrap_or_else(PoisonError::into_inner).bank.is_some()
+    is_set_published(STANDARD)
 }
 
-/// The bank as published now (`Some(None)`: none is), `None` should neither copy be readable at
-/// once. Never blocks or allocates.
-pub(crate) fn lookup() -> Option<Option<Arc<PianoBank>>> {
-    for copy in &COPIES {
+/// Whether set `set`'s bank is published.
+pub fn is_set_published(set: usize) -> bool {
+    REGISTRY.get(set).is_some_and(|r| r.lock().unwrap_or_else(PoisonError::into_inner).bank.is_some())
+}
+
+/// Set `set`'s bank as published now (`Some(None)`: none is), `None` should neither copy be
+/// readable at once. Never blocks or allocates.
+pub(crate) fn lookup_set(set: usize) -> Option<Option<Arc<PianoBank>>> {
+    for copy in COPIES.get(set)? {
         let t = match copy.try_read() {
             Ok(t) => t,
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
