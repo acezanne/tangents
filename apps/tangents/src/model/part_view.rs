@@ -4,8 +4,9 @@
 //! A window as long as the arrangement or shorter repeats from the part's anchor, so the roll
 //! shows it tiled as heard: every repeat is the same notes, and an edit on any repeat edits the
 //! one note under it. A longer window plays through the arrangement's loop wraps; the roll shows
-//! one pass of it at a time, an arrangement's length (the "page" the playhead is in while
-//! playing; stepped through by hand when stopped). The passes are counted from its start (where
+//! one pass of it at a time, an arrangement's length: while playing, the stretch the pass heard
+//! plays (`PartView::heard`, round the window's end when it is not a whole number of passes
+//! long); stopped, a "page", stepped through by hand. The passes are counted from its start (where
 //! it begins when the arrangement plays from the top: `-anchor` into the window, see
 //! `settings::Part::start`), so a pass may run on over the window's end into its beginning.
 //! Notes outside the window are not shown, and no edit reaches them.
@@ -24,6 +25,12 @@ pub struct PartView {
     pub total: i64,
     /// Which pass of a long window is shown (0 for a short one).
     pub page: i64,
+    /// While playing: the arrangement's pass being heard (0: the first since play), shown as
+    /// it sounds. A long window runs on through the loop wraps, so pass `k` begins `k` whole
+    /// arrangements into it, round its end into its beginning: unless the window is a whole
+    /// number of arrangements long, that is not where a page begins (a 56-bar part over 55
+    /// bars: the second pass hears bar 56, then bars 1 to 54). None: the page.
+    pub heard: Option<i64>,
 }
 
 impl PartView {
@@ -44,7 +51,16 @@ impl PartView {
 
     /// How far into the loop (from its start) the shown pass begins.
     fn pass_at(&self) -> i64 {
-        self.page.clamp(0, self.pages() - 1) * self.total
+        match self.heard {
+            Some(k) => k.saturating_mul(self.total).rem_euclid(self.w.max(1)),
+            None => self.page.clamp(0, self.pages() - 1) * self.total,
+        }
+    }
+
+    /// How much of the arrangement the shown pass covers: all of it while heard (round the
+    /// window's end into its beginning), else up to the window's end.
+    fn reach(&self) -> i64 {
+        if self.heard.is_some() { self.total } else { self.total.min(self.w - self.pass_at()) }
     }
 
     /// The part's tick `rel` ticks on from the loop's start.
@@ -58,9 +74,8 @@ impl PartView {
         if self.tiled() {
             return (self.from, self.from + self.w);
         }
-        let rel = self.pass_at();
-        let a = self.tick(rel);
-        (a, a + self.total.min(self.w - rel))
+        let a = self.tick(self.pass_at());
+        (a, a + self.reach())
     }
 
     /// The pass holding part tick `p` (a long window's).
@@ -73,8 +88,7 @@ impl PartView {
         if self.tiled() {
             return Some(self.from + (d - self.anchor).rem_euclid(self.w.max(1)));
         }
-        let rel = self.pass_at() + d;
-        (d >= 0 && d < self.total && rel < self.w).then(|| self.tick(rel))
+        (d >= 0 && d < self.reach()).then(|| self.tick(self.pass_at() + d))
     }
 
     /// Where part tick `p` shows in the arrangement: every repeat (none outside the window).
@@ -84,8 +98,8 @@ impl PartView {
         }
         let w = self.w.max(1);
         if !self.tiled() {
-            let d = (p - self.from - self.start()).rem_euclid(w) - self.pass_at();
-            return if (0..self.total).contains(&d) { vec![d] } else { Vec::new() };
+            let d = (p - self.from - self.start() - self.pass_at()).rem_euclid(w);
+            return if (0..self.reach()).contains(&d) { vec![d] } else { Vec::new() };
         }
         let mut d = (self.anchor + p - self.from).rem_euclid(w);
         let mut out = Vec::new();
@@ -136,7 +150,7 @@ mod tests {
     #[test]
     fn a_long_window_shows_a_pass_at_a_time_and_edits_land_in_it() {
         // Bars 2 to 6 of the part (four bars) over a two-bar arrangement.
-        let v = PartView { from: BAR, w: 4 * BAR, anchor: 0, total: 2 * BAR, page: 1 };
+        let v = PartView { from: BAR, w: 4 * BAR, anchor: 0, total: 2 * BAR, page: 1, heard: None };
         assert_eq!(v.pages(), 2);
         assert_eq!(v.span(), (3 * BAR, 5 * BAR));
         assert_eq!(v.show(n(60, 3 * BAR + 10)), vec![n(60, 10)]);
@@ -153,7 +167,7 @@ mod tests {
     fn a_long_windows_passes_count_from_its_start() {
         // Sixteen bars over two, its start at bar 15 (anchor two bars): the first pass is bars
         // 15 and 16, the second bars 1 and 2, where the window begins anew.
-        let v = PartView { from: 0, w: 16 * BAR, anchor: 2 * BAR, total: 2 * BAR, page: 0 };
+        let v = PartView { from: 0, w: 16 * BAR, anchor: 2 * BAR, total: 2 * BAR, page: 0, heard: None };
         assert_eq!(v.pages(), 8);
         assert_eq!(v.span(), (14 * BAR, 16 * BAR));
         assert_eq!(v.part_at(10), Some(14 * BAR + 10));
@@ -164,7 +178,7 @@ mod tests {
         assert_eq!(v.show(n(60, 0)), vec![n(60, 0)]);
         assert_eq!(v.beginnings(), vec![0]);
         // A start a bar and a half in over three bars: a pass runs on over the window's end.
-        let v = PartView { from: BAR, w: 3 * BAR, anchor: 3 * BAR / 2, total: 2 * BAR, page: 0 };
+        let v = PartView { from: BAR, w: 3 * BAR, anchor: 3 * BAR / 2, total: 2 * BAR, page: 0, heard: None };
         assert_eq!(v.span(), (BAR + 3 * BAR / 2, BAR + 7 * BAR / 2));
         assert_eq!(v.part_at(BAR + BAR / 2), Some(BAR), "past the window's end: its beginning");
         assert_eq!(v.beginnings(), vec![3 * BAR / 2]);
@@ -175,9 +189,30 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_heard_is_shown_as_it_sounds_round_the_windows_end() {
+        // Seven bars over five, from the top: the second pass hears bars 6 and 7, then 1 to 3;
+        // the third bars 4 to 7, then 1 (pages would show bars 6 and 7, then nothing).
+        let v = PartView { from: 0, w: 7 * BAR, anchor: 0, total: 5 * BAR, page: 1, heard: Some(1) };
+        assert_eq!(v.span(), (5 * BAR, 10 * BAR), "on past the window's end into its beginning");
+        assert_eq!(v.part_at(10), Some(5 * BAR + 10));
+        assert_eq!(v.part_at(2 * BAR + 10), Some(10), "bar 1 at the pass's third bar");
+        assert_eq!(v.show(n(60, 0)), vec![n(60, 2 * BAR)]);
+        assert_eq!(v.show(n(60, 6 * BAR)), vec![n(60, BAR)]);
+        assert_eq!(v.show(n(60, 3 * BAR)), Vec::new(), "not heard in this pass");
+        assert_eq!(v.back(n(60, 2 * BAR)), Some(n(60, 0)));
+        let v = PartView { heard: Some(2), ..v };
+        assert_eq!(v.part_at(0), Some(3 * BAR));
+        assert_eq!(v.part_at(4 * BAR), Some(0));
+        // A pass that is a page shows as the page does.
+        let paged = PartView { heard: None, page: 0, ..v };
+        assert_eq!(PartView { heard: Some(0), ..paged }.span(), paged.span());
+        assert_eq!(PartView { heard: Some(7), ..paged }.span(), paged.span(), "seven passes later the window is back at its start");
+    }
+
+    #[test]
     fn a_short_window_shows_tiled_and_every_repeat_is_the_one_note() {
         // Bar 3 of the part (one bar) over a four-bar arrangement.
-        let v = PartView { from: 2 * BAR, w: BAR, anchor: 0, total: 4 * BAR, page: 0 };
+        let v = PartView { from: 2 * BAR, w: BAR, anchor: 0, total: 4 * BAR, page: 0, heard: None };
         let shown = v.show(n(62, 2 * BAR + 480));
         assert_eq!(shown.iter().map(|s| s.start).collect::<Vec<_>>(), vec![480, BAR + 480, 2 * BAR + 480, 3 * BAR + 480]);
         for s in shown {

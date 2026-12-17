@@ -422,7 +422,7 @@ impl Tangents {
             return None;
         }
         let page = self.part_pages.get(&t).copied().unwrap_or(0);
-        let v = PartView { from: p.from, w, anchor: p.anchor, total, page };
+        let v = PartView { from: p.from, w, anchor: p.anchor, total, page, heard: self.part_heard };
         Some(PartView { page: v.page.clamp(0, v.pages() - 1), ..v })
     }
 
@@ -444,20 +444,22 @@ impl Tangents {
         self.view.selection.retain(|n| shown.contains(n));
     }
 
-    /// While playing: the roll shows the pass of each long loop the playhead is in.
+    /// While playing: the roll shows each long loop as the arrangement's pass heard plays it
+    /// (see `PartView::heard`), and its page is the one the heard playhead is in; stopped, the
+    /// page it was on.
     pub(super) fn follow_parts(&mut self) {
-        if !self.player.is_playing() {
-            return;
-        }
-        let mut moved = false;
-        for (t, p) in self.studio.parts.clone() {
-            let Some(v) = self.part_view(t).filter(|v| !v.tiled()) else { continue };
-            let shown = Shown { len: p.len, window: (p.from, p.window), audio: false };
-            let Some(at) = self.part_playhead(t, shown) else { continue };
-            let page = v.page_of(at);
-            if self.part_pages.get(&t).copied().unwrap_or(0) != page {
-                self.part_pages.insert(t, page);
-                moved = true;
+        let heard = self.ear().filter(|_| self.shot_play.is_none()).map(|e| e.pass);
+        let mut moved = std::mem::replace(&mut self.part_heard, heard) != heard;
+        if heard.is_some() {
+            for (t, p) in self.studio.parts.clone() {
+                let Some(v) = self.part_view(t).filter(|v| !v.tiled()) else { continue };
+                let shown = Shown { len: p.len, window: (p.from, p.window), audio: false };
+                let Some(at) = self.part_playhead(t, shown) else { continue };
+                let page = v.page_of(at);
+                if self.part_pages.get(&t).copied().unwrap_or(0) != page {
+                    self.part_pages.insert(t, page);
+                    moved = true;
+                }
             }
         }
         if moved {
@@ -523,20 +525,18 @@ impl Tangents {
         Some(r.into())
     }
 
-    /// Where track `t`'s part is playing now (ticks into it), while playing.
+    /// Where track `t`'s part is heard now (ticks into it), while playing.
     fn part_playhead(&self, t: TrackId, shown: Shown) -> Option<i64> {
-        if !self.player.is_playing() {
-            return None;
-        }
+        let (heard, at) = self.heard_head()?;
         let (from, w) = shown.window;
         let total = self.studio.total_ticks();
-        let pos = self.studio.ticks_at(self.player.position());
+        let pos = self.studio.ticks_at(at);
         let (clock, anchor) = if shown.audio {
             let a = self.audio_of(t)?;
             let first = self.studio.loop_parts(a).first().map_or(0, |p| p.0);
             if w > total {
                 (
-                    self.studio.ticks_at(self.player.free_position()),
+                    self.studio.ticks_at(heard),
                     self.studio.locked_loops().into_iter().find(|l| l.0 == t).map_or(first, |l| self.studio.ticks_at(l.1)),
                 )
             } else {
@@ -544,7 +544,7 @@ impl Tangents {
             }
         } else {
             let anchor = self.studio.parts.get(&t).map_or(0, |p| p.anchor);
-            (if w > total { self.studio.ticks_at(self.player.free_position()) } else { pos }, anchor)
+            (if w > total { self.studio.ticks_at(heard) } else { pos }, anchor)
         };
         Some(from + (clock - anchor).rem_euclid(w.max(1)))
     }

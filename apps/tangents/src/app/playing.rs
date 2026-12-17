@@ -8,7 +8,6 @@ use crate::model::chords::Maps;
 use crate::model::playing::Ear;
 use crate::ui::canvas::Sounding;
 use soundcraft_engine::model::TrackId;
-use soundcraft_playback::clock;
 use soundcraft_time::TICKS_PER_QUARTER;
 
 impl Tangents {
@@ -20,16 +19,26 @@ impl Tangents {
         if let Some(t) = self.shot_play {
             return Some(Ear::new(t as f64, 0, total, bpm));
         }
+        let (heard, at) = self.heard_head()?;
+        let (_, end) = self.studio.loop_range();
+        let pass = crate::model::audio::pass_of(heard, at, end);
+        Some(Ear::new(self.studio.ticks_at(at) as f64, pass, total, bpm))
+    }
+
+    /// While playing: the free clock as the output plays it now ([`Self::heard_now`]: the
+    /// player's last heard block, moved on to now) and the arrangement position heard with it
+    /// (samples). The transport's own position runs ahead of the sound by what is rendered and
+    /// not out yet (the device's buffer and latency); everything that shows the playhead reads
+    /// it here.
+    pub(super) fn heard_head(&self) -> Option<(i64, i64)> {
         if !self.player.is_playing() {
             return None;
         }
-        let rate = self.studio.engine.session().sample_rate.hz();
         let (free, pos) = (self.player.free_position(), self.player.position());
-        let heard = self.player.heard().map_or(free, |h| clock::position_at(h, clock::now_ns(), rate)).min(free);
+        let heard = self.heard_now().0.min(free);
         let (_, end) = self.studio.loop_range();
         let at = if end > 0 { (pos - (free - heard).max(0)).rem_euclid(end) } else { 0 };
-        let pass = crate::model::audio::pass_of(heard, at, end);
-        Some(Ear::new(self.studio.ticks_at(at) as f64, pass, total, bpm))
+        Some((heard, at))
     }
 
     /// Whether track `t` is heard: not muted, not stopped (or armed), and soloed if anything is.

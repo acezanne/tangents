@@ -225,6 +225,14 @@ impl Driver {
         self.state.fill(&mut out, 2);
         out
     }
+
+    /// [`Driver::render`] for a buffer whose first frame is heard at `heard_ns` (on
+    /// [`clock::now_ns`] or any clock the caller keeps): noted as a device's output callback
+    /// notes it, so [`Player::heard`] reports it.
+    pub fn render_at(&mut self, frames: usize, heard_ns: u64) -> Vec<f32> {
+        self.state.shared.heard.note(self.state.heard_from(), heard_ns);
+        self.render(frames)
+    }
 }
 
 /// What stopped the audio output.
@@ -1046,3 +1054,5 @@ impl Player {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod heard_tests;

@@ -100,6 +100,8 @@ mod noise_tests;
 #[cfg(test)]
 mod piano_tests;
 #[cfg(test)]
+mod heard_sync_tests;
+#[cfg(test)]
 mod live_path_tests;
 #[cfg(test)]
 mod seam_tests;
@@ -633,6 +635,9 @@ pub struct Tangents {
     part_drag: Option<parts::PartDrag>,
     /// The pass of each long part the roll shows (see `parts`).
     part_pages: std::collections::HashMap<TrackId, i64>,
+    /// While playing, the arrangement's pass heard: the long parts show it as it sounds (see
+    /// `parts::follow_parts`).
+    part_heard: Option<i64>,
     margin: margin::MarginState,
     /// Playing in the canvas' margin (see `margin_play`).
     mplay: margin_play::MarginPlay,
@@ -2008,6 +2013,7 @@ impl Tangents {
             take_drag: roll_take::TakeDrag::default(),
             part_drag: None,
             part_pages: std::collections::HashMap::new(),
+            part_heard: None,
             margin: margin::MarginState::default(),
             mplay: margin_play::MarginPlay::default(),
             tips: tips::Tips::default(),
@@ -2748,9 +2754,11 @@ impl Tangents {
         }
     }
 
-    /// The playhead in ticks.
+    /// The playhead in ticks: while playing, where the output is heard now (see
+    /// `playing::heard_head`), the one place the roll, the canvas, the drum grid, the scroll and
+    /// the lit notes all follow.
     fn head_ticks(&self) -> i64 {
-        self.shot_play.unwrap_or_else(|| self.studio.ticks_at(self.player.position()))
+        self.shot_play.unwrap_or_else(|| self.studio.ticks_at(self.heard_head().map_or_else(|| self.player.position(), |h| h.1)))
     }
 
     /// Whether the transport runs (or a screenshot shows it running).

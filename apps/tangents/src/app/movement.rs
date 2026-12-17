@@ -1408,7 +1408,7 @@ impl Tangents {
             CURVE_H
         };
         let len = self.studio.total_ticks();
-        let head = (len > 0 && self.player.is_playing()).then(|| (self.player.position() as f64 / self.studio.loop_range().1.max(1) as f64) as f32);
+        let head = self.heard_head().filter(|_| len > 0).map(|h| (h.1 as f64 / self.studio.loop_range().1.max(1) as f64) as f32);
         let bars = (self.arrangement_beats() / 4.0).round().max(1.0) as usize;
         let colors = [theme::accent(), theme::ink(200)];
         let mut top = row![tools].spacing(8).align_y(Alignment::Center);

@@ -919,6 +919,21 @@ impl AudioState {
         }
     }
 
+    /// tangents fork: the free-clock position of the next frame the device buffer gets, the one
+    /// a callback is about to fill (see `clock::Heard`). The free clock counts what was rendered
+    /// at the session's rate; what is still waiting in `pending` from the last block (a device
+    /// buffer is rarely a whole number of blocks when resampling) and the resampler's [`LAG`]
+    /// are not out yet. Taking the free clock itself put the heard playhead up to a block (512
+    /// frames, 11 ms) ahead of the sound whenever the device's rate is not the session's.
+    pub(crate) fn heard_from(&self) -> Samples {
+        if !self.playing {
+            return self.free_pos;
+        }
+        let lag = if self.step(self.speed()) != 1.0 { LAG } else { 0.0 };
+        let unread = self.pending_len as f64 - self.read + lag;
+        self.free_pos - unread.round() as Samples
+    }
+
     /// Fill an interleaved device buffer: the mix, then (tangents fork) a capture file being
     /// listened to, over it.
     pub(crate) fn fill(&mut self, out: &mut [f32], channels: usize) {

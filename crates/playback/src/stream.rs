@@ -69,11 +69,12 @@ where
         config,
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
             mark_audio_thread();
-            // tangents fork: this buffer starts where the free clock is now and is heard after the
-            // output latency the device reports (see `clock`).
+            // tangents fork: this buffer starts where the output has got to on the free clock
+            // (`AudioState::heard_from`) and is heard after the output latency the device reports
+            // (see `clock`).
             let ts = info.timestamp();
             let late = u64::try_from(ts.playback.duration_since(ts.callback).as_nanos()).unwrap_or(0);
-            guard.heard.note(guard.free_position.load(std::sync::atomic::Ordering::Relaxed), super::clock::now_ns().saturating_add(late));
+            guard.heard.note(state.heard_from(), super::clock::now_ns().saturating_add(late));
             guard.heard.note_latency(late);
             #[cfg(not(target_arch = "wasm32"))]
             let started = std::time::Instant::now();
