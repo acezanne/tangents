@@ -30,6 +30,10 @@ pub enum Toward {
     Welcome,
     /// The welcome screen off to the left, the main screen in from the right.
     Main,
+    /// The piano room in from the left, the welcome screen off to the right.
+    Room,
+    /// The piano room off to the left, the welcome screen back in from the right.
+    RoomBack,
 }
 
 /// A slide under way.
@@ -68,13 +72,34 @@ impl Slide {
             Toward::Welcome => (e * w, (e - 1.0) * w),
             // Welcome from 0 to -w, main from +w to 0.
             Toward::Main => ((1.0 - e) * w, -e * w),
+            // The room's slides leave the main screen where it is (off).
+            Toward::Room | Toward::RoomBack => (w, self.room_offsets(now, w).0),
+        }
+    }
+
+    /// The welcome screen's and the piano room's left edges in a window `w` wide at `now` (the
+    /// room's slides; the others leave the room off to the left).
+    pub fn room_offsets(&self, now: Instant, w: f32) -> (f32, f32) {
+        let e = ease(self.progress(now));
+        match self.toward {
+            // Welcome from 0 to +w, the room from -w to 0.
+            Toward::Room => (e * w, (e - 1.0) * w),
+            // The room from 0 to -w, welcome from +w to 0.
+            Toward::RoomBack => ((1.0 - e) * w, -e * w),
+            Toward::Welcome | Toward::Main => (self.offsets(now, w).1, -w),
         }
     }
 }
 
 impl Tangents {
     /// After a message: if it changed which screen shows, a slide starts (or turns round).
-    pub(super) fn slide_follow(&mut self, was_welcome: bool) {
+    pub(super) fn slide_follow(&mut self, was_welcome: bool, was_room: bool) {
+        let now_room = self.room.open;
+        if was_room != now_room {
+            let toward = if now_room { Toward::Room } else { Toward::RoomBack };
+            self.slide = Some(Slide { toward, start: Instant::now(), frozen: None });
+            return;
+        }
         let now_welcome = self.gallery.welcome.is_some();
         if was_welcome == now_welcome {
             return;
@@ -101,6 +126,10 @@ impl Tangents {
     pub(super) fn slide_tick(&mut self) {
         if self.slide.is_some_and(|s| s.done(self.slide_now())) {
             self.slide = None;
+            // The room slid away: its piano goes now (it rang on through the slide).
+            if !self.room.open {
+                self.room_free();
+            }
         }
     }
 
@@ -120,15 +149,24 @@ impl Tangents {
     /// notes), always in the one shape: the main screen's slot under the welcome screen's.
     pub(super) fn screens(&self) -> Element<'_, Message> {
         let w = self.view.window_w.max(1.0);
-        let (main_x, welcome_x) = match self.slide {
+        let (main_x, welcome_x, room_x) = match self.slide {
+            Some(s) if matches!(s.toward, Toward::Room | Toward::RoomBack) => {
+                let (wx, rx) = s.room_offsets(self.slide_now(), w);
+                (None, Some(wx), Some(rx))
+            }
             Some(s) => {
                 let (m, wx) = s.offsets(self.slide_now(), w);
-                (Some(m), Some(wx))
+                (Some(m), Some(wx), None)
             }
-            None if self.gallery.welcome.is_some() => (None, Some(0.0)),
-            None => (Some(0.0), None),
+            None if self.room.open => (None, None, Some(0.0)),
+            None if self.gallery.welcome.is_some() => (None, Some(0.0), None),
+            None => (Some(0.0), None, None),
         };
         let inert = self.slide.is_some();
+        let room: Element<'_, Message> = match room_x {
+            Some(x) => shift(self.room_view(), x, inert).into(),
+            None => space().into(),
+        };
         let main: Element<'_, Message> = match main_x {
             Some(x) => shift(self.view(), x, inert).into(),
             None => space().into(),
@@ -137,7 +175,7 @@ impl Tangents {
             Some(x) => shift(self.welcome_view(), x, inert).into(),
             None => space().into(),
         };
-        stack![main, welcome].width(Length::Fill).height(Length::Fill).into()
+        stack![main, welcome, room].width(Length::Fill).height(Length::Fill).into()
     }
 }
 

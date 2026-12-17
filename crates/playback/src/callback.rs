@@ -145,6 +145,9 @@ pub(crate) struct AudioState {
     /// Stereo fold-down gains per main channel (used when the device has fewer channels).
     fold: [(f32, f32); MAX_CHANNELS],
     pub(crate) pending_len: usize,
+    /// tangents fork: per main channel, the last [`HISTORY`] frames before `pending`'s, so the
+    /// resampler reads across a block's edge as within a block (see `fill_mix`).
+    hist: Vec<[f32; HISTORY]>,
     /// tangents fork: the session record's tap (see `session_rec`).
     session_tap: Option<Arc<crate::session_rec::SessionTap>>,
     /// tangents fork: a capture file played back over the output (see `session_rec::Listen`).
@@ -259,6 +262,7 @@ impl AudioState {
             end: None,
             looped: None,
             pending: vec![vec![0.0; BLOCK]; nch],
+            hist: vec![[0.0; HISTORY]; nch],
             pending_len: 0,
             session_tap: None,
             listen: None,
@@ -388,6 +392,7 @@ impl AudioState {
                     let nch = main_channels(&s);
                     if self.pending.len() != nch {
                         self.pending = vec![vec![0.0; BLOCK]; nch];
+                        self.hist = vec![[0.0; HISTORY]; nch];
                         self.pending_len = 0;
                         self.read = 0.0;
                     }
@@ -466,6 +471,7 @@ impl AudioState {
                     self.mix.free_shift = 0;
                     self.pending_len = 0;
                     self.read = 0.0;
+                    self.hist.iter_mut().for_each(|h| *h = [0.0; HISTORY]);
                     self.mix.reset();
                 }
             }
@@ -987,6 +993,7 @@ impl AudioState {
         let tailing = !self.playing && self.tail > 0;
         if !self.playing && !monitoring && !tailing {
             self.drop_midi();
+            self.hist.iter_mut().for_each(|h| *h = [0.0; HISTORY]);
             out.iter_mut().for_each(|x| *x = 0.0);
             self.unsent.silence();
             self.forget_meters();
@@ -996,6 +1003,8 @@ impl AudioState {
             return;
         }
         let quantum = ((callback_frames as f64 * step).ceil() as usize).clamp(1, BLOCK);
+        // At the session's own rate every read lands on a frame: no interpolation at all.
+        let resampling = step != 1.0;
         if !midi_live {
             self.drop_midi();
         }
@@ -1005,6 +1014,7 @@ impl AudioState {
                 if !self.playing && !monitoring && !tailing {
                     break;
                 }
+                self.keep_history();
                 self.render_next(quantum);
                 if tailing {
                     self.tail_block(monitoring);
@@ -1017,8 +1027,19 @@ impl AudioState {
             let fr = (self.read - i0 as f64) as f32;
             let sounding = self.playing || monitoring || tailing;
             let nch = self.pending.len();
+            let (pending, hist, len, read) = (&self.pending, &self.hist, self.pending_len, self.read);
             let sample = |c: usize| {
-                let ch = self.pending.get(c);
+                let ch = pending.get(c);
+                if resampling {
+                    // tangents fork: [`LAG`] frames behind the read index, so the four frames
+                    // round it are always there: the block's own, or the last block's kept in
+                    // `hist`. (Holding the last frame at a block's edge, as before, put a click
+                    // on every block: a buzz at the block rate whenever the device's rate is not
+                    // the session's.)
+                    let h = hist.get(c).copied().unwrap_or([0.0; HISTORY]);
+                    let p = ch.map_or(&[][..], |v| &v[..len.min(v.len())]);
+                    return resampled(&h, p, read - LAG);
+                }
                 let a = ch.and_then(|v| v.get(i0)).copied().unwrap_or(0.0);
                 // `pending` is BLOCK long; only `pending_len` frames are valid. Hold the last one at the edge.
                 let b = if i0 + 1 < self.pending_len { ch.and_then(|v| v.get(i0 + 1)).copied().unwrap_or(a) } else { a };
@@ -1026,6 +1047,47 @@ impl AudioState {
             };
             write_frame(frame, channels, nch, sounding, &self.fold, sample);
             self.read += step;
+        }
+    }
+}
+
+/// tangents fork: frames kept from the block before (see `AudioState::hist`), and how far the
+/// resampler reads behind (two frames: 4-point interpolation needs one before and two after).
+const HISTORY: usize = 3;
+const LAG: f64 = 2.0;
+
+/// tangents fork: frame `j` of a block `p` whose [`HISTORY`] frames before it are `h` (j < 0
+/// reaches into those).
+fn frame_at(h: &[f32; HISTORY], p: &[f32], j: i64) -> f32 {
+    if j < 0 {
+        let k = HISTORY as i64 + j;
+        return usize::try_from(k).ok().and_then(|k| h.get(k)).copied().unwrap_or(0.0);
+    }
+    usize::try_from(j).ok().and_then(|j| p.get(j)).copied().unwrap_or(0.0)
+}
+
+/// tangents fork: the signal at `pos` (block frames, may reach back into `h`), 4-point Hermite.
+fn resampled(h: &[f32; HISTORY], p: &[f32], pos: f64) -> f32 {
+    let i = pos.floor();
+    let f = (pos - i) as f32;
+    let i = i as i64;
+    let (xm1, x0, x1, x2) = (frame_at(h, p, i - 1), frame_at(h, p, i), frame_at(h, p, i + 1), frame_at(h, p, i + 2));
+    let c1 = 0.5 * (x1 - xm1);
+    let c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
+    let c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+    ((c3 * f + c2) * f + c1) * f + x0
+}
+
+impl AudioState {
+    /// tangents fork: before the next block replaces `pending`, its last frames are kept (the
+    /// resampler reads them across the edge).
+    fn keep_history(&mut self) {
+        let n = i64::try_from(self.pending_len).unwrap_or(0);
+        for (h, p) in self.hist.iter_mut().zip(&self.pending) {
+            let old = *h;
+            for (k, slot) in h.iter_mut().enumerate() {
+                *slot = frame_at(&old, p, n - HISTORY as i64 + k as i64);
+            }
         }
     }
 }

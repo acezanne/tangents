@@ -22,3 +22,7 @@ __pycache__/
 # The typography trial's fonts (licences forbid hosting them in a repository; see
 # apps/tangents/src/ui/fonts.rs).
 /apps/tangents/assets/fonts-trial/
+
+# tg-piano's high-resolution samples (FreePats Upright Piano KW, FLAC, CC0; large, kept out of
+# git for now like the trial fonts; see apps/tangents/src/piano_samples.rs).
+/apps/tangents/assets/samples/piano-hd/

@@ -629,6 +629,41 @@ fn smoke_piano() -> Res<String> {
     Ok(format!("tg-piano: {plain:.1} lufs as written, {touched:.1} lufs at autotouch 100 %"))
 }
 
+/// What a device at 44.1 kHz hears of tg-piano on the demo (the session at its own rate,
+/// resampled by the player) is the mixdown resampled: no click at the player's block edges.
+fn smoke_live_rate() -> Res<String> {
+    use soundcraft_dsp::plugins::piano::PIANO_ID;
+    crate::piano_samples::ensure(true);
+    let mut s = Studio::new()?;
+    crate::demo::fill(&mut s)?;
+    s.action("instrument", |s, k| s.set_synth_instrument(k, PIANO_ID))?;
+    let (a, b) = s.loop_range();
+    let mix = soundcraft_mix::render_range(s.engine.session(), soundcraft_time::Range::new(a, b), 512).into_iter().next().unwrap_or_default();
+    let peak = mix.iter().fold(0.0f32, |m, x| m.max(x.abs())).max(1e-6);
+    let step = s.engine.session().sample_rate.as_f64() / 44_100.0;
+    let (player, mut driver) = Player::driven_at(s.engine.session_arc(), 44_100);
+    player.play(a, None, None);
+    let frames = ((mix.len() as f64 / step) as usize).saturating_sub(8);
+    let mut heard = Vec::with_capacity(frames + 1024);
+    while heard.len() < frames {
+        heard.extend(driver.render(1024).chunks(2).map(|f| f[0]));
+    }
+    let at = |pos: f64| {
+        let i = pos.floor();
+        let f = (pos - i) as f32;
+        let x = |k: f64| if k < 0.0 { 0.0 } else { mix.get(k as usize).copied().unwrap_or(0.0) };
+        let (xm1, x0, x1, x2) = (x(i - 1.0), x(i), x(i + 1.0), x(i + 2.0));
+        let c1 = 0.5 * (x1 - xm1);
+        let c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
+        let c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+        (((c3 * f + c2) * f + c1) * f + x0).clamp(-1.0, 1.0)
+    };
+    // The player reads two session frames behind.
+    let worst = (64..frames).map(|n| (heard[n] - at(n as f64 * step - 2.0)).abs()).fold(0.0f32, f32::max) / peak;
+    check(&format!("tg-piano heard at 44.1 kHz is its mixdown resampled (off by {worst:.1e} of the peak)"), worst < 1.0e-3)?;
+    Ok(format!("live at 44.1 kHz: tg-piano within {worst:.0e} of its mixdown"))
+}
+
 /// tg-mid on the demo's synth: its bank loads, it sounds, its filter pad closed darkens it
 /// (quieter), the same way twice.
 fn smoke_mid() -> Res<String> {
@@ -2100,6 +2135,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_mixer().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_brick().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_piano().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_live_rate().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_mid().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_noise().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))

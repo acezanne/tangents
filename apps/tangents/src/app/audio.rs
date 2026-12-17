@@ -98,6 +98,11 @@ impl Tangents {
             AudioMsg::Hover(on) => self.drop_hover = on,
             AudioMsg::Dropped(path) => {
                 self.drop_hover = false;
+                // Dropped on the piano room: a MIDI file plays on its piano (see `piano_room`).
+                if self.room.open {
+                    self.room_drop(&path);
+                    return Task::none();
+                }
                 // Dropped on the welcome screen: into a new project.
                 if self.gallery.welcome.is_some() {
                     self.gallery_new();

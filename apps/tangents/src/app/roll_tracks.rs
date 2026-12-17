@@ -422,6 +422,10 @@ impl Tangents {
     /// edited, else the canvas instrument in front. A piano roll instrument takes the input its
     /// header chooses; a canvas instrument every device.
     pub(super) fn live_track(&self) -> (Option<TrackId>, Option<String>) {
+        // The piano room hears the devices while it is open: the project's tracks hear none.
+        if self.room.open {
+            return (None, None);
+        }
         // A drum track's recording helper open: its pads play (see `drum_record`).
         let t = self.drum_armed().unwrap_or(self.studio.synth);
         if self.studio.engine.session().track(t).is_none() {

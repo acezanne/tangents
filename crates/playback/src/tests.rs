@@ -419,8 +419,9 @@ fn resampling_at_a_short_block_edge_does_not_mix_in_stale_frames() {
     for call in 0..20 {
         st.fill(&mut short, 2);
         assert!(st.pending_len < BLOCK);
-        // The first frame of the first short call still reads the DC block's last frame.
-        let from = if call == 0 { 2 } else { 0 };
+        // The first frames of the first short call still read the DC block's last ones (the
+        // resampler reads two frames behind, interpolating across the edge: see `fill_mix`).
+        let from = if call == 0 { 2 * 4 } else { 0 };
         assert!(short[from..].iter().all(|x| x.abs() < 1e-6), "call {call}: {short:?}");
     }
 }
@@ -2480,4 +2481,52 @@ fn moved_slots_keep_their_editors_states_and_shadows() {
     let mut got = side.capture_states_of(&[(a, 0), (a, 2), (b, 0)]);
     got.sort();
     assert_eq!(got, vec![(a, 2, b"a0".to_vec()), (b, 0, b"b0".to_vec())]);
+}
+
+/// A 48 kHz session's sine played to a device at `device_rate` in callbacks of `callbacks`
+/// frames (in turn): the largest error against the ideal sine (as a share of its amplitude),
+/// at the best of a few frames' lag, and how many frames are off by more than `tol`.
+fn sine_error(device_rate: f64, callbacks: &[usize], freq: f64, tol: f64) -> (f64, usize) {
+    use soundcraft_model::ChannelFormat;
+    let amp = 0.5;
+    let n = 48_000 * 2;
+    let wave = |t: f64| amp * (std::f64::consts::TAU * freq * t / 48_000.0).sin();
+    let sine: Vec<f32> = (0..n).map(|i| wave(i as f64) as f32).collect();
+    let mut st = audio_output_state(ChannelFormat::Stereo, vec![sine.clone(), sine]);
+    st.device_rate = device_rate;
+    let mut got = Vec::new();
+    let mut k = 0;
+    while got.len() < 60_000 {
+        let frames = callbacks[k % callbacks.len()];
+        k += 1;
+        let mut out = vec![0.0; 2 * frames];
+        st.fill(&mut out, 2);
+        got.extend(out.chunks(2).map(|f| f64::from(f[0])));
+    }
+    let step = 48_000.0 / device_rate;
+    (0..=3)
+        .map(|lag| {
+            let errs: Vec<f64> = (2_000..got.len()).map(|i| (got[i] - wave(i as f64 * step - f64::from(lag))).abs() / amp).collect();
+            (errs.iter().copied().fold(0.0, f64::max), errs.iter().filter(|e| **e > tol).count())
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap_or((1.0, 0))
+}
+
+#[test]
+fn resampling_to_the_device_rate_leaves_no_click_at_block_edges() {
+    let mut bad = Vec::new();
+    for (rate, calls) in [(44_100.0, vec![1024]), (44_100.0, vec![441, 512, 1024, 37, 999]), (48_000.0, vec![1024]), (96_000.0, vec![512, 333]), (88_200.0, vec![1024])] {
+        // 4-point interpolation's own error grows with the frequency (under 1 % of the amplitude
+        // at 6 kHz, on every frame alike); a frame held at a block's edge was off by up to the
+        // sine's step between two frames (6 % at 440 Hz, 70 % at 6 kHz), a click on every block.
+        for (freq, tol) in [(440.0, 1.0e-4), (2_000.0, 1.0e-3), (6_000.0, 1.2e-2)] {
+            let (worst, off) = sine_error(rate, &calls, freq, tol);
+            eprintln!("device {rate} Hz, callbacks {calls:?}, {freq} Hz sine: worst error {worst:.5} of the amplitude, {off} frames over {tol}");
+            if worst > tol {
+                bad.push((rate, calls.clone(), freq, worst, off));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
 }

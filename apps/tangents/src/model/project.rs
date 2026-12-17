@@ -60,6 +60,9 @@ pub struct Prefs {
     /// tg-brick shows its loudness readout (every instance).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brick_lufs: bool,
+    /// The piano room's candles pad and floating roll (None: their defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piano_room: Option<PianoRoomPrefs>,
     /// Where the matrix window was last (its place and size, in logical points).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matrix_window: Option<WindowPlace>,
@@ -187,6 +190,15 @@ fn is_default_audio(a: &soundcraft_playback::AudioConfig) -> bool {
     *a == soundcraft_playback::AudioConfig::default()
 }
 
+/// The piano room's remembered settings (see `app::piano_room`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PianoRoomPrefs {
+    /// The candles pad's puck, 0 … 1 across and up (the low corner, 0 0, is dim).
+    pub candles: (f32, f32),
+    /// The floating roll's height, points.
+    pub roll_h: f32,
+}
+
 fn yes() -> bool {
     true
 }
@@ -204,6 +216,7 @@ impl Default for Prefs {
             audio: soundcraft_playback::AudioConfig::default(),
             custom_colors: Vec::new(),
             brick_lufs: false,
+            piano_room: None,
             matrix_window: None,
             midi_inputs_off: Vec::new(),
             dead_zone: None,

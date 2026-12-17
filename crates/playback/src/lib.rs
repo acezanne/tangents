@@ -341,6 +341,14 @@ impl Player {
     /// block, exactly as a device callback would, with no clock running on its own.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn driven(session: Arc<Session>) -> (Player, Driver) {
+        let rate = session.sample_rate.hz();
+        Player::driven_at(session, rate)
+    }
+
+    /// tangents fork: [`Player::driven`] for a device at `device_rate` (the session is rendered
+    /// at its own rate and resampled to the device's, as a real device at another rate gets).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn driven_at(session: Arc<Session>, device_rate: u32) -> (Player, Driver) {
         clock::start();
         let shared = Arc::new(Shared {
             position: AtomicI64::new(0),
@@ -355,7 +363,7 @@ impl Player {
         let (gtx, grx) = channel();
         let mut side = Side::new(session.sample_rate.as_f64() as f32, grx);
         side.gone_tracks(&session);
-        let rate = session.sample_rate.hz();
+        let rate = device_rate.max(1);
         let state = AudioState::new(rx, Arc::clone(&shared), Arc::clone(&session), f64::from(rate), gtx);
         let p = Player {
             shared,

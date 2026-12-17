@@ -38,6 +38,7 @@ mod carry;
 mod canvas_edit;
 pub mod credits;
 mod object;
+pub(crate) mod piano_room;
 mod chop;
 pub mod chords;
 mod chord_drive;
@@ -98,6 +99,8 @@ mod mid_tests;
 mod noise_tests;
 #[cfg(test)]
 mod piano_tests;
+#[cfg(test)]
+mod live_path_tests;
 #[cfg(test)]
 mod seam_tests;
 #[cfg(test)]
@@ -415,6 +418,8 @@ pub enum Message {
     Credits(credits::CreditsMsg),
     /// The 3D object experiment (see `object`).
     Object(object::ObjMsg),
+    /// The piano room (see `piano_room`).
+    Room(piano_room::RoomMsg),
     /// A press on the title strip: move the window.
     DragWindow,
     /// The picture behind the window: the next style, or off (kept app-wide).
@@ -660,6 +665,8 @@ pub struct Tangents {
     pub(crate) credits: credits::CreditsState,
     /// The 3D object experiment (see `object`).
     pub(crate) object: object::ObjectState,
+    /// The piano room (see `piano_room`).
+    pub(crate) room: piano_room::RoomState,
     /// The phone link (see `phone`).
     pub(crate) phone: phone::PhoneState,
     /// The global modulation matrix's table (see `matrix`).
@@ -1342,6 +1349,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "project-panel" => return app.look_project_panel(),
         // The 3D object experiment (see `object::look_object`).
         "object-section" | "object" => return app.look_object(name),
+        // The piano room (see `piano_room::look_room`).
+        _ if name.starts_with("piano-room") => return app.look_room(name),
         _ if name.starts_with("object:") => return app.look_object(name),
         // Sessions, stage 2: one unrolled (its page), its arrangement, a lane open, zoomed in.
         "session-unrolled" => return app.look_session_unrolled(),
@@ -1403,6 +1412,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             let toward = match it.next() {
                 Some("welcome") => slide::Toward::Welcome,
                 Some("main") => slide::Toward::Main,
+                Some("room") => slide::Toward::Room,
+                Some("room-back") => slide::Toward::RoomBack,
                 _ => return false,
             };
             let Some(share) = it.next().and_then(|x| x.parse::<f32>().ok()) else { return false };
@@ -2011,6 +2022,7 @@ impl Tangents {
             bring: bring::BringState::default(),
             credits: credits::CreditsState::default(),
             object: object::ObjectState::default(),
+            room: piano_room::RoomState::new(prefs.as_ref()),
             phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
             aux_hold: aux_solo::AuxHold::default(),
@@ -2094,13 +2106,14 @@ impl Tangents {
             return Task::none();
         }
         let welcomed = self.gallery.welcome.is_some();
+        let roomed = self.room.open;
         // Notes typed in the project panel are written before anything else happens (a
         // project left or copied keeps them; see `project_panel`).
         if self.pp.notes_typed.is_some() && !matches!(message, Message::Project(_) | Message::Tick(_) | Message::Backstop(_) | Message::In(..) | Message::Scrolled) {
             self.notes_flush();
         }
         let task = self.dispatch(message);
-        self.slide_follow(welcomed);
+        self.slide_follow(welcomed, roomed);
         if let Some(m) = &control {
             self.movement_after(m);
         }
@@ -2220,6 +2233,10 @@ impl Tangents {
             }
             Message::Key(event) => {
                 // A key let go ends its note wherever focus went meanwhile.
+                // The piano room takes every key while it shows (see `piano_room`).
+                if self.room.open {
+                    return self.room_key(&event);
+                }
                 if matches!(event, iced::keyboard::Event::KeyReleased { .. }) {
                     // The aux solo's hold key too (see `aux_solo`).
                     if let Some(m) = self.aux_hold_key(&event).flatten() {
@@ -2359,6 +2376,7 @@ impl Tangents {
             Message::Bring(m) => return self.bring_msg(m),
             Message::Credits(m) => self.credits_msg(m),
             Message::Object(m) => self.object_msg(m),
+            Message::Room(m) => return self.room_msg(m),
             Message::Phone(m) => self.phone_msg(m),
             Message::Look(m) => self.look_msg(m),
             Message::History(m) => self.history_msg(m),
@@ -2431,6 +2449,7 @@ impl Tangents {
             ("draw edge scroll", self.wrap_scrolling()),
             ("scroll fade", self.scroll_fading()),
             ("slide", self.sliding()),
+            ("piano room", self.room_frames()),
         ]
         .into_iter()
         .chain(self.todo_frames())
@@ -2499,7 +2518,10 @@ impl Tangents {
             time::every(IDLE_TICK).map(Message::Tick)
         };
         // The welcome wordmark's gradient, only while it shows.
-        let glow = if self.gallery.welcome.is_some() {
+        let glow = if self.room.open {
+            // The piano room's candles flicker while it shows (and only then).
+            time::every(piano_room::FLAME_TICK).map(|t| Message::Room(piano_room::RoomMsg::Flame(t)))
+        } else if self.gallery.welcome.is_some() {
             time::every(gallery::mark::GLOW_TICK).map(|t| Message::Gallery(gallery::GalleryMsg::Glow(t)))
         } else {
             Subscription::none()
@@ -2808,6 +2830,7 @@ impl Tangents {
         self.zoom_tick(now);
         self.scroll_fade_tick();
         self.slide_tick();
+        self.room_tick(now);
         self.project_panel_tick(now);
         self.gallery_poll();
         self.move_tick();

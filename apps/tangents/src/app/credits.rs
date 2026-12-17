@@ -85,9 +85,21 @@ pub struct Bundled {
     pub dir: Option<&'static str>,
 }
 
+/// Folders that may be missing (kept out of git: large; installed beside the app when they are
+/// there). Their credit shows only where they are.
+pub const OPTIONAL_DIRS: [&str; 1] = ["samples/piano-hd"];
+
+/// Whether `dir` (under the assets) is there: in the bundle's resources, or in the checkout.
+pub fn present(dir: &str) -> bool {
+    let exe = std::env::current_exe().ok();
+    let bundled = exe.as_ref().and_then(|e| Some(e.parent()?.parent()?.join("Resources").join(dir)));
+    let checkout = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(dir));
+    [bundled, checkout].into_iter().flatten().any(|d| d.is_dir())
+}
+
 /// Everything third-party the app ships, read from each item's own licence file or README (see
 /// `ATTRIBUTION.md`, "tangents").
-pub const BUNDLED: [Bundled; 7] = [
+pub const BUNDLED: [Bundled; 8] = [
     Bundled {
         name: "upright piano kw",
         used_by: "tg-piano",
@@ -95,6 +107,14 @@ pub const BUNDLED: [Bundled; 7] = [
         licence: "cc0 1.0",
         link: Some("http://freepats.zenvoid.org/Piano/acoustic-grand-piano.html#UprightKW"),
         dir: Some("samples/piano"),
+    },
+    Bundled {
+        name: "upright piano kw, high resolution",
+        used_by: "tg-piano (hd)",
+        author: "gonzalo and roberto, freepats project",
+        licence: "cc0 1.0",
+        link: Some("http://freepats.zenvoid.org/Piano/acoustic-grand-piano.html#UprightKW"),
+        dir: Some("samples/piano-hd"),
     },
     Bundled {
         name: "generaluser gs 2.0.3",
@@ -324,7 +344,7 @@ fn rule<'a>() -> Element<'a, Message> {
 /// row opens its source.
 fn bundled_list<'a>() -> Element<'a, Message> {
     let mut list = column![caption("bundled material")].spacing(2);
-    for b in &BUNDLED {
+    for b in BUNDLED.iter().filter(|b| b.dir.is_none_or(|d| !OPTIONAL_DIRS.contains(&d) || present(d))) {
         let left = column![
             text(b.name).type_size(TEXT_SM),
             text(format!("{} · {}", b.used_by, if b.dir.is_some() { "beside the app" } else { "compiled in" }))

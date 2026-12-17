@@ -165,7 +165,7 @@ fn every_bundled_asset_folder_has_a_credit_and_every_credit_its_folder() {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     for b in &BUNDLED {
-        if let Some(d) = b.dir {
+        if let Some(d) = b.dir.filter(|d| !super::OPTIONAL_DIRS.contains(d)) {
             assert!(root.join(d).is_dir(), "{} names assets/{d}, which is not there", b.name);
         }
     }
