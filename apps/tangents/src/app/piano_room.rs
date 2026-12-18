@@ -36,6 +36,7 @@
 //! switches, both off at first): notes played live (clicked, typed, the devices') and a file's
 //! notes go to the nearest pitch of the scale, each with its own switch (see `sound::Snap`).
 
+pub mod code_play;
 pub mod midi_play;
 mod panel;
 pub mod roll;
@@ -144,6 +145,107 @@ pub enum RoomMsg {
     /// A midi file's speed slider; its tempo as written (false) or fixed.
     MidiSpeed(crate::ui::range::RangeInput),
     MidiFixed(bool),
+    /// A section or subsection of the panel folded or unfolded.
+    Fold(Fold),
+    /// Input › file: "choose file…" (a dialog), the file chosen; play or pause, stop.
+    FileChoose,
+    FileChosen(Option<std::path::PathBuf>),
+    FilePlay,
+    FileStop,
+    /// Input › code: the editor, play or pause, the tempo's field.
+    CodeEdit(iced::widget::text_editor::Action),
+    CodePlay,
+    CodeBpm(String),
+}
+
+/// The panel's three sections and their subsections, each folded to its heading and one line
+/// (all folded at first; those open are kept in the prefs by [`Fold::id`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    Input,
+    Sound,
+    Look,
+    MidiIn,
+    File,
+    Code,
+    Tone,
+    Scale,
+    Piano,
+    Roll,
+    Floor,
+    Light,
+    Background,
+}
+
+impl Fold {
+    pub const SECTIONS: [Fold; 3] = [Fold::Input, Fold::Sound, Fold::Look];
+    pub const ALL: [Fold; 13] = [
+        Fold::Input,
+        Fold::Sound,
+        Fold::Look,
+        Fold::MidiIn,
+        Fold::File,
+        Fold::Code,
+        Fold::Tone,
+        Fold::Scale,
+        Fold::Piano,
+        Fold::Roll,
+        Fold::Floor,
+        Fold::Light,
+        Fold::Background,
+    ];
+
+    /// A section's subsections (none for a subsection).
+    pub fn subs(self) -> &'static [Fold] {
+        match self {
+            Fold::Input => &[Fold::MidiIn, Fold::File, Fold::Code],
+            Fold::Sound => &[Fold::Tone, Fold::Scale],
+            Fold::Look => &[Fold::Piano, Fold::Roll, Fold::Floor, Fold::Light, Fold::Background],
+            _ => &[],
+        }
+    }
+
+    /// Its name in the prefs.
+    pub fn id(self) -> &'static str {
+        match self {
+            Fold::Input => "input",
+            Fold::Sound => "sound",
+            Fold::Look => "look",
+            Fold::MidiIn => "input.midi",
+            Fold::File => "input.file",
+            Fold::Code => "input.code",
+            Fold::Tone => "sound.tone",
+            Fold::Scale => "sound.scale",
+            Fold::Piano => "look.piano",
+            Fold::Roll => "look.roll",
+            Fold::Floor => "look.floor",
+            Fold::Light => "look.light",
+            Fold::Background => "look.background",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Fold> {
+        Fold::ALL.into_iter().find(|f| f.id() == id)
+    }
+
+    /// Its heading and the line under it.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Fold::Input => ("input", "what plays the piano: devices, files, code"),
+            Fold::Sound => ("sound", "the piano's tone, touch and tuning to a scale"),
+            Fold::Look => ("look & feel", "the piano, the roll, the floor, light and colours"),
+            Fold::MidiIn => ("midi in", "which midi devices play the piano"),
+            Fold::File => ("file", "a midi file played on the piano: drop one on the room"),
+            Fold::Code => ("code", "a strudel pattern playing the piano, cycle by cycle"),
+            Fold::Tone => ("tone", "filter, dynamics, touch and the hd samples"),
+            Fold::Scale => ("scale", "the room's key, and played notes snapped to it"),
+            Fold::Piano => ("piano", "its lines, textures, wood, gloss and hatching"),
+            Fold::Roll => ("roll", "what shows the notes: a paper roll or a holographic pane"),
+            Fold::Floor => ("floor", "how far the planks reach, and the shadows' hatching"),
+            Fold::Light => ("light", "the candles: shown or not, warm, bright"),
+            Fold::Background => ("background", "the room's colour, its gradient, the lines' colour"),
+        }
+    }
 }
 
 /// The room's own sliders (the panel's): the piano's lines, textures and gloss.
@@ -350,6 +452,12 @@ pub struct RoomState {
     /// The holographic pane held by the pointer: where the file or the pane's history was, the
     /// file paused before.
     pane_grab: Option<(f64, bool)>,
+    /// The panel's sections and subsections open (kept in the prefs).
+    pub folds: Vec<Fold>,
+    /// The file's name (as dropped or chosen), while one is loaded.
+    pub file_name: Option<String>,
+    /// Input › code: its text, tempo, and the pattern playing.
+    pub code: code_play::CodeState,
 }
 
 impl RoomState {
@@ -423,6 +531,9 @@ impl RoomState {
             midi_speed: saved.and_then(|s| s.midi_speed).filter(|v| v.is_finite()).map_or(0.5, |v| v.clamp(0.0, 1.0)),
             midi_fixed: saved.is_some_and(|s| s.midi_fixed),
             pane_grab: None,
+            folds: saved.map_or(Vec::new(), |s| s.folds.iter().filter_map(|f| Fold::from_id(f)).collect()),
+            file_name: None,
+            code: code_play::CodeState::new(saved.and_then(|s| s.code.as_deref()).unwrap_or_default(), saved.and_then(|s| s.code_bpm).unwrap_or(code_play::BPM)),
         }
     }
 
@@ -460,7 +571,25 @@ impl RoomState {
             holo_colour: self.holo_colour.clone(),
             note_colour: self.note_colour.clone(),
             note_scale: self.note_scale.map(|s| s.label().to_string()),
+            folds: Fold::ALL.into_iter().filter(|f| self.folds.contains(f)).map(|f| f.id().to_string()).collect(),
+            code: (!self.code.text.trim().is_empty()).then(|| self.code.text.clone()),
+            code_bpm: (self.code.bpm != code_play::BPM).then_some(self.code.bpm),
         }
+    }
+
+    /// Whether `f` is open.
+    pub fn folded_open(&self, f: Fold) -> bool {
+        self.folds.contains(&f)
+    }
+
+    /// What the code plays now (its text, tempo, the room's key).
+    pub fn code_setup(&self) -> code_play::Setup {
+        code_play::Setup { text: self.code.text.clone(), bpm: self.code.bpm, root: self.root, scale: self.scale.clone() }
+    }
+
+    /// Something plays back: a file not paused, or the code.
+    pub fn playing_back(&self) -> bool {
+        self.file.as_ref().is_some_and(|f| !f.paused()) || self.code.play.is_some()
     }
 
     /// The floor's shape from its pad.
@@ -757,6 +886,30 @@ impl Tangents {
                 }
             }
             RoomMsg::MidiFixed(fixed) => self.room_midi_fixed(fixed),
+            RoomMsg::Fold(f) => {
+                if let Some(i) = self.room.folds.iter().position(|o| *o == f) {
+                    self.room.folds.remove(i);
+                } else {
+                    self.room.folds.push(f);
+                }
+                self.room_save_prefs();
+            }
+            RoomMsg::FileChoose => {
+                if !self.dialogs {
+                    return Task::none();
+                }
+                let dialog = rfd::AsyncFileDialog::new().set_title("choose a midi file for the piano").add_filter("midi", &["mid", "midi", "smf", "kar"]);
+                return Task::perform(async move { dialog.pick_file().await.map(|h| h.path().to_path_buf()) }, |p| {
+                    Message::Room(RoomMsg::FileChosen(p))
+                });
+            }
+            RoomMsg::FileChosen(Some(path)) => self.room_drop(&path),
+            RoomMsg::FileChosen(None) => {}
+            RoomMsg::FilePlay => self.room_space(),
+            RoomMsg::FileStop => self.room_stop_file(),
+            RoomMsg::CodeEdit(a) => self.room_code_edit(a),
+            RoomMsg::CodePlay => self.room_code_toggle(),
+            RoomMsg::CodeBpm(t) => self.room_code_bpm(t),
             RoomMsg::NoteScale(s) => {
                 self.view.popup = None;
                 if self.room.roll_mod == RollMod::Holographic {
@@ -799,6 +952,7 @@ impl Tangents {
     /// freed when the slide ends, see [`Self::room_free`]).
     fn room_leave(&mut self) {
         self.room_stop_file();
+        self.room_stop_code();
         self.room.open = false;
         self.room.link.connect(None, None);
         self.room.typed.clear();
@@ -830,6 +984,7 @@ impl Tangents {
     /// The room's piano is let go (after its slide away): silent, its player closed.
     pub(super) fn room_free(&mut self) {
         self.room_stop_file();
+        self.room_stop_code();
         self.room.link.connect(None, None);
         if let Some(mut s) = self.room.sound.take() {
             s.quiet();
@@ -895,7 +1050,7 @@ impl Tangents {
         }
         // The roll mod's paper runs while anything sounds or a file plays; the pane's lines
         // while notes are out on it.
-        let playing = r.file.as_ref().is_some_and(|f| !f.paused());
+        let playing = r.playing_back();
         r.paper.step(t, dt, !held.is_empty() || playing);
         r.pane.step(t);
         if r.pane_grab.is_none() && r.pane.scroll > 0.0 {
@@ -927,7 +1082,7 @@ impl Tangents {
         if !r.open || r.sound.is_none() {
             return false;
         }
-        let playing = r.file.as_ref().is_some_and(|f| !f.paused());
+        let playing = r.playing_back();
         let roll_mod = match r.roll_mod {
             RollMod::Off => false,
             RollMod::Mechanical => r.paper.moving(r.time),
@@ -1026,6 +1181,7 @@ impl Tangents {
     /// kept in the prefs.
     fn room_key_changed(&mut self) {
         self.room.apply_snap();
+        self.room_code_follow();
         self.room_save_prefs();
     }
 
@@ -1053,6 +1209,8 @@ impl Tangents {
                     self.view.popup = None;
                 } else if self.room.file.is_some() {
                     self.room_stop_file();
+                } else if self.room.code.play.is_some() {
+                    self.room_stop_code();
                 } else {
                     self.room_leave();
                 }
@@ -1115,16 +1273,22 @@ impl Tangents {
         }
     }
 
-    fn room_play(&mut self, schedule: Schedule) {
-        self.room_stop_file();
-        let Some(s) = &self.room.sound else { return };
-        let out = midi_play::Out {
+    /// Where a file's or the code's notes go: the room's port, through the snap as `from`.
+    fn room_out(&self, from: u8) -> Option<midi_play::Out> {
+        let s = self.room.sound.as_ref()?;
+        Some(midi_play::Out {
             feed: Arc::clone(s.audition.feed()),
             port: s.audition.port(),
             channel: s.channel,
             held: Arc::clone(s.audition.held()),
             link: Arc::clone(&self.room.link),
-        };
+            from,
+        })
+    }
+
+    fn room_play(&mut self, schedule: Schedule) {
+        self.room_stop_file();
+        let Some(out) = self.room_out(sound::FROM_FILE) else { return };
         let timed = schedule.timed(self.room.midi_fixed);
         self.room.ahead = timed.ahead(self.room.snap_maps().1.as_ref());
         self.room.timed = Some(timed.clone());
@@ -1213,9 +1377,61 @@ impl Tangents {
         match read {
             Ok(s) => {
                 self.room.schedule = Some(s.clone());
+                self.room.file_name = path.file_name().map(|n| n.to_string_lossy().to_lowercase());
                 self.room_play(s);
             }
             Err(e) => self.status = Some((e, Instant::now())),
+        }
+    }
+
+    /// The code paused (its notes let go; it goes on from the next cycle when played again).
+    fn room_stop_code(&mut self) {
+        if let Some(p) = self.room.code.play.take() {
+            self.room.code.cycle = p.stop();
+        }
+    }
+
+    /// The code's play/pause.
+    fn room_code_toggle(&mut self) {
+        if self.room.code.play.is_some() {
+            self.room_stop_code();
+            return;
+        }
+        let Some(out) = self.room_out(sound::FROM_CODE) else { return };
+        self.room.code.play = Some(code_play::CodePlay::start(self.room.code_setup(), self.room.code.cycle, out));
+    }
+
+    /// The pattern playing takes what the panel says from its next cycle.
+    fn room_code_follow(&self) {
+        if let Some(p) = &self.room.code.play {
+            p.set(self.room.code_setup());
+        }
+    }
+
+    /// An edit in the code's editor: checked as typed, kept in the prefs, heard from the next
+    /// cycle (a text that does not read leaves the pattern as it plays).
+    fn room_code_edit(&mut self, a: iced::widget::text_editor::Action) {
+        let c = &mut self.room.code;
+        let edit = a.is_edit();
+        c.content.perform(a);
+        if !edit {
+            return;
+        }
+        c.text = c.content.text().trim_end_matches('\n').to_string();
+        c.error = crate::pattern::compile(&c.text, false).err();
+        self.room_code_follow();
+        self.room_save_prefs();
+    }
+
+    /// The code's tempo field: a tempo in bounds is taken (from the next cycle).
+    fn room_code_bpm(&mut self, t: String) {
+        let c = &mut self.room.code;
+        let v = t.trim().parse::<f32>().ok().filter(|v| (code_play::BPM_MIN..=code_play::BPM_MAX).contains(v));
+        c.bpm_text = t;
+        if let Some(v) = v {
+            c.bpm = v;
+            self.room_code_follow();
+            self.room_save_prefs();
         }
     }
 
@@ -1467,6 +1683,21 @@ impl Tangents {
                 return true;
             }
             "piano-room:file" => return self.look_room_file(),
+            // The panel: a section or subsection open (by its id, see `Fold::id`).
+            _ if what.starts_with("piano-room:open:") => {
+                let Some(f) = Fold::from_id(&what["piano-room:open:".len()..]) else { return false };
+                if !self.room.folds.contains(&f) {
+                    self.room.folds.push(f);
+                }
+                return true;
+            }
+            // Input › code: a pattern playing at 132 bpm.
+            "piano-room:code" => {
+                let text = "n(\"0 2 4 <5 7>\").fast(2)";
+                self.room.code = code_play::CodeState::new(text, 132.0);
+                self.room_code_toggle();
+                return true;
+            }
             "piano-room:note-scale" => {
                 self.room.note_scale = Some(crate::model::note_colour::System::Fifths);
                 return true;
@@ -1529,6 +1760,7 @@ impl Tangents {
         let schedule = Schedule { events, beats, source: None };
         self.room_play(schedule.clone());
         self.room.schedule = Some(schedule);
+        self.room.file_name = Some("a phrase over chords.mid".into());
         if let Some(f) = &self.room.file {
             f.set_paused(true);
             f.seek(ft);

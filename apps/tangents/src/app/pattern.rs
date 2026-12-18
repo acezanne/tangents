@@ -330,33 +330,11 @@ impl Tangents {
         let applied = settings::of(&self.projects.meta.tracks, t.0).pattern.unwrap_or_default();
         let edited = ed.text.trim() != applied.trim();
         let id = t.0;
-        let lines = ed.content.line_count().clamp(MIN_LINES, MAX_LINES);
-        let error = ed.error.as_ref().map(|e| {
-            let (line, col) = pattern::line_col(&ed.text, e.at.start);
-            let line_start = ed.text.split('\n').take(line - 1).map(|l| l.len() + 1).sum::<usize>();
-            let from = e.at.start - line_start.min(e.at.start);
-            (line - 1, from..from + (e.at.end - e.at.start).max(1), col)
-        });
-        let settings = code::Settings { error: error.as_ref().map(|(l, r, _)| (*l, r.clone())) };
+        let error = ed.error.as_ref().map(|e| error_at(&ed.text, e));
         let placeholder = if drums { "bd*2 [~ sn]   or   s(\"hh*8\").degradeBy(0.3)" } else { "x(3,8)   or   n(\"0 2 [4 5] ~\").fast(2)" };
-        let editor = text_editor::TextEditor::new(&ed.content)
-            .placeholder(placeholder)
-            .on_action(move |a| Message::Pattern(PatternMsg::Edit(id, a)))
-            .font(Font::MONOSPACE)
-            .type_size(TEXT_SM)
-            .line_height(iced::Pixels(LINE_H))
-            .padding(PAD)
-            .height(lines as f32 * LINE_H + 2.0 * PAD + 2.0)
-            .key_binding(move |k: KeyPress| {
-                apply_key(&k).then_some(Binding::Custom(Message::Pattern(PatternMsg::Apply(id)))).or_else(|| Binding::from_key_press(k))
-            })
-            .highlight_with::<PatternHighlighter>(settings, code::format)
-            .style(code::style);
+        let editor = code_editor(&ed.content, error.as_ref(), placeholder, move |a| Message::Pattern(PatternMsg::Edit(id, a)), Some(Message::Pattern(PatternMsg::Apply(id))));
         let note: Element<'_, Message> = match (&ed.error, error) {
-            (Some(e), Some((line, _, col))) => {
-                let at = if ed.text.contains('\n') { format!(" · line {}, column {col}", line + 1) } else { format!(" · column {col}") };
-                text(format!("{}{at}", e.msg)).type_size(theme::CAPTION).color(theme::error()).into()
-            }
+            (Some(e), Some(_)) => error_line(&ed.text, e),
             _ if edited => text(format!("not applied · {} return applies", if cfg!(target_os = "macos") { "⌘" } else { "ctrl" }))
                 .type_size(theme::CAPTION)
                 .color(theme::text_faint())
@@ -380,6 +358,51 @@ impl Tangents {
         let body = column![editor, foot].spacing(6);
         Some(body.into())
     }
+}
+
+/// Where error `e` points in `text`: its line (from 0), the bytes in that line, its column
+/// (from 1).
+pub(crate) fn error_at(text: &str, e: &pattern::Error) -> (usize, std::ops::Range<usize>, usize) {
+    let (line, col) = pattern::line_col(text, e.at.start);
+    let line_start = text.split('\n').take(line - 1).map(|l| l.len() + 1).sum::<usize>();
+    let from = e.at.start - line_start.min(e.at.start);
+    (line - 1, from..from + (e.at.end - e.at.start).max(1), col)
+}
+
+/// The error's words under the editor, and where it is.
+pub(crate) fn error_line<'a>(text: &str, e: &pattern::Error) -> Element<'a, Message> {
+    let (line, _, col) = error_at(text, e);
+    let at = if text.contains('\n') { format!(" · line {}, column {col}", line + 1) } else { format!(" · column {col}") };
+    iced::widget::text(format!("{}{at}", e.msg)).type_size(theme::CAPTION).color(theme::error()).into()
+}
+
+/// The pattern editor (a track's "code pattern", the piano room's code): monospace, growing
+/// with its lines, highlighted, the span `error` points at marked; ctrl/cmd return sends
+/// `apply` when given.
+pub(crate) fn code_editor<'a>(
+    content: &'a text_editor::Content,
+    error: Option<&(usize, std::ops::Range<usize>, usize)>,
+    placeholder: &'a str,
+    on: impl Fn(text_editor::Action) -> Message + 'a,
+    apply: Option<Message>,
+) -> Element<'a, Message> {
+    let lines = content.line_count().clamp(MIN_LINES, MAX_LINES);
+    let settings = code::Settings { error: error.map(|(l, r, _)| (*l, r.clone())) };
+    text_editor::TextEditor::new(content)
+        .placeholder(placeholder)
+        .on_action(on)
+        .font(Font::MONOSPACE)
+        .type_size(TEXT_SM)
+        .line_height(iced::Pixels(LINE_H))
+        .padding(PAD)
+        .height(lines as f32 * LINE_H + 2.0 * PAD + 2.0)
+        .key_binding(move |k: KeyPress| match &apply {
+            Some(m) if apply_key(&k) => Some(Binding::Custom(m.clone())),
+            _ => Binding::from_key_press(k),
+        })
+        .highlight_with::<PatternHighlighter>(settings, code::format)
+        .style(code::style)
+        .into()
 }
 
 /// Whether a key press in the editor applies the pattern: return with ctrl (or cmd).

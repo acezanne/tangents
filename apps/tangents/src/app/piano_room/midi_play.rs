@@ -240,7 +240,8 @@ impl Schedule {
     }
 }
 
-/// Where a playing file's messages go.
+/// Where a playing file's (or the code pattern's) messages go, and from which source they come
+/// for the snap to scale (`sound::FROM_FILE`, `sound::FROM_CODE`).
 pub struct Out {
     pub feed: Arc<MidiFeed>,
     pub port: u8,
@@ -248,15 +249,15 @@ pub struct Out {
     pub channel: u8,
     pub held: Arc<Held>,
     pub link: Arc<RoomLink>,
+    pub from: u8,
 }
 
 impl Out {
-    fn send(&self, kind: u8, d1: u8, d2: u8) {
-        use super::sound::FROM_FILE;
+    pub(super) fn send(&self, kind: u8, d1: u8, d2: u8) {
         // Through the room's snap to scale (a note-off lets go of what its note struck).
         let d1 = match kind {
-            0x90 if d2 > 0 => self.link.snap.on(FROM_FILE, d1),
-            0x80 | 0x90 => self.link.snap.off(FROM_FILE, d1),
+            0x90 if d2 > 0 => self.link.snap.on(self.from, d1),
+            0x80 | 0x90 => self.link.snap.off(self.from, d1),
             _ => Some(d1),
         };
         let Some(d1) = d1 else { return };

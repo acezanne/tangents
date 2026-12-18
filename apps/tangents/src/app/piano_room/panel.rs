@@ -1,18 +1,29 @@
-//! The room's control panel (bottom right, folds away): the room's key and its snap to scale
-//! switches at the top (plain choosers, as the MIDI input's), then tg-piano's own controls
-//! drawn with the inspector's widgets (its two pads, the dynamic range and autotouch, see `panel::piano`), its
-//! hd switch, the MIDI input chooser, the candles' pad and switch, the floor's pad, the piano's
-//! lines and textures sliders with its wood colour and gloss (always there, dimmed and inert
-//! while no texture shows, so the panel keeps its shape), and the room's two colours
-//! (the settings' colour rows and picker, free here). It stands on its own opaque ground (the
-//! theme's panel over the theme's background), so it reads whatever the room's colours are.
+//! The room's control panel (bottom right, folds away): "piano room controls", then three
+//! sections, **input**, **sound** and **look & feel**, each folded to its heading and one line
+//! saying what it holds, and inside each its subsections, folded alike (see [`Fold`]; all
+//! folded at first, those open kept in the prefs). The headings are the settings' fold rows
+//! (`settings_panel::disclosure_hint`); the body scrolls under the header when taller than the
+//! room leaves it.
+//!
+//! - input › midi in (the device chooser), › file (choose or drop one, its name, play/pause and
+//!   stop, where it is, its speed and tempo, the files' snap), › code (the instrument tracks'
+//!   pattern editor, play/pause, its tempo; see `code_play`);
+//! - sound › tone (tg-piano's two pads, the dynamic range, autotouch, hd), › scale (root, scale,
+//!   snap played notes);
+//! - look & feel › piano (lines, textures, wood, gloss, hatching), › roll (the roll mod and the
+//!   holographic pane's settings, dimmed and inert unless it shows), › floor (its pad, hatching),
+//!   › light (the candles), › background (plain or a gradient, its colours, the lines' colour).
+//!
+//! It stands on its own opaque ground (the theme's panel over the theme's background), so it
+//! reads whatever the room's colours are.
 //!
 //! A thin adapter, not a second panel: the widgets and the values' wording are the inspector's
 //! (`synth_pads`, `pads::cell`/`pair`, `range`, `switch`, `xy`, `panel::piano::pad_values`), but
 //! they set the room's own piano, which is no project's track: so they are not bound controls
 //! (no lanes, no matrix, no undo in a project), and are listed in the census as such.
 
-use super::{RoomColour, RoomMsg, Tangents};
+use super::{Fold, RoomColour, RoomMsg, Tangents};
+use crate::app::settings_panel::disclosure_hint;
 use crate::app::look_feel::swatch_row;
 use crate::ui::color_picker;
 use crate::app::Message;
@@ -28,6 +39,9 @@ use soundcraft_dsp::plugins::piano::{HD_PARAM, PIANO_INFO};
 
 /// The panel's width, and its pads' side.
 const WIDTH: f32 = 300.0;
+/// The header's words and a section's heading.
+const TITLE: f32 = 15.0;
+const SECTION: f32 = theme::TEXT_MD;
 const SIDE: f32 = 128.0;
 const LABEL_W: f32 = 74.0;
 const VALUE_W: f32 = 46.0;
@@ -88,35 +102,31 @@ impl Tangents {
     pub(super) fn room_panel(&self) -> Element<'_, Message> {
         let open = self.room.panel_open;
         let chevron = menu::icon_button(if open { Icon::ChevronDown } else { Icon::ChevronLeft }, 16.0, Some(Message::Room(RoomMsg::Panel)), false);
-        let head = row![text("piano").type_size(CAPTION).color(theme::text_faint()), space().width(Length::Fill), chevron].align_y(Alignment::Center);
+        let title = text("piano room controls").type_size(TITLE).font(theme::heading()).color(theme::text()).wrapping(text::Wrapping::None);
+        let head = row![title, space().width(Length::Fill), chevron].align_y(Alignment::Center);
         let mut col = Column::new().spacing(theme::ITEM_GAP).width(WIDTH).push(head);
         if open {
-            let r = &self.room;
-            // In sections, each under a small heading: the sound, the piano, the room.
-            let body = Column::new()
-                .spacing(theme::ITEM_GAP)
-                .width(WIDTH)
-                .push(heading("sound"))
-                .push(self.room_key_rows())
-                .push(self.room_pads())
-                .push(self.room_sliders())
-                .push(self.room_hd_row())
-                .push(self.room_input_row())
-                .push(self.room_midi_rows())
-                .push(heading("piano"))
-                .push(self.room_model())
-                .push(switch_row("hatch piano", r.hatch_piano, RoomMsg::HatchPiano, "the piano's shading drawn as pen hatching, in the lines' colour"))
-                .push(heading("roll mod"))
-                .push(self.room_roll_mod())
-                .push(self.room_holo())
-                .push(heading("room"))
-                .push(self.room_candles_pad())
-                .push(self.room_floor_pad())
-                .push(switch_row("hatch floor", r.hatch_floor, RoomMsg::HatchFloor, "the piano's shadows on the floor drawn as pen hatching"))
-                .push(self.room_colours());
+            let mut body = Column::new().spacing(6).width(WIDTH);
+            for s in Fold::SECTIONS {
+                body = body.push(self.room_fold(s, SECTION));
+                if !self.room.folded_open(s) {
+                    continue;
+                }
+                let mut subs = Column::new().spacing(2);
+                for &f in s.subs() {
+                    subs = subs.push(self.room_fold(f, theme::TEXT_SM));
+                    if self.room.folded_open(f) {
+                        let pad = iced::Padding { left: 12.0, right: 0.0, top: 4.0, bottom: 10.0 };
+                        subs = subs.push(container(self.room_sub(f)).padding(pad).width(Length::Fill));
+                    }
+                }
+                body = body.push(container(subs).padding(iced::Padding { left: 8.0, bottom: 6.0, ..iced::Padding::ZERO }));
+            }
             // Taller than the room leaves it: the body scrolls under the header (the chevron
             // stays in reach).
-            let body = scrollable(body).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(3).scroller_width(3)));
+            // (The bar beside the content, not over its right edge.)
+            let bar = scrollable::Scrollbar::new().width(3).scroller_width(3).spacing(4);
+            let body = scrollable(body).direction(scrollable::Direction::Vertical(bar));
             col = col.push(container(body).max_height(self.room_panel_body_h()));
         }
         let width = if open { Length::Fixed(WIDTH + 28.0) } else { Length::Shrink };
@@ -127,6 +137,102 @@ impl Tangents {
             .width(width)
             .style(move |t: &iced::Theme| container::Style { background: Some(iced::Background::Color(ground)), ..theme::panel(t) })
             .into()
+    }
+
+    /// A section's or a subsection's heading (the settings' fold row), with its line.
+    fn room_fold(&self, f: Fold, size: f32) -> Element<'_, Message> {
+        let (words, hint) = f.words();
+        disclosure_hint(words, hint, size, self.room.folded_open(f), Message::Room(RoomMsg::Fold(f)))
+    }
+
+    /// An open subsection's controls.
+    fn room_sub(&self, f: Fold) -> Element<'_, Message> {
+        let r = &self.room;
+        let gap = theme::ITEM_GAP;
+        match f {
+            Fold::MidiIn => self.room_input_row(),
+            Fold::File => self.room_file(),
+            Fold::Code => self.room_code(),
+            Fold::Tone => column![self.room_pads(), self.room_sliders(), self.room_hd_row()].spacing(gap).into(),
+            Fold::Scale => self.room_key_rows(),
+            Fold::Piano => column![
+                self.room_model(),
+                switch_row("hatch piano", r.hatch_piano, RoomMsg::HatchPiano, "the piano's shading drawn as pen hatching, in the lines' colour")
+            ]
+            .spacing(gap)
+            .into(),
+            Fold::Roll => column![self.room_roll_mod(), self.room_holo()].spacing(gap).into(),
+            Fold::Floor => column![
+                self.room_floor_pad(),
+                switch_row("hatch floor", r.hatch_floor, RoomMsg::HatchFloor, "the piano's shadows on the floor drawn as pen hatching")
+            ]
+            .spacing(gap)
+            .into(),
+            Fold::Light => self.room_candles_pad(),
+            Fold::Background => self.room_colours(),
+            Fold::Input | Fold::Sound | Fold::Look => space().into(),
+        }
+    }
+
+    /// Input › file: choose one (or drop it), its name, play/pause and stop with where it is,
+    /// its speed and tempo, the files' (and the code's) snap.
+    fn room_file(&self) -> Element<'_, Message> {
+        use crate::ui::controls::action_sm;
+        let r = &self.room;
+        let choose = tip(action_sm("choose file…", Some(Message::Room(RoomMsg::FileChoose)), CAPTION), "a midi file to play on the piano (or drop one on the room)");
+        let top = row![choose, text("or drop one on the room").type_size(CAPTION).color(theme::text_faint())].spacing(8).align_y(Alignment::Center);
+        let name = r.file_name.clone().unwrap_or_else(|| "no file".to_string());
+        let name = text(name).type_size(TEXT_SM).color(if r.file_name.is_some() { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None);
+        let playing = r.file.as_ref().is_some_and(|f| !f.paused());
+        let loaded = r.schedule.is_some();
+        let play = tip(
+            action_sm(if playing { "pause" } else { "play" }, loaded.then_some(Message::Room(RoomMsg::FilePlay)), CAPTION),
+            "play or pause the file (space); played to its end, it plays again from the start",
+        );
+        let stop = tip(action_sm("stop", r.file.is_some().then_some(Message::Room(RoomMsg::FileStop)), CAPTION), "stop the file, every note let go (escape)");
+        let at = r.file.as_ref().map_or(0.0, |f| f.position());
+        let len = r.timed.as_ref().map_or(0.0, |s| s.length());
+        let readout = text(format!("{} / {}", clock(at.min(len)), clock(len))).type_size(CAPTION).color(theme::text_faint());
+        let transport = row![play, stop, space().width(Length::Fill), tip(readout, "where the file is, and how long it plays (as timed, before the speed)")]
+            .spacing(6)
+            .align_y(Alignment::Center);
+        column![
+            top,
+            container(name).clip(true).width(Length::Fill),
+            transport,
+            self.room_midi_rows(),
+            switch_row("snap files & code", r.snap_file, RoomMsg::SnapFile, "a midi file's and the code's notes go to the nearest note of the room's scale (sound › scale)"),
+        ]
+        .spacing(theme::ITEM_GAP)
+        .into()
+    }
+
+    /// Input › code: the instrument tracks' pattern editor, play/pause and the tempo, the
+    /// error (or a hint) under it.
+    pub(super) fn room_code(&self) -> Element<'_, Message> {
+        use crate::app::pattern::{code_editor, error_at, error_line};
+        use crate::ui::controls::action_sm;
+        let c = &self.room.code;
+        let error = c.error.as_ref().map(|e| error_at(&c.text, e));
+        let editor = code_editor(&c.content, error.as_ref(), "c4 e4 g4   or   n(\"0 2 <4 5>\").fast(2)", |a| Message::Room(RoomMsg::CodeEdit(a)), None);
+        let playing = c.play.is_some();
+        let play = tip(
+            action_sm(if playing { "pause" } else { "play" }, Some(Message::Room(RoomMsg::CodePlay)), CAPTION),
+            "play or pause the pattern (beside the devices, the keys and a file); edits are heard from the next cycle; paused, its notes let go",
+        );
+        let field = iced::widget::text_input("120", &c.bpm_text)
+            .on_input(|t| Message::Room(RoomMsg::CodeBpm(t)))
+            .type_size(TEXT_SM)
+            .padding([2, 6])
+            .width(48.0);
+        let bpm = tip(row![field, text("bpm").type_size(CAPTION).color(theme::text_faint())].spacing(4).align_y(Alignment::Center), "the pattern's tempo: a cycle is a 4/4 bar (20 … 400 bpm; heard from the next cycle)");
+        let state = if playing { "playing" } else { "paused" };
+        let foot = row![play, bpm, space().width(Length::Fill), text(state).type_size(CAPTION).color(theme::text_faint())].spacing(8).align_y(Alignment::Center);
+        let note = match &c.error {
+            Some(e) => error_line(&c.text, e),
+            None => text("numbers: degrees of the room's key · c3: a note as written").type_size(CAPTION).color(theme::text_faint()).into(),
+        };
+        column![editor, note, foot].spacing(6).into()
     }
 
     fn room_pads(&self) -> Element<'_, Message> {
@@ -273,7 +379,6 @@ impl Tangents {
             root_row,
             scale_row,
             switch_row("snap played notes", r.snap_live, RoomMsg::SnapLive, "clicked, typed and midi notes go to the nearest note of the scale"),
-            switch_row("snap midi files", r.snap_file, RoomMsg::SnapFile, "a dropped midi file's notes go to the nearest note of the scale"),
         ]
         .spacing(theme::ITEM_GAP)
         .into()
@@ -511,9 +616,10 @@ impl Tangents {
     }
 }
 
-/// A section's small heading.
-fn heading<'a>(words: &'a str) -> Element<'a, Message> {
-    container(text(words).type_size(CAPTION).color(theme::text_faint())).padding(iced::Padding { top: 6.0, ..iced::Padding::ZERO }).into()
+/// Seconds as m:ss.
+fn clock(secs: f64) -> String {
+    let s = secs.max(0.0).floor() as u64;
+    format!("{}:{:02}", s / 60, s % 60)
 }
 
 /// A label and a switch (true: pressed), with a tip.

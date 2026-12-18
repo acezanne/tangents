@@ -38,6 +38,9 @@ fn plain() -> PianoRoomPrefs {
         note_scale: None,
         wood: None,
         gloss: None,
+        folds: Vec::new(),
+        code: None,
+        code_bpm: None,
     }
 }
 
@@ -829,4 +832,279 @@ fn the_midi_speed_plays_a_file_faster_or_slower_without_hanging_notes_and_is_kep
     assert!(b.midi_fixed && (b.speed() - 1.0).abs() < 1e-9);
     let defaults = serde_json::to_string(&RoomState::new(None, Default::default()).prefs()).unwrap();
     assert!(!defaults.contains("midi_"), "{defaults}");
+}
+
+// ---- the panel: three sections, their subsections; input › file and › code ----------------
+
+#[test]
+fn the_panel_has_three_sections_folded_at_first_and_what_is_open_is_kept() {
+    use super::Fold;
+    let mut a = entered();
+    assert!(a.room.folds.is_empty(), "all folded at first");
+    assert_eq!(Fold::SECTIONS.map(|f| f.words().0), ["input", "sound", "look & feel"]);
+    assert_eq!(Fold::Input.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["midi in", "file", "code"]);
+    assert_eq!(Fold::Sound.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["tone", "scale"]);
+    assert_eq!(Fold::Look.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["piano", "roll", "floor", "light", "background"]);
+    for f in Fold::ALL {
+        assert!(!f.words().1.is_empty() && f.words().1 == f.words().1.to_lowercase(), "{f:?}: one lowercase line");
+        assert_eq!(Fold::from_id(f.id()), Some(f));
+    }
+    let _ = a.room_panel();
+    // Everything opened: the panel builds, and is kept; reopened, it is as it was.
+    for f in Fold::ALL {
+        let _ = a.update(Message::Room(RoomMsg::Fold(f)));
+    }
+    assert!(Fold::ALL.iter().all(|f| a.room.folded_open(*f)));
+    let _ = a.room_panel();
+    let _ = a.update(Message::Room(RoomMsg::Fold(Fold::Code)));
+    let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
+    let b = RoomState::new(Some(&back), Default::default());
+    assert_eq!(b.folds.len(), 12);
+    assert!(!b.folded_open(Fold::Code) && b.folded_open(Fold::File));
+    let defaults = serde_json::to_string(&RoomState::new(None, Default::default()).prefs()).unwrap();
+    assert!(!defaults.contains("folds") && !defaults.contains("code"), "{defaults}");
+}
+
+/// The panel's source, function by function: (name, body).
+fn panel_fns() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in include_str!("panel.rs").lines() {
+        let t = line.trim_start();
+        let t = t.strip_prefix("pub(super) ").or_else(|| t.strip_prefix("pub ")).unwrap_or(t);
+        if let Some(rest) = t.strip_prefix("fn ") {
+            let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            out.push((name, String::new()));
+        } else if let Some(last) = out.last_mut() {
+            last.1.push_str(line);
+            last.1.push('\n');
+        }
+    }
+    out
+}
+
+/// Whether `text` sends `RoomMsg::<msg>` (the name whole).
+fn sends(text: &str, msg: &str) -> bool {
+    let pat = format!("RoomMsg::{msg}");
+    text.match_indices(&pat).any(|(i, _)| !text[i + pat.len()..].starts_with(|c: char| c.is_alphanumeric()))
+}
+
+/// Whether `text` sends `msg` itself or through the panel's functions it calls.
+fn reaches(fns: &[(String, String)], text: &str, msg: &str, depth: u8) -> bool {
+    sends(text, msg) || (depth > 0 && fns.iter().any(|(name, body)| text.contains(&format!("self.{name}(")) && reaches(fns, body, msg, depth - 1)))
+}
+
+/// No control is lost: each of the old panel's controls (and the new file and code ones) is in
+/// its subsection (the subsection's arm of `room_sub` sends its message, itself or through the
+/// helpers it calls), and the header folds the panel.
+#[test]
+fn every_control_is_reachable_in_its_subsection() {
+    use super::Fold;
+    let fns = panel_fns();
+    let sub = &fns.iter().find(|f| f.0 == "room_sub").expect("room_sub").1;
+    let mut arms: Vec<(String, String)> = Vec::new();
+    for line in sub.lines() {
+        let t = line.trim_start();
+        if t.starts_with("Fold::") && t.contains("=>") {
+            arms.push((t.split("=>").next().unwrap_or_default().trim().to_string(), String::new()));
+        }
+        if let Some(last) = arms.last_mut() {
+            last.1.push_str(line);
+            last.1.push('\n');
+        }
+    }
+    let arm = |f: Fold| {
+        let name = format!("Fold::{f:?}");
+        arms.iter().find(|a| a.0 == name).map(|a| a.1.clone()).unwrap_or_else(|| panic!("no arm for {name}"))
+    };
+    let want: &[(Fold, &[&str])] = &[
+        (Fold::MidiIn, &["Input"]),
+        (Fold::File, &["FileChoose", "FilePlay", "FileStop", "MidiSpeed", "MidiFixed", "SnapFile"]),
+        (Fold::Code, &["CodeEdit", "CodePlay", "CodeBpm"]),
+        (Fold::Tone, &["Pad", "Range", "Hd"]),
+        (Fold::Scale, &["Root", "Scale", "SnapLive"]),
+        (Fold::Piano, &["Lines", "Textures", "Gloss", "HatchPiano", "ColourOpen", "ColourPick", "ColourReset"]),
+        (Fold::Roll, &["RollMod", "Holo", "NoteScale", "HoloToward", "HoloExtension", "ColourOpen", "ColourPick", "ColourReset"]),
+        (Fold::Floor, &["Floor", "HatchFloor"]),
+        (Fold::Light, &["Candles", "CandlesShown"]),
+        (Fold::Background, &["Gradient", "ColourOpen", "ColourPick", "ColourReset"]),
+    ];
+    let mut n = 0;
+    for (f, msgs) in want {
+        let text = arm(*f);
+        for m in *msgs {
+            assert!(reaches(&fns, &text, m, 3), "{m} is not under {f:?}");
+            n += 1;
+        }
+    }
+    assert_eq!(n, 39);
+    // The header's fold, and every section and subsection has its heading.
+    let panel = &fns.iter().find(|f| f.0 == "room_panel").unwrap().1;
+    assert!(sends(panel, "Panel") && panel.contains("room_fold("));
+    assert!(sends(&fns.iter().find(|f| f.0 == "room_fold").unwrap().1, "Fold"));
+}
+
+fn file_at(a: &mut Tangents) -> crate::tempdir::TempDir {
+    let dir = crate::tempdir::TempDir::new("tangents-room-file-controls");
+    let path = dir.join("Tune.mid");
+    std::fs::write(&path, super::midi_play::test_file()).unwrap();
+    let _ = a.update(Message::Room(RoomMsg::FileChosen(Some(path))));
+    dir
+}
+
+#[test]
+fn input_file_plays_pauses_and_stops_from_its_buttons() {
+    let mut a = entered();
+    let _ = a.update(Message::Room(RoomMsg::FilePlay));
+    assert!(a.room.file.is_none(), "no file: nothing to play");
+    let _dir = file_at(&mut a);
+    assert_eq!(a.room.file_name.as_deref(), Some("tune.mid"));
+    assert!(a.room.file.as_ref().is_some_and(|f| !f.paused()), "chosen: it plays");
+    let _ = a.update(Message::Room(RoomMsg::FilePlay));
+    assert!(a.room.file.as_ref().is_some_and(super::FilePlay::paused), "pause");
+    let _ = a.update(Message::Room(RoomMsg::FilePlay));
+    assert!(a.room.file.as_ref().is_some_and(|f| !f.paused()), "plays on");
+    // Speed and tempo still answer.
+    let _ = a.update(Message::Room(RoomMsg::MidiSpeed(crate::ui::range::RangeInput::Drag(0, 0.25))));
+    assert!(a.room.speed() > 1.5);
+    let _ = a.update(Message::Room(RoomMsg::MidiFixed(true)));
+    assert!(a.room.midi_fixed && a.room.file.is_some());
+    let _ = a.update(Message::Room(RoomMsg::FileStop));
+    assert!(a.room.file.is_none() && held(&a).is_empty(), "stopped, silent");
+    assert!(a.room.open);
+    // Play again: from the start.
+    let _ = a.update(Message::Room(RoomMsg::FilePlay));
+    assert!(a.room.file.as_ref().is_some_and(|f| f.position() < 0.2));
+    let _ = a.update(Message::Room(RoomMsg::FileStop));
+}
+
+/// Types `text` over the code editor's.
+fn code(a: &mut Tangents, text: &str) {
+    use iced::widget::text_editor::{Action, Edit};
+    let _ = a.update(Message::Room(RoomMsg::CodeEdit(Action::SelectAll)));
+    let _ = a.update(Message::Room(RoomMsg::CodeEdit(Action::Edit(Edit::Paste(std::sync::Arc::new(text.to_string()))))));
+}
+
+/// The pitches heard, in the order they come, for up to `secs` (until `n` are heard).
+fn heard_in_order(a: &Tangents, n: usize, secs: f32) -> Vec<(u8, f32)> {
+    let start = Instant::now();
+    let mut order: Vec<(u8, f32)> = Vec::new();
+    let mut last: Vec<u8> = Vec::new();
+    while start.elapsed().as_secs_f32() < secs && order.len() < n {
+        let now = held(a);
+        for p in now.iter().filter(|p| !last.contains(p)) {
+            order.push((*p, start.elapsed().as_secs_f32()));
+        }
+        last = now;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    order
+}
+
+#[test]
+fn the_code_plays_its_pattern_on_the_piano_and_pausing_lets_go() {
+    let mut a = entered();
+    // 240 bpm: a cycle a second; c4 e4 g4 a third of a second each.
+    let _ = a.update(Message::Room(RoomMsg::CodeBpm("240".into())));
+    code(&mut a, "c4 e4 g4");
+    assert!(a.room.code.error.is_none());
+    let _ = a.update(Message::Room(RoomMsg::CodePlay));
+    assert!(a.room.code.play.is_some() && a.room.playing_back());
+    let order = heard_in_order(&a, 3, 2.0);
+    assert_eq!(order.iter().map(|o| o.0).collect::<Vec<_>>(), vec![60, 64, 67], "{order:?}");
+    let gap = order[2].1 - order[1].1;
+    assert!((0.25..0.45).contains(&gap), "a third of a second apart: {order:?}");
+    // A wrong text shows, and the pattern plays on.
+    code(&mut a, "c4 [");
+    assert!(a.room.code.error.is_some());
+    let _ = a.room_code();
+    assert!(a.room.code.play.is_some());
+    let again = heard_in_order(&a, 1, 1.5);
+    assert!(!again.is_empty(), "it plays on");
+    // Pause: its notes let go; escape (nothing else playing) pauses it before leaving.
+    let _ = a.update(Message::Room(RoomMsg::CodePlay));
+    assert!(a.room.code.play.is_none());
+    assert!(held(&a).is_empty(), "nothing hangs: {:?}", held(&a));
+    let _ = a.update(Message::Room(RoomMsg::CodePlay));
+    let _ = a.update(named(keyboard::key::Named::Escape));
+    assert!(a.room.code.play.is_none() && a.room.open, "the first escape pauses the code");
+    assert!(held(&a).is_empty());
+    let _ = a.update(named(keyboard::key::Named::Escape));
+    assert!(!a.room.open);
+}
+
+#[test]
+fn the_codes_text_and_tempo_are_kept_and_it_starts_paused() {
+    let mut a = entered();
+    code(&mut a, "n(\"0 2 4\")");
+    let _ = a.update(Message::Room(RoomMsg::CodeBpm("96".into())));
+    let _ = a.update(Message::Room(RoomMsg::CodeBpm("9999".into())));
+    assert_eq!(a.room.code.bpm, 96.0, "out of bounds: not taken");
+    let _ = a.update(Message::Room(RoomMsg::CodePlay));
+    let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
+    let _ = a.update(Message::Room(RoomMsg::CodePlay));
+    let b = RoomState::new(Some(&back), Default::default());
+    assert_eq!((b.code.text.as_str(), b.code.bpm, b.code.bpm_text.as_str()), ("n(\"0 2 4\")", 96.0, "96"));
+    assert!(b.code.play.is_none() && b.code.error.is_none());
+    assert_eq!(b.code.content.text().trim_end(), "n(\"0 2 4\")");
+}
+
+#[test]
+fn every_input_at_once_one_note_a_pitch_until_the_last_lets_go() {
+    use super::midi_play::{Event, FilePlay, Schedule};
+    let mut a = entered();
+    // A device holds c4.
+    a.room.link.hear(2, &[0x90, 60, 90]);
+    // A file holds it too (a long note).
+    let s = Schedule {
+        events: vec![Event { at: 0.0, kind: 0x90, d1: 60, d2: 90 }, Event { at: 60.0, kind: 0x80, d1: 60, d2: 0 }],
+        beats: Vec::new(),
+        source: None,
+    };
+    a.room.file = Some(FilePlay::start(s, a.room_out(super::sound::FROM_FILE).unwrap()));
+    // And the code, its whole cycle (20 bpm: 12 s).
+    let _ = a.update(Message::Room(RoomMsg::CodeBpm("20".into())));
+    code(&mut a, "c4");
+    let _ = a.update(Message::Room(RoomMsg::CodePlay));
+    // And the hand, on the key.
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(60, 100))));
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(held(&a), vec![60], "one sounding note");
+    // The file stops: the others still hold it.
+    let _ = a.update(Message::Room(RoomMsg::FileStop));
+    std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(held(&a), vec![60], "the code, the device and the hand hold it");
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Up(60))));
+    a.room.link.hear(2, &[0x80, 60, 0]);
+    assert_eq!(held(&a), vec![60], "the code holds it");
+    // A device's other note beside the code's.
+    a.room.link.hear(2, &[0x90, 64, 90]);
+    assert_eq!(held(&a), vec![60, 64]);
+    let _ = a.update(Message::Room(RoomMsg::CodePlay));
+    assert_eq!(held(&a), vec![64], "pausing the code lets go of its own notes only");
+    a.room.link.hear(2, &[0x80, 64, 0]);
+    assert!(held(&a).is_empty());
+}
+
+#[test]
+fn the_snap_counts_holders_per_source() {
+    use super::sound::{FROM_CODE, FROM_FILE, FROM_HAND, Snap, from_device};
+    let s = Snap::default();
+    let srcs = [FROM_HAND, FROM_FILE, FROM_CODE, from_device(0), from_device(252)];
+    assert_eq!(from_device(255), 253, "no device is the file or the code");
+    assert_eq!(s.on(srcs[0], 60), Some(60), "the first strikes");
+    for f in &srcs[1..] {
+        assert_eq!(s.on(*f, 60), None, "the others hold it");
+    }
+    for f in &srcs[..4] {
+        assert_eq!(s.off(*f, 60), None, "still held");
+    }
+    assert_eq!(s.off(srcs[4], 60), Some(60), "the last lets go");
+    // The code follows the files' map.
+    let mut map = [0u8; 128];
+    for (i, m) in map.iter_mut().enumerate() {
+        *m = i as u8;
+    }
+    map[61] = 60;
+    s.set(None, Some(map));
+    assert_eq!((s.pitch(FROM_CODE, 61), s.pitch(FROM_FILE, 61), s.pitch(FROM_HAND, 61)), (60, 60, 61));
 }

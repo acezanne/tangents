@@ -277,6 +277,16 @@ pub struct PianoRoomPrefs {
     pub note_colour: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note_scale: Option<String>,
+    /// The control panel's sections and subsections open (by id, see
+    /// `app::piano_room::Fold::id`; none: all folded).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folds: Vec<String>,
+    /// Input › code: the pattern's text (`None`: empty) and its tempo (`None`: 120 bpm). Its
+    /// playing is not kept (it starts paused).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_bpm: Option<f32>,
 }
 
 /// One theme mode's piano room colours ("#rrggbb"; `None`: the theme's main background, the

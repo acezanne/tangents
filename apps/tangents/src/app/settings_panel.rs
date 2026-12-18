@@ -222,6 +222,22 @@ pub fn disclosure<'a>(words: &'static str, open: bool, press: Message) -> Elemen
     button(r).padding([4.0, INSET - 2.0]).width(Length::Fill).style(quiet).on_press(press).into()
 }
 
+/// [`disclosure`] at `size` with `hint` under its words (one faint line saying what it
+/// holds): the piano room's sections and subsections.
+pub fn disclosure_hint<'a>(words: &'static str, hint: &'static str, size: f32, open: bool, press: Message) -> Element<'a, Message> {
+    let rule = container(space().height(1)).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
+    let chevron = (size * 0.8).round();
+    let head = row![
+        icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, chevron, theme::text_dim()),
+        text(words).type_size(size).font(theme::heading()).color(if open { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None),
+        rule
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let hint = container(text(hint).type_size(theme::CAPTION).color(theme::text_faint())).padding(Padding { left: chevron + 8.0, ..Padding::ZERO });
+    button(column![head, hint].spacing(2)).padding([4.0, INSET - 2.0]).width(Length::Fill).style(quiet).on_press(press).into()
+}
+
 impl Tangents {
     /// A long explanation by `id`, folded or open as the run has it.
     pub(super) fn tldr(&self, id: &'static str, summary: &'static str, full: &'static str) -> Element<'_, Message> {

@@ -9,7 +9,7 @@
 //! note go and drops the lot (the player closes its stream).
 //!
 //! **Snap to scale** ([`Snap`]): every note on its way to the piano (the keys clicked and
-//! typed, the devices', a file's) passes the one [`Snap`] the link holds, which moves an
+//! typed, the devices', a file's, the code pattern's) passes the one [`Snap`] the link holds, which moves an
 //! out-of-scale pitch to the nearest of the room's scale (`harmony::snap_map`, ties down) when
 //! that source's switch is on, so the sound, the keys and the roll show the pitch struck. It
 //! keeps, per source and pitch played, the pitch struck, so a note-off lets go of what was
@@ -104,13 +104,19 @@ impl RoomSound {
     }
 }
 
-/// Where a note comes from, for [`Snap`]: the pointer and the computer keyboard, a file, or a
-/// device (by its port of the app's feed).
+/// Where a note comes from, for [`Snap`]: the pointer and the computer keyboard, a file, the
+/// code pattern, or a device (by its port of the app's feed).
 pub const FROM_HAND: u8 = 0;
 pub const FROM_FILE: u8 = 255;
+pub const FROM_CODE: u8 = 254;
 
 pub fn from_device(port: u8) -> u8 {
-    port.saturating_add(1).min(254)
+    port.saturating_add(1).min(253)
+}
+
+/// Whether notes from `from` follow the files' snap switch (a file's and the code's do).
+fn played_back(from: u8) -> bool {
+    from == FROM_FILE || from == FROM_CODE
 }
 
 /// The room's snap to scale (see the module's words).
@@ -118,7 +124,7 @@ pub fn from_device(port: u8) -> u8 {
 pub struct Snap(Mutex<SnapState>);
 
 struct SnapState {
-    /// The maps for notes played live and from a file (None: off).
+    /// The maps for notes played live and from a file or the code (None: off).
     live: Option<[u8; 128]>,
     file: Option<[u8; 128]>,
     /// (source, pitch played, pitch struck) for every note held.
@@ -153,7 +159,7 @@ impl Snap {
             // The same key again before its release: struck again.
             return Some(out);
         }
-        let map = if from == FROM_FILE { s.file } else { s.live };
+        let map = if played_back(from) { s.file } else { s.live };
         let out = map.map_or(p, |m| m[usize::from(p)]);
         s.struck.push((from, p, out));
         let h = &mut s.holders[usize::from(out)];
@@ -186,7 +192,7 @@ impl Snap {
     #[cfg(test)]
     pub fn pitch(&self, from: u8, pitch: u8) -> u8 {
         let s = self.state();
-        let map = if from == FROM_FILE { s.file } else { s.live };
+        let map = if played_back(from) { s.file } else { s.live };
         map.map_or(pitch & 0x7f, |m| m[usize::from(pitch & 0x7f)])
     }
 }

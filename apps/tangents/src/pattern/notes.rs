@@ -14,7 +14,7 @@
 //! row is the row's note in the track's drum map.
 
 use super::Compiled;
-use super::engine::Tone;
+use super::engine::{Hap, Tone};
 use super::time::Rat;
 use crate::model::drums::DrumMap;
 use crate::model::render::{ScaleMap, line_of};
@@ -119,32 +119,71 @@ pub fn generate(c: &Compiled, t: &Target) -> (Vec<Gen>, u32) {
         let end_of_pass = (start / pass + 1) * pass;
         let length = (((h.whole.1 - h.whole.0).to_f64() * h.val.legato * bar as f64).round() as i64).clamp(1, end_of_pass - start);
         let velocity = (f64::from(t.velocity) * h.val.gain).round().clamp(1.0, 127.0) as u8;
-        let note = |pitch: u8, verbatim: bool| Gen { start, length, pitch, velocity, verbatim, var: 0 };
-        match (&t.kind, h.val.tone) {
-            (Kind::Inst { scale, .. }, Tone::Degree(d)) => out.extend(scale.pitch(line_of(d)).map(|p| note(p, false))),
-            (Kind::Inst { .. }, Tone::Pitch(m)) => {
-                let m = m.round();
-                if (0.0..=127.0).contains(&m) {
-                    out.push(note(m as u8, true));
-                }
-            }
-            (Kind::Inst { scale, shapes }, Tone::Curve(off)) => {
-                let beats = (start % pass) as f64 / TICKS_PER_QUARTER as f64;
-                for s in shapes.iter() {
-                    if let Some(p) = shape_degree_at(s, beats).and_then(|d| scale.pitch(line_of(d + off))) {
-                        out.push(note(p, false));
-                    }
-                }
-            }
-            (Kind::Drums { map }, Tone::Row(r)) if (0.0..crate::model::drums::ROWS.len() as f64).contains(&r) && r.fract() == 0.0 => {
-                out.push(Gen { var: h.val.var, ..note(map.note(r as usize), false) });
-            }
-            _ => {}
-        }
+        let beats = (start % pass) as f64 / TICKS_PER_QUARTER as f64;
+        hap_pitches(&t.kind, &h, beats, |pitch, verbatim, var| out.push(Gen { start, length, pitch, velocity, verbatim, var }));
     }
     out.sort();
     out.dedup_by(|a, b| a.start == b.start && a.pitch == b.pitch);
     (out, n)
+}
+
+/// The pitches event `h` plays on `kind` (`beats`: where it starts in the pass, for `x`):
+/// each with whether it plays as written and its drum variation.
+fn hap_pitches(kind: &Kind, h: &Hap, beats: f64, mut push: impl FnMut(u8, bool, u8)) {
+    match (kind, h.val.tone) {
+        (Kind::Inst { scale, .. }, Tone::Degree(d)) => {
+            if let Some(p) = scale.pitch(line_of(d)) {
+                push(p, false, 0);
+            }
+        }
+        (Kind::Inst { .. }, Tone::Pitch(m)) => {
+            let m = m.round();
+            if (0.0..=127.0).contains(&m) {
+                push(m as u8, true, 0);
+            }
+        }
+        (Kind::Inst { scale, shapes }, Tone::Curve(off)) => {
+            for s in shapes.iter() {
+                if let Some(p) = shape_degree_at(s, beats).and_then(|d| scale.pitch(line_of(d + off))) {
+                    push(p, false, 0);
+                }
+            }
+        }
+        (Kind::Drums { map }, Tone::Row(r)) if (0.0..crate::model::drums::ROWS.len() as f64).contains(&r) && r.fract() == 0.0 => {
+            push(map.note(r as usize), false, h.val.var);
+        }
+        _ => {}
+    }
+}
+
+/// A note of one cycle (see [`cycle_notes`]): its onset in the cycle and its length, both in
+/// cycles; its pitch and velocity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CycleNote {
+    pub on: f64,
+    pub length: f64,
+    pub pitch: u8,
+    pub velocity: u8,
+}
+
+/// The notes `c` plays in cycle `k` on `kind` (a note of gain 1 at `velocity`), in time order:
+/// for a pattern played live, cycle by cycle (the piano room's code). The same events and
+/// pitches as [`generate`]; `x` follows the shapes at the onset's place in the cycle.
+pub fn cycle_notes(c: &Compiled, k: i64, kind: &Kind, velocity: u8) -> Vec<CycleNote> {
+    let mut out = Vec::new();
+    let from = Rat::int(k);
+    for h in c.pattern.onsets(from, Rat::int(k + 1)) {
+        if out.len() >= MAX_NOTES || h.val.gain <= 0.0 {
+            continue;
+        }
+        let on = (h.whole.0 - from).to_f64();
+        let length = ((h.whole.1 - h.whole.0).to_f64() * h.val.legato).max(1e-6);
+        let vel = (f64::from(velocity) * h.val.gain).round().clamp(1.0, 127.0) as u8;
+        hap_pitches(kind, &h, on * 4.0, |pitch, _, _| out.push(CycleNote { on, length, pitch, velocity: vel }));
+    }
+    out.sort_by(|a, b| a.on.total_cmp(&b.on).then(a.pitch.cmp(&b.pitch)));
+    out.dedup_by(|a, b| a.on == b.on && a.pitch == b.pitch);
+    out
 }
 
 #[cfg(test)]
