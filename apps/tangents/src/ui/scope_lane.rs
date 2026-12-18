@@ -62,6 +62,14 @@ pub enum Body<'a> {
     Notes(&'a [(f64, f64, u8)]),
     /// A chord take's progression (see `app::sections`).
     Chords(&'a [ChordSpan]),
+    /// The events lane's memory (see `app::events`), the categories drawn (by `Cat::index`).
+    Events(&'a EventsBody, [bool; 5]),
+}
+
+/// What the events lane draws, in capture beats from the window's start (see `app::events`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EventsBody {
+    pub chords: Vec<ChordSpan>,
 }
 
 /// A stretch of a chord take: capture beats `from` … `to`, its colour (none: off) and name, and
@@ -218,6 +226,7 @@ impl canvas::Program<LaneInput> for Lane<'_> {
             Body::Wave(w) => self.wave(&mut f, bounds.size(), w),
             Body::Notes(n) => self.notes(&mut f, bounds.size(), n),
             Body::Chords(c) => self.chords(&mut f, bounds.size(), c),
+            Body::Events(e, cats) => self.events(&mut f, bounds.size(), e, cats),
         }
         self.words(&mut f, bounds.size());
         vec![f.into_geometry()]
@@ -434,6 +443,20 @@ impl Lane<'_> {
     /// vector edge along its top and a tick at its start, its name where it fits; off a dotted
     /// empty stretch.
     fn chords(&self, f: &mut Frame, s: Size, spans: &[ChordSpan]) {
+        self.chord_blocks(f, s, spans);
+        self.beam(f, s);
+    }
+
+    /// The events lane: each category kept, in its own quiet style, the beam on top.
+    fn events(&self, f: &mut Frame, s: Size, e: &EventsBody, cats: [bool; 5]) {
+        if cats[0] {
+            self.chord_blocks(f, s, &e.chords);
+        }
+        self.beam(f, s);
+    }
+
+    /// The chord blocks (see [`Self::chords`]).
+    fn chord_blocks(&self, f: &mut Frame, s: Size, spans: &[ChordSpan]) {
         let (top, ih) = inner(s.height);
         let end = self.take_end();
         let size = theme::CAPTION - 1.5;
@@ -476,7 +499,6 @@ impl Lane<'_> {
                 label(f, &c.name, Point::new(x0 + 4.0, top + ih / 2.0 + 1.0), size, self.a(theme::text()), Alignment::Left);
             }
         }
-        self.beam(f, s);
     }
 
     /// The loop: a quiet wash between its handles, the handles, its playhead.

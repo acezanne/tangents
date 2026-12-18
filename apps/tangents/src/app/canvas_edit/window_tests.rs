@@ -304,6 +304,8 @@ fn a_point_subselection_drags_at_the_first_press() {
 /// and right handles are over the pitch gutter and the bar buttons), and the window.
 fn full_width() -> Option<(Look, Vector)> {
     let (mut look, _) = window(vec![])?;
+    // Tall enough for room under or over a full-height box (the events lane takes some).
+    look.step("size=1440x1000").ok()?;
     let _ = look.app.update(Message::ZoomFit);
     look.settle(&[]);
     // Where the canvas is now (a press on its empty grid says).

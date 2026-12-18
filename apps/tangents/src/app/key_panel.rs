@@ -446,7 +446,7 @@ impl Tangents {
         if editors <= 0.0 {
             return full;
         }
-        let rest = super::chords::ROW_H + self.take_lane_h() + self.tools_row_h() + super::chord_panel::DRUMS_LEAST;
+        let rest = super::chords::ROW_H + self.events_slot_h() + self.tools_row_h() + super::chord_panel::DRUMS_LEAST;
         if editors - rest - full.h - BELOW < super::chord_panel::CANVAS_KEEP { self.key_geo_at(width, true) } else { full }
     }
 

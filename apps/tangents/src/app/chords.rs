@@ -231,7 +231,8 @@ impl Tangents {
         self.projects.set_chords(field);
         self.apply_chords(timed);
         if let Some((chord, before)) = hand {
-            self.sections_chosen(chord, at, before, begin);
+            self.sections_chosen(chord, at, before.clone(), begin);
+            self.events_chord(at, before);
         }
     }
 
@@ -451,7 +452,7 @@ impl Tangents {
 
     /// The field's height as laid out.
     pub(super) fn chords_h(&self) -> f32 {
-        ROW_H + self.take_lane_h() + self.chord_panel_h()
+        ROW_H + self.events_slot_h() + self.chord_panel_h()
     }
 
     /// The scale the field shows: the active instrument's, or its root in the borrowed mode.
@@ -638,8 +639,8 @@ impl Tangents {
             .height(ROW_H);
         let tail = crate::model::viewport::TAIL;
         let top = row![blocks, container(chevron).center_x(tail).center_y(ROW_H).width(tail)].align_y(Alignment::Center).height(ROW_H);
-        // The take's lane under the row (no height without one).
-        column![top, self.take_lane()].into()
+        // The events lane under the row (a chord take's lane in its place while one runs).
+        column![top, self.events_slot(room)].into()
     }
 
     /// The lane's mode toggle, in the canvas margin left of the lane: the key's chords (a

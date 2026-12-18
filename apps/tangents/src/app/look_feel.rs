@@ -431,6 +431,7 @@ impl Tangents {
                     "move a slider or pad in the inspector: a little scope opens under its row. pick beats (top) or bars \
                      (bottom) of what you did, hear it loop, keep it as a matrix take.",
                 ),
+                sp::setting("events lane", self.events_shown_switch()),
                 sp::setting_valued("curve colour", swatches, now.name(dark)),
                 sp::note("canvas shapes made modulation curves are drawn dotted in it."),
             ],

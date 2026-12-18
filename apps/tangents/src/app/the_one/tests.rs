@@ -267,7 +267,8 @@ fn the_handle_has_the_menu_and_the_rest_of_the_ruler_not() {
     let head = |l: &crate::look::Look| matches!(l.app.ctx.menu.as_ref().map(|m| &m.kind), Some(MenuKind::Head { .. }));
     // Where the handle is: found by right clicks over the top left of the canvas.
     let mut found = None;
-    'find: for y in (90..150).step_by(4) {
+    // (Lower by the events lane under the chord row, see `events`.)
+    'find: for y in (90..220).step_by(4) {
         for x in (100..200).step_by(4) {
             l.step(&format!("rclick={x},{y}")).unwrap();
             if head(&l) {

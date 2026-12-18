@@ -124,6 +124,9 @@ pub struct Prefs {
     /// see `app::wrap_draw`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrap_draw_off: bool,
+    /// The events lane: hidden, open, its categories (None: its defaults; see `app::events`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<crate::model::events::EventPrefs>,
 }
 
 /// The picture of the main output behind the window: the bottom-left button steps through
@@ -265,6 +268,7 @@ impl Default for Prefs {
             autorepeat_roll: false,
             autorepeat_off: false,
             wrap_draw_off: false,
+            events: None,
         }
     }
 }

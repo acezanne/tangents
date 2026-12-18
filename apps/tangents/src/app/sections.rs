@@ -205,7 +205,7 @@ impl Tangents {
     }
 
     /// The song's beat now (within its loop).
-    fn sec_beat(&self) -> f64 {
+    pub(super) fn sec_beat(&self) -> f64 {
         self.studio.ticks_at(self.timeline_now()) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64
     }
 
@@ -216,7 +216,7 @@ impl Tangents {
     }
 
     /// Beats from now until free-clock sample `at` (none: now).
-    fn beats_until(&self, at: Option<i64>) -> f64 {
+    pub(super) fn beats_until(&self, at: Option<i64>) -> f64 {
         at.map_or(0.0, |at| ((at - self.sec_free()) as f64 / self.samples_per_beat().max(1.0)).max(0.0))
     }
 
@@ -400,12 +400,7 @@ impl Tangents {
         let Some(t) = &self.sections.take else { return };
         let (Stage::Picking, Some(r)) = (t.stage, t.region) else { return };
         let steps = sec::from_take(&t.steps, r);
-        let mut all = self.projects.meta.sections.clone();
-        let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
-        let name = sec::next_name(&names);
-        let id = all.iter().map(|s| s.id).max().unwrap_or(0) + 1;
-        all.push(Section { id, name: name.clone(), beats: r.beats(), steps });
-        self.put_sections(&format!("part {name}"), all);
+        let (id, name) = self.new_part(r.beats(), steps);
         self.sections.take = None;
         if let Some(p) = &mut self.sections.play {
             p.preview = false;
@@ -442,7 +437,7 @@ impl Tangents {
 
     /// Escape taken by a take (audio, piano roll or chords) or a part's rename.
     pub(super) fn lane_escape(&mut self) -> bool {
-        self.rec_escape() || self.sections_escape()
+        self.rec_escape() || self.sections_escape() || self.events_escape()
     }
 
     /// Space: a take recording stops. Whether it took the key.
@@ -504,6 +499,17 @@ impl Tangents {
     }
 
     // ---- parts ----------------------------------------------------------------------------
+
+    /// A new part of `beats` with `steps` (one undo step), named next: its id and name.
+    pub(super) fn new_part(&mut self, beats: f64, steps: Vec<Step>) -> (u64, String) {
+        let mut all = self.projects.meta.sections.clone();
+        let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
+        let name = sec::next_name(&names);
+        let id = all.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        all.push(Section { id, name: name.clone(), beats, steps });
+        self.put_sections(&format!("part {name}"), all);
+        (id, name)
+    }
 
     /// The parts as `all`, one undo step `label`.
     fn put_sections(&mut self, label: &str, all: Vec<Section>) {
@@ -768,13 +774,13 @@ impl Tangents {
 
     /// A sounding's colour: its root's by note (the look's switch), the accent by track; off
     /// none.
-    fn sounding_ink(&self, s: &Sounding) -> Option<iced::Color> {
+    pub(super) fn sounding_ink(&self, s: &Sounding) -> Option<iced::Color> {
         let (root, _) = sounding_words(s, self.projects.meta.chords.voicing);
         root.map(|pc| self.chord_tint(pc).unwrap_or_else(theme::accent))
     }
 
     /// A sounding's other tones' colours (after its root), by note; by track or off none.
-    fn sounding_tones(&self, s: &Sounding) -> Vec<iced::Color> {
+    pub(super) fn sounding_tones(&self, s: &Sounding) -> Vec<iced::Color> {
         let Some(p) = &s.pick else { return Vec::new() };
         chords::realise(p, s.root, &s.mode, self.projects.meta.chords.voicing).map_or_else(Vec::new, |(_, c)| self.chord_inks(&c).into_iter().skip(1).collect())
     }

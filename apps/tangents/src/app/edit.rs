@@ -413,8 +413,9 @@ impl Tangents {
         let (r0, m0) = self.studio.key();
         let (root, mode) = (root.unwrap_or(r0), mode.unwrap_or(m0));
         self.rendered_action("key", |s, k| s.set_key(k, root, &mode));
-        // A chord take records the modulation.
+        // A chord take records the modulation, as does the events lane.
         self.sections_key();
+        self.events_key();
     }
 
     pub(super) fn set_instrument(&mut self, part: Part, plugin: &str) {

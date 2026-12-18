@@ -456,8 +456,10 @@ mod tests {
     #[test]
     fn fit_shows_the_whole_arrangement_and_every_drum_row() {
         let mut a = app();
-        // (620: the chord row is ten points taller since its blocks.)
-        a.editors_h.set(620.0);
+        // (620: the chord row is ten points taller since its blocks; 676: the events lane under
+        // it, see `events`.)
+        let h = 620.0 + a.events_h();
+        a.editors_h.set(h);
         let _ = a.update(Message::ZoomH(1.0));
         let _ = a.update(Message::ZoomV(0.3));
         let _ = a.update(Message::ZoomFit);
@@ -469,7 +471,7 @@ mod tests {
         assert!((V_MIN..V_MAX).contains(&v));
         // Every drum row shows under an editor of at least its least height.
         let fixed = a.chords_h() + crate::model::automation::HEADER_H + crate::model::automation::LANE_H;
-        assert!(620.0 - fixed - a.lanes_h() >= crate::app::view::MIN_EDITOR_H - 0.01);
+        assert!(h - fixed - a.lanes_h() >= crate::app::view::MIN_EDITOR_H - 0.01);
         // A taller window fits taller.
         a.editors_h.set(1400.0);
         assert!(a.fitting_v() > v);

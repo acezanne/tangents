@@ -14,6 +14,7 @@ pub mod add_hover;
 pub mod agent;
 pub mod autoauto;
 pub mod edge_handles;
+pub mod events;
 mod autorepeat;
 mod stairs;
 mod wrap_draw;
@@ -463,6 +464,8 @@ pub enum Message {
     Chords(chords::ChordMsg),
     /// Song parts: a chord take's lane, the parts (see `sections`).
     Section(sections::SectionMsg),
+    /// The events lane (see `events`).
+    Events(events::EventsMsg),
     /// The toolbar's export and session record (see `export`).
     Export(export::ExportMsg),
     /// The audio devices (the settings popup).
@@ -694,6 +697,8 @@ pub struct Tangents {
     pub(crate) bind: bind::BindState,
     /// Song parts: a chord take, the part playing (see `sections`).
     pub(crate) sections: sections::SectionState,
+    /// The events lane's memory (see `events`).
+    pub(crate) events: events::EventsState,
     /// The windows, and the matrix window's own state (see `matrix_window`).
     pub(crate) mx: matrix_window::MatrixUi,
     /// The toolbar's add menu opening on hover (see `add_hover`).
@@ -1894,6 +1899,7 @@ impl Tangents {
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
         chord_state.panel.hover_play = projects.store.as_ref().is_some_and(|s| s.prefs().chords_hover_play);
         let brick_lufs = projects.store.as_ref().is_some_and(|s| s.prefs().brick_lufs);
+        let event_prefs = projects.store.as_ref().and_then(|s| s.prefs().events).unwrap_or_default();
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
         let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         let ar = autorepeat::AutoRepeat::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
@@ -2048,6 +2054,7 @@ impl Tangents {
             auto: autoauto::AutoState::default(),
             bind: bind::BindState::default(),
             sections: sections::SectionState::default(),
+            events: events::EventsState::with(event_prefs),
             mx: matrix_window::MatrixUi::new(matrix_place),
             add_hover: add_hover::AddHover::default(),
             variance,
@@ -2383,6 +2390,7 @@ impl Tangents {
             Message::Rig(m) => self.rig_msg(m),
             Message::Chords(m) => self.chord_msg(m),
             Message::Section(m) => return self.section_msg(m),
+            Message::Events(m) => self.events_msg(m),
             Message::Export(m) => return self.export_msg(m),
             Message::Devices(m) => return self.devices_msg(m),
             Message::Extract(m) => self.extract_msg(m),
@@ -2889,6 +2897,7 @@ impl Tangents {
         self.chords_tick();
         self.drive_tick();
         self.sections_tick();
+        self.events_tick();
         self.devices_tick();
         self.extract_tick();
         self.controls_tick();

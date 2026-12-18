@@ -13,6 +13,7 @@ pub mod block;
 pub mod canvas;
 pub mod capture;
 pub mod chords;
+pub mod events;
 pub mod cut;
 pub mod drum_select;
 pub mod drum_take;
