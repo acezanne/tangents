@@ -36,7 +36,9 @@
 //! switches, both off at first): notes played live (clicked, typed, the devices') and a file's
 //! notes go to the nearest pitch of the scale, each with its own switch (see `sound::Snap`).
 
+mod beats;
 mod capture;
+mod found;
 pub mod code_play;
 pub mod doc;
 mod metronome;
@@ -45,11 +47,14 @@ mod panel;
 pub mod roll;
 mod scrub;
 pub mod sound;
+mod sync;
 pub mod timeline;
 #[cfg(test)]
 mod sound_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod sync_tests;
 
 use super::{Message, Tangents};
 use crate::model::project::{PianoRoomPrefs, Prefs, RoomColors};
@@ -181,6 +186,10 @@ pub enum RoomMsg {
     RollPlay,
     /// The scrub velocity damper's slider.
     ScrubVel(crate::ui::range::RangeInput),
+    /// Time & key › found bars: a correction, the switch.
+    Found(found::FoundMsg),
+    /// Look & feel › roll: the bottom roll's notes in the note colours (true: pressed).
+    RollColours(bool),
 }
 
 /// The panel's three sections and their subsections, each folded to its heading and one line
@@ -535,6 +544,15 @@ pub struct RoomState {
     pub file_name: Option<String>,
     /// Input › code: its text, tempo, and the pattern playing.
     pub code: code_play::CodeState,
+    /// The bars found in free playing (see `found`).
+    pub found: found::Found,
+    /// The click running on the timeline, the scrubbed clicks struck (see `sync`), what was
+    /// playing when the pane was grabbed.
+    pub click_running: bool,
+    pub click_shots: usize,
+    pub resume: Option<sync::Resume>,
+    /// The bottom roll's notes in the note colours (the holographic pane's; kept).
+    pub roll_colours: bool,
 }
 
 impl RoomState {
@@ -637,6 +655,11 @@ impl RoomState {
             file_name: None,
             // The room's tempo (the code's kept before it, if any).
             code: code_play::CodeState::new(saved.and_then(|s| s.code.as_deref()).unwrap_or_default(), saved.and_then(|s| s.bpm.or(s.code_bpm)).unwrap_or(code_play::BPM)),
+            click_running: false,
+            click_shots: 0,
+            resume: None,
+            found: found::Found::new(saved.is_some_and(|s| s.found_bars_off)),
+            roll_colours: saved.is_some_and(|s| s.roll_colours),
         }
     }
 
@@ -686,6 +709,8 @@ impl RoomState {
             click_level: (self.click_level != metronome::LEVEL).then_some(self.click_level),
             metronome_at: (self.metronome_at != metronome::AT).then_some(self.metronome_at),
             capture_off: self.capture.off,
+            found_bars_off: self.found.off,
+            roll_colours: self.roll_colours,
         }
     }
 
@@ -780,7 +805,7 @@ impl RoomState {
             RoomColour::Background2 => self.gradient(mode) != room3d::Gradient::Plain,
             RoomColour::Wood => self.textures > 0.0,
             RoomColour::Pane => holo,
-            RoomColour::Note => holo && self.note_scale.is_none(),
+            RoomColour::Note => (holo || self.roll_colours) && self.note_scale.is_none(),
             RoomColour::Background | RoomColour::Lines => true,
         }
     }
@@ -811,6 +836,24 @@ impl RoomState {
             }
             None => self.colour(RoomColour::Note, mode).0,
         }
+    }
+
+    /// The bottom roll's notes' colours by pitch while "note colours in roll" is on (the
+    /// holographic notes' own: [`Self::note_rgb`]), else none (the accent).
+    pub fn roll_note_colours(&self, mode: Mode) -> Option<Box<[iced::Color; 128]>> {
+        if !self.roll_colours {
+            return None;
+        }
+        let mut c = Box::new([iced::Color::BLACK; 128]);
+        for (p, slot) in (0u8..128).zip(c.iter_mut()) {
+            *slot = self.note_rgb(p, mode);
+        }
+        Some(c)
+    }
+
+    /// The pane held by the pointer.
+    pub fn hold_on(&self) -> bool {
+        self.hold.is_some()
     }
 
     /// The room's clock at `now` (seconds since it opened).
@@ -920,6 +963,15 @@ impl Tangents {
             RoomMsg::RollFit => self.room_fit(),
             RoomMsg::RollPlay => self.room_transport(),
             RoomMsg::ScrubVel(i) => self.room_slider(Slider::ScrubVel, i),
+            RoomMsg::Found(m) => self.room_found(m),
+            RoomMsg::RollColours(true) => {
+                self.room.roll_colours = !self.room.roll_colours;
+                if self.room.colour_open.is_some_and(|w| !self.room.colour_enabled(w, self.look.prefs.mode)) {
+                    self.room.colour_open = None;
+                }
+                self.room_save_prefs();
+            }
+            RoomMsg::RollColours(false) => {}
             RoomMsg::Floor(i) => self.room_floor(i),
             RoomMsg::Root(r) => {
                 self.view.popup = None;
@@ -1035,7 +1087,7 @@ impl Tangents {
             RoomMsg::ClickLevel(i) => self.room_click_level(i),
             RoomMsg::NoteScale(s) => {
                 self.view.popup = None;
-                if self.room.roll_mod == RollMod::Holographic {
+                if self.room.roll_mod == RollMod::Holographic || self.room.roll_colours {
                     self.room.note_scale = s;
                     if s.is_some() && self.room.colour_open == Some(RoomColour::Note) {
                         self.room.colour_open = None;
@@ -1161,8 +1213,9 @@ impl Tangents {
         self.room_doc_tick(now);
         self.room_heard();
         self.room_capture_tick(now);
+        self.room_found_tick();
         self.room_glide(now);
-        self.room_click_follow();
+        self.room_click_sync();
         let r = &mut self.room;
         let t = r.clock(now);
         let dt = r.stepped.map_or(0.0, |s| now.saturating_duration_since(s).as_secs_f32()).min(0.25);
@@ -1668,6 +1721,7 @@ impl Tangents {
             band: self.room_band(),
             strip: self.room_strip_on(),
             gaps: self.room_gaps(),
+            colours: self.room_note_colours(),
         };
         let roll: Element<'_, roll::RollInput> = canvas(view).width(Length::Fill).height(r.roll_h).into();
         let corner = container(self.room_roll_corner()).padding(Padding { left: 16.0, bottom: 6.0, ..Padding::ZERO }).align_bottom(r.roll_h);
@@ -1680,6 +1734,11 @@ impl Tangents {
         let home = crate::ui::squiggle::home(30.0, Message::Room(RoomMsg::Leave));
         let back = container(home).padding(Padding { top: theme::TOOLBAR_TOP + 8.0, left: 16.0, ..Padding::ZERO });
         stack![room, roll, panel, back, self.window_corner(false)].width(Length::Fill).height(Length::Fill).into()
+    }
+
+    /// The bottom roll's notes' colours (see [`RoomState::roll_note_colours`]).
+    fn room_note_colours(&self) -> Option<Box<[iced::Color; 128]>> {
+        self.room.roll_note_colours(self.look.prefs.mode)
     }
 
     /// What the room draws now.
@@ -1732,7 +1791,8 @@ impl Tangents {
     /// gradient), `piano-room:inst:<piano|synth|mid|noise>` (the room's instrument),
     /// `piano-room:fx:<plugin id>` (an effect added to the room's channel),
     /// `piano-room:metronome` (on, its pendulum out, bars 2–3 chosen to loop),
-    /// `piano-room:captures` (two made-up captures listed, input › captures open).
+    /// `piano-room:captures` (two made-up captures listed, input › captures open),
+    /// `piano-room:found`, `piano-room:found-loop` (free playing, its bars found; two chosen).
     pub(super) fn look_room(&mut self, what: &str) -> bool {
         if !self.room.open {
             self.room_enter();
@@ -1811,6 +1871,8 @@ impl Tangents {
                 return true;
             }
             "piano-room:file" => return self.look_room_file(),
+            "piano-room:found" => return self.look_room_found(false),
+            "piano-room:found-loop" => return self.look_room_found(true),
             "piano-room:metronome" => {
                 self.room.metronome = true;
                 self.room.time = 0.25 + 0.5 * 1.5;

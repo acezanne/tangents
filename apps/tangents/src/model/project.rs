@@ -327,6 +327,12 @@ pub struct PianoRoomPrefs {
     /// Capturing what is played switched off (on at first).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub capture_off: bool,
+    /// The bars found in free playing hidden (shown at first).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub found_bars_off: bool,
+    /// The bottom roll's notes in the note colours (the holographic pane's).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub roll_colours: bool,
 }
 
 /// One theme mode's piano room colours ("#rrggbb"; `None`: the theme's main background, the

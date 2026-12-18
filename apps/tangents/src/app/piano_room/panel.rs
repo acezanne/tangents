@@ -127,7 +127,18 @@ impl Tangents {
             ]
             .spacing(gap)
             .into(),
-            Fold::Roll => column![self.room_roll_mod(), self.room_holo()].spacing(gap).into(),
+            Fold::Roll => column![
+                self.room_roll_mod(),
+                switch_row(
+                    "note colours in roll",
+                    r.roll_colours,
+                    RoomMsg::RollColours,
+                    "the bottom roll's notes in the note colours below (fixed, or by scale), as the holographic pane's"
+                ),
+                self.room_holo()
+            ]
+            .spacing(gap)
+            .into(),
             Fold::Floor => column![
                 self.room_floor_pad(),
                 switch_row("hatch floor", r.hatch_floor, RoomMsg::HatchFloor, "the piano's shadows on the floor drawn as pen hatching")
@@ -394,7 +405,36 @@ impl Tangents {
         let v = r.click_level;
         let s = crate::ui::range::view(crate::ui::range::Range { heads: vec![v], ink: theme::accent(), automated: false }, |i| Message::Room(RoomMsg::ClickLevel(i)));
         let level = tip(labelled("click", s, format!("{:.0}%", v * 100.0)), "the metronome's level (double-click: 70 %)");
-        vec![tempo, meter, metronome, level]
+        vec![tempo, meter, metronome, level, self.room_found_rows()]
+    }
+
+    /// Time & key › found bars: the switch and what was found ("≈ 92 bpm · 4/4"), then the
+    /// corrections (÷2, ×2, shift, 3 ↔ 4), there while bars are found.
+    fn room_found_rows(&self) -> Element<'_, Message> {
+        use super::found::FoundMsg;
+        let r = &self.room;
+        let sw: Element<'_, switch::SwitchInput> = iced::widget::canvas(switch::Switch { on: !r.found.off, driven: false }).width(switch::WIDTH).height(switch::HEIGHT).into();
+        let sw = sw.map(|i| Message::Room(RoomMsg::Found(FoundMsg::Switch(i == switch::SwitchInput::Press))));
+        let l = container(text("found bars").type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(LABEL_W);
+        let words = text(self.room_found_words()).type_size(CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
+        let head = tip(
+            row![l, sw, space().width(Length::Fill), words].spacing(6).align_y(Alignment::Center),
+            "with the metronome off, bars and beats found in what you play: drawn in the roll where you put them (drag a bar line in the strip to where it belongs)",
+        );
+        let can = r.found_map().is_some();
+        let fix = |label: &'static str, m: FoundMsg, words: &'static str| {
+            tip(button(text(label).type_size(CAPTION)).padding([2, 8]).style(theme::pill).on_press_maybe(can.then_some(Message::Room(RoomMsg::Found(m)))), words)
+        };
+        let fixes = row![
+            space().width(LABEL_W),
+            fix("÷2", FoundMsg::Half, "half as many beats: the beat twice as long"),
+            fix("×2", FoundMsg::Double, "twice as many beats: the beat half as long"),
+            fix("shift", FoundMsg::Shift, "the bar begins one beat later (lets dragged lines go)"),
+            fix("3 ↔ 4", FoundMsg::Metre, "three beats to a bar or four"),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        column![head, fixes].spacing(theme::ITEM_GAP).into()
     }
 
     /// Input › captures: the switch, those kept (a click loads one), the folder.
@@ -551,11 +591,13 @@ impl Tangents {
         }
         col = col.push(colour(RoomColour::Pane, "the pane's colour (reset: the room's lines' colour)"));
         let scale = r.note_scale;
+        // The notes' colours serve the bottom roll too (its switch above).
+        let notes_on = on || r.roll_colours;
         let options = vec![
-            ("fixed".to_string(), scale.is_none(), on.then_some(Message::Room(RoomMsg::NoteScale(None)))),
-            ("scale".to_string(), scale.is_some(), on.then_some(Message::Room(RoomMsg::NoteScale(Some(scale.unwrap_or_default()))))),
+            ("fixed".to_string(), scale.is_none(), notes_on.then_some(Message::Room(RoomMsg::NoteScale(None)))),
+            ("scale".to_string(), scale.is_some(), notes_on.then_some(Message::Room(RoomMsg::NoteScale(Some(scale.unwrap_or_default()))))),
         ];
-        let label = container(text("notes").type_size(TEXT_SM).color(dim(theme::text_dim(), on))).width(LABEL_W);
+        let label = container(text("notes").type_size(TEXT_SM).color(dim(theme::text_dim(), notes_on))).width(LABEL_W);
         let switch = tip(crate::ui::controls::group(options), "the notes in one colour, or each in its pitch's colour (the room's root as the tonic)");
         col = col.push(row![label, space().width(Length::Fill), switch].align_y(Alignment::Center));
         col = col.push(colour(RoomColour::Note, "the notes' colour, when fixed (reset: the accent)"));

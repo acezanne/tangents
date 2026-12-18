@@ -124,7 +124,9 @@ impl Tangents {
             RollInput::Resize(dy) => r.roll_h = (r.roll_h - dy).clamp(super::ROLL_MIN, super::ROLL_MAX),
             RollInput::Done | RollInput::HeadDone => self.room_save_prefs(),
             RollInput::Grab(x) => {
-                // Caught: the glide stops, what plays pauses (and stays paused).
+                // Caught: the glide stops, what plays pauses (to play on after, see `sync`).
+                self.room_scrub_begin();
+                let r = &mut self.room;
                 r.glide = timeline::Glide::default();
                 if let Some(f) = &r.file {
                     f.set_paused(true);
@@ -136,6 +138,7 @@ impl Tangents {
                 let head = r.head();
                 let secs = r.secs(now);
                 r.hold = Some(Hold::new(x, head, secs));
+                self.room_click();
             }
             RollInput::Move(x) => {
                 let secs = r.secs(now);
@@ -151,6 +154,11 @@ impl Tangents {
                 if let Some(h) = r.hold.take() {
                     r.glide = timeline::Glide { v: h.release(secs, r.zoom) };
                     r.glide_at = Some(now);
+                    if !r.glide.moving() {
+                        self.room_scrub_end();
+                    } else {
+                        self.room_glide_hand_back();
+                    }
                 }
             }
             RollInput::Head(share) => r.playhead = share.clamp(0.0, 1.0),
@@ -196,6 +204,7 @@ impl Tangents {
         }
         let secs = r.secs(now);
         let damper = r.scrub_vel;
+        self.room_click_scrub(from, at);
         for i in crossed {
             let (p, s, e, v) = notes[i];
             self.room_strike(p, timeline::damped(v, damper), timeline::scrub_len(e - s, speed), secs);
@@ -229,7 +238,8 @@ impl Tangents {
     /// due.
     pub(super) fn room_glide(&mut self, now: Instant) {
         let r = &mut self.room;
-        if r.hold.is_none() && r.glide.moving() {
+        let gliding = r.hold.is_none() && r.glide.moving();
+        if gliding {
             let dt = r.glide_at.map_or(1.0 / 60.0, |t| now.saturating_duration_since(t).as_secs_f64().min(0.25));
             let speed = r.glide.v.abs();
             let d = r.glide.step(dt, r.zoom);
@@ -237,6 +247,10 @@ impl Tangents {
             if !self.room_move_head(to, speed, now) {
                 self.room.glide = timeline::Glide::default();
             }
+        }
+        // The glide eased into playback, or at rest: what was playing plays on.
+        if gliding && !self.room_glide_hand_back() && !self.room.glide.moving() {
+            self.room_click();
         }
         self.room.glide_at = Some(now);
         let secs = self.room.secs(now);
@@ -289,6 +303,19 @@ impl Tangents {
                 p.seek(r.roll.span(end).map_or(0.0, |s| s.0));
             }
             p.set_paused(!p.paused());
+            return;
+        }
+        // The metronome on, the live timeline plays: paused, it holds where it is; played again,
+        // it goes on from there (see `sync`).
+        if r.metronome && r.view.is_none() {
+            r.view = Some(r.head());
+            self.room_click_sync();
+            return;
+        }
+        if r.metronome && r.roll.is_empty() {
+            let head = r.head();
+            self.room_live_on(head);
+            self.room_click_sync();
             return;
         }
         if !r.roll.is_empty() {
@@ -348,8 +375,8 @@ impl Tangents {
             .width(110)
             .style(theme::zoom_slider);
         let fit = button(text("fit").type_size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(Message::Room(RoomMsg::RollFit));
-        let playing = r.file.as_ref().is_some_and(|f| !f.paused()) || r.replay.as_ref().is_some_and(|p| !p.paused());
-        let can = r.file.is_some() || r.replay.is_some() || !r.roll.is_empty() || r.schedule.is_some();
+        let playing = r.file.as_ref().is_some_and(|f| !f.paused()) || r.replay.as_ref().is_some_and(|p| !p.paused()) || (r.metronome && r.advancing());
+        let can = r.file.is_some() || r.replay.is_some() || !r.roll.is_empty() || r.schedule.is_some() || r.metronome;
         let glyph = if playing { crate::ui::icons::Icon::Pause } else { crate::ui::icons::Icon::Play };
         let play = crate::ui::menu::icon_button(glyph, 18.0, can.then_some(Message::Room(RoomMsg::RollPlay)), playing);
         let what = if r.shows_file() { "the file" } else { "what was played" };

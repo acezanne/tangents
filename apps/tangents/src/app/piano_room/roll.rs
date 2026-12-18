@@ -191,6 +191,20 @@ pub struct RollView {
     pub band: Option<(f64, f64)>,
     pub strip: bool,
     pub gaps: Vec<Gap>,
+    /// The notes' colours by pitch ("note colours in roll"; none: the accent).
+    pub colours: Option<Box<[Color; 128]>>,
+}
+
+impl RollView {
+    /// A note's colour: its pitch's, or the accent.
+    pub fn note_colour(&self, pitch: u8) -> Color {
+        self.colours.as_ref().and_then(|c| c.get(usize::from(pitch)).copied()).unwrap_or(self.accent)
+    }
+
+    /// The missing spans' outline: middle c's note colour, or the accent.
+    fn gap_colour(&self) -> Color {
+        self.colours.as_ref().map_or(self.accent, |c| c[60])
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -358,7 +372,7 @@ impl canvas::Program<RollInput> for RollView {
             }
             let a = edge((x0.max(0.0) + x1.min(w)) / 2.0);
             let r = Rectangle::new(Point::new(x0.max(0.0), y_of(b.pitch)), Size::new((x1.min(w) - x0.max(0.0)).max(1.0), bar_h));
-            f.fill_rectangle(r.position(), r.size(), theme::fade(self.accent, a * if b.held { 1.0 } else { 0.82 }));
+            f.fill_rectangle(r.position(), r.size(), theme::fade(self.note_colour(b.pitch), a * if b.held { 1.0 } else { 0.82 }));
         }
         // A missing file's spans: hollow outlines, their words on hover.
         for g in &self.gaps {
@@ -367,7 +381,7 @@ impl canvas::Program<RollInput> for RollView {
                 continue;
             }
             let r = Rectangle::new(Point::new(x0.max(0.0) + 0.5, top + 0.5), Size::new((x1.min(w) - x0.max(0.0) - 1.0).max(1.0), (h - top - 3.0).max(1.0)));
-            f.stroke(&Path::rectangle(r.position(), r.size()), Stroke::default().with_width(1.0).with_color(theme::fade(self.accent, 0.5)));
+            f.stroke(&Path::rectangle(r.position(), r.size()), Stroke::default().with_width(1.0).with_color(theme::fade(self.gap_colour(), 0.5)));
             if over.is_some_and(|p| p.x >= x0 && p.x <= x1 && p.y > top) {
                 f.fill_text(Text {
                     content: g.words.clone(),

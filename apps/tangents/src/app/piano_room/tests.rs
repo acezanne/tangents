@@ -50,6 +50,8 @@ fn plain() -> PianoRoomPrefs {
         click_level: None,
         metronome_at: None,
         capture_off: false,
+        found_bars_off: false,
+        roll_colours: false,
     }
 }
 
@@ -746,7 +748,7 @@ fn struck(a: &Tangents, secs: u64) -> Vec<(u8, u8)> {
 }
 
 #[test]
-fn dragging_the_roll_scrubs_a_file_its_crossed_notes_sound_damped_and_it_stays_paused() {
+fn dragging_the_roll_scrubs_a_file_its_crossed_notes_sound_damped_and_it_plays_on_after() {
     use super::roll::RollInput::{Grab, Let, Move};
     let mut a = entered();
     let _dir = dropped(&mut a);
@@ -772,6 +774,9 @@ fn dragging_the_roll_scrubs_a_file_its_crossed_notes_sound_damped_and_it_stays_p
     assert_eq!(a.room.file.as_ref().unwrap().position(), 0.0);
     roll(&mut a, Let(500.0), t0 + Duration::from_millis(900));
     assert!(!a.room.glide.moving(), "held still before letting go: no glide");
+    // It was playing when grabbed: it plays on (see `sync`); paused again here.
+    assert!(!a.room.file.as_ref().unwrap().paused(), "let go: it plays on");
+    a.room.file.as_ref().unwrap().set_paused(true);
     // Scrubbed notes let go once their time is up (at most 4 s), and the file stays paused.
     let mut t = t0 + Duration::from_secs(1);
     for _ in 0..300 {
@@ -867,6 +872,7 @@ fn the_playhead_drags_anywhere_across_and_is_kept() {
         band: None,
         strip: false,
         gaps: Vec::new(),
+        colours: None,
     };
     let bounds = iced::Rectangle::new(iced::Point::new(0.0, 500.0), iced::Size::new(800.0, 120.0));
     let press = iced::widget::canvas::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));

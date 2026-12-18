@@ -30,8 +30,6 @@ pub const DENOMINATORS: [u8; 4] = [2, 4, 8, 16];
 pub const AT: [f32; 2] = [0.62, 0.66];
 /// The pendulum's swing either way (radians).
 pub const SWING: f32 = 0.42;
-/// The click is moved onto the playhead's beat when this far off (seconds).
-const SLIP: f64 = 0.03;
 
 /// The musical clock: `bpm` beats (each the signature's denominator) a minute, `num` to a bar,
 /// bar 1 beat 1 at `t0` (seconds on the room's clock).
@@ -139,14 +137,22 @@ impl super::RoomState {
                 return (bars[i], bars[i] + len.max(1e-3));
             }
         }
+        if let Some(span) = self.found_map().and_then(|m| m.bar_span(t)) {
+            return span;
+        }
         let c = self.music();
         let k = c.bar_at(t);
         (c.bar_start(k), c.bar_start(k + 1))
     }
 
-    /// The bars chosen to loop, while the metronome is on and they belong to what is shown.
+    /// Whether the roll has bars now: the metronome's, or those found in free playing.
+    pub fn has_bars(&self) -> bool {
+        self.metronome || self.found_map().is_some()
+    }
+
+    /// The bars chosen to loop, while there are bars and they belong to what is shown.
     pub fn loop_span(&self) -> Option<(f64, f64)> {
-        self.band.filter(|_| self.metronome && self.band_file == self.shows_file())
+        self.band.filter(|_| self.has_bars() && self.band_file == self.shows_file())
     }
 }
 
@@ -155,12 +161,12 @@ impl Tangents {
     /// else the room's clock's.
     pub(super) fn room_grid(&self, w: f32) -> Vec<GridLine> {
         let r = &self.room;
-        if !r.metronome {
-            return Vec::new();
-        }
         let (a, b) = super::timeline::window(r.head(), r.zoom, r.playhead, w);
         // Beats closer than 6 points: the bars only.
         let min = 6.0 / f64::from(r.zoom.max(1e-3));
+        if !r.metronome {
+            return r.found_grid(a, b, min);
+        }
         if r.shows_file()
             && let Some(s) = &r.timed
         {
@@ -183,15 +189,19 @@ impl Tangents {
     }
 
     pub(super) fn room_strip_on(&self) -> bool {
-        self.room.metronome
+        self.room.has_bars()
     }
 
     /// The bar strip pressed, dragged, let go at `t` (see the module's words).
     pub(super) fn room_strip(&mut self, phase: Phase, t: f64) {
-        let r = &mut self.room;
-        if !r.metronome {
+        if !self.room.has_bars() {
             return;
         }
+        // A found bar line pressed: dragged (see `found`).
+        if !self.room.metronome && (self.room.found.drag.is_some() || phase == Phase::Press) && self.room_found_strip(phase, t) {
+            return;
+        }
+        let r = &mut self.room;
         let bar = r.bar_of(t);
         match phase {
             Phase::Press => {
@@ -256,14 +266,11 @@ impl Tangents {
         if !r.metronome {
             return;
         }
-        let rate = self.room_rate();
-        let c = r.music();
-        let span = r.loop_span().filter(|_| !r.shows_file()).map(|(a, b)| ((a - c.t0) * rate, (b - c.t0) * rate));
-        p.set_loop(span.filter(|s| s.0 >= 0.0).map(|(a, b)| soundcraft_time::Range::new(a.round() as i64, b.round() as i64)));
+        p.set_loop(self.room_click_span());
     }
 
     /// The room's player's sample rate.
-    fn room_rate(&self) -> f64 {
+    pub(super) fn room_rate(&self) -> f64 {
         Scoped::alt(&self.studio).map_or(48_000.0, |s| f64::from(s.engine.session().sample_rate.hz()))
     }
 
@@ -274,6 +281,8 @@ impl Tangents {
             return;
         }
         r.metronome = on;
+        // Bars chosen on the other grid go.
+        r.band = None;
         if on {
             r.clock_t0 = f64::from(r.time);
         }
@@ -285,7 +294,10 @@ impl Tangents {
     /// The click as the room says: its document takes the tempo, signature and level; its
     /// transport runs from the clock's place while the metronome is on.
     pub(super) fn room_click(&mut self) {
-        let (bpm, (num, den), level, on) = (f64::from(self.room.code.bpm), self.room.meter, self.room.click_level, self.room.metronome);
+        // While the pane is scrubbed, the clicks as soft as the scrubbed notes (the damper).
+        let scrub = self.room.hold_on() || self.room.glide.moving();
+        let level = self.room.click_level * if scrub { self.room.scrub_vel } else { 1.0 };
+        let (bpm, (num, den), on) = (f64::from(self.room.code.bpm), self.room.meter, self.room.metronome);
         let Some(s) = Scoped::alt_mut(&mut self.studio) else { return };
         let mut changed = false;
         if (s.bpm() - bpm).abs() > 1e-6 {
@@ -303,46 +315,20 @@ impl Tangents {
         }
         let Some(p) = Scoped::alt(&self.player) else { return };
         p.set_click(Some(on));
-        if on {
-            let c = self.room.music();
-            let from = ((f64::from(self.room.time) - c.t0).max(0.0) * self.room_rate()).round() as i64;
-            p.play(from, None, None);
-        } else {
+        if !on {
             p.stop();
+            self.room.click_running = false;
         }
+        self.room_click_sync();
     }
 
     /// The click stopped (the room left).
-    pub(super) fn room_click_stop(&self) {
+    pub(super) fn room_click_stop(&mut self) {
         if let Some(p) = Scoped::alt(&self.player) {
             p.set_click(Some(false));
             p.stop();
         }
-    }
-
-    /// While something plays back, the click kept on the playhead's beat (a capture's on the
-    /// room's clock; a file's when it plays at the room's tempo: fixed, at 100 %).
-    pub(super) fn room_click_follow(&self) {
-        let r = &self.room;
-        if !r.metronome {
-            return;
-        }
-        let playing = r.file.as_ref().is_some_and(|f| !f.paused()) || r.replay.as_ref().is_some_and(|p| !p.paused());
-        if !playing {
-            return;
-        }
-        let want = if r.shows_file() {
-            let Some(s) = r.timed.as_ref().filter(|_| r.midi_fixed && (r.speed() - 1.0).abs() < 1e-6) else { return };
-            r.head() - s.beats.first().map_or(0.0, |b| b.0)
-        } else {
-            r.head() - r.music().t0
-        };
-        let Some(p) = Scoped::alt(&self.player) else { return };
-        let rate = self.room_rate();
-        let at = p.position() as f64 / rate;
-        if want >= 0.0 && (at - want).abs() > SLIP {
-            p.locate((want * rate).round() as i64);
-        }
+        self.room.click_running = false;
     }
 
     /// A tempo typed (in time & key or the code's field): taken when in bounds; the clock keeps
@@ -355,6 +341,7 @@ impl Tangents {
         let now = f64::from(r.time);
         r.clock_t0 = r.music().retempo(now, f64::from(v)).t0;
         r.code.bpm = v;
+        r.click_running = false;
         self.room_retime();
         self.room_code_follow();
         self.room_click();
@@ -388,16 +375,6 @@ impl Tangents {
             self.room_save_prefs();
         }
         self.room_click();
-    }
-
-    /// The pendulum's angle now (radians; still while off): at an end of its swing on each beat.
-    pub(super) fn room_swing(&self) -> f32 {
-        let r = &self.room;
-        if !r.metronome {
-            return 0.0;
-        }
-        let beats = r.music().beats_at(f64::from(r.time));
-        SWING * (std::f64::consts::PI * beats).cos() as f32
     }
 }
 

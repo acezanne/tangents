@@ -63,6 +63,13 @@ pub enum Line {
     /// written), at `speed` (file seconds a room second), beginning at `t`.
     Span { file: u32, t: f64, from: f64, to: f64, speed: f64, fixed: Option<f64> },
     End { t: f64 },
+    /// The bars found in free playing corrected (see `beats`): the latest of these lines holds.
+    Bars {
+        #[serde(flatten)]
+        fix: super::beats::Corrections,
+    },
+    /// A project started from bars chosen here: their span (seconds), how many, its tempo.
+    Made { t: f64, from: f64, to: f64, bars: u32, bpm: f64 },
 }
 
 /// The source's name in a capture.
@@ -137,6 +144,8 @@ pub struct Read {
     pub end: f64,
     pub notes: usize,
     pub at: Option<String>,
+    /// The found bars' corrections last kept.
+    pub fix: super::beats::Corrections,
 }
 
 /// The lines of `text` (a line cut short skipped).
@@ -195,6 +204,7 @@ pub fn read(lines: &[Line]) -> Read {
                 }
             }
             Line::End { t } => out.end = out.end.max(*t),
+            Line::Bars { fix } => out.fix = fix.clone(),
             _ => {}
         }
     }
@@ -270,6 +280,11 @@ impl Capture {
         self.waiting.extend(serde_json::to_string(line).ok());
     }
 
+    /// `line` waiting to be appended (to the file `path` names).
+    pub fn waiting_push(&mut self, line: &Line) {
+        self.waiting.extend(serde_json::to_string(line).ok());
+    }
+
     /// What waits appended to this visit's file.
     pub fn flush(&mut self) -> Result<(), String> {
         let (Some(path), false) = (&self.path, self.waiting.is_empty()) else { return Ok(()) };
@@ -293,7 +308,7 @@ impl Tangents {
     }
 
     /// `line` kept in this visit's capture.
-    fn room_put(&mut self, line: &Line) {
+    pub(super) fn room_put(&mut self, line: &Line) {
         let dir = self.room_captures_dir();
         let start = || Line::Start {
             at: chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
@@ -475,6 +490,7 @@ impl Tangents {
             }
         };
         let read = read(&lines(&text));
+        self.room_found_switch(Some(read.fix.clone()));
         self.room_stop_file();
         self.room_stop_replay();
         self.room_scrub_quiet();
@@ -497,7 +513,11 @@ impl Tangents {
             r.roll = live;
         }
         r.gaps.clear();
-        (r.loaded, r.view) = (None, None);
+        let was = r.loaded.take().is_some();
+        r.view = None;
+        if was {
+            self.room_found_switch(None);
+        }
     }
 
     /// The capture's switch.
