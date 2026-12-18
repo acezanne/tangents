@@ -38,6 +38,9 @@ pub enum Kind {
     /// A spoke of the roll mechanism's spool or wheel `0` (the supply's) or `1` (the take-up's):
     /// it turns with them (see `vs_line`).
     Spoke(u8),
+    /// The metronome on the floor: its case (`false`, moved to its place) and its pendulum
+    /// (`true`, swinging too; see `vs_line`).
+    Metronome(bool),
 }
 
 impl Kind {
@@ -49,17 +52,20 @@ impl Kind {
             Kind::Piano => 0.55,
             Kind::Fine => 0.2,
             Kind::Spoke(_) => 0.35,
+            Kind::Metronome(_) => 0.5,
         }
     }
 
     /// Its tag for the shader (0 the floor, 1 the piano, 2 its fine details, 3 and 4 the
-    /// spokes turning with the supply spool and the take-up spool).
+    /// spokes turning with the supply spool and the take-up spool, 5 the metronome's case, 6
+    /// its pendulum).
     pub fn tag(self) -> f32 {
         match self {
             Kind::Plank | Kind::Nail => 0.0,
             Kind::Piano => 1.0,
             Kind::Fine => 2.0,
             Kind::Spoke(i) => 3.0 + f32::from(i.min(1)),
+            Kind::Metronome(arm) => if arm { 6.0 } else { 5.0 },
         }
     }
 
@@ -451,12 +457,18 @@ pub fn wicks(at: [[f32; 2]; 2]) -> [[f32; 3]; 2] {
 /// A candle's place `p` (x, z) kept off the piano (its [`FOOTPRINT`]; out by the nearest side) and on the lit floor of shape `f` (inside where its fade begins, less a
 /// margin).
 pub fn candle_kept(r: &super::camera::Room, f: FloorShape, p: [f32; 2]) -> [f32; 2] {
+    kept(r, f, p, CANDLE_R)
+}
+
+/// A thing `reach` about its upright standing at `p` (x, z), kept off the piano and on the lit
+/// floor (as a candle is).
+pub fn kept(r: &super::camera::Room, f: FloorShape, p: [f32; 2], reach: f32) -> [f32; 2] {
     let (hd, zc) = (0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1));
-    let m = CANDLE_R + 0.05;
+    let m = reach + 0.05;
     let (ax, az) = ((r.half_w * f.extent - m).max(1.0), (hd * f.extent - m).max(1.0));
     let mut q = [p[0].clamp(-ax, ax), p[1].clamp(zc - az, zc + az)];
     let (hx, back, front) = FOOTPRINT;
-    let g = CANDLE_R + CANDLE_GAP;
+    let g = reach + CANDLE_GAP;
     let (hx, back, front) = (hx + g, back - g, front + g);
     if q[0].abs() < hx && q[1] > back && q[1] < front {
         let outs = [(hx - q[0].abs(), 0), (q[1] - back, 1), (front - q[1], 2)];
@@ -479,6 +491,60 @@ pub fn pick_candle(at: [[f32; 2]; 2], o: [f32; 3], d: [f32; 3]) -> Option<(usize
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
+
+/// The metronome: a classic pyramid of wood on a plinth, its pendulum (a brass rod and a
+/// sliding weight) hung from a pivot low on its front face, swinging across it. Its case's
+/// vertices tagged −4 (moved to its place), its pendulum's −5 (swung about [`PIVOT`], then
+/// moved; see `vs_solid`); its lines likewise ([`Kind::Metronome`]).
+pub const METRONOME_W: f32 = 0.065;
+pub const METRONOME_D: f32 = 0.055;
+pub const METRONOME_H: f32 = 0.245;
+/// The pendulum's pivot (y, z) about the metronome's foot.
+pub const PIVOT: [f32; 2] = [0.06, 0.05];
+
+fn metronome(s: &mut Solids, l: &mut Vec<Seg>) {
+    use super::upright::{HEXA_EDGES, hexa_solid};
+    let (w, d, h) = (METRONOME_W, METRONOME_D, METRONOME_H);
+    let plinth = 0.02;
+    // The plinth, then the pyramid on it (its sides leaning in to a small flat top).
+    let pl: [[f32; 3]; 8] = std::array::from_fn(|i| {
+        let (x, y, z) = (i & 1 == 1, i & 2 == 2, i & 4 == 4);
+        [if x { w } else { -w }, if y { plinth } else { 0.0 }, if z { d } else { -d }]
+    });
+    let (bw, bd, tw, td) = (w - 0.006, d - 0.006, 0.016, 0.013);
+    let py: [[f32; 3]; 8] = std::array::from_fn(|i| {
+        let (x, y, z) = (i & 1 == 1, i & 2 == 2, i & 4 == 4);
+        let (hw, hd) = if y { (tw, td) } else { (bw, bd) };
+        [if x { hw } else { -hw }, if y { h } else { plinth }, if z { hd } else { -hd }]
+    });
+    hexa_solid(s, pl, Mat::WoodX, -4.0);
+    hexa_solid(s, py, Mat::WoodY, -4.0);
+    for c in [pl, py] {
+        l.extend(HEXA_EDGES.iter().map(|&(a, b)| Seg { a: c[a], b: c[b], kind: Kind::Metronome(false) }));
+    }
+    // The pendulum: a rod up from the pivot, its weight two thirds up; a small boss at the pivot
+    // on the case.
+    let [py0, pz] = PIVOT;
+    let top = h - 0.02;
+    s.cuboid([-0.0018, py0 - 0.01, pz - 0.002], [0.0018, top, pz + 0.0016], Mat::Hardware, -5.0);
+    let wy = py0 + 0.62 * (top - py0);
+    s.cuboid([-0.011, wy, pz - 0.006], [0.011, wy + 0.018, pz + 0.006], Mat::Hardware, -5.0);
+    s.cuboid([-0.006, py0 - 0.006, pz - 0.006], [0.006, py0 + 0.006, pz - 0.001], Mat::Hardware, -4.0);
+    let arm = |a: [f32; 3], b: [f32; 3]| Seg { a, b, kind: Kind::Metronome(true) };
+    l.push(arm([0.0, py0 - 0.01, pz + 0.002], [0.0, top, pz + 0.002]));
+    let (x0, x1, y0, y1, z) = (-0.011, 0.011, wy, wy + 0.018, pz + 0.0065);
+    l.extend([arm([x0, y0, z], [x1, y0, z]), arm([x1, y0, z], [x1, y1, z]), arm([x1, y1, z], [x0, y1, z]), arm([x0, y1, z], [x0, y0, z])]);
+}
+
+/// Whether the ray from `o` along `d` meets the metronome standing at `at` (x, z), and how far
+/// along.
+pub fn pick_metronome(at: [f32; 2], o: [f32; 3], d: [f32; 3]) -> Option<f32> {
+    let [x, z] = at;
+    hit_box(o, d, [x - METRONOME_W, 0.0, z - METRONOME_D], [x + METRONOME_W, METRONOME_H, z + METRONOME_D + 0.01])
+}
+
+/// The metronome's reach about its upright (to keep it off the piano).
+pub const METRONOME_R: f32 = 0.085;
 
 /// Where the ray from `o` along `d` meets the floor (x, z), if it goes down to it.
 pub fn floor_hit(o: [f32; 3], d: [f32; 3]) -> Option<[f32; 2]> {
@@ -560,6 +626,9 @@ pub struct Built {
     pub upright: std::ops::Range<u32>,
     pub keys: std::ops::Range<u32>,
     pub candles: std::ops::Range<u32>,
+    /// The metronome's solids and lines.
+    pub metronome: std::ops::Range<u32>,
+    pub metronome_lines: std::ops::Range<u32>,
     /// The floor's lines, the upright's.
     pub floor_lines: std::ops::Range<u32>,
     pub upright_lines: std::ops::Range<u32>,
@@ -588,10 +657,13 @@ pub fn build() -> Built {
     let mech = panel.end..at(&s);
     keys(&mut s);
     let keys = mech.end..at(&s);
+    let mut met_lines = Vec::new();
+    metronome(&mut s, &mut met_lines);
+    let metronome = keys.end..at(&s);
     s.candles_at = s.indices.len();
     candlestick(&mut s, -2.0);
     candlestick(&mut s, -3.0);
-    let candles = keys.end..at(&s);
+    let candles = metronome.end..at(&s);
     let mut segs = floor(&super::camera::ROOM);
     let floor_lines = 0..segs.len() as u32;
     segs.extend(up_lines);
@@ -600,7 +672,9 @@ pub fn build() -> Built {
     let panel_lines = upright_lines.end..segs.len() as u32;
     segs.extend(mech_lines);
     let mech_lines = panel_lines.end..segs.len() as u32;
-    Built { solids: s, segs, shade, upright, keys, candles, floor_lines, upright_lines, panel, mech, panel_lines, mech_lines }
+    segs.extend(met_lines);
+    let metronome_lines = mech_lines.end..segs.len() as u32;
+    Built { solids: s, segs, shade, upright, keys, candles, metronome, metronome_lines, floor_lines, upright_lines, panel, mech, panel_lines, mech_lines }
 }
 
 /// Every solid (the piano's, the keys, the candlesticks: see [`build`]).

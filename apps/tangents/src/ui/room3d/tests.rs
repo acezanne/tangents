@@ -181,9 +181,9 @@ fn rays_pick_the_right_keys_and_black_keys_win_on_top() {
 fn the_room_is_open_only_the_floor_and_the_piano_are_drawn() {
     use scene::Kind;
     let lines = scene::lines();
-    assert!(lines.iter().all(|s| matches!(s.kind, Kind::Plank | Kind::Nail | Kind::Piano | Kind::Fine | Kind::Spoke(_))));
-    // Nothing stands up but the piano: every other line lies on the floor.
-    let raised = lines.iter().filter(|s| !matches!(s.kind, Kind::Piano | Kind::Fine | Kind::Spoke(_))).filter(|s| s.a[1] > 0.01 || s.b[1] > 0.01).count();
+    assert!(lines.iter().all(|s| matches!(s.kind, Kind::Plank | Kind::Nail | Kind::Piano | Kind::Fine | Kind::Spoke(_) | Kind::Metronome(_))));
+    // Nothing stands up but the piano and the metronome: every other line lies on the floor.
+    let raised = lines.iter().filter(|s| !matches!(s.kind, Kind::Piano | Kind::Fine | Kind::Spoke(_) | Kind::Metronome(_))).filter(|s| s.a[1] > 0.01 || s.b[1] > 0.01).count();
     assert_eq!(raised, 0, "no walls, no ceiling, no window, no door");
     let piano_top = lines.iter().filter(|s| matches!(s.kind, Kind::Piano | Kind::Fine)).map(|s| s.a[1].max(s.b[1])).fold(0.0f32, f32::max);
     assert!(piano_top < 1.3, "nothing above the piano: {piano_top}");
@@ -277,6 +277,10 @@ fn hidden_candles_light_the_keys_just_as_shown_ones() {
 }
 
 fn dummy() -> super::Room<()> {
+    dummy_on(|_| ())
+}
+
+fn dummy_on<M>(on: fn(super::Input) -> M) -> super::Room<M> {
     super::Room {
         dips: [0.0; 92],
         time: 0.0,
@@ -296,8 +300,58 @@ fn dummy() -> super::Room<()> {
         gradient: Default::default(),
         bg2: iced::Color::BLACK,
         roll: Default::default(),
-        on: |_| (),
+        metronome_at: crate::app::piano_room::METRONOME_AT,
+        swing: 0.0,
+        on,
     }
+}
+
+#[test]
+fn the_metronome_is_picked_dragged_over_the_floor_and_a_click_switches_it() {
+    use super::Input;
+    use iced::widget::shader::Program as _;
+    use iced::{Point, Rectangle, mouse};
+    let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(1440.0, 900.0));
+    let room = dummy_on(|i| i);
+    let eye = Eye::default();
+    let at = room.metronome_place();
+    assert_eq!(at, crate::app::piano_room::METRONOME_AT, "front right of the piano, clear of it");
+    let s = on_screen_at(&eye, [at[0], 0.1, at[1] + 0.03], bounds);
+    assert!(room.metronome_at_point(&eye, bounds, s));
+    assert!(super::key_at(&eye, bounds, s).is_none() && room.candle_at_point(&eye, bounds, s).is_none());
+    let ev = |e: mouse::Event| iced::Event::Mouse(e);
+    let msg = |a: Option<iced::widget::shader::Action<Input>>| a.and_then(|a| a.into_inner().0);
+    // A click: switched.
+    let mut state = super::State::default();
+    let _ = room.update(&mut state, &ev(mouse::Event::ButtonPressed(mouse::Button::Left)), bounds, mouse::Cursor::Available(s));
+    assert!(matches!(state.grip, Some((super::Grip::Metronome(..), _))), "picked, not the eye's orbit");
+    let up = room.update(&mut state, &ev(mouse::Event::ButtonReleased(mouse::Button::Left)), bounds, mouse::Cursor::Available(s));
+    assert_eq!(msg(up), Some(Input::MetronomeToggle));
+    // A drag: over the floor, kept where the pointer took it; let go, kept.
+    let mut state = super::State::default();
+    let _ = room.update(&mut state, &ev(mouse::Event::ButtonPressed(mouse::Button::Left)), bounds, mouse::Cursor::Available(s));
+    let floor_then = on_screen_at(&eye, [at[0], 0.0, at[1]], bounds);
+    let floor_now = on_screen_at(&eye, [at[0] + 0.3, 0.0, at[1] + 0.1], bounds);
+    let to = Point::new(s.x + floor_now.x - floor_then.x, s.y + floor_now.y - floor_then.y);
+    let moved = room.update(&mut state, &ev(mouse::Event::CursorMoved { position: to }), bounds, mouse::Cursor::Available(to));
+    let Some(Input::Metronome(p)) = msg(moved) else { panic!("dragged") };
+    assert!(p[0] > at[0] + 0.15 && p[1] > at[1], "over the floor: {p:?} from {at:?}");
+    let up = room.update(&mut state, &ev(mouse::Event::ButtonReleased(mouse::Button::Left)), bounds, mouse::Cursor::Available(to));
+    assert_eq!(msg(up), Some(Input::MetronomeDone), "a drag is not a click");
+    assert_eq!(state.eye.want, camera::home(), "the eye did not move");
+    // Kept off the piano; drawn where it stands with its pendulum's angle.
+    let q = scene::kept(&ROOM, scene::FLOOR, [0.0, 0.1], scene::METRONOME_R);
+    assert!(q[1] > 0.3, "out in front of the piano: {q:?}");
+    let swung = super::Room::<()> { swing: 0.3, ..dummy() };
+    let f = swung.frame(&eye, iced::Size::new(1440.0, 900.0));
+    assert_eq!(f.metronome, [at[0], at[1], 0.3]);
+    // Its solids: the case tagged −4, the pendulum −5; its lines tagged 5 and 6.
+    let b = scene::build();
+    let v = vertices_in(&b, b.metronome.clone());
+    assert!(v.iter().any(|v| v.key == -4.0) && v.iter().any(|v| v.key == -5.0) && v.iter().all(|v| v.key == -4.0 || v.key == -5.0));
+    assert!(v.iter().all(|v| v.pos[1] >= 0.0 && v.pos[1] <= scene::METRONOME_H + 1e-4));
+    let lines = &b.segs[b.metronome_lines.start as usize..b.metronome_lines.end as usize];
+    assert!(lines.len() >= 24 && lines.iter().all(|l| matches!(l.kind, scene::Kind::Metronome(_))));
 }
 
 #[test]
@@ -666,42 +720,20 @@ fn the_panes_marks_carry_lines_then_notes() {
 }
 
 #[test]
-fn the_pane_is_grabbed_where_no_key_or_candle_is_and_dragging_it_moves_time_not_the_eye() {
-    use super::holo::{self, BACK, FRONT, Half, SPEED};
+fn the_holographic_pane_is_display_only_a_drag_over_it_orbits_the_eye() {
+    use super::holo::BACK;
     use iced::widget::shader::Program as _;
     use iced::{Point, Rectangle, mouse};
-    // Dragged the way the notes run, time goes on.
-    assert!((holo::drag_time(Half::Back, -SPEED) - 1.0).abs() < 1e-6 && (holo::drag_time(Half::Front, SPEED) - 1.0).abs() < 1e-6);
-    assert!(holo::drag_time(Half::Back, 0.6) < 0.0);
-    // Only the halves shown, only over the lanes and near enough.
-    let down = |x: f32, z: f32| ([x, 1.5, z], [0.0, -1.0, 0.0]);
-    let (o, d) = down(0.1, BACK[1] - 0.5);
-    assert_eq!(holo::pick(o, d, |h| h == Half::Back).map(|p| p.0), Some(Half::Back));
-    assert_eq!(holo::pick(o, d, |h| h == Half::Front), None);
-    let (o, d) = down(0.1, FRONT[1] + 0.3);
-    assert_eq!(holo::pick(o, d, |_| true).map(|p| p.0), Some(Half::Front));
-    let (o, d) = down(0.1, 0.5 * (FRONT[1] + BACK[1]));
-    assert_eq!(holo::pick(o, d, |_| true), None, "not over the keys");
-    let (o, d) = down(2.0, BACK[1] - 0.5);
-    assert_eq!(holo::pick(o, d, |_| true), None, "not beside the lanes");
-    // Through the widget: grabbed, dragged, let go; the eye stays, no key sounds.
     let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(1440.0, 900.0));
     let mut room = dummy();
     room.roll.mode = super::RollMod::Holographic;
     let eye = Eye::default();
     let s = on_screen_at(&eye, [0.3, BACK[0], BACK[1] - 0.6], bounds);
     assert!(super::key_at(&eye, bounds, s).is_none() && room.candle_at_point(&eye, bounds, s).is_none());
-    assert_eq!(room.pane_at_point(&eye, bounds, s).map(|p| p.0), Some(Half::Back));
-    assert_eq!(dummy().pane_at_point(&eye, bounds, s), None, "no pane without the holographic roll mod");
     let mut state = super::State::default();
     let ev = |e: mouse::Event| iced::Event::Mouse(e);
     let _ = room.update(&mut state, &ev(mouse::Event::ButtonPressed(mouse::Button::Left)), bounds, mouse::Cursor::Available(s));
-    assert!(matches!(state.grip, Some((super::Grip::Pane(Half::Back, _), _))));
-    let to = on_screen_at(&eye, [0.3, BACK[0], BACK[1] - 0.9], bounds);
-    let _ = room.update(&mut state, &ev(mouse::Event::CursorMoved { position: to }), bounds, mouse::Cursor::Available(to));
-    assert!(matches!(state.grip, Some((super::Grip::Pane(..), _))));
-    let _ = room.update(&mut state, &ev(mouse::Event::ButtonReleased(mouse::Button::Left)), bounds, mouse::Cursor::Available(to));
-    assert_eq!(state.eye.shown, camera::home(), "the eye did not move");
-    assert_eq!(state.eye.want, camera::home());
+    assert!(matches!(state.grip, Some((super::Grip::Look, _))), "over the pane: the eye's orbit, as anywhere else");
+    let _ = room.update(&mut state, &ev(mouse::Event::ButtonReleased(mouse::Button::Left)), bounds, mouse::Cursor::Available(s));
     assert!(state.grip.is_none());
 }

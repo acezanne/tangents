@@ -41,6 +41,15 @@ fn plain() -> PianoRoomPrefs {
         folds: Vec::new(),
         code: None,
         code_bpm: None,
+        roll_zoom: None,
+        playhead: None,
+        scrub_vel: None,
+        bpm: None,
+        meter: None,
+        metronome: false,
+        click_level: None,
+        metronome_at: None,
+        capture_off: false,
     }
 }
 
@@ -133,6 +142,8 @@ fn the_room_slides_in_and_out_and_its_piano_goes_with_it_leaving_the_project_alo
     assert_eq!(a.studio.engine.revision, rev, "the project untouched");
     assert_eq!(a.studio.engine.session().tracks.len(), tracks);
     assert!(a.audition.held().pitches(|_, _| true).is_empty(), "nothing played on the project's port");
+    // Without a data folder nothing is captured.
+    assert!(a.room_captures_dir().is_none() && a.room.capture.path.is_none() && a.room.capture.notes == 0);
 }
 
 #[test]
@@ -725,77 +736,195 @@ fn dropped(a: &mut Tangents) -> crate::tempdir::TempDir {
     dir
 }
 
-fn pane(a: &mut Tangents, g: crate::ui::room3d::PaneGrip) {
-    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Pane(g))));
+fn roll(a: &mut Tangents, i: super::roll::RollInput, now: Instant) {
+    a.room_roll(i, now);
+}
+
+/// The velocities struck on the room's port in the last `secs` (pitch, velocity).
+fn struck(a: &Tangents, secs: u64) -> Vec<(u8, u8)> {
+    a.room.sound.as_ref().map(|s| s.audition.held().struck(Instant::now(), Duration::from_secs(secs), |_, _| true).into_iter().map(|x| (x.0, x.1)).collect()).unwrap_or_default()
 }
 
 #[test]
-fn dragging_the_pane_scrubs_a_file_silently_and_it_plays_on_as_it_did() {
-    use crate::ui::room3d::{PaneGrip, RollMod};
+fn dragging_the_roll_scrubs_a_file_its_crossed_notes_sound_damped_and_it_stays_paused() {
+    use super::roll::RollInput::{Grab, Let, Move};
     let mut a = entered();
-    a.room.roll_mod = RollMod::Holographic;
     let _dir = dropped(&mut a);
-    let len = a.room.timed.as_ref().unwrap().length();
-    pane(&mut a, PaneGrip::Grab);
-    let from = a.room.file.as_ref().unwrap().position();
-    assert!(a.room.file.as_ref().unwrap().paused(), "paused while held");
-    // A second of the pane's time is a second of the file at written speed, twice at 200 %.
-    pane(&mut a, PaneGrip::Drag(1.0));
-    assert!((a.room.file.as_ref().unwrap().position() - (from + 1.0)).abs() < 1e-9);
-    a.room.midi_speed = 0.5 + 0.5 * (2f64.ln() / 8f64.ln()) as f32;
-    pane(&mut a, PaneGrip::Drag(0.5));
-    assert!((a.room.file.as_ref().unwrap().position() - (from + 1.0)).abs() < 1e-6);
-    a.room.midi_speed = 0.5;
-    pane(&mut a, PaneGrip::Drag(-100.0));
-    assert_eq!(a.room.file.as_ref().unwrap().position(), 0.0, "not before the start");
-    pane(&mut a, PaneGrip::Drag(100.0));
-    assert_eq!(a.room.file.as_ref().unwrap().position(), len, "not past the end");
-    // Over every note, back and forth: nothing sounds.
-    for k in 0..40 {
-        pane(&mut a, PaneGrip::Drag(k as f32 * 0.07 - from as f32));
-        std::thread::sleep(Duration::from_millis(3));
-        assert!(held(&a).is_empty(), "silent scrub: {k} {:?} {}", held(&a), a.room.file.as_ref().unwrap().position());
-    }
-    pane(&mut a, PaneGrip::Drag(0.8 - from as f32));
-    assert!(a.room.pane.notes.iter().any(|b| b.end.is_none()), "the note under the birth line shown held");
-    pane(&mut a, PaneGrip::Let);
-    assert!(!a.room.file.as_ref().unwrap().paused(), "it played before: it plays on");
-    assert!(a.room.pane.notes.iter().all(|b| b.end.is_some()), "let go: the notes shown let go");
-    // Paused before: it stays paused where it was left.
-    a.room.file.as_ref().unwrap().set_paused(true);
-    pane(&mut a, PaneGrip::Grab);
-    pane(&mut a, PaneGrip::Drag(0.25));
-    let at = a.room.file.as_ref().unwrap().position();
-    pane(&mut a, PaneGrip::Let);
-    std::thread::sleep(Duration::from_millis(20));
+    let t0 = Instant::now();
+    roll(&mut a, Grab(500.0), t0);
     let f = a.room.file.as_ref().unwrap();
-    assert!(f.paused() && f.position() == at);
+    assert!(f.paused(), "a grab pauses the file");
+    let from = f.position();
+    assert!(a.room.shows_file());
+    // The file's first note (64) is at 0.25 s: dragged left a second's worth, time moves on
+    // over it, and it sounds at half its velocity (90 → 45).
+    let zoom = f64::from(a.room.zoom);
+    roll(&mut a, Move(500.0 - zoom as f32), t0 + Duration::from_millis(100));
+    let at = a.room.file.as_ref().unwrap().position();
+    assert!((at - (from + 1.0)).abs() < 1e-6, "{from} → {at}");
+    assert!(held(&a).contains(&64), "the note crossed sounds: {:?}", held(&a));
+    assert!(struck(&a, 2).contains(&(64, 45)), "damped to half: {:?}", struck(&a, 2));
+    // Back over it: struck again at its start crossing, going backwards.
+    roll(&mut a, Move(500.0), t0 + Duration::from_millis(200));
+    assert!((a.room.file.as_ref().unwrap().position() - from).abs() < 1e-6);
+    // Never before the start nor past the end.
+    roll(&mut a, Move(500.0 + 1000.0 * zoom as f32), t0 + Duration::from_millis(300));
+    assert_eq!(a.room.file.as_ref().unwrap().position(), 0.0);
+    roll(&mut a, Let(500.0), t0 + Duration::from_millis(900));
+    assert!(!a.room.glide.moving(), "held still before letting go: no glide");
+    // Scrubbed notes let go once their time is up (at most 4 s), and the file stays paused.
+    let mut t = t0 + Duration::from_secs(1);
+    for _ in 0..300 {
+        t += Duration::from_millis(20);
+        a.room_tick(t);
+    }
+    assert!(a.room.file.as_ref().unwrap().paused(), "it stays paused");
+    assert!(held(&a).is_empty(), "every scrubbed note let go: {:?}", held(&a));
+    // The damper at 100 %: the velocity as written.
+    a.room.scrub_vel = 1.0;
+    let t1 = t + Duration::from_secs(1);
+    roll(&mut a, Grab(500.0), t1);
+    roll(&mut a, Move(500.0 - zoom as f32), t1 + Duration::from_millis(50));
+    assert!(struck(&a, 1).contains(&(64, 90)), "{:?}", struck(&a, 1));
 }
 
 #[test]
-fn without_a_file_dragging_the_pane_scrolls_its_history_and_it_eases_back() {
-    use crate::ui::room3d::{PaneGrip, RollMod};
+fn a_flick_glides_far_over_what_was_played_stops_and_the_room_goes_idle() {
+    use super::roll::RollInput::{Grab, Let, Move};
     let mut a = entered();
-    a.room.roll_mod = RollMod::Holographic;
-    let t = a.room.time;
-    a.room.pane.on(60, 90, t - 3.0);
-    a.room.pane.off(60, t - 2.5);
-    pane(&mut a, PaneGrip::Grab);
-    pane(&mut a, PaneGrip::Drag(-1.0));
-    assert!((a.room.pane.scroll - 1.0).abs() < 1e-6, "back a second");
-    pane(&mut a, PaneGrip::Drag(-60.0));
-    assert!(a.room.pane.scroll <= a.room.pane.kept(a.room.time) + 1e-6, "no further than what is kept");
-    pane(&mut a, PaneGrip::Drag(5.0));
-    assert_eq!(a.room.pane.scroll, 0.0, "not past now");
-    pane(&mut a, PaneGrip::Drag(-2.0));
-    pane(&mut a, PaneGrip::Let);
-    assert!(a.room_frames(), "easing back takes frames");
-    let start = Instant::now();
-    while a.room.pane.scroll > 0.0 && start.elapsed() < Duration::from_secs(3) {
-        a.room_tick(Instant::now());
-        std::thread::sleep(Duration::from_millis(10));
+    let t0 = Instant::now();
+    a.room_tick(t0);
+    // A minute of notes played, one a second.
+    a.room.time = 60.0;
+    for k in 0..60 {
+        a.room.roll.strike(48 + (k % 24) as u8, 100, f64::from(k));
+        a.room.roll.off(48 + (k % 24) as u8, f64::from(k) + 0.4);
     }
-    assert_eq!(a.room.pane.scroll, 0.0, "back to now");
+    a.room.since = t0.checked_sub(Duration::from_secs(60));
+    assert_eq!(a.room.head(), 60.0, "following now");
+    // Flicked right: 40 points in 32 ms, back in time; let go at once.
+    roll(&mut a, Grab(600.0), t0);
+    for i in 1..=4u32 {
+        roll(&mut a, Move(600.0 + 10.0 * i as f32), t0 + Duration::from_millis(8 * u64::from(i)));
+    }
+    let let_at = t0 + Duration::from_millis(32);
+    roll(&mut a, Let(640.0), let_at);
+    assert!(a.room.glide.v < 0.0, "gliding back: {}", a.room.glide.v);
+    let after_drag = a.room.head();
+    let mut t = let_at;
+    let mut n = 0;
+    let mut sounded = false;
+    while a.room.glide.moving() && n < 2000 {
+        t += Duration::from_millis(16);
+        a.room_tick(t);
+        sounded |= !held(&a).is_empty();
+        n += 1;
+    }
+    let went = after_drag - a.room.head();
+    assert!(went * f64::from(a.room.zoom) > 900.0, "a small flick goes far: {:.0} pt", went * f64::from(a.room.zoom));
+    assert!(sounded, "the notes crossed on the way sounded");
+    // Caught by a press, at once.
+    a.room.glide = super::timeline::Glide { v: -5.0 };
+    roll(&mut a, Grab(300.0), t);
+    assert!(!a.room.glide.moving());
+    roll(&mut a, Let(300.0), t + Duration::from_millis(300));
+    // At rest, the scrubbed notes let go: no frames wanted.
+    for _ in 0..300 {
+        t += Duration::from_millis(20);
+        a.room_tick(t);
+    }
+    assert!(a.room.view.is_some(), "left where it was let go");
+    assert!(!a.room.roll_moving(a.room_roll_w()), "idle at rest");
+    // Flicked to the right end, it follows now again.
+    roll(&mut a, Grab(300.0), t);
+    roll(&mut a, Move(-100_000.0), t + Duration::from_millis(20));
+    roll(&mut a, Let(-100_000.0), t + Duration::from_millis(400));
+    assert_eq!(a.room.view, None, "brought up to now: following");
+}
+
+#[test]
+fn the_playhead_drags_anywhere_across_and_is_kept() {
+    use super::roll::RollInput::{Head, HeadDone};
+    let mut a = entered();
+    assert_eq!(a.room.playhead, super::timeline::PLAYHEAD, "the middle at first");
+    roll(&mut a, Head(0.3), Instant::now());
+    roll(&mut a, HeadDone, Instant::now());
+    assert_eq!(a.room.playhead, 0.3);
+    let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
+    assert_eq!(RoomState::new(Some(&back), Default::default()).playhead, 0.3);
+    // The playhead's grab zone wins over the pane's.
+    use iced::widget::canvas::Program as _;
+    let view = super::roll::RollView {
+        notes: Vec::new(),
+        head: 0.0,
+        zoom: 60.0,
+        playhead: 0.5,
+        lo: 50.0,
+        hi: 70.0,
+        accent: iced::Color::WHITE,
+        ink: iced::Color::WHITE,
+        grid: Vec::new(),
+        band: None,
+        strip: false,
+        gaps: Vec::new(),
+    };
+    let bounds = iced::Rectangle::new(iced::Point::new(0.0, 500.0), iced::Size::new(800.0, 120.0));
+    let press = iced::widget::canvas::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));
+    let mut st = super::roll::RollState::default();
+    let on_head = view.update(&mut st, &press, bounds, iced::mouse::Cursor::Available(iced::Point::new(403.0, 560.0)));
+    assert!(format!("{on_head:?}").contains("Head("), "{on_head:?}");
+    let mut st = super::roll::RollState::default();
+    let on_pane = view.update(&mut st, &press, bounds, iced::mouse::Cursor::Available(iced::Point::new(420.0, 560.0)));
+    assert!(format!("{on_pane:?}").contains("Grab("), "{on_pane:?}");
+    assert_eq!(view.mouse_interaction(&st, bounds, iced::mouse::Cursor::Available(iced::Point::new(100.0, 560.0))), iced::mouse::Interaction::ResizingHorizontally);
+}
+
+#[test]
+fn the_roll_zooms_by_wheel_slider_and_fit_and_the_plain_wheel_scrubs() {
+    use super::roll::RollInput::Wheel;
+    let mut a = entered();
+    a.view.window_w = 960.0;
+    let _dir = dropped(&mut a);
+    a.room.file.as_ref().unwrap().set_paused(true);
+    a.room.file.as_ref().unwrap().seek(1.0);
+    let z = a.room.zoom;
+    roll(&mut a, Wheel { dx: 0.0, dy: 40.0, zoom: true }, Instant::now());
+    assert!(a.room.zoom > z, "⌘ + wheel up: closer");
+    assert!((a.room.head() - 1.0).abs() < 1e-9, "zoomed round the playhead: it stays");
+    let _ = a.update(Message::Room(RoomMsg::RollZoom(0.0)));
+    assert_eq!(a.room.zoom, super::timeline::ZOOM_MIN);
+    let _ = a.update(Message::Room(RoomMsg::RollZoom(1.0)));
+    let _ = a.update(Message::Room(RoomMsg::RollZoomDone));
+    let _ = a.update(Message::Room(RoomMsg::RollFit));
+    let w = a.room_roll_w();
+    let (from, to) = super::timeline::window(a.room.head(), a.room.zoom, a.room.playhead, w);
+    let len = a.room.timed.as_ref().unwrap().length();
+    assert!(from <= 0.0 && to >= len, "fit: the whole file shows ({from} … {to}, {len})");
+    let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
+    assert_eq!(RoomState::new(Some(&back), Default::default()).zoom, a.room.zoom, "kept");
+    // The plain wheel moves time.
+    let at = a.room.head();
+    roll(&mut a, Wheel { dx: -f32::from(u8::try_from(30).unwrap()), dy: 0.0, zoom: false }, Instant::now());
+    assert!(a.room.head() > at, "swiped: on in time");
+}
+
+#[test]
+fn dense_crossings_sound_at_most_32_scrubbed_notes() {
+    use super::roll::RollInput::{Grab, Move};
+    let mut a = entered();
+    let t0 = Instant::now();
+    a.room_tick(t0);
+    a.room.time = 10.0;
+    a.room.since = t0.checked_sub(Duration::from_secs(10));
+    for p in 30..90u8 {
+        a.room.roll.strike(p, 80, 5.0);
+        a.room.roll.off(p, 6.0);
+    }
+    roll(&mut a, Grab(400.0), t0);
+    let z = a.room.zoom;
+    roll(&mut a, Move(400.0 + 6.0 * z), t0 + Duration::from_millis(50));
+    assert!(a.room.head() < 5.0, "{}", a.room.head());
+    assert_eq!(held(&a).len(), super::timeline::SCRUB_VOICES, "capped");
 }
 
 #[test]
@@ -842,8 +971,9 @@ fn the_panel_has_three_sections_folded_at_first_and_what_is_open_is_kept() {
     let mut a = entered();
     assert!(a.room.folds.is_empty(), "all folded at first");
     assert_eq!(Fold::SECTIONS.map(|f| f.words().0), ["input", "sound", "look & feel"]);
-    assert_eq!(Fold::Input.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["midi in", "file", "code"]);
-    assert_eq!(Fold::Sound.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["instrument", "tone", "effects", "scale"]);
+    assert_eq!(Fold::Input.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["midi in", "file", "code", "captures"]);
+    assert_eq!(Fold::Sound.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["instrument", "tone", "effects", "time & key"]);
+    assert_eq!(Fold::from_id("sound.scale"), Some(Fold::Scale), "the old name still opens it");
     assert_eq!(Fold::Look.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["piano", "roll", "floor", "light", "background"]);
     for f in Fold::ALL {
         assert!(!f.words().1.is_empty() && f.words().1 == f.words().1.to_lowercase(), "{f:?}: one lowercase line");
@@ -859,7 +989,7 @@ fn the_panel_has_three_sections_folded_at_first_and_what_is_open_is_kept() {
     let _ = a.update(Message::Room(RoomMsg::Fold(Fold::Code)));
     let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
     let b = RoomState::new(Some(&back), Default::default());
-    assert_eq!(b.folds.len(), 14);
+    assert_eq!(b.folds.len(), 15);
     assert!(!b.folded_open(Fold::Code) && b.folded_open(Fold::File));
     let defaults = serde_json::to_string(&RoomState::new(None, Default::default()).prefs()).unwrap();
     assert!(!defaults.contains("folds") && !defaults.contains("code"), "{defaults}");
@@ -918,9 +1048,10 @@ fn every_control_is_reachable_in_its_subsection() {
     };
     let want: &[(Fold, &[&str])] = &[
         (Fold::MidiIn, &["Input"]),
-        (Fold::File, &["FileChoose", "FilePlay", "FileStop", "MidiSpeed", "MidiFixed", "SnapFile"]),
+        (Fold::File, &["FileChoose", "FilePlay", "FileStop", "MidiSpeed", "MidiFixed", "SnapFile", "ScrubVel"]),
         (Fold::Code, &["CodeEdit", "CodePlay", "CodeBpm"]),
-        (Fold::Scale, &["Root", "Scale", "SnapLive"]),
+        (Fold::Captures, &["Capture", "CaptureLoad", "CaptureReveal"]),
+        (Fold::Scale, &["Root", "Scale", "SnapLive", "Bpm", "Meter", "Metronome", "ClickLevel"]),
         (Fold::Piano, &["Lines", "Textures", "Gloss", "HatchPiano", "ColourOpen", "ColourPick", "ColourReset"]),
         (Fold::Roll, &["RollMod", "Holo", "NoteScale", "HoloToward", "HoloExtension", "ColourOpen", "ColourPick", "ColourReset"]),
         (Fold::Floor, &["Floor", "HatchFloor"]),
@@ -935,7 +1066,7 @@ fn every_control_is_reachable_in_its_subsection() {
             n += 1;
         }
     }
-    assert_eq!(n, 36);
+    assert_eq!(n, 44);
     // The sound's: the inspector's own controls, their messages handled on the room's document.
     for (f, builder) in [(Fold::Instrument, "room_instrument"), (Fold::Tone, "room_tone"), (Fold::Effects, "room_effects")] {
         assert!(arm(f).contains(&format!("self.{builder}(")), "{f:?} builds {builder}");
@@ -1096,7 +1227,7 @@ fn the_snap_counts_holders_per_source() {
     use super::sound::{FROM_CODE, FROM_FILE, FROM_HAND, Snap, from_device};
     let s = Snap::default();
     let srcs = [FROM_HAND, FROM_FILE, FROM_CODE, from_device(0), from_device(252)];
-    assert_eq!(from_device(255), 253, "no device is the file or the code");
+    assert_eq!(from_device(255), 252, "no device is the file, the code or the room's own playback");
     assert_eq!(s.on(srcs[0], 60), Some(60), "the first strikes");
     for f in &srcs[1..] {
         assert_eq!(s.on(*f, 60), None, "the others hold it");
@@ -1113,4 +1244,276 @@ fn the_snap_counts_holders_per_source() {
     map[61] = 60;
     s.set(None, Some(map));
     assert_eq!((s.pitch(FROM_CODE, 61), s.pitch(FROM_FILE, 61), s.pitch(FROM_HAND, 61)), (60, 60, 61));
+}
+
+// ---- time & key, the metronome, bars looped ---------------------------------------------------
+
+/// The room's player rendered for `secs`: the loudest sample in each 512-frame block.
+fn room_blocks(a: &mut Tangents, secs: f64) -> Vec<f32> {
+    let d = a.room.sound.as_mut().and_then(|s| s.driver.as_mut()).expect("tests drive the room's player");
+    let blocks = (secs * 48_000.0 / 512.0).ceil() as usize;
+    (0..blocks).map(|_| d.render(512).iter().fold(0.0f32, |m, x| m.max(x.abs()))).collect()
+}
+
+#[test]
+fn time_and_key_set_the_rooms_tempo_signature_and_metronome_kept_and_heard_by_its_document() {
+    use crate::app::scoped::Scoped;
+    let mut a = entered();
+    let _ = a.update(Message::Room(RoomMsg::Bpm("90".into())));
+    let _ = a.update(Message::Room(RoomMsg::Bpm("900".into())));
+    assert_eq!(a.room.code.bpm, 90.0, "the room's tempo (out of bounds: not taken)");
+    assert_eq!(a.room.code_setup().bpm, 90.0, "the code plays at it");
+    let _ = a.update(Message::Room(RoomMsg::Meter(Some(3), None)));
+    let _ = a.update(Message::Room(RoomMsg::Meter(None, Some(8))));
+    let _ = a.update(Message::Room(RoomMsg::Meter(None, Some(5))));
+    assert_eq!(a.room.meter, (3, 8));
+    let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
+    let _ = a.update(Message::Room(RoomMsg::Metronome(false)));
+    assert!(a.room.metronome && a.room_frames(), "on: its pendulum swings every frame");
+    let _ = a.update(Message::Room(RoomMsg::ClickLevel(crate::ui::range::RangeInput::Drag(0, -0.2))));
+    let _ = a.update(Message::Room(RoomMsg::ClickLevel(crate::ui::range::RangeInput::End(0))));
+    assert!((a.room.click_level - 0.5).abs() < 1e-6);
+    let s = Scoped::alt(&a.studio).expect("the room's document");
+    assert_eq!((s.bpm(), s.meter()), (90.0, (3, 8)), "its document takes them");
+    assert!((s.engine.session().edit.value("click.volume_db", -6.0) - super::metronome::level_db(0.5)).abs() < 1e-6);
+    let json = serde_json::to_string(&a.room.prefs()).unwrap();
+    assert!(!json.contains("code_bpm") && json.contains("\"bpm\""), "{json}");
+    let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
+    let b = RoomState::new(Some(&back), Default::default());
+    assert_eq!((b.code.bpm, b.meter, b.metronome, b.click_level), (90.0, (3, 8), true, a.room.click_level));
+    // The code's tempo kept before becomes the room's.
+    let old = PianoRoomPrefs { code_bpm: Some(132.0), ..plain() };
+    assert_eq!(RoomState::new(Some(&Prefs { piano_room: Some(old), ..Prefs::default() }), Default::default()).code.bpm, 132.0);
+    let defaults = serde_json::to_string(&RoomState::new(None, Default::default()).prefs()).unwrap();
+    assert!(!defaults.contains("bpm") && !defaults.contains("meter") && !defaults.contains("metronome") && !defaults.contains("click"), "{defaults}");
+    // A file at a fixed tempo plays at the room's.
+    let _ = a.update(Message::Room(RoomMsg::MidiFixed(true)));
+    let _dir = dropped(&mut a);
+    let beats = &a.room.timed.as_ref().unwrap().beats;
+    assert!(beats.windows(2).all(|w| (w[1].0 - w[0].0 - 60.0 / 90.0).abs() < 1e-9), "every beat at 90 bpm");
+    let _ = a.update(Message::Room(RoomMsg::Bpm("120".into())));
+    let beats = &a.room.timed.as_ref().unwrap().beats;
+    assert!(beats.windows(2).all(|w| (w[1].0 - w[0].0 - 0.5).abs() < 1e-9), "timed again at 120");
+}
+
+#[test]
+fn the_metronome_clicks_on_the_rooms_player_its_bars_first_beat_accented() {
+    let mut a = entered();
+    assert!(room_blocks(&mut a, 0.3).iter().all(|p| *p < 1e-6), "silent at first");
+    let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
+    let b = room_blocks(&mut a, 2.2);
+    // 120 bpm in 4/4: a click every 0.5 s (every 46.9 blocks), the first of four louder.
+    let at = |beat: f64| {
+        let k = (beat * 0.5 * 48_000.0 / 512.0) as usize;
+        b[k.saturating_sub(1)..(k + 3).min(b.len())].iter().fold(0.0f32, |m, x| m.max(*x))
+    };
+    // (Each click rings on a little through the room's channel.)
+    let between = b[38..44].iter().fold(0.0f32, |m, x| m.max(*x));
+    let (one, two, three) = (at(0.0), at(1.0), at(2.0));
+    assert!(two > 0.01 && three > 0.01, "every beat clicks: {one} {two} {three}");
+    assert!(between < 0.005, "quiet between the beats: {between}");
+    assert!(one > two * 1.15, "the bar's first beat accented: {one} against {two}");
+    let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
+    let _ = room_blocks(&mut a, 0.1);
+    assert!(room_blocks(&mut a, 1.0).iter().all(|p| *p < 1e-4), "off: no click");
+}
+
+#[test]
+fn bars_chosen_on_the_strip_loop_the_file_and_a_click_outside_clears_them() {
+    use super::roll::Phase;
+    use super::roll::RollInput::Strip;
+    let mut a = entered();
+    let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
+    // 800 %: the file (2.75 s) would be over in a third of a second.
+    let _ = a.update(Message::Room(RoomMsg::MidiSpeed(crate::ui::range::RangeInput::Drag(0, 1.0))));
+    let _dir = dropped(&mut a);
+    a.room.file.as_ref().unwrap().set_paused(true);
+    let now = Instant::now();
+    let bar = a.room.bar_of(0.3);
+    roll(&mut a, Strip(Phase::Press, 0.3), now);
+    roll(&mut a, Strip(Phase::Drag, 0.4), now);
+    roll(&mut a, Strip(Phase::Let, 0.4), now);
+    assert_eq!(a.room.loop_span(), Some(bar), "the first bar, snapped");
+    assert!(!a.room_grid(960.0).is_empty(), "the bar and beat lines show");
+    a.room.file.as_ref().unwrap().seek(bar.0);
+    a.room.file.as_ref().unwrap().set_paused(false);
+    std::thread::sleep(Duration::from_millis(900));
+    let f = a.room.file.as_ref().unwrap();
+    assert!(!f.done(), "looping: never over");
+    assert!(f.position() >= bar.0 && f.position() <= bar.1, "{} in {bar:?}", f.position());
+    // A click on the strip outside it clears it, and the file plays on to its end.
+    let past = bar.1 + 0.2;
+    roll(&mut a, Strip(Phase::Press, past), now);
+    roll(&mut a, Strip(Phase::Let, past), now);
+    assert_eq!(a.room.loop_span(), None);
+    std::thread::sleep(Duration::from_millis(900));
+    assert!(a.room.file.as_ref().is_none_or(super::FilePlay::done), "over");
+    // The metronome off: no strip, no lines.
+    let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
+    assert!(!a.room_strip_on() && a.room_grid(960.0).is_empty());
+}
+
+#[test]
+fn a_capture_played_again_loops_the_bars_chosen() {
+    use super::roll::Phase;
+    use super::roll::RollInput::Strip;
+    let mut a = entered();
+    let t0 = Instant::now();
+    a.room_tick(t0);
+    let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
+    a.room.clock_t0 = 0.0;
+    // Notes on every beat of four bars (120 bpm), on the room's clock from bar 1.
+    a.room.time = 8.0;
+    a.room.since = t0.checked_sub(Duration::from_secs(8));
+    for k in 0..16 {
+        a.room.roll.strike(60 + (k % 5) as u8, 90, f64::from(k) * 0.5);
+        a.room.roll.off(60 + (k % 5) as u8, f64::from(k) * 0.5 + 0.2);
+    }
+    roll(&mut a, Strip(Phase::Press, 2.1), t0);
+    roll(&mut a, Strip(Phase::Drag, 2.2), t0);
+    roll(&mut a, Strip(Phase::Let, 2.2), t0);
+    assert_eq!(a.room.loop_span(), Some((2.0, 4.0)), "the second bar");
+    a.room.view = Some(2.0);
+    a.room_transport();
+    assert!(a.room.replay.is_some());
+    std::thread::sleep(Duration::from_millis(2500));
+    let p = a.room.replay.as_ref().unwrap().position();
+    assert!((2.0..=4.0).contains(&p), "round the bar: {p}");
+    a.room_transport();
+    assert!(a.room.replay.as_ref().unwrap().paused());
+}
+
+#[test]
+fn the_metronome_on_the_floor_switches_with_a_click_and_its_place_is_kept() {
+    let mut a = entered();
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::MetronomeToggle)));
+    assert!(a.room.metronome && a.room_swing().abs() > 0.0, "on, its pendulum out at the beat");
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Metronome([0.9, 0.9]))));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::MetronomeDone)));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::MetronomeToggle)));
+    assert!(!a.room.metronome && a.room_swing() == 0.0, "off: still");
+    let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
+    assert_eq!(RoomState::new(Some(&back), Default::default()).metronome_at, [0.9, 0.9]);
+    assert_eq!(a.room_scene().metronome_at, [0.9, 0.9]);
+}
+
+// ---- capture -------------------------------------------------------------------------------
+
+
+fn capture_lines(path: &std::path::Path) -> Vec<super::capture::Line> {
+    super::capture::lines(&std::fs::read_to_string(path).unwrap())
+}
+
+#[test]
+fn hand_notes_and_the_pedal_are_kept_on_quiet_and_a_restart_lists_and_loads_them() {
+    use super::capture::Line;
+    let root = crate::tempdir::TempDir::new("tangents-room-capture");
+    let mut a = booted(&root);
+    let rev = a.studio.engine.revision;
+    let t0 = Instant::now();
+    a.room_tick(t0);
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(60, 100))));
+    a.room.link.tap(1, 0xB0, 64, 127);
+    a.room_tick(t0 + Duration::from_millis(100));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Up(60))));
+    a.room_tick(t0 + Duration::from_millis(200));
+    let path = a.room.capture.path.clone().expect("a capture begun at the first note");
+    assert!(path.starts_with(a.room_captures_dir().unwrap()) && path.starts_with(&*root));
+    assert!(!path.exists(), "written after a quiet second, not at once");
+    a.room_tick(Instant::now() + Duration::from_secs(2));
+    let lines = capture_lines(&path);
+    assert!(matches!(lines[0], Line::Start { .. }));
+    assert!(lines.iter().any(|l| matches!(l, Line::On { p: 60, v: 100, src, .. } if src == "hand")));
+    assert!(lines.iter().any(|l| matches!(l, Line::Off { p: 60, .. })));
+    assert!(lines.iter().any(|l| matches!(l, Line::Pedal { v: 127, src, .. } if src == "device 1")));
+    // The metronome on: bar and beat kept with each note.
+    let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(64, 80))));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Up(64))));
+    let _ = a.update(Message::Room(RoomMsg::Leave));
+    let lines = capture_lines(&path);
+    assert!(lines.iter().any(|l| matches!(l, Line::On { p: 64, bar: Some(_), .. })));
+    assert!(lines.iter().any(|l| matches!(l, Line::Metronome { on: true, .. })));
+    assert!(matches!(lines.last(), Some(Line::End { .. })));
+    let size = std::fs::metadata(&path).unwrap().len();
+    assert_eq!(a.studio.engine.revision, rev, "the project untouched");
+    drop(a);
+    // A line cut short (a crash) is skipped; a restart lists it, adds its own, loads it.
+    std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&path).unwrap(), b"{\"k\":\"on\",\"t\":9").unwrap();
+    let mut b = booted(&root);
+    assert_eq!(b.room.capture.list.len(), 1);
+    assert!(b.room.capture.list[0].name.contains("2 notes"), "{}", b.room.capture.list[0].name);
+    let _ = b.update(Message::Room(RoomMsg::Pointer(Input::Down(67, 90))));
+    let _ = b.update(Message::Room(RoomMsg::Pointer(Input::Up(67))));
+    let _ = b.update(Message::Room(RoomMsg::CaptureLoad(path.clone())));
+    let pitches: Vec<u8> = b.room.roll.bars.iter().map(|x| x.pitch).collect();
+    assert_eq!(pitches, vec![60, 64], "the capture in the roll");
+    assert!(b.room.roll.bars[0].end.unwrap() - b.room.roll.bars[0].start >= super::roll::FloatRoll::MIN_LEN - 1e-12);
+    let _ = b.update(Message::Room(RoomMsg::CaptureLoad(path.clone())));
+    assert_eq!(b.room.roll.bars.iter().map(|x| x.pitch).collect::<Vec<_>>(), vec![67], "again: this visit back");
+    let _ = b.update(Message::Room(RoomMsg::Leave));
+    assert!(std::fs::metadata(&path).unwrap().len() >= size, "the first kept as it was");
+    assert_eq!(super::capture::list(&b.room_captures_dir().unwrap()).len(), 2);
+    // Off: nothing more.
+    let mut c = booted(&root);
+    let _ = c.update(Message::Room(RoomMsg::Capture(true)));
+    let _ = c.update(Message::Room(RoomMsg::Pointer(Input::Down(60, 90))));
+    let _ = c.update(Message::Room(RoomMsg::Leave));
+    assert_eq!(super::capture::list(&c.room_captures_dir().unwrap()).len(), 2);
+    assert!(c.room.prefs().capture_off);
+    let _ = c.update(Message::Room(RoomMsg::CaptureReveal));
+    assert!(matches!(&c.export.opener, crate::app::reveal::Opener::Mock(v) if v.len() == 1));
+}
+
+#[test]
+fn a_file_played_is_kept_as_a_reference_and_spans_reloaded_to_its_notes_and_outlined_once_gone() {
+    use super::capture::Line;
+    let root = crate::tempdir::TempDir::new("tangents-room-capture-file");
+    let mut a = booted(&root);
+    let _ = a.update(Message::Room(RoomMsg::MidiSpeed(crate::ui::range::RangeInput::Drag(0, 0.5))));
+    let dir = dropped(&mut a);
+    let t0 = Instant::now();
+    while a.room.file.is_some() && t0.elapsed() < Duration::from_secs(5) {
+        a.room_tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let heard: Vec<(u8, f64)> = a.room.roll.bars.iter().map(|b| (b.pitch, b.start)).collect();
+    assert!(!heard.is_empty());
+    let path = a.room.capture.path.clone().unwrap();
+    let _ = a.update(Message::Room(RoomMsg::Leave));
+    let lines = capture_lines(&path);
+    assert!(!lines.iter().any(|l| matches!(l, Line::On { .. })), "a file's notes are not kept as notes");
+    assert_eq!(lines.iter().filter(|l| matches!(l, Line::File { .. })).count(), 1);
+    assert!(lines.iter().any(|l| matches!(l, Line::Span { .. })));
+    let read = super::capture::read(&lines);
+    let got: Vec<(u8, f64)> = read.bars.iter().map(|b| (b.pitch, b.start)).collect();
+    assert_eq!(got.len(), heard.len(), "every note of it, {got:?} against {heard:?}");
+    for (g, h) in got.iter().zip(&heard) {
+        assert!(g.0 == h.0 && (g.1 - h.1).abs() < 0.08, "{g:?} heard at {h:?}");
+    }
+    // The file gone: its spans outlined.
+    std::fs::remove_file(dir.join("tune.mid")).unwrap();
+    let read = super::capture::read(&capture_lines(&path));
+    assert!(read.bars.is_empty() && !read.gaps.is_empty() && read.gaps[0].words.contains("gone"));
+}
+
+#[test]
+fn a_note_let_go_the_moment_it_is_played_keeps_a_length_live_and_read_back() {
+    use super::capture::Line;
+    use super::roll::FloatRoll;
+    let mut r = FloatRoll::default();
+    r.strike(60, 90, 1.0);
+    r.off(60, 1.0);
+    r.strike(62, 90, 2.0);
+    r.all_off(2.0);
+    assert!(r.bars.iter().all(|b| b.end.unwrap() - b.start >= FloatRoll::MIN_LEN - 1e-12), "{:?}", r.bars);
+    let src = || "hand".to_string();
+    let lines = [
+        Line::On { t: 1.0, p: 60, v: 90, src: src(), bar: None },
+        Line::Off { t: 1.0, p: 60, src: src() },
+        Line::On { t: 1.0, p: 64, v: 90, src: src(), bar: None },
+    ];
+    let read = super::capture::read(&lines);
+    assert_eq!(read.bars.len(), 2);
+    assert!(read.bars.iter().all(|b| b.end.unwrap() - b.start >= FloatRoll::MIN_LEN - 1e-12), "{:?}", read.bars);
 }

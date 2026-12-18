@@ -144,16 +144,17 @@ impl Schedule {
         let last = ticked.last().map_or(0, |e| e.0);
         let source = Source { ticks: ticked.iter().map(|e| e.0).collect(), beats: beat_grid(&smf.meters, last), tempos };
         let shell = Schedule { events: ticked.into_iter().map(|e| e.1).collect(), beats: Vec::new(), source: Some(Arc::new(source)) };
-        Ok(shell.timed(false))
+        Ok(shell.timed(None))
     }
 
-    /// Timed as written (the tempo map followed) or `fixed` at one tempo (the file's first, 120
-    /// bpm without one), silence before the first note cut to [`LEAD_IN`]. One made by hand
-    /// stays as it is.
-    pub fn timed(&self, fixed: bool) -> Schedule {
+    /// Timed as written (None: the tempo map followed) or fixed at one tempo (the room's, bpm),
+    /// silence before the first note cut to [`LEAD_IN`]. One made by hand stays as it is.
+    pub fn timed(&self, fixed: Option<f64>) -> Schedule {
         let Some(src) = &self.source else { return self.clone() };
-        let bpm = src.tempos.first().map_or(120.0, |t| t.1);
-        let secs = |tick: i64| if fixed { tick as f64 / f64::from(PPQ) * 60.0 / bpm } else { seconds_at(&src.tempos, tick) };
+        let secs = |tick: i64| match fixed {
+            Some(bpm) => tick as f64 / f64::from(PPQ) * 60.0 / bpm.max(1.0),
+            None => seconds_at(&src.tempos, tick),
+        };
         let first = self.events.iter().zip(&src.ticks).find(|(e, _)| e.kind == 0x90).map_or(0.0, |(_, t)| secs(*t));
         let cut = (first - LEAD_IN).max(0.0);
         let events = self.events.iter().zip(&src.ticks).map(|(e, t)| Event { at: (secs(*t) - cut).max(0.0), ..*e }).collect();
@@ -261,6 +262,7 @@ impl Out {
             _ => Some(d1),
         };
         let Some(d1) = d1 else { return };
+        self.link.tap(self.from, kind, d1, d2);
         let b = [kind | (self.channel.clamp(1, 16) - 1), d1 & 0x7f, d2 & 0x7f];
         self.feed.receive(self.port, &b);
         self.held.hear(self.port, &b);
@@ -289,6 +291,9 @@ struct Flags {
     seek: AtomicU64,
     /// The midi speed (a share, an `f64`'s bits).
     speed: AtomicU64,
+    /// A span played round and round (its start and end, seconds; NaN: none).
+    loop_from: AtomicU64,
+    loop_to: AtomicU64,
 }
 
 /// A file playing on its thread.
@@ -302,6 +307,8 @@ impl FilePlay {
         let flags = Arc::new(Flags::default());
         flags.seek.store(f64::NAN.to_bits(), Ordering::Relaxed);
         flags.speed.store(1.0f64.to_bits(), Ordering::Relaxed);
+        flags.loop_from.store(f64::NAN.to_bits(), Ordering::Relaxed);
+        flags.loop_to.store(f64::NAN.to_bits(), Ordering::Relaxed);
         let f = Arc::clone(&flags);
         let thread = std::thread::Builder::new().name("tangents piano room file".into()).spawn(move || run(&schedule, &out, &f)).ok();
         FilePlay { flags, thread }
@@ -319,6 +326,14 @@ impl FilePlay {
 
     pub fn paused(&self) -> bool {
         self.flags.paused.load(Ordering::Relaxed)
+    }
+
+    /// Plays `span` (from, to: seconds on its own clock) round and round from now on (None:
+    /// straight on). Reaching its end it goes back to its start silently, as a seek.
+    pub fn set_loop(&self, span: Option<(f64, f64)>) {
+        let (a, b) = span.filter(|s| s.1 - s.0 > 1e-3).unwrap_or((f64::NAN, f64::NAN));
+        self.flags.loop_from.store(a.to_bits(), Ordering::Relaxed);
+        self.flags.loop_to.store(b.to_bits(), Ordering::Relaxed);
     }
 
     /// Goes to `t` (seconds on its own clock) silently: what sounds is let go, nothing between
@@ -377,6 +392,22 @@ fn run(s: &Schedule, out: &Out, flags: &Flags) {
         }
         if !paused {
             played = advance(played, now.duration_since(last).as_secs_f64(), f64::from_bits(flags.speed.load(Ordering::Relaxed)));
+            let (a, b) = (f64::from_bits(flags.loop_from.load(Ordering::Relaxed)), f64::from_bits(flags.loop_to.load(Ordering::Relaxed)));
+            if a.is_finite() && b > a && played >= b {
+                // Round again: what is due before the end first, then back to the start.
+                while let Some(e) = s.events.get(i).filter(|e| e.at < b) {
+                    if e.kind == 0x90 && !sounding.contains(&e.d1) {
+                        sounding.push(e.d1);
+                    } else if e.kind == 0x80 {
+                        sounding.retain(|p| *p != e.d1);
+                    }
+                    out.send(e.kind, e.d1, e.d2);
+                    i += 1;
+                }
+                out.quiet(&mut sounding);
+                played = a + (played - b) % (b - a);
+                i = s.events.partition_point(|e| e.at < a);
+            }
         }
         flags.played.store(played.to_bits(), Ordering::Relaxed);
         last = now;
@@ -394,7 +425,8 @@ fn run(s: &Schedule, out: &Out, flags: &Flags) {
             out.send(e.kind, e.d1, e.d2);
             i += 1;
         }
-        if i >= s.events.len() {
+        let looping = f64::from_bits(flags.loop_to.load(Ordering::Relaxed)).is_finite();
+        if i >= s.events.len() && !looping {
             flags.done.store(true, Ordering::Relaxed);
             break;
         }
@@ -511,7 +543,7 @@ mod tests {
     fn as_written_keeps_the_tempo_change_and_fixed_runs_at_the_first_tempo() {
         let q = i64::from(PPQ);
         let written = Schedule::read(&file()).unwrap();
-        let fixed = written.timed(true);
+        let fixed = written.timed(Some(120.0));
         let gaps = |s: &Schedule| s.beats.windows(2).map(|w| w[1].0 - w[0].0).collect::<Vec<f64>>();
         let (gw, gf) = (gaps(&written), gaps(&fixed));
         // Beats 0..3 at 120 bpm, from beat 3 at 60: twice as long, as written.

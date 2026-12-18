@@ -219,7 +219,7 @@ pub fn row_sounds(d: &Device) -> Vec<(usize, usize)> {
 
 impl Tangents {
     /// The data folder (none in the look-only instance's tests without a store).
-    fn data_dir(&self) -> Option<std::path::PathBuf> {
+    pub(super) fn data_dir(&self) -> Option<std::path::PathBuf> {
         self.projects.store.as_ref().map(|s| s.data().to_path_buf())
     }
 

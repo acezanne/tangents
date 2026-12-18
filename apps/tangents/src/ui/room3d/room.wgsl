@@ -32,7 +32,8 @@ struct U {
     floor: vec4<f32>,
     // rgb: the piano's wood (linear); w: its gloss (0 satin … 1 mirror)
     wood: vec4<f32>,
-    // x: hatch the piano (1/0); y: hatch the floor's shadows (1/0)
+    // x: hatch the piano (1/0); y: hatch the floor's shadows (1/0); zw: the metronome's place
+    // (x, z)
     hatch: vec4<f32>,
     // The roll mechanism (see `gpu::Frame::mech`): its frame (the origin's y, z; up's y, z); its
     // spools' axes (up, out: the supply's, the take-up's); the bar's place along the paper's path,
@@ -42,7 +43,7 @@ struct U {
     mech1: vec4<f32>,
     mech2: vec4<f32>,
     mech3: vec4<f32>,
-    // x: the tracker bar's middle (up), y: its half height
+    // x: the tracker bar's middle (up), y: its half height; z: the metronome's pendulum's angle
     mech4: vec4<f32>,
     // The holographic pane (see `Room::holo_frame`): its colour (linear) and alpha; its lines'
     // thickness, their glow, how much of it shows behind the piano, the notes' tail opacity;
@@ -356,7 +357,16 @@ fn vs_line(l: LIn, @builtin(vertex_index) vi: u32) -> LOut {
     var wa = l.a;
     var wb = l.b;
     let spoke = line_tag(l.strength) - 3.0;
-    if (spoke > -0.5) {
+    if (spoke > 1.5) {
+        // The metronome's: where it stands, its pendulum swung.
+        if (spoke > 2.5) {
+            wa = swing(wa);
+            wb = swing(wb);
+        }
+        let at = vec3<f32>(u.hatch.z, 0.0, u.hatch.w);
+        wa = wa + at;
+        wb = wb + at;
+    } else if (spoke > -0.5) {
         // A spoke of a spool or wheel: it turns with the paper.
         let a = select(u.mech3.x, u.mech3.y, spoke > 0.5);
         wa = spin(wa, spoke, a);
@@ -508,6 +518,23 @@ fn tilt_n(n: vec3<f32>, a: f32) -> vec3<f32> {
     return vec3<f32>(n.x, n.y * c - n.z * s, n.y * s + n.z * c);
 }
 
+// The metronome's pendulum's pivot (y, z about its foot: `scene::PIVOT`).
+const PIVOT: vec2<f32> = vec2<f32>(0.06, 0.05);
+
+// `p` swung by the pendulum's angle about its pivot (across the metronome's face).
+fn swing(p: vec3<f32>) -> vec3<f32> {
+    let c = cos(u.mech4.z);
+    let s = sin(u.mech4.z);
+    let y = p.y - PIVOT.x;
+    return vec3<f32>(p.x * c - y * s, PIVOT.x + p.x * s + y * c, p.z);
+}
+
+fn swing_n(n: vec3<f32>) -> vec3<f32> {
+    let c = cos(u.mech4.z);
+    let s = sin(u.mech4.z);
+    return vec3<f32>(n.x * c - n.y * s, n.x * s + n.y * c, n.z);
+}
+
 @vertex
 fn vs_solid(v: SIn) -> SOut {
     var o: SOut;
@@ -527,6 +554,13 @@ fn vs_solid(v: SIn) -> SOut {
         p = p + vec3<f32>(u.flame0.x, 0.0, u.flame0.z);
     } else if (k == -3) {
         p = p + vec3<f32>(u.flame1.x, 0.0, u.flame1.z);
+    } else if (k == -4 || k == -5) {
+        // The metronome where it stands, its pendulum swung about its pivot.
+        if (k == -5) {
+            p = swing(p);
+            n = swing_n(n);
+        }
+        p = p + vec3<f32>(u.hatch.z, 0.0, u.hatch.w);
     }
     o.path = -1.0;
     if (v.key <= -99.5) {

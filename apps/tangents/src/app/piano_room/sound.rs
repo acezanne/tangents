@@ -88,10 +88,27 @@ impl RoomSound {
 pub const FROM_HAND: u8 = 0;
 pub const FROM_FILE: u8 = 255;
 pub const FROM_CODE: u8 = 254;
+/// What the room plays back of itself: notes the roll's scrub strikes, a capture played again
+/// (never snapped again, never captured again).
+pub const FROM_REPLAY: u8 = 253;
 
 pub fn from_device(port: u8) -> u8 {
-    port.saturating_add(1).min(253)
+    port.saturating_add(1).min(252)
 }
+
+/// A message that reached the piano, as the capture hears it: when, from where (see
+/// [`FROM_HAND`]), its kind (0x90 note on, 0x80 note off, 0xB0 a controller), data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tapped {
+    pub at: std::time::Instant,
+    pub from: u8,
+    pub kind: u8,
+    pub d1: u8,
+    pub d2: u8,
+}
+
+/// The most messages the tap keeps between two of the app's looks (it is drained every frame).
+const TAP_MAX: usize = 65_536;
 
 /// Whether notes from `from` follow the files' snap switch (a file's and the code's do).
 fn played_back(from: u8) -> bool {
@@ -138,7 +155,13 @@ impl Snap {
             // The same key again before its release: struck again.
             return Some(out);
         }
-        let map = if played_back(from) { s.file } else { s.live };
+        let map = if from == FROM_REPLAY {
+            None
+        } else if played_back(from) {
+            s.file
+        } else {
+            s.live
+        };
         let out = map.map_or(p, |m| m[usize::from(p)]);
         s.struck.push((from, p, out));
         let h = &mut s.holders[usize::from(out)];
@@ -186,6 +209,10 @@ pub struct RoomLink {
     pedal: AtomicU8,
     /// Snap to scale, for every way in.
     pub snap: Snap,
+    /// What reached the piano (but a file's and the room's own playback), while tapping: the
+    /// capture's ears.
+    tap: Mutex<Vec<Tapped>>,
+    tapping: std::sync::atomic::AtomicBool,
 }
 
 struct Forward {
@@ -227,6 +254,9 @@ impl RoomLink {
         if status & 0xF0 == 0xB0 && b[1] == SUSTAIN {
             self.pedal.store(b[2], Ordering::Relaxed);
         }
+        if n == 3 {
+            self.tap(from_device(port), kind, b[1], b[2]);
+        }
         f.feed.receive(f.port, &b[..n]);
         f.held.hear(f.port, &b[..n]);
     }
@@ -238,5 +268,34 @@ impl RoomLink {
     /// The pedal as the room's own player sends it (a file playing, the panel).
     pub fn set_pedal(&self, value: u8) {
         self.pedal.store(value, Ordering::Relaxed);
+    }
+
+    /// The tap on (the room shows) or off (emptied).
+    pub fn set_tapping(&self, on: bool) {
+        self.tapping.store(on, Ordering::Relaxed);
+        if !on {
+            self.tap.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        }
+    }
+
+    /// A message that reached the piano from `from` (a note on with velocity 0 is a note off);
+    /// the room's own playback is not heard.
+    pub fn tap(&self, from: u8, kind: u8, d1: u8, d2: u8) {
+        if from == FROM_REPLAY || !self.tapping.load(Ordering::Relaxed) {
+            return;
+        }
+        let kind = if kind == 0x90 && d2 == 0 { 0x80 } else { kind };
+        if !matches!(kind, 0x80 | 0x90 | 0xB0) {
+            return;
+        }
+        let mut t = self.tap.lock().unwrap_or_else(PoisonError::into_inner);
+        if t.len() < TAP_MAX {
+            t.push(Tapped { at: std::time::Instant::now(), from, kind, d1: d1 & 0x7f, d2: d2 & 0x7f });
+        }
+    }
+
+    /// What was heard since the last look.
+    pub fn drain(&self) -> Vec<Tapped> {
+        std::mem::take(&mut *self.tap.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }

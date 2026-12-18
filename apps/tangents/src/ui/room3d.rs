@@ -51,17 +51,11 @@ pub enum Input {
     CandleDone,
     /// A candle double-clicked: back to its place at first.
     CandleReset(usize),
-    /// The holographic pane grabbed, dragged, let go.
-    Pane(PaneGrip),
-}
-
-/// The holographic pane in the pointer's hold.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PaneGrip {
-    Grab,
-    /// Dragged by this much of the pane's time since grabbed (seconds; on: later).
-    Drag(f32),
-    Let,
+    /// The metronome dragged to (x, z) on the floor (kept as a candle is), let go; clicked (no
+    /// drag): switched on or off.
+    Metronome([f32; 2]),
+    MetronomeDone,
+    MetronomeToggle,
 }
 
 /// Two presses this close in time (and place) are a double click.
@@ -263,6 +257,9 @@ pub struct Room<M> {
     pub bg2: Color,
     /// The roll mod and what it shows.
     pub roll: Marks,
+    /// The metronome's place on the floor (x, z, as kept) and its pendulum's angle (radians).
+    pub metronome_at: [f32; 2],
+    pub swing: f32,
     pub on: fn(Input) -> M,
 }
 
@@ -274,8 +271,9 @@ enum Grip {
     Keys(Option<u8>),
     /// A candle dragged, and the offset from the floor under the pointer to its place.
     Candle(usize, [f32; 2]),
-    /// The holographic pane held: its half, and the z where it was grabbed.
-    Pane(holo::Half, f32),
+    /// The metronome held: the offset from the floor under the pointer to its place, where it
+    /// was pressed (on screen), whether it has been dragged.
+    Metronome([f32; 2], Point, bool),
 }
 
 #[derive(Default)]
@@ -327,6 +325,11 @@ impl<M> Room<M> {
     /// shape now (a candle left outside when the floor shrank is drawn at its edge).
     pub fn candles_at(&self) -> [[f32; 2]; 2] {
         self.candle_at.map(|p| scene::candle_kept(&camera::ROOM, self.floor, p))
+    }
+
+    /// The metronome's place as drawn (kept off the piano and on the lit floor).
+    pub fn metronome_place(&self) -> [f32; 2] {
+        scene::kept(&camera::ROOM, self.floor, self.metronome_at, scene::METRONOME_R)
     }
 
     /// The holographic pane's uniforms (see `holo0` … `holo5` in the shader).
@@ -400,6 +403,7 @@ impl<M> Room<M> {
             holo: self.holo_frame(),
             holo_look: self.roll.holo,
             back: { let c = rgb(self.bg2); [c[0], c[1], c[2], self.gradient.index()] },
+            metronome: { let m = self.metronome_place(); [m[0], m[1], self.swing] },
             dips,
         }
     }
@@ -465,14 +469,20 @@ impl<M> Room<M> {
         key.is_none_or(|tk| t <= tk).then_some(i)
     }
 
-    /// The holographic pane under `p` (a half shown, near enough), where no key or candle is:
-    /// its half and the z there.
-    pub fn pane_at_point(&self, eye: &Eye, bounds: Rectangle, p: Point) -> Option<(holo::Half, f32)> {
-        if self.roll.mode != RollMod::Holographic || eye.lens > 0.05 || eye.in_corner() {
-            return None;
+    /// Whether the metronome is under `p` (not through the security camera's lens), nearer than
+    /// any key or candle there.
+    pub fn metronome_at_point(&self, eye: &Eye, bounds: Rectangle, p: Point) -> bool {
+        if eye.lens > 0.05 || eye.in_corner() {
+            return false;
         }
         let (o, d) = ray_at(eye, bounds, p);
-        holo::pick(o, d, |h| self.roll.holo.shows(h))
+        let Some(t) = scene::pick_metronome(self.metronome_place(), o, d) else { return false };
+        let key = scene::pick_key(o, d).and_then(|k| {
+            let (lo, hi) = scene::key_box(k);
+            scene::hit_box(o, d, lo, hi)
+        });
+        let candle = self.candles_shown.then(|| scene::pick_candle(self.candles_at(), o, d)).flatten().map(|c| c.1);
+        key.is_none_or(|tk| t <= tk) && candle.is_none_or(|tc| t <= tc)
     }
 
     /// The floor under `p` (x, z).
@@ -521,9 +531,15 @@ impl<M> shader::Program<M> for Room<M> {
             Some((Grip::Look, _)) => mouse::Interaction::Grabbing,
             Some((Grip::Pan, _)) => mouse::Interaction::Move,
             Some((Grip::Keys(_), _)) => mouse::Interaction::Pointer,
-            Some((Grip::Candle(..) | Grip::Pane(..), _)) => mouse::Interaction::Grabbing,
+            Some((Grip::Candle(..) | Grip::Metronome(..), _)) => mouse::Interaction::Grabbing,
             None => match cursor.position_over(bounds) {
-                Some(p) if self.candle_at_point(&state.eye, bounds, p).is_some() || key_at(&state.eye, bounds, p).is_some() => mouse::Interaction::Pointer,
+                Some(p)
+                    if self.candle_at_point(&state.eye, bounds, p).is_some()
+                        || self.metronome_at_point(&state.eye, bounds, p)
+                        || key_at(&state.eye, bounds, p).is_some() =>
+                {
+                    mouse::Interaction::Pointer
+                }
                 Some(_) => mouse::Interaction::Grab,
                 None => mouse::Interaction::None,
             },
@@ -550,13 +566,15 @@ impl<M> Room<M> {
                     state.grip = Some((Grip::Candle(i, off), p));
                     return Some(Action::capture());
                 }
+                if !right && self.metronome_at_point(&state.eye, bounds, p) {
+                    let at = self.metronome_place();
+                    let off = Self::floor_at(&state.eye, bounds, p).map_or([0.0, 0.0], |f| [at[0] - f[0], at[1] - f[1]]);
+                    state.grip = Some((Grip::Metronome(off, p, false), p));
+                    return Some(Action::capture());
+                }
                 if !right && let Some((k, depth)) = key_at(&state.eye, bounds, p) {
                     state.grip = Some((Grip::Keys(Some(k)), p));
                     return Some(Action::publish(on(Input::Down(k, click_velocity(depth)))).and_capture());
-                }
-                if !right && let Some((half, z)) = self.pane_at_point(&state.eye, bounds, p) {
-                    state.grip = Some((Grip::Pane(half, z), p));
-                    return Some(Action::publish(on(Input::Pane(PaneGrip::Grab))).and_capture());
                 }
                 if double {
                     state.eye.go_home();
@@ -578,12 +596,15 @@ impl<M> Room<M> {
                         state.grip = Some((grip, *position));
                         return Some(Action::publish(on(Input::Candle(i, to))).and_capture());
                     }
-                    Grip::Pane(half, z0) => {
-                        // Along the level it was grabbed at (the eye stays).
-                        let (o, d) = ray_at(&state.eye, bounds, *position);
-                        let (z, _) = holo::plane_hit(o, d, half)?;
-                        let dt = holo::drag_time(self.roll.holo.travel, z - z0);
-                        return Some(Action::publish(on(Input::Pane(PaneGrip::Drag(dt)))).and_capture());
+                    Grip::Metronome(off, p0, moved) => {
+                        // A press that moves a few points is a drag (else a click).
+                        if !moved && position.distance(p0) < DOUBLE_SLOP {
+                            return Some(Action::capture());
+                        }
+                        state.grip = Some((Grip::Metronome(off, p0, true), *position));
+                        let f = Self::floor_at(&state.eye, bounds, *position)?;
+                        let to = scene::kept(&camera::ROOM, self.floor, [f[0] + off[0], f[1] + off[1]], scene::METRONOME_R);
+                        return Some(Action::publish(on(Input::Metronome(to))).and_capture());
                     }
                     Grip::Look => state.eye.look(dx, dy),
                     Grip::Pan => state.eye.pan(dx, dy),
@@ -620,8 +641,8 @@ impl<M> Room<M> {
                 if let Grip::Candle(..) = grip {
                     return Some(Action::publish(on(Input::CandleDone)).and_capture());
                 }
-                if let Grip::Pane(..) = grip {
-                    return Some(Action::publish(on(Input::Pane(PaneGrip::Let))).and_capture());
+                if let Grip::Metronome(_, _, moved) = grip {
+                    return Some(Action::publish(on(if moved { Input::MetronomeDone } else { Input::MetronomeToggle })).and_capture());
                 }
                 Some(if state.eye.moving() { Action::request_redraw().and_capture() } else { Action::capture() })
             }

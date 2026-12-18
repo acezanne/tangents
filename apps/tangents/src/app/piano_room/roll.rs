@@ -1,16 +1,20 @@
-//! The floating roll along the bottom of the room: every note played is a bar in the accent
-//! colour that starts at the right edge (now) and grows while the key is held; everything
-//! drifts left at [`SPEED`] and is dropped once it is off screen. The rows always fit every
-//! note on screen: the range eases to the lowest and highest pitch shown, with a margin. Only a
-//! faint baseline, and a fade at the left edge. Its top edge drags to resize it.
+//! The floating roll along the bottom of the room: a timeline on a pane of glass (see
+//! `timeline`). Every note is a bar in the accent colour; a thin playhead (in the middle at
+//! first, dragged anywhere across) is where notes sound: notes played are born at it and run off
+//! to the left, a midi file's coming notes approach from the right. Dragged sideways anywhere
+//! (the cursor: sideways arrows), time moves under the playhead and glides on when let go;
+//! the wheel (or a trackpad's sideways swipe) moves it too, ⌘ (ctrl) + the wheel zooms around
+//! the playhead. The rows always fit every note in view: the range eases to the lowest and
+//! highest pitch shown, with a margin. With the metronome on, faint bar and beat lines, tiny bar
+//! numbers, and a thin strip along the top where a range of bars is chosen to loop. A faint
+//! baseline, a fade at both edges. Its top edge drags to resize it.
 
+use super::timeline::{self, HEAD_GRAB};
 use crate::ui::theme;
 use iced::mouse;
-use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
-use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke, Text};
+use iced::{Color, Point, Rectangle, Renderer, Size, Theme, keyboard};
 
-/// How fast the notes drift left (points a second).
-pub const SPEED: f32 = 60.0;
 /// The rows kept above and below the notes, and the fewest shown.
 const MARGIN: f32 = 2.0;
 const MIN_SPAN: f32 = 12.0;
@@ -18,24 +22,28 @@ const MIN_SPAN: f32 = 12.0;
 const EASE: f32 = 0.35;
 /// The band at the top that drags.
 pub const GRIP: f32 = 8.0;
-/// The fade at the left edge (points).
+/// The strip under it where bars are chosen to loop (with the metronome on).
+pub const STRIP: f32 = 12.0;
+/// The fade at either edge (points).
 const FADE: f32 = 120.0;
-/// Most bars kept (the oldest go first).
-const MAX_BARS: usize = 2048;
+/// Most bars kept (the oldest go first): hours of dense playing.
+const MAX_BARS: usize = 200_000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bar {
     pub pitch: u8,
-    /// Seconds on the room's clock.
-    pub start: f32,
+    /// Seconds on the timeline (the room's clock for what is played).
+    pub start: f64,
     /// None while held.
-    pub end: Option<f32>,
+    pub end: Option<f64>,
+    pub vel: u8,
 }
 
+/// What was played in the room this visit (or a capture loaded): its notes on the room's clock,
+/// and the pitch range shown (eased), low to high.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FloatRoll {
     pub bars: Vec<Bar>,
-    /// The pitch range shown (eased), low to high.
     pub lo: f32,
     pub hi: f32,
 }
@@ -47,57 +55,41 @@ impl Default for FloatRoll {
 }
 
 impl FloatRoll {
-    pub fn on(&mut self, pitch: u8, t: f32) {
+    pub fn on(&mut self, pitch: u8, t: f64) {
+        self.strike(pitch, 80, t);
+    }
+
+    /// The shortest a note lasts on the timeline (seconds): one let go the moment it was
+    /// played (a click, a key tapped within a clock tick) still shows, and comes back from a
+    /// capture with a length.
+    pub const MIN_LEN: f64 = 0.005;
+
+    pub fn strike(&mut self, pitch: u8, vel: u8, t: f64) {
         self.off(pitch, t);
         if self.bars.len() >= MAX_BARS {
             self.bars.remove(0);
         }
-        self.bars.push(Bar { pitch, start: t, end: None });
+        self.bars.push(Bar { pitch, start: t, end: None, vel });
     }
 
-    pub fn off(&mut self, pitch: u8, t: f32) {
+    pub fn off(&mut self, pitch: u8, t: f64) {
         for b in self.bars.iter_mut().filter(|b| b.pitch == pitch && b.end.is_none()) {
-            b.end = Some(t.max(b.start));
+            b.end = Some(t.max(b.start + Self::MIN_LEN));
         }
     }
 
-    /// Where time `at` is drawn at time `now` across `width` (the right edge is now).
-    pub fn x_of(now: f32, at: f32, width: f32) -> f32 {
-        width - (now - at) * SPEED
-    }
-
-    /// The bars still on screen at `now` across `width`.
-    pub fn visible(&self, now: f32, width: f32) -> impl Iterator<Item = &Bar> {
-        self.bars.iter().filter(move |b| FloatRoll::x_of(now, b.end.unwrap_or(now), width) >= 0.0)
-    }
-
-    /// The range every bar on screen fits in, with the margin (None: no bar).
-    pub fn wanted(&self, now: f32, width: f32) -> Option<(f32, f32)> {
-        let (lo, hi) = self.visible(now, width).fold((f32::MAX, f32::MIN), |(lo, hi), b| (lo.min(f32::from(b.pitch)), hi.max(f32::from(b.pitch))));
-        if lo > hi {
-            return None;
+    /// Every note still held let go at `t`.
+    pub fn all_off(&mut self, t: f64) {
+        for b in self.bars.iter_mut().filter(|b| b.end.is_none()) {
+            b.end = Some(t.max(b.start + Self::MIN_LEN));
         }
-        let (mut lo, mut hi) = (lo - MARGIN, hi + 1.0 + MARGIN);
-        if hi - lo < MIN_SPAN {
-            let mid = (lo + hi) / 2.0;
-            (lo, hi) = (mid - MIN_SPAN / 2.0, mid + MIN_SPAN / 2.0);
-        }
-        Some((lo, hi))
     }
 
-    /// Time goes on to `now` (`dt` since the last step): bars off screen go, the rows ease
-    /// toward the notes, never leaving one out (the range only ever eases outward past what is
-    /// wanted, and widens at once to take a note in). True while anything still moves.
-    pub fn step(&mut self, now: f32, dt: f32, width: f32) -> bool {
-        self.bars.retain(|b| FloatRoll::x_of(now, b.end.unwrap_or(now), width) >= 0.0);
-        let Some((lo, hi)) = self.wanted(now, width) else { return false };
-        // A note outside: take it in at once (every note always shows).
-        self.lo = self.lo.min(lo);
-        self.hi = self.hi.max(hi);
-        let k = 1.0 - (-dt.max(0.0) / EASE).exp();
-        self.lo += (lo - self.lo) * k;
-        self.hi += (hi - self.hi) * k;
-        true
+    /// The first note's start and the last end (held notes end `now`).
+    pub fn span(&self, now: f64) -> Option<(f64, f64)> {
+        let a = self.bars.iter().map(|b| b.start).fold(f64::MAX, f64::min);
+        let b = self.bars.iter().map(|b| b.end.unwrap_or(now)).fold(f64::MIN, f64::max);
+        (a <= b).then_some((a, b))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -105,45 +97,201 @@ impl FloatRoll {
     }
 }
 
-/// What the roll's canvas reports: its top edge dragged by `dy` (down is positive).
+/// A note as the roll draws it (seconds on the timeline shown).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RollInput {
-    Resize(f32),
-    Done,
+pub struct Shown {
+    pub pitch: u8,
+    pub start: f64,
+    pub end: f64,
+    pub held: bool,
 }
 
-pub struct RollView<'a> {
-    pub roll: &'a FloatRoll,
-    pub now: f32,
+/// The range every note in `notes` fits in, with the margin (None: none).
+pub fn wanted(notes: &[Shown]) -> Option<(f32, f32)> {
+    let (lo, hi) = notes.iter().fold((f32::MAX, f32::MIN), |(lo, hi), b| (lo.min(f32::from(b.pitch)), hi.max(f32::from(b.pitch))));
+    if lo > hi {
+        return None;
+    }
+    let (mut lo, mut hi) = (lo - MARGIN, hi + 1.0 + MARGIN);
+    if hi - lo < MIN_SPAN {
+        let mid = (lo + hi) / 2.0;
+        (lo, hi) = (mid - MIN_SPAN / 2.0, mid + MIN_SPAN / 2.0);
+    }
+    Some((lo, hi))
+}
+
+/// The rows ease toward `notes` (`dt` since the last step), never leaving one out (the range
+/// widens at once to take a note in). True while anything is in view.
+pub fn ease_rows(lo: &mut f32, hi: &mut f32, notes: &[Shown], dt: f32) -> bool {
+    let Some((wl, wh)) = wanted(notes) else { return false };
+    *lo = lo.min(wl);
+    *hi = hi.max(wh);
+    let k = 1.0 - (-dt.max(0.0) / EASE).exp();
+    *lo += (wl - *lo) * k;
+    *hi += (wh - *hi) * k;
+    true
+}
+
+/// What the roll's canvas reports.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RollInput {
+    /// Its top edge dragged by `dy` (down is positive), let go.
+    Resize(f32),
+    Done,
+    /// The pane pressed, dragged, let go (the pointer's x in the roll).
+    Grab(f32),
+    Move(f32),
+    Let(f32),
+    /// The playhead dragged to this share of the width, let go.
+    Head(f32),
+    HeadDone,
+    /// The wheel: sideways and up (points), with ⌘ (ctrl) held.
+    Wheel { dx: f32, dy: f32, zoom: bool },
+    /// The bar strip pressed, dragged, let go at a time on the timeline.
+    Strip(Phase, f64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Press,
+    Drag,
+    Let,
+}
+
+/// A bar or beat line: its time, a bar or not, the bar's number (from 1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridLine {
+    pub t: f64,
+    pub bar: bool,
+    pub number: u32,
+}
+
+/// A span of a file that is missing: shown as a hollow outline, its words on hover.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gap {
+    pub from: f64,
+    pub to: f64,
+    pub words: String,
+}
+
+pub struct RollView {
+    pub notes: Vec<Shown>,
+    /// The time at the playhead, the zoom (points a second), the playhead's place (share of the
+    /// width).
+    pub head: f64,
+    pub zoom: f32,
+    pub playhead: f32,
+    pub lo: f32,
+    pub hi: f32,
     pub accent: Color,
     pub ink: Color,
+    /// The metronome's bar and beat lines (none while it is off), the bars chosen to loop, and
+    /// whether the strip answers (the metronome on).
+    pub grid: Vec<GridLine>,
+    pub band: Option<(f64, f64)>,
+    pub strip: bool,
+    pub gaps: Vec<Gap>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Hold {
+    Resize(f32),
+    Pane,
+    Head,
+    Strip,
 }
 
 #[derive(Default)]
 pub struct RollState {
-    drag: Option<f32>,
+    hold: Option<Hold>,
+    command: bool,
 }
 
-impl canvas::Program<RollInput> for RollView<'_> {
+impl RollView {
+    fn head_x(&self, w: f32) -> f32 {
+        self.playhead * w
+    }
+
+    fn t_at(&self, x: f32, w: f32) -> f64 {
+        timeline::t_at(x, self.head, self.zoom, self.playhead, w)
+    }
+
+    fn x_of(&self, t: f64, w: f32) -> f32 {
+        timeline::x_of(t, self.head, self.zoom, self.playhead, w)
+    }
+
+    /// What a press at `p` (in the roll) takes.
+    fn hit(&self, p: Point, w: f32) -> Hold {
+        if p.y <= GRIP {
+            Hold::Resize(0.0)
+        } else if (p.x - self.head_x(w)).abs() <= HEAD_GRAB {
+            Hold::Head
+        } else if self.strip && p.y <= GRIP + STRIP {
+            Hold::Strip
+        } else {
+            Hold::Pane
+        }
+    }
+}
+
+impl canvas::Program<RollInput> for RollView {
     type State = RollState;
 
     fn update(&self, state: &mut RollState, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<RollInput>> {
+        let w = bounds.width.max(1.0);
+        let local = |c: mouse::Cursor| c.position().map(|p| Point::new(p.x - bounds.x, p.y - bounds.y));
         match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                state.command = m.command() || m.control();
+                None
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = cursor.position_in(bounds)?;
-                (p.y <= GRIP).then(|| {
-                    state.drag = cursor.position().map(|p| p.y);
-                    Action::capture()
-                })
+                let hold = self.hit(p, w);
+                state.hold = Some(match hold {
+                    Hold::Resize(_) => Hold::Resize(cursor.position().map_or(0.0, |q| q.y)),
+                    h => h,
+                });
+                let msg = match hold {
+                    Hold::Resize(_) => return Some(Action::capture()),
+                    Hold::Pane => RollInput::Grab(p.x),
+                    Hold::Head => RollInput::Head((p.x / w).clamp(0.0, 1.0)),
+                    Hold::Strip => RollInput::Strip(Phase::Press, self.t_at(p.x, w)),
+                };
+                Some(Action::publish(msg).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                let y0 = state.drag?;
-                state.drag = Some(position.y);
-                Some(Action::publish(RollInput::Resize(position.y - y0)).and_capture())
+                let hold = state.hold?;
+                let x = position.x - bounds.x;
+                let msg = match hold {
+                    Hold::Resize(y0) => {
+                        state.hold = Some(Hold::Resize(position.y));
+                        RollInput::Resize(position.y - y0)
+                    }
+                    Hold::Pane => RollInput::Move(x),
+                    Hold::Head => RollInput::Head((x / w).clamp(0.0, 1.0)),
+                    Hold::Strip => RollInput::Strip(Phase::Drag, self.t_at(x.clamp(0.0, w), w)),
+                };
+                Some(Action::publish(msg).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                state.drag.take()?;
-                Some(Action::publish(RollInput::Done).and_capture())
+                let hold = state.hold.take()?;
+                let x = local(cursor).map_or(0.0, |p| p.x);
+                let msg = match hold {
+                    Hold::Resize(_) => RollInput::Done,
+                    Hold::Pane => RollInput::Let(x),
+                    Hold::Head => RollInput::HeadDone,
+                    Hold::Strip => RollInput::Strip(Phase::Let, self.t_at(x.clamp(0.0, w), w)),
+                };
+                Some(Action::publish(msg).and_capture())
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                cursor.position_in(bounds)?;
+                let (dx, dy) = match delta {
+                    mouse::ScrollDelta::Lines { x, y } => (x * 40.0, y * 40.0),
+                    mouse::ScrollDelta::Pixels { x, y } => (*x, *y),
+                };
+                Some(Action::publish(RollInput::Wheel { dx, dy, zoom: state.command }).and_capture())
             }
             _ => None,
         }
@@ -152,40 +300,103 @@ impl canvas::Program<RollInput> for RollView<'_> {
     fn draw(&self, state: &RollState, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
         let (w, h) = (bounds.width, bounds.height);
-        let hot = state.drag.is_some() || cursor.position_in(bounds).is_some_and(|p| p.y <= GRIP);
+        let over = cursor.position_in(bounds);
+        let hot = matches!(state.hold, Some(Hold::Resize(_))) || over.is_some_and(|p| p.y <= GRIP);
+        let line = |f: &mut Frame, x0: f32, y0: f32, x1: f32, y1: f32, a: f32| {
+            f.stroke(&Path::line(Point::new(x0, y0), Point::new(x1, y1)), Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, a)));
+        };
         // The baseline, and the grip when it is near.
-        f.stroke(
-            &Path::line(Point::new(0.0, h - 0.5), Point::new(w, h - 0.5)),
-            Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.10)),
-        );
+        line(&mut f, 0.0, h - 0.5, w, h - 0.5, 0.10);
         if hot {
-            f.stroke(
-                &Path::line(Point::new(0.0, 0.5), Point::new(w, 0.5)),
-                Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.35)),
-            );
+            line(&mut f, 0.0, 0.5, w, 0.5, 0.35);
         }
-        let (lo, hi) = (self.roll.lo, self.roll.hi.max(self.roll.lo + 1.0));
-        let top = GRIP + 2.0;
+        let top = GRIP + if self.strip { STRIP } else { 2.0 };
+        let edge = |x: f32| (x / FADE).min((w - x) / FADE).clamp(0.0, 1.0);
+        // The bars chosen to loop: a soft band, a handle at each end in the strip.
+        if let Some((a, b)) = self.band {
+            let (x0, x1) = (self.x_of(a, w).max(0.0), self.x_of(b, w).min(w));
+            if x1 > x0 {
+                f.fill_rectangle(Point::new(x0, GRIP), Size::new(x1 - x0, h - GRIP), theme::fade(self.accent, 0.07));
+                f.fill_rectangle(Point::new(x0, GRIP), Size::new(x1 - x0, STRIP), theme::fade(self.accent, 0.16));
+                for x in [self.x_of(a, w), self.x_of(b, w)] {
+                    f.fill_rectangle(Point::new(x - 1.0, GRIP), Size::new(2.0, STRIP), theme::fade(self.accent, 0.7));
+                }
+            }
+        }
+        // The metronome's lines: faint, the bars a little stronger, their numbers tiny at the
+        // top; ticks along the bottom edge.
+        for g in &self.grid {
+            let x = self.x_of(g.t, w);
+            if !(0.0..=w).contains(&x) {
+                continue;
+            }
+            line(&mut f, x, top, x, h - 1.0, if g.bar { 0.10 } else { 0.045 });
+            line(&mut f, x, h - if g.bar { 6.0 } else { 3.0 }, x, h - 1.0, if g.bar { 0.35 } else { 0.2 });
+            // (Before bar 1, unnumbered.)
+            if g.bar && g.number > 0 {
+                f.fill_text(Text {
+                    content: g.number.to_string(),
+                    position: Point::new(x + 2.0, GRIP + 1.0),
+                    color: theme::fade(self.ink, 0.35),
+                    size: iced::Pixels(8.0),
+                    ..Text::default()
+                });
+            }
+        }
+        if self.strip {
+            line(&mut f, 0.0, GRIP + STRIP, w, GRIP + STRIP, 0.05);
+        }
+        let (lo, hi) = (self.lo, self.hi.max(self.lo + 1.0));
         let row = (h - top - 4.0).max(1.0) / (hi - lo);
         let bar_h = (row * 0.8).clamp(1.5, 10.0);
-        for b in self.roll.visible(self.now, w) {
-            let x0 = FloatRoll::x_of(self.now, b.start, w);
-            let x1 = FloatRoll::x_of(self.now, b.end.unwrap_or(self.now), w).max(x0 + 2.0);
-            let y = top + (hi - f32::from(b.pitch) - 0.5) * row - bar_h / 2.0;
-            // The fade at the left edge, by the bar's middle.
-            let a = (((x0 + x1) / 2.0) / FADE).clamp(0.0, 1.0);
-            let held = b.end.is_none();
-            let r = Rectangle::new(Point::new(x0.max(0.0), y), Size::new((x1 - x0.max(0.0)).max(1.0), bar_h));
-            f.fill_rectangle(r.position(), r.size(), theme::fade(self.accent, a * if held { 1.0 } else { 0.82 }));
+        let y_of = |pitch: u8| top + (hi - f32::from(pitch) - 0.5) * row - bar_h / 2.0;
+        for b in &self.notes {
+            let x0 = self.x_of(b.start, w);
+            let x1 = self.x_of(b.end, w).max(x0 + 2.0);
+            if x1 < 0.0 || x0 > w {
+                continue;
+            }
+            let a = edge((x0.max(0.0) + x1.min(w)) / 2.0);
+            let r = Rectangle::new(Point::new(x0.max(0.0), y_of(b.pitch)), Size::new((x1.min(w) - x0.max(0.0)).max(1.0), bar_h));
+            f.fill_rectangle(r.position(), r.size(), theme::fade(self.accent, a * if b.held { 1.0 } else { 0.82 }));
         }
+        // A missing file's spans: hollow outlines, their words on hover.
+        for g in &self.gaps {
+            let (x0, x1) = (self.x_of(g.from, w), self.x_of(g.to, w));
+            if x1 < 0.0 || x0 > w {
+                continue;
+            }
+            let r = Rectangle::new(Point::new(x0.max(0.0) + 0.5, top + 0.5), Size::new((x1.min(w) - x0.max(0.0) - 1.0).max(1.0), (h - top - 3.0).max(1.0)));
+            f.stroke(&Path::rectangle(r.position(), r.size()), Stroke::default().with_width(1.0).with_color(theme::fade(self.accent, 0.5)));
+            if over.is_some_and(|p| p.x >= x0 && p.x <= x1 && p.y > top) {
+                f.fill_text(Text {
+                    content: g.words.clone(),
+                    position: Point::new(x0.max(0.0) + 4.0, top + 3.0),
+                    color: theme::fade(self.ink, 0.8),
+                    size: iced::Pixels(theme::CAPTION),
+                    ..Text::default()
+                });
+            }
+        }
+        // The playhead: a thin line, stronger while near or held.
+        let px = self.head_x(w).round() + 0.5;
+        let near = state.hold == Some(Hold::Head) || over.is_some_and(|p| p.y > GRIP && (p.x - px).abs() <= HEAD_GRAB);
+        line(&mut f, px, GRIP, px, h - 1.0, if near { 0.8 } else { 0.45 });
         vec![f.into_geometry()]
     }
 
     fn mouse_interaction(&self, state: &RollState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        if state.drag.is_some() || cursor.position_in(bounds).is_some_and(|p| p.y <= GRIP) {
-            mouse::Interaction::ResizingVertically
-        } else {
-            mouse::Interaction::default()
+        match state.hold {
+            Some(Hold::Resize(_)) => return mouse::Interaction::ResizingVertically,
+            Some(Hold::Strip) => return mouse::Interaction::Pointer,
+            Some(Hold::Pane | Hold::Head) => return mouse::Interaction::ResizingHorizontally,
+            None => {}
+        }
+        let Some(p) = cursor.position_in(bounds) else { return mouse::Interaction::default() };
+        match self.hit(p, bounds.width.max(1.0)) {
+            Hold::Resize(_) => mouse::Interaction::ResizingVertically,
+            Hold::Strip => mouse::Interaction::Pointer,
+            Hold::Pane | Hold::Head => mouse::Interaction::ResizingHorizontally,
         }
     }
 }
@@ -376,11 +587,6 @@ impl Pane {
         busy || !self.notes.is_empty() || self.scroll > 0.0
     }
 
-    /// How far back its history goes at `now` (seconds): to the oldest note kept.
-    pub fn kept(&self, now: f32) -> f32 {
-        self.notes.iter().map(|b| now - b.start).fold(0.0, f32::max)
-    }
-
     /// Its notes become a file's up to `t` (on the file's clock, real seconds), placed as if
     /// heard until `now` (the room's clock): those sounding at `t` held while `open`, else let
     /// go now.
@@ -458,57 +664,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_notes_drift_left_at_a_constant_speed_and_go_off_screen() {
+    fn a_note_is_held_until_let_go_and_the_take_keeps_everything() {
         let mut r = FloatRoll::default();
-        r.on(60, 0.0);
-        r.off(60, 0.5);
-        let w = 600.0;
-        assert_eq!(FloatRoll::x_of(0.5, 0.5, w), w, "a note ends at the right edge");
-        assert!((FloatRoll::x_of(2.5, 0.5, w) - (w - 2.0 * SPEED)).abs() < 1e-4, "two seconds: 2 × speed further left");
-        assert!(r.step(9.0, 0.1, w), "on screen after 8.5 s at 60 pt/s across 600");
-        assert!(!r.step(10.6, 0.1, w), "off screen once its end passed the left edge");
-        assert!(r.is_empty());
+        r.strike(60, 90, 1.0);
+        assert_eq!(r.bars[0].end, None);
+        r.off(60, 1.5);
+        r.strike(64, 70, 600.0);
+        assert_eq!(r.span(601.0), Some((1.0, 601.0)), "the held one ends now");
+        r.all_off(602.0);
+        assert!(r.bars.iter().all(|b| b.end.is_some()));
+        assert_eq!(r.bars.len(), 2, "nothing dropped, however old");
     }
 
     #[test]
-    fn a_held_note_grows_and_stays_at_the_right_edge() {
-        let mut r = FloatRoll::default();
-        r.on(64, 1.0);
-        for t in [2.0, 30.0, 300.0] {
-            r.step(t, 0.016, 400.0);
-            assert_eq!(r.bars.len(), 1, "held at {t}: never dropped");
-            assert_eq!(FloatRoll::x_of(t, r.bars[0].end.unwrap_or(t), 400.0), 400.0);
-        }
-    }
-
-    #[test]
-    fn the_rows_always_show_every_note_on_screen() {
-        let mut r = FloatRoll::default();
-        let w = 800.0;
-        let mut t = 0.0;
-        for (i, p) in [21u8, 108, 60, 33, 96, 72].iter().enumerate() {
-            r.on(*p, t);
-            r.off(*p, t + 0.2);
-            for _ in 0..5 {
-                t += 0.016;
-                r.step(t, 0.016, w);
-                for b in r.visible(t, w) {
-                    let p = f32::from(b.pitch);
-                    assert!(r.lo <= p && p + 1.0 <= r.hi, "note {} in {}..{} (after {i})", b.pitch, r.lo, r.hi);
-                }
+    fn the_rows_always_show_every_note_in_view() {
+        let (mut lo, mut hi) = (54.0, 66.0);
+        let mut shown = Vec::new();
+        for p in [21u8, 108, 60, 33, 96, 72] {
+            shown.push(Shown { pitch: p, start: 0.0, end: 1.0, held: false });
+            ease_rows(&mut lo, &mut hi, &shown, 0.016);
+            for b in &shown {
+                assert!(lo <= f32::from(b.pitch) && f32::from(b.pitch) + 1.0 <= hi);
             }
         }
-        // Later, with only the high ones left, the range eases in to them.
-        let mut late = FloatRoll::default();
-        late.on(21, 0.0);
-        late.off(21, 0.1);
-        late.on(90, 5.0);
-        late.off(90, 5.1);
-        late.step(5.2, 0.016, 200.0);
-        for i in 0..400 {
-            late.step(5.2 + i as f32 * 0.016, 0.016, 200.0);
+        let high = [Shown { pitch: 90, start: 0.0, end: 1.0, held: false }];
+        for _ in 0..400 {
+            ease_rows(&mut lo, &mut hi, &high, 0.016);
         }
-        assert!(late.lo > 80.0, "eased in to the note left: {}", late.lo);
+        assert!(lo > 80.0, "eased in to the note left: {lo}");
+        assert!(!ease_rows(&mut lo, &mut hi, &[], 0.016));
     }
 }
 

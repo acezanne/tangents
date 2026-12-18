@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 /// The tempo at first, and its bounds (bpm).
 pub const BPM: f32 = 120.0;
 pub const BPM_MIN: f32 = 20.0;
-pub const BPM_MAX: f32 = 400.0;
+pub const BPM_MAX: f32 = 300.0;
 /// A cycle's beats (a 4/4 bar).
 const BEATS: f64 = 4.0;
 /// How often the thread looks at the time.

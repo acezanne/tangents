@@ -108,12 +108,19 @@ impl Tangents {
         let gap = theme::ITEM_GAP;
         match f {
             Fold::MidiIn => self.room_input_row(),
+            Fold::Captures => self.room_captures(),
             Fold::File => self.room_file(),
             Fold::Code => self.room_code(),
             Fold::Instrument => self.room_instrument(),
             Fold::Tone => self.room_tone(),
             Fold::Effects => self.room_effects(),
-            Fold::Scale => self.room_key_rows(),
+            Fold::Scale => {
+                let mut col = Column::new().spacing(theme::ITEM_GAP).push(self.room_key_rows());
+                for e in self.room_time_rows() {
+                    col = col.push(e);
+                }
+                col.into()
+            }
             Fold::Piano => column![
                 self.room_model(),
                 switch_row("hatch piano", r.hatch_piano, RoomMsg::HatchPiano, "the piano's shading drawn as pen hatching, in the lines' colour")
@@ -334,6 +341,13 @@ impl Tangents {
 
     /// A label and a plain chooser (as the MIDI input's): `entries` are (words, message, chosen).
     fn room_chooser(&self, label: &'static str, words: String, popup: crate::state::Popup, entries: Vec<(String, RoomMsg, bool)>, w: f32) -> Element<'_, Message> {
+        let chooser = self.room_chooser_bare(words, popup, entries, w);
+        let label = container(text(label).type_size(TEXT_SM).color(theme::text_dim())).width(LABEL_W);
+        row![label, space().width(Length::Fill), chooser].align_y(Alignment::Center).into()
+    }
+
+    /// A plain chooser alone: its trigger, its list under it while open.
+    pub(super) fn room_chooser_bare(&self, words: String, popup: crate::state::Popup, entries: Vec<(String, RoomMsg, bool)>, w: f32) -> Element<'_, Message> {
         let open = self.view.popup == Some(popup);
         let trigger = button(crate::ui::controls::with_caret(text(words).type_size(CAPTION).wrapping(text::Wrapping::None), open))
             .padding([2, 8])
@@ -346,9 +360,69 @@ impl Tangents {
             }
             menu::panel(container(scrollable(col)).max_height(260.0))
         });
-        let chooser = crate::ui::popover::anchored(trigger, list, crate::ui::popover::Align::End, Message::Dismiss);
-        let label = container(text(label).type_size(TEXT_SM).color(theme::text_dim())).width(LABEL_W);
-        row![label, space().width(Length::Fill), chooser].align_y(Alignment::Center).into()
+        crate::ui::popover::anchored(trigger, list, crate::ui::popover::Align::End, Message::Dismiss).into()
+    }
+
+    /// The panel's time & key after the key's rows: the tempo, the signature, the metronome and
+    /// its level.
+    pub(super) fn room_time_rows(&self) -> Vec<iced::Element<'_, Message>> {
+        use crate::state::Popup;
+        use crate::ui::theme::{self, CAPTION, TEXT_SM, Typeset as _};
+        use iced::widget::{row, text};
+        let r = &self.room;
+        let field = iced::widget::text_input("120", &r.code.bpm_text).on_input(|t| Message::Room(RoomMsg::Bpm(t))).type_size(TEXT_SM).padding([2, 6]).width(56.0);
+        let tempo = label_row(
+            "tempo",
+            row![field, text("bpm").type_size(CAPTION).color(theme::text_faint())].spacing(4).align_y(iced::Alignment::Center).into(),
+            "the room's tempo: the metronome's, the code's (a cycle is a 4/4 bar) and a midi file's when its tempo is fixed (20 … 300 bpm)",
+        );
+        let nums = (1..=12u8).map(|n| (n.to_string(), RoomMsg::Meter(Some(n), None), n == r.meter.0)).collect();
+        let dens = super::metronome::DENOMINATORS.iter().map(|&d| (d.to_string(), RoomMsg::Meter(None, Some(d)), d == r.meter.1)).collect();
+        let num = self.room_chooser_bare(r.meter.0.to_string(), Popup::RoomMeterNum, nums, 60.0);
+        let den = self.room_chooser_bare(r.meter.1.to_string(), Popup::RoomMeterDen, dens, 60.0);
+        let meter = label_row(
+            "time",
+            row![num, text("/").type_size(TEXT_SM).color(theme::text_faint()), den].spacing(4).align_y(iced::Alignment::Center).into(),
+            "the time signature: beats to a bar, and the note each beat is",
+        );
+        let metronome = switch_row(
+            "metronome",
+            r.metronome,
+            RoomMsg::Metronome,
+            "a click on every beat, the bar's first accented; faint bar and beat lines in the roll, where bars can be chosen to loop (or click the metronome on the floor)",
+        );
+        let v = r.click_level;
+        let s = crate::ui::range::view(crate::ui::range::Range { heads: vec![v], ink: theme::accent(), automated: false }, |i| Message::Room(RoomMsg::ClickLevel(i)));
+        let level = tip(labelled("click", s, format!("{:.0}%", v * 100.0)), "the metronome's level (double-click: 70 %)");
+        vec![tempo, meter, metronome, level]
+    }
+
+    /// Input › captures: the switch, those kept (a click loads one), the folder.
+    pub(super) fn room_captures(&self) -> iced::Element<'_, Message> {
+        let c = &self.room.capture;
+        let switch = switch_row("capture", !c.off, RoomMsg::Capture, "keep everything played here (by hand, devices, the pedal, the code; files as what was played of them)");
+        let mut col = Column::new().spacing(1);
+        if self.room_captures_dir().is_none() {
+            col = col.push(text("no data folder: nothing is kept").type_size(CAPTION).color(theme::text_faint()));
+        } else if c.list.is_empty() {
+            col = col.push(text("none yet").type_size(CAPTION).color(theme::text_faint()));
+        }
+        for e in &c.list {
+            let on = self.room.loaded.as_deref() == Some(&*e.path.to_string_lossy());
+            col = col.push(
+                button(text(e.name.clone()).type_size(TEXT_SM).wrapping(text::Wrapping::None))
+                    .padding([3, 8])
+                    .width(iced::Length::Fill)
+                    .style(theme::menu_item(on))
+                    .on_press(Message::Room(RoomMsg::CaptureLoad(e.path.clone()))),
+            );
+        }
+        let list = tip(col, "a capture: date and time, how long, how many notes; click to show it in the roll (again: back to now)");
+        let reveal = tip(
+            crate::ui::controls::action_sm("reveal in finder", self.room_captures_dir().map(|_| Message::Room(RoomMsg::CaptureReveal)), CAPTION),
+            "the captures' folder (they are never deleted)",
+        );
+        column![switch, list, row![reveal, space().width(iced::Length::Fill)]].spacing(theme::ITEM_GAP).into()
     }
 
     /// The floor: across how far the planks reach before they fade, up how long the fade is.
@@ -424,7 +498,12 @@ impl Tangents {
             tip(crate::ui::controls::group(options), "as written: the file's tempo changes kept, all scaled by the speed; fixed: the whole file at its first tempo (120 bpm without one), scaled by the speed")
         ]
         .align_y(Alignment::Center);
-        Column::new().spacing(theme::ITEM_GAP).push(speed).push(tempo).into()
+        let d = crate::ui::range::view(Range { heads: vec![r.scrub_vel], ink: theme::accent(), automated: false }, |i| Message::Room(RoomMsg::ScrubVel(i)));
+        let damper = tip(
+            labelled("scrub velocity", d, format!("{:.0}%", r.scrub_vel * 100.0)),
+            "how hard the notes sound that the roll's playhead crosses while it is dragged or glides: a share of each note's velocity (double-click: 50 %)",
+        );
+        Column::new().spacing(theme::ITEM_GAP).push(speed).push(tempo).push(damper).into()
     }
 
     /// The roll mod: off, the mechanism in the upper panel, the holographic pane.
@@ -565,13 +644,19 @@ impl Tangents {
 }
 
 /// Seconds as m:ss.
-fn clock(secs: f64) -> String {
+pub(super) fn clock(secs: f64) -> String {
     let s = secs.max(0.0).floor() as u64;
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// A label and a control at the right, with a tip.
+pub(super) fn label_row<'a>(label: &'static str, control: Element<'a, Message>, words: &'static str) -> Element<'a, Message> {
+    let l = container(text(label).type_size(TEXT_SM).color(theme::text_dim())).width(LABEL_W);
+    tip(row![l, space().width(Length::Fill), control].align_y(Alignment::Center), words)
+}
+
 /// A label and a switch (true: pressed), with a tip.
-fn switch_row<'a>(label: &'static str, on: bool, msg: fn(bool) -> RoomMsg, words: &'static str) -> Element<'a, Message> {
+pub(super) fn switch_row<'a>(label: &'static str, on: bool, msg: fn(bool) -> RoomMsg, words: &'static str) -> Element<'a, Message> {
     let sw: Element<'_, switch::SwitchInput> = iced::widget::canvas(switch::Switch { on, driven: false }).width(switch::WIDTH).height(switch::HEIGHT).into();
     let sw = sw.map(move |i| Message::Room(msg(i == switch::SwitchInput::Press)));
     let l = container(text(label).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(LABEL_W + 50.0);
@@ -579,7 +664,7 @@ fn switch_row<'a>(label: &'static str, on: bool, msg: fn(bool) -> RoomMsg, words
 }
 
 /// `e` with a small tip above it.
-fn tip<'a>(e: impl Into<Element<'a, Message>>, words: &'a str) -> Element<'a, Message> {
+pub(super) fn tip<'a>(e: impl Into<Element<'a, Message>>, words: &'a str) -> Element<'a, Message> {
     tooltip(e, container(text(words).type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Top).gap(4).into()
 }
 
@@ -589,7 +674,7 @@ fn inner<'a>(e: Element<'a, Message>) -> Element<'a, Message> {
 }
 
 /// A slider with its label at the left and its value at the right (as the inspector's).
-fn labelled<'a>(label: &str, slider: Element<'a, Message>, value: String) -> Element<'a, Message> {
+pub(super) fn labelled<'a>(label: &str, slider: Element<'a, Message>, value: String) -> Element<'a, Message> {
     let words = |s: String, w: f32| container(text(s).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(w);
     row![words(label.to_string(), LABEL_W), slider, container(words(value, VALUE_W)).align_right(VALUE_W)]
         .spacing(6)

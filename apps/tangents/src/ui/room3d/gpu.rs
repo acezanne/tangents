@@ -75,6 +75,8 @@ pub struct Frame {
     /// The background's second colour (linear) and its gradient (0 plain, 1 horizontal, 2
     /// circular).
     pub back: [f32; 4],
+    /// The metronome: its place (x, z) and its pendulum's angle (radians).
+    pub metronome: [f32; 3],
     /// 88 keys, then the three pedals, each 0 (up) … 1 (down).
     pub dips: [f32; 92],
 }
@@ -132,9 +134,9 @@ impl Frame {
             .chain([b(self.glow), b(self.candles), self.extent, self.textures])
             .chain(self.floor)
             .chain([self.wood[0], self.wood[1], self.wood[2], self.gloss])
-            .chain([b(self.hatch[0]), b(self.hatch[1]), 0.0, 0.0])
+            .chain([b(self.hatch[0]), b(self.hatch[1]), self.metronome[0], self.metronome[1]])
             .chain(self.mech())
-            .chain([super::mechanism::BAR.0, super::mechanism::BAR.1, 0.0, 0.0])
+            .chain([super::mechanism::BAR.0, super::mechanism::BAR.1, self.metronome[2], 0.0])
             .chain(self.holo)
             .chain(self.back)
             .chain(self.dips.iter().copied())
@@ -426,7 +428,7 @@ impl shader::Primitive for Draw {
             pass.set_index_buffer(pipeline.indices.slice(..), wgpu::IndexFormat::Uint32);
             let b = &pipeline.built;
             let mech = self.0.roll == super::RollMod::Mechanical;
-            for r in [b.shade.clone(), b.upright.clone(), if mech { b.mech.clone() } else { b.panel.clone() }, b.keys.clone()] {
+            for r in [b.shade.clone(), b.upright.clone(), if mech { b.mech.clone() } else { b.panel.clone() }, b.keys.clone(), b.metronome.clone()] {
                 pass.draw_indexed(r, 0, 0..1);
             }
             if self.0.candles {
@@ -438,6 +440,7 @@ impl shader::Primitive for Draw {
             if self.0.lines > 0.0 {
                 pass.draw(0..6, b.upright_lines.clone());
                 pass.draw(0..6, if mech { b.mech_lines.clone() } else { b.panel_lines.clone() });
+                pass.draw(0..6, b.metronome_lines.clone());
             }
             if self.0.candles {
                 pass.set_pipeline(&pipeline.flames);

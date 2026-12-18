@@ -303,6 +303,30 @@ pub struct PianoRoomPrefs {
     pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_bpm: Option<f32>,
+    /// The bottom roll: its zoom (points a second; `None`: 60), its playhead's place (a share of
+    /// its width; `None`: the middle), the scrub velocity damper (`None`: 50 %).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll_zoom: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playhead: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrub_vel: Option<f32>,
+    /// Time & key: the room's tempo (`None`: the code's tempo kept before, else 120 bpm), its time
+    /// signature (`None`: 4/4), the metronome on, its level (`None`: 70 %), its place on the floor
+    /// (`None`: front right of the piano).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bpm: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter: Option<(u8, u8)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub metronome: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub click_level: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metronome_at: Option<[f32; 2]>,
+    /// Capturing what is played switched off (on at first).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub capture_off: bool,
 }
 
 /// One theme mode's piano room colours ("#rrggbb"; `None`: the theme's main background, the

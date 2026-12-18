@@ -36,12 +36,16 @@
 //! switches, both off at first): notes played live (clicked, typed, the devices') and a file's
 //! notes go to the nearest pitch of the scale, each with its own switch (see `sound::Snap`).
 
+mod capture;
 pub mod code_play;
 pub mod doc;
+mod metronome;
 pub mod midi_play;
 mod panel;
 pub mod roll;
+mod scrub;
 pub mod sound;
+pub mod timeline;
 #[cfg(test)]
 mod sound_tests;
 #[cfg(test)]
@@ -62,6 +66,9 @@ use sound::{RoomLink, RoomSound};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The metronome's place on the floor at first.
+#[cfg(test)]
+pub const METRONOME_AT: [f32; 2] = metronome::AT;
 /// The flames' tick while the room shows (about 30 frames a second).
 pub const FLAME_TICK: Duration = Duration::from_millis(33);
 /// The candles pad's place at first: the low corner (dim).
@@ -150,12 +157,30 @@ pub enum RoomMsg {
     /// Input › file: "choose file…" (a dialog), the file chosen; play or pause, stop.
     FileChoose,
     FileChosen(Option<std::path::PathBuf>),
+    /// Input › captures: the switch (true: pressed), one chosen, the folder shown.
+    Capture(bool),
+    CaptureLoad(std::path::PathBuf),
+    CaptureReveal,
     FilePlay,
     FileStop,
     /// Input › code: the editor, play or pause, the tempo's field.
     CodeEdit(iced::widget::text_editor::Action),
     CodePlay,
     CodeBpm(String),
+    /// Time & key: the tempo's field, the signature's numerator or denominator chosen, the
+    /// metronome's switch (true: pressed; the release does nothing), the click's level.
+    Bpm(String),
+    Meter(Option<u8>, Option<u8>),
+    Metronome(bool),
+    ClickLevel(crate::ui::range::RangeInput),
+    /// The bottom roll's corner: its zoom slider (0 … 1 along it) moved and let go, "fit", play
+    /// or pause.
+    RollZoom(f32),
+    RollZoomDone,
+    RollFit,
+    RollPlay,
+    /// The scrub velocity damper's slider.
+    ScrubVel(crate::ui::range::RangeInput),
 }
 
 /// The panel's three sections and their subsections, each folded to its heading and one line
@@ -168,6 +193,7 @@ pub enum Fold {
     MidiIn,
     File,
     Code,
+    Captures,
     Instrument,
     Tone,
     Effects,
@@ -181,13 +207,14 @@ pub enum Fold {
 
 impl Fold {
     pub const SECTIONS: [Fold; 3] = [Fold::Input, Fold::Sound, Fold::Look];
-    pub const ALL: [Fold; 15] = [
+    pub const ALL: [Fold; 16] = [
         Fold::Input,
         Fold::Sound,
         Fold::Look,
         Fold::MidiIn,
         Fold::File,
         Fold::Code,
+        Fold::Captures,
         Fold::Instrument,
         Fold::Tone,
         Fold::Effects,
@@ -202,7 +229,7 @@ impl Fold {
     /// A section's subsections (none for a subsection).
     pub fn subs(self) -> &'static [Fold] {
         match self {
-            Fold::Input => &[Fold::MidiIn, Fold::File, Fold::Code],
+            Fold::Input => &[Fold::MidiIn, Fold::File, Fold::Code, Fold::Captures],
             Fold::Sound => &[Fold::Instrument, Fold::Tone, Fold::Effects, Fold::Scale],
             Fold::Look => &[Fold::Piano, Fold::Roll, Fold::Floor, Fold::Light, Fold::Background],
             _ => &[],
@@ -216,12 +243,13 @@ impl Fold {
             Fold::Sound => "sound",
             Fold::Look => "look",
             Fold::MidiIn => "input.midi",
+            Fold::Captures => "input.captures",
             Fold::File => "input.file",
             Fold::Code => "input.code",
             Fold::Instrument => "sound.instrument",
             Fold::Tone => "sound.tone",
             Fold::Effects => "sound.effects",
-            Fold::Scale => "sound.scale",
+            Fold::Scale => "sound.time",
             Fold::Piano => "look.piano",
             Fold::Roll => "look.roll",
             Fold::Floor => "look.floor",
@@ -231,6 +259,8 @@ impl Fold {
     }
 
     pub fn from_id(id: &str) -> Option<Fold> {
+        // (Time & key was the scale before.)
+        let id = if id == "sound.scale" { "sound.time" } else { id };
         Fold::ALL.into_iter().find(|f| f.id() == id)
     }
 
@@ -238,15 +268,16 @@ impl Fold {
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
             Fold::Input => ("input", "what plays the piano: devices, files, code"),
-            Fold::Sound => ("sound", "its level, instrument, tone, effects and scale"),
+            Fold::Sound => ("sound", "its level, instrument, tone, effects, time and key"),
             Fold::Look => ("look & feel", "the piano, the roll, the floor, light and colours"),
             Fold::MidiIn => ("midi in", "which midi devices play the piano"),
+            Fold::Captures => ("captures", "everything played here, kept"),
             Fold::File => ("file", "a midi file played on the piano: drop one on the room"),
             Fold::Code => ("code", "a strudel pattern playing the piano, cycle by cycle"),
             Fold::Instrument => ("instrument", "tg-piano, tg-synth, tg-mid, tg-noise or a plug-in"),
             Fold::Tone => ("tone", "the instrument's own controls"),
             Fold::Effects => ("effects", "the channel's effects and plug-ins"),
-            Fold::Scale => ("scale", "the room's key, and played notes snapped to it"),
+            Fold::Scale => ("time & key", "the room's key and tempo, its time signature, the metronome"),
             Fold::Piano => ("piano", "its lines, textures, wood, gloss and hatching"),
             Fold::Roll => ("roll", "what shows the notes: a paper roll or a holographic pane"),
             Fold::Floor => ("floor", "how far the planks reach, and the shadows' hatching"),
@@ -267,6 +298,8 @@ pub enum Slider {
     Holo(usize),
     /// A midi file's speed (see `midi_play::speed_at`).
     MidiSpeed,
+    /// The scrub velocity damper (see `timeline::damped`).
+    ScrubVel,
 }
 
 /// The holographic pane's sliders: (label, default, tip). The first seven are kept in the prefs'
@@ -289,7 +322,7 @@ impl Slider {
         match self {
             Slider::Gloss => r.textures > 0.0,
             Slider::Holo(_) => r.roll_mod == RollMod::Holographic,
-            Slider::Lines | Slider::Textures | Slider::MidiSpeed => true,
+            Slider::Lines | Slider::Textures | Slider::MidiSpeed | Slider::ScrubVel => true,
         }
     }
 
@@ -300,6 +333,7 @@ impl Slider {
             Slider::Textures => (&mut r.textures, TEXTURES),
             Slider::Gloss => (&mut r.gloss, GLOSS),
             Slider::MidiSpeed => (&mut r.midi_speed, 0.5),
+            Slider::ScrubVel => (&mut r.scrub_vel, timeline::DAMPER),
             Slider::Holo(i) => {
                 let i = i.min(HOLO.len() - 1);
                 (&mut r.holo[i], HOLO[i].1)
@@ -461,9 +495,40 @@ pub struct RoomState {
     /// fixed (true) or as written.
     pub midi_speed: f32,
     pub midi_fixed: bool,
-    /// The holographic pane held by the pointer: where the file or the pane's history was, the
-    /// file paused before.
-    pane_grab: Option<(f64, bool)>,
+    /// The bottom roll (see `scrub`, `timeline`): its zoom (points a second) and playhead (a
+    /// share of its width; both kept), where the view of what was played stands (None: it
+    /// follows now), the pane held, its glide (and when it last moved), the notes a scrub
+    /// sounds, the scrub velocity damper (kept), a capture played again, the wheel's last move,
+    /// the capture loaded into the roll (None: this visit's), the real clock's start.
+    pub zoom: f32,
+    pub playhead: f32,
+    pub view: Option<f64>,
+    hold: Option<timeline::Hold>,
+    pub glide: timeline::Glide,
+    glide_at: Option<Instant>,
+    voices: timeline::Voices,
+    pub scrub_vel: f32,
+    pub replay: Option<FilePlay>,
+    wheel_at: Option<Instant>,
+    pub loaded: Option<String>,
+    epoch: Instant,
+    /// Time & key (see `metronome`): the signature, the metronome on, its click's level, its
+    /// place on the floor (all kept), where its clock's bar 1 is (the room's clock), the bars
+    /// chosen to loop (on a file's clock or the room's: `band_file`), the strip's gesture.
+    pub meter: (u8, u8),
+    pub metronome: bool,
+    pub click_level: f32,
+    pub metronome_at: [f32; 2],
+    pub clock_t0: f64,
+    pub band: Option<(f64, f64)>,
+    pub band_file: bool,
+    strip: Option<metronome::StripDrag>,
+    /// Capture (see `capture`): this visit's, the list; this visit's roll while a capture is
+    /// loaded, the loaded one's missing spans; the file playing's path.
+    pub capture: capture::Capture,
+    pub live: Option<FloatRoll>,
+    pub gaps: Vec<roll::Gap>,
+    pub file_path: Option<std::path::PathBuf>,
     /// The panel's sections and subsections open (kept in the prefs).
     pub folds: Vec<Fold>,
     /// The file's name (as dropped or chosen), while one is loaded.
@@ -544,10 +609,34 @@ impl RoomState {
             timed: None,
             midi_speed: saved.and_then(|s| s.midi_speed).filter(|v| v.is_finite()).map_or(0.5, |v| v.clamp(0.0, 1.0)),
             midi_fixed: saved.is_some_and(|s| s.midi_fixed),
-            pane_grab: None,
+            zoom: saved.and_then(|s| s.roll_zoom).filter(|z| z.is_finite()).map_or(timeline::ZOOM, |z| z.clamp(timeline::ZOOM_MIN, timeline::ZOOM_MAX)),
+            playhead: saved.and_then(|s| s.playhead).filter(|p| p.is_finite()).map_or(timeline::PLAYHEAD, |p| p.clamp(0.0, 1.0)),
+            view: None,
+            hold: None,
+            glide: timeline::Glide::default(),
+            glide_at: None,
+            voices: timeline::Voices::default(),
+            scrub_vel: saved.and_then(|s| s.scrub_vel).filter(|v| v.is_finite()).map_or(timeline::DAMPER, |v| v.clamp(0.0, 1.0)),
+            replay: None,
+            wheel_at: None,
+            loaded: None,
+            epoch: Instant::now(),
+            meter: saved.and_then(|s| s.meter).filter(|m| (1..=12).contains(&m.0) && metronome::DENOMINATORS.contains(&m.1)).unwrap_or(metronome::METER),
+            metronome: saved.is_some_and(|s| s.metronome),
+            click_level: saved.and_then(|s| s.click_level).filter(|v| v.is_finite()).map_or(metronome::LEVEL, |v| v.clamp(0.0, 1.0)),
+            metronome_at: saved.and_then(|s| s.metronome_at).filter(|p| p.iter().all(|v| v.is_finite())).unwrap_or(metronome::AT),
+            clock_t0: 0.0,
+            band: None,
+            band_file: false,
+            strip: None,
+            capture: capture::Capture::new(saved.is_some_and(|s| s.capture_off)),
+            live: None,
+            gaps: Vec::new(),
+            file_path: None,
             folds: saved.map_or(Vec::new(), |s| s.folds.iter().filter_map(|f| Fold::from_id(f)).collect()),
             file_name: None,
-            code: code_play::CodeState::new(saved.and_then(|s| s.code.as_deref()).unwrap_or_default(), saved.and_then(|s| s.code_bpm).unwrap_or(code_play::BPM)),
+            // The room's tempo (the code's kept before it, if any).
+            code: code_play::CodeState::new(saved.and_then(|s| s.code.as_deref()).unwrap_or_default(), saved.and_then(|s| s.bpm.or(s.code_bpm)).unwrap_or(code_play::BPM)),
         }
     }
 
@@ -587,7 +676,16 @@ impl RoomState {
             note_scale: self.note_scale.map(|s| s.label().to_string()),
             folds: Fold::ALL.into_iter().filter(|f| self.folds.contains(f)).map(|f| f.id().to_string()).collect(),
             code: (!self.code.text.trim().is_empty()).then(|| self.code.text.clone()),
-            code_bpm: (self.code.bpm != code_play::BPM).then_some(self.code.bpm),
+            code_bpm: None,
+            roll_zoom: (self.zoom != timeline::ZOOM).then_some(self.zoom),
+            playhead: (self.playhead != timeline::PLAYHEAD).then_some(self.playhead),
+            scrub_vel: (self.scrub_vel != timeline::DAMPER).then_some(self.scrub_vel),
+            bpm: (self.code.bpm != code_play::BPM).then_some(self.code.bpm),
+            meter: (self.meter != metronome::METER).then_some(self.meter),
+            metronome: self.metronome,
+            click_level: (self.click_level != metronome::LEVEL).then_some(self.click_level),
+            metronome_at: (self.metronome_at != metronome::AT).then_some(self.metronome_at),
+            capture_off: self.capture.off,
         }
     }
 
@@ -718,7 +816,8 @@ impl RoomState {
     /// The room's clock at `now` (seconds since it opened).
     fn clock(&mut self, now: Instant) -> f32 {
         let since = *self.since.get_or_insert(now);
-        self.time = now.saturating_duration_since(since).as_secs_f32();
+        // Never back (a tick from before the last one leaves it).
+        self.time = self.time.max(now.saturating_duration_since(since).as_secs_f32());
         self.time
     }
 
@@ -735,14 +834,6 @@ impl RoomState {
         }
         if self.link.pedal() >= 64 {
             t[SUSTAIN_PEDAL] = 1.0;
-        }
-        if self.pane_grab.is_some() && self.file.is_some() {
-            // Scrubbing a file: the keys show what is under the birth line (nothing sounds).
-            for b in self.pane.notes.iter().filter(|b| b.end.is_none()) {
-                if let Some(d) = usize::from(b.pitch).checked_sub(usize::from(scene::LOWEST)).and_then(|i| t.get_mut(i)) {
-                    *d = 1.0;
-                }
-            }
         }
         t
     }
@@ -823,8 +914,12 @@ impl Tangents {
                 self.room.set_colour(w, self.look.prefs.mode, None);
                 self.room_save_prefs();
             }
-            RoomMsg::Roll(RollInput::Resize(dy)) => self.room.roll_h = (self.room.roll_h - dy).clamp(ROLL_MIN, ROLL_MAX),
-            RoomMsg::Roll(RollInput::Done) => self.room_save_prefs(),
+            RoomMsg::Roll(i) => self.room_roll(i, Instant::now()),
+            RoomMsg::RollZoom(p) => self.room_zoom(p),
+            RoomMsg::RollZoomDone => self.room_save_prefs(),
+            RoomMsg::RollFit => self.room_fit(),
+            RoomMsg::RollPlay => self.room_transport(),
+            RoomMsg::ScrubVel(i) => self.room_slider(Slider::ScrubVel, i),
             RoomMsg::Floor(i) => self.room_floor(i),
             RoomMsg::Root(r) => {
                 self.view.popup = None;
@@ -916,11 +1011,28 @@ impl Tangents {
             }
             RoomMsg::FileChosen(Some(path)) => self.room_drop(&path),
             RoomMsg::FileChosen(None) => {}
+            RoomMsg::Capture(true) => self.room_capture_switch(self.room.capture.off),
+            RoomMsg::Capture(false) => {}
+            RoomMsg::CaptureLoad(p) => self.room_capture_load(&p),
+            RoomMsg::CaptureReveal => self.room_capture_reveal(),
             RoomMsg::FilePlay => self.room_space(),
             RoomMsg::FileStop => self.room_stop_file(),
             RoomMsg::CodeEdit(a) => self.room_code_edit(a),
             RoomMsg::CodePlay => self.room_code_toggle(),
-            RoomMsg::CodeBpm(t) => self.room_code_bpm(t),
+            RoomMsg::CodeBpm(t) | RoomMsg::Bpm(t) => {
+                self.room_bpm(t);
+                self.room_put_change();
+            }
+            RoomMsg::Meter(n, d) => {
+                self.room_meter(n, d);
+                self.room_put_change();
+            }
+            RoomMsg::Metronome(true) => {
+                self.room_metronome(!self.room.metronome);
+                self.room_put_change();
+            }
+            RoomMsg::Metronome(false) => {}
+            RoomMsg::ClickLevel(i) => self.room_click_level(i),
             RoomMsg::NoteScale(s) => {
                 self.view.popup = None;
                 if self.room.roll_mod == RollMod::Holographic {
@@ -938,8 +1050,12 @@ impl Tangents {
     fn room_enter(&mut self) {
         self.view.popup = None;
         self.room.open = true;
-        self.room.since = None;
+        self.room.since = Some(Instant::now());
+        self.room.time = 0.0;
+        self.room_capture_list();
         self.room.stepped = None;
+        self.room.view = None;
+        self.room.link.set_tapping(true);
         self.room.preset = (self.room.preset.0 + 1, Preset::Home);
         if self.room.sound.is_none() {
             crate::piano_samples::ensure(false);
@@ -950,6 +1066,11 @@ impl Tangents {
         }
         self.room_connect();
         self.room.apply_snap();
+        // The metronome kept on counts from bar 1 now.
+        if self.room.metronome {
+            self.room.clock_t0 = 0.0;
+            self.room_click();
+        }
         // The project's own computer keyboard lets go (the room's takes the keys).
         self.release_computer_keys();
     }
@@ -961,6 +1082,14 @@ impl Tangents {
         self.view.popup = None;
         self.room_stop_file();
         self.room_stop_code();
+        self.room_stop_replay();
+        self.room_scrub_quiet();
+        self.room_click_stop();
+        self.room_heard();
+        self.room_capture_close();
+        let t = f64::from(self.room.time);
+        self.room.roll.all_off(t);
+        self.room.link.set_tapping(false);
         self.room.open = false;
         self.room.link.connect(None, None);
         self.room.typed.clear();
@@ -993,11 +1122,14 @@ impl Tangents {
     pub(super) fn room_free(&mut self) {
         self.room_stop_file();
         self.room_stop_code();
+        self.room_stop_replay();
+        self.room_scrub_quiet();
         self.room.link.connect(None, None);
         if let Some(mut s) = self.room.sound.take() {
             s.quiet();
         }
         self.room_doc_drop();
+        self.room_unload();
         self.room.link.snap.clear();
         self.room.dips = [0.0; 92];
         self.room.roll = FloatRoll::default();
@@ -1005,7 +1137,7 @@ impl Tangents {
         self.room.sounding.clear();
         self.room.schedule = None;
         self.room.timed = None;
-        self.room.pane_grab = None;
+        (self.room.view, self.room.loaded) = (None, None);
         self.room_save_prefs();
     }
 
@@ -1027,6 +1159,10 @@ impl Tangents {
             return;
         }
         self.room_doc_tick(now);
+        self.room_heard();
+        self.room_capture_tick(now);
+        self.room_glide(now);
+        self.room_click_follow();
         let r = &mut self.room;
         let t = r.clock(now);
         let dt = r.stepped.map_or(0.0, |s| now.saturating_duration_since(s).as_secs_f32()).min(0.25);
@@ -1035,17 +1171,11 @@ impl Tangents {
         let struck = r.sound.as_ref().map(|s| s.audition.held().struck(now, Duration::from_secs(2), |_, _| true)).unwrap_or_default();
         for p in held.iter().filter(|p| !r.sounding.contains(p)) {
             let vel = struck.iter().rev().find(|s| s.0 == *p).map_or(80, |s| s.1);
-            r.roll.on(*p, t);
-            if r.pane_grab.is_none() {
-                r.pane.on(*p, vel, t);
-            }
+            r.pane.on(*p, vel, t);
             r.paper.on(f32::from(*p));
         }
         for p in r.sounding.iter().filter(|p| !held.contains(p)) {
-            r.roll.off(*p, t);
-            if r.pane_grab.is_none() {
-                r.pane.off(*p, t);
-            }
+            r.pane.off(*p, t);
             r.paper.off(f32::from(*p));
         }
         let pedal = r.link.pedal() >= 64;
@@ -1063,7 +1193,7 @@ impl Tangents {
         let playing = r.playing_back();
         r.paper.step(t, dt, !held.is_empty() || playing);
         r.pane.step(t);
-        if r.pane_grab.is_none() && r.pane.scroll > 0.0 {
+        if r.pane.scroll > 0.0 {
             // Let go, the pane's history eases back to now.
             r.pane.scroll *= (-dt / 0.25).exp();
             if r.pane.scroll < 1e-3 {
@@ -1079,10 +1209,15 @@ impl Tangents {
                 *d = want;
             }
         }
-        let w = self.view.window_w.max(1.0);
-        self.room.roll.step(t, dt, w);
-        if self.room.file.as_ref().is_some_and(FilePlay::done) {
-            self.room.file = None;
+        let w = self.room_roll_w();
+        let shown = self.room.shown(w);
+        let r = &mut self.room;
+        roll::ease_rows(&mut r.roll.lo, &mut r.roll.hi, &shown, dt);
+        if r.file.as_ref().is_some_and(FilePlay::done) {
+            r.file = None;
+        }
+        if r.replay.as_ref().is_some_and(FilePlay::done) {
+            self.room_stop_replay();
         }
     }
 
@@ -1098,7 +1233,7 @@ impl Tangents {
             RollMod::Mechanical => r.paper.moving(r.time),
             RollMod::Holographic => r.pane.moving(playing),
         };
-        r.dips != r.targets() || !r.roll.is_empty() || playing || roll_mod
+        r.dips != r.targets() || r.roll_moving(self.room_roll_w()) || playing || roll_mod || r.metronome
     }
 
     /// What the roll mod shows now (see `room3d::Marks`).
@@ -1142,8 +1277,16 @@ impl Tangents {
                 n.colour = [c.r, c.g, c.b];
             }
             let beats: Vec<(f64, bool)> = r.timed.as_ref().filter(|_| r.file.is_some()).map_or(Vec::new(), |s| s.beats.iter().map(|b| (b.0 / rate, b.1)).collect());
-            let beats = &beats[..];
-            let lines = Pane::lines(file_t, beats, holo.travel, holo.extension, room3d::holo::MAX_LINES);
+            // Without a file, the metronome's beats on the room's clock (those in reach).
+            let (beats, at) = if beats.is_empty() && r.metronome {
+                let now = f64::from(r.time);
+                let reach = f64::from(room3d::holo::LINE_REACH / room3d::holo::SPEED);
+                let g = r.music().grid(now - reach, now + reach, 0.0, 512);
+                (g.iter().map(|l| (l.t, l.bar)).collect(), Some(now))
+            } else {
+                (beats, file_t)
+            };
+            let lines = Pane::lines(at, &beats, holo.travel, holo.extension, room3d::holo::MAX_LINES);
             (holo.notes, holo.lines) = (notes.len(), lines.len());
             room3d::holo::pack(&notes, &lines)
         } else {
@@ -1162,7 +1305,12 @@ impl Tangents {
                 }
             }
             room3d::Input::CandleDone => self.room_save_prefs(),
-            room3d::Input::Pane(g) => self.room_pane(g),
+            room3d::Input::Metronome(at) => self.room.metronome_at = at,
+            room3d::Input::MetronomeDone => self.room_save_prefs(),
+            room3d::Input::MetronomeToggle => {
+                self.room_metronome(!self.room.metronome);
+                self.room_put_change();
+            }
             room3d::Input::CandleReset(i) => {
                 if let (Some(c), Some(d)) = (self.room.candle_at.get_mut(i), scene::CANDLES_AT.get(i)) {
                     *c = *d;
@@ -1177,6 +1325,7 @@ impl Tangents {
         let Some(s) = &mut self.room.sound else { return };
         if let Some(p) = self.room.link.snap.on(from, pitch) {
             s.down(p, velocity);
+            self.room.link.tap(from, 0x90, p, velocity);
         }
     }
 
@@ -1184,6 +1333,7 @@ impl Tangents {
         let Some(s) = &mut self.room.sound else { return };
         if let Some(p) = self.room.link.snap.off(from, pitch) {
             s.up(p);
+            self.room.link.tap(from, 0x80, p, 0);
         }
     }
 
@@ -1225,7 +1375,7 @@ impl Tangents {
                     self.room_leave();
                 }
             }
-            keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Space), repeat: false, .. } => self.room_space(),
+            keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Space), repeat: false, .. } => self.room_transport(),
             keyboard::Event::KeyPressed { physical_key: Physical::Code(code), modifiers, repeat, .. }
                 if !(modifiers.command() || modifiers.control() || modifiers.alt()) =>
             {
@@ -1298,60 +1448,16 @@ impl Tangents {
 
     fn room_play(&mut self, schedule: Schedule) {
         self.room_stop_file();
+        self.room_stop_replay();
+        self.room_scrub_quiet();
         let Some(out) = self.room_out(sound::FROM_FILE) else { return };
-        let timed = schedule.timed(self.room.midi_fixed);
+        let timed = schedule.timed(self.room_fixed_bpm());
         self.room.ahead = timed.ahead(self.room.snap_maps().1.as_ref());
         self.room.timed = Some(timed.clone());
         let f = FilePlay::start(timed, out);
         f.set_speed(self.room.speed());
         self.room.file = Some(f);
-    }
-
-    /// The holographic pane grabbed, dragged (by `dt` seconds of the pane's time), let go: with
-    /// a file, it scrubs the file (paused while held, nothing sounded; playing on after if it
-    /// played before); without, it scrolls the pane's history back (easing to now once let go).
-    fn room_pane(&mut self, g: room3d::PaneGrip) {
-        use room3d::PaneGrip;
-        let r = &mut self.room;
-        if r.roll_mod != RollMod::Holographic {
-            return;
-        }
-        match g {
-            PaneGrip::Grab => {
-                r.pane_grab = Some(match &r.file {
-                    Some(f) => {
-                        let was = f.paused();
-                        f.set_paused(true);
-                        (f.position(), was)
-                    }
-                    None => (f64::from(r.pane.scroll), true),
-                });
-                self.room_scrub(0.0);
-            }
-            PaneGrip::Drag(dt) => self.room_scrub(dt),
-            PaneGrip::Let => {
-                if let Some((_, was)) = r.pane_grab.take()
-                    && r.file.is_some()
-                {
-                    self.room_seed(false);
-                    if let Some(f) = &self.room.file {
-                        f.set_paused(was);
-                    }
-                }
-            }
-        }
-    }
-
-    fn room_scrub(&mut self, dt: f32) {
-        let r = &mut self.room;
-        let Some((from, _)) = r.pane_grab else { return };
-        match (&r.file, &r.timed) {
-            (Some(f), Some(s)) => {
-                f.seek((from + f64::from(dt) * r.speed()).clamp(0.0, s.length()));
-                self.room_seed(true);
-            }
-            _ => r.pane.scroll = (from as f32 - dt).clamp(0.0, r.pane.kept(r.time)),
-        }
+        self.room_apply_loop();
     }
 
     /// The pane shows the file's notes up to where it is, as if heard (those sounding there
@@ -1371,14 +1477,28 @@ impl Tangents {
         }
         self.room.midi_fixed = fixed;
         self.room_save_prefs();
+        self.room_retime();
+    }
+
+    /// A file's tempo as the room says now (as written, or fixed at the room's tempo).
+    fn room_fixed_bpm(&self) -> Option<f64> {
+        self.room.midi_fixed.then_some(f64::from(self.room.code.bpm))
+    }
+
+    /// A file loaded timed again (the tempo switched, the room's tempo changed while fixed):
+    /// it goes on from the same place in the music, playing or paused as it was.
+    pub(super) fn room_retime(&mut self) {
         let (Some(f), Some(old), Some(s)) = (&self.room.file, self.room.timed.clone(), self.room.schedule.clone()) else { return };
         let (at, paused) = (f.position(), f.paused());
-        let to = old.map_time(at, &s.timed(fixed));
+        let to = old.map_time(at, &s.timed(self.room_fixed_bpm()));
+        let band = self.room.band.filter(|_| self.room.band_file).map(|(a, b)| (old.map_time(a, &s.timed(self.room_fixed_bpm())), old.map_time(b, &s.timed(self.room_fixed_bpm()))));
         self.room_play(s);
+        self.room.band = band.or(self.room.band);
         if let Some(f) = &self.room.file {
             f.set_paused(paused);
             f.seek(to);
         }
+        self.room_apply_loop();
     }
 
     /// A file dropped on the room: a MIDI file plays on its piano (another replaces it).
@@ -1386,8 +1506,13 @@ impl Tangents {
         let read = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| Schedule::read(&b));
         match read {
             Ok(s) => {
+                // Bars chosen on another file's clock go.
+                if self.room.band_file {
+                    self.room.band = None;
+                }
                 self.room.schedule = Some(s.clone());
                 self.room.file_name = path.file_name().map(|n| n.to_string_lossy().to_lowercase());
+                self.room.file_path = Some(path.to_path_buf());
                 self.room_play(s);
             }
             Err(e) => self.status = Some((e, Instant::now())),
@@ -1431,18 +1556,6 @@ impl Tangents {
         c.error = crate::pattern::compile(&c.text, false).err();
         self.room_code_follow();
         self.room_save_prefs();
-    }
-
-    /// The code's tempo field: a tempo in bounds is taken (from the next cycle).
-    fn room_code_bpm(&mut self, t: String) {
-        let c = &mut self.room.code;
-        let v = t.trim().parse::<f32>().ok().filter(|v| (code_play::BPM_MIN..=code_play::BPM_MAX).contains(v));
-        c.bpm_text = t;
-        if let Some(v) = v {
-            c.bpm = v;
-            self.room_code_follow();
-            self.room_save_prefs();
-        }
     }
 
     fn room_input(&mut self, v: Option<String>) {
@@ -1541,11 +1654,24 @@ impl Tangents {
         let scene = self.room_scene();
         let (ink, accent) = roll_inks(scene.bg);
         let room = room3d::view(scene);
-        let roll: Element<'_, RollInput> = canvas(RollView { roll: &r.roll, now: r.time, accent, ink })
-            .width(Length::Fill)
-            .height(r.roll_h)
-            .into();
-        let roll = column![space().height(Length::Fill), roll.map(|i| Message::Room(RoomMsg::Roll(i)))].width(Length::Fill).height(Length::Fill);
+        let w = self.room_roll_w();
+        let view = RollView {
+            notes: r.shown(w),
+            head: r.head(),
+            zoom: r.zoom,
+            playhead: r.playhead,
+            lo: r.roll.lo,
+            hi: r.roll.hi,
+            accent,
+            ink,
+            grid: self.room_grid(w),
+            band: self.room_band(),
+            strip: self.room_strip_on(),
+            gaps: self.room_gaps(),
+        };
+        let roll: Element<'_, roll::RollInput> = canvas(view).width(Length::Fill).height(r.roll_h).into();
+        let corner = container(self.room_roll_corner()).padding(Padding { left: 16.0, bottom: 6.0, ..Padding::ZERO }).align_bottom(r.roll_h);
+        let roll = column![space().height(Length::Fill), stack![roll.map(|i| Message::Room(RoomMsg::Roll(i))), corner]].width(Length::Fill).height(Length::Fill);
         let panel = container(opaque(self.room_panel()))
             .align_right(Length::Fill)
             .align_bottom(Length::Fill)
@@ -1579,6 +1705,8 @@ impl Tangents {
             roll: self.room_marks(),
             wood: r.colour(RoomColour::Wood, mode).0,
             gloss: r.gloss,
+            metronome_at: r.metronome_at,
+            swing: self.room_swing(),
             on: |i| Message::Room(RoomMsg::Pointer(i)),
         }
     }
@@ -1602,7 +1730,9 @@ impl Tangents {
     /// (its other half), `piano-room:depth-<percent>`, `piano-room:tail-<percent>` (note depth,
     /// tail opacity), `piano-room:file` (a file paused 5 s in), `piano-room:horizontal`, `piano-room:circular` (the background's
     /// gradient), `piano-room:inst:<piano|synth|mid|noise>` (the room's instrument),
-    /// `piano-room:fx:<plugin id>` (an effect added to the room's channel).
+    /// `piano-room:fx:<plugin id>` (an effect added to the room's channel),
+    /// `piano-room:metronome` (on, its pendulum out, bars 2–3 chosen to loop),
+    /// `piano-room:captures` (two made-up captures listed, input › captures open).
     pub(super) fn look_room(&mut self, what: &str) -> bool {
         if !self.room.open {
             self.room_enter();
@@ -1681,6 +1811,20 @@ impl Tangents {
                 return true;
             }
             "piano-room:file" => return self.look_room_file(),
+            "piano-room:metronome" => {
+                self.room.metronome = true;
+                self.room.time = 0.25 + 0.5 * 1.5;
+                let (a, _) = self.room.bar_of(2.5);
+                let (_, b) = self.room.bar_of(4.5);
+                (self.room.band, self.room.band_file) = (Some((a, b)), self.room.shows_file());
+                return true;
+            }
+            "piano-room:captures" => {
+                let made = |name: &str, secs: f64, notes: usize| capture::Entry { path: std::path::PathBuf::from(format!("/look/{name}.jsonl")), name: format!("{name} · {} · {notes} notes", panel::clock(secs)), secs, notes };
+                self.room.capture.list = vec![made("2026-12-18 21-04-12", 412.0, 1873), made("2026-12-17 09-30-55", 95.0, 214)];
+                self.room.folds.extend([Fold::Input, Fold::Captures]);
+                return true;
+            }
             // The sound: another instrument (`piano`, `synth`, `mid`, `noise`), an effect added
             // (`piano-room:fx:<plugin id>`), through the panel's own messages.
             _ if what.starts_with("piano-room:inst:") => {
@@ -1807,8 +1951,8 @@ impl Tangents {
         let phrase = [(55u8, 0.4, 0.9), (59, 0.9, 1.3), (62, 1.3, 1.8), (67, 1.8, 3.0), (64, 3.2, 3.6), (62, 3.6, 4.1), (60, 4.1, 5.2), (48, 0.4, 5.2)];
         let mut events: Vec<(f32, u8, bool)> = Vec::new();
         for (p, a, b) in phrase {
-            self.room.roll.on(p, t - 7.0 + a);
-            self.room.roll.off(p, t - 7.0 + b);
+            self.room.roll.on(p, f64::from(t - 7.0 + a));
+            self.room.roll.off(p, f64::from(t - 7.0 + b));
             self.room.pane.on(p, 70 + (p % 5) * 10, t - 7.0 + a);
             self.room.pane.off(p, t - 7.0 + b);
             events.extend([(t - 7.0 + a, p, true), (t - 7.0 + b, p, false)]);
@@ -1829,7 +1973,7 @@ impl Tangents {
         }
         self.room.paper.step(t, t - was, true);
         for p in chord {
-            self.room.roll.on(p, t - 0.8);
+            self.room.roll.on(p, f64::from(t - 0.8));
             self.room.pane.on(p, 96, t - 0.8);
             if let Some(d) = usize::from(p).checked_sub(usize::from(scene::LOWEST)).and_then(|i| self.room.dips.get_mut(i)) {
                 *d = 1.0;
@@ -1843,10 +1987,8 @@ impl Tangents {
         self.room.link.set_pedal(127);
         self.room.dips[SUSTAIN_PEDAL] = 1.0;
         self.room.pedal_was = true;
-        let w = self.view.window_w.max(800.0);
-        for _ in 0..60 {
-            self.room.roll.step(t, 0.05, w);
-        }
+        let shown: Vec<roll::Shown> = self.room.roll.bars.iter().map(|b| roll::Shown { pitch: b.pitch, start: b.start, end: b.end.unwrap_or(f64::from(t)), held: b.end.is_none() }).collect();
+        roll::ease_rows(&mut self.room.roll.lo, &mut self.room.roll.hi, &shown, 10.0);
         // The room's clock runs on from there.
         self.room.time = t;
         self.room.since = Instant::now().checked_sub(Duration::from_secs_f32(t));

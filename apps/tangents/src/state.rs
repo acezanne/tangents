@@ -136,6 +136,8 @@ pub enum Popup {
     /// The piano room's root and scale choosers.
     RoomRoot,
     RoomScale,
+    RoomMeterNum,
+    RoomMeterDen,
     /// The piano room's holographic notes' colour system chooser.
     RoomNoteColours,
     Projects,

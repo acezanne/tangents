@@ -82,6 +82,8 @@ pub enum Icon {
     ToStart,
     /// Stop: a small solid square.
     Stop,
+    /// Pause: two upright bars.
+    Pause,
     /// The performance panel: a pad with its crosshair and puck, a slider beside it.
     Perf,
     /// A wave tool mode: two cycles of that wave (see `model::wave`).
@@ -204,6 +206,11 @@ fn shape(icon: Icon) -> (Path, bool) {
         }
         Icon::Stop => {
             b.rounded_rectangle(p(7.0, 7.0), Size::new(10.0, 10.0), 1.5.into());
+            fill = true;
+        }
+        Icon::Pause => {
+            b.rounded_rectangle(p(7.0, 6.0), Size::new(3.5, 12.0), 1.0.into());
+            b.rounded_rectangle(p(13.5, 6.0), Size::new(3.5, 12.0), 1.0.into());
             fill = true;
         }
         Icon::Undo => {
