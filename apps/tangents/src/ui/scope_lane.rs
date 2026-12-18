@@ -47,6 +47,11 @@ pub enum LaneInput {
         free: bool,
     },
     Release,
+    /// The wheel or a horizontal swipe over a lane that scrolls (see [`Lane::scroll`]): the
+    /// window moved by these beats (less: back in time).
+    Scroll(f64),
+    /// "now ›" pressed on a lane scrolled back: following again.
+    Now,
     /// The pointer over the lane, or not.
     Hover(bool),
 }
@@ -76,6 +81,9 @@ pub struct EventsBody {
     /// Curves (controls, controllers): (category, quiet: not applied, (beat, travel) points).
     pub curves: Vec<(usize, bool, Vec<(f64, f32)>)>,
     pub curve_inks: [Color; 2],
+    /// Audio in: per segment, whether it is still growing, its envelope ((beat, peak) points).
+    pub audio: Vec<(bool, Vec<(f64, f32)>)>,
+    pub audio_ink: Color,
 }
 
 /// A stretch of a chord take: capture beats `from` … `to`, its colour (none: off) and name, and
@@ -112,7 +120,13 @@ pub struct Lane<'a> {
     /// While capturing: "ROLLING" and its reel at this angle, at the top strip's left (see
     /// `ui::rolling`; the recording lanes' takes, never the auto-automate lane).
     pub rolling: Option<f32>,
+    /// The wheel moves the window (the events lane): whether it is scrolled back (its hint then
+    /// "now ›", a press on it follows again). None: the wheel is not taken.
+    pub scroll: Option<bool>,
 }
+
+/// The words a lane scrolled back shows in its hint's place.
+pub const NOW: &str = "now ›";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
@@ -154,6 +168,12 @@ impl Lane<'_> {
         aa::at_x(x - x0, self.span, aw)
     }
 
+    /// Whether the pointer is on the hint's words at the bottom right ("now ›" while scrolled
+    /// back).
+    fn on_now(&self, cursor: mouse::Cursor, bounds: Rectangle) -> bool {
+        cursor.position_in(bounds).is_some_and(|p| p.x >= self.hint_left(bounds.size()) && p.y >= bounds.height - STRIP - 4.0)
+    }
+
     /// What a press at `p` (lane points) takes.
     fn grab(&self, p: Point, size: Size) -> Drag {
         let at = self.at(p.x, size.width);
@@ -183,6 +203,20 @@ impl canvas::Program<LaneInput> for Lane<'_> {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.alt = m.alt();
                 None
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if self.scroll.is_some() => {
+                cursor.position_in(bounds)?;
+                let (_, aw) = across(bounds.width);
+                let per_px = (self.span.1 - self.span.0) / f64::from(aw);
+                // A line: a sixteenth of the window (a bar of the events lane's sixteen).
+                let d = match *delta {
+                    mouse::ScrollDelta::Lines { x, y } => f64::from(x + y) * (self.span.1 - self.span.0) / 16.0,
+                    mouse::ScrollDelta::Pixels { x, y } => f64::from(x + y) * per_px,
+                };
+                (d.abs() > 1e-9).then(|| Action::publish(LaneInput::Scroll(-d)).and_capture())
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.scroll == Some(true) && self.on_now(cursor, bounds) => {
+                publish(LaneInput::Now)
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.pick && bounds.height > HEIGHT * 0.8 => {
                 let p = cursor.position_in(bounds)?;
@@ -249,6 +283,9 @@ impl canvas::Program<LaneInput> for Lane<'_> {
             None => {}
         }
         let Some(p) = cursor.position_in(bounds) else { return mouse::Interaction::default() };
+        if self.scroll == Some(true) && self.on_now(cursor, bounds) {
+            return mouse::Interaction::Pointer;
+        }
         match self.grab(p, bounds.size()) {
             Drag::Grip { grip: Grip::Body, .. } => mouse::Interaction::Grab,
             Drag::Grip { .. } => mouse::Interaction::ResizingHorizontally,
@@ -306,6 +343,10 @@ impl Lane<'_> {
         let step = aa::thin_step(c.bar, px);
         for t in aa::ticks(c, c.bar, self.span, aw).into_iter().filter(|t| t.at <= ruled.1 + 1e-9) {
             let x = self.x(t.at, s.width).round() + 0.5;
+            // The hint sits on the bottom strip: no ticks through its words.
+            if x >= self.hint_left(s) {
+                continue;
+            }
             let y = s.height - 1.5;
             f.stroke(&Path::line(Point::new(x, y), Point::new(x, y - 4.5)), line(1.0, self.a(ink(70))));
             // Every number would crowd: those of every 4th thinned step.
@@ -449,17 +490,21 @@ impl Lane<'_> {
     /// vector edge along its top and a tick at its start, its name where it fits; off a dotted
     /// empty stretch.
     fn chords(&self, f: &mut Frame, s: Size, spans: &[ChordSpan]) {
-        self.chord_blocks(f, s, spans);
+        self.chord_blocks(f, s, spans, 1.0);
         self.beam(f, s);
     }
 
     /// The events lane: each category kept, in its own quiet style, the beam on top.
     fn events(&self, f: &mut Frame, s: Size, e: &EventsBody, cats: [bool; 5]) {
-        if cats[0] {
-            self.chord_blocks(f, s, &e.chords);
-        }
-        // Folded (more than one category on the lane), the notes share it quietly.
+        // Folded (more than one category on the lane), the chords' washes and the notes share
+        // it quietly.
         let quiet = cats.iter().filter(|c| **c).count() > 1;
+        if cats[0] {
+            self.chord_blocks(f, s, &e.chords, if quiet { 0.5 } else { 1.0 });
+        }
+        if cats[4] {
+            self.event_audio(f, s, &e.audio, e.audio_ink, quiet);
+        }
         if cats[3] {
             self.event_notes(f, s, &e.notes, e.notes_ink, quiet);
         }
@@ -484,6 +529,47 @@ impl Lane<'_> {
         }
     }
 
+    /// Audio in: each segment a small envelope mirrored about the middle (a decibel scale, as
+    /// a take's), a faint wash under a thin line; one still growing ends in a brighter tick.
+    fn event_audio(&self, f: &mut Frame, s: Size, segs: &[(bool, Vec<(f64, f32)>)], ink: Color, quiet: bool) {
+        let (top, ih) = inner(s.height);
+        let mid = top + ih / 2.0;
+        let a = if quiet { 0.75 } else { 1.0 };
+        for (growing, pts) in segs {
+            let cols: Vec<(f32, f32)> = pts
+                .iter()
+                .filter(|p| p.0 >= self.span.0 && p.0 <= self.span.1)
+                .map(|&(at, v)| {
+                    let db = if v > 0.0 { 20.0 * v.log10() } else { -120.0 };
+                    (self.x(at, s.width), ((db + 48.0) / 48.0).clamp(0.04, 1.0) * ih / 2.0)
+                })
+                .collect();
+            let (Some(first), Some(last)) = (cols.first(), cols.last()) else { continue };
+            let mut b = canvas::path::Builder::new();
+            b.move_to(Point::new(first.0, mid - first.1));
+            for c in &cols[1..] {
+                b.line_to(Point::new(c.0, mid - c.1));
+            }
+            for c in cols.iter().rev() {
+                b.line_to(Point::new(c.0, mid + c.1));
+            }
+            b.close();
+            f.fill(&b.build(), self.a(fade(ink, 0.16 * a)));
+            for sign in [-1.0f32, 1.0] {
+                let mut e = canvas::path::Builder::new();
+                for (i, c) in cols.iter().enumerate() {
+                    let p = Point::new(c.0, mid + sign * c.1);
+                    if i == 0 { e.move_to(p) } else { e.line_to(p) }
+                }
+                f.stroke(&e.build(), line(1.0, self.a(fade(ink, 0.7 * a))));
+            }
+            if *growing {
+                let x = last.0.round() + 0.5;
+                f.stroke(&Path::line(Point::new(x, mid - last.1 - 2.0), Point::new(x, mid + last.1 + 2.0)), line(1.0, self.a(ink)));
+            }
+        }
+    }
+
     /// Notes played in: thin bars at their pitches (fitted to what is shown, an octave at
     /// least), brighter the harder they were struck.
     fn event_notes(&self, f: &mut Frame, s: Size, notes: &[(f64, f64, u8, u8)], ink: Color, quiet: bool) {
@@ -504,11 +590,12 @@ impl Lane<'_> {
     }
 
     /// The chord blocks (see [`Self::chords`]).
-    fn chord_blocks(&self, f: &mut Frame, s: Size, spans: &[ChordSpan]) {
+    /// `wash`: how much of the usual wash under them (less where others share the lane).
+    fn chord_blocks(&self, f: &mut Frame, s: Size, spans: &[ChordSpan], wash: f32) {
         let (top, ih) = inner(s.height);
         let end = self.take_end();
         let size = theme::CAPTION - 1.5;
-        let wash = if theme::is_dark() { 0.24 } else { 0.2 };
+        let wash = wash * if theme::is_dark() { 0.24 } else { 0.2 };
         for c in spans.iter().filter(|c| c.to > self.span.0 && c.from < end) {
             let (x0, x1) = (self.x(c.from.max(self.span.0), s.width), self.x(c.to.min(end), s.width));
             let w = (x1 - x0).max(1.0);
@@ -602,7 +689,9 @@ impl Lane<'_> {
             }
         }
         if let Some(h) = &self.hint {
-            label(f, h, Point::new(s.width - INSET_X, s.height - STRIP / 2.0 - 1.0), size, self.a(theme::text_faint()), Alignment::Right);
+            // "now ›" reads as something to press: the dim text, not the faint.
+            let c = if self.scroll == Some(true) { theme::text_dim() } else { theme::text_faint() };
+            label(f, h, Point::new(s.width - INSET_X, s.height - STRIP / 2.0 - 1.0), size, self.a(c), Alignment::Right);
         }
     }
 

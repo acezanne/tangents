@@ -1747,6 +1747,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             return true;
         }
         "noise" | "noise-busy" | "noise-held" | "noise-pick" => return look_noise(app, name),
+        "events" | "events:open" | "events:menu" => return events::look::look(app, name),
         "duck" | "duck-pick" => {
             let ch = Channel::Inst(0);
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
@@ -2587,6 +2588,8 @@ impl Tangents {
         // What MIDI out left sounding ends (a completion sound's notes too); the controllers let
         // go of their devices.
         self.chime_stop();
+        // Audio in's files go (see `events::audio`).
+        self.events_audio_quit();
         self.midi.sender = None;
         self.ctl.controls.stop();
         self.phone_stop();

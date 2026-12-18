@@ -250,6 +250,7 @@ impl Tangents {
                 items.push(item(format!("notes → replace in {}", self.track_name(i.track)), m(EventsMsg::NotesReplace(i.track.0)), false));
             }
         }
+        items.extend(self.events_audio_items(r));
         for c in [Cat::Controls, Cat::Controllers] {
             let (takes, unmapped) = self.events_loop_takes(r, c);
             let n = takes.len();

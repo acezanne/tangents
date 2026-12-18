@@ -512,7 +512,7 @@ impl Tangents {
     }
 
     /// The take can go no further: thrown away, saying why.
-    pub(super) fn rec_lane_fail(&mut self, why: &str) {
+    pub(in crate::app) fn rec_lane_fail(&mut self, why: &str) {
         if self.rec.lane.is_none() {
             self.cancel_take();
             self.cancel_roll_take();
@@ -623,7 +623,7 @@ impl Tangents {
         }
         let Some(l) = self.rec.lane.as_mut().filter(|l| !l.capturing()) else { return };
         match input {
-            LaneInput::Hover(_) => {}
+            LaneInput::Hover(_) | LaneInput::Scroll(_) | LaneInput::Now => {}
             LaneInput::Release => {
                 l.drag_from = None;
                 if l.dirty {
@@ -689,6 +689,7 @@ impl Tangents {
             alpha: 1.0 - (1.0 - open) * (1.0 - open),
             pick: true,
             rolling: l.rolling(Instant::now()),
+            scroll: None,
         };
         let scope = scope_lane::view(lane, LANE_H, |i| Message::RecLane(RecLaneMsg::Lane(i)));
         let keep = picking && l.region.is_some();

@@ -421,21 +421,20 @@ impl Tangents {
             let tip = container(text(c.name(dark)).type_size(sp::SMALL)).padding([4, 8]).style(theme::popover);
             swatches = swatches.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
         }
-        sp::group(
-            "automation",
-            vec![
-                sp::setting("auto-automate", auto),
-                self.tldr(
-                    "auto-automate",
-                    "move a slider or pad in the inspector: a small scope catches it to loop and keep.",
-                    "move a slider or pad in the inspector: a little scope opens under its row. pick beats (top) or bars \
-                     (bottom) of what you did, hear it loop, keep it as a matrix take.",
-                ),
-                sp::setting("events lane", self.events_shown_switch()),
-                sp::setting_valued("curve colour", swatches, now.name(dark)),
-                sp::note("canvas shapes made modulation curves are drawn dotted in it."),
-            ],
-        )
+        let mut rows = vec![
+            sp::setting("auto-automate", auto),
+            self.tldr(
+                "auto-automate",
+                "move a slider or pad in the inspector: a small scope catches it to loop and keep.",
+                "move a slider or pad in the inspector: a little scope opens under its row. pick beats (top) or bars \
+                 (bottom) of what you did, hear it loop, keep it as a matrix take.",
+            ),
+            sp::setting("events lane", self.events_shown_switch()),
+        ];
+        rows.extend(self.events_audio_rows());
+        rows.push(sp::setting_valued("curve colour", swatches, now.name(dark)));
+        rows.push(sp::note("canvas shapes made modulation curves are drawn dotted in it."));
+        sp::group("automation", rows)
     }
 
     /// A to-do marked done: its ripples (see `todo_pick`) and its sound (see `chime`), each on

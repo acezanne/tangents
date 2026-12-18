@@ -49,7 +49,7 @@ fn the_lane_shows_by_default_folded_at_the_auto_automate_lanes_height() {
     let a = app();
     assert!(!a.events.prefs.hidden && !a.events.prefs.open);
     assert!((a.events_h() - (crate::ui::scope_lane::HEIGHT + PAD)).abs() < 1e-6);
-    assert!(Cat::ALL.iter().all(|c| a.events.mem.is_on(*c)), "every category on by default");
+    assert!(Cat::ALL.iter().all(|c| a.events.mem.is_on(*c) == (*c != Cat::Audio)), "every category but audio in on by default");
 }
 
 #[test]
@@ -465,4 +465,65 @@ fn controller_data_a_row_reads_is_applied_to_its_targets_and_unmapped_data_is_on
     assert_eq!(takes(&a), vec![(4.0, vec![t])], "only the mapped one");
     let _ = a.update(Message::Undo);
     assert!(takes(&a).is_empty());
+}
+
+// ---- scrolling back (stage 5a) ------------------------------------------------------------------
+
+#[test]
+fn the_wheel_scrolls_back_through_the_memory_holds_still_and_now_follows_again() {
+    let mut a = rig();
+    play_three(&mut a);
+    for b in 3..50 {
+        at(&mut a, f64::from(b) * 4.0);
+    }
+    midi(&mut a, 200.0, &[0x90, 72, 100]);
+    midi(&mut a, 201.0, &[0x80, 72, 0]);
+    at(&mut a, 202.0);
+    let live = a.events.cap.origin;
+    assert!(live > 100.0, "following: the window ends at now ({live})");
+    // Back 100 beats: the window there, the hint "now ›".
+    lane(&mut a, LaneInput::Scroll(-100.0));
+    assert!(a.events.back.is_some());
+    let o = a.events.cap.origin;
+    assert!((o - (live - 100.0)).abs() <= 4.0 + 1e-6, "{o} vs {live}");
+    assert_eq!(a.events_hint(), crate::ui::scope_lane::NOW);
+    // New things come in: the window holds still.
+    midi(&mut a, 210.0, &[0x90, 74, 100]);
+    assert_eq!(a.events.cap.origin, o, "scrolled back: it does not follow");
+    // Far back: no further than the oldest thing kept (at the left edge).
+    lane(&mut a, LaneInput::Scroll(-10_000.0));
+    assert!((a.events.cap.origin - 4.0).abs() < 1e-6, "{}", a.events.cap.origin);
+    // A loop picked in the scrolled window: the notes there.
+    pick_loop(&mut a, 4.0, 8.0);
+    assert_eq!(a.events_loop_notes(a.events.region.unwrap()).len(), 2);
+    lane(&mut a, LaneInput::Scroll(5.0));
+    assert!((a.events.cap.origin - 4.0).abs() < 1e-6, "a loop picked holds the window");
+    let _ = a.update(Message::Events(EventsMsg::Clear));
+    // "now ›": following again; forward past now does the same.
+    lane(&mut a, LaneInput::Now);
+    assert!(a.events.back.is_none() && a.events.cap.origin > live);
+    lane(&mut a, LaneInput::Scroll(-40.0));
+    lane(&mut a, LaneInput::Scroll(1_000.0));
+    assert!(a.events.back.is_none(), "forward to now: following");
+}
+
+/// The wheel over the drawn lane (the look-only instance) scrolls it back.
+#[test]
+fn the_wheel_over_the_drawn_lane_scrolls_it_back() {
+    let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else {
+        eprintln!("no look-only instance here");
+        return;
+    };
+    l.step("size=1440x900").unwrap();
+    l.step("msg=events").unwrap();
+    let mut hit = Vec::new();
+    for y in (100..=200).step_by(10) {
+        l.step(&format!("wheel=900,{y},3")).unwrap();
+        if l.app.events.back.is_some() {
+            hit.push(y);
+            let _ = l.app.update(Message::Events(EventsMsg::Lane(LaneInput::Now)));
+        }
+    }
+    eprintln!("wheel hits at y {hit:?}");
+    assert!(!hit.is_empty(), "the wheel never reached the lane");
 }

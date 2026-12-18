@@ -137,6 +137,72 @@ struct Shared {
     peaks: [AtomicU32; PEAK_CHANNELS],
     /// tangents fork: the input latency the device last reported, in ns + 1 (0: none yet).
     late: AtomicU64,
+    /// tangents fork: a second reader of the input (see [`InputTap`]).
+    tap: Arc<InputTap>,
+}
+
+/// tangents fork: a second reader of the input, beside takes and monitoring (tangents' events
+/// lane keeps what comes in above a threshold). While on, the input callback copies the first
+/// two channels of each frame into a preallocated lock-free ring (nothing else: no lock, no
+/// allocation); a worker takes them out. Off, the callback does not touch it.
+pub struct InputTap {
+    ring: CaptureRing,
+    on: AtomicBool,
+    /// The channels copied (1 or 2: the input's first ones) and the input's rate.
+    pub channels: usize,
+    pub rate: u32,
+    /// Samples lost while the ring was full.
+    dropped: AtomicUsize,
+}
+
+/// How much input the tap's ring holds (seconds).
+const TAP_SECONDS: usize = 2;
+
+impl InputTap {
+    /// A tap of an input `channels` wide at `rate` (its first two channels at most).
+    pub fn new(rate: u32, channels: usize) -> Arc<InputTap> {
+        let channels = channels.clamp(1, 2);
+        let ring = CaptureRing::new(if rate == 0 { 2 } else { (rate as usize).saturating_mul(channels * TAP_SECONDS).min(1 << 22) });
+        Arc::new(InputTap { ring, on: AtomicBool::new(false), channels, rate, dropped: AtomicUsize::new(0) })
+    }
+
+    /// Copying on or off (off: what was queued is dropped).
+    pub fn set_on(&self, on: bool) {
+        self.on.store(on, Ordering::Release);
+        if !on {
+            self.ring.clear();
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.on.load(Ordering::Acquire)
+    }
+
+    /// The callback's side: `data` (interleaved, `channels` wide) copied while on. Real-time
+    /// safe.
+    fn push(&self, data: &[f32], channels: usize) {
+        if !self.on.load(Ordering::Relaxed) {
+            return;
+        }
+        let (all, mine) = (channels.max(1), self.channels);
+        let frames = data.len() / all;
+        let n = frames * mine;
+        let kept = self.ring.push(n, |i| data.get((i / mine) * all + (i % mine).min(all - 1)).copied().map_or(0.0, finite));
+        if kept < n {
+            self.dropped.fetch_add(n - kept, Ordering::Relaxed);
+        }
+    }
+
+    /// The worker's side: up to `max` samples (interleaved, [`InputTap::channels`] wide), each
+    /// handed to `take` (index, sample); returns how many.
+    pub fn pop_with(&self, max: usize, take: impl FnMut(usize, f32)) -> usize {
+        self.ring.pop_with(max, take)
+    }
+
+    /// Samples lost to a full ring so far, then reset.
+    pub fn take_dropped(&self) -> usize {
+        self.dropped.swap(0, Ordering::Relaxed)
+    }
 }
 
 /// Input channels whose peaks are kept for a meter.
@@ -156,6 +222,7 @@ impl Shared {
             started: AtomicU64::new(0),
             peaks,
             late: AtomicU64::new(0),
+            tap: InputTap::new(0, 1),
         }
     }
 
@@ -173,6 +240,7 @@ impl Shared {
             }
         }
         monitor.push(data);
+        self.tap.push(data, channels);
         if self.armed.load(Ordering::Acquire) {
             let _ = self.started.compare_exchange(0, captured.saturating_add(1), Ordering::AcqRel, Ordering::Relaxed);
             self.capture(data, owed);
@@ -310,7 +378,7 @@ fn open_input(
     config.buffer_size = crate::devices::buffer_size(buffer, cfg.buffer_size());
     let channels = usize::from(config.channels).max(1);
     let ring = CaptureRing::new((config.sample_rate as usize).saturating_mul(channels * RING_SECONDS).min(1 << 25));
-    let shared = Arc::new(Shared::new(ring));
+    let shared = Arc::new(Shared { tap: InputTap::new(config.sample_rate, channels), ..Shared::new(ring) });
     let monitor = InputRing::new(usize::from(config.channels), config.sample_rate);
     let build = |config: cpal::StreamConfig| match format {
         cpal::SampleFormat::I32 => build_input::<i32>(device, config, &shared, &monitor),
@@ -422,7 +490,7 @@ impl Recorder {
         let channels = channels.max(1);
         let ring = CaptureRing::new((rate as usize).saturating_mul(channels * RING_SECONDS).min(1 << 25));
         Recorder {
-            shared: Arc::new(Shared::new(ring)),
+            shared: Arc::new(Shared { tap: InputTap::new(rate, channels), ..Shared::new(ring) }),
             monitor: InputRing::new(channels, rate),
             #[cfg(not(target_os = "freebsd"))]
             _stream: None,
@@ -456,6 +524,11 @@ impl Recorder {
     /// the take has its first sample.
     pub fn take_started(&self) -> Option<u64> {
         self.shared.started.load(Ordering::Acquire).checked_sub(1)
+    }
+
+    /// tangents fork: the input's second reader (see [`InputTap`]).
+    pub fn tap(&self) -> Arc<InputTap> {
+        Arc::clone(&self.shared.tap)
     }
 
     /// tangents fork: each input channel's peak since the last call (linear), then reset.
@@ -708,6 +781,27 @@ mod tests {
 
     /// Files no take in these tests fills.
     const ONE_FILE: TakeFiles = TakeFiles { samples: u64::MAX, part };
+
+    #[test]
+    fn the_tap_copies_the_first_two_channels_only_while_on() {
+        let r = Recorder::detached(48_000, 3);
+        let tap = r.tap();
+        assert_eq!((tap.channels, tap.rate), (2, 48_000));
+        r.feed(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 0);
+        assert_eq!(tap.pop_with(usize::MAX, |_, _| ()), 0, "off: nothing copied");
+        tap.set_on(true);
+        r.feed(&[1.0, 2.0, 3.0, 4.0, f32::NAN, 6.0], 0);
+        let mut got = Vec::new();
+        tap.pop_with(usize::MAX, |_, x| got.push(x));
+        assert_eq!(got, vec![1.0, 2.0, 4.0, 0.0]);
+        let mono = Recorder::detached(44_100, 1);
+        let t = mono.tap();
+        t.set_on(true);
+        mono.feed(&[0.5, 0.25], 0);
+        let mut got = Vec::new();
+        t.pop_with(usize::MAX, |_, x| got.push(x));
+        assert_eq!((t.channels, got), (1, vec![0.5, 0.25]));
+    }
 
     #[test]
     fn a_full_ring_owes_the_lost_samples_as_silence() {

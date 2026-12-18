@@ -2165,6 +2165,47 @@ fn find_dirs(root: &std::path::Path, name: &str) -> Vec<std::path::PathBuf> {
     out
 }
 
+/// The events lane's memory: a synthetic burst of notes and curve points held to its caps and
+/// its reach, and a burst of audio on a detached input's tap gated into one segment.
+fn smoke_events() -> Res<String> {
+    use crate::model::events::audio::{self as ea, Edge, Gate, GateSet};
+    use crate::model::events::{CurvePoint, EventMemory, Note, NOTES_CAP};
+    let mut m = EventMemory::default();
+    let n = NOTES_CAP + 4000;
+    for i in 0..n {
+        let note = Note { pitch: 48 + (i % 24) as u8, vel: 100, ch: 0, port: 1, len: Some(0.2), song: None };
+        m.notes.on(i as f64 * 0.25, i as f64 * 0.03, note);
+        m.controls.push(&Vec::new(), i as f64 * 0.25, i as f64 * 0.03, CurvePoint { v: (i % 7) as f32 / 7.0, song: None });
+    }
+    let (notes, points) = (m.notes.ring.len(), m.controls.total());
+    check("the notes held to their cap", notes == NOTES_CAP)?;
+    m.expire(n as f64 * 0.03 + 590.0);
+    let (notes_left, points_left) = (m.notes.ring.len(), m.controls.total());
+    check("what is older than the reach let go", notes_left < notes && points_left < points)?;
+    let rec = soundcraft_playback::record::Recorder::detached(48_000, 2);
+    let tap = rec.tap();
+    tap.set_on(true);
+    let mut gate = Gate::new(GateSet::new(ea::THRESHOLD_DB, ea::HOLD_MS, 48_000));
+    let (mut opens, mut closes, mut popped) = (0, 0, Vec::new());
+    for c in 0..200 {
+        let loud = (50..65).contains(&c);
+        rec.feed(&vec![if loud { 0.3 } else { 0.0 }; 960 * 2], 0);
+        popped.clear();
+        tap.pop_with(usize::MAX, |_, x| popped.push(x));
+        for b in popped.chunks(512) {
+            match gate.block(b.iter().fold(0.0f32, |m, x| m.max(x.abs())), 256) {
+                Some(Edge::Open) => opens += 1,
+                Some(Edge::Close) => closes += 1,
+                None => {}
+            }
+        }
+    }
+    check("a burst opens the gate once and the hold shuts it", (opens, closes) == (1, 1))?;
+    Ok(format!(
+        "events: {n} notes and points in, {notes} notes and {points} points kept, {notes_left} and {points_left} within reach; a burst of audio, {opens} segment"
+    ))
+}
+
 pub fn smoke() -> ExitCode {
     let steps = smoke_steps().and_then(|a| smoke_automation().map(|b| format!("{a}; {b}")));
     match steps
@@ -2212,6 +2253,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_matrix().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_movement().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_controllers().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_events().map(|b| format!("{a}; {b}")))
         .and_then(|a| crate::midi_report::smoke().map(|b| format!("{a}; {b}")))
         .and_then(|a| crate::remote::smoke().map(|b| format!("{a}; {b}")))
     {

@@ -633,6 +633,7 @@ impl Tangents {
         let now = self.auto_now();
         let Some(l) = self.auto.lane.as_mut().filter(|l| l.closing.is_none()) else { return };
         match input {
+            LaneInput::Scroll(_) | LaneInput::Now => return,
             LaneInput::Hover(on) => {
                 l.hover = on;
                 // Leaving it starts the fade's wait again.
@@ -824,6 +825,7 @@ impl Tangents {
             pick: stopped,
             // No "ROLLING" here: the growing trace in the record colour says it records.
             rolling: None,
+            scroll: None,
         };
         let scope = scope_lane::view(lane, scope_lane::HEIGHT, |i| Message::Auto(AutoMsg::Lane(i)));
         let keep = stopped && l.region.is_some();

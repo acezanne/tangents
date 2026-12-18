@@ -57,6 +57,8 @@
 //! - `msg=head:<overrides|variance|pattern>`: the inspected track's head with that panel of its
 //!   three-way switch open (see `app::head_switch`); `msg=midi-out:drums`: the drums inspected,
 //!   midi out on, on a made-up port;
+//! - `msg=events`, `msg=events:open`, `msg=events:menu`: the events lane with made-up content in
+//!   every category (folded; a lane per category; a loop picked, ✓'s menu open);
 //! - `msg=credits`: the credits (settings → help & credits → credits; see `app::credits`);
 //!   `msg=credits-crates`: so, with the crates' list unfolded (`wheel=` scrolls it);
 //! - `msg=tools:<vertical|horizontal>`: the tool switcher's layout; `msg=tool:<name>`: a canvas

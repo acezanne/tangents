@@ -119,12 +119,13 @@ impl Tangents {
 
     /// Where the song was at the loop's start (song beats): by what was kept in it while it
     /// played; kept stopped, its place in the bar.
-    fn events_song_at(&self, r: Region) -> f64 {
+    pub(in crate::app) fn events_song_at(&self, r: Region) -> f64 {
         let m = &self.events.mem;
         m.controls
             .song_at(r.from, r.to)
             .or_else(|| m.controllers.song_at(r.from, r.to))
             .or_else(|| m.notes.song_at(r, 0.0))
+            .or_else(|| m.audio.song_at(r))
             .unwrap_or_else(|| r.from.rem_euclid(self.events_bar().0.max(1e-9)))
     }
 

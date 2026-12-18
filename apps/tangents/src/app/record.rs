@@ -549,41 +549,45 @@ impl Tangents {
     /// in the session's files).
     fn place_audio_take(&mut self, t: TrackId, paths: &[String], multi: Option<&[usize]>, bars: f64, phase: f64) -> Result<(), String> {
         let key = self.studio.gesture("record");
-        let mark = self.new_mark();
-        let r = (|| -> Result<(), String> {
-            let mut s = self.settings_of(t);
-            (s.phase, s.window) = (Some(phase), None);
-            // A take keeps its pitch when the tempo changes later (see `stretching`).
-            s.keep_pitch = true;
-            // Recorded in this key (see `transpose`).
-            let root = self.studio.key().0;
-            s.transpose = Some(s.transpose.unwrap_or_default());
-            if let Some(tr) = s.transpose.as_mut() {
-                tr.key = Some(root);
-            }
-            let layout = Layout { mode: Mode::Loop, start: 0.0, bars, semitones: 0.0, stretch: None, window: None, phase: Some(phase) };
-            s.group = match multi {
-                Some(ins) => Some(self.place_group_take(&key, t, ins, paths, layout)?),
-                None => {
-                    // A take of one input over a group: a plain audio track again.
-                    if self.studio.is_group(t) {
-                        self.studio.ungroup(&key, t)?;
-                    }
-                    let path = paths.first().ok_or("no take")?;
-                    self.studio.place_take(&key, t, path, layout)?;
-                    None
-                }
-            };
-            let mut all = self.projects.meta.tracks.clone();
-            crate::model::settings::put(&mut all, t.0, s);
-            self.projects.set_tracks(all);
-            super::settings::apply_grains(&mut self.studio, &self.projects.meta.tracks);
-            self.mark_settings(&key, mark)
-        })();
+        let r = self.place_audio_take_in(&key, t, paths, multi, bars, phase);
         self.studio.end_gesture();
         r?;
         self.sync();
         Ok(())
+    }
+
+    /// [`Self::place_audio_take`] within gesture `key` (the caller ends it and syncs).
+    pub(super) fn place_audio_take_in(&mut self, key: &str, t: TrackId, paths: &[String], multi: Option<&[usize]>, bars: f64, phase: f64) -> Result<(), String> {
+        let key = key.to_string();
+        let mark = self.new_mark();
+        let mut s = self.settings_of(t);
+        (s.phase, s.window) = (Some(phase), None);
+        // A take keeps its pitch when the tempo changes later (see `stretching`).
+        s.keep_pitch = true;
+        // Recorded in this key (see `transpose`).
+        let root = self.studio.key().0;
+        s.transpose = Some(s.transpose.unwrap_or_default());
+        if let Some(tr) = s.transpose.as_mut() {
+            tr.key = Some(root);
+        }
+        let layout = Layout { mode: Mode::Loop, start: 0.0, bars, semitones: 0.0, stretch: None, window: None, phase: Some(phase) };
+        s.group = match multi {
+            Some(ins) => Some(self.place_group_take(&key, t, ins, paths, layout)?),
+            None => {
+                // A take of one input over a group: a plain audio track again.
+                if self.studio.is_group(t) {
+                    self.studio.ungroup(&key, t)?;
+                }
+                let path = paths.first().ok_or("no take")?;
+                self.studio.place_take(&key, t, path, layout)?;
+                None
+            }
+        };
+        let mut all = self.projects.meta.tracks.clone();
+        crate::model::settings::put(&mut all, t.0, s);
+        self.projects.set_tracks(all);
+        super::settings::apply_grains(&mut self.studio, &self.projects.meta.tracks);
+        self.mark_settings(&key, mark)
     }
 
     /// Whether `rec`'s picks fit (see `crate::multitrack::MAX_CHANNELS`): the channels track `t`

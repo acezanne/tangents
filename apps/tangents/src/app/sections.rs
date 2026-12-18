@@ -477,7 +477,7 @@ impl Tangents {
         }
         let Some(t) = self.sections.take.as_mut().filter(|t| t.stage == Stage::Picking) else { return };
         match input {
-            LaneInput::Hover(_) => {}
+            LaneInput::Hover(_) | LaneInput::Scroll(_) | LaneInput::Now => {}
             LaneInput::Release => {
                 t.drag_from = None;
                 if t.dirty {
@@ -818,6 +818,7 @@ impl Tangents {
             alpha: 1.0,
             pick: true,
             rolling: (t.stage == Stage::Capturing).then(|| crate::ui::rolling::angle(Instant::now().saturating_duration_since(t.opened))),
+            scroll: None,
         };
         let scope = scope_lane::view(lane, LANE_H, |i| Message::Section(SectionMsg::Lane(i)));
         let keep = format!("keep the piece as part {next} (enter)");

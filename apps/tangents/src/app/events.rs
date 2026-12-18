@@ -23,6 +23,12 @@
 //!
 //! **Notes in** (`notes`, `tap`): the devices' notes, kept whether a track is armed or not.
 //! **Curves** (`curves`): bound controls' changes and the devices' controller data.
+//! **Audio in** (`audio`): the chosen input above a threshold, off unless switched on.
+//!
+//! **Scrolling back.** The wheel or a sideways swipe over the lane moves its window back through
+//! the memory (as far as the oldest thing kept) and forward to now; scrolled back, it holds
+//! still as new things come in, and its hint reads "now ›" (a press there follows again). A loop
+//! picks in the window shown.
 
 use super::{Message, Tangents};
 use crate::model::autoauto::{self as aa, Capture, Region};
@@ -37,7 +43,9 @@ use iced::{Alignment, Element, Length};
 use std::sync::Arc;
 use std::time::Instant;
 
+pub mod audio;
 pub mod curves;
+pub mod look;
 pub mod notes;
 pub mod tap;
 
@@ -72,6 +80,14 @@ pub enum EventsMsg {
     NotesReplace(u64),
     /// The loop's curves of a category (by index: controls, controllers) to automation.
     Curves(usize),
+    /// The loop's audio on a new audio track (two: "1+2 separate"), or in place of audio track
+    /// (id)'s loop.
+    AudioNew,
+    AudioReplace(u64),
+    /// Audio in's settings: the threshold (dB), the hold (ms), the channels kept.
+    Threshold(i32),
+    Hold(u32),
+    Chans(crate::model::events::audio::Chans),
 }
 
 pub struct EventsState {
@@ -81,6 +97,9 @@ pub struct EventsState {
     pub region: Option<Region>,
     /// The window held while a loop is picked.
     pinned: Option<(f64, f64)>,
+    /// Scrolled back: where the window ends (capture beats; it then holds still). None: it
+    /// follows.
+    pub back: Option<f64>,
     /// What the lane shows: its raster (capture beats from the window's start), what it draws.
     pub cap: Capture,
     pub body: EventsBody,
@@ -99,6 +118,8 @@ pub struct EventsState {
     pedal: Vec<((u8, u8), Vec<u8>)>,
     /// ✓'s menu open.
     pub menu: bool,
+    /// Audio in (see `audio`).
+    pub audio: audio::AudioIn,
 }
 
 impl Default for EventsState {
@@ -108,6 +129,7 @@ impl Default for EventsState {
             prefs: EventPrefs::default(),
             region: None,
             pinned: None,
+            back: None,
             cap: Capture::new(1, [0.0; 2], 0.0, false, 1.0, 4.0, 1.0),
             body: EventsBody::default(),
             head: None,
@@ -120,6 +142,7 @@ impl Default for EventsState {
             drained: Vec::with_capacity(tap::LOG_CAP),
             pedal: Vec::new(),
             menu: false,
+            audio: audio::AudioIn::default(),
         }
     }
 }
@@ -211,10 +234,17 @@ impl Tangents {
     /// Every tick: playing, the clock and the window follow the song; what is too old falls off.
     pub(super) fn events_tick(&mut self) {
         self.events_drain();
+        self.events_audio_tick();
         let secs = self.events_secs();
         if secs - self.events.expired >= EXPIRE_EVERY {
             self.events.expired = secs;
-            if self.events.mem.expire(secs) {
+            let audio = self.events_audio_expire(secs);
+            if self.events.mem.expire(secs) | audio {
+                self.events.mem.serial += 1;
+                // Scrolled back past what is left: as far back as there is.
+                if self.events.back.is_some() {
+                    self.events_scroll(0.0);
+                }
                 self.events_refresh();
             }
         }
@@ -236,9 +266,30 @@ impl Tangents {
             return w;
         }
         let (bar, _) = self.events_bar();
+        ev::window(self.events.back.unwrap_or_else(|| self.events_live_end()), bar)
+    }
+
+    /// Where the window ends while it follows.
+    fn events_live_end(&self) -> f64 {
         let clock = self.events.mem.clock.last();
-        let end = if self.sec_playing() { clock } else { self.events.mem.newest().unwrap_or(clock) };
-        ev::window(end, bar)
+        if self.sec_playing() { clock } else { self.events.mem.newest().unwrap_or(clock) }
+    }
+
+    /// The wheel over the lane: the window moved `d` beats, back as far as the oldest thing kept
+    /// (at its left edge), forward to now (following again). A loop picked holds it.
+    fn events_scroll(&mut self, d: f64) {
+        if self.events.pinned.is_some() {
+            return;
+        }
+        let (bar, _) = self.events_bar();
+        let live = self.events_live_end();
+        let oldest = self.events.mem.oldest().map_or(live, |o| (o + ev::VIEW_BARS * bar).min(live));
+        let end = (self.events.back.unwrap_or(live) + d).max(oldest);
+        let back = (ev::window(end, bar).1 < ev::window(live, bar).1 - 1e-9).then_some(end);
+        if back != self.events.back {
+            self.events.back = back;
+            self.events_refresh();
+        }
     }
 
     /// What the lane draws made again (when anything shown changed).
@@ -256,13 +307,14 @@ impl Tangents {
         cap.push(win.1 - win.0, [0.0; 2]);
         let clock = self.events.mem.clock.last();
         let end = if playing { clock } else { self.events.mem.newest().unwrap_or(clock).max(clock) };
-        self.events.head = playing.then_some(clock - win.0);
+        self.events.head = (playing && clock <= win.1).then_some(clock - win.0);
         let chords = self.event_chord_spans(win, end);
         let notes = self.event_note_bars(win, end);
         let curves = self.event_curve_lines(win, end);
+        let audio = if self.events.mem.is_on(Cat::Audio) { self.event_audio_shapes(win) } else { Vec::new() };
         self.events.cap = cap;
         let curve_inks = [cat_ink(Cat::Controls), cat_ink(Cat::Controllers)];
-        self.events.body = EventsBody { chords, notes, notes_ink: cat_ink(Cat::Notes), curves, curve_inks };
+        self.events.body = EventsBody { chords, notes, notes_ink: cat_ink(Cat::Notes), curves, curve_inks, audio, audio_ink: cat_ink(Cat::Audio) };
     }
 
     /// The chords in the window (`end`: where the last one is drawn to), from its start.
@@ -300,6 +352,9 @@ impl Tangents {
             EventsMsg::Toggle(i) => {
                 let Some(&c) = Cat::ALL.get(i) else { return };
                 let on = !self.events.mem.is_on(c);
+                if !on && c == Cat::Audio {
+                    self.events_audio_forget();
+                }
                 self.events.mem.set_on(c, on);
                 self.events.prefs.set_on(c, on);
                 self.events.tell_log();
@@ -325,7 +380,27 @@ impl Tangents {
                     self.events_curves_apply(c);
                 }
             }
+            EventsMsg::AudioNew => self.events_audio_apply(None),
+            EventsMsg::AudioReplace(t) => self.events_audio_apply(Some(soundcraft_engine::model::TrackId(t))),
+            EventsMsg::Threshold(db) => {
+                self.events.prefs.threshold = Some(db.clamp(ev::audio::THRESHOLD_RANGE.0, ev::audio::THRESHOLD_RANGE.1)).filter(|d| *d != ev::audio::THRESHOLD_DB);
+                self.events_audio_settings();
+            }
+            EventsMsg::Hold(ms) => {
+                self.events.prefs.hold = Some(ms.clamp(ev::audio::HOLD_RANGE.0, ev::audio::HOLD_RANGE.1)).filter(|m| *m != ev::audio::HOLD_MS);
+                self.events_audio_settings();
+            }
+            EventsMsg::Chans(c) => {
+                self.events.prefs.chans = Some(c).filter(|c| *c != ev::audio::Chans::default());
+                self.events_audio_settings();
+            }
         }
+    }
+
+    /// Audio in's settings changed: kept, and the worker told.
+    fn events_audio_settings(&mut self) {
+        self.events_save();
+        self.events_audio_configure();
     }
 
     /// The lane shown or hidden (settings).
@@ -349,6 +424,40 @@ impl Tangents {
         )
     }
 
+    /// The settings' rows for audio in (under "events lane"): the channels kept, the threshold
+    /// with the input's level against it, the hold.
+    pub(super) fn events_audio_rows(&self) -> Vec<Element<'_, Message>> {
+        use super::settings_panel as sp;
+        use crate::model::events::audio::{Chans, HOLD_RANGE, THRESHOLD_RANGE};
+        use crate::ui::controls;
+        let p = &self.events.prefs;
+        let m = |e: EventsMsg| Message::Events(e);
+        let now = p.chans();
+        let chans = controls::group_sm(
+            Chans::ALL.into_iter().map(|c| (c.word().to_string(), c == now, (c != now).then(|| m(EventsMsg::Chans(c))))).collect(),
+            sp::SMALL,
+        );
+        let th = p.threshold_db();
+        let down = (th > THRESHOLD_RANGE.0).then(|| m(EventsMsg::Threshold(th - 2)));
+        let up = (th < THRESHOLD_RANGE.1).then(|| m(EventsMsg::Threshold(th + 2)));
+        let threshold = controls::stepper(format!("{th} db"), 64.0, down, up);
+        let level = if self.events.audio.listening && self.events.audio.level_db > -120.0 {
+            format!("in {:.0} db", self.events.audio.level_db)
+        } else {
+            "in —".to_string()
+        };
+        let hold = p.hold_ms();
+        let down = (hold > HOLD_RANGE.0).then(|| m(EventsMsg::Hold(hold - 250)));
+        let up = (hold < HOLD_RANGE.1).then(|| m(EventsMsg::Hold(hold + 250)));
+        let hold = controls::stepper(format!("{:.2} s", f64::from(hold) / 1000.0), 64.0, down, up);
+        vec![
+            sp::setting("audio in", chans),
+            sp::setting_valued("threshold", threshold, level),
+            sp::setting("hold", hold),
+            sp::note("audio in (the lane's last dot) keeps what the chosen input plays above the threshold, from just before it until it has been quiet for the hold. paused while a take records."),
+        ]
+    }
+
     fn events_save(&mut self) {
         if let Some(store) = &self.projects.store {
             let mut prefs = store.prefs();
@@ -368,6 +477,10 @@ impl Tangents {
         let global = |r: Region| Region { from: r.from + o, to: r.to + o, unit: r.unit };
         match input {
             LaneInput::Hover(_) => return,
+            LaneInput::Scroll(d) => return self.events_scroll(d),
+            LaneInput::Now => {
+                self.events.back = None;
+            }
             LaneInput::Release => self.events.drag_from = None,
             LaneInput::Pick { a, b, bars } => {
                 let w = self.events_window();
@@ -417,15 +530,20 @@ impl Tangents {
     /// in it: a menu of what it holds (see `notes`).
     pub(super) fn events_apply(&mut self) {
         let Some(r) = self.events.region else { return };
-        let curves = [Cat::Controls, Cat::Controllers].iter().any(|c| {
-            let (takes, unmapped) = self.events_loop_takes(r, *c);
-            !takes.is_empty() || unmapped > 0
-        });
-        if curves || !self.events_loop_notes(r).is_empty() {
+        if self.events_loop_more(r) {
             self.events.menu = !self.events.menu;
             return;
         }
         self.events_apply_chords();
+    }
+
+    /// Whether loop `r` holds more than chords (✓ then opens a menu).
+    fn events_loop_more(&self, r: Region) -> bool {
+        let curves = [Cat::Controls, Cat::Controllers].iter().any(|c| {
+            let (takes, unmapped) = self.events_loop_takes(r, *c);
+            !takes.is_empty() || unmapped > 0
+        });
+        curves || !self.events_loop_notes(r).is_empty() || self.events_loop_has_audio(r)
     }
 
     /// The loop's chords become the next part (one undo step).
@@ -472,7 +590,11 @@ impl Tangents {
             for c in Cat::ALL {
                 let mut cats = [false; 5];
                 cats[c.index()] = true;
-                let hint = if c == Cat::Chords { format!("{} · {}", c.word(), self.events_hint()) } else { c.word().to_string() };
+                let hint = match c {
+                    Cat::Chords => format!("{} · {}", c.word(), self.events_hint()),
+                    Cat::Audio if self.events.audio.listening => format!("{} · listening", c.word()),
+                    _ => c.word().to_string(),
+                };
                 let lane = self.events_scope(Body::Events(&self.events.body, cats), SUB_H, hint, cat_ink(c));
                 let side: Element<'_, Message> = if c == Cat::Chords { self.events_buttons() } else { space().height(20).into() };
                 let side = column![side, self.events_dot(c)].spacing(4).align_x(Alignment::Center);
@@ -491,8 +613,14 @@ impl Tangents {
     }
 
     fn events_hint(&self) -> String {
+        if self.events.back.is_some() && self.events.region.is_none() {
+            return scope_lane::NOW.into();
+        }
         match self.events.region {
             Some(r) => {
+                if self.events_loop_more(r) {
+                    return format!("{} · ✓ a menu of what it holds", aa::beats_text(r.beats()));
+                }
                 let names: Vec<&str> = self.projects.meta.sections.iter().map(|s| s.name.as_str()).collect();
                 format!("{} · ✓ makes part {}", aa::beats_text(r.beats()), crate::model::sections::next_name(&names))
             }
@@ -514,6 +642,7 @@ impl Tangents {
             alpha: 1.0,
             pick: true,
             rolling: None,
+            scroll: Some(self.events.back.is_some() && e.region.is_none()),
         };
         scope_lane::view(lane, h, |i| Message::Events(EventsMsg::Lane(i)))
     }
@@ -525,7 +654,7 @@ impl Tangents {
         let check = small_button(Icon::Check, picked, EventsMsg::Apply, "apply the loop: its chords make the next part; notes or curves in it, a menu (controller data no matrix row reads is shown, not applied)");
         // Made only while the menu is open (it reads the loop's contents).
         let items = if self.events.menu { self.events_menu_items() } else { Vec::new() };
-        let menu = (!items.is_empty()).then(|| crate::ui::menu::list(items, None, 190.0, 200.0));
+        let menu = (!items.is_empty()).then(|| crate::ui::menu::panel(crate::ui::menu::list(items, None, 320.0, 200.0)));
         let check = crate::ui::popover::anchored(check, menu, crate::ui::popover::Align::End, Message::Events(EventsMsg::Menu(false)));
         row![
             check,
@@ -541,17 +670,34 @@ impl Tangents {
         .into()
     }
 
-    /// A category's dot: filled in its colour while on, a ring while off.
+    /// A category's dot: filled in its colour while on, a ring while off; audio in, while the
+    /// input is tapped, a thin halo round it ("listening").
     fn events_dot(&self, c: Cat) -> Element<'_, Message> {
         let on = self.events.mem.is_on(c);
         let ink = cat_ink(c);
+        let listening = c == Cat::Audio && self.events.audio.listening;
         let dot = container(space()).width(7).height(7).style(move |_| container::Style {
             background: on.then_some(iced::Background::Color(ink)),
             border: iced::Border { color: if on { ink } else { theme::text_faint() }, width: 1.0, radius: 4.0.into() },
             ..container::Style::default()
         });
-        let b = button(container(dot).center(10)).padding(0).style(theme::icon_button(false)).on_press(Message::Events(EventsMsg::Toggle(c.index())));
-        let words = format!("{}: {} ({})", c.word(), c.tip(), if on { "kept · click: off, forgets it" } else { "off · click: keep" });
+        let halo = container(dot).center(11).style(move |_| container::Style {
+            border: iced::Border { color: if listening { theme::fade(ink, 0.6) } else { iced::Color::TRANSPARENT }, width: 1.0, radius: 6.0.into() },
+            ..container::Style::default()
+        });
+        let b = button(container(halo).center(12)).padding(0).style(theme::icon_button(false)).on_press(Message::Events(EventsMsg::Toggle(c.index())));
+        let kept = &self.events.mem.audio;
+        let state = match (on, c) {
+            (true, Cat::Audio) if listening => format!(
+                "listening to the input, {:.0} s kept ({:.1} mb) · click: off, forgets it",
+                kept.total_secs(),
+                kept.bytes() as f64 / 1e6
+            ),
+            (true, Cat::Audio) if self.devices.cfg.input.is_none() => "on, but no input device is chosen (settings → audio)".into(),
+            (true, _) => "kept · click: off, forgets it".into(),
+            (false, _) => "off · click: keep".into(),
+        };
+        let words = format!("{}: {} ({state})", c.word(), c.tip());
         let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
         tooltip(b, tip, tooltip::Position::Left).gap(4).into()
     }

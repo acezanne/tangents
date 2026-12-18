@@ -22,6 +22,8 @@ use crate::model::autoauto::{Region, Unwrap};
 use crate::model::sections::{Sounding, Step, from_take};
 use std::collections::VecDeque;
 
+pub mod audio;
+
 /// How long the memory keeps anything (wall seconds).
 pub const MEMORY_SECS: f64 = 600.0;
 /// The caps, per category (entries).
@@ -89,7 +91,6 @@ impl<T> Ring<T> {
         Ring { items: VecDeque::new(), cap: cap.max(1) }
     }
 
-    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.items.len()
     }
@@ -477,6 +478,10 @@ impl<K: PartialEq + Clone> Curves<K> {
         self.curves.iter().filter_map(|c| c.ring.last().map(|s| s.at)).reduce(f64::max)
     }
 
+    pub fn oldest(&self) -> Option<f64> {
+        self.curves.iter().filter_map(|c| c.ring.items.front().map(|s| s.at)).reduce(f64::min)
+    }
+
     /// What is too old falls off (a curve left empty goes). Whether anything did.
     pub fn expire(&mut self, now: f64) -> bool {
         let mut gone = false;
@@ -512,21 +517,51 @@ pub struct EventPrefs {
     /// Open: a lane per category.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
-    /// The categories switched off, by name (all are on unless switched off).
+    /// The categories switched off, by name (all are on unless switched off; audio in is off
+    /// unless switched on, see `audio`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<String>,
+    /// Audio in switched on (it taps the input: off unless asked for).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio: bool,
+    /// Audio in: the threshold (dB), the hold (ms) and the channels kept (none: the defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chans: Option<audio::Chans>,
 }
 
 impl EventPrefs {
     pub fn is_on(&self, c: Cat) -> bool {
+        if c == Cat::Audio {
+            return self.audio;
+        }
         !self.off.iter().any(|w| w == c.word())
     }
 
     pub fn set_on(&mut self, c: Cat, on: bool) {
+        if c == Cat::Audio {
+            self.audio = on;
+            return;
+        }
         self.off.retain(|w| w != c.word());
         if !on {
             self.off.push(c.word().to_string());
         }
+    }
+
+    pub fn threshold_db(&self) -> i32 {
+        self.threshold.unwrap_or(audio::THRESHOLD_DB).clamp(audio::THRESHOLD_RANGE.0, audio::THRESHOLD_RANGE.1)
+    }
+
+    pub fn hold_ms(&self) -> u32 {
+        self.hold.unwrap_or(audio::HOLD_MS).clamp(audio::HOLD_RANGE.0, audio::HOLD_RANGE.1)
+    }
+
+    pub fn chans(&self) -> audio::Chans {
+        self.chans.unwrap_or_default()
     }
 }
 
@@ -542,6 +577,8 @@ pub struct EventMemory {
     pub controls: Curves<Vec<crate::model::matrix::Target>>,
     /// Controller data, by source.
     pub controllers: Curves<crate::controls::Control>,
+    /// Audio in (its files are removed by the app as it lets them go).
+    pub audio: audio::AudioMem,
     /// Bumped on every change (what the lane shows is made again then).
     pub serial: u64,
 }
@@ -550,11 +587,12 @@ impl Default for EventMemory {
     fn default() -> Self {
         EventMemory {
             clock: Clock::default(),
-            on: [true; 5],
+            on: [true, true, true, true, false],
             chords: Chords::default(),
             notes: Notes::default(),
             controls: Curves::default(),
             controllers: Curves::default(),
+            audio: audio::AudioMem::default(),
             serial: 0,
         }
     }
@@ -574,7 +612,10 @@ impl EventMemory {
                 Cat::Notes => self.notes.ring.clear(),
                 Cat::Controls => self.controls.clear(),
                 Cat::Controllers => self.controllers.clear(),
-                Cat::Audio => {}
+                Cat::Audio => {
+                    // The caller removes the files first (see `app::events::audio`).
+                    self.audio.segs.clear();
+                }
             }
         }
         self.serial += 1;
@@ -588,8 +629,20 @@ impl EventMemory {
 
     /// The newest capture beat anything reaches.
     pub fn newest(&self) -> Option<f64> {
-        let all = [self.chords.ring.last().map(|s| s.at), self.notes.newest(), self.controls.newest(), self.controllers.newest()];
+        let all = [self.chords.ring.last().map(|s| s.at), self.notes.newest(), self.controls.newest(), self.controllers.newest(), self.audio.newest()];
         all.into_iter().flatten().reduce(f64::max)
+    }
+
+    /// The oldest capture beat anything kept begins at.
+    pub fn oldest(&self) -> Option<f64> {
+        let all = [
+            self.chords.ring.items.front().map(|s| s.at),
+            self.notes.ring.items.front().map(|s| s.at),
+            self.controls.oldest(),
+            self.controllers.oldest(),
+            self.audio.oldest(),
+        ];
+        all.into_iter().flatten().reduce(f64::min)
     }
 
     /// What is older than the memory's reach falls off. Whether anything did.
