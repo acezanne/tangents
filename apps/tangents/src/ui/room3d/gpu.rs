@@ -20,8 +20,12 @@ use iced::widget::shader::{self, Viewport};
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
-/// The uniform block: a matrix, twelve vectors, the 23 vectors of the keys' dips.
-const UNIFORM_BYTES: u64 = 64 + 16 * 12 + 16 * 23;
+/// The uniform block: a matrix, 24 vectors, the 23 vectors of the keys' dips.
+const UNIFORM_BYTES: u64 = 64 + 16 * 24 + 16 * 23;
+/// The holographic pane's own lines: 53 lane lines (most left out), 80 across (`room.wgsl`).
+const HOLO_LINES: u32 = 53 + 80;
+/// The marks' block (binding 2): [`super::MAX_MARKS`] vectors.
+const MARK_BYTES: u64 = 16 * super::MAX_MARKS as u64;
 
 /// What one frame draws.
 #[derive(Debug, Clone)]
@@ -52,15 +56,60 @@ pub struct Frame {
     pub warmth: f32,
     pub brightness: f32,
     pub grain: bool,
-    /// The piano shown; the `real` model's wood (linear) and gloss (0 … 1).
-    pub model: scene::Model,
+    /// The piano's lines and textures (0 … 1 each); its wood (linear) and gloss (0 … 1).
+    pub lines: f32,
+    pub textures: f32,
     pub wood: [f32; 3],
     pub gloss: f32,
+    /// The hatching: the piano's, the floor's.
+    pub hatch: [bool; 2],
+    /// The roll mod, how far the paper has moved, the marks (see `room3d::Marks`).
+    pub roll: super::RollMod,
+    pub travel: f32,
+    pub marks: Vec<[f32; 4]>,
+    /// The holographic pane's five vectors (see `Room::holo_frame`).
+    pub holo: [f32; 20],
+    /// The background's second colour (linear) and its gradient (0 plain, 1 horizontal, 2
+    /// circular).
+    pub back: [f32; 4],
     /// 88 keys, then the three pedals, each 0 (up) … 1 (down).
     pub dips: [f32; 92],
 }
 
 impl Frame {
+    /// The roll mechanism's four vectors: its frame (origin's y, z; up's y, z), its spools' axes
+    /// (up, out each), the bar's place on the paper's path, the mode, the marks' count, the
+    /// paper's travel; the spools' turns, the paper's usable width, the pedal's track.
+    fn mech(&self) -> [f32; 16] {
+        use super::mechanism::{self as m, SUPPLY, TAKE_UP};
+        let f = m::frame();
+        [
+            f.o[1],
+            f.o[2],
+            f.up[1],
+            f.up[2],
+            SUPPLY.0,
+            SUPPLY.1,
+            TAKE_UP.0,
+            TAKE_UP.1,
+            m::bar_s(),
+            self.roll.index(),
+            self.marks.len().min(super::MAX_MARKS) as f32,
+            self.travel,
+            self.travel / SUPPLY.3,
+            self.travel / TAKE_UP.3,
+            m::USABLE,
+            m::PEDAL_X,
+        ]
+    }
+
+    /// The marks' bytes (the block's size, the unused rest zero).
+    pub fn mark_bytes(&self) -> Vec<u8> {
+        let mut out: Vec<u8> = self.marks.iter().take(super::MAX_MARKS).flatten().flat_map(|f| f.to_le_bytes()).collect();
+        out.resize(MARK_BYTES as usize, 0);
+        out
+    }
+
     pub fn bytes(&self, srgb: bool, size: (u32, u32), scale: f32, origin: [f32; 2]) -> Vec<u8> {
         let b = |x: bool| if x { 1.0 } else { 0.0 };
         let f = &self.flames;
@@ -76,10 +125,15 @@ impl Frame {
             .chain([self.flame_col[0], self.flame_col[1], self.flame_col[2], self.flame_h])
             .chain([size.0 as f32, size.1 as f32, self.barrel, self.lens])
             .chain([self.warmth, self.brightness, scale, origin[0]])
-            .chain([origin[1], b(self.grain), 0.0, 0.0])
-            .chain([b(self.glow), b(self.candles), self.extent, self.model.index()])
+            .chain([origin[1], b(self.grain), self.lines, 0.0])
+            .chain([b(self.glow), b(self.candles), self.extent, self.textures])
             .chain(self.floor)
             .chain([self.wood[0], self.wood[1], self.wood[2], self.gloss])
+            .chain([b(self.hatch[0]), b(self.hatch[1]), 0.0, 0.0])
+            .chain(self.mech())
+            .chain([super::mechanism::BAR.0, super::mechanism::BAR.1, 0.0, 0.0])
+            .chain(self.holo)
+            .chain(self.back)
             .chain(self.dips.iter().copied())
             .collect();
         floats.into_iter().flat_map(f32::to_le_bytes).collect()
@@ -108,6 +162,9 @@ pub struct Pipeline {
     solids: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
     flames: wgpu::RenderPipeline,
+    /// The holographic pane: its lines and its notes' faces, in front of what is drawn and
+    /// behind it.
+    holo: [wgpu::RenderPipeline; 4],
     blit: wgpu::RenderPipeline,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -115,6 +172,7 @@ pub struct Pipeline {
     /// Which runs of the buffers each model draws (see `scene::Built`).
     built: scene::Built,
     uniforms: wgpu::Buffer,
+    marks: wgpu::Buffer,
     group: wgpu::BindGroup,
     blit_layout: wgpu::BindGroupLayout,
     srgb: bool,
@@ -146,6 +204,8 @@ struct Shared<'a> {
 enum Depth {
     Write,
     Test,
+    /// Only what lies behind what is drawn.
+    Behind,
 }
 
 impl Shared<'_> {
@@ -166,6 +226,7 @@ impl Shared<'_> {
                 depth_compare: match depth {
                     Depth::Write => wgpu::CompareFunction::Less,
                     Depth::Test => wgpu::CompareFunction::LessEqual,
+                    Depth::Behind => wgpu::CompareFunction::Greater,
                 },
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
@@ -188,7 +249,8 @@ impl shader::Pipeline for Pipeline {
 
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("room3d"), source: wgpu::ShaderSource::Wgsl(include_str!("room.wgsl").into()) });
-        let layout0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("room3d uniforms"), entries: &[uniform_entry()] });
+        let marks_entry = wgpu::BindGroupLayoutEntry { binding: 2, ..uniform_entry() };
+        let layout0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("room3d uniforms"), entries: &[uniform_entry(), marks_entry] });
         let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("room3d composite"),
             entries: &[
@@ -214,6 +276,12 @@ impl shader::Pipeline for Pipeline {
         let solids = shared.pipeline("vs_solid", "fs_solid", &[solid_layout], false, Depth::Write);
         let lines = shared.pipeline("vs_line", "fs_line", &[seg_layout], false, Depth::Test);
         let flames = shared.pipeline("vs_flame", "fs_flame", &[], false, Depth::Test);
+        let holo = [
+            shared.pipeline("vs_holo_face", "fs_holo_face", &[], false, Depth::Test),
+            shared.pipeline("vs_holo_face", "fs_holo_face_behind", &[], false, Depth::Behind),
+            shared.pipeline("vs_holo_line", "fs_holo_line", &[], false, Depth::Test),
+            shared.pipeline("vs_holo_line", "fs_holo_line_behind", &[], false, Depth::Behind),
+        ];
         let blit_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("room3d composite"), bind_group_layouts: &[&blit_layout], push_constant_ranges: &[] });
         let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -241,21 +309,32 @@ impl shader::Pipeline for Pipeline {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let marks = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("room3d marks"),
+            size: MARK_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("room3d uniforms"),
             layout: &layout0,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: marks.as_entire_binding() },
+            ],
         });
         Pipeline {
             solids,
             lines,
             flames,
+            holo,
             blit,
             vertices,
             indices,
             segs: seg_buf,
             built,
             uniforms,
+            marks,
             group,
             blit_layout,
             srgb: format.is_srgb(),
@@ -309,11 +388,13 @@ impl shader::Primitive for Draw {
         pipeline.targets(device, (w, h));
         pipeline.used = true;
         queue.write_buffer(&pipeline.uniforms, 0, &self.0.bytes(pipeline.srgb, (w, h), scale, [x as f32, y as f32]));
+        if self.0.roll != super::RollMod::Off {
+            queue.write_buffer(&pipeline.marks, 0, &self.0.mark_bytes());
+        }
     }
 
     fn render(&self, pipeline: &Pipeline, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, clip: &Rectangle<u32>) {
         let Some((t, resolve)) = &pipeline.targets else { return };
-        let bg = self.0.bg;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("room3d"),
@@ -322,7 +403,8 @@ impl shader::Primitive for Draw {
                     depth_slice: None,
                     resolve_target: Some(resolve),
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: srgb(bg[0]), g: srgb(bg[1]), b: srgb(bg[2]), a: 1.0 }),
+                        // Clear: the background is laid under it in the composite.
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: wgpu::StoreOp::Discard,
                     },
                 })],
@@ -339,7 +421,8 @@ impl shader::Primitive for Draw {
             pass.set_vertex_buffer(0, pipeline.vertices.slice(..));
             pass.set_index_buffer(pipeline.indices.slice(..), wgpu::IndexFormat::Uint32);
             let b = &pipeline.built;
-            for r in b.solid_ranges(self.0.model) {
+            let mech = self.0.roll == super::RollMod::Mechanical;
+            for r in [b.shade.clone(), b.upright.clone(), if mech { b.mech.clone() } else { b.panel.clone() }, b.keys.clone()] {
                 pass.draw_indexed(r, 0, 0..1);
             }
             if self.0.candles {
@@ -347,14 +430,26 @@ impl shader::Primitive for Draw {
             }
             pass.set_pipeline(&pipeline.lines);
             pass.set_vertex_buffer(0, pipeline.segs.slice(..));
-            for r in b.line_ranges(self.0.model) {
-                if !r.is_empty() {
-                    pass.draw(0..6, r);
-                }
+            pass.draw(0..6, b.floor_lines.clone());
+            if self.0.lines > 0.0 {
+                pass.draw(0..6, b.upright_lines.clone());
+                pass.draw(0..6, if mech { b.mech_lines.clone() } else { b.panel_lines.clone() });
             }
             if self.0.candles {
                 pass.set_pipeline(&pipeline.flames);
                 pass.draw(0..6, 0..4);
+            }
+            if self.0.roll == super::RollMod::Holographic {
+                // Last, over everything: the notes' faces, then the lines (the pane's, the
+                // notes' edges), each where it lies behind what is drawn and in front of it.
+                let n = self.0.marks.len().min(super::MAX_MARKS) as u32;
+                let lines = HOLO_LINES + 12 * n;
+                for (p, verts, count) in [(0, 36, n), (1, 36, n), (2, 6, lines), (3, 6, lines)] {
+                    if count > 0 {
+                        pass.set_pipeline(&pipeline.holo[p]);
+                        pass.draw(0..verts, 0..count);
+                    }
+                }
             }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -374,10 +469,4 @@ impl shader::Primitive for Draw {
         pass.set_bind_group(0, &t.blit_group, &[]);
         pass.draw(0..3, 0..1);
     }
-}
-
-/// A linear channel as the target's (sRGB-encoded) value.
-fn srgb(c: f32) -> f64 {
-    let c = c.clamp(0.0, 1.0);
-    f64::from(if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 })
 }

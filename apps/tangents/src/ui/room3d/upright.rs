@@ -1,8 +1,8 @@
 //! The mahogany upright: a 1981 Japanese upright with cabriole ("cat") legs, built in code from
 //! its measures (metres, y up, the floor at 0, the keys facing +z; the same keys, pedal places
-//! and floor anchor as the sketch's, see `scene`). One geometry serves two models: `lines` draws
-//! its feature edges as glowing lines over surfaces in the room's own colour, `real` its surfaces
-//! lit (the shader tells them apart by their materials, see `room.wgsl`).
+//! and floor anchor as `scene` has). Its feature edges are drawn as glowing lines, its surfaces
+//! between the room's own colour and lit wood and brass, each as far as the piano's two sliders
+//! say (the shader tells the parts apart by their materials, see `room.wgsl`).
 //!
 //! - **Case**: 151 cm wide, 125 cm tall, 61 cm deep from the key slip to the back. A tall plain
 //!   upper panel, leaning back a little, between the two side panels; a flat lid with a small
@@ -53,6 +53,10 @@ const PLINTH: f32 = 0.10;
 const LEDGE: (f32, f32) = (0.862, 0.882);
 const PANEL_FRONT: (f32, f32) = (0.014, -0.012);
 const LID: f32 = 1.225;
+/// The upper panel's front at its foot and at its top, each (y, z) (it leans back a little).
+pub const PANEL_FOOT: [f32; 2] = [LEDGE.1, PANEL_FRONT.0];
+pub const PANEL_TOP: [f32; 2] = [LID, PANEL_FRONT.1];
+const PANEL_T: f32 = 0.02;
 /// The fallboard: its foot (just over the keys' backs), its fold, its top (under the ledge),
 /// each (y, z) of its front.
 const FALL: [[f32; 2]; 3] = [[KEY_TOP + 0.016, KEY_BACK - 0.002], [0.805, 0.074], [LEDGE.0, 0.044]];
@@ -131,7 +135,7 @@ fn face(s: &mut Solids, pts: &[V], inside: V, mat: Mat, key: f32) {
 
 /// The hexahedron's faces (corners as a box's: bit 0 x, bit 1 y, bit 2 z).
 const HEXA_FACES: [[usize; 4]; 6] = [[0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6]];
-const HEXA_EDGES: [(usize, usize); 12] = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
+pub const HEXA_EDGES: [(usize, usize); 12] = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
 
 /// A six-sided solid from its eight corners (as a box's), flat faces.
 pub fn hexa_solid(s: &mut Solids, c: [V; 8], mat: Mat, key: f32) {
@@ -477,10 +481,8 @@ fn at_y(w: f32, p: [f32; 2]) -> V {
     [p[0], w, p[1]]
 }
 
-/// A board leaning in the y–z plane: its front from (y, z) `a` to `b`, `x0 … x1` across,
-/// `t` thick (behind its front).
-#[allow(clippy::too_many_arguments)]
-fn board(b: &mut B, x0: f32, x1: f32, a: [f32; 2], e: [f32; 2], t: f32, mat: Mat, kind: Option<Kind>) {
+/// The board's corners (as a box's) for [`board`].
+fn board_corners(x0: f32, x1: f32, a: [f32; 2], e: [f32; 2], t: f32) -> [V; 8] {
     let d = [e[0] - a[0], e[1] - a[1]];
     let n = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-6);
     // Behind: away from the player (−z), square to the board.
@@ -489,8 +491,42 @@ fn board(b: &mut B, x0: f32, x1: f32, a: [f32; 2], e: [f32; 2], t: f32, mat: Mat
         back = [-back[0], -back[1]];
     }
     let p = |x: f32, q: [f32; 2], behind: bool| if behind { [x, q[0] + back[0], q[1] + back[1]] } else { [x, q[0], q[1]] };
-    let c = [p(x0, a, true), p(x1, a, true), p(x0, e, true), p(x1, e, true), p(x0, a, false), p(x1, a, false), p(x0, e, false), p(x1, e, false)];
-    b.hexa(c, mat, kind);
+    [p(x0, a, true), p(x1, a, true), p(x0, e, true), p(x1, e, true), p(x0, a, false), p(x1, a, false), p(x0, e, false), p(x1, e, false)]
+}
+
+/// The upper panel: one plain board across, leaning back toward the top (solids into `s`,
+/// lines into `l`).
+pub fn upper_panel(s: &mut Solids, l: &mut Vec<Seg>) {
+    let mut b = B { s, l };
+    board(&mut b, -SIDE_IN, SIDE_IN, PANEL_FOOT, PANEL_TOP, PANEL_T, Mat::WoodX, Some(Kind::Piano));
+}
+
+/// The upper panel with an opening `-hw … hw` across and `y0 … y1` up (on its front): four
+/// boards round it, drawn as the one board with the opening's edges.
+pub fn upper_panel_open(s: &mut Solids, l: &mut Vec<Seg>, hw: f32, y0: f32, y1: f32) {
+    let z = |y: f32| PANEL_FOOT[1] + (y - PANEL_FOOT[0]) * (PANEL_TOP[1] - PANEL_FOOT[1]) / (PANEL_TOP[0] - PANEL_FOOT[0]);
+    let mut b = B { s, l };
+    let (foot, top) = ([y0, z(y0)], [y1, z(y1)]);
+    board(&mut b, -SIDE_IN, SIDE_IN, PANEL_FOOT, foot, PANEL_T, Mat::WoodX, None);
+    board(&mut b, -SIDE_IN, SIDE_IN, top, PANEL_TOP, PANEL_T, Mat::WoodX, None);
+    board(&mut b, -SIDE_IN, -hw, foot, top, PANEL_T, Mat::WoodX, None);
+    board(&mut b, hw, SIDE_IN, foot, top, PANEL_T, Mat::WoodX, None);
+    let c = board_corners(-SIDE_IN, SIDE_IN, PANEL_FOOT, PANEL_TOP, PANEL_T);
+    for (i, j) in HEXA_EDGES {
+        b.line(c[i], c[j], Kind::Piano);
+    }
+    // The opening's edges through the board.
+    let o = board_corners(-hw, hw, foot, top, PANEL_T);
+    for (i, j) in HEXA_EDGES {
+        b.line(o[i], o[j], Kind::Piano);
+    }
+}
+
+/// A board leaning in the y–z plane: its front from (y, z) `a` to `b`, `x0 … x1` across,
+/// `t` thick (behind its front).
+#[allow(clippy::too_many_arguments)]
+fn board(b: &mut B, x0: f32, x1: f32, a: [f32; 2], e: [f32; 2], t: f32, mat: Mat, kind: Option<Kind>) {
+    b.hexa(board_corners(x0, x1, a, e, t), mat, kind);
 }
 
 fn case(b: &mut B) {
@@ -498,8 +534,6 @@ fn case(b: &mut B) {
     // The lid: flat, a small overhang at the front, its front edge rounded.
     let (lid, creases) = rounded(LID, HEIGHT, BACK - 0.01, 0.012, [0.0, 0.0, 0.012, 0.006], 4);
     b.prism(-HALF_W, HALF_W, &lid, &creases, Mat::WoodX, at_x, true);
-    // The upper panel: one plain board across, leaning back toward the top.
-    board(b, -SIDE_IN, SIDE_IN, [LEDGE.1, PANEL_FRONT.0], [LID, PANEL_FRONT.1], 0.02, Mat::WoodX, k);
     // The music ledge under it.
     let (ledge, lc) = rounded(LEDGE.0, LEDGE.1, PANEL_FRONT.0 - 0.02, 0.052, [0.0, 0.0, 0.006, 0.004], 3);
     b.prism(-SIDE_IN, SIDE_IN, &ledge, &lc, Mat::WoodX, at_x, true);
@@ -586,16 +620,17 @@ fn side(b: &mut B, s: f32) {
     }
 }
 
-/// The soft darkening on the floor under the case (`real` only; see `contact` in the shader).
-fn shadow(s: &mut Solids) {
+/// The quad over the whole floor that carries the piano's shadows and their hatching (see
+/// `floor_shade` in the shader; it draws nothing where the floor is in the light).
+pub fn floor_quad(s: &mut Solids) {
     let y = 0.0008;
-    let q = [[-1.0, y, -0.6], [1.0, y, -0.6], [1.0, y, 0.55], [-1.0, y, 0.55]];
+    let (x0, x1, z0, z1) = super::scene::floor_extent(&super::camera::ROOM);
+    let q = [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]];
     face(s, &q, [0.0, -1.0, 0.0], Mat::Shadow, -1.0);
 }
 
 /// The mahogany upright's solids (into `s`) and lines (into `l`).
 pub fn build(s: &mut Solids, l: &mut Vec<Seg>) {
-    shadow(s);
     let mut b = B { s, l };
     case(&mut b);
     plate(&mut b);

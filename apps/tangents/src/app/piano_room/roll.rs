@@ -190,6 +190,179 @@ impl canvas::Program<RollInput> for RollView<'_> {
     }
 }
 
+// ---- the roll mod's paper ---------------------------------------------------------------------
+
+use crate::ui::room3d::mechanism::{self, RUN_ON, SPEED as PAPER_SPEED};
+
+/// A perforation cut by a note (or the sustain pedal, [`mechanism::PEDAL`]) played: the paper's travel
+/// when it began and when it ended (None while it sounds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slot {
+    pub pitch: f32,
+    pub from: f32,
+    pub to: Option<f32>,
+}
+
+/// A note of a playing file, ahead or sounding: its pitch (or [`mechanism::PEDAL`]) and its start and end
+/// on the file's clock (seconds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ahead {
+    pub pitch: f32,
+    pub on: f64,
+    pub off: f64,
+}
+
+/// The mechanism's paper: how far it has moved, until when it moves (on the room's clock: it
+/// runs while anything sounds or a file plays, and [`RUN_ON`] after), and the perforations cut
+/// at the tracker bar by what was played.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Paper {
+    pub travel: f32,
+    pub until: f32,
+    pub slots: Vec<Slot>,
+}
+
+/// Most perforations kept (the oldest go first).
+const MAX_SLOTS: usize = 512;
+
+impl Paper {
+    /// A note (or the pedal) begins: cut from the bar on.
+    pub fn on(&mut self, pitch: f32) {
+        self.off(pitch);
+        if self.slots.len() >= MAX_SLOTS {
+            self.slots.remove(0);
+        }
+        self.slots.push(Slot { pitch, from: self.travel, to: None });
+    }
+
+    pub fn off(&mut self, pitch: f32) {
+        for s in self.slots.iter_mut().filter(|s| s.pitch == pitch && s.to.is_none()) {
+            s.to = Some(self.travel);
+        }
+    }
+
+    /// Whether the paper moves at `now`.
+    pub fn moving(&self, now: f32) -> bool {
+        now < self.until
+    }
+
+    /// Time goes on to `now` (`dt` since the last step), `busy` while anything sounds or a file
+    /// plays: the paper runs (and on for [`RUN_ON`] after), what has run off the take-up spool
+    /// goes.
+    pub fn step(&mut self, now: f32, dt: f32, busy: bool) {
+        if busy {
+            self.until = now + RUN_ON;
+        }
+        if self.moving(now) || busy {
+            self.travel += PAPER_SPEED * dt.max(0.0);
+        }
+        let gone = mechanism::path_len() - mechanism::bar_s() + 0.01;
+        let travel = self.travel;
+        self.slots.retain(|s| travel - s.to.unwrap_or(travel) <= gone);
+    }
+
+    /// The perforations to draw: each (pitch, its top's and its bottom's place along the paper's
+    /// path); what was played below the bar, a playing file's notes (`ahead`, at `file_t` on
+    /// its clock) coming down to it, each reaching the bar as it sounds. At most `max`.
+    pub fn marks(&self, ahead: &[Ahead], file_t: Option<f64>, max: usize) -> Vec<[f32; 4]> {
+        let bar = mechanism::bar_s();
+        let end = mechanism::path_len();
+        let mut out: Vec<[f32; 4]> = Vec::new();
+        if let Some(t) = file_t {
+            for a in ahead.iter().filter(|a| a.off > t) {
+                let bottom = bar - PAPER_SPEED * (a.on - t).max(0.0) as f32;
+                if bottom < 0.0 {
+                    continue;
+                }
+                let top = bar - PAPER_SPEED * (a.off - t) as f32;
+                out.push([a.pitch, top.max(-0.01), bottom, 0.0]);
+            }
+        }
+        for s in self.slots.iter().rev() {
+            let top = bar + (self.travel - s.to.unwrap_or(self.travel));
+            let bottom = (bar + (self.travel - s.from)).max(top + 0.001);
+            if top <= end {
+                out.push([s.pitch, top, bottom, 0.0]);
+            }
+        }
+        out.truncate(max);
+        out
+    }
+}
+
+// ---- the roll mod's holographic pane ----------------------------------------------------------
+
+use crate::ui::room3d::holo;
+
+/// The holographic pane: what was played (on the room's clock), kept while it can still be seen
+/// out along the pane; and how far its cross lines have run (they run only while notes do).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pane {
+    pub notes: Vec<Bar>,
+    pub travel: f32,
+}
+
+impl Pane {
+    pub fn on(&mut self, pitch: u8, t: f32) {
+        self.off(pitch, t);
+        if self.notes.len() >= MAX_SLOTS {
+            self.notes.remove(0);
+        }
+        self.notes.push(Bar { pitch, start: t, end: None });
+    }
+
+    pub fn off(&mut self, pitch: u8, t: f32) {
+        for b in self.notes.iter_mut().filter(|b| b.pitch == pitch && b.end.is_none()) {
+            b.end = Some(t.max(b.start));
+        }
+    }
+
+    /// A note's near and far ends at `now` (metres out from the keys): its end's age and its
+    /// start's, times the pane's speed.
+    pub fn span(b: &Bar, now: f32) -> (f32, f32) {
+        (holo::SPEED * (now - b.end.unwrap_or(now)).max(0.0), holo::SPEED * (now - b.start).max(0.0))
+    }
+
+    /// Whether anything on it moves (notes out on it, or `busy`: a file playing).
+    pub fn moving(&self, busy: bool) -> bool {
+        busy || !self.notes.is_empty()
+    }
+
+    /// Time goes on to `now` (`dt` since the last step): the cross lines run while anything
+    /// moves; notes gone out of reach go.
+    pub fn step(&mut self, now: f32, dt: f32, busy: bool) {
+        if self.moving(busy) {
+            self.travel = (self.travel + holo::SPEED * dt.max(0.0)) % 1000.0;
+        }
+        self.notes.retain(|b| Pane::span(b, now).0 < holo::REACH);
+    }
+
+    /// The notes to draw, each (pitch, near end, far end, 0 coming / 1 gone by): while a file
+    /// plays (`file_t` on its clock) what is coming (`ahead`), each reaching the keys as it
+    /// sounds and gone once over; else what was played, running away. At most `max`.
+    pub fn marks(&self, now: f32, ahead: &[Ahead], file_t: Option<f64>, max: usize) -> Vec<[f32; 4]> {
+        let mut out = Vec::new();
+        match file_t {
+            Some(t) => {
+                for a in ahead.iter().filter(|a| a.pitch >= 0.0 && a.off > t) {
+                    let near = holo::SPEED * (a.on - t).max(0.0) as f32;
+                    if near < holo::REACH {
+                        out.push([a.pitch, near, holo::SPEED * (a.off - t) as f32, 0.0]);
+                    }
+                }
+            }
+            None => {
+                for b in self.notes.iter().rev() {
+                    let (near, far) = Pane::span(b, now);
+                    out.push([f32::from(b.pitch), near, far.max(near + 0.004), 1.0]);
+                }
+            }
+        }
+        out.truncate(max);
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,5 +419,143 @@ mod tests {
             late.step(5.2 + i as f32 * 0.016, 0.016, 200.0);
         }
         assert!(late.lo > 80.0, "eased in to the note left: {}", late.lo);
+    }
+}
+
+#[cfg(test)]
+mod paper_tests {
+    use super::*;
+    use crate::ui::room3d::mechanism::{PAPER_W, PEDAL, SPEED, USABLE, bar_s, paper_x};
+
+    #[test]
+    fn pitches_spread_evenly_over_the_papers_usable_width_low_on_the_left() {
+        let (lo, hi) = (paper_x(21.0), paper_x(108.0));
+        let step = USABLE / 88.0;
+        assert!((lo - (-0.5 * USABLE + 0.5 * step)).abs() < 1e-6 && (hi - (0.5 * USABLE - 0.5 * step)).abs() < 1e-6, "{lo} {hi}");
+        for p in 21..108 {
+            assert!((paper_x(f32::from(p as u8 + 1)) - paper_x(f32::from(p as u8)) - step).abs() < 1e-6);
+        }
+        assert!((paper_x(60.5) - paper_x(60.0) - 0.5 * step).abs() < 1e-6);
+        // The pedal's track at the left edge, outside the notes, on the paper.
+        assert!(paper_x(PEDAL) < lo - step && paper_x(PEDAL) > -0.5 * PAPER_W);
+    }
+
+    #[test]
+    fn a_live_note_is_cut_at_the_bar_and_runs_down_with_the_paper() {
+        let mut p = Paper::default();
+        p.step(0.0, 0.0, true);
+        p.on(60.0);
+        let m = p.marks(&[], None, 256);
+        assert_eq!(m.len(), 1);
+        assert!((m[0][1] - bar_s()).abs() < 1e-6 && (m[0][2] - bar_s()).abs() < 0.0011, "at the bar at its start: {m:?}");
+        // Held a second: its top stays at the bar, its start has run down a second's worth.
+        for i in 1..=60 {
+            p.step(i as f32 / 60.0, 1.0 / 60.0, true);
+        }
+        let m = p.marks(&[], None, 256)[0];
+        assert!((m[1] - bar_s()).abs() < 1e-6 && (m[2] - (bar_s() + SPEED)).abs() < 1e-4, "{m:?}");
+        p.off(60.0);
+        p.step(1.5, 0.5, false);
+        let m = p.marks(&[], None, 256)[0];
+        assert!((m[1] - (bar_s() + 0.5 * SPEED)).abs() < 1e-4, "let go, it goes down whole: {m:?}");
+    }
+
+    #[test]
+    fn a_files_note_comes_down_and_reaches_the_bar_as_it_sounds() {
+        let p = Paper::default();
+        let ahead = [Ahead { pitch: 64.0, on: 2.0, off: 2.5 }, Ahead { pitch: 67.0, on: 9.0, off: 9.5 }];
+        let frame = 1.0 / 60.0;
+        for t in [0.5, 1.0, 1.9, 2.0 - frame] {
+            let m = p.marks(&ahead, Some(t), 256);
+            assert_eq!(m.len(), 1, "the far one not on the paper yet at {t}: {m:?}");
+            assert!(m[0][2] < bar_s() && m[0][1] < m[0][2], "above the bar, coming down at {t}: {m:?}");
+        }
+        let at = p.marks(&ahead, Some(2.0), 256)[0];
+        assert!((at[2] - bar_s()).abs() <= SPEED * frame as f32 + 1e-6, "at the bar at its onset (within a frame): {at:?}");
+        let gone = p.marks(&ahead, Some(2.6), 256);
+        assert!(gone.is_empty(), "over (what was played goes on as a live cut): {gone:?}");
+    }
+
+    #[test]
+    fn the_paper_is_still_when_nothing_sounds_and_runs_on_a_little_after() {
+        let mut p = Paper::default();
+        for i in 0..100 {
+            p.step(i as f32 * 0.1, 0.1, false);
+        }
+        assert_eq!(p.travel, 0.0, "idle: nothing moves");
+        assert!(!p.moving(10.0));
+        p.step(10.0, 0.1, true);
+        p.step(11.0, 1.0, false);
+        assert!(p.moving(11.0) && p.travel > 0.0);
+        p.step(12.5, 1.5, false);
+        assert!(!p.moving(12.5), "still {RUN_ON} s after");
+        let t = p.travel;
+        p.step(13.0, 0.5, false);
+        assert_eq!(p.travel, t);
+    }
+}
+
+#[cfg(test)]
+mod pane_tests {
+    use super::*;
+    use crate::ui::room3d::holo::{self, SPEED};
+
+    #[test]
+    fn a_played_note_runs_away_from_the_keys_at_the_panes_speed() {
+        let mut p = Pane::default();
+        p.on(60, 1.0);
+        for now in [1.0, 1.5, 4.0] {
+            let m = p.marks(now, &[], None, 256)[0];
+            assert!(m[1].abs() < 1e-6, "held: its near end at the keys");
+            assert!((m[2] - SPEED * (now - 1.0)).abs() < 1e-5 || now == 1.0, "far end = speed × age: {m:?}");
+            assert!(m[2] >= SPEED * (now - 1.0) - 1e-5);
+        }
+        p.off(60, 4.0);
+        let m = p.marks(6.0, &[], None, 256)[0];
+        assert!((m[1] - 2.0 * SPEED).abs() < 1e-5 && (m[2] - 5.0 * SPEED).abs() < 1e-5, "{m:?}");
+        // Out of reach, it goes; nothing left, nothing moves.
+        p.step(4.0 + holo::REACH / SPEED + 1.0, 0.1, false);
+        assert!(p.notes.is_empty() && !p.moving(false));
+        let t = p.travel;
+        p.step(100.0, 0.5, false);
+        assert_eq!(p.travel, t, "idle");
+    }
+
+    #[test]
+    fn a_files_note_arrives_at_the_keys_as_it_sounds_and_then_goes() {
+        let p = Pane::default();
+        let ahead = [Ahead { pitch: 62.0, on: 3.0, off: 3.4 }];
+        let m = p.marks(0.0, &ahead, Some(1.0), 256)[0];
+        assert!((m[1] - 2.0 * SPEED).abs() < 1e-5, "two seconds away: {m:?}");
+        let at = p.marks(0.0, &ahead, Some(3.0 - 1.0 / 60.0), 256)[0];
+        assert!(at[1] <= SPEED / 60.0 + 1e-6, "at the keys within a frame of its onset: {at:?}");
+        assert!(p.marks(0.0, &ahead, Some(3.5), 256).is_empty(), "over: gone");
+        // While a file plays only what is coming shows; the past shows when none plays.
+        let mut q = Pane::default();
+        q.on(40, 0.0);
+        assert!(q.marks(1.0, &ahead, Some(1.0), 256).iter().all(|m| m[0] == 62.0));
+        assert!(q.marks(1.0, &ahead, None, 256).iter().all(|m| m[0] == 40.0));
+    }
+
+    #[test]
+    fn the_fade_falls_steadily_and_the_lanes_are_the_keys() {
+        let mut last = holo::fade(0.0);
+        assert_eq!(last, 1.0);
+        for i in 1..400 {
+            let f = holo::fade(i as f32 * 0.05);
+            assert!(f < last && f > 0.0, "monotone, never a hard end");
+            last = f;
+        }
+        for p in 21..=108u8 {
+            let (lo, hi) = crate::ui::room3d::scene::key_box(p);
+            assert!((holo::lane_x(p) - 0.5 * (lo[0] + hi[0])).abs() < 1e-6);
+        }
+        let e = holo::at(0.0, 0.0, 0.0);
+        assert!((e[1] - holo::EDGE[0]).abs() < 1e-6 && (e[2] - holo::EDGE[1]).abs() < 1e-6, "starts at the keys' front");
+        let far = holo::at(0.0, 10.0, 0.0);
+        let rise = ((far[1] - e[1]) / (e[2] - far[2])).atan().to_degrees();
+        assert!((rise - holo::RISE_DEG).abs() < 1e-3 && far[2] < e[2], "away and rising: {rise}");
+        assert_eq!((holo::behind(0.0), holo::behind(1.0)), (1.0, 0.0));
+        assert!((holo::behind(0.6) - 0.4).abs() < 1e-6 && holo::behind(2.0) == 0.0);
     }
 }

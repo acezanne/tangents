@@ -3,20 +3,18 @@
 //!
 //! - **lines** (glowing wireframe): the floor's old heavy planks ([`planks`]: long boards of
 //!   varying widths, staggered end joints, a few nail ticks) running on past where the room's
-//!   walls once stood and fading out there ([`floor_fade`]), and the upright's case, lid,
-//!   fallboard, music desk, panels, legs and toe blocks;
-//! - **solids** (lit by the candles): the 88 keys (ivory and ebony, each tagged with its key
-//!   so it dips when played), the felt strip behind them, the pedals (brass, tagged), and dark
-//!   **occluders** in the room's own colour where the piano's case is, so lines behind it are
-//!   hidden as in the lobby; last the two candlesticks (brass) and their candles (wax), from
+//!   walls once stood and fading out there ([`floor_fade`]), and the upright's feature edges;
+//! - **solids**: the upright's case (lit wood, or the room's own colour so lines behind it are
+//!   hidden, or a mix: the piano's two sliders, see `room.wgsl`), the 88 keys (ivory and ebony,
+//!   each tagged with its key so it dips when played), the felt strip behind them, the pedals
+//!   (brass, tagged); last the two candlesticks (brass) and their candles (wax), from
 //!   [`Solids::candles_at`] on (left out when the candles are hidden). They stand on the floor
 //!   and can be moved: each is built about the origin, its vertices tagged (key −2 the left,
-//!   −3 the right), and the shader sets it where its flame is.
+//!   −3 the right), and the shader sets it where its flame is. First, a quad over the floor
+//!   that carries the piano's shadows (and their hatching).
 //!
-//! Proportions are an ordinary upright's: 1.50 m wide, 0.60 m deep with its keys, 1.22 m
-//! tall, the keys' tops at 0.74 m. That is the **sketch**; the mahogany upright (the `lines`
-//! and `real` models) is built in [`super::upright`], and [`build`] makes both once, with the
-//! ranges each model draws.
+//! The upright is built in [`super::upright`] (1.51 m wide, 0.61 m deep, 1.25 m tall, the keys'
+//! tops at 0.74 m); [`build`] makes it all once, with the ranges drawn.
 
 /// A line segment and what it is (its glow).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,6 +35,9 @@ pub enum Kind {
     Piano,
     /// The mahogany upright's fine details: its brass strips, its pedal plate's scrollwork.
     Fine,
+    /// A spoke of the roll mechanism's spool or wheel `0` (the supply's) or `1` (the take-up's):
+    /// it turns with them (see `vs_line`).
+    Spoke(u8),
 }
 
 impl Kind {
@@ -47,7 +48,24 @@ impl Kind {
             Kind::Nail => 0.07,
             Kind::Piano => 0.55,
             Kind::Fine => 0.2,
+            Kind::Spoke(_) => 0.35,
         }
+    }
+
+    /// Its tag for the shader (0 the floor, 1 the piano, 2 its fine details, 3 and 4 the
+    /// spokes turning with the supply spool and the take-up spool).
+    pub fn tag(self) -> f32 {
+        match self {
+            Kind::Plank | Kind::Nail => 0.0,
+            Kind::Piano => 1.0,
+            Kind::Fine => 2.0,
+            Kind::Spoke(i) => 3.0 + f32::from(i.min(1)),
+        }
+    }
+
+    /// What the shader gets: the strength, plus ten times the tag.
+    pub fn code(self) -> f32 {
+        self.strength() + 10.0 * self.tag()
     }
 }
 
@@ -55,64 +73,31 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Mat {
-    /// The room's own colour (hides lines behind it).
-    Occluder = 0,
     Ivory = 1,
     Ebony = 2,
     Brass = 3,
     Wax = 4,
     Felt = 5,
-    /// The mahogany upright's case (lit wood in the `real` model, the room's colour in
-    /// `lines`), its grain along x, y or z.
+    /// The upright's case (lit wood as far as the textures slider goes, else the room's
+    /// colour), its grain along x, y or z.
     WoodX = 6,
     WoodY = 7,
     WoodZ = 8,
-    /// Its brass strips and pedal plate (brass in `real`, the room's colour in `lines`).
+    /// Its brass strips and pedal plate (brass by the textures slider).
     Hardware = 9,
-    /// The plate's cut-out scrollwork (dark in `real`, the room's colour in `lines`).
+    /// The plate's cut-out scrollwork (dark by the textures slider).
     Opening = 10,
-    /// The soft darkening on the floor under the case (`real` only).
+    /// The floor round the piano: its contact and cast shadows (see `floor_shade` in the shader).
     Shadow = 11,
-}
-
-/// Which piano stands in the room: today's wireframe sketch, or the mahogany upright drawn as
-/// glowing lines or as lit, polished solids (one geometry for both, see [`super::upright`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Model {
-    #[default]
-    Sketch,
-    Lines,
-    Real,
-}
-
-impl Model {
-    pub const ALL: [Model; 3] = [Model::Sketch, Model::Lines, Model::Real];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Model::Sketch => "sketch",
-            Model::Lines => "lines",
-            Model::Real => "real",
-        }
-    }
-
-    pub fn from_label(s: &str) -> Option<Model> {
-        Model::ALL.into_iter().find(|m| m.label() == s)
-    }
-
-    /// The mahogany upright (lines or real).
-    pub fn is_upright(self) -> bool {
-        self != Model::Sketch
-    }
-
-    /// The shader's number for it.
-    pub fn index(self) -> f32 {
-        match self {
-            Model::Sketch => 0.0,
-            Model::Lines => 1.0,
-            Model::Real => 2.0,
-        }
-    }
+    /// The roll mechanism's (see [`super::mechanism`]): its spool box (dark wood), its spools'
+    /// flanges and the drive's wheels (turning), the paper wound on a spool, the paper's run
+    /// (with its perforations), the tracker bar (brass, its holes). The paper is lit in every mix
+    /// of the piano's sliders; the rest goes with the textures as the case does.
+    Recess = 12,
+    Spool = 13,
+    PaperRoll = 14,
+    Paper = 15,
+    Tracker = 16,
 }
 
 /// A solid's vertex: position, normal, material, key (−1: none; 0 … 87 the keys from A0, 88 …
@@ -214,9 +199,9 @@ impl Solids {
     }
 }
 
-/// The lines' bytes for the GPU (a, b, strength).
+/// The lines' bytes for the GPU (a, b, code: see [`Kind::code`]).
 pub fn seg_bytes(segs: &[Seg]) -> Vec<u8> {
-    segs.iter().flat_map(|s| s.a.into_iter().chain(s.b).chain([s.kind.strength()])).flat_map(f32::to_le_bytes).collect()
+    segs.iter().flat_map(|s| s.a.into_iter().chain(s.b).chain([s.kind.code()])).flat_map(f32::to_le_bytes).collect()
 }
 
 // ---- the keyboard -------------------------------------------------------------------------
@@ -445,49 +430,17 @@ pub fn floor(r: &super::camera::Room) -> Vec<Seg> {
         .collect()
 }
 
-/// The edges of the box `lo … hi`.
-pub fn box_edges(out: &mut Vec<Seg>, lo: [f32; 3], hi: [f32; 3], kind: Kind) {
-    let p = |i: usize| [if i & 1 == 0 { lo[0] } else { hi[0] }, if i & 2 == 0 { lo[1] } else { hi[1] }, if i & 4 == 0 { lo[2] } else { hi[2] }];
-    for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
-        out.push(Seg { a: p(a), b: p(b), kind });
-    }
-}
-
-fn line(out: &mut Vec<Seg>, a: [f32; 3], b: [f32; 3], kind: Kind) {
-    out.push(Seg { a, b, kind });
-}
-
-/// A rectangle in the plane z = `z`, from (x0, y0) to (x1, y1).
-fn rect_z(out: &mut Vec<Seg>, z: f32, x0: f32, x1: f32, y0: f32, y1: f32, kind: Kind) {
-    let c = [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
-    for i in 0..4 {
-        line(out, c[i], c[(i + 1) % 4], kind);
-    }
-}
-
 // ---- the piano ----------------------------------------------------------------------------
 
-/// The case's half width, back, upper front and top.
-const HALF_W: f32 = 0.75;
-const BACK: f32 = -0.30;
-const UPPER_FRONT: f32 = 0.06;
-const TOP: f32 = 1.22;
-/// The arms' (cheeks') inner edge.
-const ARM_IN: f32 = BOARD_W / 2.0;
 /// The candlesticks stand on the floor: their places at first (x, z: either side in front of
 /// the piano's feet, about half a metre out), the wick tips' height.
 pub const CANDLES_AT: [[f32; 2]; 2] = [[-0.95, 0.72], [0.95, 0.72]];
 pub const WICK_TOP: f32 = 0.035 + 0.30 - 0.022;
 /// A candlestick's reach about its upright (for picking and keeping it off the piano).
 pub const CANDLE_R: f32 = 0.055;
-/// The sketch's footprint on the floor (x half width, z back, z front), with the pedals and the
-/// toe blocks; candles keep [`CANDLE_R`] and a little more out of it.
-const FOOTPRINT: (f32, f32, f32) = (HALF_W, BACK, 0.33);
-
-/// The footprint of the piano `m` (see [`FOOTPRINT`]; the upright's with its toe blocks).
-pub fn footprint(m: Model) -> (f32, f32, f32) {
-    if m.is_upright() { super::upright::FOOTPRINT } else { FOOTPRINT }
-}
+/// The piano's footprint on the floor (x half width, z back, z front; see
+/// [`super::upright::FOOTPRINT`]); candles keep [`CANDLE_R`] and a little more out of it.
+pub use super::upright::FOOTPRINT;
 const CANDLE_GAP: f32 = 0.03;
 
 /// The two wick tips for candles at `at` (x, z).
@@ -495,15 +448,14 @@ pub fn wicks(at: [[f32; 2]; 2]) -> [[f32; 3]; 2] {
     at.map(|[x, z]| [x, WICK_TOP, z])
 }
 
-/// A candle's place `p` (x, z) kept off the piano of footprint `fp` (see [`footprint`]; out by
-/// the nearest side) and on the lit floor of shape `f` (inside where its fade begins, less a
+/// A candle's place `p` (x, z) kept off the piano (its [`FOOTPRINT`]; out by the nearest side) and on the lit floor of shape `f` (inside where its fade begins, less a
 /// margin).
-pub fn candle_kept(r: &super::camera::Room, f: FloorShape, fp: (f32, f32, f32), p: [f32; 2]) -> [f32; 2] {
+pub fn candle_kept(r: &super::camera::Room, f: FloorShape, p: [f32; 2]) -> [f32; 2] {
     let (hd, zc) = (0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1));
     let m = CANDLE_R + 0.05;
     let (ax, az) = ((r.half_w * f.extent - m).max(1.0), (hd * f.extent - m).max(1.0));
     let mut q = [p[0].clamp(-ax, ax), p[1].clamp(zc - az, zc + az)];
-    let (hx, back, front) = fp;
+    let (hx, back, front) = FOOTPRINT;
     let g = CANDLE_R + CANDLE_GAP;
     let (hx, back, front) = (hx + g, back - g, front + g);
     if q[0].abs() < hx && q[1] > back && q[1] < front {
@@ -534,85 +486,6 @@ pub fn floor_hit(o: [f32; 3], d: [f32; 3]) -> Option<[f32; 2]> {
         let t = -o[1] / d[1];
         [o[0] + d[0] * t, o[2] + d[2] * t]
     })
-}
-
-/// The piano's parts as boxes: each drawn as an occluder with its edges as lines.
-fn case_boxes() -> Vec<([f32; 3], [f32; 3])> {
-    vec![
-        // The upper case.
-        ([-HALF_W, 0.80, BACK], [HALF_W, TOP, UPPER_FRONT]),
-        // The lid, a little proud of the case.
-        ([-HALF_W - 0.012, TOP, BACK - 0.012], [HALF_W + 0.012, TOP + 0.022, UPPER_FRONT + 0.018]),
-        // The arms either side of the keys.
-        ([-HALF_W, 0.62, BACK], [-ARM_IN - 0.004, 0.80, 0.29]),
-        ([ARM_IN + 0.004, 0.62, BACK], [HALF_W, 0.80, 0.29]),
-        // The key bed under the keys, and its front (the key slip).
-        ([-ARM_IN, 0.62, BACK], [ARM_IN, KEY_TOP - 0.024, 0.27]),
-        // The lower case (the knee board) and the bottom board.
-        ([-HALF_W, 0.10, BACK], [HALF_W, 0.62, 0.02]),
-        // The toe blocks under the legs.
-        ([-HALF_W, 0.0, BACK], [-0.62, 0.10, 0.33]),
-        ([0.62, 0.0, BACK], [HALF_W, 0.10, 0.33]),
-        // The legs under the arms.
-        ([-0.73, 0.10, 0.20], [-0.66, 0.62, 0.27]),
-        ([0.66, 0.10, 0.20], [0.73, 0.62, 0.27]),
-        // The fallboard, open, standing behind the keys.
-        ([-ARM_IN, KEY_TOP - 0.004, UPPER_FRONT], [ARM_IN, 0.80, KEY_BACK]),
-        // The music desk's rail.
-        ([-0.48, 0.93, UPPER_FRONT], [0.48, 0.955, 0.115]),
-        // The pedal box.
-        ([-0.13, 0.03, 0.02], [0.13, 0.10, 0.045]),
-    ]
-}
-
-/// The piano's lines: its boxes' edges and its details (the panels, the music desk, the
-/// fallboard's lip, the lid's hinge).
-pub fn piano_lines() -> Vec<Seg> {
-    let mut out = Vec::new();
-    for (lo, hi) in case_boxes() {
-        box_edges(&mut out, lo, hi, Kind::Piano);
-    }
-    let k = Kind::Piano;
-    let f = UPPER_FRONT + 0.0015;
-    // The upper front's two panels either side of the desk, and a long one over it.
-    rect_z(&mut out, f, -0.68, -0.52, 0.86, 1.16, k);
-    rect_z(&mut out, f, 0.52, 0.68, 0.86, 1.16, k);
-    rect_z(&mut out, f, -0.46, 0.46, 1.06, 1.17, k);
-    // The music desk, leaning back.
-    let desk = |out: &mut Vec<Seg>, x: f32| line(out, [x, 0.955, 0.105], [x, 1.14, 0.074], k);
-    desk(&mut out, -0.44);
-    desk(&mut out, 0.44);
-    line(&mut out, [-0.44, 1.14, 0.074], [0.44, 1.14, 0.074], k);
-    line(&mut out, [-0.44, 1.05, 0.089], [0.44, 1.05, 0.089], k);
-    // The fallboard's lip.
-    line(&mut out, [-ARM_IN, 0.80, KEY_BACK + 0.004], [ARM_IN, 0.80, KEY_BACK + 0.004], k);
-    // The knee board's panels.
-    let kf = 0.0215;
-    rect_z(&mut out, kf, -0.56, -0.03, 0.18, 0.56, k);
-    rect_z(&mut out, kf, 0.03, 0.56, 0.18, 0.56, k);
-    // The lid's hinge line.
-    line(&mut out, [-HALF_W, TOP + 0.022, -0.12], [HALF_W, TOP + 0.022, -0.12], k);
-    // The arms' rounded fronts (a few steps of the curve).
-    for sx in [-1.0f32, 1.0] {
-        let (xi, xo) = (sx * (ARM_IN + 0.004), sx * HALF_W);
-        for (y0, y1, dz) in [(0.62, 0.80, 0.0)] {
-            let z = 0.29 + dz;
-            let steps = 6;
-            for i in 0..steps {
-                let a = |j: usize| (j as f32 / steps as f32) * std::f32::consts::PI;
-                let p = |j: usize| [0.5 * (xi + xo), y1 - (y1 - y0) * 0.5 * (1.0 - a(j).cos()), z + 0.02 * a(j).sin()];
-                line(&mut out, p(i), p(i + 1), k);
-            }
-        }
-    }
-    out
-}
-
-/// The piano's occluders.
-fn occluders(s: &mut Solids) {
-    for (lo, hi) in case_boxes() {
-        s.cuboid(lo, hi, Mat::Occluder, -1.0);
-    }
 }
 
 /// A candlestick standing on the floor about the origin: a foot, a stem with a knop, a drip
@@ -672,7 +545,7 @@ fn keys(s: &mut Solids) {
         }
     }
     // The felt strip along the back of the keys.
-    s.cuboid([-ARM_IN, KEY_TOP - 0.004, KEY_BACK - 0.006], [ARM_IN, KEY_TOP + 0.005, KEY_BACK], Mat::Felt, -1.0);
+    s.cuboid([-BOARD_W / 2.0, KEY_TOP - 0.004, KEY_BACK - 0.006], [BOARD_W / 2.0, KEY_TOP + 0.005, KEY_BACK], Mat::Felt, -1.0);
 }
 
 /// Everything the room draws, built once: the solids and the lines, and which runs of them are
@@ -680,69 +553,62 @@ fn keys(s: &mut Solids) {
 pub struct Built {
     pub solids: Solids,
     pub segs: Vec<Seg>,
-    /// The sketch's occluders and pedals; the upright's case, hardware and pedals; the keys and
-    /// the felt (every model); the candlesticks (last).
-    pub sketch: std::ops::Range<u32>,
+    /// The floor's shading quad (its shadows and hatching), the upright's case, hardware and
+    /// pedals, the keys and the felt, the candlesticks (last).
+    pub shade: std::ops::Range<u32>,
     pub upright: std::ops::Range<u32>,
     pub keys: std::ops::Range<u32>,
     pub candles: std::ops::Range<u32>,
-    /// The floor's lines, the sketch's, the upright's (drawn in `lines` only).
+    /// The floor's lines, the upright's.
     pub floor_lines: std::ops::Range<u32>,
-    pub sketch_lines: std::ops::Range<u32>,
     pub upright_lines: std::ops::Range<u32>,
-}
-
-impl Built {
-    /// The solids' index ranges `m` draws (its piano, the keys), the candlesticks apart.
-    pub fn solid_ranges(&self, m: Model) -> [std::ops::Range<u32>; 2] {
-        [if m.is_upright() { self.upright.clone() } else { self.sketch.clone() }, self.keys.clone()]
-    }
-
-    /// The lines' instance ranges `m` draws (the floor's, then its piano's: none in `real`).
-    pub fn line_ranges(&self, m: Model) -> [std::ops::Range<u32>; 2] {
-        let piano = match m {
-            Model::Sketch => self.sketch_lines.clone(),
-            Model::Lines => self.upright_lines.clone(),
-            Model::Real => self.upright_lines.start..self.upright_lines.start,
-        };
-        [self.floor_lines.clone(), piano]
-    }
+    /// The upper panel, plain (the roll mod off), or cut open round the roll mechanism: their
+    /// solids and lines.
+    pub panel: std::ops::Range<u32>,
+    pub mech: std::ops::Range<u32>,
+    pub panel_lines: std::ops::Range<u32>,
+    pub mech_lines: std::ops::Range<u32>,
 }
 
 /// Builds it all.
 pub fn build() -> Built {
     let mut s = Solids::default();
     let at = |s: &Solids| s.indices.len() as u32;
-    occluders(&mut s);
-    for (i, x) in PEDAL_X.into_iter().enumerate() {
-        s.cuboid([x - 0.013, 0.05, 0.03], [x + 0.013, 0.062, 0.14], Mat::Brass, (KEYS + i) as f32);
-    }
-    let sketch = 0..at(&s);
+    super::upright::floor_quad(&mut s);
+    let shade = 0..at(&s);
     let mut up_lines = Vec::new();
     super::upright::build(&mut s, &mut up_lines);
-    let upright = sketch.end..at(&s);
+    let upright = shade.end..at(&s);
+    let mut panel_lines = Vec::new();
+    super::upright::upper_panel(&mut s, &mut panel_lines);
+    let panel = upright.end..at(&s);
+    let mut mech_lines = Vec::new();
+    super::mechanism::build(&mut s, &mut mech_lines);
+    let mech = panel.end..at(&s);
     keys(&mut s);
-    let keys = upright.end..at(&s);
+    let keys = mech.end..at(&s);
     s.candles_at = s.indices.len();
     candlestick(&mut s, -2.0);
     candlestick(&mut s, -3.0);
     let candles = keys.end..at(&s);
     let mut segs = floor(&super::camera::ROOM);
     let floor_lines = 0..segs.len() as u32;
-    segs.extend(piano_lines());
-    let sketch_lines = floor_lines.end..segs.len() as u32;
     segs.extend(up_lines);
-    let upright_lines = sketch_lines.end..segs.len() as u32;
-    Built { solids: s, segs, sketch, upright, keys, candles, floor_lines, sketch_lines, upright_lines }
+    let upright_lines = floor_lines.end..segs.len() as u32;
+    segs.extend(panel_lines);
+    let panel_lines = upright_lines.end..segs.len() as u32;
+    segs.extend(mech_lines);
+    let mech_lines = panel_lines.end..segs.len() as u32;
+    Built { solids: s, segs, shade, upright, keys, candles, floor_lines, upright_lines, panel, mech, panel_lines, mech_lines }
 }
 
-/// Every solid (both pianos', the keys, the candlesticks: see [`build`]).
+/// Every solid (the piano's, the keys, the candlesticks: see [`build`]).
 #[cfg(test)]
 pub fn solids() -> Solids {
     build().solids
 }
 
-/// Every line: the floor's and both pianos'.
+/// Every line: the floor's and the piano's.
 #[cfg(test)]
 pub fn lines() -> Vec<Seg> {
     build().segs

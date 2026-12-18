@@ -228,14 +228,40 @@ pub struct PianoRoomPrefs {
     pub snap_live: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snap_file: bool,
-    /// The piano shown: "lines" or "real" (`None`: the sketch); the real model's wood colour
-    /// ("#rrggbb", `None` the mahogany) and gloss (0 … 1, `None` the default).
+    /// The piano as it was once kept ("sketch", "lines" or "real"), read only to set the two
+    /// sliders below when they are not kept (never written).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piano: Option<String>,
+    /// The piano's lines and textures sliders (0 … 1, `None` the default); its wood colour
+    /// ("#rrggbb", `None` the mahogany) and gloss (0 … 1, `None` the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub textures: Option<f32>,
+    /// Tone drawn as pen hatching on the piano, on the floor's shadows (both off at first).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hatch_piano: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hatch_floor: bool,
+    /// The roll mod: "mechanical" or "holographic" (`None`: off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll_mod: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wood: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gloss: Option<f32>,
+    /// The holographic pane: its sliders (line, glow, alpha, note glow, note depth, note gloss,
+    /// behind piano; 0 … 1, `None` the defaults), its colour and its notes' fixed colour
+    /// ("#rrggbb", `None` the room's lines' and the theme's accent), its notes coloured by a
+    /// colour system (its name) or `None` (the fixed colour).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holo: Option<[f32; 7]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holo_colour: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_colour: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_scale: Option<String>,
 }
 
 /// One theme mode's piano room colours ("#rrggbb"; `None`: the theme's main background, the
@@ -246,6 +272,12 @@ pub struct RoomColors {
     pub background: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<String>,
+    /// The background's gradient ("horizontal" or "circular"; `None` plain) and its second
+    /// colour ("#rrggbb"; `None` a shade of the first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background2: Option<String>,
 }
 
 impl RoomColors {

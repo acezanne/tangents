@@ -12,7 +12,7 @@ use crate::app::audition::Held;
 use soundcraft_midi::{CtrlKind, MidiError, PPQ};
 use soundcraft_playback::midi::MidiFeed;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -90,6 +90,54 @@ impl Schedule {
         Ok(Schedule { events })
     }
 
+    /// Its notes (through `snap`, a file's snap map, if any) and its sustain pedal's spans, each
+    /// with its start and end, in time order (for the roll mod to show them coming).
+    pub fn ahead(&self, snap: Option<&[u8; 128]>) -> Vec<super::roll::Ahead> {
+        use super::roll::Ahead;
+        use crate::ui::room3d::mechanism::PEDAL;
+        let mut out = Vec::new();
+        let mut open: Vec<(u8, f64)> = Vec::new();
+        let mut pedal: Option<f64> = None;
+        let end = self.events.last().map_or(0.0, |e| e.at);
+        for e in &self.events {
+            match e.kind {
+                0x90 => {
+                    if let Some(i) = open.iter().position(|o| o.0 == e.d1) {
+                        let (p, on) = open.swap_remove(i);
+                        out.push(Ahead { pitch: f32::from(p), on, off: e.at });
+                    }
+                    open.push((e.d1, e.at));
+                }
+                0x80 => {
+                    if let Some(i) = open.iter().position(|o| o.0 == e.d1) {
+                        let (p, on) = open.swap_remove(i);
+                        out.push(Ahead { pitch: f32::from(p), on, off: e.at });
+                    }
+                }
+                0xB0 if e.d1 == SUSTAIN => match (pedal, e.d2 >= 64) {
+                    (None, true) => pedal = Some(e.at),
+                    (Some(on), false) => {
+                        out.push(Ahead { pitch: PEDAL, on, off: e.at });
+                        pedal = None;
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        out.extend(open.into_iter().map(|(p, on)| Ahead { pitch: f32::from(p), on, off: end }));
+        if let Some(on) = pedal {
+            out.push(Ahead { pitch: PEDAL, on, off: end });
+        }
+        if let Some(map) = snap {
+            for a in out.iter_mut().filter(|a| a.pitch >= 0.0) {
+                a.pitch = f32::from(map[a.pitch as usize & 127]);
+            }
+        }
+        out.sort_by(|a, b| a.on.total_cmp(&b.on));
+        out
+    }
+
     /// How long it plays (seconds).
     #[cfg(test)]
     pub fn length(&self) -> f64 {
@@ -139,6 +187,8 @@ struct Flags {
     stop: AtomicBool,
     paused: AtomicBool,
     done: AtomicBool,
+    /// Where it has played to (seconds, an `f64`'s bits).
+    played: AtomicU64,
 }
 
 /// A file playing on its thread.
@@ -162,6 +212,11 @@ impl FilePlay {
 
     pub fn paused(&self) -> bool {
         self.flags.paused.load(Ordering::Relaxed)
+    }
+
+    /// Where it has played to (seconds on its own clock).
+    pub fn position(&self) -> f64 {
+        f64::from_bits(self.flags.played.load(Ordering::Relaxed))
     }
 
     /// Played to its end.
@@ -202,6 +257,7 @@ fn run(s: &Schedule, out: &Out, flags: &Flags) {
         if !paused {
             played += now.duration_since(last).as_secs_f64();
         }
+        flags.played.store(played.to_bits(), Ordering::Relaxed);
         last = now;
         while let Some(e) = s.events.get(i).filter(|e| e.at <= played) {
             match e.kind {
@@ -279,6 +335,11 @@ mod tests {
         assert!(s.events.iter().any(|e| e.kind == 0xB0 && e.d1 == SUSTAIN && e.d2 == 127), "the pedal");
         assert!(s.events.windows(2).all(|w| w[0].at <= w[1].at));
         assert!((s.length() - (3.5 - cut)).abs() < 1e-6, "to the last note's end");
+        // Its notes, paired, and the pedal held to the end, for the roll mod.
+        let ahead = s.ahead(None);
+        let notes: Vec<(f32, f64, f64)> = ahead.iter().map(|a| (a.pitch, a.on, a.off)).collect();
+        assert!(notes.contains(&(64.0, 1.0 - cut, 1.5 - cut)) && notes.contains(&(60.0, 2.5 - cut, 3.5 - cut)), "{notes:?}");
+        assert!(ahead.iter().any(|a| a.pitch == crate::ui::room3d::mechanism::PEDAL && a.off == s.length()));
     }
 
     #[test]

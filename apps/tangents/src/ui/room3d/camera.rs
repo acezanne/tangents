@@ -98,7 +98,7 @@ pub struct Room {
 /// The piano room.
 pub const ROOM: Room = Room { half_w: 3.6, z0: -4.0, z1: 4.6, h: 3.2 };
 /// What the eye keeps out of (the piano's box, with a margin): x, z half extents about (0, zc),
-/// and its top. Each piano model has its own (see [`keep_out`]).
+/// and its top (see [`KEEP`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeepOut {
     pub hx: f32,
@@ -107,14 +107,8 @@ pub struct KeepOut {
     pub top: f32,
 }
 
-/// The sketch's; the mahogany upright's (a little deeper, to its toe blocks).
-pub const KEEP_SKETCH: KeepOut = KeepOut { hx: 0.9, hz: 0.5, zc: 0.0, top: 1.45 };
-pub const KEEP_UPRIGHT: KeepOut = KeepOut { hx: 0.92, hz: 0.56, zc: -0.01, top: 1.47 };
-
-/// The volume the eye keeps out of with `model` shown.
-pub fn keep_out(model: super::scene::Model) -> KeepOut {
-    if model.is_upright() { KEEP_UPRIGHT } else { KEEP_SKETCH }
-}
+/// The upright's (to its toe blocks).
+pub const KEEP: KeepOut = KeepOut { hx: 0.92, hz: 0.56, zc: -0.01, top: 1.47 };
 
 /// Where the eye is and where it looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -196,6 +190,10 @@ pub enum Preset {
     Near,
     /// The security camera, up in its corner.
     Corner,
+    /// Close on the upper panel (the roll mechanism's opening), from a little to the right.
+    Roll,
+    /// The arrival's angle from higher up (the holographic pane seen from above).
+    Raised,
 }
 
 /// The arrival.
@@ -326,8 +324,6 @@ pub struct Eye {
     pub glide: Option<Glide>,
     /// The lens's share now (0 on the floor, 1 in the corner).
     pub lens: f32,
-    /// What the eye keeps out of (the piano model shown).
-    pub keep: KeepOut,
 }
 
 impl Default for Eye {
@@ -338,33 +334,17 @@ impl Default for Eye {
 
 impl Eye {
     pub fn at(o: Orbit) -> Eye {
-        Eye { room: ROOM, shown: o, want: o, glide: None, lens: 0.0, keep: KEEP_SKETCH }
+        Eye { room: ROOM, shown: o, want: o, glide: None, lens: 0.0 }
     }
 
-    /// The piano model shown changed: the eye keeps out of its volume (backing off only if it
-    /// is in it; otherwise it stays exactly where it is).
-    pub fn keep_out_of(&mut self, k: KeepOut) {
-        if self.keep == k {
-            return;
-        }
-        self.keep = k;
-        for o in [&mut self.want, &mut self.shown] {
-            o.dist = kept_dist(o, o.dist, k);
-        }
-    }
-
-    /// Straight to a preset (no glide), keeping out of the piano shown.
+    /// Straight to a preset (no glide).
     pub fn preset(&mut self, p: Preset) {
-        let keep = self.keep;
-        self.preset_inner(p);
-        self.keep = keep;
-    }
-
-    fn preset_inner(&mut self, p: Preset) {
         match p {
             Preset::Home => *self = Eye::at(home()),
             Preset::Keys => *self = Eye::at(keys_orbit()),
             Preset::Near => *self = Eye::at(Orbit { dist: NEAR, el: NEAR_EL, ..home() }),
+            Preset::Roll => *self = Eye::at(Orbit { pivot: [0.0, 0.98, 0.0], az: -0.22, el: 0.12, dist: 0.95 }),
+            Preset::Raised => *self = Eye::at(Orbit { el: 0.95, dist: HOME_DIST * 1.15, ..home() }),
             Preset::Corner => {
                 *self = Eye::at(home());
                 let mut g = self.start_glide();
@@ -428,7 +408,7 @@ impl Eye {
         let w = &mut self.want;
         w.az += dx * LOOK_K;
         w.el = (w.el + dy * LOOK_K).clamp(EL_RANGE.0, EL_RANGE.1);
-        w.dist = kept_dist(w, w.dist.max(NEAR), self.keep);
+        w.dist = kept_dist(w, w.dist.max(NEAR), KEEP);
     }
 
     /// A drag with the right button: the anchor over the floor (in the corner: come down).
@@ -452,7 +432,7 @@ impl Eye {
             p[2] = PIVOT[2] + z * PAN_R / r;
         }
         w.pivot = p;
-        w.dist = kept_dist(w, w.dist, self.keep);
+        w.dist = kept_dist(w, w.dist, KEEP);
     }
 
     /// The wheel: `px` pixels (positive: out, as a wheel scrolled down).
@@ -471,7 +451,7 @@ impl Eye {
         }
         let w = &mut self.want;
         let d = (w.dist * (px * ZOOM_K).exp()).clamp(NEAR, FAR);
-        w.dist = kept_dist(w, d, self.keep).min(FAR.max(d));
+        w.dist = kept_dist(w, d, KEEP).min(FAR.max(d));
     }
 
     fn start_glide(&self) -> Glide {

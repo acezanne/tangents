@@ -22,6 +22,15 @@ fn plain() -> PianoRoomPrefs {
         snap_live: false,
         snap_file: false,
         piano: None,
+        lines: None,
+        textures: None,
+        hatch_piano: false,
+        hatch_floor: false,
+        roll_mod: None,
+        holo: None,
+        holo_colour: None,
+        note_colour: None,
+        note_scale: None,
         wood: None,
         gloss: None,
     }
@@ -228,8 +237,8 @@ fn the_candles_switch_and_the_rooms_colours_round_trip_through_the_prefs_per_mod
     let fresh = RoomState::new(None, Default::default());
     assert!(fresh.candles_shown, "the candles show at first");
     assert_eq!(fresh.colour(RoomColour::Background, Mode::Dark), (crate::ui::theme::background(), false));
-    let gold = RoomColors { background: Some("#101c3a".into()), lines: Some("#e8c060".into()) };
-    let paper = RoomColors { background: None, lines: Some("#3a2a70".into()) };
+    let gold = RoomColors { background: Some("#101c3a".into()), lines: Some("#e8c060".into()), ..Default::default() };
+    let paper = RoomColors { background: None, lines: Some("#3a2a70".into()), ..Default::default() };
     let prefs = Prefs {
         piano_room: Some(PianoRoomPrefs { candles: (0.2, 0.6), roll_h: 150.0, candles_hidden: true, dark: gold.clone(), light: paper.clone(), ..plain() }),
         ..Prefs::default()
@@ -479,51 +488,191 @@ fn a_dropped_file_plays_snapped_when_its_switch_is_on() {
 }
 
 #[test]
-fn the_piano_model_its_wood_and_gloss_round_trip_through_the_prefs() {
+fn the_pianos_lines_textures_wood_and_gloss_round_trip_through_the_prefs() {
     use crate::model::theme::Mode;
-    use crate::ui::room3d::scene::Model;
     let fresh = RoomState::new(None, Default::default());
-    assert_eq!((fresh.piano, fresh.gloss), (Model::Sketch, super::GLOSS), "the sketch at first");
+    assert_eq!((fresh.lines, fresh.textures, fresh.gloss), (super::LINES, super::TEXTURES, super::GLOSS), "the wireframe at first");
     assert_eq!(fresh.colour(RoomColour::Wood, Mode::Dark), (super::WOOD, false));
     let defaults = serde_json::to_string(&fresh.prefs()).unwrap();
-    for k in ["piano", "wood", "gloss"] {
+    for k in ["piano", "lines", "textures", "wood", "gloss"] {
         assert!(!defaults.contains(k), "defaults write nothing: {defaults}");
     }
     let mut r = RoomState::new(None, Default::default());
-    r.piano = Model::Real;
-    r.gloss = 0.3;
+    (r.lines, r.textures, r.gloss) = (0.5, 0.75, 0.3);
     r.set_colour(RoomColour::Wood, Mode::Light, Some(iced::Color::from_rgb8(0x7a, 0x35, 0x18)));
     let prefs = Prefs { piano_room: Some(r.prefs()), ..Prefs::default() };
     let json = serde_json::to_string(&prefs).unwrap();
     let back: Prefs = serde_json::from_str(&json).unwrap();
     let b = RoomState::new(Some(&back), Default::default());
-    assert_eq!((b.piano, b.gloss), (Model::Real, 0.3));
+    assert_eq!((b.lines, b.textures, b.gloss), (0.5, 0.75, 0.3));
     // One wood for both theme modes.
     assert_eq!(b.colour(RoomColour::Wood, Mode::Dark), (iced::Color::from_rgb8(0x7a, 0x35, 0x18), true));
+    // The piano kept before the sliders: "real" is all textures, "lines" and the old sketch all
+    // lines; the sliders win where kept.
+    let old = |piano: &str, textures: Option<f32>| {
+        let p = PianoRoomPrefs { piano: Some(piano.into()), textures, ..plain() };
+        let s = RoomState::new(Some(&Prefs { piano_room: Some(p), ..Prefs::default() }), Default::default());
+        (s.lines, s.textures)
+    };
+    assert_eq!(old("real", None), (0.0, 1.0));
+    assert_eq!(old("lines", None), (1.0, 0.0));
+    assert_eq!(old("sketch", None), (1.0, 0.0));
+    assert_eq!(old("real", Some(0.4)), (0.0, 0.4));
+    assert!(!serde_json::to_string(&RoomState::new(Some(&Prefs { piano_room: Some(PianoRoomPrefs { piano: Some("real".into()), ..plain() }), ..Prefs::default() }), Default::default()).prefs()).unwrap().contains("\"piano\""), "the old field is never written");
     // Nonsense reads as the defaults.
-    let wild = PianoRoomPrefs { piano: Some("grand".into()), wood: Some("mahogany".into()), gloss: Some(f32::NAN), ..plain() };
+    let wild = PianoRoomPrefs { piano: Some("grand".into()), lines: Some(f32::NAN), textures: Some(7.0), wood: Some("mahogany".into()), gloss: Some(f32::NAN), ..plain() };
     let w = RoomState::new(Some(&Prefs { piano_room: Some(wild), ..Prefs::default() }), Default::default());
-    assert_eq!((w.piano, w.wood.clone(), w.gloss), (Model::Sketch, None, super::GLOSS));
+    assert_eq!((w.lines, w.textures, w.wood.clone(), w.gloss), (super::LINES, 1.0, None, super::GLOSS));
 }
 
 #[test]
-fn the_wood_and_gloss_answer_only_for_the_real_model_and_switching_keeps_the_rest() {
+fn the_wood_and_gloss_answer_only_while_the_textures_show_and_the_sliders_keep_the_rest() {
     use crate::ui::range::RangeInput;
-    use crate::ui::room3d::scene::Model;
     let mut a = entered();
     let _ = a.update(Message::Room(RoomMsg::Gloss(RangeInput::Drag(0, -0.5))));
     let _ = a.update(Message::Room(RoomMsg::ColourOpen(RoomColour::Wood)));
-    assert_eq!((a.room.gloss, a.room.colour_open), (super::GLOSS, None), "inert for the sketch");
+    assert_eq!((a.room.gloss, a.room.colour_open), (super::GLOSS, None), "inert without textures");
     let candles = a.room.candle_at;
-    let _ = a.update(Message::Room(RoomMsg::Piano(Model::Real)));
+    let _ = a.update(Message::Room(RoomMsg::Textures(RangeInput::Drag(0, 0.6))));
+    let _ = a.update(Message::Room(RoomMsg::Lines(RangeInput::Drag(0, -0.25))));
+    assert!((a.room.textures - 0.6).abs() < 1e-6 && (a.room.lines - 0.75).abs() < 1e-6);
     let _ = a.update(Message::Room(RoomMsg::Gloss(RangeInput::Drag(0, -0.5))));
     assert!((a.room.gloss - (super::GLOSS - 0.5)).abs() < 1e-6);
     let _ = a.update(Message::Room(RoomMsg::ColourOpen(RoomColour::Wood)));
     assert_eq!(a.room.colour_open, Some(RoomColour::Wood));
-    let _ = a.update(Message::Room(RoomMsg::Piano(Model::Lines)));
-    assert_eq!(a.room.colour_open, None, "the wood's picker closes with the real model");
+    let _ = a.update(Message::Room(RoomMsg::Textures(RangeInput::Reset(0))));
+    assert_eq!((a.room.textures, a.room.colour_open), (super::TEXTURES, None), "the wood's picker closes with the textures gone");
     assert_eq!(a.room.candle_at, candles);
     let s = a.room_scene();
-    assert_eq!(s.model, Model::Lines);
+    assert_eq!((s.lines, s.textures), (0.75, 0.0));
     let _ = a.view();
+}
+
+#[test]
+fn the_hatching_switches_toggle_and_round_trip_through_the_prefs() {
+    let mut a = entered();
+    assert!(!a.room.hatch_piano && !a.room.hatch_floor, "off at first");
+    let _ = a.update(Message::Room(RoomMsg::HatchPiano(true)));
+    let _ = a.update(Message::Room(RoomMsg::HatchPiano(false)));
+    let _ = a.update(Message::Room(RoomMsg::HatchFloor(true)));
+    assert!(a.room.hatch_piano && a.room.hatch_floor, "a press toggles, the release does nothing");
+    let s = a.room_scene();
+    assert!(s.hatch_piano && s.hatch_floor);
+    let json = serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap();
+    let back: Prefs = serde_json::from_str(&json).unwrap();
+    let b = RoomState::new(Some(&back), Default::default());
+    assert!(b.hatch_piano && b.hatch_floor);
+    let off = serde_json::to_string(&RoomState::new(None, Default::default()).prefs()).unwrap();
+    assert!(!off.contains("hatch"), "off writes nothing: {off}");
+    let _ = a.view();
+}
+
+#[test]
+fn the_roll_mod_and_the_panes_settings_round_trip_and_answer_only_while_holographic() {
+    use super::Slider;
+    use crate::model::note_colour::System;
+    use crate::ui::range::RangeInput;
+    use crate::ui::room3d::RollMod;
+    let mut a = entered();
+    assert_eq!(a.room.roll_mod, RollMod::Off, "off at first");
+    // Not holographic: its sliders, colours and colour switch are inert.
+    let before = a.room.holo;
+    let _ = a.update(Message::Room(RoomMsg::Holo(Slider::Holo(6), RangeInput::Drag(0, 0.2))));
+    let _ = a.update(Message::Room(RoomMsg::NoteScale(Some(System::Newton))));
+    let _ = a.update(Message::Room(RoomMsg::ColourOpen(RoomColour::Pane)));
+    assert_eq!((a.room.holo, a.room.note_scale, a.room.colour_open), (before, None, None));
+    assert!(!Slider::Holo(0).enabled(&a.room) && !a.room.colour_enabled(RoomColour::Note, a.look.prefs.mode));
+    let _ = a.view();
+    let _ = a.update(Message::Room(RoomMsg::RollMod(RollMod::Holographic)));
+    for i in 0..7 {
+        let _ = a.update(Message::Room(RoomMsg::Holo(Slider::Holo(i), RangeInput::Drag(0, 0.05))));
+        let _ = a.update(Message::Room(RoomMsg::Holo(Slider::Holo(i), RangeInput::End(0))));
+    }
+    let mode = a.look.prefs.mode;
+    a.room.set_colour(RoomColour::Pane, mode, Some(iced::Color::from_rgb8(0x20, 0xc0, 0xff)));
+    a.room.set_colour(RoomColour::Note, mode, Some(iced::Color::from_rgb8(0xff, 0x80, 0x10)));
+    let _ = a.update(Message::Room(RoomMsg::NoteScale(Some(System::Scriabin))));
+    assert!(!a.room.colour_enabled(RoomColour::Note, a.look.prefs.mode), "the fixed colour rests while a system colours the notes");
+    let _ = a.view();
+    let json = serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap();
+    let back: Prefs = serde_json::from_str(&json).unwrap();
+    let b = RoomState::new(Some(&back), Default::default());
+    assert_eq!(b.roll_mod, RollMod::Holographic);
+    assert_eq!(b.holo, a.room.holo);
+    assert_eq!((b.holo_colour.as_deref(), b.note_colour.as_deref(), b.note_scale), (Some("#20c0ff"), Some("#ff8010"), Some(System::Scriabin)));
+    let defaults = serde_json::to_string(&RoomState::new(None, Default::default()).prefs()).unwrap();
+    assert!(!defaults.contains("roll_mod") && !defaults.contains("holo") && !defaults.contains("note_"), "the defaults write nothing: {defaults}");
+    // Mechanical round-trips too; a stored name it does not know reads as off.
+    let _ = a.update(Message::Room(RoomMsg::RollMod(RollMod::Mechanical)));
+    let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
+    assert_eq!(RoomState::new(Some(&back), Default::default()).roll_mod, RollMod::Mechanical);
+    let mut odd = a.room.prefs();
+    odd.roll_mod = Some("sideways".into());
+    assert_eq!(RoomState::new(Some(&Prefs { piano_room: Some(odd), ..Prefs::default() }), Default::default()).roll_mod, RollMod::Off);
+}
+
+#[test]
+fn the_holographic_notes_sit_in_their_keys_lanes_coloured_by_the_fixed_colour_or_the_scale() {
+    use crate::ui::room3d::{RollMod, holo, holo_mark};
+    let mut a = entered();
+    a.room.roll_mod = RollMod::Holographic;
+    a.room.pane.on(61, a.room.time - 1.0);
+    a.room.pane.on(60, a.room.time - 0.5);
+    let m = a.room_marks();
+    assert_eq!(m.mode, RollMod::Holographic);
+    let c4 = m.marks.iter().find(|k| (k[0] - holo::lane_x(60)).abs() < 1e-6).expect("C4 in its lane");
+    let cs = m.marks.iter().find(|k| (k[0] - holo::lane_x(61)).abs() < 1e-6).expect("C#4 in its lane");
+    assert!(c4[3] > 0.0 && cs[3] < 0.0, "white and black keys told apart");
+    // Colours packed exactly; by scale, the root's pitch class takes the system's first colour.
+    let mark = holo_mark(60, 0.0, 1.0, iced::Color::from_rgb8(0x12, 0x34, 0x56));
+    assert_eq!(mark[3], (0x12 * 65536 + 0x34 * 256 + 0x56 + 1) as f32);
+    a.room.note_scale = Some(crate::model::note_colour::System::Fifths);
+    a.room.root = 2;
+    let d = a.room.note_rgb(62, a.look.prefs.mode);
+    let [r, g, b] = crate::model::note_colour::System::Fifths.rgb(0);
+    assert!((d.r - r).abs() < 1e-6 && (d.g - g).abs() < 1e-6 && (d.b - b).abs() < 1e-6, "D as the tonic in D");
+}
+
+#[test]
+fn the_background_gradient_round_trips_per_theme_mode_and_its_second_colour_answers_only_with_it() {
+    use crate::ui::room3d::Gradient;
+    let mut a = entered();
+    let mode = a.look.prefs.mode;
+    assert_eq!(a.room.gradient(mode), Gradient::Plain, "plain at first");
+    assert!(!a.room.colour_enabled(RoomColour::Background2, mode));
+    let _ = a.update(Message::Room(RoomMsg::ColourOpen(RoomColour::Background2)));
+    assert_eq!(a.room.colour_open, None, "inert while plain");
+    // Its default: a shade of the background (lighter in the dark).
+    let (bg, bg2) = (a.room.colour(RoomColour::Background, mode).0, a.room.colour(RoomColour::Background2, mode).0);
+    assert!(crate::ui::theme::luminance(bg2) != crate::ui::theme::luminance(bg));
+    let _ = a.update(Message::Room(RoomMsg::Gradient(Gradient::Circular)));
+    a.room.set_colour(RoomColour::Background2, mode, Some(iced::Color::from_rgb8(0x10, 0x20, 0x40)));
+    let s = a.room_scene();
+    assert_eq!(s.gradient, Gradient::Circular);
+    let _ = a.view();
+    let json = serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap();
+    let back: Prefs = serde_json::from_str(&json).unwrap();
+    let b = RoomState::new(Some(&back), Default::default());
+    assert_eq!(b.gradient(mode), Gradient::Circular);
+    let other = match mode {
+        crate::model::theme::Mode::Dark => crate::model::theme::Mode::Light,
+        crate::model::theme::Mode::Light => crate::model::theme::Mode::Dark,
+    };
+    assert_eq!(b.gradient(other), Gradient::Plain, "kept per theme mode");
+    assert_eq!(crate::ui::palette::hex(b.colour(RoomColour::Background2, mode).0), "#102040");
+    let _ = a.update(Message::Room(RoomMsg::Gradient(Gradient::Plain)));
+    assert!(!serde_json::to_string(&a.room.prefs()).unwrap().contains("gradient"));
+}
+
+#[test]
+fn the_gradient_runs_from_the_first_colour_to_the_second() {
+    use crate::ui::room3d::Gradient;
+    let size = [800.0, 600.0];
+    assert_eq!(Gradient::Plain.at([400.0, 600.0], size), 0.0);
+    let h = Gradient::Horizontal;
+    assert_eq!((h.at([10.0, 0.0], size), h.at([700.0, 300.0], size), h.at([0.0, 600.0], size)), (0.0, 0.5, 1.0));
+    let c = Gradient::Circular;
+    assert_eq!(c.at([400.0, 300.0], size), 0.0, "the window's middle: the first colour");
+    assert!((c.at([0.0, 0.0], size) - 1.0).abs() < 1e-6 && (c.at([800.0, 600.0], size) - 1.0).abs() < 1e-6, "the corners: the second");
+    assert!((c.at([400.0 + 200.0, 300.0 + 150.0], size) - 0.5).abs() < 1e-6, "halfway out: half");
 }

@@ -28,9 +28,9 @@
 //! places are kept in the prefs. **The floor pad** sets how far the planks reach before they
 //! fade (across) and how long the fade is (up); the default puck is the floor as it was.
 //!
-//! **The piano** is one of three models (the panel's switch, kept in the prefs): the sketch,
-//! or the mahogany upright as lines or real (lit, polished; its wood colour and gloss set in
-//! the panel, for that model only). Switching keeps the eye and everything else.
+//! **The piano** is the mahogany upright, drawn by two sliders (kept in the prefs): its glowing
+//! lines and its textures (lit, polished wood and brass; its wood colour and gloss set in the
+//! panel, there while the textures show), freely mixed ([`LINES`], [`TEXTURES`] at first).
 //!
 //! **Snap to scale** (the panel's top: the room's own root and scale, C major at first, and two
 //! switches, both off at first): notes played live (clicked, typed, the devices') and a file's
@@ -52,7 +52,8 @@ use iced::keyboard::{self, key::Code, key::Physical};
 use iced::widget::{canvas, column, container, opaque, space, stack};
 use iced::{Element, Length, Padding, Task};
 use midi_play::{FilePlay, Schedule};
-use roll::{FloatRoll, RollInput, RollView};
+use roll::{Ahead, FloatRoll, Pane, Paper, RollInput, RollView};
+use room3d::RollMod;
 use sound::{RoomLink, RoomSound};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -67,9 +68,12 @@ pub const SCALE: &str = "major";
 pub const ROLL_H: f32 = 120.0;
 pub const ROLL_MIN: f32 = 48.0;
 pub const ROLL_MAX: f32 = 420.0;
-/// The real model's wood at first (a deep wine-red mahogany) and its gloss.
+/// The piano's wood at first (a deep wine-red mahogany) and its gloss.
 pub const WOOD: iced::Color = iced::Color { r: 0x4c as f32 / 255.0, g: 0x10 as f32 / 255.0, b: 0x0d as f32 / 255.0, a: 1.0 };
 pub const GLOSS: f32 = 0.85;
+/// The piano's lines and textures at first: the glowing wireframe.
+pub const LINES: f32 = 1.0;
+pub const TEXTURES: f32 = 0.0;
 /// The computer keyboard's octave at first (c4: middle c) and its velocity step.
 const OCTAVE: i8 = 4;
 const VELOCITY_STEP: u8 = 20;
@@ -117,10 +121,69 @@ pub enum RoomMsg {
     /// The snap switches (true: pressed; the release does nothing): notes played live, a file's.
     SnapLive(bool),
     SnapFile(bool),
-    /// The piano model.
-    Piano(scene::Model),
-    /// The real model's gloss slider.
+    /// The hatching switches (true: pressed; the release does nothing): the piano's, the floor's.
+    HatchPiano(bool),
+    HatchFloor(bool),
+    /// The roll mod (off, mechanical, holographic).
+    RollMod(RollMod),
+    /// The piano's lines and textures sliders.
+    Lines(crate::ui::range::RangeInput),
+    Textures(crate::ui::range::RangeInput),
+    /// The piano's gloss slider.
     Gloss(crate::ui::range::RangeInput),
+    /// One of the holographic pane's sliders.
+    Holo(Slider, crate::ui::range::RangeInput),
+    /// The background: plain or a gradient (in the theme mode shown).
+    Gradient(room3d::Gradient),
+    /// The holographic notes' colour: fixed (`None`) or by a colour system.
+    NoteScale(Option<crate::model::note_colour::System>),
+}
+
+/// The room's own sliders (the panel's): the piano's lines, textures and gloss.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slider {
+    Lines,
+    Textures,
+    Gloss,
+    /// The holographic pane's (see [`HOLO`]): its lines' thickness, glow, alpha; its notes'
+    /// glow, depth, gloss; how much the piano dims what lies behind it.
+    Holo(usize),
+}
+
+/// The holographic pane's sliders: (label, default, tip).
+pub const HOLO: [(&str, f32, &str); 7] = [
+    ("line", 0.35, "the pane's lines: hairline … bold"),
+    ("glow", 0.5, "the glow round the pane's lines"),
+    ("alpha", 0.8, "how strongly the pane and its notes show"),
+    ("note glow", 0.5, "the glow round the notes, and how full their faces are"),
+    ("note depth", 0.3, "how far the notes stand off the pane: flat … 3 cm"),
+    ("note gloss", 0.5, "the notes' shine: matt … glassy"),
+    ("behind piano", 0.6, "the pane and notes seen through the piano: 0 as bright … 100 hidden"),
+];
+
+impl Slider {
+    /// Whether it answers now (the gloss only while the textures show, the pane's while it is
+    /// the roll mod).
+    pub fn enabled(self, r: &RoomState) -> bool {
+        match self {
+            Slider::Gloss => r.textures > 0.0,
+            Slider::Holo(_) => r.roll_mod == RollMod::Holographic,
+            Slider::Lines | Slider::Textures => true,
+        }
+    }
+
+    /// Its value in `r` and its default.
+    fn value(self, r: &mut RoomState) -> (&mut f32, f32) {
+        match self {
+            Slider::Lines => (&mut r.lines, LINES),
+            Slider::Textures => (&mut r.textures, TEXTURES),
+            Slider::Gloss => (&mut r.gloss, GLOSS),
+            Slider::Holo(i) => {
+                let i = i.min(HOLO.len() - 1);
+                (&mut r.holo[i], HOLO[i].1)
+            }
+        }
+    }
 }
 
 /// The room's two colours.
@@ -128,8 +191,13 @@ pub enum RoomMsg {
 pub enum RoomColour {
     Background,
     Lines,
-    /// The real model's wood (one for both theme modes).
+    /// The piano's wood (one for both theme modes).
     Wood,
+    /// The holographic pane's colour and its notes' fixed colour (one for both theme modes).
+    Pane,
+    Note,
+    /// The background gradient's second colour.
+    Background2,
 }
 
 impl RoomColour {
@@ -140,6 +208,9 @@ impl RoomColour {
             RoomColour::Background => "background",
             RoomColour::Lines => "lines",
             RoomColour::Wood => "wood",
+            RoomColour::Pane => "colour",
+            RoomColour::Note => "note colour",
+            RoomColour::Background2 => "background 2",
         }
     }
 
@@ -147,9 +218,10 @@ impl RoomColour {
     /// in light).
     pub fn default_colour(self) -> iced::Color {
         match self {
-            RoomColour::Background => theme::background(),
-            RoomColour::Lines => theme::text(),
+            RoomColour::Background | RoomColour::Background2 => theme::background(),
+            RoomColour::Lines | RoomColour::Pane => theme::text(),
             RoomColour::Wood => WOOD,
+            RoomColour::Note => theme::accent(),
         }
     }
 
@@ -158,7 +230,8 @@ impl RoomColour {
         match self {
             RoomColour::Background => Some(&mut c.background),
             RoomColour::Lines => Some(&mut c.lines),
-            RoomColour::Wood => None,
+            RoomColour::Background2 => Some(&mut c.background2),
+            RoomColour::Wood | RoomColour::Pane | RoomColour::Note => None,
         }
     }
 
@@ -166,9 +239,19 @@ impl RoomColour {
         match self {
             RoomColour::Background => c.background.as_deref(),
             RoomColour::Lines => c.lines.as_deref(),
-            RoomColour::Wood => None,
+            RoomColour::Background2 => c.background2.as_deref(),
+            RoomColour::Wood | RoomColour::Pane | RoomColour::Note => None,
         }
     }
+}
+
+/// The gradient's second colour by default: `bg` a little lighter if it is dark, a little darker
+/// if it is light.
+pub fn background2(bg: iced::Color) -> iced::Color {
+    let toward = if theme::luminance(bg) < 0.4 { 1.0 } else { 0.0 };
+    let k = if toward > 0.5 { 0.1 } else { 0.12 };
+    let m = |c: f32| c + (toward - c) * k;
+    iced::Color::from_rgb(m(bg.r), m(bg.g), m(bg.b))
 }
 
 pub struct RoomState {
@@ -194,10 +277,22 @@ pub struct RoomState {
     pub scale: String,
     pub snap_live: bool,
     pub snap_file: bool,
-    /// The piano shown, and the real model's wood ("#rrggbb", `None` the mahogany) and gloss.
-    pub piano: scene::Model,
+    /// The piano's lines and textures (0 … 1), its wood ("#rrggbb", `None` the mahogany) and
+    /// gloss.
+    pub lines: f32,
+    pub textures: f32,
+    /// Tone drawn as hatching: on the piano, on the floor's shadows.
+    pub hatch_piano: bool,
+    pub hatch_floor: bool,
     pub wood: Option<String>,
     pub gloss: f32,
+    /// The holographic pane's sliders (see [`HOLO`]), its colour and its notes' fixed colour
+    /// ("#rrggbb"; `None` the room's lines' colour, the accent), its notes' colour system
+    /// (`None`: the fixed colour).
+    pub holo: [f32; 7],
+    pub holo_colour: Option<String>,
+    pub note_colour: Option<String>,
+    pub note_scale: Option<crate::model::note_colour::System>,
     /// A view for the room to go to (the look's steps), once per number.
     pub preset: (u32, Preset),
     /// The room's clock: when the room opened, and the seconds since.
@@ -214,6 +309,13 @@ pub struct RoomState {
     /// The MIDI input chosen (see [`RoomMsg::Input`]).
     pub input: Option<String>,
     pub roll: FloatRoll,
+    /// The roll mod shown, the mechanism's paper, the holographic pane, a playing file's notes
+    /// (for them to be seen coming), the sustain pedal as last seen (down or not).
+    pub roll_mod: RollMod,
+    pub paper: Paper,
+    pub pane: Pane,
+    ahead: Vec<Ahead>,
+    pedal_was: bool,
     /// The pitches sounding at the last step (for the roll).
     sounding: Vec<u8>,
     /// The computer keyboard: octave, velocity, keys down (key, pitch).
@@ -232,6 +334,8 @@ impl RoomState {
         let colours = |c: &RoomColors| RoomColors {
             background: c.background.clone().filter(|h| crate::model::theme::parse_hex(h).is_some()),
             lines: c.lines.clone().filter(|h| crate::model::theme::parse_hex(h).is_some()),
+            gradient: c.gradient.clone().filter(|g| room3d::Gradient::from_label(g).is_some()),
+            background2: c.background2.clone().filter(|h| crate::model::theme::parse_hex(h).is_some()),
         };
         RoomState {
             open: false,
@@ -249,9 +353,16 @@ impl RoomState {
             scale: saved.and_then(|s| s.key.as_ref()).map(|k| k.1.clone()).filter(|m| crate::model::scales::is_mode(m)).unwrap_or_else(|| SCALE.to_string()),
             snap_live: saved.is_some_and(|s| s.snap_live),
             snap_file: saved.is_some_and(|s| s.snap_file),
-            piano: saved.and_then(|s| s.piano.as_deref()).and_then(scene::Model::from_label).unwrap_or_default(),
+            lines: saved.map_or(LINES, |s| piano_mix(s).0),
+            textures: saved.map_or(TEXTURES, |s| piano_mix(s).1),
+            hatch_piano: saved.is_some_and(|s| s.hatch_piano),
+            hatch_floor: saved.is_some_and(|s| s.hatch_floor),
             wood: saved.and_then(|s| s.wood.clone()).filter(|h| crate::model::theme::parse_hex(h).is_some()),
             gloss: saved.and_then(|s| s.gloss).filter(|g| g.is_finite()).map_or(GLOSS, |g| g.clamp(0.0, 1.0)),
+            holo: saved.and_then(|s| s.holo).filter(|h| h.iter().all(|v| v.is_finite())).map_or(HOLO.map(|h| h.1), |h| h.map(|v| v.clamp(0.0, 1.0))),
+            holo_colour: saved.and_then(|s| s.holo_colour.clone()).filter(|h| crate::model::theme::parse_hex(h).is_some()),
+            note_colour: saved.and_then(|s| s.note_colour.clone()).filter(|h| crate::model::theme::parse_hex(h).is_some()),
+            note_scale: saved.and_then(|s| s.note_scale.as_deref()).and_then(crate::model::note_colour::System::parse),
             preset: (0, Preset::Home),
             since: None,
             time: 0.0,
@@ -261,6 +372,11 @@ impl RoomState {
             link,
             input: None,
             roll: FloatRoll::default(),
+            roll_mod: saved.and_then(|s| s.roll_mod.as_deref()).and_then(RollMod::from_label).unwrap_or_default(),
+            paper: Paper::default(),
+            pane: Pane::default(),
+            ahead: Vec::new(),
+            pedal_was: false,
             sounding: Vec::new(),
             octave: OCTAVE,
             velocity: crate::app::computer_keys::VELOCITY,
@@ -283,9 +399,18 @@ impl RoomState {
             key: (self.root != 0 || self.scale != SCALE).then(|| (self.root, self.scale.clone())),
             snap_live: self.snap_live,
             snap_file: self.snap_file,
-            piano: (self.piano != scene::Model::Sketch).then(|| self.piano.label().to_string()),
+            piano: None,
+            lines: (self.lines != LINES).then_some(self.lines),
+            textures: (self.textures != TEXTURES).then_some(self.textures),
+            hatch_piano: self.hatch_piano,
+            hatch_floor: self.hatch_floor,
+            roll_mod: (self.roll_mod != RollMod::Off).then(|| self.roll_mod.label().to_string()),
             wood: self.wood.clone(),
             gloss: (self.gloss != GLOSS).then_some(self.gloss),
+            holo: (self.holo != HOLO.map(|h| h.1)).then_some(self.holo),
+            holo_colour: self.holo_colour.clone(),
+            note_colour: self.note_colour.clone(),
+            note_scale: self.note_scale.map(|s| s.label().to_string()),
         }
     }
 
@@ -321,9 +446,19 @@ impl RoomState {
 
     /// `which` colour in `mode` (the theme's own while none is kept), and whether one is kept.
     pub fn colour(&self, which: RoomColour, mode: Mode) -> (iced::Color, bool) {
-        let kept = if which == RoomColour::Wood { self.wood.as_deref() } else { which.kept(self.colours(mode)) };
+        let kept = match which {
+            RoomColour::Wood => self.wood.as_deref(),
+            RoomColour::Pane => self.holo_colour.as_deref(),
+            RoomColour::Note => self.note_colour.as_deref(),
+            _ => which.kept(self.colours(mode)),
+        };
         match kept.and_then(crate::model::theme::parse_hex) {
             Some([r, g, b]) => (iced::Color::from_rgb8(r, g, b), true),
+            // The pane is drawn in the room's lines' colour till it has its own.
+            None if which == RoomColour::Pane => (self.colour(RoomColour::Lines, mode).0, false),
+            // The gradient's second colour: a shade of the first (lighter in a dark room,
+            // darker in a light one).
+            None if which == RoomColour::Background2 => (background2(self.colour(RoomColour::Background, mode).0), false),
             None => (which.default_colour(), false),
         }
     }
@@ -333,9 +468,47 @@ impl RoomState {
         let hex = crate::ui::palette::hex;
         let d = hex(which.default_colour());
         let h = c.map(hex).filter(|h| *h != d);
-        match which.slot(self.colours_mut(mode)) {
-            Some(slot) => *slot = h,
-            None => self.wood = h,
+        match which {
+            RoomColour::Wood => self.wood = h,
+            RoomColour::Pane => self.holo_colour = c.map(hex),
+            RoomColour::Note => self.note_colour = h,
+            _ => {
+                // The second background's default follows the first: kept as picked.
+                let h = if which == RoomColour::Background2 { c.map(hex) } else { h };
+                if let Some(slot) = which.slot(self.colours_mut(mode)) {
+                    *slot = h;
+                }
+            }
+        }
+    }
+
+    /// Whether `which` colour can be changed now: the wood while the textures show, the pane's
+    /// while it is the roll mod, the notes' fixed one while no colour system colours them.
+    pub fn colour_enabled(&self, which: RoomColour, mode: Mode) -> bool {
+        let holo = self.roll_mod == RollMod::Holographic;
+        match which {
+            RoomColour::Background2 => self.gradient(mode) != room3d::Gradient::Plain,
+            RoomColour::Wood => self.textures > 0.0,
+            RoomColour::Pane => holo,
+            RoomColour::Note => holo && self.note_scale.is_none(),
+            RoomColour::Background | RoomColour::Lines => true,
+        }
+    }
+
+    /// The background's gradient in `mode`.
+    pub fn gradient(&self, mode: Mode) -> room3d::Gradient {
+        self.colours(mode).gradient.as_deref().and_then(room3d::Gradient::from_label).unwrap_or_default()
+    }
+
+    /// A holographic note's colour: the fixed one, or its pitch's in the colour system (the
+    /// room's root as the tonic).
+    pub fn note_rgb(&self, pitch: u8, mode: Mode) -> iced::Color {
+        match self.note_scale {
+            Some(s) => {
+                let [r, g, b] = s.rgb((pitch + 12 - self.root % 12) % 12);
+                iced::Color::from_rgb(r, g, b)
+            }
+            None => self.colour(RoomColour::Note, mode).0,
         }
     }
 
@@ -368,6 +541,14 @@ impl RoomState {
         let p = i32::from(self.octave + 1) * 12 + i32::from(semitone);
         u8::try_from(p).ok().filter(|p| *p <= 127)
     }
+}
+
+/// The piano's lines and textures as kept: the sliders where they are, else from the piano kept
+/// before them ("real": textures only; "lines" or the old sketch: lines only).
+pub fn piano_mix(p: &PianoRoomPrefs) -> (f32, f32) {
+    let (lines, textures) = if p.piano.as_deref() == Some("real") { (0.0, 1.0) } else { (LINES, TEXTURES) };
+    let kept = |v: Option<f32>, d: f32| v.filter(|v| v.is_finite()).map_or(d, |v| v.clamp(0.0, 1.0));
+    (kept(p.lines, lines), kept(p.textures, textures))
 }
 
 /// The floating roll's ink and bars on the room's background `bg`: the theme's own where they
@@ -422,9 +603,12 @@ impl Tangents {
                 self.room_save_prefs();
             }
             RoomMsg::CandlesShown(false) => {}
-            // The wood is the real model's only.
+            // The wood is there while the textures show.
             RoomMsg::ColourOpen(RoomColour::Wood) | RoomMsg::ColourReset(RoomColour::Wood) | RoomMsg::ColourPick(RoomColour::Wood, _)
-                if self.room.piano != scene::Model::Real => {}
+                if self.room.textures <= 0.0 => {}
+            // The pane's colours are there while it is the roll mod (the notes' fixed one while
+            // they are not coloured by a system).
+            RoomMsg::ColourOpen(w) | RoomMsg::ColourReset(w) | RoomMsg::ColourPick(w, _) if !self.room.colour_enabled(w, self.look.prefs.mode) => {}
             RoomMsg::ColourOpen(w) => self.room_colour_open(w),
             RoomMsg::ColourPick(w, i) => self.room_colour_pick(w, i),
             RoomMsg::ColourReset(w) => {
@@ -455,14 +639,49 @@ impl Tangents {
                 self.room_key_changed();
             }
             RoomMsg::SnapLive(false) | RoomMsg::SnapFile(false) => {}
-            RoomMsg::Piano(m) => {
-                self.room.piano = m;
-                if m != scene::Model::Real && self.room.colour_open == Some(RoomColour::Wood) {
+            RoomMsg::HatchPiano(true) => {
+                self.room.hatch_piano = !self.room.hatch_piano;
+                self.room_save_prefs();
+            }
+            RoomMsg::HatchFloor(true) => {
+                self.room.hatch_floor = !self.room.hatch_floor;
+                self.room_save_prefs();
+            }
+            RoomMsg::HatchPiano(false) | RoomMsg::HatchFloor(false) => {}
+            RoomMsg::RollMod(m) => {
+                self.room.roll_mod = m;
+                if self.room.colour_open.is_some_and(|w| !self.room.colour_enabled(w, self.look.prefs.mode)) {
                     self.room.colour_open = None;
                 }
                 self.room_save_prefs();
             }
-            RoomMsg::Gloss(i) => self.room_gloss(i),
+            RoomMsg::Lines(i) => self.room_slider(Slider::Lines, i),
+            RoomMsg::Textures(i) => {
+                self.room_slider(Slider::Textures, i);
+                if self.room.textures <= 0.0 && self.room.colour_open == Some(RoomColour::Wood) {
+                    self.room.colour_open = None;
+                }
+            }
+            RoomMsg::Gloss(i) => self.room_slider(Slider::Gloss, i),
+            RoomMsg::Holo(which, i) => self.room_slider(which, i),
+            RoomMsg::Gradient(g) => {
+                let mode = self.look.prefs.mode;
+                self.room.colours_mut(mode).gradient = (g != room3d::Gradient::Plain).then(|| g.label().to_string());
+                if g == room3d::Gradient::Plain && self.room.colour_open == Some(RoomColour::Background2) {
+                    self.room.colour_open = None;
+                }
+                self.room_save_prefs();
+            }
+            RoomMsg::NoteScale(s) => {
+                self.view.popup = None;
+                if self.room.roll_mod == RollMod::Holographic {
+                    self.room.note_scale = s;
+                    if s.is_some() && self.room.colour_open == Some(RoomColour::Note) {
+                        self.room.colour_open = None;
+                    }
+                    self.room_save_prefs();
+                }
+            }
         }
         Task::none()
     }
@@ -533,6 +752,7 @@ impl Tangents {
         self.room.link.snap.clear();
         self.room.dips = [0.0; 92];
         self.room.roll = FloatRoll::default();
+        (self.room.paper, self.room.pane, self.room.pedal_was) = (Paper::default(), Pane::default(), false);
         self.room.sounding.clear();
         self.room.schedule = None;
         self.room_save_prefs();
@@ -562,10 +782,28 @@ impl Tangents {
         let held = r.sound.as_ref().map(RoomSound::held).unwrap_or_default();
         for p in held.iter().filter(|p| !r.sounding.contains(p)) {
             r.roll.on(*p, t);
+            r.pane.on(*p, t);
+            r.paper.on(f32::from(*p));
         }
         for p in r.sounding.iter().filter(|p| !held.contains(p)) {
             r.roll.off(*p, t);
+            r.pane.off(*p, t);
+            r.paper.off(f32::from(*p));
         }
+        let pedal = r.link.pedal() >= 64;
+        if pedal != r.pedal_was {
+            if pedal {
+                r.paper.on(room3d::mechanism::PEDAL);
+            } else {
+                r.paper.off(room3d::mechanism::PEDAL);
+            }
+            r.pedal_was = pedal;
+        }
+        // The roll mod's paper runs while anything sounds or a file plays; the pane's lines
+        // while notes are out on it.
+        let playing = r.file.as_ref().is_some_and(|f| !f.paused());
+        r.paper.step(t, dt, !held.is_empty() || playing);
+        r.pane.step(t, dt, playing);
         r.sounding = held;
         let targets = r.targets();
         for (d, want) in r.dips.iter_mut().zip(targets) {
@@ -588,7 +826,45 @@ impl Tangents {
         if !r.open || r.sound.is_none() {
             return false;
         }
-        r.dips != r.targets() || !r.roll.is_empty() || r.file.as_ref().is_some_and(|f| !f.paused())
+        let playing = r.file.as_ref().is_some_and(|f| !f.paused());
+        let roll_mod = match r.roll_mod {
+            RollMod::Off => false,
+            RollMod::Mechanical => r.paper.moving(r.time),
+            RollMod::Holographic => r.pane.moving(playing),
+        };
+        r.dips != r.targets() || !r.roll.is_empty() || playing || roll_mod
+    }
+
+    /// What the roll mod shows now (see `room3d::Marks`).
+    pub(super) fn room_marks(&self) -> room3d::Marks {
+        let r = &self.room;
+        let file_t = r.file.as_ref().map(FilePlay::position);
+        let mode = self.look.prefs.mode;
+        let marks = match r.roll_mod {
+            RollMod::Off => Vec::new(),
+            RollMod::Mechanical => r.paper.marks(&r.ahead, file_t, room3d::MAX_MARKS),
+            RollMod::Holographic => r
+                .pane
+                .marks(r.time, &r.ahead, file_t, room3d::MAX_MARKS)
+                .into_iter()
+                .map(|[p, near, far, _]| {
+                    let p = p.clamp(21.0, 108.0) as u8;
+                    room3d::holo_mark(p, near, far, r.note_rgb(p, mode))
+                })
+                .collect(),
+        };
+        let h = |i: usize| r.holo[i];
+        let holo = room3d::Holo {
+            colour: r.colour(RoomColour::Pane, mode).0,
+            line: h(0),
+            glow: h(1),
+            alpha: h(2),
+            note_glow: h(3),
+            note_depth: h(4),
+            note_gloss: h(5),
+            behind: h(6),
+        };
+        room3d::Marks { mode: r.roll_mod, travel: if r.roll_mod == RollMod::Holographic { r.pane.travel } else { r.paper.travel }, marks, holo }
     }
 
     fn room_pointer(&mut self, i: room3d::Input) {
@@ -597,7 +873,7 @@ impl Tangents {
             room3d::Input::Up(k) => self.room_up(sound::FROM_HAND, k),
             room3d::Input::Candle(i, at) => {
                 if self.room.candles_shown && let Some(c) = self.room.candle_at.get_mut(i) {
-                    *c = scene::candle_kept(&room3d::camera::ROOM, scene::FloorShape::from_pad(self.room.floor), scene::footprint(self.room.piano), at);
+                    *c = scene::candle_kept(&room3d::camera::ROOM, scene::FloorShape::from_pad(self.room.floor), at);
                 }
             }
             room3d::Input::CandleDone => self.room_save_prefs(),
@@ -725,6 +1001,7 @@ impl Tangents {
             held: Arc::clone(s.audition.held()),
             link: Arc::clone(&self.room.link),
         };
+        self.room.ahead = schedule.ahead(self.room.snap_maps().1.as_ref());
         self.room.file = Some(FilePlay::start(schedule, out));
     }
 
@@ -759,16 +1036,18 @@ impl Tangents {
         }
     }
 
-    /// The gloss slider (the real model's only): dragged, reset; kept when let go.
-    fn room_gloss(&mut self, i: crate::ui::range::RangeInput) {
+    /// One of the room's own sliders: dragged, reset; kept when let go (the gloss only while
+    /// the textures show).
+    fn room_slider(&mut self, which: Slider, i: crate::ui::range::RangeInput) {
         use crate::ui::range::RangeInput;
-        if self.room.piano != scene::Model::Real {
+        if !which.enabled(&self.room) {
             return;
         }
+        let (v, d) = which.value(&mut self.room);
         match i {
-            RangeInput::Drag(_, dn) => self.room.gloss = (self.room.gloss + dn).clamp(0.0, 1.0),
+            RangeInput::Drag(_, dn) => *v = (*v + dn).clamp(0.0, 1.0),
             RangeInput::Reset(_) => {
-                self.room.gloss = GLOSS;
+                *v = d;
                 self.room_save_prefs();
             }
             RangeInput::End(_) => self.room_save_prefs(),
@@ -875,7 +1154,13 @@ impl Tangents {
             preset: r.preset,
             ink: r.colour(RoomColour::Lines, mode).0,
             bg: r.colour(RoomColour::Background, mode).0,
-            model: r.piano,
+            lines: r.lines,
+            textures: r.textures,
+            hatch_piano: r.hatch_piano,
+            hatch_floor: r.hatch_floor,
+            gradient: r.gradient(mode),
+            bg2: r.colour(RoomColour::Background2, mode).0,
+            roll: self.room_marks(),
             wood: r.colour(RoomColour::Wood, mode).0,
             gloss: r.gloss,
             on: |i| Message::Room(RoomMsg::Pointer(i)),
@@ -890,9 +1175,15 @@ impl Tangents {
     /// `piano-room:corner` (the security camera), `piano-room:chord` (a few keys held and notes
     /// floating), `piano-room:folded` (the panel folded), `piano-room:candles-off` (the candles
     /// hidden), `piano-room:colours` (a deep blue background, gold lines), `piano-room:picker`
-    /// (the background's picker open), `piano-room:sketch`, `piano-room:lines`,
-    /// `piano-room:real` (the piano model), `piano-room:gloss0` (the real model's gloss at 0),
-    /// `piano-room:wood` (another wood colour).
+    /// (the background's picker open), `piano-room:mix-<lines>-<textures>` (the piano's two
+    /// sliders in percent, e.g. `piano-room:mix-0-100`), `piano-room:gloss0` (the gloss at 0),
+    /// `piano-room:wood` (another wood colour), `piano-room:hatch` (both hatchings on),
+    /// `piano-room:hatch-floor` (the floor's only), `piano-room:mechanical`,
+    /// `piano-room:holographic` (the roll mod), `piano-room:roll` (close on the upper panel),
+    /// `piano-room:raised` (the arrival's angle from higher up), `piano-room:behind-<percent>` (the
+    /// holographic pane's "behind piano"), `piano-room:note-scale` (its notes coloured by the
+    /// circle of fifths), `piano-room:horizontal`, `piano-room:circular` (the background's
+    /// gradient).
     pub(super) fn look_room(&mut self, what: &str) -> bool {
         if !self.room.open {
             self.room_enter();
@@ -937,8 +1228,38 @@ impl Tangents {
                 self.room.set_colour(RoomColour::Lines, mode, Some(iced::Color::from_rgb8(0xe8, 0xc0, 0x60)));
                 return true;
             }
-            "piano-room:sketch" | "piano-room:lines" | "piano-room:real" => {
-                self.room.piano = what.strip_prefix("piano-room:").and_then(scene::Model::from_label).unwrap_or_default();
+            _ if what.starts_with("piano-room:mix-") => {
+                let mut v = what["piano-room:mix-".len()..].split('-').filter_map(|p| p.parse::<f32>().ok());
+                let (Some(l), Some(t)) = (v.next(), v.next()) else { return false };
+                (self.room.lines, self.room.textures) = ((l / 100.0).clamp(0.0, 1.0), (t / 100.0).clamp(0.0, 1.0));
+                return true;
+            }
+            _ if what.starts_with("piano-room:behind-") => {
+                let Ok(v) = what["piano-room:behind-".len()..].parse::<f32>() else { return false };
+                self.room.holo[6] = (v / 100.0).clamp(0.0, 1.0);
+                return true;
+            }
+            "piano-room:horizontal" | "piano-room:circular" => {
+                let mode = self.look.prefs.mode;
+                self.room.colours_mut(mode).gradient = Some(what["piano-room:".len()..].to_string());
+                return true;
+            }
+            "piano-room:note-scale" => {
+                self.room.note_scale = Some(crate::model::note_colour::System::Fifths);
+                return true;
+            }
+            "piano-room:mechanical" | "piano-room:holographic" => {
+                self.room.roll_mod = what.strip_prefix("piano-room:").and_then(RollMod::from_label).unwrap_or_default();
+                return true;
+            }
+            "piano-room:roll" => Preset::Roll,
+            "piano-room:raised" => Preset::Raised,
+            "piano-room:hatch" => {
+                (self.room.hatch_piano, self.room.hatch_floor) = (true, true);
+                return true;
+            }
+            "piano-room:hatch-floor" => {
+                self.room.hatch_floor = true;
                 return true;
             }
             "piano-room:gloss0" => {
@@ -965,13 +1286,32 @@ impl Tangents {
     fn look_room_chord(&mut self) -> bool {
         let t = 9.0;
         let phrase = [(55u8, 0.4, 0.9), (59, 0.9, 1.3), (62, 1.3, 1.8), (67, 1.8, 3.0), (64, 3.2, 3.6), (62, 3.6, 4.1), (60, 4.1, 5.2), (48, 0.4, 5.2)];
+        let mut events: Vec<(f32, u8, bool)> = Vec::new();
         for (p, a, b) in phrase {
             self.room.roll.on(p, t - 7.0 + a);
             self.room.roll.off(p, t - 7.0 + b);
+            self.room.pane.on(p, t - 7.0 + a);
+            self.room.pane.off(p, t - 7.0 + b);
+            events.extend([(t - 7.0 + a, p, true), (t - 7.0 + b, p, false)]);
         }
         let chord = [48u8, 55, 60, 64, 67];
+        events.extend(chord.map(|p| (t - 0.8, p, true)));
+        // The mechanism's paper cut as it would have been, played in time (the phrase closer,
+        // so that it is still on the paper under the bar).
+        for e in events.iter_mut().filter(|e| e.0 < t - 1.0) {
+            e.0 = t - 1.0 - (t - 1.0 - e.0) * 0.25;
+        }
+        events.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        let mut was = t - 7.0;
+        for (at, p, on) in events {
+            self.room.paper.step(at, at - was, true);
+            was = at;
+            if on { self.room.paper.on(f32::from(p)) } else { self.room.paper.off(f32::from(p)) }
+        }
+        self.room.paper.step(t, t - was, true);
         for p in chord {
             self.room.roll.on(p, t - 0.8);
+            self.room.pane.on(p, t - 0.8);
             if let Some(d) = usize::from(p).checked_sub(usize::from(scene::LOWEST)).and_then(|i| self.room.dips.get_mut(i)) {
                 *d = 1.0;
             }
@@ -983,6 +1323,7 @@ impl Tangents {
         self.room.sounding = chord.to_vec();
         self.room.link.set_pedal(127);
         self.room.dips[SUSTAIN_PEDAL] = 1.0;
+        self.room.pedal_was = true;
         let w = self.view.window_w.max(800.0);
         for _ in 0..60 {
             self.room.roll.step(t, 0.05, w);

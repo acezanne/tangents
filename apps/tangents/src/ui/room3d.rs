@@ -5,12 +5,12 @@
 //! - [`camera`]: the eye, orbiting the floor under the pedals (orbit, pan, zoom, the
 //!   security camera; pure, tested);
 //! - [`scene`]: the geometry, the floor's planks, the keys' places and picking (pure, tested);
-//! - [`upright`]: the mahogany upright's geometry (the `lines` and `real` models);
+//! - [`upright`]: the mahogany upright's geometry;
 //! - [`gpu`]: the pipelines and `room.wgsl`, the shading.
 //!
-//! The piano is one of three models ([`scene::Model`]): the sketch, or the mahogany upright as
-//! lines or as lit, polished solids (the wood's colour and gloss the app's). All are built once;
-//! switching draws other ranges of the same buffers, and keeps the eye where it is.
+//! The piano is the mahogany upright, drawn by two sliders the app keeps: its glowing feature
+//! edges (`lines`) and its lit, polished surfaces (`textures`: from the room's own colour to
+//! the wood's colour and gloss the app's), freely mixed. It is built once.
 //!
 //! The app chooses the background and the lines' colour (the glow follows the lines); whether
 //! the room is dark and the lines glow or are inked follows from the two.
@@ -25,6 +25,8 @@
 
 pub mod camera;
 pub mod gpu;
+pub mod holo;
+pub mod mechanism;
 pub mod scene;
 #[cfg(test)]
 mod tests;
@@ -60,8 +62,140 @@ pub fn click_velocity(depth: f32) -> u8 {
     (64.0 + 48.0 * depth.clamp(0.0, 1.0)).round() as u8
 }
 
+/// The roll mod: none, the roll mechanism let into the upper panel ([`mechanism`]), or the
+/// holographic pane over the keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RollMod {
+    #[default]
+    Off,
+    Mechanical,
+    Holographic,
+}
+
+impl RollMod {
+    pub const ALL: [RollMod; 3] = [RollMod::Off, RollMod::Mechanical, RollMod::Holographic];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RollMod::Off => "off",
+            RollMod::Mechanical => "mechanical",
+            RollMod::Holographic => "holographic",
+        }
+    }
+
+    pub fn from_label(s: &str) -> Option<RollMod> {
+        RollMod::ALL.into_iter().find(|m| m.label() == s)
+    }
+
+    pub fn index(self) -> f32 {
+        match self {
+            RollMod::Off => 0.0,
+            RollMod::Mechanical => 1.0,
+            RollMod::Holographic => 2.0,
+        }
+    }
+}
+
+/// The room's background: one colour, or a gradient from the first to the second, top to
+/// bottom or from the middle out to the corners.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Gradient {
+    #[default]
+    Plain,
+    Horizontal,
+    Circular,
+}
+
+impl Gradient {
+    pub const ALL: [Gradient; 3] = [Gradient::Plain, Gradient::Horizontal, Gradient::Circular];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Gradient::Plain => "plain",
+            Gradient::Horizontal => "horizontal",
+            Gradient::Circular => "circular",
+        }
+    }
+
+    pub fn from_label(s: &str) -> Option<Gradient> {
+        Gradient::ALL.into_iter().find(|g| g.label() == s)
+    }
+
+    fn index(self) -> f32 {
+        match self {
+            Gradient::Plain => 0.0,
+            Gradient::Horizontal => 1.0,
+            Gradient::Circular => 2.0,
+        }
+    }
+
+    /// How far from the first colour toward the second the background is at `p` in a picture
+    /// of `size` (pixels): 0 … 1 top to bottom, or the middle to the corners. The shader's
+    /// `bg_at` is this (kept here to be tested).
+    #[cfg(test)]
+    pub fn at(self, p: [f32; 2], size: [f32; 2]) -> f32 {
+        let (w, h) = (size[0].max(1.0), size[1].max(1.0));
+        match self {
+            Gradient::Plain => 0.0,
+            Gradient::Horizontal => (p[1] / h).clamp(0.0, 1.0),
+            Gradient::Circular => {
+                let (x, y) = (p[0] / w * 2.0 - 1.0, p[1] / h * 2.0 - 1.0);
+                ((x * x + y * y).sqrt() / std::f32::consts::SQRT_2).clamp(0.0, 1.0)
+            }
+        }
+    }
+}
+
+/// The most marks a frame carries (the shader's array).
+pub const MAX_MARKS: usize = 256;
+
+/// The holographic pane's look (the panel's settings): its colour, its lines' thickness, glow
+/// and alpha; the notes' glow, depth and gloss; how far the piano dims what lies behind it (all
+/// 0 … 1 but the colour).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Holo {
+    pub colour: Color,
+    pub line: f32,
+    pub glow: f32,
+    pub alpha: f32,
+    pub note_glow: f32,
+    pub note_depth: f32,
+    pub note_gloss: f32,
+    pub behind: f32,
+}
+
+impl Default for Holo {
+    fn default() -> Self {
+        Holo { colour: Color::WHITE, line: 0.35, glow: 0.5, alpha: 0.8, note_glow: 0.5, note_depth: 0.3, note_gloss: 0.5, behind: 0.6 }
+    }
+}
+
+/// The most a note box stands off the pane (the note depth slider at full), metres.
+pub const NOTE_DEPTH: f32 = 0.03;
+
+/// A note on the holographic pane as the shader takes it: its lane's middle, its near and far
+/// ends (metres out), its colour (8-bit sRGB packed, plus 1; negative for a black key).
+pub fn holo_mark(pitch: u8, near: f32, far: f32, colour: Color) -> [f32; 4] {
+    let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round();
+    let packed = c(colour.r) * 65536.0 + c(colour.g) * 256.0 + c(colour.b) + 1.0;
+    let black = matches!(pitch % 12, 1 | 3 | 6 | 8 | 10);
+    [holo::lane_x(pitch), near, far, if black { -packed } else { packed }]
+}
+
+/// What the roll mod shows this frame: its mode, how far the paper has moved (metres; its spools
+/// turn by it) and the marks: for the mechanism each a perforation (pitch, or
+/// `mechanism::PEDAL`; its top's and its bottom's place along the paper's path, metres), at
+/// most [`MAX_MARKS`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Marks {
+    pub mode: RollMod,
+    pub travel: f32,
+    pub marks: Vec<[f32; 4]>,
+    pub holo: Holo,
+}
+
 /// The widget: what the app gives it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Room<M> {
     /// 88 keys then the three pedals, 0 … 1.
     pub dips: [f32; 92],
@@ -81,10 +215,20 @@ pub struct Room<M> {
     /// The lines' colour (their glow is of it) and the room's background.
     pub ink: Color,
     pub bg: Color,
-    /// The piano shown; the `real` model's wood colour and gloss (0 … 1).
-    pub model: scene::Model,
+    /// The piano's lines and textures (0 … 1 each, see the module's notes); its wood colour
+    /// and gloss (0 … 1).
+    pub lines: f32,
+    pub textures: f32,
     pub wood: Color,
     pub gloss: f32,
+    /// Tone drawn as pen hatching: on the piano's case, on the floor's shadows.
+    pub hatch_piano: bool,
+    pub hatch_floor: bool,
+    /// The background's gradient and its second colour.
+    pub gradient: Gradient,
+    pub bg2: Color,
+    /// The roll mod and what it shows.
+    pub roll: Marks,
     pub on: fn(Input) -> M,
 }
 
@@ -146,7 +290,36 @@ impl<M> Room<M> {
     /// The candles' places as drawn: kept off the piano and on the lit floor of the floor's
     /// shape now (a candle left outside when the floor shrank is drawn at its edge).
     pub fn candles_at(&self) -> [[f32; 2]; 2] {
-        self.candle_at.map(|p| scene::candle_kept(&camera::ROOM, self.floor, scene::footprint(self.model), p))
+        self.candle_at.map(|p| scene::candle_kept(&camera::ROOM, self.floor, p))
+    }
+
+    /// The holographic pane's uniforms (see `holo0` … `holo4` in the shader).
+    fn holo_frame(&self) -> [f32; 20] {
+        let h = &self.roll.holo;
+        let c = rgb(h.colour);
+        let (s, co) = holo::RISE_DEG.to_radians().sin_cos();
+        [
+            c[0],
+            c[1],
+            c[2],
+            h.alpha.clamp(0.0, 1.0),
+            h.line.clamp(0.0, 1.0),
+            h.glow.clamp(0.0, 1.0),
+            holo::behind(h.behind),
+            self.roll.travel,
+            h.note_glow.clamp(0.0, 1.0),
+            h.note_depth.clamp(0.0, 1.0) * NOTE_DEPTH,
+            h.note_gloss.clamp(0.0, 1.0),
+            self.roll.marks.len().min(MAX_MARKS) as f32,
+            holo::EDGE[0],
+            holo::EDGE[1],
+            s,
+            co,
+            holo::FADE,
+            scene::WHITE_W,
+            scene::BOARD_W,
+            0.0,
+        ]
     }
 
     pub fn frame(&self, eye: &Eye, size: iced::Size) -> gpu::Frame {
@@ -176,12 +349,38 @@ impl<M> Room<M> {
             warmth: self.candles.0,
             brightness: self.candles.1,
             grain: true,
-            model: self.model,
+            lines: self.lines.clamp(0.0, 1.0),
+            textures: self.textures.clamp(0.0, 1.0),
             wood: rgb(self.wood),
             gloss: self.gloss.clamp(0.0, 1.0),
+            hatch: [self.hatch_piano, self.hatch_floor],
+            roll: self.roll.mode,
+            travel: self.roll.travel,
+            marks: self.roll.marks.iter().take(MAX_MARKS).copied().collect(),
+            holo: self.holo_frame(),
+            back: { let c = rgb(self.bg2); [c[0], c[1], c[2], self.gradient.index()] },
             dips,
         }
     }
+}
+
+/// Where the hatching's two sets of strokes begin and how long each takes to come in, in tone
+/// (0 in the light … 1 in the dark): the shader's `hatch_weights` (`room.wgsl`) is this, kept
+/// here to be tested.
+#[cfg(test)]
+pub const HATCH_MID: (f32, f32) = (0.30, 0.15);
+#[cfg(test)]
+pub const HATCH_DARK: (f32, f32) = (0.62, 0.15);
+
+/// The hatching at `tone` (0 lit … 1 dark): how far in each set of strokes is (0 none … 1
+/// full): light is clean, the mid tones one set along the board, the dark cross-hatched.
+#[cfg(test)]
+pub fn hatch_weights(tone: f32) -> [f32; 2] {
+    let s = |x: f32| {
+        let t = x.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    [s((tone - HATCH_MID.0) / HATCH_MID.1), s((tone - HATCH_DARK.0) / HATCH_DARK.1)]
 }
 
 /// The ray under `p` in `bounds`.
@@ -242,7 +441,6 @@ impl<M> shader::Program<M> for Room<M> {
             state.eye.preset(self.preset.1);
             state.last_step = None;
         }
-        state.eye.keep_out_of(camera::keep_out(self.model));
         match event {
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.ctrl = m.control();
@@ -321,7 +519,7 @@ impl<M> Room<M> {
                     Grip::Candle(i, off) => {
                         // Over the floor under the pointer (kept as the app keeps it).
                         let f = Self::floor_at(&state.eye, bounds, *position)?;
-                        let to = scene::candle_kept(&camera::ROOM, self.floor, scene::footprint(self.model), [f[0] + off[0], f[1] + off[1]]);
+                        let to = scene::candle_kept(&camera::ROOM, self.floor, [f[0] + off[0], f[1] + off[1]]);
                         state.grip = Some((grip, *position));
                         return Some(Action::publish(on(Input::Candle(i, to))).and_capture());
                     }

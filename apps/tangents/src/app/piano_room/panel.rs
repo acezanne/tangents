@@ -1,10 +1,9 @@
 //! The room's control panel (bottom right, folds away): the room's key and its snap to scale
 //! switches at the top (plain choosers, as the MIDI input's), then tg-piano's own controls
 //! drawn with the inspector's widgets (its two pads, the dynamic range and autotouch, see `panel::piano`), its
-//! hd switch, the MIDI input chooser, the candles' pad and switch, the floor's pad, the piano
-//! model's switch (sketch · lines · real) with the real model's wood colour and gloss (always
-//! there, dimmed and inert for the other two, so the panel keeps its shape), and the room's two
-//! colours
+//! hd switch, the MIDI input chooser, the candles' pad and switch, the floor's pad, the piano's
+//! lines and textures sliders with its wood colour and gloss (always there, dimmed and inert
+//! while no texture shows, so the panel keeps its shape), and the room's two colours
 //! (the settings' colour rows and picker, free here). It stands on its own opaque ground (the
 //! theme's panel over the theme's background), so it reads whatever the room's colours are.
 //!
@@ -92,17 +91,27 @@ impl Tangents {
         let head = row![text("piano").type_size(CAPTION).color(theme::text_faint()), space().width(Length::Fill), chevron].align_y(Alignment::Center);
         let mut col = Column::new().spacing(theme::ITEM_GAP).width(WIDTH).push(head);
         if open {
+            let r = &self.room;
+            // In sections, each under a small heading: the sound, the piano, the room.
             let body = Column::new()
                 .spacing(theme::ITEM_GAP)
                 .width(WIDTH)
+                .push(heading("sound"))
                 .push(self.room_key_rows())
                 .push(self.room_pads())
                 .push(self.room_sliders())
                 .push(self.room_hd_row())
                 .push(self.room_input_row())
+                .push(heading("piano"))
+                .push(self.room_model())
+                .push(switch_row("hatch piano", r.hatch_piano, RoomMsg::HatchPiano, "the piano's shading drawn as pen hatching, in the lines' colour"))
+                .push(heading("roll mod"))
+                .push(self.room_roll_mod())
+                .push(self.room_holo())
+                .push(heading("room"))
                 .push(self.room_candles_pad())
                 .push(self.room_floor_pad())
-                .push(self.room_model())
+                .push(switch_row("hatch floor", r.hatch_floor, RoomMsg::HatchFloor, "the piano's shadows on the floor drawn as pen hatching"))
                 .push(self.room_colours());
             // Taller than the room leaves it: the body scrolls under the header (the chevron
             // stays in reach).
@@ -259,13 +268,6 @@ impl Tangents {
         let scales = mode_names().into_iter().map(|m| (m.to_string(), RoomMsg::Scale(m.to_string()), m == r.scale)).collect();
         let root_row = tip(self.room_chooser("root", root, Popup::RoomRoot, roots, 90.0), "the room's key: its root (for snap to scale)");
         let scale_row = tip(self.room_chooser("scale", r.scale.clone(), Popup::RoomScale, scales, 200.0), "the room's key: its scale (for snap to scale)");
-        let switch_row = |label: &'static str, on: bool, msg: fn(bool) -> RoomMsg, words: &'static str| {
-            let sw: Element<'_, switch::SwitchInput> =
-                iced::widget::canvas(switch::Switch { on, driven: false }).width(switch::WIDTH).height(switch::HEIGHT).into();
-            let sw = sw.map(move |i| Message::Room(msg(i == switch::SwitchInput::Press)));
-            let l = container(text(label).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(LABEL_W + 50.0);
-            tip(row![l, sw].spacing(6).align_y(Alignment::Center), words)
-        };
         column![
             root_row,
             scale_row,
@@ -319,29 +321,96 @@ impl Tangents {
         row![words, space().width(Length::Fill), pad].align_y(Alignment::Center).into()
     }
 
-    /// The piano model's switch, then the real model's wood and gloss (dimmed, inert, for the
-    /// others).
+    /// The piano's lines and textures sliders, then its wood and gloss (dimmed, inert, while
+    /// no texture shows).
     fn room_model(&self) -> Element<'_, Message> {
-        use super::scene::Model;
+        use super::Slider;
         let r = &self.room;
-        let options = Model::ALL.into_iter().map(|m| (m.label().to_string(), m == r.piano, Some(Message::Room(RoomMsg::Piano(m))))).collect();
-        let switch = tip(crate::ui::controls::group(options), "the piano: the sketch, or the mahogany upright as lines or real");
-        let label = container(text("piano").type_size(TEXT_SM).color(theme::text_dim())).width(LABEL_W);
-        let mut col = Column::new().spacing(theme::ITEM_GAP).push(row![label, space().width(Length::Fill), switch].align_y(Alignment::Center));
-        let real = r.piano == Model::Real;
+        let room_range = |which: Slider, v: f32, msg: fn(RangeInput) -> RoomMsg, label: &str, words: &'static str| {
+            let ink = if which.enabled(r) { theme::accent() } else { theme::fade(theme::accent(), crate::ui::controls::DISABLED) };
+            let s = crate::ui::range::view(Range { heads: vec![v], ink, automated: false }, move |i| Message::Room(msg(i)));
+            tip(labelled(label, s, format!("{:.0}%", v * 100.0)), words)
+        };
+        let mut col = Column::new()
+            .spacing(theme::ITEM_GAP)
+            .push(room_range(Slider::Lines, r.lines, RoomMsg::Lines, "lines", "the piano's glowing outlines: 0 none … 100 full"))
+            .push(room_range(Slider::Textures, r.textures, RoomMsg::Textures, "textures", "the piano's lit wood and brass: 0 the room's colour … 100 full"));
+        let real = r.textures > 0.0;
         let mode = self.look.prefs.mode;
         let (c, own) = r.colour(RoomColour::Wood, mode);
         let open = real && r.colour_open == Some(RoomColour::Wood);
         let shown = if real { c } else { theme::fade(c, crate::ui::controls::DISABLED) };
         let msgs = (Message::Room(RoomMsg::ColourOpen(RoomColour::Wood)), Message::Room(RoomMsg::ColourReset(RoomColour::Wood)));
-        col = col.push(tip(swatch_row(shown, RoomColour::Wood.label(), own, open, msgs, Some(TEXT_SM)), "the real piano's wood (reset: the mahogany)"));
+        col = col.push(tip(swatch_row(shown, RoomColour::Wood.label(), own, open, msgs, Some(TEXT_SM)), "the piano's wood, where its textures show (reset: the mahogany)"));
         if open {
             let picker = color_picker::view_free(self.palette, c, r.hue, |i| Message::Room(RoomMsg::ColourPick(RoomColour::Wood, i)));
             col = col.push(container(picker).padding([6, 0]));
         }
-        let ink = if real { theme::accent() } else { theme::fade(theme::accent(), crate::ui::controls::DISABLED) };
-        let gloss = crate::ui::range::view(Range { heads: vec![r.gloss], ink, automated: false }, |i| Message::Room(RoomMsg::Gloss(i)));
-        col = col.push(tip(labelled("gloss", gloss, format!("{:.0}%", r.gloss * 100.0)), "the real piano's polish: 0 satin, open pored … 100 a mirror"));
+        col.push(room_range(Slider::Gloss, r.gloss, RoomMsg::Gloss, "gloss", "the piano's polish: 0 satin, open pored … 100 a mirror")).into()
+    }
+
+    /// The roll mod: off, the mechanism in the upper panel, the holographic pane.
+    fn room_roll_mod(&self) -> Element<'_, Message> {
+        use crate::ui::room3d::RollMod;
+        let r = &self.room;
+        let options = RollMod::ALL.into_iter().map(|m| (m.label().to_string(), m == r.roll_mod, Some(Message::Room(RoomMsg::RollMod(m))))).collect();
+        let switch = tip(
+            crate::ui::controls::group(options),
+            "what shows the notes on the piano: a player piano's paper roll in its upper panel, or a glowing pane over the keys",
+        );
+        let label = container(text("roll").type_size(TEXT_SM).color(theme::text_dim())).width(40.0);
+        row![label, space().width(Length::Fill), switch].align_y(Alignment::Center).into()
+    }
+
+    /// The holographic pane's settings: always there, dimmed and inert unless it is the roll mod.
+    fn room_holo(&self) -> Element<'_, Message> {
+        use super::{HOLO, Slider};
+        use crate::model::note_colour::System;
+        let r = &self.room;
+        let on = r.roll_mod == crate::ui::room3d::RollMod::Holographic;
+        let dim = |c: iced::Color, live: bool| if live { c } else { theme::fade(c, crate::ui::controls::DISABLED) };
+        let slide = |i: usize| {
+            let (label, _, words) = HOLO[i];
+            let v = r.holo[i];
+            let s = crate::ui::range::view(Range { heads: vec![v], ink: dim(theme::accent(), on), automated: false }, move |m| Message::Room(RoomMsg::Holo(Slider::Holo(i), m)));
+            tip(labelled(label, s, format!("{:.0}%", v * 100.0)), words)
+        };
+        let mode = self.look.prefs.mode;
+        let colour = |w: RoomColour, words: &'static str| {
+            let live = r.colour_enabled(w, mode);
+            let (c, own) = r.colour(w, mode);
+            let open = live && r.colour_open == Some(w);
+            let msgs = (Message::Room(RoomMsg::ColourOpen(w)), Message::Room(RoomMsg::ColourReset(w)));
+            let mut col = Column::new().push(tip(swatch_row(dim(c, live), w.label(), own, open, msgs, Some(TEXT_SM)), words));
+            if open {
+                let picker = color_picker::view_free(self.palette, c, r.hue, move |i| Message::Room(RoomMsg::ColourPick(w, i)));
+                col = col.push(container(picker).padding([6, 0]));
+            }
+            col
+        };
+        let mut col = Column::new().spacing(theme::ITEM_GAP);
+        for i in 0..3 {
+            col = col.push(slide(i));
+        }
+        col = col.push(colour(RoomColour::Pane, "the pane's colour (reset: the room's lines' colour)"));
+        let scale = r.note_scale;
+        let options = vec![
+            ("fixed".to_string(), scale.is_none(), on.then_some(Message::Room(RoomMsg::NoteScale(None)))),
+            ("scale".to_string(), scale.is_some(), on.then_some(Message::Room(RoomMsg::NoteScale(Some(scale.unwrap_or_default()))))),
+        ];
+        let label = container(text("notes").type_size(TEXT_SM).color(dim(theme::text_dim(), on))).width(LABEL_W);
+        let switch = tip(crate::ui::controls::group(options), "the notes in one colour, or each in its pitch's colour (the room's root as the tonic)");
+        col = col.push(row![label, space().width(Length::Fill), switch].align_y(Alignment::Center));
+        col = col.push(colour(RoomColour::Note, "the notes' colour, when fixed (reset: the accent)"));
+        let systems = System::ALL.into_iter().map(|s| (s.label().to_string(), RoomMsg::NoteScale(Some(s)), Some(s) == scale)).collect();
+        let words = scale.unwrap_or_default().label().to_string();
+        col = col.push(tip(
+            self.room_chooser("colours", words, crate::state::Popup::RoomNoteColours, systems, 120.0),
+            "the colour system for the notes' pitches, when coloured by scale",
+        ));
+        for i in 3..7 {
+            col = col.push(slide(i));
+        }
         col.into()
     }
 
@@ -358,16 +427,57 @@ impl Tangents {
             let words = match w {
                 RoomColour::Background => "the room's background: any colour (reset: the theme's)",
                 RoomColour::Lines => "the piano's and the floor's lines, and their glow (reset: the theme's ink)",
-                RoomColour::Wood => "the real piano's wood (reset: the mahogany)",
+                RoomColour::Wood | RoomColour::Pane | RoomColour::Note | RoomColour::Background2 => "",
             };
             col = col.push(tip(row, words));
             if open {
                 let picker = color_picker::view_free(self.palette, c, self.room.hue, move |i| Message::Room(RoomMsg::ColourPick(w, i)));
                 col = col.push(container(picker).padding([6, 0]));
             }
+            if w == RoomColour::Background {
+                col = col.push(self.room_gradient());
+            }
         }
         col.into()
     }
+
+    /// The background's gradient: plain, top to bottom, or round from the middle; its second
+    /// colour (dimmed and inert while plain).
+    fn room_gradient(&self) -> Element<'_, Message> {
+        use crate::ui::room3d::Gradient;
+        let mode = self.look.prefs.mode;
+        let r = &self.room;
+        let g = r.gradient(mode);
+        let options = Gradient::ALL.into_iter().map(|x| (x.label().to_string(), x == g, Some(Message::Room(RoomMsg::Gradient(x))))).collect();
+        let switch = tip(crate::ui::controls::group(options), "the background: one colour, or a gradient to background 2 (top to bottom, or from the middle out)");
+        let label = container(text("background").type_size(TEXT_SM).color(theme::text_dim())).width(70.0);
+        let mut col = Column::new().spacing(2).push(row![label, space().width(Length::Fill), switch].align_y(Alignment::Center));
+        let w = RoomColour::Background2;
+        let live = r.colour_enabled(w, mode);
+        let (c, own) = r.colour(w, mode);
+        let open = live && r.colour_open == Some(w);
+        let shown = if live { c } else { theme::fade(c, crate::ui::controls::DISABLED) };
+        let msgs = (Message::Room(RoomMsg::ColourOpen(w)), Message::Room(RoomMsg::ColourReset(w)));
+        col = col.push(tip(swatch_row(shown, w.label(), own, open, msgs, Some(TEXT_SM)), "the gradient's second colour (reset: a shade of the background)"));
+        if open {
+            let picker = color_picker::view_free(self.palette, c, r.hue, move |i| Message::Room(RoomMsg::ColourPick(w, i)));
+            col = col.push(container(picker).padding([6, 0]));
+        }
+        col.into()
+    }
+}
+
+/// A section's small heading.
+fn heading<'a>(words: &'a str) -> Element<'a, Message> {
+    container(text(words).type_size(CAPTION).color(theme::text_faint())).padding(iced::Padding { top: 6.0, ..iced::Padding::ZERO }).into()
+}
+
+/// A label and a switch (true: pressed), with a tip.
+fn switch_row<'a>(label: &'static str, on: bool, msg: fn(bool) -> RoomMsg, words: &'static str) -> Element<'a, Message> {
+    let sw: Element<'_, switch::SwitchInput> = iced::widget::canvas(switch::Switch { on, driven: false }).width(switch::WIDTH).height(switch::HEIGHT).into();
+    let sw = sw.map(move |i| Message::Room(msg(i == switch::SwitchInput::Press)));
+    let l = container(text(label).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(LABEL_W + 50.0);
+    tip(row![l, sw].spacing(6).align_y(Alignment::Center), words)
 }
 
 /// `e` with a small tip above it.
