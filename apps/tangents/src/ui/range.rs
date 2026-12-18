@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 /// The slider's height.
 pub const HEIGHT: f32 = 22.0;
 /// A head's cap.
-const CAP_R: f32 = 5.5;
+const CAP_R: f32 = crate::ui::ring::R;
 /// The groove's inset at either end (a cap's room).
 const INSET: f32 = CAP_R + 2.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(350);
@@ -150,22 +150,7 @@ impl canvas::Program<RangeInput> for Range {
         for (i, t) in self.heads.iter().enumerate() {
             let p = Point::new(self.x_of(w, *t), y);
             let held = state.held == Some(i);
-            f.fill(&Path::circle(p, CAP_R + 2.0), theme::fade(theme::background(), 0.75));
-            let cap = Path::circle(p, CAP_R);
-            f.fill(&cap, theme::fade(theme::text(), if hot { 0.16 } else { 0.11 }));
-            f.stroke(
-                &cap,
-                Stroke::default().with_width(1.0).with_color(theme::fade(
-                    theme::text(),
-                    if held {
-                        1.0
-                    } else if hot {
-                        0.8
-                    } else {
-                        0.58
-                    },
-                )),
-            );
+            crate::ui::ring::draw(&mut f, p, CAP_R, crate::ui::ring::Ring { hot, held, dim: false });
             if self.automated {
                 f.fill(&Path::circle(p, 1.5), theme::accent());
             }

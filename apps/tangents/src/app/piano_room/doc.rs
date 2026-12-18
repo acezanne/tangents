@@ -95,7 +95,7 @@ impl Tangents {
 
     /// The inspector's width, as its controls are laid out (the room's panel's, in its scope).
     pub(in crate::app) fn pane_w(&self) -> f32 {
-        if self.room_scoped() { PANE_W } else { self.view.pane_w }
+        if self.room_scoped() { PANE_W } else { self.col_w() }
     }
 
     /// The audition that reaches the studio in place: the room's in its scope.

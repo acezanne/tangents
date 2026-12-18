@@ -18,6 +18,7 @@
 use crate::model::mix::Meter;
 use crate::ui::knob::{FINE, KnobInput};
 use crate::ui::piano_roll::label;
+use crate::ui::ring::{self, Ring};
 use crate::ui::theme::{self, ink};
 use iced::keyboard;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, Path, Stroke};
@@ -261,26 +262,9 @@ impl canvas::Program<KnobInput> for Fader {
                 f.stroke(&Path::line(Point::new(x + 3.0, yp), Point::new(x + 7.0, yp)), line(1.0, fade(self.color, 0.9)));
             }
         }
-        // The thumb: a small cap, wider than tall, with a hairline across its middle.
-        let (cw, ch) = if self.sturdy { ((self.width - 10.0).clamp(12.0, 18.0), 9.0) } else { (14.0, 8.0) };
-        let (cw, ch) = if state.pressed { (cw + 2.0, ch + 1.0) } else { (cw, ch) };
-        let cap = |pad: f32| {
-            Path::rounded_rectangle(
-                Point::new(x - cw / 2.0 - pad, y1 - ch / 2.0 - pad),
-                iced::Size::new(cw + 2.0 * pad, ch + 2.0 * pad),
-                (ch / 2.0 + pad).into(),
-            )
-        };
-        let mid = y1.round() + 0.5;
-        let across = Path::line(Point::new(x - cw / 2.0 + 3.0, mid), Point::new(x + cw / 2.0 - 3.0, mid));
-        if theme::is_dark() {
-            f.fill(&cap(1.5), theme::background());
-            f.fill(&cap(0.0), if hot { theme::text() } else { fade(theme::text(), 0.85) });
-            f.stroke(&across, line(1.0, theme::fade(theme::background(), 0.55)));
-        } else {
-            light_cap(&mut f, &cap(0.0), hot);
-            f.stroke(&across, line(1.0, ink(if hot { 200 } else { 150 })));
-        }
+        // The thumb: the shared ring (see `ring`).
+        let r = self.ring_r();
+        ring::draw(&mut f, Point::new(x, y1), r, Ring { hot: state.hovered, held: state.pressed, dim: self.dim });
         if self.automated {
             f.fill(&Path::circle(Point::new(x + 7.0, top + 1.0), 2.0), theme::accent());
         }
@@ -351,32 +335,18 @@ impl Fader {
             let xm = x_of(m).round() + 0.5;
             f.stroke(&Path::line(Point::new(xm, y - 4.0), Point::new(xm, y + 4.0)), line(1.0, theme::text_faint()));
         }
-        let (cw, ch) = if pressed { (9.0, 16.0) } else { (8.0, 14.0) };
-        let cap = |pad: f32| {
-            Path::rounded_rectangle(
-                Point::new(x1 - cw / 2.0 - pad, y - ch / 2.0 - pad),
-                iced::Size::new(cw + 2.0 * pad, ch + 2.0 * pad),
-                (cw / 2.0 + pad).into(),
-            )
-        };
-        if theme::is_dark() {
-            f.fill(&cap(1.5), theme::background());
-            f.fill(&cap(0.0), if hot { theme::text() } else { theme::fade(theme::text(), 0.85) });
-        } else {
-            light_cap(f, &cap(0.0), hot);
-        }
+        let r = self.ring_r();
+        ring::draw(f, Point::new(x1, y), r, Ring { hot: hot && !pressed, held: pressed, dim: self.dim });
         // Driven: the thumb ringed in the accent (the value it shows is the rows').
         if self.set_mark.is_some() {
-            f.stroke(&cap(2.0), Stroke::default().with_width(1.2).with_color(theme::accent()));
+            f.stroke(&Path::circle(Point::new(x1, y), r + 2.0), Stroke::default().with_width(1.2).with_color(theme::accent()));
         }
     }
-}
 
-/// A fader's cap on paper: a light body lifted by a soft shadow, a fine ink edge (in place of
-/// dark mode's solid light cap, which reads as a heavy blot on a light ground).
-fn light_cap(f: &mut Frame, cap: &Path, hot: bool) {
-    f.fill(cap, theme::popover_fill());
-    f.stroke(cap, Stroke::default().with_width(if hot { 1.4 } else { 1.0 }).with_color(ink(if hot { 230 } else { 170 })));
+    /// The ring's radius: a mixer strip's a point larger, within its strip.
+    pub fn ring_r(&self) -> f32 {
+        if self.sturdy { ring::R_STURDY.min(self.width / 2.0 - ring::HALO - 0.5).max(ring::R - 1.0) } else { ring::R }
+    }
 }
 
 /// A meter segment's height and the gap above it; a column's width and the gap between the two.

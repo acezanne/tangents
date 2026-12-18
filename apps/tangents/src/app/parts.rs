@@ -41,7 +41,7 @@ use crate::ui::controls;
 use crate::ui::menu::caption;
 use crate::ui::part_editor::{Content, Grip, PartEditor, PartInput};
 use crate::ui::theme;
-use iced::widget::{canvas, column, row, text};
+use iced::widget::{canvas, column, row, space, text};
 use iced::{Alignment, Element, Length};
 use soundcraft_engine::model::TrackId;
 use std::sync::Arc;
@@ -203,6 +203,9 @@ impl Tangents {
                 s.part_snap = (snap != PartSnap::default()).then_some(snap);
                 settings::put(&mut all, t, s);
                 self.projects.set_tracks(all);
+                if self.view.popup == Some(crate::state::Popup::PartSnap(t)) {
+                    self.view.popup = None;
+                }
             }
             PartMsg::Fit(t) => self.fit_arrangement(TrackId(t)),
             PartMsg::Page(t, by) => {
@@ -388,7 +391,7 @@ impl Tangents {
     }
 
     /// The part editor's snap for track `t`.
-    fn part_snap(&self, t: TrackId) -> PartSnap {
+    pub(super) fn part_snap(&self, t: TrackId) -> PartSnap {
         self.settings_of(t).part_snap.unwrap_or_default()
     }
 
@@ -549,23 +552,30 @@ impl Tangents {
         Some(from + (clock - anchor).rem_euclid(w.max(1)))
     }
 
-    /// The "start" row of track `t`'s part section: a stepper in bars and beats (by the part's
-    /// snap), the same for a piano roll part and an audio loop.
-    fn start_row(&self, t: TrackId) -> Element<'_, Message> {
+    /// The "start" stepper of track `t`'s part section: in bars and beats (by the part's snap),
+    /// the same for a piano roll part and an audio loop.
+    pub(super) fn start_stepper(&self, t: TrackId) -> Element<'_, Message> {
         let id = t.0;
         let (start, w) = self.start_of(t).unwrap_or((0, 1));
         let step = shortest(self.part_snap(t).ticks(self.studio.ticks_per_bar()));
         let by = |k: i64| (stepped(start, k, step, w) != start).then_some(Message::Part(PartMsg::Start(id, k)));
         let words = start_words(start, self.studio.ticks_per_bar(), self.studio.ticks_per_beat());
-        let stepper = crate::ui::audio_header::tip(
-            controls::stepper(words, 52.0, by(-1), by(1)),
+        crate::ui::audio_header::tip(
+            controls::stepper(words, STEPPER_W, by(-1), by(1)),
             "where the loop begins when the arrangement plays from the top,\nin bars and beats (1.1: its beginning). steps by the snap;\nor drag the flag above, alt-drag ignores the snap",
-        );
-        row![label("start"), stepper].spacing(8).align_y(Alignment::Center).into()
+        )
     }
 
-    /// The inspector's "part" section for track `t`, if it has a part (or is an audio loop).
-    pub(super) fn part_section(&self, t: TrackId) -> Option<Element<'_, Message>> {
+    /// Track `t`'s part snap as a segmented control.
+    pub(super) fn snap_choices(&self, t: TrackId) -> Element<'_, Message> {
+        let (id, snap) = (t.0, self.part_snap(t));
+        controls::group(PartSnap::ALL.into_iter().map(|s| (s.label().to_string(), s == snap, Some(Message::Part(PartMsg::Snap(id, s))))).collect())
+    }
+
+    /// The pieces of track `t`'s part section (if it has a part, or is an audio loop): the
+    /// waveform or notes strip with its ends, what it plays ("plays bars 1–7 of 7"), "fit
+    /// arrangement", and how the strip is handled (its description).
+    pub(super) fn part_pieces(&self, t: TrackId) -> Option<PartPieces<'_>> {
         let shown = self.shown_part(t)?;
         let id = t.0;
         let bar = self.studio.ticks_per_bar();
@@ -587,13 +597,7 @@ impl Tangents {
             on: Box::new(move |i| Message::Part(PartMsg::Input(id, i))),
         };
         let strip: Element<'_, Message> = canvas(editor).width(Length::Fill).height(40).into();
-        let snap = self.part_snap(t);
-        let snaps = controls::group(
-            PartSnap::ALL.into_iter().map(|s| (s.label().to_string(), s == snap, Some(Message::Part(PartMsg::Snap(id, s))))).collect(),
-        );
         let (from, w) = shown.window;
-        let words = window_words(from, w, shown.len, bar);
-        let start = self.start_row(t);
         let fit = bars_for(w, bar);
         let fit_button = crate::ui::audio_header::tip(
             controls::action("fit arrangement", (fit != self.studio.bars()).then_some(Message::Part(PartMsg::Fit(id)))),
@@ -606,14 +610,22 @@ impl Tangents {
         } else {
             "drag an end to set the loop, its middle to move it; alt ignores the snap. the roll shows the loop as heard, repeated: an edit on any repeat edits the one note."
         };
+        Some(PartPieces { strip, words: window_words(from, w, shown.len, bar), fit: fit_button, note })
+    }
+
+    /// The inspector's "part" section for a piano roll part: its strip, snap, start, what it
+    /// plays and "fit arrangement" (its description behind an info icon).
+    pub(super) fn part_section(&self, t: TrackId) -> Option<Element<'_, Message>> {
+        let p = self.part_pieces(t)?;
+        let (info, unfolded) = self.info_pair("part.strip", p.note);
         Some(
             column![
-                caption("part"),
-                strip,
-                row![label("snap"), snaps].spacing(8).align_y(Alignment::Center),
-                start,
-                row![text(words).type_size(theme::CAPTION).color(theme::text_dim()).width(Length::Fill), fit_button].spacing(8).align_y(Alignment::Center),
-                text(note).type_size(theme::CAPTION).color(theme::text_faint()),
+                row![caption("part"), space().width(Length::Fill), info].align_y(Alignment::Center),
+                unfolded,
+                p.strip,
+                row![label("snap"), self.snap_choices(t)].spacing(8).align_y(Alignment::Center),
+                row![label("start"), self.start_stepper(t)].spacing(8).align_y(Alignment::Center),
+                row![text(p.words).type_size(theme::CAPTION).color(theme::text_dim()).width(Length::Fill), p.fit].spacing(8).align_y(Alignment::Center),
             ]
             .spacing(theme::ITEM_GAP)
             .width(Length::Fill)
@@ -621,6 +633,17 @@ impl Tangents {
         )
     }
 }
+
+/// A part section's pieces (see `Tangents::part_pieces`).
+pub(super) struct PartPieces<'a> {
+    pub strip: Element<'a, Message>,
+    pub words: String,
+    pub fit: Element<'a, Message>,
+    pub note: &'static str,
+}
+
+/// Every stepper's value width in the inspector's rows (their arrows line up).
+pub(super) const STEPPER_W: f32 = 56.0;
 
 impl Tangents {
     /// The look-only instance's part steps (see `look`): `part` (a piano roll part four bars

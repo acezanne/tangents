@@ -306,6 +306,11 @@ impl Look {
             statuses
         };
         for (e, s) in events.into_iter().zip(statuses) {
+            if self.app.view.peek.shown
+                && let Some(m) = crate::app::inspector_tabs::peek_event(e.clone(), s, self.window)
+            {
+                messages.push(m);
+            }
             if let Some(m) = crate::app::window_event(e, s, self.window) {
                 messages.push(m);
             }

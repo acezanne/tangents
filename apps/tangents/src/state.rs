@@ -186,6 +186,8 @@ pub enum Popup {
     Space(crate::model::mix::Channel, usize),
     /// An audio track's "notes from audio" popup (by track id).
     Extract(u64),
+    /// An audio loop's snap chooser in its playback section (by track id).
+    PartSnap(u64),
     /// A piano roll instrument's MIDI input chooser (by track id).
     RollInput(u64),
     /// The same, in its recording helper.
@@ -370,6 +372,16 @@ pub struct View {
     /// The panel shows the hotspots (its flame tab) instead of the inspected channel (`tab`
     /// stays: the channel to go back to).
     pub hotspots: bool,
+    /// The inspector's sound and fx (see `app::inspector_tabs`): the tab shown, two columns
+    /// wanted, the hotspots' column wanted (in two columns), the one column's width while two
+    /// show (`pane_w` is then both), and the folded panel's peek.
+    pub insp_tab: crate::app::inspector_tabs::InspTab,
+    pub two_col: bool,
+    pub hot_col: bool,
+    pub col_w: f32,
+    pub peek: crate::app::inspector_tabs::Peek,
+    /// The descriptions unfolded under their info icons (see `ui::info`), by key. Not saved.
+    pub info_open: std::collections::BTreeSet<&'static str>,
     pub pad: usize,
     pub fx_open: Option<usize>,
     /// The tg-sunnnnnnn panels whose tuner row is open (channel, slot): the view's, not saved.
@@ -467,6 +479,12 @@ impl Default for View {
             canvas_centre: true,
             tab: crate::model::mix::Channel::Inst(0),
             hotspots: false,
+            insp_tab: crate::app::inspector_tabs::InspTab::Sound,
+            two_col: false,
+            hot_col: false,
+            col_w: 0.0,
+            peek: crate::app::inspector_tabs::Peek::default(),
+            info_open: std::collections::BTreeSet::new(),
             pad: 0,
             fx_open: None,
             tuners: Vec::new(),

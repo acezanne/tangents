@@ -108,7 +108,7 @@ impl Tangents {
         let glow = crate::ui::glow::layer(crate::ui::glow::at(self.look.prefs.glow));
         // The floating 3D object (see `object`): always a layer, nothing while put away.
         let mut layers =
-            stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, corner, self.submenu_layer(), self.object_layer()];
+            stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, self.peek_layer(), corner, self.submenu_layer(), self.object_layer()];
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }

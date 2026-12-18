@@ -237,34 +237,66 @@ fn keys_name_the_slot_they_followed() {
 }
 
 /// Through the real widgets (a headless window; skipped where there is no GPU): the drag of a
-/// header moves it, a click on its name only switches it. (Scrolled to the inspector's end: the
-/// rows sit above the "object" section, see `object`.)
+/// header moves it, a click on its name only switches it. (Scrolled to the fx tab's end; the
+/// points are the saturator's header's line, found, and the rows under it.)
 #[test]
 fn a_header_dragged_moves_its_effect_and_a_click_does_not() {
     let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else { return };
-    for s in ["size=960x640", "msg=fx-chain", "wheel=780,500,-60"] {
+    for s in ["size=960x640", "msg=fx-chain", "msg=insp:fx", "wheel=780,500,-60"] {
         l.step(s).unwrap();
     }
+    // The saturator's header's line (the points below were laid out with it at 486).
+    let y = {
+        // The texts, and the inspector's scroll (texts in it are reported where they would be
+        // unscrolled).
+        struct Texts(Vec<(String, iced::Rectangle)>, f32);
+        impl iced::advanced::widget::Operation for Texts {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+                operate(self);
+            }
+            fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle, text: &str) {
+                self.0.push((text.to_string(), bounds));
+            }
+            fn scrollable(
+                &mut self,
+                id: Option<&iced::advanced::widget::Id>,
+                _bounds: iced::Rectangle,
+                _content: iced::Rectangle,
+                t: iced::Vector,
+                _: &mut dyn iced::advanced::widget::operation::Scrollable,
+            ) {
+                if id == Some(&iced::advanced::widget::Id::new(crate::app::autoauto::INSPECTOR_SCROLL)) {
+                    self.1 = t.y;
+                }
+            }
+        }
+        let mut t = Texts(Vec::new(), 0.0);
+        l.operate(&mut t);
+        let y = t.0.iter().find(|(s, _)| s == "saturator").map(|(_, r)| r.center_y()).expect("the saturator's header");
+        (y - t.1).round()
+    };
+    let dy = y - 486.0;
+    let at = |x: f32, y: f32| format!("{x},{}", y + dy);
     let names = |l: &crate::look::Look| -> Vec<String> { l.app.studio.effects(CH).into_iter().map(|f| f.plugin).skip_while(|p| p == "tg-basics").collect() };
     assert_eq!(names(&l), ["saturator", "eq_1band", "phaser"]);
     // A click on the saturator's name: bypassed, not moved.
-    l.step("click=680,486").unwrap();
+    l.step(&format!("click={}", at(680.0, 486.0))).unwrap();
     assert_eq!(names(&l), ["saturator", "eq_1band", "phaser"]);
     let sat = l.app.studio.effects(CH).into_iter().find(|f| f.plugin == "saturator").unwrap();
-    assert!(sat.bypass, "the click switched it");
+    assert!(sat.bypass, "the click switched it (the header at {y})");
     // Its header dragged below the phaser.
-    l.step("drag=720,486,720,557").unwrap();
+    l.step(&format!("drag={},{}", at(720.0, 486.0), at(720.0, 557.0))).unwrap();
     assert_eq!(names(&l), ["eq_1band", "phaser", "saturator"]);
     // From the grip at once; escape cancels a drag.
-    l.step("hold=633,486,633,552").unwrap();
+    l.step(&format!("hold={},{}", at(633.0, 486.0), at(633.0, 552.0))).unwrap();
     l.step("key=escape").unwrap();
     l.step("release").unwrap();
     assert_eq!(names(&l), ["eq_1band", "phaser", "saturator"]);
     // A right click on a header: its menu.
-    l.step("rclick=720,516").unwrap();
+    l.step(&format!("rclick={}", at(720.0, 516.0))).unwrap();
     let menu = l.app.ctx.menu.as_ref().map(|m| format!("{:?}", m.kind));
     assert_eq!(menu.as_deref(), Some("Fx { ch: Inst(0), slot: 1 }"), "the phaser's menu (slot 1 after the move)");
     let at = l.app.ctx.menu.as_ref().unwrap().at;
-    assert_eq!((at.x, at.y), (720.0, 516.0), "where the click was in the window (not in the scrolled content)");
+    assert_eq!((at.x, at.y), (720.0, 516.0 + dy), "where the click was in the window (not in the scrolled content)");
 }
 

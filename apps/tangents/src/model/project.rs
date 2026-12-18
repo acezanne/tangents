@@ -27,6 +27,18 @@ pub const SESSION_FILE: &str = "session.scraft";
 const LAST_FILE: &str = "last";
 const PREFS_FILE: &str = "prefs.json";
 
+/// The inspector's layout as kept: the fx tab shown (else sound), two columns, the hotspots'
+/// column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectorPrefs {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fx: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub two_columns: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hotspots_column: bool,
+}
+
 /// The app's settings, the same whichever project is open.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prefs {
@@ -111,6 +123,10 @@ pub struct Prefs {
     /// prefs that say `true` stay folded and those that say nothing get the new default.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connected_folded: Option<bool>,
+    /// The inspector's layout (see `app::inspector_tabs`): None, the default (the sound tab,
+    /// one column).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspector: Option<InspectorPrefs>,
     /// The look: light or dark, the backdrop, each mode's colours (see `model::theme`).
     #[serde(default, skip_serializing_if = "crate::model::theme::ThemePrefs::is_default")]
     pub theme: crate::model::theme::ThemePrefs,
@@ -344,6 +360,7 @@ impl Default for Prefs {
             recent_devices: Vec::new(),
             rig: crate::model::rig::Rig::default(),
             connected_folded: None,
+            inspector: None,
             theme: crate::model::theme::ThemePrefs::default(),
             autorepeat_roll: false,
             autorepeat_off: false,

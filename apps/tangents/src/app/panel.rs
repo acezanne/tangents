@@ -167,6 +167,17 @@ fn chop_hz(hz: f32) -> String {
     if hz >= 1000.0 { format!("{:.1} khz", hz / 1000.0) } else { format!("{hz:.0} hz") }
 }
 
+/// The inspector's option rows are buttons whose words sit `ROW_INSET` inside their ground:
+/// pulled out by as much, the words share the inspector's left edge and the chevrons its right
+/// one (the ground on hover hangs into the margin); `top` lifts it (the first rows under the
+/// head).
+fn row_edge(e: Element<'_, Message>, top: f32) -> Element<'_, Message> {
+    container(e).padding(Padding { left: -ROW_INSET, right: INSPECTOR_RIGHT - ROW_INSET - CHEVRON_MARGIN, top, bottom: 0.0 }).into()
+}
+
+/// The inspector's content's padding: its right margin for the scrollbar, a little under it.
+const INSPECTOR_PAD: Padding = Padding { bottom: 4.0, right: INSPECTOR_RIGHT, top: 0.0, left: 0.0 };
+
 /// A hairline between the inspector's sections.
 fn rule<'a>() -> Element<'a, Message> {
     container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line())).into()
@@ -208,6 +219,12 @@ impl Tangents {
             // Folded: its ground's edge, which (with the margin beside it) shows it again.
             return container(space()).width(theme::PANE_HANDLE_W).height(Length::Fill).style(theme::panel).into();
         }
+        self.panel_open()
+    }
+
+    /// The panel as it shows open (in its place, or peeking over the editors: see
+    /// `inspector_tabs`).
+    pub(super) fn panel_open(&self) -> Element<'_, Message> {
         // One panel. Its upper part, a lighter wash: the connected devices, a hairline, the
         // strips and their tabs (the hotspots' flame at the left), down to the inspected
         // channel's line, which closes it.
@@ -217,44 +234,18 @@ impl Tangents {
             .padding(Padding { top: theme::PANEL_PAD - 7.0, right: theme::PANEL_PAD - 7.0, bottom: 0.0, left: theme::PANEL_PAD - 1.0 })
             .width(Length::Fill)
             .style(theme::mixer_lift);
-        // Under the line the inspector, on the panel's dark ground. Its option rows are
-        // buttons whose words sit `ROW_INSET` inside their ground: pulled out by as much, the
-        // words share the inspector's left edge and the chevrons its right one (the ground on
-        // hover hangs into the margin).
-        fn row_edge(e: Element<'_, Message>) -> Element<'_, Message> {
-            container(e).padding(Padding { left: -ROW_INSET, right: INSPECTOR_RIGHT - ROW_INSET - CHEVRON_MARGIN, top: -4.0, bottom: 0.0 }).into()
-        }
-        let pad = Padding { bottom: 4.0, right: INSPECTOR_RIGHT, ..Padding::ZERO };
-        let body = if self.view.hotspots {
+        let body: Element<'_, Message> = if self.hot_in_place() {
             // The hotspots (see `hotspots`) where the inspector was, scrolling as it does.
-            let head = container(self.hotspots_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
-            let list = container(self.hotspots_panel()).padding(pad).width(Length::Fill);
-            column![head, theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)].spacing(theme::CARD_GAP)
+            self.hot_list(super::autoauto::INSPECTOR_SCROLL)
+        } else if self.hot_column() {
+            // Two columns: the hotspots for good on the left, the inspector (tabs) on the right.
+            row![container(self.hot_list(super::inspector_tabs::HOT_SCROLL)).width(self.col_inner_w()), self.tabbed_inspector()]
+                .spacing(theme::PANEL_PAD - 1.0)
+                .into()
+        } else if self.two_cols() {
+            self.two_column_inspector()
         } else {
-            let mut inspector = Column::new().spacing(theme::CARD_GAP).padding(pad);
-            // A "midi out" track's device and its parameters, first (see `device`).
-            if let Some(d) = self.inspected_track().and_then(|t| self.device_section(t)) {
-                inspector = inspector.push(d);
-            }
-            let mut inspector = inspector.push(self.inspector()).push(rule()).push(self.effects());
-            // The 3D object experiment, last (see `object`).
-            if let Some(o) = self.object_section() {
-                inspector = inspector.push(rule()).push(o);
-            }
-            // The sends pad's auto-automate lane opens under the head (no height at rest).
-            let head = column![
-                container(self.inspector_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO }),
-                container(self.auto_slot(&self.sends_host(self.tab()))).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO })
-            ];
-            // Under the head, its option rows and the inspector scroll together: in a short
-            // window the rows alone would leave the inspector a sliver, too small for a control's
-            // auto-automate lane (see `autoauto::reveal_offset`).
-            let mut list = Column::new().spacing(theme::CARD_GAP);
-            for r in [self.audio_row(), self.track_head()].into_iter().flatten() {
-                list = list.push(row_edge(r));
-            }
-            let list = list.push(inspector);
-            column![head, theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)].spacing(theme::CARD_GAP)
+            self.tabbed_inspector()
         };
         let bottom = container(body)
             .padding(Padding {
@@ -266,6 +257,97 @@ impl Tangents {
             .width(Length::Fill)
             .height(Length::Fill);
         container(column![top, self.tab_line(), bottom]).padding(1).width(self.view.pane_w).height(Length::Fill).style(theme::panel).into()
+    }
+
+    /// A column's width inside the panel's margins (the left one in two columns; the one).
+    fn col_inner_w(&self) -> f32 {
+        self.col_w() - 2.0 - (theme::PANEL_PAD - 1.0) - INSPECTOR_EDGE
+    }
+
+    /// The hotspots' head over their list, the list scrolling (its scrollable `id`).
+    fn hot_list(&self, id: &'static str) -> Element<'_, Message> {
+        let head = container(self.hotspots_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
+        let list = container(self.hotspots_panel()).padding(INSPECTOR_PAD).width(Length::Fill);
+        column![head, theme::scroll(list).style(theme::inspector_scroller).id(id).height(Length::Fill)].spacing(theme::CARD_GAP).into()
+    }
+
+    /// The inspector's head, fixed over its list: its name, actions and sends pad, and the sends
+    /// pad's auto-automate lane under it (no height at rest).
+    fn head_block(&self) -> Element<'_, Message> {
+        column![
+            container(self.inspector_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO }),
+            container(self.auto_slot(&self.sends_host(self.tab()))).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO })
+        ]
+        .into()
+    }
+
+    /// The rows under the head, over the tabs: an audio track's line, the three-way switch and
+    /// its open panel.
+    fn head_rows(&self) -> Column<'_, Message> {
+        let mut list = Column::new().spacing(theme::CARD_GAP);
+        // An audio track's line is words, not a button: on the inspector's own edge.
+        if let Some(r) = self.audio_row() {
+            list = list.push(container(r).padding(Padding { top: -4.0, ..Padding::ZERO }));
+        }
+        if let Some(r) = self.track_head() {
+            list = list.push(row_edge(r, -4.0));
+        }
+        list
+    }
+
+    /// The sound tab's content: the chooser, a "midi out" track's device, the instrument's (or
+    /// the drum sampler's, the playback's, main's aux returns') rows, the 3D object experiment.
+    fn sound_content(&self) -> Element<'_, Message> {
+        let mut inspector = Column::new().spacing(theme::CARD_GAP).padding(INSPECTOR_PAD);
+        if let Some(d) = self.inspected_track().and_then(|t| self.device_section(t)) {
+            inspector = inspector.push(d);
+        }
+        inspector = inspector.push(self.inspector());
+        if let Some(o) = self.object_section() {
+            inspector = inspector.push(rule()).push(o);
+        }
+        let mut col = Column::new().spacing(theme::CARD_GAP);
+        if let Some(c) = self.sound_chooser() {
+            col = col.push(row_edge(c, 0.0));
+        }
+        col.push(inspector).into()
+    }
+
+    /// The fx tab's content: the channel's effects.
+    fn fx_content(&self) -> Element<'_, Message> {
+        container(self.effects()).padding(INSPECTOR_PAD).width(Length::Fill).into()
+    }
+
+    /// One column: the head, then (scrolling together, so a short window leaves a control's
+    /// auto-automate lane room: see `autoauto::reveal_offset`) its rows, the tabs and the shown
+    /// tab's content; the other tab's slot is empty (the tree keeps its shape).
+    fn tabbed_inspector(&self) -> Element<'_, Message> {
+        use super::inspector_tabs::InspTab;
+        let empty = || -> Element<'_, Message> { container(space()).height(0).width(Length::Fill).into() };
+        let (sound, fx) = match self.view.insp_tab {
+            InspTab::Sound => (self.sound_content(), empty()),
+            InspTab::Fx => (empty(), self.fx_content()),
+        };
+        let tabs = container(self.insp_tabs()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
+        let list = self.head_rows().push(tabs).push(sound).push(fx);
+        column![self.head_block(), theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)]
+            .spacing(theme::CARD_GAP)
+            .into()
+    }
+
+    /// Two columns: on the left the head, its rows and the sound (one list), on the right the fx,
+    /// each under its heading, each scrolling on its own.
+    fn two_column_inspector(&self) -> Element<'_, Message> {
+        use super::inspector_tabs::{FX_SCROLL, InspTab};
+        let heading = |t: InspTab, toggles: bool| container(self.col_heading(t, toggles)).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
+        let list = self.head_rows().push(heading(InspTab::Sound, false)).push(self.sound_content());
+        let left = column![self.head_block(), theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)]
+            .spacing(theme::CARD_GAP)
+            .width(self.col_inner_w());
+        let right = column![heading(InspTab::Fx, true), theme::scroll(self.fx_content()).style(theme::inspector_scroller).id(FX_SCROLL).height(Length::Fill)]
+            .spacing(theme::CARD_GAP)
+            .width(Length::Fill);
+        row![left, right].spacing(theme::PANEL_PAD - 1.0).into()
     }
 
     /// The panel and the window's margin right of it: the margin (and, folded, the panel's
@@ -307,7 +389,11 @@ impl Tangents {
         if self.view.room <= 0.0 {
             return;
         }
-        let w = pane_width(self.strip_count(), self.view.room);
+        // One column as before; two where wanted and the editors keep their least beside them.
+        let col = pane_width(self.strip_count(), self.view.room);
+        self.view.col_w = col;
+        let two = self.view.two_col && super::inspector_tabs::two_fit(col, self.view.room);
+        let w = if two { super::inspector_tabs::two_width(col) } else { col };
         if (w - self.view.pane_w).abs() >= 1.0 {
             // The editors get what the panel gives up (or give what it takes) at once, so the
             // block is laid out for the room it will have.
@@ -415,7 +501,7 @@ impl Tangents {
         let n_others = others.len();
         let w = strip_width(n + n_others + 1, self.view.pane_w);
         let sel = self.tab();
-        let hot = self.view.hotspots;
+        let hot = self.hot_in_place();
         let cell = |ch: Channel, quiet: bool, width: f32| -> Element<'_, Message> {
             let color = self.channel_color(ch);
             let on = sel == ch && !hot;
@@ -445,7 +531,7 @@ impl Tangents {
     /// The hotspots' tab: a flame at the panel's left, on the dots' middle; lit (its line
     /// dropping as a dot's does) while the hotspots show.
     fn flame_tab(&self) -> Element<'_, Message> {
-        let on = self.view.hotspots;
+        let on = self.hot_in_place() || self.hot_column();
         let kind = if on { Flame::Fire } else { Flame::Off(theme::text_dim()) };
         let b = button(container(flame(kind, FLAME)).center(Length::Fill))
             .width(FLAME_W)
@@ -465,7 +551,7 @@ impl Tangents {
     fn tab_line(&self) -> Element<'_, Message> {
         let sel = self.tab();
         let color = match sel {
-            _ if self.view.hotspots => crate::ui::flame::outer(),
+            _ if self.hot_in_place() => crate::ui::flame::outer(),
             Channel::Aux(_) => theme::main_channel(),
             _ => self.channel_color(sel),
         };
@@ -695,7 +781,7 @@ impl Tangents {
         // A track's mute and solo at the name line's right end, over "midi out" (see
         // [`Self::mute_solo`]); a long name gives way to them, cut short with "…".
         let toggles = self.mute_solo(ch);
-        let words_w = pads::inner(self.view.pane_w) - xy::WIDTH - 12.0;
+        let words_w = pads::inner(self.pane_w()) - xy::WIDTH - 12.0;
         let room = words_w - if toggles.is_some() { MUTE_SOLO_W + 8.0 } else { 0.0 };
         let shown = crate::ui::toolbar::cut_to(&self.channel_name(ch), (room / HEAD_NAME_CH).floor().max(1.0) as usize);
         let mut name = row![text(shown).type_size(15).font(theme::name()).wrapping(text::Wrapping::None)].spacing(8).align_y(Alignment::Center);

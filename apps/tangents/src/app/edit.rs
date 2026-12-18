@@ -290,7 +290,11 @@ impl Tangents {
                 self.projects.toggle_hide_unused(t);
             }
             Message::DrumKit(v) => self.choose_kit(v),
-            Message::ToggleSynthPane => self.view.synth_open = !self.view.synth_open,
+            Message::ToggleSynthPane => {
+                self.view.synth_open = !self.view.synth_open;
+                // A peeking panel pinned (or folded again): no peek left over.
+                self.view.peek = Default::default();
+            }
             Message::ToggleDrums => self.toggle_fold(false, self.studio.drums.0),
             Message::Choice(id, v) => {
                 let r = self.studio.action("param", |s, k| s.set_param(k, id, v));

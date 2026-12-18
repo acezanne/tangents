@@ -181,8 +181,13 @@ impl Tangents {
         r.into()
     }
 
-    /// The inspector's playback section: loop or one-shot; a loop's length in cycles, or a
-    /// one-shot's pitch.
+    /// The inspector's playback section: loop or one-shot. A loop's waveform first (its ends
+    /// and middle dragged), what it plays and "fit arrangement" under it; then one grid, a
+    /// label column and a control column every control starts on: plays as, length (and its
+    /// quick choices), start (and the snap's chooser), seams and tempo, transpose, pitch; a
+    /// faint line of what matters now. A one-shot: plays as, pitch, its time stretch, what
+    /// happens when the loop wraps. The long descriptions are behind info icons (see
+    /// `ui::info`).
     pub(super) fn playback(&self, t: TrackId) -> Element<'_, Message> {
         let Some(a) = self.audio_of(t).filter(|a| a.source.is_some()) else { return space().into() };
         let id = t.0;
@@ -190,109 +195,148 @@ impl Tangents {
         let seg = controls::group(
             [Mode::Loop, Mode::OneShot].into_iter().map(|m| (m.label().to_string(), m == mode, Some(msg(AudioMsg::SetMode(id, m))))).collect(),
         );
-        let mut body = Column::new().spacing(theme::ITEM_GAP + 2.0);
-        body = body.push(row![label("plays as"), seg].spacing(8).align_y(Alignment::Center));
+        let color = crate::ui::theme::track_ink(self.audio_color(t));
+        let mut body = Column::new().spacing(PLAYBACK_GAP);
         match mode {
             Mode::Loop => {
+                // The waveform, what it plays, "fit arrangement" (and how to handle it: info).
+                if let Some(p) = self.part_pieces(t) {
+                    let (info, unfolded) = self.info_pair("playback.wave", p.note);
+                    let line = row![text(p.words).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None), space().width(Length::Fill), p.fit, info]
+                        .spacing(6)
+                        .align_y(Alignment::Center);
+                    body = body.push(column![p.strip, line, unfolded].spacing(4)).push(space().height(4));
+                }
+                body = body.push(grid_row("plays as", seg));
                 let bars = a.layout.bars;
                 let choices = controls::group_padded(
                     audio::LOOP_CHOICES
                         .into_iter()
-                        .map(|b| {
-                            (
-                                if (b - 0.5).abs() < 1e-6 { "½".to_string() } else { format!("{b}") },
-                                (b - bars).abs() < 1e-6,
-                                Some(msg(AudioMsg::SetBars(id, b))),
-                            )
-                        })
+                        .map(|b| (if (b - 0.5).abs() < 1e-6 { "½".to_string() } else { format!("{b}") }, (b - bars).abs() < 1e-6, Some(msg(AudioMsg::SetBars(id, b)))))
                         .collect(),
                     [2.0, 7.0],
                 );
-                let value = controls::stepper(
-                    audio::bars_text(bars),
-                    56.0,
-                    Some(msg(AudioMsg::StepBars(id, false))),
-                    Some(msg(AudioMsg::StepBars(id, true))),
-                );
-                body = body.push(row![label("length"), value].spacing(8).align_y(Alignment::Center));
-                body = body.push(row![label("bars"), choices].spacing(8).align_y(Alignment::Center));
-                if let Some(part) = self.part_section(t) {
-                    body = body.push(part);
+                let value = controls::stepper(audio::bars_text(bars), STEPPER_W, Some(msg(AudioMsg::StepBars(id, false))), Some(msg(AudioMsg::StepBars(id, true))));
+                // The quick choices beside the stepper where the column has room, else under it.
+                if self.playback_room() >= LENGTH_ROW_W {
+                    body = body.push(grid_row("length", row![value, space().width(8), choices].align_y(Alignment::Center).into()));
+                } else {
+                    body = body.push(grid_row("length", value));
+                    body = body.push(grid_row("", choices));
                 }
+                body = body.push(grid_row("start", row![self.start_stepper(t), space().width(Length::Fill), self.snap_chooser(t)].align_y(Alignment::Center).into()));
                 let keep = self.studio.keeps_pitch(t);
-                let color = crate::ui::theme::track_ink(self.audio_color(t));
                 // Where it wraps, a few milliseconds crossfaded so it does not click.
                 let xf = controls::toggle_in("crossfade", self.studio.crossfades(t), color, Some(msg(AudioMsg::Crossfade(id))));
                 let xf = crate::ui::audio_header::tip(xf, "crossfade where the loop wraps, so it does not click");
-                body = body.push(row![label("seams"), xf].spacing(8).align_y(Alignment::Center));
-                body = body.push(
-                    row![label("tempo"), controls::toggle_in("keep pitch", keep, color, Some(msg(AudioMsg::KeepPitch(id))))]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
-                );
-                body = body.push(note(if keep {
+                let fitted = if keep {
                     "fitted to the tempo by a clean time stretch: its pitch stays as recorded. it repeats to the end."
                 } else {
                     "fitted to the tempo by speed: its pitch follows the tempo. it repeats to the end."
-                }));
+                };
+                let (tempo_info, tempo_text) = self.info_pair("playback.tempo", fitted);
+                let keep_toggle = controls::toggle_in("keep pitch", keep, color, Some(msg(AudioMsg::KeepPitch(id))));
+                body = body.push(grid_row(
+                    "seams",
+                    row![xf, space().width(14), text("tempo").type_size(TEXT_SM).color(theme::text_dim()), space().width(8), keep_toggle, space().width(Length::Fill), tempo_info]
+                        .align_y(Alignment::Center)
+                        .into(),
+                ));
+                body = body.push(tempo_text);
                 // Transposing (experimental, see `transpose`): only while it keeps its pitch.
                 let tr = self.settings_of(t).transpose.unwrap_or_default();
                 let on = |m: AudioMsg| keep.then(|| msg(m));
-                body = body.push(
+                let says = if keep { self.transpose_note(t) } else { "transposing needs keep pitch.".to_string() };
+                let (tr_info, tr_text) = self.info_pair("playback.transpose", says);
+                body = body.push(grid_row(
+                    "transpose",
                     row![
-                        label("transpose"),
                         controls::toggle_in("follow key", keep && tr.follow_key, color, on(AudioMsg::FollowKey(id))),
                         controls::toggle_in("follow chords", keep && tr.follow_chords, color, on(AudioMsg::FollowChords(id))),
+                        space().width(Length::Fill),
+                        tr_info
                     ]
                     .spacing(8)
-                    .align_y(Alignment::Center),
-                );
-                let pitch = controls::stepper(
-                    if tr.pitch == 0 { "0".to_string() } else { format!("{:+}", tr.pitch) },
-                    56.0,
-                    on(AudioMsg::LoopPitch(id, -1)),
-                    on(AudioMsg::LoopPitch(id, 1)),
-                );
-                body = body.push(row![label("pitch"), pitch].spacing(8).align_y(Alignment::Center));
-                if keep {
-                    body = body.push(iced::widget::text(self.transpose_note(t)).type_size(theme::CAPTION).color(theme::text_faint()));
-                } else {
-                    body = body.push(note("transposing needs keep pitch."));
-                }
+                    .align_y(Alignment::Center)
+                    .into(),
+                ));
+                let pitch = controls::stepper(if tr.pitch == 0 { "0".to_string() } else { format!("{:+}", tr.pitch) }, STEPPER_W, on(AudioMsg::LoopPitch(id, -1)), on(AudioMsg::LoopPitch(id, 1)));
+                body = body.push(grid_row("pitch", pitch));
+                body = body.push(tr_text);
+                body = body.push(status(self.loop_status(t, keep)));
             }
             Mode::OneShot => {
+                body = body.push(grid_row("plays as", seg));
                 let st = a.layout.semitones;
-                let value = controls::stepper(audio::pitch_text(st), 56.0, Some(msg(AudioMsg::Pitch(id, -1.0))), Some(msg(AudioMsg::Pitch(id, 1.0))));
-                let mut r = row![label("pitch"), value].spacing(8).align_y(Alignment::Center);
-                if st.abs() >= 0.05 {
-                    r = r.push(controls::action("reset", Some(msg(AudioMsg::PitchReset(id)))));
-                }
-                body = body.push(r);
+                let value = controls::stepper(audio::pitch_text(st), STEPPER_W, Some(msg(AudioMsg::Pitch(id, -1.0))), Some(msg(AudioMsg::Pitch(id, 1.0))));
+                // Its reset's place kept (empty at 0): the row keeps its shape.
+                let reset: Element<'_, Message> =
+                    if st.abs() >= 0.05 { controls::action("reset", Some(msg(AudioMsg::PitchReset(id)))) } else { space().width(0).into() };
+                body = body.push(grid_row("pitch", row![value, space().width(8), reset].align_y(Alignment::Center).into()));
                 body = body.push(self.time_faders(t));
                 let keep = self.keep_of(t);
-                let color = crate::ui::theme::track_ink(self.audio_color(t));
                 let toggle = |label: &'static str, on: bool, m: Option<Message>| controls::toggle_in(label, on && m.is_some(), color, m);
                 let flip = Ov::Keep(if keep.is_some() { None } else { Some(Keep::Repeat) });
                 let repeat = keep.map(|k| Message::Override(id, Ov::Keep(Some(if k.repeats() { Keep::Once } else { Keep::Repeat }))));
-                let toggles = row![
-                    toggle("keep playing", keep.is_some(), Some(Message::Override(id, flip))),
-                    toggle("repeat", keep.is_none_or(Keep::repeats), repeat)
-                ]
-                .spacing(4);
-                body = body.push(row![label("loop wraps"), toggles].spacing(8).align_y(Alignment::Center));
-                if self.settings_of(t).stretch.is_some() {
-                    body = body.push(note("stretched in grains, the 90s sampler way: pitch leaves its length alone. long stretches stutter and buzz at the grain rate. double-click stretch for plain speed again."));
+                let stretched = self.settings_of(t).stretch.is_some();
+                let mut says = String::new();
+                if stretched {
+                    says.push_str("stretched in grains, the 90s sampler way: pitch leaves its length alone. long stretches stutter and buzz at the grain rate. double-click stretch for plain speed again. ");
                 }
-                body = body.push(note(match keep {
-                    None if self.settings_of(t).stretch.is_some() => "plays once, off the grid, starting again with every loop. drag it along time; alt places it freely.",
+                says.push_str(match keep {
+                    None if stretched => "plays once, off the grid, starting again with every loop. drag it along time; alt places it freely.",
                     None => "plays once at its own speed, off the grid, starting again with every loop. pitch changes its speed too: higher is shorter. drag it along time; alt places it freely.",
                     Some(Keep::Repeat) => "keeps playing through the loop on its own clock, and starts again at its own end. stop and play to start it over.",
                     Some(Keep::Once) => "keeps playing through the loop on its own clock, once; then silent until playback starts again.",
-                }));
+                });
+                let (info, unfolded) = self.info_pair("playback.oneshot", says);
+                let toggles = row![
+                    toggle("keep playing", keep.is_some(), Some(Message::Override(id, flip))),
+                    toggle("repeat", keep.is_none_or(Keep::repeats), repeat),
+                    space().width(Length::Fill),
+                    info
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center);
+                body = body.push(grid_row("loop wraps", toggles.into()));
+                body = body.push(unfolded);
             }
         }
         // Its header ("playback") is the inspector's row's (see `panel::rows`).
         body.width(Length::Fill).into()
+    }
+
+    /// The playback grid's width (one inspector column's, inside its margins).
+    fn playback_room(&self) -> f32 {
+        self.col_w() - 2.0 - (theme::PANEL_PAD - 1.0) - 1.0 - super::panel::INSPECTOR_RIGHT
+    }
+
+    /// The faint line under a loop's grid: where its pitch is and how it is fitted.
+    fn loop_status(&self, t: TrackId, keep: bool) -> String {
+        if keep {
+            let now = self.transpose_note(t);
+            let first = now.split(". ").next().unwrap_or("").trim_end_matches('.');
+            format!("{first} · fitted by time stretch, repeats to the end")
+        } else {
+            "fitted by speed: its pitch follows the tempo · repeats to the end".to_string()
+        }
+    }
+
+    /// An audio loop's snap: a compact chooser ("snap 1/4"), its list in a popover.
+    fn snap_chooser(&self, t: TrackId) -> Element<'_, Message> {
+        use super::parts::PartMsg;
+        use crate::model::settings::PartSnap;
+        use crate::state::Popup;
+        let (id, snap) = (t.0, self.part_snap(t));
+        let open = self.view.popup == Some(Popup::PartSnap(id));
+        let words = row![text("snap").type_size(theme::CAPTION).color(theme::text_faint()), text(snap.label()).type_size(TEXT_SM)].spacing(5).align_y(Alignment::Center);
+        let trigger = button(controls::with_caret(words, open)).padding([3, 8]).style(theme::trigger(open)).on_press(Message::Toggle(Popup::PartSnap(id)));
+        let trigger = crate::ui::audio_header::tip(trigger.into(), "snap: what the loop's ends, its start and its drags step by");
+        let list = open.then(|| {
+            let items = PartSnap::ALL.into_iter().map(|s| crate::ui::menu::item(s.label(), Message::Part(PartMsg::Snap(id, s)), s == snap)).collect();
+            crate::ui::menu::panel(crate::ui::menu::list(items, None, 96.0, 300.0))
+        });
+        crate::ui::popover::anchored(trigger, list, crate::ui::popover::Align::End, Message::Dismiss).into()
     }
 
     /// A one-shot's time stretch: its length (25 to 800 %; off: vari-speed) and grain (5 to
@@ -434,6 +478,24 @@ impl Tangents {
         }
         container(r).padding(1).style(controls::capsule).into()
     }
+}
+
+/// The playback grid's rows' height and the room between them; a loop's length row's width
+/// with its quick choices beside the stepper (else they go under it).
+const PLAYBACK_ROW_H: f32 = 26.0;
+const PLAYBACK_GAP: f32 = 2.0;
+const LENGTH_ROW_W: f32 = 272.0;
+use super::parts::STEPPER_W;
+
+/// A row of the playback grid: its label in the label column, `control` from the control
+/// column's left edge, one row's height.
+fn grid_row<'a>(name: &'static str, control: Element<'a, Message>) -> Element<'a, Message> {
+    container(row![label(name), control].spacing(8).align_y(Alignment::Center)).width(Length::Fill).height(PLAYBACK_ROW_H).align_y(Alignment::Center).into()
+}
+
+/// The faint one-line state under the grid (cut where it is too long).
+fn status<'a>(s: String) -> Element<'a, Message> {
+    container(text(s).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true).into()
 }
 
 pub(super) fn label<'a>(s: &'static str) -> Element<'a, Message> {

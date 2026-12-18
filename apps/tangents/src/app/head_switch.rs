@@ -161,12 +161,23 @@ impl Tangents {
         let t = self.studio.channel_track(ch)?;
         let drums = matches!(ch, Channel::Drums | Channel::DrumTrack(_));
         let segments = self.head_segments()?;
-        let sound = if drums { self.drum_switch(t) } else { self.inst_switch(t) };
         // (Given back the room the inspector's rows are pulled up by, `panel::row_edge`: the
         // first of them, the switch's capsule or the midi out row, whole under the list's top.)
         let top = column![self.midi_out_detail(t), self.head_switch(segments, drums), self.head_panels(segments)]
             .padding(Padding { top: ROW_LIFT, ..Padding::ZERO });
-        Some(column![top, sound].spacing(theme::CARD_GAP).into())
+        Some(top.into())
+    }
+
+    /// The inspected instrument or drum track's sound chooser (the instrument switch, the
+    /// kit's), first in the sound tab (see `inspector_tabs`).
+    pub(super) fn sound_chooser(&self) -> Option<Element<'_, Message>> {
+        let ch = self.tab();
+        if !matches!(ch, Channel::Inst(_) | Channel::Roll(_) | Channel::Drums | Channel::DrumTrack(_)) {
+            return None;
+        }
+        let t = self.studio.channel_track(ch)?;
+        self.head_segments()?;
+        Some(if matches!(ch, Channel::Drums | Channel::DrumTrack(_)) { self.drum_switch(t) } else { self.inst_switch(t) })
     }
 }
 

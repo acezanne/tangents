@@ -86,6 +86,10 @@ pub enum Icon {
     Perf,
     /// A wave tool mode: two cycles of that wave (see `model::wave`).
     Shape(crate::model::wave::WaveKind),
+    /// The inspector's two columns (sound beside fx).
+    Columns,
+    /// A description behind it: a circled "i" (see `ui::info`).
+    Info,
     /// A new version: a stem with a branch off it, a dot at each end.
     Version,
     /// The history: a clock face, its hands at ten to two, an arrow going back round its rim.
@@ -356,6 +360,15 @@ fn shape(icon: Icon) -> (Path, bool) {
         Icon::Window => {
             b.rectangle(p(4.0, 5.0), Size::new(16.0, 14.0));
             poly(b, &[(4.0, 9.0), (20.0, 9.0)]);
+        }
+        Icon::Columns => {
+            b.rectangle(p(4.0, 5.0), Size::new(7.0, 14.0));
+            b.rectangle(p(13.0, 5.0), Size::new(7.0, 14.0));
+        }
+        Icon::Info => {
+            b.circle(p(12.0, 12.0), 9.0);
+            poly(b, &[(12.0, 11.0), (12.0, 16.5)]);
+            poly(b, &[(12.0, 7.6), (12.0, 7.7)]);
         }
         Icon::Shape(kind) => {
             // Two cycles (random: six steps, perlin: three features) between x 3 and 21, y 6 to 18.

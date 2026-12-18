@@ -1057,7 +1057,7 @@ pub fn fill(c: Color) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style { background: Some(Background::Color(c)), border: border(Color::TRANSPARENT, 0.0, 1.0), ..container::Style::default() }
 }
 
-/// A thin slider: a hairline rail lit up to the value, a small round handle.
+/// A thin slider: a hairline rail lit up to the value, the shared ring for its handle.
 pub fn thin_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
     let hot = !matches!(status, slider::Status::Active);
     slider::Style {
@@ -1066,16 +1066,11 @@ pub fn thin_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
             width: 2.0,
             border: border(Color::TRANSPARENT, 0.0, 1.0),
         },
-        handle: slider::Handle {
-            shape: slider::HandleShape::Circle { radius: if hot { 6.0 } else { 5.0 } },
-            background: Background::Color(if hot { text() } else { text_dim() }),
-            border_width: 0.0,
-            border_color: Color::TRANSPARENT,
-        },
+        handle: crate::ui::ring::handle(status),
     }
 }
 
-/// The zoom sliders: a hairline rail in quiet whites (a view, not a value), a small handle.
+/// The zoom sliders: a hairline rail in quiet whites (a view, not a value), the shared ring.
 pub fn zoom_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
     let hot = !matches!(status, slider::Status::Active);
     slider::Style {
@@ -1084,12 +1079,7 @@ pub fn zoom_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
             width: 2.0,
             border: border(Color::TRANSPARENT, 0.0, 1.0),
         },
-        handle: slider::Handle {
-            shape: slider::HandleShape::Circle { radius: if hot { 5.5 } else { 4.5 } },
-            background: Background::Color(if hot { text() } else { text_dim() }),
-            border_width: 0.0,
-            border_color: Color::TRANSPARENT,
-        },
+        handle: crate::ui::ring::handle(status),
     }
 }
 

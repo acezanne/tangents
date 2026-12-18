@@ -341,6 +341,8 @@ impl Tangents {
             MixMsg::AddFx(plugin) => {
                 let ch = self.tab();
                 self.view.popup = None;
+                // The new effect where it shows: the fx tab (see `inspector_tabs`).
+                self.show_fx_tab();
                 // tg-chop cranks the track's two sends: made (at off) if missing.
                 let chop = plugin == soundcraft_dsp::plugins::chop::CHOP_INFO.id;
                 let track = self.studio.channel_track(ch).map(|t| t.0);

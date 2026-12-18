@@ -90,6 +90,7 @@ mod os_color;
 pub(crate) mod pad_map;
 mod pad_keys;
 pub mod hotspots;
+pub mod inspector_tabs;
 mod xf_panel;
 mod shape_live;
 mod shape_targets;
@@ -302,6 +303,11 @@ pub enum Message {
     /// The hotspots: the panel, its rows' flames and folds, and the controls shown there (see
     /// `hotspots`).
     Hot(hotspots::HotMsg),
+    /// The inspector's tabs, columns and peek (see `inspector_tabs`).
+    Insp(inspector_tabs::InspMsg),
+    /// A description's info icon: its text unfolded under its row, or folded (by key; see
+    /// `ui::info`).
+    Info(&'static str),
     /// Add a piano roll instrument (an undo step).
     AddRollTrack,
     /// The computer keyboard's notes end (the window lost focus).
@@ -818,7 +824,10 @@ pub(crate) fn window_event(e: iced::Event, status: iced::event::Status, id: wind
         // A turn some widget took: a scrollbar shows (see `scroll_fade`).
         iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. }) if status == iced::event::Status::Captured => Message::Scrolled,
         // A drag in the chord panel ends wherever the button comes up.
+        // (So does a press or drag begun on the peeking panel: see `inspector_tabs`.)
         iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Message::Chords(chords::ChordMsg::Panel(chord_panel::PanelMsg::Release)),
+        // A press, wherever it lands: one begun on the peeking panel keeps it while held.
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)) => Message::Insp(inspector_tabs::InspMsg::Button(true)),
         _ => return None,
     };
     Some(Message::In(id, Box::new(m)))
@@ -970,6 +979,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         return app.look_part(name);
     }
     if let Some(done) = hotspots::look_step(app, name) {
+        return done;
+    }
+    if let Some(done) = inspector_tabs::look_step(app, name) {
         return done;
     }
     // Block chords, a chord dragged onto the canvas, a shape's menu, modulation curves (see
@@ -2109,6 +2121,7 @@ impl Tangents {
         app.apply_free_run();
         app.load_device_prefs();
         app.load_rig_prefs();
+        app.load_inspector_prefs();
         app.load_midi_prefs();
         app.refresh_lane();
         app.use_kits(false);
@@ -2230,6 +2243,12 @@ impl Tangents {
             Message::KeyPanel(m) => return self.key_msg(m),
             Message::Mid(m) => return self.mid_msg(m),
             Message::Hot(m) => return self.hot_msg(m),
+            Message::Insp(m) => return self.insp_msg(m),
+            Message::Info(key) => {
+                if !self.view.info_open.remove(key) {
+                    self.view.info_open.insert(key);
+                }
+            }
             Message::Roll(input) => self.roll_input(input),
             Message::Canvas(input) => self.canvas_input(input),
             Message::Drums(input) => self.drum_input(input),
@@ -2404,7 +2423,12 @@ impl Tangents {
             Message::DrumSwitch(m) => self.drum_switch_msg(m),
             Message::Device(m) => self.device_msg(m),
             Message::Rig(m) => self.rig_msg(m),
-            Message::Chords(m) => self.chord_msg(m),
+            Message::Chords(m) => {
+                if matches!(m, chords::ChordMsg::Panel(chord_panel::PanelMsg::Release)) {
+                    self.peek_button(false);
+                }
+                self.chord_msg(m)
+            }
             Message::Section(m) => return self.section_msg(m),
             Message::Events(m) => self.events_msg(m),
             Message::Export(m) => return self.export_msg(m),
@@ -2488,6 +2512,7 @@ impl Tangents {
             ("draw edge scroll", self.wrap_scrolling()),
             ("scroll fade", self.scroll_fading()),
             ("slide", self.sliding()),
+            ("peek slide", self.peek_sliding()),
             ("piano room", self.room_frames()),
         ]
         .into_iter()
@@ -2539,6 +2564,7 @@ impl Tangents {
             ("history", self.hist.busy()),
             ("session", self.sess.busy()),
             ("add hover", self.add_hover.busy()),
+            ("peek", self.peek_waiting()),
         ]
         .into_iter()
         .filter_map(|(n, on)| on.then_some(n))
@@ -2572,6 +2598,8 @@ impl Tangents {
             self.wake.subscription().map(|()| Message::Tick(Instant::now())),
             // Keys, close buttons, drops and moves by window: each window's go to it.
             iced::event::listen_with(window_event),
+            // The pointer's moves, only while the folded panel peeks (see `inspector_tabs`).
+            if self.view.peek.shown { iced::event::listen_with(inspector_tabs::peek_event) } else { Subscription::none() },
             window::close_requests().map(|id| Message::In(id, Box::new(Message::CloseRequested))),
         ])
     }
@@ -2883,6 +2911,7 @@ impl Tangents {
         self.zoom_tick(now);
         self.scroll_fade_tick();
         self.slide_tick();
+        self.peek_tick(now);
         self.room_tick(now);
         self.project_panel_tick(now);
         self.gallery_poll();

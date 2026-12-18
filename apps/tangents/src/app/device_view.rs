@@ -247,7 +247,7 @@ impl Tangents {
         let extras = UNSET_W + if p.cc.is_some() && p.nrpn.is_some() { 34.0 } else { 0.0 };
         // The pane less its chrome and the scrollbar's gutter, less the pin, the bar, the value,
         // the buttons and the gaps between them.
-        let room = self.view.pane_w - 2.0 * theme::PANEL_PAD - 14.0 - (20.0 + BAR_W + VALUE_W + extras + 24.0);
+        let room = self.pane_w() - 2.0 * theme::PANEL_PAD - 14.0 - (20.0 + BAR_W + VALUE_W + extras + 24.0);
         let long = name.chars().count() as f32 * CHAR_W > room;
         let name_el =
             container(text(name).type_size(TEXT_SM).color(if set.is_some() { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None))

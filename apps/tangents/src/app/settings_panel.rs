@@ -393,6 +393,13 @@ const SETTINGS_KEY: &str = if cfg!(target_os = "macos") { "⌘ ," } else { "⌃ 
 fn tab<'a>(t: SettingsTab, on: bool) -> Element<'a, Message> {
     let ink = if on { theme::text() } else { theme::text_dim() };
     let words = row![icon(t.icon(), sz_icon(), ink), text(t.label()).type_size(TAB).wrapping(text::Wrapping::None)].spacing(7).align_y(Alignment::Center);
+    word_tab(words.into(), on, Some(Message::Look(LookMsg::Tab(t))))
+}
+
+/// A tab in the settings' style (the inspector's sound and fx share it): `words` centred over
+/// its stretch of one thin rule, lit in the accent while `on`; the words brighten under the
+/// pointer. No `press`: a heading only (as the inspector's two columns have them).
+pub(super) fn word_tab<'a>(words: Element<'a, Message>, on: bool, press: Option<Message>) -> Element<'a, Message> {
     let rule: Element<'a, Message> = if on {
         container(space().height(2)).width(Length::Fill).height(2).style(|_: &Theme| container::Style {
             background: Some(Background::Color(theme::accent())),
@@ -415,7 +422,7 @@ fn tab<'a>(t: SettingsTab, on: bool) -> Element<'a, Message> {
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style { text_color: if on || hot { theme::text() } else { theme::text_dim() }, ..button::Style::default() }
         })
-        .on_press(Message::Look(LookMsg::Tab(t)))
+        .on_press_maybe(press)
         .into()
 }
 
