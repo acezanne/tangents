@@ -20,8 +20,8 @@ use iced::widget::shader::{self, Viewport};
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
-/// The uniform block: a matrix, eleven vectors, the 23 vectors of the keys' dips.
-const UNIFORM_BYTES: u64 = 64 + 16 * 11 + 16 * 23;
+/// The uniform block: a matrix, twelve vectors, the 23 vectors of the keys' dips.
+const UNIFORM_BYTES: u64 = 64 + 16 * 12 + 16 * 23;
 
 /// What one frame draws.
 #[derive(Debug, Clone)]
@@ -52,6 +52,10 @@ pub struct Frame {
     pub warmth: f32,
     pub brightness: f32,
     pub grain: bool,
+    /// The piano shown; the `real` model's wood (linear) and gloss (0 … 1).
+    pub model: scene::Model,
+    pub wood: [f32; 3],
+    pub gloss: f32,
     /// 88 keys, then the three pedals, each 0 (up) … 1 (down).
     pub dips: [f32; 92],
 }
@@ -73,8 +77,9 @@ impl Frame {
             .chain([size.0 as f32, size.1 as f32, self.barrel, self.lens])
             .chain([self.warmth, self.brightness, scale, origin[0]])
             .chain([origin[1], b(self.grain), 0.0, 0.0])
-            .chain([b(self.glow), b(self.candles), self.extent, 0.0])
+            .chain([b(self.glow), b(self.candles), self.extent, self.model.index()])
             .chain(self.floor)
+            .chain([self.wood[0], self.wood[1], self.wood[2], self.gloss])
             .chain(self.dips.iter().copied())
             .collect();
         floats.into_iter().flat_map(f32::to_le_bytes).collect()
@@ -106,11 +111,9 @@ pub struct Pipeline {
     blit: wgpu::RenderPipeline,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    index_count: u32,
-    /// The indices before the candlesticks'.
-    candles_at: u32,
     segs: wgpu::Buffer,
-    seg_count: u32,
+    /// Which runs of the buffers each model draws (see `scene::Built`).
+    built: scene::Built,
     uniforms: wgpu::Buffer,
     group: wgpu::BindGroup,
     blit_layout: wgpu::BindGroupLayout,
@@ -224,11 +227,14 @@ impl shader::Pipeline for Pipeline {
             multiview: None,
             cache: None,
         });
-        let mesh = scene::solids();
-        let segs = scene::lines();
+        let mut built = scene::build();
+        let mesh = &built.solids;
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("room3d vertices"), contents: &mesh.vertex_bytes(), usage: wgpu::BufferUsages::VERTEX });
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("room3d indices"), contents: &mesh.index_bytes(), usage: wgpu::BufferUsages::INDEX });
-        let seg_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("room3d lines"), contents: &scene::seg_bytes(&segs), usage: wgpu::BufferUsages::VERTEX });
+        let seg_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("room3d lines"), contents: &scene::seg_bytes(&built.segs), usage: wgpu::BufferUsages::VERTEX });
+        // On the GPU now: only the ranges are kept.
+        built.solids = scene::Solids::default();
+        built.segs = Vec::new();
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("room3d uniforms"),
             size: UNIFORM_BYTES,
@@ -247,10 +253,8 @@ impl shader::Pipeline for Pipeline {
             blit,
             vertices,
             indices,
-            index_count: mesh.indices.len() as u32,
-            candles_at: mesh.candles_at as u32,
             segs: seg_buf,
-            seg_count: segs.len() as u32,
+            built,
             uniforms,
             group,
             blit_layout,
@@ -334,11 +338,20 @@ impl shader::Primitive for Draw {
             pass.set_pipeline(&pipeline.solids);
             pass.set_vertex_buffer(0, pipeline.vertices.slice(..));
             pass.set_index_buffer(pipeline.indices.slice(..), wgpu::IndexFormat::Uint32);
-            let solids = if self.0.candles { pipeline.index_count } else { pipeline.candles_at };
-            pass.draw_indexed(0..solids, 0, 0..1);
+            let b = &pipeline.built;
+            for r in b.solid_ranges(self.0.model) {
+                pass.draw_indexed(r, 0, 0..1);
+            }
+            if self.0.candles {
+                pass.draw_indexed(b.candles.clone(), 0, 0..1);
+            }
             pass.set_pipeline(&pipeline.lines);
             pass.set_vertex_buffer(0, pipeline.segs.slice(..));
-            pass.draw(0..6, 0..pipeline.seg_count);
+            for r in b.line_ranges(self.0.model) {
+                if !r.is_empty() {
+                    pass.draw(0..6, r);
+                }
+            }
             if self.0.candles {
                 pass.set_pipeline(&pipeline.flames);
                 pass.draw(0..6, 0..4);

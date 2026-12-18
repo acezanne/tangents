@@ -5,7 +5,12 @@
 //! - [`camera`]: the eye, orbiting the floor under the pedals (orbit, pan, zoom, the
 //!   security camera; pure, tested);
 //! - [`scene`]: the geometry, the floor's planks, the keys' places and picking (pure, tested);
+//! - [`upright`]: the mahogany upright's geometry (the `lines` and `real` models);
 //! - [`gpu`]: the pipelines and `room.wgsl`, the shading.
+//!
+//! The piano is one of three models ([`scene::Model`]): the sketch, or the mahogany upright as
+//! lines or as lit, polished solids (the wood's colour and gloss the app's). All are built once;
+//! switching draws other ranges of the same buffers, and keeps the eye where it is.
 //!
 //! The app chooses the background and the lines' colour (the glow follows the lines); whether
 //! the room is dark and the lines glow or are inked follows from the two.
@@ -23,6 +28,7 @@ pub mod gpu;
 pub mod scene;
 #[cfg(test)]
 mod tests;
+pub mod upright;
 
 use camera::{Eye, Preset};
 use iced::widget::shader::{self, Action};
@@ -75,6 +81,10 @@ pub struct Room<M> {
     /// The lines' colour (their glow is of it) and the room's background.
     pub ink: Color,
     pub bg: Color,
+    /// The piano shown; the `real` model's wood colour and gloss (0 … 1).
+    pub model: scene::Model,
+    pub wood: Color,
+    pub gloss: f32,
     pub on: fn(Input) -> M,
 }
 
@@ -136,7 +146,7 @@ impl<M> Room<M> {
     /// The candles' places as drawn: kept off the piano and on the lit floor of the floor's
     /// shape now (a candle left outside when the floor shrank is drawn at its edge).
     pub fn candles_at(&self) -> [[f32; 2]; 2] {
-        self.candle_at.map(|p| scene::candle_kept(&camera::ROOM, self.floor, p))
+        self.candle_at.map(|p| scene::candle_kept(&camera::ROOM, self.floor, scene::footprint(self.model), p))
     }
 
     pub fn frame(&self, eye: &Eye, size: iced::Size) -> gpu::Frame {
@@ -166,6 +176,9 @@ impl<M> Room<M> {
             warmth: self.candles.0,
             brightness: self.candles.1,
             grain: true,
+            model: self.model,
+            wood: rgb(self.wood),
+            gloss: self.gloss.clamp(0.0, 1.0),
             dips,
         }
     }
@@ -229,6 +242,7 @@ impl<M> shader::Program<M> for Room<M> {
             state.eye.preset(self.preset.1);
             state.last_step = None;
         }
+        state.eye.keep_out_of(camera::keep_out(self.model));
         match event {
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.ctrl = m.control();
@@ -307,7 +321,7 @@ impl<M> Room<M> {
                     Grip::Candle(i, off) => {
                         // Over the floor under the pointer (kept as the app keeps it).
                         let f = Self::floor_at(&state.eye, bounds, *position)?;
-                        let to = scene::candle_kept(&camera::ROOM, self.floor, [f[0] + off[0], f[1] + off[1]]);
+                        let to = scene::candle_kept(&camera::ROOM, self.floor, scene::footprint(self.model), [f[0] + off[0], f[1] + off[1]]);
                         state.grip = Some((grip, *position));
                         return Some(Action::publish(on(Input::Candle(i, to))).and_capture());
                     }

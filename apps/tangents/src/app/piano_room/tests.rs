@@ -21,6 +21,9 @@ fn plain() -> PianoRoomPrefs {
         key: None,
         snap_live: false,
         snap_file: false,
+        piano: None,
+        wood: None,
+        gloss: None,
     }
 }
 
@@ -473,4 +476,54 @@ fn a_dropped_file_plays_snapped_when_its_switch_is_on() {
     assert_eq!(seen, vec![63, 67, 60], "snapped: {seen:?}");
     let _ = a.update(named(keyboard::key::Named::Escape));
     assert!(held(&a).is_empty(), "nothing hangs");
+}
+
+#[test]
+fn the_piano_model_its_wood_and_gloss_round_trip_through_the_prefs() {
+    use crate::model::theme::Mode;
+    use crate::ui::room3d::scene::Model;
+    let fresh = RoomState::new(None, Default::default());
+    assert_eq!((fresh.piano, fresh.gloss), (Model::Sketch, super::GLOSS), "the sketch at first");
+    assert_eq!(fresh.colour(RoomColour::Wood, Mode::Dark), (super::WOOD, false));
+    let defaults = serde_json::to_string(&fresh.prefs()).unwrap();
+    for k in ["piano", "wood", "gloss"] {
+        assert!(!defaults.contains(k), "defaults write nothing: {defaults}");
+    }
+    let mut r = RoomState::new(None, Default::default());
+    r.piano = Model::Real;
+    r.gloss = 0.3;
+    r.set_colour(RoomColour::Wood, Mode::Light, Some(iced::Color::from_rgb8(0x7a, 0x35, 0x18)));
+    let prefs = Prefs { piano_room: Some(r.prefs()), ..Prefs::default() };
+    let json = serde_json::to_string(&prefs).unwrap();
+    let back: Prefs = serde_json::from_str(&json).unwrap();
+    let b = RoomState::new(Some(&back), Default::default());
+    assert_eq!((b.piano, b.gloss), (Model::Real, 0.3));
+    // One wood for both theme modes.
+    assert_eq!(b.colour(RoomColour::Wood, Mode::Dark), (iced::Color::from_rgb8(0x7a, 0x35, 0x18), true));
+    // Nonsense reads as the defaults.
+    let wild = PianoRoomPrefs { piano: Some("grand".into()), wood: Some("mahogany".into()), gloss: Some(f32::NAN), ..plain() };
+    let w = RoomState::new(Some(&Prefs { piano_room: Some(wild), ..Prefs::default() }), Default::default());
+    assert_eq!((w.piano, w.wood.clone(), w.gloss), (Model::Sketch, None, super::GLOSS));
+}
+
+#[test]
+fn the_wood_and_gloss_answer_only_for_the_real_model_and_switching_keeps_the_rest() {
+    use crate::ui::range::RangeInput;
+    use crate::ui::room3d::scene::Model;
+    let mut a = entered();
+    let _ = a.update(Message::Room(RoomMsg::Gloss(RangeInput::Drag(0, -0.5))));
+    let _ = a.update(Message::Room(RoomMsg::ColourOpen(RoomColour::Wood)));
+    assert_eq!((a.room.gloss, a.room.colour_open), (super::GLOSS, None), "inert for the sketch");
+    let candles = a.room.candle_at;
+    let _ = a.update(Message::Room(RoomMsg::Piano(Model::Real)));
+    let _ = a.update(Message::Room(RoomMsg::Gloss(RangeInput::Drag(0, -0.5))));
+    assert!((a.room.gloss - (super::GLOSS - 0.5)).abs() < 1e-6);
+    let _ = a.update(Message::Room(RoomMsg::ColourOpen(RoomColour::Wood)));
+    assert_eq!(a.room.colour_open, Some(RoomColour::Wood));
+    let _ = a.update(Message::Room(RoomMsg::Piano(Model::Lines)));
+    assert_eq!(a.room.colour_open, None, "the wood's picker closes with the real model");
+    assert_eq!(a.room.candle_at, candles);
+    let s = a.room_scene();
+    assert_eq!(s.model, Model::Lines);
+    let _ = a.view();
 }

@@ -28,6 +28,10 @@
 //! places are kept in the prefs. **The floor pad** sets how far the planks reach before they
 //! fade (across) and how long the fade is (up); the default puck is the floor as it was.
 //!
+//! **The piano** is one of three models (the panel's switch, kept in the prefs): the sketch,
+//! or the mahogany upright as lines or real (lit, polished; its wood colour and gloss set in
+//! the panel, for that model only). Switching keeps the eye and everything else.
+//!
 //! **Snap to scale** (the panel's top: the room's own root and scale, C major at first, and two
 //! switches, both off at first): notes played live (clicked, typed, the devices') and a file's
 //! notes go to the nearest pitch of the scale, each with its own switch (see `sound::Snap`).
@@ -63,6 +67,9 @@ pub const SCALE: &str = "major";
 pub const ROLL_H: f32 = 120.0;
 pub const ROLL_MIN: f32 = 48.0;
 pub const ROLL_MAX: f32 = 420.0;
+/// The real model's wood at first (a deep wine-red mahogany) and its gloss.
+pub const WOOD: iced::Color = iced::Color { r: 0x4c as f32 / 255.0, g: 0x10 as f32 / 255.0, b: 0x0d as f32 / 255.0, a: 1.0 };
+pub const GLOSS: f32 = 0.85;
 /// The computer keyboard's octave at first (c4: middle c) and its velocity step.
 const OCTAVE: i8 = 4;
 const VELOCITY_STEP: u8 = 20;
@@ -110,6 +117,10 @@ pub enum RoomMsg {
     /// The snap switches (true: pressed; the release does nothing): notes played live, a file's.
     SnapLive(bool),
     SnapFile(bool),
+    /// The piano model.
+    Piano(scene::Model),
+    /// The real model's gloss slider.
+    Gloss(crate::ui::range::RangeInput),
 }
 
 /// The room's two colours.
@@ -117,6 +128,8 @@ pub enum RoomMsg {
 pub enum RoomColour {
     Background,
     Lines,
+    /// The real model's wood (one for both theme modes).
+    Wood,
 }
 
 impl RoomColour {
@@ -126,6 +139,7 @@ impl RoomColour {
         match self {
             RoomColour::Background => "background",
             RoomColour::Lines => "lines",
+            RoomColour::Wood => "wood",
         }
     }
 
@@ -135,13 +149,16 @@ impl RoomColour {
         match self {
             RoomColour::Background => theme::background(),
             RoomColour::Lines => theme::text(),
+            RoomColour::Wood => WOOD,
         }
     }
 
-    fn slot(self, c: &mut RoomColors) -> &mut Option<String> {
+    /// Its slot among a theme mode's colours (the wood has none: it is the room's own).
+    fn slot(self, c: &mut RoomColors) -> Option<&mut Option<String>> {
         match self {
-            RoomColour::Background => &mut c.background,
-            RoomColour::Lines => &mut c.lines,
+            RoomColour::Background => Some(&mut c.background),
+            RoomColour::Lines => Some(&mut c.lines),
+            RoomColour::Wood => None,
         }
     }
 
@@ -149,6 +166,7 @@ impl RoomColour {
         match self {
             RoomColour::Background => c.background.as_deref(),
             RoomColour::Lines => c.lines.as_deref(),
+            RoomColour::Wood => None,
         }
     }
 }
@@ -176,6 +194,10 @@ pub struct RoomState {
     pub scale: String,
     pub snap_live: bool,
     pub snap_file: bool,
+    /// The piano shown, and the real model's wood ("#rrggbb", `None` the mahogany) and gloss.
+    pub piano: scene::Model,
+    pub wood: Option<String>,
+    pub gloss: f32,
     /// A view for the room to go to (the look's steps), once per number.
     pub preset: (u32, Preset),
     /// The room's clock: when the room opened, and the seconds since.
@@ -227,6 +249,9 @@ impl RoomState {
             scale: saved.and_then(|s| s.key.as_ref()).map(|k| k.1.clone()).filter(|m| crate::model::scales::is_mode(m)).unwrap_or_else(|| SCALE.to_string()),
             snap_live: saved.is_some_and(|s| s.snap_live),
             snap_file: saved.is_some_and(|s| s.snap_file),
+            piano: saved.and_then(|s| s.piano.as_deref()).and_then(scene::Model::from_label).unwrap_or_default(),
+            wood: saved.and_then(|s| s.wood.clone()).filter(|h| crate::model::theme::parse_hex(h).is_some()),
+            gloss: saved.and_then(|s| s.gloss).filter(|g| g.is_finite()).map_or(GLOSS, |g| g.clamp(0.0, 1.0)),
             preset: (0, Preset::Home),
             since: None,
             time: 0.0,
@@ -258,6 +283,9 @@ impl RoomState {
             key: (self.root != 0 || self.scale != SCALE).then(|| (self.root, self.scale.clone())),
             snap_live: self.snap_live,
             snap_file: self.snap_file,
+            piano: (self.piano != scene::Model::Sketch).then(|| self.piano.label().to_string()),
+            wood: self.wood.clone(),
+            gloss: (self.gloss != GLOSS).then_some(self.gloss),
         }
     }
 
@@ -293,7 +321,8 @@ impl RoomState {
 
     /// `which` colour in `mode` (the theme's own while none is kept), and whether one is kept.
     pub fn colour(&self, which: RoomColour, mode: Mode) -> (iced::Color, bool) {
-        match which.kept(self.colours(mode)).and_then(crate::model::theme::parse_hex) {
+        let kept = if which == RoomColour::Wood { self.wood.as_deref() } else { which.kept(self.colours(mode)) };
+        match kept.and_then(crate::model::theme::parse_hex) {
             Some([r, g, b]) => (iced::Color::from_rgb8(r, g, b), true),
             None => (which.default_colour(), false),
         }
@@ -303,7 +332,11 @@ impl RoomState {
     pub fn set_colour(&mut self, which: RoomColour, mode: Mode, c: Option<iced::Color>) {
         let hex = crate::ui::palette::hex;
         let d = hex(which.default_colour());
-        *which.slot(self.colours_mut(mode)) = c.map(hex).filter(|h| *h != d);
+        let h = c.map(hex).filter(|h| *h != d);
+        match which.slot(self.colours_mut(mode)) {
+            Some(slot) => *slot = h,
+            None => self.wood = h,
+        }
     }
 
     /// The room's clock at `now` (seconds since it opened).
@@ -389,6 +422,9 @@ impl Tangents {
                 self.room_save_prefs();
             }
             RoomMsg::CandlesShown(false) => {}
+            // The wood is the real model's only.
+            RoomMsg::ColourOpen(RoomColour::Wood) | RoomMsg::ColourReset(RoomColour::Wood) | RoomMsg::ColourPick(RoomColour::Wood, _)
+                if self.room.piano != scene::Model::Real => {}
             RoomMsg::ColourOpen(w) => self.room_colour_open(w),
             RoomMsg::ColourPick(w, i) => self.room_colour_pick(w, i),
             RoomMsg::ColourReset(w) => {
@@ -419,6 +455,14 @@ impl Tangents {
                 self.room_key_changed();
             }
             RoomMsg::SnapLive(false) | RoomMsg::SnapFile(false) => {}
+            RoomMsg::Piano(m) => {
+                self.room.piano = m;
+                if m != scene::Model::Real && self.room.colour_open == Some(RoomColour::Wood) {
+                    self.room.colour_open = None;
+                }
+                self.room_save_prefs();
+            }
+            RoomMsg::Gloss(i) => self.room_gloss(i),
         }
         Task::none()
     }
@@ -553,7 +597,7 @@ impl Tangents {
             room3d::Input::Up(k) => self.room_up(sound::FROM_HAND, k),
             room3d::Input::Candle(i, at) => {
                 if self.room.candles_shown && let Some(c) = self.room.candle_at.get_mut(i) {
-                    *c = scene::candle_kept(&room3d::camera::ROOM, scene::FloorShape::from_pad(self.room.floor), at);
+                    *c = scene::candle_kept(&room3d::camera::ROOM, scene::FloorShape::from_pad(self.room.floor), scene::footprint(self.room.piano), at);
                 }
             }
             room3d::Input::CandleDone => self.room_save_prefs(),
@@ -715,6 +759,23 @@ impl Tangents {
         }
     }
 
+    /// The gloss slider (the real model's only): dragged, reset; kept when let go.
+    fn room_gloss(&mut self, i: crate::ui::range::RangeInput) {
+        use crate::ui::range::RangeInput;
+        if self.room.piano != scene::Model::Real {
+            return;
+        }
+        match i {
+            RangeInput::Drag(_, dn) => self.room.gloss = (self.room.gloss + dn).clamp(0.0, 1.0),
+            RangeInput::Reset(_) => {
+                self.room.gloss = GLOSS;
+                self.room_save_prefs();
+            }
+            RangeInput::End(_) => self.room_save_prefs(),
+            RangeInput::Begin(_) | RangeInput::Context(..) => {}
+        }
+    }
+
     fn room_candles(&mut self, i: crate::ui::xy::XyInput) {
         use crate::ui::xy::{XyInput, dragged};
         let c = &mut self.room.candles;
@@ -814,6 +875,9 @@ impl Tangents {
             preset: r.preset,
             ink: r.colour(RoomColour::Lines, mode).0,
             bg: r.colour(RoomColour::Background, mode).0,
+            model: r.piano,
+            wood: r.colour(RoomColour::Wood, mode).0,
+            gloss: r.gloss,
             on: |i| Message::Room(RoomMsg::Pointer(i)),
         }
     }
@@ -826,7 +890,9 @@ impl Tangents {
     /// `piano-room:corner` (the security camera), `piano-room:chord` (a few keys held and notes
     /// floating), `piano-room:folded` (the panel folded), `piano-room:candles-off` (the candles
     /// hidden), `piano-room:colours` (a deep blue background, gold lines), `piano-room:picker`
-    /// (the background's picker open).
+    /// (the background's picker open), `piano-room:sketch`, `piano-room:lines`,
+    /// `piano-room:real` (the piano model), `piano-room:gloss0` (the real model's gloss at 0),
+    /// `piano-room:wood` (another wood colour).
     pub(super) fn look_room(&mut self, what: &str) -> bool {
         if !self.room.open {
             self.room_enter();
@@ -869,6 +935,19 @@ impl Tangents {
                 let mode = self.look.prefs.mode;
                 self.room.set_colour(RoomColour::Background, mode, Some(iced::Color::from_rgb8(0x0c, 0x16, 0x30)));
                 self.room.set_colour(RoomColour::Lines, mode, Some(iced::Color::from_rgb8(0xe8, 0xc0, 0x60)));
+                return true;
+            }
+            "piano-room:sketch" | "piano-room:lines" | "piano-room:real" => {
+                self.room.piano = what.strip_prefix("piano-room:").and_then(scene::Model::from_label).unwrap_or_default();
+                return true;
+            }
+            "piano-room:gloss0" => {
+                self.room.gloss = 0.0;
+                return true;
+            }
+            "piano-room:wood" => {
+                // A lighter, browner mahogany.
+                self.room.wood = Some("#7a3518".into());
                 return true;
             }
             "piano-room:picker" => {

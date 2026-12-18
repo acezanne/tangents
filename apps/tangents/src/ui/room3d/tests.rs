@@ -8,16 +8,19 @@ fn on_screen(e: &Eye, p: [f32; 3]) -> [f32; 2] {
 }
 
 #[test]
-fn the_arrival_looks_from_the_front_left_and_above_at_the_floor_under_the_pedals() {
+fn the_arrival_looks_from_the_treble_end_a_little_above_at_the_floor_under_the_pedals() {
     let e = Eye::default();
     let o = e.shown;
     assert_eq!(o.pivot, camera::PIVOT);
     assert!(camera::PIVOT[1] == 0.0 && camera::PIVOT[0] == 0.0 && (0.03..0.14).contains(&camera::PIVOT[2]), "on the floor under the pedals");
     let p = e.pose();
-    assert!(p.pos[0] < 0.0 && p.pos[2] > 0.0, "in front, to the piano's left: {p:?}");
-    let az = (-p.pos[0]).atan2(p.pos[2] - camera::PIVOT[2]).to_degrees();
+    assert!(p.pos[0] > 0.0 && p.pos[2] > 0.0, "in front, off the keyboard's right (treble) end: {p:?}");
+    let az = p.pos[0].atan2(p.pos[2] - camera::PIVOT[2]).to_degrees();
     assert!((28.0..37.0).contains(&az), "about a third of a right angle round: {az}");
-    assert!(p.pitch < -0.3, "looking down: {p:?}");
+    // The view's middle looks about 15–18° down.
+    let (_, d) = e.ray(0.0, 0.0, 1.6);
+    let down = -d[1].asin().to_degrees();
+    assert!((15.0..18.0).contains(&down), "the middle of the view {down}° down");
     // The anchor shows where the lens shift puts it: below and left of the middle.
     let s = on_screen(&e, camera::PIVOT);
     assert!((s[0] - camera::SHIFT[0]).abs() < 1e-4 && (s[1] - camera::SHIFT[1]).abs() < 1e-4, "{s:?}");
@@ -29,6 +32,16 @@ fn the_arrival_looks_from_the_front_left_and_above_at_the_floor_under_the_pedals
         let q = on_screen(&e, c);
         assert!(q[0].abs() < 1.0 && q[1].abs() < 1.0, "{c:?} at {q:?}");
     }
+    // The right foot is the nearer: lower on the screen than the left; the keyboard falls a
+    // little from left to right.
+    let (lf, rf) = (on_screen(&e, [-0.7, 0.0, 0.3]), on_screen(&e, [0.7, 0.0, 0.3]));
+    assert!(rf[1] < lf[1] && rf[0] > lf[0], "{lf:?} {rf:?}");
+    let (lk, rk) = (on_screen(&e, [-0.6, scene::KEY_TOP, scene::KEY_FRONT]), on_screen(&e, [0.6, scene::KEY_TOP, scene::KEY_FRONT]));
+    assert!(rk[1] < lk[1], "{lk:?} {rk:?}");
+    // The closest view: still from above the keys.
+    let mut n = Eye::default();
+    n.preset(Preset::Near);
+    assert!(n.pose().pos[1] > scene::KEY_TOP + 0.05, "{:?}", n.pose());
 }
 
 #[test]
@@ -168,11 +181,11 @@ fn rays_pick_the_right_keys_and_black_keys_win_on_top() {
 fn the_room_is_open_only_the_floor_and_the_piano_are_drawn() {
     use scene::Kind;
     let lines = scene::lines();
-    assert!(lines.iter().all(|s| matches!(s.kind, Kind::Plank | Kind::Nail | Kind::Piano)));
+    assert!(lines.iter().all(|s| matches!(s.kind, Kind::Plank | Kind::Nail | Kind::Piano | Kind::Fine)));
     // Nothing stands up but the piano: every other line lies on the floor.
-    let raised = lines.iter().filter(|s| s.kind != Kind::Piano).filter(|s| s.a[1] > 0.01 || s.b[1] > 0.01).count();
+    let raised = lines.iter().filter(|s| !matches!(s.kind, Kind::Piano | Kind::Fine)).filter(|s| s.a[1] > 0.01 || s.b[1] > 0.01).count();
     assert_eq!(raised, 0, "no walls, no ceiling, no window, no door");
-    let piano_top = lines.iter().filter(|s| s.kind == Kind::Piano).map(|s| s.a[1].max(s.b[1])).fold(0.0f32, f32::max);
+    let piano_top = lines.iter().filter(|s| matches!(s.kind, Kind::Piano | Kind::Fine)).map(|s| s.a[1].max(s.b[1])).fold(0.0f32, f32::max);
     assert!(piano_top < 1.3, "nothing above the piano: {piano_top}");
 }
 
@@ -274,6 +287,9 @@ fn dummy() -> super::Room<()> {
         preset: (0, Preset::Home),
         ink: iced::Color::WHITE,
         bg: iced::Color::BLACK,
+        model: scene::Model::Sketch,
+        wood: iced::Color::from_rgb8(0x4c, 0x10, 0x0d),
+        gloss: 0.85,
         on: |_| (),
     }
 }
@@ -335,19 +351,19 @@ fn candles_stand_on_the_floor_kept_off_the_piano_and_on_the_lit_floor() {
     use scene::{CANDLES_AT, candle_kept};
     let f = scene::FLOOR;
     for c in CANDLES_AT {
-        assert_eq!(candle_kept(&ROOM, f, c), c, "their places at first are fine");
+        assert_eq!(candle_kept(&ROOM, f, scene::footprint(scene::Model::Sketch), c), c, "their places at first are fine");
     }
     assert!(CANDLES_AT[0][0] < -0.75 && CANDLES_AT[1][0] > 0.75 && CANDLES_AT[0][1] > 0.33, "either side, in front of the feet");
     // Into the piano: out by the nearest side.
-    let q = candle_kept(&ROOM, f, [0.0, 0.3]);
+    let q = candle_kept(&ROOM, f, scene::footprint(scene::Model::Sketch), [0.0, 0.3]);
     assert!(q[1] > 0.33 + scene::CANDLE_R, "{q:?}");
-    let q = candle_kept(&ROOM, f, [0.7, 0.0]);
+    let q = candle_kept(&ROOM, f, scene::footprint(scene::Model::Sketch), [0.7, 0.0]);
     assert!(q[0] > 0.75 + scene::CANDLE_R, "{q:?}");
     // Far out: back on the lit floor, which follows the floor's shape.
-    let q = candle_kept(&ROOM, f, [30.0, -30.0]);
+    let q = candle_kept(&ROOM, f, scene::footprint(scene::Model::Sketch), [30.0, -30.0]);
     assert!(q[0] < ROOM.half_w && q[1] > ROOM.z0, "{q:?}");
     let small = scene::FloorShape::from_pad((0.0, 0.5));
-    let q = candle_kept(&ROOM, small, [3.0, 0.8]);
+    let q = candle_kept(&ROOM, small, scene::footprint(scene::Model::Sketch), [3.0, 0.8]);
     assert!(q[0] <= 1.0 + 1e-4, "{q:?}");
     // The wicks are where the candles stand, on the floor.
     let w = scene::wicks([[1.0, 2.0], [-1.0, 1.5]]);
@@ -399,4 +415,152 @@ fn a_candle_is_picked_and_dragged_over_the_floor_not_the_keys_or_the_eye() {
 fn on_screen_at(e: &Eye, p: [f32; 3], b: iced::Rectangle) -> iced::Point {
     let q = crate::ui::object3d::camera::apply(&e.view_proj(b.width / b.height), p);
     iced::Point::new(b.x + (q[0] + 1.0) * 0.5 * b.width, b.y + (1.0 - q[1]) * 0.5 * b.height)
+}
+
+// ---- the three piano models --------------------------------------------------------------
+
+use scene::Model;
+
+/// The vertices of the index range `r` of the built solids.
+fn vertices_in(b: &scene::Built, r: std::ops::Range<u32>) -> Vec<scene::Vertex> {
+    b.solids.indices[r.start as usize..r.end as usize].iter().map(|i| b.solids.vertices[*i as usize]).collect()
+}
+
+#[test]
+fn the_mahogany_upright_has_the_pianos_measures() {
+    use super::upright::{self, LEG_ANKLE, LEG_KNEE, leg_at};
+    let b = scene::build();
+    let shadow = f32::from(scene::Mat::Shadow as u8);
+    let case: Vec<_> = vertices_in(&b, b.upright.clone()).into_iter().filter(|v| v.key < 0.0 && v.mat != shadow).collect();
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    // The case above the legs: its width, depth (key slip to back) and height.
+    for v in case.iter().filter(|v| v.pos[1] > 0.63) {
+        for i in 0..3 {
+            lo[i] = lo[i].min(v.pos[i]);
+            hi[i] = hi[i].max(v.pos[i]);
+        }
+    }
+    let (w, h, d) = (hi[0] - lo[0], hi[1], hi[2] - lo[2]);
+    assert!((w - 1.51).abs() < 0.01, "151 cm wide: {w}");
+    assert!((h - 1.25).abs() < 0.005, "125 cm tall: {h}");
+    assert!((d - 0.61).abs() < 0.02, "61 cm deep: {d}");
+    assert!(case.iter().all(|v| v.pos[1] >= -1e-6 && v.pos[0].abs() <= upright::HALF_W + 1e-4));
+    // The key bed's underside, the keys' tops; 88 keys (every model's).
+    assert_eq!(upright::KEY_BED, 0.62);
+    let keys = vertices_in(&b, b.keys.clone());
+    let tags: std::collections::BTreeSet<i32> = keys.iter().filter(|v| v.key >= 0.0).map(|v| v.key as i32).collect();
+    assert_eq!(tags.len(), scene::KEYS);
+    let white_top = keys.iter().filter(|v| v.mat == f32::from(scene::Mat::Ivory as u8)).map(|v| v.pos[1]).fold(0.0f32, f32::max);
+    assert!((white_top - 0.74).abs() < 1e-4, "{white_top}");
+    // The keys sit between the cheek blocks, in front of the fallboard.
+    let (k0, _) = scene::key_box(scene::LOWEST);
+    let (_, k1) = scene::key_box(scene::LOWEST + 87);
+    assert!(k0[0] > -0.62 && k1[0] < 0.62 && k1[2] < upright::SLIP_FRONT);
+    // The leg: broad at the knee, tapering steadily to a slim ankle.
+    let (_, knee, ..) = leg_at(LEG_KNEE);
+    let (_, ankle, ..) = leg_at(LEG_ANKLE);
+    assert!((knee - 0.09).abs() < 0.003 && (ankle - 0.045).abs() < 0.003, "{knee} {ankle}");
+    let mut last = knee;
+    for i in 1..=50 {
+        let t = LEG_KNEE + (LEG_ANKLE - LEG_KNEE) * i as f32 / 50.0;
+        let (_, s, ..) = leg_at(t);
+        assert!(s <= last + 1e-6, "monotone taper at {t}: {last} → {s}");
+        last = s;
+    }
+    // Its foot on the toe block, its knee under the key bed.
+    assert!((leg_at(1.0).0 - upright::TOE_TOP).abs() < 1e-5 && (leg_at(0.0).0 - upright::KEY_BED).abs() < 1e-5);
+}
+
+#[test]
+fn each_model_keeps_its_pedals_over_the_anchor_and_draws_its_own_ranges() {
+    let b = scene::build();
+    for (r, name) in [(b.sketch.clone(), "sketch"), (b.upright.clone(), "upright")] {
+        let pedals: Vec<_> = vertices_in(&b, r).into_iter().filter(|v| v.key >= scene::KEYS as f32).collect();
+        assert!(!pedals.is_empty());
+        let (x0, x1) = pedals.iter().fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.pos[0]), a.1.max(v.pos[0])));
+        let (z0, z1) = pedals.iter().fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.pos[2]), a.1.max(v.pos[2])));
+        let p = camera::PIVOT;
+        assert!(x0 < p[0] && p[0] < x1 && z0 < p[2] && p[2] < z1, "{name}: the anchor under the pedals ({x0}…{x1}, {z0}…{z1})");
+    }
+    // The upright as lines: its own lines (feature edges, not every triangle's).
+    let up = (b.upright_lines.end - b.upright_lines.start) as usize;
+    let tris = (b.upright.end - b.upright.start) as usize / 3;
+    assert!(up > 200 && up < tris, "{up} lines for {tris} triangles");
+    assert_eq!(b.line_ranges(Model::Real)[1].len(), 0, "real: no piano lines");
+    assert_eq!(b.line_ranges(Model::Lines)[1], b.upright_lines);
+    assert_eq!(b.solid_ranges(Model::Sketch)[0], b.sketch);
+    assert_eq!(b.solid_ranges(Model::Real)[0], b.upright);
+    println!(
+        "counts: sketch {} tris, {} lines; upright {} tris, {} lines; keys {} tris; floor {} lines; {} vertices in all",
+        (b.sketch.end - b.sketch.start) / 3,
+        b.sketch_lines.len(),
+        tris,
+        up,
+        b.keys.len() / 3,
+        b.floor_lines.len(),
+        b.solids.vertices.len()
+    );
+}
+
+#[test]
+fn keys_are_picked_alike_candles_kept_off_and_the_eye_kept_still_in_every_model() {
+    use iced::widget::shader::Program as _;
+    use iced::{Point, Rectangle, mouse};
+    let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(1440.0, 900.0));
+    let eye = Eye::default();
+    let spots: Vec<Point> = [-0.5, -0.1, 0.0, 0.2, 0.55].iter().map(|x| on_screen_at(&eye, [*x, scene::KEY_TOP, 0.2], bounds)).collect();
+    let picks = |m: Model| -> Vec<Option<u8>> {
+        let room = super::Room::<()> { model: m, ..dummy() };
+        let mut state = super::State::default();
+        // Through the widget, as the pointer does it.
+        spots
+            .iter()
+            .map(|p| {
+                let _ = room.update(&mut state, &iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), bounds, mouse::Cursor::Available(*p));
+                let k = match state.grip {
+                    Some((super::Grip::Keys(k), _)) => k,
+                    _ => None,
+                };
+                let _ = room.update(&mut state, &iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), bounds, mouse::Cursor::Available(*p));
+                k
+            })
+            .collect()
+    };
+    let sketch = picks(Model::Sketch);
+    assert!(sketch.iter().all(Option::is_some), "{sketch:?}");
+    assert_eq!(picks(Model::Lines), sketch);
+    assert_eq!(picks(Model::Real), sketch);
+    // The candles keep off each model's footprint (the upright's toe blocks reach further).
+    for m in Model::ALL {
+        let (hx, back, front) = scene::footprint(m);
+        for p in [[0.7, 0.3], [0.0, 0.0], [-0.74, front - 0.01], [0.3, back + 0.02]] {
+            let q = scene::candle_kept(&ROOM, scene::FLOOR, scene::footprint(m), p);
+            let inside = q[0].abs() < hx + scene::CANDLE_R && q[1] > back - scene::CANDLE_R && q[1] < front + scene::CANDLE_R;
+            assert!(!inside, "{m:?}: {p:?} → {q:?}");
+        }
+        for c in scene::CANDLES_AT {
+            assert_eq!(scene::candle_kept(&ROOM, scene::FLOOR, scene::footprint(m), c), c, "{m:?}: the places at first stand");
+        }
+    }
+    assert!(scene::footprint(Model::Real).2 < 0.33 && scene::footprint(Model::Real).1 < scene::footprint(Model::Sketch).1);
+    // Switching the model keeps the eye where it is; close up it never ends inside the piano.
+    let mut state = super::State::default();
+    let ev = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::new(10.0, 10.0) });
+    let before = state.eye.pose();
+    for m in [Model::Lines, Model::Real, Model::Sketch, Model::Real] {
+        let _ = super::Room::<()> { model: m, ..dummy() }.update(&mut state, &ev, bounds, mouse::Cursor::Available(Point::new(10.0, 10.0)));
+        assert_eq!(state.eye.pose(), before, "{m:?}");
+        assert_eq!(state.eye.keep, camera::keep_out(m));
+    }
+    let mut e = Eye::default();
+    e.keep_out_of(camera::keep_out(Model::Real));
+    for _ in 0..40 {
+        e.wheel(-500.0);
+    }
+    for k in 0..24 {
+        e.look(80.0, if k % 2 == 0 { 30.0 } else { -45.0 });
+        settle(&mut e);
+        let p = e.pose().pos;
+        assert!(!(p[1] < 1.27 && p[0].abs() < 0.78 && p[2] > -0.37 && p[2] < 0.34), "in the upright: {p:?}");
+    }
 }

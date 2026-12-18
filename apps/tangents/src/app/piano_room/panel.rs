@@ -1,8 +1,10 @@
 //! The room's control panel (bottom right, folds away): the room's key and its snap to scale
 //! switches at the top (plain choosers, as the MIDI input's), then tg-piano's own controls
 //! drawn with the inspector's widgets (its two pads, the dynamic range and autotouch, see `panel::piano`), its
-//! hd switch, the MIDI input chooser, the candles' pad and switch, the floor's pad, and the
-//! room's two colours
+//! hd switch, the MIDI input chooser, the candles' pad and switch, the floor's pad, the piano
+//! model's switch (sketch · lines · real) with the real model's wood colour and gloss (always
+//! there, dimmed and inert for the other two, so the panel keeps its shape), and the room's two
+//! colours
 //! (the settings' colour rows and picker, free here). It stands on its own opaque ground (the
 //! theme's panel over the theme's background), so it reads whatever the room's colours are.
 //!
@@ -100,6 +102,7 @@ impl Tangents {
                 .push(self.room_input_row())
                 .push(self.room_candles_pad())
                 .push(self.room_floor_pad())
+                .push(self.room_model())
                 .push(self.room_colours());
             // Taller than the room leaves it: the body scrolls under the header (the chevron
             // stays in reach).
@@ -316,6 +319,32 @@ impl Tangents {
         row![words, space().width(Length::Fill), pad].align_y(Alignment::Center).into()
     }
 
+    /// The piano model's switch, then the real model's wood and gloss (dimmed, inert, for the
+    /// others).
+    fn room_model(&self) -> Element<'_, Message> {
+        use super::scene::Model;
+        let r = &self.room;
+        let options = Model::ALL.into_iter().map(|m| (m.label().to_string(), m == r.piano, Some(Message::Room(RoomMsg::Piano(m))))).collect();
+        let switch = tip(crate::ui::controls::group(options), "the piano: the sketch, or the mahogany upright as lines or real");
+        let label = container(text("piano").type_size(TEXT_SM).color(theme::text_dim())).width(LABEL_W);
+        let mut col = Column::new().spacing(theme::ITEM_GAP).push(row![label, space().width(Length::Fill), switch].align_y(Alignment::Center));
+        let real = r.piano == Model::Real;
+        let mode = self.look.prefs.mode;
+        let (c, own) = r.colour(RoomColour::Wood, mode);
+        let open = real && r.colour_open == Some(RoomColour::Wood);
+        let shown = if real { c } else { theme::fade(c, crate::ui::controls::DISABLED) };
+        let msgs = (Message::Room(RoomMsg::ColourOpen(RoomColour::Wood)), Message::Room(RoomMsg::ColourReset(RoomColour::Wood)));
+        col = col.push(tip(swatch_row(shown, RoomColour::Wood.label(), own, open, msgs, Some(TEXT_SM)), "the real piano's wood (reset: the mahogany)"));
+        if open {
+            let picker = color_picker::view_free(self.palette, c, r.hue, |i| Message::Room(RoomMsg::ColourPick(RoomColour::Wood, i)));
+            col = col.push(container(picker).padding([6, 0]));
+        }
+        let ink = if real { theme::accent() } else { theme::fade(theme::accent(), crate::ui::controls::DISABLED) };
+        let gloss = crate::ui::range::view(Range { heads: vec![r.gloss], ink, automated: false }, |i| Message::Room(RoomMsg::Gloss(i)));
+        col = col.push(tip(labelled("gloss", gloss, format!("{:.0}%", r.gloss * 100.0)), "the real piano's polish: 0 satin, open pored … 100 a mirror"));
+        col.into()
+    }
+
     /// The room's background and lines: a colour row each (as the settings' theme colours), the
     /// open one's picker under it.
     fn room_colours(&self) -> Element<'_, Message> {
@@ -329,6 +358,7 @@ impl Tangents {
             let words = match w {
                 RoomColour::Background => "the room's background: any colour (reset: the theme's)",
                 RoomColour::Lines => "the piano's and the floor's lines, and their glow (reset: the theme's ink)",
+                RoomColour::Wood => "the real piano's wood (reset: the mahogany)",
             };
             col = col.push(tip(row, words));
             if open {

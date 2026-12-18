@@ -228,6 +228,14 @@ pub struct PianoRoomPrefs {
     pub snap_live: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snap_file: bool,
+    /// The piano shown: "lines" or "real" (`None`: the sketch); the real model's wood colour
+    /// ("#rrggbb", `None` the mahogany) and gloss (0 … 1, `None` the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piano: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wood: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<f32>,
 }
 
 /// One theme mode's piano room colours ("#rrggbb"; `None`: the theme's main background, the

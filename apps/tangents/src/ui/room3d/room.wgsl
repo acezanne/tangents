@@ -24,11 +24,14 @@ struct U {
     // x: the composite's y; y: the grain (1/0)
     extra: vec4<f32>,
     // x: the lines glow (added light; 0: ink over the room); y: the candles drawn (1/0);
-    // z: where the floor's fade begins, as a share of the old walls' distance (the floor pad)
+    // z: where the floor's fade begins, as a share of the old walls' distance (the floor pad);
+    // w: the piano model (0 the sketch, 1 the mahogany upright as lines, 2 as real)
     opts: vec4<f32>,
     // The floor's fade: the old walls' half width and half depth, the room's middle (z), and how
     // long the fade is, in the same measure (see `scene::floor_fade_of`).
     floor: vec4<f32>,
+    // rgb: the real model's wood (linear); w: its gloss (0 satin … 1 mirror)
+    wood: vec4<f32>,
     // The keys' dips (0 … 1): 88 keys, then the three pedals.
     dips: array<vec4<f32>, 23>,
 };
@@ -90,6 +93,22 @@ fn floor_shows(a: vec3<f32>, b: vec3<f32>) -> bool {
     let t = clamp(-dot(pa, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
     let m = mix(a, b, t);
     return floor_fade(a) > 0.0 || floor_fade(b) > 0.0 || floor_fade(m) > 0.0;
+}
+
+// The real model is shown (the mahogany upright as lit solids).
+fn real() -> bool {
+    return u.opts.w > 1.5;
+}
+
+// How much the upright's case darkens the floor at `p` (x, z), 0 … 1: close under its body and
+// its toe blocks (as `upright::FOOTPRINT`'s parts).
+fn contact(p: vec2<f32>) -> f32 {
+    let body = abs(p - vec2<f32>(0.0, -0.1625)) - vec2<f32>(0.755, 0.1825);
+    let toe = abs(vec2<f32>(abs(p.x), p.y) - vec2<f32>(0.695, 0.15)) - vec2<f32>(0.06, 0.17);
+    let d_body = length(max(body, vec2<f32>(0.0))) + min(max(body.x, body.y), 0.0);
+    let d_toe = length(max(toe, vec2<f32>(0.0))) + min(max(toe.x, toe.y), 0.0);
+    let d = min(d_body, d_toe);
+    return 1.0 - smoothstep(-0.03, 0.14, d);
 }
 
 // The warm pool each candle leaves on the floor round its foot (0 … about 1).
@@ -191,6 +210,9 @@ fn fs_line(i: LOut) -> @location(0) vec4<f32> {
     var st = i.strength * floor_fade(i.world);
     var warm = candle_light(i.world);
     if (i.world.y < 0.01) {
+        if (real()) {
+            st = st * (1.0 - 0.8 * contact(i.world.xz));
+        }
         let pool = floor_pool(i.world);
         st = st * (1.0 + 2.2 * pool);
         warm = warm + u.flame_col.rgb * pool * 0.6;
@@ -279,23 +301,87 @@ fn light_from(f: vec4<f32>, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, shine: f32
     return vec2<f32>(diff, spec);
 }
 
+// Smooth value noise, 0 … 1.
+fn vnoise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = mix(hash(i), hash(i + vec3<f32>(1.0, 0.0, 0.0)), w.x);
+    let b = mix(hash(i + vec3<f32>(0.0, 1.0, 0.0)), hash(i + vec3<f32>(1.0, 1.0, 0.0)), w.x);
+    let c = mix(hash(i + vec3<f32>(0.0, 0.0, 1.0)), hash(i + vec3<f32>(1.0, 0.0, 1.0)), w.x);
+    let d = mix(hash(i + vec3<f32>(0.0, 1.0, 1.0)), hash(i + vec3<f32>(1.0, 1.0, 1.0)), w.x);
+    return mix(mix(a, b, w.y), mix(c, d, w.y), w.z);
+}
+
+// The mahogany at `p` (its grain along x, y or z for materials 6, 7, 8): the wood's colour with
+// darker streaks along the board, a fine pore texture and a broad figure; the satin end (low
+// gloss) shows the grain more.
+fn mahogany(p: vec3<f32>, m: i32) -> vec3<f32> {
+    var q = p;
+    if (m == 7) {
+        q = vec3<f32>(p.y, p.x, p.z);
+    } else if (m == 8) {
+        q = vec3<f32>(p.z, p.x, p.y);
+    }
+    let wobble = 2.5 * vnoise(q * vec3<f32>(3.0, 6.0, 6.0));
+    let streak = vnoise(vec3<f32>(q.x * 1.6, q.y * 70.0 + wobble, q.z * 70.0 + wobble));
+    let fine = vnoise(vec3<f32>(q.x * 7.0, q.y * 450.0, q.z * 450.0));
+    let figure = vnoise(vec3<f32>(q.x * 0.9, q.y * 11.0, q.z * 11.0));
+    let open = 1.0 - u.wood.w;
+    let dark = smoothstep(0.45, 0.9, streak) * 0.42 + fine * (0.08 + 0.2 * open) + figure * 0.16;
+    return u.wood.rgb * (1.0 - dark * 0.75);
+}
+
+// What a polished surface mirrors along `r` (no room to reflect: the dark above, a soft band of
+// the glowing floor's far edge at the horizon, the candles' warmth below), blurred for `g` low.
+fn env(r: vec3<f32>, g: f32) -> vec3<f32> {
+    let dark = u.ink.w;
+    let sky = u.bg.rgb * mix(0.6, 0.8, dark) + vec3<f32>(0.012, 0.012, 0.016);
+    let w = mix(0.35, 0.06, g);
+    let band = exp(-pow((r.y + 0.04) / w, 2.0)) * sqrt(0.06 / w);
+    let horizon = u.ink.rgb * band * mix(0.12, 0.3, dark);
+    let below = u.flame_col.rgb * (u.flame0.w + u.flame1.w) * 0.12 * smoothstep(0.0, -0.4, r.y);
+    return sky + horizon + below;
+}
+
 @fragment
 fn fs_solid(i: SOut) -> @location(0) vec4<f32> {
     let m = i32(round(i.mat));
-    if (m == 0) {
+    if (m == 11) {
+        // The floor's darkening under the upright (real only).
+        let a = contact(i.world.xz) * 0.55;
+        if (!real() || a < 0.003) {
+            discard;
+        }
+        return vec4<f32>(0.0, 0.0, 0.0, a);
+    }
+    if (m == 0 || (m >= 6 && !real())) {
         return vec4<f32>(encode(u.bg.rgb), 1.0);
     }
     let n = normalize(i.normal);
     let v = normalize(u.eye.xyz - i.world);
+    let r = reflect(-v, n);
+    let fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    let g = u.wood.w;
     var base = vec3<f32>(0.80, 0.76, 0.66);
     var shine = 24.0;
     var spec_k = 0.18;
     var metal = 0.0;
-    if (m == 2) {
-        base = vec3<f32>(0.018, 0.016, 0.016);
-        shine = 90.0;
-        spec_k = 0.9;
-    } else if (m == 3) {
+    var key = false;
+    if (m == 1) {
+        // Ivory: a warm white; the front under the lip a little shaded.
+        base = vec3<f32>(0.88, 0.85, 0.78);
+        if (n.z > 0.7 && i.world.y < 0.74 - 0.0045) {
+            base = base * 0.8;
+        }
+        key = true;
+    } else if (m == 2) {
+        // Ebony: satin.
+        base = vec3<f32>(0.022, 0.02, 0.02);
+        shine = 40.0;
+        spec_k = 0.45;
+        key = true;
+    } else if (m == 3 || m == 9) {
         base = vec3<f32>(0.78, 0.55, 0.22);
         shine = 60.0;
         spec_k = 1.6;
@@ -308,19 +394,47 @@ fn fs_solid(i: SOut) -> @location(0) vec4<f32> {
         base = vec3<f32>(0.32, 0.035, 0.05);
         shine = 4.0;
         spec_k = 0.02;
+    } else if (m == 10) {
+        // The plate's cut-outs: the dark wood behind.
+        base = vec3<f32>(0.012, 0.004, 0.003);
+        shine = 4.0;
+        spec_k = 0.0;
+    } else if (m >= 6 && m <= 8) {
+        base = mahogany(i.world, m);
+        shine = mix(16.0, 4000.0, g * g);
+        spec_k = mix(0.1, 0.45, g);
     }
     let a = light_from(u.flame0, i.world, n, v, shine);
     let b = light_from(u.flame1, i.world, n, v, shine);
-    let lc = u.flame_col.rgb;
+    var lc = u.flame_col.rgb;
     let dark = u.ink.w;
     // A dim room: a little light from everywhere (more in the light theme), cool.
-    let amb = mix(vec3<f32>(0.42, 0.44, 0.48), vec3<f32>(0.016, 0.018, 0.026), dark) * (0.6 + 0.4 * max(n.y, 0.0));
+    var amb = mix(vec3<f32>(0.42, 0.44, 0.48), vec3<f32>(0.016, 0.018, 0.026), dark) * (0.6 + 0.4 * max(n.y, 0.0));
+    if (key) {
+        // The keys read as ivory and ebony even by dim candles: their light less orange, and
+        // a small warm ambient of their own.
+        lc = mix(lc, vec3<f32>(dot(lc, vec3<f32>(0.3, 0.55, 0.15))), 0.65);
+        amb = amb + vec3<f32>(0.2, 0.19, 0.175) * dark * (0.5 + 0.5 * max(n.y, 0.0));
+    }
     let diffuse = base * (amb + lc * (a.x + b.x) * 1.4) * (1.0 - 0.85 * metal);
     let spec_col = mix(vec3<f32>(1.0), base, metal);
-    var col = diffuse + spec_col * lc * (a.y + b.y) * spec_k;
+    var spec = (a.y + b.y) * spec_k;
+    if (m >= 6 && m <= 8) {
+        // The polish mirrors each flame as a small bright spot, not a broad glare.
+        spec = min(spec, 1.1);
+    }
+    var col = diffuse + spec_col * lc * spec;
     // Brass and ebony catch the room's faint glow at grazing angles.
     let rim = pow(1.0 - max(dot(n, v), 0.0), 4.0);
     col += spec_col * rim * mix(0.12, 0.05, dark) * (0.3 + metal);
+    if (real()) {
+        if (m >= 6 && m <= 8) {
+            // The clear coat mirrors the room, more at grazing angles.
+            col += env(r, g) * fres * mix(0.2, 1.6, g);
+        } else if (metal > 0.5) {
+            col += base * env(r, 0.75) * (0.6 + fres);
+        }
+    }
     if (m == 4) {
         // Wax glows near the flame.
         let top = max(u.flame0.y, u.flame1.y);
