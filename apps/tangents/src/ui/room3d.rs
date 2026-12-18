@@ -51,6 +51,17 @@ pub enum Input {
     CandleDone,
     /// A candle double-clicked: back to its place at first.
     CandleReset(usize),
+    /// The holographic pane grabbed, dragged, let go.
+    Pane(PaneGrip),
+}
+
+/// The holographic pane in the pointer's hold.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PaneGrip {
+    Grab,
+    /// Dragged by this much of the pane's time since grabbed (seconds; on: later).
+    Drag(f32),
+    Let,
 }
 
 /// Two presses this close in time (and place) are a double click.
@@ -146,12 +157,16 @@ impl Gradient {
     }
 }
 
-/// The most marks a frame carries (the shader's array).
+/// The most marks the mechanism's paper carries.
 pub const MAX_MARKS: usize = 256;
+/// The marks' block's vectors (the shader's array): the paper's, or the pane's (see
+/// [`holo::pack`]).
+pub const MARK_VECS: usize = holo::LINE_VECS + 3 * holo::MAX_NOTES;
 
 /// The holographic pane's look (the panel's settings): its colour, its lines' thickness, glow
-/// and alpha; the notes' glow, depth and gloss; how far the piano dims what lies behind it (all
-/// 0 … 1 but the colour).
+/// and alpha; the notes' glow, depth and gloss; how far the piano dims what lies behind it; the
+/// notes' tail opacity (all 0 … 1 but the colour); the half the notes travel on, the other
+/// half shown too (the extension); how many notes and lines the marks hold (see [`holo::pack`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Holo {
     pub colour: Color,
@@ -162,24 +177,43 @@ pub struct Holo {
     pub note_depth: f32,
     pub note_gloss: f32,
     pub behind: f32,
+    pub tail: f32,
+    pub travel: holo::Half,
+    pub extension: bool,
+    pub notes: usize,
+    pub lines: usize,
 }
 
 impl Default for Holo {
     fn default() -> Self {
-        Holo { colour: Color::WHITE, line: 0.35, glow: 0.5, alpha: 0.8, note_glow: 0.5, note_depth: 0.3, note_gloss: 0.5, behind: 0.6 }
+        Holo {
+            colour: Color::WHITE,
+            line: 0.35,
+            glow: 0.5,
+            alpha: 0.8,
+            note_glow: 0.5,
+            note_depth: 0.3,
+            note_gloss: 0.5,
+            behind: 0.4,
+            tail: 0.35,
+            travel: holo::Half::Back,
+            extension: false,
+            notes: 0,
+            lines: 0,
+        }
     }
 }
 
-/// The most a note box stands off the pane (the note depth slider at full), metres.
-pub const NOTE_DEPTH: f32 = 0.03;
+impl Holo {
+    /// Whether `half` is drawn: the notes' half, the other with the extension on.
+    pub fn shows(&self, half: holo::Half) -> bool {
+        half == self.travel || self.extension
+    }
 
-/// A note on the holographic pane as the shader takes it: its lane's middle, its near and far
-/// ends (metres out), its colour (8-bit sRGB packed, plus 1; negative for a black key).
-pub fn holo_mark(pitch: u8, near: f32, far: f32, colour: Color) -> [f32; 4] {
-    let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round();
-    let packed = c(colour.r) * 65536.0 + c(colour.g) * 256.0 + c(colour.b) + 1.0;
-    let black = matches!(pitch % 12, 1 | 3 | 6 | 8 | 10);
-    [holo::lane_x(pitch), near, far, if black { -packed } else { packed }]
+    /// The segments along each note (one when flat).
+    pub fn segments(&self) -> u32 {
+        if self.note_depth > 0.0 { holo::SEGMENTS } else { 1 }
+    }
 }
 
 /// What the roll mod shows this frame: its mode, how far the paper has moved (metres; its spools
@@ -240,6 +274,8 @@ enum Grip {
     Keys(Option<u8>),
     /// A candle dragged, and the offset from the floor under the pointer to its place.
     Candle(usize, [f32; 2]),
+    /// The holographic pane held: its half, and the z where it was grabbed.
+    Pane(holo::Half, f32),
 }
 
 #[derive(Default)]
@@ -293,11 +329,11 @@ impl<M> Room<M> {
         self.candle_at.map(|p| scene::candle_kept(&camera::ROOM, self.floor, p))
     }
 
-    /// The holographic pane's uniforms (see `holo0` … `holo4` in the shader).
-    fn holo_frame(&self) -> [f32; 20] {
+    /// The holographic pane's uniforms (see `holo0` … `holo5` in the shader).
+    fn holo_frame(&self) -> [f32; 24] {
         let h = &self.roll.holo;
         let c = rgb(h.colour);
-        let (s, co) = holo::RISE_DEG.to_radians().sin_cos();
+        let b = |x: bool| if x { 1.0 } else { 0.0 };
         [
             c[0],
             c[1],
@@ -306,19 +342,23 @@ impl<M> Room<M> {
             h.line.clamp(0.0, 1.0),
             h.glow.clamp(0.0, 1.0),
             holo::behind(h.behind),
-            self.roll.travel,
+            h.tail.clamp(0.0, 1.0),
             h.note_glow.clamp(0.0, 1.0),
-            h.note_depth.clamp(0.0, 1.0) * NOTE_DEPTH,
+            h.note_depth.clamp(0.0, 1.0) * holo::NOTE_DEPTH,
             h.note_gloss.clamp(0.0, 1.0),
-            self.roll.marks.len().min(MAX_MARKS) as f32,
-            holo::EDGE[0],
-            holo::EDGE[1],
-            s,
-            co,
+            h.notes.min(holo::MAX_NOTES) as f32,
+            holo::FRONT[0],
+            holo::FRONT[1],
+            holo::BACK[0],
+            holo::BACK[1],
             holo::FADE,
             scene::WHITE_W,
             scene::BOARD_W,
-            0.0,
+            h.lines.min(holo::MAX_LINES) as f32,
+            b(h.shows(holo::Half::Front)),
+            b(h.shows(holo::Half::Back)),
+            h.segments() as f32,
+            holo::SPEED,
         ]
     }
 
@@ -356,8 +396,9 @@ impl<M> Room<M> {
             hatch: [self.hatch_piano, self.hatch_floor],
             roll: self.roll.mode,
             travel: self.roll.travel,
-            marks: self.roll.marks.iter().take(MAX_MARKS).copied().collect(),
+            marks: self.roll.marks.iter().take(MARK_VECS).copied().collect(),
             holo: self.holo_frame(),
+            holo_look: self.roll.holo,
             back: { let c = rgb(self.bg2); [c[0], c[1], c[2], self.gradient.index()] },
             dips,
         }
@@ -424,6 +465,16 @@ impl<M> Room<M> {
         key.is_none_or(|tk| t <= tk).then_some(i)
     }
 
+    /// The holographic pane under `p` (a half shown, near enough), where no key or candle is:
+    /// its half and the z there.
+    pub fn pane_at_point(&self, eye: &Eye, bounds: Rectangle, p: Point) -> Option<(holo::Half, f32)> {
+        if self.roll.mode != RollMod::Holographic || eye.lens > 0.05 || eye.in_corner() {
+            return None;
+        }
+        let (o, d) = ray_at(eye, bounds, p);
+        holo::pick(o, d, |h| self.roll.holo.shows(h))
+    }
+
     /// The floor under `p` (x, z).
     fn floor_at(eye: &Eye, bounds: Rectangle, p: Point) -> Option<[f32; 2]> {
         let (o, d) = ray_at(eye, bounds, p);
@@ -470,7 +521,7 @@ impl<M> shader::Program<M> for Room<M> {
             Some((Grip::Look, _)) => mouse::Interaction::Grabbing,
             Some((Grip::Pan, _)) => mouse::Interaction::Move,
             Some((Grip::Keys(_), _)) => mouse::Interaction::Pointer,
-            Some((Grip::Candle(..), _)) => mouse::Interaction::Grabbing,
+            Some((Grip::Candle(..) | Grip::Pane(..), _)) => mouse::Interaction::Grabbing,
             None => match cursor.position_over(bounds) {
                 Some(p) if self.candle_at_point(&state.eye, bounds, p).is_some() || key_at(&state.eye, bounds, p).is_some() => mouse::Interaction::Pointer,
                 Some(_) => mouse::Interaction::Grab,
@@ -503,6 +554,10 @@ impl<M> Room<M> {
                     state.grip = Some((Grip::Keys(Some(k)), p));
                     return Some(Action::publish(on(Input::Down(k, click_velocity(depth)))).and_capture());
                 }
+                if !right && let Some((half, z)) = self.pane_at_point(&state.eye, bounds, p) {
+                    state.grip = Some((Grip::Pane(half, z), p));
+                    return Some(Action::publish(on(Input::Pane(PaneGrip::Grab))).and_capture());
+                }
                 if double {
                     state.eye.go_home();
                     state.last_step = None;
@@ -522,6 +577,13 @@ impl<M> Room<M> {
                         let to = scene::candle_kept(&camera::ROOM, self.floor, [f[0] + off[0], f[1] + off[1]]);
                         state.grip = Some((grip, *position));
                         return Some(Action::publish(on(Input::Candle(i, to))).and_capture());
+                    }
+                    Grip::Pane(half, z0) => {
+                        // Along the level it was grabbed at (the eye stays).
+                        let (o, d) = ray_at(&state.eye, bounds, *position);
+                        let (z, _) = holo::plane_hit(o, d, half)?;
+                        let dt = holo::drag_time(self.roll.holo.travel, z - z0);
+                        return Some(Action::publish(on(Input::Pane(PaneGrip::Drag(dt)))).and_capture());
                     }
                     Grip::Look => state.eye.look(dx, dy),
                     Grip::Pan => state.eye.pan(dx, dy),
@@ -557,6 +619,9 @@ impl<M> Room<M> {
                 }
                 if let Grip::Candle(..) = grip {
                     return Some(Action::publish(on(Input::CandleDone)).and_capture());
+                }
+                if let Grip::Pane(..) = grip {
+                    return Some(Action::publish(on(Input::Pane(PaneGrip::Let))).and_capture());
                 }
                 Some(if state.eye.moving() { Action::request_redraw().and_capture() } else { Action::capture() })
             }

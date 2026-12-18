@@ -256,6 +256,21 @@ pub struct PianoRoomPrefs {
     /// colour system (its name) or `None` (the fixed colour).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holo: Option<[f32; 7]>,
+    /// The holographic notes' tail opacity (0 … 1, `None` the default); the notes move toward
+    /// the player (born at the keys' front edge; `false`: away through the piano); the pane's
+    /// other half shown too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holo_tail: Option<f32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holo_toward: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holo_extension: bool,
+    /// A midi file's speed (the slider's place 0 … 1, the middle as written; `None` the middle)
+    /// and its tempo fixed (`false`: as written).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_speed: Option<f32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub midi_fixed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holo_colour: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

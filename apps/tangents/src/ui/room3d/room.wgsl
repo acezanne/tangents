@@ -44,15 +44,18 @@ struct U {
     mech3: vec4<f32>,
     // x: the tracker bar's middle (up), y: its half height
     mech4: vec4<f32>,
-    // The holographic pane (see `gpu::Frame::holo`): its colour (linear) and alpha; its lines'
-    // thickness, their glow, how much of it shows behind the piano, how far its cross lines have
-    // run; the notes' glow, depth (metres), gloss, count; its near edge (y, z) and its rise
-    // (sin, cos); its fade's length, a white key's width, the keyboard's.
+    // The holographic pane (see `Room::holo_frame`): its colour (linear) and alpha; its lines'
+    // thickness, their glow, how much of it shows behind the piano, the notes' tail opacity;
+    // the notes' glow, depth (metres), gloss, count; the front half's birth line (y, z) and the
+    // back half's; its fade's length, a white key's width, the keyboard's, the bar/beat lines'
+    // count; the front half shown, the back half shown (1/0), the segments along a note, the
+    // notes' speed (m/s).
     holo0: vec4<f32>,
     holo1: vec4<f32>,
     holo2: vec4<f32>,
     holo3: vec4<f32>,
     holo4: vec4<f32>,
+    holo5: vec4<f32>,
     // rgb: the background's second colour (linear); w: its gradient (0 plain, 1 horizontal, 2
     // circular)
     back: vec4<f32>,
@@ -62,7 +65,7 @@ struct U {
 
 @group(0) @binding(0) var<uniform> u: U;
 // The roll mod's marks (see `room3d::Marks`).
-@group(0) @binding(2) var<uniform> marks: array<vec4<f32>, 256>;
+@group(0) @binding(2) var<uniform> marks: array<vec4<f32>, 992>;
 
 // The roll mechanism's frame: its origin, up along the panel, out of it.
 fn mech_o() -> vec3<f32> {
@@ -1034,22 +1037,42 @@ fn fs_blit(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
 
 // ---- the holographic pane ---------------------------------------------------------------------
 //
-// A pane of lines from the keys' front edge away from the player, rising, fading out with
-// distance; the notes on it as thin boxes (see `holo.rs`). Drawn last, over everything, with no
-// depth written: twice, once where it lies in front of what is drawn, once where it lies behind
-// (dimmed by the panel's "behind piano").
+// A level pane of lines in two halves (see `holo.rs`): the front from the keyboard's lower front
+// edge toward the player, the back from the felt behind the keys back through the piano; each
+// fading out with distance; nothing between them (over the keys). The notes on it as solid
+// rectangles that rise, with depth, into their sound's envelope. Drawn last, over everything,
+// with no depth written: twice, once where it lies in front of what is drawn, once where it lies
+// behind (dimmed by the panel's "behind piano"); then the felt over the keys sounding.
 
-// The point of the pane `x` across, `d` out from the keys, `h` over it.
-fn pane_at(x: f32, d: f32, h: f32) -> vec3<f32> {
-    return vec3<f32>(x, u.holo3.x + d * u.holo3.z + h * u.holo3.w, u.holo3.y - d * u.holo3.w + h * u.holo3.z);
+const LANES: u32 = 53u;
+const PANE_LEN: f32 = 20.0;
+const DAMPER: f32 = 0.1;
+const UNDAMPED: f32 = 89.0;
+const TAIL_SHORT: f32 = 0.5;
+const TAIL_LONG: f32 = 1.0;
+// The marks' vectors the bar/beat lines take, before the notes.
+const LINE_VECS: u32 = 32u;
+// The felt's height and depth (its top front edge is the back half's birth line).
+const FELT_H: f32 = 0.018;
+const FELT_D: f32 = 0.006;
+// How far a note's flat face lies over the pane.
+const NOTE_LIFT: f32 = 0.0008;
+
+// The point of half `side` (1 front, −1 back) `x` across, `d` out from its birth line, `h` over.
+fn half_at(side: f32, x: f32, d: f32, h: f32) -> vec3<f32> {
+    if (side > 0.0) {
+        return vec3<f32>(x, u.holo3.x + h, u.holo3.y + d);
+    }
+    return vec3<f32>(x, u.holo3.z + h, u.holo3.w - d);
 }
 
-// How far out along the pane `p` is.
-fn pane_d(p: vec3<f32>) -> f32 {
-    return (p.y - u.holo3.x) * u.holo3.z - (p.z - u.holo3.y) * u.holo3.w;
+// How bright the pane is at `p`: by how far out along its half it is.
+fn holo_fade(p: vec3<f32>) -> f32 {
+    let d = max(max(p.z - u.holo3.y, u.holo3.w - p.z), 0.0);
+    return exp(-d / u.holo4.x);
 }
 
-// A note's colour, as the marks carry it (see `room3d::Holo`): 8-bit sRGB packed, plus 1; its
+// A note's colour, as the marks carry it (see `holo::pack`): 8-bit sRGB packed, plus 1; its
 // sign the key's colour (black below 0).
 fn note_rgb(w: f32) -> vec3<f32> {
     let v = abs(w) - 1.0;
@@ -1059,65 +1082,50 @@ fn note_rgb(w: f32) -> vec3<f32> {
     return decode(vec3<f32>(r, g, b) / 255.0);
 }
 
-const LANES: u32 = 53u;
-const CROSS: u32 = 80u;
-const CROSS_GAP: f32 = 0.25;
-const PANE_LEN: f32 = 20.0;
-
-// The corner `c` (0 … 7: x, d, h each low or high) of mark `k`'s box.
-fn note_corner(k: u32, c: u32) -> vec3<f32> {
-    let m = marks[k];
-    let hw = select(0.0098, 0.0058, m.w < 0.0);
-    let x = m.x + select(-hw, hw, (c & 1u) != 0u);
-    let d = select(m.y, m.z, (c & 2u) != 0u);
-    let h = select(0.0015, 0.0015 + u.holo2.y, (c & 4u) != 0u);
-    return pane_at(x, d, h);
-}
-
 @vertex
 fn vs_holo_line(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> LOut {
     var o: LOut;
+    o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
     var a = vec3<f32>(0.0);
     var b = vec3<f32>(0.0);
     var kind = -1.0;
     let ww = u.holo4.y;
-    if (ii < LANES) {
-        // A lane line at a white key's edge: the octaves' (at each C) and the outer ones
-        // strong, the F's faint, the rest left out.
-        let k = ii;
+    if (ii < 2u * LANES) {
+        // A lane line at a white key's edge, on a half shown: the octaves' (at each C) and the
+        // outer ones strong, the F's faint, the rest left out.
+        let side = select(-1.0, 1.0, ii < LANES);
+        let shown = select(u.holo5.y, u.holo5.x, side > 0.0);
+        let k = ii % LANES;
         let at_c = k % 7u == 2u;
         let at_f = k % 7u == 5u;
-        if (!(at_c || at_f || k == 0u || k == 52u)) {
-            o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+        if (shown < 0.5 || !(at_c || at_f || k == 0u || k == 52u)) {
             return o;
         }
         let x = -0.5 * u.holo4.z + f32(k) * ww;
-        a = pane_at(x, 0.0, 0.0);
-        b = pane_at(x, PANE_LEN, 0.0);
+        a = half_at(side, x, 0.0, 0.0);
+        b = half_at(side, x, PANE_LEN, 0.0);
         kind = select(-1.0, -2.0, at_f);
-    } else if (ii < LANES + CROSS) {
-        // A line across, running out with time.
-        let d = (f32(ii - LANES) + 1.0 - fract(u.holo1.w / CROSS_GAP)) * CROSS_GAP;
-        a = pane_at(-0.5 * u.holo4.z, d, 0.0);
-        b = pane_at(0.5 * u.holo4.z, d, 0.0);
-        kind = -3.0;
     } else {
-        // A note's box: its twelve edges.
-        let n = ii - LANES - CROSS;
-        let k = n / 12u;
-        let e = n % 12u;
-        if (k >= u32(u.holo2.w)) {
-            o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+        // A bar or beat line across (a file's, see `holo::pack`).
+        let j = ii - 2u * LANES;
+        if (j >= u32(u.holo4.w)) {
             return o;
         }
-        // Edges along x (4), along d (4), along h (4): the corner pairs.
-        var c0 = array<u32, 12>(0u, 2u, 4u, 6u, 0u, 1u, 4u, 5u, 0u, 1u, 2u, 3u);
-        var c1 = array<u32, 12>(1u, 3u, 5u, 7u, 2u, 3u, 6u, 7u, 4u, 5u, 6u, 7u);
-        a = note_corner(k, c0[e]);
-        b = note_corner(k, c1[e]);
-        kind = abs(marks[k].w);
+        let v = marks[j / 4u][j % 4u];
+        if (v == 0.0) {
+            return o;
+        }
+        let side = sign(v);
+        var m = abs(v);
+        let bar = m >= 1000.0;
+        if (bar) {
+            m = m - 1000.0;
+        }
+        a = half_at(side, -0.5 * u.holo4.z, m - 0.001, 0.0);
+        b = half_at(side, 0.5 * u.holo4.z, m - 0.001, 0.0);
+        kind = select(-4.0, -3.0, bar);
     }
-    let reach = (2.0 + 6.0 * max(u.holo1.y, u.holo2.x) + 2.0 * u.holo1.x) * u.look.z;
+    let reach = (2.0 + 6.0 * u.holo1.y + 2.0 * u.holo1.x) * u.look.z;
     return line_quad(a, b, kind, vi, reach);
 }
 
@@ -1125,24 +1133,20 @@ fn holo_line(i: LOut, k: f32) -> vec4<f32> {
     let px = u.look.z;
     let past = max(max(-i.at.y, i.at.y - i.len), 0.0);
     let dist = length(vec2<f32>(abs(i.at.x), past));
-    let note = i.strength > 0.0;
-    let core_w = mix(0.12, 1.1, u.holo1.x) * px * select(1.0, 0.8, note);
+    let core_w = mix(0.12, 1.1, u.holo1.x) * px;
     let core = 1.0 - smoothstep(core_w - 0.5, core_w + 0.5, dist);
     let sigma = 2.6 * px;
-    let glow = select(u.holo1.y, u.holo2.x, note);
-    let halo = exp(-(dist * dist) / (sigma * sigma)) * glow * select(0.5, 0.35, note);
-    var col = u.holo0.rgb;
+    let halo = exp(-(dist * dist) / (sigma * sigma)) * u.holo1.y * 0.5;
     var st = 0.8;
-    if (note) {
-        col = note_rgb(i.strength);
-        st = 0.9;
+    if (i.strength < -3.5) {
+        st = 0.16;
     } else if (i.strength < -2.5) {
-        st = 0.3;
+        st = 0.45;
     } else if (i.strength < -1.5) {
         st = 0.35;
     }
-    let f = exp(-max(pane_d(i.world), 0.0) / u.holo4.x);
-    let a = (core + halo) * st * f * u.holo0.w * k;
+    let a = (core + halo) * st * holo_fade(i.world) * u.holo0.w * k;
+    let col = u.holo0.rgb;
     if (u.opts.x > 0.5) {
         return vec4<f32>(encode(min(col * a, vec3<f32>(1.0))), 0.0);
     }
@@ -1160,70 +1164,264 @@ fn fs_holo_line_behind(i: LOut) -> @location(0) vec4<f32> {
     return holo_line(i, u.holo1.z);
 }
 
+// ---- the notes
+
+// A note as the marks carry it (see `holo::pack`).
+struct HNote {
+    x: f32,
+    onset: f32,
+    held: f32,
+    colour: f32,
+    side: f32,
+    // −1: it runs away from the birth line (its newer part nearer); 1: it comes toward it.
+    dir: f32,
+    peak: f32,
+    slow: f32,
+    sound: f32,
+    sounding: f32,
+    key_w: f32,
+    pitch: f32,
+};
+
+fn holo_note(k: u32) -> HNote {
+    let a = marks[LINE_VECS + 3u * k];
+    let b = marks[LINE_VECS + 3u * k + 1u];
+    let c = marks[LINE_VECS + 3u * k + 2u];
+    return HNote(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z, c.w);
+}
+
+// `holo::release`, `holo::env`, `holo::tail_alpha`.
+fn holo_release(n: HNote) -> f32 {
+    if (n.pitch >= UNDAMPED) {
+        return min(2.0 * n.slow, 1.5);
+    }
+    return 4.0 * DAMPER;
+}
+
+fn holo_env(n: HNote, t: f32) -> f32 {
+    let tt = max(t, 0.0);
+    let attack = 1.0 - exp(-tt / 0.006);
+    let decay = 0.6 * exp(-tt / (0.22 * n.slow)) + 0.4 * exp(-tt / n.slow);
+    let rel = select(exp(-max(tt - n.sound, 0.0) / DAMPER), 1.0, n.pitch >= UNDAMPED);
+    return n.peak * attack * decay * rel;
+}
+
+fn tail_alpha(v: f32, len: f32, tail: f32) -> f32 {
+    let k = sat((len - TAIL_SHORT) / (TAIL_LONG - TAIL_SHORT));
+    return 1.0 - (1.0 - tail) * k * sat(v);
+}
+
+// How long the note is drawn (with depth, its release too).
+fn note_len(n: HNote) -> f32 {
+    if (u.holo2.y > 0.0) {
+        return max(n.held, n.sound + holo_release(n));
+    }
+    return n.held;
+}
+
+// Its distance from the birth line `t` seconds into it.
+fn note_d(n: HNote, t: f32) -> f32 {
+    return n.onset + n.dir * u.holo5.w * t;
+}
+
+// Its height over the pane `t` seconds into it, the segments there `seg` metres long: the
+// envelope, a waveform ripple on top (its wavelength by pitch; left out where the segments
+// could not draw it).
+fn note_h(n: HNote, t: f32, seg: f32) -> f32 {
+    let depth = u.holo2.y;
+    if (depth <= 0.0) {
+        return NOTE_LIFT;
+    }
+    let kk = 25.0 * exp2((n.pitch - 60.0) / 24.0);
+    let s = t * u.holo5.w;
+    let w = 0.65 * sin(6.2832 * kk * s) + 0.35 * sin(12.566 * kk * s + 1.3);
+    let resolve = sat((0.5 / kk / max(seg, 1e-5) - 3.0) / 3.0);
+    return NOTE_LIFT + depth * holo_env(n, t) * (1.0 + 0.22 * w * resolve);
+}
+
 struct HOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
-    @location(1) @interpolate(flat) normal: vec3<f32>,
+    @location(1) normal: vec3<f32>,
     @location(2) @interpolate(flat) colour: vec3<f32>,
+    // The tail's opacity here.
+    @location(3) tail: f32,
+    // 0 the top, 1 a wall or an end, 2 the glow round it.
+    @location(4) @interpolate(flat) kind: f32,
+    // The glow's: across (from the lane's middle) and out (metres); its half width, nearest and
+    // farthest out, reach.
+    @location(5) local: vec2<f32>,
+    @location(6) @interpolate(flat) bounds: vec4<f32>,
 };
 
-// A note's box's faces: mark `ii`, six faces of two triangles each.
+// Note `ii`: first the glow round it on the pane (one quad), then `holo5.z` segments along it
+// (its top and its two walls each), then its two ends. Segments crowd toward the onset, where
+// the envelope is tallest and the ripple shows.
 @vertex
-fn vs_holo_face(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> HOut {
+fn vs_holo_note(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> HOut {
     var o: HOut;
+    o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
     if (ii >= u32(u.holo2.w)) {
-        o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
         return o;
     }
-    // Each face: its four corners (in order round it).
-    var faces = array<vec4<u32>, 6>(
-        vec4<u32>(0u, 1u, 3u, 2u), vec4<u32>(4u, 5u, 7u, 6u),
-        vec4<u32>(0u, 1u, 5u, 4u), vec4<u32>(2u, 3u, 7u, 6u),
-        vec4<u32>(0u, 2u, 6u, 4u), vec4<u32>(1u, 3u, 7u, 5u),
-    );
-    var tri = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
-    let f = faces[vi / 6u];
-    let c = f[tri[vi % 6u]];
-    let p = note_corner(ii, c);
-    let q0 = note_corner(ii, f.x);
-    let q1 = note_corner(ii, f.y);
-    let q2 = note_corner(ii, f.z);
-    var n = normalize(cross(q1 - q0, q2 - q0));
-    let mid = 0.5 * (note_corner(ii, 0u) + note_corner(ii, 7u));
-    if (dot(n, q0 - mid) < 0.0) {
-        n = -n;
+    let n = holo_note(ii);
+    let speed = u.holo5.w;
+    let len = note_len(n);
+    // The part on the pane (seconds into it): never nearer than the birth line.
+    var ta = 0.0;
+    var tb = len;
+    if (n.dir < 0.0) {
+        tb = min(len, n.onset / speed);
+    } else {
+        ta = max(-n.onset / speed, 0.0);
     }
+    if (tb <= ta) {
+        return o;
+    }
+    let hw = select(0.0098, 0.0058, n.colour < 0.0);
+    let segs = u32(u.holo5.z);
+    var tri = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
+    let dz = n.side * n.dir;
+    o.colour = note_rgb(n.colour);
+    var t = ta;
+    var x = n.x;
+    var h = 0.0;
+    var nrm = vec3<f32>(0.0, 1.0, 0.0);
+    if (vi < 6u) {
+        // The glow: the footprint widened by its reach, never over the birth line.
+        let g = 0.003 + 0.025 * u.holo2.x;
+        let d0 = min(note_d(n, ta), note_d(n, tb));
+        let d1 = max(note_d(n, ta), note_d(n, tb));
+        let c = tri[vi];
+        let across = select(-hw - g, hw + g, c == 1u || c == 2u);
+        let d = select(max(d0 - g, 0.0), d1 + g, c >= 2u);
+        let p = half_at(n.side, n.x + across, d, 0.0004);
+        o.clip = u.view_proj * vec4<f32>(p, 1.0);
+        o.world = p;
+        o.normal = nrm;
+        o.kind = 2.0;
+        o.local = vec2<f32>(across, d);
+        o.bounds = vec4<f32>(hw, d0, d1, g);
+        o.tail = 1.0;
+        return o;
+    }
+    let r = vi - 6u;
+    var kind = 0.0;
+    if (r < 18u * segs) {
+        let seg = r / 18u;
+        let face = (r % 18u) / 6u;
+        let c = tri[r % 6u];
+        let along = select(seg, seg + 1u, c == 1u || c == 2u);
+        let up = c >= 2u;
+        let v = f32(along) / f32(segs);
+        t = ta + (tb - ta) * v * v;
+        let seg_m = speed * 2.0 * (tb - ta) * max(v, 0.5 / f32(segs)) / f32(segs);
+        h = note_h(n, t, seg_m);
+        if (face == 0u) {
+            x = n.x + select(-hw, hw, up);
+            let eps = 0.002;
+            let dh = note_h(n, t + eps, seg_m) - h;
+            let dd = dz * speed * eps;
+            nrm = normalize(vec3<f32>(0.0, abs(dd), -dh * sign(dd)));
+        } else {
+            let right = face == 2u;
+            x = n.x + select(-hw, hw, right);
+            h = select(0.0004, h, up);
+            nrm = vec3<f32>(select(-1.0, 1.0, right), 0.0, 0.0);
+            kind = 1.0;
+        }
+    } else {
+        // The ends: across, up.
+        let e = (r - 18u * segs) / 6u;
+        let c = tri[(r - 18u * segs) % 6u];
+        t = select(ta, tb, e == 1u);
+        x = n.x + select(-hw, hw, c == 1u || c == 2u);
+        h = select(0.0004, note_h(n, t, 1.0), c >= 2u);
+        nrm = vec3<f32>(0.0, 0.0, select(-dz, dz, e == 1u));
+        kind = 1.0;
+    }
+    let p = half_at(n.side, x, note_d(n, t), h);
+    // Its opacity: full at the end nearest the birth line, the tail's at the far end.
+    let from_near = select(t / max(len, 1e-4), 1.0 - t / max(len, 1e-4), n.dir < 0.0);
     o.clip = u.view_proj * vec4<f32>(p, 1.0);
     o.world = p;
-    o.normal = n;
-    o.colour = note_rgb(marks[ii].w);
+    o.normal = nrm;
+    o.kind = kind;
+    o.tail = tail_alpha(from_near, len, u.holo1.w);
     return o;
 }
 
-fn holo_face(i: HOut, k: f32) -> vec4<f32> {
+fn holo_note_shade(i: HOut, k: f32) -> vec4<f32> {
+    let f = holo_fade(i.world);
+    if (i.kind > 1.5) {
+        // The glow: soft, round the solid.
+        let dx = max(abs(i.local.x) - i.bounds.x, 0.0);
+        let dl = max(max(i.bounds.y - i.local.y, i.local.y - i.bounds.z), 0.0);
+        let dist = length(vec2<f32>(dx, dl));
+        let g = i.bounds.w;
+        let a = exp(-dist * dist / (g * g) * 2.5) * u.holo2.x * 0.4 * f * u.holo0.w * k;
+        if (u.opts.x > 0.5) {
+            return vec4<f32>(encode(min(i.colour * a, vec3<f32>(1.0))), 0.0);
+        }
+        let al = sat(a);
+        return vec4<f32>(encode(i.colour) * al, al);
+    }
     let v = normalize(u.eye.xyz - i.world);
+    if (i.kind > 0.5 && dot(i.normal, v) < 0.0) {
+        discard;
+    }
     let n = select(-i.normal, i.normal, dot(i.normal, v) > 0.0);
     let l = normalize(vec3<f32>(0.35, 0.8, 0.6));
     let gloss = u.holo2.z;
-    let spec = pow(max(dot(reflect(-l, n), v), 0.0), mix(6.0, 90.0, gloss)) * gloss * 1.6;
-    let rim = pow(1.0 - abs(dot(n, v)), 3.0) * 0.3;
-    let f = exp(-max(pane_d(i.world), 0.0) / u.holo4.x);
-    let fill = 0.08 + 0.14 * u.holo2.x;
-    let a = (fill + rim) * f * u.holo0.w * k;
-    let col = i.colour * a + vec3<f32>(spec * f * k);
+    let diff = 0.72 + 0.28 * max(dot(n, l), 0.0);
+    let spec = pow(max(dot(reflect(-l, n), v), 0.0), mix(6.0, 90.0, gloss)) * gloss * 0.8;
+    let a = sat(0.92 * u.holo0.w * i.tail * f * k);
+    let col = i.colour * diff + vec3<f32>(spec);
     if (u.opts.x > 0.5) {
-        return vec4<f32>(encode(min(col, vec3<f32>(1.0))), 0.0);
+        return vec4<f32>(encode(min(col * a, vec3<f32>(1.0))), 0.0);
     }
-    let al = sat(a + spec * f * k);
-    return vec4<f32>(encode(min(col / max(al, 1e-4), vec3<f32>(1.0))) * al, al);
+    return vec4<f32>(encode(min(col, vec3<f32>(1.0))) * a, a);
 }
 
 @fragment
-fn fs_holo_face(i: HOut) -> @location(0) vec4<f32> {
-    return holo_face(i, 1.0);
+fn fs_holo_note(i: HOut) -> @location(0) vec4<f32> {
+    return holo_note_shade(i, 1.0);
 }
 
 @fragment
-fn fs_holo_face_behind(i: HOut) -> @location(0) vec4<f32> {
-    return holo_face(i, u.holo1.z);
+fn fs_holo_note_behind(i: HOut) -> @location(0) vec4<f32> {
+    return holo_note_shade(i, u.holo1.z);
+}
+
+// The felt over a sounding key, in its note's colour: its front and its top, a hair proud.
+@vertex
+fn vs_holo_felt(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> HOut {
+    var o: HOut;
+    o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+    if (ii >= u32(u.holo2.w)) {
+        return o;
+    }
+    let n = holo_note(ii);
+    if (n.sounding < 0.5) {
+        return o;
+    }
+    var tri = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
+    let c = tri[vi % 6u];
+    let x = n.x + select(-n.key_w, n.key_w, c == 1u || c == 2u);
+    let hi = c >= 2u;
+    let top = u.holo3.z;
+    let front = u.holo3.w;
+    var p = vec3<f32>(x, select(top - FELT_H, top, hi), front + 0.0006);
+    if (vi >= 6u) {
+        p = vec3<f32>(x, top + 0.0006, select(front, front - FELT_D, hi));
+    }
+    o.clip = u.view_proj * vec4<f32>(p, 1.0);
+    o.world = p;
+    o.colour = note_rgb(n.colour);
+    return o;
+}
+
+@fragment
+fn fs_holo_felt(i: HOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(encode(min(i.colour * 1.1, vec3<f32>(1.0))), 1.0);
 }

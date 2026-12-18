@@ -567,3 +567,141 @@ fn hatching_is_clean_in_the_light_one_set_in_the_mid_tones_and_crossed_in_the_da
     let f = super::Room::<()> { hatch_floor: true, ..dummy() }.frame(&Eye::default(), iced::Size::new(800.0, 600.0));
     assert_eq!(f.hatch, [false, true]);
 }
+
+// ---- the holographic pane
+
+#[test]
+fn the_panes_two_halves_are_level_at_their_birth_lines_and_never_cover_the_keys() {
+    use super::holo::{self, BACK, FRONT, Half};
+    use super::upright::SLIP_FRONT;
+    for d in [0.0, 0.5, 3.0, 18.0] {
+        let f = holo::at(Half::Front, 0.1, d, 0.0);
+        let b = holo::at(Half::Back, 0.1, d, 0.0);
+        assert!((f[1] - FRONT[0]).abs() < 1e-6 && (b[1] - BACK[0]).abs() < 1e-6, "level: parallel to the floor");
+        assert!((f[2] - (FRONT[1] + d)).abs() < 1e-6 && (b[2] - (BACK[1] - d)).abs() < 1e-6, "front out to the player, back through the piano");
+    }
+    // The front half starts at the keys' lower front edge, over the key slip; the back at the
+    // felt's top front edge, which shows over the black keys.
+    assert!((FRONT[0] - (scene::KEY_TOP - 0.022)).abs() < 1e-6 && FRONT[1] == SLIP_FRONT && FRONT[1] > scene::KEY_FRONT);
+    assert!(BACK[1] == scene::KEY_BACK && BACK[0] > scene::key_box(61).1[1], "the felt stands over the black keys");
+    for p in LOWEST..=108u8 {
+        let (lo, hi) = scene::key_box(p);
+        assert!((holo::lane_x(p) - 0.5 * (lo[0] + hi[0])).abs() < 1e-6, "lanes are the keys' middles");
+    }
+    // Whatever a note's place, nothing of it is drawn between the birth lines (over the keys).
+    for half in [Half::Front, Half::Back] {
+        for (onset, away) in [(0.0, true), (0.3, true), (-0.2, false), (0.05, false), (2.0, false)] {
+            let n = holo::Note { pitch: 60, colour: [1.0; 3], half, onset, away, held: 1.5, sound: 1.5, velocity: 90, sounding: false };
+            for depth in [false, true] {
+                if let Some((a, b)) = n.shown(depth) {
+                    for k in 0..=20 {
+                        let d = n.d_at(a + (b - a) * k as f32 / 20.0);
+                        assert!(d >= -1e-5, "{n:?}: {d}");
+                        let z = holo::at(half, 0.0, d.max(0.0), 0.0)[2];
+                        assert!(z >= FRONT[1] - 1e-5 || z <= BACK[1] + 1e-5, "over the keys: {z}");
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!((holo::behind(0.0), holo::behind(1.0)), (1.0, 0.0));
+    let mut last = holo::fade(0.0);
+    for i in 1..200 {
+        let f = holo::fade(i as f32 * 0.1);
+        assert!(f < last && f > 0.0, "the fade falls steadily, no hard end");
+        last = f;
+    }
+}
+
+#[test]
+fn a_notes_height_follows_its_sounds_envelope() {
+    use super::holo::{env, peak, release};
+    let at = |t: f32, p: u8, v: u8| env(t, p, v, 100.0);
+    // Struck: up at once, then dying away steadily.
+    assert!(at(0.03, 60, 100) > 0.8 * peak(100));
+    let mut last = at(0.03, 60, 100);
+    for k in 1..200 {
+        let e = at(0.03 + k as f32 * 0.05, 60, 100);
+        assert!(e < last && e > 0.0, "decays monotonically after the attack");
+        last = e;
+    }
+    assert!(at(0.2, 60, 120) > at(0.2, 60, 60), "harder is taller");
+    assert!(at(2.0, 36, 100) / at(0.03, 36, 100) > at(2.0, 84, 100) / at(0.03, 84, 100), "low notes ring longer");
+    // Let go: the damper takes it down fast; the top keys have none.
+    assert!(env(1.2, 60, 100, 1.0) < 0.2 * env(1.0, 60, 100, 1.0));
+    let natural = |p: u8| env(1.2, p, 100, 1.0) / env(1.2, p, 100, 100.0);
+    assert!(natural(60) < 0.2 && natural(96) > 0.99, "the damper cuts a middle note; the top keys ring on");
+    assert!(release(60) < release(96));
+    // Flat at depth 0: one segment, the key's length only.
+    let flat = super::Holo { note_depth: 0.0, ..super::Holo::default() };
+    assert_eq!((flat.segments(), super::Holo::default().segments()), (1, super::holo::SEGMENTS));
+    let n = super::holo::Note { pitch: 60, colour: [1.0; 3], half: super::holo::Half::Back, onset: 1.0, away: true, held: 0.5, sound: 0.5, velocity: 90, sounding: false };
+    assert_eq!(n.len(false), 0.5);
+    assert!(n.len(true) > 0.5, "with depth its release shows too");
+}
+
+#[test]
+fn the_tail_fades_long_notes_to_the_tail_opacity_and_spares_short_ones() {
+    use super::holo::tail_alpha;
+    assert_eq!(tail_alpha(0.0, 3.0, 0.2), 1.0, "full at the head");
+    assert!((tail_alpha(1.0, 3.0, 0.2) - 0.2).abs() < 1e-6, "the tail's opacity at the far end");
+    assert!((tail_alpha(0.5, 3.0, 0.2) - 0.6).abs() < 1e-6);
+    assert_eq!(tail_alpha(1.0, 0.4, 0.0), 1.0, "short notes stay full");
+    assert_eq!(tail_alpha(1.0, 3.0, 1.0), 1.0);
+    assert!(tail_alpha(1.0, 0.75, 0.0) > 0.0 && tail_alpha(1.0, 0.75, 0.0) < 1.0, "eased in between");
+}
+
+#[test]
+fn the_panes_marks_carry_lines_then_notes() {
+    use super::holo::{self, Cross, Half, LINE_VECS};
+    let n = holo::Note { pitch: 61, colour: [1.0, 0.0, 0.0], half: Half::Front, onset: 0.6, away: false, held: 1.0, sound: 1.2, velocity: 127, sounding: true };
+    let lines = [Cross { half: Half::Back, d: 0.3, bar: true }, Cross { half: Half::Front, d: 0.15, bar: false }];
+    let m = holo::pack(&[n], &lines);
+    assert_eq!(m.len(), LINE_VECS + 3);
+    assert!((m[0][0] + 1000.301).abs() < 1e-3 && (m[0][1] - 0.151).abs() < 1e-5 && m[0][2] == 0.0);
+    let [a, b, c] = [m[LINE_VECS], m[LINE_VECS + 1], m[LINE_VECS + 2]];
+    assert!(a[0] == holo::lane_x(61) && a[1] == 0.6 && a[2] == 1.0 && a[3] == -(255.0 * 65536.0 + 1.0), "{a:?}");
+    assert!(b[0] == 1.0 && b[1] == 1.0 && b[2] == 1.0 && b[3] == holo::ring(61));
+    assert!(c[0] == 1.2 && c[1] == 1.0 && c[3] == 61.0);
+}
+
+#[test]
+fn the_pane_is_grabbed_where_no_key_or_candle_is_and_dragging_it_moves_time_not_the_eye() {
+    use super::holo::{self, BACK, FRONT, Half, SPEED};
+    use iced::widget::shader::Program as _;
+    use iced::{Point, Rectangle, mouse};
+    // Dragged the way the notes run, time goes on.
+    assert!((holo::drag_time(Half::Back, -SPEED) - 1.0).abs() < 1e-6 && (holo::drag_time(Half::Front, SPEED) - 1.0).abs() < 1e-6);
+    assert!(holo::drag_time(Half::Back, 0.6) < 0.0);
+    // Only the halves shown, only over the lanes and near enough.
+    let down = |x: f32, z: f32| ([x, 1.5, z], [0.0, -1.0, 0.0]);
+    let (o, d) = down(0.1, BACK[1] - 0.5);
+    assert_eq!(holo::pick(o, d, |h| h == Half::Back).map(|p| p.0), Some(Half::Back));
+    assert_eq!(holo::pick(o, d, |h| h == Half::Front), None);
+    let (o, d) = down(0.1, FRONT[1] + 0.3);
+    assert_eq!(holo::pick(o, d, |_| true).map(|p| p.0), Some(Half::Front));
+    let (o, d) = down(0.1, 0.5 * (FRONT[1] + BACK[1]));
+    assert_eq!(holo::pick(o, d, |_| true), None, "not over the keys");
+    let (o, d) = down(2.0, BACK[1] - 0.5);
+    assert_eq!(holo::pick(o, d, |_| true), None, "not beside the lanes");
+    // Through the widget: grabbed, dragged, let go; the eye stays, no key sounds.
+    let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(1440.0, 900.0));
+    let mut room = dummy();
+    room.roll.mode = super::RollMod::Holographic;
+    let eye = Eye::default();
+    let s = on_screen_at(&eye, [0.3, BACK[0], BACK[1] - 0.6], bounds);
+    assert!(super::key_at(&eye, bounds, s).is_none() && room.candle_at_point(&eye, bounds, s).is_none());
+    assert_eq!(room.pane_at_point(&eye, bounds, s).map(|p| p.0), Some(Half::Back));
+    assert_eq!(dummy().pane_at_point(&eye, bounds, s), None, "no pane without the holographic roll mod");
+    let mut state = super::State::default();
+    let ev = |e: mouse::Event| iced::Event::Mouse(e);
+    let _ = room.update(&mut state, &ev(mouse::Event::ButtonPressed(mouse::Button::Left)), bounds, mouse::Cursor::Available(s));
+    assert!(matches!(state.grip, Some((super::Grip::Pane(Half::Back, _), _))));
+    let to = on_screen_at(&eye, [0.3, BACK[0], BACK[1] - 0.9], bounds);
+    let _ = room.update(&mut state, &ev(mouse::Event::CursorMoved { position: to }), bounds, mouse::Cursor::Available(to));
+    assert!(matches!(state.grip, Some((super::Grip::Pane(..), _))));
+    let _ = room.update(&mut state, &ev(mouse::Event::ButtonReleased(mouse::Button::Left)), bounds, mouse::Cursor::Available(to));
+    assert_eq!(state.eye.shown, camera::home(), "the eye did not move");
+    assert_eq!(state.eye.want, camera::home());
+    assert!(state.grip.is_none());
+}

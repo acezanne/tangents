@@ -28,6 +28,11 @@ fn plain() -> PianoRoomPrefs {
         hatch_floor: false,
         roll_mod: None,
         holo: None,
+        holo_tail: None,
+        holo_toward: false,
+        holo_extension: false,
+        midi_speed: None,
+        midi_fixed: false,
         holo_colour: None,
         note_colour: None,
         note_scale: None,
@@ -580,11 +585,18 @@ fn the_roll_mod_and_the_panes_settings_round_trip_and_answer_only_while_holograp
     let _ = a.update(Message::Room(RoomMsg::Holo(Slider::Holo(6), RangeInput::Drag(0, 0.2))));
     let _ = a.update(Message::Room(RoomMsg::NoteScale(Some(System::Newton))));
     let _ = a.update(Message::Room(RoomMsg::ColourOpen(RoomColour::Pane)));
+    let _ = a.update(Message::Room(RoomMsg::HoloToward(true)));
+    let _ = a.update(Message::Room(RoomMsg::HoloExtension(true)));
     assert_eq!((a.room.holo, a.room.note_scale, a.room.colour_open), (before, None, None));
+    assert!(!a.room.holo_toward && !a.room.holo_extension, "inert while not holographic");
     assert!(!Slider::Holo(0).enabled(&a.room) && !a.room.colour_enabled(RoomColour::Note, a.look.prefs.mode));
     let _ = a.view();
     let _ = a.update(Message::Room(RoomMsg::RollMod(RollMod::Holographic)));
-    for i in 0..7 {
+    assert_eq!(a.room.travel_half(), crate::ui::room3d::holo::Half::Back, "the notes move away through the piano at first");
+    let _ = a.update(Message::Room(RoomMsg::HoloToward(true)));
+    let _ = a.update(Message::Room(RoomMsg::HoloExtension(true)));
+    assert_eq!(a.room.travel_half(), crate::ui::room3d::holo::Half::Front);
+    for i in 0..8 {
         let _ = a.update(Message::Room(RoomMsg::Holo(Slider::Holo(i), RangeInput::Drag(0, 0.05))));
         let _ = a.update(Message::Room(RoomMsg::Holo(Slider::Holo(i), RangeInput::End(0))));
     }
@@ -599,9 +611,14 @@ fn the_roll_mod_and_the_panes_settings_round_trip_and_answer_only_while_holograp
     let b = RoomState::new(Some(&back), Default::default());
     assert_eq!(b.roll_mod, RollMod::Holographic);
     assert_eq!(b.holo, a.room.holo);
+    assert!(b.holo_toward && b.holo_extension && b.holo[7] != super::HOLO[7].1, "the switches and the tail kept");
     assert_eq!((b.holo_colour.as_deref(), b.note_colour.as_deref(), b.note_scale), (Some("#20c0ff"), Some("#ff8010"), Some(System::Scriabin)));
     let defaults = serde_json::to_string(&RoomState::new(None, Default::default()).prefs()).unwrap();
     assert!(!defaults.contains("roll_mod") && !defaults.contains("holo") && !defaults.contains("note_"), "the defaults write nothing: {defaults}");
+    // Prefs from before the switches and the tail read as their defaults.
+    let old: Prefs = serde_json::from_str(r#"{"piano_room":{"candles":[0.5,0.5],"roll_h":120.0,"roll_mod":"holographic","holo":[0.3,0.5,0.8,0.5,0.3,0.5,0.6]}}"#).unwrap();
+    let o = RoomState::new(Some(&old), Default::default());
+    assert!(!o.holo_toward && !o.holo_extension && (o.holo[6] - 0.6).abs() < 1e-6 && (o.holo[7] - super::HOLO[7].1).abs() < 1e-6);
     // Mechanical round-trips too; a stored name it does not know reads as off.
     let _ = a.update(Message::Room(RoomMsg::RollMod(RollMod::Mechanical)));
     let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
@@ -613,24 +630,44 @@ fn the_roll_mod_and_the_panes_settings_round_trip_and_answer_only_while_holograp
 
 #[test]
 fn the_holographic_notes_sit_in_their_keys_lanes_coloured_by_the_fixed_colour_or_the_scale() {
-    use crate::ui::room3d::{RollMod, holo, holo_mark};
+    use crate::ui::room3d::{RollMod, holo};
     let mut a = entered();
     a.room.roll_mod = RollMod::Holographic;
-    a.room.pane.on(61, a.room.time - 1.0);
-    a.room.pane.on(60, a.room.time - 0.5);
+    a.room.pane.on(61, 90, a.room.time - 1.0);
+    a.room.pane.on(60, 90, a.room.time - 0.5);
     let m = a.room_marks();
-    assert_eq!(m.mode, RollMod::Holographic);
-    let c4 = m.marks.iter().find(|k| (k[0] - holo::lane_x(60)).abs() < 1e-6).expect("C4 in its lane");
-    let cs = m.marks.iter().find(|k| (k[0] - holo::lane_x(61)).abs() < 1e-6).expect("C#4 in its lane");
+    assert_eq!((m.mode, m.holo.notes, m.holo.lines), (RollMod::Holographic, 2, 0), "no file: no bar or beat lines");
+    let notes: Vec<[f32; 4]> = m.marks[holo::LINE_VECS..].chunks(3).map(|c| c[0]).collect();
+    let c4 = notes.iter().find(|k| (k[0] - holo::lane_x(60)).abs() < 1e-6).expect("C4 in its lane");
+    let cs = notes.iter().find(|k| (k[0] - holo::lane_x(61)).abs() < 1e-6).expect("C#4 in its lane");
     assert!(c4[3] > 0.0 && cs[3] < 0.0, "white and black keys told apart");
     // Colours packed exactly; by scale, the root's pitch class takes the system's first colour.
-    let mark = holo_mark(60, 0.0, 1.0, iced::Color::from_rgb8(0x12, 0x34, 0x56));
-    assert_eq!(mark[3], (0x12 * 65536 + 0x34 * 256 + 0x56 + 1) as f32);
+    let c = a.room.note_rgb(60, a.look.prefs.mode);
+    let q = |v: f32| (v * 255.0).round();
+    assert_eq!(c4[3], q(c.r) * 65536.0 + q(c.g) * 256.0 + q(c.b) + 1.0);
     a.room.note_scale = Some(crate::model::note_colour::System::Fifths);
     a.room.root = 2;
     let d = a.room.note_rgb(62, a.look.prefs.mode);
     let [r, g, b] = crate::model::note_colour::System::Fifths.rgb(0);
     assert!((d.r - r).abs() < 1e-6 && (d.g - g).abs() < 1e-6 && (d.b - b).abs() < 1e-6, "D as the tonic in D");
+}
+
+#[test]
+fn a_files_bars_and_beats_cross_the_pane_and_its_notes_come_on_the_extension() {
+    use crate::ui::room3d::{RollMod, holo};
+    let mut a = entered();
+    a.room.roll_mod = RollMod::Holographic;
+    assert!(a.look_room("piano-room:file"));
+    let m = a.room_marks();
+    assert!(m.holo.lines > 0, "a file: its bars and beats");
+    let incoming = |m: &crate::ui::room3d::Marks| m.marks[holo::LINE_VECS..].chunks(3).filter(|c| c[1][0] > 0.0).count();
+    assert_eq!(incoming(&m), 0, "without the extension nothing comes on the front half");
+    assert!(m.marks[holo::LINE_VECS..].chunks(3).any(|c| c[2][1] > 0.5), "the felt lit over the keys sounding");
+    a.room.holo_extension = true;
+    let e = a.room_marks();
+    assert!(incoming(&e) > 0, "with it, the file's notes come toward the keys on the front half");
+    a.room_stop_file();
+    assert_eq!(a.room_marks().holo.lines, 0, "the file gone: no lines");
 }
 
 #[test]
@@ -675,4 +712,121 @@ fn the_gradient_runs_from_the_first_colour_to_the_second() {
     assert_eq!(c.at([400.0, 300.0], size), 0.0, "the window's middle: the first colour");
     assert!((c.at([0.0, 0.0], size) - 1.0).abs() < 1e-6 && (c.at([800.0, 600.0], size) - 1.0).abs() < 1e-6, "the corners: the second");
     assert!((c.at([400.0 + 200.0, 300.0 + 150.0], size) - 0.5).abs() < 1e-6, "halfway out: half");
+}
+
+fn dropped(a: &mut Tangents) -> crate::tempdir::TempDir {
+    let dir = crate::tempdir::TempDir::new("tangents-room-scrub");
+    let path = dir.join("tune.mid");
+    std::fs::write(&path, super::midi_play::test_file()).unwrap();
+    let _ = a.update(Message::Audio(AudioMsg::Dropped(path)));
+    dir
+}
+
+fn pane(a: &mut Tangents, g: crate::ui::room3d::PaneGrip) {
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Pane(g))));
+}
+
+#[test]
+fn dragging_the_pane_scrubs_a_file_silently_and_it_plays_on_as_it_did() {
+    use crate::ui::room3d::{PaneGrip, RollMod};
+    let mut a = entered();
+    a.room.roll_mod = RollMod::Holographic;
+    let _dir = dropped(&mut a);
+    let len = a.room.timed.as_ref().unwrap().length();
+    pane(&mut a, PaneGrip::Grab);
+    let from = a.room.file.as_ref().unwrap().position();
+    assert!(a.room.file.as_ref().unwrap().paused(), "paused while held");
+    // A second of the pane's time is a second of the file at written speed, twice at 200 %.
+    pane(&mut a, PaneGrip::Drag(1.0));
+    assert!((a.room.file.as_ref().unwrap().position() - (from + 1.0)).abs() < 1e-9);
+    a.room.midi_speed = 0.5 + 0.5 * (2f64.ln() / 8f64.ln()) as f32;
+    pane(&mut a, PaneGrip::Drag(0.5));
+    assert!((a.room.file.as_ref().unwrap().position() - (from + 1.0)).abs() < 1e-6);
+    a.room.midi_speed = 0.5;
+    pane(&mut a, PaneGrip::Drag(-100.0));
+    assert_eq!(a.room.file.as_ref().unwrap().position(), 0.0, "not before the start");
+    pane(&mut a, PaneGrip::Drag(100.0));
+    assert_eq!(a.room.file.as_ref().unwrap().position(), len, "not past the end");
+    // Over every note, back and forth: nothing sounds.
+    for k in 0..40 {
+        pane(&mut a, PaneGrip::Drag(k as f32 * 0.07 - from as f32));
+        std::thread::sleep(Duration::from_millis(3));
+        assert!(held(&a).is_empty(), "silent scrub: {k} {:?} {}", held(&a), a.room.file.as_ref().unwrap().position());
+    }
+    pane(&mut a, PaneGrip::Drag(0.8 - from as f32));
+    assert!(a.room.pane.notes.iter().any(|b| b.end.is_none()), "the note under the birth line shown held");
+    pane(&mut a, PaneGrip::Let);
+    assert!(!a.room.file.as_ref().unwrap().paused(), "it played before: it plays on");
+    assert!(a.room.pane.notes.iter().all(|b| b.end.is_some()), "let go: the notes shown let go");
+    // Paused before: it stays paused where it was left.
+    a.room.file.as_ref().unwrap().set_paused(true);
+    pane(&mut a, PaneGrip::Grab);
+    pane(&mut a, PaneGrip::Drag(0.25));
+    let at = a.room.file.as_ref().unwrap().position();
+    pane(&mut a, PaneGrip::Let);
+    std::thread::sleep(Duration::from_millis(20));
+    let f = a.room.file.as_ref().unwrap();
+    assert!(f.paused() && f.position() == at);
+}
+
+#[test]
+fn without_a_file_dragging_the_pane_scrolls_its_history_and_it_eases_back() {
+    use crate::ui::room3d::{PaneGrip, RollMod};
+    let mut a = entered();
+    a.room.roll_mod = RollMod::Holographic;
+    let t = a.room.time;
+    a.room.pane.on(60, 90, t - 3.0);
+    a.room.pane.off(60, t - 2.5);
+    pane(&mut a, PaneGrip::Grab);
+    pane(&mut a, PaneGrip::Drag(-1.0));
+    assert!((a.room.pane.scroll - 1.0).abs() < 1e-6, "back a second");
+    pane(&mut a, PaneGrip::Drag(-60.0));
+    assert!(a.room.pane.scroll <= a.room.pane.kept(a.room.time) + 1e-6, "no further than what is kept");
+    pane(&mut a, PaneGrip::Drag(5.0));
+    assert_eq!(a.room.pane.scroll, 0.0, "not past now");
+    pane(&mut a, PaneGrip::Drag(-2.0));
+    pane(&mut a, PaneGrip::Let);
+    assert!(a.room_frames(), "easing back takes frames");
+    let start = Instant::now();
+    while a.room.pane.scroll > 0.0 && start.elapsed() < Duration::from_secs(3) {
+        a.room_tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(a.room.pane.scroll, 0.0, "back to now");
+}
+
+#[test]
+fn the_midi_speed_plays_a_file_faster_or_slower_without_hanging_notes_and_is_kept() {
+    let mut a = entered();
+    // 800 %: the whole file (2.75 s written) in well under a second, every note let go.
+    let _ = a.update(Message::Room(RoomMsg::MidiSpeed(crate::ui::range::RangeInput::Drag(0, 1.0))));
+    assert!((a.room.speed() - 8.0).abs() < 1e-9);
+    let _dir = dropped(&mut a);
+    let start = Instant::now();
+    while !a.room.file.as_ref().is_none_or(super::FilePlay::done) && start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(start.elapsed() < Duration::from_millis(1200), "fast: {:?}", start.elapsed());
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(held(&a).is_empty(), "nothing hangs");
+    // 10 %: slow, and stopping lets go.
+    let _ = a.update(Message::Room(RoomMsg::MidiSpeed(crate::ui::range::RangeInput::Drag(0, -1.0))));
+    assert!((a.room.speed() - 0.1).abs() < 1e-9);
+    let _dir = dropped(&mut a);
+    std::thread::sleep(Duration::from_millis(150));
+    let p = a.room.file.as_ref().unwrap().position();
+    assert!(p > 0.0 && p < 0.05, "a tenth of the time: {p}");
+    // Speed changed while playing: on from where it is.
+    let _ = a.update(Message::Room(RoomMsg::MidiSpeed(crate::ui::range::RangeInput::Reset(0))));
+    assert!(a.room.file.as_ref().unwrap().position() >= p);
+    // The tempo switched while playing: the same place in the music.
+    let _ = a.update(Message::Room(RoomMsg::MidiFixed(true)));
+    assert!(a.room.midi_fixed && a.room.file.is_some());
+    let _ = a.update(named(keyboard::key::Named::Escape));
+    assert!(held(&a).is_empty());
+    let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
+    let b = RoomState::new(Some(&back), Default::default());
+    assert!(b.midi_fixed && (b.speed() - 1.0).abs() < 1e-9);
+    let defaults = serde_json::to_string(&RoomState::new(None, Default::default()).prefs()).unwrap();
+    assert!(!defaults.contains("midi_"), "{defaults}");
 }

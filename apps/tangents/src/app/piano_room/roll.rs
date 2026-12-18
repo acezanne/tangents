@@ -210,6 +210,9 @@ pub struct Ahead {
     pub pitch: f32,
     pub on: f64,
     pub off: f64,
+    /// Its velocity, and when its release begins (its end, or later: the sustain pedal held).
+    pub vel: u8,
+    pub sound: f64,
 }
 
 /// The mechanism's paper: how far it has moved, until when it moves (on the room's clock: it
@@ -292,72 +295,159 @@ impl Paper {
 
 // ---- the roll mod's holographic pane ----------------------------------------------------------
 
-use crate::ui::room3d::holo;
+use crate::ui::room3d::holo::{self, Cross, Half};
+
+/// A note played, for the holographic pane (on the room's clock, seconds).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Struck {
+    pub pitch: u8,
+    pub velocity: u8,
+    pub start: f32,
+    /// The key let go (None while held), and the release begun (the pedal let go too).
+    pub end: Option<f32>,
+    pub sound_end: Option<f32>,
+}
+
+/// How long after its release a note is still drawn (with depth) and how long the pedal can
+/// hold one on before it has died away, seconds.
+fn sustain_cap(pitch: u8) -> f32 {
+    3.0 * holo::ring(pitch)
+}
 
 /// The holographic pane: what was played (on the room's clock), kept while it can still be seen
-/// out along the pane; and how far its cross lines have run (they run only while notes do).
+/// out along the pane, and the sustain pedal (down or not).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pane {
-    pub notes: Vec<Bar>,
-    pub travel: f32,
+    pub notes: Vec<Struck>,
+    pub pedal: bool,
+    /// How far back its history is scrolled (seconds; 0 now).
+    pub scroll: f32,
 }
 
 impl Pane {
-    pub fn on(&mut self, pitch: u8, t: f32) {
+    pub fn on(&mut self, pitch: u8, velocity: u8, t: f32) {
         self.off(pitch, t);
         if self.notes.len() >= MAX_SLOTS {
             self.notes.remove(0);
         }
-        self.notes.push(Bar { pitch, start: t, end: None });
+        self.notes.push(Struck { pitch, velocity, start: t, end: None, sound_end: None });
     }
 
     pub fn off(&mut self, pitch: u8, t: f32) {
+        let pedal = self.pedal;
         for b in self.notes.iter_mut().filter(|b| b.pitch == pitch && b.end.is_none()) {
             b.end = Some(t.max(b.start));
+            if !pedal {
+                b.sound_end = b.end;
+            }
         }
     }
 
-    /// A note's near and far ends at `now` (metres out from the keys): its end's age and its
-    /// start's, times the pane's speed.
-    pub fn span(b: &Bar, now: f32) -> (f32, f32) {
-        (holo::SPEED * (now - b.end.unwrap_or(now)).max(0.0), holo::SPEED * (now - b.start).max(0.0))
+    /// The sustain pedal down or up at `t`: let up, the notes it held are released.
+    pub fn pedal(&mut self, down: bool, t: f32) {
+        self.pedal = down;
+        if !down {
+            for b in self.notes.iter_mut().filter(|b| b.end.is_some() && b.sound_end.is_none()) {
+                b.sound_end = Some(t.max(b.start));
+            }
+        }
     }
 
-    /// Whether anything on it moves (notes out on it, or `busy`: a file playing).
+    /// Note `b` on half `half` at `now`, running away from its birth line.
+    pub fn note(b: &Struck, now: f32, half: Half) -> holo::Note {
+        let held = b.end.unwrap_or(now) - b.start;
+        let sound = (b.sound_end.unwrap_or(now) - b.start).min(held.max(sustain_cap(b.pitch)));
+        holo::Note {
+            pitch: b.pitch,
+            colour: [1.0; 3],
+            half,
+            onset: holo::SPEED * (now - b.start).max(0.0),
+            away: true,
+            held: held.max(0.0),
+            sound: sound.max(held).max(0.0),
+            velocity: b.velocity,
+            sounding: b.sound_end.is_none() && now - b.start < held.max(sustain_cap(b.pitch)),
+        }
+    }
+
+    /// Whether anything on it moves (notes out on it, its history scrolled, or `busy`: a file
+    /// playing).
     pub fn moving(&self, busy: bool) -> bool {
-        busy || !self.notes.is_empty()
+        busy || !self.notes.is_empty() || self.scroll > 0.0
     }
 
-    /// Time goes on to `now` (`dt` since the last step): the cross lines run while anything
-    /// moves; notes gone out of reach go.
-    pub fn step(&mut self, now: f32, dt: f32, busy: bool) {
-        if self.moving(busy) {
-            self.travel = (self.travel + holo::SPEED * dt.max(0.0)) % 1000.0;
-        }
-        self.notes.retain(|b| Pane::span(b, now).0 < holo::REACH);
+    /// How far back its history goes at `now` (seconds): to the oldest note kept.
+    pub fn kept(&self, now: f32) -> f32 {
+        self.notes.iter().map(|b| now - b.start).fold(0.0, f32::max)
     }
 
-    /// The notes to draw, each (pitch, near end, far end, 0 coming / 1 gone by): while a file
-    /// plays (`file_t` on its clock) what is coming (`ahead`), each reaching the keys as it
-    /// sounds and gone once over; else what was played, running away. At most `max`.
-    pub fn marks(&self, now: f32, ahead: &[Ahead], file_t: Option<f64>, max: usize) -> Vec<[f32; 4]> {
-        let mut out = Vec::new();
-        match file_t {
-            Some(t) => {
-                for a in ahead.iter().filter(|a| a.pitch >= 0.0 && a.off > t) {
-                    let near = holo::SPEED * (a.on - t).max(0.0) as f32;
-                    if near < holo::REACH {
-                        out.push([a.pitch, near, holo::SPEED * (a.off - t) as f32, 0.0]);
-                    }
-                }
-            }
-            None => {
-                for b in self.notes.iter().rev() {
-                    let (near, far) = Pane::span(b, now);
-                    out.push([f32::from(b.pitch), near, far.max(near + 0.004), 1.0]);
+    /// Its notes become a file's up to `t` (on the file's clock, real seconds), placed as if
+    /// heard until `now` (the room's clock): those sounding at `t` held while `open`, else let
+    /// go now.
+    pub fn seed(&mut self, ahead: &[Ahead], t: f64, now: f32, open: bool) {
+        let at = |x: f64| now - (t - x) as f32;
+        let gone = |x: f64| if x <= t { Some(at(x)) } else if open { None } else { Some(now) };
+        self.notes = ahead
+            .iter()
+            .filter(|a| a.pitch >= 0.0 && a.on < t && t - a.sound < f64::from(holo::REACH / holo::SPEED))
+            .map(|a| Struck { pitch: a.pitch.clamp(0.0, 127.0) as u8, velocity: a.vel, start: at(a.on), end: gone(a.off), sound_end: gone(a.sound) })
+            .collect();
+        self.notes.sort_by(|a, b| a.start.total_cmp(&b.start));
+        self.scroll = 0.0;
+    }
+
+    /// Time goes on to `now`: notes gone out of reach (their release too) go.
+    pub fn step(&mut self, now: f32) {
+        self.notes.retain(|b| {
+            let n = Pane::note(b, now, Half::Back);
+            n.d_at(n.len(true)) < holo::REACH
+        });
+    }
+
+    /// The notes to draw at `now`, at most `max`: what was played (a file's notes too, as they
+    /// sound), running away on `travel`; and with the `extension` while a file plays
+    /// (`file_t` on its clock) what is coming on the other half, each reaching the birth line as
+    /// it sounds. Colours are left to the caller.
+    pub fn marks(&self, now: f32, travel: Half, extension: bool, ahead: &[Ahead], file_t: Option<f64>, max: usize) -> Vec<holo::Note> {
+        let at = now - self.scroll;
+        let mut out: Vec<holo::Note> = self.notes.iter().rev().filter(|b| b.start <= at).map(|b| Pane::note(b, at, travel)).collect();
+        if let (Some(t), true) = (file_t, extension) {
+            for a in ahead.iter().filter(|a| a.pitch >= 0.0 && a.sound + 0.5 > t) {
+                let onset = holo::SPEED * (a.on - t) as f32;
+                if onset < holo::REACH {
+                    let pitch = a.pitch.clamp(0.0, 127.0) as u8;
+                    out.push(holo::Note {
+                        pitch,
+                        colour: [1.0; 3],
+                        half: travel.other(),
+                        onset,
+                        away: false,
+                        held: (a.off - a.on) as f32,
+                        sound: (a.sound - a.on) as f32,
+                        velocity: a.vel,
+                        sounding: false,
+                    });
                 }
             }
         }
+        out.truncate(max);
+        out
+    }
+
+    /// The bar and beat lines while a file is there (`file_t` on its clock; `beats` its beats,
+    /// seconds, bars marked): those gone by on `travel`, those coming on the other half with the
+    /// `extension`; nearest first, at most `max`.
+    pub fn lines(file_t: Option<f64>, beats: &[(f64, bool)], travel: Half, extension: bool, max: usize) -> Vec<Cross> {
+        let Some(t) = file_t else { return Vec::new() };
+        let mut out: Vec<Cross> = beats
+            .iter()
+            .filter_map(|&(g, bar)| {
+                let d = holo::SPEED * (t - g).abs() as f32;
+                let half = if g <= t { travel } else if extension { travel.other() } else { return None };
+                (d < holo::LINE_REACH).then_some(Cross { half, d, bar })
+            })
+            .collect();
+        out.sort_by(|a, b| a.d.total_cmp(&b.d));
         out.truncate(max);
         out
     }
@@ -463,7 +553,7 @@ mod paper_tests {
     #[test]
     fn a_files_note_comes_down_and_reaches_the_bar_as_it_sounds() {
         let p = Paper::default();
-        let ahead = [Ahead { pitch: 64.0, on: 2.0, off: 2.5 }, Ahead { pitch: 67.0, on: 9.0, off: 9.5 }];
+        let ahead = [Ahead { pitch: 64.0, on: 2.0, off: 2.5, vel: 80, sound: 2.5 }, Ahead { pitch: 67.0, on: 9.0, off: 9.5, vel: 80, sound: 9.5 }];
         let frame = 1.0 / 60.0;
         for t in [0.5, 1.0, 1.9, 2.0 - frame] {
             let m = p.marks(&ahead, Some(t), 256);
@@ -498,64 +588,74 @@ mod paper_tests {
 #[cfg(test)]
 mod pane_tests {
     use super::*;
-    use crate::ui::room3d::holo::{self, SPEED};
+    use crate::ui::room3d::holo::{self, Half, SPEED};
 
     #[test]
-    fn a_played_note_runs_away_from_the_keys_at_the_panes_speed() {
+    fn a_played_note_runs_away_from_its_birth_line_on_its_half_at_the_panes_speed() {
+        for half in [Half::Back, Half::Front] {
+            let mut p = Pane::default();
+            p.on(60, 100, 1.0);
+            for now in [1.0, 1.5, 4.0] {
+                let n = p.marks(now, half, false, &[], None, 256)[0];
+                assert_eq!(n.half, half);
+                assert!(n.away && (n.onset - SPEED * (now - 1.0)).abs() < 1e-5, "onset = speed × age: {n:?}");
+                assert!(n.d_at(n.held).abs() < 1e-5, "held: its newest part at the birth line");
+                assert!(n.sounding);
+            }
+            p.off(60, 4.0);
+            let n = p.marks(6.0, half, false, &[], None, 256)[0];
+            assert!((n.onset - 5.0 * SPEED).abs() < 1e-5 && (n.d_at(n.held) - 2.0 * SPEED).abs() < 1e-5, "{n:?}");
+            assert!(!n.sounding);
+            p.step(4.0 + holo::REACH / SPEED + 2.0);
+            assert!(p.notes.is_empty() && !p.moving(false), "out of reach: gone, idle");
+        }
+    }
+
+    #[test]
+    fn the_pedal_holds_a_note_on_until_it_is_let_up() {
         let mut p = Pane::default();
-        p.on(60, 1.0);
-        for now in [1.0, 1.5, 4.0] {
-            let m = p.marks(now, &[], None, 256)[0];
-            assert!(m[1].abs() < 1e-6, "held: its near end at the keys");
-            assert!((m[2] - SPEED * (now - 1.0)).abs() < 1e-5 || now == 1.0, "far end = speed × age: {m:?}");
-            assert!(m[2] >= SPEED * (now - 1.0) - 1e-5);
-        }
-        p.off(60, 4.0);
-        let m = p.marks(6.0, &[], None, 256)[0];
-        assert!((m[1] - 2.0 * SPEED).abs() < 1e-5 && (m[2] - 5.0 * SPEED).abs() < 1e-5, "{m:?}");
-        // Out of reach, it goes; nothing left, nothing moves.
-        p.step(4.0 + holo::REACH / SPEED + 1.0, 0.1, false);
-        assert!(p.notes.is_empty() && !p.moving(false));
-        let t = p.travel;
-        p.step(100.0, 0.5, false);
-        assert_eq!(p.travel, t, "idle");
+        p.pedal(true, 0.0);
+        p.on(48, 90, 0.0);
+        p.off(48, 0.5);
+        let n = p.marks(2.0, Half::Back, false, &[], None, 8)[0];
+        assert!((n.held - 0.5).abs() < 1e-6 && (n.sound - 2.0).abs() < 1e-6 && n.sounding, "{n:?}");
+        p.pedal(false, 3.0);
+        let n = p.marks(4.0, Half::Back, false, &[], None, 8)[0];
+        assert!((n.sound - 3.0).abs() < 1e-6 && !n.sounding);
     }
 
     #[test]
-    fn a_files_note_arrives_at_the_keys_as_it_sounds_and_then_goes() {
+    fn a_files_notes_come_on_the_extension_and_reach_the_birth_line_at_their_onsets() {
         let p = Pane::default();
-        let ahead = [Ahead { pitch: 62.0, on: 3.0, off: 3.4 }];
-        let m = p.marks(0.0, &ahead, Some(1.0), 256)[0];
-        assert!((m[1] - 2.0 * SPEED).abs() < 1e-5, "two seconds away: {m:?}");
-        let at = p.marks(0.0, &ahead, Some(3.0 - 1.0 / 60.0), 256)[0];
-        assert!(at[1] <= SPEED / 60.0 + 1e-6, "at the keys within a frame of its onset: {at:?}");
-        assert!(p.marks(0.0, &ahead, Some(3.5), 256).is_empty(), "over: gone");
-        // While a file plays only what is coming shows; the past shows when none plays.
+        let ahead = [Ahead { pitch: 62.0, on: 3.0, off: 3.4, vel: 70, sound: 3.4 }];
+        assert!(p.marks(0.0, Half::Back, false, &ahead, Some(1.0), 256).is_empty(), "no extension: nothing coming");
+        let n = p.marks(0.0, Half::Back, true, &ahead, Some(1.0), 256)[0];
+        assert_eq!((n.half, n.away), (Half::Front, false));
+        assert!((n.onset - 2.0 * SPEED).abs() < 1e-5, "two seconds away: {n:?}");
+        let at = p.marks(0.0, Half::Back, true, &ahead, Some(3.0 - 1.0 / 60.0), 256)[0];
+        assert!(at.onset >= 0.0 && at.onset <= SPEED / 60.0 + 1e-6, "at the birth line within a frame of its onset: {at:?}");
+        let past = p.marks(0.0, Half::Front, true, &ahead, Some(3.2), 256)[0];
+        assert_eq!(past.half, Half::Back);
+        let (a, _) = past.shown(false).expect("its rest still coming");
+        assert!(past.d_at(a).abs() < 1e-5, "clipped at the birth line, never over the keys");
+        assert!(p.marks(0.0, Half::Back, true, &ahead, Some(4.5), 256).is_empty(), "over: gone");
+        // A file's note played is born at its onset like a live one (the room hears it).
         let mut q = Pane::default();
-        q.on(40, 0.0);
-        assert!(q.marks(1.0, &ahead, Some(1.0), 256).iter().all(|m| m[0] == 62.0));
-        assert!(q.marks(1.0, &ahead, None, 256).iter().all(|m| m[0] == 40.0));
+        q.on(62, 70, 10.0);
+        let n = q.marks(10.5, Half::Back, true, &ahead, Some(3.5), 256)[0];
+        assert!(n.away && n.half == Half::Back && (n.onset - 0.5 * SPEED).abs() < 1e-5);
     }
 
     #[test]
-    fn the_fade_falls_steadily_and_the_lanes_are_the_keys() {
-        let mut last = holo::fade(0.0);
-        assert_eq!(last, 1.0);
-        for i in 1..400 {
-            let f = holo::fade(i as f32 * 0.05);
-            assert!(f < last && f > 0.0, "monotone, never a hard end");
-            last = f;
-        }
-        for p in 21..=108u8 {
-            let (lo, hi) = crate::ui::room3d::scene::key_box(p);
-            assert!((holo::lane_x(p) - 0.5 * (lo[0] + hi[0])).abs() < 1e-6);
-        }
-        let e = holo::at(0.0, 0.0, 0.0);
-        assert!((e[1] - holo::EDGE[0]).abs() < 1e-6 && (e[2] - holo::EDGE[1]).abs() < 1e-6, "starts at the keys' front");
-        let far = holo::at(0.0, 10.0, 0.0);
-        let rise = ((far[1] - e[1]) / (e[2] - far[2])).atan().to_degrees();
-        assert!((rise - holo::RISE_DEG).abs() < 1e-3 && far[2] < e[2], "away and rising: {rise}");
-        assert_eq!((holo::behind(0.0), holo::behind(1.0)), (1.0, 0.0));
-        assert!((holo::behind(0.6) - 0.4).abs() < 1e-6 && holo::behind(2.0) == 0.0);
+    fn bar_and_beat_lines_only_with_a_file_and_running_with_the_notes() {
+        let beats: Vec<(f64, bool)> = (0..16).map(|i| (f64::from(i) * 0.5, i % 4 == 0)).collect();
+        assert!(Pane::lines(None, &beats, Half::Back, true, 128).is_empty(), "no file: no lines");
+        let l = Pane::lines(Some(2.25), &beats, Half::Back, false, 128);
+        assert!(l.iter().all(|c| c.half == Half::Back), "without the extension only those gone by");
+        assert!(l.iter().any(|c| c.bar && (c.d - 0.25 * SPEED).abs() < 1e-5), "the bar at 2 s, a quarter second gone: {l:?}");
+        assert!(l.iter().any(|c| !c.bar && (c.d - 0.75 * SPEED).abs() < 1e-5));
+        let e = Pane::lines(Some(2.25), &beats, Half::Back, true, 128);
+        assert!(e.iter().any(|c| c.half == Half::Front && (c.d - 0.25 * SPEED).abs() < 1e-5), "the beat at 2.5 s coming");
+        assert!(e.windows(2).all(|w| w[0].d <= w[1].d));
     }
 }

@@ -545,7 +545,8 @@ fn keys(s: &mut Solids) {
         }
     }
     // The felt strip along the back of the keys.
-    s.cuboid([-BOARD_W / 2.0, KEY_TOP - 0.004, KEY_BACK - 0.006], [BOARD_W / 2.0, KEY_TOP + 0.005, KEY_BACK], Mat::Felt, -1.0);
+    let f = super::holo::FELT;
+    s.cuboid([-BOARD_W / 2.0, f[0], f[2]], [BOARD_W / 2.0, f[1], f[3]], Mat::Felt, -1.0);
 }
 
 /// Everything the room draws, built once: the solids and the lines, and which runs of them are

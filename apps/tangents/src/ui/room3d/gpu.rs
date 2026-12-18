@@ -20,12 +20,13 @@ use iced::widget::shader::{self, Viewport};
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
-/// The uniform block: a matrix, 24 vectors, the 23 vectors of the keys' dips.
-const UNIFORM_BYTES: u64 = 64 + 16 * 24 + 16 * 23;
-/// The holographic pane's own lines: 53 lane lines (most left out), 80 across (`room.wgsl`).
-const HOLO_LINES: u32 = 53 + 80;
-/// The marks' block (binding 2): [`super::MAX_MARKS`] vectors.
-const MARK_BYTES: u64 = 16 * super::MAX_MARKS as u64;
+/// The uniform block: a matrix, 25 vectors, the 23 vectors of the keys' dips.
+const UNIFORM_BYTES: u64 = 64 + 16 * 25 + 16 * 23;
+/// The holographic pane's own lines: 53 lane lines a half (most left out), then the bar and
+/// beat lines (`room.wgsl`).
+const HOLO_LINES: u32 = 2 * 53 + super::holo::MAX_LINES as u32;
+/// The marks' block (binding 2): [`super::MARK_VECS`] vectors.
+const MARK_BYTES: u64 = 16 * super::MARK_VECS as u64;
 
 /// What one frame draws.
 #[derive(Debug, Clone)]
@@ -67,8 +68,10 @@ pub struct Frame {
     pub roll: super::RollMod,
     pub travel: f32,
     pub marks: Vec<[f32; 4]>,
-    /// The holographic pane's five vectors (see `Room::holo_frame`).
-    pub holo: [f32; 20],
+    /// The holographic pane's six vectors (see `Room::holo_frame`).
+    pub holo: [f32; 24],
+    /// The pane's look (its counts, its segments).
+    pub holo_look: super::Holo,
     /// The background's second colour (linear) and its gradient (0 plain, 1 horizontal, 2
     /// circular).
     pub back: [f32; 4],
@@ -105,7 +108,7 @@ impl Frame {
 
     /// The marks' bytes (the block's size, the unused rest zero).
     pub fn mark_bytes(&self) -> Vec<u8> {
-        let mut out: Vec<u8> = self.marks.iter().take(super::MAX_MARKS).flatten().flat_map(|f| f.to_le_bytes()).collect();
+        let mut out: Vec<u8> = self.marks.iter().take(super::MARK_VECS).flatten().flat_map(|f| f.to_le_bytes()).collect();
         out.resize(MARK_BYTES as usize, 0);
         out
     }
@@ -162,9 +165,9 @@ pub struct Pipeline {
     solids: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
     flames: wgpu::RenderPipeline,
-    /// The holographic pane: its lines and its notes' faces, in front of what is drawn and
-    /// behind it.
-    holo: [wgpu::RenderPipeline; 4],
+    /// The holographic pane: its notes and its lines, in front of what is drawn and behind it;
+    /// the felt over the keys sounding.
+    holo: [wgpu::RenderPipeline; 5],
     blit: wgpu::RenderPipeline,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -277,10 +280,11 @@ impl shader::Pipeline for Pipeline {
         let lines = shared.pipeline("vs_line", "fs_line", &[seg_layout], false, Depth::Test);
         let flames = shared.pipeline("vs_flame", "fs_flame", &[], false, Depth::Test);
         let holo = [
-            shared.pipeline("vs_holo_face", "fs_holo_face", &[], false, Depth::Test),
-            shared.pipeline("vs_holo_face", "fs_holo_face_behind", &[], false, Depth::Behind),
+            shared.pipeline("vs_holo_note", "fs_holo_note", &[], false, Depth::Test),
+            shared.pipeline("vs_holo_note", "fs_holo_note_behind", &[], false, Depth::Behind),
             shared.pipeline("vs_holo_line", "fs_holo_line", &[], false, Depth::Test),
             shared.pipeline("vs_holo_line", "fs_holo_line_behind", &[], false, Depth::Behind),
+            shared.pipeline("vs_holo_felt", "fs_holo_felt", &[], false, Depth::Test),
         ];
         let blit_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("room3d composite"), bind_group_layouts: &[&blit_layout], push_constant_ranges: &[] });
@@ -440,11 +444,12 @@ impl shader::Primitive for Draw {
                 pass.draw(0..6, 0..4);
             }
             if self.0.roll == super::RollMod::Holographic {
-                // Last, over everything: the notes' faces, then the lines (the pane's, the
-                // notes' edges), each where it lies behind what is drawn and in front of it.
-                let n = self.0.marks.len().min(super::MAX_MARKS) as u32;
-                let lines = HOLO_LINES + 12 * n;
-                for (p, verts, count) in [(0, 36, n), (1, 36, n), (2, 6, lines), (3, 6, lines)] {
+                // Last, over everything: the notes, then the pane's lines, each where it lies
+                // behind what is drawn and in front of it; then the felt over the keys sounding.
+                let h = &self.0.holo_look;
+                let n = h.notes.min(super::holo::MAX_NOTES) as u32;
+                let verts = 6 + 18 * h.segments() + 12;
+                for (p, verts, count) in [(0, verts, n), (1, verts, n), (2, 6, HOLO_LINES), (3, 6, HOLO_LINES), (4, 12, n)] {
                     if count > 0 {
                         pass.set_pipeline(&pipeline.holo[p]);
                         pass.draw(0..verts, 0..count);

@@ -35,6 +35,66 @@ pub struct Event {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Schedule {
     pub events: Vec<Event>,
+    /// Its beats (seconds, as the events), each marked if a bar begins there.
+    pub beats: Vec<(f64, bool)>,
+    /// What it was read from, to time it again (see [`Schedule::timed`]); none for one made by
+    /// hand.
+    pub source: Option<Arc<Source>>,
+}
+
+/// A file's times in ticks: each event's (in the events' order), each beat's, the tempo map.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Source {
+    pub ticks: Vec<i64>,
+    pub beats: Vec<(i64, bool)>,
+    pub tempos: Vec<(i64, f64)>,
+}
+
+/// The midi speed (a share: 1 as written) at slider position `v` (0 … 1): logarithmic, 10 % at
+/// 0, 100 % in the middle, 800 % at 1.
+pub fn speed_at(v: f32) -> f64 {
+    let v = f64::from(v.clamp(0.0, 1.0));
+    if v < 0.5 { 0.1f64.powf((0.5 - v) / 0.5) } else { 8.0f64.powf((v - 0.5) / 0.5) }
+}
+
+/// The slider's place for the midi speed `s` (the inverse of [`speed_at`]).
+#[cfg(test)]
+pub fn speed_pos(s: f64) -> f32 {
+    let s = s.clamp(0.1, 8.0);
+    (if s < 1.0 { 0.5 - 0.5 * s.log10() / 0.1f64.log10() } else { 0.5 + 0.5 * s.ln() / 8.0f64.ln() }) as f32
+}
+
+/// The file's clock: how far into the file (seconds as timed) real time `dt` takes it at `speed`.
+pub fn advance(played: f64, dt: f64, speed: f64) -> f64 {
+    played + dt.max(0.0) * speed.clamp(0.1, 8.0)
+}
+
+/// The most beats a file's grid keeps.
+const MAX_BEATS: usize = 100_000;
+
+/// The beats up to `last` (ticks) under the time signatures `meters` ((tick, numerator,
+/// denominator), 4/4 before the first): each beat's tick, and whether a bar begins there. A new
+/// signature begins a bar.
+pub fn beat_grid(meters: &[(i64, u8, u8)], last: i64) -> Vec<(i64, bool)> {
+    let mut m: Vec<(i64, u8, u8)> = meters.iter().copied().filter(|m| m.1 > 0 && m.2 > 0 && m.0 >= 0).collect();
+    m.sort_by_key(|m| m.0);
+    let (mut num, mut den) = (4u8, 4u8);
+    let (mut tick, mut n, mut next) = (0i64, 0u32, 0usize);
+    let mut out = Vec::new();
+    while tick <= last && out.len() < MAX_BEATS {
+        while let Some(&(_, a, b)) = m.get(next).filter(|x| x.0 <= tick) {
+            (num, den, n) = (a, b, 0);
+            next += 1;
+        }
+        out.push((tick, n == 0));
+        n = (n + 1) % u32::from(num);
+        let step = (i64::from(PPQ) * 4 / i64::from(den.min(64))).max(1);
+        tick += step;
+        if let Some(&(at, _, _)) = m.get(next).filter(|x| x.0 < tick) {
+            tick = at;
+        }
+    }
+    out
 }
 
 /// Seconds at `tick` under the tempo map `tempos` ((tick, bpm), sorted; 120 before the first).
@@ -60,16 +120,15 @@ impl Schedule {
         let smf = &read.smf;
         let mut tempos: Vec<(i64, f64)> = smf.tempos.iter().copied().filter(|(_, b)| b.is_finite() && *b > 0.0).collect();
         tempos.sort_by_key(|t| t.0);
-        let secs = |tick: i64| seconds_at(&tempos, tick.max(0));
-        let mut events = Vec::new();
+        let mut ticked: Vec<(i64, Event)> = Vec::new();
         for tr in &smf.tracks {
             for n in tr.sequence.notes.iter().filter(|n| n.channel & 0x0f != DRUMS) {
                 let p = n.pitch.min(127);
-                events.push(Event { at: secs(n.start), kind: 0x90, d1: p, d2: n.velocity.clamp(1, 127) });
-                events.push(Event { at: secs(n.start + n.length.max(1)), kind: 0x80, d1: p, d2: 0 });
+                ticked.push((n.start.max(0), Event { at: 0.0, kind: 0x90, d1: p, d2: n.velocity.clamp(1, 127) }));
+                ticked.push(((n.start + n.length.max(1)).max(0), Event { at: 0.0, kind: 0x80, d1: p, d2: 0 }));
             }
             for c in tr.sequence.ctrls.iter().filter(|c| c.channel & 0x0f != DRUMS && c.kind == CtrlKind::Cc(SUSTAIN)) {
-                events.push(Event { at: secs(c.tick), kind: 0xB0, d1: SUSTAIN, d2: u8::try_from(c.value.clamp(0, 127)).unwrap_or(0) });
+                ticked.push((c.tick.max(0), Event { at: 0.0, kind: 0xB0, d1: SUSTAIN, d2: u8::try_from(c.value.clamp(0, 127)).unwrap_or(0) }));
             }
         }
         // In time; at one moment a note ends before one starts (a repeated note restrikes).
@@ -78,16 +137,41 @@ impl Schedule {
             0xB0 => 1,
             _ => 2,
         };
-        events.sort_by(|a, b| a.at.total_cmp(&b.at).then(order(a.kind).cmp(&order(b.kind))));
-        if let Some(first) = events.iter().find(|e| e.kind == 0x90).map(|e| e.at) {
-            let cut = (first - LEAD_IN).max(0.0);
-            for e in &mut events {
-                e.at = (e.at - cut).max(0.0);
-            }
-        } else {
+        ticked.sort_by(|a, b| a.0.cmp(&b.0).then(order(a.1.kind).cmp(&order(b.1.kind))));
+        if !ticked.iter().any(|e| e.1.kind == 0x90) {
             return Err("this midi file has no notes for the piano".into());
         }
-        Ok(Schedule { events })
+        let last = ticked.last().map_or(0, |e| e.0);
+        let source = Source { ticks: ticked.iter().map(|e| e.0).collect(), beats: beat_grid(&smf.meters, last), tempos };
+        let shell = Schedule { events: ticked.into_iter().map(|e| e.1).collect(), beats: Vec::new(), source: Some(Arc::new(source)) };
+        Ok(shell.timed(false))
+    }
+
+    /// Timed as written (the tempo map followed) or `fixed` at one tempo (the file's first, 120
+    /// bpm without one), silence before the first note cut to [`LEAD_IN`]. One made by hand
+    /// stays as it is.
+    pub fn timed(&self, fixed: bool) -> Schedule {
+        let Some(src) = &self.source else { return self.clone() };
+        let bpm = src.tempos.first().map_or(120.0, |t| t.1);
+        let secs = |tick: i64| if fixed { tick as f64 / f64::from(PPQ) * 60.0 / bpm } else { seconds_at(&src.tempos, tick) };
+        let first = self.events.iter().zip(&src.ticks).find(|(e, _)| e.kind == 0x90).map_or(0.0, |(_, t)| secs(*t));
+        let cut = (first - LEAD_IN).max(0.0);
+        let events = self.events.iter().zip(&src.ticks).map(|(e, t)| Event { at: (secs(*t) - cut).max(0.0), ..*e }).collect();
+        let beats = src.beats.iter().map(|&(t, bar)| (secs(t) - cut, bar)).collect();
+        Schedule { events, beats, source: self.source.clone() }
+    }
+
+    /// The time in `other` (the same file timed otherwise) at the same place as `t` in this one:
+    /// between its events, in proportion.
+    pub fn map_time(&self, t: f64, other: &Schedule) -> f64 {
+        let n = self.events.len().min(other.events.len());
+        let i = self.events[..n].partition_point(|e| e.at <= t);
+        match (i.checked_sub(1).map(|k| (self.events[k].at, other.events[k].at)), self.events[..n].get(i).map(|e| e.at).zip(other.events.get(i).map(|e| e.at))) {
+            (Some((a0, b0)), Some((a1, b1))) if a1 > a0 => b0 + (t - a0) / (a1 - a0) * (b1 - b0),
+            (Some((a0, b0)), _) => b0 + (t - a0),
+            (None, Some((a1, b1))) => b1 - (a1 - t),
+            (None, None) => t,
+        }
     }
 
     /// Its notes (through `snap`, a file's snap map, if any) and its sustain pedal's spans, each
@@ -96,28 +180,35 @@ impl Schedule {
         use super::roll::Ahead;
         use crate::ui::room3d::mechanism::PEDAL;
         let mut out = Vec::new();
-        let mut open: Vec<(u8, f64)> = Vec::new();
+        // Notes sounding (pitch, on, velocity); notes let go under the pedal (their indices).
+        let mut open: Vec<(u8, f64, u8)> = Vec::new();
+        let mut held_on: Vec<usize> = Vec::new();
         let mut pedal: Option<f64> = None;
         let end = self.events.last().map_or(0.0, |e| e.at);
+        let close = |out: &mut Vec<Ahead>, held_on: &mut Vec<usize>, (p, on, vel): (u8, f64, u8), at: f64, pedal: bool| {
+            if pedal {
+                held_on.push(out.len());
+            }
+            out.push(Ahead { pitch: f32::from(p), on, off: at, vel, sound: at });
+        };
         for e in &self.events {
             match e.kind {
-                0x90 => {
+                0x90 | 0x80 => {
                     if let Some(i) = open.iter().position(|o| o.0 == e.d1) {
-                        let (p, on) = open.swap_remove(i);
-                        out.push(Ahead { pitch: f32::from(p), on, off: e.at });
+                        let o = open.swap_remove(i);
+                        close(&mut out, &mut held_on, o, e.at, pedal.is_some());
                     }
-                    open.push((e.d1, e.at));
-                }
-                0x80 => {
-                    if let Some(i) = open.iter().position(|o| o.0 == e.d1) {
-                        let (p, on) = open.swap_remove(i);
-                        out.push(Ahead { pitch: f32::from(p), on, off: e.at });
+                    if e.kind == 0x90 {
+                        open.push((e.d1, e.at, e.d2));
                     }
                 }
                 0xB0 if e.d1 == SUSTAIN => match (pedal, e.d2 >= 64) {
                     (None, true) => pedal = Some(e.at),
                     (Some(on), false) => {
-                        out.push(Ahead { pitch: PEDAL, on, off: e.at });
+                        out.push(Ahead { pitch: PEDAL, on, off: e.at, vel: 0, sound: e.at });
+                        for i in held_on.drain(..) {
+                            out[i].sound = e.at;
+                        }
                         pedal = None;
                     }
                     _ => {}
@@ -125,9 +216,14 @@ impl Schedule {
                 _ => {}
             }
         }
-        out.extend(open.into_iter().map(|(p, on)| Ahead { pitch: f32::from(p), on, off: end }));
+        for o in std::mem::take(&mut open) {
+            close(&mut out, &mut held_on, o, end, false);
+        }
+        for i in held_on.drain(..) {
+            out[i].sound = end;
+        }
         if let Some(on) = pedal {
-            out.push(Ahead { pitch: PEDAL, on, off: end });
+            out.push(Ahead { pitch: PEDAL, on, off: end, vel: 0, sound: end });
         }
         if let Some(map) = snap {
             for a in out.iter_mut().filter(|a| a.pitch >= 0.0) {
@@ -139,7 +235,6 @@ impl Schedule {
     }
 
     /// How long it plays (seconds).
-    #[cfg(test)]
     pub fn length(&self) -> f64 {
         self.events.last().map_or(0.0, |e| e.at)
     }
@@ -189,6 +284,10 @@ struct Flags {
     done: AtomicBool,
     /// Where it has played to (seconds, an `f64`'s bits).
     played: AtomicU64,
+    /// A place to go to (seconds, an `f64`'s bits; NaN none): silently, the notes let go.
+    seek: AtomicU64,
+    /// The midi speed (a share, an `f64`'s bits).
+    speed: AtomicU64,
 }
 
 /// A file playing on its thread.
@@ -200,9 +299,16 @@ pub struct FilePlay {
 impl FilePlay {
     pub fn start(schedule: Schedule, out: Out) -> FilePlay {
         let flags = Arc::new(Flags::default());
+        flags.seek.store(f64::NAN.to_bits(), Ordering::Relaxed);
+        flags.speed.store(1.0f64.to_bits(), Ordering::Relaxed);
         let f = Arc::clone(&flags);
         let thread = std::thread::Builder::new().name("tangents piano room file".into()).spawn(move || run(&schedule, &out, &f)).ok();
         FilePlay { flags, thread }
+    }
+
+    /// Plays on at `speed` (a share: 1 as timed) from where it is.
+    pub fn set_speed(&self, speed: f64) {
+        self.flags.speed.store(speed.clamp(0.1, 8.0).to_bits(), Ordering::Relaxed);
     }
 
     /// Paused or playing on.
@@ -212,6 +318,14 @@ impl FilePlay {
 
     pub fn paused(&self) -> bool {
         self.flags.paused.load(Ordering::Relaxed)
+    }
+
+    /// Goes to `t` (seconds on its own clock) silently: what sounds is let go, nothing between
+    /// is played; it plays on from there (or stays paused). Seen at once in [`Self::position`].
+    pub fn seek(&self, t: f64) {
+        let t = t.max(0.0);
+        self.flags.played.store(t.to_bits(), Ordering::Relaxed);
+        self.flags.seek.store(t.to_bits(), Ordering::Relaxed);
     }
 
     /// Where it has played to (seconds on its own clock).
@@ -254,12 +368,19 @@ fn run(s: &Schedule, out: &Out, flags: &Flags) {
             out.quiet(&mut sounding);
         }
         was_paused = paused;
+        let seek = f64::from_bits(flags.seek.swap(f64::NAN.to_bits(), Ordering::Relaxed));
+        if seek.is_finite() {
+            out.quiet(&mut sounding);
+            played = seek;
+            i = s.events.partition_point(|e| e.at < seek);
+        }
         if !paused {
-            played += now.duration_since(last).as_secs_f64();
+            played = advance(played, now.duration_since(last).as_secs_f64(), f64::from_bits(flags.speed.load(Ordering::Relaxed)));
         }
         flags.played.store(played.to_bits(), Ordering::Relaxed);
         last = now;
-        while let Some(e) = s.events.get(i).filter(|e| e.at <= played) {
+        // (Paused, nothing is sent: a place sought on an onset sounds it once played on.)
+        while let Some(e) = s.events.get(i).filter(|e| !paused && e.at <= played) {
             match e.kind {
                 0x90 => {
                     if !sounding.contains(&e.d1) {
@@ -353,5 +474,69 @@ mod tests {
             ..Smf::default()
         };
         assert!(Schedule::read(&soundcraft_midi::write_smf(&smf).unwrap()).is_err());
+    }
+
+    #[test]
+    fn the_speed_slider_is_logarithmic_with_written_speed_in_the_middle() {
+        assert!((speed_at(0.0) - 0.1).abs() < 1e-9 && (speed_at(0.5) - 1.0).abs() < 1e-9 && (speed_at(1.0) - 8.0).abs() < 1e-9);
+        let mut last = 0.0;
+        for i in 0..=100 {
+            let v = i as f32 / 100.0;
+            let s = speed_at(v);
+            assert!(s > last, "monotone");
+            assert!((speed_pos(s) - v).abs() < 1e-4, "inverse at {v}");
+            last = s;
+        }
+        assert!((speed_at(0.75) - 8f64.sqrt()).abs() < 1e-9, "a log scale");
+    }
+
+    #[test]
+    fn at_double_speed_every_onset_comes_in_half_the_time_and_a_change_keeps_the_place() {
+        let s = Schedule::read(&file()).unwrap();
+        for (speed, k) in [(2.0, 0.5), (0.5, 2.0), (8.0, 0.125), (0.1, 10.0)] {
+            for e in &s.events {
+                // The real time it takes the file's clock to reach the event.
+                let real = e.at * k;
+                assert!((advance(0.0, real, speed) - e.at).abs() < 1e-9);
+            }
+        }
+        // A second at written speed, then a second at double: three seconds in, no jump.
+        let p = advance(advance(0.0, 1.0, 1.0), 1.0, 2.0);
+        assert!((p - 3.0).abs() < 1e-9);
+        assert_eq!(advance(1.0, 1.0, 100.0), 9.0, "clamped to 800 %");
+    }
+
+    #[test]
+    fn as_written_keeps_the_tempo_change_and_fixed_runs_at_the_first_tempo() {
+        let q = i64::from(PPQ);
+        let written = Schedule::read(&file()).unwrap();
+        let fixed = written.timed(true);
+        let gaps = |s: &Schedule| s.beats.windows(2).map(|w| w[1].0 - w[0].0).collect::<Vec<f64>>();
+        let (gw, gf) = (gaps(&written), gaps(&fixed));
+        // Beats 0..3 at 120 bpm, from beat 3 at 60: twice as long, as written.
+        assert!((gw[0] - 0.5).abs() < 1e-9 && (gw[3] - 1.0).abs() < 1e-9, "{gw:?}");
+        assert!(gf.iter().all(|g| (g - 0.5).abs() < 1e-9), "fixed: every beat alike: {gf:?}");
+        assert!(written.beats.iter().step_by(4).all(|b| b.1), "bars every four beats");
+        // The same notes in the same order, only timed otherwise; a place maps to the same place.
+        assert_eq!(written.events.len(), fixed.events.len());
+        assert!(written.events.iter().zip(&fixed.events).all(|(a, b)| a.kind == b.kind && a.d1 == b.d1));
+        for (i, e) in written.events.iter().enumerate() {
+            assert!((written.map_time(e.at, &fixed) - fixed.events[i].at).abs() < 1e-9);
+        }
+        let mid = 0.5 * (written.events[1].at + written.events[2].at);
+        let m = written.map_time(mid, &fixed);
+        assert!(m > fixed.events[1].at && m < fixed.events[2].at, "between the same events");
+        let _ = q;
+    }
+
+    #[test]
+    fn a_beat_grid_follows_time_signatures() {
+        let q = i64::from(PPQ);
+        let g = beat_grid(&[(0, 3, 4), (6 * q, 6, 8)], 10 * q);
+        assert!(g[0].1 && !g[1].1 && !g[2].1 && g[3].1, "3/4: a bar every three beats");
+        let at6 = g.iter().position(|b| b.0 == 6 * q).unwrap();
+        assert!(g[at6].1 && g[at6 + 1].0 - g[at6].0 == q / 2, "6/8 from beat 6: eighths, a new bar");
+        assert!(g[at6 + 6].1 && !g[at6 + 5].1);
+        assert_eq!(beat_grid(&[], 4 * q).len(), 5, "4/4 without a signature");
     }
 }

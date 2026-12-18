@@ -102,6 +102,7 @@ impl Tangents {
                 .push(self.room_sliders())
                 .push(self.room_hd_row())
                 .push(self.room_input_row())
+                .push(self.room_midi_rows())
                 .push(heading("piano"))
                 .push(self.room_model())
                 .push(switch_row("hatch piano", r.hatch_piano, RoomMsg::HatchPiano, "the piano's shading drawn as pen hatching, in the lines' colour"))
@@ -349,6 +350,30 @@ impl Tangents {
         col.push(room_range(Slider::Gloss, r.gloss, RoomMsg::Gloss, "gloss", "the piano's polish: 0 satin, open pored … 100 a mirror")).into()
     }
 
+    /// A midi file's playback: its speed (10 … 800 %, logarithmic, as written in the middle)
+    /// and its tempo (as written, or one fixed tempo).
+    fn room_midi_rows(&self) -> Element<'_, Message> {
+        let r = &self.room;
+        let v = r.midi_speed;
+        let s = crate::ui::range::view(Range { heads: vec![v], ink: theme::accent(), automated: false }, |i| Message::Room(RoomMsg::MidiSpeed(i)));
+        let speed = tip(
+            labelled("midi speed", s, format!("{:.0}%", r.speed() * 100.0)),
+            "how fast a dropped midi file plays: 10 % … 800 %, 100 % in the middle (double-click: back to 100 %)",
+        );
+        let options = [("as written", false), ("fixed", true)]
+            .into_iter()
+            .map(|(l, f)| (l.to_string(), r.midi_fixed == f, Some(Message::Room(RoomMsg::MidiFixed(f)))))
+            .collect();
+        let label = container(text("tempo").type_size(TEXT_SM).color(theme::text_dim())).width(LABEL_W);
+        let tempo = row![
+            label,
+            space().width(Length::Fill),
+            tip(crate::ui::controls::group(options), "as written: the file's tempo changes kept, all scaled by the speed; fixed: the whole file at its first tempo (120 bpm without one), scaled by the speed")
+        ]
+        .align_y(Alignment::Center);
+        Column::new().spacing(theme::ITEM_GAP).push(speed).push(tempo).into()
+    }
+
     /// The roll mod: off, the mechanism in the upper panel, the holographic pane.
     fn room_roll_mod(&self) -> Element<'_, Message> {
         use crate::ui::room3d::RollMod;
@@ -408,9 +433,28 @@ impl Tangents {
             self.room_chooser("colours", words, crate::state::Popup::RoomNoteColours, systems, 120.0),
             "the colour system for the notes' pitches, when coloured by scale",
         ));
-        for i in 3..7 {
+        for i in 3..8 {
             col = col.push(slide(i));
         }
+        let switch = |name: &'static str, labels: [&'static str; 2], value: bool, msg: fn(bool) -> RoomMsg, words: &'static str| {
+            let options = labels.iter().enumerate().map(|(k, l)| (l.to_string(), value == (k == 1), on.then_some(Message::Room(msg(k == 1))))).collect();
+            let label = container(text(name).type_size(TEXT_SM).color(dim(theme::text_dim(), on))).width(LABEL_W);
+            row![label, space().width(Length::Fill), tip(crate::ui::controls::group(options), words)].align_y(Alignment::Center)
+        };
+        col = col.push(switch(
+            "notes move",
+            ["away", "toward"],
+            r.holo_toward,
+            RoomMsg::HoloToward,
+            "away: notes are born at the red felt behind the keys and run back through the piano; toward: born at the keys' front edge, they run out to you",
+        ));
+        col = col.push(switch(
+            "extension",
+            ["off", "on"],
+            r.holo_extension,
+            RoomMsg::HoloExtension,
+            "the pane's other half too (toward you, or back through the piano): while a midi file plays, its notes come along it and reach the keys as they sound",
+        ));
         col.into()
     }
 

@@ -137,6 +137,13 @@ pub enum RoomMsg {
     Gradient(room3d::Gradient),
     /// The holographic notes' colour: fixed (`None`) or by a colour system.
     NoteScale(Option<crate::model::note_colour::System>),
+    /// The holographic notes move toward the player (true) or away through the piano.
+    HoloToward(bool),
+    /// The holographic pane's other half shown (the extension) or not.
+    HoloExtension(bool),
+    /// A midi file's speed slider; its tempo as written (false) or fixed.
+    MidiSpeed(crate::ui::range::RangeInput),
+    MidiFixed(bool),
 }
 
 /// The room's own sliders (the panel's): the piano's lines, textures and gloss.
@@ -148,17 +155,21 @@ pub enum Slider {
     /// The holographic pane's (see [`HOLO`]): its lines' thickness, glow, alpha; its notes'
     /// glow, depth, gloss; how much the piano dims what lies behind it.
     Holo(usize),
+    /// A midi file's speed (see `midi_play::speed_at`).
+    MidiSpeed,
 }
 
-/// The holographic pane's sliders: (label, default, tip).
-pub const HOLO: [(&str, f32, &str); 7] = [
+/// The holographic pane's sliders: (label, default, tip). The first seven are kept in the prefs'
+/// `holo`, the tail's apart (`holo_tail`).
+pub const HOLO: [(&str, f32, &str); 8] = [
     ("line", 0.35, "the pane's lines: hairline … bold"),
     ("glow", 0.5, "the glow round the pane's lines"),
     ("alpha", 0.8, "how strongly the pane and its notes show"),
-    ("note glow", 0.5, "the glow round the notes, and how full their faces are"),
-    ("note depth", 0.3, "how far the notes stand off the pane: flat … 3 cm"),
+    ("note glow", 0.5, "the soft glow round the notes"),
+    ("note depth", 0.3, "flat at 0; up, each note rises into the shape of its sound: struck, dying away, a waveform on top (to 6 cm)"),
     ("note gloss", 0.5, "the notes' shine: matt … glassy"),
-    ("behind piano", 0.6, "the pane and notes seen through the piano: 0 as bright … 100 hidden"),
+    ("behind piano", 0.4, "the pane and notes seen through the piano: 0 as bright … 100 hidden"),
+    ("tail opacity", 0.35, "how much the far end of a long note shows: 0 fades it out … 100 as solid as its head"),
 ];
 
 impl Slider {
@@ -168,7 +179,7 @@ impl Slider {
         match self {
             Slider::Gloss => r.textures > 0.0,
             Slider::Holo(_) => r.roll_mod == RollMod::Holographic,
-            Slider::Lines | Slider::Textures => true,
+            Slider::Lines | Slider::Textures | Slider::MidiSpeed => true,
         }
     }
 
@@ -178,6 +189,7 @@ impl Slider {
             Slider::Lines => (&mut r.lines, LINES),
             Slider::Textures => (&mut r.textures, TEXTURES),
             Slider::Gloss => (&mut r.gloss, GLOSS),
+            Slider::MidiSpeed => (&mut r.midi_speed, 0.5),
             Slider::Holo(i) => {
                 let i = i.min(HOLO.len() - 1);
                 (&mut r.holo[i], HOLO[i].1)
@@ -289,7 +301,11 @@ pub struct RoomState {
     /// The holographic pane's sliders (see [`HOLO`]), its colour and its notes' fixed colour
     /// ("#rrggbb"; `None` the room's lines' colour, the accent), its notes' colour system
     /// (`None`: the fixed colour).
-    pub holo: [f32; 7],
+    pub holo: [f32; 8],
+    /// The notes move toward the player (born at the keys' front edge) rather than away through
+    /// the piano (born at the felt); the other half of the pane shown too (the extension).
+    pub holo_toward: bool,
+    pub holo_extension: bool,
     pub holo_colour: Option<String>,
     pub note_colour: Option<String>,
     pub note_scale: Option<crate::model::note_colour::System>,
@@ -322,9 +338,18 @@ pub struct RoomState {
     pub octave: i8,
     pub velocity: u8,
     typed: Vec<(Code, u8)>,
-    /// A dropped file playing (or paused), and what it plays (to play again).
+    /// A dropped file playing (or paused), what it plays (to play again; as read), and that
+    /// timed as it plays (as written or at a fixed tempo).
     pub file: Option<FilePlay>,
     schedule: Option<Schedule>,
+    timed: Option<Schedule>,
+    /// A midi file's speed (the slider's place, 0 … 1: see `midi_play::speed_at`) and its tempo
+    /// fixed (true) or as written.
+    pub midi_speed: f32,
+    pub midi_fixed: bool,
+    /// The holographic pane held by the pointer: where the file or the pane's history was, the
+    /// file paused before.
+    pane_grab: Option<(f64, bool)>,
 }
 
 impl RoomState {
@@ -359,7 +384,18 @@ impl RoomState {
             hatch_floor: saved.is_some_and(|s| s.hatch_floor),
             wood: saved.and_then(|s| s.wood.clone()).filter(|h| crate::model::theme::parse_hex(h).is_some()),
             gloss: saved.and_then(|s| s.gloss).filter(|g| g.is_finite()).map_or(GLOSS, |g| g.clamp(0.0, 1.0)),
-            holo: saved.and_then(|s| s.holo).filter(|h| h.iter().all(|v| v.is_finite())).map_or(HOLO.map(|h| h.1), |h| h.map(|v| v.clamp(0.0, 1.0))),
+            holo: {
+                let mut h = HOLO.map(|h| h.1);
+                if let Some(kept) = saved.and_then(|s| s.holo).filter(|h| h.iter().all(|v| v.is_finite())) {
+                    h[..7].copy_from_slice(&kept.map(|v| v.clamp(0.0, 1.0)));
+                }
+                if let Some(t) = saved.and_then(|s| s.holo_tail).filter(|t| t.is_finite()) {
+                    h[7] = t.clamp(0.0, 1.0);
+                }
+                h
+            },
+            holo_toward: saved.is_some_and(|s| s.holo_toward),
+            holo_extension: saved.is_some_and(|s| s.holo_extension),
             holo_colour: saved.and_then(|s| s.holo_colour.clone()).filter(|h| crate::model::theme::parse_hex(h).is_some()),
             note_colour: saved.and_then(|s| s.note_colour.clone()).filter(|h| crate::model::theme::parse_hex(h).is_some()),
             note_scale: saved.and_then(|s| s.note_scale.as_deref()).and_then(crate::model::note_colour::System::parse),
@@ -383,6 +419,10 @@ impl RoomState {
             typed: Vec::new(),
             file: None,
             schedule: None,
+            timed: None,
+            midi_speed: saved.and_then(|s| s.midi_speed).filter(|v| v.is_finite()).map_or(0.5, |v| v.clamp(0.0, 1.0)),
+            midi_fixed: saved.is_some_and(|s| s.midi_fixed),
+            pane_grab: None,
         }
     }
 
@@ -407,7 +447,16 @@ impl RoomState {
             roll_mod: (self.roll_mod != RollMod::Off).then(|| self.roll_mod.label().to_string()),
             wood: self.wood.clone(),
             gloss: (self.gloss != GLOSS).then_some(self.gloss),
-            holo: (self.holo != HOLO.map(|h| h.1)).then_some(self.holo),
+            holo: (self.holo[..7] != HOLO.map(|h| h.1)[..7]).then(|| {
+                let mut h = [0.0; 7];
+                h.copy_from_slice(&self.holo[..7]);
+                h
+            }),
+            holo_tail: (self.holo[7] != HOLO[7].1).then_some(self.holo[7]),
+            holo_toward: self.holo_toward,
+            holo_extension: self.holo_extension,
+            midi_speed: (self.midi_speed != 0.5).then_some(self.midi_speed),
+            midi_fixed: self.midi_fixed,
             holo_colour: self.holo_colour.clone(),
             note_colour: self.note_colour.clone(),
             note_scale: self.note_scale.map(|s| s.label().to_string()),
@@ -500,6 +549,17 @@ impl RoomState {
         self.colours(mode).gradient.as_deref().and_then(room3d::Gradient::from_label).unwrap_or_default()
     }
 
+    /// A midi file's speed now (a share: 1 as written).
+    pub fn speed(&self) -> f64 {
+        midi_play::speed_at(self.midi_speed)
+    }
+
+    /// The half of the holographic pane the notes travel on: away from the player through the
+    /// piano (from the felt), or toward the player (from the keys' front edge).
+    pub fn travel_half(&self) -> room3d::holo::Half {
+        if self.holo_toward { room3d::holo::Half::Front } else { room3d::holo::Half::Back }
+    }
+
     /// A holographic note's colour: the fixed one, or its pitch's in the colour system (the
     /// room's root as the tonic).
     pub fn note_rgb(&self, pitch: u8, mode: Mode) -> iced::Color {
@@ -532,6 +592,14 @@ impl RoomState {
         }
         if self.link.pedal() >= 64 {
             t[SUSTAIN_PEDAL] = 1.0;
+        }
+        if self.pane_grab.is_some() && self.file.is_some() {
+            // Scrubbing a file: the keys show what is under the birth line (nothing sounds).
+            for b in self.pane.notes.iter().filter(|b| b.end.is_none()) {
+                if let Some(d) = usize::from(b.pitch).checked_sub(usize::from(scene::LOWEST)).and_then(|i| t.get_mut(i)) {
+                    *d = 1.0;
+                }
+            }
         }
         t
     }
@@ -672,6 +740,23 @@ impl Tangents {
                 }
                 self.room_save_prefs();
             }
+            RoomMsg::HoloToward(on) | RoomMsg::HoloExtension(on) => {
+                if self.room.roll_mod == RollMod::Holographic {
+                    if matches!(m, RoomMsg::HoloToward(_)) {
+                        self.room.holo_toward = on;
+                    } else {
+                        self.room.holo_extension = on;
+                    }
+                    self.room_save_prefs();
+                }
+            }
+            RoomMsg::MidiSpeed(i) => {
+                self.room_slider(Slider::MidiSpeed, i);
+                if let Some(f) = &self.room.file {
+                    f.set_speed(self.room.speed());
+                }
+            }
+            RoomMsg::MidiFixed(fixed) => self.room_midi_fixed(fixed),
             RoomMsg::NoteScale(s) => {
                 self.view.popup = None;
                 if self.room.roll_mod == RollMod::Holographic {
@@ -755,6 +840,8 @@ impl Tangents {
         (self.room.paper, self.room.pane, self.room.pedal_was) = (Paper::default(), Pane::default(), false);
         self.room.sounding.clear();
         self.room.schedule = None;
+        self.room.timed = None;
+        self.room.pane_grab = None;
         self.room_save_prefs();
     }
 
@@ -780,18 +867,25 @@ impl Tangents {
         let dt = r.stepped.map_or(0.0, |s| now.saturating_duration_since(s).as_secs_f32()).min(0.25);
         r.stepped = Some(now);
         let held = r.sound.as_ref().map(RoomSound::held).unwrap_or_default();
+        let struck = r.sound.as_ref().map(|s| s.audition.held().struck(now, Duration::from_secs(2), |_, _| true)).unwrap_or_default();
         for p in held.iter().filter(|p| !r.sounding.contains(p)) {
+            let vel = struck.iter().rev().find(|s| s.0 == *p).map_or(80, |s| s.1);
             r.roll.on(*p, t);
-            r.pane.on(*p, t);
+            if r.pane_grab.is_none() {
+                r.pane.on(*p, vel, t);
+            }
             r.paper.on(f32::from(*p));
         }
         for p in r.sounding.iter().filter(|p| !held.contains(p)) {
             r.roll.off(*p, t);
-            r.pane.off(*p, t);
+            if r.pane_grab.is_none() {
+                r.pane.off(*p, t);
+            }
             r.paper.off(f32::from(*p));
         }
         let pedal = r.link.pedal() >= 64;
         if pedal != r.pedal_was {
+            r.pane.pedal(pedal, t);
             if pedal {
                 r.paper.on(room3d::mechanism::PEDAL);
             } else {
@@ -803,7 +897,14 @@ impl Tangents {
         // while notes are out on it.
         let playing = r.file.as_ref().is_some_and(|f| !f.paused());
         r.paper.step(t, dt, !held.is_empty() || playing);
-        r.pane.step(t, dt, playing);
+        r.pane.step(t);
+        if r.pane_grab.is_none() && r.pane.scroll > 0.0 {
+            // Let go, the pane's history eases back to now.
+            r.pane.scroll *= (-dt / 0.25).exp();
+            if r.pane.scroll < 1e-3 {
+                r.pane.scroll = 0.0;
+            }
+        }
         r.sounding = held;
         let targets = r.targets();
         for (d, want) in r.dips.iter_mut().zip(targets) {
@@ -838,23 +939,23 @@ impl Tangents {
     /// What the roll mod shows now (see `room3d::Marks`).
     pub(super) fn room_marks(&self) -> room3d::Marks {
         let r = &self.room;
-        let file_t = r.file.as_ref().map(FilePlay::position);
+        // A file's notes and beats on real time (its speed applied: the paper and the pane run
+        // at a constant speed).
+        let rate = r.speed();
+        let file_t = r.file.as_ref().map(|f| f.position() / rate);
+        let ahead: Vec<Ahead> = if r.file.is_some() && r.roll_mod != RollMod::Off {
+            r.ahead.iter().map(|a| Ahead { on: a.on / rate, off: a.off / rate, sound: a.sound / rate, ..*a }).collect()
+        } else {
+            Vec::new()
+        };
         let mode = self.look.prefs.mode;
         let marks = match r.roll_mod {
             RollMod::Off => Vec::new(),
-            RollMod::Mechanical => r.paper.marks(&r.ahead, file_t, room3d::MAX_MARKS),
-            RollMod::Holographic => r
-                .pane
-                .marks(r.time, &r.ahead, file_t, room3d::MAX_MARKS)
-                .into_iter()
-                .map(|[p, near, far, _]| {
-                    let p = p.clamp(21.0, 108.0) as u8;
-                    room3d::holo_mark(p, near, far, r.note_rgb(p, mode))
-                })
-                .collect(),
+            RollMod::Mechanical => r.paper.marks(&ahead, file_t, room3d::MAX_MARKS),
+            RollMod::Holographic => Vec::new(),
         };
         let h = |i: usize| r.holo[i];
-        let holo = room3d::Holo {
+        let mut holo = room3d::Holo {
             colour: r.colour(RoomColour::Pane, mode).0,
             line: h(0),
             glow: h(1),
@@ -863,8 +964,27 @@ impl Tangents {
             note_depth: h(4),
             note_gloss: h(5),
             behind: h(6),
+            tail: h(7),
+            travel: r.travel_half(),
+            extension: r.holo_extension,
+            notes: 0,
+            lines: 0,
         };
-        room3d::Marks { mode: r.roll_mod, travel: if r.roll_mod == RollMod::Holographic { r.pane.travel } else { r.paper.travel }, marks, holo }
+        let marks = if r.roll_mod == RollMod::Holographic {
+            let mut notes = r.pane.marks(r.time, holo.travel, holo.extension, &ahead, file_t, room3d::holo::MAX_NOTES);
+            for n in &mut notes {
+                let c = r.note_rgb(n.pitch, mode);
+                n.colour = [c.r, c.g, c.b];
+            }
+            let beats: Vec<(f64, bool)> = r.timed.as_ref().filter(|_| r.file.is_some()).map_or(Vec::new(), |s| s.beats.iter().map(|b| (b.0 / rate, b.1)).collect());
+            let beats = &beats[..];
+            let lines = Pane::lines(file_t, beats, holo.travel, holo.extension, room3d::holo::MAX_LINES);
+            (holo.notes, holo.lines) = (notes.len(), lines.len());
+            room3d::holo::pack(&notes, &lines)
+        } else {
+            marks
+        };
+        room3d::Marks { mode: r.roll_mod, travel: r.paper.travel, marks, holo }
     }
 
     fn room_pointer(&mut self, i: room3d::Input) {
@@ -877,6 +997,7 @@ impl Tangents {
                 }
             }
             room3d::Input::CandleDone => self.room_save_prefs(),
+            room3d::Input::Pane(g) => self.room_pane(g),
             room3d::Input::CandleReset(i) => {
                 if let (Some(c), Some(d)) = (self.room.candle_at.get_mut(i), scene::CANDLES_AT.get(i)) {
                     *c = *d;
@@ -1004,8 +1125,86 @@ impl Tangents {
             held: Arc::clone(s.audition.held()),
             link: Arc::clone(&self.room.link),
         };
-        self.room.ahead = schedule.ahead(self.room.snap_maps().1.as_ref());
-        self.room.file = Some(FilePlay::start(schedule, out));
+        let timed = schedule.timed(self.room.midi_fixed);
+        self.room.ahead = timed.ahead(self.room.snap_maps().1.as_ref());
+        self.room.timed = Some(timed.clone());
+        let f = FilePlay::start(timed, out);
+        f.set_speed(self.room.speed());
+        self.room.file = Some(f);
+    }
+
+    /// The holographic pane grabbed, dragged (by `dt` seconds of the pane's time), let go: with
+    /// a file, it scrubs the file (paused while held, nothing sounded; playing on after if it
+    /// played before); without, it scrolls the pane's history back (easing to now once let go).
+    fn room_pane(&mut self, g: room3d::PaneGrip) {
+        use room3d::PaneGrip;
+        let r = &mut self.room;
+        if r.roll_mod != RollMod::Holographic {
+            return;
+        }
+        match g {
+            PaneGrip::Grab => {
+                r.pane_grab = Some(match &r.file {
+                    Some(f) => {
+                        let was = f.paused();
+                        f.set_paused(true);
+                        (f.position(), was)
+                    }
+                    None => (f64::from(r.pane.scroll), true),
+                });
+                self.room_scrub(0.0);
+            }
+            PaneGrip::Drag(dt) => self.room_scrub(dt),
+            PaneGrip::Let => {
+                if let Some((_, was)) = r.pane_grab.take()
+                    && r.file.is_some()
+                {
+                    self.room_seed(false);
+                    if let Some(f) = &self.room.file {
+                        f.set_paused(was);
+                    }
+                }
+            }
+        }
+    }
+
+    fn room_scrub(&mut self, dt: f32) {
+        let r = &mut self.room;
+        let Some((from, _)) = r.pane_grab else { return };
+        match (&r.file, &r.timed) {
+            (Some(f), Some(s)) => {
+                f.seek((from + f64::from(dt) * r.speed()).clamp(0.0, s.length()));
+                self.room_seed(true);
+            }
+            _ => r.pane.scroll = (from as f32 - dt).clamp(0.0, r.pane.kept(r.time)),
+        }
+    }
+
+    /// The pane shows the file's notes up to where it is, as if heard (those sounding there
+    /// still held while `open`, else let go now).
+    fn room_seed(&mut self, open: bool) {
+        let r = &mut self.room;
+        let Some(f) = &r.file else { return };
+        let rate = r.speed();
+        let ahead: Vec<Ahead> = r.ahead.iter().filter(|a| a.pitch >= 0.0).map(|a| Ahead { on: a.on / rate, off: a.off / rate, sound: a.sound / rate, ..*a }).collect();
+        r.pane.seed(&ahead, f.position() / rate, r.time, open);
+    }
+
+    /// The tempo as written or fixed: a file playing goes on from the same place in the music.
+    fn room_midi_fixed(&mut self, fixed: bool) {
+        if fixed == self.room.midi_fixed {
+            return;
+        }
+        self.room.midi_fixed = fixed;
+        self.room_save_prefs();
+        let (Some(f), Some(old), Some(s)) = (&self.room.file, self.room.timed.clone(), self.room.schedule.clone()) else { return };
+        let (at, paused) = (f.position(), f.paused());
+        let to = old.map_time(at, &s.timed(fixed));
+        self.room_play(s);
+        if let Some(f) = &self.room.file {
+            f.set_paused(paused);
+            f.seek(to);
+        }
     }
 
     /// A file dropped on the room: a MIDI file plays on its piano (another replaces it).
@@ -1186,7 +1385,9 @@ impl Tangents {
     /// `piano-room:holographic` (the roll mod), `piano-room:roll` (close on the upper panel),
     /// `piano-room:raised` (the arrival's angle from higher up), `piano-room:behind-<percent>` (the
     /// holographic pane's "behind piano"), `piano-room:note-scale` (its notes coloured by the
-    /// circle of fifths), `piano-room:horizontal`, `piano-room:circular` (the background's
+    /// circle of fifths), `piano-room:toward` (its notes toward the player), `piano-room:extension`
+    /// (its other half), `piano-room:depth-<percent>`, `piano-room:tail-<percent>` (note depth,
+    /// tail opacity), `piano-room:file` (a file paused 5 s in), `piano-room:horizontal`, `piano-room:circular` (the background's
     /// gradient).
     pub(super) fn look_room(&mut self, what: &str) -> bool {
         if !self.room.open {
@@ -1248,6 +1449,24 @@ impl Tangents {
                 self.room.colours_mut(mode).gradient = Some(what["piano-room:".len()..].to_string());
                 return true;
             }
+            _ if what.starts_with("piano-room:depth-") || what.starts_with("piano-room:tail-") => {
+                let (i, rest) = match what.strip_prefix("piano-room:depth-") {
+                    Some(r) => (4, r),
+                    None => (7, what.strip_prefix("piano-room:tail-").unwrap_or_default()),
+                };
+                let Ok(v) = rest.parse::<f32>() else { return false };
+                self.room.holo[i] = (v / 100.0).clamp(0.0, 1.0);
+                return true;
+            }
+            "piano-room:toward" => {
+                self.room.holo_toward = true;
+                return true;
+            }
+            "piano-room:extension" => {
+                self.room.holo_extension = true;
+                return true;
+            }
+            "piano-room:file" => return self.look_room_file(),
             "piano-room:note-scale" => {
                 self.room.note_scale = Some(crate::model::note_colour::System::Fifths);
                 return true;
@@ -1286,6 +1505,49 @@ impl Tangents {
         true
     }
 
+    /// A file playing, paused 5 s in: a phrase over chords at 120 bpm, its notes so far heard
+    /// (on the pane as played), the rest coming.
+    fn look_room_file(&mut self) -> bool {
+        use midi_play::Event;
+        let ft = 5.0;
+        let mut notes: Vec<(u8, f64, f64, u8)> = Vec::new();
+        let chords = [[48u8, 55, 64], [45, 52, 60], [41, 53, 57], [43, 50, 59]];
+        for bar in 0..6 {
+            let at = 0.25 + f64::from(bar) * 2.0;
+            for p in chords[bar as usize % 4] {
+                notes.push((p, at, at + 1.9, 70));
+            }
+        }
+        let tune = [72u8, 74, 76, 79, 77, 76, 74, 72, 71, 72, 74, 76, 79, 81, 79, 77, 76, 74, 72, 67, 69, 71, 72, 74];
+        for (k, p) in tune.iter().enumerate() {
+            let at = 0.25 + k as f64 * 0.5;
+            notes.push((*p, at, at + if k % 4 == 3 { 0.9 } else { 0.4 }, 96));
+        }
+        let mut events: Vec<Event> = notes.iter().flat_map(|&(p, on, off, v)| [Event { at: on, kind: 0x90, d1: p, d2: v }, Event { at: off, kind: 0x80, d1: p, d2: 0 }]).collect();
+        events.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.kind.cmp(&b.kind)));
+        let beats = (0..26).map(|b| (0.25 + f64::from(b) * 0.5, b % 4 == 0)).collect();
+        let schedule = Schedule { events, beats, source: None };
+        self.room_play(schedule.clone());
+        self.room.schedule = Some(schedule);
+        if let Some(f) = &self.room.file {
+            f.set_paused(true);
+            f.seek(ft);
+        }
+        let t = 20.0;
+        for &(p, on, off, v) in notes.iter().filter(|n| n.1 < ft) {
+            self.room.pane.on(p, v, t - (ft - on) as f32);
+            if off < ft {
+                self.room.pane.off(p, t - (ft - off) as f32);
+            } else if let Some(d) = usize::from(p).checked_sub(usize::from(scene::LOWEST)).and_then(|i| self.room.dips.get_mut(i)) {
+                *d = 1.0;
+            }
+        }
+        self.room.time = t;
+        self.room.since = Instant::now().checked_sub(Duration::from_secs_f32(t));
+        self.room.stepped = None;
+        true
+    }
+
     /// A phrase played a few seconds ago, and a chord held now, its keys down.
     fn look_room_chord(&mut self) -> bool {
         let t = 9.0;
@@ -1294,7 +1556,7 @@ impl Tangents {
         for (p, a, b) in phrase {
             self.room.roll.on(p, t - 7.0 + a);
             self.room.roll.off(p, t - 7.0 + b);
-            self.room.pane.on(p, t - 7.0 + a);
+            self.room.pane.on(p, 70 + (p % 5) * 10, t - 7.0 + a);
             self.room.pane.off(p, t - 7.0 + b);
             events.extend([(t - 7.0 + a, p, true), (t - 7.0 + b, p, false)]);
         }
@@ -1315,7 +1577,7 @@ impl Tangents {
         self.room.paper.step(t, t - was, true);
         for p in chord {
             self.room.roll.on(p, t - 0.8);
-            self.room.pane.on(p, t - 0.8);
+            self.room.pane.on(p, 96, t - 0.8);
             if let Some(d) = usize::from(p).checked_sub(usize::from(scene::LOWEST)).and_then(|i| self.room.dips.get_mut(i)) {
                 *d = 1.0;
             }
